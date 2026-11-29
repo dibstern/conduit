@@ -307,16 +307,11 @@ describe("SW push handler", () => {
 
 		const event = createPushEvent({ type: "done", title: "Done" });
 
-		await callPushListener(event);
-
-		// Wait for the promise chain to resolve
-		await vi.waitFor(() => {
-			expect(warnSpy).toHaveBeenCalledWith(
-				"[sw] Failed to show notification:",
-				expect.any(Error),
-			);
-		});
-
-		warnSpy.mockRestore();
+		try {
+			await expect(callPushListener(event)).resolves.toBeUndefined();
+			expect(getShowNotificationSpy()).toHaveBeenCalledOnce();
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 });

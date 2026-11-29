@@ -24,7 +24,11 @@ import {
 	run,
 } from "../../../src/bin/cli-core.js";
 import { foregroundArguments } from "../../../src/bin/cli-service.js";
-import { HELP_TEXT } from "../../../src/bin/cli-utils.js";
+import {
+	DEFAULT_OC_PORT,
+	DEFAULT_PORT,
+	HELP_TEXT,
+} from "../../../src/bin/cli-utils.js";
 import {
 	WsRpcError,
 	type WsRpcRequest,
@@ -171,8 +175,8 @@ describe("Ticket 3.3 — CLI Interface", () => {
 		it("default command with no args", () => {
 			const args = parseArgs([]);
 			expect(args.command).toBe("default");
-			expect(args.port).toBe(2633);
-			expect(args.ocPort).toBe(4096);
+			expect(args.port).toBe(DEFAULT_PORT);
+			expect(args.ocPort).toBe(DEFAULT_OC_PORT);
 		});
 
 		it.each([
@@ -222,10 +226,10 @@ describe("Ticket 3.3 — CLI Interface", () => {
 		});
 
 		const defaultCases: Array<[string[], "port" | "ocPort", number]> = [
-			[["--port", "not-a-number"], "port", 2633],
-			[["--port", "99999"], "port", 2633],
-			[["--port"], "port", 2633],
-			[["--oc-port"], "ocPort", 4096],
+			[["--port", "not-a-number"], "port", DEFAULT_PORT],
+			[["--port", "99999"], "port", DEFAULT_PORT],
+			[["--port"], "port", DEFAULT_PORT],
+			[["--oc-port"], "ocPort", DEFAULT_OC_PORT],
 		];
 		it.each(
 			defaultCases,
@@ -373,7 +377,9 @@ describe("T2: Default invocation — display (AC1)", () => {
 
 		await run([], cli);
 
-		expect(cli.state.output).toContain("[QR:http://192.168.1.100:2633]");
+		expect(cli.state.output).toContain(
+			`[QR:http://192.168.1.100:${DEFAULT_PORT}]`,
+		);
 	});
 
 	it("shows PIN tip", async () => {
@@ -1072,26 +1078,32 @@ describe("instance subcommands", () => {
 		const args = parseArgs(["--instance", "add", "foo", "--port", "5000"]);
 		expect(args.instancePort).toBe(5000);
 		// relay port should remain default
-		expect(args.port).toBe(2633);
+		expect(args.port).toBe(DEFAULT_PORT);
 	});
 
 	it("--port before --instance still sets instancePort", () => {
 		const args = parseArgs(["--port", "4097", "--instance", "add", "work"]);
 		expect(args.instancePort).toBe(4097);
 		// relay port should be reset to default
-		expect(args.port).toBe(2633);
+		expect(args.port).toBe(DEFAULT_PORT);
 	});
 
 	it("--port DEFAULT_PORT before --instance still sets instancePort (Fix #9)", () => {
-		// Edge case: explicitly passing the default port value (2633) should still
+		// Edge case: explicitly passing the default port value should still
 		// set instancePort, not be silently ignored.
-		const args = parseArgs(["--port", "2633", "--instance", "add", "work"]);
-		expect(args.instancePort).toBe(2633);
-		expect(args.port).toBe(2633);
+		const args = parseArgs([
+			"--port",
+			String(DEFAULT_PORT),
+			"--instance",
+			"add",
+			"work",
+		]);
+		expect(args.instancePort).toBe(DEFAULT_PORT);
+		expect(args.port).toBe(DEFAULT_PORT);
 	});
 
 	it("portExplicit is set when --port is provided (Fix #9)", () => {
-		const args = parseArgs(["--port", "2633"]);
+		const args = parseArgs(["--port", String(DEFAULT_PORT)]);
 		expect(args.portExplicit).toBe(true);
 	});
 

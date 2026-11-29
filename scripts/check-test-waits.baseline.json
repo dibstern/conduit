@@ -1462,9 +1462,6 @@
 		"polling": 1,
 		"real-wait": 2
 	},
-	"test/unit/frontend/sw-push.test.ts": {
-		"polling": 1
-	},
 	"test/unit/frontend/transport/rpc.test.ts": {
 		"polling": 1,
 		"timeout-override": 1

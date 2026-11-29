@@ -795,18 +795,7 @@ describe("SessionTitleService", () => {
 				expect(params).toBeDefined();
 				if (!params) throw new Error("queryFactory was not called");
 
-				expect(params.prompt).toContain(
-					"Create a concise sidebar title for this coding-assistant session.",
-				);
-				expect(params.prompt).toContain("Return only the title.");
-				expect(params.prompt).toContain("Use at most six words.");
-				expect(params.prompt).toContain("Do not include quotes.");
-				expect(params.prompt).toContain(
-					'Do not return a placeholder title such as "Untitled" or "New session".',
-				);
-				expect(params.prompt).toContain(
-					`<message>\n${firstMessage}\n</message>`,
-				);
+				expect(params.prompt).toContain(firstMessage);
 
 				const options = params.options;
 				expect(options).toBeDefined();

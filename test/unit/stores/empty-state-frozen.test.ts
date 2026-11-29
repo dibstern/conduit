@@ -65,14 +65,16 @@ describe("EMPTY_MESSAGES", () => {
 
 describe("EMPTY_STATE (composeChatState-wrapped)", () => {
 	it("reads from frozen activity tier", () => {
-		expect(EMPTY_STATE.turnGeneration).toBe(0);
-		expect(EMPTY_STATE.currentMessageId).toBeNull();
+		expect(EMPTY_STATE.turnGeneration).toBe(EMPTY_ACTIVITY.turnGeneration);
+		expect(EMPTY_STATE.currentMessageId).toBe(EMPTY_ACTIVITY.currentMessageId);
 	});
 
 	it("reads from frozen messages tier", () => {
-		expect(EMPTY_STATE.messages).toEqual([]);
-		expect(EMPTY_STATE.currentAssistantText).toBe("");
-		expect(EMPTY_STATE.loadLifecycle).toBe("empty");
+		expect(EMPTY_STATE.messages).toBe(EMPTY_MESSAGES.messages);
+		expect(EMPTY_STATE.currentAssistantText).toBe(
+			EMPTY_MESSAGES.currentAssistantText,
+		);
+		expect(EMPTY_STATE.loadLifecycle).toBe(EMPTY_MESSAGES.loadLifecycle);
 	});
 
 	it("set trap throws on property assignment", () => {

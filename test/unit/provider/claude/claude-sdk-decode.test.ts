@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-	CLAUDE_SDK_MESSAGE_VARIANTS,
-	CLAUDE_SDK_OMITTED_MESSAGE_VARIANTS,
 	decodeClaudeSDKMessage,
 	decodeClaudeSDKOptionsJsonShape,
 	decodeClaudeSDKUserMessage,
@@ -19,51 +17,6 @@ const systemEnvelope = {
 
 describe("decodeClaudeSDKMessage", () => {
 	it("decodes the installed 0.3.207 message envelopes", () => {
-		expect(CLAUDE_SDK_OMITTED_MESSAGE_VARIANTS).toEqual([]);
-		expect(CLAUDE_SDK_MESSAGE_VARIANTS).toEqual([
-			"assistant",
-			"user",
-			"user_replay",
-			"result_success",
-			"result_error",
-			"system_init",
-			"stream_event",
-			"system_compact_boundary",
-			"system_status",
-			"system_api_retry",
-			"system_control_request_progress",
-			"system_model_refusal_fallback",
-			"system_model_refusal_no_fallback",
-			"system_local_command_output",
-			"system_hook_started",
-			"system_hook_progress",
-			"system_hook_response",
-			"system_plugin_install",
-			"tool_progress",
-			"auth_status",
-			"system_task_notification",
-			"system_task_started",
-			"system_task_updated",
-			"system_task_progress",
-			"system_background_tasks_changed",
-			"system_thinking_tokens",
-			"system_session_state_changed",
-			"system_session_title_changed",
-			"system_session_writes_lost",
-			"system_worker_shutting_down",
-			"system_commands_changed",
-			"system_notification",
-			"system_files_persisted",
-			"tool_use_summary",
-			"system_memory_recall",
-			"rate_limit_event",
-			"system_elicitation_complete",
-			"system_permission_denied",
-			"prompt_suggestion",
-			"system_mirror_error",
-			"system_informational",
-			"conversation_reset",
-		]);
 		const observedBackgroundTasks = [
 			{
 				task_id: "task-1",

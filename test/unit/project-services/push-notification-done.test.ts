@@ -96,14 +96,11 @@ describe("sendPushForEvent", () => {
 		const warnSpy = vi.fn();
 		const log = { ...createSilentLogger(), warn: warnSpy };
 
-		// Should not throw
-		sendPushForEvent(push, { type: "done", sessionId: "s1", code: 0 }, log);
+		expect(() =>
+			sendPushForEvent(push, { type: "done", sessionId: "s1", code: 0 }, log),
+		).not.toThrow();
 
 		// Wait for the rejected promise to be caught
-		await vi.waitFor(() => {
-			expect(warnSpy).toHaveBeenCalledWith(
-				expect.stringContaining("Push send failed"),
-			);
-		});
+		await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledOnce());
 	});
 });

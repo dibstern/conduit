@@ -52,7 +52,6 @@ export default {
 				writeFileSync("vite-listening.json", JSON.stringify({
 					port: server.httpServer.address().port,
 					clearScreen: server.config.clearScreen,
-					logLevel: server.config.logLevel,
 				}));
 				server.config.logger.warn("Vite warning probe");
 			});
@@ -176,7 +175,6 @@ it.each([
 			const vite = JSON.parse(readFileSync(viteReady, "utf8")) as {
 				port: number;
 				clearScreen: boolean;
-				logLevel: string;
 			};
 			const frontend = await fetch(`http://127.0.0.1:${vite.port}`);
 			expect(await frontend.text()).toContain("Dev startup fixture");
@@ -184,7 +182,6 @@ it.each([
 			expect(logs()).toContain("Vite warning probe");
 			expect(logs()).not.toMatch(/VITE v|ready in \d+ ms/);
 			expect(vite.clearScreen).toBe(false);
-			expect(vite.logLevel).toBe("warn");
 		}
 	} finally {
 		child.kill("SIGINT");

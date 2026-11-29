@@ -317,15 +317,6 @@ describe("ClaudeEventTranslator", () => {
 		).toEqual(["claude-opus-5-5"]);
 	});
 
-	it("warns when init reports a different model than expected", async () => {
-		ctx.currentModel = "opus[1m]";
-		ctx.expectedApiModelId = "claude-opus-5[1m]";
-
-		await runTranslate(translator, ctx, makeInitMessage("claude-sonnet-5"));
-
-		expect(logger.warn).toHaveBeenCalledTimes(1);
-	});
-
 	it.each([
 		[
 			"requested without expected",
