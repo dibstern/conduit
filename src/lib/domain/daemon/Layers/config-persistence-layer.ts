@@ -118,6 +118,9 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 		...(runtime.newSessionProject !== undefined && {
 			newSessionProject: runtime.newSessionProject,
 		}),
+		...(runtime.pageBrowserPath !== undefined && {
+			pageBrowserPath: runtime.pageBrowserPath,
+		}),
 		...(runtime.projectOrder !== undefined && {
 			projectOrder: runtime.projectOrder.filter((slug) =>
 				projects.some((project) => project.slug === slug),

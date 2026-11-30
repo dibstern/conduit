@@ -175,6 +175,9 @@ const buildInitialRuntimeConfig = (
 		...(persisted?.newSessionProject !== undefined && {
 			newSessionProject: persisted.newSessionProject,
 		}),
+		...(persisted?.pageBrowserPath !== undefined && {
+			pageBrowserPath: persisted.pageBrowserPath,
+		}),
 		...(persisted?.projectOrder !== undefined && {
 			projectOrder: persisted.projectOrder,
 		}),
