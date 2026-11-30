@@ -118,6 +118,7 @@ const harness = Effect.gen(function* () {
 				actions.push(`${action} ${retired.runnerId}`);
 			});
 	const options: Parameters<typeof makeRunnerStopReconciler>[0] = {
+		owns: () => true,
 		receipts,
 		processTable: makeTestProcessTable({
 			processes: () =>

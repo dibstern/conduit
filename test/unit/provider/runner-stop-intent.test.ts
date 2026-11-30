@@ -55,6 +55,7 @@ it.effect(
 				const stopping = yield* Effect.scoped(
 					Effect.gen(function* () {
 						const reconciler = yield* makeRunnerStopReconciler({
+							owns: () => true,
 							receipts,
 							processTable: makeTestProcessTable({
 								processes: new Map([[123, { state: "unknown" }]]),
@@ -95,6 +96,7 @@ it.effect(
 				const owner = yield* Scope.make();
 				yield* Effect.addFinalizer(() => Scope.close(owner, Exit.void));
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: makeTestProcessTable({
 						processes: new Map([[123, { state: "unknown" }]]),
@@ -143,6 +145,7 @@ it.effect(
 					]),
 				});
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: {
 						...memory,
@@ -193,6 +196,7 @@ it.effect(
 					processes: new Map([[123, { state: "unknown" }]]),
 				});
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: memory,
 					committed: () => Effect.void,

@@ -8,12 +8,13 @@ import {
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { Data } from "effect";
 import { DEFAULT_CONFIG_DIR } from "../../env.js";
 import { isRecord } from "../../utils.js";
@@ -200,6 +201,78 @@ export function readRunnerEvidence(
 		// Missing identity is unknown build evidence, never current-build proof.
 	}
 	return undefined;
+}
+
+/**
+ * Whether a runner is this config dir's: a discovery or evidence file here, or
+ * its live pid's argv, names a socket in one of this dir's runner directories.
+ * Directories compare by realpath, so another spelling of this dir or its /tmp
+ * alias still owns its runners, and a copied dir never owns the original's.
+ */
+export function runnerOwnedBy(
+	configDir: string,
+	runner: { readonly runnerId: string; readonly pid: number | undefined },
+	processTable: ProcessTable,
+): boolean {
+	const { runnerId } = runner;
+	if (!/^[0-9a-f]{12}$/.test(runnerId)) return false;
+	const real = (path: string) => {
+		try {
+			return realpathSync(path);
+		} catch {
+			return undefined;
+		}
+	};
+	const root = join(resolve(configDir), "r");
+	let directories: ReadonlySet<string>;
+	try {
+		directories = new Set(
+			readdirSync(root)
+				.filter((directory) => /^[0-9a-f]{12}$/.test(directory))
+				.flatMap((directory) => real(join(root, directory)) ?? []),
+		);
+	} catch {
+		return false;
+	}
+	const serves = (socketPath: unknown) => {
+		if (
+			typeof socketPath !== "string" ||
+			!isAbsolute(socketPath) ||
+			basename(socketPath) !== runnerId
+		)
+			return false;
+		const directory = real(dirname(socketPath));
+		return directory !== undefined && directories.has(directory);
+	};
+	const names = (file: string) => {
+		try {
+			const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+			return (
+				isRecord(value) &&
+				value["runnerId"] === runnerId &&
+				serves(value["socketPath"])
+			);
+		} catch {
+			return false;
+		}
+	};
+	if (
+		[...directories].some(
+			(directory) =>
+				names(join(directory, `${runnerId}.evidence.json`)) ||
+				names(join(directory, `${runnerId}.json`)),
+		)
+	)
+		return true;
+	try {
+		return (
+			runner.pid !== undefined &&
+			(processTable.argv(runner.pid)?.some(serves) ?? false)
+		);
+	} catch {
+		// Unreadable argv cannot prove ownership.
+		return false;
+	}
 }
 
 export function runnerPidAlive(pid: number): boolean {

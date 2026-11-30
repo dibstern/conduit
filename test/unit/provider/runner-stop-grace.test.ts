@@ -58,7 +58,7 @@ it.effect(
 					retiredAt: 0,
 					retirement: { tag: "Watching" },
 				},
-				{ processes: table.identify([123]), group: undefined },
+				{ processes: table.identify([123]), group: undefined, owned: true },
 				"SIGKILL",
 			);
 			processes.set(123, {
@@ -127,6 +127,7 @@ it.effect(
 					},
 				};
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts: {
 						...receipts,
 						commitRetirement: (record) =>
@@ -214,6 +215,7 @@ for (const restart of [false, true])
 							retiredAt: 0,
 						};
 						const options = {
+							owns: () => true,
 							receipts,
 							processTable: makeTestProcessTable({
 								processes: new Map([
@@ -318,6 +320,7 @@ for (const previousUntimedTerm of [false, true])
 						);
 					yield* TestClock.adjust("10 seconds");
 					const reconciler = yield* makeRunnerStopReconciler({
+						owns: () => true,
 						receipts,
 						processTable: makeTestProcessTable({
 							processes: new Map([
@@ -360,6 +363,7 @@ it.effect(
 				const clock = yield* Clock.Clock;
 				const signals: Array<{ signal: string; at: number }> = [];
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: makeTestProcessTable({
 						processes: new Map([
@@ -414,6 +418,7 @@ it.effect(
 				const receipts = yield* makeRunnerReceiptStore(sql);
 				let gone = false;
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: makeTestProcessTable({
 						processes: () =>

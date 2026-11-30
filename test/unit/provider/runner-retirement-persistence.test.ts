@@ -207,6 +207,7 @@ it.effect(
 				],
 			] as const) {
 				const stops = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts: {
 						...receipts,
 						register: () => Effect.fail(toStoreFault(failure)),

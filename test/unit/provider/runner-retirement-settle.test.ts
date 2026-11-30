@@ -119,6 +119,7 @@ const settle = (
 			);
 		}
 		const reconciler = yield* makeRunnerStopReconciler({
+			owns: () => true,
 			receipts,
 			processTable: makeTestProcessTable({
 				processes: () =>

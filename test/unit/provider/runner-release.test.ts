@@ -52,6 +52,7 @@ it.effect(
 				const receipts = yield* makeRunnerReceiptStore(sql);
 				const actions: string[] = [];
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: makeTestProcessTable({
 						processes: new Map(
@@ -125,6 +126,7 @@ for (const cached of ["missing", "candidate"])
 						eventStore: yield* EventStoreEffectTag,
 					});
 					const reconciler = yield* makeRunnerStopReconciler({
+						owns: () => true,
 						receipts,
 						processTable: makeTestProcessTable({
 							processes: new Map(
@@ -263,6 +265,7 @@ it.effect(
 				const sql = yield* SqlClient.SqlClient;
 				const receipts = yield* makeRunnerReceiptStore(sql);
 				const reconciler = yield* makeRunnerStopReconciler({
+					owns: () => true,
 					receipts,
 					processTable: makeTestProcessTable({
 						processes: new Map(

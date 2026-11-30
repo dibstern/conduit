@@ -2673,6 +2673,16 @@ for (const restart of [false, true])
 					f.connect.mockImplementation((options) =>
 						Effect.gen(function* () {
 							runnerId = options.runnerId;
+							// A real runner publishes its evidence before it answers.
+							writeFileSync(
+								`${options.socketPath}.evidence.json`,
+								JSON.stringify({
+									runnerId,
+									sessionId: "s",
+									socketPath: options.socketPath,
+									buildId: runnerBuildId(),
+								}),
+							);
 							const connection = new RunnerSocket(
 								new Socket(),
 								() => {},
@@ -3212,6 +3222,11 @@ it.effect(
 			Effect.gen(function* () {
 				const f = yield* setup;
 				const entry = yield* f.register("abababababab", 100_015);
+				// The runner's evidence outlives its discovery file until Gone.
+				writeFileSync(
+					`${entry.socketPath}.evidence.json`,
+					JSON.stringify(entry),
+				);
 				rmSync(`${entry.socketPath}.json`);
 				yield* f.recover;
 				expect(f.connect).not.toHaveBeenCalled();

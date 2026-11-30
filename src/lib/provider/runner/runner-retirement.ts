@@ -86,6 +86,7 @@ import {
 	readRunnerEvidence,
 	removeRunnerDiscovery,
 	runnerDirectory,
+	runnerOwnedBy,
 	runnerPidAlive,
 	runnerPidMatchesRegistration,
 } from "./runner-registry.js";
@@ -622,7 +623,7 @@ export const decideRunnerStop = (
 	const kill = record.signalLog.some((attempt) => attempt.signal === "SIGKILL");
 	// The bounded Stop waiter can finish while Gone/settlement writes retry.
 	// This transition uses the intent's durable timestamp even if a log failed.
-	// An unverifiable process is never signalled, so its window just ends (F19).
+	// An unverifiable or unowned process is never signalled; its window ends (F19).
 	if (
 		(state._tag === "Escalating" || gone) &&
 		elapsed >= 4_000 &&
@@ -681,6 +682,7 @@ export const makeRunnerStopReconciler = (options: {
 		| Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>
 		| undefined;
 	readonly processTable: ProcessTable;
+	readonly owns: (record: RunnerRetirement) => boolean;
 	readonly holdRun?: (
 		sessionId: string,
 		runId: string,
@@ -1161,6 +1163,7 @@ export const makeRunnerStopReconciler = (options: {
 					const processes = yield* observeRunnerRetirement(
 						state.record,
 						options.processTable,
+						options.owns(state.record),
 					);
 					const membership = decideRunnerKill(state.record, processes);
 					const observed = membership.record;
@@ -1268,6 +1271,14 @@ export const makeRunnerStopReconciler = (options: {
 					)
 						yield* options.receipts.stopProgress(next.record);
 					setStop(runnerId, next);
+					if (
+						next._tag === "Escalated" &&
+						state._tag !== "Escalated" &&
+						!processes.owned
+					)
+						yield* Effect.logWarning(
+							`Runner Stop ended unsignalled: this config dir cannot show runner ${runnerId} is its own`,
+						);
 					if (
 						next._tag === state._tag &&
 						!decision.actions.some((action) => action._tag === "Signal")
@@ -1804,7 +1815,7 @@ export interface RunnerAttachment {
 export const makeRunnerRetirement = (
 	options: Omit<
 		ReconcilerOptions,
-		"committed" | "waitForExit" | "settlement"
+		"committed" | "waitForExit" | "settlement" | "owns"
 	> & {
 		readonly driverKind: string;
 		readonly settlement: Omit<
@@ -1912,9 +1923,25 @@ export const makeRunnerRetirement = (
 			retirementForIdentity(identityFor(entry));
 		const entryOf = (runnerId: string) =>
 			authority.records.get(runnerId)?.identity.entry;
+		// Ownership never changes, so a proof outlives the leader and files it read.
+		const owned = new Set<string>();
 		const stops: Effect.Success<ReturnType<typeof makeRunnerStopReconciler>> =
 			yield* makeRunnerStopReconciler({
 				...options,
+				owns: ({ runnerId, identity }) => {
+					if (
+						!owned.has(runnerId) &&
+						entryOf(runnerId)?.child === undefined &&
+						!runnerOwnedBy(
+							options.settlement.configDir,
+							{ runnerId, pid: identity.pid },
+							options.processTable,
+						)
+					)
+						return false;
+					owned.add(runnerId);
+					return true;
+				},
 				settlement: {
 					...options.settlement,
 					driverKind: options.driverKind,
@@ -2429,6 +2456,8 @@ export const makeRunnerRetirement = (
 	});
 
 export interface RunnerRetirementObservation {
+	/** Only a runner this daemon can show is its own is ever signalled (o9z26). */
+	readonly owned: boolean;
 	readonly processes: ReadonlyMap<number, Observed>;
 	readonly group: readonly RunnerMember[] | undefined;
 }
@@ -2436,15 +2465,18 @@ export interface RunnerRetirementObservation {
 export const observeRunnerRetirement = (
 	record: RunnerRetirement,
 	table: ProcessTable,
+	owned: boolean,
 ): Effect.Effect<RunnerRetirementObservation> =>
-	table.observe({
-		pgid: record.identity.pid ?? 0,
-		pids: [
-			...(record.identity.pid === undefined ? [] : [record.identity.pid]),
-			...(record.reaper ? [record.reaper.pid] : []),
-			...record.members.map((member) => member.pid),
-		],
-	});
+	table
+		.observe({
+			pgid: record.identity.pid ?? 0,
+			pids: [
+				...(record.identity.pid === undefined ? [] : [record.identity.pid]),
+				...(record.reaper ? [record.reaper.pid] : []),
+				...record.members.map((member) => member.pid),
+			],
+		})
+		.pipe(Effect.map((observation) => ({ ...observation, owned })));
 
 /** Membership only grows while a verified identity pins the original group. */
 export const decideRunnerKill = (
@@ -2501,7 +2533,7 @@ export const decideRunnerKill = (
 		readonly target: number;
 		readonly members: readonly RunnerMember[];
 	}[] = [];
-	if (signal && !gone) {
+	if (signal && !gone && observation.owned) {
 		if (pinned && record.identity.pid !== undefined)
 			signals.push({
 				signal,
@@ -2544,19 +2576,15 @@ const runRunnerKill = (
 	receipts:
 		| Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>
 		| undefined,
-	signal?: "SIGTERM" | "SIGKILL",
-	observation?: RunnerRetirementObservation,
+	signal: "SIGTERM" | "SIGKILL",
+	observation: RunnerRetirementObservation,
 ): Effect.Effect<
 	ReturnType<typeof decideRunnerKill>,
 	import("effect/sql/SqlError").SqlError | Schema.SchemaError
 > =>
 	Effect.gen(function* () {
 		const clock = yield* Clock.Clock;
-		const decision = decideRunnerKill(
-			record,
-			observation ?? (yield* observeRunnerRetirement(record, table)),
-			signal,
-		);
+		const decision = decideRunnerKill(record, observation, signal);
 		if (receipts && decision.record.members.length > record.members.length)
 			yield* receipts.commitRetirement(decision.record);
 		const attempts: RunnerSignalAttempt[] = [];
@@ -2671,6 +2699,8 @@ export const stopRegisteredRunners = (
 			const stops = yield* makeRunnerStopReconciler({
 				receipts,
 				processTable,
+				// Discovery under this config dir drops files naming another dir's socket.
+				owns: () => true,
 				committed: () => Effect.void,
 				// This connection never acknowledges output, so a runner flushing
 				// output on shutdown waits for it to close, even past SIGTERM.
@@ -2767,7 +2797,11 @@ export const stopRegisteredRunners = (
 							"record" in state &&
 							decideRunnerKill(
 								state.record,
-								yield* observeRunnerRetirement(state.record, processTable),
+								yield* observeRunnerRetirement(
+									state.record,
+									processTable,
+									true,
+								),
 							).gone
 						)
 							removeRunnerDiscovery(registration.socketPath);
