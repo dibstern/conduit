@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 /**
  * Logs a rate-limited warning when the daemon's event loop stalls. Sampling is
  * native, so an idle daemon pays no JS wakeups beyond one check per interval.
+ * Lateness includes time the OS didn't run us, so only a busy loop counts.
  */
 export const monitorEventLoopBlocks = ({
 	checkMs = 1_000,
@@ -21,6 +22,7 @@ export const monitorEventLoopBlocks = ({
 		);
 		let lastWarningAt = Number.NEGATIVE_INFINITY;
 		yield* Effect.gen(function* () {
+			let lastUtilization = performance.eventLoopUtilization();
 			while (true) {
 				const dueAt = performance.now() + checkMs;
 				yield* Effect.sleep(checkMs);
@@ -30,12 +32,19 @@ export const monitorEventLoopBlocks = ({
 				const maxMs = Math.max(histogram.max / 1_000_000, now - dueAt);
 				const p99Ms = histogram.percentile(99) / 1_000_000;
 				histogram.reset();
-				if (maxMs < thresholdMs || now - lastWarningAt < warnEveryMs) continue;
+				const busyMs = performance.eventLoopUtilization(lastUtilization).active;
+				lastUtilization = performance.eventLoopUtilization();
+				if (
+					Math.min(maxMs, busyMs) < thresholdMs ||
+					now - lastWarningAt < warnEveryMs
+				)
+					continue;
 				lastWarningAt = now;
 				yield* Effect.logWarning("event loop blocked").pipe(
 					Effect.annotateLogs({
 						eventLoopDelayMaxMs: maxMs,
 						eventLoopDelayP99Ms: p99Ms,
+						eventLoopBusyMs: busyMs,
 						thresholdMs,
 					}),
 				);

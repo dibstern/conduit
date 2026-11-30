@@ -3,6 +3,7 @@
 // the warning still changes request execution. Slow lines must carry
 // main-thread busy time, and loop stalls must warn once per interval.
 
+import { spawn } from "node:child_process";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import {
 	Deferred,
@@ -499,5 +500,36 @@ describe("event loop block monitor", () => {
 		);
 		expect(records).toHaveLength(1);
 		expect(records[0]?.["eventLoopDelayMaxMs"]).toBeGreaterThanOrEqual(100);
+	});
+
+	it("stays quiet when the OS pauses an idle loop", async () => {
+		const records: unknown[] = [];
+		const logger = Logger.make(({ message }) => {
+			if (Array.isArray(message) && message[0] === "event loop blocked")
+				records.push(message);
+		});
+		await Effect.runPromise(
+			Effect.scoped(
+				Effect.gen(function* () {
+					yield* monitorEventLoopBlocks({
+						checkMs: 50,
+						thresholdMs: 100,
+						warnEveryMs: 60_000,
+					});
+					yield* Effect.sleep("100 millis");
+					// A saturated CPU or a power transition does this to the daemon:
+					// its timers fire late, but none of its code was running.
+					const pauser = spawn("sh", [
+						"-c",
+						`kill -STOP ${process.pid}; sleep 0.3; kill -CONT ${process.pid}`,
+					]);
+					yield* Effect.callback<void>((resume) => {
+						pauser.on("exit", () => resume(Effect.void));
+					});
+					yield* Effect.sleep("150 millis");
+				}),
+			).pipe(Effect.provide(Logger.layer([logger]))),
+		);
+		expect(records).toHaveLength(0);
 	});
 });
