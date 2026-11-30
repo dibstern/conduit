@@ -105,6 +105,14 @@ export const PAGE_BROWSER_ARCHIVE_LIMITS = {
 } as const;
 export const PAGE_BROWSER_IDLE_SHUTDOWN_MS = 300_000;
 
+// Public-only proxy, one per browser launch.
+/** Bytes a client may send after CONNECT before the upstream is open. */
+export const PAGE_PROXY_MAX_EARLY_BYTES = 64 * KiB;
+/** Host names one launch pins; past this the oldest pin is dropped. */
+export const PAGE_PROXY_MAX_PINNED_HOSTS = 1024;
+/** Refusals queued for a subscriber that has not taken them; newer ones drop. */
+export const PAGE_PROXY_MAX_QUEUED_REFUSALS = 1024;
+
 /**
  * The page route's policy, which html_preview also applies in the daemon's
  * browser. Scripts, styles, images, fonts and media load only from https:,

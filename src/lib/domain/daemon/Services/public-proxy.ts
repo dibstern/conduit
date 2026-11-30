@@ -1,0 +1,335 @@
+// Per-launch public-only SOCKS5 proxy (conduit-test-1h0n3.4). Every Page
+// Browser launch gets one, so a page can reach the public internet and
+// nothing on the host or its networks.
+//
+// Ported from t3code's apps/server/src/htmlRender/publicProxy.ts:
+//
+// MIT License
+//
+// Copyright (c) 2026 T3 Tools Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+import { promises as dns, type LookupAddress } from "node:dns";
+import {
+	connect,
+	createServer,
+	isIP,
+	type Server,
+	type Socket,
+	SocketAddress,
+} from "node:net";
+import { networkInterfaces } from "node:os";
+import { Effect, PubSub, type Scope } from "effect";
+import {
+	PAGE_PROXY_MAX_EARLY_BYTES,
+	PAGE_PROXY_MAX_PINNED_HOSTS,
+	PAGE_PROXY_MAX_QUEUED_REFUSALS,
+} from "../../../contracts/page-constants.js";
+import {
+	type AddressRefusalReason,
+	classifyAddress,
+	type Ipv4Embedding,
+} from "./public-address.js";
+
+export type HostLookup = (
+	host: string,
+) => Promise<ReadonlyArray<LookupAddress>>;
+
+export type PublicProxyRefusalReason =
+	| AddressRefusalReason
+	| "dns-failed"
+	| "unsupported-request";
+
+export type PublicProxyRefusal = {
+	readonly host: string;
+	readonly port: number;
+	readonly reason: PublicProxyRefusalReason;
+	/** The resolved address that was refused, for address refusals. */
+	readonly address?: string;
+	readonly via?: Ipv4Embedding;
+};
+
+export type PublicProxy = {
+	readonly port: number;
+	/** Refusals from the moment of subscribing, each with its named reason. */
+	readonly refusals: Effect.Effect<
+		PubSub.Subscription<PublicProxyRefusal>,
+		never,
+		Scope.Scope
+	>;
+};
+
+// SOCKS5 replies (RFC 1928 section 6).
+const REPLY = {
+	succeeded: 0,
+	notAllowedByRuleset: 2,
+	hostUnreachable: 4,
+	connectionRefused: 5,
+	commandNotSupported: 7,
+} as const;
+
+const reply = (code: number) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
+
+const answer = (client: Socket, code: number) => {
+	if (!client.destroyed) client.end(reply(code), () => client.destroy());
+};
+
+type SocksRequest = {
+	readonly command: number;
+	readonly host: string;
+	readonly port: number;
+	readonly rest: Buffer;
+};
+
+/** "short" until the whole request is in; undefined when it is malformed. */
+const readRequest = (data: Buffer): SocksRequest | "short" | undefined => {
+	if (data.length < 5) return "short";
+	if (data[0] !== 5 || data[2] !== 0) return undefined;
+	const type = data[3];
+	const nameLength = data[4] ?? 0;
+	const end =
+		type === 1 ? 10 : type === 3 ? 7 + nameLength : type === 4 ? 22 : -1;
+	if (end === -1) return undefined;
+	if (data.length < end) return "short";
+	const host =
+		type === 1
+			? [...data.subarray(4, 8)].join(".")
+			: type === 3
+				? data.subarray(5, 5 + nameLength).toString("latin1")
+				: // Compressed, so a refusal names ::1 rather than 0:0:0:0:0:0:0:1.
+					new SocketAddress({
+						address: Array.from({ length: 8 }, (_, index) =>
+							data.readUInt16BE(4 + index * 2).toString(16),
+						).join(":"),
+						family: "ipv6",
+					}).address;
+	return {
+		command: data[1] ?? 0,
+		host,
+		port: data.readUInt16BE(end - 2),
+		rest: data.subarray(end),
+	};
+};
+
+const systemLookup: HostLookup = (host) =>
+	dns.lookup(host, { all: true, order: "verbatim" });
+
+const hostAddresses = () =>
+	Object.values(networkInterfaces()).flatMap((entries) =>
+		(entries ?? []).map((entry) => entry.address),
+	);
+
+/**
+ * Starts a SOCKS5 proxy on 127.0.0.1 that only CONNECTs to public addresses.
+ * Each host name is resolved once and pinned for the proxy's life, and the
+ * proxy connects only to the addresses it checked, so a name cannot answer
+ * public for the check and private for the connection. Closing the scope
+ * closes every connection.
+ */
+export const publicProxy = ({
+	lookup = systemLookup,
+	ownAddresses = hostAddresses,
+}: {
+	readonly lookup?: HostLookup;
+	readonly ownAddresses?: () => ReadonlyArray<string>;
+} = {}): Effect.Effect<PublicProxy, Error, Scope.Scope> =>
+	Effect.gen(function* () {
+		const refusals = yield* Effect.acquireRelease(
+			PubSub.dropping<PublicProxyRefusal>(PAGE_PROXY_MAX_QUEUED_REFUSALS),
+			PubSub.shutdown,
+		);
+		const pins = new Map<string, Promise<ReadonlyArray<LookupAddress>>>();
+
+		const resolve = (host: string): Promise<ReadonlyArray<LookupAddress>> => {
+			const family = isIP(host);
+			if (family !== 0) return Promise.resolve([{ address: host, family }]);
+			const key = host.toLowerCase();
+			const pinned = pins.get(key);
+			if (pinned !== undefined) return pinned;
+			if (pins.size >= PAGE_PROXY_MAX_PINNED_HOSTS) {
+				const [oldest] = pins.keys();
+				if (oldest !== undefined) pins.delete(oldest);
+			}
+			const resolution = Promise.resolve()
+				.then(() => lookup(host))
+				.then((addresses) => {
+					if (addresses.length === 0) throw new Error(`${host} has no address`);
+					return addresses;
+				});
+			pins.set(key, resolution);
+			// A failed lookup is not pinned, so a later request can try again.
+			resolution.catch(() => {
+				if (pins.get(key) === resolution) pins.delete(key);
+			});
+			return resolution;
+		};
+
+		const sockets = new Set<Socket>();
+		const track = (socket: Socket) => {
+			sockets.add(socket);
+			socket.on("close", () => sockets.delete(socket));
+			socket.on("error", () => socket.destroy());
+			return socket;
+		};
+
+		const forward = (
+			client: Socket,
+			request: SocksRequest,
+			addresses: ReadonlyArray<LookupAddress>,
+			early: ReadonlyArray<Buffer>,
+		) => {
+			const [first] = addresses;
+			if (first === undefined) return;
+			client.pause();
+			let connected = false;
+			// Every checked address is tried, so a broken IPv6 route cannot block IPv4.
+			const upstream = track(
+				connect({
+					host: request.host,
+					port: request.port,
+					autoSelectFamily: true,
+					lookup: (_host, options, callback) =>
+						options.all
+							? callback(null, [...addresses])
+							: callback(null, first.address, first.family),
+				}),
+			);
+			upstream.once("connect", () => {
+				connected = true;
+				client.write(reply(REPLY.succeeded));
+				for (const chunk of early) upstream.write(chunk);
+				upstream.pipe(client);
+				client.pipe(upstream);
+			});
+			upstream.once("error", (error) => {
+				if (connected) return;
+				const refused = "code" in error && error.code === "ECONNREFUSED";
+				answer(
+					client,
+					refused ? REPLY.connectionRefused : REPLY.hostUnreachable,
+				);
+			});
+			upstream.on("close", () => {
+				if (connected) client.destroy();
+			});
+			client.on("close", () => upstream.destroy());
+		};
+
+		const handle = (client: Socket, request: SocksRequest) => {
+			const { host, port } = request;
+			const refuse = (
+				code: number,
+				refusal: Omit<PublicProxyRefusal, "host" | "port">,
+			) => {
+				PubSub.publishUnsafe(refusals, { host, port, ...refusal });
+				answer(client, code);
+			};
+			if (request.command !== 1 || port === 0) {
+				return refuse(REPLY.commandNotSupported, {
+					reason: "unsupported-request",
+				});
+			}
+			const early = [request.rest];
+			let earlyBytes = request.rest.length;
+			const holdEarly = (chunk: Buffer) => {
+				earlyBytes += chunk.length;
+				if (earlyBytes > PAGE_PROXY_MAX_EARLY_BYTES) client.destroy();
+				else early.push(chunk);
+			};
+			client.on("data", holdEarly);
+			void resolve(host).then(
+				(addresses) => {
+					client.off("data", holdEarly);
+					if (client.destroyed) return;
+					const own = ownAddresses();
+					for (const { address } of addresses) {
+						const verdict = classifyAddress(address, own);
+						if (verdict.allowed) continue;
+						return refuse(REPLY.notAllowedByRuleset, {
+							reason: verdict.reason,
+							address,
+							...(verdict.via === undefined ? {} : { via: verdict.via }),
+						});
+					}
+					forward(client, request, addresses, early);
+				},
+				() => {
+					client.off("data", holdEarly);
+					refuse(REPLY.hostUnreachable, { reason: "dns-failed" });
+				},
+			);
+		};
+
+		const greetAndRead = (client: Socket) => {
+			track(client);
+			let data = Buffer.alloc(0);
+			let greeted = false;
+			const onData = (chunk: Buffer) => {
+				data = Buffer.concat([data, chunk]);
+				if (!greeted) {
+					const methods = data[1];
+					if (methods === undefined || data.length < 2 + methods) return;
+					// Only "no authentication" is offered; the port is loopback-only.
+					if (data[0] !== 5 || !data.subarray(2, 2 + methods).includes(0)) {
+						client.end(Buffer.from([5, 0xff]));
+						return;
+					}
+					data = data.subarray(2 + methods);
+					greeted = true;
+					client.write(Buffer.from([5, 0]));
+				}
+				const request = readRequest(data);
+				if (request === "short") return;
+				client.off("data", onData);
+				if (request === undefined) answer(client, REPLY.commandNotSupported);
+				else handle(client, request);
+			};
+			client.on("data", onData);
+		};
+
+		const port = yield* Effect.acquireRelease(
+			Effect.callback<
+				{ readonly server: Server; readonly port: number },
+				Error
+			>((resume) => {
+				const server = createServer(greetAndRead);
+				let listening = false;
+				server.on("error", (error) => {
+					if (!listening) resume(Effect.fail(error));
+				});
+				server.listen(0, "127.0.0.1", () => {
+					listening = true;
+					const address = server.address();
+					if (typeof address === "object" && address !== null) {
+						resume(Effect.succeed({ server, port: address.port }));
+						return;
+					}
+					server.close();
+					resume(Effect.fail(new Error("public proxy has no TCP port")));
+				});
+			}),
+			({ server }) =>
+				Effect.callback<void>((resume) => {
+					for (const socket of sockets) socket.destroy();
+					server.close(() => resume(Effect.void));
+				}),
+		).pipe(Effect.map(({ port }) => port));
+
+		return { port, refusals: PubSub.subscribe(refusals) };
+	});

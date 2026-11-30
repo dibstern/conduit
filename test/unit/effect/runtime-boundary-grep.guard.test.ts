@@ -120,6 +120,17 @@ const allowedPlainErrorThrows: readonly AllowedPlainThrow[] = [
 		reason:
 			"native process-table failures never leave the module: reads become unknown, setup falls back to ps with one warning",
 	},
+	{
+		path: "src/lib/domain/daemon/Services/public-address.ts",
+		snippetPattern: /throw new Error\(`bad CIDR /,
+		reason: "module-load invariant on the classifier's constant CIDR tables",
+	},
+	{
+		path: "src/lib/domain/daemon/Services/public-proxy.ts",
+		snippetPattern: /throw new Error\(`\$\{host\} has no address`\)/,
+		reason:
+			"rejects the pinned lookup promise inside the proxy; the request is refused as dns-failed",
+	},
 ];
 
 function tsFiles(dir: string): string[] {
