@@ -5,18 +5,25 @@ import { relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
 const adapter = resolve("src/lib/provider/cursor/sdk-real.ts");
-// Named real-SDK contract references only. Production imports stay in the port.
-const testSdkImportAllowances = {
+// Named real-SDK contract references and spikes only. Production imports stay in the port.
+const sdkImportAllowances = {
 	"stored-login-wire-reference":
 		"test/helpers/cursor-credentials-sdk-reference.mjs",
 	"installed-error-contract":
 		"test/e2e/provider/cursor-errors-real-sdk.test.ts",
+	"html-pages-provider-probe":
+		"scripts/spikes/html-pages-probe/cursor-probe.ts",
 };
-const allowedTests = new Set(
-	Object.entries(testSdkImportAllowances).map(([name, file]) => {
+const allowedFiles = new Set(
+	Object.entries(sdkImportAllowances).map(([name, file]) => {
 		const path = resolve(file);
-		if (!path.startsWith(`${resolve("test")}${sep}`))
-			throw new Error(`Cursor SDK allowance ${name} must be under test/**`);
+		if (
+			!path.startsWith(`${resolve("test")}${sep}`) &&
+			!path.startsWith(`${resolve("scripts/spikes")}${sep}`)
+		)
+			throw new Error(
+				`Cursor SDK allowance ${name} must be under test/** or scripts/spikes/**`,
+			);
 		return path;
 	}),
 );
@@ -31,7 +38,7 @@ function check(directory) {
 		}
 		if (
 			path === adapter ||
-			allowedTests.has(path) ||
+			allowedFiles.has(path) ||
 			!/\.(?:[cm]?[jt]s|svelte)$/.test(entry.name)
 		) {
 			continue;

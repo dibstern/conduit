@@ -1,0 +1,1636 @@
+{
+	"codexVersion": "codex-cli 0.167.1",
+	"model": "gpt-5.4",
+	"toolSpec": {
+		"type": "function",
+		"name": "html_probe",
+		"description": "Render the probe page. Returns the page id as text and a screenshot of the page.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": ["reason"],
+			"additionalProperties": false
+		}
+	},
+	"pngSha256": "137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799",
+	"start": {
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-94c8-7f43-abc7-8c86553602b3",
+					"rootTurnId": "01a20aef-94c8-7f43-abc7-8c86553602b3",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turn": {
+					"id": "01a20aef-94c8-7f43-abc7-8c86553602b3",
+					"rootTurnId": "01a20aef-94c8-7f43-abc7-8c86553602b3",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_2",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803150,
+							"completedAtMs": 1795479803150
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 68
+				}
+			},
+			"emittedAtMs": 1795479803156
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-94ea-7990-86cd-40c4dc6cec2c",
+						"role": "developer",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name, description, and a short path that can be expanded into an absolute path using the skill roots table.\n### Skill roots\n- `r0` = `/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/codex-home/skills/.system`\n### Available skills\n- imagegen: Generate or edit raster images when the task benefits from AI-created bitmap visuals such as photos, illustrations, textures, sprites, mockups, or transparent-background cutouts. Use when Codex should create a brand-new image, transform an existing image, or derive visual variants from references, and the output should be a bitmap asset rather than repo-native code or vector. Do not use when the task is better handled by editing existing SVG/vector/code-native assets, extending an established icon or logo system, or building the visual directly in HTML/CSS/canvas. (file: r0/imagegen/SKILL.md)\n- openai-docs: Use for Codex models/pricing, scheduled tasks, skills, settings, setup, troubleshooting, customization, automations, and sel…<cut 2029 code points, sha256=5f5eab8892271cbba42bee70a594269624499f0110faab87fe2fee6cc8257554>"
+							},
+							{
+								"type": "input_text",
+								"text": "<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-94ea-7990-86cd-40dd8ca228b0",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "<environment_context>\n  <cwd>/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace</cwd>\n  <shell>zsh</shell>\n  <current_date>2026-11-24</current_date>\n  <timezone>Australia/Melbourne</timezone>\n  <filesystem><workspace_roots><root>/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-94f1-72e2-a56b-05b035188ec0",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-94f1-72e2-a56b-05b035188ec0",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_1",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_1"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9508-7003-a9c3-d2a5b3bd6434",
+						"call_id": "call_probe_1",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": true,
+		"toolCallRequest": {
+			"method": "item/tool/call",
+			"id": 0,
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turnId": "01a20aef-94c8-7f43-abc7-8c86553602b3",
+				"callId": "call_probe_1",
+				"namespace": null,
+				"tool": "html_probe",
+				"arguments": {
+					"reason": "probe"
+				}
+			}
+		},
+		"dynamicToolCallItem": {
+			"type": "dynamicToolCall",
+			"id": "call_probe_1",
+			"namespace": null,
+			"tool": "html_probe",
+			"arguments": {
+				"reason": "probe"
+			},
+			"status": "completed",
+			"contentItems": [
+				{
+					"type": "inputText",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "inputImage",
+					"imageUrl": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+				}
+			],
+			"success": true,
+			"durationMs": 2,
+			"startedAtMs": 1795479803138,
+			"completedAtMs": 1795479803141
+		},
+		"echoComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"echoPngFoundAt": ["$.contentItems[1].imageUrl"],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-9508-7003-a9c3-d2a5b3bd6434",
+			"call_id": "call_probe_1",
+			"output": [
+				{
+					"type": "input_text",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "input_image",
+					"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+					"detail": "high"
+				}
+			]
+		},
+		"modelRequestTextComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"modelRequestPngFoundAt": ["request[1].input[5].output[1].image_url"],
+		"warnings": [
+			{
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": ""
+	},
+	"resumeWithoutTools": {
+		"method": "thread/resume",
+		"params": {
+			"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+			"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace",
+			"model": "gpt-5.4"
+		},
+		"accepted": true,
+		"error": null,
+		"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-9555-7a50-bf5b-3d7fd6a0af80",
+					"rootTurnId": "01a20aef-9555-7a50-bf5b-3d7fd6a0af80",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turn": {
+					"id": "01a20aef-9555-7a50-bf5b-3d7fd6a0af80",
+					"rootTurnId": "01a20aef-9555-7a50-bf5b-3d7fd6a0af80",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_4",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803238,
+							"completedAtMs": 1795479803238
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 17
+				}
+			},
+			"emittedAtMs": 1795479803243
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9508-7003-a9c3-d2a5b3bd6434",
+						"call_id": "call_probe_1",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"status": "completed",
+						"id": "msg_2",
+						"role": "assistant",
+						"content": [
+							{
+								"type": "output_text",
+								"text": "Probe done.",
+								"annotations": []
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-955b-7d30-9a98-9a6871d37474",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-955b-7d30-9a98-9a6871d37474",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_3",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_3"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9563-79b3-a5e3-ebcf5d155817",
+						"call_id": "call_probe_3",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": true,
+		"toolCallRequest": {
+			"method": "item/tool/call",
+			"id": 0,
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turnId": "01a20aef-9555-7a50-bf5b-3d7fd6a0af80",
+				"callId": "call_probe_3",
+				"namespace": null,
+				"tool": "html_probe",
+				"arguments": {
+					"reason": "probe"
+				}
+			}
+		},
+		"dynamicToolCallItem": {
+			"type": "dynamicToolCall",
+			"id": "call_probe_3",
+			"namespace": null,
+			"tool": "html_probe",
+			"arguments": {
+				"reason": "probe"
+			},
+			"status": "completed",
+			"contentItems": [
+				{
+					"type": "inputText",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "inputImage",
+					"imageUrl": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+				}
+			],
+			"success": true,
+			"durationMs": 0,
+			"startedAtMs": 1795479803233,
+			"completedAtMs": 1795479803234
+		},
+		"echoComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"echoPngFoundAt": ["$.contentItems[1].imageUrl"],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-9563-79b3-a5e3-ebcf5d155817",
+			"call_id": "call_probe_3",
+			"output": [
+				{
+					"type": "input_text",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "input_image",
+					"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+					"detail": "high"
+				}
+			]
+		},
+		"modelRequestTextComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"modelRequestPngFoundAt": [
+			"request[0].input[5].output[1].image_url",
+			"request[1].input[5].output[1].image_url",
+			"request[1].input[9].output[1].image_url"
+		],
+		"warnings": [
+			{
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": ""
+	},
+	"resumeWithTools": {
+		"method": "thread/resume",
+		"params": {
+			"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+			"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace",
+			"model": "gpt-5.4",
+			"dynamicTools": [
+				{
+					"type": "function",
+					"name": "html_probe",
+					"description": "Render the probe page. Returns the page id as text and a screenshot of the page.",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"reason": {
+								"type": "string"
+							}
+						},
+						"required": ["reason"],
+						"additionalProperties": false
+					}
+				}
+			]
+		},
+		"accepted": true,
+		"error": null,
+		"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-95a0-7871-a8ce-90af0ddae204",
+					"rootTurnId": "01a20aef-95a0-7871-a8ce-90af0ddae204",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turn": {
+					"id": "01a20aef-95a0-7871-a8ce-90af0ddae204",
+					"rootTurnId": "01a20aef-95a0-7871-a8ce-90af0ddae204",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_6",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803313,
+							"completedAtMs": 1795479803313
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 17
+				}
+			},
+			"emittedAtMs": 1795479803318
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9563-79b3-a5e3-ebcf5d155817",
+						"call_id": "call_probe_3",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"status": "completed",
+						"id": "msg_4",
+						"role": "assistant",
+						"content": [
+							{
+								"type": "output_text",
+								"text": "Probe done.",
+								"annotations": []
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-95a6-75d3-9fc0-89b0d2133911",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-95a6-75d3-9fc0-89b0d2133911",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_5",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_5"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-95ae-75c1-ada1-47c16133db1a",
+						"call_id": "call_probe_5",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": true,
+		"toolCallRequest": {
+			"method": "item/tool/call",
+			"id": 0,
+			"params": {
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"turnId": "01a20aef-95a0-7871-a8ce-90af0ddae204",
+				"callId": "call_probe_5",
+				"namespace": null,
+				"tool": "html_probe",
+				"arguments": {
+					"reason": "probe"
+				}
+			}
+		},
+		"dynamicToolCallItem": {
+			"type": "dynamicToolCall",
+			"id": "call_probe_5",
+			"namespace": null,
+			"tool": "html_probe",
+			"arguments": {
+				"reason": "probe"
+			},
+			"status": "completed",
+			"contentItems": [
+				{
+					"type": "inputText",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "inputImage",
+					"imageUrl": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+				}
+			],
+			"success": true,
+			"durationMs": 1,
+			"startedAtMs": 1795479803308,
+			"completedAtMs": 1795479803309
+		},
+		"echoComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"echoPngFoundAt": ["$.contentItems[1].imageUrl"],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-95ae-75c1-ada1-47c16133db1a",
+			"call_id": "call_probe_5",
+			"output": [
+				{
+					"type": "input_text",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "input_image",
+					"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+					"detail": "high"
+				}
+			]
+		},
+		"modelRequestTextComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"modelRequestPngFoundAt": [
+			"request[0].input[5].output[1].image_url",
+			"request[0].input[9].output[1].image_url",
+			"request[1].input[5].output[1].image_url",
+			"request[1].input[9].output[1].image_url",
+			"request[1].input[13].output[1].image_url"
+		],
+		"warnings": [
+			{
+				"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": ""
+	},
+	"forkWithoutTools": {
+		"method": "thread/fork",
+		"params": {
+			"threadId": "01a20aef-947a-7520-93b9-329ac0bf84b0",
+			"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace",
+			"model": "gpt-5.4",
+			"excludeTurns": true
+		},
+		"accepted": true,
+		"error": null,
+		"threadId": "01a20aef-95db-7a70-881c-371b5f094778",
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-95e8-74d3-b415-a210084b667b",
+					"rootTurnId": "01a20aef-95e8-74d3-b415-a210084b667b",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-95db-7a70-881c-371b5f094778",
+				"turn": {
+					"id": "01a20aef-95e8-74d3-b415-a210084b667b",
+					"rootTurnId": "01a20aef-95e8-74d3-b415-a210084b667b",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_8",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803386,
+							"completedAtMs": 1795479803386
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 18
+				}
+			},
+			"emittedAtMs": 1795479803392
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-95ae-75c1-ada1-47c16133db1a",
+						"call_id": "call_probe_5",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"status": "completed",
+						"id": "msg_6",
+						"role": "assistant",
+						"content": [
+							{
+								"type": "output_text",
+								"text": "Probe done.",
+								"annotations": []
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-95ef-71e2-af7d-9fbe7677d4eb",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"html_probe",
+					"web_search"
+				],
+				"probeToolDeclared": true,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-95ef-71e2-af7d-9fbe7677d4eb",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_7",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_7"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-95f7-7241-afef-5182d6b0c14a",
+						"call_id": "call_probe_7",
+						"output": [
+							{
+								"type": "input_text",
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							},
+							{
+								"type": "input_image",
+								"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"detail": "high"
+							}
+						]
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": true,
+		"toolCallRequest": {
+			"method": "item/tool/call",
+			"id": 0,
+			"params": {
+				"threadId": "01a20aef-95db-7a70-881c-371b5f094778",
+				"turnId": "01a20aef-95e8-74d3-b415-a210084b667b",
+				"callId": "call_probe_7",
+				"namespace": null,
+				"tool": "html_probe",
+				"arguments": {
+					"reason": "probe"
+				}
+			}
+		},
+		"dynamicToolCallItem": {
+			"type": "dynamicToolCall",
+			"id": "call_probe_7",
+			"namespace": null,
+			"tool": "html_probe",
+			"arguments": {
+				"reason": "probe"
+			},
+			"status": "completed",
+			"contentItems": [
+				{
+					"type": "inputText",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "inputImage",
+					"imageUrl": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+				}
+			],
+			"success": true,
+			"durationMs": 0,
+			"startedAtMs": 1795479803380,
+			"completedAtMs": 1795479803381
+		},
+		"echoComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"echoPngFoundAt": ["$.contentItems[1].imageUrl"],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-95f7-7241-afef-5182d6b0c14a",
+			"call_id": "call_probe_7",
+			"output": [
+				{
+					"type": "input_text",
+					"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+				},
+				{
+					"type": "input_image",
+					"image_url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+					"detail": "high"
+				}
+			]
+		},
+		"modelRequestTextComparison": {
+			"identical": true,
+			"containsVerbatim": true,
+			"expected": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			},
+			"actual": {
+				"codePoints": 6058,
+				"utf16Units": 6426,
+				"utf8Bytes": 8569,
+				"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+			}
+		},
+		"modelRequestPngFoundAt": [
+			"request[0].input[5].output[1].image_url",
+			"request[0].input[9].output[1].image_url",
+			"request[0].input[13].output[1].image_url",
+			"request[1].input[5].output[1].image_url",
+			"request[1].input[9].output[1].image_url",
+			"request[1].input[13].output[1].image_url",
+			"request[1].input[17].output[1].image_url"
+		],
+		"warnings": [
+			{
+				"threadId": "01a20aef-95db-7a70-881c-371b5f094778",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": ""
+	},
+	"startWithoutTools": {
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-9628-7b01-bcab-8cafee9aaf2d",
+					"rootTurnId": "01a20aef-9628-7b01-bcab-8cafee9aaf2d",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+				"turn": {
+					"id": "01a20aef-9628-7b01-bcab-8cafee9aaf2d",
+					"rootTurnId": "01a20aef-9628-7b01-bcab-8cafee9aaf2d",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_10",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803449,
+							"completedAtMs": 1795479803449
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 18
+				}
+			},
+			"emittedAtMs": 1795479803452
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-962d-78c2-b8c6-acd8ad52cfc7",
+						"role": "developer",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "<skills_instructions>\n## Skills\nA skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name, description, and a short path that can be expanded into an absolute path using the skill roots table.\n### Skill roots\n- `r0` = `/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/codex-home/skills/.system`\n### Available skills\n- imagegen: Generate or edit raster images when the task benefits from AI-created bitmap visuals such as photos, illustrations, textures, sprites, mockups, or transparent-background cutouts. Use when Codex should create a brand-new image, transform an existing image, or derive visual variants from references, and the output should be a bitmap asset rather than repo-native code or vector. Do not use when the task is better handled by editing existing SVG/vector/code-native assets, extending an established icon or logo system, or building the visual directly in HTML/CSS/canvas. (file: r0/imagegen/SKILL.md)\n- openai-docs: Use for Codex models/pricing, scheduled tasks, skills, settings, setup, troubleshooting, customization, automations, and sel…<cut 2029 code points, sha256=5f5eab8892271cbba42bee70a594269624499f0110faab87fe2fee6cc8257554>"
+							},
+							{
+								"type": "input_text",
+								"text": "<permissions instructions>\nFilesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The sandbox only permits reading files. Network access is restricted.\nApproval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.\n</permissions instructions>"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-962d-78c2-b8c6-ace12d3e5528",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "<environment_context>\n  <cwd>/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace</cwd>\n  <shell>zsh</shell>\n  <current_date>2026-11-24</current_date>\n  <timezone>Australia/Melbourne</timezone>\n  <filesystem><workspace_roots><root>/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace</root></workspace_roots><permission_profile type=\"managed\"><file_system type=\"restricted\"><entry access=\"read\"><special>:root</special></entry></file_system></permission_profile></filesystem>\n</environment_context>"
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-9630-7f62-924f-595a3289e1fd",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-9630-7f62-924f-595a3289e1fd",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_9",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_9"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9636-7200-a0da-5d885fbb86b0",
+						"call_id": "call_probe_9",
+						"output": "unsupported call: html_probe"
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": false,
+		"echoComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"echoPngFoundAt": [],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-9636-7200-a0da-5d885fbb86b0",
+			"call_id": "call_probe_9",
+			"output": "unsupported call: html_probe"
+		},
+		"modelRequestTextComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"modelRequestPngFoundAt": [],
+		"warnings": [
+			{
+				"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": "\u001b[2m2026-11-24T00:23:23.445924Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_core::tools::router\u001b[0m\u001b[2m:\u001b[0m \u001b[3merror\u001b[0m\u001b[2m=\u001b[0munsupported call: html_probe\n"
+	},
+	"resumeAddsTools": {
+		"method": "thread/resume",
+		"params": {
+			"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+			"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace",
+			"model": "gpt-5.4",
+			"dynamicTools": [
+				{
+					"type": "function",
+					"name": "html_probe",
+					"description": "Render the probe page. Returns the page id as text and a screenshot of the page.",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"reason": {
+								"type": "string"
+							}
+						},
+						"required": ["reason"],
+						"additionalProperties": false
+					}
+				}
+			]
+		},
+		"accepted": true,
+		"error": null,
+		"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-966c-7d40-bc6f-ed3deb9a8e8d",
+					"rootTurnId": "01a20aef-966c-7d40-bc6f-ed3deb9a8e8d",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+				"turn": {
+					"id": "01a20aef-966c-7d40-bc6f-ed3deb9a8e8d",
+					"rootTurnId": "01a20aef-966c-7d40-bc6f-ed3deb9a8e8d",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_12",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803512,
+							"completedAtMs": 1795479803512
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 12
+				}
+			},
+			"emittedAtMs": 1795479803516
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9636-7200-a0da-5d885fbb86b0",
+						"call_id": "call_probe_9",
+						"output": "unsupported call: html_probe"
+					},
+					{
+						"type": "message",
+						"status": "completed",
+						"id": "msg_10",
+						"role": "assistant",
+						"content": [
+							{
+								"type": "output_text",
+								"text": "Probe done.",
+								"annotations": []
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-9671-76b3-9946-0aeef9c3725d",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-9671-76b3-9946-0aeef9c3725d",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_11",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_11"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9675-7632-9a7e-a95fe441d412",
+						"call_id": "call_probe_11",
+						"output": "unsupported call: html_probe"
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": false,
+		"echoComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"echoPngFoundAt": [],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-9675-7632-9a7e-a95fe441d412",
+			"call_id": "call_probe_11",
+			"output": "unsupported call: html_probe"
+		},
+		"modelRequestTextComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"modelRequestPngFoundAt": [],
+		"warnings": [
+			{
+				"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": "\u001b[2m2026-11-24T00:23:23.509553Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_core::tools::router\u001b[0m\u001b[2m:\u001b[0m \u001b[3merror\u001b[0m\u001b[2m=\u001b[0munsupported call: html_probe\n"
+	},
+	"forkAddsTools": {
+		"method": "thread/fork",
+		"params": {
+			"threadId": "01a20aef-961f-7d21-a78b-b81c2ef46221",
+			"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-codex-HBZK6S/workspace",
+			"model": "gpt-5.4",
+			"excludeTurns": true,
+			"dynamicTools": [
+				{
+					"type": "function",
+					"name": "html_probe",
+					"description": "Render the probe page. Returns the page id as text and a screenshot of the page.",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"reason": {
+								"type": "string"
+							}
+						},
+						"required": ["reason"],
+						"additionalProperties": false
+					}
+				}
+			]
+		},
+		"accepted": true,
+		"error": null,
+		"threadId": "01a20aef-969b-7fd0-911b-cd60f1b8a712",
+		"turnStartResponse": {
+			"id": 3,
+			"result": {
+				"turn": {
+					"id": "01a20aef-96a7-73d0-81c2-1db24bff2c95",
+					"rootTurnId": "01a20aef-96a7-73d0-81c2-1db24bff2c95",
+					"items": [],
+					"itemsView": "notLoaded",
+					"status": "inProgress",
+					"error": null,
+					"startedAt": null,
+					"completedAt": null,
+					"durationMs": null
+				}
+			}
+		},
+		"turnCompleted": {
+			"method": "turn/completed",
+			"params": {
+				"threadId": "01a20aef-969b-7fd0-911b-cd60f1b8a712",
+				"turn": {
+					"id": "01a20aef-96a7-73d0-81c2-1db24bff2c95",
+					"rootTurnId": "01a20aef-96a7-73d0-81c2-1db24bff2c95",
+					"items": [
+						{
+							"type": "agentMessage",
+							"id": "msg_14",
+							"text": "Probe done.",
+							"phase": null,
+							"memoryCitation": null,
+							"delivery": null,
+							"questions": null,
+							"startedAtMs": 1795479803573,
+							"completedAtMs": 1795479803573
+						}
+					],
+					"itemsView": "summary",
+					"status": "completed",
+					"error": null,
+					"startedAt": 1795479803,
+					"completedAt": 1795479803,
+					"durationMs": 14
+				}
+			},
+			"emittedAtMs": 1795479803576
+		},
+		"modelRequests": [
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-9675-7632-9a7e-a95fe441d412",
+						"call_id": "call_probe_11",
+						"output": "unsupported call: html_probe"
+					},
+					{
+						"type": "message",
+						"status": "completed",
+						"id": "msg_12",
+						"role": "assistant",
+						"content": [
+							{
+								"type": "output_text",
+								"text": "Probe done.",
+								"annotations": []
+							}
+						]
+					},
+					{
+						"type": "message",
+						"id": "msg_01a20aef-96ac-7b61-b661-d8265feefb72",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					}
+				]
+			},
+			{
+				"toolNames": [
+					"exec_command",
+					"write_stdin",
+					"request_user_input",
+					"view_image",
+					"multi_agent_v1",
+					"get_goal",
+					"create_goal",
+					"update_goal",
+					"web_search"
+				],
+				"probeToolDeclared": false,
+				"inputTail": [
+					{
+						"type": "message",
+						"id": "msg_01a20aef-96ac-7b61-b661-d8265feefb72",
+						"role": "user",
+						"content": [
+							{
+								"type": "input_text",
+								"text": "Call html_probe once, then say done."
+							}
+						]
+					},
+					{
+						"type": "function_call",
+						"id": "fc_probe_13",
+						"name": "html_probe",
+						"arguments": "{\"reason\":\"probe\"}",
+						"call_id": "call_probe_13"
+					},
+					{
+						"type": "function_call_output",
+						"id": "fco_01a20aef-96b2-7262-98ac-425bf985d36a",
+						"call_id": "call_probe_13",
+						"output": "unsupported call: html_probe"
+					}
+				]
+			}
+		],
+		"toolCallRoutedToClient": false,
+		"echoComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"echoPngFoundAt": [],
+		"functionCallOutput": {
+			"type": "function_call_output",
+			"id": "fco_01a20aef-96b2-7262-98ac-425bf985d36a",
+			"call_id": "call_probe_13",
+			"output": "unsupported call: html_probe"
+		},
+		"modelRequestTextComparison": {
+			"identical": false,
+			"echoType": "undefined"
+		},
+		"modelRequestPngFoundAt": [],
+		"warnings": [
+			{
+				"threadId": "01a20aef-969b-7fd0-911b-cd60f1b8a712",
+				"message": "Model metadata for `gpt-5.4` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+			}
+		],
+		"stderr": "\u001b[2m2026-11-24T00:23:23.569862Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_core::tools::router\u001b[0m\u001b[2m:\u001b[0m \u001b[3merror\u001b[0m\u001b[2m=\u001b[0munsupported call: html_probe\n"
+	}
+}

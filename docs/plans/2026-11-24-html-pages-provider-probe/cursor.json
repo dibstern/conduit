@@ -1,0 +1,650 @@
+{
+	"summary": {
+		"executions": 1,
+		"deltaEchoes": [
+			{
+				"path": "$[0].toolCall.result.value.content[0].text.text",
+				"identical": true,
+				"containsVerbatim": true,
+				"expected": {
+					"codePoints": 6058,
+					"utf16Units": 6426,
+					"utf8Bytes": 8569,
+					"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+				},
+				"actual": {
+					"codePoints": 6058,
+					"utf16Units": 6426,
+					"utf8Bytes": 8569,
+					"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+				}
+			}
+		],
+		"deltaPngFoundAt": ["$[0].toolCall.result.value.content[1].image.data"],
+		"streamEchoes": [
+			{
+				"path": "$[1].result.value.content[0].text.text",
+				"identical": true,
+				"containsVerbatim": true,
+				"expected": {
+					"codePoints": 6058,
+					"utf16Units": 6426,
+					"utf8Bytes": 8569,
+					"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+				},
+				"actual": {
+					"codePoints": 6058,
+					"utf16Units": 6426,
+					"utf8Bytes": 8569,
+					"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+				}
+			}
+		],
+		"streamPngFoundAt": ["$[1].result.value.content[1].image.data"],
+		"streamTruncated": [null, null],
+		"deltaText": "I'll look up the html_probe tool schema, call it once, and reply with only the text from the screenshot.QUOKKA-7391",
+		"answerHasCodeWord": true,
+		"updateTypes": {
+			"thinking-delta": 24,
+			"token-delta": 45,
+			"thinking-completed": 3,
+			"text-delta": 30,
+			"tool-requests-listed": 2,
+			"tool-call-started": 1,
+			"tool-call-completed": 1,
+			"step-completed": 1,
+			"turn-ended": 1
+		}
+	},
+	"model": {
+		"id": "grok-4.7"
+	},
+	"pngSha256": "137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799",
+	"runResult": {
+		"id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+		"requestId": "cf0a7346-54bd-4793-9874-e9e2096567f6",
+		"status": "finished",
+		"result": "QUOKKA-7391",
+		"model": {
+			"id": "grok-4.7"
+		},
+		"durationMs": 10977,
+		"usage": {
+			"inputTokens": 31630,
+			"outputTokens": 659,
+			"cacheReadTokens": 15744,
+			"cacheWriteTokens": 0,
+			"totalTokens": 32289,
+			"reasoningTokens": 548
+		}
+	},
+	"executions": [
+		{
+			"args": {
+				"reason": "Render the probe page once and read the screenshot text."
+			},
+			"context": {
+				"toolCallId": "call-9d3f812c-66ec-4c49-bd4e-10bc971725df-1\nfc_b4b00bbc-5b6d-9bc9-8ba4-ba425434e952_0",
+				"sessionId": "agent-47341e24-af56-4609-9641-4afe85955ddd"
+			}
+		}
+	],
+	"toolUpdates": [
+		{
+			"type": "tool-call-started",
+			"callId": "call-9d3f812c-66ec-4c49-bd4e-10bc971725df-1\nfc_b4b00bbc-5b6d-9bc9-8ba4-ba425434e952_0",
+			"toolCall": {
+				"type": "mcp",
+				"args": {
+					"providerIdentifier": "custom-user-tools",
+					"toolName": "html_probe",
+					"args": {
+						"reason": "Render the probe page once and read the screenshot text."
+					}
+				}
+			},
+			"modelCallId": "cf0a7346-54bd-4793-9874-e9e2096567f6-1-gu2j"
+		},
+		{
+			"type": "tool-call-completed",
+			"callId": "call-9d3f812c-66ec-4c49-bd4e-10bc971725df-1\nfc_b4b00bbc-5b6d-9bc9-8ba4-ba425434e952_0",
+			"toolCall": {
+				"type": "mcp",
+				"args": {
+					"providerIdentifier": "custom-user-tools",
+					"toolName": "html_probe",
+					"args": {
+						"reason": "Render the probe page once and read the screenshot text."
+					}
+				},
+				"result": {
+					"status": "success",
+					"value": {
+						"content": [
+							{
+								"text": {
+									"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+								}
+							},
+							{
+								"image": {
+									"data": "<bytes 8250, sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+									"mimeType": "image/png"
+								}
+							}
+						],
+						"isError": false
+					}
+				}
+			},
+			"modelCallId": "cf0a7346-54bd-4793-9874-e9e2096567f6-1-gu2j"
+		}
+	],
+	"streamToolCalls": [
+		{
+			"type": "tool_call",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"call_id": "call-9d3f812c-66ec-4c49-bd4e-10bc971725df-1\nfc_b4b00bbc-5b6d-9bc9-8ba4-ba425434e952_0",
+			"name": "mcp",
+			"status": "running",
+			"args": {
+				"providerIdentifier": "custom-user-tools",
+				"toolName": "html_probe",
+				"args": {
+					"reason": "Render the probe page once and read the screenshot text."
+				}
+			}
+		},
+		{
+			"type": "tool_call",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"call_id": "call-9d3f812c-66ec-4c49-bd4e-10bc971725df-1\nfc_b4b00bbc-5b6d-9bc9-8ba4-ba425434e952_0",
+			"name": "mcp",
+			"status": "completed",
+			"args": {
+				"providerIdentifier": "custom-user-tools",
+				"toolName": "html_probe",
+				"args": {
+					"reason": "Render the probe page once and read the screenshot text."
+				}
+			},
+			"result": {
+				"status": "success",
+				"value": {
+					"content": [
+						{
+							"text": {
+								"text": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+							}
+						},
+						{
+							"image": {
+								"data": "<bytes 8250, sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+								"mimeType": "image/png"
+							}
+						}
+					],
+					"isError": false
+				}
+			}
+		}
+	],
+	"streamAssistant": [
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "I'll"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " look"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " up"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " the"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " html"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "_"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "probe"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " tool"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " schema"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": ","
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " call"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " it"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " once"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": ","
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " and"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " reply"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " with"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " only"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " the"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " text"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " from"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " the"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": " screenshot"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "."
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "QU"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "OK"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "KA"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "-"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "739"
+					}
+				]
+			}
+		},
+		{
+			"type": "assistant",
+			"agent_id": "agent-47341e24-af56-4609-9641-4afe85955ddd",
+			"run_id": "run-58204ef8-f2ac-466c-9e92-4fde9204519a",
+			"message": {
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "1"
+					}
+				]
+			}
+		}
+	],
+	"normalizedAfterRun": "The PNG arrived as a Uint8Array, which JSON.stringify wrote as an index object, so the first write missed it. Bytes rebuilt and the PNG paths recomputed with fixture.findPng; no new model call.",
+	"earlierAttempt": {
+		"summary": {
+			"executions": 0,
+			"deltaEchoes": [],
+			"deltaPngFoundAt": [],
+			"streamEchoes": [],
+			"streamPngFoundAt": [],
+			"streamTruncated": [],
+			"deltaText": "",
+			"answerHasCodeWord": false,
+			"updateTypes": {}
+		},
+		"model": {
+			"id": "claude-haiku-5-5"
+		},
+		"pngSha256": "137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799",
+		"runResult": {
+			"id": "run-3c857bc3-908d-4071-8f3d-35a96dbd3b72",
+			"requestId": "610b4fdb-72ab-41e4-9b31-8f7a57f877d9",
+			"status": "error",
+			"error": {
+				"message": "Claude Haiku 5.5 is not included in your weekly usage Buy credits or switch to a Grok model to continue."
+			},
+			"model": {
+				"id": "claude-haiku-5-5"
+			},
+			"durationMs": 3995
+		},
+		"executions": [],
+		"toolUpdates": [],
+		"streamToolCalls": [],
+		"streamAssistant": []
+	}
+}

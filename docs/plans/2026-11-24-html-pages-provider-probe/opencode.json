@@ -1,0 +1,296 @@
+{
+	"opencodeVersion": "1.19.5",
+	"config": {
+		"snapshot": false,
+		"plugin": [
+			"file://<repo>/scripts/spikes/html-pages-probe/opencode-probe-plugin.ts"
+		],
+		"model": "probe/main",
+		"small_model": "probe/auxiliary",
+		"enabled_providers": ["probe"],
+		"agent": {
+			"build": {
+				"model": "probe/main"
+			},
+			"plan": {
+				"model": "probe/main"
+			},
+			"general": {
+				"model": "probe/main"
+			},
+			"explore": {
+				"model": "probe/main"
+			},
+			"title": {
+				"model": "probe/auxiliary",
+				"description": "title"
+			},
+			"summary": {
+				"model": "probe/auxiliary",
+				"description": "summary"
+			},
+			"compaction": {
+				"model": "probe/auxiliary",
+				"description": "compaction"
+			}
+		},
+		"provider": "loopback"
+	},
+	"pngSha256": "137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799",
+	"promptResponse": {
+		"info": {
+			"parentID": "msg_20ae6efd1001mLaFgL6J75YYeT",
+			"role": "assistant",
+			"mode": "build",
+			"agent": "build",
+			"path": {
+				"cwd": "/private/var/folders/w8/dy5dn1nx2pl4xn0hhtlj4ybh0000gn/T/html-probe-opencode-fiDIEZ/workspace",
+				"root": "/"
+			},
+			"cost": 0,
+			"tokens": {
+				"total": 2,
+				"input": 1,
+				"output": 1,
+				"reasoning": 0,
+				"cache": {
+					"write": 0,
+					"read": 0
+				}
+			},
+			"modelID": "main",
+			"providerID": "probe",
+			"time": {
+				"created": 1795479237118,
+				"completed": 1795479237135
+			},
+			"finish": "stop",
+			"id": "msg_20ae6f1fe0018V1C1yK2TusO0z",
+			"sessionID": "ses_df5191049ffea5Zr7OavQm04OT"
+		},
+		"parts": [
+			{
+				"type": "step-start",
+				"id": "prt_20ae6f20d001Fr6mpmcFI96lOl",
+				"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+				"messageID": "msg_20ae6f1fe0018V1C1yK2TusO0z"
+			},
+			{
+				"type": "text",
+				"text": "Probe done.",
+				"time": {
+					"start": 1795479237133,
+					"end": 1795479237134
+				},
+				"id": "prt_20ae6f20d0021yuAugN5f2ck0v",
+				"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+				"messageID": "msg_20ae6f1fe0018V1C1yK2TusO0z"
+			},
+			{
+				"reason": "stop",
+				"type": "step-finish",
+				"tokens": {
+					"total": 2,
+					"input": 1,
+					"output": 1,
+					"reasoning": 0,
+					"cache": {
+						"write": 0,
+						"read": 0
+					}
+				},
+				"cost": 0,
+				"id": "prt_20ae6f20f001HmZLxtuAG0H9xa",
+				"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+				"messageID": "msg_20ae6f1fe0018V1C1yK2TusO0z"
+			}
+		]
+	},
+	"storedToolPart": {
+		"id": "prt_20ae6f1e20016Be4hw1ysZJA5l",
+		"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+		"messageID": "msg_20ae6f077001jxEvmCFTVWdGkz",
+		"type": "tool",
+		"callID": "call_probe_1",
+		"tool": "html_probe",
+		"state": {
+			"status": "completed",
+			"input": {
+				"reason": "probe"
+			},
+			"output": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>",
+			"title": "html probe",
+			"metadata": {
+				"pageId": "pg_probe_7f3a2c",
+				"truncated": false
+			},
+			"time": {
+				"start": 1795479237092,
+				"end": 1795479237110
+			},
+			"attachments": [
+				{
+					"id": "prt_20ae6f1e4001vij6CGbzqNqW1m",
+					"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+					"messageID": "msg_20ae6f077001jxEvmCFTVWdGkz",
+					"type": "file",
+					"mime": "image/png",
+					"filename": "codeword.png",
+					"url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+				}
+			]
+		}
+	},
+	"storedEchoComparison": {
+		"identical": true,
+		"containsVerbatim": true,
+		"expected": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		},
+		"actual": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		}
+	},
+	"storedPngFoundAt": ["$.attachments[0].url"],
+	"liveToolPart": {
+		"type": "tool",
+		"tool": "html_probe",
+		"callID": "call_probe_1",
+		"state": {
+			"status": "completed",
+			"input": {
+				"reason": "probe"
+			},
+			"output": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>",
+			"metadata": {
+				"pageId": "pg_probe_7f3a2c",
+				"truncated": false
+			},
+			"title": "html probe",
+			"time": {
+				"start": 1795479237092,
+				"end": 1795479237110
+			},
+			"attachments": [
+				{
+					"type": "file",
+					"mime": "image/png",
+					"url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>",
+					"filename": "codeword.png",
+					"id": "prt_20ae6f1e4001vij6CGbzqNqW1m",
+					"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+					"messageID": "msg_20ae6f077001jxEvmCFTVWdGkz"
+				}
+			]
+		},
+		"id": "prt_20ae6f1e20016Be4hw1ysZJA5l",
+		"sessionID": "ses_df5191049ffea5Zr7OavQm04OT",
+		"messageID": "msg_20ae6f077001jxEvmCFTVWdGkz"
+	},
+	"liveEchoComparison": {
+		"identical": true,
+		"containsVerbatim": true,
+		"expected": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		},
+		"actual": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		}
+	},
+	"livePngFoundAt": ["$.attachments[0].url"],
+	"modelRequests": [
+		{
+			"model": "auxiliary",
+			"toolNames": null,
+			"messageRoles": ["system", "user", "user"]
+		},
+		{
+			"model": "main",
+			"toolNames": [
+				"bash",
+				"edit",
+				"glob",
+				"grep",
+				"html_probe",
+				"question",
+				"read",
+				"skill",
+				"task",
+				"todowrite",
+				"webfetch",
+				"write"
+			],
+			"messageRoles": ["system", "user"]
+		},
+		{
+			"model": "main",
+			"toolNames": [
+				"bash",
+				"edit",
+				"glob",
+				"grep",
+				"html_probe",
+				"question",
+				"read",
+				"skill",
+				"task",
+				"todowrite",
+				"webfetch",
+				"write"
+			],
+			"messageRoles": ["system", "user", "assistant", "tool", "user"]
+		}
+	],
+	"followUpMessagesFromToolOn": [
+		{
+			"role": "tool",
+			"tool_call_id": "call_probe_1",
+			"content": "<PROBE_TEXT sha256=25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef>"
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "Attached media from tool result:"
+				},
+				{
+					"type": "image_url",
+					"image_url": {
+						"url": "data:image/png;base64,<base64 11000 chars, decoded sha256=137cba19667c730a9047d5b0d4bcfa74e74789127a9014ab62f13a8f19618799>"
+					}
+				}
+			]
+		}
+	],
+	"followUpTextComparison": {
+		"identical": true,
+		"containsVerbatim": true,
+		"expected": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		},
+		"actual": {
+			"codePoints": 6058,
+			"utf16Units": 6426,
+			"utf8Bytes": 8569,
+			"sha256": "25f83e0d6b1d2860550a587a9b63695f96da89c89facdbb1618071016f9593ef"
+		}
+	},
+	"followUpPngFoundAt": ["$[4].content[1].image_url.url"],
+	"stderr": ""
+}
