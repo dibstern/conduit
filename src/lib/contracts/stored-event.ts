@@ -8,6 +8,12 @@ import {
 	handoffDeliveryFields,
 } from "./limit-recovery.js";
 import {
+	PageId,
+	PagePreviewedPayloadSchema,
+	PagePublishedPayloadSchema,
+	PreviewId,
+} from "./page.js";
+import {
 	SessionSetupFinishedPayloadSchema,
 	SessionSetupOutputPayloadSchema,
 	SessionSetupStartedPayloadSchema,
@@ -694,6 +700,10 @@ export const CanonicalEvents = {
 			),
 			/** Final tool input when the provider streamed args after tool.started. */
 			input: Schema.optionalKey(CanonicalToolInputSchema),
+			/** html_render's page id, parsed from its result once, at entry. */
+			pageId: Schema.optionalKey(PageId),
+			/** html_preview's preview id, parsed from its result once, at entry. */
+			previewId: Schema.optionalKey(PreviewId),
 		}).pipe(
 			Schema.middlewareDecoding((effect) =>
 				Effect.map(
@@ -1470,6 +1480,10 @@ export const CanonicalEvents = {
 			answers: Schema.Record(Schema.String, Schema.Unknown),
 		}),
 	),
+	/** html_render stored a page; its card shows where the tool call naming its page id sits. */
+	"page.published": live(PagePublishedPayloadSchema),
+	/** html_preview checked a page; its tool row reads the screenshots and report from here. */
+	"page.previewed": live(PagePreviewedPayloadSchema),
 } as const;
 
 export type CanonicalEventType = keyof typeof CanonicalEvents;

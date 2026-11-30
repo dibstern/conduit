@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { Deferred, Effect } from "effect";
 import { BUILD_ID } from "../../build-id.js";
+import type { PageToolName, PageToolReply } from "../../contracts/page.js";
 import { attachmentFromDataUrl } from "../../persistence/attachment-store.js";
 import { isRecord } from "../../utils.js";
 import type { CursorBackendUrl } from "../cursor/cursor-credential.js";
@@ -56,10 +57,11 @@ export interface RunnerWireCodec {
 }
 
 /**
+ * 7: the runner forwards conduit tool calls to the daemon over one generic request/reply pair.
  * 6: the host stamps `querySeq` on every frame and its hello (CONTRACT 6.1, 9), and keys
  * every send by its Send Token (4.9, 4.11).
  */
-export const RUNNER_PROTOCOL_VERSION = 6;
+export const RUNNER_PROTOCOL_VERSION = 7;
 
 export const runnerBuildId = (): string =>
 	process.env["NODE_ENV"] === "test"
@@ -184,6 +186,12 @@ type RunnerReply =
 			readonly failure?: SessionFailure;
 	  }
 	| {
+			readonly type: "conduit-tool-call-reply";
+			readonly requestId: string;
+			readonly result: PageToolReply;
+			readonly failure?: SessionFailure;
+	  }
+	| {
 			readonly type: "upgrade-reply";
 			readonly requestId: string;
 			readonly result: boolean;
@@ -228,6 +236,14 @@ export type RunnerMessage = { readonly querySeq?: number } & (
 			readonly type: "server-mark";
 			readonly requestId: string;
 			readonly input: ServerMarkInput;
+	  }
+	| {
+			/** The call runs for the connection's session, like thread-read. */
+			readonly type: "conduit-tool-call";
+			readonly requestId: string;
+			readonly toolName: PageToolName;
+			/** The provider's arguments as given; the daemon decodes them with the tool's schema. */
+			readonly arguments: unknown;
 	  }
 	| { readonly type: "upgrade-state"; readonly state: RunnerUpgradeState }
 	| {

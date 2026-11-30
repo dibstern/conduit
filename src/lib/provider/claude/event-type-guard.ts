@@ -321,6 +321,14 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		produced: false,
 		reason: "Run Ledger evidence: the direct send's marker, an OpenCode write",
 	},
+	"page.published": {
+		produced: false,
+		reason: "Recorded by the daemon's Page Tool service, never by an adapter",
+	},
+	"page.previewed": {
+		produced: false,
+		reason: "Recorded by the daemon's Page Tool service, never by an adapter",
+	},
 } as const satisfies Record<
 	LiveEventType,
 	| { readonly produced: true }

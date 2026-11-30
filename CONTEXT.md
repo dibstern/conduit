@@ -427,6 +427,47 @@ reports its task live. It owns no lifecycle and records no file writes: Run
 state and busy belong to the Run Ledger, and file restore never reads it.
 _Avoid_: Execution Span, Tool Span, a separate span table.
 
+## Page Tool
+
+A **Page Tool** is one of the two conduit tools every session gets on every
+provider: `html_preview` checks a page and returns screenshots, and
+`html_render` publishes it. One daemon-side Page Tool service owns both tools'
+behaviour. Provider adapters and runners only declare the tools, forward each
+call with its session and arguments, and return the service's result in their
+provider's shape. A tool call names its page by a typed page id or preview id,
+parsed from the result once, at entry; nothing downstream reads result text.
+_Avoid_: MCP tool, render tool, a page tool's logic inside an adapter.
+
+## Published Page
+
+A **Published Page** is a page `html_render` stored: the HTML blob, its
+title, the height table and its Page Check report, recorded by one
+`page.published` event and owned by nothing else. Its page id hashes the
+prepared page and title, so publishing the same page again records nothing new.
+The page is immutable; a changed page is a new Published Page with a new card.
+Its card sits where the tool call naming its page id sits in the transcript.
+_Avoid_: render, artifact, correlating a page by provider tool call id or Run.
+
+## Page Check
+
+A **Page Check** is the report conduit returns with every page tool call: the
+prepare step's missing images and forbidden layout units, then one page load
+per theme with its console output, uncaught errors, failed and blocked
+requests, overflow, tiny text, low contrast, blank canvases, empty SVGs, failed
+fonts and settle timings. Every list keeps its first entries and counts the
+rest as dropped.
+_Avoid_: lint, validation, self-check.
+
+## Page Browser
+
+The **Page Browser** is the daemon's shared headless Chromium. Its one
+operation runs a job in a fresh isolated browser context with a given viewport
+and colour scheme, under the daemon's network policy and process sandbox.
+Install, launch, idle shutdown, crash recovery, orphan cleanup, concurrency,
+cancellation and the network proxy hide behind it. It knows nothing about
+pages, fonts, themes or tools.
+_Avoid_: Playwright, Preview Gate, a browser per tool call.
+
 ## Folder Timeline
 
 The **Folder Timeline** owns the Folder Snapshots of one real folder path,

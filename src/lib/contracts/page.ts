@@ -1,0 +1,215 @@
+import { Effect, Schema } from "effect";
+import {
+	PAGE_DESKTOP_COLUMN_PX,
+	PAGE_HTML_MAX_CHARS,
+	PAGE_MAX_WIDTH_PX,
+	PAGE_PREVIEW_MIN_WIDTH_PX,
+	PAGE_REPORT_MAX_LIST_ENTRIES,
+	PAGE_TITLE_MAX_CHARS,
+} from "./page-constants.js";
+
+const Sha256Hex = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Hash of the prepared page and its title: publishing a page twice converges on one record. */
+export const PageId = Sha256Hex.pipe(Schema.brand("PageId"));
+export type PageId = typeof PageId.Type;
+
+/** Hash of the prepared page plus the preview's width and appearance. */
+export const PreviewId = Sha256Hex.pipe(Schema.brand("PreviewId"));
+export type PreviewId = typeof PreviewId.Type;
+
+/**
+ * A stored page or screenshot blob. Its attachmentHash key is what the
+ * attachment-use triggers index, so the blob lives as long as an event names it.
+ */
+const pageRef = Schema.Struct({
+	attachmentHash: Sha256Hex,
+	mime: Schema.Literals(["text/html", "image/png"]),
+}).pipe(Schema.brand("PageRef"));
+
+export type PageRef = typeof pageRef.Type;
+
+// Expose decoding/encoding, without the branded constructor's make API.
+export const PageRefSchema: Schema.ConstraintCodec<
+	PageRef,
+	{ readonly attachmentHash: string; readonly mime: "text/html" | "image/png" }
+> = pageRef;
+
+/** The conduit tools every provider declares under these canonical names. */
+export const PageToolName = Schema.Literals(["html_preview", "html_render"]);
+export type PageToolName = typeof PageToolName.Type;
+
+/** What html_preview renders: one theme or both. */
+export const PageAppearance = Schema.Literals(["light", "dark", "both"]);
+export type PageAppearance = typeof PageAppearance.Type;
+
+const PageHtml = Schema.String.check(Schema.isMaxLength(PAGE_HTML_MAX_CHARS));
+const PageTitle = Schema.String.check(
+	Schema.isMinLength(1),
+	Schema.isMaxLength(PAGE_TITLE_MAX_CHARS),
+);
+const PreviewWidth = Schema.Int.check(
+	Schema.isBetween({
+		minimum: PAGE_PREVIEW_MIN_WIDTH_PX,
+		maximum: PAGE_MAX_WIDTH_PX,
+	}),
+);
+
+export const HtmlPreviewArgsSchema = Schema.Struct({
+	html: PageHtml,
+	width: PreviewWidth.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed(PAGE_DESKTOP_COLUMN_PX)),
+	),
+	appearance: PageAppearance.pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed("both")),
+	),
+});
+export type HtmlPreviewArgs = typeof HtmlPreviewArgsSchema.Type;
+
+/** There is no height argument: the daemon measures the page. */
+export const HtmlRenderArgsSchema = Schema.Struct({
+	html: PageHtml,
+	title: PageTitle,
+});
+export type HtmlRenderArgs = typeof HtmlRenderArgsSchema.Type;
+
+/** Provider-neutral result content; each adapter converts it to its provider's shape. */
+export const PageToolContentSchema = Schema.Union([
+	Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+	Schema.Struct({
+		type: Schema.Literal("image"),
+		mimeType: Schema.Literal("image/png"),
+		/** Base64 bytes, without a data URL prefix. */
+		data: Schema.String,
+	}),
+]);
+export type PageToolContent = typeof PageToolContentSchema.Type;
+
+/** A page tool's answer to the agent: content items, or an error it can act on. */
+export const PageToolReplySchema = Schema.Union([
+	Schema.Struct({
+		ok: Schema.Literal(true),
+		content: Schema.Array(PageToolContentSchema),
+	}),
+	Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type PageToolReply = typeof PageToolReplySchema.Type;
+
+/** A report list keeps its first entries and counts the ones it dropped. */
+const capped = <S extends Schema.Top>(entry: S) =>
+	Schema.Struct({
+		entries: Schema.Array(entry).check(
+			Schema.isMaxLength(PAGE_REPORT_MAX_LIST_ENTRIES),
+		),
+		dropped: NonNegativeInt,
+	});
+
+/** What one page load found in one theme. */
+export const PageLoadCheckSchema = Schema.Struct({
+	contentHeight: NonNegativeInt,
+	capturedHeight: NonNegativeInt,
+	/** Screenshot tiles were dropped at a cap, so the capture ends before the page does. */
+	cut: Schema.Boolean,
+	consoleMessages: capped(
+		Schema.Struct({
+			level: Schema.Literals(["debug", "log", "info", "warning", "error"]),
+			text: Schema.String,
+		}),
+	),
+	uncaughtErrors: capped(
+		Schema.Struct({
+			message: Schema.String,
+			stack: Schema.optionalKey(Schema.String),
+			line: Schema.optionalKey(NonNegativeInt),
+		}),
+	),
+	/** Failed loads and loads the CSP or the network policy blocked. */
+	failedRequests: capped(
+		Schema.Struct({ url: Schema.String, reason: Schema.String }),
+	),
+	overflowingElements: capped(
+		Schema.Struct({ selector: Schema.String, overflowPx: NonNegative }),
+	),
+	tinyText: capped(Schema.Struct({ selector: Schema.String, px: NonNegative })),
+	lowContrast: capped(
+		Schema.Struct({ selector: Schema.String, ratio: NonNegative }),
+	),
+	blankCanvases: capped(Schema.Struct({ selector: Schema.String })),
+	emptySvgs: capped(Schema.Struct({ selector: Schema.String })),
+	failedFonts: capped(Schema.Struct({ family: Schema.String })),
+	/** Settle stages in the order they ran; a timed-out stage is the last. */
+	settle: Schema.Array(
+		Schema.Struct({
+			stage: Schema.Literals([
+				"load",
+				"fonts",
+				"network-quiet",
+				"animations",
+				"frames",
+			]),
+			ms: NonNegative,
+			timedOut: Schema.Boolean,
+		}),
+	),
+});
+export type PageLoadCheck = typeof PageLoadCheckSchema.Type;
+
+/** The Page Check report: prepare-step findings, then one load per theme checked. */
+export const PageCheckReportSchema = Schema.Struct({
+	width: NonNegativeInt,
+	missingImages: capped(
+		Schema.Struct({
+			reference: Schema.String,
+			reason: Schema.Literals([
+				"not-found",
+				"outside-folders",
+				"too-large",
+				"not-an-image",
+			]),
+		}),
+	),
+	/** Viewport height units, and height: 100% on html or body. */
+	layoutFindings: capped(
+		Schema.Struct({
+			kind: Schema.Literals(["vh", "svh", "lvh", "dvh", "full-height-root"]),
+			excerpt: Schema.String,
+		}),
+	),
+	loads: Schema.Struct({
+		light: Schema.optionalKey(PageLoadCheckSchema),
+		dark: Schema.optionalKey(PageLoadCheckSchema),
+	}),
+});
+export type PageCheckReport = typeof PageCheckReportSchema.Type;
+
+/** The session is the event's own; the Run is the one whose tool call published the page. */
+export const PagePublishedPayloadSchema = Schema.Struct({
+	runId: Schema.String,
+	pageId: PageId,
+	page: PageRefSchema,
+	title: PageTitle,
+	/** Estimated heights at each measurement width, in both themes, narrowest first. */
+	heights: Schema.Array(
+		Schema.Struct({
+			width: NonNegativeInt,
+			light: NonNegativeInt,
+			dark: NonNegativeInt,
+		}),
+	),
+	check: PageCheckReportSchema,
+});
+
+export const PagePreviewedPayloadSchema = Schema.Struct({
+	runId: Schema.String,
+	previewId: PreviewId,
+	width: PreviewWidth,
+	appearance: PageAppearance,
+	/** Screenshot tiles, top to bottom, for each theme rendered. */
+	screenshots: Schema.Struct({
+		light: Schema.optionalKey(Schema.Array(PageRefSchema)),
+		dark: Schema.optionalKey(Schema.Array(PageRefSchema)),
+	}),
+	check: PageCheckReportSchema,
+});

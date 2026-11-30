@@ -1,0 +1,115 @@
+/**
+ * Every shared number and header for the page tools (html_preview, html_render).
+ * The daemon, runner, frontend and tool descriptions read them from here only.
+ * Sizes are bytes, times milliseconds, lengths CSS pixels.
+ */
+
+const KiB = 1024;
+const MiB = 1024 * KiB;
+
+// Reply columns: the assistant message is 820 px wide with 32 px padding each
+// side and a 42 px avatar indent on desktop, and 14 px padding each side with
+// no indent below the md breakpoint (768 px).
+
+/** The desktop reply column, and html_preview's default width. */
+export const PAGE_DESKTOP_COLUMN_PX = 714;
+/** Phone reply columns: 320, 375, 390 and 430 px screens less 14 px each side. */
+export const PAGE_PHONE_COLUMN_WIDTHS_PX = [292, 347, 362, 402] as const;
+/**
+ * Widths a published page's height is measured at, in both themes, ascending.
+ * 739 is the widest column below the md breakpoint, wider than the desktop
+ * column because phones and tablets have no avatar indent.
+ */
+export const PAGE_MEASUREMENT_WIDTHS_PX = [
+	...PAGE_PHONE_COLUMN_WIDTHS_PX,
+	450,
+	500,
+	550,
+	600,
+	650,
+	700,
+	PAGE_DESKTOP_COLUMN_PX,
+	739,
+] as const;
+/** A card taller than this clips with a fade and an expand control. */
+export const PAGE_INLINE_MAX_HEIGHT_PX = 1200;
+
+// Tool input.
+export const PAGE_HTML_MAX_CHARS = 512_000;
+export const PAGE_TITLE_MAX_CHARS = 120;
+export const PAGE_PREVIEW_MIN_WIDTH_PX = 240;
+/** Widest preview and screenshot: Claude downscales anything wider. */
+export const PAGE_MAX_WIDTH_PX = 1568;
+
+// Local images, checked before inlining.
+export const PAGE_IMAGE_MAX_BYTES = 10 * MiB;
+export const PAGE_IMAGES_MAX_TOTAL_BYTES = 25 * MiB;
+/** The page after its images are inlined. */
+export const PAGE_PREPARED_MAX_BYTES = 36 * MiB;
+
+// Concurrency, daemon-wide. A call that finds the queue full, or waits longer
+// than the queue wait, is told the page tools are busy.
+export const PAGE_BROWSER_MAX_CONCURRENT_JOBS = 2;
+export const PAGE_BROWSER_MAX_WAITING_CALLS = 8;
+export const PAGE_BROWSER_MAX_QUEUE_WAIT_MS = 30_000;
+
+// Time budgets, nested so conduit always answers before the provider gives up.
+/** Load, settle and checks for one appearance. */
+export const PAGE_LOAD_BUDGET_MS = 20_000;
+/** How long a call waits for a browser install before answering "installing". */
+export const PAGE_INSTALL_WAIT_MS = 45_000;
+/** The daemon's deadline for a whole call: install wait, queue wait and page loads. */
+export const PAGE_CALL_DEADLINE_MS = 120_000;
+/** How long the runner waits for the daemon's reply to a forwarded call. */
+export const PAGE_RUNNER_BRIDGE_TIMEOUT_MS = 130_000;
+/** Provider MCP and daemon RPC timeouts, wherever they can be set. */
+export const PAGE_PROVIDER_TIMEOUT_MS = 150_000;
+
+// Screenshots, taken at 1x scale and tiled down the page.
+export const PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX = 1200;
+export const PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE = 4;
+export const PAGE_SCREENSHOT_MAX_TILES_PER_CALL = 8;
+export const PAGE_SCREENSHOT_MAX_BYTES = 3 * MiB;
+export const PAGE_SCREENSHOTS_MAX_TOTAL_BYTES = 10 * MiB;
+
+// Page Check report.
+/** Each list keeps this many entries and counts the rest as dropped. */
+export const PAGE_REPORT_MAX_LIST_ENTRIES = 20;
+export const PAGE_REPORT_MAX_BYTES = 16 * KiB;
+
+// Page Browser lifecycle.
+/** A failed install retries after each delay in turn, then stays failed until Retry or a restart. */
+export const PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS = [
+	10_000, 60_000, 300_000,
+] as const;
+export const PAGE_BROWSER_IDLE_SHUTDOWN_MS = 300_000;
+
+/**
+ * The page route's policy, which html_preview also applies in the daemon's
+ * browser. Scripts, styles, images, fonts and media load only from https:,
+ * data: and blob:, plus inline scripts and styles. Eval stays allowed: the
+ * author can already run any inline script, and d3, Vega and WebAssembly
+ * need it. The sandbox never grants same-origin.
+ */
+export const PAGE_CSP = [
+	"default-src 'none'",
+	"script-src https: data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+	"style-src https: data: blob: 'unsafe-inline'",
+	"img-src https: data: blob:",
+	"font-src https: data: blob:",
+	"media-src https: data: blob:",
+	"connect-src 'none'",
+	"frame-src 'none'",
+	"form-action 'none'",
+	"base-uri 'none'",
+	"frame-ancestors 'self'",
+	"sandbox allow-scripts allow-forms",
+].join("; ");
+
+/** Every response header the page route sets besides its content type. */
+export const PAGE_ROUTE_HEADERS = {
+	"Content-Security-Policy": PAGE_CSP,
+	"X-Content-Type-Options": "nosniff",
+	"Referrer-Policy": "no-referrer",
+	"Cache-Control": "private, max-age=31536000, immutable",
+} as const;

@@ -2620,6 +2620,10 @@ export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
 		"Turn diffs read the event itself; the Folder Timeline ref is its projection",
 	"folder_timeline.evicted":
 		"Folder Timeline reads the event itself to answer whether history is pruned",
+	"page.published":
+		"No reader yet; the page card's projection arrives with the card (1h0n3.10)",
+	"page.previewed":
+		"No reader yet; the preview row reads the event itself (1h0n3.11)",
 };
 
 /**
