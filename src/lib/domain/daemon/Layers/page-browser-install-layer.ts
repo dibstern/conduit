@@ -178,15 +178,20 @@ const clearLeftovers = async (root: string, versionDir: string) => {
 	await rm(versionDir, { recursive: true, force: true });
 };
 
+const leased = async (dir: string) =>
+	(await readdir(join(dir, IN_USE)).catch(() => [])).some(ownerAlive);
+
 /**
  * Under the lock, after an install: remove every other version unless a live
- * process leases it. Renaming first means no lease can be taken while its
- * leases are counted.
+ * process leases it. A leased version stays where it is. Any other is renamed
+ * aside before its leases are counted again, so no lease can be taken while
+ * they are counted.
  */
 const pruneOtherVersions = async (root: string, keep: string) => {
 	for (const name of await readdir(root)) {
 		const parked = name.startsWith(".prune-");
 		if (name === keep || !(parked || VERSION_NAME.test(name))) continue;
+		if (!parked && (await leased(join(root, name)))) continue;
 		const path = parked
 			? join(root, name)
 			: join(root, `.prune-${randomUUID()}`);
@@ -198,12 +203,11 @@ const pruneOtherVersions = async (root: string, keep: string) => {
 				continue;
 			}
 		}
-		const leases = await readdir(join(path, IN_USE)).catch(() => []);
-		if (!leases.some(ownerAlive)) {
+		if (!(await leased(path))) {
 			await rm(path, { recursive: true, force: true });
 			continue;
 		}
-		// Still in use. If it cannot go back, a later install looks again.
+		// Leased just before it moved. If it cannot go back, a later install looks again.
 		if (!parked) await rename(path, join(root, name)).catch(() => undefined);
 	}
 };
@@ -406,17 +410,17 @@ export const makePageBrowserInstallLive = (
 						mkdir(root, { recursive: true }),
 					);
 					const marker = yield* waitForLock;
-					// Another process may have installed it while this one waited.
-					if (yield* installed) return;
-					yield* fsStep("could not clear an earlier attempt", () =>
-						clearLeftovers(root, versionDir),
-					);
-					yield* setState({
-						state: "downloading",
-						receivedBytes: 0,
-						totalBytes: expected.bytes,
-					});
 					const work = Effect.gen(function* () {
+						// Another process may have installed it while this one waited.
+						if (yield* installed) return;
+						yield* fsStep("could not clear an earlier attempt", () =>
+							clearLeftovers(root, versionDir),
+						);
+						yield* setState({
+							state: "downloading",
+							receivedBytes: 0,
+							totalBytes: expected.bytes,
+						});
 						const archivePath = join(
 							yield* tempDir(".download-"),
 							"archive.zip",
