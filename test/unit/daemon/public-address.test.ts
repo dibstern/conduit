@@ -12,7 +12,10 @@
 //     reserved), so a blocked request is explained wrongly.
 //  4. It misses an IPv6 range: ::, ::1, ULA fc00::/7 (fc and fd), link-local
 //     fe80::/10 (up to febf), old site-local fec0::/10, multicast ff00::/8,
-//     Teredo 2001::/32, local-use NAT64 64:ff9b:1::/48.
+//     Teredo 2001::/32, local-use NAT64 64:ff9b:1::/48, benchmarking
+//     2001:2::/48, documentation 2001:db8::/32, or anything outside global
+//     unicast 2000::/3 that is not a decoded IPv4 embedding (discard-only
+//     100::/64, RFC 6145 translated ::ffff:0:a.b.c.d).
 //  5. It treats two spellings of one IPv6 address differently: uncompressed,
 //     leading zeros, upper case, a zone id (fe80::1%lo0).
 //  6. It misses an IPv4 address embedded in IPv6: IPv4-mapped (dotted and
@@ -116,6 +119,13 @@ describe("classifyAddress", () => {
 			["2001::1", refused("reserved")],
 			["2001:0:4136:e378:8000:63bf:3fff:fdd2", refused("reserved")],
 			["64:ff9b:1::a00:1", refused("private")],
+			["2001:2::1", refused("benchmarking")],
+			["2001:db8::1", refused("reserved")],
+			["100::1", refused("reserved")],
+			["::ffff:0:7f00:1", refused("reserved")],
+			["1fff:ffff::1", refused("reserved")],
+			["4000::1", refused("reserved")],
+			["2001:3::1", allowed],
 		]);
 	});
 

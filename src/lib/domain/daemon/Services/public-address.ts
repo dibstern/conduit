@@ -108,6 +108,9 @@ const RANGES: ReadonlyArray<
 		["64:ff9b:1::/48", "private"],
 		// Teredo obfuscates its IPv4 and is a tunnel, never a plain destination.
 		["2001::/32", "reserved"],
+		["2001:2::/48", "benchmarking"],
+		// Documentation.
+		["2001:db8::/32", "reserved"],
 		["fc00::/7", "private"],
 		["fec0::/10", "private"],
 		["fe80::/10", "link-local"],
@@ -125,6 +128,9 @@ const EMBEDDINGS: ReadonlyArray<
 		["::/96", "ipv4-compatible", 12],
 	] as const
 ).map(([cidr, via, offset]) => ({ ...prefix(cidr), via, offset }));
+
+// IANA hands out IPv6 global unicast from 2000::/3 only.
+const GLOBAL_UNICAST = prefix("2000::/3");
 
 const refused = (
 	reason: AddressRefusalReason,
@@ -147,6 +153,8 @@ const classifyBytes = (
 		if (!inner.allowed) return refused(inner.reason, embedding.via);
 		// Deprecated (RFC 4291) and never a public destination.
 		if (embedding.via === "ipv4-compatible") return refused("reserved");
+	} else if (bytes.length === 16 && !within(bytes, GLOBAL_UNICAST)) {
+		return refused("reserved");
 	}
 	const isOwn = own.some(
 		(address) =>
