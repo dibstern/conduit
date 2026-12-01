@@ -82,6 +82,27 @@ export const PAGE_REPORT_MAX_BYTES = 16 * KiB;
 export const PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS = [
 	10_000, 60_000, 300_000,
 ] as const;
+/** One browser download attempt gives up after this long. */
+export const PAGE_BROWSER_DOWNLOAD_TIMEOUT_MS = 900_000;
+/** The installer holding the install lock refreshes it this often. */
+export const PAGE_BROWSER_INSTALL_LOCK_HEARTBEAT_MS = 5_000;
+/**
+ * An install lock not refreshed for this long belongs to a hung installer and
+ * is taken over. A dead owner's lock is taken over at once.
+ */
+export const PAGE_BROWSER_INSTALL_LOCK_STALE_MS = 30_000;
+/** How often an installer waiting for the install lock looks again. */
+export const PAGE_BROWSER_INSTALL_LOCK_POLL_MS = 250;
+/**
+ * Zip guard caps for the unpacked browser archive. Chrome 159's largest
+ * platform has 288 entries, a 226 MB executable and 301 MB in all; the pin
+ * script fails if a new version outgrows these.
+ */
+export const PAGE_BROWSER_ARCHIVE_LIMITS = {
+	maxEntries: 1_000,
+	maxEntryBytes: 512 * MiB,
+	maxTotalBytes: 1024 * MiB,
+} as const;
 export const PAGE_BROWSER_IDLE_SHUTDOWN_MS = 300_000;
 
 /**

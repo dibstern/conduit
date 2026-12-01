@@ -20,13 +20,13 @@ import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Layer, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterAll, beforeAll, expect } from "vitest";
+import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../src/lib/contracts/page-constants.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import {
 	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import {
-	PAGE_BROWSER_INSTALL,
 	PageBrowserInstall,
 	type PageBrowserInstallShape,
 	type PageBrowserPin,
@@ -440,7 +440,7 @@ describe("page browser install", () => {
 				});
 
 				expect(observed.failures.map((failure) => failure.retryInMs)).toEqual([
-					...PAGE_BROWSER_INSTALL.retryDelaysMs,
+					...PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS,
 					null,
 				]);
 				for (const failure of observed.failures) {
@@ -486,7 +486,7 @@ describe("page browser install", () => {
 
 					expect(observed.failed.reason).toMatch(reason);
 					expect(observed.failed.nextAttemptAt).toBe(
-						PAGE_BROWSER_INSTALL.retryDelaysMs[0],
+						PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS[0],
 					);
 					expect(observed.directory).toEqual([]);
 					expect(requests).toEqual([ARCHIVE_PATH]);

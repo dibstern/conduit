@@ -6,32 +6,6 @@
 
 import { Context, Data, type Effect, type Scope, type Stream } from "effect";
 
-/** Spec numbers for the install. They move to the shared constants module when contracts land. */
-export const PAGE_BROWSER_INSTALL = {
-	/** Wait before each automatic retry. After the last retry fails the install stays failed until Retry. */
-	retryDelaysMs: [10_000, 60_000, 300_000],
-	/** How long a caller that needs the browser waits for an install already under way. */
-	acquireWaitMs: 45_000,
-	/** One download attempt gives up after this long. */
-	downloadTimeoutMs: 15 * 60_000,
-	/** The installer holding the lock refreshes it this often. */
-	lockHeartbeatMs: 5_000,
-	/** A lock not refreshed for this long belongs to a hung installer and is taken over. A dead owner's lock is taken over at once. */
-	lockStaleMs: 30_000,
-	/** How often an installer waiting for the lock looks again. */
-	lockPollMs: 250,
-	/**
-	 * Zip guard caps for the extracted archive. Chrome 159's largest platform
-	 * has 288 entries, a 226 MB executable and 301 MB in all; the pin script
-	 * fails if a new version outgrows these.
-	 */
-	zipLimits: {
-		maxEntries: 1_000,
-		maxEntryBytes: 512 * 1024 * 1024,
-		maxTotalBytes: 1024 * 1024 * 1024,
-	},
-} as const;
-
 /** Chrome for Testing downloads pinned per platform, as generated into chrome-headless-shell-pin.ts. */
 export interface PageBrowserPin {
 	readonly version: string;
@@ -80,7 +54,7 @@ export interface PageBrowserInstallShape {
 	 */
 	readonly retry: Effect.Effect<void>;
 	/**
-	 * The executable to launch. Waits up to `acquireWaitMs` for an install
+	 * The executable to launch. Waits up to `PAGE_INSTALL_WAIT_MS` for an install
 	 * under way. The version stays on disk until the scope closes.
 	 */
 	readonly acquire: Effect.Effect<string, PageBrowserUnavailable, Scope.Scope>;

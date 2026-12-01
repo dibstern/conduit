@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Effect, Schema } from "effect";
-import { PAGE_BROWSER_INSTALL } from "../src/lib/domain/daemon/Services/page-browser-install.js";
+import { PAGE_BROWSER_ARCHIVE_LIMITS } from "../src/lib/contracts/page-constants.js";
 import {
 	archiveUrl,
 	CHROME_FOR_TESTING_DOWNLOADS,
@@ -105,7 +105,7 @@ for (const { platform, url } of release.downloads["chrome-headless-shell"]) {
 		const bytes = (await stat(archive)).size;
 		const sha256 = hash.digest("hex");
 		const unpacked = await Effect.runPromise(
-			extractZip(archive, extractDir, PAGE_BROWSER_INSTALL.zipLimits),
+			extractZip(archive, extractDir, PAGE_BROWSER_ARCHIVE_LIMITS),
 		);
 		const executable = join(
 			extractDir,

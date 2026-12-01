@@ -40,6 +40,15 @@ import {
 	SubscriptionRef,
 } from "effect";
 import {
+	PAGE_BROWSER_ARCHIVE_LIMITS,
+	PAGE_BROWSER_DOWNLOAD_TIMEOUT_MS,
+	PAGE_BROWSER_INSTALL_LOCK_HEARTBEAT_MS,
+	PAGE_BROWSER_INSTALL_LOCK_POLL_MS,
+	PAGE_BROWSER_INSTALL_LOCK_STALE_MS,
+	PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS,
+	PAGE_INSTALL_WAIT_MS,
+} from "../../../contracts/page-constants.js";
+import {
 	firstFailure,
 	isInterruptedOnly,
 	renderCause,
@@ -56,7 +65,6 @@ import { CHROME_HEADLESS_SHELL } from "../../../page-browser/chrome-headless-she
 import { extractZip } from "../../../page-browser/zip-guard.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import {
-	PAGE_BROWSER_INSTALL,
 	PageBrowserInstall,
 	type PageBrowserPin,
 	type PageBrowserStatus,
@@ -137,7 +145,7 @@ const lockOwner = async (root: string) => {
 		// Empty: the owner died between removing its marker and the directory.
 		if (marker === undefined) return { marker, stale: true };
 		const { mtimeMs } = await stat(join(lock, marker));
-		const silent = Date.now() - mtimeMs > PAGE_BROWSER_INSTALL.lockStaleMs;
+		const silent = Date.now() - mtimeMs > PAGE_BROWSER_INSTALL_LOCK_STALE_MS;
 		return { marker, stale: silent || !ownerAlive(marker) };
 	} catch (error) {
 		ignoreCodes("ENOENT")(error);
@@ -274,13 +282,13 @@ export const makePageBrowserInstallLive = (
 						announced = true;
 						yield* setState({ state: "waiting" });
 					}
-					yield* Effect.sleep(PAGE_BROWSER_INSTALL.lockPollMs);
+					yield* Effect.sleep(PAGE_BROWSER_INSTALL_LOCK_POLL_MS);
 				}
 			});
 
 			// A hung installer loses its lock to the next one; this notices and stops.
 			const heartbeat = (marker: string) =>
-				Effect.sleep(PAGE_BROWSER_INSTALL.lockHeartbeatMs).pipe(
+				Effect.sleep(PAGE_BROWSER_INSTALL_LOCK_HEARTBEAT_MS).pipe(
 					Effect.andThen(
 						fsStep("lost the install lock", () => {
 							const now = new Date();
@@ -379,11 +387,11 @@ export const makePageBrowserInstallLive = (
 				}).pipe(
 					Effect.scoped,
 					Effect.timeoutOrElse({
-						duration: PAGE_BROWSER_INSTALL.downloadTimeoutMs,
+						duration: PAGE_BROWSER_DOWNLOAD_TIMEOUT_MS,
 						orElse: () =>
 							Effect.fail(
 								new InstallFailed({
-									reason: `the download took longer than ${PAGE_BROWSER_INSTALL.downloadTimeoutMs / 60_000} minutes`,
+									reason: `the download took longer than ${PAGE_BROWSER_DOWNLOAD_TIMEOUT_MS / 60_000} minutes`,
 								}),
 							),
 					}),
@@ -427,7 +435,7 @@ export const makePageBrowserInstallLive = (
 						yield* extractZip(
 							archivePath,
 							unpacked,
-							PAGE_BROWSER_INSTALL.zipLimits,
+							PAGE_BROWSER_ARCHIVE_LIMITS,
 						).pipe(
 							Effect.mapError(
 								(rejected) =>
@@ -461,7 +469,7 @@ export const makePageBrowserInstallLive = (
 						reason: `Chrome for Testing publishes no chrome-headless-shell ${pin.version} for ${host}. Set a browser path in Daemon Settings.`,
 						nextAttemptAt: null,
 					});
-				for (const delay of [...PAGE_BROWSER_INSTALL.retryDelaysMs, null]) {
+				for (const delay of [...PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS, null]) {
 					const failure = yield* attempt(platform, archive).pipe(
 						Effect.as(undefined),
 						Effect.catchCause((cause) =>
@@ -547,7 +555,7 @@ export const makePageBrowserInstallLive = (
 							current.state === "ready" || current.state === "failed",
 					),
 					Stream.runHead,
-					Effect.timeoutOption(PAGE_BROWSER_INSTALL.acquireWaitMs),
+					Effect.timeoutOption(PAGE_INSTALL_WAIT_MS),
 				);
 				const current = yield* SubscriptionRef.get(state);
 				if (current.state !== "ready") return yield* unavailable(current);
