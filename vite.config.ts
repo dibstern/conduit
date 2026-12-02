@@ -129,6 +129,7 @@ const config = defineConfig({
 			"/api": daemonProxy,
 			// Regex key: Vite treats keys starting with ^ as RegExp.
 			"^/p/[^/]+/api/": daemonProxy,
+			"^/p/[^/]+/pages/": daemonProxy,
 			// Only the PIN POST goes to the server; its GET page is the built SPA,
 			// whose hashed /assets the dev server cannot serve.
 			"/auth": {

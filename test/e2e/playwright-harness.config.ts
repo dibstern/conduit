@@ -60,6 +60,7 @@ export default defineConfig({
 				"**/harness-daemon-store-cutover.spec.ts",
 				"**/harness-daemon-store-import.spec.ts",
 				"**/harness-overflow-fanout-pin.spec.ts",
+				"**/harness-page-route-security.spec.ts",
 				"**/harness-session-cache.spec.ts",
 				"**/harness-session-routing.spec.ts",
 				"**/harness-store-contention.spec.ts",

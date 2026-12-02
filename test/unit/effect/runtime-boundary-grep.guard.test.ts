@@ -126,6 +126,13 @@ const allowedPlainErrorThrows: readonly AllowedPlainThrow[] = [
 		reason: "module-load invariant on the classifier's constant CIDR tables",
 	},
 	{
+		path: "src/lib/page/wrap-page.ts",
+		snippetPattern:
+			/throw new Error\((?:`style\.css has no|"fonts\.css has no)/,
+		reason:
+			"invariant on conduit's own shipped style.css and fonts.css; a page request dies as a defect",
+	},
+	{
 		path: "src/lib/domain/daemon/Services/public-proxy.ts",
 		snippetPattern: /throw new Error\(`\$\{host\} has no address`\)/,
 		reason:

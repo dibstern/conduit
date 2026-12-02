@@ -26,7 +26,7 @@
 		"build": "node scripts/build.mjs",
 		"build:server": "node scripts/build.mjs server",
 		"build:frontend": "vite build",
-		"copy:assets": "mkdir -p dist/src/lib/persistence/migrations && rm -f dist/src/lib/persistence/migrations/*.sql && cp src/lib/persistence/migrations/*.sql dist/src/lib/persistence/migrations/",
+		"copy:assets": "mkdir -p dist/src/lib/persistence/migrations && rm -f dist/src/lib/persistence/migrations/*.sql && cp src/lib/persistence/migrations/*.sql dist/src/lib/persistence/migrations/ && mkdir -p dist/src/lib/frontend/fonts && cp src/lib/frontend/style.css src/lib/frontend/fonts.css dist/src/lib/frontend/ && cp src/lib/frontend/fonts/geist-latin-wght-normal.woff2 src/lib/frontend/fonts/geist-mono-latin-wght-normal.woff2 dist/src/lib/frontend/fonts/",
 		"preview:frontend": "vite preview",
 		"preview:server": "pnpm build && node dist/src/bin/cli.js serve",
 		"check": "tsgo --noEmit && tsgo --noEmit --project src/lib/frontend/tsconfig.json && pnpm check:svelte",

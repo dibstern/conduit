@@ -129,7 +129,7 @@ export const withAuthGate = <E, R>(
 		if (
 			req.url.startsWith("/api/") ||
 			req.url.includes("/api/") ||
-			/^\/p\/[^/]+\/attachments(?:\/|\?|$)/.test(req.url)
+			/^\/p\/[^/]+\/(?:attachments|pages)(?:\/|\?|$)/.test(req.url)
 		) {
 			return HttpServerResponse.jsonUnsafe(
 				{ error: { code: "AUTH_REQUIRED", message: "PIN required" } },

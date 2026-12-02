@@ -7,6 +7,7 @@
 //   GET  /info                    — version info
 //   GET  /api/projects            — liveness probe (daemon lifecycle and HTTP router tests)
 //   GET  /p/:slug/attachments/:hash — authenticated immutable attachment bytes
+//   GET  /p/:slug/pages/:hash/:build — authenticated sandboxed page, wrapped for this build
 //   GET  /api/push/vapid-key      — VAPID public key
 //   POST /api/push/subscribe      — push subscription
 //   POST /api/push/unsubscribe    — push unsubscription
@@ -18,6 +19,7 @@ import { readFile } from "node:fs/promises";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { HttpBodyError } from "effect/http/HttpBody";
+import { PAGE_ROUTE_HEADERS } from "../contracts/page-constants.js";
 import {
 	AuthManagerTag,
 	authRoute,
@@ -25,6 +27,7 @@ import {
 	withAuthGate,
 } from "../domain/server/Layers/auth-middleware.js";
 import { serveStaticFile } from "../domain/server/Services/static-file-handler.js";
+import { wrapPage } from "../page/wrap-page.js";
 import type { AttachmentStore } from "../persistence/attachment-store.js";
 import type {
 	ApiError,
@@ -352,6 +355,35 @@ const attachmentHandler = Effect.gen(function* () {
 	);
 });
 
+const pageHandler = Effect.gen(function* () {
+	const params = yield* HttpRouter.params;
+	const hash = params["hash"];
+	const attachments = yield* Effect.serviceOption(AttachmentsProvider);
+	// Another build's URL must miss: its cached copy carries that build's wrap.
+	if (
+		!hash ||
+		!/^[a-f0-9]{64}$/.test(hash) ||
+		params["build"] !== SERVER_BUILD_ID ||
+		Option.isNone(attachments)
+	)
+		return yield* jsonError(404, "NOT_FOUND", "Page not found");
+	return yield* attachments.value.read(params["slug"] ?? "", hash).pipe(
+		Effect.flatMap(({ bytes, mime }: { bytes: Uint8Array; mime: string }) =>
+			mime === "text/html"
+				? Effect.succeed(
+						HttpServerResponse.text(wrapPage(new TextDecoder().decode(bytes)), {
+							contentType: "text/html; charset=utf-8",
+							headers: PAGE_ROUTE_HEADERS,
+						}),
+					)
+				: jsonError(404, "NOT_FOUND", "Page not found"),
+		),
+		Effect.catchTag("AttachmentMissing", () =>
+			jsonError(404, "NOT_FOUND", "Page not found"),
+		),
+	);
+});
+
 const projectRouteHandler = Effect.gen(function* () {
 	const params = yield* HttpRouter.params;
 	const rawSlug = params["slug"];
@@ -427,6 +459,8 @@ const protectedRoutes = Layer.mergeAll(
 	HttpRouter.add("GET", "/s/:id", rootHandler),
 	HttpRouter.add("GET", "/p/:slug/attachments/:hash", attachmentHandler),
 	HttpRouter.add("GET", "/p/:slug/attachments/*", attachmentHandler),
+	HttpRouter.add("GET", "/p/:slug/pages/:hash/:build", pageHandler),
+	HttpRouter.add("GET", "/p/:slug/pages/*", pageHandler),
 	HttpRouter.add("GET", "/p/:slug/*", projectRouteHandler),
 ).pipe(
 	Layer.provide(
