@@ -59,6 +59,7 @@ const empty = (): TranscriptEntry => ({
 	status: { _tag: "live" },
 	pending: [],
 	pages: new Map(),
+	previews: new Map(),
 	waiting: new Map(),
 	partOrder: new Map(),
 });

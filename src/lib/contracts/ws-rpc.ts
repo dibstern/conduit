@@ -73,7 +73,7 @@ import {
 	MessageSurfacingPatchSchema,
 	MessageSurfacingStatusSchema,
 } from "./message-surfacing.js";
-import { PublishedPageSchema } from "./page.js";
+import { PagePreviewSchema, PublishedPageSchema } from "./page.js";
 import {
 	DefaultSessionModeSchema,
 	type SessionMode,
@@ -559,6 +559,10 @@ export const SessionDetailItemSchema = Schema.Union([
 	Schema.Struct({
 		_tag: Schema.Literal("page"),
 		page: PublishedPageSchema,
+	}),
+	Schema.Struct({
+		_tag: Schema.Literal("preview"),
+		preview: PagePreviewSchema,
 	}),
 ]);
 

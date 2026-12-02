@@ -188,10 +188,11 @@ export const subscribeSessionDetail = (options: {
 					...(options.window ? { live: "snapshot" as const } : {}),
 					read: (range, base) =>
 						Effect.gen(function* () {
-							// Pending inputs, pages, the inbox state and the rewind point ride
-							// the same window as the transcript, bounded by the version its
-							// read reports. A base read carries every input still pending
-							// and every page, whatever transcript page it returns.
+							// Pending inputs, pages, previews, the inbox state and the rewind
+							// point ride the same window as the transcript, bounded by the
+							// version its read reports. A base read carries every input still
+							// pending and every page and preview, whatever transcript page it
+							// returns.
 							const held = (through: number) =>
 								Effect.gen(function* () {
 									// So does a resume, as they stand at its read: it starts from
@@ -238,6 +239,21 @@ export const subscribeSessionDetail = (options: {
 										} satisfies SessionDetailItem,
 										version: at(version),
 									}));
+									const previews = (yield* readQuery.readPreviews(
+										options.sessionId,
+										{
+											...(range?.after === undefined || resuming
+												? {}
+												: { after: range.after }),
+											through,
+										},
+									)).map(({ version, ...preview }) => ({
+										item: {
+											_tag: "preview" as const,
+											preview,
+										} satisfies SessionDetailItem,
+										version: at(version),
+									}));
 									// The inbox state moves with the session row. A base read
 									// always carries it; a window carries it when the row moved
 									// inside it.
@@ -277,7 +293,7 @@ export const subscribeSessionDetail = (options: {
 												]
 											: [];
 									return {
-										rows: [...inputs, ...pages, ...inboxRows],
+										rows: [...inputs, ...pages, ...previews, ...inboxRows],
 										removed: pending.removed,
 									};
 								});

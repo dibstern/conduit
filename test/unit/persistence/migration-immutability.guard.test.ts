@@ -191,6 +191,8 @@ const SHIPPED_MIGRATION_HASHES = {
 		"d09e61fb4d9a35d8ea407b44f2a67fd69e1ce8781513548facf75e941cc0363c",
 	"0085_pages.sql":
 		"152a2775ff2c3207790183a354845649d323d0a3798ed6e49d9fa788da9b26bf",
+	"0086_page_previews.sql":
+		"da7c87903abf39b9fb771854f38ad929831f30d3b2bced61cd21c1f6bbbca5c9",
 } satisfies Record<string, string>;
 
 describe("shipped migrations are immutable", () => {
@@ -211,9 +213,9 @@ describe("shipped migrations are immutable", () => {
 			.sort();
 		expect(onDisk).toEqual(Object.keys(SHIPPED_MIGRATION_HASHES).sort());
 		// Effect keys 10, 67 and 78 are code-only; SQL files run from 0001 to 0085.
-		expect(onDisk).toHaveLength(85);
+		expect(onDisk).toHaveLength(86);
 		expect(onDisk.map((file) => Number(file.slice(0, 4)))).toEqual(
-			Array.from({ length: 85 }, (_, index) => index + 1),
+			Array.from({ length: 86 }, (_, index) => index + 1),
 		);
 	});
 });

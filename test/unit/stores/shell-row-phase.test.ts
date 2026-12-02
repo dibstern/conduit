@@ -482,6 +482,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(true);
 		messages.transcript = {
 			pages: new Map(),
+			previews: new Map(),
 			rows: [
 				{
 					id: "a",
@@ -625,6 +626,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		messages.transcript = {
 			rows: [],
 			pages: new Map(),
+			previews: new Map(),
 			hwm: null,
 			hasMore: false,
 			project: "project-a",

@@ -54,6 +54,8 @@ export class SessionMessages {
 		pending: PendingInput[];
 		/** The session's published pages, by page id. */
 		pages: ReadonlyMap<string, PublishedPage>;
+		/** The session's page previews, by preview id: the html_preview rows' detail. */
+		previews: ReadonlyMap<string, PagePreview>;
 		/** The queue stopped draining because the last turn did not end normally. */
 		paused?: boolean;
 		/** Why no draft can steer now, or null when one can. Undefined until the
@@ -78,6 +80,7 @@ type InboxState = Extract<DetailItem, { _tag: "inbox" }>["inbox"];
 
 /** One `page` row of the session-detail stream. */
 export type PublishedPage = Extract<DetailItem, { _tag: "page" }>["page"];
+export type PagePreview = Extract<DetailItem, { _tag: "preview" }>["preview"];
 
 /** One `pendingInput` row of the session-detail stream. */
 export type PendingInput = Extract<

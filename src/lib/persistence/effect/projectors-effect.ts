@@ -1381,7 +1381,8 @@ export const makeMessageProjector = defineProjector(() => ({
 				const metadata = yield* mergeMetadata(
 					rows[0]?.metadata ?? null,
 					event.data.fileChanges === undefined &&
-						event.data.pageId === undefined
+						event.data.pageId === undefined &&
+						event.data.previewId === undefined
 						? event.data.metadata
 						: {
 								...event.data.metadata,
@@ -1390,6 +1391,9 @@ export const makeMessageProjector = defineProjector(() => ({
 								}),
 								...(event.data.pageId !== undefined && {
 									pageId: event.data.pageId,
+								}),
+								...(event.data.previewId !== undefined && {
+									previewId: event.data.previewId,
 								}),
 							},
 					event.sessionId,
@@ -2598,12 +2602,25 @@ export const makeInputProjector = defineProjector(() => ({
 
 // A page keeps its row when retention removes its event: the read checks
 // attachment_blobs, so the card can say the page is no longer stored.
+// A preview row is the html_preview tool row's detail; the latest preview of
+// the same page, width and appearance replaces the earlier one.
 export const makePageProjector = defineProjector(() => ({
 	name: "page",
-	handles: ["page.published"],
+	handles: ["page.published", "page.previewed"],
 	project: (event, ctx) =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
+			if (isEventType(event, "page.previewed")) {
+				const { runId: _runId, ...preview } = event.data;
+				return owners(
+					yield* sql<OwnedRow>`
+						INSERT INTO page_previews (session_id, preview_id, preview, version)
+						VALUES (${event.sessionId}, ${preview.previewId}, ${encodeJson(preview)}, ${ctx.version})
+						ON CONFLICT (session_id, preview_id) DO UPDATE
+						SET preview = excluded.preview, version = excluded.version
+						RETURNING session_id`,
+				);
+			}
 			if (!isEventType(event, "page.published")) return [];
 			const { pageId, title, page, heights } = event.data;
 			return owners(
@@ -2668,8 +2685,6 @@ export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
 		"Turn diffs read the event itself; the Folder Timeline ref is its projection",
 	"folder_timeline.evicted":
 		"Folder Timeline reads the event itself to answer whether history is pruned",
-	"page.previewed":
-		"No reader yet; the preview row reads the event itself (1h0n3.11)",
 };
 
 /**

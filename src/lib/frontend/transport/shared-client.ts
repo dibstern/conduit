@@ -77,162 +77,170 @@ export type WsRpcClient = Effect.Success<typeof wsRpcClient>;
 // get wrong. A consumer that reached for `sockets.stream("SubscribeSessionDetail", ...)`
 // would get a stream that dies on the first drop; there is no reason to leave
 // that door open, so ni8.9/10/11/14 add a member here rather than a call site.
-const makeSubscriptions = (
+// A function declaration, not an arrow: declaration emit then names `sockets`'
+// type instead of spelling out both RPC clients, which overran TS7056's limit.
+function makeSubscriptions(
 	projectSlug: string,
 	sockets: { readonly control: WsRpcClient; readonly stream: WsRpcClient },
-) => ({
-	/** Cached snapshots, including an automatic recap finishing after the turn. */
-	recaps: (options: { readonly sessionId: string; readonly turnId: string }) =>
-		resumeStream(() => sockets.control("SubscribeRecaps", options)),
-	/** A live Session Diff scope's revisions; each (re)subscribe opens with the current one. */
-	sessionDiff: (options: {
-		readonly sessionId: string;
-		readonly scope: SessionDiffScope;
-	}) => resumeStream(() => sockets.control("SubscribeSessionDiff", options)),
-	/** The session list. Low-rate, so it rides the control socket. */
-	shell: (
-		options: {
-			readonly resumeFromSequence?: number;
-			readonly onTransportDrop?: () => void;
-		} = {},
-	) =>
-		resumeStream(
-			(resumeFromSequence, resumeBase, resumePoint) =>
-				sockets.control("SubscribeShell", {
-					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
-					...(resumeBase === undefined ? {} : { resumeBase }),
-					...(resumePoint === undefined ? {} : { resumePoint }),
-				}),
-			{
-				ledger: makeResumeLedger(),
-				...(options.resumeFromSequence === undefined
-					? {}
-					: { from: options.resumeFromSequence }),
-				...(options.onTransportDrop === undefined
-					? {}
-					: { onTransportDrop: options.onTransportDrop }),
-			},
-		),
-	/** Every project's pending permissions and questions, on the control socket. */
-	approvals: (options: { readonly onTransportDrop?: () => void } = {}) =>
-		resumeStream(
-			(resumeFromSequence) =>
-				sockets.control(
-					"SubscribeApprovals",
-					resumeFromSequence === undefined ? {} : { resumeFromSequence },
-				),
-			options,
-		),
-	sessionPromptIndex: (options: { readonly sessionId: string }) =>
-		resumeStream(() => sockets.stream("SubscribeSessionPromptIndex", options)),
-	/** One session's transcript. Hot, so it rides the stream socket. */
-	sessionDetail: (options: {
-		readonly sessionId: string;
-		readonly window?: SessionDetailWindowRequest;
-		readonly resumeFromSequence?: number;
-		/** What the view resumed from has applied; the caller keeps it with
-		 *  the view, so a resume from its high-water mark is checked too. */
-		readonly ledger?: ResumeLedger;
-		/** A snapshot saved by an earlier page load, delivered first. */
-		readonly saved?: SessionDetailEnvelope | undefined;
-		/** Called after starting the detail RPC, before its first envelope. */
-		readonly onSubscribe?: () => void;
-	}) =>
-		resumeStream(
-			(resumeFromSequence, resumeBase, resumePoint) =>
-				Stream.unwrap(
-					Effect.map(
-						sockets.stream(
-							"SubscribeSessionDetail",
-							{
-								sessionId: options.sessionId,
-								...(options.window ? { window: options.window } : {}),
-								...(options.window
-									? {}
-									: {
-											...(resumeFromSequence === undefined
-												? {}
-												: { resumeFromSequence }),
-											...(resumeBase === undefined ? {} : { resumeBase }),
-											...(resumePoint === undefined ? {} : { resumePoint }),
-										}),
-							},
-							{ asQueue: true },
-						),
-						(queue) => {
-							options.onSubscribe?.();
-							return Stream.fromQueue(queue);
-						},
+) {
+	return {
+		/** Cached snapshots, including an automatic recap finishing after the turn. */
+		recaps: (options: {
+			readonly sessionId: string;
+			readonly turnId: string;
+		}) => resumeStream(() => sockets.control("SubscribeRecaps", options)),
+		/** A live Session Diff scope's revisions; each (re)subscribe opens with the current one. */
+		sessionDiff: (options: {
+			readonly sessionId: string;
+			readonly scope: SessionDiffScope;
+		}) => resumeStream(() => sockets.control("SubscribeSessionDiff", options)),
+		/** The session list. Low-rate, so it rides the control socket. */
+		shell: (
+			options: {
+				readonly resumeFromSequence?: number;
+				readonly onTransportDrop?: () => void;
+			} = {},
+		) =>
+			resumeStream(
+				(resumeFromSequence, resumeBase, resumePoint) =>
+					sockets.control("SubscribeShell", {
+						...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+						...(resumeBase === undefined ? {} : { resumeBase }),
+						...(resumePoint === undefined ? {} : { resumePoint }),
+					}),
+				{
+					ledger: makeResumeLedger(),
+					...(options.resumeFromSequence === undefined
+						? {}
+						: { from: options.resumeFromSequence }),
+					...(options.onTransportDrop === undefined
+						? {}
+						: { onTransportDrop: options.onTransportDrop }),
+				},
+			),
+		/** Every project's pending permissions and questions, on the control socket. */
+		approvals: (options: { readonly onTransportDrop?: () => void } = {}) =>
+			resumeStream(
+				(resumeFromSequence) =>
+					sockets.control(
+						"SubscribeApprovals",
+						resumeFromSequence === undefined ? {} : { resumeFromSequence },
 					),
-				).pipe(decodeSessionDetail),
-			{
-				from: options.window ? undefined : options.resumeFromSequence,
-				...(options.window
-					? {}
-					: { ledger: options.ledger ?? makeResumeLedger() }),
-				saved: options.window ? undefined : options.saved,
-			},
-		),
-	/** One session's todo list. Low-rate, so it rides the control socket. */
-	todos: (options: { readonly sessionId: string }) =>
-		resumeStream((resumeFromSequence) =>
-			sockets.control("SubscribeSessionTodos", {
-				sessionId: options.sessionId,
-				...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
-			}),
-		),
-	/** The family (root and descendants) of one session. Session-row metadata
-	 *  at shell rate, not a hot stream, so it rides the control socket. */
-	family: (options: { readonly sessionId: string }) =>
-		resumeStream((resumeFromSequence) =>
-			sockets.control("SubscribeSessionFamily", {
-				sessionId: options.sessionId,
-				...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
-			}),
-		),
-	/**
-	 * The project's terminals. Hot, so it rides the stream socket. PTYs carry no
-	 * sequence, so every re-issue is a cold snapshot with each scrollback ring.
-	 */
-	ptys: () =>
-		resumeStream(() => sockets.stream("SubscribePtys", { projectSlug })),
-	/** Default model, visibility, default approval mode, Claude overrides.
-	 *  Not in the read model, so a re-issue re-snapshots instead of resuming. */
-	projectSettings: () =>
-		resumeStream(() =>
-			sockets.control("SubscribeProjectSettings", { projectSlug }),
-		),
-	/** This draft's OpenCode inventory also retains its borrowed instance. */
-	draftModels: (instanceId: string) =>
-		resumeStream(() =>
-			sockets.control("SubscribeDraftModels", { projectSlug, instanceId }),
-		),
-	/** Every project's done/error/ask alerts. Live-only: a re-issue never
-	 *  replays one, so a reconnect cannot re-fire a ding. */
-	alerts: () => resumeStream(() => sockets.control("SubscribeAlerts", {})),
-	/** Stored composer text followed by live draft changes. */
-	inputDraft: (options: { readonly key: InputDraftKey }) =>
-		resumeStream(() =>
-			sockets.control("SubscribeInputDraft", {
-				key: options.key,
-			}),
-		),
-	/** All unsent new-session drafts, replaced in full on each frame. */
-	drafts: () => resumeStream(() => sockets.control("SubscribeDrafts", {})),
-	/**
-	 * The daemon's instance list and usage. Both ride the control socket.
-	 */
-	instances: () =>
-		resumeStream(() => sockets.control("SubscribeInstances", {})),
-	usage: () => resumeStream(() => sockets.control("SubscribeUsage", {})),
-	/** The daemon's protocol, build and restart state, plus a revision that
-	 *  moves when the cross-project session lists go stale. */
-	serverStatus: (options: { readonly onTransportDrop?: () => void } = {}) =>
-		resumeStream(() => sockets.control("SubscribeServerStatus", {}), options),
-	/** Page tools settings and the bundled browser's install status. */
-	pageTools: () =>
-		resumeStream(() => sockets.control("SubscribePageTools", {})),
-});
+				options,
+			),
+		sessionPromptIndex: (options: { readonly sessionId: string }) =>
+			resumeStream(() =>
+				sockets.stream("SubscribeSessionPromptIndex", options),
+			),
+		/** One session's transcript. Hot, so it rides the stream socket. */
+		sessionDetail: (options: {
+			readonly sessionId: string;
+			readonly window?: SessionDetailWindowRequest;
+			readonly resumeFromSequence?: number;
+			/** What the view resumed from has applied; the caller keeps it with
+			 *  the view, so a resume from its high-water mark is checked too. */
+			readonly ledger?: ResumeLedger;
+			/** A snapshot saved by an earlier page load, delivered first. */
+			readonly saved?: SessionDetailEnvelope | undefined;
+			/** Called after starting the detail RPC, before its first envelope. */
+			readonly onSubscribe?: () => void;
+		}) =>
+			resumeStream(
+				(resumeFromSequence, resumeBase, resumePoint) =>
+					Stream.unwrap(
+						Effect.map(
+							sockets.stream(
+								"SubscribeSessionDetail",
+								{
+									sessionId: options.sessionId,
+									...(options.window ? { window: options.window } : {}),
+									...(options.window
+										? {}
+										: {
+												...(resumeFromSequence === undefined
+													? {}
+													: { resumeFromSequence }),
+												...(resumeBase === undefined ? {} : { resumeBase }),
+												...(resumePoint === undefined ? {} : { resumePoint }),
+											}),
+								},
+								{ asQueue: true },
+							),
+							(queue) => {
+								options.onSubscribe?.();
+								return Stream.fromQueue(queue);
+							},
+						),
+					).pipe(decodeSessionDetail),
+				{
+					from: options.window ? undefined : options.resumeFromSequence,
+					...(options.window
+						? {}
+						: { ledger: options.ledger ?? makeResumeLedger() }),
+					saved: options.window ? undefined : options.saved,
+				},
+			),
+		/** One session's todo list. Low-rate, so it rides the control socket. */
+		todos: (options: { readonly sessionId: string }) =>
+			resumeStream((resumeFromSequence) =>
+				sockets.control("SubscribeSessionTodos", {
+					sessionId: options.sessionId,
+					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+				}),
+			),
+		/** The family (root and descendants) of one session. Session-row metadata
+		 *  at shell rate, not a hot stream, so it rides the control socket. */
+		family: (options: { readonly sessionId: string }) =>
+			resumeStream((resumeFromSequence) =>
+				sockets.control("SubscribeSessionFamily", {
+					sessionId: options.sessionId,
+					...(resumeFromSequence === undefined ? {} : { resumeFromSequence }),
+				}),
+			),
+		/**
+		 * The project's terminals. Hot, so it rides the stream socket. PTYs carry no
+		 * sequence, so every re-issue is a cold snapshot with each scrollback ring.
+		 */
+		ptys: () =>
+			resumeStream(() => sockets.stream("SubscribePtys", { projectSlug })),
+		/** Default model, visibility, default approval mode, Claude overrides.
+		 *  Not in the read model, so a re-issue re-snapshots instead of resuming. */
+		projectSettings: () =>
+			resumeStream(() =>
+				sockets.control("SubscribeProjectSettings", { projectSlug }),
+			),
+		/** This draft's OpenCode inventory also retains its borrowed instance. */
+		draftModels: (instanceId: string) =>
+			resumeStream(() =>
+				sockets.control("SubscribeDraftModels", { projectSlug, instanceId }),
+			),
+		/** Every project's done/error/ask alerts. Live-only: a re-issue never
+		 *  replays one, so a reconnect cannot re-fire a ding. */
+		alerts: () => resumeStream(() => sockets.control("SubscribeAlerts", {})),
+		/** Stored composer text followed by live draft changes. */
+		inputDraft: (options: { readonly key: InputDraftKey }) =>
+			resumeStream(() =>
+				sockets.control("SubscribeInputDraft", {
+					key: options.key,
+				}),
+			),
+		/** All unsent new-session drafts, replaced in full on each frame. */
+		drafts: () => resumeStream(() => sockets.control("SubscribeDrafts", {})),
+		/**
+		 * The daemon's instance list and usage. Both ride the control socket.
+		 */
+		instances: () =>
+			resumeStream(() => sockets.control("SubscribeInstances", {})),
+		usage: () => resumeStream(() => sockets.control("SubscribeUsage", {})),
+		/** The daemon's protocol, build and restart state, plus a revision that
+		 *  moves when the cross-project session lists go stale. */
+		serverStatus: (options: { readonly onTransportDrop?: () => void } = {}) =>
+			resumeStream(() => sockets.control("SubscribeServerStatus", {}), options),
+		/** Page tools settings and the bundled browser's install status. */
+		pageTools: () =>
+			resumeStream(() => sockets.control("SubscribePageTools", {})),
+	};
+}
 
 /** Every stream subscription the frontend has, resume already applied. */
 export type WsRpcSubscriptions = ReturnType<typeof makeSubscriptions>;

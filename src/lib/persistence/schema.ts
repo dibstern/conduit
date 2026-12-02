@@ -125,6 +125,7 @@ export const EVENTS_PROVIDER_IDENTITY_INDEXES_MIGRATION =
 	"0083_events_provider_identity_indexes.sql";
 export const SESSIONS_DIFF_BASE_MIGRATION = "0084_sessions_diff_base.sql";
 export const PAGES_MIGRATION = "0085_pages.sql";
+export const PAGE_PREVIEWS_MIGRATION = "0086_page_previews.sql";
 
 export const PROJECT_COMMAND_TABLES = [
 	"command_receipts",

@@ -35,6 +35,7 @@ import {
 	MESSAGES_CONTEXT_WINDOW_MIGRATION,
 	MESSAGES_INPUT_ID_MIGRATION,
 	MESSAGES_STEERED_MIGRATION,
+	PAGE_PREVIEWS_MIGRATION,
 	PAGES_MIGRATION,
 	PENDING_APPROVALS_VERSION_MIGRATION,
 	PENDING_INPUTS_MIGRATION,
@@ -2005,6 +2006,9 @@ export const effectMigrationEntries = {
 		CREATE INDEX idx_events_lineage_forked_from
 		ON events (json_extract(data, '$.forkedFrom'))
 		WHERE type = 'session.created' AND json_valid(data);`),
+	"0101_page_previews": executeSqlStatements(
+		readMigrationSql(PAGE_PREVIEWS_MIGRATION),
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -14,6 +14,11 @@
 // F6 the sweep removes the blob while only a fork in another project still names the page;
 // F7 once no session names the page, retention keeps its event or the sweep keeps its blob.
 //
+// 1h0n3.11: the recording previews the page with html_preview before it renders it. The preview
+// row follows the card through each case above: it shows its stored Page Check and screenshots
+// wherever the card shows, comes back from a rebuild, and its screenshots outlive the Source
+// while a fork names them.
+//
 //   pnpm build && CONDUIT_TEST_DIST=dist pnpm exec playwright test \
 //     --config test/e2e/playwright-harness.config.ts --project=desktop harness-page-history
 import { createHash, randomUUID } from "node:crypto";
@@ -43,6 +48,7 @@ const HEADING = "<h2>Release checklist</h2>";
 const LOST =
 	"Conduit lost its connection while publishing this page. Call html_render again with the same page; a page already published shows once.";
 const recorded = fixtureRows("codex-html-render");
+const previewed = fixtureRows("codex-html-preview-render");
 const completed = recorded.find(
 	(row) =>
 		row.message?.method === "item/completed" &&
@@ -82,6 +88,9 @@ const draft = {
 type Store = {
 	sessions: string[];
 	pages: { sessionId: string; pageId: string; pageHash: string }[];
+	previews: { sessionId: string; previewId: string }[];
+	/** The screenshots the stored page.previewed events name. */
+	shots: string[];
 	published: { sessionId: string; sequence: number }[];
 	blobs: string[];
 };
@@ -98,6 +107,14 @@ const read = (path: string): Store => {
 					"SELECT session_id AS sessionId, page_id AS pageId, page_hash AS pageHash FROM pages ORDER BY session_id",
 				)
 				.all() as Store["pages"],
+			previews: db
+				.prepare(
+					"SELECT session_id AS sessionId, preview_id AS previewId FROM page_previews ORDER BY session_id, preview_id",
+				)
+				.all() as Store["previews"],
+			shots: ids(
+				"SELECT DISTINCT ref.value AS id FROM events e, json_tree(e.data) ref WHERE e.type = 'page.previewed' AND ref.key = 'attachmentHash' ORDER BY ref.value",
+			),
 			published: db
 				.prepare(
 					"SELECT session_id AS sessionId, sequence FROM events WHERE type = 'page.published' ORDER BY sequence",
@@ -138,7 +155,7 @@ const codex = (frame: Record<string, unknown>) =>
 
 test.use({ startHarness: false, harnessOptions: { logLevel: "warn" } });
 
-test("a page card follows its tool call through forks, rewinds, restarts, rebuilds and retention", async ({
+test("a page card and its preview follow their tool calls through forks, rewinds, restarts, rebuilds and retention", async ({
 	harness,
 	page,
 }, testInfo) => {
@@ -185,9 +202,32 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		sessions: {} as Record<string, string>,
 		pageId: "",
 		pageUrl: "",
+		shots: [] as string[],
 		steps,
 	};
 	const anyCard = page.locator("[data-page-card]");
+	// Its chips come only from the stored preview, so a row with them read page_previews.
+	const previewRow = page.getByRole("button", { name: /^Previewed \d+ px, / });
+	/** Opens the html_preview row and waits for both stored screenshots to load. */
+	const openPreview = async () => {
+		const toggle = page.locator("#messages .turn-activity-toggle").first();
+		if ((await toggle.getAttribute("aria-expanded")) === "false")
+			await toggle.click();
+		await expect(previewRow).toHaveCount(1, { timeout: 30_000 });
+		await previewRow.click();
+		const shown = page.getByTestId("preview-detail").locator("img");
+		await expect(shown).toHaveCount(2);
+		const widths = () =>
+			shown.evaluateAll((images) =>
+				images.map((image) => (image as HTMLImageElement).naturalWidth),
+			);
+		await expect
+			.poll(async () => (await widths()).every((width) => width > 0), {
+				timeout: 30_000,
+			})
+			.toBe(true);
+		return { screenshotWidths: await widths() };
+	};
 	const loadedCard = () =>
 		page.locator(
 			`[data-page-card="${report.pageId}"][data-page-state="loaded"]`,
@@ -238,6 +278,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			sessionId,
 			card,
 			route: card ? await served(slug) : undefined,
+			preview: card ? await openPreview() : undefined,
 			screenshot: await shot(`${step}-${label}`),
 		};
 	};
@@ -272,7 +313,13 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		// Read state (seen, unread) is written outside the log; the transcript and its pages are not.
 		expect(
 			diffs.filter(({ table }) =>
-				["pages", "messages", "message_parts", "turns"].includes(table),
+				[
+					"pages",
+					"page_previews",
+					"messages",
+					"message_parts",
+					"turns",
+				].includes(table),
 			),
 		).toEqual([]);
 		expect(parity.danglingPartPointers).toEqual([]);
@@ -319,9 +366,16 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			draft,
 		);
 		report.sessions["source"] = source;
-		writeTrace(recorded);
+		writeTrace(previewed);
 		await control.send(source, PROMPT, TIMEOUT);
 		const published = read(store);
+		expect(published.previews.map(({ sessionId }) => sessionId)).toEqual([
+			source,
+		]);
+		const shots = published.shots;
+		report.shots = shots;
+		expect(shots).toHaveLength(2);
+		expect(published.blobs).toEqual(expect.arrayContaining(shots));
 		expect(published.published.map(({ sessionId }) => sessionId)).toEqual([
 			source,
 		]);
@@ -368,6 +422,13 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			["after", true],
 			["across", true],
 		]);
+		expect(
+			read(store)
+				.previews.map(({ sessionId }) => sessionId)
+				.sort(),
+		).toEqual(
+			[source, report.sessions["after"], report.sessions["across"]].sort(),
+		);
 
 		// F3: the open view follows the head away from the call and back.
 		await view("rewind", "source", true);
@@ -435,6 +496,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		);
 		reset.close();
 		expect(read(store).pages).toEqual([]);
+		expect(read(store).previews).toEqual([]);
 		({ control } = await boot());
 		await record(
 			"rebuilt",
@@ -448,6 +510,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			{ parity },
 		);
 		expect(read(store).pages).toEqual(live.pages);
+		expect(read(store).previews).toEqual(live.previews);
 
 		// F5: the Source goes; its forks hold the page event, so the sweep keeps the blob.
 		const after = report.sessions["after"];
@@ -475,6 +538,9 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		expect(
 			sourceDeleted.pages.map(({ sessionId }) => sessionId).sort(),
 		).toEqual([after, across].sort());
+		expect(
+			sourceDeleted.previews.map(({ sessionId }) => sessionId).sort(),
+		).toEqual([after, across].sort());
 		await record("source-deleted", [
 			["after", true],
 			["before", false],
@@ -484,6 +550,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		const forkParity = await checkParity();
 		({ control } = await boot());
 		expect(read(store).blobs).toContain(pageHash);
+		expect(read(store).blobs).toEqual(expect.arrayContaining(shots));
 		await record(
 			"swept-with-fork",
 			[
@@ -509,6 +576,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			source,
 		]);
 		expect(read(store).blobs).toContain(pageHash);
+		expect(read(store).blobs).toEqual(expect.arrayContaining(shots));
 		await record("swept-with-fork-elsewhere", [["across", true]]);
 
 		// F7: with every session that names the page gone, retention and the sweep remove it.
@@ -530,6 +598,9 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		expect(swept.published).toEqual([]);
 		expect(swept.pages).toEqual([]);
 		expect(swept.blobs).not.toContain(pageHash);
+		expect(swept.previews).toEqual([]);
+		expect(swept.shots).toEqual([]);
+		expect(swept.blobs.filter((hash) => shots.includes(hash))).toEqual([]);
 		const routes = [];
 		for (const slug of ["process-test", OTHER]) {
 			const url = report.pageUrl.replace("/p/process-test/", `/p/${slug}/`);

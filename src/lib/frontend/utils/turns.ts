@@ -2,6 +2,7 @@
 // reply segments. The transcript renders one activity panel for the whole turn.
 
 import type { SessionResume } from "../../contracts/limit-recovery.js";
+import { PAGE_DESKTOP_COLUMN_PX } from "../../contracts/page-constants.js";
 import { skillNameFromTool } from "../../skill-recognition.js";
 import type {
 	AssistantMessage,
@@ -335,6 +336,7 @@ const VERBS: Record<string, [past: string, present: string]> = {
 	CreatePlan: ["Created plan", "Planning"],
 	Delete: ["Deleted", "Deleting"],
 	html_render: ["Rendered", "Rendering"],
+	html_preview: ["Previewed", "Previewing"],
 };
 
 export function toolVerb(
@@ -354,6 +356,14 @@ export function toolPageId(tool: ToolMessage): string | undefined {
 		: undefined;
 }
 
+/** The preview an html_preview call took, once the daemon has stored it. */
+export function toolPreviewId(tool: ToolMessage): string | undefined {
+	const previewId = tool.metadata?.["previewId"];
+	return tool.name === "html_preview" && typeof previewId === "string"
+		? previewId
+		: undefined;
+}
+
 /** The segment's published pages, in tool call order, each page once. */
 export function segmentPageIds(segment: Segment): string[] {
 	const ids = segment.activity.flatMap((part) => {
@@ -369,6 +379,16 @@ export function toolSubject(tool: ToolMessage): string {
 		const input = ensureCanonical(tool.name, tool.input);
 		const title = input.tool === "Unknown" ? input.raw["title"] : undefined;
 		return typeof title === "string" ? title : "";
+	}
+	// html_preview's row names the page and the width it rendered at; the
+	// title is optional, so a call without one shows only the width.
+	if (tool.name === "html_preview") {
+		const input = ensureCanonical(tool.name, tool.input);
+		const raw = input.tool === "Unknown" ? input.raw : {};
+		const width = `${typeof raw["width"] === "number" ? raw["width"] : PAGE_DESKTOP_COLUMN_PX} px`;
+		return typeof raw["title"] === "string" && raw["title"] !== ""
+			? `${raw["title"]} · ${width}`
+			: width;
 	}
 	const progress = tool.metadata?.["progress"];
 	if (
@@ -537,7 +557,10 @@ export function isSoloTool(tool: ToolMessage): boolean {
 	return tool.name === "Skill" || isSubagentToolName(tool.name);
 }
 
-/** Counts behind the collapsed summary sentence. Files and pages are counted uniquely. */
+/**
+ * Counts behind the collapsed summary sentence. Files and pages are counted
+ * uniquely; previews per call.
+ */
 export interface TurnStats {
 	tools: number;
 	thinking: number;
@@ -546,6 +569,7 @@ export interface TurnStats {
 	searches: number;
 	commands: number;
 	fetches: number;
+	previews: number;
 	pages: number;
 	skills: number;
 	subagents: number;
@@ -566,6 +590,7 @@ export function turnStats(segment: Segment): TurnStats {
 		searches: 0,
 		commands: 0,
 		fetches: 0,
+		previews: 0,
 		pages: 0,
 		skills: 0,
 		subagents: 0,
@@ -612,6 +637,7 @@ export function turnStats(segment: Segment): TurnStats {
 				break;
 			default:
 				if (part.name === "html_render") pages.add(toolPageId(part) ?? part.id);
+				else if (part.name === "html_preview") stats.previews++;
 				else if (isSubagentToolName(part.name)) stats.subagents++;
 				else stats.others++;
 		}
@@ -637,6 +663,7 @@ export function countsPhrase(s: TurnStats): string {
 		plural(s.edits, "edit"),
 		plural(s.commands, "command"),
 		plural(s.fetches, "fetch", "fetches"),
+		plural(s.previews, "preview"),
 		plural(s.pages, "page"),
 		plural(s.skills, "skill"),
 		plural(s.subagents, "subagent"),

@@ -64,6 +64,7 @@ describe("Schema Migration", () => {
 					[98, "messages_user_created"],
 					[99, "pages"],
 					[100, "events_forked_from_any_project"],
+					[101, "page_previews"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -148,6 +149,7 @@ describe("Schema Migration", () => {
 					[98, "messages_user_created"],
 					[99, "pages"],
 					[100, "events_forked_from_any_project"],
+					[101, "page_previews"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -189,6 +191,7 @@ describe("Schema Migration", () => {
 				"message_parts",
 				"message_tombstones",
 				"messages",
+				"page_previews",
 				"pages",
 				"pending_approvals",
 				"pending_inputs",
@@ -423,6 +426,11 @@ describe("Schema Migration", () => {
 					unique: false,
 				},
 				{ name: "idx_messages_version", table: "messages", unique: false },
+				{
+					name: "idx_page_previews_session_version",
+					table: "page_previews",
+					unique: false,
+				},
 				{
 					name: "idx_pages_session_version",
 					table: "pages",

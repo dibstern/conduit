@@ -59,6 +59,7 @@ const TOOL_ICONS: Record<string, string> = {
 	Write: "file-code",
 	Skill: "sparkles",
 	html_render: "app-window",
+	html_preview: "scan-eye",
 };
 
 export function toolStyle(tool: ToolMessage): PartStyle {

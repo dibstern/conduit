@@ -37,6 +37,8 @@
 	import ShellToolDetail from "./ShellToolDetail.svelte";
 	import TextButton from "../ui/TextButton.svelte";
 	import ToolDiff from "../diff/ToolDiff.svelte";
+	import PreviewToolDetail, { previewChips } from "./PreviewToolDetail.svelte";
+	import type { PagePreview } from "../../stores/chat.svelte.js";
 
 	let {
 		part,
@@ -52,6 +54,8 @@
 		sessionId,
 		turnLive = false,
 		onturndiff,
+		preview,
+		project,
 	}: {
 		part: ActivityPart;
 		onhandback?: (() => void) | undefined;
@@ -70,6 +74,9 @@
 		turnLive?: boolean;
 		/** Opens the turn's diff; a shell step has no diff of its own. */
 		onturndiff?: (() => void) | undefined;
+		/** An html_preview step's stored preview, which its chips and detail read. */
+		preview?: PagePreview | undefined;
+		project?: string | undefined;
 	} = $props();
 
 	let expanded = $state(false);
@@ -79,6 +86,7 @@
 	const iconTone = $derived(segmentAppearance(part, runningTasks, live).tone);
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
 	const meta = $derived(duration === undefined ? "" : fmtDuration(duration));
+	const chips = $derived(preview ? previewChips(preview) : []);
 	// A step that launched a background task tracks that task. Foreground tasks
 	// stay ordinary steps.
 	const taskId = $derived(part.type === "tool" ? part.metadata?.["providerTaskId"] : undefined);
@@ -164,7 +172,7 @@
 						]
 							.filter(Boolean)
 							.join(", ")
-					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${part.outcome === "endedByRun" ? ", ended by the run" : ""}`}
+					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${chips.map(({ text }) => `, ${text}`).join("")}${part.outcome === "endedByRun" ? ", ended by the run" : ""}`}
 				onclick={(event) => {
 					if (hasRowSelection(event)) return;
 					if (launch) return openChildSession(subject);
@@ -194,6 +202,9 @@
 					</span>
 				{/if}
 				{#if typeof part.metadata?.['cursorToolType'] === "string" && part.metadata['truncated'] === true}<span class="shrink-0 text-text-muted">Truncated</span>{/if}
+				{#if chips.length > 0}
+					<span class="flex shrink-0 gap-[4px]">{#each chips as chip (chip.text)}<Badge variant={chip.variant} size="status">{chip.text}</Badge>{/each}</span>
+				{/if}
 				{#if launch}
 					<!-- One line per task: what it is doing now, how long, and what it
 					     used. The outcome's colour carries failed vs stopped too. -->
@@ -245,6 +256,8 @@
 		{/if}
 		{#if !launch && expanded && isSkill}
 			<div class="ml-[22px] mr-[4px] my-[4px]"><SkillDoc name={subject} /></div>
+		{:else if !launch && expanded && preview && project !== undefined}
+			<PreviewToolDetail {preview} {project} />
 		{:else if !launch && expanded && (part.result || command || hasLiveOutput || cursorDetail)}
 			<ToolFullDetail message={part} showExitCode={ensureCanonical(part.name, part.input).tool !== "Bash"} class="ml-[22px] mr-[4px] mb-[4px]">
 				{#snippet children(tool)}

@@ -195,6 +195,14 @@ export const inheritForkHistory = (
 			AND pg.page_id IN (SELECT json_extract(p.metadata, '$.pageId')
 				FROM message_parts p JOIN retained m ON m.id = p.message_id)
 			ON CONFLICT (session_id, page_id) DO NOTHING`;
+		// An inherited html_preview step keeps its preview the same way.
+		yield* sql`WITH retained AS (${retained})
+			INSERT INTO page_previews (session_id, preview_id, preview, version)
+			SELECT ${event.sessionId}, pv.preview_id, pv.preview, ${version}
+			FROM page_previews pv WHERE pv.session_id = ${sourceId}
+			AND pv.preview_id IN (SELECT json_extract(p.metadata, '$.previewId')
+				FROM message_parts p JOIN retained m ON m.id = p.message_id)
+			ON CONFLICT (session_id, preview_id) DO NOTHING`;
 
 		// Inherited prompts do not count as human sends. Attention still needs a
 		// turn-end cursor so the fork starts seen and future results can advance it.

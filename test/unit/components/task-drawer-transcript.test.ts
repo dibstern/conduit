@@ -104,6 +104,7 @@ function seedTranscript(id: string, text: string) {
 		project: "conduit",
 		pending: [],
 		pages: new Map(),
+		previews: new Map(),
 		waiting: new Map(),
 		partOrder: new Map(),
 	};

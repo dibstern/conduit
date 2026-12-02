@@ -235,6 +235,13 @@ const stored = (fixture: ProcessHarness, sessionId: string, root: string) => {
 					"SELECT page_id AS pageId, title FROM pages WHERE session_id = ?",
 				)
 				.all(sessionId),
+			// The previews the html_preview row reads, projected from page.previewed.
+			previewRows: db
+				.prepare<[string], { preview: string }>(
+					"SELECT preview FROM page_previews WHERE session_id = ?",
+				)
+				.all(sessionId)
+				.map(({ preview }): unknown => JSON.parse(preview)),
 			// Every event in the store, any session, that carries image bytes inline.
 			inlineImages: db
 				.prepare<[], { type: string }>(
@@ -309,8 +316,15 @@ it("a Codex agent's html_preview call loads the page in conduit's browser, store
 		expect.objectContaining({ name: "html_render" }),
 		expect.objectContaining({ name: "html_preview" }),
 	]);
-	const { previews, previewed, published, pages, screenshot, inlineImages } =
-		stored(fixture, sessionId, root);
+	const {
+		previews,
+		previewed,
+		previewRows,
+		published,
+		pages,
+		screenshot,
+		inlineImages,
+	} = stored(fixture, sessionId, root);
 
 	// The tool part carries the preview id and only the text of the reply
 	// Codex reports back, which in a replay is the recorded one.
@@ -358,6 +372,10 @@ it("a Codex agent's html_preview call loads the page in conduit's browser, store
 		writeFileSync(join(root, `${index === 0 ? "light" : "dark"}-1.png`), png);
 	}
 
+	// The transcript reads the preview from its projection, without the Run.
+	const { runId: _runId, ...preview } = data;
+	expect(previewRows).toEqual([preview]);
+
 	// Neither Codex's completed item nor the reply leaves image bytes in any event.
 	expect(inlineImages).toEqual([]);
 
@@ -386,7 +404,7 @@ it("previewing the same page again in the Run answers with the first preview and
 		"previewed-twice",
 		previewedTwice(),
 	);
-	const { previews, previewed, inlineImages } = stored(
+	const { previews, previewed, previewRows, inlineImages } = stored(
 		fixture,
 		sessionId,
 		root,
@@ -396,6 +414,7 @@ it("previewing the same page again in the Run answers with the first preview and
 		PREVIEW_ID,
 	]);
 	expect(previewed).toHaveLength(1);
+	expect(previewRows).toHaveLength(1);
 	const first = replyParts(reply(callId));
 	expect(first.images).toHaveLength(2);
 	expect(replyParts(reply(AGAIN_ID))).toEqual(first);

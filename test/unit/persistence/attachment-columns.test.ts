@@ -33,6 +33,7 @@ const cannotHoldRefs = {
 		"id session_id turn_id type status tool_name input decision always details provider_process_id provider_request_id",
 	pending_inputs: "input_id session_id text state",
 	pages: "session_id page_id title page_hash heights",
+	page_previews: "session_id preview_id",
 	projection_failures: "projector_name event_type session_id error",
 	projector_cursors: "projector_name",
 	provider_command_interactions:
@@ -83,6 +84,9 @@ it.effect(
 				// A whole messages or parts row kept off the head path (82tn.50): its triggers index
 				// the refs in the row's rest_payload and metadata.
 				"history_off_head.row_json",
+				// A preview's screenshot refs: the page.previewed event naming them holds the blobs, and
+				// a fork's lineage keeps that event (ADR-0013), so the projected row needs no index.
+				"page_previews.preview",
 				...Object.entries(cannotHoldRefs).flatMap(([table, names]) =>
 					names.split(" ").map((name) => `${table}.${name}`),
 				),

@@ -107,6 +107,31 @@ Scenario: a page that reveals content below its first height grows to show it, a
   Then the Incident log page shows the light theme
   And the Incident log card shows all 1640 pixels with a Show less chip
 
+Scenario Outline: a preview step shows its screenshots and Page Check from the stored preview
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a tall <viewport>
+  And I open a composer session
+  When the transcript has a turn that previewed a broken page, a cut page and a clean page and replied
+  Then the turn's summary counts 3 previews
+  When I open the turn's steps
+  Then the preview of a broken page reads 1 error and 2 warnings
+  And the preview of a cut page reads 1 warning and Cut
+  And the preview of a clean page reads Clean
+  When I open the preview of a broken page
+  Then its detail shows the light and dark screenshots and reports Uncaught TypeError, Overflow and Low contrast
+  When the pointer rests outside the transcript
+  Then the last-turn region visually matches html-preview-row-<viewport>-<theme> at <threshold> percent
+  When I open the dark screenshot
+  Then the media viewer shows the dark screenshot
+
+Examples:
+  | viewport | theme | threshold |
+  | desktop  | light | 99        |
+  | desktop  | dark  | 99        |
+  | phone    | light | 99        |
+  | phone    | dark  | 99        |
+
 Scenario: several pages show in tool call order, each page once
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop

@@ -195,6 +195,7 @@ const BROWSER_METADATA_KEYS = new Set([
 	"taskToolUses",
 	"toolUses",
 	"pageId",
+	"previewId",
 ]);
 
 const CURSOR_PRESENTATION_KEYS = new Set([

@@ -101,6 +101,7 @@ const makeReadQuery = (
 	),
 	readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
 	readPages: () => Effect.succeed([]),
+	readPreviews: () => Effect.succeed([]),
 	readInboxState: () => Effect.succeed(undefined),
 	readStoreIdentity: () => Effect.succeed("store"),
 	readSessionTodos: vi.fn(() => Effect.succeed({ rows: [], version: 0 })),

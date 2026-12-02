@@ -57,8 +57,10 @@ const PreviewWidth = Schema.Int.check(
 	}),
 );
 
+/** The title only names the preview's step; the preview id ignores it. */
 export const HtmlPreviewArgsSchema = Schema.Struct({
 	html: PageHtml,
+	title: Schema.optionalKey(PageTitle),
 	width: PreviewWidth.pipe(
 		Schema.withDecodingDefaultKey(Effect.succeed(PAGE_DESKTOP_COLUMN_PX)),
 	),
@@ -216,8 +218,8 @@ export const PublishedPageSchema = Schema.Struct({
 });
 export type PublishedPage = typeof PublishedPageSchema.Type;
 
-export const PagePreviewedPayloadSchema = Schema.Struct({
-	runId: Schema.String,
+/** A session's preview as its transcript reads it: the html_preview row's detail. */
+export const PagePreviewSchema = Schema.Struct({
 	previewId: PreviewId,
 	width: PreviewWidth,
 	appearance: PageAppearance,
@@ -227,6 +229,12 @@ export const PagePreviewedPayloadSchema = Schema.Struct({
 		dark: Schema.optionalKey(Schema.Array(PageRefSchema)),
 	}),
 	check: PageCheckReportSchema,
+});
+export type PagePreview = typeof PagePreviewSchema.Type;
+
+export const PagePreviewedPayloadSchema = Schema.Struct({
+	runId: Schema.String,
+	...PagePreviewSchema.fields,
 });
 
 /** JSON-RPC method a wrapped page posts to its parent frame whenever its height changes. */

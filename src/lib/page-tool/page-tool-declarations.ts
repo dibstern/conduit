@@ -64,6 +64,12 @@ export const HTML_PREVIEW_INPUT_SCHEMA = {
 			maxLength: PAGE_HTML_MAX_CHARS,
 			description: "The page's HTML, with its styles and scripts inline.",
 		},
+		title: {
+			type: "string",
+			minLength: 1,
+			maxLength: PAGE_TITLE_MAX_CHARS,
+			description: "A short title for the page, shown on this preview's step.",
+		},
 		width: {
 			type: "integer",
 			minimum: PAGE_PREVIEW_MIN_WIDTH_PX,

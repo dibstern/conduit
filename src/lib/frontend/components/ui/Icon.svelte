@@ -123,6 +123,7 @@
     Timer,
     Keyboard,
     KeyboardOff,
+    ScanEye,
   } from '@lucide/svelte';
   import ClaudeMark from './marks/ClaudeMark.svelte';
   import OpenCodeMark from './marks/OpenCodeMark.svelte';
@@ -207,6 +208,7 @@
     'file-text': FileText,
     'file-x': FileX,
     'app-window': AppWindow,
+    'scan-eye': ScanEye,
     'file-code': FileCode,
     'download': Download,
     'upload': Upload,

@@ -151,6 +151,7 @@ describe("Bound project provenance", () => {
 			"0098_messages_user_created",
 			"0099_pages",
 			"0100_events_forked_from_any_project",
+			"0101_page_previews",
 		]);
 	});
 

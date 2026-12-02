@@ -159,6 +159,7 @@ describe("Persistence Effect", () => {
 					"message_parts",
 					"message_tombstones",
 					"messages",
+					"page_previews",
 					"pages",
 					"pending_approvals",
 					"pending_inputs",
@@ -384,6 +385,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 98, name: "messages_user_created" },
 				{ migration_id: 99, name: "pages" },
 				{ migration_id: 100, name: "events_forked_from_any_project" },
+				{ migration_id: 101, name: "page_previews" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

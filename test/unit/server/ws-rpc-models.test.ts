@@ -93,6 +93,7 @@ const makeReadQuery = (
 	getSessionMessagesWithParts: () => Effect.succeed([]),
 	readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
 	readPages: () => Effect.succeed([]),
+	readPreviews: () => Effect.succeed([]),
 	readInboxState: () => Effect.succeed(undefined),
 	readStoreIdentity: () => Effect.succeed("store"),
 	readSessionPromptIndex: () =>

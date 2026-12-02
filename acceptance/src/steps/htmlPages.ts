@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import {
@@ -7,6 +8,7 @@ import {
 	PAGE_OPEN_IMAGE_METHOD,
 	PAGE_OPEN_LINK_METHOD,
 	PAGE_SIZE_CHANGED_METHOD,
+	PagePreviewSchema,
 	PublishedPageSchema,
 } from "../../../src/lib/contracts/page.js";
 import { PAGE_ROUTE_HEADERS } from "../../../src/lib/contracts/page-constants.js";
@@ -157,6 +159,112 @@ const isFocused = (frame: Locator) =>
 	frame.evaluate((element) => element.ownerDocument.activeElement === element);
 const ringOf = (card: Locator) =>
 	card.evaluate((element) => getComputedStyle(element).outlineStyle);
+
+/** Each theme's screenshot of a latency chart, as the daemon stored it. */
+const shotOf = (theme: string) => {
+	const bytes = readFileSync(
+		new URL(
+			`../../../test/fixtures/attachments/preview-latency-${theme}.png`,
+			import.meta.url,
+		),
+	);
+	return { bytes, hash: createHash("sha256").update(bytes).digest("hex") };
+};
+
+const none = { entries: [], dropped: 0 };
+const one = (entry: object) => ({ entries: [entry], dropped: 0 });
+/** A load that settled in 0.6 s and found nothing, unless told otherwise. */
+const load = (found: object = {}) => ({
+	contentHeight: 352,
+	capturedHeight: 352,
+	cut: false,
+	consoleMessages: none,
+	uncaughtErrors: none,
+	failedRequests: none,
+	overflowingElements: none,
+	tinyText: none,
+	lowContrast: none,
+	blankCanvases: none,
+	emptySvgs: none,
+	failedFonts: none,
+	settle: [
+		{ stage: "load", ms: 180, timedOut: false },
+		{ stage: "fonts", ms: 40, timedOut: false },
+		{ stage: "network-quiet", ms: 320, timedOut: false },
+		{ stage: "animations", ms: 0, timedOut: false },
+		{ stage: "frames", ms: 60, timedOut: false },
+	],
+	...found,
+});
+const uncaught = one({
+	message: "Cannot read properties of undefined (reading 'p95')",
+	stack:
+		"TypeError: Cannot read properties of undefined (reading 'p95')\n    at render (page.html:88:21)",
+	line: 88,
+});
+const overflow = one({ selector: ".kpis", overflowPx: 24 });
+
+/** Every page a scenario can preview, by name, with what its Page Check found. */
+const PREVIEWS: Record<
+	string,
+	{
+		title: string;
+		width: number;
+		appearance: "light" | "dark" | "both";
+		loads: object;
+	}
+> = {
+	"a broken page": {
+		title: "p95 latency by endpoint",
+		width: 714,
+		appearance: "both",
+		loads: {
+			light: load({ uncaughtErrors: uncaught, overflowingElements: overflow }),
+			dark: load({
+				uncaughtErrors: uncaught,
+				overflowingElements: overflow,
+				lowContrast: one({ selector: ".legend span", ratio: 2.9 }),
+			}),
+		},
+	},
+	"a cut page": {
+		title: "Slow requests by trace",
+		width: 714,
+		appearance: "light",
+		loads: {
+			light: load({
+				contentHeight: 9600,
+				capturedHeight: 4800,
+				cut: true,
+				tinyText: one({ selector: "td.meta", px: 9 }),
+			}),
+		},
+	},
+	"a clean page": {
+		title: "p95 latency by endpoint",
+		width: 362,
+		appearance: "dark",
+		loads: { dark: load({ contentHeight: 520, capturedHeight: 520 }) },
+	},
+};
+
+const previewOf = (name: string) => {
+	const preview = PREVIEWS[name];
+	if (!preview) throw new Error(`No preview fixture named ${name}`);
+	return {
+		...preview,
+		previewId: sha256(`preview:${name}`),
+		callId: `call-preview-${name.replaceAll(" ", "-")}`,
+	};
+};
+/** The provider's echo of the result, which the row must never show as its report. */
+const PREVIEW_TOOL_TEXT = "1 error, 2 warnings (provider echo)";
+const previewRow = (page: Page, name: string) =>
+	lastTurn(page).locator(
+		`.tool-item[data-tool-id="${previewOf(name).callId}"]`,
+	);
+const previewDetail = (page: Page) =>
+	lastTurn(page).getByTestId("preview-detail");
 
 export const htmlPagesHandlers: StepHandler[] = [
 	{
@@ -986,6 +1094,196 @@ export const htmlPagesHandlers: StepHandler[] = [
 			});
 			await expect(search).toBeVisible();
 			await expect(search.locator("input").first()).toBeFocused();
+		},
+	},
+	{
+		name: "seed a turn that previewed pages",
+		match: /^the transcript has a turn that previewed (.+) and replied$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const sessionId = new URL(page.url()).pathname.split("/")[2];
+			if (!sessionId) throw new Error("Previews require an open session");
+			const stored = new Map(
+				["light", "dark"].map(shotOf).map((shot) => [shot.hash, shot.bytes]),
+			);
+			// Stands in for the daemon's attachment route.
+			await page.route(
+				(url) => /\/attachments\/[0-9a-f]{64}$/.test(url.pathname),
+				(route) => {
+					const hash = new URL(route.request().url()).pathname.split("/").pop();
+					const bytes = hash === undefined ? undefined : stored.get(hash);
+					return bytes
+						? route.fulfill({ contentType: "image/png", body: bytes })
+						: route.fulfill({ status: 404, body: "Not found" });
+				},
+			);
+			const calls = titles(match[1] ?? "").map(previewOf);
+			const previews = calls.map((call) =>
+				Schema.decodeUnknownSync(PagePreviewSchema)({
+					previewId: call.previewId,
+					width: call.width,
+					appearance: call.appearance,
+					screenshots: Object.fromEntries(
+						Object.keys(call.loads).map((theme) => [
+							theme,
+							[{ attachmentHash: shotOf(theme).hash, mime: "image/png" }],
+						]),
+					),
+					check: {
+						width: call.width,
+						missingImages: none,
+						layoutFindings: none,
+						loads: call.loads,
+					},
+				}),
+			);
+			requireRelayControl(page).sendMessage({
+				type: "mock_transcript_snapshot",
+				sessionId,
+				previews,
+				history: {
+					hasMore: false,
+					messages: [
+						{
+							id: "msg-previews-user",
+							role: "user",
+							time: { created },
+							parts: [
+								{
+									id: "part-previews-user",
+									type: "text",
+									text: "Check the latency page",
+								},
+							],
+						},
+						{
+							id: "msg-previews-agent",
+							role: "assistant",
+							parentID: "msg-previews-user",
+							time: { created: created + 1, completed: created + 60_000 },
+							parts: [
+								...calls.map((call, index) => ({
+									id: `part-previews-${index}`,
+									type: "tool",
+									tool: "html_preview",
+									callID: call.callId,
+									state: {
+										status: "completed",
+										input: {
+											html: `<!doctype html><main>${call.title}</main>`,
+											title: call.title,
+											width: call.width,
+											appearance: call.appearance,
+										},
+										output: PREVIEW_TOOL_TEXT,
+										metadata: { previewId: call.previewId },
+									},
+									time: {
+										start: created + 4000 * (index + 1),
+										end: created + 4000 * (index + 1) + 3000,
+									},
+								})),
+								{
+									id: "part-previews-reply",
+									type: "text",
+									text: "The chart throws before it draws its bars.",
+								},
+							],
+						},
+					],
+				},
+			});
+			await expect(lastTurn(page).locator(".msg-assistant")).toContainText(
+				"throws before it draws",
+			);
+		},
+	},
+	{
+		name: "assert a preview row's chips",
+		match: /^the preview of (.+) reads (.+)$/,
+		run: async ({ world, match }) => {
+			const name = match[1] ?? "";
+			const chips = titles(match[2] ?? "");
+			const row = previewRow(world.page, name).getByRole("button").first();
+			await expect(row).toHaveAccessibleName(
+				[
+					`Previewed ${previewOf(name).title} · ${previewOf(name).width} px`,
+					...chips,
+				].join(", "),
+			);
+			for (const chip of chips)
+				await expect(row.getByText(chip, { exact: true })).toBeVisible();
+		},
+	},
+	{
+		name: "open a preview row",
+		match: /^I open the preview of (.+)$/,
+		run: async ({ world, match }) => {
+			const row = previewRow(world.page, match[1] ?? "")
+				.getByRole("button")
+				.first();
+			await row.click();
+			await expect(row).toHaveAttribute("aria-expanded", "true");
+		},
+	},
+	{
+		name: "assert a preview's screenshots and report",
+		match: /^its detail shows the (.+) screenshots? and reports (.+)$/,
+		run: async ({ world, match }) => {
+			const detail = previewDetail(world.page);
+			await expect(detail).toHaveCount(1);
+			for (const theme of titles(match[1] ?? "")) {
+				const image = detail
+					.getByRole("button", {
+						name: `View the ${theme} screenshot`,
+						exact: true,
+					})
+					.locator("img");
+				await expect(image).toHaveAttribute(
+					"src",
+					new RegExp(`/attachments/${shotOf(theme).hash}$`),
+				);
+				await expect
+					.poll(() =>
+						image.evaluate((img) =>
+							img instanceof HTMLImageElement && img.complete
+								? img.naturalWidth
+								: 0,
+						),
+					)
+					.toBe(714);
+			}
+			await expect(detail.locator(".preview-item .font-medium")).toHaveText(
+				titles(match[2] ?? ""),
+			);
+			// The report comes from the stored preview, never the provider's echo.
+			await expect(lastTurn(world.page)).not.toContainText(PREVIEW_TOOL_TEXT);
+		},
+	},
+	{
+		name: "open a preview screenshot",
+		match: /^I open the (light|dark) screenshot$/,
+		run: async ({ world, match }) => {
+			await previewDetail(world.page)
+				.getByRole("button", {
+					name: `View the ${match[1]} screenshot`,
+					exact: true,
+				})
+				.click();
+		},
+	},
+	{
+		name: "assert the media viewer shows a preview screenshot",
+		match: /^the media viewer shows the (light|dark) screenshot$/,
+		run: async ({ world, match }) => {
+			const image = world.page
+				.getByRole("dialog")
+				.getByRole("img", { name: "Preview", exact: true });
+			await expect(image).toBeVisible();
+			await expect(image.locator("image")).toHaveAttribute(
+				"href",
+				new RegExp(`/attachments/${shotOf(match[1] ?? "").hash}$`),
+			);
 		},
 	},
 ];

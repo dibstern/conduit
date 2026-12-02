@@ -14,6 +14,8 @@ import {
 } from "../../contracts/limit-recovery.js";
 import {
 	PageHeightsSchema,
+	type PagePreview,
+	PagePreviewSchema,
 	type PublishedPage,
 	PublishedPageSchema,
 } from "../../contracts/page.js";
@@ -856,6 +858,15 @@ export interface ReadQueryEffect {
 		ReadQueryEffectError | SqlError
 	>;
 
+	/** The session's page previews that moved inside `range`; without `after`, every one. */
+	readonly readPreviews: (
+		sessionId: string,
+		range: { readonly after?: number; readonly through: number },
+	) => Effect.Effect<
+		readonly PagePreviewRow[],
+		ReadQueryEffectError | SqlError
+	>;
+
 	/**
 	 * The session's pending inputs that moved inside `range`, oldest first.
 	 * Without `after` it is a base read: every input still pending, and no
@@ -906,6 +917,7 @@ export interface ReadQueryEffect {
 
 /** Pages rows carry the version they last moved at, as pending inputs do. */
 export type PublishedPageRow = PublishedPage & { readonly version: number };
+export type PagePreviewRow = PagePreview & { readonly version: number };
 
 export interface PendingInputRow {
 	readonly inputId: string;
@@ -921,6 +933,9 @@ const decodeInputRequest = Schema.decodeUnknownEffect(
 const decodePublishedPage = Schema.decodeUnknownEffect(PublishedPageSchema);
 const decodePageHeights = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(PageHeightsSchema),
+);
+const decodePagePreview = Schema.decodeUnknownEffect(
+	Schema.fromJsonString(PagePreviewSchema),
 );
 
 export class ReadQueryEffectTag extends Context.Service<
@@ -2766,6 +2781,29 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 					: new ReadQueryEffectError({ operation: "readPages", cause }),
 			),
 		);
+	const readPreviews = (
+		sessionId: string,
+		range: { readonly after?: number; readonly through: number },
+	) =>
+		Effect.gen(function* () {
+			const rows = yield* sql<{ preview: string; version: number }>`
+				SELECT preview, version FROM page_previews
+				WHERE session_id = ${sessionId}
+					AND version > ${range.after ?? BEFORE_FIRST_VERSION}
+					AND version <= ${range.through}
+				ORDER BY rowid`;
+			return yield* Effect.forEach(rows, (row) =>
+				decodePagePreview(row.preview).pipe(
+					Effect.map((preview) => ({ ...preview, version: row.version })),
+				),
+			);
+		}).pipe(
+			Effect.mapError((cause) =>
+				cause instanceof ReadQueryEffectError
+					? cause
+					: new ReadQueryEffectError({ operation: "readPreviews", cause }),
+			),
+		);
 	const readSessionTodos = (
 		sessionId: string,
 		range?: { readonly after?: number; readonly through?: number },
@@ -2897,6 +2935,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		getLatestTurnModelExecution,
 		readPendingInputs,
 		readPages,
+		readPreviews,
 		readInboxState,
 		readStoreIdentity,
 	} satisfies ReadQueryEffect;
