@@ -8,11 +8,12 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
-import { historicalRunnerBundle } from "../../helpers/historical-runner-bundle.js";
+import {
+	CURRENT_PROTOCOL_COMMIT,
+	historicalRunnerBundle,
+} from "../../helpers/historical-runner-bundle.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
-// The Run Ledger build as it landed on main (82tn.32, 4b2fe6ee).
-const LEDGER_COMMIT = "4b2fe6eee9b9d44974e82471857196c8afeee830";
 const TIMEOUT = 120_000;
 const CURRENT_DIST = process.env["CONDUIT_TEST_DIST"] ?? "dist";
 
@@ -37,7 +38,7 @@ describe("two-build upgrade from the ledger build", () => {
 
 	// test-waits-allow timeout-override: a cold cache builds the ledger build's tree before the test runs.
 	it("adopts the ledger build's runner mid-turn through SIGKILL and an upgrade, finishing its turn and steer once", async (context) => {
-		const historical = await historicalRunnerBundle(LEDGER_COMMIT);
+		const historical = await historicalRunnerBundle(CURRENT_PROTOCOL_COMMIT);
 		if (!historical.available) context.skip(historical.reason);
 		if (!historical.available) return;
 		const harness = ProcessHarness.create({

@@ -27,6 +27,12 @@ export const PRE_RUNNER_SETTLED_ANSWERS_COMMIT =
 export const PRE_DRAFT_ATTACHMENTS_COMMIT =
 	"69961516dd68627b2e86c2f84e631cfc5f77aece";
 
+// The first build to speak runner protocol 7 (1h0n3.1). Two-build upgrade tests adopt its
+// runners, so it must speak the current protocol: the daemon refuses an older protocol's runner
+// (CONTRACT.md 7.4). Re-pin to the bump's own commit whenever the protocol is bumped.
+export const CURRENT_PROTOCOL_COMMIT =
+	"3f94e7f9f65ffb03975b935809478289ccf60b2e";
+
 export type HistoricalRunnerBundle =
 	| {
 			available: true;

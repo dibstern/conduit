@@ -44,7 +44,10 @@ import {
 	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
-import { historicalRunnerBundle } from "../../helpers/historical-runner-bundle.js";
+import {
+	CURRENT_PROTOCOL_COMMIT,
+	historicalRunnerBundle,
+} from "../../helpers/historical-runner-bundle.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -1190,9 +1193,7 @@ describe("Codex on the Run Ledger", () => {
 	// Codex turn, is SIGKILLed, and the current build restarts on its store and adopts its runner.
 	// test-waits-allow timeout-override: a cold cache builds the ledger build's tree before the test runs.
 	it("finishes a Codex turn the ledger build's runner held through an upgrade once, never re-sent", async (context) => {
-		const historical = await historicalRunnerBundle(
-			"4b2fe6eee9b9d44974e82471857196c8afeee830",
-		);
+		const historical = await historicalRunnerBundle(CURRENT_PROTOCOL_COMMIT);
 		if (!historical.available) return context.skip(historical.reason);
 		const { fixture, browser, sessionId, restart } = await start(
 			"two-build",

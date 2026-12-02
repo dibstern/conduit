@@ -52,7 +52,10 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
-import { historicalRunnerBundle } from "../../helpers/historical-runner-bundle.js";
+import {
+	CURRENT_PROTOCOL_COMMIT,
+	historicalRunnerBundle,
+} from "../../helpers/historical-runner-bundle.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -1193,9 +1196,7 @@ describe("Cursor on the Run Ledger", () => {
 	// Cursor turn, is SIGKILLed, and the current build restarts on its store and adopts its runner.
 	// test-waits-allow timeout-override: a cold cache builds the ledger build's tree before the test runs.
 	it("finishes a Cursor turn the ledger build's runner held through an upgrade once, never re-sent", async (context) => {
-		const historical = await historicalRunnerBundle(
-			"4b2fe6eee9b9d44974e82471857196c8afeee830",
-		);
+		const historical = await historicalRunnerBundle(CURRENT_PROTOCOL_COMMIT);
 		if (!historical.available) context.skip(historical.reason);
 		if (!historical.available) return;
 		const gate = held();
