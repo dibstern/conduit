@@ -660,7 +660,7 @@
 			<div class="mx-auto max-w-[820px] px-[14px] md:px-[32px] {segment.reply.length > 0 ? 'mb-[14px]' : 'mb-[26px]'}">
 				<div class="flex flex-col gap-[14px] md:ml-[42px]">
 					{#each pages as page (page.pageId)}
-						<PageCard {page} project={transcript.project} />
+						<PageCard {page} project={transcript.project} sessionId={viewedSessionId ?? undefined} />
 					{/each}
 				</div>
 			</div>

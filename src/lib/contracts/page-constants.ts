@@ -51,6 +51,17 @@ export const PAGE_CARD_DEFAULT_HEIGHT_PX = 320;
 export const PAGE_VIEWER_ZOOM_STEP = 0.25;
 export const PAGE_VIEWER_ZOOM_MIN = 0.5;
 export const PAGE_VIEWER_ZOOM_MAX = 3;
+/**
+ * Conduit's shortcuts that work from anywhere, which a page forwards to conduit
+ * while focus is in its frame: ⌘ or Ctrl with a `command` key, ⌘⇧ or
+ * Ctrl+Shift with a `commandShift` key, and Alt with a digit. A key the page
+ * handles itself, or any key in one of its text fields, stays the page's. Keep
+ * in step with the shortcut sheet.
+ */
+export const PAGE_FORWARDED_SHORTCUTS = {
+	command: ["k", "p", "t", "z"],
+	commandShift: ["d", "e", "n", "s", "u"],
+} as const;
 
 // Tool input.
 export const PAGE_HTML_MAX_CHARS = 512_000;

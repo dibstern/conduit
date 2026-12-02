@@ -245,3 +245,48 @@ export const PageSizeChangedSchema = Schema.Struct({
  */
 export const PAGE_HOST_CONTEXT_CHANGED_METHOD =
 	"ui/notifications/host-context-changed";
+
+/**
+ * JSON-RPC methods a wrapped page posts to its parent for the reader: a click on
+ * one of its http: or https: links, with params `{ url }`; a click on one of its
+ * images, with params `{ src }`; Esc or a key in PAGE_FORWARDED_SHORTCUTS, with
+ * the key event's fields; and focus entering or leaving the frame, with params
+ * `{ focused }`.
+ */
+export const PAGE_OPEN_LINK_METHOD = "ui/open-link";
+export const PAGE_OPEN_IMAGE_METHOD = "conduit/notifications/open-image";
+export const PAGE_KEY_DOWN_METHOD = "conduit/notifications/keydown";
+export const PAGE_FOCUS_CHANGED_METHOD = "conduit/notifications/focus-changed";
+
+export const PageOpenLinkSchema = Schema.Struct({
+	method: Schema.Literal(PAGE_OPEN_LINK_METHOD),
+	params: Schema.Struct({
+		url: Schema.String.check(Schema.isPattern(/^https?:\/\//)),
+	}),
+});
+
+/** Local images arrive inlined as data: URLs; a page loads no other images but https: ones. */
+export const PageOpenImageSchema = Schema.Struct({
+	method: Schema.Literal(PAGE_OPEN_IMAGE_METHOD),
+	params: Schema.Struct({
+		src: Schema.String.check(Schema.isPattern(/^(?:https:|data:image\/)/)),
+	}),
+});
+
+export const PageKeyDownSchema = Schema.Struct({
+	method: Schema.Literal(PAGE_KEY_DOWN_METHOD),
+	params: Schema.Struct({
+		key: Schema.String,
+		code: Schema.String,
+		metaKey: Schema.Boolean,
+		ctrlKey: Schema.Boolean,
+		shiftKey: Schema.Boolean,
+		altKey: Schema.Boolean,
+		repeat: Schema.Boolean,
+	}),
+});
+
+export const PageFocusChangedSchema = Schema.Struct({
+	method: Schema.Literal(PAGE_FOCUS_CHANGED_METHOD),
+	params: Schema.Struct({ focused: Schema.Boolean }),
+});

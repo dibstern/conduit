@@ -35,7 +35,7 @@
   onescape={() => content?.resetZoom() ?? false}
 >
   {#if item?.kind === "page"}
-    {#key item.src}<PageViewer bind:this={content} src={item.src} title={item.title} />{/key}
+    {#key item.src}<PageViewer bind:this={content} src={item.src} title={item.title} sessionId={item.sessionId} />{/key}
   {:else}
     <!-- Empty colour axes keep the fixed white scrim colours without a theme hover wash. -->
     <!-- design-token-waiver: Close button sits on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would invert this hover tint to near-invisible against a black backdrop. -->

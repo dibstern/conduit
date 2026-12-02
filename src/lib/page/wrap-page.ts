@@ -3,9 +3,14 @@
 
 import { readFileSync } from "node:fs";
 import {
+	PAGE_FOCUS_CHANGED_METHOD,
 	PAGE_HOST_CONTEXT_CHANGED_METHOD,
+	PAGE_KEY_DOWN_METHOD,
+	PAGE_OPEN_IMAGE_METHOD,
+	PAGE_OPEN_LINK_METHOD,
 	PAGE_SIZE_CHANGED_METHOD,
 } from "../contracts/page.js";
+import { PAGE_FORWARDED_SHORTCUTS } from "../contracts/page-constants.js";
 
 // Read beside this module, so copy:assets ships these files under dist/src/lib/frontend.
 const frontendFile = (path: string) =>
@@ -18,7 +23,12 @@ const frontendFile = (path: string) =>
 // resizes measure again. A frame that fits hides that content from scrollHeight, so the page
 // shrinks only when its flow height changes; if positioned content still overflows the
 // smaller frame, its resize reports the taller height again.
-const BRIDGE_SCRIPT = `(function(){var d=document.documentElement,t=function(v){if(v==="light"||v==="dark")d.setAttribute("data-conduit-theme",v);};t((/[#&]theme=(\\w+)/.exec(location.hash)||[])[1]);if(window.parent===window)return;d.style.overflowY="hidden";window.addEventListener("message",function(e){var m=e.data;if(e.source===window.parent&&m&&m.method===${JSON.stringify(PAGE_HOST_CONTEXT_CHANGED_METHOD)}&&m.params)t(m.params.theme);});var h,r,o,z=function(){var b=Math.ceil(d.getBoundingClientRect().height),v=d.scrollHeight>d.clientHeight?d.scrollHeight:b!==r?b:h;r=b;if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(PAGE_SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(d);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);new MutationObserver(z).observe(d,{subtree:true,childList:true,attributes:true,characterData:true});z();});document.addEventListener("load",z,true);window.addEventListener("load",z);window.addEventListener("resize",z);})();`;
+// The sandbox cannot open a tab, so a click on an http: or https: link or on an image, and Esc
+// or one of conduit's shortcuts, go to the parent to act on. Only trusted events go, after the
+// page's own handlers: a click or key the page handled is the page's, and a text field keeps
+// its keys but Esc. The page also reports focus entering and leaving the frame, which the
+// parent sees no event for when focus moves between frames.
+const BRIDGE_SCRIPT = `(function(){var d=document.documentElement,t=function(v){if(v==="light"||v==="dark")d.setAttribute("data-conduit-theme",v);};t((/[#&]theme=(\\w+)/.exec(location.hash)||[])[1]);if(window.parent===window)return;d.style.overflowY="hidden";window.addEventListener("message",function(e){var m=e.data;if(e.source===window.parent&&m&&m.method===${JSON.stringify(PAGE_HOST_CONTEXT_CHANGED_METHOD)}&&m.params)t(m.params.theme);});var h,r,o,z=function(){var b=Math.ceil(d.getBoundingClientRect().height),v=d.scrollHeight>d.clientHeight?d.scrollHeight:b!==r?b:h;r=b;if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(PAGE_SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(d);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);new MutationObserver(z).observe(d,{subtree:true,childList:true,attributes:true,characterData:true});z();});document.addEventListener("load",z,true);window.addEventListener("load",z);window.addEventListener("resize",z);var p=function(m,q){window.parent.postMessage({jsonrpc:"2.0",method:m,params:q},"*");},l=function(n,g){window.addEventListener(n,function(e){if(!e.isTrusted)return;var f=function(v){window.removeEventListener(n,f);if(v===e&&!e.defaultPrevented)g(e,e.composedPath()[0]);};window.addEventListener(n,f);setTimeout(function(){window.removeEventListener(n,f);});},true);},s=${JSON.stringify(PAGE_FORWARDED_SHORTCUTS)};window.addEventListener("focus",function(){p(${JSON.stringify(PAGE_FOCUS_CHANGED_METHOD)},{focused:true});});window.addEventListener("blur",function(){p(${JSON.stringify(PAGE_FOCUS_CHANGED_METHOD)},{focused:false});});l("click",function(e,t){var a=e.composedPath().find(function(n){return n.matches&&n.matches("a[href]");}),u;if(a){try{u=new URL(a.getAttribute("href"),document.baseURI);}catch(x){return;}if(/^https?:$/.test(u.protocol)&&u.href.split("#")[0]!==location.href.split("#")[0]){e.preventDefault();p(${JSON.stringify(PAGE_OPEN_LINK_METHOD)},{url:u.href});}}else if(t.tagName==="IMG"&&!t.closest("button")&&(u=t.currentSrc||t.src))p(${JSON.stringify(PAGE_OPEN_IMAGE_METHOD)},{src:u});});l("keydown",function(e,t){var c=e.metaKey||e.ctrlKey;if(e.isComposing)return;if(e.key!=="Escape"){if(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||!(c&&!e.altKey&&s[e.shiftKey?"commandShift":"command"].indexOf(e.key.toLowerCase())>-1||e.altKey&&!c&&!e.shiftKey&&/^Digit\\d$/.test(e.code)))return;e.preventDefault();}p(${JSON.stringify(PAGE_KEY_DOWN_METHOD)},{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat});});})();`;
 
 const BASE_CSS =
 	"html{background:var(--color-bg);color:var(--color-text);font-family:var(--font-sans)}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}";

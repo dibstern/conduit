@@ -18,6 +18,11 @@
 // F9 loaded top level, as Open in new tab does, the page keeps an opener or a referrer, reaches
 //    storage, the network, conduit's API or a popup, or navigates itself back into conduit with
 //    the login cookie.
+// conduit-test-1h0n3.16, a real card from a replayed html_render call:
+// F10 a message from another frame opens a link or an image, runs a shortcut or moves focus,
+//     beside the card or in full screen, where the card's own frame is the other frame;
+// F11 the page itself, by script with no click or key, opens a link or an image or runs a
+//     shortcut. The reader's own click in the page, posting the same messages, opens all three.
 // Known, accepted exposures are recorded rather than failed: https: subresources from a LAN host
 // with valid TLS, and the frame navigating itself (a blind GET).
 //
@@ -37,11 +42,23 @@ import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Frame, Page } from "@playwright/test";
-import { PAGE_SIZE_CHANGED_METHOD } from "../../../src/lib/contracts/page.js";
+import {
+	PAGE_KEY_DOWN_METHOD,
+	PAGE_OPEN_IMAGE_METHOD,
+	PAGE_OPEN_LINK_METHOD,
+	PAGE_SIZE_CHANGED_METHOD,
+} from "../../../src/lib/contracts/page.js";
 import { PAGE_CSP } from "../../../src/lib/contracts/page-constants.js";
+import {
+	codexModels,
+	fixtureRows,
+	signedInCodexDiscoveryTrace,
+	type TraceRow,
+} from "../../helpers/codex-app-server.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
+import { AppPage } from "../page-objects/app.page.js";
 
 const ARTIFACTS = resolve("test-results/page-route-security");
 const PIN = "4826";
@@ -782,4 +799,271 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 		http.closeAllConnections();
 		https.closeAllConnections();
 	}
+});
+
+test.describe("a page's messages to conduit", () => {
+	test.use({ startHarness: false, harnessOptions: { logLevel: "warn" } });
+
+	const LINK = {
+		jsonrpc: "2.0",
+		method: PAGE_OPEN_LINK_METHOD,
+		params: { url: "https://example.com/forged" },
+	};
+	const IMAGE = {
+		jsonrpc: "2.0",
+		method: PAGE_OPEN_IMAGE_METHOD,
+		params: {
+			src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23c33'/%3E%3C/svg%3E",
+		},
+	};
+	const key = (key: string, code: string, ctrlKey: boolean) => ({
+		jsonrpc: "2.0",
+		method: PAGE_KEY_DOWN_METHOD,
+		params: {
+			key,
+			code,
+			metaKey: false,
+			ctrlKey,
+			shiftKey: false,
+			altKey: false,
+			repeat: false,
+		},
+	});
+	const SHORTCUT = key("k", "KeyK", true);
+	const ESCAPE = key("Escape", "Escape", false);
+	type Fence = {
+		fence: string;
+		active: boolean;
+		focus: "card" | "full screen" | "elsewhere";
+	};
+
+	test("only the reader's click or key in a page's own frame opens its link or image or runs a shortcut", async ({
+		harness,
+		page,
+	}) => {
+		// test-waits-allow timeout-override: a Codex daemon start and a replayed turn come before the probes.
+		test.setTimeout(180_000);
+		mkdirSync(ARTIFACTS, { recursive: true });
+		const tracePath = join(harness.root, "codex-replay.jsonl");
+		const writeTrace = (rows: readonly TraceRow[]) =>
+			writeFileSync(
+				tracePath,
+				`${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+			);
+		writeTrace(signedInCodexDiscoveryTrace());
+		await harness.restart({
+			startupTimeoutMs: 90_000,
+			runnerStartupTimeoutMs: 90_000,
+			serviceEnvironment: { CONDUIT_CODEX_APP_SERVER_TRACE: tracePath },
+		});
+		const control = await harness.connect();
+		await control.followSessions();
+		control.followInstances();
+		const codex = (frame: Record<string, unknown>) =>
+			frame["type"] === "instances" && Array.isArray(frame["instances"])
+				? (
+						frame["instances"] as readonly { id: string; driver: string }[]
+					).find(({ driver }) => driver === "codex")
+				: undefined;
+		const account = codex(await control.waitFor((frame) => !!codex(frame)));
+		if (!account) throw new Error("No Codex account");
+		await codexModels(control, account.id);
+		const sessionId = await control.createSession("Page", account.id, "codex", {
+			modelId: "gpt-6.1-sol",
+			contextWindow: "",
+			permissionMode: "ask",
+		});
+		writeTrace(fixtureRows("codex-html-render"));
+		await control.send(sessionId, "Say hello", 90_000);
+
+		await new AppPage(page).goto(
+			`${harness.baseUrl}/s/${sessionId}?p=process-test`,
+		);
+		const frameElement = page.locator(
+			'[data-page-card][data-page-state="loaded"] iframe',
+		);
+		await expect(frameElement).toHaveCount(1, { timeout: 30_000 });
+		const pageFrame = await (
+			await frameElement.elementHandle()
+		)?.contentFrame();
+		if (!pageFrame) throw new Error("The card has no frame");
+
+		// Conduit records the tabs it opens, and each fence: whether it had activation and
+		// which page frame had focus when the messages before the fence arrived.
+		await page.evaluate(() => {
+			const opened: unknown[] = [];
+			(window as unknown as { opened: unknown[] }).opened = opened;
+			window.open = (url, target, features) => {
+				opened.push({ url: String(url), target, features });
+				return null;
+			};
+			window.addEventListener("message", (event) => {
+				const fence = (event.data as { fence?: unknown } | null)?.fence;
+				if (typeof fence !== "string") return;
+				console.log(
+					JSON.stringify({
+						fence,
+						active: navigator.userActivation.isActive,
+						focus:
+							document.activeElement ===
+							document.querySelector("[data-page-card] iframe")
+								? "card"
+								: document.activeElement ===
+										document.querySelector("[data-page-viewer] iframe")
+									? "full screen"
+									: "elsewhere",
+					}),
+				);
+			});
+		});
+		const fenced = (name: string): Promise<Fence> =>
+			page
+				.waitForEvent("console", {
+					predicate: (message) =>
+						message.text().startsWith(`{"fence":"${name}"`),
+				})
+				.then((message) => JSON.parse(message.text()) as Fence);
+		const opened = () =>
+			page.evaluate(() => (window as unknown as { opened: unknown[] }).opened);
+		const viewer = page.getByRole("dialog", { name: "Expanded image" });
+		const search = page.getByRole("dialog", { name: "Search every session" });
+		const post = (from: typeof pageFrame, messages: readonly object[]) =>
+			from.evaluate((messages) => {
+				for (const message of messages) parent.postMessage(message, "*");
+			}, messages);
+
+		// F10: the reader is in the page, and conduit has activation from that click, but the
+		// messages come from another frame.
+		const forgerMounted = page.waitForEvent("framenavigated", {
+			predicate: (frame) => frame.name() === "forger",
+		});
+		await page.evaluate(() => {
+			const forger = document.createElement("iframe");
+			forger.name = "forger";
+			forger.setAttribute("sandbox", "allow-scripts");
+			forger.srcdoc = "<p>forger</p>";
+			forger.style.cssText =
+				"position:fixed;right:0;bottom:0;width:80px;height:40px;border:0";
+			document.body.append(forger);
+		});
+		const forger = await forgerMounted;
+		await pageFrame.locator("h2").click();
+		const fromForger = fenced("forger");
+		await post(forger, [LINK, IMAGE, SHORTCUT, ESCAPE, { fence: "forger" }]);
+		const forgerResult = await fromForger;
+		expect(forgerResult).toEqual({
+			fence: "forger",
+			active: true,
+			focus: "card",
+		});
+		expect(await opened()).toEqual([]);
+		await expect(viewer).toHaveCount(0);
+		await expect(search).toHaveCount(0);
+
+		// F11: the page posts by script once its activation, and conduit's, have lapsed. No
+		// Playwright call may touch either meanwhile: each one counts as a gesture.
+		const fromPage = fenced("page");
+		await pageFrame.evaluate(
+			(messages) => {
+				const lapse = setInterval(() => {
+					if (navigator.userActivation.isActive) return;
+					clearInterval(lapse);
+					setTimeout(() => {
+						for (const message of messages) parent.postMessage(message, "*");
+					}, 1_000);
+				}, 100);
+			},
+			[LINK, IMAGE, SHORTCUT, { fence: "page" }],
+		);
+		const pageResult = await fromPage;
+		expect(pageResult).toEqual({ fence: "page", active: false, focus: "card" });
+		expect(await opened()).toEqual([]);
+		await expect(viewer).toHaveCount(0);
+		await expect(search).toHaveCount(0);
+
+		// The control: the same messages, with the reader's click in the page, open all three.
+		await pageFrame.locator("h2").click();
+		const fromReader = fenced("reader");
+		// The fence goes before the image: the media viewer takes focus.
+		await post(pageFrame, [LINK, { fence: "reader" }, IMAGE]);
+		const readerResult = await fromReader;
+		expect(readerResult).toEqual({
+			fence: "reader",
+			active: true,
+			focus: "card",
+		});
+		const readerOpened = await opened();
+		expect(readerOpened).toEqual([
+			{
+				url: LINK.params.url,
+				target: "_blank",
+				features: "noopener,noreferrer",
+			},
+		]);
+		await expect(viewer).toBeVisible();
+		await page.screenshot({ path: join(ARTIFACTS, "reader-image.png") });
+		await page.keyboard.press("Escape");
+		await expect(viewer).toHaveCount(0);
+		await pageFrame.locator("h2").click();
+		await post(pageFrame, [SHORTCUT]);
+		await expect(search).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(search).toHaveCount(0);
+
+		// F10 in full screen: the reader is in the viewer's frame, and the card's frame posts.
+		const pageViewer = page.locator("[data-page-viewer]");
+		await page
+			.getByRole("button", { name: "Full screen", exact: true })
+			.click();
+		await expect(pageViewer).toHaveAttribute("data-page-state", "loaded");
+		const viewerFrame = await (
+			await pageViewer.locator("iframe").elementHandle()
+		)?.contentFrame();
+		if (!viewerFrame) throw new Error("The viewer has no frame");
+		await viewerFrame.locator("h2").click();
+		const fromCard = fenced("card");
+		await post(pageFrame, [LINK, IMAGE, SHORTCUT, ESCAPE, { fence: "card" }]);
+		const cardResult = await fromCard;
+		expect(cardResult).toEqual({
+			fence: "card",
+			active: true,
+			focus: "full screen",
+		});
+		expect(await opened()).toEqual(readerOpened);
+		await expect(pageViewer).toBeVisible();
+		await expect(viewer).toHaveCount(0);
+		await expect(search).toHaveCount(0);
+
+		// The control: the same link, with the reader's click in the viewer's frame, opens.
+		await viewerFrame.locator("h2").click();
+		const fromViewer = fenced("full screen");
+		await post(viewerFrame, [LINK, { fence: "full screen" }]);
+		const viewerResult = await fromViewer;
+		expect(viewerResult).toEqual({
+			fence: "full screen",
+			active: true,
+			focus: "full screen",
+		});
+		expect(await opened()).toEqual([...readerOpened, ...readerOpened]);
+
+		writeFileSync(
+			join(ARTIFACTS, "forged-messages.json"),
+			JSON.stringify(
+				{
+					bead: "conduit-test-1h0n3.16",
+					pageUrl: pageFrame.url(),
+					fences: [
+						forgerResult,
+						pageResult,
+						readerResult,
+						cardResult,
+						viewerResult,
+					],
+					readerOpened,
+				},
+				null,
+				2,
+			),
+		);
+	});
 });

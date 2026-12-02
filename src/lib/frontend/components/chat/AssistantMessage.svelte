@@ -9,6 +9,7 @@
 	import { isLoading, sessionMessages } from "../../stores/chat.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { initTableScrollShadows } from "../../utils/table-scroll.js";
+	import { localLinkTarget } from "../../utils/links.js";
 	import { loadHighlighter } from "../../utils/load-highlighter.js";
 	import CodeBlockHeader from "../ui/CodeBlockHeader.svelte";
 	import Diagram from "./Diagram.svelte";
@@ -100,13 +101,11 @@
 		const servers = findSession(sessionId ?? sessionState.currentId ?? "")?.servers ?? [];
 		for (const link of containerEl?.querySelectorAll<HTMLAnchorElement>(".md-content a[href], .md-content a[data-server-link]") ?? []) {
 			const written = link.dataset["serverLink"] ?? link.getAttribute("href") ?? "";
-			const url = URL.canParse(written) ? new URL(written) : undefined;
-			const local = url !== undefined && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-			const server = local ? servers.find(({ port }) => String(port) === url.port) : undefined;
-			if (url && server) {
+			const local = localLinkTarget(written, servers);
+			if (local?.href !== undefined) {
 				link.dataset["serverLink"] = written;
 				link.dataset["serverChip"] = "live";
-				link.href = server.gateUrl ? `${server.gateUrl}${url.pathname}${url.search}${url.hash}` : written;
+				link.href = local.href;
 				link.target = "_blank";
 				link.rel = "noopener noreferrer";
 			} else if (local) {

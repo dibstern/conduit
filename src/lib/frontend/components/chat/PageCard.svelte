@@ -2,7 +2,11 @@
 	import { Schema } from "effect";
 	import { tick } from "svelte";
 	import { BUILD_ID } from "../../../build-id.js";
-	import { PAGE_HOST_CONTEXT_CHANGED_METHOD, PageSizeChangedSchema } from "../../../contracts/page.js";
+	import {
+		PAGE_HOST_CONTEXT_CHANGED_METHOD,
+		PageFocusChangedSchema,
+		PageSizeChangedSchema,
+	} from "../../../contracts/page.js";
 	import {
 		PAGE_CARD_DEFAULT_HEIGHT_PX,
 		PAGE_FRAME_MAX_HEIGHT_PX,
@@ -13,15 +17,18 @@
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
 	import { openMediaViewer } from "../../stores/ui.svelte.js";
+	import { actOnReaderMessage } from "../../utils/page-frame.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 
-	let { page, project }: { page: PublishedPage; project: string } = $props();
+	let { page, project, sessionId }: { page: PublishedPage; project: string; sessionId: string | undefined } = $props();
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
+	const isFocusChanged = Schema.is(PageFocusChangedSchema);
 	const src = $derived(`/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`);
 
 	let frame = $state<HTMLIFrameElement | null>(null);
+	let card: HTMLElement;
 	let strip: HTMLElement;
 	let attempt = $state(0);
 	/** The theme in the frame's URL, set per load: changing the URL would navigate the frame. */
@@ -30,6 +37,8 @@
 	let height = $state(PAGE_CARD_DEFAULT_HEIGHT_PX);
 	let expanded = $state(false);
 	let loaded = $state(false);
+	/** Focus is in the frame, so the card shows conduit's focus ring. CSS cannot see focus inside a frame. */
+	let framed = $state(false);
 	/** Why the route refused the page; the frame itself cannot tell us. */
 	let failure = $state<string>();
 	const phase = $derived(!page.stored ? "removed" : failure !== undefined ? "failed" : loaded ? "loaded" : "loading");
@@ -44,13 +53,24 @@
 	// Runs again whenever the theme changes or Retry makes a new frame.
 	$effect(postTheme);
 
-	// Only this card's own frame may resize it: any other window can post the same message.
+	// Only this card's own frame may resize it, or act for the reader: any other window can post the same message.
 	function onmessage(event: MessageEvent) {
-		if (frame === null || event.source !== frame.contentWindow || !isSizeChanged(event.data)) return;
-		// The page listens from its first report on; a theme change before that went nowhere.
-		if (!loaded) postTheme();
-		height = Math.min(event.data.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
-		loaded = true;
+		if (frame === null || event.source !== frame.contentWindow) return;
+		const message: unknown = event.data;
+		if (isSizeChanged(message)) {
+			// The page listens from its first report on; a theme change before that went nowhere.
+			if (!loaded) postTheme();
+			height = Math.min(message.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
+			loaded = true;
+			return;
+		}
+		if (isFocusChanged(message)) {
+			framed = message.params.focused && document.activeElement === frame;
+			return;
+		}
+		// Esc is a key, so the card shows its ring even when conduit's last input was a click.
+		// focusVisible is missing from TypeScript's DOM types.
+		actOnReaderMessage(frame, message, { sessionId, onEscape: () => card.focus({ preventScroll: true, focusVisible: true } as FocusOptions), imageOpener: frame });
 	}
 
 	// A frame loads an error response like any page. A page that loaded has
@@ -88,15 +108,17 @@
 <svelte:window {onmessage} />
 
 <!-- A page html_render published. The frame never gets allow-same-origin, so
-     the page cannot reach conduit; only its size comes back. A page taller than
-     the inline cap clips with a fade until the reader expands it. -->
-<div class="page-card min-w-0" data-page-card={page.pageId} data-page-state={phase} aria-busy={phase === "loading"}>
+     the page cannot reach conduit: it reports its size, and passes on the
+     reader's link and image clicks and conduit's keys. While focus is in the
+     frame the card shows conduit's focus ring. A page taller than the inline
+     cap clips with a fade until the reader expands it. -->
+<div bind:this={card} tabindex="-1" class="page-card min-w-0 rounded-md outline-offset-4 {framed ? 'outline-2 outline-text' : ''}" data-page-card={page.pageId} data-page-state={phase} aria-busy={phase === "loading"}>
 	<div bind:this={strip} class="mb-[14px] flex h-[32px] min-w-0 items-center gap-[8px] border-b border-border-subtle text-text-secondary">
 		<span class="shrink-0" aria-hidden="true"><Icon name={phase === "loading" ? "loader-circle" : "app-window"} size={14} class={phase === "loading" ? "motion-safe:animate-spin" : ""} /></span>
 		<span class="min-w-0 flex-1 truncate text-base font-medium">{page.title}</span>
 		{#if phase !== "removed"}
 			<span class={["-mr-[6px] flex shrink-0 gap-[2px]", phase === "loading" && "opacity-45"]}>
-				<Button variant="ghost" size="content" tone="muted" iconOnly icon="maximize-2" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Full screen" title="Full screen" onclick={(event) => openMediaViewer({ kind: "page", src, title: page.title }, event.currentTarget)} />
+				<Button variant="ghost" size="content" tone="muted" iconOnly icon="maximize-2" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Full screen" title="Full screen" onclick={(event) => openMediaViewer({ kind: "page", src, title: page.title, sessionId }, event.currentTarget)} />
 				<Button variant="ghost" size="content" tone="muted" iconOnly icon="external-link" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />
 			</span>
 		{/if}

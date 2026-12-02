@@ -351,8 +351,8 @@ export function setPlanApproval(
 export type MediaItem =
 	| { kind: "image"; src: string }
 	| { kind: "diagram"; source: string }
-	/** src is the page route, without the theme fragment. */
-	| { kind: "page"; src: string; title: string };
+	/** src is the page route, without the theme fragment; sessionId owns the page's localhost servers. */
+	| { kind: "page"; src: string; title: string; sessionId: string | undefined };
 
 // Module-private so only openMediaViewer/closeMediaViewer can write it.
 let mediaViewer = $state<MediaItem | null>(null);

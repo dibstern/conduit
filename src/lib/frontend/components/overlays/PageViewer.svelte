@@ -1,7 +1,8 @@
 <!-- The media viewer's page mode: a fresh frame of a card's page route, laid out
      again at the viewer's width. Zoom scales that layout on desktop; a phone
      shows it as a full screen sheet. Like the card's, the frame never gets
-     allow-same-origin, and only its size comes back. -->
+     allow-same-origin: it reports its size, and passes on the reader's link
+     and image clicks and conduit's keys. -->
 <script lang="ts">
 	import { Schema } from "effect";
 	import { PAGE_HOST_CONTEXT_CHANGED_METHOD, PageSizeChangedSchema } from "../../../contracts/page.js";
@@ -14,10 +15,11 @@
 	} from "../../../contracts/page-constants.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
-	import { closeMediaViewer } from "../../stores/ui.svelte.js";
+	import { closeMediaViewer, getMediaViewerOpener } from "../../stores/ui.svelte.js";
+	import { actOnReaderMessage } from "../../utils/page-frame.js";
 	import Button from "../ui/Button.svelte";
 
-	let { src, title }: { src: string; title: string } = $props();
+	let { src, title, sessionId }: { src: string; title: string; sessionId: string | undefined } = $props();
 
 	const isSizeChanged = Schema.is(PageSizeChangedSchema);
 	// design-token-waiver: controls on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would make this hover tint vanish.
@@ -45,12 +47,25 @@
 
 	$effect(postTheme);
 
-	// The card's frame posts the same message, so only this frame's counts here.
+	// The card's frame posts the same messages, so only this frame's count here.
 	function onmessage(event: MessageEvent) {
-		if (frame === null || event.source !== frame.contentWindow || !isSizeChanged(event.data)) return;
-		if (!loaded) postTheme();
-		height = Math.min(event.data.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
-		loaded = true;
+		if (frame === null || event.source !== frame.contentWindow) return;
+		const message: unknown = event.data;
+		if (isSizeChanged(message)) {
+			if (!loaded) postTheme();
+			height = Math.min(message.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
+			loaded = true;
+			return;
+		}
+		// Esc in the page is the viewer's Esc. An image takes the page's place in the viewer, so it
+		// hands focus back to the card's button too.
+		actOnReaderMessage(frame, message, {
+			sessionId,
+			onEscape: () => {
+				if (!resetZoom()) closeMediaViewer();
+			},
+			imageOpener: getMediaViewerOpener(),
+		});
 	}
 </script>
 

@@ -236,3 +236,151 @@ Examples:
   | viewport | theme |
   | desktop  | dark  |
   | phone    | light |
+
+Scenario Outline: a click on a page's link opens it in a new tab, through the Preview Gate when it serves the link's port
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  And the Preview Gate serves port 5173 at https://devbox.tail1234.ts.net:5173
+  When the transcript has a turn that rendered Release notes and replied
+  Then the Release notes card loads and is 164 pixels tall
+  When I click the <link> link in the Release notes page
+  Then conduit opens <opened> in a new tab with no opener
+
+Examples:
+  | link       | opened                                                 |
+  | Changelog  | https://example.com/changelog                          |
+  | Local docs | https://devbox.tail1234.ts.net:5173/docs?tab=api#intro |
+  | Web app    | http://localhost:3000/                                 |
+
+Scenario Outline: a click on a page's link conduit has no tab for opens nothing
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  And the Preview Gate serves port 5173 at https://devbox.tail1234.ts.net:5173
+  When the transcript has a turn that rendered Release notes and replied
+  Then the Release notes card loads and is 164 pixels tall
+  When I click the <link> link in the Release notes page
+  Then conduit opens no tab
+  And the Release notes card is still 164 pixels tall
+
+Examples:
+  | link         |
+  | Other server |
+  | Email        |
+
+Scenario: a page that opens its link, its image and a shortcut by script, with no click or key, opens nothing
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Release notes and replied
+  Then the Release notes card loads and is 164 pixels tall
+  When the Release notes page has focus and, with no click or key, posts its Changelog link, its image and Control+K
+  Then conduit opens no tab
+  And neither the media viewer nor session search opens
+
+Scenario: a click on a page's image opens it in the media viewer, and closing it returns to the page
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Release notes and replied
+  Then the Release notes card loads and is 164 pixels tall
+  When I click the image in the Release notes page
+  Then the media viewer shows the Release notes page's image
+  When I dismiss the media viewer with Escape
+  Then the media viewer is dismissed
+  And the Release notes page has focus
+
+Scenario: conduit's shortcuts work with focus in a page
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  Then the Build times by package card loads and is 184 pixels tall
+  When I click inside the Build times by package page
+  Then the Build times by package page has focus
+  When I press Control+K
+  Then session search is open
+
+Scenario Outline: Esc in a page returns focus to its card, and Tab moves through the card's actions into and out of the page, which rings the card while it has focus
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  Then the Build times by package card loads and is 184 pixels tall
+  When I click inside the Build times by package page
+  Then the Build times by package page has focus and its card shows the focus ring
+  When I press Escape in the Build times by package page
+  Then the Build times by package card has focus
+  When I press Tab
+  Then focus is on the Build times by package card's Full screen button
+  When I press Tab
+  Then focus is on the Build times by package card's Open in new tab link
+  When I press Tab
+  Then the Build times by package page has focus and its card shows the focus ring
+  When the pointer rests outside the transcript
+  Then the last-turn region visually matches html-page-focus-<viewport>-<theme> at <threshold> percent
+  When I press Tab
+  Then focus has left the Build times by package page and its card shows no focus ring
+
+Examples:
+  | viewport | theme | threshold |
+  | desktop  | light | 99        |
+  | desktop  | dark  | 99        |
+  | phone    | light | 99        |
+  | phone    | dark  | 99        |
+
+Scenario: in full screen, a click on a page's link opens it in a new tab, and Esc in the page resets the zoom before it closes the viewer
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Release notes and replied
+  And I open the Release notes page full screen
+  Then the full screen Release notes page loads its card's route laid out 1136 by 164 pixels
+  When I zoom the full screen page in 2 times
+  And I click the Changelog link in the full screen Release notes page
+  Then conduit opens https://example.com/changelog in a new tab with no opener
+  When I press Escape in the full screen Release notes page
+  Then the full screen Release notes page is zoomed to 100 percent, still laid out 1136 by 164 pixels
+  When I press Escape in the full screen Release notes page
+  Then the media viewer is dismissed
+  And focus is back on the Release notes card's Full screen button
+
+Scenario: in full screen, a click on a page's image shows it in the viewer, and closing it returns focus to the card
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Release notes and replied
+  And I open the Release notes page full screen
+  Then the full screen Release notes page loads its card's route laid out 1136 by 164 pixels
+  When I click the image in the full screen Release notes page
+  Then the media viewer shows the Release notes page's image
+  When I dismiss the media viewer with Escape
+  Then the media viewer is dismissed
+  And focus is back on the Release notes card's Full screen button
+
+Scenario: conduit's shortcuts work with focus in the full screen page
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  And I open the Build times by package page full screen
+  Then the full screen Build times by package page loads its card's route laid out 1136 by 184 pixels
+  When I click inside the full screen Build times by package page
+  Then the full screen Build times by package page has focus
+  When I press Control+K
+  Then session search is open
+
+Scenario: on a phone, Esc in the full screen page closes the viewer and returns focus to the card
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  And I open the Build times by package page full screen
+  Then the full screen Build times by package page loads its card's route laid out 361 by 184 pixels
+  When I click inside the full screen Build times by package page
+  Then the full screen Build times by package page has focus
+  When I press Escape in the full screen Build times by package page
+  Then the media viewer is dismissed
+  And focus is back on the Build times by package card's Full screen button

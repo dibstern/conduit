@@ -3,6 +3,9 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import {
 	PAGE_HOST_CONTEXT_CHANGED_METHOD,
+	PAGE_KEY_DOWN_METHOD,
+	PAGE_OPEN_IMAGE_METHOD,
+	PAGE_OPEN_LINK_METHOD,
 	PAGE_SIZE_CHANGED_METHOD,
 	PublishedPageSchema,
 } from "../../../src/lib/contracts/page.js";
@@ -28,6 +31,21 @@ const chart = (title: string, height: number, bars: number[]) =>
 				`<div style="flex:1;height:${bar}%;border-radius:4px 4px 0 0;background:var(--color-accent)"></div>`,
 		)
 		.join("")}</div></main></body></html>`;
+
+/** A page with links of every kind conduit handles, and an inlined image. */
+const releaseNotes = `<!doctype html><html><body><main style="box-sizing:border-box;height:164px;padding:16px 18px;display:flex;gap:16px;align-items:flex-start"><div style="flex:1"><h1 style="margin:0 0 10px;font-size:15px;font-weight:600">Release notes</h1><p style="margin:0;line-height:1.9">${[
+	["https://example.com/changelog", "Changelog"],
+	["http://localhost:5173/docs?tab=api#intro", "Local docs"],
+	["http://localhost:3000/", "Web app"],
+	["http://localhost:4000/", "Other server"],
+	["mailto:releases@example.com", "Email"],
+]
+	.map(([href, text]) => `<a href="${href}">${text}</a>`)
+	.join(
+		" · ",
+	)}</p></div><img alt="Release chart" width="160" height="90" src="data:image/svg+xml,${encodeURIComponent(
+	'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" rx="6" fill="#3e63dd"/></svg>',
+)}"></main></body></html>`;
 
 /** Every page a scenario can render, by title; how each one is served. */
 const PAGES: Record<
@@ -68,6 +86,7 @@ const PAGES: Record<
 		),
 		served: "ok",
 	},
+	"Release notes": { html: releaseNotes, served: "ok" },
 	"Flaky test history": {
 		html: chart("Flaky test history", 184, [10, 20]),
 		served: "failing",
@@ -120,6 +139,24 @@ const clipOf = (page: Page, title: string) => {
 };
 const heightOf = (box: Locator) =>
 	box.evaluate((element) => element.getBoundingClientRect().height);
+/** Records the tabs conduit asks for in place of opening them. */
+const recordTabs = (page: Page) =>
+	page.evaluate(() => {
+		const recorder = window as unknown as { opened?: unknown[] };
+		if (recorder.opened) return;
+		const opened: unknown[] = [];
+		recorder.opened = opened;
+		window.open = (url, target, features) => {
+			opened.push({ url: String(url), target, features });
+			return null;
+		};
+	});
+const openedTabs = (page: Page) =>
+	page.evaluate(() => (window as unknown as { opened?: unknown[] }).opened);
+const isFocused = (frame: Locator) =>
+	frame.evaluate((element) => element.ownerDocument.activeElement === element);
+const ringOf = (card: Locator) =>
+	card.evaluate((element) => getComputedStyle(element).outlineStyle);
 
 export const htmlPagesHandlers: StepHandler[] = [
 	{
@@ -734,6 +771,221 @@ export const htmlPagesHandlers: StepHandler[] = [
 		match: /^the pointer rests outside the transcript$/,
 		run: async ({ world }) => {
 			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "click a link in a page",
+		match: /^I click the (.+) link in the (full screen )?(.+) page$/,
+		run: async ({ world, match }) => {
+			await recordTabs(world.page);
+			const content = await contentOf(world.page, match[3] ?? "", !!match[2]);
+			await content
+				.getByRole("link", { name: match[1] ?? "", exact: true })
+				.click();
+		},
+	},
+	{
+		name: "assert the tab conduit opened",
+		match: /^conduit opens (\S+) in a new tab with no opener$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() => openedTabs(world.page))
+				.toEqual([
+					{
+						url: match[1],
+						target: "_blank",
+						features: "noopener,noreferrer",
+					},
+				]);
+		},
+	},
+	{
+		name: "assert conduit opened no tab",
+		match: /^conduit opens no tab$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			// Messages from one source arrive in order, so once the fence arrives
+			// conduit has handled everything the page posted before it.
+			await page.evaluate(() => {
+				(window as unknown as { fenced: Promise<void> }).fenced = new Promise(
+					(resolve) => {
+						window.addEventListener("message", (event) => {
+							if (event.data === "fence") resolve();
+						});
+					},
+				);
+			});
+			const frame = await lastTurn(page)
+				.locator("[data-page-card] iframe")
+				.first()
+				.elementHandle();
+			await (await frame?.contentFrame())?.evaluate(() =>
+				parent.postMessage("fence", "*"),
+			);
+			await page.evaluate(
+				() => (window as unknown as { fenced: Promise<void> }).fenced,
+			);
+			expect(await openedTabs(page)).toEqual([]);
+		},
+	},
+	{
+		name: "post a page's opens by script, with no click or key",
+		match:
+			/^the (.+) page has focus and, with no click or key, posts its (.+) link, its image and Control\+K$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const title = match[1] ?? "";
+			await recordTabs(page);
+			// Playwright delivers each mocked RPC frame by evaluating in conduit as
+			// a user gesture, and the client pings every 5 seconds, so conduit here
+			// never loses activation. Stand in for a reader who did nothing.
+			await frameOf(page, title).evaluate((frame) => {
+				Object.defineProperty(navigator.userActivation, "isActive", {
+					value: false,
+				});
+				(frame as HTMLIFrameElement).focus();
+			});
+			const content = await contentOf(page, title);
+			const url = await content
+				.getByRole("link", { name: match[2] ?? "", exact: true })
+				.evaluate((link) => (link as HTMLAnchorElement).href);
+			const src = await content
+				.locator("img")
+				.evaluate((image) => (image as HTMLImageElement).currentSrc);
+			const message = (method: string, params: object) => ({
+				jsonrpc: "2.0",
+				method,
+				params,
+			});
+			await content.evaluate(
+				(messages) => {
+					for (const message of messages) parent.postMessage(message, "*");
+				},
+				[
+					message(PAGE_OPEN_LINK_METHOD, { url }),
+					message(PAGE_OPEN_IMAGE_METHOD, { src }),
+					message(PAGE_KEY_DOWN_METHOD, {
+						key: "k",
+						code: "KeyK",
+						metaKey: false,
+						ctrlKey: true,
+						shiftKey: false,
+						altKey: false,
+						repeat: false,
+					}),
+				],
+			);
+			expect(await isFocused(frameOf(page, title))).toBe(true);
+		},
+	},
+	{
+		name: "assert neither the media viewer nor session search opened",
+		match: /^neither the media viewer nor session search opens$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByRole("dialog")).toHaveCount(0);
+		},
+	},
+	{
+		name: "click a page's image",
+		match: /^I click the image in the (full screen )?(.+) page$/,
+		run: async ({ world, match }) => {
+			const content = await contentOf(world.page, match[2] ?? "", !!match[1]);
+			await content.locator("img").click();
+		},
+	},
+	{
+		name: "assert the media viewer shows a page's image",
+		match: /^the media viewer shows the (.+) page's image$/,
+		run: async ({ world, match }) => {
+			const content = await contentOf(world.page, match[1] ?? "");
+			const src = await content
+				.locator("img")
+				.evaluate((image) => (image as HTMLImageElement).currentSrc);
+			const dialog = world.page.getByRole("dialog", { name: "Expanded image" });
+			await expect(dialog).toBeVisible();
+			await expect(
+				dialog
+					.getByRole("img", { name: "Preview", exact: true })
+					.locator("image"),
+			).toHaveAttribute("href", src);
+		},
+	},
+	{
+		name: "click inside a page",
+		match: /^I click inside the (full screen )?(.+) page$/,
+		run: async ({ world, match }) => {
+			await frameOf(world.page, match[2] ?? "", !!match[1]).click();
+		},
+	},
+	{
+		name: "press Escape in a page",
+		match: /^I press Escape in the (full screen )?(.+) page$/,
+		run: async ({ world, match }) => {
+			expect(
+				await isFocused(frameOf(world.page, match[2] ?? "", !!match[1])),
+			).toBe(true);
+			await world.page.keyboard.press("Escape");
+		},
+	},
+	{
+		name: "press Tab",
+		match: /^I press Tab$/,
+		run: ({ world }) => world.page.keyboard.press("Tab"),
+	},
+	{
+		name: "assert a page has focus",
+		match:
+			/^the (full screen )?(.+) page has focus( and its card shows the focus ring)?$/,
+		run: async ({ world, match }) => {
+			const title = match[2] ?? "";
+			await expect
+				.poll(() => isFocused(frameOf(world.page, title, !!match[1])))
+				.toBe(true);
+			if (match[3])
+				await expect
+					.poll(() => ringOf(cardOf(world.page, title)))
+					.toBe("solid");
+		},
+	},
+	{
+		name: "assert a card has focus",
+		match: /^the (.+) card has focus$/,
+		run: ({ world, match }) =>
+			expect(cardOf(world.page, match[1] ?? "")).toBeFocused(),
+	},
+	{
+		name: "assert focus is on a card's title strip action",
+		match:
+			/^focus is on the (.+) card's (Full screen|Open in new tab) (button|link)$/,
+		run: ({ world, match }) =>
+			expect(
+				cardOf(world.page, match[1] ?? "").getByRole(
+					match[3] === "link" ? "link" : "button",
+					{ name: match[2] ?? "", exact: true },
+				),
+			).toBeFocused(),
+	},
+	{
+		name: "assert focus left a page",
+		match: /^focus has left the (.+) page and its card shows no focus ring$/,
+		run: async ({ world, match }) => {
+			const title = match[1] ?? "";
+			await expect
+				.poll(() => isFocused(frameOf(world.page, title)))
+				.toBe(false);
+			await expect(cardOf(world.page, title)).not.toBeFocused();
+			await expect.poll(() => ringOf(cardOf(world.page, title))).toBe("none");
+		},
+	},
+	{
+		name: "assert session search is open",
+		match: /^session search is open$/,
+		run: async ({ world }) => {
+			const search = world.page.getByRole("dialog", {
+				name: "Search every session",
+			});
+			await expect(search).toBeVisible();
+			await expect(search.locator("input").first()).toBeFocused();
 		},
 	},
 ];
