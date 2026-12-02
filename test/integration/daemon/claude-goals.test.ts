@@ -16,7 +16,15 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import {
 	evolve,
 	initialSessionLedgerState,
@@ -85,8 +93,8 @@ describe("Claude goals as native commands", () => {
 		await harness?.dispose();
 		harness = undefined;
 	});
+	beforeAll(() => mkdirSync("test-results", { recursive: true }));
 	afterAll(() => {
-		mkdirSync("test-results", { recursive: true });
 		writeFileSync(
 			EVIDENCE,
 			JSON.stringify({ ticket: "conduit-test-82tn.32.26", proofs }, null, 2),
@@ -213,9 +221,19 @@ describe("Claude goals as native commands", () => {
 		});
 	});
 
-	it("sends a clear made with no live process first at the next launch", async () => {
+	// A session can hold no live Claude query in two ways: no runner process at all (main keeps the
+	// clear), or a process pre-warmed when the session opened (the runner keeps it). Neither may
+	// refuse the clear; each sends it first at the next launch (CONTRACT.md 8.5).
+	it.each([
+		{ state: "cold", preWarm: false },
+		{ state: "pre-warmed", preWarm: true },
+	])("sends a clear made with no live query ($state) first at the next launch", async ({
+		state,
+		preWarm,
+	}) => {
 		const { fixture, browser } = await start();
-		const sessionId = await browser.createSession("Claude goal cold clear");
+		const sessionId = await browser.createSession(`Claude goal ${state} clear`);
+		if (preWarm) await browser.preWarmSession(sessionId);
 		const commandId = randomUUID();
 		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
 		// test-waits-allow polling: the kept clear's phase reaches the row with no browser frame.
@@ -228,11 +246,12 @@ describe("Claude goals as native commands", () => {
 			});
 			return phase;
 		}, 10_000);
-		// Not failed for want of a process (lane brief; CONTRACT.md 8.5).
+		// Not failed for want of a live query (lane brief; CONTRACT.md 8.5).
 		expect(read(fixture, sessionId).nativeCommands).toEqual([
 			expect.objectContaining({ commandId, tag: "Sent" }),
 		]);
-		await browser.send(sessionId, "goal-after-cold-clear");
+		const text = `goal-after-${state}-clear`;
+		await browser.send(sessionId, text);
 		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
 		const after = await vi.waitFor(() => {
 			const ledger = read(fixture, sessionId);
@@ -244,8 +263,7 @@ describe("Claude goals as native commands", () => {
 			(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
 		);
 		const prompt = fixture.marks.findIndex(
-			(mark) =>
-				mark.kind === "enqueue" && mark.prompt === "goal-after-cold-clear",
+			(mark) => mark.kind === "enqueue" && mark.prompt === text,
 		);
 		expect(clear).toBeGreaterThanOrEqual(0);
 		expect(prompt).toBeGreaterThan(clear);
@@ -264,31 +282,13 @@ describe("Claude goals as native commands", () => {
 			10_000,
 		);
 		proofs.push({
-			case: "cold-clear-first-at-next-launch",
+			case: `${state}-clear-first-at-next-launch`,
 			sessionId,
 			phaseBefore,
 			nativeCommands: after.nativeCommands,
 			runs: after.runs,
 			order: { clear, prompt },
 		});
-	});
-
-	// Opening a session pre-warms a runner with no Claude session in it yet; a clear then takes the
-	// session live and completes, with no message sent (CONTRACT.md 8.5: the feeder spawns for it).
-	it("takes a pre-warmed session live for a clear and completes it at once", async () => {
-		const { fixture, browser } = await start();
-		const sessionId = await browser.createSession("Claude goal warm clear");
-		await browser.preWarmSession(sessionId);
-		const commandId = randomUUID();
-		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
-		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
-		await vi.waitFor(
-			() =>
-				expect(read(fixture, sessionId).nativeCommands).toEqual([
-					{ commandId, tag: "Completed" },
-				]),
-			10_000,
-		);
 	});
 
 	// 82tn.32.44 (lane-3244 audit.md 1-5): a pending Clear survives a daemon restart.

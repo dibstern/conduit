@@ -536,7 +536,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		signal: AbortSignal,
 	): Effect.Effect<TurnResult, SessionFailure> {
 		// A live query takes them now; otherwise the launch this send makes takes them first.
-		const kept: (typeof nativeFirst)[number][] = [];
 		return Effect.forEach(
 			nativeFirst,
 			(command) =>
@@ -544,18 +543,17 @@ class ClaudeRunnerPayload implements RunnerPayload {
 					input.sessionId,
 					command.commandId,
 					command.text,
-				).pipe(Effect.catch(() => Effect.sync(() => kept.push(command)))),
+				),
 			{ discard: true },
 		).pipe(
 			Effect.andThen(
-				Effect.suspend(() => {
-					if (kept.length > 0) this.launchFirst.set(input.sessionId, kept);
-					return this.sendTurnEffect({
+				Effect.suspend(() =>
+					this.sendTurnEffect({
 						...normalizeClaudeSessionTurn(input),
 						eventSink: sink,
 						abortSignal: signal,
-					});
-				}),
+					}),
+				),
 			),
 			Effect.mapError((cause) => sessionFailure("send-turn", cause)),
 		);
@@ -649,32 +647,25 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		text: string,
 	): Effect.Effect<void, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
+			// A launch in progress takes the session live, or fails and leaves the next one to.
+			const setup = yield* getSetupLock(this.stateRef, sessionId);
+			if (setup) yield* Effect.exit(Deferred.await(setup));
 			const ctx = yield* getSession(this.stateRef, sessionId);
-			if (!ctx || ctx.stopped)
-				return yield* Effect.fail(
-					new ClaudeBoundaryError({
-						operation: "sendNativeCommand",
-						cause: "Claude session is not running in this runner",
-					}),
+			if (ctx && !ctx.stopped) {
+				(ctx.nativeCommandIds ??= new Set()).add(commandId);
+				const sent = yield* Effect.exit(
+					ctx.promptQueue.enqueue(nativeCommandMessage(commandId, text)),
 				);
-			(ctx.nativeCommandIds ??= new Set()).add(commandId);
-			yield* ctx.promptQueue
-				.enqueue(nativeCommandMessage(commandId, text))
-				.pipe(
-					Effect.tapError(() =>
-						Effect.sync(() => ctx.nativeCommandIds?.delete(commandId)),
-					),
-					Effect.mapError(
-						(cause) =>
-							new ClaudeBoundaryError({
-								operation: "sendNativeCommand",
-								cause,
-							}),
-					),
-				);
-		}).pipe(
-			Effect.mapError((cause) => sessionFailure("native-command", cause)),
-		);
+				if (Exit.isSuccess(sent)) return;
+				ctx.nativeCommandIds?.delete(commandId);
+			}
+			// The one place a command meets no live query (pre-warmed, ended, or retiring): this
+			// process's next launch sends it before its prompt (8.5, CONTRACT.md 2922).
+			this.launchFirst.set(sessionId, [
+				...(this.launchFirst.get(sessionId) ?? []),
+				{ commandId, text },
+			]);
+		});
 	}
 	setPermissionMode(
 		sessionId: string,
