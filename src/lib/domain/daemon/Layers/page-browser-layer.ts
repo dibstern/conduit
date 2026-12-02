@@ -55,6 +55,7 @@ import {
 	PAGE_PROXY_MAX_QUEUED_REFUSALS,
 } from "../../../contracts/page-constants.js";
 import { createLogger } from "../../../logger.js";
+import { launchFailureReason } from "../../../page-browser/launch-failure.js";
 import {
 	ProcessMember,
 	sameProcess,
@@ -81,8 +82,6 @@ import { type PublicProxy, publicProxy } from "../Services/public-proxy.js";
 const ORIGIN = "http://conduit-page.localhost";
 const DOCUMENT_URL = `${ORIGIN}/`;
 
-const SANDBOX_FAILED =
-	/No usable sandbox|Chromium sandboxing failed|crbug\.com\/(357670|638180)/;
 const SANDBOX_OFF = /^--(no-sandbox|disable-[\w-]*sandbox|single-process)(=|$)/;
 const SANDBOX_REFUSAL =
 	"Chromium's process sandbox could not start on this machine, and the page browser never runs without it.";
@@ -321,35 +320,39 @@ export const makePageBrowserLive = (
 						),
 					),
 				);
-				const browser = yield* Effect.acquireRelease(
-					Effect.tryPromise({
-						try: () =>
-							chromium.launch({
-								executablePath,
-								headless: true,
-								chromiumSandbox: true,
-								timeout: PAGE_BROWSER_LAUNCH_TIMEOUT_MS,
-								handleSIGINT: false,
-								handleSIGTERM: false,
-								handleSIGHUP: false,
-								proxy: { server: `socks5://127.0.0.1:${proxy.port}` },
-								ignoreDefaultArgs: ["--disable-popup-blocking"],
-								args: [
-									"--proxy-bypass-list=<-loopback>",
-									"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-									"--block-new-web-contents",
-								],
-							}),
-						catch: (error) =>
-							unavailable(
-								SANDBOX_FAILED.test(message(error))
-									? SANDBOX_REFUSAL
-									: `The page browser could not start: ${firstLine(error)}`,
-							),
-					}),
-					close,
+				// Daemon Settings show why the browser could not start, until it does.
+				const { browser, record } = yield* Effect.gen(function* () {
+					const browser = yield* Effect.acquireRelease(
+						Effect.tryPromise({
+							try: () =>
+								chromium.launch({
+									executablePath,
+									headless: true,
+									chromiumSandbox: true,
+									timeout: PAGE_BROWSER_LAUNCH_TIMEOUT_MS,
+									handleSIGINT: false,
+									handleSIGTERM: false,
+									handleSIGHUP: false,
+									proxy: { server: `socks5://127.0.0.1:${proxy.port}` },
+									ignoreDefaultArgs: ["--disable-popup-blocking"],
+									args: [
+										"--proxy-bypass-list=<-loopback>",
+										"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+										"--block-new-web-contents",
+									],
+								}),
+							catch: (error) =>
+								unavailable(launchFailureReason(message(error))),
+						}),
+						close,
+					);
+					return { browser, record: yield* inspect(browser, proxy.port) };
+				}).pipe(
+					Effect.tapError((error) =>
+						install.recordLaunch(executablePath, error.reason),
+					),
+					Effect.tap(() => install.recordLaunch(executablePath, undefined)),
 				);
-				const record = yield* inspect(browser, proxy.port);
 				const path = join(
 					records,
 					`${record.browser.pid}-${randomUUID()}.json`,

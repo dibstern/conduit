@@ -1,0 +1,19 @@
+{
+	"defaultAction": "SCMP_ACT_ALLOW",
+	"syscalls": [
+		{
+			"names": ["unshare", "clone"],
+			"action": "SCMP_ACT_ERRNO",
+			"errnoRet": 1,
+			"args": [
+				{
+					"index": 0,
+					"value": 268435456,
+					"valueTwo": 268435456,
+					"op": "SCMP_CMP_MASKED_EQ"
+				}
+			]
+		},
+		{ "names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38 }
+	]
+}

@@ -125,6 +125,35 @@ export const PAGE_BROWSER_IDLE_SHUTDOWN_MS = 300_000;
 export const PAGE_BROWSER_LAUNCH_TIMEOUT_MS = 15_000;
 /** How long a closing browser gets to exit before its process group is killed. */
 export const PAGE_BROWSER_CLOSE_WAIT_MS = 5_000;
+/**
+ * The Debian and Ubuntu package for each library chrome-headless-shell links
+ * outside libc, read from its ELF header on Debian bookworm. On newer releases
+ * apt resolves the names that became `t64` packages, except libasound2, which
+ * more than one package provides there.
+ */
+export const PAGE_BROWSER_LIBRARY_PACKAGES: Readonly<Record<string, string>> = {
+	"libasound.so.2": "libasound2, or libasound2t64 on newer releases",
+	"libatk-1.0.so.0": "libatk1.0-0",
+	"libatspi.so.0": "libatspi2.0-0",
+	"libdbus-1.so.3": "libdbus-1-3",
+	"libexpat.so.1": "libexpat1",
+	"libgbm.so.1": "libgbm1",
+	"libgio-2.0.so.0": "libglib2.0-0",
+	"libglib-2.0.so.0": "libglib2.0-0",
+	"libgobject-2.0.so.0": "libglib2.0-0",
+	"libnspr4.so": "libnspr4",
+	"libnss3.so": "libnss3",
+	"libnssutil3.so": "libnss3",
+	"libudev.so.1": "libudev1",
+	"libX11.so.6": "libx11-6",
+	"libxcb.so.1": "libxcb1",
+	"libXcomposite.so.1": "libxcomposite1",
+	"libXdamage.so.1": "libxdamage1",
+	"libXext.so.6": "libxext6",
+	"libXfixes.so.3": "libxfixes3",
+	"libxkbcommon.so.0": "libxkbcommon0",
+	"libXrandr.so.2": "libxrandr2",
+};
 
 // Public-only proxy, one per browser launch.
 /** Bytes a client may send after CONNECT before the upstream is open. */

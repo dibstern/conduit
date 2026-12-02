@@ -4318,9 +4318,11 @@ export const PageBrowserStatusSchema = Schema.Union([
 		executable: Schema.String,
 	}),
 	/**
-	 * `failures` counts this run of attempts; 0 when none was made because
-	 * retrying cannot help. `nextAttemptAt` is null once automatic retries are
-	 * spent, or when retrying cannot help.
+	 * The install failed, or the browser it uses (bundled or custom) could not
+	 * start. `failures` counts this run of install attempts; 0 when none was
+	 * made because retrying cannot help, or when the browser could not start.
+	 * `nextAttemptAt` is null once automatic retries are spent, and when there
+	 * are none.
 	 */
 	Schema.Struct({
 		state: Schema.Literal("failed"),

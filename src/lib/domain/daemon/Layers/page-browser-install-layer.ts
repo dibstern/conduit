@@ -269,6 +269,11 @@ export const makePageBrowserInstallLive = (
 			);
 			const setState = (next: PageBrowserStatus) =>
 				SubscriptionRef.set(state, next);
+			/** Why the last launch could not start, shown while that executable is in use. */
+			const startFailure = yield* Ref.make<
+				{ readonly executable: string; readonly reason: string } | undefined
+			>(undefined);
+			const publish = SubscriptionRef.update(state, (current) => current);
 			const jobs = yield* FiberHandle.make<void>();
 			// Starting, stopping and restarting the job happen one at a time.
 			const transitions = yield* Semaphore.make(1);
@@ -530,9 +535,32 @@ export const makePageBrowserInstallLive = (
 					const settings = yield* Ref.get(config);
 					if (settings.pageTools === false) return OFF;
 					const custom = settings.pageBrowserPath;
+					const failure = yield* Ref.get(startFailure);
+					const inUse =
+						custom ??
+						(current.state === "ready" ? current.executable : undefined);
+					if (failure !== undefined && failure.executable === inUse)
+						return {
+							state: "failed",
+							reason: failure.reason,
+							failures: 0,
+							nextAttemptAt: null,
+						} as const;
 					if (custom === undefined) return current;
 					const runnable = yield* isExecutableFile(custom);
 					return { state: "custom", executable: custom, runnable } as const;
+				});
+
+			const recordLaunch = (executable: string, failure: string | undefined) =>
+				Effect.gen(function* () {
+					const next =
+						failure === undefined ? undefined : { executable, reason: failure };
+					const previous = yield* Ref.getAndSet(startFailure, next);
+					if (
+						previous?.executable !== next?.executable ||
+						previous?.reason !== next?.reason
+					)
+						yield* publish;
 				});
 
 			/** Run under `transitions`. */
@@ -549,11 +577,14 @@ export const makePageBrowserInstallLive = (
 					yield* FiberHandle.clear(jobs);
 					return yield* setState((yield* installed) ? ready : NOT_INSTALLED);
 				}
-				yield* SubscriptionRef.update(state, (current) => current);
+				yield* publish;
 				if (options.autoInstall !== false) yield* start;
 			}).pipe(transitions.withPermits(1));
 
 			const retry = Effect.gen(function* () {
+				// A browser that could not start launches again on the next job.
+				if ((yield* Ref.getAndSet(startFailure, undefined)) !== undefined)
+					yield* publish;
 				if (
 					(yield* SubscriptionRef.get(state)).state !== "failed" ||
 					downloadRuledOut(yield* Ref.get(config))
@@ -631,6 +662,7 @@ export const makePageBrowserInstallLive = (
 				followSettings,
 				retry,
 				acquire,
+				recordLaunch,
 			});
 		}),
 	);

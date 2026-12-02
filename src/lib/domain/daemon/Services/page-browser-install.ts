@@ -40,7 +40,8 @@ export interface PageBrowserInstallShape {
 	readonly followSettings: Effect.Effect<void>;
 	/**
 	 * Install again now after a failure, with a fresh run of automatic retries
-	 * and no wait for the next one. Does nothing unless the install failed.
+	 * and no wait for the next one, and forget why the browser could not start.
+	 * Does nothing to an install that has not failed.
 	 */
 	readonly retry: Effect.Effect<void>;
 	/**
@@ -48,6 +49,16 @@ export interface PageBrowserInstallShape {
 	 * under way. The version stays on disk until the scope closes.
 	 */
 	readonly acquire: Effect.Effect<string, PageBrowserUnavailable, Scope.Scope>;
+	/**
+	 * How the last launch of `executable` went: why it could not start, or
+	 * undefined once it did. While that executable is the one in use, status
+	 * shows the reason as `failed` with no attempts, until a launch succeeds or
+	 * `retry` forgets it.
+	 */
+	readonly recordLaunch: (
+		executable: string,
+		failure: string | undefined,
+	) => Effect.Effect<void>;
 }
 
 export class PageBrowserInstall extends Context.Service<

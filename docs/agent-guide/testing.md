@@ -402,6 +402,49 @@ pnpm test:visual
 pnpm test:storybook-visual
 ```
 
+### Page tools
+
+Run these when changing `html_render`, the pages route, the Page Browser or its
+install (see Page tools in `architecture.md`).
+
+```bash
+export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false
+npx vitest run test/unit/page-browser
+pnpm build
+CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.config.ts \
+  test/integration/daemon/page-publish.test.ts \
+  test/integration/persistence/page-attachment-uses.test.ts \
+  test/integration/daemon/page-browser.test.ts \
+  test/integration/daemon/page-browser-install.test.ts \
+  test/integration/daemon/page-browser-boot-install.test.ts
+CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
+  harness-page-route-security.spec.ts harness-page-history.spec.ts
+ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
+ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
+```
+
+`page-browser.test.ts` launches the real pinned browser; the install tests serve
+it from a local mirror. `harness-page-route-security.spec.ts` checks what the
+route's headers alone stop a page from doing; `harness-page-history.spec.ts`
+follows a replayed Codex `html_render` call through forks and retention.
+
+Run the Linux container check when changing how a launch failure reaches
+Daemon Settings, or the libraries the pinned browser needs. It builds Debian
+bookworm with the real installer, then runs one container per scenario as a
+regular user: the sandbox starting (control), `libnss3.so` hidden, and a
+seccomp profile (`no-user-namespaces.json`) that refuses user namespaces. Each
+reads status through `SubscribePageTools`, presses Retry, and writes what it saw
+to `test-results/1h0n3-23-linux-page-browser/<run>/<scenario>.json`.
+Containers and the image are always removed.
+
+```bash
+bash test/e2e/linux-page-browser/run.sh
+CONDUIT_CONTAINER_CLI=podman bash test/e2e/linux-page-browser/run.sh
+```
+
+Podman on macOS reads the seccomp profile inside its VM, so keep the checkout
+under `/Users`.
+
 ## Selection Heuristics
 
 - Prefer the smallest test surface that proves the change.

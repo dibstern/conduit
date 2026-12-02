@@ -334,6 +334,58 @@ the project dialog. Project Groups and their settings have retired; old group
 scope URLs are replaced with an unscoped URL at the router boundary. Existing
 configuration ignores retired settings and drops them on the next save.
 
+## Page tools
+
+Agents publish HTML pages with `html_render`. `html_preview` is not declared
+yet, and the daemon answers it "not available yet". Daemon Settings turn page
+tools on or off (`pageTools`, on by default). Shared numbers and headers live in
+`src/lib/contracts/page-constants.ts`.
+
+- **Runner bridge.** A Codex runner declares `html_render` on `thread/start`
+  when page tools are on (`codex-page-tools.ts`). Calls reach the daemon as
+  `conduit-tool-call` on the runner connection and are answered by
+  `PageToolCalls` (`src/lib/page-tool/page-tool-calls.ts`), which re-reads Daemon
+  Settings per call. A Run's stop or its session's deletion cancels calls in
+  flight; a cancelled call stores nothing.
+- **Page Tool** (`Services/page-tool.ts`). `publish` runs `prepare-page.ts`
+  (inline images from the session's Effective Folders, reject layouts a growing
+  frame cannot hold, hash), then stores the page as an attachment and records
+  `page.published` in one transaction. Publishing the same page twice returns
+  the first record.
+- **Pages route.** `GET /p/:slug/pages/:hash/:build` is authenticated, serves
+  only `text/html` attachments for the current `SERVER_BUILD_ID`, and wraps them
+  with conduit's head (`src/lib/page/wrap-page.ts`: theme tokens, fonts, a
+  height bridge). `PAGE_ROUTE_HEADERS` send `PAGE_CSP`: a CSP sandbox with
+  scripts and forms but never same-origin, no `connect-src`, no frames,
+  `frame-ancestors 'self'`. `PageCard.svelte` frames it with the same sandbox
+  and resizes only on messages from its own frame.
+- **Page Browser** (`Services/page-browser.ts`, `Layers/page-browser-layer.ts`).
+  One shared chrome-headless-shell, launched by playwright-core on the first job
+  with Chromium's process sandbox required (sandbox-off flags are rejected),
+  closed after `PAGE_BROWSER_IDLE_SHUTDOWN_MS`, relaunched after a crash. Each
+  job gets a fresh context on a made-up origin, and its network goes through a
+  per-launch public-only SOCKS5 proxy (`Services/public-proxy.ts`). Each launch
+  is recorded under `<configDir>/page-browser/processes/` so the next daemon
+  kills a browser this one left behind. Nothing in production runs jobs on it
+  yet; `html_preview` will.
+- **Page Browser install** (`Services/page-browser-install.ts`). While page
+  tools are on, downloads the pinned Chrome for Testing build
+  (`chrome-headless-shell-pin.ts`) at server start into
+  `<configDir>/page-browser/`, checks its SHA-256 and unpacks it through
+  `zip-guard.ts`. An `install.lock` lets one server per config directory install
+  (`waiting` for the others). Failures retry after
+  `PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS`, then stay `failed` until Retry or a
+  restart. A Daemon Settings browser path replaces the download (`custom`).
+  Test daemons download only from `CONDUIT_TEST_PAGE_BROWSER_MIRROR`.
+- **Status.** The Daemon Settings Browser row subscribes to
+  `SubscribePageTools`; `SetPageTools`, `SetPageBrowserPath` and
+  `RetryPageBrowserInstall` change it. When the browser in use cannot start,
+  the Page Browser reports why through `recordLaunch`, and status shows `failed`
+  with `failures: 0` and an actionable reason from
+  `src/lib/page-browser/launch-failure.ts`: a missing shared library with its
+  apt package (`PAGE_BROWSER_LIBRARY_PACKAGES`), a sandbox refused as root, or
+  user namespaces blocked. Retry clears it; the next job launches again.
+
 ## Provider Runtime Notes
 
 - `ProviderAdapters` owns one Claude, OpenCode and Cursor adapter for the daemon's lifetime. `DaemonOrchestration` owns one engine, command read model, reactor and outbox drain for every project. Commands resolve their project through `SessionDirectory`; streamed output and interactions use the current project services lent through `ProviderAdapters.registerProject`. Recovering projects finish startup and the shared adapter recovery pass before the daemon drain starts. A reopened project borrows the same engine and reattach only their own retained sessions. Registered projects awaiting their services keep their commands pending without an attempt; explicitly unavailable projects receive durable `project_unavailable` refusals, and removed projects receive `project_inactive`. Runtime project registration prepares imported controls only for that project's rows, preserving other projects' live claims. While a save holds the existing project save lock, imported rows awaiting registry publication also stay pending; control refusal uses registration truth rather than the sidebar's filtered project list. Unstarted refused sends persist their failed user message and error atomically with the refusal. Claimed intake counts as started even before its start projection; unavailable projects retain it for recovery, while removal retires the verified session runner before cancelling its command. Runners awaiting project services keep their output unacknowledged until reattachment. Run ownership admits one terminal per run; later Claude background message accounting uses nonterminal `message.completed` events. Test fixtures with no daemon build their own engine and drain (`makeOrchestrationRuntimeLayer` in `test/helpers/provider-adapters.ts`). Project disposal releases adapter attachments; daemon shutdown closes the shared engine and adapters.
