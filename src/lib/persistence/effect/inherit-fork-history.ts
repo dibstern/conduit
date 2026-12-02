@@ -185,6 +185,17 @@ export const inheritForkHistory = (
 			ORDER BY m.created_at, m.id, p.sort_order, p.id
 			ON CONFLICT (id) DO NOTHING`;
 
+		// An inherited tool call keeps its page card. Forks copy no events: the
+		// Source's page events stay readable, and their blobs stored, because this
+		// fork's lineage holds every Source event before it (ADR-0013).
+		yield* sql`WITH retained AS (${retained})
+			INSERT INTO pages (session_id, page_id, title, page_hash, heights, version)
+			SELECT ${event.sessionId}, pg.page_id, pg.title, pg.page_hash, pg.heights, ${version}
+			FROM pages pg WHERE pg.session_id = ${sourceId}
+			AND pg.page_id IN (SELECT json_extract(p.metadata, '$.pageId')
+				FROM message_parts p JOIN retained m ON m.id = p.message_id)
+			ON CONFLICT (session_id, page_id) DO NOTHING`;
+
 		// Inherited prompts do not count as human sends. Attention still needs a
 		// turn-end cursor so the fork starts seen and future results can advance it.
 		yield* sql`WITH retained AS (${retained}), ended AS (
