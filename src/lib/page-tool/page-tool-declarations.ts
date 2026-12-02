@@ -3,6 +3,12 @@
 // Schema, which each provider's declaration takes as given.
 
 import {
+	PAGE_CHECK_BOLD_WEIGHT,
+	PAGE_CHECK_LARGE_BOLD_TEXT_PX,
+	PAGE_CHECK_LARGE_TEXT_CONTRAST,
+	PAGE_CHECK_LARGE_TEXT_PX,
+	PAGE_CHECK_MIN_TEXT_PX,
+	PAGE_CHECK_TEXT_CONTRAST,
 	PAGE_DESKTOP_COLUMN_PX,
 	PAGE_HTML_MAX_CHARS,
 	PAGE_INLINE_MAX_HEIGHT_PX,
@@ -11,6 +17,7 @@ import {
 	PAGE_PREVIEW_MIN_WIDTH_PX,
 	PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE,
 	PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
+	PAGE_SETTLE_BUDGET_MS,
 	PAGE_TITLE_MAX_CHARS,
 } from "../contracts/page-constants.js";
 
@@ -49,7 +56,8 @@ export const HTML_RENDER_DESCRIPTION = [
 
 export const HTML_PREVIEW_DESCRIPTION = [
 	"Check an HTML page before showing it with html_render. Conduit loads it in a real browser, exactly as readers will get it, and returns a report and screenshots. The user does not see a preview.",
-	"Report (JSON, first): content height, captured height and whether the screenshots were cut, console messages, uncaught errors with message, stack and line, failed or blocked requests with the reason, missing local images, layout findings, and how long the page took to settle.",
+	`Report (JSON, first), per appearance: content height, captured height and whether the screenshots were cut; console messages; uncaught errors with message, stack and line; failed or blocked requests with the reason; elements running past the page's width; text under ${PAGE_CHECK_MIN_TEXT_PX} px; text under ${PAGE_CHECK_TEXT_CONTRAST}:1 contrast, or ${PAGE_CHECK_LARGE_TEXT_CONTRAST}:1 when large (${PAGE_CHECK_LARGE_TEXT_PX} px, or ${PAGE_CHECK_LARGE_BOLD_TEXT_PX} px at weight ${PAGE_CHECK_BOLD_WEIGHT}+); blank canvases (one colour throughout); SVGs that draw nothing; fonts that failed to load; and each settle stage's time. Also missing local images and layout findings.`,
+	`Settling waits for the load event, fonts, network quiet and finite animations (never infinite ones), then two frames, within ${PAGE_SETTLE_BUDGET_MS / 1000} s in all; a stage out of time is marked timed out and the rest still run.`,
 	`Screenshots: PNGs at 1x scale, in tiles up to ${PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX} px tall, at most ${PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE} per appearance; a taller page is cut, and the report says so.`,
 	`Width: defaults to the desktop reply column, ${PAGE_DESKTOP_COLUMN_PX} px. Phone reply columns are ${PAGE_PHONE_COLUMN_WIDTHS_PX.join(", ")} px. Appearance: light, dark or both (the default).`,
 	...PAGE_GUIDANCE,

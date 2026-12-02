@@ -336,12 +336,12 @@ configuration ignores retired settings and drops them on the next save.
 
 ## Page tools
 
-Agents publish HTML pages with `html_render`. `html_preview` is not declared
-yet, and the daemon answers it "not available yet". Daemon Settings turn page
-tools on or off (`pageTools`, on by default). Shared numbers and headers live in
+Agents check HTML pages with `html_preview` and publish them with
+`html_render`; Codex, Claude, Cursor and OpenCode all declare both. Daemon
+Settings turn page tools on or off (`pageTools`, on by default). Shared numbers and headers live in
 `src/lib/contracts/page-constants.ts`.
 
-- **Runner bridge.** A Codex runner declares `html_render` on `thread/start`
+- **Runner bridge.** A Codex runner declares both tools on `thread/start`
   when page tools are on (`codex-page-tools.ts`). Calls reach the daemon as
   `conduit-tool-call` on the runner connection and are answered by
   `PageToolCalls` (`src/lib/page-tool/page-tool-calls.ts`), which re-reads Daemon
@@ -357,6 +357,13 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   as MCP `custom-user-tools` calls; `cursor-tool-events.ts` maps them back to
   the canonical names, keeps only the reply's text and reads the preview or
   page id from it.
+- **OpenCode.** Conduit's managed OpenCode plugin
+  (`opencode-worktree-plugin.ts`) declares both tools and sends each call over
+  the protected socket as `OpenCodePageTool`, which checks the caller, the
+  managed instance and the session binding, then runs the Page Tool under the
+  session's active Run. The reply's screenshots go to the model as file
+  attachments; the translator reads the preview or page id from the output, and
+  stored snapshots drop every tool part's attachments.
 - **Page Tool** (`Services/page-tool.ts`). `publish` runs `prepare-page.ts`
   (inline images from the session's Effective Folders, reject layouts a growing
   frame cannot hold, hash), then runs the Page Check in both themes in the Page
@@ -364,7 +371,13 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   height at each of `PAGE_MEASUREMENT_WIDTHS_PX`. It stores the page as an
   attachment and records `page.published`, with those heights and the check
   html_render answers with, in one transaction. Publishing the same page twice
-  returns the first record.
+  returns the first record. `preview` prepares the page the same way, loads it
+  in each appearance asked for (`previewPage`), then stores the screenshots and
+  records `page.previewed`. Each load settles in stages (load event, fonts,
+  network quiet, finite animations, two frames) within `PAGE_SETTLE_BUDGET_MS`,
+  each holding back `PAGE_SETTLE_STAGE_RESERVE_MS` per later stage so one that
+  times out leaves the rest their turn. The Page Check then runs in the page
+  (`layout-check.ts`, `drawing-check.ts`).
 - **Pages route.** `GET /p/:slug/pages/:hash/:build` is authenticated, serves
   only `text/html` attachments for the current `SERVER_BUILD_ID`, and wraps them
   with conduit's head (`src/lib/page/wrap-page.ts`: theme tokens, fonts, a
