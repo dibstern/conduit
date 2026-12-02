@@ -76,6 +76,8 @@ export const PAGE_SCREENSHOTS_MAX_TOTAL_BYTES = 10 * MiB;
 /** Each list keeps this many entries and counts the rest as dropped. */
 export const PAGE_REPORT_MAX_LIST_ENTRIES = 20;
 export const PAGE_REPORT_MAX_BYTES = 16 * KiB;
+/** A report entry's reference or excerpt keeps this many characters. */
+export const PAGE_REPORT_MAX_TEXT_CHARS = 200;
 
 // Page Browser lifecycle.
 /** A failed install retries after each delay in turn, then stays failed until Retry or a restart. */

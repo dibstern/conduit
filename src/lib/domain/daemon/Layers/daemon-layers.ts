@@ -176,6 +176,7 @@ import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
 import { OwnerScopesLive } from "./owner-scopes-layer.js";
 import { makePageBrowserInstallLive } from "./page-browser-install-layer.js";
 import { makePageBrowserLive } from "./page-browser-layer.js";
+import { PageToolLive } from "./page-tool-layer.js";
 import { PermissionTimeoutLive } from "./permission-timeout-layer.js";
 import { PinoLoggerLive } from "./pino-logger-layer.js";
 import { PortScannerLive, PortScannerTag } from "./port-scanner-layer.js";
@@ -952,6 +953,18 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	).pipe(Layer.provideMerge(withGitChanges));
+	const withPageTool = Layer.unwrap(
+		Effect.gen(function* () {
+			const store = yield* PersistenceStore;
+			return PageToolLive.pipe(
+				Layer.provide(
+					makePersistenceDaemonLayer().pipe(
+						Layer.provideMerge(Layer.succeedContext(store)),
+					),
+				),
+			);
+		}),
+	).pipe(Layer.provideMerge(withSessionWorkspace));
 	const withSessionSetup = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;
@@ -963,7 +976,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			);
 		}),
-	).pipe(Layer.provideMerge(withSessionWorkspace));
+	).pipe(Layer.provideMerge(withPageTool));
 	// Before runs can start: it finishes evictions a crash interrupted.
 	const withEviction = Layer.unwrap(
 		Effect.gen(function* () {

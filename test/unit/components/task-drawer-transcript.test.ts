@@ -103,6 +103,7 @@ function seedTranscript(id: string, text: string) {
 		status: { _tag: "live" },
 		project: "conduit",
 		pending: [],
+		pages: new Map(),
 		waiting: new Map(),
 		partOrder: new Map(),
 	};

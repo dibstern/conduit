@@ -39,6 +39,7 @@ function projectedTurn() {
 		hasMore: false,
 		status: { _tag: "live" },
 		pending: [],
+		pages: new Map(),
 		waiting: new Map(),
 		partOrder: new Map(),
 	};

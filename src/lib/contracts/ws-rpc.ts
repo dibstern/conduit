@@ -73,6 +73,7 @@ import {
 	MessageSurfacingPatchSchema,
 	MessageSurfacingStatusSchema,
 } from "./message-surfacing.js";
+import { PublishedPageSchema } from "./page.js";
 import {
 	DefaultSessionModeSchema,
 	type SessionMode,
@@ -554,6 +555,10 @@ export const SessionDetailItemSchema = Schema.Union([
 			paused: Schema.Boolean,
 			steer: Schema.NullOr(Schema.Literals(["no_steering", "prompt_open"])),
 		}),
+	}),
+	Schema.Struct({
+		_tag: Schema.Literal("page"),
+		page: PublishedPageSchema,
 	}),
 ]);
 

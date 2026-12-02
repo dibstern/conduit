@@ -29,6 +29,7 @@ export const replayProjectionTables = [
 	"session_providers",
 	"pending_approvals",
 	"pending_inputs",
+	"pages",
 	"session_goal_checks",
 	"message_tombstones",
 	"message_part_tombstones",

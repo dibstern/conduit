@@ -630,6 +630,7 @@ describe("SessionManager Effect", () => {
 				),
 				getSessionMessagesWithParts: vi.fn(() => Effect.succeed([])),
 				readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
+				readPages: () => Effect.succeed([]),
 				readInboxState: () => Effect.succeed(undefined),
 				readStoreIdentity: () => Effect.succeed("store"),
 				readSessionPromptIndex: () =>

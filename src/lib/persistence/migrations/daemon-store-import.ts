@@ -112,6 +112,7 @@ const copiedTables = [
 	"session_providers",
 	"pending_approvals",
 	"pending_inputs",
+	"pages",
 	"session_goal_checks",
 	"message_tombstones",
 	"message_part_tombstones",
@@ -1036,7 +1037,7 @@ function importOne(
 				number(
 					db,
 					`SELECT MAX(value) AS value FROM (
-				SELECT value FROM ${schema}.read_model_counter UNION ALL ${["sessions", "messages", "message_parts", "pending_approvals", "pending_inputs", "message_tombstones", "message_part_tombstones", "session_sidebar", "session_sidebar_horizon"].map((table) => `SELECT MAX(version) FROM ${schema}.${table}`).join(" UNION ALL ")})`,
+				SELECT value FROM ${schema}.read_model_counter UNION ALL ${["sessions", "messages", "message_parts", "pending_approvals", "pending_inputs", "pages", "message_tombstones", "message_part_tombstones", "session_sidebar", "session_sidebar_horizon"].map((table) => `SELECT MAX(version) FROM ${schema}.${table}`).join(" UNION ALL ")})`,
 				);
 			const outboxMax = (schema: string) =>
 				number(

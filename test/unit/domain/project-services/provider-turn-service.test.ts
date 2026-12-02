@@ -318,6 +318,7 @@ const makeReadQuery = (
 	getLatestTurnModelExecution: vi.fn(() => Effect.succeed(undefined)),
 	getSessionMessagesWithParts,
 	readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
+	readPages: () => Effect.succeed([]),
 	readInboxState: () => Effect.succeed(undefined),
 	readStoreIdentity: () => Effect.succeed("store"),
 	getSessionHistoryMetadata,

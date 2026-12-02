@@ -183,15 +183,15 @@ export const subscribeSessionDetail = (options: {
 				bus,
 				source: {
 					name: `session-detail/${options.sessionId}`,
-					collections: ["messages", "sessions", "inputs"],
+					collections: ["messages", "sessions", "inputs", "pages"],
 					shareReads: options.window === undefined,
 					...(options.window ? { live: "snapshot" as const } : {}),
 					read: (range, base) =>
 						Effect.gen(function* () {
-							// Pending inputs, the inbox state and the rewind point ride the
-							// same window as the transcript, bounded by the version its read
-							// reports. A base read carries every input still pending,
-							// whatever transcript page it returns.
+							// Pending inputs, pages, the inbox state and the rewind point ride
+							// the same window as the transcript, bounded by the version its
+							// read reports. A base read carries every input still pending
+							// and every page, whatever transcript page it returns.
 							const held = (through: number) =>
 								Effect.gen(function* () {
 									// So does a resume, as they stand at its read: it starts from
@@ -223,6 +223,18 @@ export const subscribeSessionDetail = (options: {
 										item: {
 											_tag: "pendingInput" as const,
 											input,
+										} satisfies SessionDetailItem,
+										version: at(version),
+									}));
+									const pages = (yield* readQuery.readPages(options.sessionId, {
+										...(range?.after === undefined || resuming
+											? {}
+											: { after: range.after }),
+										through,
+									})).map(({ version, ...page }) => ({
+										item: {
+											_tag: "page" as const,
+											page,
 										} satisfies SessionDetailItem,
 										version: at(version),
 									}));
@@ -265,7 +277,7 @@ export const subscribeSessionDetail = (options: {
 												]
 											: [];
 									return {
-										rows: [...inputs, ...inboxRows],
+										rows: [...inputs, ...pages, ...inboxRows],
 										removed: pending.removed,
 									};
 								});

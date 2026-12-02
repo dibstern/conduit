@@ -47,6 +47,7 @@ function detailState(
 		project: "integration-test",
 		rows: [],
 		pending: [],
+		pages: new Map(),
 		hwm: null,
 		hasMore: false,
 		status: { _tag: "live" },

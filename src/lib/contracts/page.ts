@@ -184,22 +184,37 @@ export const PageCheckReportSchema = Schema.Struct({
 });
 export type PageCheckReport = typeof PageCheckReportSchema.Type;
 
+/** Estimated heights at each measurement width, in both themes, narrowest first. */
+export const PageHeightsSchema = Schema.Array(
+	Schema.Struct({
+		width: NonNegativeInt,
+		light: NonNegativeInt,
+		dark: NonNegativeInt,
+	}),
+);
+
 /** The session is the event's own; the Run is the one whose tool call published the page. */
 export const PagePublishedPayloadSchema = Schema.Struct({
 	runId: Schema.String,
 	pageId: PageId,
 	page: PageRefSchema,
 	title: PageTitle,
-	/** Estimated heights at each measurement width, in both themes, narrowest first. */
-	heights: Schema.Array(
-		Schema.Struct({
-			width: NonNegativeInt,
-			light: NonNegativeInt,
-			dark: NonNegativeInt,
-		}),
-	),
+	heights: PageHeightsSchema,
 	check: PageCheckReportSchema,
 });
+
+/**
+ * A session's page as its transcript reads it. The parent cannot see a 404
+ * inside the frame, so `stored` says whether the page blob is still kept.
+ */
+export const PublishedPageSchema = Schema.Struct({
+	pageId: PageId,
+	page: PageRefSchema,
+	title: PageTitle,
+	heights: PageHeightsSchema,
+	stored: Schema.Boolean,
+});
+export type PublishedPage = typeof PublishedPageSchema.Type;
 
 export const PagePreviewedPayloadSchema = Schema.Struct({
 	runId: Schema.String,

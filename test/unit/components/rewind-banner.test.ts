@@ -129,6 +129,7 @@ describe("RewindBanner", () => {
 				project: "project-a",
 				rows: [],
 				pending: [],
+				pages: new Map(),
 				hwm: null,
 				hasMore: false,
 				status: { _tag: "live" },

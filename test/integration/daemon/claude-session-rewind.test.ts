@@ -47,6 +47,7 @@ function detailState(browser: ProcessBrowser, sessionId: string) {
 				project: "process-test",
 				rows: [],
 				pending: [],
+				pages: new Map(),
 				hwm: null,
 				hasMore: false,
 				status: { _tag: "live" },

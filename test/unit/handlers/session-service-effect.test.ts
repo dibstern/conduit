@@ -206,6 +206,7 @@ describe("session handler metadata", () => {
 				Effect.succeed({ messages: [], version: 0 }),
 			),
 			readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
+			readPages: () => Effect.succeed([]),
 			readInboxState: () => Effect.succeed(undefined),
 			readStoreIdentity: () => Effect.succeed("store"),
 			readSessionTodos: vi.fn(() => Effect.succeed({ rows: [], version: 0 })),

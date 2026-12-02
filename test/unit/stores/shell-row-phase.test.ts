@@ -481,6 +481,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		// Ordinary first-send reservation still exposes Stop before placement.
 		expect(control.turn().working).toBe(true);
 		messages.transcript = {
+			pages: new Map(),
 			rows: [
 				{
 					id: "a",
@@ -623,6 +624,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		const { messages } = getOrCreateSessionSlot("s");
 		messages.transcript = {
 			rows: [],
+			pages: new Map(),
 			hwm: null,
 			hasMore: false,
 			project: "project-a",

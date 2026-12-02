@@ -1065,8 +1065,11 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				SELECT COUNT(*) AS count FROM events WHERE session_id = 'missing-event-session'`;
 				const existingSessions = yield* sql<{ readonly count: number }>`
 				SELECT COUNT(*) AS count FROM sessions WHERE id = 'existing-delete-session'`;
+				// The deletion kicks retention, which may already have reclaimed the
+				// session's history; only its deletion marker is sure to remain.
 				const existingEvents = yield* sql<{ readonly count: number }>`
-				SELECT COUNT(*) AS count FROM events WHERE session_id = 'existing-delete-session'`;
+				SELECT COUNT(*) AS count FROM events
+				WHERE session_id = 'existing-delete-session' AND type = 'session.deleted'`;
 
 				expect(result).toMatchObject({
 					_tag: "Failure",
@@ -1081,7 +1084,7 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				expect(sessions[0]?.count).toBe(0);
 				expect(events[0]?.count).toBe(0);
 				expect(existingSessions[0]?.count).toBe(0);
-				expect(existingEvents[0]?.count).toBe(2);
+				expect(existingEvents[0]?.count).toBe(1);
 			}).pipe(
 				Effect.provide(Layer.fresh(layer)),
 				Effect.ensuring(

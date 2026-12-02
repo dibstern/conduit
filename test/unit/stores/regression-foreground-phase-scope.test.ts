@@ -38,6 +38,7 @@ it("keeps a background session's row in its own slot", () => {
 		hasMore: false,
 		status: { _tag: "live" as const },
 		pending: [],
+		pages: new Map(),
 		waiting: new Map(),
 		partOrder: new Map(),
 	};
@@ -85,6 +86,7 @@ it("the row going idle finalizes the visible turn once", () => {
 		hasMore: false,
 		status: { _tag: "live" as const },
 		pending: [],
+		pages: new Map(),
 		waiting: new Map(),
 		partOrder: new Map(),
 	});

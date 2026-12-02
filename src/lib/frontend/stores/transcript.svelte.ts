@@ -389,6 +389,11 @@ const withRow = (entry: TranscriptEntry, item: DetailItem): TranscriptEntry => {
 		}
 		case "inbox":
 			return { ...entry, ...item.inbox };
+		case "page":
+			return {
+				...entry,
+				pages: new Map(entry.pages).set(item.page.pageId, item.page),
+			};
 	}
 };
 
@@ -429,6 +434,7 @@ export function applyTranscriptEnvelope(
 				waiting: new Map(),
 				partOrder,
 				pending: [],
+				pages: new Map(),
 				hasMore: false,
 				paused: false,
 				steer: undefined,
@@ -455,6 +461,7 @@ export function applyTranscriptEnvelope(
 						pending.set(item.input.inputId, item.input);
 						break;
 					case "inbox":
+					case "page":
 					case "window":
 						next = withRow(next, item);
 						break;
@@ -690,6 +697,7 @@ const emptyTranscript = (project: ProjectRef): TranscriptEntry => ({
 	status: { _tag: "cold" },
 	project,
 	pending: [],
+	pages: new Map(),
 	waiting: new Map(),
 	partOrder: new Map(),
 });

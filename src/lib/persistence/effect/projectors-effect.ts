@@ -2587,6 +2587,44 @@ export const makeInputProjector = defineProjector(() => ({
 		),
 }));
 
+// A page keeps its row when retention removes its event: the read checks
+// attachment_blobs, so the card can say the page is no longer stored.
+export const makePageProjector = defineProjector(() => ({
+	name: "page",
+	handles: ["page.published"],
+	project: (event, ctx) =>
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			if (!isEventType(event, "page.published")) return [];
+			const { pageId, title, page, heights } = event.data;
+			return owners(
+				yield* sql<OwnedRow>`
+					INSERT INTO pages (session_id, page_id, title, page_hash, heights, version)
+					VALUES (${event.sessionId}, ${pageId}, ${title}, ${page.attachmentHash}, ${encodeJson(heights)}, ${ctx.version})
+					ON CONFLICT (session_id, page_id) DO UPDATE
+					SET heights = excluded.heights, version = excluded.version
+					RETURNING session_id`,
+			);
+		}).pipe(
+			Effect.mapError(
+				(cause) =>
+					new ProjectionError({
+						projector: "page",
+						operation: "project",
+						cause,
+					}),
+			),
+			Effect.flatMap((written) => stampSessions(written, ctx.version)),
+			Effect.map((touch) => ({
+				...touch,
+				collections:
+					touch.stamped.length > 0
+						? ([...touch.collections, "pages"] as const)
+						: touch.collections,
+			})),
+		),
+}));
+
 // Session first for foreign keys. Keep factories so callers get fresh projectors.
 const PROJECTORS = [
 	makeSessionProjector,
@@ -2595,6 +2633,7 @@ const PROJECTORS = [
 	makeProviderProjector,
 	makeApprovalProjector,
 	makeInputProjector,
+	makePageProjector,
 	// Last: the ledger arm folds what main's projectors already wrote in this write (3.1).
 	makeRunLedgerArm,
 ] as const;
@@ -2620,8 +2659,6 @@ export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
 		"Turn diffs read the event itself; the Folder Timeline ref is its projection",
 	"folder_timeline.evicted":
 		"Folder Timeline reads the event itself to answer whether history is pruned",
-	"page.published":
-		"No reader yet; the page card's projection arrives with the card (1h0n3.10)",
 	"page.previewed":
 		"No reader yet; the preview row reads the event itself (1h0n3.11)",
 };

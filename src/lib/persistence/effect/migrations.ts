@@ -35,6 +35,7 @@ import {
 	MESSAGES_CONTEXT_WINDOW_MIGRATION,
 	MESSAGES_INPUT_ID_MIGRATION,
 	MESSAGES_STEERED_MIGRATION,
+	PAGES_MIGRATION,
 	PENDING_APPROVALS_VERSION_MIGRATION,
 	PENDING_INPUTS_MIGRATION,
 	PROJECT_PROVENANCE_MIGRATION,
@@ -1996,6 +1997,7 @@ export const effectMigrationEntries = {
 	"0098_messages_user_created": executeSqlStatements(
 		"CREATE INDEX IF NOT EXISTS idx_messages_user_created ON messages (session_id, created_at) WHERE role = 'user'",
 	),
+	"0099_pages": executeSqlStatements(readMigrationSql(PAGES_MIGRATION)),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

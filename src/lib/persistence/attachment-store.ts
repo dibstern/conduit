@@ -3,7 +3,6 @@ import { Data, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import {
-	type AttachmentMime,
 	AttachmentValidationError,
 	parseAttachmentDataUrl,
 } from "../attachment-data-url.js";
@@ -11,6 +10,7 @@ import {
 	type AttachmentRef,
 	AttachmentRefSchema,
 } from "../contracts/attachment-ref.js";
+import { type PageRef, PageRefSchema } from "../contracts/page.js";
 import type { DraftReview } from "../contracts/review-comment.js";
 
 /** A review comment is stored as its JSON; this mime never becomes an AttachmentRef. */
@@ -30,10 +30,19 @@ export interface AttachmentStore {
 	) => Effect.Effect<AttachmentRef, AttachmentValidationError | SqlError>;
 	/** Stores a review comment's JSON and returns its blob hash. */
 	readonly putReview: (review: DraftReview) => Effect.Effect<string, SqlError>;
+	/**
+	 * Stores a prepared page or a page screenshot. The blob lives only while an
+	 * event names the returned ref, so record that event in the same transaction.
+	 */
+	readonly putPage: (
+		mime: PageRef["mime"],
+		bytes: Uint8Array,
+	) => Effect.Effect<PageRef, SqlError>;
+	/** Any blob by hash: an attachment, a review comment or a page blob, so check `mime`. */
 	readonly get: (
 		hash: string,
 	) => Effect.Effect<
-		{ bytes: Uint8Array; mime: AttachmentMime },
+		{ bytes: Uint8Array; mime: string },
 		AttachmentMissing | SqlError
 	>;
 }
@@ -42,6 +51,7 @@ const blobHash = (mime: string, bytes: Uint8Array) =>
 	createHash("sha256").update(mime).update("\0").update(bytes).digest("hex");
 
 const decodeRef = Schema.decodeUnknownSync(AttachmentRefSchema);
+const decodePageRef = Schema.decodeUnknownSync(PageRefSchema);
 
 /** Derive the stored identity and bytes without writing a blob. */
 export function attachmentFromDataUrl(dataUrl: string): {
@@ -84,15 +94,23 @@ export const makeAttachmentStore = Effect.gen(function* () {
 		yield* insert(hash, REVIEW_MIME, bytes);
 		return hash;
 	});
+	const putPage = Effect.fn("AttachmentStore.putPage")(function* (
+		mime: PageRef["mime"],
+		bytes: Uint8Array,
+	) {
+		const ref = decodePageRef({ attachmentHash: blobHash(mime, bytes), mime });
+		yield* insert(ref.attachmentHash, mime, bytes);
+		return ref;
+	});
 	const get = Effect.fn("AttachmentStore.get")(function* (hash: string) {
 		const [blob] = yield* sql<{
 			bytes: Uint8Array;
-			mime: AttachmentMime;
+			mime: string;
 		}>`SELECT bytes, mime FROM attachment_blobs WHERE hash = ${hash}`;
 		if (!blob) return yield* new AttachmentMissing({ hash });
 		return { bytes: Buffer.from(blob.bytes), mime: blob.mime };
 	});
-	return { put, putReview, get } satisfies AttachmentStore;
+	return { put, putReview, putPage, get } satisfies AttachmentStore;
 });
 
 /** Only the daemon's offline storage phase calls this; building a store never does. */

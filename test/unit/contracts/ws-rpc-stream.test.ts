@@ -147,6 +147,7 @@ const makeLayer = (options: {
 						Effect.succeed({ messageCount: 0, cumulativeTokens: 0 }),
 					getSessionMessagesWithParts: () => Effect.succeed([]),
 					readPendingInputs: () => Effect.succeed({ rows: [], removed: [] }),
+					readPages: () => Effect.succeed([]),
 					readInboxState: () => Effect.succeed(undefined),
 					readStoreIdentity: () => Effect.succeed("store"),
 					readSessionPromptIndex: () =>

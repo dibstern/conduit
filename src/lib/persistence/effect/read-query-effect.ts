@@ -12,6 +12,11 @@ import {
 	LimitRecoverySchema,
 	SessionResumeSchema,
 } from "../../contracts/limit-recovery.js";
+import {
+	PageHeightsSchema,
+	type PublishedPage,
+	PublishedPageSchema,
+} from "../../contracts/page.js";
 import { SessionWorkspaceSchema } from "../../contracts/session-workspace.js";
 import {
 	type InputRequest,
@@ -839,6 +844,19 @@ export interface ReadQueryEffect {
 	>;
 
 	/**
+	 * The session's published pages that moved inside `range`. Without `after`
+	 * it is a base read: every page the session has. A page outlives its event
+	 * here, so once the startup sweep deletes its blob it reads as not stored.
+	 */
+	readonly readPages: (
+		sessionId: string,
+		range: { readonly after?: number; readonly through: number },
+	) => Effect.Effect<
+		readonly PublishedPageRow[],
+		ReadQueryEffectError | SqlError
+	>;
+
+	/**
 	 * The session's pending inputs that moved inside `range`, oldest first.
 	 * Without `after` it is a base read: every input still pending, and no
 	 * removals. With it, inputs that left the tray come back as `removed`.
@@ -886,6 +904,9 @@ export interface ReadQueryEffect {
 	>;
 }
 
+/** Pages rows carry the version they last moved at, as pending inputs do. */
+export type PublishedPageRow = PublishedPage & { readonly version: number };
+
 export interface PendingInputRow {
 	readonly inputId: string;
 	readonly state: "queued" | "steering";
@@ -896,6 +917,10 @@ export interface PendingInputRow {
 
 const decodeInputRequest = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(InputRequestSchema),
+);
+const decodePublishedPage = Schema.decodeUnknownEffect(PublishedPageSchema);
+const decodePageHeights = Schema.decodeUnknownEffect(
+	Schema.fromJsonString(PageHeightsSchema),
 );
 
 export class ReadQueryEffectTag extends Context.Service<
@@ -2702,6 +2727,45 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 					: new ReadQueryEffectError({ operation: "readPendingInputs", cause }),
 			),
 		);
+	const readPages = (
+		sessionId: string,
+		range: { readonly after?: number; readonly through: number },
+	) =>
+		Effect.gen(function* () {
+			const rows = yield* sql<{
+				page_id: string;
+				title: string;
+				page_hash: string;
+				heights: string;
+				version: number;
+				stored: number;
+			}>`
+				SELECT page_id, title, page_hash, heights, version,
+					EXISTS (SELECT 1 FROM attachment_blobs WHERE hash = pages.page_hash) AS stored
+				FROM pages
+				WHERE session_id = ${sessionId}
+					AND version > ${range.after ?? BEFORE_FIRST_VERSION}
+					AND version <= ${range.through}
+				ORDER BY rowid`;
+			return yield* Effect.forEach(rows, (row) =>
+				Effect.gen(function* () {
+					const page = yield* decodePublishedPage({
+						pageId: row.page_id,
+						page: { attachmentHash: row.page_hash, mime: "text/html" },
+						title: row.title,
+						heights: yield* decodePageHeights(row.heights),
+						stored: row.stored === 1,
+					});
+					return { ...page, version: row.version };
+				}),
+			);
+		}).pipe(
+			Effect.mapError((cause) =>
+				cause instanceof ReadQueryEffectError
+					? cause
+					: new ReadQueryEffectError({ operation: "readPages", cause }),
+			),
+		);
 	const readSessionTodos = (
 		sessionId: string,
 		range?: { readonly after?: number; readonly through?: number },
@@ -2832,6 +2896,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		readSessionTodos,
 		getLatestTurnModelExecution,
 		readPendingInputs,
+		readPages,
 		readInboxState,
 		readStoreIdentity,
 	} satisfies ReadQueryEffect;

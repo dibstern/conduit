@@ -52,6 +52,8 @@ export class SessionMessages {
 		project: string;
 		/** Inputs conduit holds for the session, oldest first: the tray. */
 		pending: PendingInput[];
+		/** The session's published pages, by page id. */
+		pages: ReadonlyMap<string, PublishedPage>;
 		/** The queue stopped draining because the last turn did not end normally. */
 		paused?: boolean;
 		/** Why no draft can steer now, or null when one can. Undefined until the
@@ -73,6 +75,9 @@ type DetailItem = Extract<SessionDetailEnvelope, { _tag: "upsert" }>["item"];
 
 /** The session-detail stream's inbox arm. */
 type InboxState = Extract<DetailItem, { _tag: "inbox" }>["inbox"];
+
+/** One `page` row of the session-detail stream. */
+export type PublishedPage = Extract<DetailItem, { _tag: "page" }>["page"];
 
 /** One `pendingInput` row of the session-detail stream. */
 export type PendingInput = Extract<

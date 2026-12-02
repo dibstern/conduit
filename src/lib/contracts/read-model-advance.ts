@@ -7,6 +7,7 @@ const ReadModelCollectionSchema = Schema.Literals([
 	"sidebar",
 	"approvals",
 	"inputs",
+	"pages",
 ]);
 
 export type ReadModelCollection = typeof ReadModelCollectionSchema.Type;

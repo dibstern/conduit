@@ -62,6 +62,7 @@ describe("Schema Migration", () => {
 					[96, "pending_rewind_to_head_move"],
 					[97, "provider_run_legacy_claim"],
 					[98, "messages_user_created"],
+					[99, "pages"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -144,6 +145,7 @@ describe("Schema Migration", () => {
 					[96, "pending_rewind_to_head_move"],
 					[97, "provider_run_legacy_claim"],
 					[98, "messages_user_created"],
+					[99, "pages"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -185,6 +187,7 @@ describe("Schema Migration", () => {
 				"message_parts",
 				"message_tombstones",
 				"messages",
+				"pages",
 				"pending_approvals",
 				"pending_inputs",
 				"projection_failures",
@@ -418,6 +421,11 @@ describe("Schema Migration", () => {
 					unique: false,
 				},
 				{ name: "idx_messages_version", table: "messages", unique: false },
+				{
+					name: "idx_pages_session_version",
+					table: "pages",
+					unique: false,
+				},
 				{
 					name: "idx_pending_approvals_pending",
 					table: "pending_approvals",

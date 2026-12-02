@@ -49,6 +49,7 @@ const versionTables = new Set([
 	"message_parts",
 	"pending_approvals",
 	"pending_inputs",
+	"pages",
 	"message_tombstones",
 	"message_part_tombstones",
 	"session_sidebar",

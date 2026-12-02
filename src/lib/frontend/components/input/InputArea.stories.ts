@@ -2452,6 +2452,7 @@ function setupComposerStage(
 		hasMore: false,
 		status: { _tag: "live" },
 		project: "conduit",
+		pages: new Map(),
 		pending:
 			stage === "waiting" || stage === "working" || stage === "paused"
 				? [
