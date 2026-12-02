@@ -96,8 +96,15 @@ const RANGES: ReadonlyArray<
 		["127.0.0.0/8", "loopback"],
 		["169.254.0.0/16", "link-local"],
 		["172.16.0.0/12", "private"],
+		// IETF protocol assignments. 192.0.0.9 and 192.0.0.10 are globally
+		// reachable PCP and TURN anycast, but no page has reason to reach them.
+		["192.0.0.0/24", "reserved"],
+		// Documentation, as are 198.51.100.0/24 and 203.0.113.0/24.
+		["192.0.2.0/24", "reserved"],
 		["192.168.0.0/16", "private"],
 		["198.18.0.0/15", "benchmarking"],
+		["198.51.100.0/24", "reserved"],
+		["203.0.113.0/24", "reserved"],
 		["224.0.0.0/4", "multicast"],
 		["255.255.255.255/32", "broadcast"],
 		["240.0.0.0/4", "reserved"],

@@ -5,7 +5,10 @@
 //  1. It misses a refused IPv4 range: unspecified 0/8, private 10/8,
 //     172.16/12 and 192.168/16, CGNAT 100.64/10, loopback 127/8, link-local
 //     169.254/16, benchmarking 198.18/15 (where fake-IP DNS proxies answer),
-//     multicast 224/4, reserved 240/4, broadcast 255.255.255.255.
+//     IETF protocol assignments 192.0.0/24 (whole, though 192.0.0.9 and
+//     192.0.0.10 are anycast services), documentation 192.0.2/24,
+//     198.51.100/24 and 203.0.113/24, multicast 224/4, reserved 240/4,
+//     broadcast 255.255.255.255.
 //  2. Off by one at a CIDR edge: it refuses the public neighbour just outside
 //     a range, or allows the last address inside it.
 //  3. It names the wrong reason (CGNAT reported as private, broadcast as
@@ -71,6 +74,13 @@ describe("classifyAddress", () => {
 			["127.255.255.254", refused("loopback")],
 			["169.254.169.254", refused("link-local")],
 			["198.18.0.1", refused("benchmarking")],
+			["192.0.0.0", refused("reserved")],
+			["192.0.0.9", refused("reserved")],
+			["192.0.0.170", refused("reserved")],
+			["192.0.2.0", refused("reserved")],
+			["198.51.100.0", refused("reserved")],
+			["203.0.113.0", refused("reserved")],
+			["203.0.113.7", refused("reserved")],
 			["224.0.0.251", refused("multicast")],
 			["239.255.255.250", refused("multicast")],
 			["240.0.0.1", refused("reserved")],
@@ -91,6 +101,12 @@ describe("classifyAddress", () => {
 			["169.253.255.255", allowed],
 			["169.254.255.255", refused("link-local")],
 			["169.255.0.0", allowed],
+			["191.255.255.255", allowed],
+			["192.0.0.255", refused("reserved")],
+			["192.0.1.0", allowed],
+			["192.0.1.255", allowed],
+			["192.0.2.255", refused("reserved")],
+			["192.0.3.0", allowed],
 			["172.15.255.255", allowed],
 			["172.31.255.255", refused("private")],
 			["172.32.0.0", allowed],
@@ -100,6 +116,12 @@ describe("classifyAddress", () => {
 			["198.17.255.255", allowed],
 			["198.19.255.255", refused("benchmarking")],
 			["198.20.0.0", allowed],
+			["198.51.99.255", allowed],
+			["198.51.100.255", refused("reserved")],
+			["198.51.101.0", allowed],
+			["203.0.112.255", allowed],
+			["203.0.113.255", refused("reserved")],
+			["203.0.114.0", allowed],
 			["223.255.255.255", allowed],
 			["224.0.0.0", refused("multicast")],
 			["255.255.255.254", refused("reserved")],
@@ -158,6 +180,10 @@ describe("classifyAddress", () => {
 			["2002:a9fe:a9fe:1:2:3:4:5", refused("link-local", "6to4")],
 			["2002:7f00:1::808:808", refused("loopback", "6to4")],
 			["2002::", refused("unspecified", "6to4")],
+			["::ffff:192.0.2.1", refused("reserved", "ipv4-mapped")],
+			["::ffff:c000:9", refused("reserved", "ipv4-mapped")],
+			["64:ff9b::c633:6401", refused("reserved", "nat64")],
+			["2002:cb00:7101::1", refused("reserved", "6to4")],
 		]);
 	});
 
@@ -177,7 +203,7 @@ describe("classifyAddress", () => {
 
 	it("refuses the host's own public addresses, exactly (9)", () => {
 		const own = [
-			"203.0.113.7",
+			"8.8.4.4",
 			"2a01:4f8:1:2::7",
 			"fe80::aede:48ff:fe00:1122%en0",
 			"not an address",
@@ -185,14 +211,14 @@ describe("classifyAddress", () => {
 		];
 		expectAll(
 			[
-				["203.0.113.7", refused("own-address")],
+				["8.8.4.4", refused("own-address")],
 				["2a01:4f8:1:2:0:0:0:7", refused("own-address")],
 				["2A01:4F8:1:2::7", refused("own-address")],
-				["::ffff:203.0.113.7", refused("own-address", "ipv4-mapped")],
-				["64:ff9b::cb00:7107", refused("own-address", "nat64")],
-				["2002:cb00:7107::1", refused("own-address", "6to4")],
-				["203.0.113.8", allowed],
-				["203.0.113.6", allowed],
+				["::ffff:8.8.4.4", refused("own-address", "ipv4-mapped")],
+				["64:ff9b::808:404", refused("own-address", "nat64")],
+				["2002:808:404::1", refused("own-address", "6to4")],
+				["8.8.4.5", allowed],
+				["8.8.4.3", allowed],
 				["2a01:4f8:1:2::8", allowed],
 				["8.8.8.8", allowed],
 			],
