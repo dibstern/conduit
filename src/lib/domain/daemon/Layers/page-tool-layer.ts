@@ -90,6 +90,15 @@ export const PageToolLive = Layer.effect(
 				});
 			const pageId = pageIdOf(prepared.html, args.title);
 			const bytes = Buffer.from(prepared.html);
+			// Test seam: holds the call in flight before it stores anything.
+			const holdMs =
+				process.env["NODE_ENV"] === "test"
+					? Number(process.env["CONDUIT_TEST_PAGE_PUBLISH_BEFORE_COMMIT_MS"])
+					: 0;
+			if (Number.isFinite(holdMs) && holdMs > 0) {
+				yield* Effect.logWarning(`page-publish-before-commit:${runId}`);
+				yield* Effect.sleep(holdMs);
+			}
 			// One transaction, so two publishes of a page cannot both miss the
 			// other's event, and the blob is never stored without its event.
 			return yield* commitAndSignal.write((project) =>

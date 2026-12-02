@@ -5,6 +5,7 @@ import { Deferred, Effect, Semaphore } from "effect";
 import { DEFAULT_AUTO_SETTLE_AFTER_DAYS } from "../../daemon/config-persistence.js";
 import { observeTurnTimelineFrame } from "../../domain/daemon/Services/turn-timeline.js";
 import * as Failure from "../../effect/failure-classification.js";
+import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import { isRecord } from "../../utils.js";
 import type { SendToken } from "../run-ledger/run-ledger-model.js";
 import type { ProcessStart } from "./process-table.js";
@@ -58,6 +59,8 @@ export const connectRunner = (options: {
 		sessionId: string,
 		input: ServerMarkInput,
 	) => Effect.Effect<ServerMarkResult, unknown>;
+	/** The page tools a runner starting on this connection declares, and their calls' answers. */
+	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call">;
 	readonly deps: {
 		readonly workspaceRoot: string;
 		readonly daemonConfigDir?: string;
@@ -105,6 +108,8 @@ export const connectRunner = (options: {
 					),
 				)
 			: undefined;
+		const pageToolsOn =
+			(yield* options.pageTools?.enabled ?? Effect.succeed(false)) === true;
 		const outputLock = yield* Semaphore.make(1);
 		const helloRestored = yield* Deferred.make<void, SessionFailure>();
 		const attachmentId = randomUUID();
@@ -408,6 +413,39 @@ export const connectRunner = (options: {
 								),
 							),
 						);
+					} else if (message.type === "conduit-tool-call" && greeted) {
+						const { type: _, requestId, ...call } = message;
+						options.runFork(
+							(
+								options.pageTools?.call(options.sessionId, call) ??
+								Effect.succeed({
+									ok: false as const,
+									error:
+										"Page tools are turned off in conduit's Daemon Settings.",
+								})
+							).pipe(
+								Effect.tapCause((cause) =>
+									Effect.logWarning(
+										`Page tool call failed: ${Failure.renderCause(cause)}`,
+									),
+								),
+								Effect.matchCause({
+									onFailure: () => ({
+										ok: false as const,
+										error:
+											"Conduit could not answer the page tool. Call it again.",
+									}),
+									onSuccess: (result) => result,
+								}),
+								Effect.map((result) =>
+									connection.write({
+										type: "conduit-tool-call-reply",
+										requestId,
+										result,
+									}),
+								),
+							),
+						);
 					} else if (message.type === "output") {
 						observeTurnTimelineFrame(message.output);
 						if (
@@ -649,6 +687,7 @@ export const connectRunner = (options: {
 						workspaceRoot: options.deps.workspaceRoot,
 						extraFolders: options.deps.extraFolders ?? [],
 						autoSettleAfterDays,
+						...(pageToolsOn ? { pageTools: true as const } : {}),
 						...(options.deps.claudeLaunchConfig !== undefined
 							? { claudeLaunchConfig: options.deps.claudeLaunchConfig }
 							: {}),

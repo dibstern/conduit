@@ -22,6 +22,9 @@ export const makeCodexRunnerLaunch = (
 					environment: () => environment,
 					onAbandonedRun: (inputId) => callbacks.retireAfterCommand?.(inputId),
 					markServer: callbacks.markServer,
+					// Read once, at the runner's start: only threads it starts declare the tools.
+					pageTools: config.pageTools === true,
+					callConduitTool: callbacks.callConduitTool,
 				},
 				emit,
 				callbacks.turnStateChanged,

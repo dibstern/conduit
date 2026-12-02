@@ -31,6 +31,7 @@ export const KNOWN_ITEM_TYPES = [
 	"collabAgentToolCall",
 	"subAgentActivity",
 	"contextCompaction",
+	"dynamicToolCall",
 ] as const;
 export const KNOWN_INPUT_MODALITIES = ["text", "image", "audio"] as const;
 export const KNOWN_INPUT_TYPES = ["text", "image", "skill"] as const;
@@ -477,10 +478,20 @@ export const DynamicToolCallParamsSchema = Schema.Struct({
 	tool: Schema.String,
 	arguments: Schema.Unknown,
 });
+const InputTextContentItemSchema = Schema.Struct({
+	type: Schema.Literal("inputText"),
+	text: Schema.String,
+});
+/** A dynamic tool's result content: text, or an image as a data URL. */
+const DynamicToolCallContentItemSchema = Schema.Union([
+	InputTextContentItemSchema,
+	Schema.Struct({
+		type: Schema.Literal("inputImage"),
+		imageUrl: Schema.String,
+	}),
+]);
 export const DynamicToolCallResponseSchema = Schema.Struct({
-	contentItems: Schema.Array(
-		Schema.Struct({ type: Schema.Literal("inputText"), text: Schema.String }),
-	),
+	contentItems: Schema.Array(DynamicToolCallContentItemSchema),
 	success: Schema.Boolean,
 });
 
@@ -560,6 +571,27 @@ export const McpToolCallItemSchema = Schema.Struct({
 	error: Schema.optional(
 		Schema.NullOr(Schema.Struct({ message: Schema.String })),
 	),
+	durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+/** A call to a tool conduit declared in thread/start's dynamicTools. */
+export const DynamicToolCallItemSchema = Schema.Struct({
+	type: Schema.Literal("dynamicToolCall"),
+	id: Schema.String,
+	tool: Schema.String,
+	arguments: Schema.Unknown,
+	status: Schema.String,
+	/** Only text is kept: an image's data URL is dropped as the item decodes. */
+	contentItems: Schema.optional(
+		Schema.NullOr(
+			Schema.Array(
+				Schema.Union([
+					InputTextContentItemSchema,
+					Schema.Struct({ type: Schema.String }),
+				]),
+			),
+		),
+	),
+	success: Schema.optional(Schema.NullOr(Schema.Boolean)),
 	durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export const WebSearchItemSchema = Schema.Struct({
@@ -651,6 +683,7 @@ export const ThreadItemSchema = Schema.Union([
 	ImageViewItemSchema,
 	CollabAgentToolCallItemSchema,
 	SubAgentActivityItemSchema,
+	DynamicToolCallItemSchema,
 	UnknownItemSchema,
 ]);
 
@@ -964,6 +997,7 @@ export const CONSUMED_DEFINITIONS = {
 			ImageViewItemSchema,
 			CollabAgentToolCallItemSchema,
 			SubAgentActivityItemSchema,
+			DynamicToolCallItemSchema,
 		],
 		literals: KNOWN_ITEM_TYPES,
 		discriminator: "type",

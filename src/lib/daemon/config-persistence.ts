@@ -234,6 +234,8 @@ const DaemonConfigFields = {
 	newSessionProject: Schema.optionalKey(Schema.String),
 	// Page Browser executable that replaces the pinned chrome-headless-shell download.
 	pageBrowserPath: Schema.optionalKey(Schema.String),
+	// Page tools (html_preview, html_render): on unless this is false.
+	pageTools: Schema.optionalKey(Schema.Boolean),
 	projectOrder: Schema.optionalKey(Schema.Array(Schema.String)),
 	projects: Schema.mutable(Schema.Array(DaemonProjectSchema)),
 	instances: Schema.optionalKey(

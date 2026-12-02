@@ -121,6 +121,7 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 		...(runtime.pageBrowserPath !== undefined && {
 			pageBrowserPath: runtime.pageBrowserPath,
 		}),
+		...(runtime.pageTools !== undefined && { pageTools: runtime.pageTools }),
 		...(runtime.projectOrder !== undefined && {
 			projectOrder: runtime.projectOrder.filter((slug) =>
 				projects.some((project) => project.slug === slug),

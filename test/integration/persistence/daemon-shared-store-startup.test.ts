@@ -47,6 +47,7 @@ import { DaemonStoreAvailability } from "../../../src/lib/domain/daemon/Services
 import { InstanceHealthCheckLive } from "../../../src/lib/domain/daemon/Services/instance-health-service.js";
 import { makeOpenCodeRuntimeStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
+import { PageTool } from "../../../src/lib/domain/daemon/Services/page-tool.js";
 import {
 	makeProjectRegistryLive,
 	ProjectRegistryTag,
@@ -195,6 +196,9 @@ function startup(root: string, projects: readonly StoredProject[]) {
 					Layer.succeed(PortWatcher)({
 						mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 						known: () => true,
+					}),
+					Layer.succeed(PageTool)({
+						publish: () => Effect.die("This fixture publishes no pages"),
 					}),
 					Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
 					Layer.succeed(CursorAccountResources)(

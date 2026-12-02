@@ -19,6 +19,7 @@ import { GoalActionSchema } from "../../../contracts/stored-event.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { createLogger } from "../../../logger.js";
+import { makePageToolCalls } from "../../../page-tool/page-tool-calls.js";
 import {
 	type ClaudeEventPersistEffect,
 	ClaudeEventPersistEffectError,
@@ -69,6 +70,7 @@ import {
 	markProjectUnavailable,
 } from "../Services/daemon-store-availability.js";
 import { OpenCodeInstancesTag } from "../Services/opencode-instances-service.js";
+import { PageTool } from "../Services/page-tool.js";
 import { ProjectRegistryTag } from "../Services/project-registry-service.js";
 import {
 	type ProviderAdapterProjectContext,
@@ -100,6 +102,12 @@ export const makeProviderAdaptersLive = (
 			const instances = yield* OpenCodeInstancesTag;
 			const activity = yield* SessionActivityTag;
 			const watcher = yield* PortWatcher;
+			const pageTools = makePageToolCalls({
+				publish: (yield* PageTool).publish,
+				enabled: Ref.get(configRef).pipe(
+					Effect.map((config) => config.pageTools !== false),
+				),
+			});
 			const registry = new ProviderRegistry();
 			const processTable = makeProductionProcessTable((message) =>
 				createLogger("provider-adapters").warn(message),
@@ -601,6 +609,7 @@ export const makeProviderAdaptersLive = (
 												: "This session is not in an open project",
 									} as const),
 						),
+					pageTools,
 				),
 			);
 			const configuredAccounts = yield* accounts.snapshot;

@@ -9,6 +9,7 @@ import { createServer, Socket } from "node:net";
 import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
 import { Deferred, Effect, FiberSet, Schema, Scope } from "effect";
+import { PAGE_RUNNER_BRIDGE_TIMEOUT_MS } from "../../contracts/page-constants.js";
 import * as Failure from "../../effect/failure-classification.js";
 import { createLogger } from "../../logger.js";
 import { createEventId } from "../../persistence/events.js";
@@ -101,6 +102,8 @@ export interface RunnerLaunchCallbacks {
 	) => (() => void) | undefined;
 	readonly readThread: RunnerSocket["threadReadEffect"];
 	readonly markServer: RunnerSocket["serverMarkEffect"];
+	/** Fails at once when the daemon is unreachable, and after the bridge timeout. */
+	readonly callConduitTool: RunnerSocket["conduitToolCallEffect"];
 }
 
 export interface RunnerLaunch {
@@ -543,6 +546,23 @@ export const runSessionRunner = (
 				connection && attached && !connection.closed
 					? connection.serverMarkEffect(input)
 					: Effect.fail(runnerFailure("mark server", "Runner is disconnected")),
+			callConduitTool: (call) =>
+				connection && attached && !connection.closed
+					? connection.conduitToolCallEffect(call).pipe(
+							Effect.timeoutOrElse({
+								duration: PAGE_RUNNER_BRIDGE_TIMEOUT_MS,
+								orElse: () =>
+									Effect.fail(
+										runnerFailure(
+											"call conduit tool",
+											"Conduit did not answer",
+										),
+									),
+							}),
+						)
+					: Effect.fail(
+							runnerFailure("call conduit tool", "Runner is disconnected"),
+						),
 		});
 		const bindings = new Map<
 			string,

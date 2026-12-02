@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { Option, Schema } from "effect";
+import { PageId } from "../../contracts/page.js";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -24,6 +26,8 @@ type ToolPart = {
 	readonly input: CanonicalToolInput;
 	readonly result: unknown;
 	readonly fileChanges?: readonly ToolFileChange[];
+	/** html_render's page id, parsed from its result. */
+	readonly pageId?: PageId;
 	readonly metadata: Record<string, unknown>;
 	readonly duration: number;
 	readonly output: string;
@@ -51,6 +55,15 @@ type ContentPart =
 	  }
 	| ToolPart;
 
+const decodePageReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
+);
+
+const rawArguments = (args: unknown): Record<string, unknown> =>
+	typeof args === "object" && args !== null && !Array.isArray(args)
+		? (args as Record<string, unknown>)
+		: { arguments: args };
+
 /** Bound output by UTF-8 bytes, without cutting a multibyte character. */
 function outputTail(output: string): string {
 	const bytes = Buffer.from(output);
@@ -65,7 +78,13 @@ function toolForItem(
 	sessionId: string,
 ): Pick<
 	ToolPart,
-	"toolName" | "input" | "result" | "fileChanges" | "metadata" | "duration"
+	| "toolName"
+	| "input"
+	| "result"
+	| "fileChanges"
+	| "pageId"
+	| "metadata"
+	| "duration"
 > {
 	const generic = (raw: unknown) => ({
 		toolName: item.type,
@@ -122,20 +141,37 @@ function toolForItem(
 			const name = `mcp__${item.server}__${item.tool}`;
 			return {
 				toolName: name,
-				input: {
-					tool: "Unknown",
-					name,
-					raw:
-						typeof item.arguments === "object" &&
-						item.arguments !== null &&
-						!Array.isArray(item.arguments)
-							? (item.arguments as Record<string, unknown>)
-							: { arguments: item.arguments },
-				},
+				input: { tool: "Unknown", name, raw: rawArguments(item.arguments) },
 				result: item.error ?? item.result ?? null,
 				metadata: {
 					...metadata,
 					isError: metadata["isError"] === true || item.error != null,
+				},
+				duration,
+			};
+		}
+		case "dynamicToolCall": {
+			// conduit's own tools, under their declared names. Only the text
+			// content survives decoding, so an image's data URL is never stored.
+			const result = (item.contentItems ?? [])
+				.flatMap((content) => ("text" in content ? [content.text] : []))
+				.join("\n");
+			const pageId =
+				item.tool === "html_render" && item.success === true
+					? Option.getOrUndefined(decodePageReply(result))?.pageId
+					: undefined;
+			return {
+				toolName: item.tool,
+				input: {
+					tool: "Unknown",
+					name: item.tool,
+					raw: rawArguments(item.arguments),
+				},
+				result,
+				...(pageId ? { pageId } : {}),
+				metadata: {
+					...metadata,
+					isError: metadata["isError"] === true || item.success === false,
 				},
 				duration,
 			};
@@ -229,6 +265,7 @@ function toolCompletion(
 		input: part.input,
 		result: part.result,
 		...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
+		...(part.pageId ? { pageId: part.pageId } : {}),
 		metadata: part.metadata,
 		duration: part.duration,
 	};

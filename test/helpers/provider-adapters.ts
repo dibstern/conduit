@@ -19,6 +19,7 @@ import {
 	makeDaemonConfigFromOptions,
 } from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../../src/lib/domain/daemon/Services/daemon-orchestration.js";
+import { PageTool } from "../../src/lib/domain/daemon/Services/page-tool.js";
 import {
 	type ProjectRegistryState,
 	ProjectRegistryTag,
@@ -96,6 +97,9 @@ export function makeTestProviderAdaptersLayer(
 				Layer.succeed(PortWatcher)({
 					mark: () => Effect.succeed({ kind: "unclaimed" } as const),
 					known: () => true,
+				}),
+				Layer.succeed(PageTool)({
+					publish: () => Effect.die("This fixture publishes no pages"),
 				}),
 				Layer.effect(
 					CursorAccountResources,

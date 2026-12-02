@@ -43,6 +43,8 @@ export interface DaemonRuntimeConfig {
 	readonly keepAwakeArgs: string[] | undefined;
 	readonly newSessionProject?: string;
 	readonly pageBrowserPath?: string;
+	/** Page tools are on unless this is false. */
+	readonly pageTools?: boolean;
 	readonly projectOrder?: readonly string[];
 	readonly shuttingDown: boolean;
 	readonly startTime: number;
@@ -106,6 +108,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	keepAwakeArgs?: string[];
 	newSessionProject?: string;
 	pageBrowserPath?: string;
+	pageTools?: boolean;
 	projectOrder?: readonly string[];
 	startTime?: number;
 	persistedSessionCounts?: ReadonlyMap<string, number>;
@@ -150,6 +153,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	...(options.pageBrowserPath !== undefined && {
 		pageBrowserPath: options.pageBrowserPath,
 	}),
+	...(options.pageTools !== undefined && { pageTools: options.pageTools }),
 	...(options.projectOrder !== undefined && {
 		projectOrder: options.projectOrder,
 	}),

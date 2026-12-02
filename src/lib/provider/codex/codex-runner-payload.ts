@@ -10,6 +10,7 @@ import {
 	Semaphore,
 	Stream,
 } from "effect";
+import type { PageToolReply } from "../../contracts/page.js";
 import type {
 	ProviderRuntimeEventPayloadMap,
 	ProviderRuntimeEventType,
@@ -21,6 +22,7 @@ import { EventSinkIngestionError } from "../event-sink-errors.js";
 import { makeInProcessSessionRunner } from "../runner/in-process-session-runner.js";
 import type { LiveSettings, RunnerPayload } from "../runner/runner-payload.js";
 import type {
+	ConduitToolCall,
 	ServerMarkInput,
 	ServerMarkResult,
 } from "../runner/runner-protocol.js";
@@ -71,6 +73,7 @@ import {
 	codexRuntimeEvent,
 	mapCodexItem,
 } from "./codex-item-mapper.js";
+import { answerPageTool, HTML_RENDER_TOOL } from "./codex-page-tools.js";
 import { answerServerMark, SERVER_MARK_TOOL } from "./codex-server-mark.js";
 import { codexSessionConfig } from "./codex-session-config.js";
 import {
@@ -105,6 +108,12 @@ export interface CodexRunnerDeps {
 	readonly markServer?: (
 		input: ServerMarkInput,
 	) => Effect.Effect<ServerMarkResult, unknown>;
+	/** Daemon Settings had page tools on at the runner's start. */
+	readonly pageTools?: boolean;
+	/** The daemon's answer to a page tool call, reached over the runner socket. */
+	readonly callConduitTool?: (
+		call: ConduitToolCall,
+	) => Effect.Effect<PageToolReply, unknown>;
 }
 
 type ChildUpdate =
@@ -1675,10 +1684,18 @@ export class CodexRunnerPayload implements RunnerPayload {
 					clientInfo: { name: "conduit", title: "Conduit", version: "1.0.0" },
 					onServerRequest: (method, params, id) => {
 						if (method === "item/tool/call")
-							return answerServerMark(
-								params,
-								this.deps.markServer ??
-									(() => Effect.fail("No daemon to mark the server")),
+							return (
+								answerServerMark(
+									params,
+									this.deps.markServer ??
+										(() => Effect.fail("No daemon to mark the server")),
+								) ??
+								answerPageTool(
+									params,
+									session.active?.state.items.runId,
+									this.deps.callConduitTool ??
+										(() => Effect.fail("No daemon to publish the page")),
+								)
 							);
 						const active = session.active;
 						const interaction: Effect.Effect<unknown, unknown> | undefined =
@@ -1859,7 +1876,10 @@ export class CodexRunnerPayload implements RunnerPayload {
 							{
 								cwd: session.cwd,
 								model: input.model?.modelId,
-								dynamicTools: [SERVER_MARK_TOOL],
+								dynamicTools: [
+									SERVER_MARK_TOOL,
+									...(this.deps.pageTools ? [HTML_RENDER_TOOL] : []),
+								],
 							},
 							ThreadStartResponseSchema,
 						)

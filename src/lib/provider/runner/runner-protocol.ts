@@ -48,6 +48,15 @@ export type ServerMarkResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly reason: string };
 
+/** A conduit tool the agent called, forwarded for the daemon to answer. */
+export interface ConduitToolCall {
+	readonly toolName: PageToolName;
+	/** The provider's arguments as given; the daemon decodes them with the tool's schema. */
+	readonly arguments: unknown;
+	/** The Run whose turn made the call: what a stop cancels, and what a published page names. */
+	readonly runId: string;
+}
+
 export interface RunnerWireCodec {
 	readonly decode: (message: RunnerMessage) => RunnerMessage;
 	readonly encode: (
@@ -163,6 +172,8 @@ export interface RunnerHello {
 			| null;
 		readonly autoSettleAfterDays?: number | null | undefined;
 		readonly subagentPollTimeoutMs?: number;
+		/** Daemon Settings had page tools on when this runner started; read once, at its start. */
+		readonly pageTools?: true;
 	};
 }
 
@@ -237,14 +248,11 @@ export type RunnerMessage = { readonly querySeq?: number } & (
 			readonly requestId: string;
 			readonly input: ServerMarkInput;
 	  }
-	| {
+	| ({
 			/** The call runs for the connection's session, like thread-read. */
 			readonly type: "conduit-tool-call";
 			readonly requestId: string;
-			readonly toolName: PageToolName;
-			/** The provider's arguments as given; the daemon decodes them with the tool's schema. */
-			readonly arguments: unknown;
-	  }
+	  } & ConduitToolCall)
 	| { readonly type: "upgrade-state"; readonly state: RunnerUpgradeState }
 	| {
 			readonly type: "upgrade-retire";
@@ -606,7 +614,8 @@ export class RunnerSocket {
 					message.type === "upgrade-reply" ||
 					message.type === "command-status-reply" ||
 					message.type === "thread-read-reply" ||
-					message.type === "server-mark-reply"
+					message.type === "server-mark-reply" ||
+					message.type === "conduit-tool-call-reply"
 				) {
 					const key =
 						message.type === "command-status-reply"
@@ -615,11 +624,13 @@ export class RunnerSocket {
 								? `thread-read:${message.requestId}`
 								: message.type === "server-mark-reply"
 									? `server-mark:${message.requestId}`
-									: message.type === "upgrade-reply"
-										? `upgrade:${message.requestId}`
-										: message.type === "command-reply"
-											? `command:${message.commandId}`
-											: `output:${message.outputId}`;
+									: message.type === "conduit-tool-call-reply"
+										? `conduit-tool-call:${message.requestId}`
+										: message.type === "upgrade-reply"
+											? `upgrade:${message.requestId}`
+											: message.type === "command-reply"
+												? `command:${message.commandId}`
+												: `output:${message.outputId}`;
 					const reply = this.pending.get(key);
 					if (reply) {
 						const refusal =
@@ -824,6 +835,18 @@ export class RunnerSocket {
 			type: "server-mark",
 			requestId,
 			input,
+		});
+	}
+
+	/** Fails at once when the daemon connection drops, as every request here does. */
+	conduitToolCallEffect(
+		call: ConduitToolCall,
+	): Effect.Effect<PageToolReply, SessionFailure> {
+		const requestId = randomUUID();
+		return this.requestEffect(`conduit-tool-call:${requestId}`, {
+			type: "conduit-tool-call",
+			requestId,
+			...call,
 		});
 	}
 

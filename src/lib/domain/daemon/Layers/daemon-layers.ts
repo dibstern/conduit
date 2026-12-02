@@ -891,7 +891,20 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	).pipe(Layer.provideMerge(withInputDrafts));
-	// Runner adapters record account usage readings (Codex), so Usage precedes them.
+	const withPageTool = Layer.unwrap(
+		Effect.gen(function* () {
+			const store = yield* PersistenceStore;
+			return PageToolLive.pipe(
+				Layer.provide(
+					makePersistenceDaemonLayer().pipe(
+						Layer.provideMerge(Layer.succeedContext(store)),
+					),
+				),
+			);
+		}),
+	).pipe(Layer.provideMerge(withPortWatcher));
+	// Runner adapters record account usage readings (Codex), so Usage precedes them,
+	// and answer page tool calls, so the Page Tool does too.
 	const withProviderAdapters = makeProviderAdaptersLive(
 		configDir,
 		options.claudeSdk
@@ -901,7 +914,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				}
 			: {},
 	).pipe(
-		Layer.provideMerge(UsageLive().pipe(Layer.provideMerge(withPortWatcher))),
+		Layer.provideMerge(UsageLive().pipe(Layer.provideMerge(withPageTool))),
 	);
 	const withWorktrees = Layer.mergeAll(
 		makeWorktreeLive(configDir, {
@@ -953,18 +966,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	).pipe(Layer.provideMerge(withGitChanges));
-	const withPageTool = Layer.unwrap(
-		Effect.gen(function* () {
-			const store = yield* PersistenceStore;
-			return PageToolLive.pipe(
-				Layer.provide(
-					makePersistenceDaemonLayer().pipe(
-						Layer.provideMerge(Layer.succeedContext(store)),
-					),
-				),
-			);
-		}),
-	).pipe(Layer.provideMerge(withSessionWorkspace));
 	const withSessionSetup = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;
@@ -976,7 +977,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			);
 		}),
-	).pipe(Layer.provideMerge(withPageTool));
+	).pipe(Layer.provideMerge(withSessionWorkspace));
 	// Before runs can start: it finishes evictions a crash interrupted.
 	const withEviction = Layer.unwrap(
 		Effect.gen(function* () {

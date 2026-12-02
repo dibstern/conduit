@@ -117,6 +117,7 @@ it.each([
 					isReplacedQuery: () => false,
 					readThread: () => Effect.succeed({ items: [] }),
 					markServer: () => Effect.succeed({ ok: true }),
+					callConduitTool: () => Effect.succeed({ ok: true, content: [] }),
 				});
 				const runner = yield* launch.makeRunner(
 					{ workspaceRoot: input.workspaceRoot },

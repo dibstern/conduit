@@ -1,0 +1,58 @@
+// What every provider declares for the page tools. The descriptions carry all
+// the guidance, built from the shared constants; the input schemas are JSON
+// Schema, which each provider's declaration takes as given.
+
+import {
+	PAGE_DESKTOP_COLUMN_PX,
+	PAGE_HTML_MAX_CHARS,
+	PAGE_INLINE_MAX_HEIGHT_PX,
+	PAGE_PHONE_COLUMN_WIDTHS_PX,
+	PAGE_TITLE_MAX_CHARS,
+} from "../contracts/page-constants.js";
+
+/** Conduit's theme tokens, set in the page for the reader's light or dark theme. */
+const THEME_VARIABLES = [
+	"--color-bg",
+	"--color-bg-surface",
+	"--color-bg-alt",
+	"--color-text",
+	"--color-text-muted",
+	"--color-text-secondary",
+	"--color-border",
+	"--color-accent",
+	"--color-success",
+	"--color-warning",
+	"--color-error",
+	"--color-code-bg",
+	"--font-sans",
+	"--font-mono",
+];
+
+export const HTML_RENDER_DESCRIPTION = [
+	"Show a finished HTML page (a chart, diagram, table or mockup) to the user, inline in this chat above your reply.",
+	`Width: the reply column is ${PAGE_DESKTOP_COLUMN_PX} px on desktop and ${PAGE_PHONE_COLUMN_WIDTHS_PX.join(", ")} px on phones. The frame grows to the page's height; a page taller than ${PAGE_INLINE_MAX_HEIGHT_PX} px is clipped until the reader expands it.`,
+	"Layout: no background or padding on the outermost elements. No viewport height units (vh, svh, lvh, dvh) and no height: 100% on html or body: a page using them is refused. Let the content set the height.",
+	`Theme: colour and type the page with conduit's CSS variables so it follows the reader's theme: ${THEME_VARIABLES.join(", ")}.`,
+	"Data: network fetches are blocked for readers, so embed the data in the page. Scripts, styles, images and fonts may load from https:, data: and blob: URLs.",
+	"Local images: reference image files in this session's folders by path in img or source src and srcset, or in CSS url(). Relative paths resolve against the working directory; absolute paths and file: URLs are read as given. They are inlined into the page.",
+	"Publishing the same page with the same title again shows it once. After publishing, do not restate or summarise the page in your reply.",
+].join("\n");
+
+export const HTML_RENDER_INPUT_SCHEMA = {
+	type: "object",
+	properties: {
+		html: {
+			type: "string",
+			maxLength: PAGE_HTML_MAX_CHARS,
+			description: "The page's HTML, with its styles and scripts inline.",
+		},
+		title: {
+			type: "string",
+			minLength: 1,
+			maxLength: PAGE_TITLE_MAX_CHARS,
+			description: "A short title for the page.",
+		},
+	},
+	required: ["html", "title"],
+	additionalProperties: false,
+} as const;

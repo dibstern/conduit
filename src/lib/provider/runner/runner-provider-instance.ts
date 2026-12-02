@@ -207,6 +207,11 @@ export interface RunnerProviderInstanceDeps {
 	readonly ensureChildSession?: ClaudeEventPersistEffect["ensureClaudeSubagentSession"];
 	readonly readSubagentTranscript?: ClaudeEventPersistEffect["readClaudeSubagentTranscript"];
 	readonly persistUserMessage?: ClaudeEventPersistEffect["persistUserMessage"];
+	/** Cancels a session's conduit tool calls in flight: the named Runs', or every one. */
+	readonly cancelToolCalls?: (
+		sessionId: string,
+		runIds?: readonly string[],
+	) => Effect.Effect<void>;
 }
 
 export const makeRunnerProviderInstance = (
@@ -1442,6 +1447,9 @@ export class RunnerProviderInstance implements ProviderInstance {
 				: Effect.void
 		).pipe(
 			Effect.andThen(
+				this.deps.cancelToolCalls?.(sessionId, runIds) ?? Effect.void,
+			),
+			Effect.andThen(
 				this.commandEffect({
 					type: "interrupt",
 					sessionId,
@@ -1630,6 +1638,7 @@ export class RunnerProviderInstance implements ProviderInstance {
 		control?: ProviderControlContext,
 	): Effect.Effect<void, ProviderInstanceFailure> {
 		return FiberMap.remove(this.preWarmFibers, sessionId).pipe(
+			Effect.andThen(this.deps.cancelToolCalls?.(sessionId) ?? Effect.void),
 			Effect.andThen(
 				this.commandEffect({
 					type: "end-session",

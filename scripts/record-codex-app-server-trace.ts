@@ -25,6 +25,8 @@ import {
 	SchemaIssue,
 	Stream,
 } from "effect";
+import { PAGE_DESKTOP_COLUMN_PX } from "../src/lib/contracts/page-constants.js";
+import { pageIdOf, preparePage } from "../src/lib/page-tool/prepare-page.js";
 import { openAppServerTransport } from "../src/lib/provider/codex/app-server/app-server.js";
 import { connectAppServer } from "../src/lib/provider/codex/app-server/client.js";
 import {
@@ -56,6 +58,7 @@ import type {
 	AppServerTraceHeader,
 	AppServerTraceRow,
 } from "../src/lib/provider/codex/app-server/trace.js";
+import { HTML_RENDER_TOOL } from "../src/lib/provider/codex/codex-page-tools.js";
 import { makeCodexSessionRunner } from "../src/lib/provider/codex/codex-runner-payload.js";
 import { SERVER_MARK_TOOL } from "../src/lib/provider/codex/codex-server-mark.js";
 import { codexSessionConfig } from "../src/lib/provider/codex/codex-session-config.js";
@@ -116,6 +119,7 @@ const scenarios = [
 	"turn-file-change",
 	"turn-plan",
 	"turn-server-mark",
+	"codex-html-render",
 	"turn-mcp-tool",
 	"turn-web-search",
 	"turn-image-view",
@@ -316,6 +320,42 @@ const plan = [
 	{ step: "Run verification", status: "pending" },
 ];
 const formatIssue = SchemaIssue.makeFormatterDefault();
+
+/** A page with no images or viewport sizing, so conduit publishes it as given. */
+const htmlRenderArgs = {
+	html: '<section style="font-family: var(--font-sans); color: var(--color-text)"><h2>Release checklist</h2><ul><li>Schema drift clean</li><li>Replay green</li></ul></section>',
+	title: "Release checklist",
+};
+
+/** The daemon's reply, with the page id and check conduit's publish makes for these arguments. */
+const htmlRenderReply = (params: unknown, cwd: string) =>
+	Effect.gen(function* () {
+		assert(object(params) && params["tool"] === HTML_RENDER_TOOL.name);
+		assert.deepEqual(params["arguments"], htmlRenderArgs);
+		const prepared = yield* preparePage(htmlRenderArgs.html, {
+			workingDirectory: cwd,
+			effectiveFolders: [cwd],
+		});
+		return {
+			contentItems: [
+				{
+					type: "inputText",
+					text: JSON.stringify({
+						pageId: pageIdOf(prepared.html, htmlRenderArgs.title),
+						shown:
+							"The page is shown to the user above your reply. Do not restate or summarise it.",
+						check: {
+							width: PAGE_DESKTOP_COLUMN_PX,
+							missingImages: prepared.missingImages,
+							layoutFindings: { entries: [], dropped: 0 },
+							loads: {},
+						},
+					}),
+				},
+			],
+			success: true,
+		};
+	});
 
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -633,6 +673,11 @@ function mockResponses(scenario: Scenario) {
 			mockToolEvents(SERVER_MARK_TOOL.name, { port: 4173, role: "serving" }),
 			mockEvents(),
 		];
+	if (scenario === "codex-html-render")
+		return [
+			mockToolEvents(HTML_RENDER_TOOL.name, htmlRenderArgs),
+			mockEvents(),
+		];
 	return [
 		"two-turns",
 		"fork-seed",
@@ -805,6 +850,7 @@ async function startMockResponsesServer() {
 					"turn-file-change",
 					"turn-plan",
 					"turn-server-mark",
+					"codex-html-render",
 					"mode-full",
 				].includes(scenario) || scenario.startsWith("approval-");
 		},
@@ -891,6 +937,11 @@ function driveScenario(
 								yield* Deferred.succeed(elicitationPending, undefined);
 								yield* Deferred.await(elicitationCancelled);
 							}
+							if (
+								scenario === "codex-html-render" &&
+								method === "item/tool/call"
+							)
+								return yield* htmlRenderReply(params, options.cwd);
 							return approvalResponse(scenario, method, params);
 						}),
 				}),
@@ -1496,7 +1547,9 @@ function driveScenario(
 								model: scenarioModel,
 								...(scenario === "turn-server-mark"
 									? { dynamicTools: [SERVER_MARK_TOOL] }
-									: {}),
+									: scenario === "codex-html-render"
+										? { dynamicTools: [SERVER_MARK_TOOL, HTML_RENDER_TOOL] }
+										: {}),
 							},
 							ThreadStartResponseSchema,
 						);
@@ -4422,6 +4475,7 @@ async function record(root: string, selected: readonly Scenario[]) {
 			"turn-file-change",
 			"turn-plan",
 			"turn-server-mark",
+			"codex-html-render",
 			"approval-command-once",
 			"approval-command-always",
 			"approval-command-reject",
