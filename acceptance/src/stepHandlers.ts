@@ -45,6 +45,7 @@ import { headerTapOnLiftHandlers } from "./steps/headerTapOnLift.js";
 import { headMoveHandlers } from "./steps/headMove.js";
 import { headMovesHandlers } from "./steps/headMoves.js";
 import { htmlPagesHandlers } from "./steps/htmlPages.js";
+import { htmlPagesSettingsHandlers } from "./steps/htmlPagesSettings.js";
 import { launchingRowsHandlers } from "./steps/launchingRows.js";
 import { mockAppHandlers } from "./steps/mockApp.js";
 import { modelDriftHandlers } from "./steps/modelDrift.js";
@@ -111,6 +112,7 @@ const driver = new PlaywrightDriver();
 
 export const conduitVisualHandlers: StepHandler[] = [
 	...headerTapOnLiftHandlers,
+	...htmlPagesSettingsHandlers,
 	...addProjectDialogHandlers,
 	...firstRunProjectsHandlers,
 	...draftAttachmentFailureHandlers,

@@ -8,6 +8,7 @@ import { ShutdownSignalTag } from "../../src/lib/domain/daemon/Layers/daemon-lay
 import { DaemonWsRpcHandlersLive } from "../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { KeepAwakeTag } from "../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { OpenCodeInstancesLive } from "../../src/lib/domain/daemon/Layers/opencode-instances-layer.js";
+import { makePageBrowserInstallLive } from "../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import { PortScannerTag } from "../../src/lib/domain/daemon/Layers/port-scanner-layer.js";
 import { TailscaleCliTag } from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { UserAvatarLive } from "../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
@@ -223,6 +224,9 @@ export const makeDaemonRpcTestLayer = (
 			options.configDir ?? "/tmp/daemon-rpc-fixture",
 			`${options.configDir ?? "/tmp/daemon-rpc-fixture"}/legacy-cursor-auth.json`,
 		),
+		makePageBrowserInstallLive(options.configDir ?? "/tmp/daemon-rpc-fixture", {
+			autoInstall: false,
+		}),
 	).pipe(
 		Layer.provideMerge(
 			Layer.merge(

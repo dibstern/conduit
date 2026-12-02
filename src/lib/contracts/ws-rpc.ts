@@ -1284,6 +1284,25 @@ export const SetTailscaleServe = Rpc.make("SetTailscaleServe", {
 	error: WsRpcError,
 });
 
+export const SetPageTools = Rpc.make("SetPageTools", {
+	payload: Schema.TaggedStruct("SetPageTools", { enabled: Schema.Boolean }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** An empty path clears it, so the bundled browser is used again. */
+export const SetPageBrowserPath = Rpc.make("SetPageBrowserPath", {
+	payload: Schema.TaggedStruct("SetPageBrowserPath", { path: Schema.String }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+export const RetryPageBrowserInstall = Rpc.make("RetryPageBrowserInstall", {
+	payload: Schema.TaggedStruct("RetryPageBrowserInstall", {}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 export const Shutdown = Rpc.make("Shutdown", {
 	payload: Schema.TaggedStruct("Shutdown", {}),
 	success: OkResponseSchema,
@@ -3626,6 +3645,9 @@ const wsRpcRequests = [
 	SetKeepAwake,
 	SetKeepAwakeCommand,
 	SetTailscaleServe,
+	SetPageTools,
+	SetPageBrowserPath,
+	RetryPageBrowserInstall,
 	Shutdown,
 	SetAgent,
 	RestartWithConfig,
@@ -4275,6 +4297,64 @@ export const SubscribeServerStatus = Rpc.make("SubscribeServerStatus", {
 	stream: true,
 });
 
+/**
+ * The page browser as Daemon Settings shows it. `off` while page tools are
+ * off; `custom` while a browser path replaces the download.
+ */
+export const PageBrowserStatusSchema = Schema.Union([
+	Schema.Struct({ state: Schema.Literal("off") }),
+	Schema.Struct({ state: Schema.Literal("not-installed") }),
+	/** Another conduit process on this config directory is installing. */
+	Schema.Struct({ state: Schema.Literal("waiting") }),
+	Schema.Struct({
+		state: Schema.Literal("downloading"),
+		receivedBytes: Schema.Number,
+		totalBytes: Schema.Number,
+	}),
+	Schema.Struct({ state: Schema.Literal("unpacking") }),
+	Schema.Struct({
+		state: Schema.Literal("ready"),
+		version: Schema.String,
+		executable: Schema.String,
+	}),
+	/**
+	 * `failures` counts this run of attempts; 0 when none was made because
+	 * retrying cannot help. `nextAttemptAt` is null once automatic retries are
+	 * spent, or when retrying cannot help.
+	 */
+	Schema.Struct({
+		state: Schema.Literal("failed"),
+		reason: Schema.String,
+		failures: Schema.Number,
+		nextAttemptAt: Schema.NullOr(Schema.Number),
+	}),
+	Schema.Struct({
+		state: Schema.Literal("custom"),
+		executable: Schema.String,
+		runnable: Schema.Boolean,
+	}),
+]);
+export type PageBrowserStatus = typeof PageBrowserStatusSchema.Type;
+
+/** Daemon Settings' page tools group: one value on subscribe, then one per change. */
+export const PageToolsSettingsSchema = Schema.Struct({
+	browserPath: Schema.NullOr(Schema.String),
+	/** The pinned download for this host; `bytes` is null when none is published. */
+	bundled: Schema.Struct({
+		version: Schema.String,
+		bytes: Schema.NullOr(Schema.Number),
+	}),
+	browser: PageBrowserStatusSchema,
+});
+export type PageToolsSettings = typeof PageToolsSettingsSchema.Type;
+
+export const SubscribePageTools = Rpc.make("SubscribePageTools", {
+	payload: {},
+	success: PageToolsSettingsSchema,
+	error: WsRpcError,
+	stream: true,
+});
+
 export const OpenCodeConnectionStatusSchema = Schema.Literals([
 	"stopped",
 	"starting",
@@ -4480,6 +4560,7 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribeInstances,
 	SubscribeUsage,
 	SubscribeServerStatus,
+	SubscribePageTools,
 	...wsRpcRequests.map((entry) => ("rpc" in entry ? entry.rpc : entry)),
 );
 

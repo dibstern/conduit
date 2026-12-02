@@ -16,6 +16,7 @@ import {
 	type DraftListItem,
 	type InputDraftEnvelope,
 	type OpenCodeInstance,
+	type PageToolsSettings,
 	type ServerStatus,
 	type ShellEnvelope,
 	WsRpcError,
@@ -100,6 +101,10 @@ const daemonOnlyStreamHandlers = {
 	SubscribeServerStatus: () =>
 		Stream.fail(
 			new WsRpcError({ message: "SubscribeServerStatus requires daemon mode" }),
+		),
+	SubscribePageTools: () =>
+		Stream.fail(
+			new WsRpcError({ message: "SubscribePageTools requires daemon mode" }),
 		),
 };
 
@@ -342,6 +347,10 @@ export type DaemonRpcHandlers = {
 		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeShell">>,
 	) => Stream.Stream<ShellEnvelope, WsRpcError>;
 	readonly SubscribeServerStatus: () => Stream.Stream<ServerStatus, WsRpcError>;
+	readonly SubscribePageTools: () => Stream.Stream<
+		PageToolsSettings,
+		WsRpcError
+	>;
 	/** Every project's asks, for every tab (82tn.13). */
 	readonly SubscribeApprovals: (
 		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeApprovals">>,

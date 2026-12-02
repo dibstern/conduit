@@ -109,7 +109,7 @@ beforeAll(async () => {
 	const status = await Effect.runPromise(
 		Effect.gen(function* () {
 			const install = yield* PageBrowserInstall;
-			yield* install.ensureInstalled;
+			yield* install.followSettings;
 			return yield* install.changes.pipe(
 				Stream.filter(
 					(status) => status.state === "ready" || status.state === "failed",

@@ -14,6 +14,7 @@ import type { ProjectInfo } from "../types.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { draftList } from "./draft-list.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
+import { pageTools } from "./page-tools.svelte.js";
 import { getDraftProject, projectState } from "./project-state.svelte.js";
 import { replaceRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
@@ -129,7 +130,7 @@ function refreshUsageOnFocus(): void {
 }
 
 /**
- * Follow the daemon-global instance, usage and status lists over the
+ * Follow the daemon-global instance, usage, status and page tools feeds over the
  * tab's one socket pair. None is project-scoped, so a project switch must not
  * re-follow: each new usage subscription re-reads every account's limits.
  */
@@ -197,6 +198,9 @@ export function followDaemonLists(on: boolean): void {
 									() => serverStatusFeed(subscriptions),
 									applyServerStatus,
 								),
+								follow(subscriptions.pageTools, (settings) => {
+									pageTools.settings = settings;
+								}),
 							],
 							{ concurrency: "unbounded", discard: true },
 						),

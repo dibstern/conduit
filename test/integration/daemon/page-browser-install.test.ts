@@ -226,7 +226,7 @@ const untilFirstFailure = (configDir: string, pin: PageBrowserPin) =>
 	Effect.gen(function* () {
 		const install = yield* PageBrowserInstall;
 		const statuses = yield* recordStatuses(install);
-		yield* install.ensureInstalled;
+		yield* install.followSettings;
 		const failed = yield* nextStatus(install, isFailed);
 		const directory = yield* treeOf(join(configDir, "page-browser"));
 		return { statuses, failed, directory };
@@ -335,7 +335,7 @@ describe("page browser install", () => {
 				const observed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
 					const statuses = yield* recordStatuses(install);
-					yield* install.ensureInstalled;
+					yield* install.followSettings;
 					const final = yield* nextSettled(install);
 					const leased = yield* Effect.scoped(
 						Effect.gen(function* () {
@@ -400,7 +400,7 @@ describe("page browser install", () => {
 				const observed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
 					const statuses = yield* recordStatuses(install);
-					yield* install.ensureInstalled;
+					yield* install.followSettings;
 					const failures: Array<{
 						readonly reason: string;
 						readonly retryInMs: number | null;
@@ -587,7 +587,7 @@ describe("page browser install", () => {
 			const withPath = (path: string) =>
 				Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.ensureInstalled;
+					yield* install.followSettings;
 					const status = yield* install.status;
 					const acquired = yield* Effect.scoped(install.acquire).pipe(
 						Effect.match({
@@ -614,10 +614,14 @@ describe("page browser install", () => {
 			});
 
 			expect(usable).toEqual({
-				status: { state: "custom", executable: custom },
+				status: { state: "custom", executable: custom, runnable: true },
 				acquired: { executable: custom },
 			});
-			expect(unusable.status).toEqual({ state: "custom", executable: missing });
+			expect(unusable.status).toEqual({
+				state: "custom",
+				executable: missing,
+				runnable: false,
+			});
 			expect(unusable.acquired).toEqual({
 				refused: `The browser path in Daemon Settings, ${missing}, is not an executable file.`,
 			});
@@ -634,7 +638,7 @@ describe("page browser install", () => {
 				requests.length = 0;
 				const failed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.ensureInstalled;
+					yield* install.followSettings;
 					return yield* nextStatus(install, isFailed);
 				}).pipe(
 					Effect.provide(
@@ -693,7 +697,7 @@ describe("page browser install", () => {
 				serve = whole(good);
 				const final = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.ensureInstalled;
+					yield* install.followSettings;
 					return yield* nextSettled(install);
 				}).pipe(Effect.provide(installLayer(configDir, pinFor(good))));
 				const after = yield* treeOf(browsers);

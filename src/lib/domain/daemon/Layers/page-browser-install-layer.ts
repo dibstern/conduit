@@ -36,6 +36,8 @@ import {
 	Layer,
 	Option,
 	Ref,
+	Schema,
+	Semaphore,
 	Stream,
 	SubscriptionRef,
 } from "effect";
@@ -63,7 +65,10 @@ import {
 } from "../../../page-browser/chrome-for-testing.js";
 import { CHROME_HEADLESS_SHELL } from "../../../page-browser/chrome-headless-shell-pin.js";
 import { extractZip } from "../../../page-browser/zip-guard.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import {
+	DaemonConfigRefTag,
+	type DaemonRuntimeConfig,
+} from "../Services/daemon-config-ref.js";
 import {
 	PageBrowserInstall,
 	type PageBrowserPin,
@@ -81,7 +86,20 @@ export interface PageBrowserInstallOptions {
 	readonly downloadBase?: string;
 	readonly platform?: NodeJS.Platform;
 	readonly arch?: NodeJS.Architecture;
+	/**
+	 * Install whenever settings allow, from `followSettings` (default true).
+	 * Off, only `retry` and `acquire` install.
+	 */
+	readonly autoInstall?: boolean;
+	/** The wait before each automatic retry. */
+	readonly retryDelaysMs?: ReadonlyArray<number>;
 }
+
+const OFF: PageBrowserStatus = { state: "off" };
+const NOT_INSTALLED: PageBrowserStatus = { state: "not-installed" };
+/** Page tools off, or a browser path in place of the download. */
+const downloadRuledOut = (config: DaemonRuntimeConfig) =>
+	config.pageTools === false || config.pageBrowserPath !== undefined;
 
 const VERSION_NAME = /^\d+(\.\d+)*$/;
 const LOCK = "install.lock";
@@ -247,11 +265,13 @@ export const makePageBrowserInstallLive = (
 					? Effect.succeed(false)
 					: isExecutableFile(executable);
 			const state = yield* SubscriptionRef.make<PageBrowserStatus>(
-				(yield* installed) ? ready : { state: "not-installed" },
+				(yield* installed) ? ready : NOT_INSTALLED,
 			);
 			const setState = (next: PageBrowserStatus) =>
 				SubscriptionRef.set(state, next);
 			const jobs = yield* FiberHandle.make<void>();
+			// Starting, stopping and restarting the job happen one at a time.
+			const transitions = yield* Semaphore.make(1);
 
 			const waitForLock = Effect.gen(function* () {
 				let announced = false;
@@ -471,9 +491,14 @@ export const makePageBrowserInstallLive = (
 					return yield* setState({
 						state: "failed",
 						reason: `Chrome for Testing publishes no chrome-headless-shell ${pin.version} for ${host}. Set a browser path in Daemon Settings.`,
+						failures: 0,
 						nextAttemptAt: null,
 					});
-				for (const delay of [...PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS, null]) {
+				const delays = [
+					...(options.retryDelaysMs ?? PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS),
+					null,
+				];
+				for (const [index, delay] of delays.entries()) {
 					const failure = yield* attempt(platform, archive).pipe(
 						Effect.as(undefined),
 						Effect.catchCause((cause) =>
@@ -492,6 +517,7 @@ export const makePageBrowserInstallLive = (
 					yield* setState({
 						state: "failed",
 						reason: failure,
+						failures: index + 1,
 						nextAttemptAt: delay === null ? null : now + delay,
 					});
 					if (delay === null) return;
@@ -499,40 +525,44 @@ export const makePageBrowserInstallLive = (
 				}
 			});
 
-			const customPath = Effect.map(
-				Ref.get(config),
-				(current) => current.pageBrowserPath,
-			);
 			const view = (current: PageBrowserStatus) =>
-				Effect.map(
-					customPath,
-					(custom): PageBrowserStatus =>
-						custom === undefined
-							? current
-							: { state: "custom", executable: custom },
-				);
+				Effect.gen(function* () {
+					const settings = yield* Ref.get(config);
+					if (settings.pageTools === false) return OFF;
+					const custom = settings.pageBrowserPath;
+					if (custom === undefined) return current;
+					const runnable = yield* isExecutableFile(custom);
+					return { state: "custom", executable: custom, runnable } as const;
+				});
 
-			const ensureInstalled = Effect.gen(function* () {
-				if ((yield* customPath) !== undefined) return;
+			/** Run under `transitions`. */
+			const start = Effect.gen(function* () {
+				if (downloadRuledOut(yield* Ref.get(config))) return;
 				if ((yield* SubscriptionRef.get(state)).state !== "not-installed")
 					return;
 				yield* FiberHandle.run(jobs, job, { onlyIfMissing: true });
 			});
 
-			const retry = Effect.gen(function* () {
-				const current = yield* SubscriptionRef.get(state);
-				const restart =
-					(yield* customPath) === undefined &&
-					(current.state === "failed" || current.state === "not-installed");
-				// Starting over interrupts a job waiting for its next automatic retry.
-				if (restart) {
-					// Drop the old failure now, so nothing waiting on the install reads it.
-					yield* setState({ state: "not-installed" });
-					yield* FiberHandle.run(jobs, job);
+			const followSettings = Effect.gen(function* () {
+				if (downloadRuledOut(yield* Ref.get(config))) {
+					// Interrupting the job removes its temporaries and releases the lock.
+					yield* FiberHandle.clear(jobs);
+					return yield* setState((yield* installed) ? ready : NOT_INSTALLED);
 				}
-				// Otherwise republish, so a changed browser path shows.
-				else yield* setState(current);
-			});
+				yield* SubscriptionRef.update(state, (current) => current);
+				if (options.autoInstall !== false) yield* start;
+			}).pipe(transitions.withPermits(1));
+
+			const retry = Effect.gen(function* () {
+				const failed =
+					(yield* SubscriptionRef.get(state)).state === "failed" &&
+					!downloadRuledOut(yield* Ref.get(config));
+				if (!failed) return yield* start;
+				// Drop the old failure now, so nothing waiting on the install reads it.
+				yield* setState(NOT_INSTALLED);
+				// Starting over interrupts a job waiting for its next automatic retry.
+				yield* FiberHandle.run(jobs, job);
+			}).pipe(transitions.withPermits(1));
 
 			const unavailable = (current: PageBrowserStatus) =>
 				new PageBrowserUnavailable({
@@ -545,14 +575,19 @@ export const makePageBrowserInstallLive = (
 				});
 
 			const acquire = Effect.gen(function* () {
-				const custom = yield* customPath;
+				const settings = yield* Ref.get(config);
+				if (settings.pageTools === false)
+					return yield* new PageBrowserUnavailable({
+						reason: "Page tools are off in Daemon Settings.",
+					});
+				const custom = settings.pageBrowserPath;
 				if (custom !== undefined) {
 					if (yield* isExecutableFile(custom)) return custom;
 					return yield* new PageBrowserUnavailable({
 						reason: `The browser path in Daemon Settings, ${custom}, is not an executable file.`,
 					});
 				}
-				yield* ensureInstalled;
+				yield* start.pipe(transitions.withPermits(1));
 				yield* SubscriptionRef.changes(state).pipe(
 					Stream.filter(
 						(current) =>
@@ -578,8 +613,8 @@ export const makePageBrowserInstallLive = (
 				);
 				if (!leased) {
 					// Removed from disk behind our back: install it again.
-					yield* setState({ state: "not-installed" });
-					yield* ensureInstalled;
+					yield* setState(NOT_INSTALLED);
+					yield* start.pipe(transitions.withPermits(1));
 					return yield* new PageBrowserUnavailable({
 						reason:
 							"The page browser was removed from disk; installing it again.",
@@ -591,9 +626,36 @@ export const makePageBrowserInstallLive = (
 			return PageBrowserInstall.of({
 				status: Effect.flatMap(SubscriptionRef.get(state), view),
 				changes: SubscriptionRef.changes(state).pipe(Stream.mapEffect(view)),
-				ensureInstalled,
+				bundled: { version: pin.version, bytes: archive?.bytes ?? null },
+				followSettings,
 				retry,
 				acquire,
 			});
 		}),
 	);
+
+const TestMirror = Schema.fromJsonString(
+	Schema.Struct({
+		downloadBase: Schema.String,
+		pin: Schema.Struct({
+			version: Schema.String,
+			archives: Schema.Record(
+				Schema.String,
+				Schema.Struct({ bytes: Schema.Number, sha256: Schema.String }),
+			),
+		}),
+		retryDelaysMs: Schema.optionalKey(Schema.Array(Schema.Number)),
+	}),
+);
+
+/**
+ * Under test the daemon installs at start only from a mirror the test serves,
+ * given as JSON in CONDUIT_TEST_PAGE_BROWSER_MIRROR; without one, it never
+ * downloads unless a test asks through Retry or a page job.
+ */
+export const testPageBrowserInstallOptions = (
+	mirror: string | undefined,
+): PageBrowserInstallOptions =>
+	mirror === undefined
+		? { autoInstall: false }
+		: Schema.decodeUnknownSync(TestMirror)(mirror);

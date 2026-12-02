@@ -174,7 +174,10 @@ import { KeepAwakeLive } from "./keep-awake-layer.js";
 import { MessageSurfacingSettingsLive } from "./message-surfacing-settings-layer.js";
 import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
 import { OwnerScopesLive } from "./owner-scopes-layer.js";
-import { makePageBrowserInstallLive } from "./page-browser-install-layer.js";
+import {
+	makePageBrowserInstallLive,
+	testPageBrowserInstallOptions,
+} from "./page-browser-install-layer.js";
 import { makePageBrowserLive } from "./page-browser-layer.js";
 import { PageToolLive } from "./page-tool-layer.js";
 import { PermissionTimeoutLive } from "./permission-timeout-layer.js";
@@ -1062,11 +1065,22 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(withDaemonWiring),
 	);
 
+	// Daemon Settings shows and steers the page browser install (1h0n3.22).
+	// Tests download at start only from a mirror they serve.
+	const withPageBrowserInstall = makePageBrowserInstallLive(
+		configDir,
+		process.env["NODE_ENV"] === "test"
+			? testPageBrowserInstallOptions(
+					process.env["CONDUIT_TEST_PAGE_BROWSER_MIRROR"],
+				)
+			: {},
+	).pipe(Layer.provideMerge(withBackground));
+
 	const withWsProjectRouter = ProjectRpcContextsLive.pipe(
 		Layer.provideMerge(
 			Layer.merge(WebSocketProjectRouterLive, DaemonWsRpcHandlersLive),
 		),
-		Layer.provideMerge(withBackground),
+		Layer.provideMerge(withPageBrowserInstall),
 	);
 
 	// Tier 5: Scoped fiber Layers (need registries + config)
@@ -1088,20 +1102,16 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	);
-	// The pinned page browser downloads in the background at server start, and
-	// the Page Browser launches it on the first job (1h0n3.7).
+	// The pinned page browser downloads in the background at server start while
+	// page tools are on, and the Page Browser launches it on the first job (1h0n3.7).
 	const withPageBrowser = Layer.merge(
 		makePageBrowserLive(configDir),
 		Layer.effectDiscard(
 			Effect.gen(function* () {
-				if (process.env["NODE_ENV"] === "test") return;
-				yield* (yield* PageBrowserInstall).ensureInstalled;
+				yield* (yield* PageBrowserInstall).followSettings;
 			}),
 		),
-	).pipe(
-		Layer.provideMerge(makePageBrowserInstallLive(configDir)),
-		Layer.provideMerge(withWsProjectRouter),
-	);
+	).pipe(Layer.provideMerge(withWsProjectRouter));
 	const scopedFibers = Layer.mergeAll(
 		DaemonRpcServerLive,
 		AskAlertsLive,

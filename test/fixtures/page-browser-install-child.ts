@@ -26,7 +26,7 @@ const pin = Schema.decodeUnknownSync(
 await Effect.runPromise(
 	Effect.gen(function* () {
 		const install = yield* PageBrowserInstall;
-		yield* install.ensureInstalled;
+		yield* install.followSettings;
 		yield* install.changes.pipe(
 			Stream.tap((status) =>
 				Effect.sync(() => process.stdout.write(`${JSON.stringify(status)}\n`)),

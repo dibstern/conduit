@@ -25,6 +25,7 @@ import {
 	type GetStatusResponse,
 	type InputDraftEnvelope,
 	InputDraftKeySchema,
+	type PageToolsSettings,
 	type ProjectSetting,
 	SessionDetailItemSchema,
 	type SessionDetailWindowRequest,
@@ -79,11 +80,24 @@ export const MOCK_SERVER_STATUS: GetStatusResponse = {
 	projects: [],
 };
 
+/** Page tools on, with the bundled browser installed. */
+export const MOCK_PAGE_TOOLS: PageToolsSettings = {
+	browserPath: null,
+	bundled: { version: "142.0.7444.59", bytes: 120_000_000 },
+	browser: {
+		state: "ready",
+		version: "142.0.7444.59",
+		executable:
+			"/Users/me/.config/conduit/page-browser/142.0.7444.59/chrome-headless-shell",
+	},
+};
+
 /** Daemon-global feeds whose latest value the mock replays to each subscriber. */
 type DaemonListTag =
 	| "SubscribeInstances"
 	| "SubscribeUsage"
-	| "SubscribeServerStatus";
+	| "SubscribeServerStatus"
+	| "SubscribePageTools";
 
 /** Subscriptions opened once per session, so each session gets its own stream. */
 const isSessionStream = (tag: string): boolean =>
@@ -762,7 +776,9 @@ export class RpcMockControl {
 				? [{ readings: [] }]
 				: tag === "SubscribeInstances"
 					? [{ instances: defaultInstances }]
-					: [];
+					: tag === "SubscribePageTools"
+						? [MOCK_PAGE_TOOLS]
+						: [];
 	}
 
 	/** GetProjects answers from the mocked list, as the daemon does. */
@@ -1079,6 +1095,7 @@ function initialStream(
 		case "SubscribeInstances":
 		case "SubscribeUsage":
 		case "SubscribeServerStatus":
+		case "SubscribePageTools":
 			return control.initialDaemonList(tag);
 		default:
 			return isLiveOnlyStream(tag) ? [{ _tag: "synchronized" }] : [];

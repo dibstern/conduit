@@ -5,6 +5,7 @@
 // Daemon Settings browser path replaces the download.
 
 import { Context, Data, type Effect, type Scope, type Stream } from "effect";
+import type { PageBrowserStatus } from "../../../contracts/ws-rpc.js";
 
 /** Chrome for Testing downloads pinned per platform, as generated into chrome-headless-shell-pin.ts. */
 export interface PageBrowserPin {
@@ -14,43 +15,32 @@ export interface PageBrowserPin {
 	>;
 }
 
-export type PageBrowserStatus =
-	| { readonly state: "not-installed" }
-	/** Another conduit process on this config directory is installing. */
-	| { readonly state: "waiting" }
-	| {
-			readonly state: "downloading";
-			readonly receivedBytes: number;
-			readonly totalBytes: number;
-	  }
-	| { readonly state: "unpacking" }
-	| {
-			readonly state: "ready";
-			readonly version: string;
-			readonly executable: string;
-	  }
-	/** `nextAttemptAt` is null once automatic retries are spent, or when retrying cannot help. */
-	| {
-			readonly state: "failed";
-			readonly reason: string;
-			readonly nextAttemptAt: number | null;
-	  }
-	| { readonly state: "custom"; readonly executable: string };
+export type { PageBrowserStatus };
 
 export class PageBrowserUnavailable extends Data.TaggedError(
 	"PageBrowserUnavailable",
 )<{ readonly reason: string }> {}
 
 export interface PageBrowserInstallShape {
-	/** The current state. A Daemon Settings browser path shows as `custom`. */
+	/**
+	 * The current state. Page tools turned off show as `off`, and a Daemon
+	 * Settings browser path as `custom`.
+	 */
 	readonly status: Effect.Effect<PageBrowserStatus>;
 	/** The current state, then each change. */
 	readonly changes: Stream.Stream<PageBrowserStatus>;
-	/** Start installing in the background unless installed, installing, failed for good, or replaced by a browser path. */
-	readonly ensureInstalled: Effect.Effect<void>;
+	/** The pinned download for this host; `bytes` is null when none is published. */
+	readonly bundled: { readonly version: string; readonly bytes: number | null };
 	/**
-	 * Install again now after a failure, skipping any wait before the next
-	 * automatic retry. Call it after changing the browser path, too.
+	 * Apply the page tools setting and browser path, at start and after each
+	 * change: while either rules the download out, stop installing; otherwise
+	 * start unless installed, installing or failed for good. Publishes the state
+	 * either way, so the change shows.
+	 */
+	readonly followSettings: Effect.Effect<void>;
+	/**
+	 * Install again now after a failure, with a fresh run of automatic retries
+	 * and no wait for the next one. Starts an install that has not started.
 	 */
 	readonly retry: Effect.Effect<void>;
 	/**

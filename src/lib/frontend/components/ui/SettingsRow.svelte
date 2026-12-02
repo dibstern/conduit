@@ -34,7 +34,9 @@
 		labelSuffix?: Snippet;
 		description?: string;
 		descriptionMono?: boolean;
-		descriptionTone?: "neutral" | "success" | "warning";
+		descriptionTone?: "neutral" | "success" | "warning" | "error";
+		/** Below the description, inside the label column: a progress bar, a phone-width field. */
+		detail?: Snippet;
 		class?: string;
 		testId?: string;
 	};
@@ -71,11 +73,12 @@
 			<Icon name={props.icon} size={16} />
 		</span>
 	{/if}
-	<span class="min-w-0">
+	<span class="min-w-0 flex-1">
 	<span class="block text-[13.5px] max-md:text-[15px] text-text">{props.label}{#if props.labelSuffix}<span class="ml-1.5 inline-flex align-middle">{@render props.labelSuffix()}</span>{/if}</span>
 	{#if props.description}
-		<span class="mt-px block text-[12px] leading-[1.4] {props.descriptionTone === 'success' ? 'text-success' : props.descriptionTone === 'warning' ? 'text-warning' : 'text-text-dimmer'}">{#if props.descriptionMono}<code class="font-mono text-[11.5px] text-text-secondary">{props.description}</code>{:else}{props.description}{/if}</span>
+		<span class="mt-px block text-[12px] leading-[1.4] {props.descriptionTone === 'success' ? 'text-success' : props.descriptionTone === 'warning' ? 'text-warning' : props.descriptionTone === 'error' ? 'text-error' : 'text-text-dimmer'}">{#if props.descriptionMono}<code class="font-mono text-[11.5px] text-text-secondary">{props.description}</code>{:else}{props.description}{/if}</span>
 	{/if}
+	{#if props.detail}{@render props.detail()}{/if}
 	</span>
 	</span>
 {/snippet}
