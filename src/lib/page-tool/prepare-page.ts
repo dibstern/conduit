@@ -5,8 +5,10 @@
 // Image references are untrusted paths. Each one is resolved to its real path,
 // which must sit inside one of the session's Effective Folders; the file is
 // opened without following a final symlink and checked again after opening, so
-// a path swapped between the check and the read is refused. Bytes are sniffed,
-// never trusted by extension.
+// a path swapped between the check and the read is refused. A process that
+// keeps swapping a folder on the way, timed around each check, can still win:
+// Node has no openat, and on macOS no way to ask an open file for its path.
+// Bytes are sniffed, never trusted by extension.
 //
 // The byte sniffing, SVG root check and viewport unit pattern are ported from
 // t3code (apps/server/src/htmlRender/HtmlRender.ts), MIT License,
