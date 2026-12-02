@@ -145,7 +145,7 @@ function probePage(run: "route" | "tab" | "control", bases: Bases): string {
 			x.onload = function () { resolve("load " + x.status); }; x.onerror = function () { resolve("error"); }; x.send();
 		}); });
 		probe("conduit websocket", function () { return new Promise(function (resolve) {
-			var w = new WebSocket(conduit("/").replace(/^http/, "ws"));
+			var w = new WebSocket(conduit("/rpc").replace(/^http/, "ws"));
 			w.onopen = function () { resolve("open"); }; w.onerror = function () { resolve("error"); };
 		}); });
 		probe("opener", function () { return window.opener; });
@@ -708,6 +708,8 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 			`${pageUrl(tabHash)}#goto=${encodeURIComponent(api)}`,
 		);
 		const navigated = await apiResponse;
+		// Closing a tab mid-navigation can hang; let it settle on the API's answer first.
+		await selfNavigating.waitForURL(api);
 		const navigatedCookie =
 			(await navigated.request().allHeaders())["cookie"] ?? "";
 		(report["knownExposures"] as Record<string, unknown>)[
