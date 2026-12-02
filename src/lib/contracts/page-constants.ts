@@ -47,6 +47,10 @@ export const PAGE_FRAME_MAX_HEIGHT_PX = 100_000;
  * start at the published page's measured height.
  */
 export const PAGE_CARD_DEFAULT_HEIGHT_PX = 320;
+/** Full screen zoom on desktop: each step adds or takes this much, within the bounds. */
+export const PAGE_VIEWER_ZOOM_STEP = 0.25;
+export const PAGE_VIEWER_ZOOM_MIN = 0.5;
+export const PAGE_VIEWER_ZOOM_MAX = 3;
 
 // Tool input.
 export const PAGE_HTML_MAX_CHARS = 512_000;

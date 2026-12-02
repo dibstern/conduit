@@ -7,7 +7,7 @@ Scenario Outline: a rendered page shows as a card between the turn's steps and i
   And I open a composer session
   When the transcript has a turn that rendered Build times by package and replied
   Then the Build times by package card loads and is 184 pixels tall
-  And the Build times by package frame is titled with its page title and allows only scripts and forms
+  And the Build times by package frame is titled with its page title, allows only scripts and forms, and sends no referrer
   And the cards sit after the turn's steps and before its reply
   And the turn's summary counts 1 page
   When I open the turn's steps
@@ -167,3 +167,72 @@ Scenario: a size change posted by another frame leaves the card's height alone
   Then the Build times by package card is still 184 pixels tall
   When another frame and the page itself post the Build times by package page the light theme
   Then the Build times by package page shows the dark theme
+
+Scenario Outline: Full screen shows the page again at the viewer's width, and closing it returns focus to the card
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  Then the Build times by package card loads and is 184 pixels tall
+  When I open the Build times by package page full screen
+  Then the full screen Build times by package page loads its card's route laid out <width> by 184 pixels
+  And the full screen Build times by package frame is titled with its page title, allows only scripts and forms, and sends no referrer
+  And the full screen Build times by package page shows the <theme> theme
+  When the pointer rests outside the transcript
+  Then the screen region visually matches html-page-viewer-<viewport>-<theme> at <threshold> percent
+  When I <close>
+  Then the media viewer is dismissed
+  And focus is back on the Build times by package card's Full screen button
+
+Examples:
+  | viewport | theme | width | close                                | threshold |
+  | desktop  | light | 1136  | close the media viewer               | 99        |
+  | desktop  | dark  | 1136  | dismiss the media viewer with Escape | 99        |
+  | phone    | light | 361   | dismiss the media viewer with Escape | 99        |
+  | phone    | dark  | 361   | close the media viewer               | 99        |
+
+Scenario: Zoom scales the full screen page within its bounds on desktop, and Escape resets it before closing
+  Given the theme starts as system with the OS in light mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  And I open the Build times by package page full screen
+  Then the full screen Build times by package page loads its card's route laid out 1136 by 184 pixels
+  And the full screen Build times by package page is zoomed to 100 percent, still laid out 1136 by 184 pixels
+  When I zoom the full screen page in 2 times
+  Then the full screen Build times by package page is zoomed to 150 percent, still laid out 1136 by 184 pixels
+  When I zoom the full screen page out 4 times
+  Then the full screen Build times by package page is zoomed to 50 percent, still laid out 1136 by 184 pixels
+  And the full screen page cannot zoom out any further
+  When I zoom the full screen page in 10 times
+  Then the full screen Build times by package page is zoomed to 300 percent, still laid out 1136 by 184 pixels
+  And the full screen page cannot zoom in any further
+  When the OS switches to dark mode
+  Then the full screen Build times by package page shows the dark theme
+  When I dismiss the media viewer with Escape
+  Then the full screen Build times by package page is zoomed to 100 percent, still laid out 1136 by 184 pixels
+  When I dismiss the media viewer with Escape
+  Then the media viewer is dismissed
+  And focus is back on the Build times by package card's Full screen button
+
+Scenario Outline: Open in new tab loads the page's own route at top level, with no opener and no referrer
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  Then the Build times by package card loads and is 184 pixels tall
+  When I open the Build times by package page in a new tab from its card
+  Then the new tab shows the Build times by package page from its route at top level in the <theme> theme
+  And the new tab has no opener and no referrer
+  When I open the Build times by package page full screen
+  And I open the Build times by package page in a new tab from full screen
+  Then the new tab shows the Build times by package page from its route at top level in the <theme> theme
+  And the new tab has no opener and no referrer
+
+Examples:
+  | viewport | theme |
+  | desktop  | dark  |
+  | phone    | light |

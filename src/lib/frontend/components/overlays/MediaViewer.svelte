@@ -1,5 +1,5 @@
 <!--
-  MediaViewer — the app-wide modal for an expanded image or diagram.
+  MediaViewer — the app-wide modal for an expanded image, diagram or page.
   Driven by getMediaViewer() from the ui store.
   Closes on Escape, backdrop, the close button, or a session change.
   Fullscreen on compact screens, centred otherwise.
@@ -11,6 +11,7 @@
   import Diagram from "../chat/Diagram.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import PageViewer from "./PageViewer.svelte";
   import ZoomableImage from "./ZoomableImage.svelte";
 
   const item = $derived(getMediaViewer());
@@ -29,10 +30,13 @@
   onclose={closeMediaViewer}
   backdrop="dark"
   placement={sessionViewState.compact ? "fullscreen" : "center"}
-  ariaLabel={item?.kind === "diagram" ? "Expanded diagram" : "Expanded image"}
+  ariaLabel={item?.kind === "page" ? item.title : item?.kind === "diagram" ? "Expanded diagram" : "Expanded image"}
   returnFocus={getMediaViewerOpener}
   onescape={() => content?.resetZoom() ?? false}
 >
+  {#if item?.kind === "page"}
+    {#key item.src}<PageViewer bind:this={content} src={item.src} title={item.title} />{/key}
+  {:else}
     <!-- Empty colour axes keep the fixed white scrim colours without a theme hover wash. -->
     <!-- design-token-waiver: Close button sits on the media viewer's fixed dark backdrop, which does not follow the runtime theme; --overlay-rgb flips to black in light themes and would invert this hover tint to near-invisible against a black backdrop. -->
     <Button
@@ -57,4 +61,5 @@
         <ZoomableImage bind:this={content} src={item.src} />
       {/if}
     </div>
+  {/if}
 </Dialog>

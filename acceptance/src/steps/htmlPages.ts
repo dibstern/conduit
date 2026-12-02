@@ -86,17 +86,22 @@ const pageOf = (title: string) => {
 
 /** Hashes the route still answers 502 for, per browser page. */
 const failing = new WeakMap<Page, Set<string>>();
+/** The tab Open in new tab opened last, per browser page. */
+const tabs = new WeakMap<Page, Page>();
 
 const lastTurn = (page: Page) =>
 	page.locator("#messages [data-turn-item]").last();
 const cardOf = (page: Page, title: string) =>
 	lastTurn(page).locator(`[data-page-card="${pageOf(title).pageId}"]`);
-const frameOf = (page: Page, title: string) =>
-	cardOf(page, title).locator("iframe");
+/** The media viewer's page mode, which Full screen opens. */
+const viewerOf = (page: Page) => page.locator("[data-page-viewer]");
+/** A page's frame in its card, or in the viewer once Full screen opened it. */
+const frameOf = (page: Page, title: string, fullScreen = false) =>
+	(fullScreen ? viewerOf(page) : cardOf(page, title)).locator("iframe");
 const titles = (list: string) => list.split(/, | and /);
-const contentOf = async (page: Page, title: string) => {
+const contentOf = async (page: Page, title: string, fullScreen = false) => {
 	const content = await (
-		await frameOf(page, title).elementHandle()
+		await frameOf(page, title, fullScreen).elementHandle()
 	)?.contentFrame();
 	if (!content) throw new Error(`${title} has no frame content`);
 	return content;
@@ -136,8 +141,8 @@ export const htmlPagesHandlers: StepHandler[] = [
 					calls.filter((call) => call.served === "failing").map((c) => c.hash),
 				),
 			);
-			// Stands in for the daemon's page route, headers included.
-			await page.route(
+			// Stands in for the daemon's page route, headers included, for a new tab too.
+			await page.context().route(
 				(url) => /\/pages\/[0-9a-f]{64}\//.test(url.pathname),
 				(route) => {
 					const hash = new URL(route.request().url()).pathname.split("/")[4];
@@ -274,15 +279,16 @@ export const htmlPagesHandlers: StepHandler[] = [
 	{
 		name: "assert a frame's title and sandbox",
 		match:
-			/^the (.+) frame is titled with its page title and allows only scripts and forms$/,
+			/^the (full screen )?(.+) frame is titled with its page title, allows only scripts and forms, and sends no referrer$/,
 		run: async ({ world, match }) => {
-			const title = match[1] ?? "";
-			const frame = frameOf(world.page, title);
+			const title = match[2] ?? "";
+			const frame = frameOf(world.page, title, match[1] !== undefined);
 			await expect(frame).toHaveAttribute("title", title);
 			await expect(frame).toHaveAttribute(
 				"sandbox",
 				"allow-scripts allow-forms",
 			);
+			await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
 		},
 	},
 	{
@@ -517,13 +523,17 @@ export const htmlPagesHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert a page's theme",
-		match: /^the (.+) page shows the (light|dark) theme$/,
+		match: /^the (full screen )?(.+) page shows the (light|dark) theme$/,
 		run: async ({ world, match }) => {
 			await expect(world.page.locator("html")).toHaveClass(
-				new RegExp(`\\b${match[2]}-theme\\b`),
+				new RegExp(`\\b${match[3]}-theme\\b`),
 			);
 			const app = await world.page.evaluate(rootBackground);
-			const content = await contentOf(world.page, match[1] ?? "");
+			const content = await contentOf(
+				world.page,
+				match[2] ?? "",
+				match[1] !== undefined,
+			);
 			await expect.poll(() => content.evaluate(rootBackground)).toBe(app);
 		},
 	},
@@ -570,6 +580,153 @@ export const htmlPagesHandlers: StepHandler[] = [
 			await world.page
 				.locator("body > iframe[srcdoc]")
 				.evaluate((other) => other.remove());
+		},
+	},
+	{
+		name: "open a page full screen",
+		match: /^I open the (.+) page full screen$/,
+		run: async ({ world, match }) => {
+			await cardOf(world.page, match[1] ?? "")
+				.getByRole("button", { name: "Full screen", exact: true })
+				.click();
+		},
+	},
+	{
+		name: "assert the full screen page loaded its card's route at the viewer's width",
+		match:
+			/^the full screen (.+) page loads its card's route laid out (\d+) by (\d+) pixels$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const title = match[1] ?? "";
+			await expect(viewerOf(page)).toHaveAttribute("data-page-state", "loaded");
+			// A fresh frame of the same route: only the theme fragment may differ.
+			const route = async (fullScreen: boolean) =>
+				(await frameOf(page, title, fullScreen).getAttribute("src"))?.split(
+					"#",
+				)[0];
+			expect(await route(true)).toBe(await route(false));
+			const content = await contentOf(page, title, true);
+			await content.evaluate(() => document.fonts.ready.then(() => undefined));
+			expect(await content.evaluate(() => [innerWidth, innerHeight])).toEqual([
+				Number(match[2]),
+				Number(match[3]),
+			]);
+		},
+	},
+	{
+		name: "zoom the full screen page",
+		match: /^I zoom the full screen page (in|out) (\d+) times?$/,
+		run: async ({ world, match }) => {
+			const button = viewerOf(world.page).getByRole("button", {
+				name: `Zoom ${match[1]}`,
+				exact: true,
+			});
+			for (let step = 0; step < Number(match[2]); step++) await button.click();
+		},
+	},
+	{
+		name: "assert the full screen page's zoom",
+		match:
+			/^the full screen (.+) page is zoomed to (\d+) percent, still laid out (\d+) by (\d+) pixels$/,
+		run: async ({ world, match }) => {
+			const scale = Number(match[2]) / 100;
+			const [width, height] = [Number(match[3]), Number(match[4])];
+			const viewer = viewerOf(world.page);
+			await expect(viewer.locator("[data-page-zoom]")).toHaveText(
+				`${match[2]}%`,
+			);
+			// Zoom scales the page's layout on screen; it never lays it out again.
+			const shown = await viewer.locator("iframe").evaluate((frame) => {
+				const rect = frame.getBoundingClientRect();
+				return [rect.width, rect.height];
+			});
+			expect(shown[0]).toBeCloseTo(width * scale, 0);
+			expect(shown[1]).toBeCloseTo(height * scale, 0);
+			const content = await contentOf(world.page, match[1] ?? "", true);
+			expect(await content.evaluate(() => [innerWidth, innerHeight])).toEqual([
+				width,
+				height,
+			]);
+		},
+	},
+	{
+		name: "assert the full screen page's zoom is at a bound",
+		match: /^the full screen page cannot zoom (in|out) any further$/,
+		run: async ({ world, match }) => {
+			await expect(
+				viewerOf(world.page).getByRole("button", {
+					name: `Zoom ${match[1]}`,
+					exact: true,
+				}),
+			).toBeDisabled();
+		},
+	},
+	{
+		name: "assert focus went back to a card's Full screen button",
+		match: /^focus is back on the (.+) card's Full screen button$/,
+		run: async ({ world, match }) => {
+			await expect(viewerOf(world.page)).toHaveCount(0);
+			await expect(
+				cardOf(world.page, match[1] ?? "").getByRole("button", {
+					name: "Full screen",
+					exact: true,
+				}),
+			).toBeFocused();
+		},
+	},
+	{
+		name: "open a page in a new tab",
+		match: /^I open the (.+) page in a new tab from (its card|full screen)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const from =
+				match[2] === "its card" ? cardOf(page, match[1] ?? "") : viewerOf(page);
+			const [tab] = await Promise.all([
+				page.context().waitForEvent("page"),
+				from
+					.getByRole("link", { name: "Open in new tab", exact: true })
+					.click(),
+			]);
+			await tab.waitForLoadState();
+			tabs.set(page, tab);
+		},
+	},
+	{
+		name: "assert the new tab loaded a page's route at top level",
+		match:
+			/^the new tab shows the (.+) page from its route at top level in the (light|dark) theme$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const title = match[1] ?? "";
+			const tab = tabs.get(page);
+			if (!tab) throw new Error("No tab was opened");
+			const route = (await frameOf(page, title).getAttribute("src"))?.split(
+				"#",
+			)[0];
+			expect(route).toMatch(
+				new RegExp(`^/p/[^/]+/pages/${pageOf(title).hash}/[^/]+$`),
+			);
+			expect(tab.url()).toBe(
+				`${new URL(page.url()).origin}${route}#theme=${match[2]}`,
+			);
+			await expect(tab.getByRole("heading", { name: title })).toBeVisible();
+			// At top level no host posts a theme: the fragment alone sets it.
+			const app = await page.evaluate(rootBackground);
+			await expect.poll(() => tab.evaluate(rootBackground)).toBe(app);
+		},
+	},
+	{
+		name: "assert the new tab has no opener or referrer",
+		match: /^the new tab has no opener and no referrer$/,
+		run: async ({ world }) => {
+			const tab = tabs.get(world.page);
+			if (!tab) throw new Error("No tab was opened");
+			expect(
+				await tab.evaluate(() => ({
+					opener: window.opener,
+					referrer: document.referrer,
+				})),
+			).toEqual({ opener: null, referrer: "" });
 		},
 	},
 	{

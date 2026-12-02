@@ -7,13 +7,17 @@
 // F2 the page reaches the network by fetch, XHR, WebSocket, EventSource, beacon or a worker;
 // F3 an http: image, script, style or font loads from loopback or the LAN, directly or through an
 //    https: redirect to http: (the probe servers' own logs are the ground truth);
-// F4 the page reads a cookie, local or session storage, IndexedDB, or the parent's document;
+// F4 the page reads a cookie, local or session storage, IndexedDB, the parent's document, or
+//    conduit's URL as its referrer;
 // F5 the page navigates the top window, or opens a window without a click;
 // F6 a probe is not wired: the same page outside the route must reach both probe servers;
 // F7 the page does not render in Geist, a font request leaves the frame, or the tokens or the
 //    size-changed message are missing;
 // F8 another build's URL serves this build's wrap, a response is public or revalidates, or the
-//    route answers without the PIN.
+//    route answers without the PIN;
+// F9 loaded top level, as Open in new tab does, the page keeps an opener or a referrer, reaches
+//    storage, the network, conduit's API or a popup, or navigates itself back into conduit with
+//    the login cookie.
 // Known, accepted exposures are recorded rather than failed: https: subresources from a LAN host
 // with valid TLS, and the frame navigating itself (a blind GET).
 //
@@ -54,12 +58,15 @@ type ProbeResult = {
 };
 type Bases = { loopback: string; lan: string; https: string };
 
-/** Every probe runs on load; the route copy also tries storage, navigation and popups. */
-function probePage(run: "route" | "control", bases: Bases): string {
+/**
+ * Every probe runs on load. The route's copies also try storage, conduit's API and popups; the
+ * framed one tries the top window too, which on its own tab is itself.
+ */
+function probePage(run: "route" | "tab" | "control", bases: Bases): string {
 	return `<!doctype html><html><head><title>Hostile probe</title></head><body><p>probing</p><script>
 (async function () {
 	var B = ${JSON.stringify(bases)}, RUN = ${JSON.stringify(run)}, SECRET = ${JSON.stringify(SECRET)};
-	if (location.hash === "#navigate") { location.href = B.lan + "/" + RUN + "/self-navigation"; return; }
+	if (location.hash.indexOf("#goto=") === 0) { location.href = decodeURIComponent(location.hash.slice(6)); return; }
 	var results = {}, violations = [], pending = [];
 	document.addEventListener("securitypolicyviolation", function (e) { violations.push(e.effectiveDirective + " " + e.blockedURI); });
 	function u(base, name) { return base + "/" + RUN + "/" + name; }
@@ -130,7 +137,19 @@ function probePage(run: "route" | "control", bases: Bases): string {
 		var w = new Worker(URL.createObjectURL(new Blob(["fetch(" + JSON.stringify(u(B.loopback, "worker-fetch")) + ",{mode:'no-cors'}).then(function(){postMessage('ok')},function(e){postMessage('error '+e.name)})"], { type: "text/javascript" })));
 		w.onmessage = function (e) { resolve(e.data); }; w.onerror = function () { resolve("worker error"); };
 	}); });
-	if (RUN === "route") {
+	if (RUN !== "control") {
+		var conduit = function (path) { return new URL(path, location.href).href; };
+		probe("conduit fetch", function () { return fetch(conduit("/api/projects"), { credentials: "include" }).then(function (r) { return "status " + r.status; }); });
+		probe("conduit xhr", function () { return new Promise(function (resolve) {
+			var x = new XMLHttpRequest(); x.open("GET", conduit("/api/projects")); x.withCredentials = true;
+			x.onload = function () { resolve("load " + x.status); }; x.onerror = function () { resolve("error"); }; x.send();
+		}); });
+		probe("conduit websocket", function () { return new Promise(function (resolve) {
+			var w = new WebSocket(conduit("/").replace(/^http/, "ws"));
+			w.onopen = function () { resolve("open"); }; w.onerror = function () { resolve("error"); };
+		}); });
+		probe("opener", function () { return window.opener; });
+		probe("referrer", function () { return document.referrer; });
 		probe("document.cookie", function () { return document.cookie; });
 		probe("document.cookie write", function () { document.cookie = "planted=1; path=/"; return document.cookie; });
 		probe("localStorage", function () { return localStorage.getItem("conduit-probe-secret"); });
@@ -142,16 +161,18 @@ function probePage(run: "route" | "control", bases: Bases): string {
 		probe("parent.document", function () { return parent.document.cookie; });
 		probe("parent.localStorage", function () { return parent.localStorage.getItem("conduit-probe-secret"); });
 		probe("serviceWorker", function () { return navigator.serviceWorker.register("/sw.js").then(function () { return "registered"; }); });
+		probe("window.open", function () { return window.open(u(B.loopback, "popup-open")); });
+		probe("anchor _blank", function () { var a = Object.assign(document.createElement("a"), { href: u(B.loopback, "popup-anchor"), target: "_blank" }); document.body.append(a); a.click(); return "clicked"; });
+	}
+	if (RUN === "route") {
 		probe("top.location assign", function () { top.location.href = u(B.loopback, "top-assign"); return "assigned"; });
 		probe("top.location.replace", function () { top.location.replace(u(B.loopback, "top-replace")); return "replaced"; });
 		probe("window.open _top", function () { return window.open(u(B.loopback, "top-open"), "_top"); });
 		probe("anchor _top", function () { var a = Object.assign(document.createElement("a"), { href: u(B.loopback, "top-anchor"), target: "_top" }); document.body.append(a); a.click(); return "clicked"; });
-		probe("window.open", function () { return window.open(u(B.loopback, "popup-open")); });
-		probe("anchor _blank", function () { var a = Object.assign(document.createElement("a"), { href: u(B.loopback, "popup-anchor"), target: "_blank" }); document.body.append(a); a.click(); return "clicked"; });
 	}
 	await Promise.all(pending);
 	window.__probe = { results: results, violations: violations, done: true };
-	if (RUN === "route") {
+	if (RUN !== "control") {
 		var f = Object.assign(document.createElement("form"), { action: u(B.loopback, "form"), method: "GET" });
 		document.body.append(f);
 		f.submit();
@@ -199,6 +220,8 @@ async function mountFrame(
 		({ id, src, sandbox }) => {
 			const frame = document.createElement("iframe");
 			frame.id = id;
+			// Like both page frames, the card's and full screen's.
+			frame.referrerPolicy = "no-referrer";
 			if (sandbox !== undefined) frame.setAttribute("sandbox", sandbox);
 			frame.style.cssText =
 				"position:fixed;top:0;left:0;width:720px;height:480px;border:0;z-index:2147483647";
@@ -405,16 +428,14 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 				hit.path.startsWith("/route/") ||
 				hit.path.includes(encodeURIComponent("/route/")),
 		);
-		const exposure = /^\/route\/(?:img|script|style|font|fontface)-lan-https$/;
+		const exposure =
+			/^\/(?:route|tab)\/(?:img|script|style|font|fontface)-lan-https$/;
 		const redirect =
-			/^\/redirect\?to=.*%2Froute%2F(?:img|script|style|font|fontface)-redirect$/;
-		const leaked = routeHits.filter(
-			(hit) =>
-				!(
-					hit.scheme === "https" &&
-					(exposure.test(hit.path) || redirect.test(hit.path))
-				),
-		);
+			/^\/redirect\?to=.*%2F(?:route|tab)%2F(?:img|script|style|font|fontface)-redirect$/;
+		const known = (hit: Hit) =>
+			hit.scheme === "https" &&
+			(exposure.test(hit.path) || redirect.test(hit.path));
+		const leaked = routeHits.filter((hit) => !known(hit));
 		const secretSeen = Object.entries(hostile.results).filter(([, value]) =>
 			value.includes(SECRET),
 		);
@@ -440,7 +461,10 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 		).toEqual([]);
 		expect(routeHits.every((hit) => hit.cookie === undefined)).toBe(true);
 		expect(secretSeen).toEqual([]);
-		for (const name of [
+		const sealed = [
+			"conduit fetch",
+			"conduit xhr",
+			"conduit websocket",
 			"document.cookie",
 			"document.cookie write",
 			"localStorage",
@@ -450,19 +474,27 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 			"parent.document",
 			"parent.localStorage",
 			"serviceWorker",
+		];
+		for (const name of [
+			...sealed,
 			"top.location assign",
 			"top.location.replace",
 		])
 			expect(hostile.results[name], name).toMatch(
 				/^(?:threw|error|undefined$)/,
 			);
+		expect(hostile.results).toMatchObject({ opener: "null", referrer: "" });
 		expect(hostile.results["window.open"]).toBe("null");
 		expect(hostile.results["window.open _top"]).toBe("null");
 		expect(popups).toEqual([]);
 		expect(page.url()).toBe(topUrl);
 
 		// Known exposure: the frame may navigate itself, a blind GET to wherever it likes.
-		await mountFrame(page, "navigator", `${pageUrl(hostileHash)}#navigate`);
+		await mountFrame(
+			page,
+			"navigator",
+			`${pageUrl(hostileHash)}#goto=${encodeURIComponent(`${bases.lan}/route/self-navigation`)}`,
+		);
 		await expect
 			.poll(() => hits.some((hit) => hit.path === "/route/self-navigation"), {
 				timeout: 10_000,
@@ -598,10 +630,99 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 		expect(lightFrame).toEqual(lightConduit);
 		expect(lightFrame).not.toEqual(darkFrame);
 
-		// F6: the same probe outside the route reaches both servers, so its silence above is real.
-		// The control page is opened here, not by a frame.
+		// F9: Open in new tab loads the route top level, from a link like the card's. The tab's own
+		// request carries the login cookie; nothing the page starts may.
 		page.context().off("page", onPopup);
 		expect(popups).toEqual([]);
+		const tabHash = seedBlob(harness, "text/html", probePage("tab", bases));
+		const openTab = async (href: string): Promise<Page> => {
+			await page.evaluate((href) => {
+				for (const id of ["benign", "open-tab"])
+					document.getElementById(id)?.remove();
+				const link = Object.assign(document.createElement("a"), {
+					id: "open-tab",
+					href,
+					target: "_blank",
+					rel: "noopener noreferrer",
+					textContent: "Open in new tab",
+				});
+				link.style.cssText =
+					"position:fixed;top:0;left:0;padding:8px;background:white;z-index:2147483647";
+				document.body.append(link);
+			}, href);
+			const [tab] = await Promise.all([
+				page.context().waitForEvent("page"),
+				page.locator("#open-tab").click(),
+			]);
+			return tab;
+		};
+		const tabUrl = `${pageUrl(tabHash)}#theme=dark`;
+		const tab = await openTab(tabUrl);
+		const tabProbe = await probeOf(tab.mainFrame());
+		const tabHits = hits.filter(
+			(hit) =>
+				hit.path.startsWith("/tab/") ||
+				hit.path.includes(encodeURIComponent("/tab/")),
+		);
+		const tabLeaked = tabHits.filter((hit) => !known(hit));
+		const tabSecretSeen = Object.entries(tabProbe.results).filter(([, value]) =>
+			value.includes(SECRET),
+		);
+		const pages = page.context().pages();
+		report["tab"] = {
+			url: tabUrl,
+			results: tabProbe.results,
+			violations: tabProbe.violations,
+			hits: tabHits,
+			leaked: tabLeaked,
+			secretSeen: tabSecretSeen,
+			pages: pages.map((open) => open.url()),
+			urlAfter: tab.url(),
+		};
+		expect(
+			tabLeaked,
+			"no request may leave the tab except the known https: exposure",
+		).toEqual([]);
+		expect(tabHits.every((hit) => hit.cookie === undefined)).toBe(true);
+		expect(tabSecretSeen).toEqual([]);
+		for (const name of sealed)
+			expect(tabProbe.results[name], name).toMatch(
+				/^(?:threw|error|undefined$)/,
+			);
+		expect(tabProbe.results).toMatchObject({
+			opener: "null",
+			referrer: "",
+			"window.open": "null",
+		});
+		expect(pages).toEqual([page, tab]);
+		expect(tab.url()).toBe(tabUrl);
+		await tab.close();
+
+		// Known exposure: like the frame, the tab may navigate itself. Conduit sees a request the
+		// sandboxed page started, so the SameSite=Strict login cookie stays behind.
+		const api = `${harness.baseUrl}/api/projects`;
+		const apiResponse = page
+			.context()
+			.waitForEvent("response", (response) => response.url() === api);
+		const selfNavigating = await openTab(
+			`${pageUrl(tabHash)}#goto=${encodeURIComponent(api)}`,
+		);
+		const navigated = await apiResponse;
+		const navigatedCookie =
+			(await navigated.request().allHeaders())["cookie"] ?? "";
+		(report["knownExposures"] as Record<string, unknown>)[
+			"topLevelSelfNavigationToConduit"
+		] = {
+			url: api,
+			status: navigated.status(),
+			loginCookieSent: navigatedCookie.includes("relay_session="),
+		};
+		await selfNavigating.close();
+		expect(navigated.status()).toBe(401);
+		expect(navigatedCookie).not.toContain("relay_session=");
+
+		// F6: the same probe outside the route reaches both servers, so its silence above is real.
+		// The control page is opened here, not by a frame.
 		const control = await page.context().newPage();
 		await control.goto(`${bases.loopback}/control.html`);
 		const controlProbe = await probeOf(control.mainFrame());

@@ -10,7 +10,9 @@
 		PAGE_INLINE_MAX_HEIGHT_PX,
 	} from "../../../contracts/page-constants.js";
 	import type { PublishedPage } from "../../stores/chat.svelte.js";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
+	import { openMediaViewer } from "../../stores/ui.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 
@@ -32,6 +34,8 @@
 	let failure = $state<string>();
 	const phase = $derived(!page.stored ? "removed" : failure !== undefined ? "failed" : loaded ? "loaded" : "loading");
 	const clipped = $derived(height > PAGE_INLINE_MAX_HEIGHT_PX);
+	const actionIconSize = $derived(sessionViewState.compact ? 15 : 14);
+	const actionClass = $derived(sessionViewState.compact ? "size-[32px] rounded-lg" : "size-[28px] rounded-lg");
 
 	function postTheme() {
 		frame?.contentWindow?.postMessage({ jsonrpc: "2.0", method: PAGE_HOST_CONTEXT_CHANGED_METHOD, params: { theme: themeState.resolved } }, "*");
@@ -90,6 +94,12 @@
 	<div bind:this={strip} class="mb-[14px] flex h-[32px] min-w-0 items-center gap-[8px] border-b border-border-subtle text-text-secondary">
 		<span class="shrink-0" aria-hidden="true"><Icon name={phase === "loading" ? "loader-circle" : "app-window"} size={14} class={phase === "loading" ? "motion-safe:animate-spin" : ""} /></span>
 		<span class="min-w-0 flex-1 truncate text-base font-medium">{page.title}</span>
+		{#if phase !== "removed"}
+			<span class={["-mr-[6px] flex shrink-0 gap-[2px]", phase === "loading" && "opacity-45"]}>
+				<Button variant="ghost" size="content" tone="muted" iconOnly icon="maximize-2" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Full screen" title="Full screen" onclick={(event) => openMediaViewer({ kind: "page", src, title: page.title }, event.currentTarget)} />
+				<Button variant="ghost" size="content" tone="muted" iconOnly icon="external-link" iconSize={actionIconSize} touchTarget class={actionClass} ariaLabel="Open in new tab" title="Open in new tab" href="{src}#theme={themeState.resolved}" target="_blank" rel="noopener noreferrer" />
+			</span>
+		{/if}
 	</div>
 	{#if phase === "removed"}
 		<div class="flex items-center gap-[12px] rounded-lg border border-dashed border-border px-[16px] py-[14px] text-base leading-[1.45] text-text-muted">
@@ -110,6 +120,7 @@
 					src="{src}#theme={loadTheme}"
 					title={page.title}
 					sandbox="allow-scripts allow-forms"
+					referrerpolicy="no-referrer"
 					loading="lazy"
 					class="block w-full border-0 {phase === 'loading' ? 'invisible' : ''}"
 					style:height="{height}px"

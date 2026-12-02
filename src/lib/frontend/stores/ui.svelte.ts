@@ -350,7 +350,9 @@ export function setPlanApproval(
 /** What the app-wide media viewer shows. */
 export type MediaItem =
 	| { kind: "image"; src: string }
-	| { kind: "diagram"; source: string };
+	| { kind: "diagram"; source: string }
+	/** src is the page route, without the theme fragment. */
+	| { kind: "page"; src: string; title: string };
 
 // Module-private so only openMediaViewer/closeMediaViewer can write it.
 let mediaViewer = $state<MediaItem | null>(null);
