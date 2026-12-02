@@ -24,7 +24,11 @@ import type {
 	CursorStoredCredential,
 } from "./sdk-port.js";
 
-export const SUPPORTED_TRACE_VERSIONS: readonly string[] = ["1.0.37", "1.0.40"];
+export const SUPPORTED_TRACE_VERSIONS: readonly string[] = [
+	"1.0.37",
+	"1.0.40",
+	"1.3.1",
+];
 
 interface TraceRow {
 	kind: string;

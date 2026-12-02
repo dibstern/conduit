@@ -2,7 +2,7 @@
 
 - SDK 1.0.37 live capture: `basic.jsonl`.
 - SDK 1.0.40 live capture: unavailable because the corpus predates this SDK upgrade and C4 excludes live recapture; follow-up ie7l.
-- SDK 1.3.1 live capture: unavailable because the corpus predates this SDK upgrade and imsso bumps without a live recapture; follow-up ie7l.
+- SDK 1.3.1 live capture: `html-preview-render.jsonl`. The rest of the corpus predates this SDK upgrade, which imsso bumped without a live recapture; follow-up ie7l.
 
 `title-generation.jsonl` is a real SDK 1.0.37 capture for conduit-test-9mbo.7.
 It uses the machine's environment credential, Composer 2.5 with `fast:false`,
@@ -572,3 +572,31 @@ The separate `cursor-fork-live-sdk.test.ts` requires both an explicit
 `CURSOR_API_KEY` and `RUN_CURSOR_LIVE_SMOKE=1`. It asks a fresh fork to recall a
 random marker present only in the source conversation and writes
 `test-results/conduit-test-xqsg.14-live.json` plus a redacted SDK trace.
+
+## Page tool replay (conduit-test-1h0n3.20)
+
+`html-preview-render.jsonl` is a real SDK 1.3.1 capture from
+`cursor-html-pages-live.test.ts`: grok-4.7 (256K, low effort) in an isolated
+daemon and detached runner calls `html_preview`, then `html_render`, both
+answered by conduit's Page Tool in the pinned page browser. Cursor serves the
+custom tools as MCP `custom-user-tools`, and its completed tool calls carry the
+reply's screenshots as `Uint8Array` image items. That shows the images reach
+Cursor's wire.
+
+Derivations: the header names the scenario and model in place of the tee's
+`cursor-sdk-port`/`discovery` defaults. A `credential.store` row with
+`[REDACTED]` follows the header, as in the turn suites, because the live run
+used the account's saved key. `models.list` keeps only grok-4.7. The
+`create.options` credential fingerprint is replaced by the replay credential's.
+Every screenshot (base64 in `custom.result`, byte objects in `delta` and
+`stream`) is replaced by the same 1x1 PNG. Replay never reads those bytes: the
+runner's real callback asks the Page Tool again, which computes the same
+preview and page ids from the page. No other row or value changed.
+
+`cursor-html-pages.test.ts` checks that the tools are declared, that stored
+tool rows use the canonical names, ids and text only, and that `page.previewed`
+and `page.published` land under the turn's Run. It also checks the preview
+projection and card, that the reply's screenshots equal the stored blobs, and
+that no image bytes reach any event. With `pageTools: false`, Cursor is not
+offered the tools and nothing is stored. Artifacts go to
+`test-results/page-tools/cursor/`.
