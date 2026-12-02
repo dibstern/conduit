@@ -223,7 +223,7 @@ const PREVIEWS: Record<
 			dark: load({
 				uncaughtErrors: uncaught,
 				overflowingElements: overflow,
-				lowContrast: one({ selector: ".legend span", ratio: 2.9 }),
+				lowContrast: one({ selector: ".legend span", ratio: 2.9, needs: 4.5 }),
 			}),
 		},
 	},
@@ -1258,6 +1258,22 @@ export const htmlPagesHandlers: StepHandler[] = [
 			);
 			// The report comes from the stored preview, never the provider's echo.
 			await expect(lastTurn(world.page)).not.toContainText(PREVIEW_TOOL_TEXT);
+		},
+	},
+	{
+		name: "assert a preview finding's detail",
+		match: /^its (.+) finding reads (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(
+				previewDetail(world.page)
+					.locator(".preview-item")
+					.filter({
+						has: world.page.locator(".font-medium", {
+							hasText: new RegExp(`^${match[1]}$`),
+						}),
+					})
+					.locator(".preview-value"),
+			).toHaveText(match[2] ?? "");
 		},
 	},
 	{

@@ -5,7 +5,8 @@
 	import type { PagePreview } from "../../stores/chat.svelte.js";
 	import { plural } from "../../utils/turns.js";
 
-	type Finding = { readonly severity: "error" | "warning"; readonly key: string; readonly value: string };
+	/** `after` follows the theme a finding names, as low contrast's threshold does. */
+	type Finding = { readonly severity: "error" | "warning"; readonly key: string; readonly value: string; readonly after?: string };
 
 	const THEMES = ["light", "dark"] as const;
 
@@ -27,7 +28,7 @@
 		...load.failedRequests.entries.map(({ url, reason }): Finding => ({ severity: "error", key: "Failed request", value: `${url} · ${reason}` })),
 		...load.overflowingElements.entries.map(({ selector, overflowPx }): Finding => ({ severity: "warning", key: "Overflow", value: `${selector} overflows its container by ${Math.round(overflowPx)} px` })),
 		...load.tinyText.entries.map(({ selector, px }): Finding => ({ severity: "warning", key: "Tiny text", value: `${selector} · ${px} px` })),
-		...load.lowContrast.entries.map(({ selector, ratio }): Finding => ({ severity: "warning", key: "Low contrast", value: `${selector} · ${ratio.toFixed(1)}:1` })),
+		...load.lowContrast.entries.map(({ selector, ratio, needs }): Finding => ({ severity: "warning", key: "Low contrast", value: `${selector} · ${ratio.toFixed(1)}:1`, after: `, needs ${needs}:1` })),
 		...load.blankCanvases.entries.map(({ selector }): Finding => ({ severity: "warning", key: "Blank canvas", value: selector })),
 		...load.emptySvgs.entries.map(({ selector }): Finding => ({ severity: "warning", key: "Empty SVG", value: selector })),
 		...load.failedFonts.entries.map(({ family }): Finding => ({ severity: "warning", key: "Font failed", value: family })),
@@ -53,7 +54,7 @@
 		];
 		for (const { theme, load } of loads) {
 			for (const finding of loadFindings(load)) {
-				const id = `${finding.severity}\n${finding.key}\n${finding.value}`;
+				const id = `${finding.severity}\n${finding.key}\n${finding.value}\n${finding.after}`;
 				const seen = themesByFinding.get(id);
 				if (seen) seen.themes.push(theme);
 				else themesByFinding.set(id, { finding, themes: [theme] });
@@ -61,9 +62,10 @@
 		}
 		const findings = [
 			...prepared,
-			...[...themesByFinding.values()].map(({ finding, themes }) =>
-				loads.length > 1 && themes.length === 1 ? { ...finding, value: `${finding.value} · in ${themes[0]}` } : finding,
-			),
+			...[...themesByFinding.values()].map(({ finding: { after, ...finding }, themes }) => {
+				const theme = loads.length > 1 && themes.length === 1 ? `${after ? "" : " ·"} in ${themes[0]}` : "";
+				return { ...finding, value: `${finding.value}${theme}${after ?? ""}` };
+			}),
 		];
 		// Each theme drops past the same cap, so the larger count is the floor.
 		const dropped = (severity: Finding["severity"]) =>

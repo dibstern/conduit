@@ -120,6 +120,7 @@ Scenario Outline: a preview step shows its screenshots and Page Check from the s
   And the preview of a clean page reads Clean
   When I open the preview of a broken page
   Then its detail shows the light and dark screenshots and reports Uncaught TypeError, Overflow and Low contrast
+  And its Low contrast finding reads .legend span · 2.9:1 in dark, needs 4.5:1
   When the pointer rests outside the transcript
   Then the last-turn region visually matches html-preview-row-<viewport>-<theme> at <threshold> percent
   When I open the dark screenshot
