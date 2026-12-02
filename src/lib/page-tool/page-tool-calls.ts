@@ -4,9 +4,16 @@
 // calls still in flight, and a cancelled call records nothing.
 
 import { Deferred, Effect, Fiber, type Scope } from "effect";
-import type { PageToolReply } from "../contracts/page.js";
-import { PAGE_CALL_DEADLINE_MS } from "../contracts/page-constants.js";
-import type { PageTool } from "../domain/daemon/Services/page-tool.js";
+import type { PageToolName, PageToolReply } from "../contracts/page.js";
+import {
+	PAGE_CALL_DEADLINE_MS,
+	PAGE_LOAD_BUDGET_MS,
+} from "../contracts/page-constants.js";
+import type { PageBrowserError } from "../domain/daemon/Services/page-browser.js";
+import type {
+	PageCall,
+	PageTool,
+} from "../domain/daemon/Services/page-tool.js";
 import type { ConduitToolCall } from "../provider/runner/runner-protocol.js";
 
 export interface PageToolCalls {
@@ -29,7 +36,29 @@ export interface PageToolCalls {
 
 const failed = (error: string): PageToolReply => ({ ok: false, error });
 
-const STOPPED = "The Run was stopped, so the page was not published.";
+/** What each tool does to a page, for its answers. */
+const OUTCOME = {
+	html_render: { done: "published", doing: "Publishing" },
+	html_preview: { done: "previewed", doing: "Previewing" },
+} as const satisfies Record<PageToolName, { done: string; doing: string }>;
+
+const stoppedAnswer = (tool: PageToolName) =>
+	`The Run was stopped, so the page was not ${OUTCOME[tool].done}.`;
+
+const browserTrouble = (error: PageBrowserError): string => {
+	switch (error._tag) {
+		case "PageBrowserBusy":
+			return "Conduit's page browser is busy with other pages. Call html_preview again shortly.";
+		case "PageBrowserInstalling":
+			return `${error.reason} Call html_preview again shortly.`;
+		case "PageBrowserUnavailable":
+			return error.reason;
+		case "PageBrowserTimedOut":
+			return `The page did not finish loading within ${PAGE_LOAD_BUDGET_MS / 1000} s, so it was not previewed. Look for a script that never yields, such as an endless loop.`;
+		case "PageBrowserCrashed":
+			return "Conduit's page browser crashed while loading the page. Call html_preview again.";
+	}
+};
 
 /**
  * A call in flight. Its publish claims it in the transaction that stores the
@@ -39,6 +68,7 @@ const STOPPED = "The Run was stopped, so the page was not published.";
 interface Entry {
 	readonly sessionId: string;
 	readonly runId: string;
+	readonly tool: PageToolName;
 	/** Completed with the answer for a call stopped before its claim. */
 	readonly stopped: Deferred.Deferred<string>;
 	readonly settled: Deferred.Deferred<void>;
@@ -58,6 +88,7 @@ const stop = (entry: Entry, answer: string) =>
 
 export const makePageToolCalls = (deps: {
 	readonly publish: PageTool["Service"]["publish"];
+	readonly preview: PageTool["Service"]["preview"];
 	/** Daemon Settings has page tools on. */
 	readonly enabled: Effect.Effect<boolean>;
 	/** Owns publishes still running after their call has answered. */
@@ -68,12 +99,8 @@ export const makePageToolCalls = (deps: {
 	// heard of it.
 	const stoppedRuns = new Set<string>();
 
-	const publish = (
-		sessionId: string,
-		{ runId, arguments: args }: ConduitToolCall,
-		claim: Effect.Effect<boolean>,
-	) =>
-		deps.publish({ sessionId, runId, args, claim }).pipe(
+	const publish = (call: PageCall) =>
+		deps.publish(call).pipe(
 			Effect.map(
 				({ pageId, check }): PageToolReply => ({
 					ok: true,
@@ -110,19 +137,69 @@ export const makePageToolCalls = (deps: {
 			),
 		);
 
+	const preview = (call: PageCall) =>
+		deps.preview(call).pipe(
+			Effect.map(
+				({
+					previewed: { previewId, appearance, check },
+					screenshots,
+				}): PageToolReply => ({
+					ok: true,
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify({ previewId, appearance, check }),
+						},
+						...screenshots.map((png) => ({
+							type: "image" as const,
+							mimeType: "image/png" as const,
+							data: Buffer.from(png).toString("base64"),
+						})),
+					],
+				}),
+			),
+			Effect.catchTag(
+				[
+					"PageBrowserBusy",
+					"PageBrowserInstalling",
+					"PageBrowserUnavailable",
+					"PageBrowserTimedOut",
+					"PageBrowserCrashed",
+				],
+				(error) => Effect.succeed(failed(browserTrouble(error))),
+			),
+			Effect.catchTag(
+				[
+					"PageCallStopped",
+					"PageInputInvalid",
+					"PageSessionUnavailable",
+					"PageTooLarge",
+				],
+				(error) => Effect.succeed(failed(error.message)),
+				(error) =>
+					Effect.logWarning("A page could not be previewed", error).pipe(
+						Effect.as(
+							failed(
+								"Conduit could not store the preview. Call html_preview again.",
+							),
+						),
+					),
+			),
+		);
+
 	return {
 		enabled: deps.enabled,
 		call: (sessionId, call) =>
 			Effect.gen(function* () {
 				if (!(yield* deps.enabled))
 					return failed(
-						"Page tools are turned off in conduit's Daemon Settings, so the page was not published.",
+						`Page tools are turned off in conduit's Daemon Settings, so the page was not ${OUTCOME[call.toolName].done}.`,
 					);
-				if (call.toolName !== "html_render")
-					return failed(`${call.toolName} is not available yet.`);
+				const tool = call.toolName;
 				const entry: Entry = {
 					sessionId,
 					runId: call.runId,
+					tool,
 					stopped: yield* Deferred.make<string>(),
 					settled: yield* Deferred.make<void>(),
 					claimed: false,
@@ -131,32 +208,45 @@ export const makePageToolCalls = (deps: {
 					Effect.sync(() => inFlight.add(entry)),
 					() =>
 						Effect.gen(function* () {
-							if (stoppedRuns.has(call.runId)) return failed(STOPPED);
+							if (stoppedRuns.has(call.runId))
+								return failed(stoppedAnswer(tool));
+							const input: PageCall = {
+								sessionId,
+								runId: call.runId,
+								args: call.arguments,
+								claim: claim(entry),
+							};
 							// Forked, since storing is uninterruptible: a stop or the
-							// deadline answers at once, and the claim keeps the publish
+							// deadline answers at once, and the claim keeps the call
 							// from storing anything after that.
-							const publishing = yield* Effect.forkIn(
-								publish(sessionId, call, claim(entry)),
+							const working = yield* Effect.forkIn(
+								tool === "html_render" ? publish(input) : preview(input),
 								deps.scope,
 							);
 							return yield* Effect.raceFirst(
-								Fiber.join(publishing),
+								Fiber.join(working),
 								Deferred.await(entry.stopped).pipe(
 									Effect.timeoutOrElse({
 										duration: PAGE_CALL_DEADLINE_MS,
 										orElse: () =>
 											stop(
 												entry,
-												"Publishing the page took too long, so it was not published. Call html_render again.",
+												`${OUTCOME[tool].doing} the page took too long, so it was not ${OUTCOME[tool].done}. Call ${tool} again.`,
 											).pipe(Effect.andThen(Deferred.await(entry.stopped))),
 									}),
 									Effect.map(failed),
+								),
+							).pipe(
+								// A call answered unclaimed frees its browser pages
+								// now; one that finished is unaffected.
+								Effect.ensuring(
+									Effect.forkIn(Fiber.interrupt(working), deps.scope),
 								),
 							);
 						}),
 					// Whatever ended the call, its publish can no longer store a page.
 					() =>
-						stop(entry, STOPPED).pipe(
+						stop(entry, stoppedAnswer(tool)).pipe(
 							Effect.andThen(Effect.sync(() => inFlight.delete(entry))),
 							Effect.andThen(Deferred.succeed(entry.settled, undefined)),
 						),
@@ -174,7 +264,7 @@ export const makePageToolCalls = (deps: {
 							(runIds === undefined || runIds.includes(entry.runId)),
 					),
 					(entry) =>
-						stop(entry, STOPPED).pipe(
+						stop(entry, stoppedAnswer(entry.tool)).pipe(
 							Effect.andThen(Deferred.await(entry.settled)),
 						),
 					{ discard: true, concurrency: "unbounded" },

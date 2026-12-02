@@ -85,6 +85,8 @@ export const PAGE_BROWSER_MAX_QUEUE_WAIT_MS = 30_000;
 // Time budgets, nested so conduit always answers before the provider gives up.
 /** Load, settle and checks for one appearance. */
 export const PAGE_LOAD_BUDGET_MS = 20_000;
+/** Settling's share of the load budget; the rest measures and screenshots the page. */
+export const PAGE_SETTLE_BUDGET_MS = 10_000;
 /** How long a call waits for a browser install before answering "installing". */
 export const PAGE_INSTALL_WAIT_MS = 45_000;
 /** The daemon's deadline for a whole call: install wait, queue wait and page loads. */
@@ -95,6 +97,8 @@ export const PAGE_RUNNER_BRIDGE_TIMEOUT_MS = 130_000;
 export const PAGE_PROVIDER_TIMEOUT_MS = 150_000;
 
 // Screenshots, taken at 1x scale and tiled down the page.
+/** html_preview's viewport height, which viewport height units resolve against. */
+export const PAGE_PREVIEW_VIEWPORT_HEIGHT_PX = 800;
 export const PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX = 1200;
 export const PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE = 4;
 export const PAGE_SCREENSHOT_MAX_TILES_PER_CALL = 8;

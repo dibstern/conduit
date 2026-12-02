@@ -73,7 +73,11 @@ import {
 	codexRuntimeEvent,
 	mapCodexItem,
 } from "./codex-item-mapper.js";
-import { answerPageTool, HTML_RENDER_TOOL } from "./codex-page-tools.js";
+import {
+	answerPageTool,
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
+} from "./codex-page-tools.js";
 import { answerServerMark, SERVER_MARK_TOOL } from "./codex-server-mark.js";
 import { codexSessionConfig } from "./codex-session-config.js";
 import {
@@ -1885,7 +1889,9 @@ export class CodexRunnerPayload implements RunnerPayload {
 								model: input.model?.modelId,
 								dynamicTools: [
 									SERVER_MARK_TOOL,
-									...(this.deps.pageTools ? [HTML_RENDER_TOOL] : []),
+									...(this.deps.pageTools
+										? [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL]
+										: []),
 								],
 							},
 							ThreadStartResponseSchema,

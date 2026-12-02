@@ -199,6 +199,7 @@ function startup(root: string, projects: readonly StoredProject[]) {
 					}),
 					Layer.succeed(PageTool)({
 						publish: () => Effect.die("This fixture publishes no pages"),
+						preview: () => Effect.die("This fixture previews no pages"),
 					}),
 					Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
 					Layer.succeed(CursorAccountResources)(

@@ -1,12 +1,20 @@
 import { Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
+	HtmlPreviewArgsSchema,
 	HtmlRenderArgsSchema,
+	PagePreviewedPayloadSchema,
 	PagePublishedPayloadSchema,
+	type PreviewId,
 } from "../../../contracts/page.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../../contracts/page-constants.js";
 import { SessionWorkspaceSchema } from "../../../contracts/session-workspace.js";
-import { pageIdOf, preparePage } from "../../../page-tool/prepare-page.js";
+import {
+	pageIdOf,
+	preparePage,
+	previewIdOf,
+} from "../../../page-tool/prepare-page.js";
+import { previewPage } from "../../../page-tool/preview-page.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	makeUnboundEventStoreEffect,
@@ -16,10 +24,13 @@ import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effec
 import { canonicalEvent } from "../../../persistence/events.js";
 import { sessionFolders } from "../../../session/session-workspace.js";
 import { AttachmentStoreTag } from "../../persistence/Services/attachment-store.js";
+import { PageBrowser } from "../Services/page-browser.js";
 import {
+	type PageCall,
 	PageCallStopped,
 	PageInputInvalid,
 	PageLayoutRejected,
+	type PagePreviewed,
 	type PagePublished,
 	PageSessionUnavailable,
 	PageTool,
@@ -27,11 +38,15 @@ import {
 import { ProjectContext } from "../Services/project-context.js";
 
 const decodeArgs = Schema.decodeUnknownEffect(HtmlRenderArgsSchema);
+const decodePreviewArgs = Schema.decodeUnknownEffect(HtmlPreviewArgsSchema);
 const decodeWorkspace = Schema.decodeUnknownOption(
 	Schema.fromJsonString(SessionWorkspaceSchema),
 );
 const decodePublished = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(PagePublishedPayloadSchema),
+);
+const decodePreviewed = Schema.decodeUnknownEffect(
+	Schema.fromJsonString(PagePreviewedPayloadSchema),
 );
 
 export const PageToolLive = Layer.effect(
@@ -41,6 +56,7 @@ export const PageToolLive = Layer.effect(
 		const read = yield* ReadQueryEffectTag;
 		const attachments = yield* AttachmentStoreTag;
 		const sql = yield* SqlClient.SqlClient;
+		const browser = yield* PageBrowser;
 		const store = yield* makeUnboundEventStoreEffect;
 		const commitAndSignal = yield* makeUnboundCommitAndSignal.pipe(
 			Effect.provideService(UnboundEventStoreEffectTag, store),
@@ -143,6 +159,83 @@ export const PageToolLive = Layer.effect(
 			);
 		});
 
-		return { publish };
+		/** The session's first record of a preview, with its screenshots read back. */
+		const recordedPreview = (sessionId: string, previewId: PreviewId) =>
+			Effect.gen(function* () {
+				const [recorded] = yield* sql<{ data: string }>`
+					SELECT data FROM events
+					WHERE session_id = ${sessionId} AND type = 'page.previewed'
+					AND json_extract(data, '$.previewId') = ${previewId}
+					ORDER BY sequence LIMIT 1`;
+				if (!recorded) return undefined;
+				const previewed = yield* Effect.orDie(decodePreviewed(recorded.data));
+				const { light = [], dark = [] } = previewed.screenshots;
+				const screenshots = yield* Effect.forEach([...light, ...dark], (ref) =>
+					attachments
+						.get(ref.attachmentHash)
+						.pipe(Effect.map(({ bytes }) => bytes)),
+				);
+				return { previewed, screenshots };
+			});
+
+		const preview = Effect.fn("PageTool.preview")(function* (input: PageCall) {
+			const { sessionId, runId } = input;
+			const args = yield* decodePreviewArgs(input.args).pipe(
+				Effect.mapError(
+					(error) => new PageInputInvalid({ issue: error.message }),
+				),
+			);
+			const { provider, folders } = yield* sessionOf(sessionId);
+			const prepared = yield* preparePage(args.html, folders);
+			const previewId = previewIdOf(prepared.html, args.width, args.appearance);
+			const earlier = yield* recordedPreview(sessionId, previewId);
+			if (earlier) return earlier;
+			const { check, screenshots } = yield* previewPage(
+				browser,
+				prepared,
+				args.width,
+				args.appearance,
+			);
+			// Screenshots and their event in one transaction, as publish stores a page.
+			return yield* commitAndSignal.write((project) =>
+				Effect.gen(function* () {
+					if (input.claim && !(yield* input.claim))
+						return yield* new PageCallStopped();
+					const recorded = yield* recordedPreview(sessionId, previewId);
+					if (recorded) return recorded;
+					const { light, dark } = screenshots;
+					const stored = (pngs: readonly Buffer[]) =>
+						Effect.forEach(pngs, (png) =>
+							attachments.putPage("image/png", png),
+						);
+					const previewed: PagePreviewed = {
+						runId,
+						previewId,
+						width: args.width,
+						appearance: args.appearance,
+						screenshots: {
+							...(light && { light: yield* stored(light) }),
+							...(dark && { dark: yield* stored(dark) }),
+						},
+						check,
+					};
+					yield* project(
+						yield* store.appendBatch([
+							canonicalEvent("page.previewed", sessionId, previewed, {
+								provider,
+								createdAt: Date.now(),
+								metadata: { source: "relay" },
+							}),
+						]),
+					);
+					return {
+						previewed,
+						screenshots: [...(light ?? []), ...(dark ?? [])],
+					};
+				}),
+			);
+		});
+
+		return { publish, preview };
 	}),
 );

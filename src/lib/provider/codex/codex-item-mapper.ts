@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
-import { PageId } from "../../contracts/page.js";
+import { PageId, PreviewId } from "../../contracts/page.js";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -28,6 +28,8 @@ type ToolPart = {
 	readonly fileChanges?: readonly ToolFileChange[];
 	/** html_render's page id, parsed from its result. */
 	readonly pageId?: PageId;
+	/** html_preview's preview id, parsed from its result. */
+	readonly previewId?: PreviewId;
 	readonly metadata: Record<string, unknown>;
 	readonly duration: number;
 	readonly output: string;
@@ -58,11 +60,26 @@ type ContentPart =
 const decodePageReply = Schema.decodeUnknownOption(
 	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
 );
+const decodePreviewReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
+);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** An item that failed its schema keeps only its tool result's text: an image's data URL is never stored. */
+const withoutImages = (raw: unknown) =>
+	isRecord(raw) && Array.isArray(raw["contentItems"])
+		? {
+				...raw,
+				contentItems: raw["contentItems"].filter(
+					(content) => isRecord(content) && content["type"] === "inputText",
+				),
+			}
+		: raw;
 
 const rawArguments = (args: unknown): Record<string, unknown> =>
-	typeof args === "object" && args !== null && !Array.isArray(args)
-		? (args as Record<string, unknown>)
-		: { arguments: args };
+	isRecord(args) ? args : { arguments: args };
 
 /** Bound output by UTF-8 bytes, without cutting a multibyte character. */
 function outputTail(output: string): string {
@@ -83,6 +100,7 @@ function toolForItem(
 	| "result"
 	| "fileChanges"
 	| "pageId"
+	| "previewId"
 	| "metadata"
 	| "duration"
 > {
@@ -93,7 +111,7 @@ function toolForItem(
 		metadata: {},
 		duration: 0,
 	});
-	if ("raw" in item) return generic(item.raw);
+	if ("raw" in item) return generic(withoutImages(item.raw));
 	const metadata: Record<string, unknown> =
 		"status" in item
 			? { isError: item.status === "failed" || item.status === "declined" }
@@ -156,9 +174,14 @@ function toolForItem(
 			const result = (item.contentItems ?? [])
 				.flatMap((content) => ("text" in content ? [content.text] : []))
 				.join("\n");
+			const succeeded = item.success === true;
 			const pageId =
-				item.tool === "html_render" && item.success === true
+				item.tool === "html_render" && succeeded
 					? Option.getOrUndefined(decodePageReply(result))?.pageId
+					: undefined;
+			const previewId =
+				item.tool === "html_preview" && succeeded
+					? Option.getOrUndefined(decodePreviewReply(result))?.previewId
 					: undefined;
 			return {
 				toolName: item.tool,
@@ -169,6 +192,7 @@ function toolForItem(
 				},
 				result,
 				...(pageId ? { pageId } : {}),
+				...(previewId ? { previewId } : {}),
 				metadata: {
 					...metadata,
 					isError: metadata["isError"] === true || item.success === false,
@@ -266,6 +290,7 @@ function toolCompletion(
 		result: part.result,
 		...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
 		...(part.pageId ? { pageId: part.pageId } : {}),
+		...(part.previewId ? { previewId: part.previewId } : {}),
 		metadata: part.metadata,
 		duration: part.duration,
 	};

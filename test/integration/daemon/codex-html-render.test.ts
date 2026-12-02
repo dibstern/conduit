@@ -265,6 +265,7 @@ it("a Codex agent's html_render call is answered by conduit's Page Tool, which p
 			name: "conduit_server_mark",
 		}),
 		expect.objectContaining({ type: "function", name: "html_render" }),
+		expect.objectContaining({ type: "function", name: "html_preview" }),
 	]);
 	const { tool, published, pages } = stored(fixture, sessionId, root);
 	// Recorded under its canonical name, with the page id parsed out and the reply text as

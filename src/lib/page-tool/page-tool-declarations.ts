@@ -6,7 +6,11 @@ import {
 	PAGE_DESKTOP_COLUMN_PX,
 	PAGE_HTML_MAX_CHARS,
 	PAGE_INLINE_MAX_HEIGHT_PX,
+	PAGE_MAX_WIDTH_PX,
 	PAGE_PHONE_COLUMN_WIDTHS_PX,
+	PAGE_PREVIEW_MIN_WIDTH_PX,
+	PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE,
+	PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
 	PAGE_TITLE_MAX_CHARS,
 } from "../contracts/page-constants.js";
 
@@ -28,15 +32,53 @@ const THEME_VARIABLES = [
 	"--font-mono",
 ];
 
-export const HTML_RENDER_DESCRIPTION = [
-	"Show a finished HTML page (a chart, diagram, table or mockup) to the user, inline in this chat above your reply.",
-	`Width: the reply column is ${PAGE_DESKTOP_COLUMN_PX} px on desktop and ${PAGE_PHONE_COLUMN_WIDTHS_PX.join(", ")} px on phones. The frame grows to the page's height; a page taller than ${PAGE_INLINE_MAX_HEIGHT_PX} px is clipped until the reader expands it.`,
-	"Layout: no background or padding on the outermost elements. No viewport height units (vh, svh, lvh, dvh) and no height: 100% on html or body: a page using them is refused. Let the content set the height.",
+/** How to write a page, for both tools. */
+const PAGE_GUIDANCE = [
+	"Layout: no background or padding on the outermost elements. No viewport height units (vh, svh, lvh, dvh) and no height: 100% on html or body: html_render refuses a page using them. Let the content set the height.",
 	`Theme: colour and type the page with conduit's CSS variables so it follows the reader's theme: ${THEME_VARIABLES.join(", ")}.`,
 	"Data: network fetches are blocked for readers, so embed the data in the page. Scripts, styles, images and fonts may load from https:, data: and blob: URLs.",
 	"Local images: reference image files in this session's folders by path in img or source src and srcset, or in CSS url(). Relative paths resolve against the working directory; absolute paths and file: URLs are read as given. They are inlined into the page.",
+];
+
+export const HTML_RENDER_DESCRIPTION = [
+	"Show a finished HTML page (a chart, diagram, table or mockup) to the user, inline in this chat above your reply. Check it with html_preview first.",
+	`Width: the reply column is ${PAGE_DESKTOP_COLUMN_PX} px on desktop and ${PAGE_PHONE_COLUMN_WIDTHS_PX.join(", ")} px on phones. The frame grows to the page's height; a page taller than ${PAGE_INLINE_MAX_HEIGHT_PX} px is clipped until the reader expands it.`,
+	...PAGE_GUIDANCE,
 	"Publishing the same page with the same title again shows it once. After publishing, do not restate or summarise the page in your reply.",
 ].join("\n");
+
+export const HTML_PREVIEW_DESCRIPTION = [
+	"Check an HTML page before showing it with html_render. Conduit loads it in a real browser, exactly as readers will get it, and returns a report and screenshots. The user does not see a preview.",
+	"Report (JSON, first): content height, captured height and whether the screenshots were cut, console messages, uncaught errors with message, stack and line, failed or blocked requests with the reason, missing local images, layout findings, and how long the page took to settle.",
+	`Screenshots: PNGs at 1x scale, in tiles up to ${PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX} px tall, at most ${PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE} per appearance; a taller page is cut, and the report says so.`,
+	`Width: defaults to the desktop reply column, ${PAGE_DESKTOP_COLUMN_PX} px. Phone reply columns are ${PAGE_PHONE_COLUMN_WIDTHS_PX.join(", ")} px. Appearance: light, dark or both (the default).`,
+	...PAGE_GUIDANCE,
+	"Previewing the same page at the same width and appearance again returns the first preview.",
+].join("\n");
+
+export const HTML_PREVIEW_INPUT_SCHEMA = {
+	type: "object",
+	properties: {
+		html: {
+			type: "string",
+			maxLength: PAGE_HTML_MAX_CHARS,
+			description: "The page's HTML, with its styles and scripts inline.",
+		},
+		width: {
+			type: "integer",
+			minimum: PAGE_PREVIEW_MIN_WIDTH_PX,
+			maximum: PAGE_MAX_WIDTH_PX,
+			description: `The viewport width in CSS pixels. Defaults to ${PAGE_DESKTOP_COLUMN_PX}.`,
+		},
+		appearance: {
+			type: "string",
+			enum: ["light", "dark", "both"],
+			description: "The theme or themes to load the page in. Defaults to both.",
+		},
+	},
+	required: ["html"],
+	additionalProperties: false,
+} as const;
 
 export const HTML_RENDER_INPUT_SCHEMA = {
 	type: "object",

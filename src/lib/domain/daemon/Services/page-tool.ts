@@ -1,15 +1,19 @@
 // ─── Page Tool ──────────────────────────────────────────────────────────────
 // What html_render and html_preview do, behind the provider tool wiring.
 // Publish prepares the page, rejects layouts a growing frame cannot hold, then
-// stores the page and records page.published in one transaction.
+// stores the page and records page.published in one transaction. Preview
+// prepares the page, loads it in the Page Browser in each appearance asked
+// for, then stores the screenshots and records page.previewed the same way.
 
 import { Context, Data, type Effect } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { PageCheckReport } from "../../../contracts/page.js";
 import type { PageTooLarge } from "../../../page-tool/prepare-page.js";
+import type { AttachmentMissing } from "../../../persistence/attachment-store.js";
 import type { CommitAndSignalFailure } from "../../../persistence/effect/commit-and-signal.js";
 import type { ReadQueryEffectError } from "../../../persistence/effect/read-query-effect.js";
 import type { EventPayloadMap } from "../../../persistence/events.js";
+import type { PageBrowserError } from "./page-browser.js";
 
 export { PageTooLarge } from "../../../page-tool/prepare-page.js";
 
@@ -49,6 +53,28 @@ export class PageCallStopped extends Data.TaggedError("PageCallStopped") {
 }
 
 export type PagePublished = EventPayloadMap["page.published"];
+export type PagePreviewed = EventPayloadMap["page.previewed"];
+
+export interface PageCall {
+	readonly sessionId: string;
+	readonly runId: string;
+	/** The tool's arguments, as the agent sent them. */
+	readonly args: unknown;
+	/**
+	 * Asked first in the transaction: false stores nothing and fails
+	 * with PageCallStopped.
+	 */
+	readonly claim?: Effect.Effect<boolean>;
+}
+
+type PageCallError =
+	| PageCallStopped
+	| PageInputInvalid
+	| PageSessionUnavailable
+	| PageTooLarge
+	| ReadQueryEffectError
+	| CommitAndSignalFailure
+	| SqlError;
 
 export class PageTool extends Context.Service<
 	PageTool,
@@ -57,26 +83,20 @@ export class PageTool extends Context.Service<
 		 * Publish a page for a session's Run. Publishing a page the session
 		 * already has records nothing and returns the first record.
 		 */
-		readonly publish: (input: {
-			readonly sessionId: string;
-			readonly runId: string;
-			/** html_render's arguments, as the agent sent them. */
-			readonly args: unknown;
-			/**
-			 * Asked first in the transaction: false stores nothing and fails
-			 * with PageCallStopped.
-			 */
-			readonly claim?: Effect.Effect<boolean>;
-		}) => Effect.Effect<
-			PagePublished,
-			| PageCallStopped
-			| PageInputInvalid
-			| PageSessionUnavailable
-			| PageLayoutRejected
-			| PageTooLarge
-			| ReadQueryEffectError
-			| CommitAndSignalFailure
-			| SqlError
+		readonly publish: (
+			input: PageCall,
+		) => Effect.Effect<PagePublished, PageCallError | PageLayoutRejected>;
+		/**
+		 * Preview a page for a session's Run: the report and screenshots, light
+		 * then dark, top to bottom. Previewing what the session already previewed
+		 * records nothing and returns the first record.
+		 */
+		readonly preview: (input: PageCall) => Effect.Effect<
+			{
+				readonly previewed: PagePreviewed;
+				readonly screenshots: readonly Uint8Array[];
+			},
+			PageCallError | PageBrowserError | AttachmentMissing
 		>;
 	}
 >()("PageTool") {}

@@ -100,6 +100,7 @@ export function makeTestProviderAdaptersLayer(
 				}),
 				Layer.succeed(PageTool)({
 					publish: () => Effect.die("This fixture publishes no pages"),
+					preview: () => Effect.die("This fixture previews no pages"),
 				}),
 				Layer.effect(
 					CursorAccountResources,

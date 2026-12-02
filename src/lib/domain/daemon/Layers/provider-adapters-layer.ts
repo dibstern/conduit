@@ -102,8 +102,10 @@ export const makeProviderAdaptersLive = (
 			const instances = yield* OpenCodeInstancesTag;
 			const activity = yield* SessionActivityTag;
 			const watcher = yield* PortWatcher;
+			const pageTool = yield* PageTool;
 			const pageTools = makePageToolCalls({
-				publish: (yield* PageTool).publish,
+				publish: pageTool.publish,
+				preview: pageTool.preview,
 				enabled: Ref.get(configRef).pipe(
 					Effect.map((config) => config.pageTools !== false),
 				),

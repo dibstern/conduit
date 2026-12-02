@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Option, Result, Schema } from "effect";
 import { AttachmentSourceSchema } from "../contracts/attachment-ref.js";
-import { PageId } from "../contracts/page.js";
+import { PageId, PreviewId } from "../contracts/page.js";
 import { getProviderDriver } from "../contracts/provider-instance.js";
 import type { ProviderRuntimeEvent } from "../contracts/providers/provider-runtime-event.js";
 import {
@@ -343,6 +343,9 @@ export function translateProviderRuntimeEventToDomain(
 							: {}),
 						...(Schema.is(PageId)(data["pageId"])
 							? { pageId: data["pageId"] }
+							: {}),
+						...(Schema.is(PreviewId)(data["previewId"])
+							? { previewId: data["previewId"] }
 							: {}),
 						...(isRecord(data["metadata"])
 							? { metadata: data["metadata"] }

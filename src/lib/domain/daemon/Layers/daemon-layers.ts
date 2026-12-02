@@ -905,7 +905,23 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			);
 		}),
-	).pipe(Layer.provideMerge(withPortWatcher));
+	).pipe(
+		// html_preview loads pages in the Page Browser, which launches the pinned
+		// browser on its first job (1h0n3.7). Daemon Settings shows and steers its
+		// install (1h0n3.22); tests download at start only from a mirror they serve.
+		Layer.provideMerge(makePageBrowserLive(configDir)),
+		Layer.provideMerge(
+			makePageBrowserInstallLive(
+				configDir,
+				process.env["NODE_ENV"] === "test"
+					? testPageBrowserInstallOptions(
+							process.env["CONDUIT_TEST_PAGE_BROWSER_MIRROR"],
+						)
+					: {},
+			),
+		),
+		Layer.provideMerge(withPortWatcher),
+	);
 	// Runner adapters record account usage readings (Codex), so Usage precedes them,
 	// and answer page tool calls, so the Page Tool does too.
 	const withProviderAdapters = makeProviderAdaptersLive(
@@ -1065,22 +1081,11 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(withDaemonWiring),
 	);
 
-	// Daemon Settings shows and steers the page browser install (1h0n3.22).
-	// Tests download at start only from a mirror they serve.
-	const withPageBrowserInstall = makePageBrowserInstallLive(
-		configDir,
-		process.env["NODE_ENV"] === "test"
-			? testPageBrowserInstallOptions(
-					process.env["CONDUIT_TEST_PAGE_BROWSER_MIRROR"],
-				)
-			: {},
-	).pipe(Layer.provideMerge(withBackground));
-
 	const withWsProjectRouter = ProjectRpcContextsLive.pipe(
 		Layer.provideMerge(
 			Layer.merge(WebSocketProjectRouterLive, DaemonWsRpcHandlersLive),
 		),
-		Layer.provideMerge(withPageBrowserInstall),
+		Layer.provideMerge(withBackground),
 	);
 
 	// Tier 5: Scoped fiber Layers (need registries + config)
@@ -1103,14 +1108,11 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		}),
 	);
 	// The pinned page browser downloads in the background at server start while
-	// page tools are on, and the Page Browser launches it on the first job (1h0n3.7).
-	const withPageBrowser = Layer.merge(
-		makePageBrowserLive(configDir),
-		Layer.effectDiscard(
-			Effect.gen(function* () {
-				yield* (yield* PageBrowserInstall).followSettings;
-			}),
-		),
+	// page tools are on (1h0n3.22).
+	const withPageBrowser = Layer.effectDiscard(
+		Effect.gen(function* () {
+			yield* (yield* PageBrowserInstall).followSettings;
+		}),
 	).pipe(Layer.provideMerge(withWsProjectRouter));
 	const scopedFibers = Layer.mergeAll(
 		DaemonRpcServerLive,

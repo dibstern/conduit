@@ -11,7 +11,8 @@
 // Bytes are sniffed, never trusted by extension.
 //
 // The byte sniffing, SVG root check and viewport unit pattern are ported from
-// t3code (apps/server/src/htmlRender/HtmlRender.ts), MIT License,
+// t3code (apps/server/src/htmlRender/HtmlRender.ts), and the surrogate-safe
+// clip from apps/server/src/htmlRender/headlessChrome.ts, MIT License,
 // Copyright (c) 2026 T3 Tools Inc.
 
 import { createHash } from "node:crypto";
@@ -21,7 +22,12 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Data, Effect, Schema } from "effect";
 import type { JSDOM } from "jsdom";
-import { type PageCheckReport, PageId } from "../contracts/page.js";
+import {
+	type PageAppearance,
+	type PageCheckReport,
+	PageId,
+	PreviewId,
+} from "../contracts/page.js";
 import {
 	PAGE_IMAGE_MAX_BYTES,
 	PAGE_IMAGES_MAX_TOTAL_BYTES,
@@ -69,6 +75,21 @@ export const pageIdOf = (html: string, title: string): PageId =>
 			.digest("hex"),
 	);
 
+const decodePreviewId = Schema.decodeUnknownSync(PreviewId);
+
+/** The preview id: the prepared page at one width and appearance, so a retried preview converges. */
+export const previewIdOf = (
+	html: string,
+	width: number,
+	appearance: PageAppearance,
+): PreviewId =>
+	decodePreviewId(
+		createHash("sha256")
+			.update(`${width}:${appearance}:`)
+			.update(html)
+			.digest("hex"),
+	);
+
 // Comments and strings are matched whole so a url() inside one is skipped; an
 // unterminated one runs to the end, keeping the pattern linear. A quoted url()
 // may have comments before its closing parenthesis. Every run of spaces or
@@ -87,10 +108,14 @@ const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
 const FULL_HEIGHT = /(?:^|;)\s*(height\s*:\s*100(?:\.0*)?%[^;]*)/i;
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
-const clip = (text: string) =>
-	text.length > PAGE_REPORT_MAX_TEXT_CHARS
-		? `${text.slice(0, PAGE_REPORT_MAX_TEXT_CHARS - 1)}…`
-		: text;
+/** A report entry's text, cut to the cap without splitting a surrogate pair. */
+export const clip = (text: string) => {
+	if (text.length <= PAGE_REPORT_MAX_TEXT_CHARS) return text;
+	// Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+	const end = PAGE_REPORT_MAX_TEXT_CHARS - 1;
+	const last = text.charCodeAt(end - 1);
+	return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}…`;
+};
 
 /** Distinct entries in first-seen order, with the rest past the list cap counted. */
 const capped = <T>(entries: readonly T[], key: (entry: T) => string) => {

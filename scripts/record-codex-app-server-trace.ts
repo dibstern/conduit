@@ -26,7 +26,11 @@ import {
 	Stream,
 } from "effect";
 import { PAGE_DESKTOP_COLUMN_PX } from "../src/lib/contracts/page-constants.js";
-import { pageIdOf, preparePage } from "../src/lib/page-tool/prepare-page.js";
+import {
+	pageIdOf,
+	preparePage,
+	previewIdOf,
+} from "../src/lib/page-tool/prepare-page.js";
 import { openAppServerTransport } from "../src/lib/provider/codex/app-server/app-server.js";
 import { connectAppServer } from "../src/lib/provider/codex/app-server/client.js";
 import {
@@ -58,7 +62,10 @@ import type {
 	AppServerTraceHeader,
 	AppServerTraceRow,
 } from "../src/lib/provider/codex/app-server/trace.js";
-import { HTML_RENDER_TOOL } from "../src/lib/provider/codex/codex-page-tools.js";
+import {
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
+} from "../src/lib/provider/codex/codex-page-tools.js";
 import { makeCodexSessionRunner } from "../src/lib/provider/codex/codex-runner-payload.js";
 import { SERVER_MARK_TOOL } from "../src/lib/provider/codex/codex-server-mark.js";
 import { codexSessionConfig } from "../src/lib/provider/codex/codex-session-config.js";
@@ -120,6 +127,7 @@ const scenarios = [
 	"turn-plan",
 	"turn-server-mark",
 	"codex-html-render",
+	"codex-html-preview-render",
 	"turn-mcp-tool",
 	"turn-web-search",
 	"turn-image-view",
@@ -357,6 +365,51 @@ const htmlRenderReply = (params: unknown, cwd: string) =>
 		};
 	});
 
+/** html_preview's arguments: the page html_render then publishes, at the default width and appearances. */
+const htmlPreviewArgs = { html: htmlRenderArgs.html };
+/** A 1x1 PNG standing in for each screenshot: the mock model only checks it arrives as an image. */
+const PREVIEW_PNG =
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/** The daemon's preview reply, with the preview id conduit computes for these arguments. */
+const htmlPreviewReply = (params: unknown, cwd: string) =>
+	Effect.gen(function* () {
+		assert(object(params) && params["tool"] === HTML_PREVIEW_TOOL.name);
+		assert.deepEqual(params["arguments"], htmlPreviewArgs);
+		const prepared = yield* preparePage(htmlPreviewArgs.html, {
+			workingDirectory: cwd,
+			effectiveFolders: [cwd],
+		});
+		const image = {
+			type: "inputImage",
+			imageUrl: `data:image/png;base64,${PREVIEW_PNG}`,
+		};
+		return {
+			contentItems: [
+				{
+					type: "inputText",
+					text: JSON.stringify({
+						previewId: previewIdOf(
+							prepared.html,
+							PAGE_DESKTOP_COLUMN_PX,
+							"both",
+						),
+						appearance: "both",
+						check: {
+							width: PAGE_DESKTOP_COLUMN_PX,
+							missingImages: prepared.missingImages,
+							layoutFindings: prepared.layoutFindings,
+							loads: {},
+						},
+					}),
+				},
+				image,
+				image,
+			],
+			success: true,
+		};
+	});
+
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -531,6 +584,7 @@ function mockEvents(): Record<string, unknown>[] {
 function mockToolEvents(
 	name: string,
 	arguments_: Record<string, unknown> | string,
+	id = "fixture",
 ): Record<string, unknown>[] {
 	const custom = typeof arguments_ === "string";
 	const field = custom ? "input" : "arguments";
@@ -540,8 +594,8 @@ function mockToolEvents(
 		: "response.function_call_arguments";
 	const item = {
 		type: custom ? "custom_tool_call" : "function_call",
-		id: "fc_fixture",
-		call_id: "call_fixture",
+		id: `fc_${id}`,
+		call_id: `call_${id}`,
 		name,
 		[field]: argumentText,
 	};
@@ -678,6 +732,12 @@ function mockResponses(scenario: Scenario) {
 			mockToolEvents(HTML_RENDER_TOOL.name, htmlRenderArgs),
 			mockEvents(),
 		];
+	if (scenario === "codex-html-preview-render")
+		return [
+			mockToolEvents(HTML_PREVIEW_TOOL.name, htmlPreviewArgs, "preview"),
+			mockToolEvents(HTML_RENDER_TOOL.name, htmlRenderArgs, "render"),
+			mockEvents(),
+		];
 	return [
 		"two-turns",
 		"fork-seed",
@@ -798,6 +858,26 @@ async function startMockResponsesServer() {
 					),
 					"Expected tool output before the final mock response",
 				);
+				// The model sees html_preview's screenshots as image input.
+				if (activeScenario === "codex-html-preview-render")
+					assert(
+						body["input"].some(
+							(item) =>
+								object(item) &&
+								item["type"] === "function_call_output" &&
+								item["call_id"] === "call_preview" &&
+								Array.isArray(item["output"]) &&
+								item["output"].some(
+									(content) =>
+										object(content) &&
+										content["type"] === "input_image" &&
+										String(content["image_url"]).startsWith(
+											"data:image/png;base64,",
+										),
+								),
+						),
+						`Expected html_preview's screenshot as image input: ${JSON.stringify(body["input"]).slice(-2000)}`,
+					);
 			}
 			response.writeHead(200, {
 				"content-type": "text/event-stream",
@@ -851,6 +931,7 @@ async function startMockResponsesServer() {
 					"turn-plan",
 					"turn-server-mark",
 					"codex-html-render",
+					"codex-html-preview-render",
 					"mode-full",
 				].includes(scenario) || scenario.startsWith("approval-");
 		},
@@ -942,6 +1023,14 @@ function driveScenario(
 								method === "item/tool/call"
 							)
 								return yield* htmlRenderReply(params, options.cwd);
+							if (
+								scenario === "codex-html-preview-render" &&
+								method === "item/tool/call"
+							)
+								return yield* object(params) &&
+								params["tool"] === HTML_PREVIEW_TOOL.name
+									? htmlPreviewReply(params, options.cwd)
+									: htmlRenderReply(params, options.cwd);
 							return approvalResponse(scenario, method, params);
 						}),
 				}),
@@ -1549,7 +1638,15 @@ function driveScenario(
 									? { dynamicTools: [SERVER_MARK_TOOL] }
 									: scenario === "codex-html-render"
 										? { dynamicTools: [SERVER_MARK_TOOL, HTML_RENDER_TOOL] }
-										: {}),
+										: scenario === "codex-html-preview-render"
+											? {
+													dynamicTools: [
+														SERVER_MARK_TOOL,
+														HTML_RENDER_TOOL,
+														HTML_PREVIEW_TOOL,
+													],
+												}
+											: {}),
 							},
 							ThreadStartResponseSchema,
 						);
@@ -4476,6 +4573,7 @@ async function record(root: string, selected: readonly Scenario[]) {
 			"turn-plan",
 			"turn-server-mark",
 			"codex-html-render",
+			"codex-html-preview-render",
 			"approval-command-once",
 			"approval-command-always",
 			"approval-command-reject",
