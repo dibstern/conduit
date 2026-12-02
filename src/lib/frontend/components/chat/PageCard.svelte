@@ -1,12 +1,16 @@
 <script lang="ts">
 	import { Schema } from "effect";
+	import { tick } from "svelte";
 	import { BUILD_ID } from "../../../build-id.js";
-	import { PageSizeChangedSchema } from "../../../contracts/page.js";
+	import { PAGE_HOST_CONTEXT_CHANGED_METHOD, PageSizeChangedSchema } from "../../../contracts/page.js";
 	import {
 		PAGE_CARD_DEFAULT_HEIGHT_PX,
+		PAGE_FRAME_MAX_HEIGHT_PX,
+		PAGE_INLINE_FADE_HEIGHT_PX,
 		PAGE_INLINE_MAX_HEIGHT_PX,
 	} from "../../../contracts/page-constants.js";
 	import type { PublishedPage } from "../../stores/chat.svelte.js";
+	import { themeState } from "../../stores/theme.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 
@@ -16,17 +20,32 @@
 	const src = $derived(`/p/${encodeURIComponent(project)}/pages/${page.page.attachmentHash}/${BUILD_ID}`);
 
 	let frame = $state<HTMLIFrameElement | null>(null);
+	let strip: HTMLElement;
 	let attempt = $state(0);
+	/** The theme in the frame's URL, set per load: changing the URL would navigate the frame. */
+	let loadTheme = $state(themeState.resolved);
+	/** The page's own height. The frame always matches it, so the page never scrolls inside. */
 	let height = $state(PAGE_CARD_DEFAULT_HEIGHT_PX);
+	let expanded = $state(false);
 	let loaded = $state(false);
 	/** Why the route refused the page; the frame itself cannot tell us. */
 	let failure = $state<string>();
 	const phase = $derived(!page.stored ? "removed" : failure !== undefined ? "failed" : loaded ? "loaded" : "loading");
+	const clipped = $derived(height > PAGE_INLINE_MAX_HEIGHT_PX);
+
+	function postTheme() {
+		frame?.contentWindow?.postMessage({ jsonrpc: "2.0", method: PAGE_HOST_CONTEXT_CHANGED_METHOD, params: { theme: themeState.resolved } }, "*");
+	}
+
+	// Runs again whenever the theme changes or Retry makes a new frame.
+	$effect(postTheme);
 
 	// Only this card's own frame may resize it: any other window can post the same message.
 	function onmessage(event: MessageEvent) {
 		if (frame === null || event.source !== frame.contentWindow || !isSizeChanged(event.data)) return;
-		height = Math.min(event.data.params.height, PAGE_INLINE_MAX_HEIGHT_PX);
+		// The page listens from its first report on; a theme change before that went nowhere.
+		if (!loaded) postTheme();
+		height = Math.min(event.data.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
 		loaded = true;
 	}
 
@@ -49,16 +68,26 @@
 		failure = undefined;
 		loaded = false;
 		height = PAGE_CARD_DEFAULT_HEIGHT_PX;
+		loadTheme = themeState.resolved;
 		attempt++;
+	}
+
+	// The reader is down at the chip; Show less keeps the card's top in view.
+	async function toggle() {
+		expanded = !expanded;
+		if (expanded) return;
+		await tick();
+		strip.scrollIntoView({ block: "nearest" });
 	}
 </script>
 
 <svelte:window {onmessage} />
 
 <!-- A page html_render published. The frame never gets allow-same-origin, so
-     the page cannot reach conduit; only its size comes back. -->
+     the page cannot reach conduit; only its size comes back. A page taller than
+     the inline cap clips with a fade until the reader expands it. -->
 <div class="page-card min-w-0" data-page-card={page.pageId} data-page-state={phase} aria-busy={phase === "loading"}>
-	<div class="mb-[14px] flex h-[32px] min-w-0 items-center gap-[8px] border-b border-border-subtle text-text-secondary">
+	<div bind:this={strip} class="mb-[14px] flex h-[32px] min-w-0 items-center gap-[8px] border-b border-border-subtle text-text-secondary">
 		<span class="shrink-0" aria-hidden="true"><Icon name={phase === "loading" ? "loader-circle" : "app-window"} size={14} class={phase === "loading" ? "motion-safe:animate-spin" : ""} /></span>
 		<span class="min-w-0 flex-1 truncate text-base font-medium">{page.title}</span>
 	</div>
@@ -74,11 +103,11 @@
 			<Button variant="chip" size="phone-card-action" class="shrink-0 font-medium" icon="refresh-cw" iconSize={13} onclick={retry}>Retry</Button>
 		</div>
 	{:else}
-		<div class="relative">
+		<div class="relative overflow-clip" style:max-height={expanded ? undefined : `${PAGE_INLINE_MAX_HEIGHT_PX}px`}>
 			{#key attempt}
 				<iframe
 					bind:this={frame}
-					{src}
+					src="{src}#theme={loadTheme}"
 					title={page.title}
 					sandbox="allow-scripts allow-forms"
 					loading="lazy"
@@ -89,7 +118,14 @@
 			{/key}
 			{#if phase === "loading"}
 				<div class="absolute inset-0 rounded-lg bg-bg-alt motion-safe:animate-pulse" aria-hidden="true"></div>
+			{:else if clipped && !expanded}
+				<div data-page-fade class="pointer-events-none absolute inset-x-0 bottom-0 bg-[linear-gradient(transparent,var(--color-bg))]" style:height="{PAGE_INLINE_FADE_HEIGHT_PX}px" aria-hidden="true"></div>
 			{/if}
 		</div>
+		{#if clipped}
+			<div class="mt-[8px] flex justify-center">
+				<Button variant="chip" size="phone-card-action" class="font-medium" icon={expanded ? "chevron-up" : "chevron-down"} iconSize={13} aria-expanded={expanded} onclick={toggle}>{expanded ? "Show less" : "Show full page"}</Button>
+			</div>
+		{/if}
 	{/if}
 </div>

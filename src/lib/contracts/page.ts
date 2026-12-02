@@ -237,3 +237,11 @@ export const PageSizeChangedSchema = Schema.Struct({
 	method: Schema.Literal(PAGE_SIZE_CHANGED_METHOD),
 	params: Schema.Struct({ height: NonNegative }),
 });
+
+/**
+ * JSON-RPC method a page card posts to its own frame when conduit's theme
+ * changes, with params `{ theme: "light" | "dark" }`. The frame takes it only
+ * from its parent. The theme at load rides in the frame URL's `#theme=` fragment.
+ */
+export const PAGE_HOST_CONTEXT_CHANGED_METHOD =
+	"ui/notifications/host-context-changed";

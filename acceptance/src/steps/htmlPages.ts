@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import {
+	PAGE_HOST_CONTEXT_CHANGED_METHOD,
 	PAGE_SIZE_CHANGED_METHOD,
 	PublishedPageSchema,
 } from "../../../src/lib/contracts/page.js";
 import { PAGE_ROUTE_HEADERS } from "../../../src/lib/contracts/page-constants.js";
 import { wrapPage } from "../../../src/lib/page/wrap-page.js";
-import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
+import {
+	DESKTOP_VIEWPORT,
+	PHONE_VIEWPORT,
+	PINNED_CLOCK_MS,
+} from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { requireRelayControl } from "./shared.js";
 
@@ -45,6 +50,14 @@ const PAGES: Record<
 		html: chart("Cold start traces", 480, [20, 70, 45]),
 		served: "ok",
 	},
+	"Dependency graph": {
+		html: chart("Dependency graph", 1200, [35, 60, 85, 50]),
+		served: "ok",
+	},
+	"Release timeline": {
+		html: chart("Release timeline", 1640, [64, 88, 47, 96, 72, 58, 81]),
+		served: "ok",
+	},
 	"Flaky test history": {
 		html: chart("Flaky test history", 184, [10, 20]),
 		served: "failing",
@@ -71,6 +84,27 @@ const cardOf = (page: Page, title: string) =>
 const frameOf = (page: Page, title: string) =>
 	cardOf(page, title).locator("iframe");
 const titles = (list: string) => list.split(/, | and /);
+const contentOf = async (page: Page, title: string) => {
+	const content = await (
+		await frameOf(page, title).elementHandle()
+	)?.contentFrame();
+	if (!content) throw new Error(`${title} has no frame content`);
+	return content;
+};
+const rootBackground = () =>
+	getComputedStyle(document.documentElement).backgroundColor;
+/** The frame's clip box, fade and expand chip, and the card's title strip. */
+const clipOf = (page: Page, title: string) => {
+	const card = cardOf(page, title);
+	return {
+		box: frameOf(page, title).locator("xpath=.."),
+		fade: card.locator("[data-page-fade]"),
+		chip: card.getByRole("button", { name: /^Show (full page|less)$/ }),
+		strip: card.locator(":scope > div").first(),
+	};
+};
+const heightOf = (box: Locator) =>
+	box.evaluate((element) => element.getBoundingClientRect().height);
 
 export const htmlPagesHandlers: StepHandler[] = [
 	{
@@ -223,8 +257,7 @@ export const htmlPagesHandlers: StepHandler[] = [
 			await expect(frame).toHaveCSS("height", `${match[3]}px`);
 			await expect(frame).toBeVisible();
 			// Its fonts are data URLs, but still load after the frame does.
-			const content = await (await frame.elementHandle())?.contentFrame();
-			if (!content) throw new Error(`${title} has no frame content`);
+			const content = await contentOf(world.page, title);
 			await content.evaluate(() => document.fonts.ready.then(() => undefined));
 		},
 	},
@@ -377,6 +410,156 @@ export const htmlPagesHandlers: StepHandler[] = [
 				},
 				{ method: PAGE_SIZE_CHANGED_METHOD, height: Number(match[2]) },
 			);
+		},
+	},
+	{
+		name: "set a viewport that fits a whole tall turn",
+		match: /^the viewport is a tall (desktop|phone)$/,
+		run: async ({ world, match }) => {
+			// A turn shot cannot reach past the transcript's own scroll box.
+			const { width } =
+				match[1] === "phone" ? PHONE_VIEWPORT : DESKTOP_VIEWPORT;
+			await world.driver.setViewport(world.page, {
+				name: `${width}x2400`,
+				width,
+				height: 2400,
+			});
+		},
+	},
+	{
+		name: "assert a tall card is clipped",
+		match:
+			/^the (.+) card is clipped at (\d+) pixels with a fade and a Show full page chip$/,
+		run: async ({ world, match }) => {
+			const clip = clipOf(world.page, match[1] ?? "");
+			await expect.poll(() => heightOf(clip.box)).toBe(Number(match[2]));
+			await expect(clip.fade).toBeVisible();
+			await expect(clip.chip).toHaveText("Show full page");
+			await expect(clip.chip).toHaveAttribute("aria-expanded", "false");
+		},
+	},
+	{
+		name: "assert a card shows its whole page",
+		match:
+			/^the (.+) card shows all (\d+) pixels (with a Show less chip|with no fade or chip)$/,
+		run: async ({ world, match }) => {
+			const clip = clipOf(world.page, match[1] ?? "");
+			await expect.poll(() => heightOf(clip.box)).toBe(Number(match[2]));
+			await expect(clip.fade).toHaveCount(0);
+			if (match[3] === "with no fade or chip")
+				return expect(clip.chip).toHaveCount(0);
+			await expect(clip.chip).toHaveText("Show less");
+			await expect(clip.chip).toHaveAttribute("aria-expanded", "true");
+		},
+	},
+	{
+		name: "expand or collapse a tall card",
+		match: /^I show (the full|less of the) (.+) page$/,
+		run: async ({ world, match }) => {
+			const clip = clipOf(world.page, match[2] ?? "");
+			if (match[1] === "less of the") {
+				// The reader is down at the chip, well past the card's top.
+				await clip.chip.scrollIntoViewIfNeeded();
+				await expect(clip.strip).not.toBeInViewport();
+			}
+			await clip.chip.click();
+		},
+	},
+	{
+		name: "assert a card's top is in view",
+		match: /^the (.+) card's top is in view$/,
+		run: async ({ world, match }) => {
+			// Scrolling lands on whole pixels, so a fractional layout can clip a sliver.
+			await expect(clipOf(world.page, match[1] ?? "").strip).toBeInViewport({
+				ratio: 0.95,
+			});
+		},
+	},
+	{
+		name: "assert a page never scrolls inside its frame",
+		match: /^the (.+) page never scrolls inside its frame$/,
+		run: async ({ world, match }) => {
+			const title = match[1] ?? "";
+			const page = world.page;
+			const content = await contentOf(page, title);
+			const inside = () =>
+				content.evaluate(() => ({
+					scrollY,
+					overflow: document.documentElement.scrollHeight - innerHeight,
+				}));
+			await content.evaluate(() => scrollTo(0, 10_000));
+			expect(await inside()).toEqual({ scrollY: 0, overflow: 0 });
+			// A wheel over the page scrolls the transcript, not the page.
+			await cardOf(page, title).evaluate((card) =>
+				card.scrollIntoView({ block: "start" }),
+			);
+			const box = await frameOf(page, title).boundingBox();
+			if (!box) throw new Error(`${title} has no frame box`);
+			const transcript = page.locator("#messages");
+			const before = await transcript.evaluate((element) => element.scrollTop);
+			await page.mouse.move(box.x + box.width / 2, box.y + 120);
+			await page.mouse.wheel(0, 300);
+			await expect
+				.poll(() => transcript.evaluate((element) => element.scrollTop))
+				.toBeGreaterThan(before);
+			expect(await inside()).toEqual({ scrollY: 0, overflow: 0 });
+		},
+	},
+	{
+		name: "assert a page's theme",
+		match: /^the (.+) page shows the (light|dark) theme$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.locator("html")).toHaveClass(
+				new RegExp(`\\b${match[2]}-theme\\b`),
+			);
+			const app = await world.page.evaluate(rootBackground);
+			const content = await contentOf(world.page, match[1] ?? "");
+			await expect.poll(() => content.evaluate(rootBackground)).toBe(app);
+		},
+	},
+	{
+		name: "forge a theme change from other frames",
+		match:
+			/^another frame and the page itself post the (.+) page the (light|dark) theme$/,
+		run: async ({ world, match }) => {
+			const title = match[1] ?? "";
+			const content = await contentOf(world.page, title);
+			const forged = {
+				jsonrpc: "2.0",
+				method: PAGE_HOST_CONTEXT_CHANGED_METHOD,
+				params: { theme: match[2] },
+			};
+			// Messages from one source arrive in order, so once both markers
+			// arrive the page has already seen both forgeries.
+			await content.evaluate(() => {
+				let markers = 0;
+				(window as unknown as { forged: Promise<void> }).forged = new Promise(
+					(resolve) => {
+						window.addEventListener("message", (event) => {
+							if (event.data === "forged" && ++markers === 2) resolve();
+						});
+					},
+				);
+			});
+			await content.evaluate((message) => {
+				window.postMessage(message, "*");
+				window.postMessage("forged", "*");
+			}, forged);
+			await frameOf(world.page, title).evaluate((target, message) => {
+				const index = [...document.querySelectorAll("iframe")].indexOf(
+					target as HTMLIFrameElement,
+				);
+				const other = document.createElement("iframe");
+				other.setAttribute("sandbox", "allow-scripts");
+				other.srcdoc = `<script>const page=parent.frames[${index}];page.postMessage(${JSON.stringify(message)},"*");page.postMessage("forged","*");</script>`;
+				document.body.append(other);
+			}, forged);
+			await content.evaluate(
+				() => (window as unknown as { forged: Promise<void> }).forged,
+			);
+			await world.page
+				.locator("body > iframe[srcdoc]")
+				.evaluate((other) => other.remove());
 		},
 	},
 	{

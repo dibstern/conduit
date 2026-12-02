@@ -2,14 +2,19 @@
 // packages/shared/src/htmlRender.ts (MIT License, Copyright (c) 2026 T3 Tools Inc.).
 
 import { readFileSync } from "node:fs";
-import { PAGE_SIZE_CHANGED_METHOD } from "../contracts/page.js";
+import {
+	PAGE_HOST_CONTEXT_CHANGED_METHOD,
+	PAGE_SIZE_CHANGED_METHOD,
+} from "../contracts/page.js";
 
 // Read beside this module, so copy:assets ships these files under dist/src/lib/frontend.
 const frontendFile = (path: string) =>
 	readFileSync(new URL(`../frontend/${path}`, import.meta.url));
 
-// Posts the document height whenever it changes, so the parent can size the frame.
-const BRIDGE_SCRIPT = `(function(){if(window.parent===window)return;var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(PAGE_SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);})();`;
+// Takes the theme from the URL fragment, then, inside a frame, from parent messages; the
+// root attribute it sets overrides the OS appearance. Framed, the page never scrolls: it
+// posts the document height whenever it changes, so the parent can size the frame to fit.
+const BRIDGE_SCRIPT = `(function(){var d=document.documentElement,t=function(v){if(v==="light"||v==="dark")d.setAttribute("data-conduit-theme",v);};t((/[#&]theme=(\\w+)/.exec(location.hash)||[])[1]);if(window.parent===window)return;d.style.overflowY="hidden";window.addEventListener("message",function(e){var m=e.data;if(e.source===window.parent&&m&&m.method===${JSON.stringify(PAGE_HOST_CONTEXT_CHANGED_METHOD)}&&m.params)t(m.params.theme);});var h,o,z=function(){var v=Math.ceil(d.scrollHeight>d.clientHeight?d.scrollHeight:d.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(PAGE_SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(d);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);})();`;
 
 const BASE_CSS =
 	"html{background:var(--color-bg);color:var(--color-text);font-family:var(--font-sans)}body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}";
@@ -45,7 +50,8 @@ function sharedHead(): string {
 	);
 	if (faces.length !== 2)
 		throw new Error("fonts.css has no latin Geist and Geist Mono faces");
-	const style = `${faces.join("")}:root{${dark}}@media (prefers-color-scheme: light){:root{${light}}}${BASE_CSS}`;
+	// :where keeps each rule at :root's specificity, so a page can still override a token.
+	const style = `${faces.join("")}:root{${dark}}:root:where([data-conduit-theme=light]){${light}}@media (prefers-color-scheme: light){:root:where(:not([data-conduit-theme=dark])){${light}}}${BASE_CSS}`;
 	return `<style>${style.replace(/\s+/g, " ")}</style><script>${BRIDGE_SCRIPT}</script>`;
 }
 

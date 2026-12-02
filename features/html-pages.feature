@@ -1,7 +1,7 @@
 Feature: Pages an agent renders show as cards in the chat
 
 Scenario Outline: a rendered page shows as a card between the turn's steps and its reply
-  Given the theme starts as <theme> with the OS in <theme> mode
+  Given the theme starts as <theme> with the OS in <os> mode
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And I open a composer session
@@ -16,11 +16,83 @@ Scenario Outline: a rendered page shows as a card between the turn's steps and i
   Then the last-turn region visually matches html-page-card-<viewport>-<theme> at <threshold> percent
 
 Examples:
+  | viewport | theme | os    | threshold |
+  | desktop  | light | dark  | 99        |
+  | desktop  | dark  | light | 99        |
+  | phone    | light | dark  | 99        |
+  | phone    | dark  | light | 99        |
+
+Scenario Outline: a card follows a theme change while it shows
+  Given the theme starts as system with the OS in <from> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Build times by package and replied
+  Then the Build times by package card loads and is 184 pixels tall
+  And the Build times by package page shows the <from> theme
+  When the OS switches to <to> mode
+  Then the app shows the <to> theme
+  And the Build times by package page shows the <to> theme
+  When I open the turn's steps
+  And the pointer rests outside the transcript
+  Then the last-turn region visually matches html-page-card-<viewport>-<to> at <threshold> percent
+
+Examples:
+  | viewport | from  | to    | threshold |
+  | desktop  | light | dark  | 99        |
+  | desktop  | dark  | light | 99        |
+  | phone    | light | dark  | 99        |
+  | phone    | dark  | light | 99        |
+
+Scenario Outline: a tall page clips with a fade, then shows whole with Show less
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a tall <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Release timeline and replied
+  Then the Release timeline card loads and is 1640 pixels tall
+  And the Release timeline card is clipped at 1200 pixels with a fade and a Show full page chip
+  When the pointer rests outside the transcript
+  Then the last-turn region visually matches html-page-tall-<viewport>-<theme> at <threshold> percent
+  When I show the full Release timeline page
+  Then the Release timeline card shows all 1640 pixels with a Show less chip
+  When the pointer rests outside the transcript
+  Then the last-turn region visually matches html-page-tall-expanded-<viewport>-<theme> at <threshold> percent
+
+Examples:
   | viewport | theme | threshold |
   | desktop  | light | 99        |
   | desktop  | dark  | 99        |
   | phone    | light | 99        |
   | phone    | dark  | 99        |
+
+Scenario Outline: a tall page never scrolls inside its frame, and Show less returns to its top
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  When the transcript has a turn that rendered Release timeline and replied
+  Then the Release timeline card loads and is 1640 pixels tall
+  And the Release timeline card is clipped at 1200 pixels with a fade and a Show full page chip
+  And the Release timeline page never scrolls inside its frame
+  When I show the full Release timeline page
+  Then the Release timeline card shows all 1640 pixels with a Show less chip
+  And the Release timeline page never scrolls inside its frame
+  When I show less of the Release timeline page
+  Then the Release timeline card is clipped at 1200 pixels with a fade and a Show full page chip
+  And the Release timeline card's top is in view
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
+Scenario: a page as tall as the cap shows whole, with no fade or chip
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Dependency graph and replied
+  Then the Dependency graph card loads and is 1200 pixels tall
+  And the Dependency graph card shows all 1200 pixels with no fade or chip
 
 Scenario: several pages show in tool call order, each page once
   Given the conduit app is served with the connected mockup
@@ -80,3 +152,5 @@ Scenario: a size change posted by another frame leaves the card's height alone
   Then the Build times by package card loads and is 184 pixels tall
   When the chat itself and another frame post the Build times by package card a 999 pixel size change
   Then the Build times by package card is still 184 pixels tall
+  When another frame and the page itself post the Build times by package page the light theme
+  Then the Build times by package page shows the dark theme

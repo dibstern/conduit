@@ -33,6 +33,15 @@ export const PAGE_MEASUREMENT_WIDTHS_PX = [
 ] as const;
 /** A card taller than this clips with a fade and an expand control. */
 export const PAGE_INLINE_MAX_HEIGHT_PX = 1200;
+/** How far up from a clipped card's bottom edge the page fades into the chat. */
+export const PAGE_INLINE_FADE_HEIGHT_PX = 120;
+/**
+ * The tallest a frame grows, expanded or not. A page reports its own height,
+ * so this keeps an absurd report from stretching the transcript past what a
+ * browser lays out. 512,000 characters of plain text run about this tall in
+ * the desktop column.
+ */
+export const PAGE_FRAME_MAX_HEIGHT_PX = 100_000;
 /**
  * A page card's height until its page reports its own. Stands in until cards
  * start at the published page's measured height.
