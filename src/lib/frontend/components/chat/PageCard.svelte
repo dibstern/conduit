@@ -32,15 +32,16 @@
 
 	// A frame loads an error response like any page. A page that loaded has
 	// already reported its size; otherwise ask the route what it answered.
+	// A size report that lands while we ask settles it: the page loaded.
 	async function onload() {
 		if (loaded) return;
 		try {
 			const response = await fetch(src);
 			void response.body?.cancel();
 			if (response.ok) loaded = true;
-			else failure = `Conduit answered ${response.status} for it.`;
+			else if (!loaded) failure = `Conduit answered ${response.status} for it.`;
 		} catch {
-			failure = "Conduit didn’t answer.";
+			if (!loaded) failure = "Conduit didn’t answer.";
 		}
 	}
 
