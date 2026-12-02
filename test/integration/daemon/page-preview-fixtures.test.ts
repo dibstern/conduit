@@ -559,28 +559,35 @@ context.fillStyle = "#1d4ed8";
 	{
 		name: "empty-svg",
 		about:
-			"An SVG with nothing in it, one with only empty groups and an icon whose sprite is missing draw nothing",
+			"An SVG with nothing in it, one with only empty groups, an icon whose sprite is missing, and shapes with no paint, hidden or fully transparent draw nothing",
 		html: `<h1>Topology</h1>
 <svg id="topology" width="400" height="160"></svg>
 <svg class="legend" width="200" height="40"><g><g></g></g></svg>
-<svg class="icon" width="24" height="24"><use href="#missing-icon"/></svg>`,
+<svg class="icon" width="24" height="24"><use href="#missing-icon"/></svg>
+<svg class="outline" width="80" height="80"><rect width="80" height="80" fill="none"/></svg>
+<svg class="ghost" width="80" height="80"><circle cx="40" cy="40" r="30" fill="#1d4ed8" visibility="hidden"/></svg>
+<svg class="faded" width="80" height="80"><g opacity="0"><rect width="80" height="80" fill="#1d4ed8"/></g></svg>`,
 		appearance: "light",
 		expect: ({ check }) => {
 			expect(check.loads.light?.emptySvgs.entries).toEqual([
 				{ selector: "#topology" },
 				{ selector: ".legend" },
 				{ selector: ".icon" },
+				{ selector: ".outline" },
+				{ selector: ".ghost" },
+				{ selector: ".faded" },
 			]);
 		},
 	},
 	{
 		name: "drawn-svg",
 		about:
-			"Shapes, a horizontal rule, text only, an icon drawn from a sprite, and hidden or zero-size definitions are not empty",
+			"Shapes, a stroked outline with no fill, a horizontal rule, text only, an icon drawn from a sprite, and hidden or zero-size definitions are not empty",
 		html: `<svg style="display: none"><symbol id="dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#1d4ed8"/></symbol></svg>
 <svg width="0" height="0" style="position: absolute"><defs><linearGradient id="fade"><stop offset="0" stop-color="#1d4ed8"/></linearGradient></defs></svg>
 <h1>Throughput</h1>
 <svg id="chart" width="400" height="120"><rect x="10" y="10" width="80" height="100" fill="url(#fade)"/><path d="M100 110 L200 20 L300 80" stroke="#111" fill="none"/></svg>
+<svg class="frame" width="80" height="80"><rect x="1" y="1" width="78" height="78" fill="none" stroke="#111"/></svg>
 <svg class="rule" width="400" height="8"><line x1="0" y1="4" x2="400" y2="4" stroke="#111"/></svg>
 <svg class="caption" width="200" height="32"><text x="0" y="22" fill="#111">Requests per second</text></svg>
 <svg class="icon" width="24" height="24"><use href="#dot"/></svg>`,

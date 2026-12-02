@@ -80,11 +80,41 @@ export function checkDrawing(maxEntries: number) {
 		}
 	};
 
-	/** Nothing with any extent inside it: no shape, text or image, or only empty groups. */
+	/**
+	 * Something visible with extent outside definitions: an image, a resolved
+	 * <use>, or a shape or text with a stroke, or a fill over some area.
+	 */
+	const paints = (element: SVGGraphicsElement) => {
+		if (
+			element.closest("defs, symbol, clipPath, mask, marker, pattern") !==
+				null ||
+			!element.checkVisibility({
+				opacityProperty: true,
+				visibilityProperty: true,
+			})
+		)
+			return false;
+		const { width, height } = element.getBBox();
+		if (width === 0 && height === 0) return false;
+		if (["image", "use", "foreignObject"].includes(element.localName))
+			return true;
+		const { fill, stroke } = getComputedStyle(element);
+		return (
+			stroke !== "none" ||
+			(fill !== "none" &&
+				element.localName !== "line" &&
+				width > 0 &&
+				height > 0)
+		);
+	};
+	/** Nothing inside it paints: no elements, only empty groups, or only geometry that is hidden or has no paint. */
 	const empty = (svg: SVGSVGElement) => {
 		try {
-			const { width, height } = svg.getBBox();
-			return width === 0 && height === 0;
+			return ![
+				...svg.querySelectorAll<SVGGraphicsElement>(
+					"path, rect, circle, ellipse, line, polyline, polygon, text, image, use, foreignObject",
+				),
+			].some(paints);
 		} catch {
 			return false;
 		}
