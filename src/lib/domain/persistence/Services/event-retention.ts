@@ -30,6 +30,7 @@ export class EventRetentionTag extends Context.Service<
 // Separate branches preserve the partial expression indexes' exact predicates.
 // json_valid keeps malformed rows out of the indexes (json_extract would throw on
 // them); replay cannot read such a row as naming S, so it cannot hold S either.
+// A fork may live in another project, so a forkedFrom hold counts in every project.
 export const EVENT_RETENTION_HOLD_SQL = `
 	SELECT session_id AS holder_session_id, MAX(sequence) AS bound FROM (
 		SELECT session_id, sequence FROM events
@@ -37,7 +38,7 @@ export const EVENT_RETENTION_HOLD_SQL = `
 			AND json_valid(data) AND json_extract(data, '$.parentId') = ? AND session_id <> ?
 		UNION ALL
 		SELECT session_id, sequence FROM events
-		WHERE project_id = ? AND type = 'session.created'
+		WHERE type = 'session.created'
 			AND json_valid(data) AND json_extract(data, '$.forkedFrom') = ? AND session_id <> ?
 	) GROUP BY session_id ORDER BY session_id`;
 
@@ -64,7 +65,7 @@ export const makeEventRetention = Effect.gen(function* () {
 	const holders = (sessionId: string) =>
 		sql.unsafe<{ holder_session_id: string; bound: number }>(
 			EVENT_RETENTION_HOLD_SQL,
-			[projectId, sessionId, sessionId, projectId, sessionId, sessionId],
+			[projectId, sessionId, sessionId, sessionId, sessionId],
 		);
 
 	const drain = Effect.fn("EventRetention.drain")(function* () {

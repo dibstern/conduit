@@ -1998,6 +1998,13 @@ export const effectMigrationEntries = {
 		"CREATE INDEX IF NOT EXISTS idx_messages_user_created ON messages (session_id, created_at) WHERE role = 'user'",
 	),
 	"0099_pages": executeSqlStatements(readMigrationSql(PAGES_MIGRATION)),
+	// A fork into another project holds its Source too (ADR-0013), so retention
+	// looks forks up by forkedFrom alone.
+	"0100_events_forked_from_any_project": executeSqlStatements(`
+		DROP INDEX IF EXISTS idx_events_lineage_forked_from;
+		CREATE INDEX idx_events_lineage_forked_from
+		ON events (json_extract(data, '$.forkedFrom'))
+		WHERE type = 'session.created' AND json_valid(data);`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -115,7 +115,8 @@ const indexChecks = (holds: readonly Hold[], lookupSql: string) =>
 			}
 			const plan = yield* sql.unsafe<{ detail: string }>(
 				`EXPLAIN QUERY PLAN ${query}`,
-				["project", "source", "source"],
+				// Branches differ in whether they bind the project.
+				Array.from(query.matchAll(/\?/g), () => "source"),
 			);
 			const details = plan.map(({ detail }) => detail).join("\n");
 			if (

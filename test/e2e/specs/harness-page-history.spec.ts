@@ -5,12 +5,14 @@
 //
 // Failure cases, each checked below:
 // F1 a page call in flight when the daemon dies leaves a stored blob, event or pages row;
-// F2 a fork cut before the call shows its card, or one cut after it does not;
+// F2 a fork cut before the call shows its card, or one cut after it, in this project or another,
+//    does not;
 // F3 a rewind past the call keeps its card, or undoing it does not bring the card back;
 // F4 a reload, restart or projection rebuild loses a card, or the rebuild disagrees with live;
 // F5 deleting the Source loses a surviving fork's card or bytes, the sweep removes its blob, or a
 //    replay of what retention left disagrees with live;
-// F6 once no session names the page, retention keeps its event or the sweep keeps its blob.
+// F6 the sweep removes the blob while only a fork in another project still names the page;
+// F7 once no session names the page, retention keeps its event or the sweep keeps its blob.
 //
 //   pnpm build && CONDUIT_TEST_DIST=dist pnpm exec playwright test \
 //     --config test/e2e/playwright-harness.config.ts --project=desktop harness-page-history
@@ -35,6 +37,8 @@ import { AppPage } from "../page-objects/app.page.js";
 const ARTIFACTS = resolve("test-results/page-history");
 const TIMEOUT = 90_000;
 const PROMPT = "Say hello";
+/** The project a fork moves into. */
+const OTHER = "project-b";
 const HEADING = "<h2>Release checklist</h2>";
 const LOST =
 	"Conduit lost its connection while publishing this page. Call html_render again with the same page; a page already published shows once.";
@@ -197,13 +201,13 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		return path;
 	};
 	/** The bytes the route serves for the card's frame, which must be the published page. */
-	const served = async () => {
+	const served = async (slug = "process-test") => {
 		const src = await page
 			.locator(`[data-page-card="${report.pageId}"] iframe`)
 			.getAttribute("src");
 		if (!src) throw new Error("Card frame has no src");
 		report.pageUrl ||= src;
-		expect(src).toBe(report.pageUrl);
+		expect(src).toBe(report.pageUrl.replace("/p/process-test/", `/p/${slug}/`));
 		const response = await fetch(new URL(src, harness.baseUrl));
 		const body = await response.text();
 		expect(response.status).toBe(200);
@@ -217,9 +221,10 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 	const view = async (step: string, label: string, card: boolean) => {
 		const sessionId = report.sessions[label];
 		if (!sessionId) throw new Error(`No session ${label}`);
-		await app.goto(`${harness.baseUrl}/s/${sessionId}?p=process-test`);
+		const slug = label === "across" ? OTHER : "process-test";
+		await app.goto(`${harness.baseUrl}/s/${sessionId}?p=${slug}`);
 		// A fork folds its inherited turns, cards included, under the prior conversation.
-		if (label === "before" || label === "after") {
+		if (["before", "after", "across"].includes(label)) {
 			const fold = page.locator(".fork-context-toggle");
 			if ((await fold.getAttribute("aria-expanded")) === "false")
 				await fold.click();
@@ -232,7 +237,7 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			label,
 			sessionId,
 			card,
-			route: card ? await served() : undefined,
+			route: card ? await served(slug) : undefined,
 			screenshot: await shot(`${step}-${label}`),
 		};
 	};
@@ -345,10 +350,23 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 			).sessionId;
 		report.sessions["before"] = await fork(userId);
 		report.sessions["after"] = await fork(lastId);
+		// A fork into another project cuts at the last settled turn, after the call.
+		const otherDir = join(harness.root, OTHER);
+		mkdirSync(otherDir, { recursive: true });
+		await harness.requestRpc({ _tag: "SaveProject", folders: [otherDir] });
+		const moved = await harness.requestRpc({
+			_tag: "ForkSession",
+			originId: control.originId,
+			sessionId: source,
+			targetProjectSlug: OTHER,
+		});
+		expect(moved.projectSlug).toBe(OTHER);
+		report.sessions["across"] = moved.sessionId;
 		await record("forked", [
 			["source", true],
 			["before", false],
 			["after", true],
+			["across", true],
 		]);
 
 		// F3: the open view follows the head away from the call and back.
@@ -424,16 +442,18 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 				["source", true],
 				["before", false],
 				["after", true],
+				["across", true],
 				["dropped", false],
 			],
 			{ parity },
 		);
 		expect(read(store).pages).toEqual(live.pages);
 
-		// F5: the Source goes; its fork holds the page event, so the sweep keeps the blob.
+		// F5: the Source goes; its forks hold the page event, so the sweep keeps the blob.
 		const after = report.sessions["after"];
 		const before = report.sessions["before"];
-		if (!after || !before) throw new Error("Missing forks");
+		const across = report.sessions["across"];
+		if (!after || !before || !across) throw new Error("Missing forks");
 		const forked = new DatabaseSync(store, { readOnly: true, timeout: 5_000 });
 		const bound = (
 			forked
@@ -452,25 +472,57 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		expect(sourceDeleted.published.map(({ sessionId }) => sessionId)).toEqual([
 			source,
 		]);
-		expect(sourceDeleted.pages.map(({ sessionId }) => sessionId)).toEqual([
-			after,
-		]);
+		expect(
+			sourceDeleted.pages.map(({ sessionId }) => sessionId).sort(),
+		).toEqual([after, across].sort());
 		await record("source-deleted", [
 			["after", true],
 			["before", false],
+			["across", true],
 		]);
 		await harness.terminate();
 		const forkParity = await checkParity();
 		({ control } = await boot());
 		expect(read(store).blobs).toContain(pageHash);
-		await record("swept-with-fork", [["after", true]], { parity: forkParity });
+		await record(
+			"swept-with-fork",
+			[
+				["after", true],
+				["across", true],
+			],
+			{ parity: forkParity },
+		);
 
-		// F6: with every session that names the page gone, retention and the sweep remove it.
+		// F6: only the fork in another project still holds the Source's page event.
 		for (const id of [after, before, dropped]) await control.deleteSession(id);
 		await expect
-			.poll(() => drainable(store, [source, after, before, dropped]), {
-				timeout: TIMEOUT,
-			})
+			.poll(
+				() =>
+					drainable(store, [after, before, dropped]) +
+					drainable(store, [source], bound),
+				{ timeout: TIMEOUT },
+			)
+			.toBe(0);
+		await harness.terminate();
+		await boot();
+		expect(read(store).published.map(({ sessionId }) => sessionId)).toEqual([
+			source,
+		]);
+		expect(read(store).blobs).toContain(pageHash);
+		await record("swept-with-fork-elsewhere", [["across", true]]);
+
+		// F7: with every session that names the page gone, retention and the sweep remove it.
+		// The other project drains after this one, so the Source goes on the next start.
+		await (await harness.connect(undefined, undefined, OTHER)).deleteSession(
+			across,
+		);
+		await expect
+			.poll(() => drainable(store, [across]), { timeout: TIMEOUT })
+			.toBe(0);
+		await harness.terminate();
+		await boot();
+		await expect
+			.poll(() => drainable(store, [source]), { timeout: TIMEOUT })
 			.toBe(0);
 		await harness.terminate();
 		await boot();
@@ -478,12 +530,17 @@ test("a page card follows its tool call through forks, rewinds, restarts, rebuil
 		expect(swept.published).toEqual([]);
 		expect(swept.pages).toEqual([]);
 		expect(swept.blobs).not.toContain(pageHash);
-		const gone = await fetch(new URL(report.pageUrl, harness.baseUrl));
-		expect(gone.status).toBe(404);
+		const routes = [];
+		for (const slug of ["process-test", OTHER]) {
+			const url = report.pageUrl.replace("/p/process-test/", `/p/${slug}/`);
+			const gone = await fetch(new URL(url, harness.baseUrl));
+			expect(gone.status, url).toBe(404);
+			routes.push({ url, status: gone.status });
+		}
 		await app.goto(`${harness.baseUrl}/?p=process-test`);
 		steps.push({
 			step: "swept",
-			route: { status: gone.status },
+			routes,
 			screenshot: await shot("swept"),
 			store: swept,
 		});

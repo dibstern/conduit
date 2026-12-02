@@ -150,6 +150,7 @@ describe("Bound project provenance", () => {
 			"0097_provider_run_legacy_claim",
 			"0098_messages_user_created",
 			"0099_pages",
+			"0100_events_forked_from_any_project",
 		]);
 	});
 

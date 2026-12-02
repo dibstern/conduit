@@ -620,6 +620,7 @@ describe("Claude turn economics through SQLite persistence", () => {
 					[97, "provider_run_legacy_claim"],
 					[98, "messages_user_created"],
 					[99, "pages"],
+					[100, "events_forked_from_any_project"],
 				]);
 				expect(yield* makeEffectSqlMigrator()).toEqual([]);
 			}),

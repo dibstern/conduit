@@ -35,7 +35,9 @@ sequence bounds the Source prefix that drain must keep. A held middle fork
 keeps its own creation event, which holds the original Source in turn. Deleting
 the holding event releases its hold in the same statement. Drain repeats passes
 until no more events can be freed, preserving chains without a separate holds
-register or recursive lookup.
+register or recursive lookup. A fork into another project holds its Source the
+same way. Its project drains separately, so once its own events go, the Source
+is freed by the next drain.
 
 **A session's own `session.deleted` is the only proof of death.** Drain never
 deletes that marker. Delete commits a marker for every removed descendant in
