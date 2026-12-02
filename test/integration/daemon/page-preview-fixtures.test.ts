@@ -362,7 +362,7 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 	{
 		name: "contrast-passes",
 		about:
-			"Text just over its threshold, on a translucent chip or an SVG shape, or on a gradient or filtered shape it cannot measure, reports no contrast",
+			"Text just over its threshold, on a translucent chip or an SVG shape, or on a gradient, filtered shape or faded group of shapes it cannot measure, reports no contrast",
 		html: `<style>
 .muted { color: #757575 }
 .big { font-size: 24px; color: #949494 }
@@ -376,7 +376,8 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 <div class="hero">On a gradient, which is not one colour</div>
 <div class="panel"><span class="chip">On a translucent chip</span></div>
 <svg class="badge" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#1d4ed8"/><text x="12" y="26" font-size="16" fill="#fff">Healthy</text></svg>
-<svg class="darkened" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#fff" style="filter: brightness(0)"/><text x="12" y="26" font-size="16" fill="#fff">On a filtered shape</text></svg>`,
+<svg class="darkened" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#fff" style="filter: brightness(0)"/><text x="12" y="26" font-size="16" fill="#fff">On a filtered shape</text></svg>
+<svg class="layered" viewBox="0 0 200 40" width="200" height="40"><g opacity="0.5"><rect width="200" height="40" fill="#000"/><rect width="200" height="40" fill="#fff"/></g><text x="12" y="26" font-size="16" fill="#707070">Over a faded group</text></svg>`,
 		appearance: "light",
 		expect: expectNoProblems,
 	},

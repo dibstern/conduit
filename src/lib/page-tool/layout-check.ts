@@ -207,11 +207,13 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 	/**
 	 * The fills of the shapes drawn under SVG text, bottom first. Only a shape
 	 * covering all of the text is one colour behind it, so one covering part of
-	 * it, painted with a gradient, pattern or image, or drawn through a filter
-	 * or blend mode, leaves it unresolved.
+	 * it, painted with a gradient, pattern or image, drawn through a filter or
+	 * blend mode, or sharing a translucent group with another, leaves it
+	 * unresolved.
 	 */
 	const shapesUnder = (element: SVGElement, box: DOMRect) => {
 		const fills: Rgba[] = [];
+		const fadedGroups = new Set<Element>();
 		const shapes =
 			element.ownerSVGElement?.querySelectorAll(
 				"rect, circle, ellipse, polygon, path, image, use, foreignObject",
@@ -262,7 +264,14 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 				const effects = style(node);
 				if (effects.filter !== "none" || effects.mixBlendMode !== "normal")
 					return undefined;
-				alpha *= Number.parseFloat(effects.opacity);
+				const opacity = Number.parseFloat(effects.opacity);
+				// A translucent group fades its shapes once, after drawing them
+				// together, so it can stand in for one shape's opacity only.
+				if (opacity < 1 && node !== shape) {
+					if (fadedGroups.has(node)) return undefined;
+					fadedGroups.add(node);
+				}
+				alpha *= opacity;
 			}
 			fills.push(faded(rgba(fill), alpha));
 		}
