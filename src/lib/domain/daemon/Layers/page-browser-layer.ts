@@ -92,7 +92,7 @@ const LaunchRecord = Schema.fromJsonString(
 	Schema.Struct({
 		browser: ProcessMember,
 		group: Schema.optionalKey(Schema.Number),
-		owner: Schema.optionalKey(ProcessMember),
+		owner: ProcessMember,
 	}),
 );
 type LaunchRecord = typeof LaunchRecord.Type;
@@ -135,7 +135,9 @@ const switchRefusal = (
 ): string | undefined => {
 	if (argv === undefined)
 		return "The page browser's command line could not be read, so its sandbox and proxy could not be confirmed.";
-	const off = argv.find((arg) => SANDBOX_OFF.test(arg));
+	// Chromium also takes single-dash switches, and the last copy of a switch wins.
+	const switches = argv.map((arg) => arg.replace(/^-(?=[^-])/, "--"));
+	const off = switches.find((arg) => SANDBOX_OFF.test(arg));
 	if (off !== undefined)
 		return `The page browser started with its process sandbox turned off (${off}), so it was stopped.`;
 	// Exactly these: without the bypass rule Chromium sends loopback direct.
@@ -143,7 +145,7 @@ const switchRefusal = (
 		`--proxy-server=socks5://127.0.0.1:${proxyPort}`,
 		"--proxy-bypass-list=<-loopback>",
 	];
-	const proxying = argv.filter((arg) => /^--(no-)?proxy/.test(arg));
+	const proxying = switches.filter((arg) => /^--(no-)?proxy/.test(arg));
 	return required.every((arg) => proxying.includes(arg)) &&
 		proxying.every((arg) => required.includes(arg))
 		? undefined
@@ -194,7 +196,6 @@ export const makePageBrowserLive = (
 			const log = createLogger("page-browser");
 			const table = makeProductionProcessTable((text) => log.warn(text));
 			const records = join(configDir, "page-browser", "processes");
-			const self = member(table, process.pid);
 
 			const kill = (record: LaunchRecord) =>
 				table.signal(
@@ -217,11 +218,8 @@ export const makePageBrowserLive = (
 						continue;
 					}
 					const { browser, owner } = record.value;
-					const seen = table.identify([browser.pid, owner?.pid ?? 0]);
-					const ownerState =
-						owner === undefined
-							? "gone"
-							: sameProcess(owner, seen.get(owner.pid));
+					const seen = table.identify([browser.pid, owner.pid]);
+					const ownerState = sameProcess(owner, seen.get(owner.pid));
 					const browserState = sameProcess(browser, seen.get(browser.pid));
 					if (ownerState !== "gone" || browserState === "unknown") continue;
 					const outcome =
@@ -257,9 +255,11 @@ export const makePageBrowserLive = (
 						return processInfo.find((entry) => entry.type === "browser")?.id;
 					}).pipe(Effect.orElseSucceed(() => undefined));
 					const running = pid === undefined ? undefined : member(table, pid);
-					if (pid === undefined || running === undefined)
+					// Without both, the next daemon could not tell this browser from an orphan.
+					const owner = member(table, process.pid);
+					if (pid === undefined || running === undefined || owner === undefined)
 						return yield* unavailable(
-							"The page browser's process could not be identified, so it was stopped.",
+							"The page browser's or the daemon's process could not be identified, so the browser was stopped.",
 						);
 					const refusal = switchRefusal(table.argv(pid), proxyPort);
 					if (refusal !== undefined) return yield* unavailable(refusal);
@@ -282,7 +282,7 @@ export const makePageBrowserLive = (
 						...(seen?.state === "running" && seen.pgid !== undefined
 							? { group: seen.pgid }
 							: {}),
-						...(self === undefined ? {} : { owner: self }),
+						owner,
 					};
 				}).pipe(
 					Effect.timeoutOption(PAGE_BROWSER_LAUNCH_TIMEOUT_MS),

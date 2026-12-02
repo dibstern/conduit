@@ -43,6 +43,7 @@ import {
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { PageBrowser } from "../../../src/lib/domain/daemon/Services/page-browser.js";
 import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
+import { ProcessMember } from "../../../src/lib/provider/runner/process-identity.js";
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
 
 const REPORTS = join(process.cwd(), "test-results", "1h0n3-7-page-browser");
@@ -145,7 +146,7 @@ const LaunchRecord = Schema.fromJsonString(
 	Schema.Struct({
 		browser: Schema.Struct({ pid: Schema.Number }),
 		group: Schema.optionalKey(Schema.Number),
-		owner: Schema.optionalKey(Schema.Struct({ pid: Schema.Number })),
+		owner: Schema.Struct({ pid: Schema.Number }),
 	}),
 );
 
@@ -807,7 +808,7 @@ describe("page browser", () => {
 				const recordOf = (daemon: number) =>
 					recordsOf(configDir).pipe(
 						Effect.map((records) => {
-							const record = records.find((each) => each.owner?.pid === daemon);
+							const record = records.find((each) => each.owner.pid === daemon);
 							if (record === undefined)
 								throw new Error(`no launch record for daemon ${daemon}`);
 							return record;
@@ -845,7 +846,11 @@ describe("page browser", () => {
 				const aBrowserStateAfterKill = processState(recordA.browser.pid);
 				const aGroupBefore = groupMembers(recordA.group ?? -1);
 
-				// A record naming the unrelated browser's process id with another start.
+				// A record naming the unrelated browser's process id with another start,
+				// owned by daemon A, which is gone.
+				const { owner } = Schema.decodeUnknownSync(
+					Schema.fromJsonString(Schema.Struct({ owner: ProcessMember })),
+				)(readFileSync(join(recordsDir(configDir), recordA.name), "utf8"));
 				const table = makeProductionProcessTable(() => {});
 				const seen = table.identify([unrelatedPid]).get(unrelatedPid);
 				if (seen?.state !== "running")
@@ -864,6 +869,7 @@ describe("page browser", () => {
 								? {}
 								: { startKey: `${seen.startKey.split(":", 1)[0]}:0` }),
 						},
+						owner,
 					}),
 				);
 				const recordsBeforeRestart = (yield* recordsOf(configDir)).map(
@@ -898,7 +904,7 @@ describe("page browser", () => {
 					aGroupAfterRestart: groupMembers(recordA.group ?? -1),
 					recordsAfterRestart: recordsAfterRestart.map(({ name, owner }) => ({
 						name,
-						owner: owner?.pid ?? null,
+						owner: owner.pid,
 					})),
 					unrelatedAlive: alive(unrelatedPid),
 					unrelatedConnected: unrelated.isConnected(),
@@ -911,7 +917,7 @@ describe("page browser", () => {
 				expect(recordsBeforeRestart).toHaveLength(3);
 				expect(alive(recordA.browser.pid)).toBe(false);
 				expect(groupMembers(recordA.group ?? -1)).toEqual([]);
-				expect(recordsAfterRestart.map(({ owner }) => owner?.pid)).toEqual([
+				expect(recordsAfterRestart.map(({ owner }) => owner.pid)).toEqual([
 					c.pid,
 				]);
 				expect(alive(unrelatedPid)).toBe(true);
@@ -957,6 +963,11 @@ describe("page browser", () => {
 						"no-sandbox",
 						`exec '${executable}' "$@" --no-sandbox`,
 					),
+					// Chromium takes single-dash switches too.
+					"sandbox turned off by a single-dash switch": wrapper(
+						"dash-no-sandbox",
+						`exec '${executable}' "$@" -no-sandbox`,
+					),
 					"proxy switch dropped by the binary": wrapper(
 						"no-proxy",
 						`for arg; do shift; case "$arg" in --proxy-server=*) ;; *) set -- "$@" "$arg" ;; esac; done\nexec '${executable}' "$@"`,
@@ -999,6 +1010,9 @@ describe("page browser", () => {
 						/^Chromium's process sandbox could not start on this machine/,
 					);
 				expect(reasons["sandbox turned off by the binary"]).toMatch(
+					/process sandbox turned off \(--no-sandbox\)/,
+				);
+				expect(reasons["sandbox turned off by a single-dash switch"]).toMatch(
 					/process sandbox turned off \(--no-sandbox\)/,
 				);
 				expect(reasons["proxy switch dropped by the binary"]).toMatch(
