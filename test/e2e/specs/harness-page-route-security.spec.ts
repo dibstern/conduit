@@ -160,7 +160,8 @@ function probePage(run: "route" | "control", bases: Bases): string {
 </script></body></html>`;
 }
 
-const BENIGN = `<!doctype html><html><head><title>Quarterly summary</title></head><body>
+// The attribute holds a `<head>` the wrap must not inject into.
+const BENIGN = `<!doctype html><html lang="en" data-note='<head>'><head><title>Quarterly summary</title></head><body>
 <main style="padding:16px"><h1>Quarterly summary</h1>
 <p>The quick brown fox jumps over the lazy dog.</p>
 <p><code>const page = wrapPage(html);</code></p>

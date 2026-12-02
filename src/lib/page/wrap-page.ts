@@ -94,9 +94,15 @@ export function wrapPage(html: string): string {
 			: '<meta name="viewport" content="width=device-width, initial-scale=1">',
 		head,
 	].join("");
+	// Blank quoted attribute values too, so a `<head>` inside one is not taken for the tag.
+	const tags = scan.replace(
+		/<[a-z][^\s/>]*(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/gi,
+		(tag) =>
+			tag.replace(/"[^"]*"|'[^']*'/g, (value) => " ".repeat(value.length)),
+	);
 	const open =
-		/<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan) ??
-		/<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan) ??
+		/<head(?:\s[^<>]*)?>/i.exec(tags) ??
+		/<html(?:\s[^<>]*)?>/i.exec(tags) ??
 		/^\s*<!doctype[^>]*>/i.exec(html);
 	if (!open) return `<!doctype html><head>${markup}</head>${html}`;
 	const at = open.index + open[0].length;
