@@ -22,10 +22,11 @@
 //   pnpm build && CONDUIT_TEST_DIST=dist pnpm exec playwright test \
 //     --config test/e2e/playwright-harness.config.ts --project=desktop harness-page-history
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
+import { PAGE_MEASUREMENT_WIDTHS_PX } from "../../../src/lib/contracts/page-constants.js";
 import {
 	replayProjectionTables,
 	verifyReplayParity,
@@ -36,6 +37,10 @@ import {
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
@@ -87,7 +92,13 @@ const draft = {
 
 type Store = {
 	sessions: string[];
-	pages: { sessionId: string; pageId: string; pageHash: string }[];
+	pages: {
+		sessionId: string;
+		pageId: string;
+		pageHash: string;
+		/** The heights html_render measured, as JSON. */
+		heights: string;
+	}[];
 	previews: { sessionId: string; previewId: string }[];
 	/** The screenshots the stored page.previewed events name. */
 	shots: string[];
@@ -104,7 +115,7 @@ const read = (path: string): Store => {
 			sessions: ids("SELECT id FROM sessions ORDER BY id"),
 			pages: db
 				.prepare(
-					"SELECT session_id AS sessionId, page_id AS pageId, page_hash AS pageHash FROM pages ORDER BY session_id",
+					"SELECT session_id AS sessionId, page_id AS pageId, page_hash AS pageHash, heights FROM pages ORDER BY session_id",
 				)
 				.all() as Store["pages"],
 			previews: db
@@ -155,6 +166,13 @@ const codex = (frame: Record<string, unknown>) =>
 
 test.use({ startHarness: false, harnessOptions: { logLevel: "warn" } });
 
+let executable = "";
+test.beforeAll(async () => {
+	// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+	test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+	executable = await installPageBrowser();
+});
+
 test("a page card and its preview follow their tool calls through forks, rewinds, restarts, rebuilds and retention", async ({
 	harness,
 	page,
@@ -174,6 +192,15 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 	/** A daemon replaying signed-in Codex; with `hold`, a page call waits before it commits. */
 	const boot = async (hold = false) => {
 		writeTrace(signedInCodexDiscoveryTrace());
+		// Both page tools load the page in the installed browser.
+		const configPath = join(harness.configDir, "daemon.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(configPath, "utf8")),
+				pageBrowserPath: executable,
+			}),
+		);
 		await harness.restart({
 			keepPort: true,
 			startupTimeoutMs: TIMEOUT,
@@ -380,9 +407,12 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 			source,
 		]);
 		expect(published.pages).toHaveLength(1);
-		const [{ pageId, pageHash }] = published.pages as [Store["pages"][number]];
+		const [{ pageId, pageHash, heights }] = published.pages as [
+			Store["pages"][number],
+		];
 		report.pageId = pageId;
 		expect(published.blobs).toContain(pageHash);
+		expect(JSON.parse(heights)).toHaveLength(PAGE_MEASUREMENT_WIDTHS_PX.length);
 		await record("published", [
 			["source", true],
 			["dropped", false],
@@ -429,6 +459,10 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 		).toEqual(
 			[source, report.sessions["after"], report.sessions["across"]].sort(),
 		);
+		// The fork after the call opens its card at the heights the Source measured.
+		expect(
+			read(store).pages.map((row) => [row.sessionId, row.heights]),
+		).toEqual(expect.arrayContaining([[report.sessions["after"], heights]]));
 
 		// F3: the open view follows the head away from the call and back.
 		await view("rewind", "source", true);

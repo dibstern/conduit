@@ -33,8 +33,17 @@
 	let attempt = $state(0);
 	/** The theme in the frame's URL, set per load: changing the URL would navigate the frame. */
 	let loadTheme = $state(themeState.resolved);
+	let cardWidth = $state(0);
+	/** The height the page last reported. */
+	let reported = $state<number>();
+	/** Until the page reports, its height measured at publish at the widest width the card fits, else the narrowest. */
+	const measured = $derived.by(() => {
+		let row = page.heights[0];
+		for (const next of page.heights) if (next.width <= cardWidth) row = next;
+		return row?.[themeState.resolved] ?? PAGE_CARD_DEFAULT_HEIGHT_PX;
+	});
 	/** The page's own height. The frame always matches it, so the page never scrolls inside. */
-	let height = $state(PAGE_CARD_DEFAULT_HEIGHT_PX);
+	const height = $derived(Math.min(reported ?? measured, PAGE_FRAME_MAX_HEIGHT_PX));
 	let expanded = $state(false);
 	let loaded = $state(false);
 	/** Focus is in the frame, so the card shows conduit's focus ring. CSS cannot see focus inside a frame. */
@@ -60,7 +69,7 @@
 		if (isSizeChanged(message)) {
 			// The page listens from its first report on; a theme change before that went nowhere.
 			if (!loaded) postTheme();
-			height = Math.min(message.params.height, PAGE_FRAME_MAX_HEIGHT_PX);
+			reported = message.params.height;
 			loaded = true;
 			return;
 		}
@@ -91,7 +100,7 @@
 	function retry() {
 		failure = undefined;
 		loaded = false;
-		height = PAGE_CARD_DEFAULT_HEIGHT_PX;
+		reported = undefined;
 		loadTheme = themeState.resolved;
 		attempt++;
 	}
@@ -112,7 +121,7 @@
      reader's link and image clicks and conduit's keys. While focus is in the
      frame the card shows conduit's focus ring. A page taller than the inline
      cap clips with a fade until the reader expands it. -->
-<div bind:this={card} tabindex="-1" class="page-card min-w-0 rounded-md outline-offset-4 {framed ? 'outline-2 outline-text' : ''}" data-page-card={page.pageId} data-page-state={phase} aria-busy={phase === "loading"}>
+<div bind:this={card} bind:clientWidth={cardWidth} tabindex="-1" class="page-card min-w-0 rounded-md outline-offset-4 {framed ? 'outline-2 outline-text' : ''}" data-page-card={page.pageId} data-page-state={phase} aria-busy={phase === "loading"}>
 	<div bind:this={strip} class="mb-[14px] flex h-[32px] min-w-0 items-center gap-[8px] border-b border-border-subtle text-text-secondary">
 		<span class="shrink-0" aria-hidden="true"><Icon name={phase === "loading" ? "loader-circle" : "app-window"} size={14} class={phase === "loading" ? "motion-safe:animate-spin" : ""} /></span>
 		<span class="min-w-0 flex-1 truncate text-base font-medium">{page.title}</span>

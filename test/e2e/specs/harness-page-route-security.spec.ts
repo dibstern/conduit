@@ -30,7 +30,7 @@
 //     --config test/e2e/playwright-harness.config.ts --project=desktop harness-page-route-security
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
 	createServer as createHttpServer,
 	type IncomingMessage,
@@ -55,6 +55,10 @@ import {
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
@@ -804,6 +808,13 @@ test("a stored page served through the route cannot escape its sandbox, renders 
 test.describe("a page's messages to conduit", () => {
 	test.use({ startHarness: false, harnessOptions: { logLevel: "warn" } });
 
+	let executable = "";
+	test.beforeAll(async () => {
+		// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+		test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+		executable = await installPageBrowser();
+	});
+
 	const LINK = {
 		jsonrpc: "2.0",
 		method: PAGE_OPEN_LINK_METHOD,
@@ -851,6 +862,15 @@ test.describe("a page's messages to conduit", () => {
 				`${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
 			);
 		writeTrace(signedInCodexDiscoveryTrace());
+		// html_render runs the Page Check in the installed browser.
+		const configPath = join(harness.configDir, "daemon.json");
+		writeFileSync(
+			configPath,
+			JSON.stringify({
+				...JSON.parse(readFileSync(configPath, "utf8")),
+				pageBrowserPath: executable,
+			}),
+		);
 		await harness.restart({
 			startupTimeoutMs: 90_000,
 			runnerStartupTimeoutMs: 90_000,

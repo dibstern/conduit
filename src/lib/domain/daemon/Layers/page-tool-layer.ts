@@ -3,18 +3,18 @@ import { SqlClient } from "effect/sql";
 import {
 	HtmlPreviewArgsSchema,
 	HtmlRenderArgsSchema,
+	type PageId,
 	PagePreviewedPayloadSchema,
 	PagePublishedPayloadSchema,
 	type PreviewId,
 } from "../../../contracts/page.js";
-import { PAGE_DESKTOP_COLUMN_PX } from "../../../contracts/page-constants.js";
 import { SessionWorkspaceSchema } from "../../../contracts/session-workspace.js";
 import {
 	pageIdOf,
 	preparePage,
 	previewIdOf,
 } from "../../../page-tool/prepare-page.js";
-import { previewPage } from "../../../page-tool/preview-page.js";
+import { checkPage, previewPage } from "../../../page-tool/preview-page.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	makeUnboundEventStoreEffect,
@@ -88,12 +88,20 @@ export const PageToolLive = Layer.effect(
 			};
 		});
 
-		const publish = Effect.fn("PageTool.publish")(function* (input: {
-			readonly sessionId: string;
-			readonly runId: string;
-			readonly args: unknown;
-			readonly claim?: Effect.Effect<boolean>;
-		}) {
+		/** The session's first record of a page. */
+		const recordedPage = (sessionId: string, pageId: PageId) =>
+			Effect.gen(function* () {
+				const [recorded] = yield* sql<{ data: string }>`
+					SELECT data FROM events
+					WHERE session_id = ${sessionId} AND type = 'page.published'
+					AND json_extract(data, '$.pageId') = ${pageId}
+					ORDER BY sequence LIMIT 1`;
+				return recorded
+					? yield* Effect.orDie(decodePublished(recorded.data))
+					: undefined;
+			});
+
+		const publish = Effect.fn("PageTool.publish")(function* (input: PageCall) {
 			const { sessionId, runId } = input;
 			const args = yield* decodeArgs(input.args).pipe(
 				Effect.mapError(
@@ -107,6 +115,9 @@ export const PageToolLive = Layer.effect(
 					findings: prepared.layoutFindings,
 				});
 			const pageId = pageIdOf(prepared.html, args.title);
+			const earlier = yield* recordedPage(sessionId, pageId);
+			if (earlier) return earlier;
+			const { check, heights } = yield* checkPage(browser, prepared);
 			const bytes = Buffer.from(prepared.html);
 			// Test seam: holds the call in flight before it stores anything.
 			const holdMs =
@@ -123,13 +134,8 @@ export const PageToolLive = Layer.effect(
 				Effect.gen(function* () {
 					if (input.claim && !(yield* input.claim))
 						return yield* new PageCallStopped();
-					const [recorded] = yield* sql<{ data: string }>`
-						SELECT data FROM events
-						WHERE session_id = ${sessionId} AND type = 'page.published'
-						AND json_extract(data, '$.pageId') = ${pageId}
-						ORDER BY sequence LIMIT 1`;
-					if (recorded)
-						return yield* Effect.orDie(decodePublished(recorded.data));
+					const recorded = yield* recordedPage(sessionId, pageId);
+					if (recorded) return recorded;
 					// Blob first: the event's insert indexes its use only of a stored blob.
 					const page = yield* attachments.putPage("text/html", bytes);
 					const published: PagePublished = {
@@ -137,13 +143,8 @@ export const PageToolLive = Layer.effect(
 						pageId,
 						page,
 						title: args.title,
-						heights: [],
-						check: {
-							width: PAGE_DESKTOP_COLUMN_PX,
-							missingImages: prepared.missingImages,
-							layoutFindings: { entries: [], dropped: 0 },
-							loads: {},
-						},
+						heights,
+						check,
 					};
 					yield* project(
 						yield* store.appendBatch([

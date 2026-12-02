@@ -359,16 +359,22 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   page id from it.
 - **Page Tool** (`Services/page-tool.ts`). `publish` runs `prepare-page.ts`
   (inline images from the session's Effective Folders, reject layouts a growing
-  frame cannot hold, hash), then stores the page as an attachment and records
-  `page.published` in one transaction. Publishing the same page twice returns
-  the first record.
+  frame cannot hold, hash), then runs the Page Check in both themes in the Page
+  Browser (`preview-page.ts` `checkPage`), which also measures the page's
+  height at each of `PAGE_MEASUREMENT_WIDTHS_PX`. It stores the page as an
+  attachment and records `page.published`, with those heights and the check
+  html_render answers with, in one transaction. Publishing the same page twice
+  returns the first record.
 - **Pages route.** `GET /p/:slug/pages/:hash/:build` is authenticated, serves
   only `text/html` attachments for the current `SERVER_BUILD_ID`, and wraps them
   with conduit's head (`src/lib/page/wrap-page.ts`: theme tokens, fonts, a
   height bridge). `PAGE_ROUTE_HEADERS` send `PAGE_CSP`: a CSP sandbox with
   scripts and forms but never same-origin, no `connect-src`, no frames,
   `frame-ancestors 'self'`. `PageCard.svelte` frames it with the same sandbox
-  and resizes only on messages from its own frame. It passes conduit's theme
+  and resizes only on messages from its own frame. Until the first one, it is
+  as tall as the stored height for the widest measured width the card fits
+  (else the narrowest) in the current theme; a page published without heights
+  starts at `PAGE_CARD_DEFAULT_HEIGHT_PX`. It passes conduit's theme
   in the frame URL's `#theme=` fragment and posts later changes to that frame
   (`PAGE_HOST_CONTEXT_CHANGED_METHOD`). A page taller than
   `PAGE_INLINE_MAX_HEIGHT_PX` clips with a fade behind Show full page.
@@ -379,8 +385,8 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   job gets a fresh context on a made-up origin, and its network goes through a
   per-launch public-only SOCKS5 proxy (`Services/public-proxy.ts`). Each launch
   is recorded under `<configDir>/page-browser/processes/` so the next daemon
-  kills a browser this one left behind. Nothing in production runs jobs on it
-  yet; `html_preview` will.
+  kills a browser this one left behind. `html_preview` and `html_render` run
+  their jobs on it.
 - **Page Browser install** (`Services/page-browser-install.ts`). While page
   tools are on, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

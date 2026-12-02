@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import {
@@ -8,11 +9,13 @@ import {
 	PAGE_OPEN_IMAGE_METHOD,
 	PAGE_OPEN_LINK_METHOD,
 	PAGE_SIZE_CHANGED_METHOD,
+	type PageHeightsSchema,
 	PagePreviewSchema,
 	PublishedPageSchema,
 } from "../../../src/lib/contracts/page.js";
 import { PAGE_ROUTE_HEADERS } from "../../../src/lib/contracts/page-constants.js";
 import { wrapPage } from "../../../src/lib/page/wrap-page.js";
+import { MEASURED_PAGE } from "../../../test/fixtures/measured-page.js";
 import {
 	DESKTOP_VIEWPORT,
 	PHONE_VIEWPORT,
@@ -49,10 +52,18 @@ const releaseNotes = `<!doctype html><html><body><main style="box-sizing:border-
 	'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" rx="6" fill="#3e63dd"/></svg>',
 )}"></main></body></html>`;
 
-/** Every page a scenario can render, by title; how each one is served. */
+/**
+ * Every page a scenario can render, by title; how each one is served, and the
+ * heights html_render measured for it. A page without them was published
+ * before conduit measured pages.
+ */
 const PAGES: Record<
 	string,
-	{ html: string; served: "ok" | "failing" | "removed" }
+	{
+		html: string;
+		served: "ok" | "failing" | "removed";
+		heights?: typeof PageHeightsSchema.Type;
+	}
 > = {
 	"Build times by package": {
 		html: chart("Build times by package", 184, [72, 38, 91, 55, 24, 63]),
@@ -89,6 +100,11 @@ const PAGES: Record<
 		served: "ok",
 	},
 	"Release notes": { html: releaseNotes, served: "ok" },
+	[MEASURED_PAGE.title]: {
+		html: MEASURED_PAGE.html,
+		served: "ok",
+		heights: MEASURED_PAGE.heights,
+	},
 	"Flaky test history": {
 		html: chart("Flaky test history", 184, [10, 20]),
 		served: "failing",
@@ -107,6 +123,22 @@ const pageOf = (title: string) => {
 
 /** Hashes the route still answers 502 for, per browser page. */
 const failing = new WeakMap<Page, Set<string>>();
+/** Settles when the route may answer, per browser page that holds its answers. */
+const held = new WeakMap<
+	Page,
+	{ answered: Promise<void>; answer: () => void }
+>();
+/** Every change in what a card paints, a frame at a time, oldest first. */
+type Painted = { height: number; state: string | undefined };
+const paintedOf = (page: Page, title: string) =>
+	page.evaluate(
+		(pageId) =>
+			(window as unknown as { painted?: Record<string, Painted[]> }).painted?.[
+				pageId
+			] ?? [],
+		pageOf(title).pageId,
+	);
+const HEIGHT_LOG = "test-results/1h0n3-14-measured-heights/height-log.json";
 /** The tab Open in new tab opened last, per browser page. */
 const tabs = new WeakMap<Page, Page>();
 
@@ -289,7 +321,8 @@ export const htmlPagesHandlers: StepHandler[] = [
 			// Stands in for the daemon's page route, headers included, for a new tab too.
 			await page.context().route(
 				(url) => /\/pages\/[0-9a-f]{64}\//.test(url.pathname),
-				(route) => {
+				async (route) => {
+					await held.get(page)?.answered;
 					const hash = new URL(route.request().url()).pathname.split("/")[4];
 					const call = hash === undefined ? undefined : served.get(hash);
 					if (!call || failing.get(page)?.has(call.hash))
@@ -306,7 +339,7 @@ export const htmlPagesHandlers: StepHandler[] = [
 					pageId: call.pageId,
 					page: { attachmentHash: call.hash, mime: "text/html" },
 					title: call.title,
-					heights: [],
+					heights: call.heights ?? [],
 					stored: call.served !== "removed",
 				}),
 			);
@@ -419,6 +452,127 @@ export const htmlPagesHandlers: StepHandler[] = [
 			// Its fonts are data URLs, but still load after the frame does.
 			const content = await contentOf(world.page, title);
 			await content.evaluate(() => document.fonts.ready.then(() => undefined));
+		},
+	},
+	{
+		name: "hold the page route's answers",
+		match: /^the pages route holds its answers$/,
+		run: ({ world }) => {
+			let answer = () => {};
+			const answered = new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			held.set(world.page, { answered, answer });
+		},
+	},
+	{
+		name: "let the page route answer",
+		match: /^the pages route answers$/,
+		run: ({ world }) => held.get(world.page)?.answer(),
+	},
+	{
+		name: "record what the cards paint",
+		match: /^I record the heights the cards paint$/,
+		run: async ({ world }) => {
+			// Each reading follows an animation frame's callbacks and comes before
+			// its paint, after whatever changed the DOM, so it is what that frame
+			// shows. No named functions: the page cannot see the bundler's helpers.
+			await world.page.evaluate(() => {
+				const painted: Record<string, Painted[]> = {};
+				(window as unknown as { painted: typeof painted }).painted = painted;
+				void (async () => {
+					for (;;) {
+						await new Promise((resolve) => requestAnimationFrame(resolve));
+						for (const card of document.querySelectorAll<HTMLElement>(
+							"[data-page-card]",
+						)) {
+							const box = card.querySelector("iframe")?.parentElement;
+							if (!box) continue;
+							const now = {
+								height: box.getBoundingClientRect().height,
+								state: card.dataset["pageState"],
+							};
+							const timeline = (painted[card.dataset["pageCard"] ?? ""] ??= []);
+							const last = timeline.at(-1);
+							if (last?.height !== now.height || last.state !== now.state)
+								timeline.push(now);
+						}
+					}
+				})();
+			});
+		},
+	},
+	{
+		name: "assert a card's width",
+		match: /^the (.+) card is (\d+) pixels wide( and still loading)?$/,
+		run: async ({ world, match }) => {
+			const card = cardOf(world.page, match[1] ?? "");
+			await expect
+				.poll(() => card.evaluate((element) => element.clientWidth))
+				.toBe(Number(match[2]));
+			if (match[3])
+				await expect(card).toHaveAttribute("data-page-state", "loading");
+		},
+	},
+	{
+		name: "assert a card opened at its measured height, then followed its page",
+		match:
+			/^the (.+) card first paints the (\d+) pixels stored for (\d+) pixels wide, then the (\d+) pixels its page reports$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const title = match[1] ?? "";
+			const [stored, row, live] = [match[2], match[3], match[4]].map(Number);
+			const theme = (await page.locator("html").getAttribute("class"))?.match(
+				/\bdark-theme\b/,
+			)
+				? "dark"
+				: "light";
+			// The scenario names the row the seed stored, not a height of its own.
+			expect(
+				pageOf(title).heights?.find((height) => height.width === row)?.[theme],
+			).toBe(stored);
+			const card = cardOf(page, title);
+			await expect(card).toHaveAttribute("data-page-state", "loaded");
+			await expect(frameOf(page, title)).toHaveCSS("height", `${live}px`);
+			await expect
+				.poll(async () => (await paintedOf(page, title)).at(-1))
+				.toEqual({ height: live, state: "loaded" });
+			const timeline = await paintedOf(page, title);
+			expect({
+				first: timeline[0],
+				heights: timeline
+					.map(({ height }) => height)
+					.filter((height, index, all) => height !== all[index - 1]),
+			}).toEqual({
+				first: { height: stored, state: "loading" },
+				heights: stored === live ? [stored] : [stored, live],
+			});
+			const content = await contentOf(page, title);
+			await content.evaluate(() => document.fonts.ready.then(() => undefined));
+			const cardWidth = await card.evaluate((element) => element.clientWidth);
+			const log: Record<string, unknown> = await readFile(
+				HEIGHT_LOG,
+				"utf8",
+			).then(
+				(text) => JSON.parse(text),
+				() => ({}),
+			);
+			log[`${theme}, ${cardWidth} px card`] = {
+				title,
+				viewport: page.viewportSize(),
+				cardWidth,
+				theme,
+				storedRow: row,
+				storedHeight: stored,
+				firstPainted: timeline[0]?.height,
+				afterSizeMessage: timeline.at(-1)?.height,
+				timeline,
+			};
+			await mkdir("test-results/1h0n3-14-measured-heights", {
+				recursive: true,
+			});
+			await writeFile(HEIGHT_LOG, `${JSON.stringify(log, null, "\t")}\n`);
+			world.artifacts.push(HEIGHT_LOG);
 		},
 	},
 	{

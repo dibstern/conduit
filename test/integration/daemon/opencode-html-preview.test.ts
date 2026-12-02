@@ -15,21 +15,19 @@ import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import Database from "better-sqlite3";
-import { Effect, Layer, Option, Result, Schema, Stream } from "effect";
+import { Result, Schema } from "effect";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { PagePreviewedPayloadSchema } from "../../../src/lib/contracts/page.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../../src/lib/contracts/page-constants.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
-import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
 import type {
 	OpenCodeInteraction,
 	OpenCodeRecording,
 } from "../../e2e/fixtures/recorded/types.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
@@ -37,12 +35,6 @@ const TIMEOUT = 90_000;
 const RESULTS = resolve("test-results/page-tools/opencode-preview");
 const RECORDING = resolve(
 	"test/e2e/fixtures/recorded/opencode-html-pages.opencode.json.gz",
-);
-const CACHE = join(
-	process.cwd(),
-	"node_modules",
-	".cache",
-	"conduit-page-browser",
 );
 const INSTANCE = "managed-test";
 const PROMPT = "Preview the release checklist, then show it.";
@@ -236,30 +228,8 @@ let model: Server | undefined;
 
 // test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 beforeAll(async () => {
-	const status = await Effect.runPromise(
-		Effect.gen(function* () {
-			const install = yield* PageBrowserInstall;
-			yield* install.followSettings;
-			return yield* install.changes.pipe(
-				Stream.filter(
-					(status) => status.state === "ready" || status.state === "failed",
-				),
-				Stream.runHead,
-			);
-		}).pipe(
-			Effect.provide(
-				makePageBrowserInstallLive(CACHE).pipe(
-					Layer.provide(DaemonConfigRefLive(makeDaemonConfigFromOptions({}))),
-				),
-			),
-		),
-	);
-	if (Option.isNone(status) || status.value.state !== "ready")
-		throw new Error(
-			`the pinned page browser did not install: ${JSON.stringify(status)}`,
-		);
-	executable = status.value.executable;
-}, 900_000);
+	executable = await installPageBrowser();
+}, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
 afterEach(async () => {
 	await harness?.dispose();

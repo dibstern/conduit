@@ -1,13 +1,14 @@
 // html_preview's browser work: load a wrapped page in one appearance, let it
 // settle, measure it and screenshot it in tiles, then fold the loads into the
-// Page Check report under the per-call image caps.
+// Page Check report under the per-call image caps. html_render runs the same
+// check, then measures the page at every width a card can have.
 //
 // Naming the document page.html, the fonts-then-two-frames settle and the
 // height measure are ported from t3code
 // (apps/server/src/htmlRender/headlessChrome.ts), MIT License,
 // Copyright (c) 2026 T3 Tools Inc.
 
-import { Clock, Effect, Option, Schema } from "effect";
+import { Array as Arr, Clock, Effect, Option, Schema } from "effect";
 import type { Page } from "playwright-core";
 import {
 	type PageAppearance,
@@ -22,6 +23,8 @@ import {
 	PAGE_CHECK_LARGE_TEXT_PX,
 	PAGE_CHECK_MIN_TEXT_PX,
 	PAGE_CHECK_TEXT_CONTRAST,
+	PAGE_DESKTOP_COLUMN_PX,
+	PAGE_MEASUREMENT_WIDTHS_PX,
 	PAGE_PREVIEW_VIEWPORT_HEIGHT_PX,
 	PAGE_REPORT_MAX_BYTES,
 	PAGE_REPORT_MAX_LIST_ENTRIES,
@@ -120,6 +123,11 @@ interface LoadedPage
 	/** Each with the host it went to, to name the proxy's refusals. */
 	readonly failedRequests: List<FailedRequest & { readonly host: string }>;
 	readonly settle: Load["settle"];
+	/** The page's height at each width the job was asked to measure, after the check. */
+	readonly heights: ReadonlyArray<{
+		readonly width: number;
+		readonly height: number;
+	}>;
 }
 
 const empty = { entries: [], dropped: 0 } as const;
@@ -170,11 +178,15 @@ const settle = (page: Page, url: string) =>
 		return ran;
 	});
 
-/** The job for one appearance: served under the page route's headers, at 1x, in a viewport `width` wide. */
+/**
+ * The job for one appearance: served under the page route's headers, at 1x, in
+ * a viewport `width` wide, then resized to each of `measureAt` to measure.
+ */
 const previewJob = (
 	document: string,
 	width: number,
 	appearance: Appearance,
+	measureAt: readonly number[] = [],
 ): PageBrowserJob<LoadedPage, never> => ({
 	viewport: { width, height: PAGE_PREVIEW_VIEWPORT_HEIGHT_PX },
 	colorScheme: appearance,
@@ -248,12 +260,14 @@ const previewJob = (
 				await page.addInitScript(CSP_LISTENER);
 			});
 
-			const settled = yield* settle(page, url);
-			const measured = yield* Effect.promise(() =>
-				page.evaluate<number>(MEASURE),
+			// The fragment sets data-conduit-theme, as the card's frame does.
+			const settled = yield* settle(page, `${url}#theme=${appearance}`);
+			const measure = Effect.promise(() => page.evaluate<number>(MEASURE)).pipe(
+				Effect.map((measured) =>
+					Number.isFinite(measured) && measured > 0 ? measured : 0,
+				),
 			);
-			const contentHeight =
-				Number.isFinite(measured) && measured > 0 ? measured : 0;
+			const contentHeight = yield* measure;
 			// A page that breaks the check, say by replacing a DOM API it uses,
 			// gets no findings from it rather than no preview.
 			const layout = Option.getOrElse(
@@ -298,6 +312,17 @@ const previewJob = (
 				if (png.byteLength > PAGE_SCREENSHOT_MAX_BYTES) break;
 				tiles.push({ png, height });
 			}
+			const heights: Array<{ width: number; height: number }> = [];
+			for (const at of measureAt) {
+				yield* Effect.promise(async () => {
+					await page.setViewportSize({
+						width: at,
+						height: PAGE_PREVIEW_VIEWPORT_HEIGHT_PX,
+					});
+					await page.evaluate(TWO_FRAMES);
+				});
+				heights.push({ width: at, height: yield* measure });
+			}
 			return {
 				contentHeight,
 				tiles,
@@ -308,6 +333,7 @@ const previewJob = (
 				tinyText: clipSelectors(layout.tinyText),
 				lowContrast: clipSelectors(layout.lowContrast),
 				settle: settled,
+				heights,
 			};
 		}),
 });
@@ -515,5 +541,43 @@ export const previewPage = (
 		Effect.map((loads) =>
 			previewReport(width, prepared, Object.fromEntries(loads)),
 		),
+	);
+};
+
+/**
+ * html_render's Page Check: the page in both appearances at the desktop
+ * column, then its height in each at every measurement width, for a card to
+ * open at before the page reports its own.
+ */
+export const checkPage = (
+	browser: PageBrowser["Service"],
+	prepared: PreparedPage,
+) => {
+	const document = wrapPage(prepared.html);
+	const load = (appearance: Appearance) =>
+		browser.run(
+			previewJob(
+				document,
+				PAGE_DESKTOP_COLUMN_PX,
+				appearance,
+				PAGE_MEASUREMENT_WIDTHS_PX,
+			),
+		);
+	return Effect.all(
+		{ light: load("light"), dark: load("dark") },
+		{ concurrency: "unbounded" },
+	).pipe(
+		Effect.map((loads) => ({
+			check: previewReport(PAGE_DESKTOP_COLUMN_PX, prepared, loads).check,
+			heights: Arr.zipWith(
+				loads.light.value.heights,
+				loads.dark.value.heights,
+				(light, dark) => ({
+					width: light.width,
+					light: light.height,
+					dark: dark.height,
+				}),
+			),
+		})),
 	);
 };

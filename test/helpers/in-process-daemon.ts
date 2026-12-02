@@ -192,6 +192,8 @@ export async function createDaemonProject(
 		readonly staticDir?: string;
 		/** A fixed port, as a restart reuses; OS-assigned by default. */
 		readonly port?: number;
+		/** The page browser's executable, so the daemon never installs one. */
+		readonly pageBrowserPath?: string;
 	} = {},
 ) {
 	const slug = options.slug ?? "integration-test";
@@ -233,6 +235,9 @@ export async function createDaemonProject(
 				loaded.success.config.avatar !== undefined && {
 					avatar: loaded.success.config.avatar,
 				}),
+			...(options.pageBrowserPath !== undefined && {
+				pageBrowserPath: options.pageBrowserPath,
+			}),
 		}),
 		smartDefault: false,
 		defaultOpencodeUrl: options.opencodeUrl ?? mock.url,

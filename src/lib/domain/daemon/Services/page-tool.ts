@@ -1,9 +1,11 @@
 // ─── Page Tool ──────────────────────────────────────────────────────────────
 // What html_render and html_preview do, behind the provider tool wiring.
-// Publish prepares the page, rejects layouts a growing frame cannot hold, then
-// stores the page and records page.published in one transaction. Preview
-// prepares the page, loads it in the Page Browser in each appearance asked
-// for, then stores the screenshots and records page.previewed the same way.
+// Publish prepares the page, rejects layouts a growing frame cannot hold, loads
+// it in the Page Browser in both appearances to check it and measure its height
+// at every card width, then stores the page and records page.published in one
+// transaction. Preview prepares the page, loads it in the Page Browser in each
+// appearance asked for, then stores the screenshots and records page.previewed
+// the same way.
 
 import { Context, Data, type Effect } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
@@ -85,7 +87,10 @@ export class PageTool extends Context.Service<
 		 */
 		readonly publish: (
 			input: PageCall,
-		) => Effect.Effect<PagePublished, PageCallError | PageLayoutRejected>;
+		) => Effect.Effect<
+			PagePublished,
+			PageCallError | PageLayoutRejected | PageBrowserError
+		>;
 		/**
 		 * Preview a page for a session's Run: the report and screenshots, light
 		 * then dark, top to bottom. Previewing what the session already previewed

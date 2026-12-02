@@ -8,16 +8,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
-import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { Schema } from "effect";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { PagePreviewedPayloadSchema } from "../../../src/lib/contracts/page.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../../src/lib/contracts/page-constants.js";
-import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 interface TraceRow {
@@ -34,12 +32,6 @@ const TIMEOUT = 90_000;
 const RESULTS = "test-results/page-tools/cursor";
 const FIXTURE = resolve(
 	"test/fixtures/cursor-sdk-traces/html-preview-render.jsonl",
-);
-const CACHE = join(
-	process.cwd(),
-	"node_modules",
-	".cache",
-	"conduit-page-browser",
 );
 const rows = (path: string): TraceRow[] =>
 	readFileSync(path, "utf8")
@@ -95,30 +87,8 @@ let harness: ProcessHarness | undefined;
 
 // test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 beforeAll(async () => {
-	const status = await Effect.runPromise(
-		Effect.gen(function* () {
-			const install = yield* PageBrowserInstall;
-			yield* install.followSettings;
-			return yield* install.changes.pipe(
-				Stream.filter(
-					(status) => status.state === "ready" || status.state === "failed",
-				),
-				Stream.runHead,
-			);
-		}).pipe(
-			Effect.provide(
-				makePageBrowserInstallLive(CACHE).pipe(
-					Layer.provide(DaemonConfigRefLive(makeDaemonConfigFromOptions({}))),
-				),
-			),
-		),
-	);
-	if (Option.isNone(status) || status.value.state !== "ready")
-		throw new Error(
-			`the pinned page browser did not install: ${JSON.stringify(status)}`,
-		);
-	executable = status.value.executable;
-}, 900_000);
+	executable = await installPageBrowser();
+}, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
 afterEach(async () => {
 	await harness?.dispose();

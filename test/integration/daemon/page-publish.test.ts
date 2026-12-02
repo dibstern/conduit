@@ -23,7 +23,15 @@
  * - The startup sweep keeps a page blob no event names, or the projection still
  *   says a swept page is stored.
  *
- * Evidence: test-results/1h0n3-8-page-publish/evidence.json.
+ * Measured heights (conduit-test-1h0n3.14):
+ * - A width or a theme is missing, the widths are out of order, or a height is
+ *   measured at the wrong width, so a media query or a wrap lands in the wrong row.
+ * - Both themes measure the same page, so a theme-only element is lost.
+ * - The heights stored in page.published differ from those projected.
+ * - The Page Check runs in one theme only.
+ *
+ * Evidence: test-results/1h0n3-8-page-publish/evidence.json and
+ * test-results/1h0n3-14-measured-heights/publish.json.
  */
 import {
 	mkdirSync,
@@ -38,18 +46,27 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Stream } from "effect";
 import { SqlClient } from "effect/sql";
-import { expect, it } from "vitest";
-import { PAGE_IMAGE_MAX_BYTES } from "../../../src/lib/contracts/page-constants.js";
+import { beforeAll, expect, it } from "vitest";
+import {
+	PAGE_IMAGE_MAX_BYTES,
+	PAGE_LOAD_BUDGET_MS,
+	PAGE_MEASUREMENT_WIDTHS_PX,
+} from "../../../src/lib/contracts/page-constants.js";
 import { PageTool } from "../../../src/lib/domain/daemon/Services/page-tool.js";
 import { subscribeSessionDetail } from "../../../src/lib/domain/project-services/Services/session-detail-subscription.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { MEASURED_PAGE } from "../../fixtures/measured-page.js";
 import {
 	createDaemonProject,
 	type DaemonProject,
 } from "../../helpers/in-process-daemon.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 
 const PNG_BASE64 =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAAABJRU5ErkJggg=";
@@ -61,6 +78,25 @@ const PNG_SIGNATURE = Buffer.from([
 const BIG_IMAGE_BYTES = 9 * 1024 * 1024;
 const SLUG = "page-publish";
 const SESSION_ID = "page-session";
+
+let executable = "";
+
+// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+beforeAll(async () => {
+	executable = await installPageBrowser();
+}, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+
+const createSession = Effect.gen(function* () {
+	const commit = yield* makeCommitAndSignal;
+	yield* commit([
+		canonicalEvent(
+			"session.created",
+			SESSION_ID,
+			{ sessionId: SESSION_ID, title: "Pages", provider: "claude" },
+			{ provider: "claude" },
+		),
+	]);
+});
 
 it("publishes a page with its local images inlined, once, and keeps it until its event goes", async () => {
 	const root = realpathSync(
@@ -124,6 +160,7 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 		'<img src="https://example.com/remote.png" alt="remote">',
 		"<div style=\"background: url('img/second.gif')\"></div>",
 		'<template><img src="img/second.gif" alt="template"></template>',
+		'<p style="font-size: 6px">Fine print</p>',
 		"</body></html>",
 	].join("\r\n");
 	const png = `data:image/png;base64,${PNG_BASE64}`;
@@ -154,7 +191,12 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 
 	const evidence: Record<string, unknown> = { source };
 	const start = () =>
-		createDaemonProject("chat-simple", { configDir, slug: SLUG, projectDir });
+		createDaemonProject("chat-simple", {
+			configDir,
+			slug: SLUG,
+			projectDir,
+			pageBrowserPath: executable,
+		});
 	const publishing = (html: string, title: string) =>
 		Effect.gen(function* () {
 			const tool = yield* PageTool;
@@ -204,34 +246,32 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 			}),
 		);
 
+	const tinyFinePrint = {
+		entries: [{ selector: expect.any(String), px: 6 }],
+		dropped: 0,
+	};
 	try {
 		const first = await start();
 		let pageId: string;
 		let pageHash: string;
+		let pageHeights: unknown;
 		try {
-			await first.run(
-				Effect.gen(function* () {
-					const commit = yield* makeCommitAndSignal;
-					yield* commit([
-						canonicalEvent(
-							"session.created",
-							SESSION_ID,
-							{ sessionId: SESSION_ID, title: "Pages", provider: "claude" },
-							{ provider: "claude" },
-						),
-					]);
-				}),
-			);
+			await first.run(createSession);
 
 			// Images: inside folders inlined, the rest left as written and reported.
 			const published = await publish(first, source, "Report");
 			pageId = published.pageId;
 			pageHash = published.page.attachmentHash;
+			pageHeights = published.heights;
 			expect(published).toMatchObject({
 				runId: "run-1",
 				title: "Report",
 				page: { mime: "text/html" },
-				heights: [],
+				heights: PAGE_MEASUREMENT_WIDTHS_PX.map((width) => ({
+					width,
+					light: expect.any(Number),
+					dark: expect.any(Number),
+				})),
 				check: {
 					missingImages: {
 						entries: [
@@ -244,7 +284,11 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 						dropped: 0,
 					},
 					layoutFindings: { entries: [], dropped: 0 },
-					loads: {},
+					// The Page Check html_preview runs, in both themes.
+					loads: {
+						light: expect.objectContaining({ tinyText: tinyFinePrint }),
+						dark: expect.objectContaining({ tinyText: tinyFinePrint }),
+					},
 				},
 			});
 			const afterPublish = await stored(first);
@@ -330,7 +374,7 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 				pageId,
 				page: { attachmentHash: pageHash, mime: "text/html" },
 				title: "Report",
-				heights: [],
+				heights: pageHeights,
 				stored: true,
 			};
 			expect(view.pages[0]).toEqual(report);
@@ -374,6 +418,79 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 		mkdirSync("test-results/1h0n3-8-page-publish", { recursive: true });
 		writeFileSync(
 			"test-results/1h0n3-8-page-publish/evidence.json",
+			`${JSON.stringify(evidence, null, 2)}\n`,
+		);
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+it("stores the page's height at every measurement width in both themes", async () => {
+	const root = realpathSync(
+		mkdtempSync(join(tmpdir(), "conduit-page-heights-")),
+	);
+	const evidence: Record<string, unknown> = { expected: MEASURED_PAGE.heights };
+	try {
+		expect(MEASURED_PAGE.heights.map((row) => row.width)).toEqual(
+			PAGE_MEASUREMENT_WIDTHS_PX,
+		);
+		const project = await createDaemonProject("chat-simple", {
+			configDir: join(root, "config"),
+			slug: SLUG,
+			projectDir: root,
+			pageBrowserPath: executable,
+		});
+		try {
+			const started = Date.now();
+			const published = await project.run(
+				Effect.gen(function* () {
+					yield* createSession;
+					const tool = yield* PageTool;
+					return yield* tool.publish({
+						sessionId: SESSION_ID,
+						runId: "run-1",
+						args: { html: MEASURED_PAGE.html, title: MEASURED_PAGE.title },
+					});
+				}),
+			);
+			evidence["publishMs"] = Date.now() - started;
+			const stored = await project.run(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const events = yield* sql<{ heights: string }>`
+						SELECT json_extract(data, '$.heights') AS heights FROM events
+						WHERE session_id = ${SESSION_ID} AND type = 'page.published'`;
+					const read = yield* ReadQueryEffectTag;
+					const pages = yield* read.readPages(SESSION_ID, {
+						through: Number.MAX_SAFE_INTEGER,
+					});
+					return {
+						events: events.map((row): unknown => JSON.parse(row.heights)),
+						projected: pages.map((page) => page.heights),
+					};
+				}),
+			);
+			Object.assign(evidence, stored, {
+				settle: {
+					light: published.check.loads.light?.settle,
+					dark: published.check.loads.dark?.settle,
+				},
+			});
+			expect(stored).toEqual({
+				events: [MEASURED_PAGE.heights],
+				projected: [MEASURED_PAGE.heights],
+			});
+			expect(published.check.loads).toEqual({
+				light: expect.any(Object),
+				dark: expect.any(Object),
+			});
+			expect(evidence["publishMs"]).toBeLessThan(PAGE_LOAD_BUDGET_MS);
+		} finally {
+			await project.stop();
+		}
+	} finally {
+		mkdirSync("test-results/1h0n3-14-measured-heights", { recursive: true });
+		writeFileSync(
+			"test-results/1h0n3-14-measured-heights/publish.json",
 			`${JSON.stringify(evidence, null, 2)}\n`,
 		);
 		rmSync(root, { recursive: true, force: true });

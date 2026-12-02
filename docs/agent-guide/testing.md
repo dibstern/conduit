@@ -413,6 +413,7 @@ npx vitest run test/unit/page-browser
 pnpm build
 CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.config.ts \
   test/integration/daemon/page-publish.test.ts \
+  test/integration/daemon/codex-html-render.test.ts \
   test/integration/persistence/page-attachment-uses.test.ts \
   test/integration/daemon/page-browser.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
@@ -427,6 +428,9 @@ ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
 it from a local mirror. `harness-page-route-security.spec.ts` checks what the
 route's headers alone stop a page from doing; `harness-page-history.spec.ts`
 follows a replayed Codex `html_render` call through forks and retention.
+Publishing measures the page, so every test that calls `html_render` installs
+the pinned browser once into `node_modules/.cache/conduit-page-browser`
+(`test/helpers/page-browser.ts`) and points the daemon's `pageBrowserPath` at it.
 
 Run the Linux container check when changing how a launch failure reaches
 Daemon Settings, or the libraries the pinned browser needs. It builds Debian

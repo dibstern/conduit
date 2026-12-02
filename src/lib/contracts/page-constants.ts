@@ -43,8 +43,8 @@ export const PAGE_INLINE_FADE_HEIGHT_PX = 120;
  */
 export const PAGE_FRAME_MAX_HEIGHT_PX = 100_000;
 /**
- * A page card's height until its page reports its own. Stands in until cards
- * start at the published page's measured height.
+ * A page card's height until its page reports its own, for a page published
+ * before publish measured heights. The full-screen viewer opens at it too.
  */
 export const PAGE_CARD_DEFAULT_HEIGHT_PX = 320;
 /** Full screen zoom on desktop: each step adds or takes this much, within the bounds. */

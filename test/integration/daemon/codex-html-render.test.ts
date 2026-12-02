@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
 	PAGE_DESKTOP_COLUMN_PX,
 	PAGE_RUNNER_BRIDGE_TIMEOUT_MS,
@@ -23,6 +23,10 @@ import {
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const TIMEOUT = 90_000;
@@ -44,7 +48,13 @@ const PAGE_ID = /\\"pageId\\":\\"([0-9a-f]{64})/.exec(
 	JSON.stringify(recorded[callAt + 1]),
 )?.[1];
 
+let executable = "";
 let harness: ProcessHarness | undefined;
+
+// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+beforeAll(async () => {
+	executable = await installPageBrowser();
+}, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
 afterEach(async () => {
 	await harness?.dispose();
@@ -76,7 +86,8 @@ const refused = (text: string, trace = recorded) =>
 			: row;
 	});
 
-// A daemon replaying signed-in Codex, with one Codex session about to replay `trace`.
+// A daemon replaying signed-in Codex, launching the installed browser, with one Codex session
+// about to replay `trace`.
 const start = async (
 	name: string,
 	trace: readonly TraceRow[],
@@ -95,14 +106,14 @@ const start = async (
 	});
 	const fixture = harness;
 	const configPath = join(fixture.configDir, "daemon.json");
-	if (options.pageTools === false)
-		writeFileSync(
-			configPath,
-			JSON.stringify({
-				...JSON.parse(readFileSync(configPath, "utf8")),
-				pageTools: false,
-			}),
-		);
+	writeFileSync(
+		configPath,
+		JSON.stringify({
+			...JSON.parse(readFileSync(configPath, "utf8")),
+			pageBrowserPath: executable,
+			...(options.pageTools === false && { pageTools: false }),
+		}),
+	);
 	const tracePath = join(fixture.root, "codex-replay.jsonl");
 	const writeTrace = (written: readonly TraceRow[]) =>
 		writeFileSync(
@@ -268,22 +279,32 @@ it("a Codex agent's html_render call is answered by conduit's Page Tool, which p
 		expect.objectContaining({ type: "function", name: "html_preview" }),
 	]);
 	const { tool, published, pages } = stored(fixture, sessionId, root);
-	// Recorded under its canonical name, with the page id parsed out and the reply text as
-	// its result rather than the raw item.
+	// Recorded under its canonical name, with the page id parsed out and the text of the reply
+	// Codex reports back as its result rather than the raw item. In a replay that text is the
+	// recorded one, from before publish ran the Page Check.
 	const [started, completed] = tool;
 	expect(tool).toHaveLength(2);
 	expect(started?.data["toolName"]).toBe("html_render");
 	expect(completed?.type).toBe("tool.completed");
 	expect(completed?.data["pageId"]).toBe(PAGE_ID);
 	const text = String(completed?.data["result"]);
-	expect(reply()).toEqual({
+	expect(recorded[completedAt]?.message?.params?.["item"]).toMatchObject({
 		contentItems: [{ type: "inputText", text }],
+	});
+	expect(JSON.parse(text)).toMatchObject({ pageId: PAGE_ID, shown: SHOWN });
+	// Conduit's own reply carries the Page Check of both themes.
+	expect(reply()).toEqual({
+		contentItems: [{ type: "inputText", text: expect.any(String) }],
 		success: true,
 	});
-	expect(JSON.parse(text)).toEqual({
+	const live = reply() as { contentItems: readonly { text: string }[] };
+	expect(JSON.parse(live.contentItems[0]?.text ?? "")).toEqual({
 		pageId: PAGE_ID,
 		shown: SHOWN,
-		check: expect.objectContaining({ width: PAGE_DESKTOP_COLUMN_PX }),
+		check: expect.objectContaining({
+			width: PAGE_DESKTOP_COLUMN_PX,
+			loads: { light: expect.any(Object), dark: expect.any(Object) },
+		}),
 	});
 	const runId = completed?.metadata["runId"];
 	expect(runId).toEqual(expect.any(String));

@@ -44,6 +44,51 @@ Examples:
   | phone    | light | dark  | 99        |
   | phone    | dark  | light | 99        |
 
+Scenario Outline: a card opens at the height html_render measured, so nothing moves when its page loads
+  Given the theme starts as <theme> with the OS in <os> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And I open a composer session
+  And the pages route holds its answers
+  And I record the heights the cards paint
+  When the transcript has a turn that rendered Service health and replied
+  Then the Service health card is <card_width> pixels wide and still loading
+  When the pointer rests outside the transcript
+  Then the last-turn region visually matches html-page-measured-loading-<viewport>-<theme> at <threshold> percent
+  When the pages route answers
+  Then the Service health card first paints the <stored> pixels stored for <row> pixels wide, then the <live> pixels its page reports
+  And the last-turn region visually matches html-page-measured-loaded-<viewport>-<theme> at <threshold> percent
+
+Examples:
+  | viewport | theme | os    | card_width | row | stored | live | threshold |
+  | desktop  | light | dark  | 714        | 714 | 172    | 172  | 99        |
+  | desktop  | dark  | light | 714        | 714 | 212    | 212  | 99        |
+  | phone    | light | dark  | 365        | 362 | 284    | 284  | 99        |
+  | phone    | dark  | light | 365        | 362 | 324    | 324  | 99        |
+
+Scenario Outline: a card opens at the height measured at the widest width it fits, then follows its page
+  Given the theme starts as <theme> with the OS in <theme> mode
+  And the conduit app is served with the connected mockup
+  And the viewport is <viewport_width> pixels wide
+  And I open a composer session
+  And I record the heights the cards paint
+  When the transcript has a turn that rendered Service health and replied
+  Then the Service health card is <card_width> pixels wide
+  And the Service health card first paints the <stored> pixels stored for <row> pixels wide, then the <live> pixels its page reports
+
+Examples:
+  | viewport_width | card_width | theme | row | stored | live |
+  | 308            | 280        | light | 292 | 284    | 284  |
+  | 308            | 280        | dark  | 292 | 324    | 324  |
+  | 477            | 449        | light | 402 | 284    | 284  |
+  | 477            | 449        | dark  | 402 | 324    | 324  |
+  | 479            | 451        | light | 450 | 220    | 220  |
+  | 479            | 451        | dark  | 450 | 260    | 260  |
+  | 551            | 523        | light | 500 | 220    | 220  |
+  | 551            | 523        | dark  | 500 | 260    | 260  |
+  | 553            | 525        | light | 500 | 220    | 172  |
+  | 553            | 525        | dark  | 500 | 260    | 212  |
+
 Scenario Outline: a tall page clips with a fade, then shows whole with Show less
   Given the theme starts as <theme> with the OS in <theme> mode
   And the conduit app is served with the connected mockup

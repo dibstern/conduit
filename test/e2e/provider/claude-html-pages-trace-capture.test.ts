@@ -19,55 +19,17 @@ import {
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { Effect, Layer, Option, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import { decodeClaudeSDKMessage } from "../../../src/lib/contracts/providers/claude-agent-sdk.js";
-import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
+import { installPageBrowser } from "../../helpers/page-browser.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const RUN_EXPENSIVE = process.env["RUN_EXPENSIVE_E2E"] === "1";
 const RESULTS = "test-results/page-tools/claude";
-const CACHE = join(
-	process.cwd(),
-	"node_modules",
-	".cache",
-	"conduit-page-browser",
-);
 const PROMPT =
 	"Make a small HTML page titled Fruit prices: a heading and a three-row table of fruit and price. " +
 	"Check it with mcp__conduit__html_preview, then publish the same HTML and title with mcp__conduit__html_render. " +
 	"Then reply with one short sentence.";
-
-const pageBrowser = () =>
-	Effect.runPromise(
-		Effect.gen(function* () {
-			const install = yield* PageBrowserInstall;
-			yield* install.followSettings;
-			return yield* install.changes.pipe(
-				Stream.filter(
-					(status) => status.state === "ready" || status.state === "failed",
-				),
-				Stream.runHead,
-			);
-		}).pipe(
-			Effect.provide(
-				makePageBrowserInstallLive(CACHE).pipe(
-					Layer.provide(DaemonConfigRefLive(makeDaemonConfigFromOptions({}))),
-				),
-			),
-		),
-	).then((status) => {
-		if (Option.isNone(status) || status.value.state !== "ready")
-			throw new Error(
-				`the page browser did not install: ${JSON.stringify(status)}`,
-			);
-		return status.value.executable;
-	});
 
 describe.skipIf(!RUN_EXPENSIVE)(
 	"Claude page tools trace capture (real SDK)",
@@ -99,7 +61,7 @@ describe.skipIf(!RUN_EXPENSIVE)(
 						configPath,
 						JSON.stringify({
 							...JSON.parse(readFileSync(configPath, "utf8")),
-							pageBrowserPath: await pageBrowser(),
+							pageBrowserPath: await installPageBrowser(),
 						}),
 					);
 					await harness.restart();

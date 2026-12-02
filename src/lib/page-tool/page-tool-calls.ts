@@ -45,20 +45,31 @@ const OUTCOME = {
 const stoppedAnswer = (tool: PageToolName) =>
 	`The Run was stopped, so the page was not ${OUTCOME[tool].done}.`;
 
-const browserTrouble = (error: PageBrowserError): string => {
+const browserTrouble = (
+	tool: PageToolName,
+	error: PageBrowserError,
+): string => {
 	switch (error._tag) {
 		case "PageBrowserBusy":
-			return "Conduit's page browser is busy with other pages. Call html_preview again shortly.";
+			return `Conduit's page browser is busy with other pages. Call ${tool} again shortly.`;
 		case "PageBrowserInstalling":
-			return `${error.reason} Call html_preview again shortly.`;
+			return `${error.reason} Call ${tool} again shortly.`;
 		case "PageBrowserUnavailable":
 			return error.reason;
 		case "PageBrowserTimedOut":
-			return `The page did not finish loading within ${PAGE_LOAD_BUDGET_MS / 1000} s, so it was not previewed. Look for a script that never yields, such as an endless loop.`;
+			return `The page did not finish loading within ${PAGE_LOAD_BUDGET_MS / 1000} s, so it was not ${OUTCOME[tool].done}. Look for a script that never yields, such as an endless loop.`;
 		case "PageBrowserCrashed":
-			return "Conduit's page browser crashed while loading the page. Call html_preview again.";
+			return `Conduit's page browser crashed while loading the page. Call ${tool} again.`;
 	}
 };
+
+const BROWSER_TROUBLE = [
+	"PageBrowserBusy",
+	"PageBrowserInstalling",
+	"PageBrowserUnavailable",
+	"PageBrowserTimedOut",
+	"PageBrowserCrashed",
+] as const;
 
 /**
  * A call in flight. Its publish claims it in the transaction that stores the
@@ -117,6 +128,9 @@ export const makePageToolCalls = (deps: {
 					],
 				}),
 			),
+			Effect.catchTag(BROWSER_TROUBLE, (error) =>
+				Effect.succeed(failed(browserTrouble("html_render", error))),
+			),
 			Effect.catchTag(
 				[
 					"PageCallStopped",
@@ -158,15 +172,8 @@ export const makePageToolCalls = (deps: {
 					],
 				}),
 			),
-			Effect.catchTag(
-				[
-					"PageBrowserBusy",
-					"PageBrowserInstalling",
-					"PageBrowserUnavailable",
-					"PageBrowserTimedOut",
-					"PageBrowserCrashed",
-				],
-				(error) => Effect.succeed(failed(browserTrouble(error))),
+			Effect.catchTag(BROWSER_TROUBLE, (error) =>
+				Effect.succeed(failed(browserTrouble("html_preview", error))),
 			),
 			Effect.catchTag(
 				[
