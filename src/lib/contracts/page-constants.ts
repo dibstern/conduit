@@ -103,7 +103,12 @@ export const PAGE_BROWSER_ARCHIVE_LIMITS = {
 	maxEntryBytes: 512 * MiB,
 	maxTotalBytes: 1024 * MiB,
 } as const;
+/** The browser closes after this long without a job and starts again on the next one. */
 export const PAGE_BROWSER_IDLE_SHUTDOWN_MS = 300_000;
+/** A launch, sandbox check included, gives up after this long. Chromium starts in well under a second. */
+export const PAGE_BROWSER_LAUNCH_TIMEOUT_MS = 15_000;
+/** How long a closing browser gets to exit before its process group is killed. */
+export const PAGE_BROWSER_CLOSE_WAIT_MS = 5_000;
 
 // Public-only proxy, one per browser launch.
 /** Bytes a client may send after CONNECT before the upstream is open. */

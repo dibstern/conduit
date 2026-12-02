@@ -132,6 +132,7 @@ import {
 } from "../Services/opencode-instances-service.js";
 import { makeOpenCodeProjectStreamsLive } from "../Services/opencode-project-streams.js";
 import { OpenCodeSessionIdsLive } from "../Services/opencode-session-ids.js";
+import { PageBrowserInstall } from "../Services/page-browser-install.js";
 import {
 	allProjects,
 	makeProjectRegistryFromDaemonStateLive,
@@ -173,6 +174,8 @@ import { KeepAwakeLive } from "./keep-awake-layer.js";
 import { MessageSurfacingSettingsLive } from "./message-surfacing-settings-layer.js";
 import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
 import { OwnerScopesLive } from "./owner-scopes-layer.js";
+import { makePageBrowserInstallLive } from "./page-browser-install-layer.js";
+import { makePageBrowserLive } from "./page-browser-layer.js";
 import { PermissionTimeoutLive } from "./permission-timeout-layer.js";
 import { PinoLoggerLive } from "./pino-logger-layer.js";
 import { PortScannerLive, PortScannerTag } from "./port-scanner-layer.js";
@@ -1071,6 +1074,20 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	);
+	// The pinned page browser downloads in the background at server start, and
+	// the Page Browser launches it on the first job (1h0n3.7).
+	const withPageBrowser = Layer.merge(
+		makePageBrowserLive(configDir),
+		Layer.effectDiscard(
+			Effect.gen(function* () {
+				if (process.env["NODE_ENV"] === "test") return;
+				yield* (yield* PageBrowserInstall).ensureInstalled;
+			}),
+		),
+	).pipe(
+		Layer.provideMerge(makePageBrowserInstallLive(configDir)),
+		Layer.provideMerge(withWsProjectRouter),
+	);
 	const scopedFibers = Layer.mergeAll(
 		DaemonRpcServerLive,
 		AskAlertsLive,
@@ -1081,7 +1098,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		SessionPrefetchLive,
 		ServerBuildUpdateLive,
 		makePreviewGateLive(configDir),
-	).pipe(Layer.provideMerge(withWsProjectRouter));
+	).pipe(Layer.provideMerge(withPageBrowser));
 
 	return scopedFibers;
 };
