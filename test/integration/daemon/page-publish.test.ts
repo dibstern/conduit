@@ -5,14 +5,15 @@
  * - A file over the image cap, or text named .png, is inlined because its
  *   extension says image.
  * - Images past the 25 MiB budget are inlined, a page that fits its 36 MiB cap
- *   is refused because CSS images are counted twice, or one image repeated
- *   builds a page past the cap.
+ *   is refused because CSS images are counted twice, or one image repeated in
+ *   CSS or a srcset builds a page past the cap.
  * - A refused, missing or remote reference is rewritten or dropped instead of
  *   left as the agent wrote it, or goes unreported.
  * - A file: URL, an absolute path, a srcset candidate, a CSS url() in a style
- *   element or attribute, or an image inside a template is not inlined.
+ *   element or attribute (with a comment before its parenthesis), or an image
+ *   inside a template is not inlined; a url() inside a CSS string is rewritten.
  * - Rewriting shifts or loses source text (CRLF line ends, untouched markup).
- * - A comment mentioning 100vh rejects the page; a real 100vh does not, or its
+ * - A comment or string mentioning 100vh rejects the page; a real 100vh does not, or its
  *   rejection does not name the declaration.
  * - A rejected page still stores its blob or records an event.
  * - Publishing a page twice, in turn or at once, records two events or returns
@@ -106,6 +107,8 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 		"/* a comment about 100vh sets no height */",
 		'.hero { background: url("../outside/secret.png"); }',
 		`.icon { background-image: url(${img("icon.svg")}); }`,
+		".note { background: url('img/inside.png' /* the logo */); }",
+		".quote::after { content: \"url('img/second.gif') 100vh\"; }",
 		"</style></head>",
 		"<body>",
 		'<img src="img/inside.png" alt="inside">',
@@ -133,6 +136,7 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 			`src="${photoUrl}"`,
 			`src="data:image/jpeg;base64,${jpeg.toString("base64")}"`,
 		)
+		.replace("url('img/inside.png' /* the logo */)", `url("${png}")`)
 		.replace(
 			`url(${img("icon.svg")})`,
 			`url("data:image/svg+xml;base64,${svg.toString("base64")}")`,
@@ -291,20 +295,23 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 			});
 			// One image repeated is read once but inlined each time, past the page cap.
 			const repeated = await first.run(
-				Effect.flip(
-					publishing(
+				Effect.all(
+					[
 						`<style>${".a { background: url(img/big1.png); }".repeat(4)}</style>`,
-						"Repeated",
-					),
+						`<img srcset="${Array.from({ length: 100 }, (_, at) => `img/big1.png ${at + 1}x`).join(", ")}">`,
+					].map((html) => Effect.flip(publishing(html, "Repeated"))),
 				),
 			);
-			expect(repeated._tag).toBe("PageTooLarge");
+			expect(repeated.map((error) => error._tag)).toEqual([
+				"PageTooLarge",
+				"PageTooLarge",
+			]);
 			const afterCaps = await stored(first);
 			expect(afterCaps.events).toEqual([pageId, racedA.pageId, big.pageId]);
 			expect(afterCaps.blobs).toHaveLength(3);
 			evidence["caps"] = {
 				missingImages: big.check.missingImages,
-				repeated: repeated.message,
+				repeated: repeated.map((error) => error.message),
 			};
 		} finally {
 			await first.stop();

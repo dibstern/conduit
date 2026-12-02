@@ -69,10 +69,11 @@ export const pageIdOf = (html: string, title: string): PageId =>
 			.digest("hex"),
 	);
 
-// CSS comments are matched first so a url() inside one is skipped. An
-// unterminated comment or url() runs to the end, keeping the pattern linear.
+// Comments and strings are matched whole so a url() inside one is skipped; an
+// unterminated one runs to the end, keeping the pattern linear. A quoted url()
+// may have comments before its closing parenthesis.
 const CSS_URL =
-	/\/\*[\s\S]*?(?:\*\/|$)|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))\s*\)/gi;
+	/\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\]|\\[\s\S])*(?:"|$)|'(?:[^'\\]|\\[\s\S])*(?:'|$)|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))(?:\s|\/\*[\s\S]*?\*\/)*\)/gi;
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh".
 const VIEWPORT_HEIGHT_UNIT =
@@ -231,9 +232,9 @@ const declarationAt = (css: string, index: number) => {
 
 /** Viewport height units, and height: 100% on html, body or :root. */
 const layoutFindings = (source: string): Finding[] => {
-	// Comments and url() contents cannot set a size, and a file name can say "100vh".
+	// Comments, strings and url() contents cannot set a size, and a file name can say "100vh".
 	const css = source.replace(CSS_URL, (match) =>
-		match.startsWith("/*") ? " " : "url()",
+		match.startsWith("/*") ? " " : /^["']/.test(match) ? '""' : "url()",
 	);
 	const findings: Finding[] = [];
 	for (const match of css.matchAll(VIEWPORT_HEIGHT_UNIT)) {
@@ -457,10 +458,16 @@ const prepare = async (
 		const srcsetSpan = location?.attrs?.["srcset"];
 		if (srcset !== null && srcsetSpan) {
 			let changed = false;
+			// Checked as it grows, like CSS: one image repeated must not build the attribute first.
+			let added = 0;
 			const candidates: string[] = [];
 			for (const candidate of srcsetCandidates(srcset)) {
 				const dataUrl = await inline(candidate.url);
-				changed ||= dataUrl !== undefined;
+				if (dataUrl !== undefined) {
+					changed = true;
+					added += dataUrl.length - Buffer.byteLength(candidate.url);
+					check(preparedBytes + added);
+				}
 				candidates.push(
 					[dataUrl ?? candidate.url, candidate.descriptors]
 						.filter((part) => part !== "")
