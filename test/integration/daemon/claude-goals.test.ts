@@ -7,14 +7,16 @@
 // 16. the clear waits in the inbox behind the busy turn instead of reaching Claude at once;
 // 22. an idle clear does not complete at once;
 // 23. Stop during Clearing leaves the clear queued;
-// 29-31. with no live process the clear fails, or the next launch sends the prompt first, renders
-//     the clear's reply as chat or ends that launch's Run with the clear's result;
+// 29-31. with no live process the clear fails, waits for a user message instead of launching
+//     Claude, renders the clear's reply as chat or starts a Run;
+// 1xjj0. with no live process a set waits for a user message, or Claude never starts work on it;
 // 34. the row shows no phase while Claude queues the clear, or keeps it after the reply;
 // 37, 39, 40. the process dies after the clear is sent and the clear is never resent, is resent
-//     under the dead id, or goes after the next launch's prompt;
+//     under the dead id, or waits for a user message;
 // 42. Pause or Resume reaches Claude, which has no goal pause, instead of being refused.
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import Database from "better-sqlite3";
 import {
 	afterAll,
@@ -32,6 +34,7 @@ import {
 	viewLedger,
 } from "../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
+import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const EVIDENCE = "test-results/lane-3226-claude-goals.json";
@@ -104,9 +107,10 @@ describe("Claude goals as native commands", () => {
 			copyFileSync(EVIDENCE, `${scratch}/lane-3226-claude-goals.json`);
 	});
 
-	const start = async () => {
+	const start = async (options: { restartProof?: true } = {}) => {
 		harness = ProcessHarness.create({
 			dist: process.env["CONDUIT_TEST_DIST"] ?? "dist",
+			...options,
 		});
 		await harness.restart();
 		const browser = await harness.connect();
@@ -221,13 +225,13 @@ describe("Claude goals as native commands", () => {
 		});
 	});
 
-	// A session can hold no live Claude query in two ways: no runner process at all (main keeps the
-	// clear), or a process pre-warmed when the session opened (the runner keeps it). Neither may
-	// refuse the clear; each sends it first at the next launch (CONTRACT.md 8.5).
+	// A session can hold no live Claude query in two ways: no runner process at all, or a process
+	// pre-warmed when the session opened. A goal action is a message to Claude, so either launches
+	// Claude for it with no user message (1xjj0; CONTRACT.md 8.5, 8.6).
 	it.each([
 		{ state: "cold", preWarm: false },
 		{ state: "pre-warmed", preWarm: true },
-	])("sends a clear made with no live query ($state) first at the next launch", async ({
+	])("launches Claude for a clear made with no live query ($state), which completes at once", async ({
 		state,
 		preWarm,
 	}) => {
@@ -236,38 +240,19 @@ describe("Claude goals as native commands", () => {
 		if (preWarm) await browser.preWarmSession(sessionId);
 		const commandId = randomUUID();
 		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
-		// test-waits-allow polling: the kept clear's phase reaches the row with no browser frame.
-		const phaseBefore = await vi.waitFor(async () => {
-			const phase = await goalPhase(fixture, sessionId);
-			expect(phase).toEqual({
-				tag: "Pending",
-				action: { kind: "clear" },
-				send: "Sent",
-			});
-			return phase;
-		}, 10_000);
-		// Not failed for want of a live query (lane brief; CONTRACT.md 8.5).
-		expect(read(fixture, sessionId).nativeCommands).toEqual([
-			expect.objectContaining({ commandId, tag: "Sent" }),
-		]);
-		const text = `goal-after-${state}-clear`;
-		await browser.send(sessionId, text);
 		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
 		const after = await vi.waitFor(() => {
 			const ledger = read(fixture, sessionId);
 			expect(ledger.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
-			expect(ledger.runs.map(({ status }) => status)).toEqual(["completed"]);
 			return ledger;
-		}, 10_000);
-		const clear = fixture.marks.findIndex(
+		}, 15_000);
+		const clear = await fixture.waitForMark(
 			(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
 		);
-		const prompt = fixture.marks.findIndex(
-			(mark) => mark.kind === "enqueue" && mark.prompt === text,
-		);
-		expect(clear).toBeGreaterThanOrEqual(0);
-		expect(prompt).toBeGreaterThan(clear);
-		expect(fixture.marks[clear]).not.toMatchObject({ priority: "now" });
+		// 8.6: never priority "now"; an idle clear's zero-turn result starts and ends no Run.
+		expect(clear).not.toMatchObject({ priority: "now" });
+		expect(after.runs).toEqual([]);
+		expect(after.events).not.toContain("evidence.turn_started");
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		const replyAsChat = db
 			.prepare(
@@ -281,23 +266,192 @@ describe("Claude goals as native commands", () => {
 			async () => expect(await goalPhase(fixture, sessionId)).toBeUndefined(),
 			10_000,
 		);
+		// The launched query serves the next message, with no second launch.
+		const text = `goal-after-${state}-clear`;
+		await browser.send(sessionId, text);
+		const prompt = await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === text,
+		);
+		expect(prompt).toMatchObject({
+			queryId: clear.kind === "enqueue" ? clear.queryId : undefined,
+		});
 		proofs.push({
-			case: `${state}-clear-first-at-next-launch`,
+			case: `${state}-clear-launches-claude`,
 			sessionId,
-			phaseBefore,
+			clear,
 			nativeCommands: after.nativeCommands,
 			runs: after.runs,
-			order: { clear, prompt },
+		});
+	});
+
+	it.each([
+		{ state: "cold", preWarm: false },
+		{ state: "pre-warmed", preWarm: true },
+	])("launches Claude for a goal set with no live query ($state), which starts work on it", async ({
+		state,
+		preWarm,
+	}) => {
+		const { fixture, browser } = await start();
+		const sessionId = await browser.createSession(`Claude goal ${state} set`);
+		if (preWarm) await browser.preWarmSession(sessionId);
+		const commandId = randomUUID();
+		const condition = `Finish the ${state} goal`;
+		await fixture.requestRpc({
+			_tag: "SetGoal",
+			sessionId,
+			commandId,
+			condition,
+		});
+		// test-waits-allow polling: the set's result and its wake reach the store with no browser frame.
+		const after = await vi.waitFor(() => {
+			const ledger = read(fixture, sessionId);
+			expect(ledger.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
+			expect(ledger.events).toContain("evidence.turn_ended");
+			return ledger;
+		}, 15_000);
+		// 8.6: a set starts a wake Run, Claude's own turn, after the set's zero-turn result.
+		expect(after.runs).toEqual([]);
+		expect(
+			after.events.filter((type) => type.startsWith("evidence.turn_")),
+		).toEqual(["evidence.turn_started", "evidence.turn_ended"]);
+		// test-waits-allow polling: the reply's confirmation reaches the row with no browser frame.
+		const row = await vi.waitFor(async () => {
+			const now = await sessionRow(fixture, sessionId);
+			expect(now?.goalPhase).toBeUndefined();
+			expect(now?.goalState?.goal?.condition).toBe(condition);
+			return now;
+		}, 10_000);
+		const set = await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === `/goal ${condition}`,
+		);
+		proofs.push({
+			case: `${state}-set-launches-claude`,
+			sessionId,
+			set,
+			nativeCommands: after.nativeCommands,
+			events: after.events,
+			goalState: row?.goalState,
+		});
+	});
+
+	// A query whose SDK stream ended stays in the runner until something replaces it. A goal action
+	// replaces it, as a send does, rather than going into its unread prompt queue (1xjj0).
+	it("launches a new Claude query for a clear made after the last query's stream ended", async () => {
+		const { fixture, browser } = await start();
+		const sessionId = await browser.createSession(
+			"Claude goal clear after stream end",
+		);
+		// The fake ends a stall- query's stream once Stop interrupts its turn.
+		const stall = "stall-before-clear";
+		const stalled = browser.send(sessionId, stall).catch(() => undefined);
+		const ended = await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === stall,
+		);
+		await fixture.requestRpc({
+			_tag: "CancelSession",
+			sessionId,
+			commandId: randomUUID(),
+		});
+		await stalled;
+		const commandId = randomUUID();
+		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
+		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
+		const after = await vi.waitFor(() => {
+			const ledger = read(fixture, sessionId);
+			expect(ledger.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
+			return ledger;
+		}, 15_000);
+		const clear = await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
+		);
+		expect(clear.kind === "enqueue" && clear.queryId).not.toBe(
+			ended.kind === "enqueue" && ended.queryId,
+		);
+		proofs.push({
+			case: "ended-stream-clear-launches-claude",
+			sessionId,
+			ended,
+			clear,
+			nativeCommands: after.nativeCommands,
+		});
+	});
+
+	// A clear the last query took but never read before its stream ended is not that query's to
+	// answer: a daemon restart sends it again, and the runner that outlived the daemon launches a
+	// new query for it rather than counting it held (1xjj0).
+	it("launches Claude after a restart for a clear the ended query never read", async () => {
+		const { fixture, browser } = await start({ restartProof: true });
+		const sessionId = await browser.createSession(
+			"Claude goal clear lost to stream end",
+		);
+		const stall = "stall-before-unread-clear";
+		const stalled = browser.send(sessionId, stall).catch(() => undefined);
+		const ended = await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === stall,
+		);
+		const commandId = randomUUID();
+		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
+		// test-waits-allow polling: the runner's acceptance reaches the store with no browser frame.
+		await vi.waitFor(
+			() =>
+				expect(read(fixture, sessionId).nativeCommands).toEqual([
+					expect.objectContaining({ commandId, tag: "Sent" }),
+				]),
+			10_000,
+		);
+		// The clear waits in the stalled query's queue; Stop ends that query's stream unread.
+		await fixture.requestRpc({
+			_tag: "CancelSession",
+			sessionId,
+			commandId: randomUUID(),
+		});
+		await stalled;
+		const unread = read(fixture, sessionId).nativeCommands;
+		expect(unread).toEqual([
+			expect.objectContaining({ commandId, tag: "Sent" }),
+		]);
+		await fixture.kill();
+		await fixture.restart();
+		await fixture.connect(sessionId);
+		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
+		const after = await vi.waitFor(() => {
+			const ledger = read(fixture, sessionId);
+			expect(ledger.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
+			return ledger;
+		}, 15_000);
+		// The outliving runner's marks reach only the proof file, its daemon's IPC being gone.
+		const clears = readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as ProcessMark)
+			.filter(
+				(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
+			);
+		expect(clears).toHaveLength(1);
+		expect(clears[0]?.kind === "enqueue" && clears[0].queryId).not.toBe(
+			ended.kind === "enqueue" && ended.queryId,
+		);
+		proofs.push({
+			case: "unread-clear-relaunches-after-restart",
+			sessionId,
+			ended,
+			unread,
+			clears,
+			nativeCommands: after.nativeCommands,
 		});
 	});
 
 	// 82tn.32.44 (lane-3244 audit.md 1-5): a pending Clear survives a daemon restart.
 	it("rebuilds a pending clear after a daemon restart: Clearing, then one completed clear", async () => {
-		const { fixture } = await start();
+		// restartProof lets the fake read the fail and hold markers below.
+		const { fixture } = await start({ restartProof: true });
 		const browser = await fixture.connect();
 		const sessionId = await browser.createSession("Claude goal clear restart");
+		// The clear's own launch fails, so the clear is still pending when the daemon dies.
+		writeFileSync(join(fixture.root, "fail-next-initialization"), "");
 		const commandId = randomUUID();
 		await fixture.requestRpc({ _tag: "ClearGoal", sessionId, commandId });
+		await fixture.waitForMark((mark) => mark.kind === "initialization-failed");
 		const clearing = {
 			tag: "Pending",
 			action: { kind: "clear" },
@@ -308,30 +462,47 @@ describe("Claude goals as native commands", () => {
 			async () => expect(await goalPhase(fixture, sessionId)).toEqual(clearing),
 			10_000,
 		);
+		// The restarted daemon launches Claude for the rebuilt clear by itself, in the runner that
+		// outlived it; hold that launch so the rebuilt phase can be read first. The old runner's
+		// marks reach only the proof file, its daemon's IPC being gone.
+		writeFileSync(join(fixture.root, "hold-next-initialization"), "hold");
+		const proof = (): ProcessMark[] =>
+			readFileSync(join(fixture.root, "sdk-proof.ndjson"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as ProcessMark);
 		await fixture.kill();
 		await fixture.restart();
 		const after = await fixture.connect(sessionId);
 		await after.setAutoSettle(null);
+		// test-waits-allow polling: the outliving runner's marks reach only the proof file.
+		await vi.waitFor(
+			() =>
+				expect(
+					proof().some((mark) => mark.kind === "initialization-held"),
+				).toBe(true),
+			10_000,
+		);
 		// test-waits-allow polling: the rebuilt phase reaches the row with no browser frame.
 		const phaseAfterRestart = await vi.waitFor(async () => {
 			const phase = await goalPhase(fixture, sessionId);
 			expect(phase).toEqual(clearing);
 			return phase;
 		}, 10_000);
-		await after.send(sessionId, "goal-after-cold-clear");
+		writeFileSync(join(fixture.root, "release-held-initialization"), "release");
 		// test-waits-allow polling: the clear's result reaches the store with no browser frame.
 		const ledger = await vi.waitFor(() => {
 			const now = read(fixture, sessionId);
 			expect(now.nativeCommands).toEqual([{ commandId, tag: "Completed" }]);
-			expect(now.runs.map(({ status }) => status)).toEqual(["completed"]);
+			expect(now.runs).toEqual([]);
 			return now;
-		}, 10_000);
+		}, 15_000);
 		// test-waits-allow polling: the reply's confirmation reaches the row with no browser frame.
 		await vi.waitFor(
 			async () => expect(await goalPhase(fixture, sessionId)).toBeUndefined(),
 			10_000,
 		);
-		const clears = fixture.marks.filter(
+		const clears = proof().filter(
 			(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
 		);
 		expect(clears).toHaveLength(1);
@@ -365,7 +536,7 @@ describe("Claude goals as native commands", () => {
 	it.each([
 		"goal-long-turn",
 		"goal-long-turn-unset",
-	])("resends a clear first at the next launch when the process dies after sending it (%s)", async (turnPrompt) => {
+	])("resends a clear, launching Claude for it, when the process dies after sending it (%s)", async (turnPrompt) => {
 		const { fixture, browser } = await start();
 		const sessionId = await browser.createSession("Claude goal process death");
 		await browser.send(sessionId, "goal-rebind");
@@ -395,45 +566,26 @@ describe("Claude goals as native commands", () => {
 		if (runner?.kind !== "runner-started") throw new Error("no runner mark");
 		const owned = processTable.identify([runner.pid]).get(runner.pid);
 		if (owned?.state !== "running") throw new Error("runner not running");
+		const deathMark = fixture.marks.length;
 		process.kill(runner.pid, "SIGKILL");
 		await turn;
-		// test-waits-allow polling: the process death and the resend reach the store with no browser frame.
-		const afterDeath = await vi.waitFor(() => {
+		// The resend launches Claude by itself (1xjj0) and completes there.
+		// test-waits-allow polling: the process death and the resend's result reach the store with no browser frame.
+		const after = await vi.waitFor(() => {
 			const ledger = read(fixture, sessionId);
 			expect(ledger.nativeCommands).toEqual([
 				{ commandId, tag: "Failed", code: "process_lost" },
-				expect.objectContaining({ tag: "Sent" }),
+				{ commandId: expect.any(String), tag: "Completed" },
 			]);
 			return ledger;
 		}, 15_000);
-		const resent = afterDeath.nativeCommands[1]?.commandId;
+		const resent = after.nativeCommands[1]?.commandId;
 		expect(resent).not.toBe(commandId);
-		// The clear still shows as pending, not failed: Active does not confirm a clear (8.6).
-		expect(await goalPhase(fixture, sessionId)).toEqual({
-			tag: "Pending",
-			action: { kind: "clear" },
-			send: "Sent",
-		});
-		const deathMark = fixture.marks.length;
-		await browser.send(sessionId, "goal-after-death");
-		// test-waits-allow polling: the resent clear's result reaches the store with no browser frame.
-		const after = await vi.waitFor(() => {
-			const ledger = read(fixture, sessionId);
-			expect(ledger.nativeCommands.at(-1)).toEqual({
-				commandId: resent,
-				tag: "Completed",
-			});
-			return ledger;
-		}, 15_000);
 		const later = fixture.marks.slice(deathMark);
-		const clear = later.findIndex(
+		const clears = later.filter(
 			(mark) => mark.kind === "enqueue" && mark.prompt === "/goal clear",
 		);
-		const prompt = later.findIndex(
-			(mark) => mark.kind === "enqueue" && mark.prompt === "goal-after-death",
-		);
-		expect(clear).toBeGreaterThanOrEqual(0);
-		expect(prompt).toBeGreaterThan(clear);
+		expect(clears).toHaveLength(1);
 		// test-waits-allow polling: the reply's confirmation reaches the row with no browser frame.
 		await vi.waitFor(async () => {
 			const row = await sessionRow(fixture, sessionId);
@@ -441,13 +593,13 @@ describe("Claude goals as native commands", () => {
 			expect(row?.goalState?.goal).toBeFalsy();
 		}, 10_000);
 		proofs.push({
-			case: `process-death-resends-clear-first (${turnPrompt})`,
+			case: `process-death-resends-clear (${turnPrompt})`,
 			sessionId,
 			deadCommand: commandId,
 			resent,
+			clears,
 			nativeCommands: after.nativeCommands,
 			runs: after.runs,
-			order: { clear, prompt },
 		});
 	});
 	it("refuses Pause and Resume for Claude, which has no goal pause, and sends nothing", async () => {

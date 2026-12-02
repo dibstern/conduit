@@ -1,8 +1,17 @@
-import { Effect, FiberSet, Layer, Option, Schedule, Scope } from "effect";
+import {
+	Deferred,
+	Effect,
+	FiberSet,
+	Layer,
+	Option,
+	Schedule,
+	Scope,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../contracts/provider-instance.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
+import { preWarmSession } from "../../../handlers/session-prewarm.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { retireAsksOnProjectRemoval } from "../../../persistence/effect/retire-pending-prompts.js";
 import {
@@ -141,11 +150,32 @@ export const startProject = (options: {
 		yield* orchestration.engine.prepareProjectRecovery(
 			persistenceProject.projectId,
 		);
+		const preWarmContext =
+			yield* Effect.context<
+				Effect.Services<ReturnType<typeof preWarmSession>>
+			>();
+		// Recovery launches for a restart's kept goal commands; they launch with the restored pick.
+		const settingsRestored = yield* Deferred.make<void, Error>();
+		// A start that fails or closes first fails it, so a waiting launch gives up its claim.
+		yield* Scope.addFinalizer(
+			scope,
+			Deferred.fail(
+				settingsRestored,
+				new Error("Project closed before its session settings were restored"),
+			),
+		);
 		yield* adapters.registerProject(
 			persistenceProject.projectId,
 			yield* Effect.context<ProviderAdapterProjectContext>(),
 			onBackgroundWorkChanged,
 			orchestration.engine.ownsPendingSend.bind(orchestration.engine),
+			(sessionId) =>
+				Deferred.await(settingsRestored).pipe(
+					Effect.andThen(
+						preWarmSession(sessionId, undefined, { forCommand: true }),
+					),
+					Effect.provide(preWarmContext),
+				),
 		);
 		yield* adapters.recover;
 		const projectionRunner = yield* ProjectionRunnerEffectTag;
@@ -178,6 +208,7 @@ export const startProject = (options: {
 			log.info(
 				`Restored permission modes for ${restored.permissionModes} session(s)`,
 			);
+		yield* Deferred.succeed(settingsRestored, undefined);
 		const sessions = yield* Effect.result(readPersistedStartupSessions);
 		if (sessions._tag === "Success" && sessions.success > 0)
 			yield* statusSnapshot.setSessionCount(sessions.success);

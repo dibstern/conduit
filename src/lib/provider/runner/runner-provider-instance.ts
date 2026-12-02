@@ -175,6 +175,8 @@ export interface RunnerRecoveryDependencies {
 	readonly persist: ClaudeEventPersistEffect;
 	readonly inputDrafts?: InputDrafts;
 	readonly resolveCallContext: OrchestrationEngine["resolveCallContextEffect"];
+	/** Launches the session's provider, as a session open does, for a native command (1xjj0). */
+	readonly preWarm?: Effect.Effect<void, unknown>;
 	readonly retirePrompts: (
 		currentProcessId: string | null,
 		options?: {
@@ -287,6 +289,8 @@ export class RunnerProviderInstance implements ProviderInstance {
 		string,
 		{ readonly commandId: string; readonly text: string }[]
 	>();
+	/** Sessions whose kept native commands are launching their provider. */
+	private readonly commandLaunches = new Set<string>();
 	private detachingInteractions = false;
 	private recoveryForSession: RunnerProviderInstanceDeps["recoveryForSession"];
 	private recoveredSink:
@@ -540,7 +544,8 @@ export class RunnerProviderInstance implements ProviderInstance {
 			);
 			// Gap, CONTRACT.md 8.5 (2919-2924) names no delivery without a live process, and the kept
 			// first sends are in memory. Nearest reading: a restart reloads each command the ledger
-			// still has Sent or Unconfirmed in a session with no live process, for its next launch.
+			// still has Sent or Unconfirmed, for its next launch. A runner that outlived the restart
+			// ignores one it already holds or answered (1xjj0).
 			const issued = yield* sql<{
 				readonly session_id: string;
 				readonly command_id: string;
@@ -551,6 +556,7 @@ export class RunnerProviderInstance implements ProviderInstance {
 				FROM events event JOIN sessions ON sessions.id = event.session_id
 				WHERE event.type = 'native_command.requested' ORDER BY event.sequence`;
 			const views = new Map<string, readonly NativeCommandView[] | undefined>();
+			const reloaded = new Set<string>();
 			for (const { session_id, command_id, text, provider } of issued) {
 				const driver =
 					accounts.accounts.find((account) => account.id === provider)
@@ -558,14 +564,13 @@ export class RunnerProviderInstance implements ProviderInstance {
 					accounts.deleted.find((account) => account.id === provider)?.driver;
 				if (
 					(sessionIds && !sessionIds.has(session_id)) ||
-					claimed.has(session_id) ||
 					(driver ?? provider) !== this.providerId ||
 					this.firstSends
 						.get(session_id)
 						?.some(({ commandId }) => commandId === command_id) ||
 					// A failed session launches nothing to send them first.
 					(yield* this.getControlProcessIdEffect(session_id).pipe(
-						Effect.map((id) => id !== undefined),
+						Effect.as(false),
 						Effect.catch(() => Effect.succeed(true)),
 					))
 				)
@@ -578,12 +583,17 @@ export class RunnerProviderInstance implements ProviderInstance {
 				const tag = views
 					.get(session_id)
 					?.find(({ commandId }) => commandId === command_id)?.tag;
-				if (tag === "Sent" || tag === "Unconfirmed")
+				if (tag === "Sent" || tag === "Unconfirmed") {
 					this.firstSends.set(session_id, [
 						...(this.firstSends.get(session_id) ?? []),
 						{ commandId: command_id, text },
 					]);
+					reloaded.add(session_id);
+				}
 			}
+			// They launch their provider as they did before the restart (1xjj0).
+			for (const sessionId of reloaded)
+				yield* this.launchForCommandsEffect(sessionId);
 		});
 
 	constructor(
@@ -659,6 +669,7 @@ export class RunnerProviderInstance implements ProviderInstance {
 						operation: failure.operation,
 						cause: Object.assign(new Error(failure.message), failure),
 						...(failure.code === "provider_process_gone" ||
+						failure.code === "native_command_not_live" ||
 						(command.type === "send-turn" && failure.code === "runner_detached")
 							? { code: failure.code }
 							: {}),
@@ -1450,23 +1461,93 @@ export class RunnerProviderInstance implements ProviderInstance {
 		if (!this.driver.nativeCommands)
 			return Effect.fail(nativeCommandUnsupported(this.providerId));
 		return Effect.gen({ self: this }, function* () {
-			// 8.5 (CONTRACT.md 2922) names no delivery without a live process; the nearest reading
-			// keeps it for the next launch, which sends it before its prompt.
-			if ((yield* this.getControlProcessIdEffect(sessionId)) === undefined) {
-				this.firstSends.set(sessionId, [
-					...(this.firstSends.get(sessionId) ?? []),
-					{ commandId, text },
-				]);
-				return;
+			// Commands already waiting for a launch go first (8.5).
+			if (
+				!this.firstSends.has(sessionId) &&
+				(yield* this.getControlProcessIdEffect(sessionId)) !== undefined
+			) {
+				const sent = yield* Effect.result(
+					this.commandEffect({
+						type: "native-command",
+						sessionId,
+						commandId,
+						text,
+						...(call ? { call } : {}),
+					}),
+				);
+				if (sent._tag === "Success") return;
+				if (sent.failure.code !== "native_command_not_live")
+					return yield* Effect.fail(sent.failure);
 			}
-			yield* this.commandEffect({
-				type: "native-command",
-				sessionId,
-				commandId,
-				text,
-				...(call ? { call } : {}),
-			});
+			this.firstSends.set(sessionId, [
+				...(this.firstSends.get(sessionId) ?? []),
+				{ commandId, text },
+			]);
+			yield* this.launchForCommandsEffect(sessionId, call);
 		});
+	}
+
+	/**
+	 * A goal action is a message to the provider, so with no live query it launches one (1xjj0;
+	 * CONTRACT.md 8.5, 8.6). The launch runs beside the command's delivery, which a long resume
+	 * would outlast; one per session sends every kept command in order. A send launching meanwhile
+	 * takes the rest first instead, and a failed launch keeps them for the next one.
+	 */
+	private launchForCommandsEffect(sessionId: string, call?: ProviderCall) {
+		if (this.commandLaunches.has(sessionId)) return Effect.void;
+		this.commandLaunches.add(sessionId);
+		// Checked and released in one step, so a command kept after the last check starts a launch.
+		const take = () =>
+			Effect.gen({ self: this }, function* () {
+				const live =
+					(yield* this.getControlProcessIdEffect(sessionId)) !== undefined;
+				const [next, ...rest] = this.firstSends.get(sessionId) ?? [];
+				if (!live || !next) {
+					this.commandLaunches.delete(sessionId);
+					return undefined;
+				}
+				if (rest.length) this.firstSends.set(sessionId, rest);
+				else this.firstSends.delete(sessionId);
+				return next;
+			});
+		return Effect.gen({ self: this }, function* () {
+			const recovery = yield* this.recoveryForSession?.(sessionId) ??
+				Effect.succeed(undefined);
+			yield* (recovery?.preWarm ?? Effect.void).pipe(
+				Effect.catchCause((cause) =>
+					Effect.logWarning(
+						"Native command launch failed",
+						Failure.squashCause(cause),
+					),
+				),
+			);
+			for (let next = yield* take(); next; next = yield* take()) {
+				const sent = yield* Effect.result(
+					this.commandEffect({
+						type: "native-command",
+						sessionId,
+						...next,
+						...(call ? { call } : {}),
+					}),
+				);
+				if (sent._tag === "Success") continue;
+				this.firstSends.set(sessionId, [
+					next,
+					...(this.firstSends.get(sessionId) ?? []),
+				]);
+				this.commandLaunches.delete(sessionId);
+				return yield* Effect.logWarning(
+					"Native command kept for the next launch",
+					sent.failure,
+				);
+			}
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => this.commandLaunches.delete(sessionId)),
+			),
+			Effect.forkIn(this.providerScope),
+			Effect.asVoid,
+		);
 	}
 	stopTaskEffect(
 		sessionId: string,

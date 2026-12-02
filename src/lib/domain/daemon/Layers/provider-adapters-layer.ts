@@ -118,6 +118,9 @@ export const makeProviderAdaptersLive = (
 					readonly context: Context.Context<ProviderAdapterProjectContext>;
 					ready: boolean;
 					readonly onBackgroundWorkChanged?: (sessionId: string) => void;
+					readonly preWarm?: (
+						sessionId: string,
+					) => Effect.Effect<void, unknown>;
 				}
 			>();
 			const sessionProject = (sessionId: string) =>
@@ -194,6 +197,9 @@ export const makeProviderAdaptersLive = (
 									),
 								resolveCallContext: (request: ProviderCallRequest) =>
 									engine.resolveCallContextEffect(request),
+								...(project.preWarm
+									? { preWarm: project.preWarm(sessionId) }
+									: {}),
 							};
 						}),
 					),
@@ -735,6 +741,7 @@ export const makeProviderAdaptersLive = (
 					context,
 					onBackgroundWorkChanged,
 					ownsPendingSend,
+					preWarm,
 				) =>
 					projectBorrows.withPermits(1)(
 						Effect.gen(function* () {
@@ -742,6 +749,7 @@ export const makeProviderAdaptersLive = (
 								context,
 								ready: false,
 								...(onBackgroundWorkChanged ? { onBackgroundWorkChanged } : {}),
+								...(preWarm ? { preWarm } : {}),
 							};
 							borrowed.set(projectId, project);
 							listenForTasks(Context.get(context, SqlClient.SqlClient));

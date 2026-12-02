@@ -35,6 +35,20 @@ export function fixtureRows(name: string): TraceRow[] {
 	return rows(resolve(`test/fixtures/codex-app-server-traces/${name}.jsonl`));
 }
 
+/**
+ * A trace map entry for the Codex usage read every daemon start makes through its own app-server
+ * (p8adr). Sharing the session's files, a restart's read would replay the session's trace and
+ * truncate the capture a surviving app-server still writes.
+ */
+export function usageTraceRoute(capture: string) {
+	return {
+		"codex-usage": {
+			trace: resolve("test/fixtures/codex-app-server-traces/usage-read.jsonl"),
+			capture,
+		},
+	};
+}
+
 export function signedInCodexDiscoveryTrace(): TraceRow[] {
 	const trace = fixtureRows("model-list");
 	const account = trace.find((row) => row.message?.result?.["account"] === null)

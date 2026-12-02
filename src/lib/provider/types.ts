@@ -381,6 +381,8 @@ export type PreWarmSessionInput = Pick<
 	| "variant"
 	| "contextWindow"
 	| "agent"
+	| "goalState"
+	| "cumulativeTokens"
 > & {
 	/** Recheck directory environment readiness when this reserved warm gets its first send. */
 	readonly draftPreWarm?: true;

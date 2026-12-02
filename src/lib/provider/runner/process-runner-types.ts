@@ -43,7 +43,8 @@ export interface ProcessRunnerDriver {
 	readonly coldUpgrade?: true;
 	readonly connect: typeof connectRunner;
 	readonly settingsDeferredCode: string;
-	readonly warmCommand: (
+	/** Omitted when the payload resumes on demand and a pre-warm would launch it. */
+	readonly warmCommand?: (
 		sessionId: string,
 		state: import("./runner-upgrade.js").RunnerUpgradeState,
 		snapshot: import("./runner-upgrade.js").RunnerSettingsSnapshot,

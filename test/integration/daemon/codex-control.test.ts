@@ -19,6 +19,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -62,10 +63,18 @@ describe("Codex control through the daemon and detached runner", () => {
 		gatePath = join(harness.root, "codex-gate");
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		writeTrace(signedInCodexDiscoveryTrace());
+		const traceMapPath = join(harness.root, "codex-trace-map.json");
+		writeFileSync(
+			traceMapPath,
+			JSON.stringify({
+				"*": usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
+			}),
+		);
 		const restartOptions = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			serviceEnvironment: {
+				CONDUIT_TEST_CODEX_TRACE_MAP: traceMapPath,
 				CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
 				CONDUIT_CODEX_APP_SERVER_CAPTURE: capturePath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_REPORT: reportPath,

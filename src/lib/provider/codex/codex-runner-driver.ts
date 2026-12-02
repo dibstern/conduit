@@ -35,6 +35,9 @@ export const makeCodexRunnerDriver = (
 	driverKind: "codex",
 	stopTask: true, // Stop tasks terminates a background terminal (82tn.32.28).
 	nativeCommands: true, // Goal actions go as native goal requests (82tn.32.27).
+	// A goal action with no live thread launches Codex by itself (1xjj0); nothing else warms it.
+	preparePreWarmEffect: (input) =>
+		Effect.succeed({ type: "pre-warm", sessionId: input.sessionId, input }),
 	discoverEffect: (directory, account, options, call) =>
 		discoverCodexEffect(
 			call?.account ?? account,

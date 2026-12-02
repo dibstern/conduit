@@ -1926,7 +1926,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 						);
 					yield* Deferred.succeed(replacement.ready, connection);
 					upgradeMark(sessionId, old, "warming", replacement);
-					if (state && snapshot)
+					if (state && snapshot && driver.warmCommand)
 						yield* connection.commandEffect(
 							randomUUID(),
 							driver.warmCommand(sessionId, state, snapshot),

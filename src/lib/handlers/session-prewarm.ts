@@ -12,14 +12,25 @@ import {
 	getVariant,
 } from "../domain/project-services/Services/session-overrides-state.js";
 import { ProviderStateEffectTag } from "../persistence/effect/provider-state-effect.js";
-import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
+import {
+	ReadQueryEffectTag,
+	sessionGoalState,
+} from "../persistence/effect/read-query-effect.js";
 import { makePrepareTurn } from "../provider/claude/prepare-turn.js";
 import { isClaudeResumeRefused } from "../provider/event-sink-errors.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import { harnessForModelProvider } from "../provider/turn-settings.js";
 
-/** Resolve the same launch inputs as a send without admitting a turn. */
-export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
+/**
+ * Resolve the same launch inputs as a send without admitting a turn. `forCommand` launches a
+ * native command's provider too where nothing else pre-warms it (Codex), since that command
+ * starts the provider by itself (CONTRACT.md 8.5, 8.6).
+ */
+export const preWarmSession = (
+	sessionId: string,
+	resolvedAccount?: Account,
+	options?: { readonly forCommand?: true },
+) =>
 	OrchestrationEngineTag.pipe(
 		Effect.flatMap((engine) =>
 			engine.preparePreWarmSessionEffect(
@@ -38,9 +49,15 @@ export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
 							_tag: "Id",
 							id: providerId,
 						}));
+					const traits = PROVIDER_DRIVERS[account.driver];
+					// Claude prepares its native resume from its account folder.
+					const claudeFolder =
+						traits.supportsNativeResume && "folder" in account
+							? account.folder
+							: undefined;
 					if (
-						!PROVIDER_DRIVERS[account.driver].supportsNativeResume ||
-						!("folder" in account)
+						!claudeFolder &&
+						!(options?.forCommand && traits.supportsGoalState)
 					)
 						return;
 					const instance = registry.getInstance(account.driver);
@@ -67,13 +84,21 @@ export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
 						prepareShellEnv: true,
 						requireRoutableAccount: true,
 					});
-					const prepareTurn = yield* makePrepareTurn({
-						configDir: account.folder,
-						folderSource: "account",
-						agent,
-						workspaceRoot: folders.workspaceRoot,
-					});
-					let prepared = yield* prepareTurn(sessionId, account.id);
+					const prepareTurn = claudeFolder
+						? yield* makePrepareTurn({
+								configDir: claudeFolder,
+								folderSource: "account",
+								agent,
+								workspaceRoot: folders.workspaceRoot,
+							})
+						: undefined;
+					let prepared = prepareTurn
+						? yield* prepareTurn(sessionId, account.id)
+						: undefined;
+					// A native command adopts this launch with the session's goal and tokens (1xjj0).
+					const history = traits.needsPriorHistoryMetadata
+						? yield* readQuery.getSessionHistoryMetadata(sessionId)
+						: undefined;
 					const permissionMode = yield* getPermissionMode(sessionId);
 					// Skip preparation if the session disappeared or changed provider.
 					const session = yield* readQuery.getSession(sessionId);
@@ -92,11 +117,23 @@ export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
 								...call,
 								providerState: state,
 								instanceId: account.id,
-								nativeThread: prepared.nativeThread,
-								resumeSessionId: prepared.resumeSessionId,
-								resumeSessionAt: prepared.resumeSessionAt,
-								forkSession: prepared.forkSession,
-								clearInheritedGoal: prepared.clearInheritedGoal,
+								...(prepared
+									? {
+											nativeThread: prepared.nativeThread,
+											resumeSessionId: prepared.resumeSessionId,
+											resumeSessionAt: prepared.resumeSessionAt,
+											forkSession: prepared.forkSession,
+											clearInheritedGoal: prepared.clearInheritedGoal,
+											configDir: prepared.configDir,
+											folderSource: "account" as const,
+										}
+									: {}),
+								...(traits.supportsGoalState
+									? { goalState: sessionGoalState(session) }
+									: {}),
+								...(history
+									? { cumulativeTokens: history.cumulativeTokens }
+									: {}),
 								...(model
 									? {
 											model: {
@@ -107,8 +144,6 @@ export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
 									: {}),
 								permissionMode,
 								...(session.side_thread === 1 ? { sideThread: true } : {}),
-								configDir: prepared.configDir,
-								folderSource: "account",
 								...(agent ? { agent } : {}),
 								...(variant ? { variant } : {}),
 								...(contextWindow ? { contextWindow } : {}),
@@ -117,7 +152,8 @@ export const preWarmSession = (sessionId: string, resolvedAccount?: Account) =>
 						if (warmed._tag === "Success") return;
 						if (
 							attempt > 0 ||
-							!prepared.clearInheritedGoal ||
+							!prepareTurn ||
+							!prepared?.clearInheritedGoal ||
 							!isClaudeResumeRefused(warmed.failure)
 						)
 							return yield* Effect.fail(warmed.failure);

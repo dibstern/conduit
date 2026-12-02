@@ -370,6 +370,18 @@ const nativeCommandMessage = (commandId: string, text: string) => ({
 	priority: "next" as const,
 });
 
+/** The query's config folder, resolved against its workspace. */
+const resolvedClaudeConfigDir = ({
+	configDir,
+	workspaceRoot,
+}: {
+	readonly configDir: ClaudeSendTurnInput["configDir"];
+	readonly workspaceRoot: string;
+}) =>
+	configDir._tag === "SdkDefault"
+		? sdkDefaultClaudeConfigDir(resolve(workspaceRoot, configDir.path))
+		: configuredClaudeConfigDir(resolve(workspaceRoot, configDir.path));
+
 function sessionFailure(operation: string, cause: unknown): SessionFailure {
 	const failure =
 		cause instanceof ProviderInstanceFailure ||
@@ -415,6 +427,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		string,
 		NonNullable<SessionTurn["nativeFirst"]>
 	>();
+	/** Native commands Claude has answered; a restart's reload may send one again (1xjj0). */
+	private readonly answeredNativeCommands = new Set<string>();
 	private readonly turnSettings = new WeakMap<
 		EventSink,
 		Settings | undefined
@@ -536,16 +550,25 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		signal: AbortSignal,
 	): Effect.Effect<TurnResult, SessionFailure> {
 		// A live query takes them now; otherwise the launch this send makes takes them first.
-		return Effect.forEach(
-			nativeFirst,
-			(command) =>
-				this.sendNativeCommand(
-					input.sessionId,
-					command.commandId,
-					command.text,
-				),
-			{ discard: true },
-		).pipe(
+		return Effect.gen({ self: this }, function* () {
+			const setup = yield* getSetupLock(this.stateRef, input.sessionId);
+			if (setup) yield* Effect.exit(Deferred.await(setup));
+			const ctx = yield* this.liveSessionEffect(input.sessionId);
+			const fresh = nativeFirst.filter(
+				({ commandId }) =>
+					!this.holdsNativeCommand(input.sessionId, commandId, ctx),
+			);
+			for (const [index, { commandId, text }] of fresh.entries())
+				if (
+					!(yield* this.enqueueNativeEffect(input.sessionId, commandId, text))
+				) {
+					this.launchFirst.set(input.sessionId, [
+						...(this.launchFirst.get(input.sessionId) ?? []),
+						...fresh.slice(index),
+					]);
+					return;
+				}
+		}).pipe(
 			Effect.andThen(
 				Effect.suspend(() =>
 					this.sendTurnEffect({
@@ -604,8 +627,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		command: Extract<SessionCommand, { type: "pre-warm" }>,
 	): Effect.Effect<void, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
+			// An ended query's replacement warms beside it, for the launch that retires it.
 			if (
-				(yield* getSession(this.stateRef, command.sessionId)) ||
+				((yield* getSession(this.stateRef, command.sessionId)) &&
+					!(yield* isStreamEnded(this.stateRef, command.sessionId))) ||
 				(yield* getSetupLock(this.stateRef, command.sessionId))
 			)
 				return;
@@ -647,25 +672,269 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		text: string,
 	): Effect.Effect<void, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
-			// A launch in progress takes the session live, or fails and leaves the next one to.
+			// A launch in progress takes the session live, or fails and leaves this one to launch.
 			const setup = yield* getSetupLock(this.stateRef, sessionId);
 			if (setup) yield* Effect.exit(Deferred.await(setup));
+			if (
+				this.holdsNativeCommand(
+					sessionId,
+					commandId,
+					yield* this.liveSessionEffect(sessionId),
+				)
+			)
+				return;
+			if (
+				(yield* this.enqueueNativeEffect(sessionId, commandId, text)) ||
+				(yield* this.launchIdleEffect(sessionId, commandId, text))
+			)
+				return;
+			// Main keeps it and launches this session's provider for it (1xjj0).
+			return yield* new ClaudeRuntimeError({
+				code: "native_command_not_live",
+				message: "Claude session is not running in this runner",
+			});
+		}).pipe(
+			Effect.mapError((cause) => sessionFailure("native-command", cause)),
+		);
+	}
+	/** The session's query while it reads input: not stopped, its stream not ended. */
+	private liveSessionEffect(
+		sessionId: string,
+	): Effect.Effect<ClaudeSessionContext | undefined> {
+		return Effect.gen({ self: this }, function* () {
 			const ctx = yield* getSession(this.stateRef, sessionId);
-			if (ctx && !ctx.stopped) {
-				(ctx.nativeCommandIds ??= new Set()).add(commandId);
-				const sent = yield* Effect.exit(
-					ctx.promptQueue.enqueue(nativeCommandMessage(commandId, text)),
-				);
-				if (Exit.isSuccess(sent)) return;
-				ctx.nativeCommandIds?.delete(commandId);
-			}
-			// The one place a command meets no live query (pre-warmed, ended, or retiring): this
-			// process's next launch sends it before its prompt (8.5, CONTRACT.md 2922).
-			this.launchFirst.set(sessionId, [
-				...(this.launchFirst.get(sessionId) ?? []),
-				{ commandId, text },
-			]);
+			return ctx &&
+				!ctx.stopped &&
+				!(yield* isStreamEnded(this.stateRef, sessionId))
+				? ctx
+				: undefined;
 		});
+	}
+	/**
+	 * Main reloads every unanswered command after a restart, which this runner may outlive. One a
+	 * query took and never answered before it ended is sent again.
+	 */
+	private holdsNativeCommand(
+		sessionId: string,
+		commandId: string,
+		live: ClaudeSessionContext | undefined,
+	): boolean {
+		return (
+			this.answeredNativeCommands.has(commandId) ||
+			live?.nativeCommandIds?.has(commandId) === true ||
+			this.launchFirst
+				.get(sessionId)
+				?.some((command) => command.commandId === commandId) === true
+		);
+	}
+	/** Sends a native command into the session's live query; false when there is none. */
+	private enqueueNativeEffect(
+		sessionId: string,
+		commandId: string,
+		text: string,
+	): Effect.Effect<boolean> {
+		return Effect.gen({ self: this }, function* () {
+			// An ended query reads no more input, but its queue still takes it.
+			const ctx = yield* this.liveSessionEffect(sessionId);
+			if (!ctx) return false;
+			(ctx.nativeCommandIds ??= new Set()).add(commandId);
+			const sent = yield* Effect.exit(
+				ctx.promptQueue.enqueue(nativeCommandMessage(commandId, text)),
+			);
+			if (Exit.isSuccess(sent)) return true;
+			ctx.nativeCommandIds?.delete(commandId);
+			return false;
+		});
+	}
+	/**
+	 * A goal is a message to Claude (CONTRACT.md 8.5, 8.6), so with no live query it starts the
+	 * warm one main launched for it, idle, and sends the command as its first input. A goal set
+	 * then starts Claude's own turn as a wake; a clear completes with no turn (1xjj0).
+	 */
+	private launchIdleEffect(
+		sessionId: string,
+		commandId: string,
+		text: string,
+	): Effect.Effect<boolean, ClaudeAdapterError> {
+		return Effect.gen({ self: this }, function* () {
+			const setupLock = yield* Deferred.make<void, Error>();
+			const pending = yield* claimSetupLock(
+				this.stateRef,
+				sessionId,
+				setupLock,
+			);
+			if (pending) {
+				yield* Effect.exit(Deferred.await(pending));
+				return yield* this.enqueueNativeEffect(sessionId, commandId, text);
+			}
+			let launched: ClaudeSessionContext | undefined;
+			return yield* Effect.gen({ self: this }, function* () {
+				// A stopped query is retiring; its replacement is a send's to make. An ended one is
+				// replaced here, as a send replaces it.
+				const existing = yield* getSession(this.stateRef, sessionId);
+				if (existing && !(yield* isStreamEnded(this.stateRef, sessionId)))
+					return yield* this.enqueueNativeEffect(sessionId, commandId, text);
+				const adopted = yield* this.warmedQueries.adoptEffect(sessionId);
+				if (!adopted) return false;
+				// After adopting: retiring the ended query discards the session's warm one.
+				if (existing) yield* this.removeSessionEffect(sessionId);
+				const { resource: warmed, input } = adopted;
+				yield* markStreamLive(this.stateRef, sessionId);
+				const controller = yield* this.controllerEffect(
+					sessionId,
+					input.goalState,
+				);
+				const expectedApiModelId = yield* expectedApiModelIdEffect(
+					this.deps.capabilitiesService,
+					input.model?.modelId,
+					input.contextWindow,
+					input.workspaceRoot,
+					input.agent,
+					input,
+				);
+				const apiModelId = claudeApiModelId(
+					input.model?.modelId,
+					input.contextWindow,
+				);
+				const eventSink = this.sinks.makeSessionSink(
+					`launch:${commandId}`,
+					sessionId,
+				);
+				const ctx: ClaudeSessionContext = {
+					nativeCommandIds: new Set([commandId]),
+					...controller,
+					controller,
+					sessionId,
+					login: {
+						...input,
+						root: input.workspaceRoot,
+						shellConfig: input.shellConfig,
+					},
+					instanceId: input.instanceId ?? "claude",
+					nativeThread: input.nativeThread,
+					workspaceRoot: input.workspaceRoot,
+					workspaceStartReported: existing?.workspaceStartReported ?? false,
+					configDir: resolvedClaudeConfigDir(input),
+					cumulativeTokens: input.cumulativeTokens ?? 0,
+					startedAt: new Date().toISOString(),
+					promptQueue: warmed.promptQueue,
+					turnAdmissionSemaphore: yield* Semaphore.make(1),
+					inFlightTools: new Map(),
+					eventSink,
+					currentTurnId: undefined,
+					queryInitialized: false,
+					turnInFlight: false,
+					currentModel: input.model?.modelId,
+					...(apiModelId ? { currentApiModelId: apiModelId } : {}),
+					...(expectedApiModelId ? { expectedApiModelId } : {}),
+					...(input.agent ? { currentAgent: input.agent } : {}),
+					...(input.variant === undefined
+						? {}
+						: { currentVariant: input.variant }),
+					settingsOutOfSync: false,
+					resumeSessionId: warmed.options.forkSession
+						? warmed.options.sessionId
+						: warmed.options.resume,
+					lastAssistantUuid: undefined,
+					turnCount: 0,
+					stopped: false,
+					query: warmed.query,
+				};
+				launched = ctx;
+				warmed.bindContext(ctx);
+				yield* setSession(this.stateRef, sessionId, ctx);
+				// A replacing query lists no background tasks, as a send's launch reports.
+				if (warmed.replaced)
+					yield* eventSink
+						.push(
+							claudeRuntimeEvent("evidence.tasks_snapshot", sessionId, {
+								label: "",
+								tasks: [],
+							}),
+						)
+						.pipe(Effect.ignore);
+				yield* this.runStreamEffect(ctx);
+				yield* warmed.promptQueue
+					.enqueue(nativeCommandMessage(commandId, text))
+					.pipe(
+						Effect.mapError(
+							(cause) => new ClaudeRuntimeError({ message: cause.message }),
+						),
+					);
+				return true;
+			}).pipe(
+				Effect.onExit((exit) =>
+					Effect.gen({ self: this }, function* () {
+						if (Exit.isSuccess(exit)) {
+							yield* Deferred.succeed(setupLock, undefined);
+							return;
+						}
+						yield* Deferred.fail(
+							setupLock,
+							asError(Failure.squashCause(exit.cause)),
+						);
+						if (!launched) return;
+						const ctx = launched;
+						yield* Effect.exit(ctx.promptQueue.close());
+						yield* Effect.try(() => ctx.query.close()).pipe(Effect.ignore);
+						if ((yield* getSession(this.stateRef, sessionId)) === ctx)
+							yield* this.removeSessionEffect(sessionId);
+						else yield* this.sinks.releaseSinkEffect(ctx.eventSink);
+					}),
+				),
+				Effect.ensuring(removeSetupLock(this.stateRef, sessionId)),
+			);
+		});
+	}
+	private controllerEffect(
+		sessionId: string,
+		goalState: ClaudeSendTurnInput["goalState"],
+	): Effect.Effect<ClaudeSessionController> {
+		return Effect.gen({ self: this }, function* () {
+			const controller: ClaudeSessionController = this.controllers.get(
+				sessionId,
+			) ?? {
+				goalTracker: new ClaudeGoalTracker(sessionId, goalState),
+				pendingApprovals: new Map(),
+				pendingQuestions: new Map(),
+				messageOwnership: createClaudeMessageOwnership({
+					childSessionIdFor: (taskId, message) =>
+						claudeSubagentSessionId({
+							parentConduitSessionId: sessionId,
+							parentClaudeSessionId: message.session_id ?? "",
+							sdkSubagentId: taskId,
+						}),
+				}),
+				messageOwnershipPermit: yield* Semaphore.make(1),
+				messageRunIds: new Map(),
+				toolRunIds: new Map(),
+				toolMessageIds: new Map(),
+				subagentTasks: new Map(),
+				subagentPollers: new Map(),
+				subagentTranscripts: new Map(),
+				failedSubagentSessions: new Set(),
+				subagentRunIds: new Map(),
+			};
+			this.controllers.set(sessionId, controller);
+			return controller;
+		});
+	}
+	private runStreamEffect(ctx: ClaudeSessionContext) {
+		const translator = makeClaudeTranslationService({
+			getSink: (ctx) => ctx.eventSink,
+			...(this.deps.readGoalStatus
+				? { readGoalStatus: this.deps.readGoalStatus }
+				: {}),
+			onBackgroundTask: (transition) =>
+				this.recordBackgroundTaskEffect(transition),
+		});
+		return FiberMap.run(
+			this.streamFibers,
+			ctx.sessionId,
+			this.runStreamConsumerEffect(ctx, translator).pipe(
+				Effect.provideService(currentRunnerQuery, ctx.query),
+			),
+		);
 	}
 	setPermissionMode(
 		sessionId: string,
@@ -1370,31 +1639,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				const resumeSessionId = options.forkSession
 					? options.sessionId
 					: options.resume;
-				const controller: ClaudeSessionController = this.controllers.get(
+				const controller = yield* this.controllerEffect(
 					sessionId,
-				) ?? {
-					goalTracker: new ClaudeGoalTracker(sessionId, input.goalState),
-					pendingApprovals: new Map(),
-					pendingQuestions: new Map(),
-					messageOwnership: createClaudeMessageOwnership({
-						childSessionIdFor: (taskId, message) =>
-							claudeSubagentSessionId({
-								parentConduitSessionId: sessionId,
-								parentClaudeSessionId: message.session_id ?? "",
-								sdkSubagentId: taskId,
-							}),
-					}),
-					messageOwnershipPermit: yield* Semaphore.make(1),
-					messageRunIds: new Map(),
-					toolRunIds: new Map(),
-					toolMessageIds: new Map(),
-					subagentTasks: new Map(),
-					subagentPollers: new Map(),
-					subagentTranscripts: new Map(),
-					failedSubagentSessions: new Set(),
-					subagentRunIds: new Map(),
-				};
-				this.controllers.set(sessionId, controller);
+					input.goalState,
+				);
 				const first = this.launchFirst.get(sessionId) ?? [];
 				this.launchFirst.delete(sessionId);
 				const context = {
@@ -1505,14 +1753,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				ctx = {
 					...context,
 					query,
-					configDir:
-						input.configDir._tag === "SdkDefault"
-							? sdkDefaultClaudeConfigDir(
-									resolve(input.workspaceRoot, input.configDir.path),
-								)
-							: configuredClaudeConfigDir(
-									resolve(input.workspaceRoot, input.configDir.path),
-								),
+					configDir: resolvedClaudeConfigDir(input),
 				};
 				warmed?.bindContext(ctx);
 				if (warmed) yield* admitPrompt;
@@ -1542,21 +1783,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						)
 						.pipe(Effect.ignore);
 
-				const translator = makeClaudeTranslationService({
-					getSink: (ctx) => ctx.eventSink,
-					...(this.deps.readGoalStatus
-						? { readGoalStatus: this.deps.readGoalStatus }
-						: {}),
-					onBackgroundTask: (transition) =>
-						this.recordBackgroundTaskEffect(transition),
-				});
-				streamFiber = yield* FiberMap.run(
-					this.streamFibers,
-					sessionId,
-					this.runStreamConsumerEffect(ctx, translator).pipe(
-						Effect.provideService(currentRunnerQuery, ctx.query),
-					),
-				);
+				streamFiber = yield* this.runStreamEffect(ctx);
 			});
 
 			yield* setup.pipe(
@@ -3047,6 +3274,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			if (reply) yield* translator.observeGoal(ctx, reply, answered.at(-1));
 			for (const id of answered) {
 				ids.delete(id);
+				this.answeredNativeCommands.add(id);
 				yield* this.pushCommandReceiptEffect(ctx, id, "completed");
 			}
 			// A command whose turn ran as a wake (a goal set) ends that wake as usual.

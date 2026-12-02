@@ -108,8 +108,8 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude goals (real SDK)", () => {
 						condition: CONDITION,
 					}),
 				);
-				// With no live Claude process the goal waits for the next launch (8.5), which this
-				// long turn makes; the goal command goes first and its turn runs the command.
+				// With no live Claude process the set launches Claude by itself (1xjj0; 8.6), so the
+				// goal's own turn may run the command before this send's turn does.
 				const sentAt = browser.frames.length;
 				const turn = browser.send(sessionId, PROMPT, 400_000).then(
 					(result) => result.chunks.join(""),

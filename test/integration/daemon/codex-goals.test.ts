@@ -14,6 +14,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
@@ -63,10 +64,18 @@ describe("Codex goals through the daemon and detached runner", () => {
 		gatePath = join(harness.root, "codex-replay-gate");
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		writeTrace(signedInCodexDiscoveryTrace());
+		const traceMapPath = join(harness.root, "codex-trace-map.json");
+		writeFileSync(
+			traceMapPath,
+			JSON.stringify({
+				"*": usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
+			}),
+		);
 		const restartOptions = {
 			startupTimeoutMs: TIMEOUT,
 			runnerStartupTimeoutMs: TIMEOUT,
 			serviceEnvironment: {
+				CONDUIT_TEST_CODEX_TRACE_MAP: traceMapPath,
 				CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
 				CONDUIT_CODEX_APP_SERVER_CAPTURE: capturePath,
 				CONDUIT_CODEX_APP_SERVER_TRACE_REPORT: reportPath,
@@ -110,14 +119,25 @@ describe("Codex goals through the daemon and detached runner", () => {
 	}
 
 	/**
-	 * Sets the goal and sends the prompt that launches Codex: with no live thread the set is held
-	 * for the launch, and goes as thread/goal/set once its turn/start is accepted (82tn.32.27).
+	 * Sends the prompt that launches Codex, then sets the goal on its running turn, as the traces
+	 * were recorded (82tn.32.27). A set first would launch Codex itself (1xjj0) and race the send.
 	 */
 	async function goalSend(
 		browser: Awaited<ReturnType<ProcessHarness["connect"]>>,
 		id: string,
 		timeout = TIMEOUT,
 	) {
+		const reply = browser.send(id, OBJECTIVE, timeout);
+		// Handled here too: it can fail before the caller awaits it.
+		reply.catch(() => undefined);
+		// test-waits-allow polling: the turn's start reaches only the app-server capture.
+		await vi.waitFor(
+			() =>
+				expect(
+					requests().some(({ message }) => message?.method === "turn/start"),
+				).toBe(true),
+			{ timeout },
+		);
 		expect(
 			await Effect.runPromise(
 				browser.rpc.SetGoal({
@@ -127,8 +147,31 @@ describe("Codex goals through the daemon and detached runner", () => {
 				}),
 			),
 		).toEqual({ ok: true });
-		return browser.send(id, OBJECTIVE, timeout);
+		return reply;
 	}
+
+	/**
+	 * A goal Codex runs with no message: it starts the goal's turns itself, so the trace has no
+	 * turn/start and no echoed user message (1xjj0; CONTRACT.md 8.6).
+	 */
+	function selfStarted(trace: TraceRow[]) {
+		const startId = trace.find(
+			({ message }) => message?.method === "turn/start",
+		)?.message?.id;
+		return trace.filter(
+			({ dir, message }) =>
+				message?.method !== "turn/start" &&
+				!(dir === "in" && !message?.method && message?.id === startId) &&
+				(message?.params?.["item"] as { type?: string } | undefined)?.type !==
+					"userMessage",
+		);
+	}
+
+	const replies = (fixture: ProcessHarness, id: string) =>
+		snapshot(fixture, id)
+			.events.filter(({ type }) => type === "text.delta")
+			.map(({ data }) => data["text"])
+			.join("");
 
 	function requests() {
 		return rows<TraceRow>(capturePath).filter(({ dir }) => dir === "out");
@@ -505,11 +548,56 @@ describe("Codex goals through the daemon and detached runner", () => {
 		TIMEOUT * 2,
 	);
 
-	it(
-		"keeps a paused goal across a Codex restart; Resume sends status active only",
-		async () => {
+	it("launches Codex for a goal set with no live thread; Codex works on it with no message", async () => {
+		const { fixture, browser, id } = await start("goal-launch", "goal-chain");
+		writeTrace(selfStarted(fixtureRows("goal-chain")));
+		expect(
+			await Effect.runPromise(
+				browser.rpc.SetGoal({
+					sessionId: id,
+					commandId: randomUUID(),
+					condition: OBJECTIVE,
+				}),
+			),
+		).toEqual({ ok: true });
+		// test-waits-allow polling: Codex's own turns reach only the store.
+		await vi.waitFor(
+			() =>
+				expect(snapshot(fixture, id).events).toContainEqual(
+					expect.objectContaining({
+						type: "session.goal_changed",
+						data: expect.objectContaining({
+							ended: "met",
+							endedGoal: expect.objectContaining({ condition: OBJECTIVE }),
+						}),
+					}),
+				),
+			{ timeout: TIMEOUT },
+		);
+		expect(replies(fixture, id)).toBe("Hello from the mock model.".repeat(3));
+		const methods = requests().map(({ message }) => message?.method);
+		expect(methods).toContain("thread/start");
+		expect(methods).not.toContain("turn/start");
+		expect(
+			requests()
+				.filter(({ message }) => message?.method === "thread/goal/set")
+				.map(({ message }) => message?.params),
+		).toEqual([
+			{
+				threadId: expect.any(String),
+				objective: OBJECTIVE,
+				status: "active",
+				origin: "user",
+			},
+		]);
+	});
+
+	// The runner either dies with its app-server or outlives it; Resume launches Codex either way.
+	it.each(["runner", "app-server"] as const)(
+		"keeps a paused goal after Codex's %s stops; Resume launches Codex, which works on it with no message",
+		async (stopped) => {
 			const { fixture, browser, id } = await start(
-				"goal-restart",
+				`goal-restart-${stopped}`,
 				"goal-paused",
 			);
 			const sending = goalSend(browser, id);
@@ -546,27 +634,50 @@ describe("Codex goals through the daemon and detached runner", () => {
 					"utf8",
 				),
 			) as { threadId: string };
-			for (const pid of fixture.remainingRunnerPids())
-				process.kill(pid, "SIGKILL");
-			// test-waits-allow polling: the runners' exit is seen only as their pids.
+			// test-waits-allow polling: the app-server's exit reaches only its capture.
 			await vi.waitFor(
-				() => expect(fixture.remainingRunnerPids()).toEqual([]),
+				() => expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
 				{ timeout: TIMEOUT },
 			);
-			// Codex keeps the paused goal on its thread; thread/resume brings it back, and Resume
-			// sets it active with no objective. With no live thread, it goes once the next launch
-			// is accepted (8.5).
-			writeTrace(resumeTrace(fixtureRows("goal-chain"), identity.threadId));
+			if (stopped === "runner") {
+				for (const pid of fixture.remainingRunnerPids())
+					process.kill(pid, "SIGKILL");
+				// test-waits-allow polling: the runners' exit is seen only as their pids.
+				await vi.waitFor(
+					() => expect(fixture.remainingRunnerPids()).toEqual([]),
+					{ timeout: TIMEOUT },
+				);
+			} else expect(fixture.remainingRunnerPids()).not.toEqual([]);
+			// Codex keeps the paused goal on its thread; thread/resume brings it back. Resume
+			// launches Codex by itself and sets the goal active with no objective, and Codex works
+			// on it: nothing is sent (1xjj0; CONTRACT.md 8.6).
+			writeTrace(
+				selfStarted(resumeTrace(fixtureRows("goal-chain"), identity.threadId)),
+			);
+			const before = replies(fixture, id);
 			expect(
 				await Effect.runPromise(
 					browser.rpc.ResumeGoal({ sessionId: id, commandId: randomUUID() }),
 				),
 			).toEqual({ ok: true });
-			const reply = await browser.send(id, "Continue.", TIMEOUT);
-			expect(reply.chunks.join("")).toBe(
-				"Hello from the mock model.".repeat(3),
+			// test-waits-allow polling: Codex's own turns reach only the store.
+			await vi.waitFor(
+				() =>
+					expect(snapshot(fixture, id).events).toContainEqual(
+						expect.objectContaining({
+							type: "session.goal_changed",
+							data: expect.objectContaining({ ended: "met" }),
+						}),
+					),
+				{ timeout: TIMEOUT },
+			);
+			expect(replies(fixture, id)).toBe(
+				`${before}${"Hello from the mock model.".repeat(3)}`,
 			);
 			// The restarted app-server's capture starts at its own launch.
+			expect(requests().map(({ message }) => message?.method)).not.toContain(
+				"turn/start",
+			);
 			expect(
 				requests().some(({ message }) => message?.method === "thread/resume"),
 			).toBe(true);
@@ -575,10 +686,6 @@ describe("Codex goals through the daemon and detached runner", () => {
 			);
 			expect(sets.map(({ message }) => message?.params)).toEqual([
 				{ threadId: identity.threadId, status: "active", origin: "user" },
-			]);
-			expect(snapshot(fixture, id).turns).toEqual([
-				{ state: "completed" },
-				{ state: "completed" },
 			]);
 		},
 		TIMEOUT * 2,

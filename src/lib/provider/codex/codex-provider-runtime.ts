@@ -128,11 +128,7 @@ export const makeCodexProviderRuntime = (
 					connect: (options) => connectRunner({ ...options, markServer }),
 					settingsDeferredCode: "codex_settings_deferred",
 					snapshotCommandSettings: () => ({}),
-					warmCommand: (sessionId, _state, snapshot) => ({
-						type: "pre-warm",
-						sessionId,
-						input: snapshot.input,
-					}),
+					// No upgrade warm: a pre-warm launches Codex, beside the old runner's app-server.
 					loginChange: () => "None",
 				},
 			),

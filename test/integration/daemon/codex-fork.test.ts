@@ -34,6 +34,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	snapshot,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import {
 	type ProcessBrowser,
@@ -152,6 +153,7 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 				"*": {
 					"codex-discovery": { trace: discoveryPath },
 					"codex-turn": { trace: tracePath, capture },
+					...usageTraceRoute(join(artifactRoot, "usage-capture.jsonl")),
 				},
 			}),
 		);

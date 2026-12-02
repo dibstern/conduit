@@ -27,6 +27,7 @@ import type {
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
 import type {
+	SessionCommand,
 	SessionFailure,
 	SessionOutput,
 	SessionOutputReply,
@@ -148,6 +149,8 @@ interface CodexSession {
 		| undefined;
 	controllerPid?: number | undefined;
 	child?: CodexChild | undefined;
+	/** One app-server launch at a time: a send and a goal's launch share it. */
+	readonly opening: Semaphore.Semaphore;
 	active?: ActiveTurn | undefined;
 	busy: boolean;
 	forkSeedPending: boolean;
@@ -242,6 +245,8 @@ function turnFailure(cause: unknown): { code: TurnErrorCode; message: string } {
 export class CodexRunnerPayload implements RunnerPayload {
 	private readonly sessions = new Map<string, CodexSession>();
 	private readonly unknownMethods = new Map<string, number>();
+	/** Goal commands sent to Codex, so one main reloads after a restart goes once. */
+	private readonly nativeCommandIds = new Set<string>();
 
 	constructor(
 		private readonly deps: CodexRunnerDeps,
@@ -335,14 +340,10 @@ export class CodexRunnerPayload implements RunnerPayload {
 		return Effect.sync(() => this.sessions.get(sessionId)?.busy === true);
 	}
 
-	private runTurn(
+	/** The session's state, made from its durable identity on first use. */
+	private sessionFor(
 		input: SessionTurn,
-		sink: EventSink,
-		claim: () => boolean,
-		intake: Deferred.Deferred<TurnResult, SessionFailure>,
-		/** The native id of a turn Codex started while idle: a wake, with no Run of its own. */
-		wake?: string,
-	): Effect.Effect<TurnResult, SessionFailure> {
+	): Effect.Effect<CodexSession, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
 			const prepared = yield* prepareCodexAccount(
 				input.account,
@@ -409,6 +410,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 						: {}),
 					rateLimits: new Map(),
 					steers: new Map(),
+					opening: yield* Semaphore.make(1),
 					terminals: {
 						lock: yield* Semaphore.make(1),
 						seen: new Map(),
@@ -418,6 +420,20 @@ export class CodexRunnerPayload implements RunnerPayload {
 				};
 				this.sessions.set(input.sessionId, session);
 			}
+			return session;
+		});
+	}
+
+	private runTurn(
+		input: SessionTurn,
+		sink: EventSink,
+		claim: () => boolean,
+		intake: Deferred.Deferred<TurnResult, SessionFailure>,
+		/** The native id of a turn Codex started while idle: a wake, with no Run of its own. */
+		wake?: string,
+	): Effect.Effect<TurnResult, SessionFailure> {
+		return Effect.gen({ self: this }, function* () {
+			const session = yield* this.sessionFor(input);
 			if (session.busy && !wake)
 				return yield* this.steer(session, input, sink, claim);
 			const current = session;
@@ -735,28 +751,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 									),
 								);
 							const opened = yield* Effect.raceFirst(
-								Effect.gen({ self: this }, function* () {
-									const previousPid = current.controllerPid;
-									if (previousPid && previousPid !== process.pid) {
-										// Retirement is acknowledged before the old process exits.
-										// Match Cursor's bounded wait; never take a live controller.
-										yield* Effect.gen(function* () {
-											while (runnerPidAlive(previousPid))
-												yield* Effect.sleep("50 millis");
-										}).pipe(
-											Effect.timeoutOrElse({
-												duration: "5 seconds",
-												orElse: () =>
-													Effect.fail({
-														code: "agent_busy" as const,
-														message:
-															"Codex session is owned by another live runner",
-													}),
-											}),
-										);
-									}
-									return yield* this.open(current, input);
-								}),
+								this.open(current, input),
 								Deferred.await(active.cancelled).pipe(Effect.as(undefined)),
 							);
 							if (!opened || active.cancelRequested)
@@ -1401,6 +1396,41 @@ export class CodexRunnerPayload implements RunnerPayload {
 	}
 
 	/**
+	 * Launches the session's app-server and thread with no turn, for a goal action made while none
+	 * was live (1xjj0; CONTRACT.md 8.6). The turns Codex then starts on the goal run as wakes.
+	 */
+	preWarm(
+		command: Extract<SessionCommand, { type: "pre-warm" }>,
+	): Effect.Effect<void, SessionFailure> {
+		return Effect.gen({ self: this }, function* () {
+			const input: SessionTurn = {
+				...command.input,
+				inputId: createEventId(),
+				prompt: "",
+				history: [],
+			};
+			const session = yield* this.sessionFor(input);
+			// A fork's first send seeds its thread; a goal waits for that send (the same 8.5 hold).
+			if (session.forkSeedPending) return;
+			session.last ??= {
+				input,
+				sink: this.sinks.makeSessionSink(
+					`launch:${input.inputId}`,
+					input.sessionId,
+				),
+			};
+			yield* this.open(session, input).pipe(
+				Effect.mapError(
+					(cause): SessionFailure => ({
+						operation: "pre-warm",
+						...turnFailure(cause),
+					}),
+				),
+			);
+		});
+	}
+
+	/**
 	 * A goal action as Codex's native goal request (8.5, 8.6): the reply's goal is the action's
 	 * answer, correlated by its command id; "/goal" alone is the unconfirmed action's re-read.
 	 */
@@ -1411,18 +1441,30 @@ export class CodexRunnerPayload implements RunnerPayload {
 		loop?: Queue.Queue<ChildUpdate>,
 	): Effect.Effect<void, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
+			// Main reloads every unanswered command after a restart, which this runner may outlive.
+			if (this.nativeCommandIds.has(commandId)) return;
 			const session = this.sessions.get(sessionId);
 			const command = parseCodexGoalCommand(text);
 			const child = session?.child;
 			const threadId = session?.threadId;
-			if (!session || !child || child.dead || !threadId || !command)
-				return yield* Effect.fail(
-					new Error(
-						command
-							? "No live Codex thread"
-							: `Not a Codex goal command: ${text}`,
-					),
-				);
+			if (!command)
+				return yield* Effect.fail({
+					operation: "native-command",
+					message: `Not a Codex goal command: ${text}`,
+				});
+			// Main keeps it and launches this session's provider for it (1xjj0).
+			if (!session || !child || child.dead || !threadId)
+				return yield* Effect.fail({
+					operation: "native-command",
+					message: "No live Codex thread",
+					code: "native_command_not_live",
+				});
+			this.nativeCommandIds.add(commandId);
+			// A send's turn goes first when it is starting: Codex would start the goal's own turn on
+			// an idle thread and refuse the send's turn/start behind it.
+			const starting = session.active;
+			if (starting && !starting.submitted && !starting.state.settled)
+				yield* Deferred.await(starting.started);
 			// The command is delivered once sent: an unanswered request leaves the action to the
 			// ledger's deadline (8.5, CONTRACT.md 2937), whose re-read settles it, not a failed send.
 			const deliver = Effect.gen({ self: this }, function* () {
@@ -1516,14 +1558,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 				),
 				Effect.forkIn(this.scope),
 			);
-		}).pipe(
-			Effect.mapError(
-				(cause): SessionFailure => ({
-					operation: "native-command",
-					message: turnFailure(cause).message,
-				}),
-			),
-		);
+		});
 	}
 
 	/**
@@ -1603,6 +1638,23 @@ export class CodexRunnerPayload implements RunnerPayload {
 	private open(session: CodexSession, input: SessionTurn) {
 		return Effect.gen({ self: this }, function* () {
 			if (session.child && !session.child.dead) return session.child;
+			const previousPid = session.controllerPid;
+			if (previousPid && previousPid !== process.pid) {
+				// Retirement is acknowledged before the old process exits.
+				// Match Cursor's bounded wait; never take a live controller.
+				yield* Effect.gen(function* () {
+					while (runnerPidAlive(previousPid)) yield* Effect.sleep("50 millis");
+				}).pipe(
+					Effect.timeoutOrElse({
+						duration: "5 seconds",
+						orElse: () =>
+							Effect.fail({
+								code: "agent_busy" as const,
+								message: "Codex session is owned by another live runner",
+							}),
+					}),
+				);
+			}
 			if (session.child) yield* Scope.close(session.child.scope, Exit.void);
 			session.child = undefined;
 			const scope = yield* Scope.fork(this.scope);
@@ -1957,7 +2009,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 				Effect.provideService(Scope.Scope, scope),
 				Effect.onError(() => Scope.close(scope, Exit.void)),
 			);
-		});
+		}).pipe(session.opening.withPermits(1));
 	}
 
 	/**

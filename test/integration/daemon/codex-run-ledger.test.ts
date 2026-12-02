@@ -41,6 +41,7 @@ import {
 	rows,
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
+	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { historicalRunnerBundle } from "../../helpers/historical-runner-bundle.js";
@@ -237,7 +238,12 @@ describe("Codex on the Run Ledger", () => {
 		writeFileSync(discoveryPath, readFileSync(tracePath, "utf8"));
 		writeFileSync(
 			traceMap,
-			JSON.stringify({ "*": { "codex-discovery": { trace: discoveryPath } } }),
+			JSON.stringify({
+				"*": {
+					"codex-discovery": { trace: discoveryPath },
+					...usageTraceRoute(join(artifacts, "usage-capture.jsonl")),
+				},
+			}),
 		);
 		const restart = (dist?: string) =>
 			fixture.restart({
@@ -308,12 +314,21 @@ describe("Codex on the Run Ledger", () => {
 		);
 		expect(result.ok).toBe(true);
 	};
-	/** Sets the goal (it goes to Codex first at the next launch), then sends its prompt. */
+	/**
+	 * Sends the prompt that launches Codex, then sets the goal on its running turn, as the traces
+	 * were recorded. A set first would launch Codex itself (1xjj0) and race the send.
+	 */
 	const goalSubmit = async (
 		browser: ProcessBrowser,
 		sessionId: string,
 		view = true,
 	) => {
+		await submit(browser, sessionId, "Say hello", "queue", randomUUID(), view);
+		// test-waits-allow polling: the turn's start reaches only the app-server capture.
+		await vi.waitFor(
+			() => expect(captured("turn/start", "out")).not.toEqual([]),
+			{ timeout: TIMEOUT },
+		);
 		const set = await Effect.runPromise(
 			browser.rpc.SetGoal({
 				sessionId,
@@ -322,7 +337,6 @@ describe("Codex on the Run Ledger", () => {
 			}),
 		);
 		expect(set).toEqual({ ok: true });
-		await submit(browser, sessionId, "Say hello", "queue", randomUUID(), view);
 	};
 	const turns = (
 		fixture: ProcessHarness,

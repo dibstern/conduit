@@ -146,6 +146,7 @@ export const closeClaudeEmptyQuery = <Q extends { close(): void }>(
 interface PendingWarmedQuery {
 	readonly initializingKey: symbol;
 	readonly resource: WarmedClaudeQuery;
+	readonly input: ClaudePreWarmSessionInput;
 	readonly login: ClaudeLogin;
 	readonly ready: Deferred.Deferred<WarmedClaudeQuery, ClaudeAdapterError>;
 	readonly inheritedSettings: string | undefined;
@@ -165,6 +166,14 @@ export interface ClaudeWarmedQueryOwner {
 		options: SDKOptions,
 		login: ClaudeLogin,
 	): Effect.Effect<WarmedClaudeQuery | undefined, ClaudeAdapterError>;
+	/** A native command's launch takes the warm query as it is, with the input that made it (1xjj0). */
+	adoptEffect(sessionId: string): Effect.Effect<
+		| {
+				readonly resource: WarmedClaudeQuery;
+				readonly input: ClaudePreWarmSessionInput;
+		  }
+		| undefined
+	>;
 	discardEffect(sessionId: string): Effect.Effect<void>;
 	clearEffect(): Effect.Effect<void>;
 }
@@ -344,6 +353,7 @@ export const makeClaudeWarmedQueryOwner = (
 							const created: PendingWarmedQuery = {
 								initializingKey: Symbol(),
 								resource,
+								input,
 								login: { ...input, root: input.workspaceRoot },
 								inheritedSettings,
 								inheritedSettingsFrozen,
@@ -432,6 +442,19 @@ export const makeClaudeWarmedQueryOwner = (
 					}
 					pending.delete(sessionId);
 					return resource;
+				}),
+			adoptEffect: (sessionId) =>
+				Effect.gen(function* () {
+					const entry = yield* lock.withPermits(1)(
+						Effect.sync(() => pending.get(sessionId)),
+					);
+					if (!entry) return;
+					const resource = yield* Deferred.await(entry.ready).pipe(
+						Effect.orElseSucceed(() => undefined),
+					);
+					if (!resource || pending.get(sessionId) !== entry) return;
+					pending.delete(sessionId);
+					return { resource, input: entry.input };
 				}),
 			discardEffect: (sessionId) =>
 				lock.withPermits(1)(

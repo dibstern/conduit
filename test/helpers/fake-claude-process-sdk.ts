@@ -1375,6 +1375,72 @@ function query(params: {
 				} as unknown as SDKMessage;
 				continue;
 			}
+			if (prompt.startsWith("/goal ")) {
+				const condition = prompt.slice("/goal ".length);
+				const text = `Goal set: ${condition}`;
+				yield {
+					type: "assistant",
+					uuid: randomUUID(),
+					session_id: sessionId,
+					parent_tool_use_id: null,
+					message: {
+						id: randomUUID(),
+						role: "assistant",
+						model: "<synthetic>",
+						content: [{ type: "text", text }],
+					},
+					local_command_run: { command: "goal", args: condition },
+					local_command_source: `<local-command-stdout>${text}</local-command-stdout>`,
+				} as unknown as SDKMessage;
+				yield {
+					type: "result",
+					subtype: "success",
+					uuid: randomUUID(),
+					session_id: sessionId,
+					is_error: false,
+					duration_ms: 0,
+					duration_api_ms: 0,
+					num_turns: 0,
+					result: text,
+					stop_reason: "end_turn",
+					total_cost_usd: 0,
+					usage: taskStopUsage,
+					modelUsage: {},
+					permission_denials: [],
+					local_command: "goal",
+					user_message_uuid: userUuid,
+				} as unknown as SDKMessage;
+				// A set starts work with no user message: Claude's own turn (CONTRACT.md 8.6).
+				yield {
+					type: "assistant",
+					uuid: randomUUID(),
+					session_id: sessionId,
+					parent_tool_use_id: null,
+					message: {
+						id: randomUUID(),
+						role: "assistant",
+						model: "claude-sonnet-4",
+						content: [{ type: "text", text: `Working on: ${condition}` }],
+					},
+				} as SDKMessage;
+				yield {
+					type: "result",
+					subtype: "success",
+					uuid: randomUUID(),
+					session_id: sessionId,
+					is_error: false,
+					duration_ms: 0,
+					duration_api_ms: 0,
+					num_turns: 1,
+					result: `Working on: ${condition}`,
+					stop_reason: "end_turn",
+					total_cost_usd: 0,
+					usage: taskStopUsage,
+					modelUsage: {},
+					permission_denials: [],
+				} as unknown as SDKMessage;
+				continue;
+			}
 			if (request === "fork-source-active-goal") {
 				recordNativeEntry(
 					{

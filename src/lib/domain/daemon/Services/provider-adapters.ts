@@ -57,6 +57,8 @@ export class ProviderAdapters extends Context.Service<
 			context: Context.Context<ProviderAdapterProjectContext>,
 			onBackgroundWorkChanged?: (sessionId: string) => void,
 			ownsPendingSend?: OrchestrationEngine["ownsPendingSend"],
+			/** Launches a session's provider for a native command (1xjj0). */
+			preWarm?: (sessionId: string) => Effect.Effect<void, unknown>,
 		) => Effect.Effect<void, never, Scope.Scope>;
 		readonly projectFailed: (projectId: string) => Effect.Effect<void>;
 		readonly recoverDetachedSession: (sessionId: string) => Effect.Effect<void>;
