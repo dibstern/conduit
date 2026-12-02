@@ -335,7 +335,8 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 <h2 class="faint">Latency</h2>
 <div class="banner"><p>Paused</p></div>
 <p class="caption">Updated hourly</p>
-<svg class="chart" viewBox="0 0 200 50" width="400" height="100"><text x="10" y="30" font-size="12" fill="#ccc">Peak</text></svg>`,
+<svg class="chart" viewBox="0 0 200 50" width="400" height="100"><text x="10" y="30" font-size="12" fill="#ccc">Peak</text></svg>
+<svg class="idle" viewBox="0 0 200 40" width="200" height="40"><g opacity="0.01"><rect width="200" height="40" fill="#000"/></g><text x="12" y="26" font-size="16" fill="#fff">Idle</text></svg>`,
 		expect: ({ check }) => {
 			const text = PAGE_CHECK_TEXT_CONTRAST;
 			const large = PAGE_CHECK_LARGE_TEXT_CONTRAST;
@@ -345,6 +346,7 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 					{ selector: ".faint", ratio: 1.9, needs: large },
 					{ selector: ".banner p", ratio: 1.4, needs: text },
 					{ selector: ".chart text", ratio: 1.6, needs: large },
+					{ selector: ".idle text", ratio: 1, needs: text },
 				],
 				dropped: 0,
 			});
@@ -360,7 +362,7 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 	{
 		name: "contrast-passes",
 		about:
-			"Text just over its threshold, on a translucent chip or an SVG shape, or on a gradient it cannot measure, reports no contrast",
+			"Text just over its threshold, on a translucent chip or an SVG shape, or on a gradient or filtered shape it cannot measure, reports no contrast",
 		html: `<style>
 .muted { color: #757575 }
 .big { font-size: 24px; color: #949494 }
@@ -373,7 +375,8 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 <p class="bold">3:1 large bold text</p>
 <div class="hero">On a gradient, which is not one colour</div>
 <div class="panel"><span class="chip">On a translucent chip</span></div>
-<svg class="badge" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#1d4ed8"/><text x="12" y="26" font-size="16" fill="#fff">Healthy</text></svg>`,
+<svg class="badge" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#1d4ed8"/><text x="12" y="26" font-size="16" fill="#fff">Healthy</text></svg>
+<svg class="darkened" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#fff" style="filter: brightness(0)"/><text x="12" y="26" font-size="16" fill="#fff">On a filtered shape</text></svg>`,
 		appearance: "light",
 		expect: expectNoProblems,
 	},
@@ -393,6 +396,7 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 <p class="clear" style="color: transparent">transparent</p>
 <span class="sr-only">screen reader only</span>
 <p class="offscreen" style="position: absolute; left: -9999px">off screen</p>
+<p class="clip-pathed" style="clip-path: inset(50%)">clip-path</p>
 <div style="height: 20px; overflow: hidden"><p class="clipped" style="margin-top: 40px">clipped away</p></div>
 </div>`,
 		appearance: "light",

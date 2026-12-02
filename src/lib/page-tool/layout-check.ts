@@ -171,8 +171,12 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 		const box = textBox(text);
 		let { left, top, right, bottom } = box;
 		for (const node of ancestry(element)) {
-			const { overflowX, overflowY, clip, position } = style(node);
-			if (clip !== "auto" && (position === "absolute" || position === "fixed"))
+			const { overflowX, overflowY, clip, clipPath, position } = style(node);
+			// A clip-path's shape is not measured, so text under one is skipped.
+			if (
+				clipPath !== "none" ||
+				(clip !== "auto" && (position === "absolute" || position === "fixed"))
+			)
 				return undefined;
 			if (overflowX === "visible" && overflowY === "visible") continue;
 			const edges = node.getBoundingClientRect();
@@ -203,7 +207,8 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 	/**
 	 * The fills of the shapes drawn under SVG text, bottom first. Only a shape
 	 * covering all of the text is one colour behind it, so one covering part of
-	 * it, or painted with a gradient, pattern or image, leaves it unresolved.
+	 * it, painted with a gradient, pattern or image, or drawn through a filter
+	 * or blend mode, leaves it unresolved.
 	 */
 	const shapesUnder = (element: SVGElement, box: DOMRect) => {
 		const fills: Rgba[] = [];
@@ -233,7 +238,7 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 				})
 			)
 				continue;
-			const { fill, fillOpacity, opacity } = style(shape);
+			const { fill, fillOpacity } = style(shape);
 			if (fill === "none") continue;
 			const covers =
 				edges.left <= box.left &&
@@ -246,12 +251,20 @@ export function checkLayoutAndLegibility(limits: LayoutCheckLimits) {
 				fill.startsWith("url(")
 			)
 				return undefined;
-			fills.push(
-				faded(
-					rgba(fill),
-					Number.parseFloat(fillOpacity) * Number.parseFloat(opacity),
-				),
-			);
+			// The shape's groups up to the one it shares with the text, whose
+			// effects reach both and are weighed with the text's ancestors.
+			let alpha = Number.parseFloat(fillOpacity);
+			for (
+				let node: Element | null = shape;
+				node !== null && !node.contains(element);
+				node = node.parentElement
+			) {
+				const effects = style(node);
+				if (effects.filter !== "none" || effects.mixBlendMode !== "normal")
+					return undefined;
+				alpha *= Number.parseFloat(effects.opacity);
+			}
+			fills.push(faded(rgba(fill), alpha));
 		}
 		return fills;
 	};
