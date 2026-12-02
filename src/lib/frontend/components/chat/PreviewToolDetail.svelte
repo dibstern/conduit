@@ -101,8 +101,8 @@
 	const loads = $derived(previewLoads(preview));
 	const groups = $derived(previewFindings(preview).filter(({ count }) => count > 0));
 	const settle = $derived.by(() => {
-		const stalled = loads.flatMap(({ load }) => load.settle.filter(({ timedOut }) => timedOut))[0];
-		if (stalled) return `settle timed out at ${stalled.stage}`;
+		const stalled = new Set(loads.flatMap(({ load }) => load.settle.flatMap(({ stage, timedOut }) => (timedOut ? [stage] : []))));
+		if (stalled.size > 0) return `settle timed out at ${[...stalled].join(", ")}`;
 		const ms = Math.max(0, ...loads.map(({ load }) => load.settle.reduce((sum, stage) => sum + stage.ms, 0)));
 		return `settled in ${(ms / 1000).toFixed(1)} s`;
 	});

@@ -146,7 +146,7 @@ export const PageLoadCheckSchema = Schema.Struct({
 	blankCanvases: capped(Schema.Struct({ selector: Schema.String })),
 	emptySvgs: capped(Schema.Struct({ selector: Schema.String })),
 	failedFonts: capped(Schema.Struct({ family: Schema.String })),
-	/** Settle stages in the order they ran; a timed-out stage is the last. */
+	/** Each settle stage in the order it ran, marked timed out if it ran out of time. */
 	settle: Schema.Array(
 		Schema.Struct({
 			stage: Schema.Literals([

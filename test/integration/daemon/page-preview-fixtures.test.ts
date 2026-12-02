@@ -14,7 +14,13 @@
 // - viewport height units resolve against anything but the 800 px preview viewport
 // - tiles exceed 1200 px, the asked width or 1x, or go past 4 per appearance
 //   and 8 per call, or a page taller than the capture is not marked cut
-// - settling waits past its budget on an animation that has not finished
+// - settling waits past its budget, waits on an infinite animation, screenshots
+//   a finite one before it ends, or lets a stage that runs out of time go
+//   unnamed or take the later stages' turns
+// - a canvas left blank or an SVG that draws nothing goes unreported, or a
+//   drawn one, a hidden one or an icon drawn from a sprite reports
+// - a font that fails to load goes unreported, or one that loads, or one the
+//   page declares but never uses, reports
 // - an element or text running past the frame goes unreported, or content a
 //   box clips or scrolls is reported as overflow
 // - text below the legible size goes unreported, scaled SVG text is measured
@@ -27,11 +33,12 @@
 //   order, or past the list cap
 //
 // Adding a fixture: one entry in FIXTURES with its page and what to expect.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer, Option, Stream } from "effect";
+import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
 	PageAppearance,
@@ -49,6 +56,7 @@ import {
 	PAGE_SCREENSHOT_MAX_TILES_PER_CALL,
 	PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
 	PAGE_SETTLE_BUDGET_MS,
+	PAGE_SETTLE_STAGE_RESERVE_MS,
 } from "../../../src/lib/contracts/page-constants.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import { makePageBrowserLive } from "../../../src/lib/domain/daemon/Layers/page-browser-layer.js";
@@ -96,6 +104,9 @@ const expectNoProblems = (preview: Preview) => {
 		expect(load.overflowingElements.entries).toEqual([]);
 		expect(load.tinyText.entries).toEqual([]);
 		expect(load.lowContrast.entries).toEqual([]);
+		expect(load.blankCanvases.entries).toEqual([]);
+		expect(load.emptySvgs.entries).toEqual([]);
+		expect(load.failedFonts.entries).toEqual([]);
 		expect(load.cut).toBe(false);
 		expect(load.settle.map(({ stage, timedOut }) => [stage, timedOut])).toEqual(
 			[
@@ -109,8 +120,27 @@ const expectNoProblems = (preview: Preview) => {
 	}
 };
 
+/** The light load's settle: stages in order, those that timed out, and each stage's wait. */
+const settleOf = ({ check }: Preview) => {
+	const settle = check.loads.light?.settle ?? [];
+	return {
+		stages: settle.map(({ stage }) => stage),
+		timedOut: settle
+			.filter(({ timedOut }) => timedOut)
+			.map(({ stage }) => stage),
+		total: settle.reduce((sum, { ms }) => sum + ms, 0),
+		ms: (stage: string) =>
+			settle.find((entry) => entry.stage === stage)?.ms ?? Number.NaN,
+	};
+};
+const STAGES = ["load", "fonts", "network-quiet", "animations", "frames"];
+
 const lineOf = (html: string, text: string) =>
 	html.split("\n").findIndex((line) => line.includes(text)) + 1;
+
+const PLEX_MONO = readFileSync(
+	join(process.cwd(), "src/lib/frontend/fonts/ibm-plex-mono-400-latin.woff2"),
+).toString("base64");
 
 const BROKEN_SCRIPT = `<h1>Release rows</h1>
 <ul id="rows"></ul>
@@ -243,23 +273,84 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 	},
 	{
 		name: "slow-animation",
-		about: "A 60 s finite animation stops settling at the settle budget",
+		about:
+			"A 60 s finite animation times out its stage at the budget less the frames' reserve, and the frames still run",
 		html: `<style>
 @keyframes grow { from { width: 0 } to { width: 100% } }
 .bar { height: 24px; background: #6aa0ff; animation: grow 60s linear }
 </style>
 <p>Progress</p><div class="bar"></div>`,
 		appearance: "light",
-		expect: ({ check, screenshots }) => {
-			const settle = check.loads.light?.settle ?? [];
-			expect(settle.at(-1)).toMatchObject({
-				stage: "animations",
-				timedOut: true,
-			});
-			const waited = settle.reduce((sum, { ms }) => sum + ms, 0);
-			expect(waited).toBeGreaterThanOrEqual(PAGE_SETTLE_BUDGET_MS - 100);
-			expect(waited).toBeLessThan(PAGE_SETTLE_BUDGET_MS + 1_000);
-			expect(screenshots.light).toHaveLength(1);
+		expect: (preview) => {
+			const settle = settleOf(preview);
+			expect(settle.stages).toEqual(STAGES);
+			expect(settle.timedOut).toEqual(["animations"]);
+			expect(settle.total - settle.ms("frames")).toBeGreaterThanOrEqual(
+				PAGE_SETTLE_BUDGET_MS - PAGE_SETTLE_STAGE_RESERVE_MS - 100,
+			);
+			expect(settle.total).toBeLessThan(PAGE_SETTLE_BUDGET_MS + 500);
+			expect(preview.screenshots.light).toHaveLength(1);
+		},
+	},
+	{
+		name: "infinite-animation",
+		about:
+			"A CSS spinner and a Web Animations pulse that never end are not waited on",
+		html: `<style>
+@keyframes spin { to { transform: rotate(360deg) } }
+.spinner { width: 32px; height: 32px; border: 4px solid #cbd5e1; border-top-color: #1d4ed8; border-radius: 50%; animation: spin 1s linear infinite }
+.pulse { width: 120px; height: 12px; margin-top: 12px; background: #1d4ed8 }
+</style>
+<p>Syncing</p><div class="spinner"></div><div class="pulse"></div>
+<script>
+document.querySelector(".pulse").animate([{ opacity: 1 }, { opacity: 0.4 }], { duration: 800, iterations: Infinity, direction: "alternate" });
+</script>`,
+		appearance: "light",
+		expect: (preview) => {
+			expectNoProblems(preview);
+			expect(settleOf(preview).total).toBeLessThan(PAGE_SETTLE_BUDGET_MS / 2);
+		},
+	},
+	{
+		name: "finite-animation",
+		about:
+			"A 2 s fade-in beside an infinite spinner is waited out, so the screenshot shows its end state",
+		html: `<style>
+@keyframes reveal { from { opacity: 0 } }
+@keyframes spin { to { transform: rotate(360deg) } }
+.panel { height: 160px; padding: 16px; background: #1d4ed8; color: #fff; animation: reveal 2s ease-out }
+.spinner { width: 24px; height: 24px; margin-top: 12px; border: 3px solid #cbd5e1; border-top-color: #1d4ed8; border-radius: 50%; animation: spin 1s linear infinite }
+</style>
+<div class="panel">Ready</div><div class="spinner"></div>`,
+		appearance: "light",
+		expect: (preview) => {
+			expectNoProblems(preview);
+			expect(settleOf(preview).ms("animations")).toBeGreaterThan(500);
+			const shot = PNG.sync.read(
+				preview.screenshots.light?.[0] ?? Buffer.alloc(0),
+			);
+			// Inside the panel, right of its text: opaque once the fade has ended.
+			const at = (shot.width * 120 + shot.width - 24) * 4;
+			expect([...shot.data.subarray(at, at + 4)]).toEqual([29, 78, 216, 255]);
+		},
+	},
+	{
+		name: "never-network-quiet",
+		about:
+			"A page polling every 100 ms times out network quiet, names it, and the later stages still run",
+		html: `<p>Live feed</p><img id="frame" alt="live frame" width="160" height="90">
+<script>
+let frame = 0;
+setInterval(() => { document.getElementById("frame").src = "https://10.0.0.1/frame.png?n=" + frame++; }, 100);
+</script>`,
+		appearance: "light",
+		expect: (preview) => {
+			const settle = settleOf(preview);
+			expect(settle.stages).toEqual(STAGES);
+			expect(settle.timedOut).toEqual(["network-quiet"]);
+			expect(settle.total).toBeLessThan(PAGE_SETTLE_BUDGET_MS + 500);
+			expect(preview.check.loads.light?.contentHeight).toBeGreaterThan(0);
+			expect(preview.screenshots.light).toHaveLength(1);
 		},
 	},
 	{
@@ -426,6 +517,107 @@ ${`<p class="label-0" style="font-size: 8px">Label 0 again</p>`.repeat(5)}
 			});
 		},
 	},
+	{
+		name: "blank-canvas",
+		about:
+			"A canvas never drawn on and one only filled with a background are blank",
+		html: `<style>canvas { display: block; margin: 8px 0 }</style>
+<h1>Latency</h1>
+<canvas id="latency" width="400" height="120"></canvas>
+<canvas class="throughput" width="400" height="120"></canvas>
+<script>
+const context = document.querySelector(".throughput").getContext("2d");
+context.fillStyle = "#f4f6fb";
+context.fillRect(0, 0, 400, 120);
+</script>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			expect(check.loads.light?.blankCanvases.entries).toEqual([
+				{ selector: "#latency" },
+				{ selector: ".throughput" },
+			]);
+		},
+	},
+	{
+		name: "drawn-canvas",
+		about:
+			"A chart drawn over a filled background, and a hidden canvas never drawn on, are not blank",
+		html: `<style>canvas { display: block; margin: 8px 0 }</style>
+<h1>Errors</h1>
+<canvas id="errors" width="400" height="120"></canvas>
+<canvas id="offscreen-buffer" width="400" height="120" style="display: none"></canvas>
+<script>
+const context = document.getElementById("errors").getContext("2d");
+context.fillStyle = "#f4f6fb";
+context.fillRect(0, 0, 400, 120);
+context.fillStyle = "#1d4ed8";
+[40, 72, 30, 90, 55].forEach((height, index) => context.fillRect(20 + index * 70, 120 - height, 40, height));
+</script>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "empty-svg",
+		about:
+			"An SVG with nothing in it, one with only empty groups and an icon whose sprite is missing draw nothing",
+		html: `<h1>Topology</h1>
+<svg id="topology" width="400" height="160"></svg>
+<svg class="legend" width="200" height="40"><g><g></g></g></svg>
+<svg class="icon" width="24" height="24"><use href="#missing-icon"/></svg>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			expect(check.loads.light?.emptySvgs.entries).toEqual([
+				{ selector: "#topology" },
+				{ selector: ".legend" },
+				{ selector: ".icon" },
+			]);
+		},
+	},
+	{
+		name: "drawn-svg",
+		about:
+			"Shapes, a horizontal rule, text only, an icon drawn from a sprite, and hidden or zero-size definitions are not empty",
+		html: `<svg style="display: none"><symbol id="dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#1d4ed8"/></symbol></svg>
+<svg width="0" height="0" style="position: absolute"><defs><linearGradient id="fade"><stop offset="0" stop-color="#1d4ed8"/></linearGradient></defs></svg>
+<h1>Throughput</h1>
+<svg id="chart" width="400" height="120"><rect x="10" y="10" width="80" height="100" fill="url(#fade)"/><path d="M100 110 L200 20 L300 80" stroke="#111" fill="none"/></svg>
+<svg class="rule" width="400" height="8"><line x1="0" y1="4" x2="400" y2="4" stroke="#111"/></svg>
+<svg class="caption" width="200" height="32"><text x="0" y="22" fill="#111">Requests per second</text></svg>
+<svg class="icon" width="24" height="24"><use href="#dot"/></svg>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "failed-font",
+		about:
+			"A web font the public-only proxy refuses is reported by family, with its request",
+		html: `<style>
+@font-face { font-family: "Brand Sans"; src: url(https://10.0.0.1/brand.woff2) format("woff2") }
+body { font-family: "Brand Sans", system-ui }
+</style>
+<h1>Quarterly report</h1><p>Revenue grew 12%.</p>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			const load = check.loads.light;
+			expect(load?.failedFonts.entries).toEqual([{ family: "Brand Sans" }]);
+			expect(load?.failedRequests.entries.map(({ url }) => url)).toEqual([
+				"https://10.0.0.1/brand.woff2",
+			]);
+		},
+	},
+	{
+		name: "loaded-font",
+		about:
+			"A web font that loads, beside one the page declares but never uses, reports nothing",
+		html: `<style>
+@font-face { font-family: "Plex Mono"; src: url(data:font/woff2;base64,${PLEX_MONO}) format("woff2") }
+@font-face { font-family: "Unused Display"; src: url(https://10.0.0.1/display.woff2) format("woff2") }
+body { font-family: "Plex Mono", monospace }
+</style>
+<h1>Build log</h1><p>All 214 tests passed.</p>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
 ];
 
 /** Width and height from a PNG's IHDR chunk. */
@@ -521,19 +713,24 @@ const summary = ({ check }: Preview) =>
 		.flatMap((appearance) => {
 			const load = check.loads[appearance];
 			if (load === undefined) return [];
-			const timedOut = load.settle.find(({ timedOut }) => timedOut)?.stage;
+			const timedOut = load.settle
+				.filter(({ timedOut }) => timedOut)
+				.map(({ stage }) => stage);
 			const found = (
 				[
 					["overflowing", load.overflowingElements],
 					["tiny text", load.tinyText],
 					["low contrast", load.lowContrast],
+					["blank canvases", load.blankCanvases],
+					["empty SVGs", load.emptySvgs],
+					["failed fonts", load.failedFonts],
 				] as const
 			).map(
 				([kind, { entries, dropped }]) =>
-					`${entries.length + dropped} ${kind}${entries.length > 0 ? ` (${entries.map(({ selector }) => selector).join(", ")})` : ""}`,
+					`${entries.length + dropped} ${kind}${entries.length > 0 ? ` (${entries.map((entry) => ("family" in entry ? entry.family : entry.selector)).join(", ")})` : ""}`,
 			);
 			return [
-				`${appearance}: content ${load.contentHeight} px, captured ${load.capturedHeight} px${load.cut ? " (cut)" : ""}, ${load.uncaughtErrors.entries.length} errors, ${load.consoleMessages.entries.length} console, ${load.failedRequests.entries.length} failed requests${timedOut ? `, settle timed out at ${timedOut}` : ""}`,
+				`${appearance}: content ${load.contentHeight} px, captured ${load.capturedHeight} px${load.cut ? " (cut)" : ""}, ${load.uncaughtErrors.entries.length} errors, ${load.consoleMessages.entries.length} console, ${load.failedRequests.entries.length} failed requests, settled in ${load.settle.reduce((sum, { ms }) => sum + ms, 0)} ms${timedOut.length > 0 ? `, timed out at ${timedOut.join(", ")}` : ""}`,
 				`${appearance}: ${found.join(", ")}`,
 			];
 		})

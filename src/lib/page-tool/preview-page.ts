@@ -35,6 +35,7 @@ import {
 	PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
 	PAGE_SCREENSHOTS_MAX_TOTAL_BYTES,
 	PAGE_SETTLE_BUDGET_MS,
+	PAGE_SETTLE_STAGE_RESERVE_MS,
 } from "../contracts/page-constants.js";
 import type {
 	PageBrowser,
@@ -43,6 +44,7 @@ import type {
 } from "../domain/daemon/Services/page-browser.js";
 import type { PublicProxyRefusal } from "../domain/daemon/Services/public-proxy.js";
 import { wrapPage } from "../page/wrap-page.js";
+import { checkDrawing } from "./drawing-check.js";
 import { checkLayoutAndLegibility } from "./layout-check.js";
 import { clip, type PreparedPage } from "./prepare-page.js";
 
@@ -75,6 +77,13 @@ const decodeLayoutCheck = Schema.decodeUnknownOption(
 		overflowingElements: PageLoadCheckSchema.fields.overflowingElements,
 		tinyText: PageLoadCheckSchema.fields.tinyText,
 		lowContrast: PageLoadCheckSchema.fields.lowContrast,
+	}),
+);
+const decodeDrawingCheck = Schema.decodeUnknownOption(
+	Schema.Struct({
+		blankCanvases: PageLoadCheckSchema.fields.blankCanvases,
+		emptySvgs: PageLoadCheckSchema.fields.emptySvgs,
+		failedFonts: PageLoadCheckSchema.fields.failedFonts,
 	}),
 );
 
@@ -111,7 +120,15 @@ const collector = <T>(key: (entry: T) => string) => {
 
 /** One appearance as the browser saw it, before the per-call image caps. */
 interface LoadedPage
-	extends Pick<Load, "overflowingElements" | "tinyText" | "lowContrast"> {
+	extends Pick<
+		Load,
+		| "overflowingElements"
+		| "tinyText"
+		| "lowContrast"
+		| "blankCanvases"
+		| "emptySvgs"
+		| "failedFonts"
+	> {
 	readonly contentHeight: number;
 	/** Tiles top to bottom; capture stopped at the per-appearance cap or an oversized tile. */
 	readonly tiles: ReadonlyArray<{
@@ -143,7 +160,11 @@ const clipSelectors = <T extends { readonly selector: string }>({
 	dropped,
 });
 
-/** Runs each settle stage in turn against one deadline, stopping at the first that times out. */
+/**
+ * Runs each settle stage in turn against one deadline. A stage waits until the
+ * deadline less a reserve for each stage after it, so one that times out still
+ * leaves the rest their turn.
+ */
 const settle = (page: Page, url: string) =>
 	Effect.gen(function* () {
 		const deadline = (yield* Clock.currentTimeMillis) + PAGE_SETTLE_BUDGET_MS;
@@ -160,12 +181,14 @@ const settle = (page: Page, url: string) =>
 			["frames", () => page.evaluate(TWO_FRAMES)],
 		];
 		const ran: Array<Load["settle"][number]> = [];
-		for (const [stage, wait] of stages) {
+		for (const [index, [stage, wait]] of stages.entries()) {
 			const start = yield* Clock.currentTimeMillis;
+			const reserved =
+				(stages.length - 1 - index) * PAGE_SETTLE_STAGE_RESERVE_MS;
 			// A stage that fails rather than waits has nothing left to wait for.
 			const settled = yield* Effect.tryPromise(wait).pipe(
 				Effect.ignore,
-				Effect.timeoutOption(Math.max(0, deadline - start)),
+				Effect.timeoutOption(Math.max(0, deadline - reserved - start)),
 				Effect.map(Option.isSome),
 			);
 			ran.push({
@@ -173,7 +196,6 @@ const settle = (page: Page, url: string) =>
 				ms: (yield* Clock.currentTimeMillis) - start,
 				timedOut: !settled,
 			});
-			if (!settled) break;
 		}
 		return ran;
 	});
@@ -284,6 +306,16 @@ const previewJob = (
 					lowContrast: empty,
 				}),
 			);
+			const drawing = Option.getOrElse(
+				decodeDrawingCheck(
+					yield* Effect.promise(() =>
+						page
+							.evaluate(checkDrawing, PAGE_REPORT_MAX_LIST_ENTRIES)
+							.catch(() => undefined),
+					),
+				),
+				() => ({ blankCanvases: empty, emptySvgs: empty, failedFonts: empty }),
+			);
 			const tiles: Array<{ png: Buffer; height: number }> = [];
 			// Not page.screenshot: it waits on document.fonts.ready again with no
 			// deadline, so a font still loading after settle would hang capture.
@@ -332,6 +364,14 @@ const previewJob = (
 				overflowingElements: clipSelectors(layout.overflowingElements),
 				tinyText: clipSelectors(layout.tinyText),
 				lowContrast: clipSelectors(layout.lowContrast),
+				blankCanvases: clipSelectors(drawing.blankCanvases),
+				emptySvgs: clipSelectors(drawing.emptySvgs),
+				failedFonts: {
+					entries: drawing.failedFonts.entries.map(({ family }) => ({
+						family: clip(family),
+					})),
+					dropped: drawing.failedFonts.dropped,
+				},
 				settle: settled,
 				heights,
 			};
@@ -486,10 +526,9 @@ const previewReport = (
 			overflowingElements: value.overflowingElements,
 			tinyText: value.tinyText,
 			lowContrast: value.lowContrast,
-			// Drawing and font checks come with the full Page Check.
-			blankCanvases: empty,
-			emptySvgs: empty,
-			failedFonts: empty,
+			blankCanvases: value.blankCanvases,
+			emptySvgs: value.emptySvgs,
+			failedFonts: value.failedFonts,
 			settle: value.settle,
 		};
 	};

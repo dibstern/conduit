@@ -87,6 +87,11 @@ export const PAGE_BROWSER_MAX_QUEUE_WAIT_MS = 30_000;
 export const PAGE_LOAD_BUDGET_MS = 20_000;
 /** Settling's share of the load budget; the rest measures and screenshots the page. */
 export const PAGE_SETTLE_BUDGET_MS = 10_000;
+/**
+ * The settle budget held back for each stage still to run, so a stage that
+ * runs out of time leaves the ones after it their turn.
+ */
+export const PAGE_SETTLE_STAGE_RESERVE_MS = 1_000;
 /** How long a call waits for a browser install before answering "installing". */
 export const PAGE_INSTALL_WAIT_MS = 45_000;
 /** The daemon's deadline for a whole call: install wait, queue wait and page loads. */
