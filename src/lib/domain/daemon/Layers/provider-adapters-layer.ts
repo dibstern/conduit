@@ -107,6 +107,7 @@ export const makeProviderAdaptersLive = (
 				enabled: Ref.get(configRef).pipe(
 					Effect.map((config) => config.pageTools !== false),
 				),
+				scope,
 			});
 			const registry = new ProviderRegistry();
 			const processTable = makeProductionProcessTable((message) =>

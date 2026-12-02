@@ -3,7 +3,7 @@
 // tools once, at its start. A Run's stop or its session's deletion cancels the
 // calls still in flight, and a cancelled call records nothing.
 
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, type Scope } from "effect";
 import type { PageToolReply } from "../contracts/page.js";
 import { PAGE_CALL_DEADLINE_MS } from "../contracts/page-constants.js";
 import type { PageTool } from "../domain/daemon/Services/page-tool.js";
@@ -60,8 +60,13 @@ export const makePageToolCalls = (deps: {
 	readonly publish: PageTool["Service"]["publish"];
 	/** Daemon Settings has page tools on. */
 	readonly enabled: Effect.Effect<boolean>;
+	/** Owns publishes still running after their call has answered. */
+	readonly scope: Scope.Scope;
 }): PageToolCalls => {
 	const inFlight = new Set<Entry>();
+	// A call can reach the daemon after its Run's stop, sent before the runner
+	// heard of it.
+	const stoppedRuns = new Set<string>();
 
 	const publish = (
 		sessionId: string,
@@ -126,11 +131,13 @@ export const makePageToolCalls = (deps: {
 					Effect.sync(() => inFlight.add(entry)),
 					() =>
 						Effect.gen(function* () {
-							// Detached, since storing is uninterruptible: a stop or the
+							if (stoppedRuns.has(call.runId)) return failed(STOPPED);
+							// Forked, since storing is uninterruptible: a stop or the
 							// deadline answers at once, and the claim keeps the publish
 							// from storing anything after that.
-							const publishing = yield* Effect.forkDetach(
+							const publishing = yield* Effect.forkIn(
 								publish(sessionId, call, claim(entry)),
+								deps.scope,
 							);
 							return yield* Effect.raceFirst(
 								Fiber.join(publishing),
@@ -156,17 +163,23 @@ export const makePageToolCalls = (deps: {
 				);
 			}),
 		cancel: (sessionId, runIds) =>
-			Effect.forEach(
-				[...inFlight].filter(
-					(entry) =>
-						entry.sessionId === sessionId &&
-						(runIds === undefined || runIds.includes(entry.runId)),
-				),
-				(entry) =>
-					stop(entry, STOPPED).pipe(
-						Effect.andThen(Deferred.await(entry.settled)),
+			Effect.sync(() => {
+				for (const runId of runIds ?? []) stoppedRuns.add(runId);
+			}).pipe(
+				Effect.andThen(
+					Effect.forEach(
+						[...inFlight].filter(
+							(entry) =>
+								entry.sessionId === sessionId &&
+								(runIds === undefined || runIds.includes(entry.runId)),
+						),
+						(entry) =>
+							stop(entry, STOPPED).pipe(
+								Effect.andThen(Deferred.await(entry.settled)),
+							),
+						{ discard: true, concurrency: "unbounded" },
 					),
-				{ discard: true, concurrency: "unbounded" },
+				),
 			),
 	};
 };
