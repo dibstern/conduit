@@ -162,24 +162,23 @@ export const makePageToolCalls = (deps: {
 						),
 				);
 			}),
+		// Fences the Runs and takes the calls in flight in one step, so a call
+		// registering in between cannot miss both.
 		cancel: (sessionId, runIds) =>
-			Effect.sync(() => {
+			Effect.suspend(() => {
 				for (const runId of runIds ?? []) stoppedRuns.add(runId);
-			}).pipe(
-				Effect.andThen(
-					Effect.forEach(
-						[...inFlight].filter(
-							(entry) =>
-								entry.sessionId === sessionId &&
-								(runIds === undefined || runIds.includes(entry.runId)),
-						),
+				return Effect.forEach(
+					[...inFlight].filter(
 						(entry) =>
-							stop(entry, STOPPED).pipe(
-								Effect.andThen(Deferred.await(entry.settled)),
-							),
-						{ discard: true, concurrency: "unbounded" },
+							entry.sessionId === sessionId &&
+							(runIds === undefined || runIds.includes(entry.runId)),
 					),
-				),
-			),
+					(entry) =>
+						stop(entry, STOPPED).pipe(
+							Effect.andThen(Deferred.await(entry.settled)),
+						),
+					{ discard: true, concurrency: "unbounded" },
+				);
+			}),
 	};
 };
