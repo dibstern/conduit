@@ -1,5 +1,5 @@
 import { userInfo } from "node:os";
-import { Effect, Layer, Option, Ref, Semaphore } from "effect";
+import { Effect, Layer, Option, Ref } from "effect";
 import type { Avatar } from "../../../contracts/user-avatar.js";
 import { AccountPicture } from "../Services/account-picture.js";
 import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
@@ -7,6 +7,7 @@ import {
 	commitDaemonRuntimeConfig,
 	DaemonConfigRefTag,
 } from "../Services/daemon-config-ref.js";
+import { cachedForReads } from "../Services/read-request.js";
 import { Subprocess, type SubprocessService } from "../Services/subprocess.js";
 import { UserAvatar } from "../Services/user-avatar.js";
 
@@ -52,24 +53,10 @@ export const UserAvatarLive = Layer.effect(
 		const persistence = yield* ConfigPersistenceTag;
 		const picture = yield* AccountPicture;
 		const subprocess = yield* Subprocess;
-		const [readName, invalidateName] = yield* Effect.cachedInvalidateWithTTL(
-			globalName(subprocess),
-			"10 minutes",
-		);
-		let nameConfig = yield* Ref.get(configRef);
-		// Serialize invalidation with reads so settings cannot retain an old lookup.
-		const nameLock = yield* Semaphore.make(1);
+		// Settings changes don't refresh the name: the daemon changes its own
+		// config at startup, which would put git back on the first page load.
+		const name = yield* cachedForReads(globalName(subprocess), "10 minutes");
 		const get: Effect.Effect<Avatar> = Effect.gen(function* () {
-			const name = yield* nameLock.withPermits(1)(
-				Effect.gen(function* () {
-					const config = yield* Ref.get(configRef);
-					if (config !== nameConfig) {
-						yield* invalidateName;
-						nameConfig = config;
-					}
-					return yield* readName;
-				}),
-			);
 			const macPicture = yield* picture.read.pipe(
 				Effect.map(
 					Option.match({
@@ -87,7 +74,11 @@ export const UserAvatarLive = Layer.effect(
 				),
 			);
 			const config = yield* Ref.get(configRef);
-			return { choice: config.avatar ?? null, name, ...macPicture };
+			return {
+				choice: config.avatar ?? null,
+				name: yield* name.get,
+				...macPicture,
+			};
 		});
 		return UserAvatar.of({
 			get,
@@ -99,6 +90,7 @@ export const UserAvatarLive = Layer.effect(
 					}));
 					yield* persistence.requestSave;
 					yield* persistence.flush;
+					yield* name.refresh;
 					return yield* get;
 				}).pipe(Effect.provide(context)),
 		});

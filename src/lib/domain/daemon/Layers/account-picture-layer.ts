@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { Effect, Exit, Layer, Option } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { AccountPicture } from "../Services/account-picture.js";
+import { cachedForReads } from "../Services/read-request.js";
 import { Subprocess, type SubprocessService } from "../Services/subprocess.js";
 
 const readMacPicture = (subprocess: SubprocessService) =>
@@ -106,16 +107,15 @@ export const AccountPictureLive =
 	process.platform === "darwin"
 		? Layer.effect(
 				AccountPicture,
-				// The lookup takes seconds on a busy daemon, so every tab shares one
-				// read for ten minutes (late enough to notice a new picture). Failures
-				// aren't kept: the next caller tries again.
+				// The lookup takes seconds on a busy daemon. Ten minutes is late
+				// enough to notice a new picture.
 				Effect.gen(function* () {
 					const subprocess = yield* Subprocess;
-					const read = yield* Effect.cachedWithTTL(
+					const { get } = yield* cachedForReads(
 						readMacPicture(subprocess),
-						(exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+						"10 minutes",
 					);
-					return AccountPicture.of({ read });
+					return AccountPicture.of({ read: get });
 				}),
 			)
 		: AccountPictureNone;

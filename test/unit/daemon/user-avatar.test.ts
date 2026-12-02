@@ -155,26 +155,21 @@ describe("user avatar", () => {
 					...config,
 					keepAwake: true,
 				})).pipe(Effect.provide(context));
-				const refreshed = yield* Effect.all(
-					Array.from({ length: 8 }, () => avatar.get),
-					{ concurrency: 8 },
-				);
-				for (const fallback of refreshed) {
-					responses.push(fallback);
-					expect(fallback.name).toBe(userInfo().username);
-				}
+				expect((yield* avatar.get).name).toBe("Élodie Example");
+				expect((yield* subprocess.metrics).spawnCount).toBe(2);
+				const fallback = yield* avatar.set({
+					kind: "shape",
+					seed: -2147483648,
+				});
+				responses.push(fallback);
+				expect(fallback.name).toBe(userInfo().username);
 				expect((yield* subprocess.metrics).spawnCount).toBe(3);
-				writeFileSync(gitConfig, "[user]\nname = Updated Example\n");
-				expect((yield* avatar.get).name).toBe(userInfo().username);
-				expect((yield* subprocess.metrics).spawnCount).toBe(3);
-				expect(
-					(yield* avatar.set({ kind: "shape", seed: -2147483648 })).name,
-				).toBe("Updated Example");
-				expect((yield* subprocess.metrics).spawnCount).toBe(4);
 				writeFileSync(gitConfig, "[user]\nname = TTL Example\n");
 				yield* TestClock.adjust("10 minutes");
-				expect((yield* avatar.get).name).toBe("TTL Example");
-				expect((yield* subprocess.metrics).spawnCount).toBe(5);
+				expect((yield* avatar.get).name).toBe(userInfo().username);
+				while ((yield* avatar.get).name !== "TTL Example")
+					yield* TestClock.withLive(Effect.sleep("10 millis"));
+				expect((yield* subprocess.metrics).spawnCount).toBe(4);
 				const persistence = Context.get(context, ConfigPersistenceTag);
 				yield* persistence.requestSave;
 				yield* persistence.flush;
