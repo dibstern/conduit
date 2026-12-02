@@ -39,6 +39,10 @@ Examples:
   | failed        | desktop  | dark  | 98        |
   | failed        | phone    | light | 98        |
   | failed        | phone    | dark  | 98        |
+  | nostart       | desktop  | light | 98        |
+  | nostart       | desktop  | dark  | 98        |
+  | nostart       | phone    | light | 98        |
+  | nostart       | phone    | dark  | 98        |
   | custom        | desktop  | light | 98        |
   | custom        | desktop  | dark  | 98        |
   | custom        | phone    | light | 98        |

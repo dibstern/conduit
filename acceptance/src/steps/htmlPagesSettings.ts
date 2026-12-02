@@ -8,6 +8,9 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl } from "./shared.js";
 
+const NO_START =
+	"Chromium can’t start: libnss3.so is missing. Install it (apt install libnss3), then retry.";
+
 const browsers = {
 	"not-installed": { state: "not-installed" },
 	waiting: { state: "waiting" },
@@ -28,6 +31,12 @@ const browsers = {
 		state: "failed",
 		reason: "the download does not match the pinned SHA-256",
 		failures: 4,
+		nextAttemptAt: null,
+	},
+	nostart: {
+		state: "failed",
+		reason: NO_START,
+		failures: 0,
 		nextAttemptAt: null,
 	},
 	custom: {
@@ -88,6 +97,7 @@ const rows: Record<
 			"Download failed 4 times: the download does not match the pinned SHA-256. Page tools are unavailable until it installs.",
 		end: "Retry",
 	},
+	nostart: { badges: ["Failed"], description: NO_START, end: "Retry" },
 	custom: {
 		badges: ["Ready", "Custom"],
 		description: "Uses the browser at your path.",
