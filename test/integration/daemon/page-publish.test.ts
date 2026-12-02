@@ -13,8 +13,9 @@
  *   element or attribute (with a comment before its parenthesis), or an image
  *   inside a template is not inlined; a url() inside a CSS string is rewritten.
  * - Rewriting shifts or loses source text (CRLF line ends, untouched markup).
- * - A comment or string mentioning 100vh rejects the page; a real 100vh does not, or its
- *   rejection does not name the declaration.
+ * - A comment or string mentioning 100vh, or a full-height pseudo-element on
+ *   body, rejects the page; a real 100vh or a full-height :root does not, or
+ *   the rejection does not name each declaration.
  * - A rejected page still stores its blob or records an event.
  * - Publishing a page twice, in turn or at once, records two events or returns
  *   two page ids.
@@ -109,6 +110,7 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 		`.icon { background-image: url(${img("icon.svg")}); }`,
 		".note { background: url('img/inside.png' /* the logo */); }",
 		".quote::after { content: \"url('img/second.gif') 100vh\"; }",
+		'body::before { content: ""; height: 100%; }',
 		"</style></head>",
 		"<body>",
 		'<img src="img/inside.png" alt="inside">',
@@ -256,13 +258,16 @@ it("publishes a page with its local images inlined, once, and keeps it until its
 			const tall = await first.run(
 				Effect.flip(
 					publishing(
-						"<style>main { height: 100vh; }</style><main>Tall</main>",
+						"<style>main { height: 100vh; } .page:root { height: 100%; }</style><main>Tall</main>",
 						"Tall",
 					),
 				),
 			);
 			expect(tall._tag).toBe("PageLayoutRejected");
 			expect(tall.message).toContain("height: 100vh (vh)");
+			expect(tall.message).toContain(
+				".page:root { height: 100% } (full-height-root)",
+			);
 			expect(await stored(first)).toEqual(afterPublish);
 			evidence["rejection"] = tall.message;
 

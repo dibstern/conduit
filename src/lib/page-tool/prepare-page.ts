@@ -71,15 +71,19 @@ export const pageIdOf = (html: string, title: string): PageId =>
 
 // Comments and strings are matched whole so a url() inside one is skipped; an
 // unterminated one runs to the end, keeping the pattern linear. A quoted url()
-// may have comments before its closing parenthesis.
+// may have comments before its closing parenthesis. Every run of spaces or
+// comments can be matched one way only, so a url() that never closes fails fast.
 const CSS_URL =
-	/\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\]|\\[\s\S])*(?:"|$)|'(?:[^'\\]|\\[\s\S])*(?:'|$)|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s]*))(?:\s|\/\*[\s\S]*?\*\/)*\)/gi;
+	/\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\]|\\[\s\S])*(?:"|$)|'(?:[^'\\]|\\[\s\S])*(?:'|$)|\burl\(\s*(?:"([^"]*)"(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*|'([^']*)'(?:\s|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*|([^"'()\s]+)\s*)?\)/gi;
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh".
 const VIEWPORT_HEIGHT_UNIT =
 	/(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)([sld]?vh)(?![\w-])/gi;
-const CSS_RULE = /([^{}]*)\{([^{}]*)\}/g;
-const ROOT_SELECTOR = /^(?:html|body|:root)(?![\w-])/i;
+// A rule starts at the beginning or after a brace; trying every other start is quadratic.
+const CSS_RULE = /(?<=^|[{}])([^{}]*)\{([^{}]*)\}/g;
+// The subject is the root or body by its type or by :root, unless a pseudo-element sizes something else.
+const ROOT_SELECTOR = /^(?:html|body)(?![\w-])|:root(?![\w-])/i;
+const PSEUDO_ELEMENT = /::|:(?:before|after|first-line|first-letter)(?![\w-])/i;
 const FULL_HEIGHT = /(?:^|;)\s*(height\s*:\s*100(?:\.0*)?%[^;]*)/i;
 const URL_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 
@@ -250,9 +254,10 @@ const layoutFindings = (source: string): Finding[] => {
 		const roots = selectors
 			.split(",")
 			.map((selector) => selector.trim())
-			.filter((selector) =>
-				ROOT_SELECTOR.test(selector.split(/\s*[>+~]\s*|\s+/).at(-1) ?? ""),
-			);
+			.filter((selector) => {
+				const subject = selector.split(/\s*[>+~]\s*|\s+/).at(-1) ?? "";
+				return ROOT_SELECTOR.test(subject) && !PSEUDO_ELEMENT.test(subject);
+			});
 		if (roots.length > 0)
 			findings.push({
 				kind: "full-height-root",
