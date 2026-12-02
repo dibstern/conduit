@@ -358,7 +358,10 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   height bridge). `PAGE_ROUTE_HEADERS` send `PAGE_CSP`: a CSP sandbox with
   scripts and forms but never same-origin, no `connect-src`, no frames,
   `frame-ancestors 'self'`. `PageCard.svelte` frames it with the same sandbox
-  and resizes only on messages from its own frame.
+  and resizes only on messages from its own frame. It passes conduit's theme
+  in the frame URL's `#theme=` fragment and posts later changes to that frame
+  (`PAGE_HOST_CONTEXT_CHANGED_METHOD`). A page taller than
+  `PAGE_INLINE_MAX_HEIGHT_PX` clips with a fade behind Show full page.
 - **Page Browser** (`Services/page-browser.ts`, `Layers/page-browser-layer.ts`).
   One shared chrome-headless-shell, launched by playwright-core on the first job
   with Chromium's process sandbox required (sandbox-off flags are rejected),

@@ -438,12 +438,12 @@ to `test-results/1h0n3-23-linux-page-browser/<run>/<scenario>.json`.
 Containers and the image are always removed.
 
 ```bash
-bash test/e2e/linux-page-browser/run.sh
 CONDUIT_CONTAINER_CLI=podman bash test/e2e/linux-page-browser/run.sh
 ```
 
-Podman on macOS reads the seccomp profile inside its VM, so keep the checkout
-under `/Users`.
+It has been run with podman only. Docker, the default when
+`CONDUIT_CONTAINER_CLI` is unset, is untested. Podman on macOS reads the
+seccomp profile inside its VM, so keep the checkout under `/Users`.
 
 ## Selection Heuristics
 
