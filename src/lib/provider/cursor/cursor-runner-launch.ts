@@ -52,6 +52,9 @@ export const makeCursorRunnerLaunch = (
 						credential: (inputId) => credentials.get(inputId),
 						onAbandonedRun: (inputId) =>
 							callbacks.retireAfterCommand?.(inputId),
+						// Read once, at the runner's start: only agents it opens declare the tools.
+						pageTools: config.pageTools === true,
+						callConduitTool: callbacks.callConduitTool,
 					},
 					emit,
 					callbacks.turnStateChanged,

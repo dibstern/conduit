@@ -1,4 +1,5 @@
 import { Effect, type Scope } from "effect";
+import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import type { ProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffect } from "../../persistence/effect/read-query-effect.js";
 import { makeProcessSessionRunner } from "../runner/process-session-runner.js";
@@ -19,6 +20,8 @@ export function makeCursorProviderRuntime(
 		readonly read: ReadQueryEffect;
 		readonly state: Omit<ProviderStateEffect, "projectId">;
 	},
+	/** Page tool calls; without them, no runner declares page tools. */
+	pageTools?: PageToolCalls,
 ): Effect.Effect<
 	RunnerProviderInstance,
 	never,
@@ -32,64 +35,68 @@ export function makeCursorProviderRuntime(
 			{ read, state },
 			deps.daemonConfigDir,
 		);
-		return yield* makeRunnerProviderInstance(deps, driver, (emit) =>
-			makeProcessSessionRunner(
-				{
-					...deps,
-					projectRootForSession:
-						deps.projectRootForSession ?? (() => Effect.succeed(undefined)),
-				},
-				emit,
-				{
-					driverKind: "cursor",
-					prepareStoredTurnEffect: driver.prepareTurnEffect,
-					withAccountScope: (accountId: string, work: Effect.Effect<void>) =>
-						Effect.gen(function* () {
-							const accounts = yield* deps.accounts;
-							if (
-								!accounts.accounts.some(
-									(account) =>
-										account.id === accountId && account.driver === "cursor",
+		return yield* makeRunnerProviderInstance(
+			{ ...deps, ...(pageTools && { cancelToolCalls: pageTools.cancel }) },
+			driver,
+			(emit) =>
+				makeProcessSessionRunner(
+					{
+						...deps,
+						projectRootForSession:
+							deps.projectRootForSession ?? (() => Effect.succeed(undefined)),
+					},
+					emit,
+					{
+						driverKind: "cursor",
+						prepareStoredTurnEffect: driver.prepareTurnEffect,
+						withAccountScope: (accountId: string, work: Effect.Effect<void>) =>
+							Effect.gen(function* () {
+								const accounts = yield* deps.accounts;
+								if (
+									!accounts.accounts.some(
+										(account) =>
+											account.id === accountId && account.driver === "cursor",
+									)
 								)
-							)
-								return yield* Effect.fail({
-									operation: "retain account",
-									message: `Cursor account "${accountId}" is unavailable`,
-									code: "account_unavailable",
-									retryable: false,
-								});
-							return yield* resources.use(accountId, () => work);
-						}).pipe(
-							Effect.mapError((cause) =>
-								"operation" in cause
-									? cause
-									: runnerFailure("retain account", cause),
+									return yield* Effect.fail({
+										operation: "retain account",
+										message: `Cursor account "${accountId}" is unavailable`,
+										code: "account_unavailable",
+										retryable: false,
+									});
+								return yield* resources.use(accountId, () => work);
+							}).pipe(
+								Effect.mapError((cause) =>
+									"operation" in cause
+										? cause
+										: runnerFailure("retain account", cause),
+								),
 							),
-						),
-					coldUpgrade: true,
-					// Only forward an override: the SDK also reads this variable for its
-					// public API client, so setting the default sends GET /v1/models to
-					// api2 and every send fails with a 404.
-					spawnEnvironment:
-						process.env["CURSOR_BACKEND_URL"] === undefined
-							? {}
-							: { CURSOR_BACKEND_URL: resources.backendUrl },
-					connect: (options) =>
-						connectRunner({
-							...options,
-							cursorBackendUrl: resources.backendUrl,
-							wire: cursorRunnerWire,
+						coldUpgrade: true,
+						// Only forward an override: the SDK also reads this variable for its
+						// public API client, so setting the default sends GET /v1/models to
+						// api2 and every send fails with a 404.
+						spawnEnvironment:
+							process.env["CURSOR_BACKEND_URL"] === undefined
+								? {}
+								: { CURSOR_BACKEND_URL: resources.backendUrl },
+						connect: (options) =>
+							connectRunner({
+								...options,
+								cursorBackendUrl: resources.backendUrl,
+								wire: cursorRunnerWire,
+								...(pageTools && { pageTools }),
+							}),
+						settingsDeferredCode: "cursor_settings_deferred",
+						snapshotCommandSettings: () => ({}),
+						warmCommand: (sessionId, _state, snapshot) => ({
+							type: "pre-warm",
+							sessionId,
+							input: snapshot.input,
 						}),
-					settingsDeferredCode: "cursor_settings_deferred",
-					snapshotCommandSettings: () => ({}),
-					warmCommand: (sessionId, _state, snapshot) => ({
-						type: "pre-warm",
-						sessionId,
-						input: snapshot.input,
-					}),
-					loginChange: () => "None",
-				},
-			),
+						loginChange: () => "None",
+					},
+				),
 		);
 	});
 }

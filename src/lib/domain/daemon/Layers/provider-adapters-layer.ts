@@ -585,6 +585,7 @@ export const makeProviderAdaptersLive = (
 						persistUserMessage,
 					},
 					{ read, state },
+					pageTools,
 				),
 			);
 			registry.registerInstance(

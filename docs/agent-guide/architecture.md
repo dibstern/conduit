@@ -352,6 +352,11 @@ tools on or off (`pageTools`, on by default). Shared numbers and headers live in
   mode runs them unprompted. The translator stores them under their bare names
   and keeps only the JSON reply; the screenshots, which Claude also repeats in
   `tool_use_result`, are never stored.
+- **Cursor.** A Cursor runner registers both tools as SDK custom tools
+  (`cursor-page-tools.ts`), whose replies may carry images. Cursor reports them
+  as MCP `custom-user-tools` calls; `cursor-tool-events.ts` maps them back to
+  the canonical names, keeps only the reply's text and reads the preview or
+  page id from it.
 - **Page Tool** (`Services/page-tool.ts`). `publish` runs `prepare-page.ts`
   (inline images from the session's Effective Folders, reject layouts a growing
   frame cannot hold, hash), then stores the page as an attachment and records

@@ -103,22 +103,38 @@ export interface CursorPersistedRun {
 	readonly startedAt?: number | null;
 }
 
+/** The SDK's custom tool result: text, or content items that may carry images. */
+export type CursorCustomToolResult =
+	| string
+	| {
+			readonly content: readonly (
+				| { readonly type: "text"; readonly text: string }
+				| {
+						readonly type: "image";
+						/** Base64 bytes, without a data URL prefix. */
+						readonly data: string;
+						readonly mimeType: string;
+				  }
+			)[];
+			readonly isError?: boolean;
+	  };
+
 export interface CursorCustomTool {
 	readonly description: string;
-	readonly inputSchema: Record<string, CursorJsonValue>;
+	readonly inputSchema: Readonly<Record<string, CursorJsonValue>>;
 	readonly execute: (
 		args: Readonly<Record<string, unknown>>,
 		context: { readonly toolCallId?: string; readonly sessionId?: string },
-	) => Promise<string>;
+	) => Promise<CursorCustomToolResult>;
 }
 
-type CursorJsonValue =
+export type CursorJsonValue =
 	| string
 	| number
 	| boolean
 	| null
-	| CursorJsonValue[]
-	| { [key: string]: CursorJsonValue };
+	| readonly CursorJsonValue[]
+	| { readonly [key: string]: CursorJsonValue };
 
 export interface CursorStore {
 	dispose(): Promise<void>;

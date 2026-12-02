@@ -180,8 +180,17 @@ export function createRealCursorSdkPort(
 							name,
 							{
 								description: tool.description,
-								inputSchema: tool.inputSchema,
-								execute: (args, context) => tool.execute(args, context),
+								// The SDK only reads the schema; its JSON type just isn't readonly.
+								inputSchema: tool.inputSchema as Record<
+									string,
+									import("@cursor/sdk").SDKJsonValue
+								>,
+								execute: async (args, context) => {
+									const result = await tool.execute(args, context);
+									return typeof result === "string"
+										? result
+										: { ...result, content: [...result.content] };
+								},
 							} satisfies import("@cursor/sdk").SDKCustomTool,
 						];
 					}),

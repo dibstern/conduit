@@ -1,4 +1,5 @@
 import type { SessionPermissionMode } from "../../shared-types.js";
+import { CURSOR_PAGE_TOOL_NAMES } from "./cursor-page-tools.js";
 import type {
 	CursorAgentOptions,
 	CursorCredential,
@@ -37,6 +38,7 @@ export function cursorSessionConfig(input: {
 	readonly modelId: string;
 	readonly modelParams: readonly CursorModelParameter[];
 	readonly credential: Pick<CursorCredential, "fingerprint">;
+	readonly pageTools: boolean;
 }): CursorSessionConfig {
 	const mode = input.permissionMode ?? "ask";
 	return {
@@ -69,7 +71,10 @@ export function cursorSessionConfig(input: {
 				"task",
 			],
 			disallowedTools: ["askQuestion"],
-			customToolNames: ["ask_user"],
+			customToolNames: [
+				"ask_user",
+				...(input.pageTools ? CURSOR_PAGE_TOOL_NAMES : []),
+			],
 			subagentInherit: { reportedWorkspacePath: input.workspaceRoot },
 			credentialFingerprint: input.credential.fingerprint,
 		},

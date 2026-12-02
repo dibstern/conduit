@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, resolve, sep } from "node:path";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
+import { PageId, PageToolName, PreviewId } from "../../contracts/page.js";
 import type { ToolFileChange } from "../../contracts/stored-event.js";
 import type { CanonicalToolInput } from "../../persistence/events.js";
 import { assertNever } from "../../utils.js";
@@ -27,6 +28,21 @@ export type CursorToolCall =
 export type ToolOutcome =
 	| { readonly _tag: "Succeeded" }
 	| { readonly _tag: "Failed"; readonly reason: string };
+
+const isPageTool = Schema.is(PageToolName);
+const decodePageReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
+);
+const decodePreviewReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
+);
+
+/** conduit's page tool, when the call is one: Cursor serves custom tools as MCP. */
+const pageToolOf = (args: Readonly<Record<string, unknown>>) =>
+	args["providerIdentifier"] === "custom-user-tools" &&
+	isPageTool(args["toolName"])
+		? args["toolName"]
+		: undefined;
 
 /** The delta boundary accepts new SDK kinds without asserting exhaustiveness. */
 export function cursorToolCall(call: CursorWireToolCall): CursorToolCall {
@@ -758,6 +774,12 @@ export function cursorToolInput(call: CursorToolCall): {
 						questions: toRecord(args["args"])["questions"] ?? null,
 					},
 				};
+			const page = pageToolOf(args);
+			if (page)
+				return {
+					toolName: page,
+					input: unknown(page, toRecord(args["args"])),
+				};
 			const name = `mcp__${str(args, "providerIdentifier")}__${str(args, "toolName")}`;
 			return {
 				toolName: name,
@@ -816,6 +838,8 @@ export function cursorToolOutcome(known: CursorToolCall): {
 	result: unknown;
 	metadata: Record<string, unknown>;
 	fileChanges?: readonly ToolFileChange[];
+	pageId?: PageId;
+	previewId?: PreviewId;
 } {
 	const call =
 		known._tag === "Known"
@@ -836,6 +860,8 @@ export function cursorToolOutcome(known: CursorToolCall): {
 	};
 	let result: unknown = call.result ?? null;
 	let fileChanges: readonly ToolFileChange[] | undefined;
+	let pageId: PageId | undefined;
+	let previewId: PreviewId | undefined;
 	const path = str(args, "path") || str(value, "path");
 	if (call.type === "computerUse")
 		metadata["computerUse"] = {
@@ -959,10 +985,31 @@ export function cursorToolOutcome(known: CursorToolCall): {
 				metadata["plan"] = { title: "Plan", content: str(args, "plan") };
 				result = str(args, "plan");
 				break;
-			case "mcp":
+			case "mcp": {
+				const page = pageToolOf(args);
+				if (!page) {
+					if (value["isError"] === true)
+						outcome = { _tag: "Failed", reason: "MCP tool returned an error" };
+					break;
+				}
+				// Only the text is kept, so a preview's screenshots are never stored.
+				const text = (Array.isArray(value["content"]) ? value["content"] : [])
+					.flatMap((item) => {
+						const content = toRecord(toRecord(item)["text"])["text"];
+						return typeof content === "string" ? [content] : [];
+					})
+					.join("\n");
+				result = text;
 				if (value["isError"] === true)
-					outcome = { _tag: "Failed", reason: "MCP tool returned an error" };
+					outcome = { _tag: "Failed", reason: text || "Tool failed" };
+				else if (page === "html_render")
+					pageId = Option.getOrUndefined(decodePageReply(text))?.pageId;
+				else
+					previewId = Option.getOrUndefined(
+						decodePreviewReply(text),
+					)?.previewId;
 				break;
+			}
 			case "grep":
 			case "ls":
 			case "readLints":
@@ -981,6 +1028,8 @@ export function cursorToolOutcome(known: CursorToolCall): {
 		result,
 		metadata,
 		...(fileChanges ? { fileChanges } : {}),
+		...(pageId ? { pageId } : {}),
+		...(previewId ? { previewId } : {}),
 	};
 }
 

@@ -322,7 +322,7 @@ describe("Cursor questions through the built daemon and detached runner", () => 
 		]);
 		for (const { data } of configurations) {
 			expect(data).toMatchObject({
-				local: { customTools: ["ask_user"] },
+				local: { customTools: ["ask_user", "html_render", "html_preview"] },
 				disallowedTools: expect.arrayContaining(["askQuestion"]),
 			});
 			expect(

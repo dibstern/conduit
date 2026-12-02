@@ -12,6 +12,7 @@ import {
 	Stream,
 } from "effect";
 import { parseAttachmentDataUrl } from "../../attachment-data-url.js";
+import type { PageToolReply } from "../../contracts/page.js";
 import { createEventId } from "../../persistence/events.js";
 import {
 	type EventSinkError,
@@ -19,6 +20,7 @@ import {
 } from "../event-sink-errors.js";
 import { makeInProcessSessionRunner } from "../runner/in-process-session-runner.js";
 import type { LiveSettings, RunnerPayload } from "../runner/runner-payload.js";
+import type { ConduitToolCall } from "../runner/runner-protocol.js";
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
 import type {
@@ -30,6 +32,7 @@ import type {
 import { TurnFacts } from "../runner/turn-facts.js";
 import type { EventSink, TurnErrorCode, TurnResult } from "../types.js";
 import type { CursorCredentialEnvelope } from "./cursor-credential.js";
+import { cursorPageTools } from "./cursor-page-tools.js";
 import { cursorAskUserTool } from "./cursor-questions.js";
 import { createCursorSdkPort } from "./cursor-sdk.js";
 import { cursorSessionConfig } from "./cursor-session-config.js";
@@ -62,6 +65,12 @@ export interface CursorRunnerDeps {
 		inputId: string,
 	) => CursorCredentialEnvelope | undefined;
 	readonly onAbandonedRun?: (inputId: string) => void;
+	/** Daemon Settings had page tools on at the runner's start. */
+	readonly pageTools?: boolean;
+	/** The daemon's answer to a page tool call, reached over the runner socket. */
+	readonly callConduitTool?: (
+		call: ConduitToolCall,
+	) => Effect.Effect<PageToolReply, unknown>;
 }
 
 interface CursorSession {
@@ -150,7 +159,8 @@ type Update =
 	| { readonly channel: "interrupt-timeout" }
 	| { readonly channel: "delta"; readonly value: unknown }
 	| { readonly channel: "stream"; readonly value: unknown }
-	| { readonly channel: "question"; readonly answer: Effect.Effect<void> }
+	/** A custom tool call's answer, forked into the turn's scope. */
+	| { readonly channel: "tool-call"; readonly answer: Effect.Effect<void> }
 	| {
 			readonly channel: "steer-result";
 			readonly inputId: string;
@@ -596,15 +606,24 @@ export class CursorRunnerPayload implements RunnerPayload {
 									yield* settleSteer(update.inputId, update.answer);
 						}),
 					);
+					const answerToolCall = (answer: Effect.Effect<void>) => {
+						Queue.offerUnsafe(queue, { channel: "tool-call", answer });
+					};
 					const customTools = {
 						ask_user: cursorAskUserTool(
 							sink,
 							events,
 							questionAbort.signal,
-							(answer) => {
-								Queue.offerUnsafe(queue, { channel: "question", answer });
-							},
+							answerToolCall,
 						),
+						...(this.deps.pageTools &&
+							cursorPageTools(
+								input.runId,
+								questionAbort.signal,
+								answerToolCall,
+								this.deps.callConduitTool ??
+									(() => Effect.fail("No daemon to publish the page")),
+							)),
 					};
 					// The daemon places only sends that reach an idle session, so a send
 					// that starts here just after a turn ends places its own message
@@ -667,6 +686,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 								? facts.value.model.params
 								: [],
 						credential,
+						pageTools: this.deps.pageTools === true,
 					});
 					// ad4c: an unanswered switch into this account opens a new agent
 					// and seeds it once; re-delivery of the same switch keeps it.
@@ -1002,7 +1022,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 							yield* applyUpdate(update);
 							continue;
 						}
-						if (update.channel === "question") {
+						if (update.channel === "tool-call") {
 							yield* Effect.forkScoped(update.answer);
 							continue;
 						}
