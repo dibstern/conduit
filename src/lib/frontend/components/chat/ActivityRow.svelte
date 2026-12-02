@@ -142,6 +142,8 @@
 	{@const verb = isSkill ? "Skill" : movedToBackground ? "Moved to background" : running && !launch ? "Running" : toolVerb(part, running ? "present" : "past")}
 	{@const command = toolCommand(part)}
 	{@const subject = part.name === "Skill" ? skillName(part) : toolSubject(part)}
+	<!-- A titled preview keeps its width in view: the same page previewed at two widths differs only there. -->
+	{@const widthSuffix = part.name === "html_preview" ? subject.match(/ · \d+ px$/)?.[0] : undefined}
 	{@const tag = toolTags(part)[0]}
 	{@const pageId = toolPageId(part)}
 	{@const hasLiveOutput = typeof part.metadata?.['output'] === "string"}
@@ -197,8 +199,8 @@
 						<span class="truncate">{subject}</span><Icon name="arrow-down" size={12} />
 					</span>
 				{:else}
-					<span class="tool-desc {launch?.step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} truncate font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
-						{subject}
+					<span class="tool-desc {launch?.step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} {widthSuffix ? 'flex' : 'truncate'} font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
+						{#if widthSuffix}<span class="truncate">{subject.slice(0, -widthSuffix.length)}</span><span class="shrink-0 whitespace-pre">{widthSuffix}</span>{:else}{subject}{/if}
 					</span>
 				{/if}
 				{#if typeof part.metadata?.['cursorToolType'] === "string" && part.metadata['truncated'] === true}<span class="shrink-0 text-text-muted">Truncated</span>{/if}
