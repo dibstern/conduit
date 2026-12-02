@@ -316,6 +316,7 @@ describe("Claude SDK captured-trace replay", () => {
 				"concurrent-background-work-turn.jsonl": 4,
 				"concurrent-background-work-after-restart-turn.jsonl": 1,
 				"foreground-agent-backgrounded-turn.jsonl": 2,
+				"html-preview-render-turn.jsonl": 1,
 			};
 			expect(warnings).toHaveLength(prepended[file] ?? 0);
 		});

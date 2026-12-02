@@ -62,6 +62,7 @@ export type ClaudeTraceName =
 	| "exit-worktree-keep-turn"
 	| "extra-folder-read-turn"
 	| "foreground-agent-backgrounded-turn"
+	| "html-preview-render-turn"
 	| "pong-thinking-text-turn"
 	| "second-input-held-to-turn-end"
 	| "queued-input-promoted-to-steer"

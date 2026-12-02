@@ -211,6 +211,8 @@ export interface ClaudeProviderInstanceDeps {
 		input: ClaudeThreadReadInput,
 	) => Effect.Effect<ClaudeThreadReadResult>;
 	readonly readGoalStatus?: ReadClaudeGoalStatus;
+	/** Answers html_preview and html_render; absent, the runner offers neither. */
+	readonly pageTools?: import("../../page-tool/page-tool-calls.js").PageToolCalls;
 	readonly daemonConfigDir?: string;
 	readonly processTable?: import("../runner/process-table.js").ProcessTable;
 	readonly accounts?: Effect.Effect<AccountsState>;
@@ -255,6 +257,7 @@ export type ClaudeSessionRunnerDeps = Pick<
 	| "projectRootForSession"
 	| "recoveryForSession"
 	| "readThread"
+	| "pageTools"
 	| "claudeSettingsOverrides"
 	| "queryFactory"
 	| "subagentSdk"
@@ -307,7 +310,17 @@ export const makeClaudeSessionRunner = (
 	emit: (
 		output: SessionOutput,
 	) => Effect.Effect<SessionOutputReply, SessionFailure>,
-): Effect.Effect<NativeSessionRunner, never, Scope.Scope> =>
+): Effect.Effect<
+	NativeSessionRunner & {
+		/** The Run a tool call belongs to: its tool_use's Run, else the session's current one. */
+		readonly toolRunId: (
+			sessionId: string,
+			toolUseId: string | undefined,
+		) => Effect.Effect<string | undefined>;
+	},
+	never,
+	Scope.Scope
+> =>
 	Effect.gen(function* () {
 		const stateRef = yield* Ref.make<ClaudeProviderRuntimeState>(
 			emptyClaudeProviderRuntimeState(),
@@ -356,7 +369,18 @@ export const makeClaudeSessionRunner = (
 				payload.buildUserMessage = build;
 			},
 		});
-		return Object.assign(runner, { stateRef });
+		return Object.assign(runner, {
+			stateRef,
+			toolRunId: (sessionId: string, toolUseId: string | undefined) =>
+				getSession(stateRef, sessionId).pipe(
+					Effect.map(
+						(ctx) =>
+							(toolUseId === undefined
+								? undefined
+								: ctx?.toolRunIds?.get(toolUseId)) ?? ctx?.currentRunId,
+					),
+				),
+		});
 	});
 
 /** 8.5: a native command is its own SDK input. Claude queues it behind a running turn (8.6), so

@@ -483,6 +483,7 @@ export const makeProviderAdaptersLive = (
 					recoveryForSession,
 					persistUserMessage,
 					readThread,
+					pageTools,
 					claudeSettingsOverrides: () =>
 						loadGlobalSettings(configDir).claudeSettings,
 					...(options.claudeRunnerFactory

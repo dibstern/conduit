@@ -91,6 +91,9 @@
 	"test/e2e/provider/claude-fork-trace-capture.test.ts": {
 		"timeout-override": 1
 	},
+	"test/e2e/provider/claude-html-pages-trace-capture.test.ts": {
+		"timeout-override": 1
+	},
 	"test/e2e/provider/claude-provider-instance-real-sdk.test.ts": {
 		"timeout-override": 2
 	},

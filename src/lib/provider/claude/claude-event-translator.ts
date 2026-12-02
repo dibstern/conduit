@@ -22,7 +22,8 @@
  * All payloads match the ProviderRuntimeEventPayloadMap types.
  */
 import { randomUUID } from "node:crypto";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
+import { PageId, PageToolName, PreviewId } from "../../contracts/page.js";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -61,6 +62,7 @@ import type {
 	StreamEvent,
 	ToolInFlight,
 } from "./types.js";
+import { PAGE_TOOL_QUALIFIED_PREFIX } from "./types.js";
 
 const PROVIDER = "claude" as const;
 const defaultLog = createLogger("claude-event-translator");
@@ -326,6 +328,23 @@ function serializeToolResultContent(content: unknown): string {
 function fmtTokens(tokens: number): string {
 	return tokens >= 1_000 ? `${Math.round(tokens / 1_000)}k` : `${tokens}`;
 }
+
+const isPageTool = Schema.is(PageToolName);
+
+/** conduit's page tools under their canonical names, which the projection and frontend key off. */
+function pageOrSdkToolName(name: string): string {
+	const bare = name.slice(PAGE_TOOL_QUALIFIED_PREFIX.length);
+	return name.startsWith(PAGE_TOOL_QUALIFIED_PREFIX) && isPageTool(bare)
+		? bare
+		: name;
+}
+
+const decodePageReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
+);
+const decodePreviewReply = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
+);
 
 function canonicalToolName(
 	toolName: string,
@@ -1567,7 +1586,7 @@ export class ClaudeEventTranslator {
 				case "tool_use":
 				case "server_tool_use":
 				case "mcp_tool_use": {
-					const toolName = block.name ?? "unknown";
+					const toolName = pageOrSdkToolName(block.name ?? "unknown");
 					const itemType = classifyToolItemType(toolName);
 					const rawInput = block.input;
 					const input =
@@ -1809,7 +1828,14 @@ export class ClaudeEventTranslator {
 				}
 				if (!matchedTool || matchedIndex === undefined) continue;
 
-				const resultContent = serializeToolResultContent(block.content);
+				// A page tool answers with its JSON reply, then screenshots for the
+				// agent, each followed by Claude's note of the file it saved. Only the
+				// reply is stored; tool_use_result repeats the screenshots and is never stored.
+				const resultContent = serializeToolResultContent(
+					isPageTool(matchedTool.toolName) && Array.isArray(block.content)
+						? block.content.slice(0, 1)
+						: block.content,
+				);
 				const entered = matchedTool.toolName === "EnterWorktree";
 				const workspaceTool =
 					entered || matchedTool.toolName === "ExitWorktree";
@@ -1865,6 +1891,12 @@ export class ClaudeEventTranslator {
 						partId: matchedTool.itemId,
 						result: resultContent || null,
 						duration: 0,
+						...(!block.is_error && matchedTool.toolName === "html_render"
+							? Option.getOrUndefined(decodePageReply(resultContent))
+							: {}),
+						...(!block.is_error && matchedTool.toolName === "html_preview"
+							? Option.getOrUndefined(decodePreviewReply(resultContent))
+							: {}),
 						// A failed call changed nothing; [] keeps the input fallback away.
 						...(fileChanges.length > 0 || block.is_error
 							? { fileChanges }

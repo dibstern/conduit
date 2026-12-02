@@ -125,6 +125,7 @@ export const makeClaudeProviderRuntime = (
 				...deps,
 				accounts,
 				accountResources,
+				...(deps.pageTools && { cancelToolCalls: deps.pageTools.cancel }),
 				...(deps.ensureClaudeSubagentSession
 					? { ensureChildSession: deps.ensureClaudeSubagentSession }
 					: {}),

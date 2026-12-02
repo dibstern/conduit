@@ -9,7 +9,16 @@ import {
 import { Effect } from "effect";
 import { z } from "zod";
 import { AccountUnroutable } from "../../contracts/limit-recovery.js";
+import type { PageToolName, PageToolReply } from "../../contracts/page.js";
+import { PAGE_PROVIDER_TIMEOUT_MS } from "../../contracts/page-constants.js";
 import { createLogger } from "../../logger.js";
+import {
+	HTML_PREVIEW_DESCRIPTION,
+	HTML_PREVIEW_INPUT_SCHEMA,
+	HTML_RENDER_DESCRIPTION,
+	HTML_RENDER_INPUT_SCHEMA,
+} from "../../page-tool/page-tool-declarations.js";
+import { isRecord } from "../../utils.js";
 import { ClaudeRuntimeError } from "../event-sink-errors.js";
 import type {
 	RunnerLaunch,
@@ -22,7 +31,6 @@ import type {
 } from "../runner/runner-upgrade.js";
 import {
 	currentRunnerQuery,
-	type NativeSessionRunner,
 	type SessionFailure,
 } from "../runner/session-runner.js";
 import {
@@ -55,12 +63,29 @@ import {
 	type ClaudePreWarmSessionInput,
 	type ClaudeThreadReadResult,
 	type Options,
+	PAGE_TOOL_QUALIFIED_PREFIX,
 	THREAD_READ_MCP_SERVER,
 	THREAD_READ_QUALIFIED_NAME,
 	THREAD_READ_TOOL_NAME,
 } from "./types.js";
 
 const log = createLogger("claude-runner-launch");
+
+/** A page tool's declared schema as the zod shape the SDK takes; zod drops an enum's description, so each is put back. */
+const pageToolShape = (
+	schema: typeof HTML_PREVIEW_INPUT_SCHEMA | typeof HTML_RENDER_INPUT_SCHEMA,
+) => {
+	// The declaration is `as const`; zod's JSONSchema type has mutable arrays.
+	const { shape } = z.fromJSONSchema(
+		schema as unknown as z.core.JSONSchema.JSONSchema,
+	) as z.ZodObject;
+	return Object.fromEntries(
+		Object.entries(schema.properties).map(([key, { description }]) => [
+			key,
+			(shape[key] as z.ZodType).describe(description),
+		]),
+	);
+};
 
 export const makeClaudeRunnerLaunch = (
 	callbacks: RunnerLaunchCallbacks,
@@ -106,7 +131,69 @@ export const makeClaudeRunnerLaunch = (
 			claudeLaunchConfigFromAccounts();
 		let launchSettings: RunnerSettingsSnapshot["claudeSettingsOverrides"];
 		let resumeSessionId: string | undefined;
-		let sessionRunner: NativeSessionRunner | undefined;
+		let sessionRunner:
+			| Effect.Success<ReturnType<typeof makeClaudeSessionRunner>>
+			| undefined;
+		/** Daemon Settings had page tools on when this runner started. */
+		let pageTools = false;
+		const pageTool = (
+			toolName: PageToolName,
+			description: string,
+			schema: Parameters<typeof pageToolShape>[0],
+		) =>
+			tool(
+				toolName,
+				description,
+				pageToolShape(schema),
+				async (args, extra) => {
+					const verb = toolName === "html_render" ? "published" : "previewed";
+					const meta = isRecord(extra) ? extra["_meta"] : undefined;
+					const toolUseId = isRecord(meta)
+						? meta["claudecode/toolUseId"]
+						: undefined;
+					const reply = await new Promise<PageToolReply>((done) => {
+						runFork(
+							Effect.gen(function* () {
+								const runId = yield* sessionRunner?.toolRunId(
+									sessionId,
+									typeof toolUseId === "string" ? toolUseId : undefined,
+								) ?? Effect.succeed(undefined);
+								// A wake turn has no Run to own the page.
+								if (runId === undefined)
+									return {
+										ok: false,
+										error: `Pages can only be ${verb} during a Run the user started.`,
+									} as const;
+								return yield* callbacks.callConduitTool({
+									toolName,
+									arguments: args,
+									runId,
+								});
+							}).pipe(
+								Effect.matchCause({
+									onFailure: () =>
+										done({
+											ok: false,
+											error:
+												toolName === "html_render"
+													? "Conduit lost its connection while publishing this page. Call html_render again with the same page; a page already published shows once."
+													: "Conduit lost its connection while previewing this page. Call html_preview again.",
+										}),
+									onSuccess: done,
+								}),
+							),
+						);
+					});
+					return reply.ok
+						? { content: [...reply.content] }
+						: {
+								content: [{ type: "text" as const, text: reply.error }],
+								isError: true,
+							};
+				},
+				// They change no files, so plan mode keeps them.
+				{ annotations: { readOnlyHint: true } },
+			);
 		let liveConfiguration: RunnerLiveQueryConfiguration | undefined;
 		const createQuery: NonNullable<ClaudeSessionRunnerDeps["queryFactory"]> = (
 			params,
@@ -171,6 +258,11 @@ export const makeClaudeRunnerLaunch = (
 			const queryOptions = {
 				...queryLaunchOptions,
 				enableFileCheckpointing: false,
+				...(pageTools && typeof queryLaunchOptions.systemPrompt === "string"
+					? {
+							systemPrompt: `${queryLaunchOptions.systemPrompt}\nTo show the user a chart, diagram, table or mockup as a page in this chat, check it with ${PAGE_TOOL_QUALIFIED_PREFIX}html_preview, then publish it with ${PAGE_TOOL_QUALIFIED_PREFIX}html_render.`,
+						}
+					: {}),
 				// Lets the agent's tools name the Conduit session they run in.
 				env: {
 					...queryLaunchOptions.env,
@@ -181,12 +273,20 @@ export const makeClaudeRunnerLaunch = (
 					...new Set([
 						...(queryLaunchOptions.allowedTools ?? []),
 						THREAD_READ_QUALIFIED_NAME,
+						...(pageTools
+							? [
+									`${PAGE_TOOL_QUALIFIED_PREFIX}html_preview`,
+									`${PAGE_TOOL_QUALIFIED_PREFIX}html_render`,
+								]
+							: []),
 					]),
 				],
 				mcpServers: {
 					...queryLaunchOptions.mcpServers,
 					[THREAD_READ_MCP_SERVER]: createSdkMcpServer({
 						name: THREAD_READ_MCP_SERVER,
+						// Outlasts the daemon's page call deadline and the runner bridge.
+						timeout: PAGE_PROVIDER_TIMEOUT_MS,
 						tools: [
 							tool(
 								THREAD_READ_TOOL_NAME,
@@ -237,6 +337,20 @@ export const makeClaudeRunnerLaunch = (
 								},
 								{ annotations: { readOnlyHint: true } },
 							),
+							...(pageTools
+								? [
+										pageTool(
+											"html_preview",
+											HTML_PREVIEW_DESCRIPTION,
+											HTML_PREVIEW_INPUT_SCHEMA,
+										),
+										pageTool(
+											"html_render",
+											HTML_RENDER_DESCRIPTION,
+											HTML_RENDER_INPUT_SCHEMA,
+										),
+									]
+								: []),
 						],
 					}),
 				},
@@ -374,6 +488,7 @@ export const makeClaudeRunnerLaunch = (
 				Effect.gen(function* () {
 					if (config.claudeLaunchConfig !== undefined)
 						defaultLaunch = config.claudeLaunchConfig;
+					pageTools = config.pageTools === true;
 					sessionRunner = yield* makeClaudeSessionRunner(
 						{
 							claudeLaunchConfig: defaultLaunchConfig,
