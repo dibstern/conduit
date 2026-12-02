@@ -40,7 +40,7 @@ export interface PageBrowserInstallShape {
 	readonly followSettings: Effect.Effect<void>;
 	/**
 	 * Install again now after a failure, with a fresh run of automatic retries
-	 * and no wait for the next one. Starts an install that has not started.
+	 * and no wait for the next one. Does nothing unless the install failed.
 	 */
 	readonly retry: Effect.Effect<void>;
 	/**

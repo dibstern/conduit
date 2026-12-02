@@ -88,7 +88,7 @@ export interface PageBrowserInstallOptions {
 	readonly arch?: NodeJS.Architecture;
 	/**
 	 * Install whenever settings allow, from `followSettings` (default true).
-	 * Off, only `retry` and `acquire` install.
+	 * Off, only `acquire` starts an install.
 	 */
 	readonly autoInstall?: boolean;
 	/** The wait before each automatic retry. */
@@ -554,10 +554,11 @@ export const makePageBrowserInstallLive = (
 			}).pipe(transitions.withPermits(1));
 
 			const retry = Effect.gen(function* () {
-				const failed =
-					(yield* SubscriptionRef.get(state)).state === "failed" &&
-					!downloadRuledOut(yield* Ref.get(config));
-				if (!failed) return yield* start;
+				if (
+					(yield* SubscriptionRef.get(state)).state !== "failed" ||
+					downloadRuledOut(yield* Ref.get(config))
+				)
+					return;
 				// Drop the old failure now, so nothing waiting on the install reads it.
 				yield* setState(NOT_INSTALLED);
 				// Starting over interrupts a job waiting for its next automatic retry.
@@ -651,7 +652,7 @@ const TestMirror = Schema.fromJsonString(
 /**
  * Under test the daemon installs at start only from a mirror the test serves,
  * given as JSON in CONDUIT_TEST_PAGE_BROWSER_MIRROR; without one, it never
- * downloads unless a test asks through Retry or a page job.
+ * downloads unless a page job asks for the browser.
  */
 export const testPageBrowserInstallOptions = (
 	mirror: string | undefined,

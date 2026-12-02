@@ -8,7 +8,7 @@
 // - turning them off mid-download leaves the download running or its files behind;
 // - failures retry without bound, or stop short of the configured attempts;
 // - Retry after the last failure starts nothing, or counts on from the old run;
-// - a test daemon given no mirror downloads at boot.
+// - a test daemon given no mirror downloads at boot or on Retry.
 // No clock waits: turning page tools on republishes the state boot left
 // behind before it starts anything, so that frame shows whether boot
 // downloaded. Each scenario writes the statuses it saw and the mirror's
@@ -319,14 +319,15 @@ describe.skipIf(PLATFORM === undefined)("page browser install at boot", () => {
 		);
 	});
 
-	it("never downloads at boot in a test daemon given no mirror", async () => {
+	it("never downloads at boot or on Retry in a test daemon given no mirror", async () => {
 		await scenario(
 			"no-mirror",
 			{ mirror: false, pageTools: true },
 			async ({ browser, feed }) => {
 				expect(await feed.at(0)).toEqual({ state: "not-installed" });
 				// Settings are followed as at boot; the frame it republishes is
-				// still the state boot left.
+				// still the state boot left, and what Retry left.
+				await Effect.runPromise(browser.rpc.RetryPageBrowserInstall({}));
 				const from = feed.seen.length;
 				await setPageTools(browser, true);
 				expect(await feed.at(from)).toEqual({ state: "not-installed" });
