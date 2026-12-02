@@ -112,6 +112,7 @@ export const connectRunner = (options: {
 			(yield* options.pageTools?.enabled ?? Effect.succeed(false)) === true;
 		const outputLock = yield* Semaphore.make(1);
 		const helloRestored = yield* Deferred.make<void, SessionFailure>();
+		const closed = yield* Deferred.make<void>();
 		const attachmentId = randomUUID();
 		let acknowledged = 0;
 		let lastReply: SessionOutputReply = {};
@@ -416,34 +417,38 @@ export const connectRunner = (options: {
 					} else if (message.type === "conduit-tool-call" && greeted) {
 						const { type: _, requestId, ...call } = message;
 						options.runFork(
-							(
-								options.pageTools?.call(options.sessionId, call) ??
-								Effect.succeed({
-									ok: false as const,
-									error:
-										"Page tools are turned off in conduit's Daemon Settings.",
-								})
-							).pipe(
-								Effect.tapCause((cause) =>
-									Effect.logWarning(
-										`Page tool call failed: ${Failure.renderCause(cause)}`,
-									),
-								),
-								Effect.matchCause({
-									onFailure: () => ({
+							// A call outliving its connection is cancelled, and stores nothing.
+							Effect.raceFirst(
+								(
+									options.pageTools?.call(options.sessionId, call) ??
+									Effect.succeed({
 										ok: false as const,
 										error:
-											"Conduit could not answer the page tool. Call it again.",
+											"Page tools are turned off in conduit's Daemon Settings.",
+									})
+								).pipe(
+									Effect.tapCause((cause) =>
+										Effect.logWarning(
+											`Page tool call failed: ${Failure.renderCause(cause)}`,
+										),
+									),
+									Effect.matchCause({
+										onFailure: () => ({
+											ok: false as const,
+											error:
+												"Conduit could not answer the page tool. Call it again.",
+										}),
+										onSuccess: (result) => result,
 									}),
-									onSuccess: (result) => result,
-								}),
-								Effect.map((result) =>
-									connection.write({
-										type: "conduit-tool-call-reply",
-										requestId,
-										result,
-									}),
+									Effect.map((result) =>
+										connection.write({
+											type: "conduit-tool-call-reply",
+											requestId,
+											result,
+										}),
+									),
 								),
+								Deferred.await(closed),
 							),
 						);
 					} else if (message.type === "output") {
@@ -658,7 +663,10 @@ export const connectRunner = (options: {
 				(failure) => {
 					active = false;
 					options.runFork(
-						Deferred.fail(helloRestored, failure).pipe(Effect.asVoid),
+						Deferred.fail(helloRestored, failure).pipe(
+							Effect.andThen(Deferred.succeed(closed, undefined)),
+							Effect.asVoid,
+						),
 					);
 					replayed?.(Effect.fail(failure));
 					replayed = undefined;

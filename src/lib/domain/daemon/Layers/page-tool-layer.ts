@@ -17,6 +17,7 @@ import { canonicalEvent } from "../../../persistence/events.js";
 import { sessionFolders } from "../../../session/session-workspace.js";
 import { AttachmentStoreTag } from "../../persistence/Services/attachment-store.js";
 import {
+	PageCallStopped,
 	PageInputInvalid,
 	PageLayoutRejected,
 	type PagePublished,
@@ -75,6 +76,7 @@ export const PageToolLive = Layer.effect(
 			readonly sessionId: string;
 			readonly runId: string;
 			readonly args: unknown;
+			readonly claim?: Effect.Effect<boolean>;
 		}) {
 			const { sessionId, runId } = input;
 			const args = yield* decodeArgs(input.args).pipe(
@@ -103,6 +105,8 @@ export const PageToolLive = Layer.effect(
 			// other's event, and the blob is never stored without its event.
 			return yield* commitAndSignal.write((project) =>
 				Effect.gen(function* () {
+					if (input.claim && !(yield* input.claim))
+						return yield* new PageCallStopped();
 					const [recorded] = yield* sql<{ data: string }>`
 						SELECT data FROM events
 						WHERE session_id = ${sessionId} AND type = 'page.published'

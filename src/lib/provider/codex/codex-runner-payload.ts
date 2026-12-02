@@ -1683,6 +1683,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 				const client = yield* connectAppServer(transport, {
 					clientInfo: { name: "conduit", title: "Conduit", version: "1.0.0" },
 					onServerRequest: (method, params, id) => {
+						const active = session.active;
 						if (method === "item/tool/call")
 							return (
 								answerServerMark(
@@ -1692,12 +1693,18 @@ export class CodexRunnerPayload implements RunnerPayload {
 								) ??
 								answerPageTool(
 									params,
-									session.active?.state.items.runId,
+									active?.state.items.runId,
+									!active ||
+										active.cancelRequested ||
+										active.state.settled ||
+										(isRecord(params) &&
+											params["threadId"] === active.state.items.threadId &&
+											active.state.items.nativeTurnId !== undefined &&
+											params["turnId"] !== active.state.items.nativeTurnId),
 									this.deps.callConduitTool ??
 										(() => Effect.fail("No daemon to publish the page")),
 								)
 							);
-						const active = session.active;
 						const interaction: Effect.Effect<unknown, unknown> | undefined =
 							active?.interactions.request(method, params, id);
 						const foreignRootTurn =

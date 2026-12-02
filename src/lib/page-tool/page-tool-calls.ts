@@ -3,7 +3,7 @@
 // tools once, at its start. A Run's stop or its session's deletion cancels the
 // calls still in flight, and a cancelled call records nothing.
 
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import type { PageToolReply } from "../contracts/page.js";
 import { PAGE_CALL_DEADLINE_MS } from "../contracts/page-constants.js";
 import type { PageTool } from "../domain/daemon/Services/page-tool.js";
@@ -29,23 +29,46 @@ export interface PageToolCalls {
 
 const failed = (error: string): PageToolReply => ({ ok: false, error });
 
+const STOPPED = "The Run was stopped, so the page was not published.";
+
+/**
+ * A call in flight. Its publish claims it in the transaction that stores the
+ * page, and a stop lands only on a call not yet claimed, so the answer always
+ * matches what was stored.
+ */
+interface Entry {
+	readonly sessionId: string;
+	readonly runId: string;
+	/** Completed with the answer for a call stopped before its claim. */
+	readonly stopped: Deferred.Deferred<string>;
+	readonly settled: Deferred.Deferred<void>;
+	claimed: boolean;
+}
+
+const claim = (entry: Entry) =>
+	Effect.sync(() => {
+		entry.claimed = !Deferred.isDoneUnsafe(entry.stopped);
+		return entry.claimed;
+	});
+
+const stop = (entry: Entry, answer: string) =>
+	Effect.suspend(() =>
+		entry.claimed ? Effect.void : Deferred.succeed(entry.stopped, answer),
+	);
+
 export const makePageToolCalls = (deps: {
 	readonly publish: PageTool["Service"]["publish"];
 	/** Daemon Settings has page tools on. */
 	readonly enabled: Effect.Effect<boolean>;
 }): PageToolCalls => {
-	const inFlight = new Set<{
-		readonly sessionId: string;
-		readonly runId: string;
-		readonly cancelled: Deferred.Deferred<void>;
-		readonly settled: Deferred.Deferred<void>;
-	}>();
+	const inFlight = new Set<Entry>();
 
 	const publish = (
 		sessionId: string,
 		{ runId, arguments: args }: ConduitToolCall,
+		claim: Effect.Effect<boolean>,
 	) =>
-		deps.publish({ sessionId, runId, args }).pipe(
+		deps.publish({ sessionId, runId, args, claim }).pipe(
 			Effect.map(
 				({ pageId, check }): PageToolReply => ({
 					ok: true,
@@ -64,6 +87,7 @@ export const makePageToolCalls = (deps: {
 			),
 			Effect.catchTag(
 				[
+					"PageCallStopped",
 					"PageInputInvalid",
 					"PageSessionUnavailable",
 					"PageLayoutRejected",
@@ -79,15 +103,6 @@ export const makePageToolCalls = (deps: {
 						),
 					),
 			),
-			Effect.timeoutOrElse({
-				duration: PAGE_CALL_DEADLINE_MS,
-				orElse: () =>
-					Effect.succeed(
-						failed(
-							"Publishing the page took too long, so it was not published. Call html_render again.",
-						),
-					),
-			}),
 		);
 
 	return {
@@ -100,25 +115,42 @@ export const makePageToolCalls = (deps: {
 					);
 				if (call.toolName !== "html_render")
 					return failed(`${call.toolName} is not available yet.`);
-				const entry = {
+				const entry: Entry = {
 					sessionId,
 					runId: call.runId,
-					cancelled: yield* Deferred.make<void>(),
+					stopped: yield* Deferred.make<string>(),
 					settled: yield* Deferred.make<void>(),
+					claimed: false,
 				};
 				return yield* Effect.acquireUseRelease(
 					Effect.sync(() => inFlight.add(entry)),
 					() =>
-						Effect.raceFirst(
-							publish(sessionId, call),
-							Deferred.await(entry.cancelled).pipe(
-								Effect.as(
-									failed("The Run was stopped, so the page was not published."),
+						Effect.gen(function* () {
+							// Detached, since storing is uninterruptible: a stop or the
+							// deadline answers at once, and the claim keeps the publish
+							// from storing anything after that.
+							const publishing = yield* Effect.forkDetach(
+								publish(sessionId, call, claim(entry)),
+							);
+							return yield* Effect.raceFirst(
+								Fiber.join(publishing),
+								Deferred.await(entry.stopped).pipe(
+									Effect.timeoutOrElse({
+										duration: PAGE_CALL_DEADLINE_MS,
+										orElse: () =>
+											stop(
+												entry,
+												"Publishing the page took too long, so it was not published. Call html_render again.",
+											).pipe(Effect.andThen(Deferred.await(entry.stopped))),
+									}),
+									Effect.map(failed),
 								),
-							),
-						),
+							);
+						}),
+					// Whatever ended the call, its publish can no longer store a page.
 					() =>
-						Effect.sync(() => inFlight.delete(entry)).pipe(
+						stop(entry, STOPPED).pipe(
+							Effect.andThen(Effect.sync(() => inFlight.delete(entry))),
 							Effect.andThen(Deferred.succeed(entry.settled, undefined)),
 						),
 				);
@@ -131,7 +163,7 @@ export const makePageToolCalls = (deps: {
 						(runIds === undefined || runIds.includes(entry.runId)),
 				),
 				(entry) =>
-					Deferred.succeed(entry.cancelled, undefined).pipe(
+					stop(entry, STOPPED).pipe(
 						Effect.andThen(Deferred.await(entry.settled)),
 					),
 				{ discard: true, concurrency: "unbounded" },

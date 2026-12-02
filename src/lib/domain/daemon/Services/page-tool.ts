@@ -41,6 +41,13 @@ export class PageLayoutRejected extends Data.TaggedError("PageLayoutRejected")<{
 	}
 }
 
+/** The caller gave up on the publish before it could store the page. */
+export class PageCallStopped extends Data.TaggedError("PageCallStopped") {
+	get message(): string {
+		return "The call was stopped before the page was stored";
+	}
+}
+
 export type PagePublished = EventPayloadMap["page.published"];
 
 export class PageTool extends Context.Service<
@@ -55,8 +62,14 @@ export class PageTool extends Context.Service<
 			readonly runId: string;
 			/** html_render's arguments, as the agent sent them. */
 			readonly args: unknown;
+			/**
+			 * Asked first in the transaction: false stores nothing and fails
+			 * with PageCallStopped.
+			 */
+			readonly claim?: Effect.Effect<boolean>;
 		}) => Effect.Effect<
 			PagePublished,
+			| PageCallStopped
 			| PageInputInvalid
 			| PageSessionUnavailable
 			| PageLayoutRejected

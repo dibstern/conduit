@@ -47,6 +47,8 @@ const toResponse = (reply: PageToolReply): Response =>
 export const answerPageTool = (
 	params: unknown,
 	runId: string | undefined,
+	/** The call's turn was stopped or has ended. */
+	stopped: boolean,
 	callConduitTool: (
 		call: ConduitToolCall,
 	) => Effect.Effect<PageToolReply, unknown>,
@@ -54,6 +56,10 @@ export const answerPageTool = (
 	const call = Schema.decodeUnknownOption(DynamicToolCallParamsSchema)(params);
 	if (call._tag === "None" || call.value.tool !== HTML_RENDER_TOOL.name)
 		return undefined;
+	if (stopped)
+		return Effect.succeed(
+			failed("The Run was stopped, so the page was not published."),
+		);
 	// A wake turn has no Run to own the page.
 	if (runId === undefined)
 		return Effect.succeed(
