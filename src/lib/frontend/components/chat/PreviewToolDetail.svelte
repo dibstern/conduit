@@ -104,10 +104,16 @@
 		const ms = Math.max(0, ...loads.map(({ load }) => load.settle.reduce((sum, stage) => sum + stage.ms, 0)));
 		return `settled in ${(ms / 1000).toFixed(1)} s`;
 	});
+	// Every tile of a tall page, numbered; only the last one can be cut.
 	const shots = $derived(
 		loads.flatMap(({ theme, load }) => {
-			const tile = preview.screenshots[theme]?.[0];
-			return tile ? [{ theme, cut: load.cut, src: `/p/${encodeURIComponent(project)}/attachments/${tile.attachmentHash}` }] : [];
+			const tiles = preview.screenshots[theme] ?? [];
+			return tiles.map((tile, index) => ({
+				theme,
+				part: tiles.length > 1 ? ` ${index + 1}/${tiles.length}` : "",
+				cut: load.cut && index === tiles.length - 1,
+				src: `/p/${encodeURIComponent(project)}/attachments/${tile.attachmentHash}`,
+			}));
 		}),
 	);
 </script>
@@ -122,13 +128,13 @@
 	</div>
 	{#if shots.length > 0}
 		<div class="flex gap-[10px] overflow-x-auto p-[12px]">
-			{#each shots as shot (shot.theme)}
+			{#each shots as shot (shot.theme + shot.part)}
 				<div class="flex flex-none flex-col gap-[5px]">
-					<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View the ${shot.theme} screenshot`} class="preview-frame relative cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: shot.src }, event.currentTarget)}>
+					<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View the ${shot.theme} screenshot${shot.part}`} class="preview-frame relative cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: shot.src }, event.currentTarget)}>
 						<img src={shot.src} alt="" class="block h-[64px] w-[128px] bg-bg object-cover object-left-top md:h-[100px] md:w-[200px]" />
 						{#if shot.cut}<span class="preview-cut" aria-hidden="true"></span>{/if}
 					</Button>
-					<span class="flex items-center gap-[5px] text-[11.5px] text-text-muted"><Icon name={shot.theme === "light" ? "sun" : "moon"} size={12} />{shot.theme === "light" ? "Light" : "Dark"}</span>
+					<span class="flex items-center gap-[5px] text-[11.5px] text-text-muted"><Icon name={shot.theme === "light" ? "sun" : "moon"} size={12} />{shot.theme === "light" ? "Light" : "Dark"}{shot.part}</span>
 				</div>
 			{/each}
 		</div>

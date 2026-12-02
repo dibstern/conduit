@@ -217,6 +217,11 @@ const previewJob = (
 			const contentHeight =
 				Number.isFinite(measured) && measured > 0 ? measured : 0;
 			const tiles: Array<{ png: Buffer; height: number }> = [];
+			// Not page.screenshot: it waits on document.fonts.ready again with no
+			// deadline, so a font still loading after settle would hang capture.
+			const cdp = yield* Effect.promise(() =>
+				page.context().newCDPSession(page),
+			);
 			for (
 				let y = 0;
 				y < contentHeight &&
@@ -227,14 +232,14 @@ const previewJob = (
 					PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
 					contentHeight - y,
 				);
-				const png = yield* Effect.promise(() =>
-					page.screenshot({
-						clip: { x: 0, y, width, height },
-						fullPage: true,
-						scale: "css",
-						timeout: 0,
+				const { data } = yield* Effect.promise(() =>
+					cdp.send("Page.captureScreenshot", {
+						format: "png",
+						clip: { x: 0, y, width, height, scale: 1 },
+						captureBeyondViewport: true,
 					}),
 				);
+				const png = Buffer.from(data, "base64");
 				// Later tiles would leave a gap in the capture.
 				if (png.byteLength > PAGE_SCREENSHOT_MAX_BYTES) break;
 				tiles.push({ png, height });
