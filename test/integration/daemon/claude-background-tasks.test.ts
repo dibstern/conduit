@@ -262,6 +262,53 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		);
 	});
 
+	// A query's end clears its stream's tasks (CONTRACT.md 2825-2826), so no row offers a Stop that
+	// no live query can answer (rmyx9). How it could fail: the runner reports no empty set when the
+	// stream ends, or main drops it because the send it names has closed; nothing sends it again,
+	// so the task lingers until the next query's snapshot.
+	it("empties the tasks of a query whose stream ends at Stop", async () => {
+		const fixture = await ProcessHarness.start({
+			dist: process.env["CONDUIT_TEST_DIST"] ?? "dist",
+		});
+		harness = fixture;
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession("Tasks end with their query");
+		const row = (cursor: number, tasks: (value: unknown) => boolean) =>
+			browser.waitFor(
+				(message) =>
+					message["type"] === "session_row" &&
+					message["id"] === sessionId &&
+					tasks(message["backgroundTasks"]),
+				cursor,
+			);
+		await browser.send(
+			sessionId,
+			`background-tasks:${JSON.stringify([{ task_id: "query-task", task_type: "local_bash", description: "Watch the build" }])}`,
+		);
+		await row(0, (tasks) => Array.isArray(tasks));
+		// The fake ends a stall- query's stream once Stop interrupts its turn.
+		const stall = "stall-with-tasks";
+		const stalled = browser.send(sessionId, stall).catch(() => undefined);
+		await fixture.waitForMark(
+			(mark) => mark.kind === "enqueue" && mark.prompt === stall,
+		);
+		const cursor = browser.frames.length;
+		await fixture.requestRpc({
+			_tag: "CancelSession",
+			sessionId,
+			commandId: randomUUID(),
+		});
+		await stalled;
+		const emptied = await row(cursor, (tasks) => tasks === undefined);
+		const ended = read(fixture, sessionId);
+		proof["queryEnded"] = { ...ended, row: emptied["backgroundTasks"] ?? null };
+		expect(ended.snapshots.at(-1)).toMatchObject({ tasks: [] });
+		expect(ended.folded.at(-1)).toEqual({
+			sequence: ended.snapshots.at(-1)?.sequence,
+			taskIds: [],
+		});
+	});
+
 	// 8.2 (CONTRACT.md 2778-2781): any other task_type is its own kind, verbatim. How it could fail
 	// (lane audit 182-184): 182. the unknown task_type is dropped or renamed on its way to the row;
 	// 183. it shows but is not counted, so the session reads as idle; 184. the header names it
