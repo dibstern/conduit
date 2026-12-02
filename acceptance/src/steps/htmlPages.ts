@@ -58,6 +58,16 @@ const PAGES: Record<
 		html: chart("Release timeline", 1640, [64, 88, 47, 96, 72, 58, 81]),
 		served: "ok",
 	},
+	// Reveals positioned content below its first height two frames after the card sizes the
+	// frame to it, once the bridge's resize observers have reported, so only a remeasure after
+	// the reveal finds it.
+	"Incident log": {
+		html: chart("Incident log", 184, [30, 75, 40]).replace(
+			"</body>",
+			`<script>const reveal=()=>document.body.insertAdjacentHTML("beforeend",'<div style="position:absolute;top:184px;inset-inline:0;height:1456px;background:var(--color-bg-alt)"></div>');addEventListener("resize",()=>requestAnimationFrame(()=>requestAnimationFrame(reveal)),{once:true})</script></body>`,
+		),
+		served: "ok",
+	},
 	"Flaky test history": {
 		html: chart("Flaky test history", 184, [10, 20]),
 		served: "failing",

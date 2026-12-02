@@ -94,6 +94,15 @@ Scenario: a page as tall as the cap shows whole, with no fade or chip
   Then the Dependency graph card loads and is 1200 pixels tall
   And the Dependency graph card shows all 1200 pixels with no fade or chip
 
+Scenario: a page that reveals content below its first height grows to show it
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And I open a composer session
+  When the transcript has a turn that rendered Incident log and replied
+  Then the Incident log card is clipped at 1200 pixels with a fade and a Show full page chip
+  When I show the full Incident log page
+  Then the Incident log card shows all 1640 pixels with a Show less chip
+
 Scenario: several pages show in tool call order, each page once
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop
