@@ -111,6 +111,19 @@ export const PAGE_REPORT_MAX_LIST_ENTRIES = 20;
 export const PAGE_REPORT_MAX_BYTES = 16 * KiB;
 /** A report entry's reference or excerpt keeps this many characters. */
 export const PAGE_REPORT_MAX_TEXT_CHARS = 200;
+/**
+ * Text rendered smaller than this is reported as tiny. Apple's and Material's
+ * smallest text styles are both 11 pt.
+ */
+export const PAGE_CHECK_MIN_TEXT_PX = 11;
+// Contrast, after WCAG 2.2's minimum (1.4.3): text needs 4.5:1 against its
+// background, and large text 3:1. Large is 24 px, or 18.66 px (14 pt) at
+// weight 700 or more.
+export const PAGE_CHECK_TEXT_CONTRAST = 4.5;
+export const PAGE_CHECK_LARGE_TEXT_CONTRAST = 3;
+export const PAGE_CHECK_LARGE_TEXT_PX = 24;
+export const PAGE_CHECK_LARGE_BOLD_TEXT_PX = 18.66;
+export const PAGE_CHECK_BOLD_WEIGHT = 700;
 
 // Page Browser lifecycle.
 /** A failed install retries after each delay in turn, then stays failed until Retry or a restart. */

@@ -15,6 +15,16 @@
 // - tiles exceed 1200 px, the asked width or 1x, or go past 4 per appearance
 //   and 8 per call, or a page taller than the capture is not marked cut
 // - settling waits past its budget on an animation that has not finished
+// - an element or text running past the frame goes unreported, or content a
+//   box clips or scrolls is reported as overflow
+// - text below the legible size goes unreported, scaled SVG text is measured
+//   at its font-size rather than as drawn, or text at the threshold reports
+// - low contrast goes unreported, ignores the theme, the ancestors' backgrounds
+//   or SVG shapes behind it, applies large text's threshold to small text, or
+//   guesses at a gradient behind it
+// - hidden, transparent or clipped-away text reports as tiny or low contrast
+// - a selector found many times reports more than once, out of document
+//   order, or past the list cap
 //
 // Adding a fixture: one entry in FIXTURES with its page and what to expect.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -28,9 +38,13 @@ import type {
 	PageCheckReport,
 } from "../../../src/lib/contracts/page.js";
 import {
+	PAGE_CHECK_LARGE_TEXT_CONTRAST,
+	PAGE_CHECK_MIN_TEXT_PX,
+	PAGE_CHECK_TEXT_CONTRAST,
 	PAGE_DESKTOP_COLUMN_PX,
 	PAGE_PHONE_COLUMN_WIDTHS_PX,
 	PAGE_PREVIEW_VIEWPORT_HEIGHT_PX,
+	PAGE_REPORT_MAX_LIST_ENTRIES,
 	PAGE_SCREENSHOT_MAX_TILES_PER_APPEARANCE,
 	PAGE_SCREENSHOT_MAX_TILES_PER_CALL,
 	PAGE_SCREENSHOT_TILE_MAX_HEIGHT_PX,
@@ -79,6 +93,9 @@ const expectNoProblems = (preview: Preview) => {
 		expect(load.consoleMessages.entries).toEqual([]);
 		expect(load.uncaughtErrors.entries).toEqual([]);
 		expect(load.failedRequests.entries).toEqual([]);
+		expect(load.overflowingElements.entries).toEqual([]);
+		expect(load.tinyText.entries).toEqual([]);
+		expect(load.lowContrast.entries).toEqual([]);
 		expect(load.cut).toBe(false);
 		expect(load.settle.map(({ stage, timedOut }) => [stage, timedOut])).toEqual(
 			[
@@ -245,6 +262,165 @@ ${Array.from({ length: 10 }, (_, index) => `<div>${index * 600} px</div>`).join(
 			expect(screenshots.light).toHaveLength(1);
 		},
 	},
+	{
+		name: "overflow",
+		about:
+			"A grid wider than the frame and an unbroken URL each report once, the grid by its widest cell",
+		html: `<style>
+.kpis { display: grid; grid-template-columns: repeat(4, 240px); gap: 16px }
+.kpis div { padding: 8px; border: 1px solid #ccc }
+</style>
+<div class="kpis"><div>p50 120 ms</div><div>p95 340 ms</div><div>p99 910 ms</div><div>errors 0.2%</div></div>
+<p class="url">https://example.com/${"a".repeat(160)}</p>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			const overflowing = check.loads.light?.overflowingElements;
+			expect(overflowing?.entries.map(({ selector }) => selector)).toEqual([
+				".kpis div",
+				".url",
+			]);
+			expect(overflowing?.entries[0]?.overflowPx).toBe(
+				4 * 240 + 3 * 16 - PAGE_DESKTOP_COLUMN_PX,
+			);
+			expect(overflowing?.entries[1]?.overflowPx).toBeGreaterThan(0);
+		},
+	},
+	{
+		name: "overflow-contained",
+		about:
+			"Content its box clips or scrolls, and a full-width box, report no overflow",
+		html: `<div class="strip" style="overflow-x: hidden"><div style="width: 1000px">Clipped strip</div></div>
+<div class="scroller" style="overflow-x: auto"><table style="width: 1200px"><tr><td>Wide table</td><td>scrolls in its box</td></tr></table></div>
+<div class="banner" style="width: 100%; padding: 0 12px; box-sizing: border-box">Full width</div>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "tiny-text",
+		about:
+			"9 px text, and SVG text scaled down to 5 px, report at the size drawn",
+		html: `<p>Body copy at the default size.</p>
+<p class="footnote" style="font-size: 9px">Source: internal metrics</p>
+<svg class="chart" viewBox="0 0 400 100" width="200" height="50"><text x="10" y="50" font-size="10">axis label</text></svg>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			expect(check.loads.light?.tinyText).toEqual({
+				entries: [
+					{ selector: ".footnote", px: 9 },
+					{ selector: ".chart text", px: 5 },
+				],
+				dropped: 0,
+			});
+		},
+	},
+	{
+		name: "legible-text",
+		about: `Text at exactly ${PAGE_CHECK_MIN_TEXT_PX} px, in HTML and as scaled SVG, is not tiny`,
+		html: `<p class="caption" style="font-size: ${PAGE_CHECK_MIN_TEXT_PX}px">Exactly at the threshold</p>
+<svg class="chart" viewBox="0 0 400 100" width="200" height="50"><text x="10" y="50" font-size="${PAGE_CHECK_MIN_TEXT_PX * 2}">axis label</text></svg>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "low-contrast",
+		about:
+			"Low contrast reports per theme against the background drawn, with the ratio the text needs for its size",
+		html: `<style>
+.legend span { color: #999 }
+.faint { font-size: 24px; color: #bbb }
+.banner { background: #ffd54f } .banner p { color: #fff }
+@media (prefers-color-scheme: dark) { .caption { color: #555 } }
+</style>
+<div class="legend"><span>p95</span> <span>p99</span></div>
+<h2 class="faint">Latency</h2>
+<div class="banner"><p>Paused</p></div>
+<p class="caption">Updated hourly</p>
+<svg class="chart" viewBox="0 0 200 50" width="400" height="100"><text x="10" y="30" font-size="12" fill="#ccc">Peak</text></svg>`,
+		expect: ({ check }) => {
+			const text = PAGE_CHECK_TEXT_CONTRAST;
+			const large = PAGE_CHECK_LARGE_TEXT_CONTRAST;
+			expect(check.loads.light?.lowContrast).toEqual({
+				entries: [
+					{ selector: ".legend span", ratio: 2.8, needs: text },
+					{ selector: ".faint", ratio: 1.9, needs: large },
+					{ selector: ".banner p", ratio: 1.4, needs: text },
+					{ selector: ".chart text", ratio: 1.6, needs: large },
+				],
+				dropped: 0,
+			});
+			expect(check.loads.dark?.lowContrast).toEqual({
+				entries: [
+					{ selector: ".banner p", ratio: 1.4, needs: text },
+					{ selector: ".caption", ratio: 2.5, needs: text },
+				],
+				dropped: 0,
+			});
+		},
+	},
+	{
+		name: "contrast-passes",
+		about:
+			"Text just over its threshold, on a translucent chip or an SVG shape, or on a gradient it cannot measure, reports no contrast",
+		html: `<style>
+.muted { color: #757575 }
+.big { font-size: 24px; color: #949494 }
+.bold { font-size: 19px; font-weight: 700; color: #949494 }
+.hero { background: linear-gradient(#1d4ed8, #7c3aed); color: #eee; padding: 8px }
+.panel { background: #1d4ed8; padding: 8px } .chip { background: rgba(255, 255, 255, 0.12); color: #fff }
+</style>
+<p class="muted">4.6:1 body text</p>
+<p class="big">3:1 large text</p>
+<p class="bold">3:1 large bold text</p>
+<div class="hero">On a gradient, which is not one colour</div>
+<div class="panel"><span class="chip">On a translucent chip</span></div>
+<svg class="badge" viewBox="0 0 200 40" width="200" height="40"><rect width="200" height="40" fill="#1d4ed8"/><text x="12" y="26" font-size="16" fill="#fff">Healthy</text></svg>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "hidden-text",
+		about:
+			"Tiny, faint text that is hidden, transparent or clipped away reports nothing",
+		html: `<style>
+.ghosts * { font-size: 8px; color: #eee }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
+</style>
+<p>Visible copy.</p>
+<div class="ghosts">
+<p class="gone" style="display: none">display none</p>
+<p class="invisible" style="visibility: hidden">visibility hidden</p>
+<p class="faded" style="opacity: 0">opacity 0</p>
+<p class="clear" style="color: transparent">transparent</p>
+<span class="sr-only">screen reader only</span>
+<p class="offscreen" style="position: absolute; left: -9999px">off screen</p>
+<div style="height: 20px; overflow: hidden"><p class="clipped" style="margin-top: 40px">clipped away</p></div>
+</div>`,
+		appearance: "light",
+		expect: expectNoProblems,
+	},
+	{
+		name: "many-findings",
+		about:
+			"Repeated selectors report once at their worst, in document order, up to the list cap",
+		html: `<style>.labels p { font-size: 9px; margin: 0 }</style>
+<div class="labels">
+${Array.from({ length: 25 }, (_, index) => `<p class="label-${index}">Label ${index}</p>`).join("\n")}
+${`<p class="label-0" style="font-size: 8px">Label 0 again</p>`.repeat(5)}
+</div>`,
+		appearance: "light",
+		expect: ({ check }) => {
+			expect(check.loads.light?.tinyText).toEqual({
+				entries: Array.from(
+					{ length: PAGE_REPORT_MAX_LIST_ENTRIES },
+					(_, index) => ({
+						selector: `.label-${index}`,
+						px: index === 0 ? 8 : 9,
+					}),
+				),
+				dropped: 25 - PAGE_REPORT_MAX_LIST_ENTRIES,
+			});
+		},
+	},
 ];
 
 /** Width and height from a PNG's IHDR chunk. */
@@ -341,8 +517,19 @@ const summary = ({ check }: Preview) =>
 			const load = check.loads[appearance];
 			if (load === undefined) return [];
 			const timedOut = load.settle.find(({ timedOut }) => timedOut)?.stage;
+			const found = (
+				[
+					["overflowing", load.overflowingElements],
+					["tiny text", load.tinyText],
+					["low contrast", load.lowContrast],
+				] as const
+			).map(
+				([kind, { entries, dropped }]) =>
+					`${entries.length + dropped} ${kind}${entries.length > 0 ? ` (${entries.map(({ selector }) => selector).join(", ")})` : ""}`,
+			);
 			return [
 				`${appearance}: content ${load.contentHeight} px, captured ${load.capturedHeight} px${load.cut ? " (cut)" : ""}, ${load.uncaughtErrors.entries.length} errors, ${load.consoleMessages.entries.length} console, ${load.failedRequests.entries.length} failed requests${timedOut ? `, settle timed out at ${timedOut}` : ""}`,
+				`${appearance}: ${found.join(", ")}`,
 			];
 		})
 		.concat(

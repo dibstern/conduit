@@ -7,14 +7,21 @@
 // (apps/server/src/htmlRender/headlessChrome.ts), MIT License,
 // Copyright (c) 2026 T3 Tools Inc.
 
-import { Clock, Effect, Option } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import type { Page } from "playwright-core";
-import type {
-	PageAppearance,
-	PageCheckReport,
-	PageLoadCheck,
+import {
+	type PageAppearance,
+	type PageCheckReport,
+	type PageLoadCheck,
+	PageLoadCheckSchema,
 } from "../contracts/page.js";
 import {
+	PAGE_CHECK_BOLD_WEIGHT,
+	PAGE_CHECK_LARGE_BOLD_TEXT_PX,
+	PAGE_CHECK_LARGE_TEXT_CONTRAST,
+	PAGE_CHECK_LARGE_TEXT_PX,
+	PAGE_CHECK_MIN_TEXT_PX,
+	PAGE_CHECK_TEXT_CONTRAST,
 	PAGE_PREVIEW_VIEWPORT_HEIGHT_PX,
 	PAGE_REPORT_MAX_BYTES,
 	PAGE_REPORT_MAX_LIST_ENTRIES,
@@ -33,6 +40,7 @@ import type {
 } from "../domain/daemon/Services/page-browser.js";
 import type { PublicProxyRefusal } from "../domain/daemon/Services/public-proxy.js";
 import { wrapPage } from "../page/wrap-page.js";
+import { checkLayoutAndLegibility } from "./layout-check.js";
 import { clip, type PreparedPage } from "./prepare-page.js";
 
 const PAGE_NAME = "page.html";
@@ -48,6 +56,24 @@ const TWO_FRAMES =
 // scrollHeight is at least the viewport height; a shorter page measures its root box.
 const MEASURE =
 	"(() => { const root = document.documentElement; return Math.ceil(root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height); })()";
+
+const LAYOUT_CHECK_LIMITS = {
+	maxEntries: PAGE_REPORT_MAX_LIST_ENTRIES,
+	minTextPx: PAGE_CHECK_MIN_TEXT_PX,
+	textContrast: PAGE_CHECK_TEXT_CONTRAST,
+	largeTextContrast: PAGE_CHECK_LARGE_TEXT_CONTRAST,
+	largeTextPx: PAGE_CHECK_LARGE_TEXT_PX,
+	largeBoldTextPx: PAGE_CHECK_LARGE_BOLD_TEXT_PX,
+	boldWeight: PAGE_CHECK_BOLD_WEIGHT,
+};
+// The page's script could have tampered with what the check returns.
+const decodeLayoutCheck = Schema.decodeUnknownOption(
+	Schema.Struct({
+		overflowingElements: PageLoadCheckSchema.fields.overflowingElements,
+		tinyText: PageLoadCheckSchema.fields.tinyText,
+		lowContrast: PageLoadCheckSchema.fields.lowContrast,
+	}),
+);
 
 type Load = PageLoadCheck;
 type List<T> = { readonly entries: readonly T[]; readonly dropped: number };
@@ -81,7 +107,8 @@ const collector = <T>(key: (entry: T) => string) => {
 };
 
 /** One appearance as the browser saw it, before the per-call image caps. */
-interface LoadedPage {
+interface LoadedPage
+	extends Pick<Load, "overflowingElements" | "tinyText" | "lowContrast"> {
 	readonly contentHeight: number;
 	/** Tiles top to bottom; capture stopped at the per-appearance cap or an oversized tile. */
 	readonly tiles: ReadonlyArray<{
@@ -96,6 +123,17 @@ interface LoadedPage {
 }
 
 const empty = { entries: [], dropped: 0 } as const;
+
+const clipSelectors = <T extends { readonly selector: string }>({
+	entries,
+	dropped,
+}: List<T>): List<T> => ({
+	entries: entries.map((entry) => ({
+		...entry,
+		selector: clip(entry.selector),
+	})),
+	dropped,
+});
 
 /** Runs each settle stage in turn against one deadline, stopping at the first that times out. */
 const settle = (page: Page, url: string) =>
@@ -216,6 +254,22 @@ const previewJob = (
 			);
 			const contentHeight =
 				Number.isFinite(measured) && measured > 0 ? measured : 0;
+			// A page that breaks the check, say by replacing a DOM API it uses,
+			// gets no findings from it rather than no preview.
+			const layout = Option.getOrElse(
+				decodeLayoutCheck(
+					yield* Effect.promise(() =>
+						page
+							.evaluate(checkLayoutAndLegibility, LAYOUT_CHECK_LIMITS)
+							.catch(() => undefined),
+					),
+				),
+				() => ({
+					overflowingElements: empty,
+					tinyText: empty,
+					lowContrast: empty,
+				}),
+			);
 			const tiles: Array<{ png: Buffer; height: number }> = [];
 			// Not page.screenshot: it waits on document.fonts.ready again with no
 			// deadline, so a font still loading after settle would hang capture.
@@ -250,6 +304,9 @@ const previewJob = (
 				consoleMessages: consoleMessages.list(),
 				uncaughtErrors: uncaughtErrors.list(),
 				failedRequests: failedRequests.list(),
+				overflowingElements: clipSelectors(layout.overflowingElements),
+				tinyText: clipSelectors(layout.tinyText),
+				lowContrast: clipSelectors(layout.lowContrast),
 				settle: settled,
 			};
 		}),
@@ -400,10 +457,10 @@ const previewReport = (
 				},
 				PAGE_REPORT_MAX_LIST_ENTRIES,
 			),
-			// Drawing and contrast checks come with the full Page Check.
-			overflowingElements: empty,
-			tinyText: empty,
-			lowContrast: empty,
+			overflowingElements: value.overflowingElements,
+			tinyText: value.tinyText,
+			lowContrast: value.lowContrast,
+			// Drawing and font checks come with the full Page Check.
 			blankCanvases: empty,
 			emptySvgs: empty,
 			failedFonts: empty,

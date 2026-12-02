@@ -135,8 +135,13 @@ export const PageLoadCheckSchema = Schema.Struct({
 		Schema.Struct({ selector: Schema.String, overflowPx: NonNegative }),
 	),
 	tinyText: capped(Schema.Struct({ selector: Schema.String, px: NonNegative })),
+	/** The measured ratio, and the ratio the text needs for its size. */
 	lowContrast: capped(
-		Schema.Struct({ selector: Schema.String, ratio: NonNegative }),
+		Schema.Struct({
+			selector: Schema.String,
+			ratio: NonNegative,
+			needs: NonNegative,
+		}),
 	),
 	blankCanvases: capped(Schema.Struct({ selector: Schema.String })),
 	emptySvgs: capped(Schema.Struct({ selector: Schema.String })),
