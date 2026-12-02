@@ -96,7 +96,7 @@ export function wrapPage(html: string): string {
 	].join("");
 	// Blank quoted attribute values too, so a `<head>` inside one is not taken for the tag.
 	const tags = scan.replace(
-		/<[a-z][^\s/<>]*(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/gi,
+		/<[a-z][^\s/<>"']*(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/gi,
 		(tag) =>
 			tag.replace(/"[^"]*"|'[^']*'/g, (value) => " ".repeat(value.length)),
 	);
