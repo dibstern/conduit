@@ -58,6 +58,7 @@ const TOOL_ICONS: Record<string, string> = {
 	Read: "file-text",
 	Write: "file-code",
 	Skill: "sparkles",
+	html_render: "app-window",
 };
 
 export function toolStyle(tool: ToolMessage): PartStyle {

@@ -1380,9 +1380,18 @@ export const makeMessageProjector = defineProjector(() => ({
 					WHERE mp.id = ${event.data.partId}`;
 				const metadata = yield* mergeMetadata(
 					rows[0]?.metadata ?? null,
-					event.data.fileChanges === undefined
+					event.data.fileChanges === undefined &&
+						event.data.pageId === undefined
 						? event.data.metadata
-						: { ...event.data.metadata, fileChanges: event.data.fileChanges },
+						: {
+								...event.data.metadata,
+								...(event.data.fileChanges !== undefined && {
+									fileChanges: event.data.fileChanges,
+								}),
+								...(event.data.pageId !== undefined && {
+									pageId: event.data.pageId,
+								}),
+							},
 					event.sessionId,
 					event.data.partId,
 				);

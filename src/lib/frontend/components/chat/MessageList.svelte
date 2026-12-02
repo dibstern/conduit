@@ -46,6 +46,7 @@
 		LAUNCH_SETTLE_MS,
 		lastResult,
 		liveLaunchedTasks,
+		segmentPageIds,
 		segmentTurns,
 		turnLog,
 		type Turn,
@@ -53,6 +54,7 @@
 	import UserMessage from "./UserMessage.svelte";
 	import MessageNavigationRail from "./MessageNavigationRail.svelte";
 	import AssistantMessage from "./AssistantMessage.svelte";
+	import PageCard from "./PageCard.svelte";
 	import TurnActivity, { type RunLabel } from "./TurnActivity.svelte";
 	import { createTurnPanel } from "../../stores/turn-panel.svelte.js";
 	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
@@ -612,7 +614,8 @@
 		<!-- A live row status (compaction in progress, provider retry) reports
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
-		<div data-live-turn={turn.live ? "" : undefined}>
+		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
+		<div data-turn-item data-live-turn={turn.live ? "" : undefined}>
 		{#if turn.user}
 			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
 				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
@@ -651,6 +654,17 @@
 		{#each turn.notices.filter((notice) => !rowStatus.includes(notice)) as notice (notice.uuid)}
 			{@render systemNotice(notice)}
 		{/each}
+		<!-- Pages stay outside the collapsed activity, in tool call order. With no
+		     reply they take its place, so they keep its bottom margin. -->
+		{#if pages.length > 0 && transcript}
+			<div class="mx-auto max-w-[820px] px-[14px] md:px-[32px] {segment.reply.length > 0 ? 'mb-[14px]' : 'mb-[26px]'}">
+				<div class="flex flex-col gap-[14px] md:ml-[42px]">
+					{#each pages as page (page.pageId)}
+						<PageCard {page} project={transcript.project} />
+					{/each}
+				</div>
+			</div>
+		{/if}
 		{#each segment.reply as reply (reply.uuid)}
 			{#if !log.resumedParts.has(reply.uuid)}{@render resumed(reply.uuid)}{/if}
 			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>

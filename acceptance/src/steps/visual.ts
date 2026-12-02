@@ -9,6 +9,7 @@ const REGION_SELECTORS: Record<string, string> = {
 	"last-user-message": "#messages .msg-user >> nth=-1",
 	"last-assistant-message": "#messages .msg-assistant >> nth=-1",
 	"last-diagram": "#messages .msg-assistant >> nth=-1 >> [data-diagram]",
+	"last-turn": "#messages [data-turn-item] >> nth=-1",
 	// Menus portal to <body>, so a sheet or popover is only inside the whole screen.
 	screen: "body",
 	"terminal-tab-bar": "#terminal-panel .term-tab-bar",

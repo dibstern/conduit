@@ -33,6 +33,11 @@ export const PAGE_MEASUREMENT_WIDTHS_PX = [
 ] as const;
 /** A card taller than this clips with a fade and an expand control. */
 export const PAGE_INLINE_MAX_HEIGHT_PX = 1200;
+/**
+ * A page card's height until its page reports its own. Stands in until cards
+ * start at the published page's measured height.
+ */
+export const PAGE_CARD_DEFAULT_HEIGHT_PX = 320;
 
 // Tool input.
 export const PAGE_HTML_MAX_CHARS = 512_000;

@@ -231,3 +231,9 @@ export const PagePreviewedPayloadSchema = Schema.Struct({
 
 /** JSON-RPC method a wrapped page posts to its parent frame whenever its height changes. */
 export const PAGE_SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
+
+/** What a page card accepts from its own frame; anything else is ignored. */
+export const PageSizeChangedSchema = Schema.Struct({
+	method: Schema.Literal(PAGE_SIZE_CHANGED_METHOD),
+	params: Schema.Struct({ height: NonNegative }),
+});

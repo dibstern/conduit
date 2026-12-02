@@ -17,6 +17,7 @@
 		plural,
 		thinkingVerb,
 		toolCommand,
+		toolPageId,
 		skillName,
 		toolSubject,
 		toolTags,
@@ -105,6 +106,12 @@
 		openTask({ id: taskId, sessionId: childSession, description }, { messageId, partId });
 	}
 
+	/** An html_render row links to its page's card in the same turn. */
+	function showPage(row: EventTarget | null, pageId: string) {
+		if (!(row instanceof Element)) return;
+		row.closest("[data-turn-item]")?.querySelector(`[data-page-card="${pageId}"]`)?.scrollIntoView({ block: "start" });
+	}
+
 	function hasRowSelection(event: MouseEvent) {
 		const selection = window.getSelection();
 		const row = event.currentTarget;
@@ -128,6 +135,7 @@
 	{@const command = toolCommand(part)}
 	{@const subject = part.name === "Skill" ? skillName(part) : toolSubject(part)}
 	{@const tag = toolTags(part)[0]}
+	{@const pageId = toolPageId(part)}
 	{@const hasLiveOutput = typeof part.metadata?.['output'] === "string"}
 	{@const cursorDetail = typeof part.metadata?.['cursorToolType'] === "string" && (part.fileChanges?.length || part.metadata['plan'] || part.metadata['computerUse'] || part.metadata['media'] || part.metadata['output'] !== undefined || ensureCanonical(part.name, part.input).tool === "Unknown")}
 	<!-- A compact row is still this tool's rendering, so it answers to the same
@@ -145,7 +153,7 @@
 				variant="ghost" size="transcript" layout="flow" tone="inherit" hoverFill="activity" disabledStyle="undimmed"
 				class={launch ? "@container" : ""}
 				disabled={!!launch && !childSession}
-				aria-expanded={launch ? undefined : expanded}
+				aria-expanded={launch || pageId ? undefined : expanded}
 				ariaLabel={launch
 					? [
 							`${verb} ${subject}`,
@@ -156,10 +164,11 @@
 						]
 							.filter(Boolean)
 							.join(", ")
-					: `${verb} ${subject}${part.outcome === "endedByRun" ? ", ended by the run" : ""}`}
+					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${part.outcome === "endedByRun" ? ", ended by the run" : ""}`}
 				onclick={(event) => {
 					if (hasRowSelection(event)) return;
 					if (launch) return openChildSession(subject);
+					if (pageId) return showPage(event.currentTarget, pageId);
 					expanded = !expanded;
 				}}
 			>
@@ -175,9 +184,15 @@
 					     so a narrow row's status never spills over the open-task link. -->
 					<Badge variant="tag" size="sm" wrap class="min-w-0 font-mono"><span class="truncate">{tag}</span></Badge>
 				{/if}
-				<span class="tool-desc {launch?.step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} truncate font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
-					{subject}
-				</span>
+				{#if pageId}
+					<span class="tool-desc flex min-w-0 items-center gap-[4px] text-sm font-medium text-accent">
+						<span class="truncate">{subject}</span><Icon name="arrow-down" size={12} />
+					</span>
+				{:else}
+					<span class="tool-desc {launch?.step ? 'min-w-0 max-w-[50%]' : 'flex-1 min-w-0'} truncate font-mono text-mono-code {isSkill ? style.text : 'text-text-dimmer'}">
+						{subject}
+					</span>
+				{/if}
 				{#if typeof part.metadata?.['cursorToolType'] === "string" && part.metadata['truncated'] === true}<span class="shrink-0 text-text-muted">Truncated</span>{/if}
 				{#if launch}
 					<!-- One line per task: what it is doing now, how long, and what it

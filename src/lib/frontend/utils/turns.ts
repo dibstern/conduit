@@ -334,6 +334,7 @@ const VERBS: Record<string, [past: string, present: string]> = {
 	ComputerUse: ["Used computer", "Using computer"],
 	CreatePlan: ["Created plan", "Planning"],
 	Delete: ["Deleted", "Deleting"],
+	html_render: ["Rendered", "Rendering"],
 };
 
 export function toolVerb(
@@ -345,8 +346,30 @@ export function toolVerb(
 	return tense === "past" ? tool.name : `${tool.name}…`;
 }
 
+/** The page an html_render call published, once the daemon has stored it. */
+export function toolPageId(tool: ToolMessage): string | undefined {
+	const pageId = tool.metadata?.["pageId"];
+	return tool.name === "html_render" && typeof pageId === "string"
+		? pageId
+		: undefined;
+}
+
+/** The segment's published pages, in tool call order, each page once. */
+export function segmentPageIds(segment: Segment): string[] {
+	const ids = segment.activity.flatMap((part) => {
+		const pageId = part.type === "tool" ? toolPageId(part) : undefined;
+		return pageId === undefined ? [] : [pageId];
+	});
+	return [...new Set(ids)];
+}
+
 /** The tool's own one-line summary (file path, command, pattern…). */
 export function toolSubject(tool: ToolMessage): string {
+	if (tool.name === "html_render") {
+		const input = ensureCanonical(tool.name, tool.input);
+		const title = input.tool === "Unknown" ? input.raw["title"] : undefined;
+		return typeof title === "string" ? title : "";
+	}
 	const progress = tool.metadata?.["progress"];
 	if (
 		tool.result === undefined &&
@@ -514,7 +537,7 @@ export function isSoloTool(tool: ToolMessage): boolean {
 	return tool.name === "Skill" || isSubagentToolName(tool.name);
 }
 
-/** Counts behind the collapsed summary sentence. Files are counted uniquely. */
+/** Counts behind the collapsed summary sentence. Files and pages are counted uniquely. */
 export interface TurnStats {
 	tools: number;
 	thinking: number;
@@ -523,6 +546,7 @@ export interface TurnStats {
 	searches: number;
 	commands: number;
 	fetches: number;
+	pages: number;
 	skills: number;
 	subagents: number;
 	others: number;
@@ -532,6 +556,8 @@ export interface TurnStats {
 export function turnStats(segment: Segment): TurnStats {
 	const read = new Set<string>();
 	const edited = new Set<string>();
+	// A call that published nothing yet still counts, as its own page.
+	const pages = new Set<string>();
 	const stats: TurnStats = {
 		tools: 0,
 		thinking: 0,
@@ -540,6 +566,7 @@ export function turnStats(segment: Segment): TurnStats {
 		searches: 0,
 		commands: 0,
 		fetches: 0,
+		pages: 0,
 		skills: 0,
 		subagents: 0,
 		others: 0,
@@ -584,12 +611,14 @@ export function turnStats(segment: Segment): TurnStats {
 				stats.subagents++;
 				break;
 			default:
-				if (isSubagentToolName(part.name)) stats.subagents++;
+				if (part.name === "html_render") pages.add(toolPageId(part) ?? part.id);
+				else if (isSubagentToolName(part.name)) stats.subagents++;
 				else stats.others++;
 		}
 	}
 	stats.reads = read.size;
 	stats.edits = edited.size;
+	stats.pages = pages.size;
 	return stats;
 }
 
@@ -608,6 +637,7 @@ export function countsPhrase(s: TurnStats): string {
 		plural(s.edits, "edit"),
 		plural(s.commands, "command"),
 		plural(s.fetches, "fetch", "fetches"),
+		plural(s.pages, "page"),
 		plural(s.skills, "skill"),
 		plural(s.subagents, "subagent"),
 		plural(s.others, "other"),

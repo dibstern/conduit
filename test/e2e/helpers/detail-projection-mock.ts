@@ -1,4 +1,9 @@
 import type { Page } from "@playwright/test";
+import { Schema } from "effect";
+import {
+	type PublishedPage,
+	PublishedPageSchema,
+} from "../../../src/lib/contracts/page.js";
 import type {
 	SessionDetailWindow,
 	SessionDetailWindowRequest,
@@ -28,6 +33,7 @@ type DetailItem =
 	  }
 	| { _tag: "pendingInput"; input: PendingInput }
 	| { _tag: "inbox"; inbox: Inbox }
+	| { _tag: "page"; page: PublishedPage }
 	| { _tag: "window"; window: SessionDetailWindow };
 type Inbox = { paused: boolean; steer: "no_steering" | "prompt_open" | null };
 type DetailEnvelope =
@@ -40,6 +46,7 @@ interface SessionProjection {
 	rows: Map<string, HistoryMessage>;
 	pending: Map<string, PendingInput>;
 	inbox: Inbox;
+	pages: PublishedPage[];
 	sequence: number;
 	hasMore: boolean;
 	assistantId: string | null;
@@ -62,6 +69,7 @@ function session(page: Page, sessionId: string): SessionProjection {
 			rows: new Map(),
 			pending: new Map(),
 			inbox: { paused: false, steer: null },
+			pages: [],
 			sequence: 0,
 			hasMore: false,
 			assistantId: null,
@@ -173,6 +181,7 @@ const snapshot = (
 				(input): DetailItem => ({ _tag: "pendingInput", input }),
 			),
 			{ _tag: "inbox", inbox: state.inbox },
+			...state.pages.map((page): DetailItem => ({ _tag: "page", page })),
 			...(request
 				? [
 						{
@@ -260,6 +269,10 @@ export function projectLegacyRelayMessage(
 			Array.isArray(history.messages)
 				? history.messages.filter(isHistoryMessage).map(toWire)
 				: null;
+		// Mock-only: the session's published pages, sent whole with the snapshot.
+		const pages = event["pages"];
+		if (Array.isArray(pages))
+			state.pages = pages.filter(Schema.is(PublishedPageSchema));
 		if (messages) {
 			state.rows = new Map(messages.map((message) => [message.id, message]));
 			state.sequence++;
