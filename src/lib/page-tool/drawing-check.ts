@@ -80,9 +80,15 @@ export function checkDrawing(maxEntries: number) {
 		}
 	};
 
+	/** A fill or stroke that shows: some paint, neither a transparent colour nor at zero opacity. */
+	const shown = (paint: string, opacity: string) =>
+		paint !== "none" &&
+		!/^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(paint) &&
+		Number.parseFloat(opacity) > 0;
 	/**
 	 * Something visible with extent outside definitions: an image, a resolved
-	 * <use>, or a shape or text with a stroke, or a fill over some area.
+	 * <use>, or a shape or text with a shown stroke of some width, or a shown
+	 * fill over some area.
 	 */
 	const paints = (element: SVGGraphicsElement) => {
 		if (
@@ -98,16 +104,17 @@ export function checkDrawing(maxEntries: number) {
 		if (width === 0 && height === 0) return false;
 		if (["image", "use", "foreignObject"].includes(element.localName))
 			return true;
-		const { fill, stroke } = getComputedStyle(element);
+		const style = getComputedStyle(element);
 		return (
-			stroke !== "none" ||
-			(fill !== "none" &&
+			(shown(style.stroke, style.strokeOpacity) &&
+				Number.parseFloat(style.strokeWidth) > 0) ||
+			(shown(style.fill, style.fillOpacity) &&
 				element.localName !== "line" &&
 				width > 0 &&
 				height > 0)
 		);
 	};
-	/** Nothing inside it paints: no elements, only empty groups, or only geometry that is hidden or has no paint. */
+	/** Nothing inside it paints: no elements, only empty groups, or only geometry that is hidden or has no shown paint. */
 	const empty = (svg: SVGSVGElement) => {
 		try {
 			return ![
