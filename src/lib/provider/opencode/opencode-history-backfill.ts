@@ -9,7 +9,7 @@ import type { MessageSnapshotPayload } from "../../contracts/stored-event.js";
 import type { Message } from "../../instance/sdk-types.js";
 import type { AttachmentStore } from "../../persistence/attachment-store.js";
 import { isRecord } from "../../utils.js";
-import { mapToolName } from "./event-translator.js";
+import { mapToolName, pageToolIds } from "./event-translator.js";
 import { normalizeToolInput } from "./normalize-tool-input.js";
 import { openCodeToolFileChanges } from "./opencode-tool-file-changes.js";
 
@@ -115,31 +115,29 @@ export function snapshotPayload(message: Message): MessageSnapshotPayload {
 			return part.type !== "compaction" && echo === undefined;
 		})
 		.map((part) => {
-			if (part.type !== "tool") return part;
-			const state = part["state"];
-			if (typeof state !== "object" || state === null || Array.isArray(state))
-				return part;
+			if (part.type !== "tool" || !isRecord(part["state"])) return part;
+			// A tool's file attachments carry their bytes as data URLs, which are never stored.
+			const { attachments: _attachments, ...state } = part["state"];
 			const tool =
 				typeof part["tool"] === "string" ? mapToolName(part["tool"]) : "";
-			const input = normalizeToolInput(
-				tool,
-				"input" in state ? state.input : undefined,
-			);
-			const fileChanges =
-				"status" in state && state.status === "completed"
-					? openCodeToolFileChanges(
-							input,
-							"metadata" in state && isRecord(state.metadata)
-								? state.metadata
-								: undefined,
-						)
-					: [];
+			const input = normalizeToolInput(tool, state["input"]);
+			const completed = state["status"] === "completed";
+			const metadata = isRecord(state["metadata"])
+				? state["metadata"]
+				: undefined;
+			const fileChanges = completed
+				? openCodeToolFileChanges(input, metadata)
+				: [];
+			const ids = completed ? pageToolIds(tool, state["output"]) : {};
 			return {
 				...part,
 				state: {
 					...state,
 					input,
 					...(fileChanges.length > 0 ? { fileChanges } : {}),
+					...(Object.keys(ids).length > 0
+						? { metadata: { ...metadata, ...ids } }
+						: {}),
 				},
 			};
 		});

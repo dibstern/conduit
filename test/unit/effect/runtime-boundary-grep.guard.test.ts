@@ -54,6 +54,12 @@ const allowedRuntimeBoundaries: readonly AllowedRuntimeBoundary[] = [
 
 const allowedPlainErrorThrows: readonly AllowedPlainThrow[] = [
 	{
+		path: "src/lib/provider/opencode-worktree-plugin.ts",
+		snippetPattern: /if \(!reply\.ok\) throw new Error\(reply\.error\)/,
+		reason:
+			"the managed plugin runs inside OpenCode, which reports a thrown tool error to the agent as the call's failed result",
+	},
+	{
 		path: "src/lib/utils.ts",
 		snippetPattern: /throw new Error\(`Unexpected value:/,
 		reason: "assertNever defect path for compile-time exhaustiveness",

@@ -73,7 +73,12 @@ import {
 	MessageSurfacingPatchSchema,
 	MessageSurfacingStatusSchema,
 } from "./message-surfacing.js";
-import { PagePreviewSchema, PublishedPageSchema } from "./page.js";
+import {
+	PagePreviewSchema,
+	PageToolName,
+	PageToolReplySchema,
+	PublishedPageSchema,
+} from "./page.js";
 import {
 	DefaultSessionModeSchema,
 	type SessionMode,
@@ -2305,6 +2310,18 @@ export const OpenCodeUseWorktree = Rpc.make("OpenCodeUseWorktree", {
 	error: Schema.Union([WsRpcError, WorkspaceMoveError]),
 });
 
+/** The managed OpenCode plugin runs html_preview/html_render for the session named by ToolContext.sessionID. */
+export const OpenCodePageTool = Rpc.make("OpenCodePageTool", {
+	payload: Schema.TaggedStruct("OpenCodePageTool", {
+		instanceId: NonEmptyString,
+		providerSessionId: NonEmptyString,
+		toolName: PageToolName,
+		arguments: Schema.Unknown,
+	}),
+	success: PageToolReplySchema,
+	error: WsRpcError,
+});
+
 export const RenameSession = Rpc.make("RenameSession", {
 	payload: Schema.TaggedStruct("RenameSession", {
 		sessionId: NonEmptyString,
@@ -3810,6 +3827,7 @@ const wsRpcRequests = [
 	ContinueSessionInMainFolder,
 	DismissWorkspaceHint,
 	OpenCodeUseWorktree,
+	OpenCodePageTool,
 	MarkSessionUnread,
 	MarkSessionRead,
 	SetMessagesRead,

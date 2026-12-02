@@ -22,6 +22,8 @@ export type SendRPC = <R extends WsRpcRequest>(
 export interface RpcRequestOptions {
 	readonly startupRetries?: number;
 	readonly requestTimeoutMs?: number;
+	/** Aborting the signal drops the connection and rejects the call. */
+	readonly signal?: AbortSignal;
 }
 
 const isNotReady = (error: Error): boolean =>
@@ -119,6 +121,7 @@ export const sendRpcRequest = async <R extends WsRpcRequest>(
 				),
 			),
 		),
+		options.signal ? { signal: options.signal } : undefined,
 	);
 	return Exit.match(exit, {
 		onFailure: (cause) => {

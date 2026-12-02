@@ -567,6 +567,8 @@ export const makeProviderAdaptersLive = (
 									: instances.isManagedStopped(instanceId),
 							),
 						),
+					pageToolsEnabled: pageTools.enabled,
+					cancelToolCalls: pageTools.cancel,
 				}),
 			);
 			registry.registerInstance(
@@ -691,6 +693,7 @@ export const makeProviderAdaptersLive = (
 			return {
 				registry,
 				processTable,
+				pageTools,
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),
 				shutdown,
 				projectContext: (projectId) =>

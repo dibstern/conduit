@@ -34,6 +34,7 @@ export const daemonOnlyHandlers = {
 	LogoutCodex: (_request) => daemonRequired("LogoutCodex"),
 	GetInstanceStatus: (_request) => daemonRequired("GetInstanceStatus"),
 	OpenCodeUseWorktree: (_request) => daemonRequired("OpenCodeUseWorktree"),
+	OpenCodePageTool: (_request) => daemonRequired("OpenCodePageTool"),
 	MarkServer: (_request) => daemonRequired("MarkServer"),
 	ResolveSessionMode: (_request) => daemonRequired("ResolveSessionMode"),
 	SetTerminalKeys: (_request) => daemonRequired("SetTerminalKeys"),
@@ -73,6 +74,7 @@ export const daemonOnlyHandlers = {
 	| "LogoutCodex"
 	| "GetInstanceStatus"
 	| "OpenCodeUseWorktree"
+	| "OpenCodePageTool"
 	| "MarkServer"
 	| "ResolveSessionMode"
 	| "SetTerminalKeys"

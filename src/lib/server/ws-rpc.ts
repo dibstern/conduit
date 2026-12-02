@@ -330,7 +330,11 @@ export type DaemonRpcHandlers = {
 			Extract<RpcGroup.Rpcs<typeof WsRpcGroup>, { readonly _tag: K }>
 		>,
 		Rpc.Error<Extract<RpcGroup.Rpcs<typeof WsRpcGroup>, { readonly _tag: K }>>,
-		K extends "SetPin" | "UpdateMessageSurfacing" | "MarkServer"
+		K extends
+			| "SetPin"
+			| "UpdateMessageSurfacing"
+			| "MarkServer"
+			| "OpenCodePageTool"
 			? RpcCaller
 			: never
 	>;

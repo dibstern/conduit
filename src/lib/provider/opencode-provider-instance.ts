@@ -95,6 +95,13 @@ export interface OpenCodeProviderInstanceOptions {
 		sessionId: string,
 		account?: Account,
 	) => Effect.Effect<boolean>;
+	/** Daemon Settings has page tools on, so the managed plugin's html tools answer. */
+	readonly pageToolsEnabled?: Effect.Effect<boolean>;
+	/** Cancels a session's page tool calls in flight: the named Runs', or every one. */
+	readonly cancelToolCalls?: (
+		sessionId: string,
+		runIds?: readonly string[],
+	) => Effect.Effect<void>;
 }
 
 export class OpenCodeProviderInstance implements ProviderInstance {
@@ -110,6 +117,8 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	private readonly clientForAccount: OpenCodeProviderInstanceOptions["clientForAccount"];
 	private readonly hasWorktreeToolForSession: OpenCodeProviderInstanceOptions["hasWorktreeToolForSession"];
 	private readonly isManagedStoppedForSession: OpenCodeProviderInstanceOptions["isManagedStoppedForSession"];
+	private readonly pageToolsEnabled: OpenCodeProviderInstanceOptions["pageToolsEnabled"];
+	private readonly cancelToolCalls: OpenCodeProviderInstanceOptions["cancelToolCalls"];
 	private readonly compactions = new Map<
 		string,
 		Array<{ inputId: string; messageId?: string }>
@@ -121,6 +130,8 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 		this.instanceIdForSession = options.instanceIdForSession;
 		this.hasWorktreeToolForSession = options.hasWorktreeToolForSession;
 		this.isManagedStoppedForSession = options.isManagedStoppedForSession;
+		this.pageToolsEnabled = options.pageToolsEnabled;
+		this.cancelToolCalls = options.cancelToolCalls;
 	}
 
 	/** Summarize alone cannot reserve its native user message identity. */
@@ -554,6 +565,8 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 				promptOptions.system = [
 					promptOptions.system,
 					"To work in another git worktree, call conduit_use_worktree with its path instead of using cd.",
+					(yield* this.pageToolsEnabled ?? Effect.succeed(false)) &&
+						"To show the user a chart, diagram, table or mockup, write it as an HTML page, check it with html_preview, then show it with html_render.",
 				]
 					.filter(Boolean)
 					.join("\n");
@@ -838,20 +851,26 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	): Effect.Effect<void, ProviderInstanceFailure> {
 		// OpenCode aborts the whole session; an empty cohort has nothing to stop.
 		if (runIds?.length === 0) return Effect.void;
-		return this.resolveClientEffect(
-			sessionId,
-			call?.account,
-			call?.workspaceRoot,
-		).pipe(
-			Effect.flatMap((client) =>
-				Effect.tryPromise({
-					try: () => client.session.abort(sessionId),
-					catch: (cause) => cause,
-				}),
+		// The stopped Runs' page tool calls answer before OpenCode aborts the tools waiting on them.
+		return Effect.andThen(
+			this.cancelToolCalls?.(sessionId, runIds) ?? Effect.void,
+			this.resolveClientEffect(
+				sessionId,
+				call?.account,
+				call?.workspaceRoot,
+			).pipe(
+				Effect.flatMap((client) =>
+					Effect.tryPromise({
+						try: () => client.session.abort(sessionId),
+						catch: (cause) => cause,
+					}),
+				),
+				Effect.mapError((cause) =>
+					this.providerFailure("interruptTurn", cause),
+				),
+				Effect.asVoid,
+				Effect.scoped,
 			),
-			Effect.mapError((cause) => this.providerFailure("interruptTurn", cause)),
-			Effect.asVoid,
-			Effect.scoped,
 		);
 	}
 
@@ -1074,11 +1093,11 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	}
 
 	endSessionEffect(
-		_sessionId: string,
+		sessionId: string,
 		_call?: ProviderCall,
 		_control?: ProviderControlContext,
 	): Effect.Effect<void, ProviderInstanceFailure> {
-		return Effect.void;
+		return this.cancelToolCalls?.(sessionId) ?? Effect.void;
 	}
 
 	shutdownEffect(): Effect.Effect<void> {

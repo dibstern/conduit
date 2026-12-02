@@ -11,6 +11,7 @@ import {
 	Semaphore,
 	Stream,
 } from "effect";
+import { SqlClient } from "effect/sql";
 import { hashPin } from "../../../auth.js";
 import { AccountChangeRejected } from "../../../contracts/account.js";
 import {
@@ -140,6 +141,7 @@ import {
 	resolveSessionMode,
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
+import { ProviderAdapters } from "../Services/provider-adapters.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import { SessionDirectory } from "../Services/session-directory.js";
 import { subscribeDaemonShell } from "../Services/shell-subscription.js";
@@ -225,6 +227,54 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const tailscaleServeLock = yield* Semaphore.make(1);
 		const pageToolsLock = yield* Semaphore.make(1);
 		const pageBrowser = yield* PageBrowserInstall;
+		// Handler-only fixtures run without provider adapters, so without page tool calls.
+		const adapters = yield* Effect.serviceOption(ProviderAdapters);
+		/**
+		 * Runs a managed OpenCode plugin's request in the project of the Conduit session bound to
+		 * the OpenCode session its tool context names, rechecking the binding there.
+		 */
+		const forBoundOpenCodeSession = <A, E, R>(
+			request: {
+				readonly instanceId: string;
+				readonly providerSessionId: string;
+			},
+			use: (sessionId: string) => Effect.Effect<A, E, R>,
+		) =>
+			Effect.gen(function* () {
+				const instance = yield* getInstance(request.instanceId);
+				if (
+					getProviderDriver(instance.driver)?.worktreeMoves !==
+						"server-declaration" ||
+					!instance.managed
+				)
+					return yield* new WsRpcError({
+						message:
+							"Conduit's plugin tools require a Conduit-managed OpenCode instance",
+					});
+				const target = yield* resolveDaemonOpenCodeSession(
+					request.instanceId,
+					request.providerSessionId,
+				);
+				if (!target)
+					return yield* new WsRpcError({
+						message:
+							"No Conduit session is bound to this OpenCode session and instance",
+					});
+				// The daemon's project context (82tn.16).
+				const projectContext = yield* projects.forProject(target.projectSlug);
+				return yield* Effect.gen(function* () {
+					const sessionId = yield* findOpenCodeSession(
+						{ projectIds: [target.projectSlug] },
+						request.instanceId,
+						request.providerSessionId,
+					);
+					if (sessionId !== target.sessionId)
+						return yield* new WsRpcError({
+							message: "The OpenCode session binding changed during the call",
+						});
+					return yield* use(sessionId);
+				}).pipe(Effect.provide(projectContext));
+			});
 		const daemonConfig = yield* DaemonConfigRefTag;
 		const auth = yield* AuthManagerTag;
 		const browserConnections = yield* BrowserRpcConnectionsTag;
@@ -1267,52 +1317,60 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					),
 				),
 			OpenCodeUseWorktree: (request) =>
-				Effect.gen(function* () {
-					const instance = yield* getInstance(request.instanceId);
-					if (
-						getProviderDriver(instance.driver)?.worktreeMoves !==
-							"server-declaration" ||
-						!instance.managed
-					)
-						return yield* new WsRpcError({
-							message:
-								"Declared worktree moves require a Conduit-managed OpenCode instance",
-						});
-					const target = yield* resolveDaemonOpenCodeSession(
-						request.instanceId,
-						request.providerSessionId,
-					);
-					if (!target)
-						return yield* new WsRpcError({
-							message:
-								"No Conduit session is bound to this OpenCode session and instance",
-						});
-					// The daemon's project context (82tn.16).
-					const projectContext = yield* projects.forProject(target.projectSlug);
-					return yield* Effect.gen(function* () {
-						const sessionId = yield* findOpenCodeSession(
-							{ projectIds: [target.projectSlug] },
-							request.instanceId,
-							request.providerSessionId,
-						);
-						if (sessionId !== target.sessionId)
-							return yield* new WsRpcError({
-								message:
-									"The OpenCode session binding changed before the workspace move",
-							});
+				forBoundOpenCodeSession(request, (sessionId) =>
+					Effect.gen(function* () {
 						const workspace = yield* SessionWorkspaceTag;
 						return {
 							directory: yield* workspace.move(
-								target.sessionId,
+								sessionId,
 								request.path,
 								"agent",
 							),
 						};
-					}).pipe(Effect.provide(projectContext));
-				}).pipe(
+					}),
+				).pipe(
 					Effect.provide(context),
 					Effect.mapError((error) =>
 						error instanceof WorkspaceMoveError || error instanceof WsRpcError
+							? error
+							: new WsRpcError({ message: formatErrorDetail(error) }),
+					),
+				),
+			// The managed OpenCode plugin's html_preview and html_render, over the protected socket
+			// only. The page belongs to the session's active Run, as the ledger records it.
+			OpenCodePageTool: (request) =>
+				Effect.gen(function* () {
+					if ((yield* RpcCaller).kind !== "cli")
+						return yield* new WsRpcError({
+							message: "Page tools are called from Conduit's OpenCode plugin",
+						});
+					if (Option.isNone(adapters))
+						return yield* new WsRpcError({
+							message:
+								"This daemon has no provider adapters to answer page tools",
+						});
+					const pageTools = adapters.value.pageTools;
+					return yield* forBoundOpenCodeSession(request, (sessionId) =>
+						Effect.gen(function* () {
+							const sql = yield* SqlClient.SqlClient;
+							const [ledger] = yield* sql<{ active_run_id: string | null }>`
+								SELECT active_run_id FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
+							if (!ledger?.active_run_id)
+								return {
+									ok: false as const,
+									error: `Pages can only be ${request.toolName === "html_render" ? "published" : "previewed"} during a Run the user started.`,
+								};
+							return yield* pageTools.call(sessionId, {
+								toolName: request.toolName,
+								arguments: request.arguments,
+								runId: ledger.active_run_id,
+							});
+						}),
+					);
+				}).pipe(
+					Effect.provide(context),
+					Effect.mapError((error) =>
+						error instanceof WsRpcError
 							? error
 							: new WsRpcError({ message: formatErrorDetail(error) }),
 					),
