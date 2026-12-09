@@ -209,6 +209,131 @@ export function sheetGlide(
 	};
 }
 
+/** One sheet's finger: a pull that becomes a drag, then a release that puts it away or springs it back. */
+class SheetDrag {
+	tracking = false;
+	dragging = false;
+	startY = 0;
+	lastY = 0;
+	lastTime = 0;
+	velocity = 0;
+	dismissTimer: ReturnType<typeof setTimeout> | undefined;
+	scrollTargets: HTMLElement[] = [];
+
+	constructor(
+		readonly node: HTMLElement,
+		public options: DragToDismissOptions,
+	) {}
+
+	away(): number {
+		return this.options.dismissOffset?.() ?? this.node.offsetHeight;
+	}
+
+	direction(): number {
+		return this.options.edge === "top" ? -1 : 1;
+	}
+
+	place(offset: number, settling: boolean): number {
+		const away = this.away();
+		const glideMs = placeSheet(
+			this.node,
+			this.direction() * offset,
+			this.direction() * away,
+			settling,
+		);
+		this.options.onprogress?.(Math.min(offset / away, 1), settling);
+		return glideMs;
+	}
+
+	start(event: TouchEvent): void {
+		const touch = event.touches[0];
+		this.tracking =
+			this.options.enabled !== false &&
+			event.touches.length === 1 &&
+			touch !== undefined &&
+			this.dismissTimer === undefined;
+		this.dragging = false;
+		if (!touch) return;
+		// SheetChrome scrolls its body, while the drag action stays on the shell.
+		// Only real scrollers count: an overflow-hidden shell still reports the
+		// height of whatever its scrolling body holds.
+		this.scrollTargets = event
+			.composedPath()
+			.filter(
+				(target): target is HTMLElement =>
+					target instanceof HTMLElement &&
+					this.node.contains(target) &&
+					/auto|scroll/.test(getComputedStyle(target).overflowY),
+			);
+		this.startY = this.lastY = touch.clientY;
+		this.lastTime = event.timeStamp;
+		this.velocity = 0;
+	}
+
+	/** Away from the edge, or inside content that can still scroll toward it, a first movement is a scroll. */
+	scrolls(offset: number): boolean {
+		return (
+			offset < 0 ||
+			this.scrollTargets.some((target) =>
+				this.options.edge === "top"
+					? target.scrollTop + target.clientHeight < target.scrollHeight - 1
+					: target.scrollTop > 0,
+			)
+		);
+	}
+
+	move(event: TouchEvent): void {
+		const touch = event.touches[0];
+		if (!this.tracking || !touch) return;
+		const offset = this.direction() * (touch.clientY - this.startY);
+		if (!this.dragging) {
+			if (offset === 0) return;
+			if (this.scrolls(offset)) {
+				this.tracking = false;
+				return;
+			}
+			this.dragging = true;
+		}
+		event.preventDefault();
+		const elapsed = event.timeStamp - this.lastTime;
+		if (elapsed > 0)
+			this.velocity =
+				(this.direction() * (touch.clientY - this.lastY)) / elapsed;
+		this.lastY = touch.clientY;
+		this.lastTime = event.timeStamp;
+		this.place(Math.min(Math.max(offset, 0), this.away()), false);
+	}
+
+	end(): void {
+		const wasDragging = this.dragging;
+		this.tracking = this.dragging = false;
+		if (!wasDragging) return;
+		const offset = this.direction() * (this.lastY - this.startY);
+		const away = this.away();
+		if (offset > away * DISMISS_FRACTION || this.velocity > FLICK_PX_PER_MS) {
+			this.dismissTimer = setTimeout(
+				() => this.options.ondismiss(),
+				this.place(away, true),
+			);
+		} else {
+			this.place(0, true);
+		}
+	}
+
+	cancel(): void {
+		if (this.dragging) this.place(0, true);
+		this.tracking = this.dragging = false;
+	}
+
+	/** Dismissal locked: a pending put-away is called off and the sheet returns to rest. */
+	lock(): void {
+		clearTimeout(this.dismissTimer);
+		this.dismissTimer = undefined;
+		this.place(0, true);
+		this.tracking = this.dragging = false;
+	}
+}
+
 /**
  * Lets a sheet be pulled toward its edge and dismissed by a finger. A pull
  * becomes a drag only while its content is scrolled to that edge, so a long
@@ -220,128 +345,31 @@ export const dragToDismiss: Action<HTMLElement, DragToDismissOptions> = (
 	node,
 	initial,
 ) => {
-	let options = initial;
-	let tracking = false;
-	let dragging = false;
-	let startY = 0;
-	let lastY = 0;
-	let lastTime = 0;
-	let velocity = 0;
-	let dismissTimer: ReturnType<typeof setTimeout> | undefined;
-	let scrollTargets: HTMLElement[] = [];
+	const drag = new SheetDrag(node, initial);
 	const dialog = node.closest("dialog");
-
-	const dismissOffset = () => options.dismissOffset?.() ?? node.offsetHeight;
-	const direction = () => (options.edge === "top" ? -1 : 1);
-
-	function place(offset: number, settling: boolean) {
-		const away = dismissOffset();
-		const glideMs = placeSheet(
-			node,
-			direction() * offset,
-			direction() * away,
-			settling,
-		);
-		options.onprogress?.(Math.min(offset / away, 1), settling);
-		return glideMs;
-	}
-
-	function onStart(event: TouchEvent) {
-		const touch = event.touches[0];
-		tracking =
-			options.enabled !== false &&
-			event.touches.length === 1 &&
-			touch !== undefined &&
-			dismissTimer === undefined;
-		dragging = false;
-		if (!touch) return;
-		// SheetChrome scrolls its body, while the drag action stays on the shell.
-		// Only real scrollers count: an overflow-hidden shell still reports the
-		// height of whatever its scrolling body holds.
-		scrollTargets = event
-			.composedPath()
-			.filter(
-				(target): target is HTMLElement =>
-					target instanceof HTMLElement &&
-					node.contains(target) &&
-					/auto|scroll/.test(getComputedStyle(target).overflowY),
-			);
-		startY = lastY = touch.clientY;
-		lastTime = event.timeStamp;
-		velocity = 0;
-	}
-
-	function onMove(event: TouchEvent) {
-		const touch = event.touches[0];
-		if (!tracking || !touch) return;
-		const offset = direction() * (touch.clientY - startY);
-		if (!dragging) {
-			if (offset === 0) return;
-			// The first movement decides: away from the edge, or inside content
-			// that can still scroll toward that edge, is a scroll.
-			if (
-				offset < 0 ||
-				scrollTargets.some((target) =>
-					options.edge === "top"
-						? target.scrollTop + target.clientHeight < target.scrollHeight - 1
-						: target.scrollTop > 0,
-				)
-			) {
-				tracking = false;
-				return;
-			}
-			dragging = true;
-		}
-		event.preventDefault();
-		const elapsed = event.timeStamp - lastTime;
-		if (elapsed > 0)
-			velocity = (direction() * (touch.clientY - lastY)) / elapsed;
-		lastY = touch.clientY;
-		lastTime = event.timeStamp;
-		place(Math.min(Math.max(offset, 0), dismissOffset()), false);
-	}
-
-	function onEnd() {
-		const wasDragging = dragging;
-		tracking = dragging = false;
-		if (!wasDragging) return;
-		const offset = direction() * (lastY - startY);
-		const away = dismissOffset();
-		if (offset > away * DISMISS_FRACTION || velocity > FLICK_PX_PER_MS) {
-			dismissTimer = setTimeout(() => options.ondismiss(), place(away, true));
-		} else {
-			place(0, true);
-		}
-	}
-
-	function onCancel() {
-		if (dragging) place(0, true);
-		tracking = dragging = false;
-	}
-
-	node.addEventListener("touchstart", onStart, { passive: true });
-	node.addEventListener("touchmove", onMove, { passive: false });
-	node.addEventListener("touchend", onEnd);
-	node.addEventListener("touchcancel", onCancel);
+	const listening = new AbortController();
+	const { signal } = listening;
+	node.addEventListener("touchstart", (event) => drag.start(event), {
+		passive: true,
+		signal,
+	});
+	node.addEventListener("touchmove", (event) => drag.move(event), {
+		passive: false,
+		signal,
+	});
+	node.addEventListener("touchend", () => drag.end(), { signal });
+	node.addEventListener("touchcancel", () => drag.cancel(), { signal });
 	return {
 		update(next) {
-			options = next;
-			if (options.enabled === false) {
-				clearTimeout(dismissTimer);
-				dismissTimer = undefined;
-				place(0, true);
-				tracking = dragging = false;
-			}
+			drag.options = next;
+			if (next.enabled === false) drag.lock();
 		},
 		destroy() {
-			clearTimeout(dismissTimer);
+			clearTimeout(drag.dismissTimer);
 			// The dialog outlives its sheet; its next opening starts with a full scrim.
 			dialog?.style.removeProperty("--sheet-raised");
 			dialog?.style.removeProperty("--sheet-transition");
-			node.removeEventListener("touchstart", onStart);
-			node.removeEventListener("touchmove", onMove);
-			node.removeEventListener("touchend", onEnd);
-			node.removeEventListener("touchcancel", onCancel);
+			listening.abort();
 		},
 	};
 };

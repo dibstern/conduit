@@ -116,6 +116,16 @@ describe("a top sheet's entrance and exit", () => {
 		expect(sheet.style.transform).toBe("translateY(-400px)");
 	});
 
+	it("holds a bottom sheet still unless it grows, and then rises from below", () => {
+		const out = { direction: "out" } as const;
+		const still = sheetGlide(sheet, { edge: "bottom", trigger: () => null });
+		expect(still(out).duration).toBe(0);
+		expect(sheet.style.transform).toBe("");
+		const grows = { edge: "bottom", grows: true, trigger: () => null } as const;
+		expect(sheetGlide(sheet, grows)(out).duration).toBe(220);
+		expect(sheet.style.transform).toBe("translateY(400px)");
+	});
+
 	it("leaves the way it was dragged once a finger has put it away", () => {
 		sheet.style.transform = "translateY(-400px)";
 		expect(glide("out").duration).toBe(0);
