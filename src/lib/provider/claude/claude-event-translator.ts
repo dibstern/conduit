@@ -137,7 +137,6 @@ export function claudeTaskStartedMetadata(
 export function claudeTaskProgressMetadata(
 	message: SDKSystemLike & { subtype: "task_progress" },
 ): Record<string, unknown> {
-	const usage = message.usage as Record<string, unknown>;
 	const subagentType: unknown = Reflect.get(message, "subagent_type");
 	return {
 		providerTaskId: message.task_id,
@@ -146,70 +145,94 @@ export function claudeTaskProgressMetadata(
 		...(typeof subagentType === "string" ? { subagentType } : {}),
 		// What the task is doing now, e.g. "Running pnpm test".
 		currentStep: message.description,
-		totalTokens: usage["total_tokens"] ?? 0,
-		toolUses: usage["tool_uses"] ?? 0,
-		durationMs: usage["duration_ms"] ?? 0,
+		...taskUsage(message.usage),
 		...(message.last_tool_name ? { lastToolName: message.last_tool_name } : {}),
 		...(message.summary ? { summary: message.summary } : {}),
+	};
+}
+
+function taskUsage(usage: object) {
+	const counts = usage as Record<string, unknown>;
+	return {
+		totalTokens: counts["total_tokens"] ?? 0,
+		toolUses: counts["tool_uses"] ?? 0,
+		durationMs: counts["duration_ms"] ?? 0,
 	};
 }
 
 export function claudeTaskNotificationMetadata(
 	message: SDKSystemLike & { subtype: "task_notification" },
 ): Record<string, unknown> {
-	const usage = message.usage as Record<string, unknown> | undefined;
+	const usage = message.usage && taskUsage(message.usage);
 	return {
 		providerTaskId: message.task_id,
 		status: message.status,
 		outcome: TASK_OUTCOMES[message.status],
 		outputFile: message.output_file,
 		summary: message.summary,
-		...(usage
-			? {
-					totalTokens: usage["total_tokens"] ?? 0,
-					toolUses: usage["tool_uses"] ?? 0,
-					durationMs: usage["duration_ms"] ?? 0,
-					// Unlike durationMs, never a progress reading: the final duration.
-					taskDurationMs: usage["duration_ms"] ?? 0,
-					taskTotalTokens: usage["total_tokens"] ?? 0,
-					taskToolUses: usage["tool_uses"] ?? 0,
-				}
-			: {}),
+		...(usage && {
+			...usage,
+			// Unlike durationMs, never a progress reading: the final duration.
+			taskDurationMs: usage.durationMs,
+			taskTotalTokens: usage.totalTokens,
+			taskToolUses: usage.toolUses,
+		}),
 		...(message.skip_transcript !== undefined
 			? { skipTranscript: message.skip_transcript }
 			: {}),
 	};
 }
 
+type TaskPatch = (SDKSystemLike & { subtype: "task_updated" })["patch"];
+type PauseClock = { pausedAt: number | null; pausedMs: number };
+
 /** A foreground task moved to the background, a status change, or its end. */
 export function claudeTaskUpdatedMetadata(
 	message: SDKSystemLike & { subtype: "task_updated" },
 	now: number,
 	task?: Pick<ClaudeSubagentTaskContext, "pausedAt" | "pausedMs">,
-): Record<string, unknown> & { pausedAt: number | null; pausedMs: number } {
+): Record<string, unknown> & PauseClock {
 	const { patch } = message;
-	const outcome =
-		patch.status === "completed" ||
-		patch.status === "failed" ||
-		patch.status === "killed"
-			? TASK_OUTCOMES[patch.status]
-			: undefined;
-	let pausedAt = task?.pausedAt ?? null;
-	let pausedMs = patch.total_paused_ms ?? task?.pausedMs ?? 0;
-	if (patch.status === "paused") pausedAt ??= now;
-	else if (patch.status === "running" || outcome) {
-		if (patch.total_paused_ms === undefined && pausedAt !== null)
-			pausedMs += Math.max(0, (patch.end_time ?? now) - pausedAt);
-		pausedAt = null;
-	}
+	const outcome = taskUpdatedOutcome(patch.status);
 	return {
 		providerTaskId: message.task_id,
 		...(patch.is_backgrounded ? { backgrounded: true } : {}),
 		...(outcome ? { outcome } : {}),
-		pausedAt,
-		pausedMs,
+		...taskPauseClock(patch, now, outcome !== undefined, task),
 		...(patch.end_time !== undefined ? { endTime: patch.end_time } : {}),
 	};
+}
+
+function taskUpdatedOutcome(status: TaskPatch["status"]) {
+	return status === "completed" || status === "failed" || status === "killed"
+		? TASK_OUTCOMES[status]
+		: undefined;
+}
+
+/** A pause starts its clock once; a resume or an end adds the pause to the total. */
+function taskPauseClock(
+	patch: TaskPatch,
+	now: number,
+	ended: boolean,
+	{ pausedAt = null, pausedMs: knownPausedMs = 0 }: Partial<PauseClock> = {},
+): PauseClock {
+	const pausedMs = patch.total_paused_ms ?? knownPausedMs;
+	if (patch.status === "paused") return { pausedAt: pausedAt ?? now, pausedMs };
+	if (!ended && patch.status !== "running") return { pausedAt, pausedMs };
+	return {
+		pausedAt: null,
+		pausedMs: pausedMs + resumedPauseMs(patch, now, pausedAt),
+	};
+}
+
+/** The pause that just ended, unless the SDK's own total already counts it. */
+function resumedPauseMs(
+	patch: TaskPatch,
+	now: number,
+	pausedAt: number | null,
+): number {
+	if (patch.total_paused_ms !== undefined || pausedAt === null) return 0;
+	return Math.max(0, (patch.end_time ?? now) - pausedAt);
 }
 
 export function claudeToolProgressMetadata(
@@ -226,67 +249,21 @@ export function claudeToolProgressMetadata(
 	};
 }
 
-type CanonicalItemType =
-	| "assistant_message"
-	| "command_execution"
-	| "file_change"
-	| "file_read"
-	| "web_search"
-	| "mcp_tool_call"
-	| "dynamic_tool_call";
+// First match wins. "websearch" holds "search", so web searches read as file reads.
+const TOOL_TITLES = [
+	["Command run", ["bash", "shell", "command"]],
+	["File read", ["grep", "glob", "search"]],
+	["File change", ["edit", "write", "patch", "create", "delete"]],
+	["MCP tool call", ["mcp"]],
+] as const;
 
-function classifyToolItemType(toolName: string): CanonicalItemType {
-	const normalizedToolName = toolName.toLowerCase();
-	if (
-		normalizedToolName.includes("bash") ||
-		normalizedToolName.includes("shell") ||
-		normalizedToolName.includes("command")
-	) {
-		return "command_execution";
-	}
-	if (
-		normalizedToolName === "read" ||
-		normalizedToolName.includes("grep") ||
-		normalizedToolName.includes("glob") ||
-		normalizedToolName.includes("search")
-	) {
-		return "file_read";
-	}
-	if (
-		normalizedToolName.includes("edit") ||
-		normalizedToolName.includes("write") ||
-		normalizedToolName.includes("patch") ||
-		normalizedToolName.includes("create") ||
-		normalizedToolName.includes("delete")
-	) {
-		return "file_change";
-	}
-	if (
-		normalizedToolName.includes("websearch") ||
-		normalizedToolName.includes("web_search")
-	)
-		return "web_search";
-	if (normalizedToolName.includes("mcp")) return "mcp_tool_call";
-	return "dynamic_tool_call";
-}
-
-function titleForItemType(t: CanonicalItemType): string {
-	switch (t) {
-		case "command_execution":
-			return "Command run";
-		case "file_change":
-			return "File change";
-		case "file_read":
-			return "File read";
-		case "web_search":
-			return "Web search";
-		case "mcp_tool_call":
-			return "MCP tool call";
-		case "dynamic_tool_call":
-			return "Tool call";
-		case "assistant_message":
-			return "Assistant message";
-	}
+function toolTitle(toolName: string): string {
+	const name = toolName.toLowerCase();
+	if (name === "read") return "File read";
+	const match = TOOL_TITLES.find(([, keys]) =>
+		keys.some((key) => name.includes(key)),
+	);
+	return match?.[0] ?? "Tool call";
 }
 
 export function isInterruptedResult(
@@ -309,21 +286,330 @@ function serializeToolResultContent(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (Array.isArray(content)) {
 		return content
-			.map((block) => {
-				if (typeof block === "string") return block;
-				if (block && typeof block === "object") {
-					const record = block as Record<string, unknown>;
-					if (record["type"] === "text" && typeof record["text"] === "string") {
-						return record["text"];
-					}
-				}
-				return JSON.stringify(block);
-			})
+			.map(serializeToolResultBlock)
 			.filter((part) => part != null && part !== "")
 			.join("\n");
 	}
 	if (content == null) return "";
 	return JSON.stringify(content);
+}
+
+type UserContentBlock = Exclude<
+	SDKUserMessage["message"]["content"],
+	string
+>[number];
+type ToolResultBlock = Extract<UserContentBlock, { type: "tool_result" }>;
+
+function isToolResultBlock(block: UserContentBlock): block is ToolResultBlock {
+	return typeof block !== "string" && block.type === "tool_result";
+}
+
+// A page tool answers with its JSON reply, then screenshots for the agent, each
+// followed by Claude's note of the file it saved. Only the reply is stored;
+// tool_use_result repeats the screenshots and is never stored.
+function toolResultText(toolName: string, content: unknown): string {
+	return serializeToolResultContent(
+		isPageTool(toolName) && Array.isArray(content)
+			? content.slice(0, 1)
+			: content,
+	);
+}
+
+/** A failed call changed nothing; [] keeps the input fallback away. */
+function completedFileChanges(
+	tool: ToolInFlight,
+	isError: boolean | undefined,
+	result: unknown,
+): { readonly fileChanges?: ReturnType<typeof claudeToolFileChanges> } {
+	if (isError) return { fileChanges: [] };
+	const fileChanges = claudeToolFileChanges(
+		normalizeToolInput(tool.toolName, tool.bufferedInput ?? tool.input),
+		result,
+	);
+	return fileChanges.length > 0 ? { fileChanges } : {};
+}
+
+function reportedWorkspacePath(
+	result: unknown,
+	entered: boolean,
+): string | undefined {
+	const path = isRecord(result)
+		? result[entered ? "worktreePath" : "originalCwd"]
+		: undefined;
+	return isCleanPath(path) ? path : undefined;
+}
+
+/** A non-empty path with no surrounding whitespace. */
+function isCleanPath(path: unknown): path is string {
+	return typeof path === "string" && path.length > 0 && path === path.trim();
+}
+
+type SDKResultSuccess = Extract<SDKResultMessage, { subtype: "success" }>;
+
+type TokenCounts = {
+	readonly input?: number;
+	readonly output?: number;
+	readonly cacheRead?: number;
+	readonly cacheWrite?: number;
+};
+
+const USAGE_TOKEN_FIELDS = [
+	"input_tokens",
+	"output_tokens",
+	"cache_read_input_tokens",
+	"cache_creation_input_tokens",
+] as const;
+
+function isCleanSuccess(result: SDKResultMessage): boolean {
+	return (
+		result.subtype === "success" &&
+		!result.is_error &&
+		!isInterruptedResult(result)
+	);
+}
+
+/** Token counts from an SDK usage record; cache counts only when non-zero. */
+function tokenCounts(usage: unknown): TokenCounts {
+	if (!isRecord(usage)) return {};
+	const {
+		input_tokens: input,
+		output_tokens: output,
+		cache_read_input_tokens: cacheRead,
+		cache_creation_input_tokens: cacheWrite,
+	} = usage;
+	return {
+		...(typeof input === "number" ? { input } : {}),
+		...(typeof output === "number" ? { output } : {}),
+		...(typeof cacheRead === "number" && cacheRead > 0 ? { cacheRead } : {}),
+		...(typeof cacheWrite === "number" && cacheWrite > 0 ? { cacheWrite } : {}),
+	};
+}
+
+/** The prompt size of one request: everything it read, cached or not. */
+function requestContextTokens(
+	usage: TokenCounts | undefined,
+): number | undefined {
+	if (!usage) return undefined;
+	return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+}
+
+/** The widest window any model reported, else 1M for a `[1m]` model. */
+function contextWindow(
+	modelUsage: SDKResultSuccess["modelUsage"] | undefined,
+	model: string | undefined,
+): number | undefined {
+	const windows = Object.values(modelUsage ?? {})
+		.map((usage) => usage.contextWindow)
+		.filter((window) => Number.isFinite(window) && window > 0);
+	if (windows.length > 0) return Math.max(...windows);
+	return model?.endsWith("[1m]") ? 1_000_000 : undefined;
+}
+
+/** Text and thinking blocks with their readable text, in order. */
+function readableSnapshotBlocks(
+	content: readonly unknown[],
+): { readonly type: "text" | "thinking"; readonly text: string }[] {
+	return content.flatMap((block) => {
+		if (!isRecord(block)) return [];
+		const type = block["type"];
+		if (type !== "text" && type !== "thinking") return [];
+		const text = block[type];
+		return typeof text === "string" ? [{ type, text }] : [];
+	});
+}
+
+function numberOrUndefined(value: unknown): number | undefined {
+	return typeof value === "number" ? value : undefined;
+}
+
+/** What the turn asked for and what actually served it. */
+function modelEvidence(
+	ctx: ClaudeSessionContext,
+	actualModel: string,
+): {
+	readonly requestedModel?: string;
+	readonly expectedModel?: string;
+	readonly actualModel: string;
+} {
+	return {
+		...(ctx.currentModel ? { requestedModel: ctx.currentModel } : {}),
+		...(ctx.expectedApiModelId
+			? { expectedModel: ctx.expectedApiModelId }
+			: {}),
+		actualModel,
+	};
+}
+
+/** The event a system/status reports, if any. */
+function statusEvent(
+	ctx: ClaudeSessionContext,
+	message: SDKSystemLike & { subtype: "status" },
+): ProviderRuntimeEvent | undefined {
+	if (message.compact_result === "failed")
+		return makeProviderRuntimeEvent("session.compaction", ctx.sessionId, {
+			sessionId: ctx.sessionId,
+			state: "failed",
+			detail: message.compact_error
+				? `Compaction failed: ${message.compact_error}`
+				: "Compaction failed",
+		});
+	if (message.compact_result === "success") return undefined;
+	if (message.status === "compacting")
+		return makeProviderRuntimeEvent("session.compaction", ctx.sessionId, {
+			sessionId: ctx.sessionId,
+			state: "started",
+			detail: "Compacting conversation…",
+		});
+	// `requesting` means the SDK is issuing an API call — the
+	// busiest state there is. Mapping it to idle killed the
+	// composer bounce bar and the sidebar processing dot every
+	// time the main agent resumed after a subagent (this is the
+	// only status the main chain emits while blocked on a Task).
+	// Only an explicit null status means "no operation".
+	// A turn in flight is still working, though: the SDK also sends
+	// a bare null status mid-turn when the permission mode changes,
+	// and endTurn reports the turn's real idle.
+	if (message.status !== "requesting" && ctx.turnInFlight) return undefined;
+	return makeProviderRuntimeEvent("session.status", ctx.sessionId, {
+		sessionId: ctx.sessionId,
+		status: message.status === "requesting" ? "busy" : "idle",
+	});
+}
+
+function compactionCompleted(compactMetadata: unknown): {
+	readonly detail: string;
+	readonly preTokens?: number;
+	readonly postTokens?: number;
+} {
+	const metadata = isRecord(compactMetadata) ? compactMetadata : {};
+	const preTokens = numberOrUndefined(metadata["pre_tokens"]);
+	const postTokens = numberOrUndefined(metadata["post_tokens"]);
+	return {
+		detail: compactionDetail(
+			metadata["trigger"] === "auto",
+			preTokens,
+			postTokens,
+		),
+		...(preTokens !== undefined ? { preTokens } : {}),
+		...(postTokens !== undefined ? { postTokens } : {}),
+	};
+}
+
+function compactionDetail(
+	auto: boolean,
+	preTokens: number | undefined,
+	postTokens: number | undefined,
+): string {
+	const detail = auto ? "Context compacted (auto)" : "Context compacted";
+	if (preTokens === undefined) return detail;
+	return postTokens === undefined
+		? `${detail} · from ${fmtTokens(preTokens)}`
+		: `${detail} · ${fmtTokens(preTokens)} → ${fmtTokens(postTokens)}`;
+}
+
+function apiRetryReason(
+	message: SDKSystemLike & { subtype: "api_retry" },
+): string {
+	// error is SDKAssistantMessageError (string literal union)
+	const errorKind: string = message.error ?? "unknown";
+	const delayMs = message.retry_delay_ms;
+	return [
+		`Retrying (attempt ${message.attempt}/${message.max_retries})`,
+		// error_status is number | null in the SDK type
+		...(message.error_status != null ? [`HTTP ${message.error_status}`] : []),
+		...(errorKind !== "unknown" ? [errorKind] : []),
+		...(delayMs !== undefined
+			? [`next in ${Math.round(delayMs / 100) / 10}s`]
+			: []),
+	].join(" · ");
+}
+
+type LiveBackgroundTask = {
+	readonly id: string;
+	readonly type: string;
+	readonly description: string;
+	readonly firstSeenAt: number;
+	readonly ambient?: true;
+};
+
+const TOOL_DETAIL_FIELDS = new Map([
+	["Bash", "command"],
+	["Monitor", "command"],
+	["Agent", "subagent_type"],
+	["Task", "subagent_type"],
+]);
+
+function publishedBackgroundTask(
+	ctx: ClaudeSessionContext,
+	task: LiveBackgroundTask,
+): BackgroundTask {
+	const known = ctx.subagentTasks?.get(task.id);
+	const ancestorTaskIds = taskAncestors(ctx, task.id, known?.parentTaskId);
+	return {
+		...task,
+		firstSeenAt: Math.min(
+			task.firstSeenAt,
+			known?.startedAt ?? task.firstSeenAt,
+		),
+		...backgroundTaskDetail(ctx, task.type, known),
+		...knownTaskLinks(known),
+		...(ancestorTaskIds.length > 1 ? { ancestorTaskIds } : {}),
+	};
+}
+
+function backgroundTaskDetail(
+	ctx: ClaudeSessionContext,
+	type: string,
+	known: ClaudeSubagentTaskContext | undefined,
+): { readonly detail?: string } {
+	const tool = known && ctx.messageOwnership?.toolInputFor(known.toolUseId);
+	if (!tool) return {};
+	const detail =
+		type === "local_workflow" ? known?.workflowName : toolDetail(tool);
+	return typeof detail === "string" && detail.trim() ? { detail } : {};
+}
+
+function toolDetail(tool: {
+	readonly name: string;
+	readonly input: unknown;
+}): unknown {
+	const field = TOOL_DETAIL_FIELDS.get(tool.name);
+	return field && isRecord(tool.input) ? tool.input[field] : undefined;
+}
+
+function knownTaskLinks(known: ClaudeSubagentTaskContext | undefined): {
+	readonly childSessionId?: string;
+	readonly parentTaskId?: string;
+} {
+	return {
+		...(known?.childSessionId ? { childSessionId: known.childSessionId } : {}),
+		...(known?.parentTaskId ? { parentTaskId: known.parentTaskId } : {}),
+	};
+}
+
+/** The task's parent chain, nearest first, stopping at a cycle. */
+function taskAncestors(
+	ctx: ClaudeSessionContext,
+	taskId: string,
+	parentTaskId: string | undefined,
+): string[] {
+	const ancestors: string[] = [];
+	const seen = new Set([taskId]);
+	for (let parent = parentTaskId; parent && !seen.has(parent); ) {
+		seen.add(parent);
+		ancestors.push(parent);
+		parent = ctx.subagentTasks?.get(parent)?.parentTaskId;
+	}
+	return ancestors;
+}
+
+function serializeToolResultBlock(block: unknown): string {
+	if (typeof block === "string") return block;
+	if (isRecord(block) && block["type"] === "text") {
+		const text = block["text"];
+		if (typeof text === "string") return text;
+	}
+	return JSON.stringify(block);
 }
 
 function fmtTokens(tokens: number): string {
@@ -347,30 +633,56 @@ function canonicalToolName(
 	return isRecord(input) && input["tool"] === "Task" ? "Task" : toolName;
 }
 
+type ContentBlock = (StreamEvent & {
+	type: "content_block_start";
+})["content_block"];
+
+function isTaskTool(toolName: string): boolean {
+	return toolName === "Agent" || toolName === "Task";
+}
+
+/** A tool's input streams as JSON: take it once it parses whole, and only when it changed. */
+function bufferInputJson(tool: ToolInFlight, partialJson: string): void {
+	tool.partialInputJson += partialJson;
+	const parsed = parseJsonObject(tool.partialInputJson);
+	if (!parsed) return;
+	const fingerprint = JSON.stringify(parsed);
+	if (tool.lastEmittedFingerprint === fingerprint) return;
+	tool.lastEmittedFingerprint = fingerprint;
+	tool.input = parsed;
+	tool.bufferedInput = parsed;
+}
+
+function parseJsonObject(json: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = JSON.parse(json);
+		return isRecord(parsed) ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+// A task's known fields fill its tool input, under any of the input's own names.
+const TASK_INPUT_FIELDS = [
+	["description", ["description"]],
+	["prompt", ["prompt"]],
+	["subagentType", ["subagentType", "subagent_type"]],
+] as const;
+
 function enrichTaskInput(
 	rawInput: unknown,
-	metadata?: Record<string, unknown>,
+	metadata: Record<string, unknown> = {},
 ): Record<string, unknown> {
-	const input = isRecord(rawInput) ? { ...rawInput } : {};
-	if (!metadata) return input;
-	if (
-		typeof metadata["description"] === "string" &&
-		typeof input["description"] !== "string"
-	) {
-		input["description"] = metadata["description"];
-	}
-	if (
-		typeof metadata["prompt"] === "string" &&
-		typeof input["prompt"] !== "string"
-	) {
-		input["prompt"] = metadata["prompt"];
-	}
-	if (
-		typeof metadata["subagentType"] === "string" &&
-		typeof input["subagentType"] !== "string" &&
-		typeof input["subagent_type"] !== "string"
-	) {
-		input["subagentType"] = metadata["subagentType"];
+	const input: Record<string, unknown> = isRecord(rawInput)
+		? { ...rawInput }
+		: {};
+	for (const [field, inputNames] of TASK_INPUT_FIELDS) {
+		const known = metadata[field];
+		if (
+			typeof known === "string" &&
+			inputNames.every((name) => typeof input[name] !== "string")
+		)
+			input[field] = known;
 	}
 	return input;
 }
@@ -383,19 +695,18 @@ function stringMetadata(
 	return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function taskCompletionResult(
-	metadata: Record<string, unknown>,
-): string | null {
-	if (
-		typeof metadata["summary"] === "string" &&
-		metadata["summary"].length > 0
-	) {
-		return metadata["summary"];
-	}
-	if (typeof metadata["status"] === "string" && metadata["status"].length > 0) {
-		return `Task ${metadata["status"]}`;
-	}
-	return null;
+/** What names a task, from its stored record or its latest metadata. */
+function taskIdentity(source: {
+	readonly description?: unknown;
+	readonly subagentType?: unknown;
+	readonly workflowName?: unknown;
+}) {
+	const { description, subagentType, workflowName } = source;
+	return {
+		...(typeof description === "string" ? { description } : {}),
+		...(typeof subagentType === "string" ? { subagentType } : {}),
+		...(typeof workflowName === "string" ? { workflowName } : {}),
+	};
 }
 
 /**
@@ -446,25 +757,12 @@ export class ClaudeEventTranslator {
 	private announcedMessageIds = new Set<string>();
 	// The SDK's last live set. firstSeenAt: the runner outlives server
 	// restarts, and the SDK provides no start time.
-	private backgroundTasks: readonly {
-		readonly id: string;
-		readonly type: string;
-		readonly description: string;
-		readonly firstSeenAt: number;
-		readonly ambient?: true;
-	}[] = [];
+	private backgroundTasks: readonly LiveBackgroundTask[] = [];
 	// Per-request usage of the LAST main-chain assistant message. The SDK's
 	// result.usage is cumulative across every API request in the turn (cache
 	// reads re-count the whole prompt per tool round), so it wildly overstates
 	// context occupancy. The last request's usage IS the current context.
-	private lastMainRequestUsage:
-		| {
-				readonly input?: number;
-				readonly output?: number;
-				readonly cacheRead?: number;
-				readonly cacheWrite?: number;
-		  }
-		| undefined;
+	private lastMainRequestUsage: TokenCounts | undefined;
 
 	private nextPartId(): string {
 		return `claude-part-${this.partIdCounter++}`;
@@ -737,23 +1035,8 @@ export class ClaudeEventTranslator {
 		terminalRunIds: readonly string[] = [],
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			// Capture SDK session id for resume cursor on any message.
-			// All SDK message variants carry session_id (required or optional),
-			// but the union doesn't guarantee it statically — use an `in` guard.
-			if ("session_id" in message && typeof message.session_id === "string") {
-				ctx.resumeSessionId = message.session_id;
-			}
-			const tracker = (ctx.goalTracker ??= new ClaudeGoalTracker(
-				ctx.sessionId,
-			));
-			yield* this.pushGoalChange(
-				ctx,
-				tracker.observe(message, ctx.cumulativeTokens ?? 0),
-			);
-
+			yield* this.observeSdkMessage(ctx, message);
 			switch (message.type) {
-				case "active_goal":
-					return;
 				case "command_lifecycle":
 					// A started input is answered by a new assistant message, even
 					// when the SDK folds it into a turn that is still streaming.
@@ -773,10 +1056,26 @@ export class ClaudeEventTranslator {
 					return yield* this.translateToolProgress(ctx, message);
 				default:
 					// Explicitly ignore known SDK message types we don't process
-					// (auth_status, rate_limit_event, prompt_suggestion, etc.)
+					// (active_goal, auth_status, rate_limit_event, prompt_suggestion, etc.)
 					return;
 			}
 		});
+	}
+
+	/** Any message carries the resume cursor, and may move the goal. */
+	private observeSdkMessage(
+		ctx: ClaudeSessionContext,
+		message: SDKMessage,
+	): Effect.Effect<void, EventSinkError> {
+		// All SDK message variants carry session_id (required or optional),
+		// but the union doesn't guarantee it statically — use an `in` guard.
+		if ("session_id" in message && typeof message.session_id === "string")
+			ctx.resumeSessionId = message.session_id;
+		const tracker = (ctx.goalTracker ??= new ClaudeGoalTracker(ctx.sessionId));
+		return this.pushGoalChange(
+			ctx,
+			tracker.observe(message, ctx.cumulativeTokens ?? 0),
+		);
 	}
 
 	translateError(
@@ -806,118 +1105,24 @@ export class ClaudeEventTranslator {
 		message: SDKSystemLike,
 		receivedAt?: number,
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
+		return Effect.suspend(() => {
 			switch (message.subtype) {
-				case "status": {
-					// Carries the mode only when it changed, and several of the
-					// branches below return early, so report before any of them.
-					yield* this.reportPermissionMode(ctx, message.permissionMode);
-					if (message.compact_result === "failed") {
-						const detail = message.compact_error
-							? `Compaction failed: ${message.compact_error}`
-							: "Compaction failed";
-						yield* this.push(
-							ctx,
-							makeProviderRuntimeEvent("session.compaction", ctx.sessionId, {
-								sessionId: ctx.sessionId,
-								state: "failed",
-								detail,
-							}),
-						);
-						return;
-					}
-					if (message.compact_result === "success") return;
-					if (message.status === "compacting") {
-						yield* this.push(
-							ctx,
-							makeProviderRuntimeEvent("session.compaction", ctx.sessionId, {
-								sessionId: ctx.sessionId,
-								state: "started",
-								detail: "Compacting conversation…",
-							}),
-						);
-						return;
-					}
-					// `requesting` means the SDK is issuing an API call — the
-					// busiest state there is. Mapping it to idle killed the
-					// composer bounce bar and the sidebar processing dot every
-					// time the main agent resumed after a subagent (this is the
-					// only status the main chain emits while blocked on a Task).
-					// Only an explicit null status means "no operation".
-					// A turn in flight is still working, though: the SDK also sends
-					// a bare null status mid-turn when the permission mode changes,
-					// and endTurn reports the turn's real idle.
-					if (message.status !== "requesting" && ctx.turnInFlight) return;
-					yield* this.push(
-						ctx,
-						makeProviderRuntimeEvent("session.status", ctx.sessionId, {
-							sessionId: ctx.sessionId,
-							status: message.status === "requesting" ? "busy" : "idle",
-						}),
-					);
-					return;
-				}
-
-				case "compact_boundary": {
-					const metadata: Record<string, unknown> = isRecord(
-						message.compact_metadata,
-					)
-						? message.compact_metadata
-						: {};
-					const preTokens =
-						typeof metadata["pre_tokens"] === "number"
-							? metadata["pre_tokens"]
-							: undefined;
-					const postTokens =
-						typeof metadata["post_tokens"] === "number"
-							? metadata["post_tokens"]
-							: undefined;
-					let detail = "Context compacted";
-					if (metadata["trigger"] === "auto") detail += " (auto)";
-					if (preTokens !== undefined && postTokens !== undefined) {
-						detail += ` · ${fmtTokens(preTokens)} → ${fmtTokens(postTokens)}`;
-					} else if (preTokens !== undefined) {
-						detail += ` · from ${fmtTokens(preTokens)}`;
-					}
-					yield* this.push(
+				case "status":
+					return this.translateStatus(ctx, message);
+				case "compact_boundary":
+					return this.push(
 						ctx,
 						makeProviderRuntimeEvent("session.compaction", ctx.sessionId, {
 							sessionId: ctx.sessionId,
 							state: "completed",
-							detail,
-							...(preTokens !== undefined ? { preTokens } : {}),
-							...(postTokens !== undefined ? { postTokens } : {}),
+							...compactionCompleted(message.compact_metadata),
 						}),
 					);
-					return;
-				}
-
 				// SDK is retrying a failed API call. Surface it as
 				// session.status:retry so the shell row can show retry progress
 				// instead of silence. The reason travels as the status message.
-				case "api_retry": {
-					const {
-						attempt,
-						max_retries: maxRetries,
-						retry_delay_ms: retryDelayMs,
-					} = message;
-					// error_status is number | null in the SDK type
-					const errorStatus = message.error_status ?? undefined;
-					// error is SDKAssistantMessageError (string literal union)
-					const errorKind: string = message.error ?? "unknown";
-					const parts: string[] = [
-						`Retrying (attempt ${attempt}/${maxRetries})`,
-					];
-					if (errorStatus !== undefined) {
-						parts.push(`HTTP ${errorStatus}`);
-					}
-					if (errorKind !== "unknown") parts.push(errorKind);
-					if (retryDelayMs !== undefined) {
-						const secs = Math.round(retryDelayMs / 100) / 10;
-						parts.push(`next in ${secs}s`);
-					}
-					const reason = parts.join(" · ");
-					yield* this.push(
+				case "api_retry":
+					return this.push(
 						ctx,
 						makeProviderRuntimeEvent(
 							"session.status",
@@ -925,131 +1130,159 @@ export class ClaudeEventTranslator {
 							{
 								sessionId: ctx.sessionId,
 								status: "retry",
-								message: reason,
+								message: apiRetryReason(message),
 							},
 							{ source: "api_retry" },
 						),
 					);
-					return;
-				}
-
-				// Token usage updates. The SDK type declares usage as
-				// { total_tokens, tool_uses, duration_ms } but runtime payloads
-				// include input_tokens/output_tokens/cache_read_input_tokens.
-				// Cast to Record for those extended fields not in the SDK type.
-				case "task_progress": {
-					return yield* this.translateTaskProgress(ctx, message);
-				}
-
-				case "task_started": {
-					return yield* this.translateTaskStarted(ctx, message);
-				}
-
-				case "task_notification": {
-					return yield* this.translateTaskNotification(ctx, message);
-				}
-
-				// task_updated names no tool call: its task_started did.
-				case "task_updated": {
-					const task = ctx.subagentTasks?.get(message.task_id);
-					if (!task) return;
-					const metadata = claudeTaskUpdatedMetadata(
-						message,
-						receivedAt ?? (yield* Clock.currentTimeMillis),
-						task,
-					);
-					ctx.subagentTasks?.set(message.task_id, {
-						...task,
-						pausedAt: metadata.pausedAt,
-						pausedMs: metadata.pausedMs,
-					});
-					return yield* this.pushTaskMetadata(ctx, task.toolUseId, metadata);
-				}
-
 				// The full live set, replacing the previous one. Ambient tasks
 				// (watchers, housekeeping) stay: the ledger reads them as monitoring
 				// and still counts them (8.1 deletes the ambient filter).
-				case "background_tasks_changed": {
-					const now = yield* Clock.currentTimeMillis;
-					this.backgroundTasks = message.tasks
-						.filter(
-							(task) =>
-								task.task_type !== "plan" && task.task_type !== "plan_mode",
-						)
-						.map((task) => ({
-							id: task.task_id,
-							type: task.task_type,
-							description: task.description,
-							...(task.ambient ? { ambient: true as const } : {}),
-							firstSeenAt:
-								this.backgroundTasks.find(({ id }) => id === task.task_id)
-									?.firstSeenAt ?? now,
-						}));
-					return yield* this.publishBackgroundTasks(ctx);
-				}
-
-				case "init": {
-					const modelEvidence = {
-						...(ctx.currentModel ? { requestedModel: ctx.currentModel } : {}),
-						...(ctx.expectedApiModelId
-							? { expectedModel: ctx.expectedApiModelId }
-							: {}),
-						actualModel: message.model,
-					};
-					if (!ctx.currentRunId && ctx.currentTurnId) {
-						ctx.pendingRunModel = {
-							inputId: ctx.currentTurnId,
-							model: modelEvidence,
-						};
-					}
-					yield* this.push(
-						ctx,
-						makeProviderRuntimeEvent(
-							"turn.model_resolved",
-							ctx.sessionId,
-							modelEvidence,
-						),
-					);
-					ctx.reportedApiModelId = message.model;
-					yield* this.reportPermissionMode(ctx, message.permissionMode);
-					if (
-						ctx.expectedApiModelId !== undefined &&
-						!isSameModelIdentity(ctx.expectedApiModelId, message.model)
-					) {
-						(this.deps.logger ?? defaultLog).warn(
-							`Claude model drift: session=${ctx.sessionId} requested=${ctx.currentModel ?? "<none>"} expected=${ctx.expectedApiModelId} actual=${message.model}`,
-						);
-					}
-					const cwd = message.cwd;
-					const validCwd = cwd.length > 0 && cwd === cwd.trim();
-					if (!ctx.workspaceStartReported && validCwd) {
-						ctx.workspaceStartReported = true;
-						yield* this.push(
-							ctx,
-							makeProviderRuntimeEvent("workspace.changed", ctx.sessionId, {
-								path: cwd,
-								source: "start",
-							}),
-						);
-					}
-					// A startup without a running turn clears status stranded by a crash.
-					if (!ctx.turnInFlight) {
-						yield* this.push(
-							ctx,
-							makeProviderRuntimeEvent("session.status", ctx.sessionId, {
-								sessionId: ctx.sessionId,
-								status: "idle",
-							}),
-						);
-					}
-					return;
-				}
-
+				case "background_tasks_changed":
+					return this.translateBackgroundTasksChanged(ctx, message);
+				case "init":
+					return this.translateInit(ctx, message);
 				default:
-					// Ignore other system subtypes (hook_*, etc.)
-					return;
+					return this.translateTaskSystem(ctx, message, receivedAt);
 			}
 		});
+	}
+
+	private translateTaskSystem(
+		ctx: ClaudeSessionContext,
+		message: SDKSystemLike,
+		receivedAt?: number,
+	): Effect.Effect<void, EventSinkError> {
+		switch (message.subtype) {
+			// Token usage updates. The SDK type declares usage as
+			// { total_tokens, tool_uses, duration_ms } but runtime payloads
+			// include input_tokens/output_tokens/cache_read_input_tokens.
+			// Cast to Record for those extended fields not in the SDK type.
+			case "task_progress":
+				return this.translateTaskProgress(ctx, message);
+			case "task_started":
+				return this.translateTaskStarted(ctx, message);
+			case "task_notification":
+				return this.translateTaskNotification(ctx, message);
+			case "task_updated":
+				return this.translateTaskUpdated(ctx, message, receivedAt);
+			default:
+				// Ignore other system subtypes (hook_*, etc.)
+				return Effect.void;
+		}
+	}
+
+	private translateStatus(
+		ctx: ClaudeSessionContext,
+		message: SDKSystemLike & { subtype: "status" },
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			// Carries the mode only when it changed, and most statuses push
+			// nothing, so report before deciding what to push.
+			yield* this.reportPermissionMode(ctx, message.permissionMode);
+			const event = statusEvent(ctx, message);
+			if (event) yield* this.push(ctx, event);
+		});
+	}
+
+	// task_updated names no tool call: its task_started did.
+	private translateTaskUpdated(
+		ctx: ClaudeSessionContext,
+		message: SDKSystemLike & { subtype: "task_updated" },
+		receivedAt?: number,
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const task = ctx.subagentTasks?.get(message.task_id);
+			if (!task) return;
+			const metadata = claudeTaskUpdatedMetadata(
+				message,
+				receivedAt ?? (yield* Clock.currentTimeMillis),
+				task,
+			);
+			ctx.subagentTasks?.set(message.task_id, {
+				...task,
+				pausedAt: metadata.pausedAt,
+				pausedMs: metadata.pausedMs,
+			});
+			yield* this.pushTaskMetadata(ctx, task.toolUseId, metadata);
+		});
+	}
+
+	private translateBackgroundTasksChanged(
+		ctx: ClaudeSessionContext,
+		message: SDKSystemLike & { subtype: "background_tasks_changed" },
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const now = yield* Clock.currentTimeMillis;
+			this.backgroundTasks = message.tasks
+				.filter(
+					(task) => task.task_type !== "plan" && task.task_type !== "plan_mode",
+				)
+				.map((task) => ({
+					id: task.task_id,
+					type: task.task_type,
+					description: task.description,
+					...(task.ambient ? { ambient: true as const } : {}),
+					firstSeenAt:
+						this.backgroundTasks.find(({ id }) => id === task.task_id)
+							?.firstSeenAt ?? now,
+				}));
+			yield* this.publishBackgroundTasks(ctx);
+		});
+	}
+
+	private translateInit(
+		ctx: ClaudeSessionContext,
+		message: SDKSystemLike & { subtype: "init" },
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const evidence = modelEvidence(ctx, message.model);
+			if (!ctx.currentRunId && ctx.currentTurnId) {
+				ctx.pendingRunModel = { inputId: ctx.currentTurnId, model: evidence };
+			}
+			yield* this.push(
+				ctx,
+				makeProviderRuntimeEvent(
+					"turn.model_resolved",
+					ctx.sessionId,
+					evidence,
+				),
+			);
+			ctx.reportedApiModelId = message.model;
+			yield* this.reportPermissionMode(ctx, message.permissionMode);
+			this.warnOnModelDrift(ctx, message.model);
+			if (!ctx.workspaceStartReported && isCleanPath(message.cwd)) {
+				ctx.workspaceStartReported = true;
+				yield* this.push(
+					ctx,
+					makeProviderRuntimeEvent("workspace.changed", ctx.sessionId, {
+						path: message.cwd,
+						source: "start",
+					}),
+				);
+			}
+			// A startup without a running turn clears status stranded by a crash.
+			if (!ctx.turnInFlight) {
+				yield* this.push(
+					ctx,
+					makeProviderRuntimeEvent("session.status", ctx.sessionId, {
+						sessionId: ctx.sessionId,
+						status: "idle",
+					}),
+				);
+			}
+		});
+	}
+
+	private warnOnModelDrift(ctx: ClaudeSessionContext, model: string): void {
+		if (
+			ctx.expectedApiModelId === undefined ||
+			isSameModelIdentity(ctx.expectedApiModelId, model)
+		)
+			return;
+		(this.deps.logger ?? defaultLog).warn(
+			`Claude model drift: session=${ctx.sessionId} requested=${ctx.currentModel ?? "<none>"} expected=${ctx.expectedApiModelId} actual=${model}`,
+		);
 	}
 
 	/**
@@ -1098,42 +1331,11 @@ export class ClaudeEventTranslator {
 		const transition = this.deps.onBackgroundTask?.({
 			sessionId: ctx.sessionId,
 			kind: "snapshot",
-			tasks: this.backgroundTasks.map((task) => {
-				const known = ctx.subagentTasks?.get(task.id);
-				const tool =
-					known && ctx.messageOwnership?.toolInputFor(known.toolUseId);
-				const input = tool && isRecord(tool.input) ? tool.input : undefined;
-				let detail: unknown;
-				if (tool) {
-					if (task.type === "local_workflow") detail = known?.workflowName;
-					else if (tool.name === "Bash" || tool.name === "Monitor")
-						detail = input?.["command"];
-					else if (tool.name === "Agent" || tool.name === "Task")
-						detail = input?.["subagent_type"];
-				}
-				const ancestorTaskIds: string[] = [];
-				const seen = new Set([task.id]);
-				for (let parent = known?.parentTaskId; parent && !seen.has(parent); ) {
-					seen.add(parent);
-					ancestorTaskIds.push(parent);
-					parent = ctx.subagentTasks?.get(parent)?.parentTaskId;
-				}
-				return {
-					...task,
-					firstSeenAt: Math.min(
-						task.firstSeenAt,
-						known?.startedAt ?? task.firstSeenAt,
-					),
-					...(typeof detail === "string" && detail.trim() ? { detail } : {}),
-					...(known?.childSessionId
-						? { childSessionId: known.childSessionId }
-						: {}),
-					...(known?.parentTaskId ? { parentTaskId: known.parentTaskId } : {}),
-					...(ancestorTaskIds.length > 1 ? { ancestorTaskIds } : {}),
-				};
-			}),
+			tasks: this.backgroundTasks.map((task) =>
+				publishedBackgroundTask(ctx, task),
+			),
 		});
-		return transition ? transition : Effect.void;
+		return transition ?? Effect.void;
 	}
 
 	private translateTaskStarted(
@@ -1179,7 +1381,7 @@ export class ClaudeEventTranslator {
 				yield* this.completeTaskTool(
 					ctx,
 					message.tool_use_id,
-					taskCompletionResult(metadata),
+					message.summary || "Task completed",
 				);
 			}
 		});
@@ -1205,42 +1407,22 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			const providerTaskId = metadata["providerTaskId"];
-			const subagentTasks = ctx.subagentTasks;
+			const taskId =
+				typeof providerTaskId === "string" ? providerTaskId : undefined;
 			const task =
-				typeof providerTaskId === "string" && subagentTasks
-					? subagentTasks.get(providerTaskId)
-					: undefined;
-			const parentMessageId =
-				this.currentAssistantMessageId ||
-				ctx.lastAssistantUuid ||
-				task?.parentMessageId ||
-				"";
-			const mergedMetadata = {
-				...(task?.description != null ? { description: task.description } : {}),
-				...(task?.subagentType != null
-					? { subagentType: task.subagentType }
-					: {}),
-				...(task?.workflowName != null
-					? { workflowName: task.workflowName }
-					: {}),
-				...metadata,
-			};
-			if (typeof providerTaskId === "string" && subagentTasks) {
-				subagentTasks.set(providerTaskId, {
+				taskId === undefined ? undefined : ctx.subagentTasks?.get(taskId);
+			const parentMessageId = this.latestAssistantMessageId(
+				ctx,
+				task?.parentMessageId,
+			);
+			const mergedMetadata = { ...taskIdentity(task ?? {}), ...metadata };
+			if (taskId !== undefined)
+				ctx.subagentTasks?.set(taskId, {
 					...task,
 					toolUseId: parentToolUseId,
 					...(parentMessageId ? { parentMessageId } : {}),
-					...(typeof mergedMetadata["description"] === "string"
-						? { description: mergedMetadata["description"] }
-						: {}),
-					...(typeof mergedMetadata["subagentType"] === "string"
-						? { subagentType: mergedMetadata["subagentType"] }
-						: {}),
-					...(typeof mergedMetadata["workflowName"] === "string"
-						? { workflowName: mergedMetadata["workflowName"] }
-						: {}),
+					...taskIdentity(mergedMetadata),
 				});
-			}
 			yield* this.ensureTaskToolStarted(
 				ctx,
 				parentToolUseId,
@@ -1272,9 +1454,7 @@ export class ClaudeEventTranslator {
 				metadata,
 				messageId,
 			);
-		if (!tool.pendingStart) return Effect.void;
-		if (tool.toolName !== "Agent" && tool.toolName !== "Task")
-			return Effect.void;
+		if (!tool.pendingStart || !isTaskTool(tool.toolName)) return Effect.void;
 
 		tool.pendingStart = false;
 		const rawInput = enrichTaskInput(
@@ -1323,7 +1503,7 @@ export class ClaudeEventTranslator {
 		ctx.inFlightTools.set(this.nextSyntheticToolIndex--, {
 			itemId: parentToolUseId,
 			toolName: "Bash",
-			title: titleForItemType(classifyToolItemType("Bash")),
+			title: toolTitle("Bash"),
 			input: { command },
 			partialInputJson: "",
 			pendingStart: false,
@@ -1354,8 +1534,7 @@ export class ClaudeEventTranslator {
 			// No in-flight tool means no tool.started was ever emitted for this
 			// id; completing it would leave an orphan downstream.
 			if (!this.findInFlightTool(parentToolUseId, ctx)) return;
-			const messageId =
-				this.currentAssistantMessageId || ctx.lastAssistantUuid || "";
+			const messageId = this.latestAssistantMessageId(ctx);
 			yield* this.push(
 				ctx,
 				makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
@@ -1367,6 +1546,13 @@ export class ClaudeEventTranslator {
 			);
 			this.deleteInFlightTool(parentToolUseId, ctx);
 		});
+	}
+
+	private latestAssistantMessageId(
+		ctx: ClaudeSessionContext,
+		fallback = "",
+	): string {
+		return this.currentAssistantMessageId || ctx.lastAssistantUuid || fallback;
 	}
 
 	private taskMetadataForToolUseId(
@@ -1503,113 +1689,133 @@ export class ClaudeEventTranslator {
 				return;
 			}
 
-			// tool_use blocks: emit buffered tool.started now with complete input
+			yield* this.startStoppedToolUse(ctx, tool);
+		});
+	}
+
+	/** A tool_use block's input is whole at its stop: start it now. It stays
+	 *  in flight, and completes when its tool_result arrives. */
+	private startStoppedToolUse(
+		ctx: ClaudeSessionContext,
+		tool: ToolInFlight,
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
 			ctx.messageOwnership?.rememberToolInput(
 				tool.itemId,
 				tool.toolName,
 				tool.bufferedInput ?? tool.input,
 			);
-			if (tool.pendingStart) {
-				tool.pendingStart = false;
-				const taskMetadata = this.taskMetadataForToolUseId(ctx, tool.itemId);
-				const finalInput =
-					tool.toolName === "Agent" || tool.toolName === "Task"
-						? enrichTaskInput(tool.bufferedInput ?? tool.input, taskMetadata)
-						: (tool.bufferedInput ?? tool.input);
-				const normalizedInput = normalizeToolInput(tool.toolName, finalInput);
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent(
-						"tool.started",
-						ctx.sessionId,
-						{
-							messageId: this.currentAssistantMessageId,
-							partId: tool.itemId,
-							toolName: canonicalToolName(tool.toolName, normalizedInput),
-							callId: tool.itemId,
-							input: normalizedInput,
-						},
-						{ schemaVersion: 2 },
-					),
-				);
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
-						messageId: this.currentAssistantMessageId,
-						partId: tool.itemId,
-					}),
-				);
-			}
-			// Do NOT delete from inFlightTools — tool_use blocks wait for tool_result
-
-			// tool_use blocks: do NOT complete here — wait for tool_result
+			if (!tool.pendingStart) return;
+			yield* this.pushBufferedToolStart(ctx, tool);
+			yield* this.push(
+				ctx,
+				makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
+					messageId: this.currentAssistantMessageId,
+					partId: tool.itemId,
+				}),
+			);
 		});
+	}
+
+	/** Emit a buffered tool's tool.started, a task tool's input filled from its task. */
+	private pushBufferedToolStart(
+		ctx: ClaudeSessionContext,
+		tool: ToolInFlight,
+	): Effect.Effect<void, EventSinkError> {
+		tool.pendingStart = false;
+		const bufferedInput = tool.bufferedInput ?? tool.input;
+		const finalInput = isTaskTool(tool.toolName)
+			? enrichTaskInput(
+					bufferedInput,
+					this.taskMetadataForToolUseId(ctx, tool.itemId),
+				)
+			: bufferedInput;
+		const input = normalizeToolInput(tool.toolName, finalInput);
+		return this.push(
+			ctx,
+			makeProviderRuntimeEvent(
+				"tool.started",
+				ctx.sessionId,
+				{
+					messageId: this.currentAssistantMessageId,
+					partId: tool.itemId,
+					toolName: canonicalToolName(tool.toolName, input),
+					callId: tool.itemId,
+					input,
+				},
+				{ schemaVersion: 2 },
+			),
+		);
 	}
 
 	private handleBlockStart(
 		ctx: ClaudeSessionContext,
 		event: StreamEvent & { type: "content_block_start" },
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			const index = event.index;
+		return Effect.suspend(() => {
 			const block = event.content_block;
-
 			switch (block.type) {
 				case "text":
-				case "thinking": {
-					const itemId = randomUUID();
-					const toolName = block.type === "text" ? "__text" : "__thinking";
-					const messageId = this.currentAssistantMessageId || itemId;
-					const tool: ToolInFlight = {
-						itemId,
-						toolName,
-						title: block.type === "text" ? "Assistant message" : "Thinking",
-						input: {},
-						partialInputJson: "",
-					};
-					ctx.inFlightTools.set(index, tool);
-					const initial =
-						block.type === "thinking" ? block.thinking : block.text;
-					yield* this.emitLedger(ctx, messageId, [
-						...this.ledger.blockStart(index, block.type, tool.itemId),
-						...this.ledger.blockDelta(index, initial),
-					]);
-					return;
-				}
-
+				case "thinking":
+					return this.startTextBlock(ctx, event.index, block);
 				case "tool_use":
 				case "server_tool_use":
-				case "mcp_tool_use": {
-					const toolName = pageOrSdkToolName(block.name ?? "unknown");
-					const itemType = classifyToolItemType(toolName);
-					const rawInput = block.input;
-					const input =
-						rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
-							? (rawInput as Record<string, unknown>)
-							: {};
-					const blockId = block.id ?? randomUUID();
-					this.rememberToolOwner(ctx, blockId, this.currentAssistantMessageId);
-					const tool: ToolInFlight = {
-						itemId: blockId,
-						toolName,
-						title: titleForItemType(itemType),
-						input,
-						partialInputJson: "",
-						pendingStart: true,
-					};
-					ctx.inFlightTools.set(index, tool);
-					// Do NOT emit tool.started here — buffered until content_block_stop
-					return;
-				}
-
+				case "mcp_tool_use":
+					this.startToolBlock(ctx, event.index, block);
+					return Effect.void;
 				// Other SDK block types (redacted_thinking, web_search_tool_result,
 				// web_fetch_tool_result, code_execution_tool_result,
 				// bash_code_execution_tool_result, text_editor_code_execution_tool_result,
 				// tool_search_tool_result, mcp_tool_result, container_upload,
 				// compaction) are silently ignored — they don't map to canonical events.
 				default:
-					return;
+					return Effect.void;
 			}
+		});
+	}
+
+	private startTextBlock(
+		ctx: ClaudeSessionContext,
+		index: number,
+		block: Extract<ContentBlock, { type: "text" | "thinking" }>,
+	): Effect.Effect<void, EventSinkError> {
+		const itemId = randomUUID();
+		const isText = block.type === "text";
+		ctx.inFlightTools.set(index, {
+			itemId,
+			toolName: isText ? "__text" : "__thinking",
+			title: isText ? "Assistant message" : "Thinking",
+			input: {},
+			partialInputJson: "",
+		});
+		return this.emitLedger(ctx, this.currentAssistantMessageId || itemId, [
+			...this.ledger.blockStart(index, block.type, itemId),
+			...this.ledger.blockDelta(
+				index,
+				block.type === "text" ? block.text : block.thinking,
+			),
+		]);
+	}
+
+	/** tool.started waits for the block's stop, when its input is whole. */
+	private startToolBlock(
+		ctx: ClaudeSessionContext,
+		index: number,
+		block: Extract<
+			ContentBlock,
+			{ type: "tool_use" | "server_tool_use" | "mcp_tool_use" }
+		>,
+	): void {
+		const toolName = pageOrSdkToolName(block.name ?? "unknown");
+		const itemId = block.id ?? randomUUID();
+		this.rememberToolOwner(ctx, itemId, this.currentAssistantMessageId);
+		ctx.inFlightTools.set(index, {
+			itemId,
+			toolName,
+			title: toolTitle(toolName),
+			input: isRecord(block.input) ? block.input : {},
+			partialInputJson: "",
+			pendingStart: true,
 		});
 	}
 
@@ -1617,64 +1823,46 @@ export class ClaudeEventTranslator {
 		ctx: ClaudeSessionContext,
 		event: StreamEvent & { type: "content_block_delta" },
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			const index = event.index;
-			const tool = ctx.inFlightTools.get(index);
+		return Effect.suspend(() => {
+			const tool = ctx.inFlightTools.get(event.index);
 			const delta = event.delta;
-
 			switch (delta.type) {
 				case "text_delta":
-				case "thinking_delta": {
-					const text =
-						delta.type === "text_delta" ? delta.text : delta.thinking;
-					if (text.length === 0) return;
-
-					const type = delta.type === "text_delta" ? "text" : "thinking";
-					const partId = tool ? tool.itemId : this.nextPartId();
-					const messageId =
-						this.currentAssistantMessageId || tool?.itemId || randomUUID();
-					yield* this.emitLedger(ctx, messageId, [
-						...this.ledger.blockStart(index, type, partId),
-						...this.ledger.blockDelta(index, text),
-					]);
-					return;
-				}
-
-				case "input_json_delta": {
-					if (!tool) return;
-					const partialJson = delta.partial_json;
-					const merged = tool.partialInputJson + partialJson;
-					tool.partialInputJson = merged;
-					let parsed: Record<string, unknown> | undefined;
-					try {
-						const parsedJson: unknown = JSON.parse(merged);
-						if (
-							parsedJson &&
-							typeof parsedJson === "object" &&
-							!Array.isArray(parsedJson)
-						) {
-							parsed = parsedJson as Record<string, unknown>;
-						}
-					} catch {
-						return;
-					}
-					if (!parsed) return;
-
-					const fingerprint = JSON.stringify(parsed);
-					if (tool.lastEmittedFingerprint === fingerprint) return;
-					tool.lastEmittedFingerprint = fingerprint;
-					tool.input = parsed;
-					tool.bufferedInput = parsed;
-					// Do NOT emit tool.input_updated or tool.running — buffered
-					return;
-				}
-
+					return this.streamText(ctx, event.index, tool, "text", delta.text);
+				case "thinking_delta":
+					return this.streamText(
+						ctx,
+						event.index,
+						tool,
+						"thinking",
+						delta.thinking,
+					);
+				case "input_json_delta":
+					if (tool) bufferInputJson(tool, delta.partial_json);
+					return Effect.void;
 				// Other SDK delta types (citations_delta, signature_delta,
 				// compaction_delta) are silently ignored.
 				default:
-					return;
+					return Effect.void;
 			}
 		});
+	}
+
+	private streamText(
+		ctx: ClaudeSessionContext,
+		index: number,
+		tool: ToolInFlight | undefined,
+		type: "text" | "thinking",
+		text: string,
+	): Effect.Effect<void, EventSinkError> {
+		if (text.length === 0) return Effect.void;
+		const partId = tool ? tool.itemId : this.nextPartId();
+		const messageId =
+			this.currentAssistantMessageId || tool?.itemId || randomUUID();
+		return this.emitLedger(ctx, messageId, [
+			...this.ledger.blockStart(index, type, partId),
+			...this.ledger.blockDelta(index, text),
+		]);
 	}
 
 	private translateAssistantSnapshot(
@@ -1683,61 +1871,10 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			ctx.lastAssistantUuid = message.uuid;
-
-			// Capture this request's usage (main chain only — subagent
-			// messages carry parent_tool_use_id and live in their own context).
-			if (message.parent_tool_use_id == null) {
-				// `init` only arrives at query creation, so after a mid-session
-				// setModel the assistant message is the first honest report of
-				// which model actually served the turn.
-				// `init` echoes the outbound id (`claude-opus-5[1m]`); the API reports
-				// the bare one (`claude-opus-5`). Comparing identities keeps a 1M
-				// window from looking like a model change on every turn.
-				// `<synthetic>` marks a reply Claude Code wrote itself (quota
-				// exhausted, unsupported slash command): no model served it.
-				const servedBy = message.message.model;
-				if (
-					typeof servedBy === "string" &&
-					servedBy !== "<synthetic>" &&
-					(ctx.reportedApiModelId === undefined ||
-						!isSameModelIdentity(servedBy, ctx.reportedApiModelId))
-				) {
-					ctx.reportedApiModelId = servedBy;
-					yield* this.push(
-						ctx,
-						makeProviderRuntimeEvent("turn.model_resolved", ctx.sessionId, {
-							...(ctx.currentModel ? { requestedModel: ctx.currentModel } : {}),
-							...(ctx.expectedApiModelId
-								? { expectedModel: ctx.expectedApiModelId }
-								: {}),
-							actualModel: servedBy,
-						}),
-					);
-				}
-
-				const usage = (message.message as { usage?: unknown }).usage;
-				if (isRecord(usage)) {
-					const num = (v: unknown): number | undefined =>
-						typeof v === "number" ? v : undefined;
-					const input = num(usage["input_tokens"]);
-					const output = num(usage["output_tokens"]);
-					const cacheRead = num(usage["cache_read_input_tokens"]);
-					const cacheWrite = num(usage["cache_creation_input_tokens"]);
-					if (
-						input != null ||
-						output != null ||
-						cacheRead != null ||
-						cacheWrite != null
-					) {
-						this.lastMainRequestUsage = {
-							...(input != null ? { input } : {}),
-							...(output != null ? { output } : {}),
-							...(cacheRead != null && cacheRead > 0 ? { cacheRead } : {}),
-							...(cacheWrite != null && cacheWrite > 0 ? { cacheWrite } : {}),
-						};
-					}
-				}
-			}
+			// Main chain only — subagent messages carry parent_tool_use_id and
+			// live in their own context.
+			const mainChain = message.parent_tool_use_id == null;
+			if (mainChain) yield* this.observeMainRequest(ctx, message);
 
 			const snapshotId = this.assistantSnapshotMessageId(message);
 			const messageId = this.currentAssistantMessageId || snapshotId;
@@ -1746,43 +1883,21 @@ export class ClaudeEventTranslator {
 			// `message_start`, so this is a no-op there; a turn without them
 			// opens it here. Subagent frames carry their own API message id and
 			// must never advance the main chain's step.
-			if (message.parent_tool_use_id == null) {
-				this.ledger.messageStart(messageId, snapshotId);
-			}
+			if (mainChain) this.ledger.messageStart(messageId, snapshotId);
 
 			const content = message.message.content;
 			if (!Array.isArray(content)) return;
 			for (const block of content) {
-				if (block.type === "tool_use") {
+				if (block.type === "tool_use")
 					this.rememberToolOwner(ctx, block.id, messageId);
-				}
 			}
-
-			const readableBlocks = content.filter(
-				(block) =>
-					isRecord(block) &&
-					((block["type"] === "text" && typeof block["text"] === "string") ||
-						(block["type"] === "thinking" &&
-							typeof block["thinking"] === "string")),
-			);
-			if (readableBlocks.length === 0) return;
 
 			// A snapshot block is the earliest block of its kind in this scope
 			// that no snapshot has claimed yet — order, never index (per-block
 			// snapshots restart their content array at 0) and never text (a
 			// MessageDisplay hook may have rewritten it on the way here).
 			const parentToolUseId = message.parent_tool_use_id ?? null;
-			for (const block of content) {
-				if (!isRecord(block)) continue;
-				const type =
-					block["type"] === "text"
-						? "text"
-						: block["type"] === "thinking"
-							? "thinking"
-							: undefined;
-				if (type === undefined) continue;
-				const text = block[type === "text" ? "text" : "thinking"];
-				if (typeof text !== "string") continue;
+			for (const { type, text } of readableSnapshotBlocks(content)) {
 				yield* this.emitLedger(
 					ctx,
 					messageId,
@@ -1792,6 +1907,51 @@ export class ClaudeEventTranslator {
 		});
 	}
 
+	/** Capture a main-chain request's usage and the model that served it. */
+	private observeMainRequest(
+		ctx: ClaudeSessionContext,
+		message: SDKAssistantMessage,
+	): Effect.Effect<void, EventSinkError> {
+		const usage = (message.message as { usage?: unknown }).usage;
+		if (
+			isRecord(usage) &&
+			USAGE_TOKEN_FIELDS.some((field) => typeof usage[field] === "number")
+		)
+			this.lastMainRequestUsage = tokenCounts(usage);
+		return this.reportServingModel(ctx, message.message.model);
+	}
+
+	// `init` only arrives at query creation, so after a mid-session setModel
+	// the assistant message is the first honest report of which model
+	// actually served the turn. `init` echoes the outbound id
+	// (`claude-opus-5[1m]`); the API reports the bare one (`claude-opus-5`).
+	// Comparing identities keeps a 1M window from looking like a model change
+	// on every turn. `<synthetic>` marks a reply Claude Code wrote itself
+	// (quota exhausted, unsupported slash command): no model served it.
+	private reportServingModel(
+		ctx: ClaudeSessionContext,
+		servedBy: unknown,
+	): Effect.Effect<void, EventSinkError> {
+		if (typeof servedBy !== "string" || servedBy === "<synthetic>")
+			return Effect.void;
+		if (
+			ctx.reportedApiModelId !== undefined &&
+			isSameModelIdentity(servedBy, ctx.reportedApiModelId)
+		)
+			return Effect.void;
+		ctx.reportedApiModelId = servedBy;
+		return this.push(
+			ctx,
+			makeProviderRuntimeEvent("turn.model_resolved", ctx.sessionId, {
+				...(ctx.currentModel ? { requestedModel: ctx.currentModel } : {}),
+				...(ctx.expectedApiModelId
+					? { expectedModel: ctx.expectedApiModelId }
+					: {}),
+				actualModel: servedBy,
+			}),
+		);
+	}
+
 	private translateUserToolResults(
 		ctx: ClaudeSessionContext,
 		message: SDKUserMessage,
@@ -1799,120 +1959,106 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			const content = message.message.content;
 			if (!Array.isArray(content)) return;
-			const singleToolResult =
-				content.filter(
-					(block) => typeof block !== "string" && block.type === "tool_result",
-				).length === 1;
-
-			for (const block of content) {
-				if (typeof block === "string") continue;
-				if (block.type !== "tool_result") continue;
-				const toolUseId = block.tool_use_id;
-				if (!toolUseId) continue;
-
-				// Find the in-flight tool by itemId
-				let matchedIndex: number | undefined;
-				let matchedTool: ToolInFlight | undefined;
-				for (const [idx, t] of ctx.inFlightTools) {
-					if (t.itemId === toolUseId) {
-						matchedIndex = idx;
-						matchedTool = t;
-						break;
-					}
-				}
-				if (!matchedTool || matchedIndex === undefined) continue;
-
-				// A page tool answers with its JSON reply, then screenshots for the
-				// agent, each followed by Claude's note of the file it saved. Only the
-				// reply is stored; tool_use_result repeats the screenshots and is never stored.
-				const resultContent = serializeToolResultContent(
-					isPageTool(matchedTool.toolName) && Array.isArray(block.content)
-						? block.content.slice(0, 1)
-						: block.content,
-				);
-				const entered = matchedTool.toolName === "EnterWorktree";
-				const workspaceTool =
-					entered || matchedTool.toolName === "ExitWorktree";
-				if (
-					workspaceTool &&
-					!singleToolResult &&
-					message.parent_tool_use_id == null &&
-					!block.is_error
-				) {
-					(this.deps.logger ?? defaultLog).warn(
-						`Claude ${matchedTool.toolName} workspace result was not applied: multiple tool results in one message; session=${ctx.sessionId} call=${toolUseId}`,
-					);
-				}
-				const result = message.tool_use_result;
-				const fileChanges = !block.is_error
-					? claudeToolFileChanges(
-							normalizeToolInput(
-								matchedTool.toolName,
-								matchedTool.bufferedInput ?? matchedTool.input,
-							),
-							singleToolResult ? result : undefined,
-						)
-					: [];
-				const reportedPath =
-					workspaceTool &&
-					singleToolResult &&
-					message.parent_tool_use_id == null &&
-					!block.is_error &&
-					isRecord(result)
-						? result[entered ? "worktreePath" : "originalCwd"]
-						: undefined;
-				const path =
-					typeof reportedPath === "string" &&
-					reportedPath.length > 0 &&
-					reportedPath === reportedPath.trim()
-						? reportedPath
-						: undefined;
-
-				if (resultContent.length > 0) {
-					yield* this.push(
+			const results = content.flatMap((block) =>
+				isToolResultBlock(block) ? [block] : [],
+			);
+			for (const block of results) {
+				const tool = block.tool_use_id
+					? this.findInFlightTool(block.tool_use_id, ctx)
+					: undefined;
+				if (tool)
+					yield* this.completeToolResult(
 						ctx,
-						makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
-							messageId: this.currentAssistantMessageId,
-							partId: matchedTool.itemId,
-						}),
+						message,
+						block,
+						tool,
+						results.length === 1,
 					);
-				}
-
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
-						messageId: this.currentAssistantMessageId,
-						partId: matchedTool.itemId,
-						result: resultContent || null,
-						duration: 0,
-						...(block.is_error
-							? {}
-							: pageToolRefs(matchedTool.toolName, resultContent)),
-						// A failed call changed nothing; [] keeps the input fallback away.
-						...(fileChanges.length > 0 || block.is_error
-							? { fileChanges }
-							: {}),
-						...(path !== undefined
-							? {
-									metadata: {
-										workspace: { path, entered },
-									},
-								}
-							: {}),
-					}),
-				);
-				ctx.inFlightTools.delete(matchedIndex);
-				if (path !== undefined) {
-					yield* this.push(
-						ctx,
-						makeProviderRuntimeEvent("workspace.changed", ctx.sessionId, {
-							path,
-							source: "tool",
-						}),
-					);
-				}
 			}
 		});
+	}
+
+	private completeToolResult(
+		ctx: ClaudeSessionContext,
+		message: SDKUserMessage,
+		block: ToolResultBlock,
+		tool: ToolInFlight,
+		single: boolean,
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const resultContent = toolResultText(tool.toolName, block.content);
+			const path = this.workspaceMove(ctx, message, block, tool, single);
+			if (resultContent.length > 0) {
+				yield* this.push(
+					ctx,
+					makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
+						messageId: this.currentAssistantMessageId,
+						partId: tool.itemId,
+					}),
+				);
+			}
+			yield* this.push(
+				ctx,
+				makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
+					messageId: this.currentAssistantMessageId,
+					partId: tool.itemId,
+					result: resultContent || null,
+					duration: 0,
+					...(block.is_error ? {} : pageToolRefs(tool.toolName, resultContent)),
+					...completedFileChanges(
+						tool,
+						block.is_error,
+						single ? message.tool_use_result : undefined,
+					),
+					...(path !== undefined
+						? {
+								metadata: {
+									workspace: {
+										path,
+										entered: tool.toolName === "EnterWorktree",
+									},
+								},
+							}
+						: {}),
+				}),
+			);
+			this.deleteInFlightTool(tool.itemId, ctx);
+			if (path !== undefined) {
+				yield* this.push(
+					ctx,
+					makeProviderRuntimeEvent("workspace.changed", ctx.sessionId, {
+						path,
+						source: "tool",
+					}),
+				);
+			}
+		});
+	}
+
+	/** Where a main-chain worktree move left the session, if it reported one. */
+	private workspaceMove(
+		ctx: ClaudeSessionContext,
+		message: SDKUserMessage,
+		block: ToolResultBlock,
+		tool: ToolInFlight,
+		single: boolean,
+	): string | undefined {
+		if (
+			(tool.toolName !== "EnterWorktree" && tool.toolName !== "ExitWorktree") ||
+			message.parent_tool_use_id != null ||
+			block.is_error
+		)
+			return undefined;
+		if (!single) {
+			(this.deps.logger ?? defaultLog).warn(
+				`Claude ${tool.toolName} workspace result was not applied: multiple tool results in one message; session=${ctx.sessionId} call=${block.tool_use_id}`,
+			);
+			return undefined;
+		}
+		return reportedWorkspacePath(
+			message.tool_use_result,
+			tool.toolName === "EnterWorktree",
+		);
 	}
 
 	private translateResult(
@@ -1921,13 +2067,8 @@ export class ClaudeEventTranslator {
 		terminalRunIds: readonly string[],
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
-			if (
-				result.subtype === "success" &&
-				!result.is_error &&
-				!isInterruptedResult(result)
-			) {
+			if (isCleanSuccess(result))
 				yield* this.pushGoalChange(ctx, ctx.goalTracker?.resume());
-			}
 			yield* this.settleGoal(ctx);
 			// Stop is not a goal action: an interrupted turn leaves the goal as it was
 			// (CONTRACT.md 2057, 2970).
@@ -1940,116 +2081,66 @@ export class ClaudeEventTranslator {
 					}),
 					terminalRunIds,
 				);
-				yield* this.endTurn(ctx);
-				return;
-			}
-
-			if (result.subtype !== "success") {
-				const errors = result.errors.join("; ") || "Unknown error";
-				yield* this.pushGoalChange(ctx, ctx.goalTracker?.pause(errors));
-				yield* this.pushResult(
+			} else if (result.subtype !== "success") {
+				yield* this.pushTurnError(
 					ctx,
-					makeProviderRuntimeEvent("turn.error", ctx.sessionId, {
-						// The SDK uuid names no turn; empty ends the running one.
-						messageId: this.currentAssistantMessageId || "",
-						error: errors,
-					}),
+					{ error: result.errors.join("; ") || "Unknown error" },
 					terminalRunIds,
 				);
-				yield* this.endTurn(ctx);
-				return;
-			}
-
-			// result is now narrowed to SDKResultSuccess — typed access to
-			// result.is_error, result.result, result.uuid, result.usage, etc.
-
-			// Success subtype with is_error=true: the SDK wraps an upstream API
-			// error (e.g. "unknown provider for model X", 502s after all retries,
-			// reasoning_effort validation failures) as a synthetic successful
-			// completion whose `result` field contains the error text. Surface
-			// this as a turn.error so the UI shows the message instead of a
-			// silent empty assistant reply.
-			if (result.is_error) {
-				const errorText = result.result || "Provider returned an error";
-				yield* this.pushGoalChange(ctx, ctx.goalTracker?.pause(errorText));
-				yield* this.pushResult(
+			} else if (result.is_error) {
+				// Success subtype with is_error=true: the SDK wraps an upstream API
+				// error (e.g. "unknown provider for model X", 502s after all retries,
+				// reasoning_effort validation failures) as a synthetic successful
+				// completion whose `result` field contains the error text. Surface
+				// this as a turn.error so the UI shows the message instead of a
+				// silent empty assistant reply.
+				yield* this.pushTurnError(
 					ctx,
-					makeProviderRuntimeEvent("turn.error", ctx.sessionId, {
-						// The SDK uuid names no turn; empty ends the running one.
-						messageId: this.currentAssistantMessageId || "",
-						error: errorText,
+					{
+						error: result.result || "Provider returned an error",
 						code: "provider_error",
-					}),
+					},
 					terminalRunIds,
 				);
-				yield* this.endTurn(ctx);
-				return;
+			} else {
+				yield* this.completeTurn(ctx, result, terminalRunIds);
 			}
+			yield* this.endTurn(ctx);
+		});
+	}
 
-			// If the SDK bypassed streaming (short responses, slash commands handled
-			// locally, skill lookups), the full response text lives in `result.result`.
-			// Emit a synthetic text.delta so the UI renders it as an assistant bubble.
-			// Skip when any assistant message was already seen — streaming already
-			// delivered the content to avoid duplicate rendering.
-			const resultText = result.result;
-			if (
-				resultText &&
-				resultText.length > 0 &&
-				!ctx.lastAssistantUuid &&
-				!this.currentAssistantMessageId
-			) {
-				const resultUuid =
-					result.uuid ?? `claude-result-${ctx.sessionId}-${Date.now()}`;
-				this.currentAssistantMessageId = resultUuid;
-				ctx.lastAssistantUuid = resultUuid;
-				yield* this.pushMessageCreated(ctx, resultUuid);
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent("text.delta", ctx.sessionId, {
-						messageId: resultUuid,
-						partId: `${resultUuid}-0`,
-						text: resultText,
-					}),
-				);
-			}
+	private pushTurnError(
+		ctx: ClaudeSessionContext,
+		failure: { readonly error: string; readonly code?: "provider_error" },
+		terminalRunIds: readonly string[],
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			yield* this.pushGoalChange(ctx, ctx.goalTracker?.pause(failure.error));
+			yield* this.pushResult(
+				ctx,
+				makeProviderRuntimeEvent("turn.error", ctx.sessionId, {
+					// The SDK uuid names no turn; empty ends the running one.
+					messageId: this.currentAssistantMessageId || "",
+					...failure,
+				}),
+				terminalRunIds,
+			);
+		});
+	}
 
+	private completeTurn(
+		ctx: ClaudeSessionContext,
+		result: SDKResultSuccess,
+		terminalRunIds: readonly string[],
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			yield* this.pushResultText(ctx, result);
 			// Usage totals describe this result; context is the last main request.
-			const usage = result.usage;
-			const usageTokens = {
-				...(usage?.input_tokens != null ? { input: usage.input_tokens } : {}),
-				...(usage?.output_tokens != null
-					? { output: usage.output_tokens }
-					: {}),
-				...((usage?.cache_read_input_tokens ?? 0) > 0
-					? { cacheRead: usage.cache_read_input_tokens }
-					: {}),
-				...((usage?.cache_creation_input_tokens ?? 0) > 0
-					? { cacheWrite: usage.cache_creation_input_tokens }
-					: {}),
-			};
-			const contextTokens = this.lastMainRequestUsage
-				? (this.lastMainRequestUsage.input ?? 0) +
-					(this.lastMainRequestUsage.cacheRead ?? 0) +
-					(this.lastMainRequestUsage.cacheWrite ?? 0)
-				: undefined;
-			let effectiveWindow: number | undefined;
-			for (const modelUsage of Object.values(result.modelUsage ?? {})) {
-				const contextWindow = modelUsage.contextWindow;
-				if (Number.isFinite(contextWindow) && contextWindow > 0) {
-					effectiveWindow = Math.max(effectiveWindow ?? 0, contextWindow);
-				}
-			}
-			if (
-				effectiveWindow === undefined &&
-				(ctx.currentApiModelId ?? ctx.currentModel)?.endsWith("[1m]")
-			) {
-				effectiveWindow = 1_000_000;
-			}
-			const tokens = {
-				...usageTokens,
-				...(effectiveWindow ? { contextWindow: effectiveWindow } : {}),
-			};
-
+			const contextTokens = requestContextTokens(this.lastMainRequestUsage);
+			const window = contextWindow(
+				result.modelUsage,
+				ctx.currentApiModelId ?? ctx.currentModel,
+			);
 			yield* this.pushResult(
 				ctx,
 				makeProviderRuntimeEvent("turn.completed", ctx.sessionId, {
@@ -2065,7 +2156,10 @@ export class ClaudeEventTranslator {
 					providerCostTotalUsd: result.total_cost_usd,
 					providerSessionId: result.session_id,
 					...(contextTokens !== undefined ? { contextTokens } : {}),
-					tokens,
+					tokens: {
+						...tokenCounts(result.usage),
+						...(window ? { contextWindow: window } : {}),
+					},
 					duration: result.duration_ms,
 					providerStateUpdates: claudeProviderStateUpdates(ctx, true).map(
 						({ key, value }) => ({ key, value: String(value) }),
@@ -2073,7 +2167,35 @@ export class ClaudeEventTranslator {
 				}),
 				terminalRunIds,
 			);
-			yield* this.endTurn(ctx);
+		});
+	}
+
+	// If the SDK bypassed streaming (short responses, slash commands handled
+	// locally, skill lookups), the full response text lives in `result.result`.
+	// Emit a synthetic text.delta so the UI renders it as an assistant bubble.
+	// Skip when any assistant message was already seen — streaming already
+	// delivered the content to avoid duplicate rendering.
+	private pushResultText(
+		ctx: ClaudeSessionContext,
+		result: SDKResultSuccess,
+	): Effect.Effect<void, EventSinkError> {
+		return Effect.gen({ self: this }, function* () {
+			const text = result.result;
+			if (!text || ctx.lastAssistantUuid || this.currentAssistantMessageId)
+				return;
+			const resultUuid =
+				result.uuid ?? `claude-result-${ctx.sessionId}-${Date.now()}`;
+			this.currentAssistantMessageId = resultUuid;
+			ctx.lastAssistantUuid = resultUuid;
+			yield* this.pushMessageCreated(ctx, resultUuid);
+			yield* this.push(
+				ctx,
+				makeProviderRuntimeEvent("text.delta", ctx.sessionId, {
+					messageId: resultUuid,
+					partId: `${resultUuid}-0`,
+					text,
+				}),
+			);
 		});
 	}
 
@@ -2120,28 +2242,7 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			for (const [index, tool] of ctx.inFlightTools) {
 				if (!tool.pendingStart) continue;
-				tool.pendingStart = false;
-				const taskMetadata = this.taskMetadataForToolUseId(ctx, tool.itemId);
-				const finalInput =
-					tool.toolName === "Agent" || tool.toolName === "Task"
-						? enrichTaskInput(tool.bufferedInput ?? tool.input, taskMetadata)
-						: (tool.bufferedInput ?? tool.input);
-				const normalizedInput = normalizeToolInput(tool.toolName, finalInput);
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent(
-						"tool.started",
-						ctx.sessionId,
-						{
-							messageId: this.currentAssistantMessageId,
-							partId: tool.itemId,
-							toolName: canonicalToolName(tool.toolName, normalizedInput),
-							callId: tool.itemId,
-							input: normalizedInput,
-						},
-						{ schemaVersion: 2 },
-					),
-				);
+				yield* this.pushBufferedToolStart(ctx, tool);
 				yield* this.push(
 					ctx,
 					makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
@@ -2184,10 +2285,7 @@ export class ClaudeEventTranslator {
 		// when its first canonical tool.started will be emitted in a later run.
 		if (messageId && !ctx.toolMessageIds?.has(partId))
 			(ctx.toolMessageIds ??= new Map()).set(partId, messageId);
-		const runId =
-			ctx.messageRunIds?.get(messageId) ??
-			ctx.currentRunId ??
-			ctx.acceptedOutputOwner?.runId;
+		const runId = ctx.messageRunIds?.get(messageId) ?? outputRunId(ctx);
 		if (runId && !ctx.toolRunIds?.has(partId))
 			(ctx.toolRunIds ??= new Map()).set(partId, runId);
 	}
@@ -2199,43 +2297,84 @@ export class ClaudeEventTranslator {
 		const sink = this.deps.getSink(ctx);
 		if (!sink) return Effect.void;
 		this.lastOutputAt.set(ctx, Date.now());
-		const messageId = isRecord(event.data)
-			? event.data["messageId"]
-			: undefined;
-		const partId = isRecord(event.data) ? event.data["partId"] : undefined;
-		const outputRunId = ctx.currentRunId ?? ctx.acceptedOutputOwner?.runId;
-		if (
-			event.type === "message.created" &&
-			typeof messageId === "string" &&
-			outputRunId
-		) {
-			(ctx.messageRunIds ??= new Map()).set(messageId, outputRunId);
-		}
-		if (
-			(event.type === "tool.started" ||
-				event.type === "tool.running" ||
-				event.type === "tool.completed") &&
-			typeof partId === "string"
-		) {
-			const ownerMessageId = ctx.toolMessageIds?.get(partId);
-			if (ownerMessageId && isRecord(event.data))
-				event = {
-					...event,
-					data: { ...event.data, messageId: ownerMessageId },
-				};
-		}
-		const runId =
-			event.runId ??
-			(event.type.startsWith("turn.")
-				? outputRunId
-				: event.type.startsWith("tool.") && typeof partId === "string"
-					? ctx.toolRunIds?.get(partId)
-					: typeof messageId === "string"
-						? ctx.messageRunIds?.get(messageId)
-						: outputRunId);
-		const write = sink.push(runId ? { ...event, runId } : event);
+		const write = sink.push(attributeEvent(ctx, event));
 		if (!this.bufferedWrites) return write;
 		this.bufferedWrites.push(write);
 		return Effect.void;
 	}
+}
+
+/** The run whose output is live: the current run's, or the one accepted for it. */
+function outputRunId(ctx: ClaudeSessionContext): string | undefined {
+	return ctx.currentRunId ?? ctx.acceptedOutputOwner?.runId;
+}
+
+type EventRefs = { readonly messageId?: string; readonly partId?: string };
+
+function eventRefs(event: ProviderRuntimeEvent): EventRefs {
+	if (!isRecord(event.data)) return {};
+	const { messageId, partId } = event.data;
+	return {
+		...(typeof messageId === "string" ? { messageId } : {}),
+		...(typeof partId === "string" ? { partId } : {}),
+	};
+}
+
+/** Stamp an event with its run, and a tool's progress with its launching message. */
+function attributeEvent(
+	ctx: ClaudeSessionContext,
+	event: ProviderRuntimeEvent,
+): ProviderRuntimeEvent {
+	const refs = eventRefs(event);
+	const liveRunId = outputRunId(ctx);
+	if (event.type === "message.created")
+		recordMessageRun(ctx, refs.messageId, liveRunId);
+	const owned = withLaunchingMessage(ctx, event, refs.partId);
+	const runId = owned.runId ?? impliedRunId(ctx, event.type, refs, liveRunId);
+	return runId ? { ...owned, runId } : owned;
+}
+
+function recordMessageRun(
+	ctx: ClaudeSessionContext,
+	messageId: string | undefined,
+	runId: string | undefined,
+): void {
+	if (messageId !== undefined && runId)
+		(ctx.messageRunIds ??= new Map()).set(messageId, runId);
+}
+
+/** A tool's lifecycle events name the message that launched it. */
+function withLaunchingMessage(
+	ctx: ClaudeSessionContext,
+	event: ProviderRuntimeEvent,
+	partId: string | undefined,
+): ProviderRuntimeEvent {
+	const ownerMessageId =
+		partId === undefined ? undefined : ctx.toolMessageIds?.get(partId);
+	if (!ownerMessageId) return event;
+	switch (event.type) {
+		case "tool.started":
+		case "tool.running":
+		case "tool.completed":
+			return isRecord(event.data)
+				? { ...event, data: { ...event.data, messageId: ownerMessageId } }
+				: event;
+		default:
+			return event;
+	}
+}
+
+/** An event without its own run takes its turn's, its tool's, or its message's. */
+function impliedRunId(
+	ctx: ClaudeSessionContext,
+	type: string,
+	refs: EventRefs,
+	liveRunId: string | undefined,
+): string | undefined {
+	if (type.startsWith("turn.")) return liveRunId;
+	if (type.startsWith("tool.") && refs.partId !== undefined)
+		return ctx.toolRunIds?.get(refs.partId);
+	if (refs.messageId !== undefined)
+		return ctx.messageRunIds?.get(refs.messageId);
+	return liveRunId;
 }

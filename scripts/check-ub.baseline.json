@@ -1396,28 +1396,6 @@
 		"src/lib/project-folders.ts": {
 			"lib.project-folders.checkFolders": 11
 		},
-		"src/lib/provider/claude/claude-event-translator.ts": {
-			"lib.provider.claude.claude-event-translator.classifyToolItemType": 16,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.flushPendingToolsMessage": 7,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockDelta": 19,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockStart": 16,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockStop": 11,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.observeGoal": 4,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.publishBackgroundTasks": 31,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.push": 25,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.pushTaskMetadata": 19,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.rememberToolOwner": 11,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateAssistantSnapshot": 38,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateMessage": 14,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateResult": 49,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateSystem": 52,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateUserToolResults": 38,
-			"lib.provider.claude.claude-event-translator.claudeTaskNotificationMetadata": 9,
-			"lib.provider.claude.claude-event-translator.claudeTaskUpdatedMetadata": 18,
-			"lib.provider.claude.claude-event-translator.enrichTaskInput": 10,
-			"lib.provider.claude.claude-event-translator.serializeToolResultContent": 10,
-			"lib.provider.claude.claude-event-translator.taskCompletionResult": 5
-		},
 		"src/lib/provider/claude/claude-fork-query.ts": {
 			"lib.provider.claude.claude-fork-query.makeClaudeForkQuery": 32
 		},
