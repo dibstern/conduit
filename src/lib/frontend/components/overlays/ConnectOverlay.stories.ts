@@ -53,7 +53,7 @@ export const Connecting: Story = {
 /**
  * The project failed to open — overlay shows the error text.
  */
-export const RelayError: Story = {
+export const ProjectError: Story = {
 	beforeEach: () => {
 		connectionState.projectStatus = "error";
 		connectionState.projectError =
@@ -64,7 +64,7 @@ export const RelayError: Story = {
 /**
  * The project is still opening — shows "Starting project..." status text.
  */
-export const RelayRegistering: Story = {
+export const ProjectStarting: Story = {
 	beforeEach: () => {
 		connectionState.projectStatus = "registering";
 	},

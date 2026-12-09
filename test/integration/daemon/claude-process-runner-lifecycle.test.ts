@@ -1664,7 +1664,6 @@ describe("built-dist Claude runner lifecycle", () => {
 				? /protocol.*mismatch.*999/i
 				: /predates run ownership.*build/i;
 		expect(JSON.stringify(harness.proof())).toMatch(failure);
-		expect(harness.logTail).not.toMatch(/Failed to create relay/);
 		const state = snapshot(harness, sessionId);
 		// CONTRACT 4.9 and 7.3: a refused runner's uncertain held send settles as
 		// delivery_indeterminate, never re-sent; the refusal is still proven above.

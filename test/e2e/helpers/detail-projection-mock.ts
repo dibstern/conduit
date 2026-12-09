@@ -252,8 +252,8 @@ function assistant(
 	);
 }
 
-/** Fold recorded legacy relay messages into the whole-row detail envelopes the UI now consumes. */
-export function projectLegacyRelayMessage(
+/** Fold recorded legacy WebSocket messages into the whole-row detail envelopes the UI now consumes. */
+export function projectLegacyMockMessage(
 	page: Page,
 	event: MockMessage,
 ): boolean {
@@ -302,7 +302,7 @@ export function projectLegacyRelayMessage(
 					"type" in child &&
 					typeof child.type === "string"
 				)
-					projectLegacyRelayMessage(page, { ...child, sessionId });
+					projectLegacyMockMessage(page, { ...child, sessionId });
 		if (listener) {
 			listeners.set(page, listener);
 			if (messages || Array.isArray(events))

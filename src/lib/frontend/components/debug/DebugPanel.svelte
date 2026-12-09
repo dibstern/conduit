@@ -352,7 +352,7 @@
 			<div class="flex gap-4 text-gray-400">
 				<span>attempts: {connectionState.attempts}</span>
 				{#if connectionState.projectStatus}
-					<span>relay: {connectionState.projectStatus}</span>
+					<span>project: {connectionState.projectStatus}</span>
 				{/if}
 			</div>
 			{#if connectionState.statusText}

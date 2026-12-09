@@ -731,7 +731,6 @@ syncBuiltinESMExports();`
 						? /predates run ownership/i
 						: /Retired surviving runner/;
 			expect(harness.logTail).toMatch(expectedReason);
-			expect(harness.logTail).not.toMatch(/Failed to create relay/);
 			expect(
 				(await restored.send(healthy, "healthy-after-retirement")).chunks.join(
 					"",

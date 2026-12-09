@@ -3,7 +3,7 @@
 
 import type { Page } from "@playwright/test";
 import type { MockMessage } from "../fixtures/mockup-state.js";
-import { projectLegacyRelayMessage } from "./detail-projection-mock.js";
+import { projectLegacyMockMessage } from "./detail-projection-mock.js";
 import {
 	ensureMockTranscriptRpc,
 	type MockCatalog,
@@ -255,7 +255,7 @@ export class WsMockControl {
 			msg.type === "mock_pending_input" ||
 			msg.type === "mock_pending_input_removed"
 		) {
-			projectLegacyRelayMessage(this.page, msg);
+			projectLegacyMockMessage(this.page, msg);
 			return;
 		}
 		if (
@@ -329,7 +329,7 @@ export class WsMockControl {
 						: 0) + 1,
 			}));
 		const normalized = normalizeMockDaemonMessage(msg, this.context);
-		if (projectLegacyRelayMessage(this.page, normalized)) return;
+		if (projectLegacyMockMessage(this.page, normalized)) return;
 		// Retired relay types without an RPC projection have no browser consumer.
 		return;
 	}

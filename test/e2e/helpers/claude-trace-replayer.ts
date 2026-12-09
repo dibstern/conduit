@@ -136,7 +136,7 @@ export interface ClaudeReplayPlan {
 }
 
 export interface ClaudeTraceReplayer {
-	/** Pass as `claudeSdk` to createRelayStack. */
+	/** Pass as `ProjectServicesConfig.claudeSdk`. */
 	readonly sdk: NonNullable<ProjectServicesConfig["claudeSdk"]> & {
 		readonly subagentSdk: ClaudeSubagentSdk;
 	};

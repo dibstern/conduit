@@ -98,7 +98,7 @@ const TestLayer = Layer.fresh(
 );
 
 /** Test layer with a failing project start. */
-const FailingRelayTestLayer = Layer.fresh(
+const FailingProjectServicesTestLayer = Layer.fresh(
 	Layer.mergeAll(
 		makeProjectRegistryLive(),
 		DaemonEventBusLive,
@@ -579,7 +579,7 @@ describe("ProjectRegistry Effect - openRegisteredProject", () => {
 			if (val._tag === "Error") {
 				expect(val.error).toBe("open-boom");
 			}
-		}).pipe(Effect.provide(FailingRelayTestLayer)),
+		}).pipe(Effect.provide(FailingProjectServicesTestLayer)),
 	);
 
 	it.effect("fails with ProjectNotFound for missing slug", () =>

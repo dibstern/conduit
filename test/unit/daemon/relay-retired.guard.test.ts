@@ -15,7 +15,7 @@ function sources(directory: string): string[] {
 	});
 }
 
-const relayConstruction = new Set([
+const retiredRelayNames = new Set([
 	// The relay, its layers, its stack and its startup.
 	"createProjectRelay",
 	"createProjectRelayLayers",
@@ -82,13 +82,13 @@ function names(text: string): string[] {
 	return hits;
 }
 
-const mentions = new RegExp([...relayConstruction].join("|"));
+const mentions = new RegExp([...retiredRelayNames].join("|"));
 
 // Only a file that mentions a name is parsed: parsing every file ran past the
 // test's timeout under the pre-commit hook's load.
-const constructions = (text: string) =>
+const retiredNamesIn = (text: string) =>
 	mentions.test(text)
-		? names(text).filter((name) => relayConstruction.has(name))
+		? names(text).filter((name) => retiredRelayNames.has(name))
 		: [];
 
 describe("the per-project relay stays deleted (82tn.16)", () => {
@@ -120,7 +120,7 @@ describe("the per-project relay stays deleted (82tn.16)", () => {
 		const files = [...sources("src/lib"), ...sources("test")];
 		expect(
 			files.flatMap((file) =>
-				constructions(readFileSync(file, "utf8")).map(
+				retiredNamesIn(readFileSync(file, "utf8")).map(
 					(name) => `${file}: ${name}`,
 				),
 			),
@@ -137,13 +137,13 @@ describe("the per-project relay stays deleted (82tn.16)", () => {
 		["const ws = yield* WebSocketHandlerTag", "WebSocketHandlerTag"],
 		["layer(relayOpenCodeInstances(x))", "relayOpenCodeInstances"],
 	])("finds %s in code", (text, hit) => {
-		expect(constructions(text)).toEqual([hit]);
+		expect(retiredNamesIn(text)).toEqual([hit]);
 	});
 
 	it.each([
 		"// createProjectRelay(config) WebSocketHandlerTag",
 		"const s = 'createRelayStack(options)';",
 	])("ignores comments and strings: %s", (text) => {
-		expect(constructions(text)).toEqual([]);
+		expect(retiredNamesIn(text)).toEqual([]);
 	});
 });
