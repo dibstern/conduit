@@ -20,8 +20,12 @@
 	// The widest row (stops with counts, Q&A, override dot, ⋯, $0.1234, ctx 32%) first fits at
 	// 709px on macOS and 708px on Linux; NarrowCardMenu pins this. Real cards top out at 712px.
 	const TABS_MIN_WIDTH = 710;
+	// The Tasks tab with a two-digit badge adds 88px; NarrowCardMenuWithTasks pins it. A row of one
+	// stop stays well under TABS_MIN_WIDTH with it.
+	const TASKS_TAB_WIDTH = 88;
 	let width = $state(0);
-	const layout = $derived<"tabs" | "menu">((sessionViewState.compact || (width > 0 && width < TABS_MIN_WIDTH)) && (panel.stops.length > 1 || panel.hasHandBacks || panel.hasTasks) ? "menu" : "tabs");
+	const minWidth = $derived(TABS_MIN_WIDTH + (panel.hasTasks && panel.stops.length > 1 ? TASKS_TAB_WIDTH : 0));
+	const layout = $derived<"tabs" | "menu">((sessionViewState.compact || (width > 0 && width < minWidth)) &&(panel.stops.length > 1 || panel.hasHandBacks || panel.hasTasks) ? "menu" : "tabs");
 	const active = $derived.by(() => {
 		const view = panel.view;
 		switch (view.kind) {

@@ -307,3 +307,38 @@ export const NarrowCardMenu: Story = {
 		await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
 	},
 };
+
+/** With Tasks, the widest row needs the Tasks tab's width too before it leaves the Show menu. */
+export const NarrowCardMenuWithTasks: Story = {
+	args: {
+		...NarrowCardMenu.args,
+		running: 12,
+		panel: {
+			...panel({ kind: "open", view: { kind: "show", stop: "balanced" } }),
+			hasHandBacks: true,
+			hasTasks: true,
+		},
+	},
+	beforeEach: () => {
+		sessionViewState.compact = false;
+	},
+	play: async ({ canvasElement }) => {
+		canvasElement.style.width = "798px";
+		await document.fonts.ready;
+		const canvas = within(canvasElement);
+		const bar = canvas.getByTestId("turn-show-bar");
+		await waitFor(() => expect(bar).toHaveAttribute("data-layout", "tabs"));
+		const tabs = canvas.getByRole("tablist", { name: "Show" });
+		const cost = canvas.getByText("$0.1234").closest(".turn-meta");
+		if (!cost) throw new Error("Missing settled bill");
+		await expect(tabs.scrollWidth).toBeLessThanOrEqual(tabs.clientWidth);
+		await expect(
+			Math.abs(
+				cost.getBoundingClientRect().top - tabs.getBoundingClientRect().top,
+			),
+		).toBeLessThanOrEqual(4);
+		canvasElement.style.width = "797px";
+		await waitFor(() => expect(bar).toHaveAttribute("data-layout", "menu"));
+		await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+	},
+};

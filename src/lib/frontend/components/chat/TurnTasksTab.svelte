@@ -70,7 +70,7 @@
 								<Button variant="ghost" size="content" tone="inherit" icon="arrow-right" iconSize={12} iconOnly touchTarget class="size-[22px] rounded-full bg-accent/14 text-accent" data-testid="turn-task-open" ariaLabel="Open {task.title}, {kindText(task)}, {status}" onclick={() => openTask({ id: task.id, sessionId: childSessionId, description: task.title }, task.stepRef)} />
 							{/if}
 							{#if canStop && task.state.kind === "running"}
-								<Button variant="ghost" size="content" tone="inherit" icon="square" iconSize={9} iconOnly touchTarget loading={stopping} class="size-[22px] rounded-full bg-chip text-status-red" data-testid="turn-task-stop" ariaLabel="{stopping ? 'Stopping' : 'Stop'} {task.title}" onclick={() => { void stopBackgroundTasks(sessionId ?? null, task.id); }} />
+								<Button variant="ghost" size="content" tone="inherit" icon="square" iconSize={9} iconOnly touchTarget loading={stopping} class="size-[22px] rounded-full bg-chip text-status-red" data-testid="turn-task-stop" ariaLabel={stopping ? `Stopping ${task.title}, ${kindText(task)}` : `Stop ${task.title}, ${kindText(task)}, ${status}`} onclick={() => { void stopBackgroundTasks(sessionId ?? null, task.id); }} />
 							{/if}
 						</span>
 					</li>
@@ -85,10 +85,14 @@
 		{#if finished}
 			<ul class="m-0 list-none p-0">
 				{#each tasks.finished as task (task.id)}
-					<li data-testid="turn-task" data-state={task.state.kind} class="grid min-h-[30px] grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-[10px] px-[10px] text-text-secondary">
+					<li data-testid="turn-task" data-state={task.state.kind} class="grid min-h-[30px] grid-cols-[16px_minmax(0,1fr)_auto_22px] items-center gap-[10px] px-[10px] text-text-secondary">
 						<span class={task.state.kind === "finished" ? OUTCOME_TONE[task.state.outcome] : "text-text-dimmer"}><Icon name={GROUPS[task.kind.group].icon.icon} size={12} /></span>
 						<span class="truncate">{task.title}</span>
 						<span data-testid="turn-task-time" class="font-mono text-[11px] text-text-dimmer">{launchMeta(task, clock.now)}</span>
+						{#if task.childSessionId}
+							{@const childSessionId = task.childSessionId}
+							<Button variant="ghost" size="content" tone="inherit" icon="arrow-right" iconSize={12} iconOnly touchTarget class="size-[22px] rounded-full bg-accent/14 text-accent" data-testid="turn-task-open" ariaLabel="Open {task.title}, {kindText(task)}, {launchStatus(task.state)}" onclick={() => openTask({ id: task.id, sessionId: childSessionId, description: task.title }, task.stepRef)} />
+						{/if}
 					</li>
 				{/each}
 			</ul>

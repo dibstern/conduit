@@ -490,15 +490,14 @@ test("Stop on a Tasks row stops the agent's subtree; the row leaves only once th
 				.click();
 		}
 		await row
-			.getByRole("button", { name: `Stop ${agent.description}`, exact: true })
+			.getByRole("button", { name: `Stop ${agent.description},` })
 			.click();
 		await expect
 			.poll(() => requestedIds(harness).sort())
 			.toEqual([agent.task_id, nested.task_id].sort());
 		await expect(
 			row.getByRole("button", {
-				name: `Stopping ${agent.description}`,
-				exact: true,
+				name: `Stopping ${agent.description},`,
 			}),
 		).toBeVisible();
 		// The nested shell has no Tasks row; the pull-down shows it stopping.

@@ -858,3 +858,46 @@ export const RunningTasksLight: Story = {
 	...RunningTasks,
 	globals: { theme: "light" },
 };
+
+const finishedTask = {
+	...skilled,
+	segments: skilled.segments.map((segment) => ({
+		...segment,
+		activity: segment.activity.map((part) =>
+			part.type === "tool" && part.name === "Task"
+				? {
+						...part,
+						metadata: {
+							providerTaskId: "story-agent",
+							sessionId: "story-child",
+							backgrounded: true,
+							outcome: "completed",
+						},
+					}
+				: part,
+		),
+	})),
+};
+
+/** A finished subagent still opens its child session from Finished. */
+export const FinishedTaskOpens: Story = {
+	args: {
+		turn: finishedTask,
+		segment: finishedTask.segments[0] ?? EMPTY_SEGMENT,
+		final: true,
+		tasks: turnTasks(finishedTask, {
+			live: [],
+			settling: new Set(),
+			stale: [],
+		}),
+	},
+	play: async ({ canvasElement }) => {
+		await expandTurn(canvasElement);
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		await userEvent.click(canvas.getByTestId("turn-tasks-finished"));
+		await expect(
+			canvas.getByRole("button", { name: /^Open .+, done$/ }),
+		).toBeVisible();
+	},
+};
