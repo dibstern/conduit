@@ -14,6 +14,7 @@ import * as Failure from "../../../effect/failure-classification.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { ledgerAlarmWakes } from "../../../persistence/effect/run-ledger-arm.js";
+import { dueLedgerAlarms } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 
 export const makeRunLedgerSchedulerLive = (
@@ -35,21 +36,7 @@ export const makeRunLedgerSchedulerLive = (
 			const firedKey = (row: { alarm_at: number; entry_seq: number | null }) =>
 				`${row.alarm_at}:${row.entry_seq ?? 0}`;
 			const alarms = (dueBy: number) =>
-				Effect.flatMap(
-					projects,
-					(ids) => sql<{
-						session_id: string;
-						alarm_at: number;
-						entry_seq: number | null;
-						provider: string;
-					}>`
-				SELECT l.session_id, l.alarm_at, s.provider, (SELECT MAX(entry_seq)
-					FROM run_ledger_entries r WHERE r.session_id = l.session_id) AS entry_seq
-				FROM run_ledger_sessions l JOIN sessions s ON s.id = l.session_id
-				WHERE l.alarm_at <= ${dueBy}
-					AND s.project_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
-				ORDER BY l.alarm_at, l.session_id`,
-				).pipe(
+				Effect.flatMap(projects, (ids) => dueLedgerAlarms(ids, dueBy)).pipe(
 					Effect.map((rows) =>
 						rows.filter((row) => fired.get(row.session_id) !== firedKey(row)),
 					),

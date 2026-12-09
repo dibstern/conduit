@@ -1,11 +1,10 @@
 /**
  * The Run Ledger's arm (CONTRACT.md 3.1, 3.9, 3.12, D58): one projector in main's write. It folds
- * each event it reads into its session's ledger through the pure decider, records the decision's
- * entries, keeps the per-session row, and inserts the three effects decide issues (probe,
+ * each event it reads into its session's ledger through the pure decider, commits the decision
+ * through the store (run-ledger-store.ts), and inserts the three effects decide issues (probe,
  * stop_task, cancel_request) keyed by the partial unique index, never while replaying. It owns no
  * transaction, fiber or event append: the write that projects the event commits the fold.
  */
-import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
@@ -22,9 +21,6 @@ import {
 	decide,
 	endSessionStep,
 	fenceHolds,
-	initialSessionLedgerState,
-	type LedgerEvent,
-	replay,
 	type SessionLedgerState,
 	viewLedger,
 } from "../../provider/run-ledger/run-ledger-decider.js";
@@ -38,7 +34,6 @@ import type {
 	TaskKey,
 } from "../../provider/run-ledger/run-ledger-model.js";
 import { sendToken } from "../../provider/runner/runner-protocol.js";
-import { harnessForModelProvider } from "../../provider/turn-settings.js";
 import { backgroundTaskText } from "../../shared-types.js";
 import { canonicalEvent, type StoredEvent } from "../events.js";
 import { joinHeadWhileIdle, sealHistoryNode } from "./history-graph.js";
@@ -53,6 +48,11 @@ import {
 	runTerminalStatus,
 	stampMessage,
 } from "./projectors-effect.js";
+import {
+	commitLedger,
+	createLedgerSession,
+	loadLedger,
+} from "./run-ledger-store.js";
 import { endToolCalls } from "./tool-call-end.js";
 
 /**
@@ -200,127 +200,6 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
 						: { tag: "permanent" as const, code: row.error_code ?? row.status },
 		},
 		{ provider: row.provider_id, createdAt: row.updated_at },
-	);
-
-/** The per-session row (3.12): Quiescent, or Open with its earliest alarm. */
-export interface LedgerRow {
-	readonly state: "Quiescent" | "Open";
-	readonly alarmAt: number | null;
-}
-
-/** 3.12 Load: a Run not Ended, an unsettled send, a pending interaction or native command, a
- * future alarm, or background tasks live or unknown. */
-export const ledgerRow = (
-	view: LedgerView,
-	alarmAt: number | undefined,
-): LedgerRow =>
-	view.active !== undefined ||
-	view.anythingMayAct ||
-	alarmAt !== undefined ||
-	view.tasks.tag !== "none" ||
-	view.interactions.some(
-		(interaction) =>
-			interaction.tag === "Pending" || interaction.delivery !== "settled",
-	) ||
-	view.nativeCommands.some(
-		(command) =>
-			command.tag === "Sent" ||
-			command.tag === "Started" ||
-			command.tag === "Queued",
-	)
-		? { state: "Open", alarmAt: alarmAt ?? null }
-		: { state: "Quiescent", alarmAt: null };
-
-interface Ledger {
-	readonly provider: ProviderKind;
-	readonly state: SessionLedgerState;
-	readonly entrySeq: number;
-	readonly stamp: string | null;
-	readonly eventSequence: number;
-	readonly row: LedgerRow | undefined;
-}
-
-/**
- * Each session's last fold, so a load replays only the entries stored since.
- */
-const folds = new WeakMap<
-	SqlClient.SqlClient,
-	Map<string, Omit<Ledger, "row">>
->();
-
-/** Rebuild one session's ledger from its entries (3.12, LI4); undefined with no session row. */
-export const loadLedger = (
-	sessionId: string,
-): Effect.Effect<Ledger | undefined, SqlError, SqlClient.SqlClient> =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const [row] = yield* sql<{
-			provider: string;
-			state: LedgerRow["state"];
-			alarm_at: number | null;
-		}>`SELECT provider, state, alarm_at FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
-		const [session] = row
-			? [{ provider: row.provider, model_provider: null }]
-			: yield* sql<{
-					provider: string;
-					model_provider: string | null;
-				}>`SELECT provider, model_provider FROM sessions WHERE id = ${sessionId}`;
-		if (!session) return undefined;
-		// 3.12: the ledger's provider is the instance's driver kind. A named instance's id
-		// ("work-oc") names none, so its session's model pick names it: creation holds a pick's
-		// harness to the instance's driver. With neither, Claude's (gap, reported).
-		const provider = isKnownDriverKind(session.provider)
-			? session.provider
-			: session.model_provider
-				? harnessForModelProvider(session.model_provider)
-				: "claude";
-		const entriesFrom = (entrySeq: number) =>
-			sql<{
-				entry_seq: number;
-				event_sequence: number;
-				stamp: string;
-				entry_json: string;
-			}>`SELECT entry_seq, event_sequence, stamp, entry_json FROM run_ledger_entries
-				WHERE session_id = ${sessionId} AND entry_seq >= ${entrySeq} ORDER BY entry_seq`;
-		let sessions = folds.get(sql);
-		if (!sessions) folds.set(sql, (sessions = new Map()));
-		const cached = sessions.get(sessionId);
-		const tail =
-			cached?.provider === provider ? yield* entriesFrom(cached.entrySeq) : [];
-		// The fold extends only while its last entry is still stored: a rolled-back write drops it.
-		const base =
-			cached?.provider === provider &&
-			(cached.stamp === null ||
-				(tail[0]?.entry_seq === cached.entrySeq &&
-					tail[0].stamp === cached.stamp))
-				? cached
-				: undefined;
-		const entries = base
-			? tail.filter((entry) => entry.entry_seq > base.entrySeq)
-			: yield* entriesFrom(0);
-		const last = entries.at(-1);
-		const fold = {
-			provider,
-			// Entries are the decider's own plain-JSON facts; the boundary casts them back.
-			state: replay(
-				base?.state ?? initialSessionLedgerState(sessionId, provider),
-				entries.map((entry) => JSON.parse(entry.entry_json) as LedgerEvent),
-			),
-			entrySeq: last?.entry_seq ?? base?.entrySeq ?? 0,
-			stamp: last?.stamp ?? base?.stamp ?? null,
-			eventSequence: last?.event_sequence ?? base?.eventSequence ?? 0,
-		};
-		sessions.set(sessionId, fold);
-		return {
-			...fold,
-			row: row ? { state: row.state, alarmAt: row.alarm_at } : undefined,
-		};
-	});
-
-/** One session's view, rebuilt from its entries. */
-export const loadLedgerView = (sessionId: string) =>
-	loadLedger(sessionId).pipe(
-		Effect.map((ledger) => ledger && viewLedger(ledger.state)),
 	);
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
@@ -874,31 +753,10 @@ const untouched: ProjectionTouch = {
 export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 	readonly handles: typeof HANDLES;
 } {
-	// A cache only: each touch checks its last entry against the store, so a rolled-back write
-	// or another writer's commit is reloaded, never read stale (3.12).
-	const cache = new Map<string, Ledger>();
 	// 8.1: the reader's copy lives in memory, so each session's view is handed over on its first
 	// touch in this process, not only when it moves; a restart then shows the tasks it knew.
 	const handedOver = new Set<string>();
 	let warmed = false;
-	const current = (sessionId: string) =>
-		Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
-			const [last] = yield* sql<{ entry_seq: number; stamp: string }>`
-				SELECT entry_seq, stamp FROM run_ledger_entries WHERE session_id = ${sessionId}
-				ORDER BY entry_seq DESC LIMIT 1`;
-			const cached = cache.get(sessionId);
-			if (
-				cached &&
-				cached.entrySeq === (last?.entry_seq ?? 0) &&
-				cached.stamp === (last?.stamp ?? null)
-			)
-				return cached;
-			const loaded = yield* loadLedger(sessionId);
-			if (loaded) cache.set(sessionId, loaded);
-			else cache.delete(sessionId);
-			return loaded;
-		});
 	return {
 		name: "run-ledger",
 		handles: HANDLES,
@@ -951,7 +809,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					for (const { session_id } of yield* sql<{
 						session_id: string;
 					}>`SELECT session_id FROM run_ledger_sessions WHERE state = 'Open'`) {
-						const warm = yield* current(session_id);
+						const warm = yield* loadLedger(session_id);
 						// 8.1: the reader learns a restarted session's open work now, not at its next event.
 						if (warm && session_id !== event.sessionId) {
 							const view = viewLedger(warm.state);
@@ -967,12 +825,10 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				// no first load infers it (gap: the contract names no time for it, reported).
 				if (event.type === "session.created") {
 					if (isKnownDriverKind(event.data.driver))
-						yield* sql`INSERT INTO run_ledger_sessions (session_id, provider, state, alarm_at)
-							VALUES (${event.sessionId}, ${event.data.driver}, 'Quiescent', NULL)
-							ON CONFLICT (session_id) DO NOTHING`;
+						yield* createLedgerSession(event.sessionId, event.data.driver);
 					return untouched;
 				}
-				const ledger = yield* current(event.sessionId);
+				const ledger = yield* loadLedger(event.sessionId);
 				if (!ledger || event.sequence <= ledger.eventSequence) return untouched;
 				const command = yield* commandFor(event, ledger.provider, ledger.state);
 				if (!command) return untouched;
@@ -998,31 +854,16 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					}
 					return untouched;
 				}
-				const stamp = randomUUID();
-				for (const [index, entry] of decision.events.entries())
-					yield* sql`INSERT INTO run_ledger_entries
-						(session_id, entry_seq, event_sequence, stamp, entry_json)
-						VALUES (${event.sessionId}, ${ledger.entrySeq + index + 1}, ${event.sequence},
-							${stamp}, ${JSON.stringify(entry)})`;
-				const state = replay(ledger.state, decision.events);
-				const row = ledgerRow(viewLedger(state), decision.alarmAt);
-				// A15: the row is written only when its value changes.
-				if (
-					row.state !== ledger.row?.state ||
-					row.alarmAt !== ledger.row.alarmAt
-				)
-					yield* sql`INSERT INTO run_ledger_sessions (session_id, provider, state, alarm_at)
-						VALUES (${event.sessionId}, ${ledger.provider}, ${row.state}, ${row.alarmAt})
-						ON CONFLICT (session_id) DO UPDATE SET state = excluded.state,
-							alarm_at = excluded.alarm_at`;
-				if (row.alarmAt !== (ledger.row?.alarmAt ?? null))
-					wakeAfterCommit(sql, alarmWakeKey, ledgerAlarmWakes);
-				const view = viewLedger(state);
 				const before = viewLedger(ledger.state);
-				// 82tn.45: the active Run main's tool projector stamps a new tool row with.
-				if (view.active?.runId !== before.active?.runId)
-					yield* sql`UPDATE run_ledger_sessions SET active_run_id = ${view.active?.runId ?? null}
-						WHERE session_id = ${event.sessionId}`;
+				const { ledger: next, view } = yield* commitLedger(
+					event.sessionId,
+					ledger,
+					decision,
+					event.sequence,
+				);
+				const { state } = next;
+				if ((next.row?.alarmAt ?? null) !== (ledger.row?.alarmAt ?? null))
+					wakeAfterCommit(sql, alarmWakeKey, ledgerAlarmWakes);
 				if (
 					JSON.stringify(view.nativeCommands) !==
 					JSON.stringify(before.nativeCommands)
@@ -1153,14 +994,6 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					);
 				else if (activityOf(view) !== activityOf(before))
 					handOver(event.sessionId, view, undefined);
-				cache.set(event.sessionId, {
-					provider: ledger.provider,
-					state,
-					entrySeq: ledger.entrySeq + decision.events.length,
-					stamp,
-					eventSequence: event.sequence,
-					row,
-				});
 				// 3.1: during replay nothing is issued; the fold alone is rebuilt.
 				if (!ctx.replaying) {
 					let inserted = false;

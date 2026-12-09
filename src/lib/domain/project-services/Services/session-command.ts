@@ -42,7 +42,7 @@ import {
 	ProviderStateEffectTag,
 } from "../../../persistence/effect/provider-state-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
 import { readSessionWorktreeOwnershipSnapshot } from "../../../persistence/effect/session-worktree-ownership.js";
 import {

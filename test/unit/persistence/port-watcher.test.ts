@@ -93,10 +93,8 @@ import {
 	makePersistenceEffectLayer,
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
-import {
-	ledgerTasksWakes,
-	loadLedgerView,
-} from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { ledgerTasksWakes } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 

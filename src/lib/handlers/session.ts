@@ -38,7 +38,7 @@ import * as Failure from "../effect/failure-classification.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
 import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
-import { loadLedger } from "../persistence/effect/run-ledger-arm.js";
+import { loadLedger } from "../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../persistence/events.js";
 import { messageRowsToHistory } from "../persistence/session-history-adapter.js";
 import { closeConfirm } from "../provider/run-ledger/run-ledger-decider.js";

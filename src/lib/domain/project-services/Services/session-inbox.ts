@@ -47,7 +47,7 @@ import { EventStoreEffectTag } from "../../../persistence/effect/event-store-eff
 import { readOwedRealignment } from "../../../persistence/effect/head-realignment.js";
 import { requeueFailedSteers } from "../../../persistence/effect/input-requeue-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
-import { loadLedger } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
 import {
 	canonicalEvent,
 	type EventPayloadMap,

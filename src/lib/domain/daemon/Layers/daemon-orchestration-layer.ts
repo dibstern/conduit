@@ -28,7 +28,7 @@ import {
 	makeReadQueryEffect,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent, EventId } from "../../../persistence/events.js";
 import { loadClaudeSdkTestModule } from "../../../provider/claude/claude-sdk-module.js";
 import { ProviderInstanceFailure } from "../../../provider/errors.js";

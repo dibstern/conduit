@@ -19,7 +19,7 @@ import {
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
-import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,

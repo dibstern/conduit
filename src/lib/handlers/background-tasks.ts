@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { SessionInboxTag } from "../domain/project-services/Services/session-inbox.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
-import { loadLedger } from "../persistence/effect/run-ledger-arm.js";
+import { loadLedger } from "../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../persistence/events.js";
 import {
 	stopTaskKeys,

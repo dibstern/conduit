@@ -57,10 +57,8 @@ import {
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { makeRetireReplacedProcessPrompts } from "../../../src/lib/persistence/effect/retire-pending-prompts.js";
-import {
-	loadLedgerView,
-	makeRunLedgerArm,
-} from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { makeRunLedgerArm } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,

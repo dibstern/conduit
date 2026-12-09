@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { AttachmentRefSchema } from "../../contracts/attachment-ref.js";
 import { inputPlacement } from "../../provider/run-ledger/run-ledger-decider.js";
 import { type CanonicalEvent, canonicalEvent } from "../events.js";
-import { loadLedger } from "./run-ledger-arm.js";
+import { loadLedger } from "./run-ledger-store.js";
 
 /**
  * Requeue unplaced handoffs after failure or confirmed loss of a removed runner. The ledger view

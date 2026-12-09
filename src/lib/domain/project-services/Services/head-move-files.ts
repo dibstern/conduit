@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { FilesRefused } from "../../../contracts/limit-recovery.js";
 import { pathToRoot } from "../../../persistence/effect/history-graph.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import {
 	FolderRestoreRefused,
 	FolderTimeline,

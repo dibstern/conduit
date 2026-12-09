@@ -8,7 +8,7 @@ import {
 	EventStoreEffectTag,
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import type { SessionFolderGit } from "../../../shared-types.js";
 import {
 	AlertsTag,

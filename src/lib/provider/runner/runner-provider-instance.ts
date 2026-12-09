@@ -38,7 +38,7 @@ import {
 } from "../../persistence/effect/claude-event-persist-effect.js";
 import { guardCurrentWrite } from "../../persistence/effect/commit-and-signal.js";
 import type { makeRetireReplacedProcessPrompts } from "../../persistence/effect/retire-pending-prompts.js";
-import { loadLedgerView } from "../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../persistence/effect/run-ledger-store.js";
 import type { SessionPermissionMode } from "../../shared-types.js";
 import {
 	nativeCommandUnsupported,

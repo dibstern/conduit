@@ -19,7 +19,7 @@ import type { EventPayloadMap } from "../../../contracts/stored-event.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 import type {
 	ServerKey,

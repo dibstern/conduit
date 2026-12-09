@@ -22,11 +22,8 @@ import type {
 	ProjectionRunnerEffectTag,
 	ProjectionRunnerError,
 } from "../../../persistence/effect/projection-runner-effect.js";
-import {
-	type EndedOutboxRow,
-	endedRowOutcome,
-	loadLedger,
-} from "../../../persistence/effect/run-ledger-arm.js";
+import { type EndedOutboxRow, endedRowOutcome } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
 import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
 import {
 	type CanonicalEvent,

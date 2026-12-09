@@ -16,7 +16,7 @@ import {
 import { ProjectionRunnerEffectTag } from "../../persistence/effect/projection-runner-effect.js";
 import { runTerminalStatus } from "../../persistence/effect/projectors-effect.js";
 import { makeProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
-import { loadLedger } from "../../persistence/effect/run-ledger-arm.js";
+import { loadLedger } from "../../persistence/effect/run-ledger-store.js";
 import { isRecord } from "../../utils.js";
 import {
 	ClaudeConfigDirSchema,

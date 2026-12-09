@@ -28,7 +28,7 @@ import { EventStoreEffectTag } from "../../../persistence/effect/event-store-eff
 import type { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import type { ProviderStateEffectTag } from "../../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
-import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import type { CanonicalEvent } from "../../../persistence/events.js";
 import { ProviderInstanceFailure } from "../../../provider/errors.js";
 import { settleSessionRuns } from "../../../provider/session-run-settlement.js";

@@ -28,7 +28,7 @@ import type {
 import type { UnboundEventStoreEffect } from "../../persistence/effect/event-store-effect.js";
 import { PersistenceStore } from "../../persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../persistence/effect/migrations.js";
-import { loadLedgerView } from "../../persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../persistence/effect/run-ledger-store.js";
 import {
 	canonicalEvent,
 	type EventPayloadMap,

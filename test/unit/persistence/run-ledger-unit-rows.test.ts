@@ -43,7 +43,7 @@ import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-
 import { requeueFailedSteers } from "../../../src/lib/persistence/effect/input-requeue-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
-import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,
