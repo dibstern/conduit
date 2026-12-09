@@ -4,6 +4,7 @@ import { addProjectDialogHandlers } from "./steps/addProjectDialog.js";
 import { askContextHandlers } from "./steps/askContext.js";
 import { assistantDiagramsHandlers } from "./steps/assistantDiagrams.js";
 import { backgroundTasksHandlers } from "./steps/backgroundTasks.js";
+import { browserViewHandlers } from "./steps/browserView.js";
 import { claudeSettingsHandlers } from "./steps/claudeSettings.js";
 import { codexAsyncQuestionHandlers } from "./steps/codexAsyncQuestion.js";
 import { composerHandlers } from "./steps/composer.js";
@@ -140,6 +141,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...forkIntoProjectHandlers,
 	...rightPaneHandlers,
 	...serversHandlers,
+	...browserViewHandlers,
 	...sessionDiffHandlers,
 	...toolDiffHandlers,
 	...reviewCommentHandlers,
