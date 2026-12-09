@@ -53,6 +53,11 @@ Each project storage directory retains its main folder in `project.json`, so re-
 
 `SessionDirectory` exposes only `projectOf(sessionId)`. The daemon queries `sessions.project_id` in the shared store at lookup time and returns an owner only while that project is registered. Session IDs are primary keys, so each stored session has one owner.
 
+Session counts live only in the daemon store. `DaemonHandle.getSessionCounts`
+reads every project's count with one grouped query; daemon status and
+`/api/projects` use it for opened and unopened projects alike, counting
+registered projects only. `daemon.json` holds no session counts.
+
 Read-model subscribers detect dropped advance publications after a bus overflow.
 Catch-up sources read a shared window through the newest queued advance, including
 unrouted advances, and send row deltas plus durable tombstones. They replace the

@@ -153,7 +153,6 @@ describe("makeDaemonLive wiring", () => {
 					keepAwake: true,
 					keepAwakeCommand: "printf",
 					keepAwakeArgs: ["awake"],
-					persistedSessionCounts: new Map([["persisted", 3]]),
 				}),
 			} satisfies DaemonLiveOptions;
 
@@ -167,7 +166,6 @@ describe("makeDaemonLive wiring", () => {
 				expect(config.keepAwake).toBe(true);
 				expect(config.keepAwakeCommand).toBe("printf");
 				expect(config.keepAwakeArgs).toEqual(["awake"]);
-				expect(config.persistedSessionCounts.get("persisted")).toBe(3);
 			}).pipe(Effect.provide(makeDaemonLayer(options)));
 		},
 	);
@@ -399,7 +397,7 @@ describe("makeDaemonLive wiring", () => {
 				const raw = readFileSync(join(configDir, "daemon.json"), "utf-8");
 				return JSON.parse(raw) as {
 					port: number;
-					projects: Array<{ slug: string; sessionCount?: number }>;
+					projects: Array<{ slug: string }>;
 					instances: Array<{ id: string; url?: string }>;
 				};
 			}).pipe(Effect.provide(makeDaemonLayer(options)));
@@ -458,7 +456,7 @@ describe("makeDaemonLive wiring", () => {
 					yield* configPersistence.flush;
 					const raw = readFileSync(join(configDir, "daemon.json"), "utf-8");
 					return JSON.parse(raw) as {
-						projects: Array<{ slug: string; sessionCount?: number }>;
+						projects: Array<{ slug: string }>;
 						instances: Array<{ id: string; url?: string }>;
 					};
 				}).pipe(Effect.provide(makeDaemonLayer(options)));
@@ -537,7 +535,6 @@ describe("makeDaemonLive wiring", () => {
 						host: "127.0.0.1",
 						tlsEnabled: false,
 						hostExplicit: false,
-						persistedSessionCounts: new Map([["persisted-alpha", 7]]),
 					}),
 				} satisfies DaemonLiveOptions;
 
@@ -549,7 +546,7 @@ describe("makeDaemonLive wiring", () => {
 					yield* configPersistence.flush;
 					const raw = readFileSync(configPath, "utf-8");
 					return JSON.parse(raw) as {
-						projects: Array<{ slug: string; sessionCount?: number }>;
+						projects: Array<{ slug: string }>;
 						instances: Array<{ id: string; url?: string }>;
 					};
 				}).pipe(Effect.provide(makeDaemonLayer(options)));
@@ -557,9 +554,9 @@ describe("makeDaemonLive wiring", () => {
 				expect(persisted.projects).toEqual([
 					expect.objectContaining({
 						slug: "persisted-alpha",
-						sessionCount: 7,
 					}),
 				]);
+				expect(persisted.projects[0]).not.toHaveProperty("sessionCount");
 				expect(persisted.instances).toEqual([
 					expect.objectContaining({
 						id: "remote-1",

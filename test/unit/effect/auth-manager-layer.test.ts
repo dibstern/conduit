@@ -24,7 +24,6 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 		shuttingDown: false,
 		startTime: Date.now(),
 		hostExplicit: false,
-		persistedSessionCounts: new Map(),
 	};
 
 	const noPin: DaemonRuntimeConfig = { ...withPin, pinHash: null };
@@ -138,7 +137,6 @@ describe("AuthManager concurrent pinHash safety", () => {
 		shuttingDown: false,
 		startTime: Date.now(),
 		hostExplicit: false,
-		persistedSessionCounts: new Map(),
 	};
 
 	it.effect(

@@ -9,10 +9,10 @@ import {
 import type { DaemonLifecycleContext } from "../../../daemon/daemon-lifecycle.js";
 import type { DaemonStatus } from "../../../daemon/daemon-types.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
+import { getProjectSessionCounts } from "../../../persistence/effect/project-session-counts.js";
 import type { FolderIssue } from "../../../project-folders.js";
 import type { RunnerProcessError } from "../../../provider/runner/runner-retirement.js";
 import type { OpenCodeInstance, StoredProject } from "../../../types.js";
-import { ProjectStatusSnapshotTag } from "../../project-services/Services/project-status-snapshot.js";
 import { SSEStreamTag } from "../../project-services/Services/sse-stream-service.js";
 import { KeepAwakeTag } from "../Layers/keep-awake-layer.js";
 import { AccountDirectory } from "./account-directory.js";
@@ -56,6 +56,7 @@ export interface EffectDaemonHandle {
 		slug: string,
 	) => Effect.Effect<void, ProjectNotFound | RunnerProcessError | WsRpcError>;
 	readonly getStatus: () => Effect.Effect<DaemonStatus>;
+	readonly getSessionCounts: () => Effect.Effect<ReadonlyMap<string, number>>;
 	readonly getProjects: () => Effect.Effect<ReadonlyArray<StoredProject>>;
 	readonly getInstances: () => Effect.Effect<ReadonlyArray<OpenCodeInstance>>;
 }
@@ -178,10 +179,25 @@ export const DaemonHandleLive: Layer.Layer<
 				Effect.withSpan("daemonHandle.getInstances"),
 			);
 
+		const getSessionCounts = () =>
+			getProjectSessionCounts.pipe(
+				Effect.provide(store),
+				Effect.catch((error) =>
+					Effect.logWarning(
+						"Failed to read project session counts",
+						error,
+					).pipe(
+						Effect.annotateLogs("operation", "daemonHandle.getSessionCounts"),
+						Effect.as(new Map<string, number>()),
+					),
+				),
+			);
+
 		const getStatus = () =>
 			Effect.gen(function* () {
 				const config = yield* Ref.get(configRef);
 				const state = yield* Ref.get(projectRef);
+				const counts = yield* getSessionCounts();
 				const tsIP = getTailscaleIP();
 				const lanIP = getAllIPs().find((ip) => !ip.startsWith("100.")) ?? null;
 				let sessionCount = 0;
@@ -189,16 +205,10 @@ export const DaemonHandleLive: Layer.Layer<
 
 				for (const [slug, entry] of HashMap.entries(state)) {
 					if (slug === SCRATCH_PROJECT_SLUG) continue;
-					// An unopened project reads its persisted count and stays closed.
 					const opened = Option.getOrUndefined(
 						yield* projectServices.opened(slug),
 					);
-					sessionCount +=
-						(opened &&
-							Context.get(opened, ProjectStatusSnapshotTag).getSnapshot()
-								.sessionCount) ??
-						config.persistedSessionCounts.get(slug) ??
-						0;
+					sessionCount += counts.get(slug) ?? 0;
 					projects.push({
 						slug,
 						folders: entry.project.folders,
@@ -240,6 +250,7 @@ export const DaemonHandleLive: Layer.Layer<
 			saveProject,
 			removeProject,
 			getStatus,
+			getSessionCounts,
 			getProjects,
 			getInstances,
 		} satisfies EffectDaemonHandle;

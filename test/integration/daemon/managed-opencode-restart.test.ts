@@ -4,7 +4,6 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
-	realpathSync,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -688,69 +687,6 @@ describe("managed OpenCode survives server replacement", () => {
 				await stopManagedOpenCode(instance);
 			}
 		}
-	});
-
-	it("prefetches existing sessions using backend credentials for a managed instance", async () => {
-		harness = await startManaged();
-		await harness.kill();
-		const projectDir = join(harness.root, "prefetch-project");
-		mkdirSync(projectDir);
-		const configDir = join(harness.root, "config");
-		const config = Either.getOrThrowWith(
-			loadDaemonConfigResult(configDir),
-			(error) => error,
-		);
-		if (!config) throw new Error("Missing config");
-		config.projects.push({
-			path: projectDir,
-			folders: [projectDir],
-			slug: "prefetch-opencode",
-			addedAt: Date.now(),
-		});
-		writeFileSync(join(configDir, "daemon.json"), JSON.stringify(config));
-		writeFileSync(
-			join(configDir, "fake-opencode-sessions.json"),
-			JSON.stringify([
-				{
-					id: "existing-prefetch-session",
-					slug: "existing-session",
-					version: "1.18.34",
-					projectID: "global",
-					title: "Existing session",
-					directory: realpathSync(projectDir),
-					time: { created: Date.now(), updated: Date.now() },
-				},
-			]),
-		);
-		await harness.restart();
-		const browser = await harness.connect();
-		await vi.waitFor(
-			async () =>
-				expect((await browser.daemonStatus()).sessionCount).toBeGreaterThan(0),
-			{ timeout: 5000 },
-		);
-		const requests = readFileSync(
-			join(configDir, "fake-opencode-session-requests.jsonl"),
-			"utf8",
-		)
-			.trim()
-			.split("\n")
-			.map(
-				(line) =>
-					JSON.parse(line) as { authenticated: boolean; directory: string },
-			);
-		expect(
-			requests.some(
-				(request) =>
-					request.directory === realpathSync(projectDir) &&
-					request.authenticated,
-			),
-		).toBe(true);
-		results.push({
-			scenario: "managed-session-prefetch",
-			sessionCount: (await browser.daemonStatus()).sessionCount,
-			authenticated: true,
-		});
 	});
 
 	it("terminates a verified unhealthy instance before replacing its recovery record", async () => {

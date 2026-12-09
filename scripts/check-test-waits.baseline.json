@@ -832,7 +832,7 @@
 		"timeout-override": 1
 	},
 	"test/integration/daemon/managed-opencode-restart.test.ts": {
-		"polling": 23,
+		"polling": 22,
 		"real-wait": 1
 	},
 	"test/integration/daemon/message-read-state-process.test.ts": {

@@ -14,10 +14,6 @@ import {
 	makeSessionRows,
 	type SessionRowsScope,
 } from "../../daemon/Services/session-rows.js";
-import {
-	type ProjectStatusSnapshotService,
-	ProjectStatusSnapshotTag,
-} from "./project-status-snapshot.js";
 import { SessionManagerError } from "./session-manager-error.js";
 import type {
 	ListSessionsOptions,
@@ -40,15 +36,10 @@ const sessionRowsParentMap = (
 	return parentMap;
 };
 
-export const updateProjectSessionCountSnapshot = (sessionCount: number) =>
-	ProjectStatusSnapshotTag.pipe(
-		Effect.flatMap((snapshot) => snapshot.setSessionCount(sessionCount)),
-	);
-
 export const incrementLastKnownSessionCount = () =>
 	Effect.gen(function* () {
 		const stateRef = yield* SessionManagerStateTag;
-		const sessionCount = yield* Ref.modify(stateRef, (state) => {
+		return yield* Ref.modify(stateRef, (state) => {
 			const nextCount = state.lastKnownSessionCount + 1;
 			return [
 				nextCount,
@@ -58,8 +49,6 @@ export const incrementLastKnownSessionCount = () =>
 				},
 			];
 		});
-		yield* updateProjectSessionCountSnapshot(sessionCount);
-		return sessionCount;
 	});
 
 /**
@@ -95,7 +84,6 @@ export const listSessions = (
 			),
 			lastKnownSessionCount: lineage.count,
 		}));
-		yield* updateProjectSessionCountSnapshot(lineage.count);
 		return sessions;
 	}).pipe(
 		Effect.annotateLogs({ operation: "listSessions", projectSlug }),
@@ -126,7 +114,6 @@ export const makeSessionListOperations = ({
 	sql,
 	accounts,
 	activity,
-	snapshot,
 	projectFolders,
 	projectSlug,
 }: {
@@ -135,7 +122,6 @@ export const makeSessionListOperations = ({
 	sql: SqlClient.SqlClient;
 	accounts: Context.Service.Shape<typeof AccountDirectory>;
 	activity: SessionActivity;
-	snapshot: ProjectStatusSnapshotService;
 	projectFolders: readonly [string, ...string[]];
 	projectSlug: string;
 }) => {
@@ -154,7 +140,6 @@ export const makeSessionListOperations = ({
 			);
 			return yield* withEffectRead.pipe(
 				Effect.provideService(SessionActivityTag, activity),
-				Effect.provideService(ProjectStatusSnapshotTag, snapshot),
 			);
 		});
 	const refreshSessionLineage: SessionManagerService["refreshSessionLineage"] =
@@ -181,7 +166,6 @@ export const makeSessionListOperations = ({
 					),
 					lastKnownSessionCount: lineage.count,
 				}));
-				yield* snapshot.setSessionCount(lineage.count);
 			});
 	return { serviceListSessions, refreshSessionLineage };
 };

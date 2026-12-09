@@ -105,7 +105,7 @@ export interface ProjectSettings {
 	readonly modelDiscovery: FiberMap.FiberMap<string, void, never>;
 	/**
 	 * Open subscriptions: each tab holds one for its attached project.
-	 * Read synchronously by the project status snapshot, like its own counts.
+	 * Read synchronously by daemon project listings.
 	 */
 	readonly browsers: {
 		readonly count: () => number;

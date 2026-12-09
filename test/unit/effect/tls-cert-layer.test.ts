@@ -25,7 +25,6 @@ const baseConfig: DaemonRuntimeConfig = {
 	shuttingDown: false,
 	startTime: Date.now(),
 	hostExplicit: false,
-	persistedSessionCounts: new Map(),
 };
 
 const fakeCerts: TlsCerts = {

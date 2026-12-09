@@ -19,11 +19,11 @@ import {
 } from "../../../server/effect-http-router.js";
 import type { PushSubscriptionData } from "../../../server/push.js";
 import { TlsCertTag } from "../../daemon/Layers/tls-cert-layer.js";
+import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
 import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../../daemon/Services/daemon-config-ref.js";
-import { DaemonHandleTag } from "../../daemon/Services/daemon-handle.js";
+	DaemonHandleTag,
+	type EffectDaemonHandle,
+} from "../../daemon/Services/daemon-handle.js";
 import {
 	ProjectRegistryTag,
 	type ProjectState,
@@ -154,15 +154,15 @@ const routerStatusForProjectState = (
 };
 
 const makeDaemonProjectsReader = (deps: {
-	readonly configRef: Ref.Ref<DaemonRuntimeConfig>;
+	readonly daemonHandle: EffectDaemonHandle;
 	readonly projectRegistry: Ref.Ref<HashMap.HashMap<string, ProjectState>>;
 	readonly projects: ProjectServices["Service"];
 	readonly statusPoller: Option.Option<StatusPollerCoreTag["Service"]>;
 }) => {
-	const { configRef, projectRegistry, projects, statusPoller } = deps;
+	const { daemonHandle, projectRegistry, projects, statusPoller } = deps;
 	return () =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(configRef);
+			const counts = yield* daemonHandle.getSessionCounts();
 			const state = yield* Ref.get(projectRegistry);
 			const entries = Array.from(HashMap.entries(state))
 				.filter(([slug]) => slug !== SCRATCH_PROJECT_SLUG)
@@ -173,15 +173,10 @@ const makeDaemonProjectsReader = (deps: {
 
 			return yield* Effect.forEach(entries, ([slug, entry]) =>
 				Effect.gen(function* () {
-					// An unopened project reads its persisted count and stays closed.
 					const opened = Option.getOrUndefined(yield* projects.opened(slug));
 					const snapshot =
 						opened &&
 						Context.get(opened, ProjectStatusSnapshotTag).getSnapshot();
-					const sessions =
-						snapshot?.sessionCount ||
-						config.persistedSessionCounts.get(slug) ||
-						0;
 					return {
 						slug,
 						folders: entry.project.folders,
@@ -191,7 +186,7 @@ const makeDaemonProjectsReader = (deps: {
 						clients: opened
 							? Context.get(opened, ProjectSettingsTag).browsers.count()
 							: 0,
-						sessions,
+						sessions: counts.get(slug) ?? 0,
 						// The daemon's poller answers for a project no tab has opened too.
 						isProcessing: Option.isSome(statusPoller)
 							? yield* statusPoller.value.isProcessing(slug)
@@ -240,7 +235,7 @@ export const makeDaemonHttpRouterLive = (staticDir: string) =>
 					? (_slug, hash) => attachments.get(hash)
 					: undefined,
 				getProjects: makeDaemonProjectsReader({
-					configRef,
+					daemonHandle,
 					projectRegistry,
 					projects,
 					statusPoller,

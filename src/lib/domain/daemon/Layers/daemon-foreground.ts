@@ -107,15 +107,6 @@ class ForegroundDaemonStopError extends Error {
 	}
 }
 
-const persistedSessionCounts = (config: DaemonConfig | null) =>
-	new Map(
-		(config?.projects ?? []).flatMap((project) =>
-			project.sessionCount == null
-				? []
-				: ([[project.slug, project.sessionCount]] as const),
-		),
-	);
-
 const buildInitialRuntimeConfig = (
 	options: DaemonOptions,
 	persisted: DaemonConfig | null,
@@ -185,7 +176,6 @@ const buildInitialRuntimeConfig = (
 			projectOrder: persisted.projectOrder,
 		}),
 		startTime: Date.now(),
-		persistedSessionCounts: persistedSessionCounts(persisted),
 	});
 };
 

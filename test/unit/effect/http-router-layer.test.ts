@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Context, Effect, HashMap, Layer, Option, Ref } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import { AuthManager } from "../../../src/lib/auth.js";
 import { TlsCertTag } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
@@ -43,11 +44,14 @@ import {
 	makeDaemonHttpRouterLive,
 } from "../../../src/lib/domain/server/Layers/http-router-layer.js";
 import { PushManagerTag } from "../../../src/lib/domain/server/Services/push-service.js";
+import { PersistenceStore } from "../../../src/lib/persistence/effect/live.js";
+import { getProjectSessionCounts } from "../../../src/lib/persistence/effect/project-session-counts.js";
 import type {
 	PushDeliveryReport,
 	PushSubscriptionData,
 } from "../../../src/lib/server/push.js";
 import type { ConnectionHealth } from "../../../src/lib/types.js";
+import { makeDaemonStoreTestLayer } from "../../helpers/daemon-rpc.js";
 
 /** The stub push layer has no subscribed devices, so nothing is delivered. */
 const noDevices: PushDeliveryReport = {
@@ -67,7 +71,6 @@ const baseConfig = {
 	shuttingDown: false,
 	startTime: Date.now(),
 	hostExplicit: false,
-	persistedSessionCounts: new Map<string, number>(),
 };
 
 const startServer = (handler: {
@@ -106,42 +109,51 @@ const makeStaticDir = Effect.acquireRelease(
 		}),
 );
 
-const daemonHandleStub = Layer.succeed(DaemonHandleTag)({
-	port: Effect.succeed(2633),
-	onboardingPort: Effect.succeed(null),
-	saveProject: () => Effect.die("unused"),
-	removeProject: (slug: string) => Effect.fail(new ProjectNotFound({ slug })),
-	getStatus: () =>
-		Effect.succeed({
-			ok: true,
-			uptime: 0,
-			port: 2633,
-			host: "127.0.0.1",
-			projectCount: 1,
-			sessionCount: 0,
-			clientCount: 0,
-			pinEnabled: false,
-			tlsEnabled: true,
-			keepAwake: false,
-			keepAwakeCommand: null,
-			projects: [
-				{
-					slug: "alpha",
-					folders: ["/work/alpha"],
-					title: "Alpha",
-					status: "ready",
-					sse: {
-						connected: true,
-						lastEventAt: 1_234,
-						reconnectCount: 2,
-						stale: false,
-					},
-				},
-			],
-		}),
-	getProjects: () => Effect.succeed([]),
-	getInstances: () => Effect.succeed([]),
-});
+const daemonHandleStub = Layer.effect(
+	DaemonHandleTag,
+	Effect.gen(function* () {
+		const store = yield* PersistenceStore;
+		return {
+			port: Effect.succeed(2633),
+			onboardingPort: Effect.succeed(null),
+			saveProject: () => Effect.die("unused"),
+			removeProject: (slug: string) =>
+				Effect.fail(new ProjectNotFound({ slug })),
+			getStatus: () =>
+				Effect.succeed({
+					ok: true,
+					uptime: 0,
+					port: 2633,
+					host: "127.0.0.1",
+					projectCount: 1,
+					sessionCount: 0,
+					clientCount: 0,
+					pinEnabled: false,
+					tlsEnabled: true,
+					keepAwake: false,
+					keepAwakeCommand: null,
+					projects: [
+						{
+							slug: "alpha",
+							folders: ["/work/alpha"],
+							title: "Alpha",
+							status: "ready",
+							sse: {
+								connected: true,
+								lastEventAt: 1_234,
+								reconnectCount: 2,
+								stale: false,
+							},
+						},
+					],
+				}),
+			getProjects: () => Effect.succeed([]),
+			getInstances: () => Effect.succeed([]),
+			getSessionCounts: () =>
+				getProjectSessionCounts.pipe(Effect.provide(store), Effect.orDie),
+		};
+	}),
+);
 
 /** What an opened project reports: its snapshot, its browser count and its stream health. */
 type OpenedProjectStatus = ProjectStatusSnapshot & {
@@ -167,7 +179,6 @@ const makeDaemonRouterLayer = (
 	options: {
 		readonly projects: ReadonlyArray<readonly [string, ProjectState]>;
 		readonly projectSnapshots?: ReadonlyMap<string, OpenedProjectStatus>;
-		readonly persistedSessionCounts?: ReadonlyMap<string, number>;
 		readonly caCertDer?: Buffer;
 		readonly pushManager?: {
 			readonly getPublicKey: () => string | null;
@@ -182,12 +193,7 @@ const makeDaemonRouterLayer = (
 ) =>
 	makeDaemonHttpRouterLive(staticDir).pipe(
 		Layer.provideMerge(makeAuthManagerLive(new AuthManager())),
-		Layer.provideMerge(
-			DaemonConfigRefLive({
-				...baseConfig,
-				persistedSessionCounts: new Map(options.persistedSessionCounts ?? []),
-			}),
-		),
+		Layer.provideMerge(DaemonConfigRefLive(baseConfig)),
 		Layer.provideMerge(
 			Layer.succeed(TlsCertTag)({
 				certs: null,
@@ -197,6 +203,7 @@ const makeDaemonRouterLayer = (
 			}),
 		),
 		Layer.provideMerge(daemonHandleStub),
+		Layer.provideMerge(makeDaemonStoreTestLayer()),
 		Layer.provideMerge(
 			Layer.effect(
 				ProjectRegistryTag,
@@ -300,7 +307,7 @@ describe("makeDaemonHttpRouterLive", () => {
 		}),
 	);
 	it.effect(
-		"serves daemon project list from Effect-owned registry and project status snapshots",
+		"serves daemon project counts from the store for opened and unopened projects",
 		() =>
 			Effect.gen(function* () {
 				const staticDir = yield* makeStaticDir;
@@ -336,7 +343,6 @@ describe("makeDaemonHttpRouterLive", () => {
 						[
 							"alpha",
 							{
-								sessionCount: 7,
 								clients: 3,
 								isProcessing: true,
 								sse: {
@@ -348,10 +354,19 @@ describe("makeDaemonHttpRouterLive", () => {
 							},
 						],
 					]),
-					persistedSessionCounts: new Map([["broken", 5]]),
 				});
 
 				yield* Effect.gen(function* () {
+					const sql = Context.get(yield* PersistenceStore, SqlClient.SqlClient);
+					for (const [slug, count] of [
+						["alpha", 7],
+						["broken", 5],
+						["removed", 9],
+					] as const) {
+						for (let i = 0; i < count; i++)
+							yield* sql`INSERT INTO sessions (id, provider, created_at, updated_at, project_id)
+								VALUES (${`${slug}-${i}`}, 'claude', 1, 1, ${slug})`;
+					}
 					const handler = yield* DaemonHttpRequestHandlerTag;
 					const { port } = yield* startServer(handler);
 

@@ -218,7 +218,7 @@
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 30
 		},
 		"src/lib/domain/daemon/Layers/project-startup.ts": {
-			"lib.domain.daemon.Layers.project-startup.startProject": 32
+			"lib.domain.daemon.Layers.project-startup.startProject": 29
 		},
 		"src/lib/domain/daemon/Layers/provider-adapters-layer.ts": {
 			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 111
@@ -283,10 +283,7 @@
 			"lib.domain.daemon.Services.claude-one-shot.collectGeneratedText": 19
 		},
 		"src/lib/domain/daemon/Services/daemon-config-ref.ts": {
-			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 24
-		},
-		"src/lib/domain/daemon/Services/daemon-handle.ts": {
-			"lib.domain.daemon.Services.daemon-handle.getStatus": 12
+			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 23
 		},
 		"src/lib/domain/daemon/Services/daemon-session-reader.ts": {
 			"lib.domain.daemon.Services.daemon-session-reader.countRunningProjectSessions": 3,
@@ -577,7 +574,7 @@
 		},
 		"src/lib/domain/server/Layers/http-router-layer.ts": {
 			"lib.domain.server.Layers.http-router-layer.makeDaemonHttpRouterLive": 7,
-			"lib.domain.server.Layers.http-router-layer.makeDaemonProjectsReader": 12,
+			"lib.domain.server.Layers.http-router-layer.makeDaemonProjectsReader": 10,
 			"lib.domain.server.Layers.http-router-layer.makeHttpRouterLayer": 10
 		},
 		"src/lib/domain/server/Layers/ws-routing-layer.ts": {

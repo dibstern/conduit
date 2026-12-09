@@ -49,7 +49,6 @@ export interface DaemonRuntimeConfig {
 	readonly shuttingDown: boolean;
 	readonly startTime: number;
 	readonly hostExplicit: boolean;
-	readonly persistedSessionCounts: ReadonlyMap<string, number>;
 }
 
 export class DaemonConfigRefTag extends Context.Service<
@@ -111,7 +110,6 @@ export const makeDaemonConfigFromOptions = (options: {
 	pageTools?: boolean;
 	projectOrder?: readonly string[];
 	startTime?: number;
-	persistedSessionCounts?: ReadonlyMap<string, number>;
 }): DaemonRuntimeConfig => ({
 	port: options.port ?? 2633,
 	host: options.host ?? "127.0.0.1",
@@ -160,5 +158,4 @@ export const makeDaemonConfigFromOptions = (options: {
 	shuttingDown: false,
 	startTime: options.startTime ?? Date.now(),
 	hostExplicit: options.hostExplicit ?? false,
-	persistedSessionCounts: new Map(options.persistedSessionCounts ?? []),
 });

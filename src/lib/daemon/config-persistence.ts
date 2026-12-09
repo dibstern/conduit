@@ -112,7 +112,6 @@ const ProjectSchema = Schema.Struct({
 	sessionMode: Schema.optionalKey(SessionModeSchema),
 	color: Schema.optionalKey(ProjectColorSchema),
 	worktreeCleanup: Schema.optionalKey(ProjectWorktreeCleanupSchema),
-	sessionCount: Schema.optionalKey(Schema.Number),
 });
 
 /** A project as any daemon version wrote it; older ones have no `folders`, only `directory` or `path`. */

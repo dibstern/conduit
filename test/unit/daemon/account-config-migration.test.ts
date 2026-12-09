@@ -1,7 +1,7 @@
 /* Failure modes, through config decoding and the account directory interface:
  * - Legacy synthesized/stored Claude loses its id, name, folder or default.
  * - Account folders lose precedence to the retired server-wide folder.
- * - Migration changes projects/session counts or rewrites a current file twice.
+ * - Migration changes projects or rewrites a current file twice.
  * - Fresh installs lack an ordinary default account or persist the launch override.
  * - Current configs with missing/dangling pointers resurrect a deleted account.
  * - Legacy driver-only selections choose the live claude id over Personal.
@@ -119,7 +119,9 @@ describe("account config migration", () => {
 		expect(config).not.toHaveProperty("claudeConfigDir");
 		expect(config.configVersion).toBe(CURRENT_CONFIG_VERSION);
 		expect(config.worktreeCleanup).toEqual(DEFAULT_WORKTREE_CLEANUP);
-		expect(config.projects).toEqual(input.projects);
+		expect(config.projects).toEqual(
+			input.projects.map(({ sessionCount: _count, ...project }) => project),
+		);
 		expect(
 			list(accounts).filter((account) => account.driver === "claude"),
 		).toEqual([

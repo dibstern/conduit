@@ -150,12 +150,6 @@ const server = createServer(async (request, response) => {
 		`${JSON.stringify({ pid: process.pid, at: Date.now(), method: request.method, url: request.url, directory: request.headers["x-opencode-directory"] })}\n`,
 	);
 	if (password && request.headers.authorization !== authorization) {
-		if (request.url?.split("?")[0] === "/session") {
-			appendFileSync(
-				join(configDir, "fake-opencode-session-requests.jsonl"),
-				`${JSON.stringify({ authenticated: false, directory: request.headers["x-opencode-directory"] })}\n`,
-			);
-		}
 		response.writeHead(401).end();
 		return;
 	}
@@ -266,10 +260,6 @@ const server = createServer(async (request, response) => {
 		path === "/session" ||
 		(path === "/api/session" && request.method === "POST")
 	) {
-		appendFileSync(
-			join(configDir, "fake-opencode-session-requests.jsonl"),
-			`${JSON.stringify({ authenticated: true, directory })}\n`,
-		);
 		if (request.method === "POST") {
 			const input = JSON.parse(body || "{}");
 			const session = {

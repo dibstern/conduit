@@ -33,7 +33,6 @@ import { PersistenceProjectTag } from "../../persistence/Services/persistence-se
 import { makeReadOpenCodeMessages } from "../../project-services/Layers/project-ingestion-layer.js";
 import { ContinuationTag } from "../../project-services/Services/continuation.js";
 import { OpenCodeRuntimeIngressTag } from "../../project-services/Services/opencode-runtime-ingress-service.js";
-import { ProjectStatusSnapshotTag } from "../../project-services/Services/project-status-snapshot.js";
 import { restoreAsyncQuestionsFromStore } from "../../project-services/Services/restore-async-questions.js";
 import { restoreClaudeQuestionsFromStore } from "../../project-services/Services/restore-claude-questions.js";
 import {
@@ -62,15 +61,6 @@ import {
 } from "../Services/provider-adapters.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 
-/** The project's stored session count, which the status snapshot starts from. */
-export const readPersistedStartupSessions = Effect.gen(function* () {
-	const sql = yield* SqlClient.SqlClient;
-	const { projectId } = yield* PersistenceProjectTag;
-	const rows = yield* sql<{ count: number }>`SELECT COUNT(*) AS count
-		FROM sessions WHERE project_id = ${projectId}`;
-	return rows[0]?.count ?? 0;
-});
-
 /**
  * Starts one registered project in its generation (82tn.16, lane 16q):
  * provider registration and recovery, projection recovery, OpenCode command
@@ -93,7 +83,6 @@ export const startProject = (options: {
 		const persistenceProject = yield* PersistenceProjectTag;
 		const activity = yield* SessionActivityTag;
 		const translator = yield* TranslatorTag;
-		const statusSnapshot = yield* ProjectStatusSnapshotTag;
 		const sseStream = yield* SSEStreamTag;
 		const statusPoller = yield* StatusPollerTag;
 		const pollerManager = yield* PollerManagerTag;
@@ -209,13 +198,6 @@ export const startProject = (options: {
 				`Restored permission modes for ${restored.permissionModes} session(s)`,
 			);
 		yield* Deferred.succeed(settingsRestored, undefined);
-		const sessions = yield* Effect.result(readPersistedStartupSessions);
-		if (sessions._tag === "Success" && sessions.success > 0)
-			yield* statusSnapshot.setSessionCount(sessions.success);
-		if (sessions._tag === "Failure")
-			log.warn(
-				`Session list unavailable at startup: ${formatErrorDetail(sessions.failure)}`,
-			);
 		const instances = yield* OpenCodeInstancesTag;
 		const workspace = yield* SessionWorkspaceTag;
 		const readOpenCodeMessages = yield* makeReadOpenCodeMessages;

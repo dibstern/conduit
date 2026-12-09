@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import { DaemonConfigSchema } from "../../../src/lib/daemon/config-persistence.js";
 
 describe("DaemonConfigSchema", () => {
-	it("ignores dismissedPaths from older daemon.json files", () => {
+	it("ignores retired fields from older daemon.json files", () => {
 		const result = Schema.decodeUnknownResult(DaemonConfigSchema)({
 			pid: 1,
 			port: 2633,
@@ -12,13 +12,14 @@ describe("DaemonConfigSchema", () => {
 			tls: false,
 			debug: false,
 			keepAwake: false,
-			projects: [{ path: "/app", slug: "app", addedAt: 1 }],
+			projects: [{ path: "/app", slug: "app", addedAt: 1, sessionCount: 5 }],
 			dismissedPaths: ["/removed"],
 		});
 		expect(Either.isSuccess(result)).toBe(true);
 		if (Either.isSuccess(result)) {
 			expect(result.success.projects).toHaveLength(1);
 			expect(result.success).not.toHaveProperty("dismissedPaths");
+			expect(result.success.projects[0]).not.toHaveProperty("sessionCount");
 		}
 	});
 
@@ -53,7 +54,6 @@ describe("DaemonConfigSchema", () => {
 					title: "My App",
 					addedAt: 1000,
 					instanceId: "default",
-					sessionCount: 5,
 				},
 			],
 			instances: [

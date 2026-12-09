@@ -44,10 +44,7 @@ import {
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { AgentServiceTag } from "../../../src/lib/domain/project-services/Services/agent-service.js";
-import {
-	ProjectStatusSnapshotLive,
-	ProjectStatusSnapshotTag,
-} from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
+import { ProjectStatusSnapshotLive } from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
 import {
 	ConfigTag,
 	LoggerTag,
@@ -1748,7 +1745,6 @@ describe("SessionManagerService", () => {
 			yield* Effect.gen(function* () {
 				const service = yield* projectSessionManager;
 				const stateRef = yield* SessionManagerStateTag;
-				const projectStatus = yield* ProjectStatusSnapshotTag;
 				const daemonEvents = yield* subscribeToDaemonEvents;
 				yield* Ref.update(stateRef, (state) => ({
 					...state,
@@ -1786,7 +1782,6 @@ describe("SessionManagerService", () => {
 				expect(dispatch).toHaveBeenCalledOnce();
 				expect(api.session.delete).toHaveBeenCalledOnce();
 				expect(state.lastKnownSessionCount).toBe(1);
-				expect(projectStatus.getSnapshot().sessionCount).toBe(1);
 				expect(
 					Array.from(publishedEvents).filter(
 						(event) => event._tag === "SessionDeleted",
@@ -2395,7 +2390,7 @@ describe("SessionManagerService", () => {
 	);
 
 	it.effect(
-		"live service updates the project status session-count snapshot",
+		"live service keeps its last known session count current across list, create and delete",
 		() => {
 			const dbFile = join(
 				tmpdir(),
@@ -2447,7 +2442,7 @@ describe("SessionManagerService", () => {
 
 			return Effect.gen(function* () {
 				const service = yield* projectSessionManager;
-				const snapshot = yield* ProjectStatusSnapshotTag;
+				const stateRef = yield* SessionManagerStateTag;
 				const sql = yield* SqlClient.SqlClient;
 				const runner = yield* ProjectionRunnerEffectTag;
 				yield* runner.markRecovered();
@@ -2455,7 +2450,7 @@ describe("SessionManagerService", () => {
 					VALUES ('session-1', 'opencode', 'Session 1', 'idle', 1, 1),
 						('session-2', 'opencode', 'Session 2', 'idle', 2, 2)`;
 
-				expect(snapshot.getSnapshot().sessionCount).toBe(0);
+				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(0);
 				yield* service.establishOpenCodeSession(
 					{
 						id: "session-1",
@@ -2479,7 +2474,7 @@ describe("SessionManagerService", () => {
 					AccountIdSchema.make("opencode"),
 				);
 				yield* service.listSessions();
-				expect(snapshot.getSnapshot().sessionCount).toBe(2);
+				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(2);
 
 				yield* service.createSession("Session 3", {
 					account: {
@@ -2490,10 +2485,10 @@ describe("SessionManagerService", () => {
 					},
 					pick: openCodePick,
 				});
-				expect(snapshot.getSnapshot().sessionCount).toBe(3);
+				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(3);
 
 				yield* service.deleteSession("session-1");
-				expect(snapshot.getSnapshot().sessionCount).toBe(2);
+				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(2);
 			}).pipe(
 				Effect.provide(Layer.fresh(layer)),
 				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
@@ -3136,9 +3131,6 @@ describe("SessionManagerService", () => {
 				Option.some("root"),
 			);
 			expect([...state.cachedSideThreadIds]).toEqual(["side"]);
-			expect((yield* ProjectStatusSnapshotTag).getSnapshot().sessionCount).toBe(
-				3,
-			);
 		}).pipe(
 			Effect.provide(standaloneSessionManagerLive),
 			Effect.provide(layer),

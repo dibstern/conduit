@@ -100,33 +100,28 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 				projects.some((project) => project.slug === slug),
 			),
 		}),
-		projects: projects.map((project) => {
-			const sessionCount =
-				runtime.persistedSessionCounts.get(project.slug) ?? 0;
-			return {
-				path: project.folders[0],
-				folders: project.folders,
-				...(project.repositoryIdentities !== undefined && {
-					repositoryIdentities: project.repositoryIdentities,
-				}),
-				slug: project.slug,
-				title: project.title,
-				addedAt: project.addedAt ?? project.lastUsed ?? Date.now(),
-				...(project.lastUsed !== undefined && { lastUsed: project.lastUsed }),
-				...(project.shellEnv !== undefined && { shellEnv: project.shellEnv }),
-				...(project.setupScript !== undefined && {
-					setupScript: project.setupScript,
-				}),
-				...(project.sessionMode !== undefined && {
-					sessionMode: project.sessionMode,
-				}),
-				...(project.color !== undefined && { color: project.color }),
-				...(project.worktreeCleanup !== undefined && {
-					worktreeCleanup: project.worktreeCleanup,
-				}),
-				...(sessionCount > 0 && { sessionCount }),
-			};
-		}),
+		projects: projects.map((project) => ({
+			path: project.folders[0],
+			folders: project.folders,
+			...(project.repositoryIdentities !== undefined && {
+				repositoryIdentities: project.repositoryIdentities,
+			}),
+			slug: project.slug,
+			title: project.title,
+			addedAt: project.addedAt ?? project.lastUsed ?? Date.now(),
+			...(project.lastUsed !== undefined && { lastUsed: project.lastUsed }),
+			...(project.shellEnv !== undefined && { shellEnv: project.shellEnv }),
+			...(project.setupScript !== undefined && {
+				setupScript: project.setupScript,
+			}),
+			...(project.sessionMode !== undefined && {
+				sessionMode: project.sessionMode,
+			}),
+			...(project.color !== undefined && { color: project.color }),
+			...(project.worktreeCleanup !== undefined && {
+				worktreeCleanup: project.worktreeCleanup,
+			}),
+		})),
 		instances,
 		accountDefaults: Record.getSomes(accounts.defaults),
 		deletedAccounts: [...accounts.deleted],

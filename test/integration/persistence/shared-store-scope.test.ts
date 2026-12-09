@@ -22,7 +22,6 @@ import {
 	DEFAULT_WORKTREE_CLEANUP,
 	WorktreeRecoveryError,
 } from "../../../src/lib/contracts/worktree.js";
-import { readPersistedStartupSessions } from "../../../src/lib/domain/daemon/Layers/project-startup.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
 	countRunningProjectSessions,
@@ -87,6 +86,7 @@ import {
 	PersistenceStore,
 	type PersistenceStoreContext,
 } from "../../../src/lib/persistence/effect/live.js";
+import { getProjectSessionCounts } from "../../../src/lib/persistence/effect/project-session-counts.js";
 import {
 	makeProjectionRunnerEffect,
 	ProjectionRunnerEffectTag,
@@ -985,14 +985,19 @@ describe("shared-store project scope", () => {
 		);
 	});
 
-	it("startup session count belongs to A", async () => {
+	it("daemon session counts group both projects without changing rows", async () => {
 		const before = daemonStoreManifest(store.filename);
-		const count = await store.runtime.runPromise(readPersistedStartupSessions);
+		const counts = await store.runtime.runPromise(getProjectSessionCounts);
+		expect(counts).toEqual(
+			new Map([
+				[A, kinds.length],
+				[B, kinds.length],
+			]),
+		);
 		record(
-			"startup-session-count",
+			"project-session-counts",
 			before,
-			count === kinds.length ? 1 : 0,
-			count - kinds.length,
+			counts.get(A) === kinds.length ? 1 : 0,
 		);
 	});
 

@@ -62,7 +62,6 @@ describe("ConfigPersistenceLive", () => {
 		shuttingDown: false,
 		startTime: Date.now(),
 		hostExplicit: false,
-		persistedSessionCounts: new Map(),
 	};
 
 	const makeTestLayer = (
@@ -307,7 +306,6 @@ describe("ConfigPersistenceLive", () => {
 						keepAwake: true,
 						keepAwakeCommand: "caffeinate",
 						keepAwakeArgs: ["-dims"],
-						persistedSessionCounts: new Map([["alpha", 3]]),
 					}),
 					DaemonEventBusLive,
 					makeProjectRegistryLive(),
@@ -369,7 +367,6 @@ describe("ConfigPersistenceLive", () => {
 									root: "/tmp/alpha",
 								},
 							},
-							sessionCount: 3,
 						},
 					],
 					instances: [
@@ -382,6 +379,7 @@ describe("ConfigPersistenceLive", () => {
 						},
 					],
 				});
+				expect(config.projects[0]).not.toHaveProperty("sessionCount");
 			}),
 	);
 

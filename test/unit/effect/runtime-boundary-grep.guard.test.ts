@@ -580,12 +580,11 @@ describe("Effect runtime boundary grep", () => {
 		const retiredBridgePatterns = [
 			{
 				pattern: /Prefetch session counts/,
-				reason: "SessionPrefetchLive owns startup session count prefetch",
+				reason: "daemon status reads session counts from the daemon store",
 			},
 			{
 				pattern: /\/session\?limit=10000/,
-				reason:
-					"daemon-main must not run a parallel fetch loop outside the scoped Layer",
+				reason: "daemon-main must not fetch session counts from OpenCode",
 			},
 		] as const;
 

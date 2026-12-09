@@ -193,7 +193,6 @@ import {
 	ProjectShellEnvWiringLive,
 } from "./project-shell-env-layer.js";
 import { makeProviderAdaptersLive } from "./provider-adapters-layer.js";
-import { SessionPrefetchLive } from "./session-prefetch-layer.js";
 import {
 	StorageMonitorLive,
 	StorageMonitorTag,
@@ -610,7 +609,7 @@ export interface DaemonLiveOptions {
  *   Tier 2 — Registries: state containers and factories
  *   Tier 3 — Servers: imperative server lifecycle (still takes DaemonLifecycleContext)
  *   Tier 4 — Background: optional background service fibers
- *   Tier 5 — Scoped fibers: discovery, prefetch, WS routing (need registries + config)
+ *   Tier 5 — Scoped fibers: discovery, WS routing (need registries + config)
  *
  * Each tier uses `Layer.provideMerge` so downstream tiers can access
  * upstream Tags without re-providing them. Scope finalizers run in
@@ -1123,7 +1122,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		AutoSettleLive(),
 		WorktreeCleanupLive(),
 		WebSocketRoutingLive,
-		SessionPrefetchLive,
 		ServerBuildUpdateLive,
 		makePreviewGateLive(configDir),
 	).pipe(Layer.provideMerge(withPageBrowser));

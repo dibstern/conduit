@@ -20,7 +20,6 @@ describe("DaemonConfigRef", () => {
 		shuttingDown: false,
 		startTime: Date.now(),
 		hostExplicit: false,
-		persistedSessionCounts: new Map(),
 	};
 
 	const testLayer = DaemonConfigRefLive(defaults);

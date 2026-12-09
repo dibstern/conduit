@@ -11,6 +11,7 @@ import {
 	Option,
 	Scope,
 } from "effect";
+import { SqlClient } from "effect/sql";
 import { afterEach, expect, vi } from "vitest";
 import {
 	DaemonLifecycleLayerError,
@@ -37,10 +38,6 @@ import {
 	type ProjectParts,
 	ProjectServices,
 } from "../../../src/lib/domain/daemon/Services/project-services.js";
-import {
-	type ProjectStatusSnapshotService,
-	ProjectStatusSnapshotTag,
-} from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
 import {
 	type ProjectOpenCodeStream,
 	SSEStreamTag,
@@ -179,9 +176,8 @@ describe("DaemonHandleTag", () => {
 					},
 				],
 			]);
-			// Status reads only the opened project's snapshot and stream health.
+			// Opened projects contribute only stream health to daemon status.
 			const openedProject = (
-				slug: string,
 				sse: ConnectionHealth = {
 					connected: false,
 					lastEventAt: null,
@@ -189,27 +185,18 @@ describe("DaemonHandleTag", () => {
 					stale: false,
 				},
 			) =>
-				Context.make(ProjectStatusSnapshotTag, {
-					getSnapshot: () => ({
-						sessionCount: slug === "existing" ? 5 : 4,
-						isProcessing: false,
-					}),
-				} as ProjectStatusSnapshotService).pipe(
-					Context.add(SSEStreamTag, {
-						getHealth: () => sse,
-					} as ProjectOpenCodeStream),
-				) as Context.Context<ProjectParts>;
+				Context.make(SSEStreamTag, {
+					getHealth: () => sse,
+				} as ProjectOpenCodeStream) as Context.Context<ProjectParts>;
 			const projectServicesStub = Layer.succeed(ProjectServices)({
 				forProject: () => Effect.die("unused"),
 				generation: () => Effect.die("unused"),
 				open: (slug) =>
-					Effect.succeed(openedProject(slug, projectHealthBySlug.get(slug))),
+					Effect.succeed(openedProject(projectHealthBySlug.get(slug))),
 				opened: (slug) => {
 					const sse = projectHealthBySlug.get(slug);
 					return Effect.succeed(
-						sse === undefined
-							? Option.none()
-							: Option.some(openedProject(slug, sse)),
+						sse === undefined ? Option.none() : Option.some(openedProject(sse)),
 					);
 				},
 				close: () => Effect.void,
@@ -236,7 +223,6 @@ describe("DaemonHandleTag", () => {
 					shuttingDown: false,
 					startTime: Date.now() - 1_000,
 					hostExplicit: false,
-					persistedSessionCounts: new Map([["existing", 2]]),
 				}),
 				DaemonEventBusLive,
 				ConfigPersistenceNoopLive,
@@ -284,6 +270,16 @@ describe("DaemonHandleTag", () => {
 
 			return Effect.gen(function* () {
 				const handle = yield* DaemonHandleTag;
+				const sql = yield* SqlClient.SqlClient;
+				for (const [slug, count] of [
+					["existing", 5],
+					["second", 4],
+				] as const) {
+					for (let i = 0; i < count; i++) {
+						yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
+							VALUES (${`${slug}-${i}`}, 'opencode', 'Session', 'idle', 1, 1, ${slug})`;
+					}
+				}
 
 				const initialStatus = yield* handle.getStatus();
 				const initialOnboardingPort = yield* handle.onboardingPort;

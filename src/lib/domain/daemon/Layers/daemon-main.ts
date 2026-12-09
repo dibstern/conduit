@@ -51,8 +51,6 @@ export const startupRetry = Schedule.max([
 	Schedule.recurs(3),
 ]);
 
-// export const sessionPrefetch: Effect.Effect<void, never, ...> = ...
-
 // export const pushInit: Effect.Effect<void, never, ...> = ...
 
 /**

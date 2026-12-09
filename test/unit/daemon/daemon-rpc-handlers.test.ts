@@ -9,8 +9,10 @@ import {
 	Ref,
 } from "effect";
 import { RpcTest } from "effect/rpc";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { hashPin } from "../../../src/lib/auth.js";
+import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
 import { WsRpcError, WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
@@ -26,14 +28,6 @@ import {
 	ProjectServicesError,
 } from "../../../src/lib/domain/daemon/Services/project-services.js";
 import {
-	type ProjectSettings,
-	ProjectSettingsTag,
-} from "../../../src/lib/domain/project-services/Services/project-settings.js";
-import {
-	type ProjectStatusSnapshotService,
-	ProjectStatusSnapshotTag,
-} from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
-import {
 	makeOverridesStateLive,
 	OverridesStateTag,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
@@ -43,6 +37,7 @@ import {
 } from "../../../src/lib/domain/project-services/Services/sse-stream-service.js";
 import { AuthManagerTag } from "../../../src/lib/domain/server/Layers/auth-middleware.js";
 import { getLogLevel } from "../../../src/lib/logger.js";
+import { PersistenceStore } from "../../../src/lib/persistence/effect/live.js";
 import { isServerSupervised } from "../../../src/lib/server/build-update.js";
 import {
 	makeRoutedWsRpcServerLayer,
@@ -65,7 +60,7 @@ const makeClient = Effect.gen(function* () {
 
 describe("daemon control through the shared RPC group", () => {
 	it.effect(
-		"returns live status, cached session counts and optional SSE health",
+		"returns live status, stored session counts and optional SSE health",
 		() => {
 			const sse = {
 				connected: true,
@@ -73,18 +68,22 @@ describe("daemon control through the shared RPC group", () => {
 				reconnectCount: 2,
 				stale: false,
 			};
-			// Status reads only these three services of an opened project.
-			const cached = Context.make(ProjectStatusSnapshotTag, {
-				getSnapshot: () => ({ sessionCount: 3, isProcessing: true }),
-			} as ProjectStatusSnapshotService).pipe(
-				Context.add(ProjectSettingsTag, {
-					browsers: { count: () => 2 },
-				} as ProjectSettings),
-				Context.add(SSEStreamTag, {
-					getHealth: () => sse,
-				} as ProjectOpenCodeStream),
-			) as Context.Context<ProjectParts>;
+			// Opening a project adds stream health without changing its count source.
+			const cached = Context.make(SSEStreamTag, {
+				getHealth: () => sse,
+			} as ProjectOpenCodeStream) as Context.Context<ProjectParts>;
 			return Effect.gen(function* () {
+				const sql = Context.get(yield* PersistenceStore, SqlClient.SqlClient);
+				for (const [slug, count] of [
+					["cached", 3],
+					["cold", 5],
+					[SCRATCH_PROJECT_SLUG, 7],
+					["removed", 11],
+				] as const) {
+					for (let i = 0; i < count; i++)
+						yield* sql`INSERT INTO sessions (id, provider, created_at, updated_at, project_id)
+							VALUES (${`${slug}-${i}`}, 'claude', 1, 1, ${slug})`;
+				}
 				const client = yield* makeClient;
 				const result = yield* client.GetStatus({});
 				expect(result).toMatchObject({
@@ -133,6 +132,11 @@ describe("daemon control through the shared RPC group", () => {
 								folders: ["/tmp/cold"],
 								lastUsed: 2000,
 							},
+							{
+								slug: SCRATCH_PROJECT_SLUG,
+								title: "Scratch",
+								folders: ["/tmp/scratch"],
+							},
 						],
 						{
 							opened: (slug) =>
@@ -146,13 +150,30 @@ describe("daemon control through the shared RPC group", () => {
 								tlsEnabled: true,
 								pinHash: "hashed",
 								keepAwake: true,
-								persistedSessionCounts: new Map([["cold", 5]]),
 							},
 						},
 					),
 				),
 			);
 		},
+	);
+
+	it.effect("returns zero counts when the daemon store read fails", () =>
+		Effect.gen(function* () {
+			const sql = Context.get(yield* PersistenceStore, SqlClient.SqlClient);
+			yield* sql`DROP TABLE sessions`;
+			const client = yield* makeClient;
+			expect(yield* client.GetStatus({})).toMatchObject({
+				projectCount: 1,
+				sessionCount: 0,
+			});
+		}).pipe(
+			Effect.provide(
+				makeDaemonRpcTestLayer([
+					{ slug: "cold", title: "Cold", folders: ["/tmp/cold"] },
+				]),
+			),
+		),
 	);
 
 	it.effect(

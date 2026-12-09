@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Result as Either } from "effect";
+import { Effect, Result as Either } from "effect";
+import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TlsCerts } from "../../../src/lib/cli/tls.js";
 
@@ -13,6 +14,7 @@ import {
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { ForegroundDaemonHandle } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import { writeEventStore } from "../../helpers/persistence-factories.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 
 const ensureCertsMock = vi.hoisted(() => vi.fn());
@@ -164,7 +166,7 @@ describe("daemon main runtime config status", () => {
 		expect(persisted?.keepAwakeArgs).toEqual(["awake"]);
 	});
 
-	it("keeps rehydrated session counts in runtime-backed reads and persistence", async () => {
+	it("reads session counts from the daemon store without persisting them", async () => {
 		const projectPath = join(tmpDir, "persisted-project");
 
 		await saveDaemonConfig(
@@ -182,12 +184,20 @@ describe("daemon main runtime config status", () => {
 						slug: "persisted-project",
 						title: "Persisted Project",
 						addedAt: 456,
-						sessionCount: 7,
 					},
 				],
 				instances: [],
 			},
 			tmpDir,
+		);
+		writeEventStore(
+			join(tmpDir, "events.db"),
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				for (let i = 0; i < 7; i++)
+					yield* sql`INSERT INTO sessions (id, provider, created_at, updated_at, project_id)
+					VALUES (${`persisted-${i}`}, 'claude', 1, 1, 'persisted-project')`;
+			}),
 		);
 
 		daemon = await startForegroundDaemon({
@@ -213,9 +223,9 @@ describe("daemon main runtime config status", () => {
 		expect(persisted?.projects).toContainEqual(
 			expect.objectContaining({
 				slug: "persisted-project",
-				sessionCount: 7,
 			}),
 		);
+		expect(persisted?.projects[0]).not.toHaveProperty("sessionCount");
 	});
 
 	it("keeps a removed project removed across restart and accepts an explicit re-add", async () => {
