@@ -434,8 +434,9 @@ provider: `html_preview` checks a page and returns screenshots, and
 `html_render` publishes it. One daemon-side Page Tool service owns both tools'
 behaviour. Provider adapters and runners only declare the tools, forward each
 call with its session and arguments, and return the service's result in their
-provider's shape. A tool call names its page by a typed page id or preview id,
-parsed from the result once, at entry; nothing downstream reads result text.
+provider's shape. A tool call names its page or preview in the refs on its
+completed event: a typed page id or preview id, parsed from the result once, at
+entry. Nothing downstream reads result text or picks an id by tool name.
 _Avoid_: MCP tool, render tool, a page tool's logic inside an adapter.
 
 ## Published Page
@@ -460,13 +461,52 @@ _Avoid_: lint, validation, self-check.
 
 ## Page Browser
 
-The **Page Browser** is the daemon's shared headless Chromium. Its one
-operation runs a job in a fresh isolated browser context with a given viewport
-and colour scheme, under the daemon's network policy and process sandbox.
-Install, launch, idle shutdown, crash recovery, orphan cleanup, concurrency,
-cancellation and the network proxy hide behind it. It knows nothing about
-pages, fonts, themes or tools.
+The **Page Browser** is the daemon's shared headless Chromium. It has two
+operations. Running a job loads a page in a fresh isolated browser context with
+a given viewport and colour scheme, under the daemon's network policy. Holding a
+tab lease keeps a long-lived browser context, under a network policy the caller
+supplies, and opens pages in it until the lease is released; leases never take
+a job's slot. Both run in the process sandbox. Install, launch, idle shutdown,
+crash recovery, orphan cleanup, concurrency, cancellation and the network proxy
+hide behind it. It knows nothing about sessions, pages, fonts, themes or tools.
 _Avoid_: Playwright, Preview Gate, a browser per tool call.
+
+## Browser Tab
+
+A **Browser Tab** is one live page a session owns in the Page Browser. It
+outlives tool calls and Runs, and ends when it is closed, reaped while idle,
+its session or project is removed, or the daemon stops.
+_Avoid_: preview tab, a Page Browser job.
+
+## Driver
+
+The **Driver** is who controls a Browser Tab: the agent or you. Only opening a
+tab and the toggle set it; touching the page or a Run ending never does.
+_Avoid_: owner, lock.
+
+## Session Browser Context
+
+A **Session Browser Context** is the one ephemeral browser context that holds
+all of a session's Browser Tabs, with their cookies and storage. It lives while
+the session has a tab and is discarded with its last one.
+_Avoid_: profile, a context per tab.
+
+## Page Visit
+
+A **Page Visit** is an agent's open or navigate on a Browser Tab plus every
+later Browser Tool call on that tab until its next open or navigate. Links the
+page follows stay in the same visit. It is the unit of the chat row, and a
+Browser Tool call names it, with its tab, in the refs on its completed event.
+_Avoid_: navigation, a row per tool call.
+
+## Browser Tool
+
+A **Browser Tool** is one of the twelve conduit tools that drive Browser Tabs,
+from `browser_status` to `browser_close`. Like the Page Tool, one daemon-side
+service owns their behaviour; adapters only declare, forward and translate.
+Every one but `browser_status`, `browser_open` and `browser_list` names its tab
+by id: there is no current tab.
+_Avoid_: Playwright MCP, computer use, a browser tool's logic inside an adapter.
 
 ## Folder Timeline
 
