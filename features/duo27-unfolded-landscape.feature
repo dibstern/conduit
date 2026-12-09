@@ -82,3 +82,13 @@ Scenario: With Words saved and the keyboard closed, the Model word's picker open
   Then the keyboard is open
   And the word opens the picker at Model
   And the words row is below the composer border
+
+# A first launch of the installed app can open More's menu off the top of the
+# screen until a rotation (conduit-test-tw49i.19). Floating UI, in WebKit and
+# with fixed positioning, adds visualViewport.offsetTop to the button's
+# position, so a stale offset moves the menu by that much.
+Scenario: More's menu opens on screen below More even when WebKit reports a stale visual viewport offset
+  When the viewport is a duo unfolded landscape on iOS 27.2
+  And WebKit reports the visual viewport 400px above the page
+  And I open the session overflow menu
+  Then the session overflow menu hangs on screen below More

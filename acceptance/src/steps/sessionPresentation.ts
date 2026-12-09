@@ -468,6 +468,22 @@ export const sessionPresentationHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "session overflow menu hangs below More",
+		match: /^the session overflow menu hangs on screen below More$/,
+		run: async ({ world }) => {
+			const more = await world.page
+				.getByTestId("session-bar-overflow")
+				.boundingBox();
+			const menu = await world.page
+				.getByTestId("session-bar-overflow-menu")
+				.boundingBox();
+			if (!more || !menu) throw new Error("More or its menu has no box");
+			const height = world.page.viewportSize()?.height ?? 0;
+			expect(menu.y).toBeGreaterThanOrEqual(more.y + more.height);
+			expect(menu.y + menu.height).toBeLessThanOrEqual(height);
+		},
+	},
+	{
 		name: "menu lists same session views",
 		match:
 			/^the menu lists the same session views as the expanded bar overflow$/,

@@ -63,7 +63,6 @@
 		| "preventScroll"
 		| "side"
 		| "sideOffset"
-		| "strategy"
 	>;
 
 	let {
@@ -77,6 +76,7 @@
 		align = FLOATING_POSITIONING_DEFAULTS.align,
 		sideOffset = FLOATING_POSITIONING_DEFAULTS.sideOffset,
 		alignOffset,
+		strategy = FLOATING_POSITIONING_DEFAULTS.strategy,
 		portalTo,
 		customAnchor,
 		class: className,
@@ -237,7 +237,7 @@
 		...(alignOffset === undefined ? {} : { alignOffset }),
 		...(customAnchor === undefined ? {} : { customAnchor }),
 		preventScroll: FLOATING_POSITIONING_DEFAULTS.preventScroll,
-		strategy: FLOATING_POSITIONING_DEFAULTS.strategy,
+		strategy,
 		collisionPadding: FLOATING_POSITIONING_DEFAULTS.collisionPadding,
 		loop: true,
 		// bits-ui 2.18.1 makes <body> unselectable while a finger is down in the
