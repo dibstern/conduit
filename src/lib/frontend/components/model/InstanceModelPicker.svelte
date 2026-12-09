@@ -292,6 +292,11 @@
 		return () => document.fonts.removeEventListener("loadingdone", place);
 	}
 
+	function openCheckout() {
+		view = "checkout";
+		if (checkoutState.canListWorktrees) void checkoutState.openWorktrees();
+	}
+
 	function closePicker() {
 		actionsOpen = false;
 		const opener = phone ? composerPickerState.request?.opener : undefined;
@@ -377,7 +382,8 @@
 			searchQuery = "";
 			shownView = "root";
 			leftView = undefined;
-			view = request.section === "model" || request.section === "agent" || request.section === "account" || request.section === "permissions"
+			if (request.section === "checkout") openCheckout();
+			else view = request.section === "model" || request.section === "agent" || request.section === "account" || request.section === "permissions"
 				? request.section
 				: "root";
 		});
@@ -418,6 +424,21 @@
 
 	onDestroy(() => { composerPickerState.request = null; });
 </script>
+
+{#snippet checkoutNoticeList(inset: string)}
+	{#each checkoutNotices as notice (notice.kind)}
+		<div data-testid="picker-checkout-notice" data-kind={notice.kind} class="mt-[2px] mr-[10px] mb-[6px] {inset} rounded-[8px] bg-warning/10 px-[10px] py-[8px] text-[12px] leading-[1.4] text-warning">
+			<p class="break-words">{notice.label}</p>
+			{#if notice.actions.length > 0}
+				<div class="mt-[6px] flex flex-wrap gap-[12px] font-medium">
+					{#each notice.actions as action (action.kind)}
+						<TextButton tone="inherit" underline="always" class="underline-offset-2" data-testid="picker-checkout-notice-{action.kind}" disabled={checkoutState.moving || checkoutState.dismissing} onclick={async () => { await action.run(); if (view === "checkout") openCheckout(); }}>{action.label}</TextButton>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{/each}
+{/snippet}
 
 {#snippet pickerSurface(sheet: boolean)}
 	<!-- The id names the whole visible picker: the sheet on phones, the card on desktop. -->
@@ -585,22 +606,11 @@
 							<span class="truncate">{checkoutState.label}</span>
 						</span>
 					{/snippet}
-					<Button variant="picker-row" size="content" layout="flow" data-testid="picker-row-checkout" onclick={() => { view = "checkout"; if (checkoutState.canListWorktrees) void checkoutState.openWorktrees(); }}>
+					<Button variant="picker-row" size="content" layout="flow" data-testid="picker-row-checkout" onclick={openCheckout}>
 						{@render checkoutRow()}
 						<Icon name="chevron-right" size={13} class="shrink-0 text-text-muted" />
 					</Button>
-					{#each checkoutNotices as notice (notice.kind)}
-						<div data-testid="picker-checkout-notice" data-kind={notice.kind} class="mt-[2px] mr-[10px] mb-[6px] ml-[36px] rounded-[8px] bg-warning/10 px-[10px] py-[8px] text-[12px] leading-[1.4] text-warning">
-							<p class="break-words">{notice.label}</p>
-							{#if notice.actions.length > 0}
-								<div class="mt-[6px] flex flex-wrap gap-[12px] font-medium">
-									{#each notice.actions as action (action.kind)}
-										<TextButton tone="inherit" underline="always" class="underline-offset-2" data-testid="picker-checkout-notice-{action.kind}" disabled={checkoutState.moving || checkoutState.dismissing} onclick={() => void action.run()}>{action.label}</TextButton>
-									{/each}
-									</div>
-							{/if}
-						</div>
-					{/each}
+					{@render checkoutNoticeList("ml-[36px]")}
 				{/if}
 
 			{/snippet}
@@ -717,6 +727,8 @@
 						</Button>
 					{/each}
 				{:else if view === "checkout"}
+					<!-- The checkout chip opens here directly, so its warnings come along; their actions reload the worktree list below. -->
+					{@render checkoutNoticeList("ml-[10px]")}
 					<CheckoutDetails onclose={closePicker} />
 				{/if}
 

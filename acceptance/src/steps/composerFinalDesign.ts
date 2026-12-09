@@ -602,7 +602,7 @@ export const composerFinalDesignHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert inline phone checkout opens the Session bottom sheet",
+		name: "assert inline phone checkout opens Checkout in the bottom sheet",
 		match: /^the checkout menu is a phone bottom sheet$/,
 		run: async ({ world }) => {
 			const viewport = world.page.viewportSize();
@@ -610,7 +610,8 @@ export const composerFinalDesignHandlers: StepHandler[] = [
 				throw new Error("Phone viewport is required");
 			const picker = world.page.getByTestId("model-picker");
 			await expect(picker).toBeVisible();
-			await expect(picker.getByTestId("picker-row-checkout")).toBeFocused();
+			await expect(picker.getByTestId("checkout-details")).toBeVisible();
+			await expect(picker.getByTestId("picker-back")).toBeFocused();
 			await expect
 				.poll(async () => {
 					const bounds = await box(picker);

@@ -393,8 +393,9 @@ export const composerWordsHandlers: StepHandler[] = [
 					'[data-testid="composer-checkout"]:visible, [data-testid="session-bar-checkout"]:visible',
 				)
 				.click();
-			await expect(world.page.getByTestId("model-picker")).toBeVisible();
-			await expect(world.page.getByTestId("picker-row-checkout")).toBeFocused();
+			const picker = world.page.getByTestId("model-picker");
+			await expect(picker.getByTestId("checkout-details")).toBeVisible();
+			await expect(picker.getByTestId("picker-back")).toBeFocused();
 		},
 	},
 	{

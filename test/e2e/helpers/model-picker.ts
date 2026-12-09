@@ -36,15 +36,15 @@ export async function openSessionPanel(page: Page): Promise<void> {
 	if (await back.isVisible()) await back.click();
 }
 
-/** Opens checkout details through the chip's focused Session panel row. */
+/** Opens checkout details: the chip opens them directly, an open panel goes through its Checkout row. */
 export async function openCheckoutDetails(page: Page): Promise<Locator> {
-	await openPickerRoot(
-		page,
-		page.locator(
-			'[data-testid="composer-checkout"]:visible, [data-testid="session-bar-checkout"]:visible',
-		),
+	const chip = page.locator(
+		'[data-testid="composer-checkout"]:visible, [data-testid="session-bar-checkout"]:visible',
 	);
-	await page.getByTestId("picker-row-checkout").click();
+	if (await page.getByTestId("model-picker").isVisible()) {
+		await openPickerRoot(page, chip);
+		await page.getByTestId("picker-row-checkout").click();
+	} else await chip.click();
 	const details = page.getByTestId("checkout-details");
 	await expect(details).toBeVisible();
 	return details;

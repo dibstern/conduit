@@ -204,8 +204,7 @@ for (const mode of [
 			);
 		async function openRename(page: Page) {
 			await press(await checkout(page));
-			await expect(page.getByTestId("picker-row-checkout")).toBeFocused();
-			await press(page.getByTestId("picker-row-checkout"));
+			await expect(page.getByTestId("checkout-details")).toBeVisible();
 			await press(page.getByTestId("session-branch-rename"));
 			await expect(page.getByTestId("model-picker")).toBeHidden();
 			const dialog = page.getByRole("dialog", {
@@ -249,7 +248,6 @@ for (const mode of [
 					);
 				else await expect(await checkout(page)).toContainText(newName);
 				await press(await checkout(page));
-				await press(page.getByTestId("picker-row-checkout"));
 				const folderRows = page
 					.getByTestId("checkout-details")
 					.getByTestId("session-folder-git");
@@ -277,7 +275,6 @@ for (const mode of [
 					ownership,
 				});
 				await press(await checkout(page));
-				await press(page.getByTestId("picker-row-checkout"));
 				const menu = page.getByTestId("checkout-details");
 				await expect(menu).toBeVisible();
 				await expect(menu.getByTestId("session-branch-rename")).toHaveCount(0);

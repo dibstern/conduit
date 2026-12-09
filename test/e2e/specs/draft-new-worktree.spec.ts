@@ -558,7 +558,6 @@ for (const mode of [
 					"New workspace",
 				);
 				await press(await checkout(page));
-				await press(page.getByTestId("picker-row-checkout"));
 				const rows = page.getByTestId("session-folder-git");
 				await expect(rows).toHaveCount(3);
 				for (const root of [main, api]) {

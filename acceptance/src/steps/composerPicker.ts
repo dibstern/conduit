@@ -844,11 +844,11 @@ export const composerPickerHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert checkout chip opens the focused Session root",
-		match: /^the checkout chip opens Session with Checkout focused$/,
+		name: "go back from Checkout to the focused Session root",
+		match: /^Back from Checkout returns to Session with Checkout focused$/,
 		run: async ({ world }) => {
 			const picker = world.page.getByTestId("model-picker");
-			await expect(picker).toBeVisible();
+			await picker.getByTestId("picker-back").click();
 			await expect(picker.getByTestId("picker-back")).toHaveCount(0);
 			await expect(picker.getByTestId("picker-row-checkout")).toBeFocused();
 		},

@@ -150,7 +150,7 @@ type Story = StoryObj<typeof meta> & {
 	parameters?: { checkout?: CheckoutSeed };
 };
 
-async function openCheckoutPanel(canvasElement: HTMLElement) {
+async function openCheckoutDetails(canvasElement: HTMLElement) {
 	canvasElement.style.minHeight = "calc(100vh - 32px)";
 	canvasElement.style.display = "flex";
 	canvasElement.style.alignItems = "flex-end";
@@ -158,20 +158,24 @@ async function openCheckoutPanel(canvasElement: HTMLElement) {
 	await userEvent.click(within(canvasElement).getByTestId("composer-checkout"));
 	const panel = await body.findByTestId("model-picker");
 	await expect(
+		within(panel).getByRole("heading", { name: "Checkout" }),
+	).toBeVisible();
+	await waitFor(() =>
+		expect(within(panel).getByTestId("picker-back")).toHaveFocus(),
+	);
+	return panel;
+}
+
+/** The chip opens Checkout; Back lands on Session with the Checkout row focused. */
+async function openCheckoutPanel(canvasElement: HTMLElement) {
+	const panel = await openCheckoutDetails(canvasElement);
+	await userEvent.click(within(panel).getByTestId("picker-back"));
+	await expect(
 		within(panel).getByRole("heading", { name: "Session" }),
 	).toBeVisible();
 	await waitFor(() =>
 		expect(within(panel).getByTestId("picker-row-checkout")).toHaveFocus(),
 	);
-	return panel;
-}
-
-async function openCheckoutDetails(canvasElement: HTMLElement) {
-	const panel = await openCheckoutPanel(canvasElement);
-	await userEvent.click(within(panel).getByTestId("picker-row-checkout"));
-	await expect(
-		within(panel).getByRole("heading", { name: "Checkout" }),
-	).toBeVisible();
 	return panel;
 }
 

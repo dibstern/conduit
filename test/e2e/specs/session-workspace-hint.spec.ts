@@ -89,7 +89,7 @@ test("desktop hint acceptance uses the existing workspace move", async ({
 	);
 	await capture(page, testInfo, "workspace-hint-desktop");
 	await checkout.click();
-	await expect(page.getByTestId("picker-row-checkout")).toBeFocused();
+	await expect(page.getByTestId("picker-back")).toBeFocused();
 	const menu = page.getByTestId("model-picker");
 	await expect(
 		menu.getByTestId("picker-checkout-notice-dismiss"),
@@ -186,16 +186,17 @@ test("phone hint is an accessible chip icon with both actions in the Session pan
 		0,
 	);
 	await checkout.click();
-	await expect(page.getByTestId("picker-row-checkout")).toBeFocused();
 	const panel = page.getByTestId("model-picker");
-	await expect(panel.getByTestId("picker-checkout-warning")).toHaveAttribute(
-		"aria-label",
-		"working in conduit-hint?",
-	);
+	await expect(panel.getByTestId("picker-back")).toBeFocused();
 	await expect(
 		panel.getByTestId("picker-checkout-notice-dismiss"),
 	).toBeVisible();
 	await capture(page, testInfo, "workspace-hint-phone-menu");
+	await panel.getByTestId("picker-back").click();
+	await expect(panel.getByTestId("picker-checkout-warning")).toHaveAttribute(
+		"aria-label",
+		"working in conduit-hint?",
+	);
 	await panel.getByTestId("picker-checkout-notice-move").click();
 	await expect
 		.poll(() =>

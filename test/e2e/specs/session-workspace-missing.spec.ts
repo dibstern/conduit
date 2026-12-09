@@ -162,16 +162,11 @@ for (const viewport of [
 			await capture(page, testInfo, "multi-folder-missing");
 			await identity.click();
 			const menu = page.getByTestId("model-picker");
-			await expect(page.getByTestId("picker-row-checkout")).toBeFocused();
-			await expect(menu.getByTestId("picker-checkout-warning")).toHaveAttribute(
-				"aria-label",
-				label,
-			);
+			await expect(menu.getByTestId("picker-back")).toBeFocused();
 			for (const { folder } of entries)
 				await expect(menu.getByTestId("picker-checkout-notice")).toContainText(
 					folder === main ? "main" : "library",
 				);
-			await menu.getByTestId("picker-row-checkout").click();
 			for (const { folder, path } of entries) {
 				await expect(
 					menu
@@ -183,6 +178,10 @@ for (const viewport of [
 				await expect(folderStatus).not.toContainText("clean");
 			}
 			await menu.getByTestId("picker-back").click();
+			await expect(menu.getByTestId("picker-checkout-warning")).toHaveAttribute(
+				"aria-label",
+				label,
+			);
 			await capture(page, testInfo, "multi-folder-missing-menu");
 			await menu.getByTestId("picker-checkout-notice-recreate").click();
 			await expect
@@ -262,7 +261,6 @@ for (const viewport of [
 			await expect(menu.getByTestId("picker-checkout-notice")).toContainText(
 				"worktree missing",
 			);
-			await menu.getByTestId("picker-row-checkout").click();
 			await expect(menu).toContainText(worktree);
 			await menu.getByTestId("picker-back").click();
 			const recreateAction = menu.getByTestId(
@@ -340,7 +338,6 @@ test("a deleted branch offers only Continue in main folder", async ({
 	await expect(
 		menu.getByTestId("picker-checkout-notice-continue"),
 	).toBeVisible();
-	await menu.getByTestId("picker-row-checkout").click();
 	await expect(menu).toContainText("branch no longer exists");
 	await capture(page, testInfo, "workspace-missing-branch-deleted");
 });

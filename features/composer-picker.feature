@@ -82,7 +82,7 @@ Examples:
   | wide  | words         | approvals word     | composer-picker-permission-word         | 98        |
   | phone | icons         | icons mode control | composer-picker-permission-shield-phone | 98        |
 
-Scenario Outline: the checkout chip focuses Session Checkout and its row opens details
+Scenario Outline: the checkout chip opens Checkout details, and Back focuses its Session row
   Given the conduit app is served with the connected mockup
   And the harness logo is viewed in the <tier> tier
   And a session already exists on the Claude harness
@@ -92,11 +92,10 @@ Scenario Outline: the checkout chip focuses Session Checkout and its row opens d
   And the checkout branch can be renamed
   And the checkout has uncommitted changes, 2 ahead, 1 behind
   When I open the Session panel from the checkout chip
-  Then the checkout chip opens Session with Checkout focused
-  And the model-picker region visually matches <root_baseline> at <threshold> percent
-  When I view Checkout choices in the picker
   Then the Checkout drill-in shows git tiles and Rename branch
   And the model-picker region visually matches <details_baseline> at <threshold> percent
+  And Back from Checkout returns to Session with Checkout focused
+  And the model-picker region visually matches <root_baseline> at <threshold> percent
 
 Examples:
   | tier  | root_baseline                           | details_baseline                           | threshold |

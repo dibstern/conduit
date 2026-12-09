@@ -95,19 +95,18 @@ for (const viewport of [
 				'[data-testid="composer-checkout"]:visible, [data-testid="session-bar-checkout"]:visible',
 			);
 			await checkout.click();
-			await expect(page.getByTestId("picker-row-checkout")).toBeFocused();
+			await expect(page.getByTestId("picker-back")).toBeFocused();
 			const mismatch = page.locator(
 				'[data-testid="picker-checkout-notice"][data-kind="mismatch"]',
 			);
 			await expect(mismatch).toContainText(actualPath);
-			await expect(page.getByTestId("picker-row-checkout")).toContainText(
-				target === main ? "main" : "requested",
-			);
-			await page.getByTestId("picker-row-checkout").click();
 			await expect(page.getByTestId("workspace-mismatch")).toContainText(
 				`The recorded folder is ${target}`,
 			);
 			await page.getByTestId("picker-back").click();
+			await expect(page.getByTestId("picker-row-checkout")).toContainText(
+				target === main ? "main" : "requested",
+			);
 			const retry = mismatch.getByTestId("picker-checkout-notice-move");
 			await page.screenshot({
 				path: testInfo.outputPath("workspace-mismatch.png"),

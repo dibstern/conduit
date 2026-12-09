@@ -132,7 +132,6 @@ for (const scenario of [
 		);
 		await expect(pill.locator('[data-part="dirty"]')).toHaveCount(0);
 		await pill.click();
-		await page.getByTestId("picker-row-checkout").click();
 		const menu = page.getByTestId("checkout-details");
 		await expect(menu).toBeVisible();
 		const rows = menu.getByTestId("session-folder-git");
