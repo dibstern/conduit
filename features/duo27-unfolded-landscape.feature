@@ -71,3 +71,14 @@ Scenario: With Words saved, the settings button's picker stays open when the key
   Then the picker context 1m is selected and the composer reflects 1M
   When I close the model picker
   Then the words row is below the composer border
+
+Scenario: With Words saved and the keyboard closed, the Model word's picker opens and stays open
+  Given a session already exists on the Claude harness
+  And the composer picker has the Claude catalog
+  When the viewport is a duo unfolded landscape on iOS 27.2
+  And I open settings to the General section
+  And I choose Words for composer controls
+  And I tap the model word
+  Then the keyboard is open
+  And the word opens the picker at Model
+  And the words row is below the composer border

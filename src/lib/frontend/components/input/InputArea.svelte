@@ -525,11 +525,12 @@
 	const foldedDuo = $derived(sessionViewState.pose === "duo-folded-portrait");
 	const unfoldedLandscape = $derived(sessionViewState.pose === "duo27-unfolded-landscape");
 	// The folded Duo's rail, and unfolded landscape's one-row composer while the
-	// keyboard is up, hold the icon controls whatever the saved preference. The
-	// settings button's picker takes focus, closing the keyboard, so the icons
-	// stay until that picker closes.
-	const k2PickerOpen = $derived(composerPickerState.request?.opener?.closest("#input-bottom") != null);
-	const composerControls = $derived(foldedDuo || (unfoldedLandscape && (sessionViewState.keyboardOpen || k2PickerOpen)) ? "icons" : composerPreferences.controls);
+	// keyboard is up, hold the icon controls whatever the saved preference. An
+	// open picker's search moves the keyboard, so while one is open the controls
+	// that opened it stay mounted: the settings button's, or the Words row's.
+	const pickerOpener = $derived(composerPickerState.request?.opener);
+	const k2 = $derived(pickerOpener ? pickerOpener.closest("#input-bottom") != null : sessionViewState.keyboardOpen);
+	const composerControls = $derived(foldedDuo || (unfoldedLandscape && k2) ? "icons" : composerPreferences.controls);
 	let inputAreaEl: HTMLDivElement | undefined = $state();
 	// The keyboard hands the rail's controls to the full composer and back. A tap
 	// on a control must not blur the field: that would close the keyboard and send
