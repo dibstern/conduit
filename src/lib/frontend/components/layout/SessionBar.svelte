@@ -22,8 +22,7 @@
 	import { tick, untrack } from "svelte";
 	import { currentChat, isProcessing } from "../../stores/chat.svelte.js";
 	import { whyBusy } from "../../../session/why-busy.js";
-	import { discoveryState, getAvailableInstances } from "../../stores/discovery.svelte.js";
-	import { instanceState } from "../../stores/instance.svelte.js";
+	import { discoveryState } from "../../stores/discovery.svelte.js";
 	import { dismissGoalMet, GOAL_LIMITED, goalDetails, goalView, isGoalMetDismissed, sessionGoals, type GoalComposerAction } from "../../stores/goal.svelte.js";
 	import { getDescendantSessionIds } from "../../stores/permissions.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
@@ -62,7 +61,7 @@
 	import SideThreadsPanel, { waitingMarker } from "../session/SideThreadsPanel.svelte";
 	import { appBanners } from "../overlays/Banners.svelte";
 	import BannersRow from "../overlays/BannersRow.svelte";
-	import { stopBackgroundTasks, tasksPanel } from "../session/background-tasks.svelte.js";
+	import { canStopTasks, stopBackgroundTasks, tasksPanel } from "../session/background-tasks.svelte.js";
 	import { openSideThreads, sideThreadsPanel } from "../session/side-threads.svelte.js";
 	import { getPinCommand, getPrimaryCommand, getSessionCommands, globalKeyHint, runSessionCommandShortcut, sessionCommandActions, sessionCommandKeys, sessionCommandKeysHint, type SessionCommand } from "../session/session-commands.js";
 	import { uiState, expandSidebar } from "../../stores/ui.svelte.js";
@@ -303,12 +302,7 @@
 	});
 
 	const project = $derived(projectState.projects.find((p) => p.slug === selection.scope?.project));
-	const sessionInstanceId = $derived(session?.accountId);
-	const sessionInstance = $derived(getAvailableInstances().find((instance) => instance.id === sessionInstanceId));
-	const supportsTaskStop = $derived((
-		sessionInstance?.capabilities?.supportsTaskStop
-			?? instanceState.providerCapabilities[sessionInstance?.driver ?? ""]?.supportsTaskStop
-	) === true);
+	const supportsTaskStop = $derived(canStopTasks(sessionState.currentId));
 
 	const attentionCount = $derived(
 		getAttentionSessions(sessionState.currentId, getDescendantSessionIds).size,

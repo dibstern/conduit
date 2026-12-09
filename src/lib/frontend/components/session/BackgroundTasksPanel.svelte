@@ -11,7 +11,7 @@
 	import Button from "../ui/Button.svelte";
 	import Popover from "../ui/Popover.svelte";
 	import Surface from "../ui/Surface.svelte";
-	import { tasksPanel } from "./background-tasks.svelte.js";
+	import { stoppingTasks, tasksPanel } from "./background-tasks.svelte.js";
 	import BackgroundTaskList from "./BackgroundTaskList.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 
@@ -27,8 +27,9 @@
 	<BackgroundTaskList {tasks} {onstop} />
 	<p class="m-0 mt-1.5 text-[11px] leading-[1.45] text-text-muted">Claude started these and moved on. They keep running between turns.</p>
 	{#if onstopall}
+		{@const stopping = tasks.every((task) => stoppingTasks.has(task.id))}
 		<div class="mt-2.5 flex">
-			<Button variant="task-stop-all" size="content" icon="square" iconSize={9} class="ml-auto" data-testid="background-tasks-stop-all" title="Stops all background tasks; the current turn keeps running" onclick={onstopall}>Stop all</Button>
+			<Button variant="task-stop-all" size="content" icon="square" iconSize={9} loading={stopping} class="ml-auto" data-testid="background-tasks-stop-all" title="Stops all background tasks; the current turn keeps running" onclick={onstopall}>{stopping ? "Stopping…" : "Stop all"}</Button>
 		</div>
 	{/if}
 </Surface>

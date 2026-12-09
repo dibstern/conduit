@@ -26,6 +26,7 @@
 	import { discoveryState, getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionGoals } from "../../stores/goal.svelte.js";
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
+	import { turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
 	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
@@ -599,6 +600,7 @@
 		{/if}
 		{#if hasActivity}
 			{@const reply = segment.reply[0]}
+			{@const launched = turnTasks(turn, tasks)}
 			{@const panel = createTurnPanel({
 				get viewId() { return view.id; },
 				get sessionId() { return viewedSessionId ?? undefined; },
@@ -609,8 +611,9 @@
 				get newestSettledTurn() { return turn.id === newestEndedTurnId; },
 				get status() { return messageSurfacing.status; },
 				get categorySet() { return messageSurfacing.categorySet; },
+				get hasTasks() { return launched.byId.size > 0; },
 			})}
-			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} {tasks} sessionId={viewedSessionId ?? undefined} {providerId}
+			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} tasks={launched} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}
 				onReplyToAsk={(reference, text) => { if (viewedSessionId) insertComposerReference(reference, viewedSessionId); if (text) insertInputDraft(text); }}
 				forkMessageId={reply ? forkMessageIdAtReply(turn, reply) : undefined}

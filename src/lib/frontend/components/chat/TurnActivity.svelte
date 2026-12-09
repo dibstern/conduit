@@ -1,5 +1,5 @@
 <!-- The turn head keeps counts and duration above a shared activity strip.
-     Usage holds the bill and notable events; running tasks stay in the footer.
+     Usage holds the bill and notable events; Tasks lists the tasks the turn launched.
      Resting on the turn prefetches tool details; a strip tap opens its log row. -->
 <script module lang="ts">
 	import { selection as appSelection } from "../../stores/selection.svelte.js";
@@ -46,7 +46,7 @@
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
-	import { confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
+	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
 	import { taskKind } from "../../utils/task-kinds.js";
 	import type { ModelExecution, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
@@ -70,7 +70,7 @@
 		turnStats,
 		workingTime,
 	} from "../../utils/turns.js";
-	import { type TaskLists, turnTasks } from "../../utils/turn-tasks.js";
+	import type { TurnTasks } from "../../utils/turn-tasks.js";
 	import ActivityRow from "./ActivityRow.svelte";
 	import ActivityStrip from "./ActivityStrip.svelte";
 	import TurnLog from "./TurnLog.svelte";
@@ -78,12 +78,13 @@
 	import TurnDiff from "../diff/TurnDiff.svelte";
 	import TurnUsage from "./TurnUsage.svelte";
 	import TurnQa from "./TurnQa.svelte";
+	import TurnTasksTab from "./TurnTasksTab.svelte";
 	import { turnLog } from "../../utils/turns.js";
 	import AssistantHeader from "./AssistantHeader.svelte";
 
-	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, renderResume, runLabel = { kind: "working" }, tasks = { live: [], settling: new Set(), stale: [] }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
+	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, renderResume, runLabel = { kind: "working" }, tasks = { running: new Set(), groups: [], finished: [], byId: new Map() }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
 		get viewId() { return view.id; },
-		get sessionId() { return sessionId; }, get turn() { return turn; },
+		get sessionId() { return sessionId; }, get turn() { return turn; }, get hasTasks() { return tasks.byId.size > 0; },
 		get jev() { return surfacingActive; }, get processing() { return turn.live; },
 		get latestTurn() { return latestTurn; }, get newestSettledTurn() { return newestSettledTurn; },
 		get status() { return surfacingConfig.status; }, get categorySet() { return surfacingConfig.categorySet; },
@@ -97,8 +98,8 @@
 		final: boolean;
 		entries?: readonly TurnLogEntry[];
 		renderResume?: Snippet<[SessionResume]>;
-		/** The root session's task lists, which the turn's launched tasks read. */
-		tasks?: TaskLists;
+		/** The tasks this turn launched, read once by the turn card. */
+		tasks?: TurnTasks;
 		view?: TranscriptView;
 		scrollRoot?: HTMLElement | undefined;
 		sessionId?: string | undefined;
@@ -122,9 +123,12 @@
 	const fullLog = $derived(panel.view.kind === "open" && panel.view.view.kind === "show" && panel.view.view.stop === "log");
 	const usage = $derived(panel.view.kind === "open" && panel.view.view.kind === "usage");
 	const qa = $derived(panel.view.kind === "open" && panel.view.view.kind === "qa");
-	// Like the kept log rows, Q&A retains unfinished answers when changing views.
+	const tasksTab = $derived(panel.view.kind === "open" && panel.view.view.kind === "tasks");
+	// Like the kept log rows, Q&A retains unfinished answers when changing views; Tasks keeps its place too.
 	let qaMounted = $state(false);
+	let tasksMounted = $state(false);
 	$effect(() => { if (qa) qaMounted = true; });
+	$effect(() => { if (tasksTab) tasksMounted = true; });
 	type StripInteraction = Parameters<NonNullable<ComponentProps<typeof ActivityStrip>["oninteraction"]>>[0];
 	type CardSlot = NonNullable<ComponentProps<typeof ActivityStrip>["cardSlot"]>;
 	let stripInteraction = $state<StripInteraction>({ hovered: null, scrubbing: false });
@@ -164,10 +168,9 @@
 	const durations = $derived(stepDurations(segment, turn, final, now));
 	const duration = $derived(workingTime(turn, now));
 	const bill = $derived(economics(turn, now));
-	const taskView = $derived(turnTasks(turn, tasks));
-	const running = $derived(taskView.running);
-	// The pill counts background tasks only; a foreground subagent is its own running step.
-	const backgroundRunning = $derived([...running].filter((id) => taskView.byId.get(id)?.state.kind !== "foreground").length);
+	const running = $derived(tasks.running);
+	// The Tasks badge counts what the tab lists above Finished: running and checking tasks.
+	const listedTasks = $derived(tasks.groups.reduce((count, group) => count + group.tasks.length, 0));
 	const phrase = $derived(countsPhrase(stats));
 	const logEntries = $derived(entries ?? segment.activity.map((part, index): TurnLogEntry => ({ kind: "step", uuid: part.uuid, index, part })));
 	const live = $derived(panel.phase !== "settled");
@@ -268,7 +271,7 @@
 	const minimised = $derived(panel.view.kind === "collapsed");
 	const cardSlot = $derived.by((): CardSlot => {
 		if (!surfacingActive) return { kind: "none" };
-		const selected = minimised || usage || qa ? null : surface.card;
+		const selected = minimised || usage || qa || tasksTab ? null : surface.card;
 		const hovered = surface.messages.find((pin) => pin.part.uuid === stripInteraction.hovered);
 		if (hovered && hovered.part.uuid !== selected?.part.uuid && (!stripInteraction.scrubbing || minimised)) return { kind: "preview", card: hovered };
 		return selected ? { kind: "selected", card: selected } : { kind: "none" };
@@ -499,7 +502,7 @@
 	function stripChanged(interaction: StripInteraction) { stripInteraction = interaction; }
 	// A message with no card (never judged) goes through reveal(), which opens it in Full log.
 	function pickFromStrip(pin: SurfacePin) {
-		if (minimised || usage || qa || !canOpenSurfaceMessage(pin.part, live)) pick(pin);
+		if (minimised || usage || qa || tasksTab || !canOpenSurfaceMessage(pin.part, live)) pick(pin);
 		else selectPin(pin);
 	}
 
@@ -680,7 +683,7 @@
 
 {#snippet turnDetails(details: Snippet)}
 	{#if surfacingActive}
-		{#if !minimised && !usage && !qa}{@render details()}{/if}
+		{#if !minimised && !usage && !qa && !tasksTab}{@render details()}{/if}
 	{:else if summaryEnabled}
 		{@render summaryPanel(surface, hoverCitation)}
 	{/if}
@@ -698,14 +701,14 @@
 		<!-- The active turn is a keyboard navigation group; inactive turns add no tab stop. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<div role={surfacingActive ? "group" : undefined} tabindex={surfacingActive ? 0 : undefined} aria-label={surfacingActive ? "Turn messages" : undefined} onkeydown={surfacingActive ? surfaceCommand : undefined} data-testid={surfacingActive ? "surfacing-card" : undefined} class="turn-head-card @container rounded-[14px] border border-border bg-turn-bg">
-				<SurfacingCard layout={turnLayout} view={surface} card={surfacingActive && !minimised && !usage && !qa ? surface.card : null} {counts} {live} pending={panel.pending} onland={acknowledgeMessage} scrubbing={stripInteraction.scrubbing} context={askContext} onexplain={(pin) => { void explainAsk(pin); }} regions={{ ...surfacingRegions, cardHead: markHead, cardFoot: markFoot, why: markWhy, belowStrip: markBelow }}
+				<SurfacingCard layout={turnLayout} view={surface} card={surfacingActive && !minimised && !usage && !qa && !tasksTab ? surface.card : null} {counts} {live} pending={panel.pending} onland={acknowledgeMessage} scrubbing={stripInteraction.scrubbing} context={askContext} onexplain={(pin) => { void explainAsk(pin); }} regions={{ ...surfacingRegions, cardHead: markHead, cardFoot: markFoot, why: markWhy, belowStrip: markBelow }}
 					{readState} bind:cardEl={readCardEl} onread={readMessage} onreveal={repositionTarget}
 					markReadInAxis={!summaryEnabled} onmarkread={() => { void writeRead(surface.unreadPartIds, true); }}
 					onreply={replyTo} replied={cardSlot.kind === "selected" && cardSlot.card.number !== undefined && replies.has(cardSlot.card.number)}
 					onpick={pick} onlevel={selectLevel}
 					onfold={foldMessage} onfollow={followLatest} oncommand={surfaceCommand}>
 					{#snippet strip(cited: string | null, card: Snippet | undefined)}
-						{#if (usage || qa) && surfacingActive}
+						{#if (usage || qa || tasksTab) && surfacingActive}
 							<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {running} {phone} {cardSlot} {preview} markers={{ kind: "dots", mode: "tab", dots: surface.messages }} openAsk={surface.openAsk} onpick={pickFromStrip} onstep={stripJump} oninteraction={stripChanged} />
 						{:else if minimised && surfacingActive}
 							<ActivityStrip bind:width={stripWidth} {turn} {segment} {final} {now} {running} {phone} {cardSlot} markers={{ kind: "dots", mode: "collapsed", dots: surface.messages }} openAsk={surface.openAsk} {preview} onpick={pick} onstep={stripJump} oninteraction={stripChanged} />
@@ -720,6 +723,7 @@
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
 		{#if qa || qaMounted}<div hidden={!qa} onclickcapture={panel.hold}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
+		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} /></div>{/if}
 		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.phase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {onreposition}>
 			{#snippet row(entry: TurnLogEntry)}
 				{@const i = entry.index}
@@ -730,13 +734,13 @@
 				{@const latestLiveStep = live && i === segment.activity.length - 1}
 				{@const category = surfacingActive && part.type === "assistant" ? surface.messages.find((message) => message.part.uuid === part.uuid) : undefined}
 				<div class="focus:bg-selection focus:outline-none" data-log-part={part.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: part.uuid }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1" data-testid={part.type === "tool" && (part.status === "running" || part.status === "pending" || (latestLiveStep && part.result === undefined && part.status !== "error" && !part.isError)) ? "turn-running" : undefined}>
-					<ActivityRow {part} tasks={taskView} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
+					<ActivityRow {part} {tasks} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
 				</div>
 				{/if}
 			{/snippet}
 		</TurnLog>
 		{#if !minimised}
-			<TurnShowBar {panel} {counts} {bill} running={final ? backgroundRunning : 0} onlevelchange={followLatest}>
+			<TurnShowBar {panel} {counts} {bill} running={final ? listedTasks : 0} onlevelchange={followLatest}>
 				<!-- A live run's capture is not recorded until it ends. -->
 				{#snippet changes()}{#if !live && sessionId && storeTurnId}<TurnDiff {sessionId} turnId={storeTurnId} bind:open={turnDiffOpen} />{/if}{/snippet}
 			</TurnShowBar>

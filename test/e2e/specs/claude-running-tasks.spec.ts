@@ -42,8 +42,8 @@ async function readSurfaces(page: Page, sessionId: string) {
 	const turn = page.locator(".turn-activity").first();
 	const panel = page.getByTestId("background-tasks-panel");
 	return {
-		pill: (await page.locator(".turn-running").allTextContents()).map((text) =>
-			text.replace(/\s+/g, " ").trim(),
+		badge: (await page.getByTestId("turn-tasks-badge").allTextContents()).map(
+			(text) => text.replace(/\s+/g, " ").trim(),
 		),
 		breathing: await turn
 			.locator('[aria-label^="Activity timeline"] .live-segment')
@@ -152,7 +152,8 @@ test.describe("Claude running tasks", () => {
 			sessionId,
 			harness.daemonStorePath(),
 		);
-		const pill = page.locator(".turn-running");
+		// The Tasks badge counts the turn's own tasks; nested ones run under their agent.
+		const badge = page.getByTestId("turn-tasks-badge");
 		const tasksRow = page.getByRole("button", {
 			name: /^\d+ background tasks?(:|$)/,
 		});
@@ -170,7 +171,7 @@ test.describe("Claude running tasks", () => {
 
 			// The parent's result: the shell, both agents and agent A's first
 			// nested shell are live. The three launching steps still breathe.
-			await expect(pill).toHaveText(/^\s*4\s+running\s*$/);
+			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
 			await expect(tasksRow).toHaveAccessibleName(/^4 background tasks: /);
 			await expect(
 				page.getByRole("button", { name: /^4 background tasks(:|$)/ }),
@@ -182,8 +183,8 @@ test.describe("Claude running tasks", () => {
 			await replayer.held();
 			await chat.waitForStreamingComplete();
 
-			// Both of agent A's nested shells are live: counted once each.
-			await expect(pill).toHaveText(/^\s*5\s+running\s*$/);
+			// Both of agent A's nested shells are live: the header counts each, the badge its agent.
+			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
 			await expect(
 				sidebarRow,
 				"background agents ran after the turn but the session did not read as working",
@@ -239,7 +240,7 @@ test.describe("Claude running tasks", () => {
 			await expect
 				.poll(
 					async () =>
-						(await pill.allTextContents()).reduce(
+						(await badge.allTextContents()).reduce(
 							(sum, text) => sum + Number.parseInt(text.trim(), 10),
 							0,
 						),
@@ -249,16 +250,16 @@ test.describe("Claude running tasks", () => {
 			await steps.record("child-session");
 			await gotoApp(page, appUrl);
 			await openStepLogs(page);
-			await expect(pill).toHaveText(/^\s*5\s+running\s*$/);
+			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
 
-			// Every task finishes: the pill goes, the strip settles, the session
+			// Every task finishes: the badge goes, the strip settles, the session
 			// stops working.
 			replayer.release();
 			await expect
 				.poll(() => chat.getLastAssistantText(), { timeout: 60_000 })
 				.toContain("The top-level 40-second shell finished.");
 			await chat.waitForStreamingComplete();
-			await expect(pill).toHaveCount(0);
+			await expect(badge).toHaveCount(0);
 			await expect(tasksRow).toBeHidden();
 			await expect(
 				page.getByRole("button", { name: /^\d+ background tasks?(:|$)/ }),
@@ -273,7 +274,7 @@ test.describe("Claude running tasks", () => {
 				.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
 				.toContain("The top-level 40-second shell finished.");
 			await openStepLogs(page);
-			await expect(pill).toHaveCount(0);
+			await expect(badge).toHaveCount(0);
 			const reloaded = await steps.record("reloaded");
 			expect.soft(reloaded.breathing, "launching steps breathing").toBe(0);
 		} finally {

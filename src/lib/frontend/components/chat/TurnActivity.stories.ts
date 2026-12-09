@@ -8,6 +8,7 @@ import { expandTurn, showTurnStop } from "../../stories/turn-controls.js";
 import { turnFixtureMessages } from "../../stories/turn-fixtures.js";
 import { setupTurnStory } from "../../stories/turn-setup.js";
 import type { ChatMessage, ToolMessage } from "../../types.js";
+import { turnTasks } from "../../utils/turn-tasks.js";
 import {
 	type ActivityPart,
 	type CompactionPart,
@@ -805,7 +806,7 @@ export const RunningTasks: Story = {
 		turn: runningTasks,
 		segment: runningTasks.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
-		tasks: {
+		tasks: turnTasks(runningTasks, {
 			live: [
 				{
 					id: "story-agent",
@@ -823,23 +824,33 @@ export const RunningTasks: Story = {
 			],
 			settling: new Set(),
 			stale: [],
-		},
+		}),
 	},
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);
-		const pill = canvasElement.querySelector(".turn-running");
-		await expect(pill).toBeVisible();
-		await expect(pill).toHaveTextContent("2 running");
-		const glyph = pill?.querySelector('[data-flow-glyph="running"]');
-		await expect(glyph).toBeVisible();
-		if (!pill || !glyph) throw new Error("Running task pill glyph is missing");
-		await expect(glyph.getBoundingClientRect().width).toBe(12);
-		await expect(glyph.getBoundingClientRect().height).toBe(12);
-		const expectedTool = new Option().style;
-		expectedTool.color =
-			getComputedStyle(pill).getPropertyValue("--color-tool");
-		await expect(getComputedStyle(pill).color).toBe(expectedTool.color);
-		await expect(getComputedStyle(glyph).color).toBe(expectedTool.color);
+		const canvas = within(canvasElement);
+		// The badge counts the turn's own tasks; the nested shell runs under the agent's row.
+		const badge = canvas.getByTestId("turn-tasks-badge");
+		await expect(badge).toBeVisible();
+		await expect(badge).toHaveTextContent("1 running");
+		const dot = badge.querySelector(".task-pulse");
+		await expect(dot).toBeVisible();
+		if (!dot) throw new Error("Tasks badge dot is missing");
+		await expect(dot.getBoundingClientRect().width).toBe(6);
+		await expect(dot.getBoundingClientRect().height).toBe(6);
+		const expectedAccent = new Option().style;
+		expectedAccent.color =
+			getComputedStyle(dot).getPropertyValue("--color-accent");
+		await expect(getComputedStyle(dot).color).toBe(expectedAccent.color);
+		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		const row = canvas.getByTestId("turn-task");
+		await expect(row).toHaveTextContent("Review the changes");
+		await expect(within(row).getByTestId("turn-task-detail")).toHaveTextContent(
+			"general agent",
+		);
+		await expect(
+			within(row).getByRole("img", { name: "running" }),
+		).toBeVisible();
 	},
 };
 

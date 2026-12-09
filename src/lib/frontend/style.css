@@ -1876,6 +1876,25 @@ body:has(dialog:modal) {
 	}
 }
 
+/* A running task's dot (the Tasks tab and its badge): a ring in the dot's own
+   colour swells and fades. */
+.task-pulse {
+	animation: task-pulse 1.8s ease-out infinite;
+}
+@keyframes task-pulse {
+	0% {
+		box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+	}
+	100% {
+		box-shadow: 0 0 0 6px transparent;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.task-pulse {
+		animation: none;
+	}
+}
+
 /* Holds at each end so the start and the end of the title are both readable,
    and runs `alternate`, so it eases back rather than jumping. */
 @keyframes marquee-scroll {

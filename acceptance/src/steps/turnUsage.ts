@@ -261,6 +261,14 @@ export const turnUsageHandlers: StepHandler[] = [
 		name: "select a turn footer tab",
 		match: /^I select the turn (Usage|Log) tab$/,
 		run: async ({ world, match }) => {
+			// On phones a turn with Q&A or tasks moves Log into the Show menu.
+			if (
+				match[1] === "Log" &&
+				(await panel(world.page)
+					.getByTestId("turn-show-bar")
+					.getAttribute("data-layout")) === "menu"
+			)
+				return chooseShowStop(world.page, "Full log");
 			await panel(world.page)
 				.getByRole("tab", { name: match[1] ?? "", exact: true })
 				.click();

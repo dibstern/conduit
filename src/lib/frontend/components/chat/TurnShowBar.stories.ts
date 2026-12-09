@@ -10,6 +10,8 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 	return {
 		phase: "settled",
 		hasHandBacks: false,
+		hasTasks: false,
+		finished: false,
 		stops: ["final", "key", "balanced", "all", "log"],
 		view,
 		saved: "balanced",
@@ -22,6 +24,8 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 		show: fn(),
 		usage: fn(),
 		qa: fn(),
+		tasks: fn(),
+		showFinished: fn(),
 		hold: fn(),
 		makeDefault: fn(async () => {}),
 		resetLevel: fn(),

@@ -633,8 +633,8 @@ that opens Q&A at that entry, with Jev on or off. A Waiting Turn opens on Q&A
 unless the reader has picked a view. Answering returns to the Live default,
 Full log; a pick made while Waiting ends when work resumes.
 
-A **Pick** chooses a message level, Full log, Q&A or the **Usage tab**, which shows
-the Turn's economics and notable events. A **live pick** applies only to the
+A **Pick** chooses a message level, Full log, Q&A, the **Tasks tab** or the
+**Usage tab**, which shows the Turn's economics and notable events. A **live pick** applies only to the
 last segment while the Turn is Live or Waiting. It stops applying on settle;
 a later wake Run starts fresh. A **settled pick** survives collapse, is
 suspended during a wake Run and returns when the Turn settles. Picks stay in
@@ -677,6 +677,12 @@ The **Settle window** is the 3 seconds a task still counts as running after it
 leaves its root session's live list, because the SDK drops a task just before
 its outcome arrives on another feed. The session store owns it; a switch to
 checking is not a task leaving.
+
+The **Tasks tab** lists a Turn's Turn tasks, grouped by kind, with the
+finished ones under a collapsed **Finished**. Its badge counts the tasks still
+running or unknown and is gone at none. Picking Tasks saves both the live and
+the settled pick, so a Tasks pick made while Live is still there after the Turn
+settles. Finished's expansion is stored with the pick.
 
 ## Skill Location
 

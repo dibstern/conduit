@@ -8,7 +8,7 @@
 	import type { BackgroundTask } from "../../../shared-types.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
-	import { nestTasks, openTask, taskAge, taskChildSession, taskClock } from "./background-tasks.svelte.js";
+	import { nestTasks, openTask, stoppingTasks, taskAge, taskChildSession, taskClock } from "./background-tasks.svelte.js";
 	import { taskKind } from "../../utils/task-kinds.js";
 
 	let { tasks, selected, onstop }: { tasks: readonly BackgroundTask[]; selected?: string | undefined; onstop?: ((taskId: string) => void) | undefined } = $props();
@@ -45,7 +45,8 @@
 				<div class={rowClass}>{@render row()}</div>
 			{/if}
 			{#if onstop}
-				<Button variant="secondary" size="content" tone="inherit" icon="square" iconSize={9} iconOnly class="h-7 w-7 shrink-0 rounded-[8px] text-status-red" data-testid="background-task-stop" ariaLabel="Stop background task {task.description}" onclick={() => onstop?.(task.id)} />
+				{@const stopping = stoppingTasks.has(task.id)}
+				<Button variant="secondary" size="content" tone="inherit" icon="square" iconSize={9} iconOnly loading={stopping} class="h-7 w-7 shrink-0 rounded-[8px] text-status-red" data-testid="background-task-stop" ariaLabel="{stopping ? 'Stopping' : 'Stop'} background task {task.description}" onclick={() => onstop?.(task.id)} />
 			{/if}
 		</li>
 	{/each}
