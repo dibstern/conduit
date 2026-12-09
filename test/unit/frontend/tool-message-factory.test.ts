@@ -132,6 +132,47 @@ describe("createToolMessage", () => {
 		expect(result.isError).toBe(false);
 	});
 
+	it("copies every defined optional field in one fixed order, and nothing else", () => {
+		const init = {
+			endedAt: 2,
+			createdAt: 1,
+			preview: { resultBytes: Utf8Bytes.make(9) },
+			messageId: "msg-8",
+			metadata: { k: "v" },
+			input: null,
+			isError: true,
+			result: "",
+			presentation: { exitCode: 1 },
+			fileChanges: [],
+			outcome: "failed",
+			status: "error",
+			name: "Bash",
+			id: "call-8",
+			uuid: "uuid-8",
+			unknownField: "dropped",
+		} satisfies ToolMessageInit & { unknownField: string };
+		const result = createToolMessage(init);
+
+		expect(Object.entries(result)).toEqual([
+			["type", "tool"],
+			["uuid", "uuid-8"],
+			["id", "call-8"],
+			["name", "Bash"],
+			["status", "error"],
+			["outcome", "failed"],
+			["fileChanges", []],
+			["presentation", { exitCode: 1 }],
+			["result", ""],
+			["isError", true],
+			["input", null],
+			["metadata", { k: "v" }],
+			["messageId", "msg-8"],
+			["preview", { resultBytes: 9 }],
+			["createdAt", 1],
+			["endedAt", 2],
+		]);
+	});
+
 	it("returns a ToolMessage that satisfies the ToolMessage type", () => {
 		const init: ToolMessageInit = {
 			uuid: "uuid-7",

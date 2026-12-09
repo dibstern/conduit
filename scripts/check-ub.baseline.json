@@ -1217,25 +1217,6 @@
 		"src/lib/frontend/utils/subagent-tools.ts": {
 			"lib.frontend.utils.subagent-tools.subagentSessionId": 17
 		},
-		"src/lib/frontend/utils/surface-turn.ts": {
-			"lib.frontend.utils.surface-turn.surfacePinRows": 33,
-			"lib.frontend.utils.surface-turn.surfaceTurn": 86
-		},
-		"src/lib/frontend/utils/table-scroll.ts": {
-			"lib.frontend.utils.table-scroll.initTableScrollShadows": 9
-		},
-		"src/lib/frontend/utils/terminal-keys.svelte.ts": {
-			"lib.frontend.utils.terminal-keys.svelte.charKey": 6,
-			"lib.frontend.utils.terminal-keys.svelte.createTerminalKeys": 54,
-			"lib.frontend.utils.terminal-keys.svelte.encode": 9,
-			"lib.frontend.utils.terminal-keys.svelte.param": 4
-		},
-		"src/lib/frontend/utils/tool-message-factory.ts": {
-			"lib.frontend.utils.tool-message-factory.createToolMessage": 12
-		},
-		"src/lib/frontend/utils/tool-summarizers/write.ts": {
-			"lib.frontend.utils.tool-summarizers.write.stripRepoRoot": 4
-		},
 		"src/lib/frontend/utils/turn-stops.ts": {
 			"lib.frontend.utils.turn-stops.cardLevelFor": 13,
 			"lib.frontend.utils.turn-stops.pendingMessage": 6

@@ -205,76 +205,217 @@ export type Notice = NoticeBody & { id: number };
 const lineCount = (text: string) =>
 	text.replace(/\r?\n$/, "").split(/\r\n|\r|\n/).length;
 
-export function createTerminalKeys({
-	openFind,
-	settings = () => DEFAULT_TERMINAL_KEYS,
-}: {
-	/** Open the find bar on this terminal. */
-	openFind: (terminal: Terminal) => void;
-	settings?: () => TerminalKeysSetting;
-}) {
-	const terminals = new Map<string, Terminal>();
-	const modifiers = $state<Record<TerminalModifier, ModifierState>>({
+/** The one key an input names, so held modifiers can re-encode it. */
+const keyOf = (data: string): KeyEncoding | undefined =>
+	NAMED_KEYS[data] ?? ([...data].length === 1 ? charKey(data) : undefined);
+
+const heldFlags = (held: readonly TerminalModifier[]): Held => ({
+	ctrl: held.includes("ctrl"),
+	shift: held.includes("shift"),
+	meta: held.includes("opt") || held.includes("cmd"),
+});
+
+/** The notice naming a sent combination, in the Mac's order. */
+function sentNotice(
+	held: readonly TerminalModifier[],
+	key: KeyEncoding,
+): NoticeBody {
+	const glyphs = COMBO_ORDER.filter((m) => held.includes(m)).map(
+		(m) => TERMINAL_KEY_LABELS[m].text,
+	);
+	const combo = glyphs.join("") + key.label;
+	return { kind: "sent", combo, hint: HINTS[combo] };
+}
+
+export class TerminalKeysController {
+	readonly #openFind: (terminal: Terminal) => void;
+	readonly #settings: () => TerminalKeysSetting;
+	readonly #terminals = new Map<string, Terminal>();
+	#modifiers = $state<Record<TerminalModifier, ModifierState>>({
 		ctrl: "off",
 		opt: "off",
 		cmd: "off",
 		shift: "off",
 	});
-	let notice = $state<Notice | null>(null);
-	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-	let pending = $state<{
-		terminal: Terminal;
-		text: string;
-		lines: number;
-	} | null>(null);
+	#notice = $state<Notice | null>(null);
+	#noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	#pending = $state<{ terminal: Terminal; text: string; lines: number } | null>(
+		null,
+	);
 	// Set while a held key repeats, so the repeats don't confirm again.
-	let repeating = false;
+	#repeating = false;
 	// Set while the module pastes, so pasted data skips modifiers.
-	let pasting = false;
+	#pasting = false;
 	// The emulator clears its selection on the keypress itself, before the c
 	// of ⌘ then C arrives, so ⌘ copies the selection kept while it was held.
-	let cmdSelection = "";
+	#cmdSelection = "";
 	// Hidden tabs can't hold focus, so a focused input is the active tab's.
-	let inputFocused = $state(false);
+	#inputFocused = $state(false);
 
-	function show(body: NoticeBody, ms = NOTICE_MS) {
-		clearTimeout(noticeTimer);
-		notice = { ...body, id: (notice?.id ?? 0) + 1 };
-		noticeTimer = setTimeout(() => (notice = null), ms);
+	constructor(
+		openFind: (terminal: Terminal) => void,
+		settings: () => TerminalKeysSetting,
+	) {
+		this.#openFind = openFind;
+		this.#settings = settings;
 	}
 
-	function activeTerminal(): Terminal | undefined {
+	get modifiers(): Readonly<Record<TerminalModifier, ModifierState>> {
+		return this.#modifiers;
+	}
+
+	get notice(): Notice | null {
+		return this.#notice;
+	}
+
+	/** Lines in a paste waiting for the user to confirm it. */
+	get pendingPasteLines(): number | null {
+		return this.#pending?.lines ?? null;
+	}
+
+	/** Whether the active terminal's input has focus, which on a touch
+	 *  device is whether the software keyboard is up. */
+	get keyboard(): boolean {
+		return this.#inputFocused;
+	}
+
+	resolvePaste(confirmed: boolean): void {
+		const resolved = this.#pending;
+		this.#pending = null;
+		if (!resolved) return;
+		if (confirmed) this.paste(resolved.terminal, resolved.text);
+		resolved.terminal.focus();
+	}
+
+	/** Run an on-screen key on the active tab. Paste reads the clipboard, so
+	 *  it, like the keyboard toggle, must run in a user gesture. */
+	press(key: TerminalKeyPress, repeated = false): void {
+		if (key === "nothing") return;
+		const terminal = this.activeTerminal();
+		if (!terminal) return;
+		if (isTerminalModifier(key)) return void this.tap(key, terminal);
+		if (key === "paste") return void this.pasteClipboard(terminal);
+		// The Copy key never goes through the emulator's input, so nothing
+		// has cleared the live selection.
+		if (key === "copy") return void this.copy(terminal.getSelection());
+		if (key === "keyboard") {
+			if (this.#inputFocused) terminal.textarea?.blur();
+			else terminal.focus();
+			return;
+		}
+		this.#repeating = repeated;
+		// input fires onData synchronously, so the flag covers exactly this key.
+		terminal.input(encode(terminal, key));
+		this.#repeating = false;
+	}
+
+	/** Called by each tab on mount. Takes over the terminal's data stream,
+	 *  which carries typed keys, pastes and on-screen keys alike. */
+	connect(
+		ptyId: string,
+		terminal: Terminal,
+		send: (data: string) => void,
+	): () => void {
+		this.#terminals.set(ptyId, terminal);
+		terminal.options.macOptionIsMeta = this.#settings().optionKey === "meta";
+		// connect can run outside component setup. Its subscription lives
+		// exactly as long as this terminal's data listeners.
+		const stopOptions = $effect.root(() => {
+			$effect(() => {
+				terminal.options.macOptionIsMeta =
+					this.#settings().optionKey === "meta";
+			});
+		});
+		const commands = this.commands(ptyId, terminal);
+		const data = terminal.onData((input) => {
+			const bytes = this.#pasting
+				? input
+				: this.applyModifiers(input, commands);
+			if (bytes) send(bytes);
+		});
+		const selection = terminal.onSelectionChange(() => {
+			if (this.#modifiers.cmd !== "off" && terminal.hasSelection())
+				this.#cmdSelection = terminal.getSelection();
+		});
+		// The keyboard's own paste gets the same guard as the Paste key.
+		// Capture runs before xterm's listener on its textarea.
+		const onPaste = (event: ClipboardEvent) =>
+			this.keyboardPaste(terminal, event);
+		terminal.element?.addEventListener("paste", onPaste, true);
+		const stopFocus = this.trackFocus(terminal.textarea);
+		return () => {
+			stopOptions();
+			data.dispose();
+			selection.dispose();
+			terminal.element?.removeEventListener("paste", onPaste, true);
+			stopFocus();
+			if (terminal.textarea === document.activeElement)
+				this.#inputFocused = false;
+			if (this.#terminals.get(ptyId) === terminal)
+				this.#terminals.delete(ptyId);
+		};
+	}
+
+	private show(body: NoticeBody, ms = NOTICE_MS) {
+		clearTimeout(this.#noticeTimer);
+		this.#notice = { ...body, id: (this.#notice?.id ?? 0) + 1 };
+		this.#noticeTimer = setTimeout(() => (this.#notice = null), ms);
+	}
+
+	private activeTerminal(): Terminal | undefined {
 		const id = terminalState.activeTabId;
-		return id ? terminals.get(id) : undefined;
+		return id ? this.#terminals.get(id) : undefined;
 	}
 
-	function paste(terminal: Terminal, text: string) {
-		pasting = true;
+	/** A second tap either locks the modifier or releases it. */
+	private tap(key: TerminalModifier, terminal: Terminal) {
+		const next = {
+			off: "waiting",
+			waiting: this.#settings().tapTwiceToLock ? "locked" : "off",
+			locked: "off",
+		} as const;
+		this.#modifiers[key] = next[this.#modifiers[key]];
+		if (key === "cmd" && this.#modifiers.cmd === "waiting")
+			this.#cmdSelection = terminal.getSelection();
+	}
+
+	private paste(terminal: Terminal, text: string) {
+		this.#pasting = true;
 		// paste fires onData synchronously, bracketed if the program asked.
 		terminal.paste(text);
-		pasting = false;
+		this.#pasting = false;
 	}
 
 	/** Multi-line text without bracketed paste would run line by line, so it
 	 *  waits for the user to confirm. */
-	function guardedPaste(terminal: Terminal, text: string) {
+	private guardedPaste(terminal: Terminal, text: string) {
 		const lines = lineCount(text);
-		if (lines < 2) return paste(terminal, text);
-		if (settings().pasteAsOneBlock && !terminal.modes.bracketedPasteMode) {
-			pending = { terminal, text, lines };
+		if (lines < 2) return this.paste(terminal, text);
+		if (
+			this.#settings().pasteAsOneBlock &&
+			!terminal.modes.bracketedPasteMode
+		) {
+			this.#pending = { terminal, text, lines };
 			return;
 		}
-		paste(terminal, text);
-		show({ kind: "pasted", lines });
+		this.paste(terminal, text);
+		this.show({ kind: "pasted", lines });
 	}
 
-	async function pasteClipboard(terminal: Terminal) {
+	private keyboardPaste(terminal: Terminal, event: ClipboardEvent) {
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		const text = event.clipboardData?.getData("text/plain");
+		if (text) this.guardedPaste(terminal, text);
+	}
+
+	private async pasteClipboard(terminal: Terminal) {
 		let text: string;
 		try {
 			text = await navigator.clipboard.readText();
 		} catch {
 			// Denied, or no clipboard API outside a secure context.
-			show(
+			this.show(
 				{
 					kind: "info",
 					text: "Can't read the clipboard here. Paste with the keyboard instead.",
@@ -283,184 +424,93 @@ export function createTerminalKeys({
 			);
 			return;
 		}
-		if (text) guardedPaste(terminal, text);
+		if (text) this.guardedPaste(terminal, text);
 	}
 
-	async function copy(text: string) {
-		if (!text) return show({ kind: "info", text: "Nothing selected" });
+	private async copy(text: string) {
+		if (!text) return this.show({ kind: "info", text: "Nothing selected" });
 		try {
 			await navigator.clipboard.writeText(text);
-			show({ kind: "info", text: "Copied the selection" });
+			this.show({ kind: "info", text: "Copied the selection" });
 		} catch {
-			show({ kind: "info", text: "Can't write to the clipboard here" });
+			this.show({ kind: "info", text: "Can't write to the clipboard here" });
 		}
+	}
+
+	/** What ⌘ alone then each key runs instead of sending. */
+	private commands(
+		ptyId: string,
+		terminal: Terminal,
+	): Record<string, () => void> {
+		return {
+			v: () => void this.pasteClipboard(terminal),
+			f: () => this.#openFind(terminal),
+			c: () => void this.copy(this.#cmdSelection),
+			k: () => {
+				// Leaves only the prompt line, and sends nothing to the program.
+				terminal.clear();
+				const { active } = terminal.buffer;
+				const prompt = active.getLine(active.baseY + active.cursorY);
+				replaceScrollback(
+					ptyId,
+					prompt?.translateToString(false, 0, active.cursorX) ?? "",
+				);
+			},
+		};
 	}
 
 	/** Re-encode one key with the held modifiers and spend the waiting ones.
 	 *  Input that isn't a single key passes through and spends nothing. A ⌘
 	 *  command runs and sends nothing. */
-	function applyModifiers(
+	private applyModifiers(
 		data: string,
 		commands: Record<string, () => void>,
 	): string {
-		const held = TERMINAL_MODIFIERS.filter((m) => modifiers[m] !== "off");
+		const held = TERMINAL_MODIFIERS.filter((m) => this.#modifiers[m] !== "off");
 		if (held.length === 0) return data;
-		const key =
-			NAMED_KEYS[data] ?? ([...data].length === 1 ? charKey(data) : undefined);
+		const key = keyOf(data);
 		if (!key) return data;
-		for (const m of held) if (modifiers[m] === "waiting") modifiers[m] = "off";
+		this.spendWaiting(held);
 		const command = held.length === 1 && held[0] === "cmd" && commands[data];
 		if (command) {
 			command();
 			return "";
 		}
-		const bytes = key.encode(
-			{
-				ctrl: held.includes("ctrl"),
-				shift: held.includes("shift"),
-				meta: held.includes("opt") || held.includes("cmd"),
-			},
-			data,
-		);
-		if (!repeating && NON_PRINTING.test(bytes)) {
-			const glyphs = COMBO_ORDER.filter((m) => held.includes(m)).map(
-				(m) => TERMINAL_KEY_LABELS[m].text,
-			);
-			const combo = glyphs.join("") + key.label;
-			show({ kind: "sent", combo, hint: HINTS[combo] });
-		}
+		const bytes = key.encode(heldFlags(held), data);
+		if (!this.#repeating && NON_PRINTING.test(bytes))
+			this.show(sentNotice(held, key));
 		return bytes;
 	}
 
-	return {
-		get modifiers(): Readonly<Record<TerminalModifier, ModifierState>> {
-			return modifiers;
-		},
+	private spendWaiting(held: readonly TerminalModifier[]) {
+		for (const m of held)
+			if (this.#modifiers[m] === "waiting") this.#modifiers[m] = "off";
+	}
 
-		get notice(): Notice | null {
-			return notice;
-		},
+	/** Removing a focused tab can dispatch blur during a Svelte render.
+	 *  Svelte's listener runs the state update outside that render context. */
+	private trackFocus(textarea: HTMLTextAreaElement | undefined): () => void {
+		if (!textarea) return () => {};
+		const onFocus = (event: FocusEvent) =>
+			(this.#inputFocused = event.type === "focus");
+		const stopFocus = on(textarea, "focus", onFocus);
+		const stopBlur = on(textarea, "blur", onFocus);
+		return () => {
+			stopFocus();
+			stopBlur();
+		};
+	}
+}
 
-		/** Lines in a paste waiting for the user to confirm it. */
-		get pendingPasteLines(): number | null {
-			return pending?.lines ?? null;
-		},
-
-		/** Whether the active terminal's input has focus, which on a touch
-		 *  device is whether the software keyboard is up. */
-		get keyboard(): boolean {
-			return inputFocused;
-		},
-
-		resolvePaste(confirmed: boolean): void {
-			const resolved = pending;
-			pending = null;
-			if (!resolved) return;
-			if (confirmed) paste(resolved.terminal, resolved.text);
-			resolved.terminal.focus();
-		},
-
-		/** Run an on-screen key on the active tab. Paste reads the clipboard, so
-		 *  it, like the keyboard toggle, must run in a user gesture. */
-		press(key: TerminalKeyPress, repeated = false): void {
-			if (key === "nothing") return;
-			const terminal = activeTerminal();
-			if (!terminal) return;
-			if (isTerminalModifier(key)) {
-				// A second tap either locks the modifier or releases it.
-				const next = {
-					off: "waiting",
-					waiting: settings().tapTwiceToLock ? "locked" : "off",
-					locked: "off",
-				} as const;
-				modifiers[key] = next[modifiers[key]];
-				if (key === "cmd" && modifiers.cmd === "waiting")
-					cmdSelection = terminal.getSelection();
-				return;
-			}
-			if (key === "paste") return void pasteClipboard(terminal);
-			// The Copy key never goes through the emulator's input, so nothing
-			// has cleared the live selection.
-			if (key === "copy") return void copy(terminal.getSelection());
-			if (key === "keyboard") {
-				if (inputFocused) terminal.textarea?.blur();
-				else terminal.focus();
-				return;
-			}
-			repeating = repeated;
-			// input fires onData synchronously, so the flag covers exactly this key.
-			terminal.input(encode(terminal, key));
-			repeating = false;
-		},
-
-		/** Called by each tab on mount. Takes over the terminal's data stream,
-		 *  which carries typed keys, pastes and on-screen keys alike. */
-		connect(
-			ptyId: string,
-			terminal: Terminal,
-			send: (data: string) => void,
-		): () => void {
-			terminals.set(ptyId, terminal);
-			terminal.options.macOptionIsMeta = settings().optionKey === "meta";
-			// connect can run outside component setup. Its subscription lives
-			// exactly as long as this terminal's data listeners.
-			const stopOptions = $effect.root(() => {
-				$effect(() => {
-					terminal.options.macOptionIsMeta = settings().optionKey === "meta";
-				});
-			});
-			const commands: Record<string, () => void> = {
-				v: () => void pasteClipboard(terminal),
-				f: () => openFind(terminal),
-				c: () => void copy(cmdSelection),
-				k: () => {
-					// Leaves only the prompt line, and sends nothing to the program.
-					terminal.clear();
-					const { active } = terminal.buffer;
-					const prompt = active.getLine(active.baseY + active.cursorY);
-					replaceScrollback(
-						ptyId,
-						prompt?.translateToString(false, 0, active.cursorX) ?? "",
-					);
-				},
-			};
-			const data = terminal.onData((input) => {
-				const bytes = pasting ? input : applyModifiers(input, commands);
-				if (bytes) send(bytes);
-			});
-			const selection = terminal.onSelectionChange(() => {
-				if (modifiers.cmd !== "off" && terminal.hasSelection())
-					cmdSelection = terminal.getSelection();
-			});
-			// The keyboard's own paste gets the same guard as the Paste key.
-			// Capture runs before xterm's listener on its textarea.
-			const onPaste = (event: ClipboardEvent) => {
-				event.preventDefault();
-				event.stopImmediatePropagation();
-				const text = event.clipboardData?.getData("text/plain");
-				if (text) guardedPaste(terminal, text);
-			};
-			terminal.element?.addEventListener("paste", onPaste, true);
-			const onFocus = (event: FocusEvent) =>
-				(inputFocused = event.type === "focus");
-			// Removing a focused tab can dispatch blur during a Svelte render.
-			// Svelte's listener runs the state update outside that render context.
-			const stopFocus =
-				terminal.textarea && on(terminal.textarea, "focus", onFocus);
-			const stopBlur =
-				terminal.textarea && on(terminal.textarea, "blur", onFocus);
-			return () => {
-				stopOptions();
-				data.dispose();
-				selection.dispose();
-				terminal.element?.removeEventListener("paste", onPaste, true);
-				stopFocus?.();
-				stopBlur?.();
-				if (terminal.textarea === document.activeElement) inputFocused = false;
-				if (terminals.get(ptyId) === terminal) terminals.delete(ptyId);
-			};
-		},
-	};
+export function createTerminalKeys({
+	openFind,
+	settings = () => DEFAULT_TERMINAL_KEYS,
+}: {
+	/** Open the find bar on this terminal. */
+	openFind: (terminal: Terminal) => void;
+	settings?: () => TerminalKeysSetting;
+}): TerminalKeysController {
+	return new TerminalKeysController(openFind, settings);
 }
 
 export type TerminalKeys = ReturnType<typeof createTerminalKeys>;

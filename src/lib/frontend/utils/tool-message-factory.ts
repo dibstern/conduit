@@ -25,6 +25,31 @@ export interface ToolMessageInit {
 	endedAt?: number;
 }
 
+/** Optional fields, in the order they appear on the message. */
+const OPTIONAL_FIELDS = [
+	"outcome",
+	"fileChanges",
+	"presentation",
+	"result",
+	"isError",
+	"input",
+	"metadata",
+	"messageId",
+	"preview",
+	"createdAt",
+	"endedAt",
+] as const satisfies readonly (keyof ToolMessageInit)[];
+
+function definedFields<T extends object, K extends keyof T>(
+	source: T,
+	keys: readonly K[],
+): Partial<Pick<T, K>> {
+	const fields: Partial<Pick<T, K>> = {};
+	for (const key of keys)
+		if (source[key] !== undefined) fields[key] = source[key];
+	return fields;
+}
+
 /**
  * Create a ToolMessage from initialization data.
  *
@@ -38,16 +63,6 @@ export function createToolMessage(init: ToolMessageInit): ToolMessage {
 		id: init.id,
 		name: init.name,
 		status: init.status,
-		...(init.outcome !== undefined && { outcome: init.outcome }),
-		...(init.fileChanges !== undefined && { fileChanges: init.fileChanges }),
-		...(init.presentation !== undefined && { presentation: init.presentation }),
-		...(init.result !== undefined && { result: init.result }),
-		...(init.isError !== undefined && { isError: init.isError }),
-		...(init.input !== undefined && { input: init.input }),
-		...(init.metadata !== undefined && { metadata: init.metadata }),
-		...(init.messageId !== undefined && { messageId: init.messageId }),
-		...(init.preview !== undefined && { preview: init.preview }),
-		...(init.createdAt !== undefined && { createdAt: init.createdAt }),
-		...(init.endedAt !== undefined && { endedAt: init.endedAt }),
+		...definedFields(init, OPTIONAL_FIELDS),
 	};
 }
