@@ -1361,10 +1361,6 @@
 			"lib.page.wrap-page.sharedHead": 3,
 			"lib.page.wrap-page.wrapPage": 7
 		},
-		"src/lib/persistence/contention-metrics.ts": {
-			"lib.persistence.contention-metrics.isSqliteBusy": 12,
-			"lib.persistence.contention-metrics.makeContentionMetrics": 12
-		},
 		"src/lib/persistence/effect/claude-event-persist-effect.ts": {
 			"lib.persistence.effect.claude-event-persist-effect.ensureClaudeSubagentSession": 23,
 			"lib.persistence.effect.claude-event-persist-effect.persistEvents": 17,

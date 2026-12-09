@@ -1,11 +1,19 @@
 import { rename, writeFile } from "node:fs/promises";
 import {
 	createHistogram,
+	type Histogram,
 	monitorEventLoopDelay,
 	performance,
 } from "node:perf_hooks";
 import { Effect } from "effect";
 import * as Failure from "../effect/failure-classification.js";
+
+const busyCodes: ReadonlySet<unknown> = new Set([
+	"SQLITE_BUSY",
+	"SQLITE_BUSY_SNAPSHOT",
+]);
+// node:sqlite exposes SQLITE_BUSY and SQLITE_BUSY_SNAPSHOT numerically.
+const busyErrcodes: ReadonlySet<unknown> = new Set([5, 517]);
 
 function isSqliteBusy(error: unknown, seen = new Set<object>()): boolean {
 	if (typeof error === "string")
@@ -14,13 +22,24 @@ function isSqliteBusy(error: unknown, seen = new Set<object>()): boolean {
 		return false;
 	seen.add(error);
 	return (
-		("code" in error &&
-			(error.code === "SQLITE_BUSY" ||
-				error.code === "SQLITE_BUSY_SNAPSHOT")) ||
-		// node:sqlite exposes SQLITE_BUSY and SQLITE_BUSY_SNAPSHOT numerically.
-		("errcode" in error && (error.errcode === 5 || error.errcode === 517)) ||
+		("code" in error && busyCodes.has(error.code)) ||
+		("errcode" in error && busyErrcodes.has(error.errcode)) ||
 		("cause" in error && isSqliteBusy(error.cause, seen))
 	);
+}
+
+const ms = (ns: number) => Math.round(ns / 100_000) / 10;
+
+// An empty histogram reads extreme values, so it reports zeros until sampled.
+function histogramMs(histogram: Histogram) {
+	if (!histogram.count) return { min: 0, mean: 0, p50: 0, p99: 0, max: 0 };
+	return {
+		min: ms(histogram.min),
+		mean: ms(histogram.mean),
+		p50: ms(histogram.percentile(50)),
+		p99: ms(histogram.percentile(99)),
+		max: ms(histogram.max),
+	};
 }
 
 function makeContentionMetrics(file: string) {
@@ -30,22 +49,11 @@ function makeContentionMetrics(file: string) {
 	let pending = Promise.resolve();
 	let closed = false;
 	const temp = `${file}.${process.pid}.tmp`;
-	const ms = (ns: number) => Math.round(ns / 100_000) / 10;
 	const flush = () => {
+		const { p50, p99, max } = histogramMs(permitWait);
 		const snapshot = {
-			eventLoopDelayMs: {
-				min: eventLoop.count ? ms(eventLoop.min) : 0,
-				mean: eventLoop.count ? ms(eventLoop.mean) : 0,
-				p50: eventLoop.count ? ms(eventLoop.percentile(50)) : 0,
-				p99: eventLoop.count ? ms(eventLoop.percentile(99)) : 0,
-				max: eventLoop.count ? ms(eventLoop.max) : 0,
-			},
-			commitPermitWaitMs: {
-				count: permitWait.count,
-				p50: permitWait.count ? ms(permitWait.percentile(50)) : 0,
-				p99: permitWait.count ? ms(permitWait.percentile(99)) : 0,
-				max: permitWait.count ? ms(permitWait.max) : 0,
-			},
+			eventLoopDelayMs: histogramMs(eventLoop),
+			commitPermitWaitMs: { count: permitWait.count, p50, p99, max },
 			sqliteBusy,
 		};
 		// Serialize writes so a periodic flush cannot replace the final snapshot.
