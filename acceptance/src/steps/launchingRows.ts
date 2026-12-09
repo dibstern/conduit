@@ -18,6 +18,14 @@ const created = PINNED_CLOCK_MS - 10 * 60_000;
 /** The flaky-test agent's Child Session, named as the Claude provider names them. */
 export const FLAKY_TEST_SESSION = "claude-subagent-flaky-test";
 
+/** The flaky-test agent's brief: four paragraphs, long enough to scroll its open row's prompt. */
+export const FLAKY_TEST_PROMPT = [
+	"The checkout test in test/e2e/specs/checkout.spec.ts fails about one run in five on CI and never locally. Find out why before changing anything.",
+	"Run it in a loop with pnpm test --watch and keep every failure's first error. If the failures share a cause, write down the order of events that produces it; if they don't, say so and stop.",
+	"Do not raise timeouts, add retries or skip the test. A fix that hides the race is worse than no fix. If the cause is in the app rather than the test, fix the app and say which file.",
+	"When you're done, reply with the cause in one sentence, the files you changed and the command that now passes twenty times in a row.",
+].join("\n\n");
+
 /** One launching tool call per row state, named and shaped as the Claude
  *  provider persists them (an Agent call is stored as canonical Task). */
 const LAUNCHES = [
@@ -163,7 +171,10 @@ const publishLaunchTurn = (page: Page, live: boolean) =>
 										: {
 												tool,
 												description,
-												prompt: description,
+												prompt:
+													description === "Fix the flaky test"
+														? FLAKY_TEST_PROMPT
+														: description,
 												subagentType: "general-purpose",
 											},
 								output: "Started in the background.",

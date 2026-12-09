@@ -61,3 +61,79 @@ Scenario: Tasks picked during a live turn stays picked after it settles, Finishe
   When I select the turn Usage tab
   And I select the turn Tasks tab
   Then Finished is open with 5 tasks
+
+Scenario Outline: Tapping a row opens it in place with its usage, prompt, what it is doing now and the tasks it started
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the live "Run the dev server" task runs "pnpm dev"
+  And the transcript has a turn that launched a task in every state
+  When I open the turn's steps
+  And I select the turn Tasks tab
+  And I open the "Fix the flaky test" task
+  Then the "Fix the flaky test" task is the open row, listing nested "pnpm test --watch"
+  And the open task's usage reads "time 42s | tool calls 3 | tokens 12k"
+  And the open task offers "Open session | Stop"
+  And the prompt is folded to two lines
+  And the open task's body is in <columns> columns
+  And the messages region visually matches turn-tasks-open-<viewport> at 98 percent
+
+Examples:
+  | viewport | columns |
+  | desktop  | two     |
+  | phone    | one     |
+
+Scenario: The prompt tints on hover, expands to scroll between edge fades, copies, and folds from the keyboard
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the transcript has a turn that launched a task in every state
+  When I open the turn's steps
+  And I select the turn Tasks tab
+  And I open the "Fix the flaky test" task
+  Then the prompt's rule is not the agent's colour
+  When I hover the prompt
+  Then the prompt's rule is the agent's colour
+  And the messages region visually matches turn-tasks-prompt-hover-desktop at 98 percent
+  When I expand the prompt
+  Then the prompt is expanded in 4 paragraphs and Show less has focus
+  And the prompt's fades read top 0px and bottom 24px
+  When I scroll the prompt 10px down
+  Then the prompt's fades read top 10px and bottom 24px
+  When I scroll the prompt halfway
+  Then the prompt's fades read top 24px and bottom 24px
+  And the messages region visually matches turn-tasks-prompt-expanded-desktop at 98 percent
+  When I scroll the prompt to 10px from the end
+  Then the prompt's fades read top 24px and bottom 10px
+  When I scroll the prompt to the end
+  Then the prompt's fades read top 24px and bottom 0px
+  When I copy the prompt
+  Then Copy reads "Copied" and the clipboard holds the flaky-test agent's prompt
+  When I fold the prompt with Show less from the keyboard
+  Then the prompt is folded to two lines and has focus
+
+Scenario: One row opens at a time, stays open across tabs, and stays in view when its task finishes
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the live "Run the dev server" task runs "pnpm dev"
+  And the transcript has a turn that launched a task in every state
+  When I open the turn's steps
+  And I select the turn Tasks tab
+  And I open the "Fix the flaky test" task
+  And I open the "Run the dev server" task from the keyboard
+  Then the "Run the dev server" task is the open row
+  And the open task offers "Stop"
+  And the open task shows no prompt
+  When I select the turn Usage tab
+  And I select the turn Tasks tab
+  Then the "Run the dev server" task is the open row
+  When the session's live background tasks all finish
+  Then Finished is open with 7 tasks
+  And the "Run the dev server" task is the open row
+  When I close the "Run the dev server" task
+  Then no task is open
+  And Finished is open with 7 tasks

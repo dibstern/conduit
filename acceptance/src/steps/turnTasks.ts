@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
-import { sessionIdOf } from "./launchingRows.js";
+import { FLAKY_TEST_PROMPT, sessionIdOf } from "./launchingRows.js";
 import { requireRpcControl } from "./shared.js";
 
 const turn = (page: Page) => page.locator("#messages .turn-activity").last();
@@ -14,6 +14,11 @@ const taskRow = (page: Page, title: string) =>
 				.getByText(title, { exact: true }),
 		});
 const finished = (page: Page) => tab(page).getByTestId("turn-tasks-finished");
+const openRow = (page: Page) =>
+	tab(page).locator('[data-testid="turn-task"][data-open="true"]');
+const prompt = (page: Page) => openRow(page).getByTestId("task-prompt");
+const fold = (page: Page) => prompt(page).getByTestId("task-prompt-fold");
+const promptText = (page: Page) => prompt(page).getByTestId("task-prompt-text");
 
 /** Replace the session row's fields, keeping the rest. */
 function patchRow(
@@ -161,6 +166,234 @@ export const turnTasksHandlers: StepHandler[] = [
 					.filter({ hasText: match[1] ?? "" })
 					.getByTestId("turn-task-time"),
 			).toHaveText(match[2] ?? "");
+		},
+	},
+	{
+		name: "open or close a Tasks row",
+		match: /^I (?:open|close) the "([^"]+)" task( from the keyboard)?$/,
+		run: async ({ world, match }) => {
+			const toggle = taskRow(world.page, match[1] ?? "").getByTestId(
+				"turn-task-toggle",
+			);
+			if (match[2]) {
+				await toggle.focus();
+				await world.page.keyboard.press("Enter");
+			} else await toggle.click();
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert the open Tasks row",
+		match: /^the "([^"]+)" task is the open row(?:, listing nested "(.+)")?$/,
+		run: async ({ world, match }) => {
+			const row = taskRow(world.page, match[1] ?? "");
+			await expect(openRow(world.page)).toHaveCount(1);
+			await expect(row).toHaveAttribute("data-open", "true");
+			await expect(row.getByTestId("turn-task-toggle")).toHaveAttribute(
+				"aria-expanded",
+				"true",
+			);
+			if (match[2])
+				await expect(row.getByTestId("turn-task-nested-title")).toHaveText(
+					match[2].split(" | "),
+				);
+		},
+	},
+	{
+		name: "assert no Tasks row is open",
+		match: /^no task is open$/,
+		run: ({ world }) => expect(openRow(world.page)).toHaveCount(0),
+	},
+	{
+		name: "assert the open row's usage",
+		match: /^the open task's usage reads "(.+)"$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					openRow(world.page)
+						.locator("dl > div")
+						.evaluateAll((facts) =>
+							facts
+								.map(
+									(fact) =>
+										`${fact.querySelector("dt")?.textContent} ${fact.querySelector("dd")?.textContent}`,
+								)
+								.join(" | "),
+						),
+				)
+				.toBe(match[1]);
+		},
+	},
+	{
+		name: "assert the open row's actions",
+		match: /^the open task offers "(.+)"$/,
+		run: async ({ world, match }) => {
+			await expect(
+				openRow(world.page).locator(
+					'[data-testid="turn-task-open"], [data-testid="turn-task-stop"]',
+				),
+			).toHaveText((match[1] ?? "").split(" | "));
+		},
+	},
+	{
+		name: "assert the open row has no prompt",
+		match: /^the open task shows no prompt$/,
+		run: ({ world }) => expect(prompt(world.page)).toHaveCount(0),
+	},
+	{
+		name: "assert the open row's body columns",
+		match: /^the open task's body is in (one|two) columns?$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					openRow(world.page)
+						.getByTestId("turn-task-body")
+						.evaluate(
+							(body) =>
+								getComputedStyle(body).gridTemplateColumns.split(" ").length,
+						),
+				)
+				.toBe(match[1] === "one" ? 1 : 2);
+		},
+	},
+	{
+		name: "assert the prompt is folded",
+		match: /^the prompt is folded to two lines( and has focus)?$/,
+		run: async ({ world, match }) => {
+			await expect(prompt(world.page)).toHaveAttribute(
+				"data-expanded",
+				"false",
+			);
+			await expect(fold(world.page)).toHaveAttribute("aria-expanded", "false");
+			// Two lines tall, with more of the prompt clipped below them.
+			await expect
+				.poll(() =>
+					fold(world.page)
+						.locator("span")
+						.first()
+						.evaluate((clamp) => [
+							Math.round(
+								clamp.getBoundingClientRect().height /
+									Number.parseFloat(getComputedStyle(clamp).lineHeight),
+							),
+							clamp.scrollHeight > clamp.clientHeight,
+						]),
+				)
+				.toEqual([2, true]);
+			if (match[1]) await expect(fold(world.page)).toBeFocused();
+		},
+	},
+	{
+		name: "hover the prompt",
+		match: /^I hover the prompt$/,
+		run: ({ world }) => fold(world.page).hover(),
+	},
+	{
+		name: "assert the prompt's rule colour",
+		match: /^the prompt's rule (is|is not) the agent's colour$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					fold(world.page).evaluate((button) => {
+						const probe = document.createElement("i");
+						probe.style.color = "var(--hue)";
+						button.append(probe);
+						const hue = getComputedStyle(probe).color;
+						probe.remove();
+						return getComputedStyle(button).borderLeftColor === hue;
+					}),
+				)
+				.toBe(match[1] === "is");
+		},
+	},
+	{
+		name: "expand the prompt",
+		match: /^I expand the prompt$/,
+		run: async ({ world }) => {
+			await fold(world.page).click();
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert the prompt is expanded",
+		match:
+			/^the prompt is expanded in ([0-9]+) paragraphs and Show less has focus$/,
+		run: async ({ world, match }) => {
+			await expect(prompt(world.page)).toHaveAttribute("data-expanded", "true");
+			await expect(promptText(world.page).locator("p")).toHaveCount(
+				Number(match[1]),
+			);
+			await expect(
+				prompt(world.page).getByTestId("task-prompt-less"),
+			).toBeFocused();
+		},
+	},
+	{
+		name: "scroll the prompt",
+		match:
+			/^I scroll the prompt (to the top|halfway|to the end|([0-9]+)px down|to ([0-9]+)px from the end)$/,
+		run: ({ world, match }) =>
+			promptText(world.page).evaluate(
+				(text, [where, down, fromEnd]) => {
+					const end = text.scrollHeight - text.clientHeight;
+					text.scrollTop =
+						where === "halfway"
+							? Math.round(end / 2)
+							: where === "to the end"
+								? end
+								: down
+									? Number(down)
+									: fromEnd
+										? end - Number(fromEnd)
+										: 0;
+				},
+				[match[1], match[2], match[3]],
+			),
+	},
+	{
+		name: "assert the prompt's fades",
+		match: /^the prompt's fades read top ([0-9]+)px and bottom ([0-9]+)px$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					promptText(world.page).evaluate(
+						(text) =>
+							`${text.style.getPropertyValue("--fade-top")} ${text.style.getPropertyValue("--fade-bottom")}`,
+					),
+				)
+				.toBe(`${match[1]}px ${match[2]}px`);
+		},
+	},
+	{
+		name: "copy the prompt",
+		match: /^I copy the prompt$/,
+		run: async ({ world }) => {
+			await world.page
+				.context()
+				.grantPermissions(["clipboard-read", "clipboard-write"]);
+			await prompt(world.page).getByTestId("task-prompt-copy").click();
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert the copied prompt",
+		match:
+			/^Copy reads "Copied" and the clipboard holds the flaky-test agent's prompt$/,
+		run: async ({ world }) => {
+			await expect(
+				prompt(world.page).getByTestId("task-prompt-copy"),
+			).toHaveText("Copied");
+			await expect
+				.poll(() => world.page.evaluate(() => navigator.clipboard.readText()))
+				.toBe(FLAKY_TEST_PROMPT);
+		},
+	},
+	{
+		name: "fold the prompt from the keyboard",
+		match: /^I fold the prompt with Show less from the keyboard$/,
+		run: async ({ world }) => {
+			await prompt(world.page).getByTestId("task-prompt-less").focus();
+			await world.page.keyboard.press("Enter");
 		},
 	},
 ];
