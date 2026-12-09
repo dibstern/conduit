@@ -1607,12 +1607,32 @@ body:has(dialog:modal) {
 }
 /* The context hairline is centred in the composer's 18px gap, and the
    keyboard covers it. */
-#layout[data-pose="duo27-folded-portrait"] .context-hairline {
+#layout:is(
+		[data-pose="duo27-folded-portrait"],
+		[data-pose="duo27-folded-landscape"]
+	)
+	.context-hairline {
 	top: calc(100% + 3px);
 }
-#layout[data-pose="duo27-folded-portrait"][data-keyboard="open"]
+#layout:is(
+		[data-pose="duo27-folded-portrait"],
+		[data-pose="duo27-folded-landscape"]
+	)[data-keyboard="open"]
 	.context-hairline {
 	display: none;
+}
+/* Folded landscape leads with the controls, Model first after Attach, and the
+   field takes the rest of the row before Send. */
+#layout[data-pose="duo27-folded-landscape"] #input-bottom {
+	grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+#layout[data-pose="duo27-folded-landscape"]
+	#input-bottom
+	> [data-slot="field"] {
+	order: 1;
+}
+#layout[data-pose="duo27-folded-landscape"] #input-bottom > [data-slot="send"] {
+	order: 2;
 }
 
 /* The composer is the field alone; its controls are in the rail. The bottom

@@ -138,3 +138,11 @@ export const isDuo = (pose: string): boolean =>
  */
 export const hasOneRowComposer = (pose: string): boolean =>
 	pose === "duo27-folded-portrait";
+
+/**
+ * The 27.2 poses wide enough for every composer control on the field's row,
+ * Model with its name, whatever the keyboard does: nothing waits in a sheet,
+ * so there is nothing to hand off.
+ */
+export const hasInlineComposer = (pose: string): boolean =>
+	pose === "duo27-folded-landscape";
