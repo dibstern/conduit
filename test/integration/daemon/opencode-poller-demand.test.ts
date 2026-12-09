@@ -31,6 +31,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const instanceId = MANAGED_OPENCODE_ACCOUNT_ID;
 // The reconnect grace (PollerDemand) plus slack for one poll interval.
@@ -79,10 +80,9 @@ describe("OpenCode pollers keyed by demand", () => {
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
 			return db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.reason.tag') AS reason FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as { reason: string }[];
+				.prepare<[string], { reason: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ reason }) => ({ reason }));
 		} finally {
 			db.close();
 		}

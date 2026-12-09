@@ -521,6 +521,7 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 		for (const table of [
 			...replayProjectionTables,
 			"run_ledger_entries",
+			"run_ledger_records",
 			"run_ledger_sessions",
 			"history_nodes",
 			"history_heads",

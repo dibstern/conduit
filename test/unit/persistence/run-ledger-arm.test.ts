@@ -131,9 +131,10 @@ const ledgerRows = Effect.gen(function* () {
 			session_id: string;
 			entry_seq: number;
 			event_sequence: number;
-			entry_json: string;
-		}>`SELECT session_id, entry_seq, event_sequence, entry_json FROM run_ledger_entries
-			ORDER BY session_id, entry_seq`,
+			cause_json: string;
+			changes_json: string;
+		}>`SELECT session_id, entry_seq, event_sequence, cause_json, changes_json
+			FROM run_ledger_entries ORDER BY session_id, entry_seq`,
 		sessions:
 			yield* sql`SELECT session_id, provider, state, alarm_at FROM run_ledger_sessions ORDER BY session_id`,
 		outbox: yield* sql<{
@@ -219,7 +220,7 @@ describe("Run Ledger arm", () => {
 					expect(session?.version).toBeGreaterThan(0);
 
 					// F18: a wake's turn.completed under the ended Run is main's non-terminal one; the
-					// decider records its fact and changes nothing.
+					// decider counts its fact, marks it seen (D60) and changes no other record.
 					yield* projectOnline([
 						canonicalEvent(
 							"turn.completed",
@@ -234,8 +235,12 @@ describe("Run Ledger arm", () => {
 					expect(
 						woken.entries
 							.slice(ended.entries.length)
-							.map((entry) => JSON.parse(entry.entry_json).kind),
-					).toEqual(["fact"]);
+							.map((entry) =>
+								(JSON.parse(entry.changes_json) as { kind: string }[]).map(
+									(change) => change.kind,
+								),
+							),
+					).toEqual([["session", "seen"]]);
 				}),
 			),
 	);
@@ -297,15 +302,18 @@ describe("Run Ledger arm", () => {
 	);
 
 	it.effect(
-		"writes the session row only when its value changes across activity frames",
+		"changes the session row's value only when the view does, across activity frames",
 		() =>
 			withStore(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
+					// Every decided event advances the row's event_sequence (LI11); its value is the rest.
 					yield* sql`CREATE TABLE row_writes (n INTEGER)`;
 					yield* sql`CREATE TRIGGER count_insert AFTER INSERT ON run_ledger_sessions
 						BEGIN INSERT INTO row_writes VALUES (1); END`;
 					yield* sql`CREATE TRIGGER count_update AFTER UPDATE ON run_ledger_sessions
+						WHEN OLD.provider IS NOT NEW.provider OR OLD.state IS NOT NEW.state
+							OR OLD.alarm_at IS NOT NEW.alarm_at OR OLD.active_run_id IS NOT NEW.active_run_id
 						BEGIN INSERT INTO row_writes VALUES (1); END`;
 					yield* projectOnline([
 						...turn("s1", "claude"),
@@ -334,6 +342,10 @@ describe("Run Ledger arm", () => {
 					const [after] = yield* counts;
 					expect(after?.entries).toBe((before?.entries ?? 0) + 20);
 					expect(after?.writes).toBe(before?.writes);
+					expect(
+						yield* sql`SELECT l.event_sequence = (SELECT MAX(sequence) FROM events) AS decided
+							FROM run_ledger_sessions l WHERE l.session_id = 's1'`,
+					).toEqual([{ decided: 1 }]);
 				}),
 			),
 	);
@@ -653,6 +665,19 @@ describe("Run Ledger arm", () => {
 						);
 					yield* projectOnline([
 						...turn("s1", "claude"),
+						// Dispatched on a runner, so the Run now leaves Run r1 interrupting for the Stop.
+						canonicalEvent(
+							"evidence.process_started",
+							"s1",
+							{ runnerId: "R1", label: "R1:1", reattached: false },
+							at(1004, {}, "claude"),
+						),
+						canonicalEvent(
+							"run.dispatched",
+							"s1",
+							{ runId: "r1", runnerId: "R1", commandId: "c1", transmission: 1 },
+							at(1004, {}, "claude"),
+						),
 						canonicalEvent(
 							"input.interrupt_requested",
 							"s1",
@@ -662,17 +687,23 @@ describe("Run Ledger arm", () => {
 						interrupt(1006, "k1"),
 						interrupt(1007, "k2"),
 					]);
-					// 20
+					// 20: each commit interrupts Run r1 under its own kind, k1 as Run now and k2 as a Stop.
 					expect(
-						(yield* ledgerRows).entries.flatMap(({ entry_json }) => {
-							const entry = JSON.parse(entry_json) as {
-								command?: { control?: { kind: string; commandId: string } };
-							};
-							return entry.command?.control ? [entry.command.control] : [];
-						}),
-					).toMatchObject([
-						{ kind: "run_now", commandId: "k1", inputId: "u1" },
-						{ kind: "stop", commandId: "k2" },
+						(yield* ledgerRows).entries.flatMap(({ changes_json }) =>
+							(
+								JSON.parse(changes_json) as {
+									kind: string;
+									value: { runId?: string; by?: string } | null;
+								}[]
+							).flatMap((change) =>
+								change.kind === "run" && change.value?.by !== undefined
+									? [{ runId: change.value.runId, by: change.value.by }]
+									: [],
+							),
+						),
+					).toEqual([
+						{ runId: "r1", by: "run_now" },
+						{ runId: "r1", by: "stop" },
 					]);
 				}),
 			),

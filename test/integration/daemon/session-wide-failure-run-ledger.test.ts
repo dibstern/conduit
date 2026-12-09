@@ -18,6 +18,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const TIMEOUT = 20_000;
 
@@ -25,15 +26,7 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
 		return {
-			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.outcome') AS outcome, json_extract(entry_json, '$.reason') AS reason FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as {
-				runId: string;
-				outcome: string | null;
-				reason: string | null;
-			}[],
+			ends: db.prepare(LEDGER_ENDS_SQL).all(sessionId),
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",
@@ -41,12 +34,13 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				.all(sessionId) as { id: string; status: string }[],
 			entries: db
 				.prepare(
-					"SELECT json_extract(entry_json, '$.kind') AS kind, json_extract(entry_json, '$.runId') AS runId FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
+					"SELECT cause_json AS cause, changes_json AS changes FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
 				)
-				.all(sessionId) as { kind: string; runId: string | null }[],
+				.all(sessionId) as { cause: string; changes: string }[],
+			// Inputs in the order the ledger first recorded them (D53: an admitted input's record).
 			admitted: db
 				.prepare(
-					"SELECT json_extract(entry_json, '$.command.inputId') FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.command.verb') = 'admit' ORDER BY entry_seq",
+					"SELECT json_extract(c.value, '$.key') AS inputId FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'input' GROUP BY inputId ORDER BY MIN(e.entry_seq)",
 				)
 				.pluck()
 				.all(sessionId) as string[],
@@ -272,7 +266,9 @@ describe("Session-wide failures on the Run Ledger", () => {
 			settled.runs.map(({ id }) => ({
 				runId: id,
 				outcome: "completed",
-				reason: JSON.stringify({ tag: "completed" }),
+				reason: "completed",
+				forced: null,
+				code: null,
 			})),
 		);
 		expect(settled.runs).toHaveLength(2);

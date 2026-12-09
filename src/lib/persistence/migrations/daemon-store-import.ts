@@ -133,8 +133,9 @@ const copiedTables = [
 	"session_git_published",
 	"session_pick_backfill",
 	"surfacing_marks",
-	// The Run Ledger's fold: its arm's cursor is raised to the frontier with the others.
+	// The Run Ledger's decisions, records and index row.
 	"run_ledger_entries",
+	"run_ledger_records",
 	"run_ledger_sessions",
 	// The History Graph (82tn.50): each session's nodes, Head and off-head rows.
 	"history_nodes",
@@ -741,6 +742,22 @@ function excludeSharedSessions(
 	}
 }
 
+/** Tables whose event_sequence column is shifted past the destination's events. */
+const eventSequenceTables = new Set<string>([
+	"provider_command_tombstones",
+	"run_ledger_entries",
+	"run_ledger_sessions",
+	"projection_failures",
+]);
+/**
+ * Tables whose id is shifted past the destination's on copy. run_ledger_records' id also orders
+ * each Book Map's keys, and the shift keeps that order.
+ */
+const shiftedIdTables = new Set<string>([
+	"projection_failures",
+	"run_ledger_records",
+]);
+
 function collisions(
 	db: DatabaseSync,
 	names: readonly string[],
@@ -755,10 +772,11 @@ function collisions(
 		const key = columns(db, "source", table)
 			.filter(({ pk }) => pk > 0)
 			.map(({ name }) => name);
+		// Ids shifted on copy cannot collide; their sessions' overlap is rejected below.
 		const keys =
 			table === "events"
 				? [["event_id"], ["session_id", "stream_version"]]
-				: table === "projection_failures" || table === "provider_command_outbox"
+				: table === "provider_command_outbox" || shiftedIdTables.has(table)
 					? []
 					: [key];
 		for (const fields of keys) {
@@ -928,21 +946,19 @@ function copyProject(
 				"last_applied_sequence",
 				offsets.event,
 			);
-		if (
-			table === "provider_command_tombstones" ||
-			table === "run_ledger_entries"
-		)
+		if (eventSequenceTables.has(table))
 			expressions["event_sequence"] = eventNumber(
 				"event_sequence",
 				offsets.event,
 			);
-		if (table === "projection_failures") {
-			expressions["event_sequence"] = eventNumber(
-				"event_sequence",
+		if (table === "run_ledger_entries")
+			expressions["cause_json"] = eventJson(
+				"cause_json",
+				["$.event"],
 				offsets.event,
 			);
+		if (shiftedIdTables.has(table))
 			expressions["id"] = `id + ${offsets.rowid[table] ?? 0}`;
-		}
 		if (table === "session_sidebar")
 			expressions["row"] =
 				`CASE WHEN row IS NULL THEN NULL ELSE json_set(row, '$.version', json_extract(row, '$.version') + ${offsets.version}) END`;
@@ -1062,6 +1078,7 @@ function importOne(
 						"SELECT COALESCE(MAX(rowid), 0) AS value FROM pending_inputs",
 					),
 					projection_failures: highWater("main", "projection_failures", "id"),
+					run_ledger_records: highWater("main", "run_ledger_records", "id"),
 				},
 			};
 			const eventHigh =

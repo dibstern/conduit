@@ -17,6 +17,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const TRACE = "stop-with-steer-pending";
 // stop-with-steer-pending.jsonl: a Stop during a tool call with one steer queued (line 26),
@@ -52,14 +53,12 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				)
 				.all(sessionId) as { id: string; status: string }[],
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as {
-				runId: string;
-				reason: string;
-				forced: number | null;
-			}[],
+				.prepare<
+					[string],
+					{ runId: string; reason: string; forced: number | null }
+				>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ runId, reason, forced }) => ({ runId, reason, forced })),
 			sends: db
 				.prepare(
 					"SELECT status, attempt_count AS attempts FROM provider_command_outbox WHERE session_id = ? AND effect_type = 'send_turn' ORDER BY request_sequence",

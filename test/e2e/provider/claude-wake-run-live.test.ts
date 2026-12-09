@@ -18,6 +18,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const RUN_EXPENSIVE = process.env["RUN_EXPENSIVE_E2E"] === "1";
 const PROMPT = [
@@ -93,11 +94,7 @@ describe.skipIf(!RUN_EXPENSIVE)("Claude wake Run (real SDK)", () => {
 							"SELECT sequence, type, json_extract(data, '$.wakeTask.taskId') AS wakeTask FROM events WHERE session_id = ? AND type LIKE 'evidence.turn_%' ORDER BY sequence",
 						)
 						.all(sessionId);
-					evidence["ends"] = db
-						.prepare(
-							"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-						)
-						.all(sessionId);
+					evidence["ends"] = db.prepare(LEDGER_ENDS_SQL).all(sessionId);
 					evidence["runs"] = db
 						.prepare("SELECT id FROM provider_runs WHERE session_id = ?")
 						.all(sessionId);

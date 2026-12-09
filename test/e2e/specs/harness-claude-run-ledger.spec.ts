@@ -11,6 +11,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { openPickerRoot } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -81,14 +82,12 @@ test("a browser Claude send completes through the ledger with its transcript unc
 					)
 					.all(sessionId) as { sequence: number; type: string }[],
 				ends: db
-					.prepare(
-						"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-					)
-					.all(sessionId) as {
-					runId: string;
-					reason: string;
-					forced: number | null;
-				}[],
+					.prepare<
+						[string],
+						{ runId: string; reason: string; forced: number | null }
+					>(LEDGER_ENDS_SQL)
+					.all(sessionId)
+					.map(({ runId, reason, forced }) => ({ runId, reason, forced })),
 				runs: db
 					.prepare(
 						"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",

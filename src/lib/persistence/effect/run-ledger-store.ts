@@ -1,17 +1,19 @@
 /**
  * The Run Ledger's store (AMENDMENT-2026-12-09-DECIDED-RECORDS, "The module"): the only writer of
- * the run_ledger_* tables and the only reader of the ledger's log. Other modules may read the
- * per-session row in SQL; nothing else writes it.
+ * the run_ledger_* tables and the only reader of the ledger's log and records. Other modules may
+ * read the per-session row in SQL; nothing else writes it. A load reads records and replays
+ * nothing, so no cache can disagree with what a reload would build.
  */
-import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { isKnownDriverKind } from "../../contracts/provider-instance.js";
 import {
+	eventChanges,
+	evolve,
 	initialSessionLedgerState,
 	type LedgerEvent,
-	replay,
+	recordsEvent,
 	type SessionLedgerState,
 	viewLedger,
 } from "../../provider/run-ledger/run-ledger-decider.js";
@@ -19,6 +21,11 @@ import type {
 	LedgerView,
 	ProviderKind,
 } from "../../provider/run-ledger/run-ledger-model.js";
+import {
+	decodeChange,
+	encodeChange,
+	type StoredChange,
+} from "../../provider/run-ledger/run-ledger-records.js";
 import { harnessForModelProvider } from "../../provider/turn-settings.js";
 
 /**
@@ -31,26 +38,25 @@ export interface LedgerRow {
 	readonly activeRunId: string | null;
 }
 
-/** 3.12 Load: a Run not Ended, an unsettled send, a pending interaction or native command, a
- * future alarm, or background tasks live or unknown. */
+const pending = (interaction: LedgerView["interactions"][number]) =>
+	interaction.tag === "Pending" || interaction.delivery !== "settled";
+const unsettled = new Set(["Sent", "Started", "Queued"]);
+
+/** 3.12 Load: a Run not Ended, an unsettled send, a pending interaction or native command, or
+ * background tasks live or unknown. */
+const mayAct = (view: LedgerView) =>
+	view.active !== undefined ||
+	view.anythingMayAct ||
+	view.tasks.tag !== "none" ||
+	view.interactions.some(pending) ||
+	view.nativeCommands.some((command) => unsettled.has(command.tag));
+
+/** Open while anything may act or an alarm is due; Quiescent otherwise. */
 export const ledgerRow = (
 	view: LedgerView,
 	alarmAt: number | undefined,
 ): LedgerRow =>
-	view.active !== undefined ||
-	view.anythingMayAct ||
-	alarmAt !== undefined ||
-	view.tasks.tag !== "none" ||
-	view.interactions.some(
-		(interaction) =>
-			interaction.tag === "Pending" || interaction.delivery !== "settled",
-	) ||
-	view.nativeCommands.some(
-		(command) =>
-			command.tag === "Sent" ||
-			command.tag === "Started" ||
-			command.tag === "Queued",
-	)
+	mayAct(view) || alarmAt !== undefined
 		? {
 				state: "Open",
 				alarmAt: alarmAt ?? null,
@@ -61,116 +67,113 @@ export const ledgerRow = (
 export interface Ledger {
 	readonly provider: ProviderKind;
 	readonly state: SessionLedgerState;
+	/** The last log row's, 0 before any (the scheduler's fired key reads it). */
 	readonly entrySeq: number;
-	readonly stamp: string | null;
+	/** The last main event decided (LI11): the arm decides only later ones. */
 	readonly eventSequence: number;
 	readonly row: LedgerRow | undefined;
 }
 
-/**
- * Each session's last fold, so a load replays only the entries stored since.
- */
-const folds = new WeakMap<
-	SqlClient.SqlClient,
-	Map<string, Omit<Ledger, "row">>
->();
+/** Why a decision was stored: the main event it decides, or a correction (never read by evolve). */
+export type LedgerCause =
+	| { readonly event: number }
+	| { readonly correction: string };
 
-/** Rebuild one session's ledger from its entries (3.12, LI4); undefined with no session row. */
+const providerOf = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [session] = yield* sql<{
+			provider: string;
+			model_provider: string | null;
+		}>`SELECT provider, model_provider FROM sessions WHERE id = ${sessionId}`;
+		if (!session) return undefined;
+		// 3.12: the ledger's provider is the instance's driver kind. A named instance's id
+		// ("work-oc") names none, so its session's model pick names it: creation holds a pick's
+		// harness to the instance's driver. With neither, Claude's (gap, reported).
+		return isKnownDriverKind(session.provider)
+			? session.provider
+			: session.model_provider
+				? harnessForModelProvider(session.model_provider)
+				: "claude";
+	});
+
+/** One session's ledger from its records (LI4); undefined with neither a ledger nor a session row. */
 export const loadLedger = (
 	sessionId: string,
 ): Effect.Effect<Ledger | undefined, SqlError, SqlClient.SqlClient> =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const [row] = yield* sql<{
-			provider: string;
+			provider: ProviderKind;
 			state: LedgerRow["state"];
 			alarm_at: number | null;
 			active_run_id: string | null;
-		}>`SELECT provider, state, alarm_at, active_run_id FROM run_ledger_sessions
-			WHERE session_id = ${sessionId}`;
-		const [session] = row
-			? [{ provider: row.provider, model_provider: null }]
-			: yield* sql<{
-					provider: string;
-					model_provider: string | null;
-				}>`SELECT provider, model_provider FROM sessions WHERE id = ${sessionId}`;
-		if (!session) return undefined;
-		// 3.12: the ledger's provider is the instance's driver kind. A named instance's id
-		// ("work-oc") names none, so its session's model pick names it: creation holds a pick's
-		// harness to the instance's driver. With neither, Claude's (gap, reported).
-		const provider = isKnownDriverKind(session.provider)
-			? session.provider
-			: session.model_provider
-				? harnessForModelProvider(session.model_provider)
-				: "claude";
-		const entriesFrom = (entrySeq: number) =>
-			sql<{
-				entry_seq: number;
-				event_sequence: number;
-				stamp: string;
-				entry_json: string;
-			}>`SELECT entry_seq, event_sequence, stamp, entry_json FROM run_ledger_entries
-				WHERE session_id = ${sessionId} AND entry_seq >= ${entrySeq} ORDER BY entry_seq`;
-		let sessions = folds.get(sql);
-		if (!sessions) folds.set(sql, (sessions = new Map()));
-		const cached = sessions.get(sessionId);
-		const tail =
-			cached?.provider === provider ? yield* entriesFrom(cached.entrySeq) : [];
-		// The fold extends only while its last entry is still stored: a rolled-back write drops it.
-		const base =
-			cached?.provider === provider &&
-			(cached.stamp === null ||
-				(tail[0]?.entry_seq === cached.entrySeq &&
-					tail[0].stamp === cached.stamp))
-				? cached
-				: undefined;
-		const entries = base
-			? tail.filter((entry) => entry.entry_seq > base.entrySeq)
-			: yield* entriesFrom(0);
-		const last = entries.at(-1);
-		const fold = {
-			provider,
-			// Entries are the decider's own plain-JSON facts; the boundary casts them back.
-			state: replay(
-				base?.state ?? initialSessionLedgerState(sessionId, provider),
-				entries.map((entry) => JSON.parse(entry.entry_json) as LedgerEvent),
-			),
-			entrySeq: last?.entry_seq ?? base?.entrySeq ?? 0,
-			stamp: last?.stamp ?? base?.stamp ?? null,
-			eventSequence: last?.event_sequence ?? base?.eventSequence ?? 0,
-		};
-		sessions.set(sessionId, fold);
+			event_sequence: number;
+			entry_seq: number;
+		}>`SELECT provider, state, alarm_at, active_run_id, event_sequence, entry_seq
+			FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
+		const provider = row?.provider ?? (yield* providerOf(sessionId));
+		if (!provider) return undefined;
+		const initial = initialSessionLedgerState(sessionId, provider);
+		if (!row)
+			return {
+				provider,
+				state: initial,
+				entrySeq: 0,
+				eventSequence: 0,
+				row: undefined,
+			};
+		const records = yield* sql<{
+			kind: StoredChange["kind"];
+			key: string;
+			value_json: string;
+		}>`SELECT kind, key, value_json FROM run_ledger_records WHERE session_id = ${sessionId}
+			ORDER BY id`;
+		const changes = records.map((record) =>
+			decodeChange({
+				kind: record.kind,
+				key: record.key,
+				value: JSON.parse(record.value_json),
+			}),
+		);
 		return {
-			...fold,
-			row: row
-				? {
-						state: row.state,
-						alarmAt: row.alarm_at,
-						activeRunId: row.active_run_id,
-					}
-				: undefined,
+			provider,
+			state: evolve(initial, recordsEvent(changes)),
+			entrySeq: row.entry_seq,
+			eventSequence: row.event_sequence,
+			row: {
+				state: row.state,
+				alarmAt: row.alarm_at,
+				activeRunId: row.active_run_id,
+			},
 		};
 	});
 
-/** One session's view, rebuilt from its entries. */
+/** One session's view, from its records. */
 export const loadLedgerView = (sessionId: string) =>
 	loadLedger(sessionId).pipe(
 		Effect.map((ledger) => ledger && viewLedger(ledger.state)),
 	);
 
 /** 3.3 (CONTRACT.md 312): the Session's provider, stored when the session is created. */
-export const createLedgerSession = (sessionId: string, provider: ProviderKind) =>
+export const createLedgerSession = (
+	sessionId: string,
+	provider: ProviderKind,
+) =>
 	Effect.flatMap(
 		SqlClient.SqlClient,
-		(sql) => sql`INSERT INTO run_ledger_sessions (session_id, provider, state, alarm_at)
+		(
+			sql,
+		) => sql`INSERT INTO run_ledger_sessions (session_id, provider, state, alarm_at)
 			VALUES (${sessionId}, ${provider}, 'Quiescent', NULL)
 			ON CONFLICT (session_id) DO NOTHING`,
 	);
 
 /**
- * Records a decision's entries for the main event at eventSequence, inside the caller's write
- * (D58), and returns the ledger after it with its view. A rollback discards the entries and the
- * row; the next load then finds the stored log no longer matches the fold and rebuilds.
+ * Stores a decision inside the caller's write (D58): one log row holding its changes, the same
+ * changes upserted into the records, and the index row. A decision with no events stores no log row
+ * but still marks its main event decided (LI11). A rollback discards all of it. The only writer of
+ * ledger records (LI12).
  */
 export const commitLedger = (
 	sessionId: string,
@@ -179,7 +182,7 @@ export const commitLedger = (
 		readonly events: readonly LedgerEvent[];
 		readonly alarmAt?: number | undefined;
 	},
-	eventSequence: number,
+	cause: LedgerCause,
 ): Effect.Effect<
 	{ readonly ledger: Ledger; readonly view: LedgerView },
 	SqlError,
@@ -187,41 +190,50 @@ export const commitLedger = (
 > =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const stamp = randomUUID();
-		for (const [index, entry] of decision.events.entries())
-			yield* sql`INSERT INTO run_ledger_entries
-				(session_id, entry_seq, event_sequence, stamp, entry_json)
-				VALUES (${sessionId}, ${ledger.entrySeq + index + 1}, ${eventSequence},
-					${stamp}, ${JSON.stringify(entry)})`;
-		const state = replay(ledger.state, decision.events);
+		const state = decision.events.reduce(evolve, ledger.state);
 		const view = viewLedger(state);
-		const row = ledgerRow(view, decision.alarmAt);
-		// A15: the row is written only when its value changes.
-		if (
-			row.state !== ledger.row?.state ||
-			row.alarmAt !== ledger.row.alarmAt ||
-			row.activeRunId !== ledger.row.activeRunId
-		)
-			yield* sql`INSERT INTO run_ledger_sessions
-				(session_id, provider, state, alarm_at, active_run_id)
-				VALUES (${sessionId}, ${ledger.provider}, ${row.state}, ${row.alarmAt},
-					${row.activeRunId})
-				ON CONFLICT (session_id) DO UPDATE SET state = excluded.state,
-					alarm_at = excluded.alarm_at, active_run_id = excluded.active_run_id`;
-		const fold = {
-			provider: ledger.provider,
-			state,
-			entrySeq: ledger.entrySeq + decision.events.length,
-			stamp,
-			eventSequence,
+		const changes = decision.events.flatMap(eventChanges).map(encodeChange);
+		const entrySeq = ledger.entrySeq + (changes.length > 0 ? 1 : 0);
+		if (changes.length > 0) {
+			yield* sql`INSERT INTO run_ledger_entries
+				(session_id, entry_seq, event_sequence, cause_json, changes_json)
+				VALUES (${sessionId}, ${entrySeq}, ${"event" in cause ? cause.event : ledger.eventSequence},
+					${JSON.stringify(cause)}, ${JSON.stringify(changes)})`;
+			for (const change of changes)
+				yield* change.value === null
+					? sql`DELETE FROM run_ledger_records WHERE session_id = ${sessionId}
+						AND kind = ${change.kind} AND key = ${change.key}`
+					: sql`INSERT INTO run_ledger_records (session_id, kind, key, value_json)
+						VALUES (${sessionId}, ${change.kind}, ${change.key}, ${JSON.stringify(change.value)})
+						ON CONFLICT (session_id, kind, key) DO UPDATE SET value_json = excluded.value_json`;
+		}
+		const row =
+			changes.length > 0 || !ledger.row
+				? ledgerRow(view, decision.alarmAt)
+				: ledger.row;
+		const eventSequence = "event" in cause ? cause.event : ledger.eventSequence;
+		yield* sql`INSERT INTO run_ledger_sessions
+			(session_id, provider, state, alarm_at, active_run_id, event_sequence, entry_seq)
+			VALUES (${sessionId}, ${ledger.provider}, ${row.state}, ${row.alarmAt},
+				${row.activeRunId}, ${eventSequence}, ${entrySeq})
+			ON CONFLICT (session_id) DO UPDATE SET state = excluded.state,
+				alarm_at = excluded.alarm_at, active_run_id = excluded.active_run_id,
+				event_sequence = excluded.event_sequence, entry_seq = excluded.entry_seq`;
+		return {
+			ledger: {
+				provider: ledger.provider,
+				state,
+				entrySeq,
+				eventSequence,
+				row,
+			},
+			view,
 		};
-		folds.get(sql)?.set(sessionId, fold);
-		return { ledger: { ...fold, row }, view };
 	});
 
 /**
  * 3.7: the sessions of these projects whose alarm is due by dueBy, earliest first, each with its
- * last entry so the scheduler fires an alarm again only after the ledger records something.
+ * last log row so the scheduler fires an alarm again only after the ledger records something.
  */
 export const dueLedgerAlarms = (projectIds: readonly string[], dueBy: number) =>
 	Effect.flatMap(
@@ -229,10 +241,9 @@ export const dueLedgerAlarms = (projectIds: readonly string[], dueBy: number) =>
 		(sql) => sql<{
 			session_id: string;
 			alarm_at: number;
-			entry_seq: number | null;
+			entry_seq: number;
 			provider: string;
-		}>`SELECT l.session_id, l.alarm_at, s.provider, (SELECT MAX(entry_seq)
-				FROM run_ledger_entries r WHERE r.session_id = l.session_id) AS entry_seq
+		}>`SELECT l.session_id, l.alarm_at, s.provider, l.entry_seq
 			FROM run_ledger_sessions l JOIN sessions s ON s.id = l.session_id
 			WHERE l.alarm_at <= ${dueBy}
 				AND s.project_id IN (SELECT value FROM json_each(${JSON.stringify(projectIds)}))

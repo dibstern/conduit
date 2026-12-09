@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runner", () => {
 	const harnesses: ProcessHarness[] = [];
@@ -55,9 +56,14 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 		const ledger = () => ({
 			entries: db
 				.prepare(
-					"SELECT entry_seq, event_sequence, entry_json FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
+					"SELECT entry_seq, event_sequence, cause_json, changes_json FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
 				)
-				.all(sessionId) as { entry_json: string }[],
+				.all(sessionId),
+			records: db
+				.prepare<[string], { kind: string; key: string; value_json: string }>(
+					"SELECT kind, key, value_json FROM run_ledger_records WHERE session_id = ? ORDER BY kind, key",
+				)
+				.all(sessionId),
 			row: db
 				.prepare(
 					"SELECT provider, state, alarm_at FROM run_ledger_sessions WHERE session_id = ?",
@@ -85,19 +91,22 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 			};
 			expect(stop.status).toBe("running");
 			const committed = { outbox: outbox.all(sessionId), ledger: ledger() };
-			// The live fold holds one Stop control with the row's deadline; the ledger arms no alarm
-			// for it while the runner's main run is open.
+			// The live fold holds the Stop's one interrupt of its Run; the ledger arms no alarm and
+			// holds no stop deadline for it while the runner's main run is open (L6).
+			const decided = (kind: string) =>
+				committed.ledger.records
+					.filter((record) => record.kind === kind)
+					.map(({ value_json }) => JSON.parse(value_json) as unknown);
 			expect(
-				committed.ledger.entries
-					.map(
-						({ entry_json }) =>
-							JSON.parse(entry_json) as {
-								command?: { control?: { kind: string } };
-							},
-					)
-					.filter(({ command }) => command?.control?.kind === "stop"),
+				decided("send").filter(
+					(send) =>
+						(send as { effect: { kind: string } }).effect.kind === "interrupt",
+				),
 			).toMatchObject([
-				{ command: { control: { commandId, deadlineAt: stop.deadline_at } } },
+				{ commandId, effect: { runId: stop.run_id, runIds: [stop.run_id] } },
+			]);
+			expect(decided("session")).toEqual([
+				expect.not.objectContaining({ stop: expect.anything() }),
 			]);
 			expect(committed.ledger.row).toMatchObject({
 				state: "Open",
@@ -108,7 +117,8 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 			await Promise.all([turn, stopping]);
 			// F16: the arm replays from zero at restart, its cursor and rows gone.
 			db.exec(`DELETE FROM projector_cursors WHERE projector_name = 'run-ledger';
-				DELETE FROM run_ledger_entries; DELETE FROM run_ledger_sessions;`);
+				DELETE FROM run_ledger_entries; DELETE FROM run_ledger_records;
+				DELETE FROM run_ledger_sessions;`);
 			await harness.restart({ startupTimeoutMs: 60_000 });
 			const after = await harness.connect(sessionId);
 
@@ -155,13 +165,10 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 				.all(sessionId, stop.run_id) as { type: string; data: string }[];
 			expect(terminals).toHaveLength(1);
 			expect(terminals[0]?.data).not.toContain("runner_stopped");
-			const ends = ledger().entries.filter(({ entry_json }) => {
-				const entry = JSON.parse(entry_json) as {
-					kind: string;
-					runId?: string;
-				};
-				return entry.kind === "end" && entry.runId === stop.run_id;
-			});
+			const ends = db
+				.prepare<[string], { runId: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.filter(({ runId }) => runId === stop.run_id);
 			expect(ends).toHaveLength(1);
 			mkdirSync("test-results", { recursive: true });
 			writeFileSync(
@@ -220,10 +227,9 @@ describe("Run Ledger: a Stop across a full daemon rebuild over a surviving runne
 			// A Stop asked ends its Run interrupted before its lost runner's error (CONTRACT 857-859).
 			expect(
 				db
-					.prepare(
-						"SELECT json_extract(entry_json, '$.outcome') AS outcome FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-					)
-					.all(sessionId),
+					.prepare<[string], { outcome: string }>(LEDGER_ENDS_SQL)
+					.all(sessionId)
+					.map(({ outcome }) => ({ outcome })),
 			).toEqual([{ outcome: "interrupted" }, { outcome: "completed" }]);
 			expect(
 				db

@@ -9,6 +9,7 @@ import { currentSendToken } from "../../../src/lib/provider/runner/runner-protoc
 import type { SessionTurn } from "../../../src/lib/provider/runner/session-runner.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const TIMEOUT = 120_000;
 
@@ -64,10 +65,9 @@ function stored(harness: ProcessHarness, sessionId: string) {
 				)
 				.all(sessionId) as Array<{ error_code: string | null }>,
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.outcome') AS outcome FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end'",
-				)
-				.all(sessionId) as Array<{ outcome: string }>,
+				.prepare<[string], { outcome: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ outcome }) => ({ outcome })),
 			errors: db
 				.prepare(
 					"SELECT data, json_extract(metadata, '$.runId') AS run_id FROM events WHERE session_id = ? AND type = 'turn.error'",

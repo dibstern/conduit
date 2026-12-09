@@ -1152,10 +1152,8 @@
 			"lib.persistence.effect.projectors-effect.settleRunCommands": 13
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
-			"lib.persistence.effect.run-ledger-arm.commandFor": 105,
-			"lib.persistence.effect.run-ledger-arm.ledgerRow": 11,
-			"lib.persistence.effect.run-ledger-arm.loadLedger": 30,
-			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 91
+			"lib.persistence.effect.run-ledger-arm.commandFor": 104,
+			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 78
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,

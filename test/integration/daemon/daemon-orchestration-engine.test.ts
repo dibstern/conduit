@@ -19,6 +19,7 @@ import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { DurableCommandCommitRepository } from "../../../src/lib/provider/orchestration-command-commit.js";
 import { decideDurableSendTurnCommand } from "../../../src/lib/provider/orchestration-decider.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 interface Observation {
 	daemonPid: number;
@@ -962,11 +963,7 @@ describe("one daemon orchestration engine", () => {
 				expect(terminals.some(({ run_id }) => run_id === run?.id)).toBe(
 					removed,
 				);
-			evidence["runEnds"] = db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason') AS reason FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end'",
-				)
-				.all(sessionId);
+			evidence["runEnds"] = db.prepare(LEDGER_ENDS_SQL).all(sessionId);
 			if (removed)
 				expect(
 					db

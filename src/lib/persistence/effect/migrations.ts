@@ -96,6 +96,7 @@ import {
 	NEVER_CUT_TOOL_NAMES,
 	PREVIEW_CODE_POINTS,
 } from "../tool-wire-projection.js";
+import { convertLegacyLedgers } from "./run-ledger-conversion.js";
 import { refreshSidebar, rerootSession } from "./sidebar-projection.js";
 
 export const EFFECT_SQL_MIGRATIONS_TABLE = "effect_sql_migrations";
@@ -2036,6 +2037,47 @@ export const effectMigrationEntries = {
 		CREATE INDEX idx_message_parts_open_questions ON message_parts (message_id)
 			WHERE type = 'tool' AND tool_name = 'AskUserQuestion' AND ended_at IS NULL;
 	`),
+	// The Run Ledger stores decisions, not commands (AMENDMENT-2026-12-09-DECIDED-RECORDS): the
+	// command log becomes legacy, each decision's changed records go to the log and to
+	// run_ledger_records, and each session converts once before the legacy log is dropped.
+	"0103_run_ledger_decided_records": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const legacy = yield* sql<{
+			name: string;
+		}>`SELECT name FROM pragma_table_info('run_ledger_entries') WHERE name = 'entry_json'`;
+		if (legacy.length > 0)
+			yield* sql`ALTER TABLE run_ledger_entries RENAME TO run_ledger_commands_legacy`;
+		yield* executeSqlStatements(`
+			CREATE TABLE IF NOT EXISTS run_ledger_entries (
+				session_id TEXT NOT NULL,
+				entry_seq INTEGER NOT NULL,
+				event_sequence INTEGER NOT NULL,
+				cause_json TEXT NOT NULL,
+				changes_json TEXT NOT NULL,
+				PRIMARY KEY (session_id, entry_seq)
+			);
+			-- id is the order a Map in the Book holds its keys in: an update keeps it, a delete
+			-- and re-insert moves the key last. VACUUM keeps an INTEGER PRIMARY KEY, not a rowid.
+			CREATE TABLE IF NOT EXISTS run_ledger_records (
+				id INTEGER PRIMARY KEY,
+				session_id TEXT NOT NULL,
+				kind TEXT NOT NULL,
+				key TEXT NOT NULL,
+				value_json TEXT NOT NULL,
+				UNIQUE (session_id, kind, key)
+			);
+		`);
+		for (const column of ["event_sequence", "entry_seq"])
+			yield* runAddColumnMigrationIfMissing(
+				"run_ledger_sessions",
+				column,
+				`ALTER TABLE run_ledger_sessions ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`,
+			);
+		if (legacy.length > 0) {
+			yield* convertLegacyLedgers;
+			yield* sql`DROP TABLE run_ledger_commands_legacy`;
+		}
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -15,6 +15,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const read = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
@@ -42,18 +43,22 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					}[];
 				}),
 			})),
-			folded: (
-				db
-					.prepare(
-						"SELECT event_sequence AS sequence, json_extract(entry_json, '$.command.observation.tasks') AS tasks FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.command.observation.kind') = 'tasks_snapshot' ORDER BY entry_seq",
+			// The ledger's runner tasks now (8.4, D44), and the event it has decided through.
+			known: (() => {
+				const known = db
+					.prepare<[string], { decided: number; tasks: string }>(
+						"SELECT s.event_sequence AS decided, json_extract(r.value_json, '$.tasks.tasks') AS tasks FROM run_ledger_records r JOIN run_ledger_sessions s ON s.session_id = r.session_id WHERE r.session_id = ? AND r.kind = 'runner' AND json_extract(r.value_json, '$.tasks.tag') = 'Known' ORDER BY r.id DESC LIMIT 1",
 					)
-					.all(sessionId) as { sequence: number; tasks: string }[]
-			).map((row) => ({
-				sequence: row.sequence,
-				taskIds: (JSON.parse(row.tasks) as { key: { taskId: string } }[]).map(
-					(task) => task.key.taskId,
-				),
-			})),
+					.get(sessionId);
+				return (
+					known && {
+						decided: known.decided,
+						taskIds: (
+							JSON.parse(known.tasks) as { key: { taskId: string } }[]
+						).map((task) => task.key.taskId),
+					}
+				);
+			})(),
 		};
 	} finally {
 		db.close();
@@ -132,10 +137,10 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		expect(live.snapshots.at(-1)?.sequence).toBeGreaterThan(
 			live.started.at(-1)?.sequence ?? Infinity,
 		);
-		expect(live.folded.at(-1)).toEqual({
-			sequence: live.snapshots.at(-1)?.sequence,
-			taskIds: ["bxtrbpf91"],
-		});
+		expect(live.known?.taskIds).toEqual(["bxtrbpf91"]);
+		expect(live.known?.decided).toBeGreaterThanOrEqual(
+			live.snapshots.at(-1)?.sequence ?? Infinity,
+		);
 
 		const cursor = browser.frames.length;
 		writeFileSync(join(fixture.root, "claude-replay-release"), "release");
@@ -143,10 +148,10 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		const ended = read(fixture, sessionId);
 		proof["ended"] = { ...ended, row: emptied["backgroundTasks"] ?? null };
 		expect(ended.snapshots.at(-1)).toMatchObject({ label, tasks: [] });
-		expect(ended.folded.at(-1)).toEqual({
-			sequence: ended.snapshots.at(-1)?.sequence,
-			taskIds: [],
-		});
+		expect(ended.known?.taskIds).toEqual([]);
+		expect(ended.known?.decided).toBeGreaterThanOrEqual(
+			ended.snapshots.at(-1)?.sequence ?? Infinity,
+		);
 	});
 
 	// 82tn.45: a background Bash's row outlives its Run. How it could fail (lane audit 45-3, 45-6,
@@ -185,11 +190,10 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 						taskId: string | null;
 					}[],
 					ends: db
-						.prepare(
-							"SELECT json_extract(entry_json, '$.runId') AS runId FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end'",
-						)
-						.all(sessionId) as { runId: string }[],
-					tasks: read(fixture, sessionId).folded.at(-1)?.taskIds ?? [],
+						.prepare<[string], { runId: string }>(LEDGER_ENDS_SQL)
+						.all(sessionId)
+						.map(({ runId }) => ({ runId })),
+					tasks: read(fixture, sessionId).known?.taskIds ?? [],
 				};
 			} finally {
 				db.close();
@@ -303,10 +307,10 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		const ended = read(fixture, sessionId);
 		proof["queryEnded"] = { ...ended, row: emptied["backgroundTasks"] ?? null };
 		expect(ended.snapshots.at(-1)).toMatchObject({ tasks: [] });
-		expect(ended.folded.at(-1)).toEqual({
-			sequence: ended.snapshots.at(-1)?.sequence,
-			taskIds: [],
-		});
+		expect(ended.known?.taskIds).toEqual([]);
+		expect(ended.known?.decided).toBeGreaterThanOrEqual(
+			ended.snapshots.at(-1)?.sequence ?? Infinity,
+		);
 	});
 
 	// 8.2 (CONTRACT.md 2778-2781): any other task_type is its own kind, verbatim. How it could fail

@@ -20,6 +20,7 @@ import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/account.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 let harness: ProcessHarness | undefined;
 afterEach(async () => {
@@ -37,10 +38,9 @@ const read = (fixture: ProcessHarness, sessionId: string) => {
 				)
 				.all(sessionId) as { runnerId: string; reattached: number }[],
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as { runId: string; reason: string }[],
+				.prepare<[string], { runId: string; reason: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ runId, reason }) => ({ runId, reason })),
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",

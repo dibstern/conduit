@@ -445,20 +445,18 @@ describe("Head moves with files through the built daemon", () => {
 			);
 		expect(captured(quiet)).toHaveLength(1);
 		expect(captured(unledgered)).toHaveLength(1);
-		// (17) A fold of the quiet session's history now throws; its row still says Quiescent.
+		// (17) A load of the quiet session's records now throws; its row still says Quiescent.
 		// (18) The other session has no ledger at all.
 		const db = new Database(fixture.daemonStorePath());
 		try {
-			db.prepare(`INSERT INTO run_ledger_entries
-				(session_id, entry_seq, event_sequence, stamp, entry_json)
-				SELECT session_id, MAX(entry_seq) + 1, MAX(event_sequence), MAX(stamp), 'unreadable'
-				FROM run_ledger_entries WHERE session_id = ?`).run(quiet);
-			db.prepare("DELETE FROM run_ledger_entries WHERE session_id = ?").run(
-				unledgered,
-			);
-			db.prepare("DELETE FROM run_ledger_sessions WHERE session_id = ?").run(
-				unledgered,
-			);
+			db.prepare(`INSERT INTO run_ledger_records (session_id, kind, key, value_json)
+				VALUES (?, 'unreadable', '', 'unreadable')`).run(quiet);
+			for (const table of [
+				"run_ledger_entries",
+				"run_ledger_records",
+				"run_ledger_sessions",
+			])
+				db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(unledgered);
 		} finally {
 			db.close();
 		}

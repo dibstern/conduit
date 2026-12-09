@@ -40,6 +40,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 function persisted(harness: ProcessHarness, sessionId: string) {
 	const db = new Database(harness.daemonStorePath(), {
@@ -79,10 +80,9 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 				metadata: string;
 			}>,
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.outcome') AS outcome FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end'",
-				)
-				.all(sessionId) as Array<{ outcome: string }>,
+				.prepare<[string], { outcome: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ outcome }) => ({ outcome })),
 			commands: db
 				.prepare(
 					"SELECT o.command_id, o.run_id, o.status, r.status AS receipt_status FROM provider_command_outbox o LEFT JOIN command_receipts r ON r.command_id = o.command_id WHERE o.session_id = ? AND o.effect_type = 'send_turn' ORDER BY o.request_sequence",

@@ -37,6 +37,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const TIMEOUT = 60_000;
 const LIST = "thread/backgroundTerminals/list";
@@ -245,10 +246,9 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				)
 				.all(sessionId),
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.outcome') AS outcome FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as { runId: string; outcome: string }[],
+				.prepare<[string], { runId: string; outcome: string }>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ runId, outcome }) => ({ runId, outcome })),
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",

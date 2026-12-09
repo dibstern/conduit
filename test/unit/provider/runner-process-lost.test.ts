@@ -37,6 +37,7 @@ import {
 } from "../../../src/lib/provider/runner/runner-receipts.js";
 import { makeRunnerRunLifecycle } from "../../../src/lib/provider/runner/runner-retirement.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const layerAt = (dir: string, advances: ReadModelAdvance[]) => {
 	const bus = Layer.succeed(SessionEventBusTag)({
@@ -153,18 +154,17 @@ const losses = Effect.gen(function* () {
 		FROM events WHERE type = 'evidence.process_lost' ORDER BY runner, sequence`;
 });
 
-/** Run r1's end entries in the ledger. */
+/** Run r1's ends in the ledger. */
 const ends = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	return (yield* sql<{ entry_json: string }>`
-		SELECT entry_json FROM run_ledger_entries
-		WHERE session_id = 's1' AND json_extract(entry_json, '$.kind') = 'end'
-			AND json_extract(entry_json, '$.runId') = 'r1'
-		ORDER BY entry_seq`).map(({ entry_json }): unknown =>
-		JSON.parse(entry_json),
-	);
+	return (yield* sql.unsafe<{ runId: string; outcome: string; reason: string }>(
+		LEDGER_ENDS_SQL,
+		["s1"],
+	))
+		.filter(({ runId }) => runId === "r1")
+		.map(({ outcome, reason }) => ({ outcome, reason }));
 });
-const lost = [{ outcome: "error", reason: { tag: "process_lost" } }];
+const lost = [{ outcome: "error", reason: "process_lost" }];
 
 it.effect(
 	"a raw Stop records one loss per runner it retires, folded and announced at the next commit",

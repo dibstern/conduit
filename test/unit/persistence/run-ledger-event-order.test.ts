@@ -211,8 +211,8 @@ const entries = Effect.flatMap(
 	(sql) =>
 		sql<{
 			session_id: string;
-			entry_json: string;
-		}>`SELECT session_id, entry_json FROM run_ledger_entries ORDER BY session_id, entry_seq`,
+			changes_json: string;
+		}>`SELECT session_id, changes_json FROM run_ledger_entries ORDER BY session_id, entry_seq`,
 );
 
 /**
@@ -339,13 +339,25 @@ describe("Run Ledger event order (11.3)", () => {
 								),
 							),
 						);
+						// A Run ends at the decision that sets, or changes, its record's ended (LEDGER_ENDS_SQL).
 						const ends = new Map<string, number>();
+						const ended = new Map<string, string | undefined>();
 						for (const entry of live)
-							if (JSON.parse(entry.entry_json).kind === "end")
+							for (const change of JSON.parse(entry.changes_json) as {
+								kind: string;
+								value: { runId: string; ended?: unknown } | null;
+							}[]) {
+								if (change.kind !== "run" || change.value === null) continue;
+								const run = `${entry.session_id}\u0000${change.value.runId}`;
+								const was = ended.get(run);
+								const now = JSON.stringify(change.value.ended);
+								ended.set(run, now);
+								if (now === undefined || now === was) continue;
 								ends.set(
 									entry.session_id,
 									(ends.get(entry.session_id) ?? 0) + 1,
 								);
+							}
 						const violations = sequences.flatMap((sequence) => {
 							const found = firstViolation(
 								traces.get(sequence.id) ?? [],

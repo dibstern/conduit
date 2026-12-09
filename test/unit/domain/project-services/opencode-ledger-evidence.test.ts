@@ -133,17 +133,16 @@ describe("OpenCode process evidence", () => {
 				next: "session.status",
 			},
 		]);
-		// The arm folded them: the ledger's entries name the new process's label.
+		// The arm folded them: the ledger's runner record holds the new process's label.
 		const folded = await runtime.runPromise(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				return yield* sql<{ entry_json: string }>`
-					SELECT entry_json FROM run_ledger_entries WHERE session_id = ${SESSION_ID}`;
+				return yield* sql<{ latest: string }>`
+					SELECT json_extract(value_json, '$.latest') AS latest FROM run_ledger_records
+					WHERE session_id = ${SESSION_ID} AND kind = 'runner' AND key = 'opencode:p2'`;
 			}),
 		);
-		expect(folded.some((row) => row.entry_json.includes("opencode:p2:0"))).toBe(
-			true,
-		);
+		expect(folded.map((row) => row.latest)).toEqual(["opencode:p2:0"]);
 	});
 
 	it("loses the stopped process once, in the stop settlement's write", async () => {

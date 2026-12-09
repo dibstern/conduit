@@ -269,7 +269,8 @@ describe("foreground daemon process harness", () => {
 		};
 		const same = (expected: State) => (state: State) =>
 			JSON.stringify(state) === JSON.stringify(expected);
-		// The ledger's task lists for this session, in order, with the label each came under.
+		// The task lists the ledger folded for this session, in order, with the label each came
+		// under: each change to a runner's known tasks (8.4, D44).
 		const taskLists = () => {
 			const db = new DatabaseSync(harness?.daemonStorePath() ?? "", {
 				readOnly: true,
@@ -278,7 +279,7 @@ describe("foreground daemon process harness", () => {
 				return (
 					db
 						.prepare(
-							"SELECT json_extract(entry_json, '$.command.observation.label') AS label, json_array_length(json_extract(entry_json, '$.command.observation.tasks')) AS tasks FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.command.observation.kind') = 'tasks_snapshot' ORDER BY entry_seq",
+							"SELECT json_extract(c.value, '$.value.tasks.label') AS label, json_array_length(json_extract(c.value, '$.value.tasks.tasks')) AS tasks FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'runner' AND json_extract(c.value, '$.value.tasks.tag') = 'Known' ORDER BY e.entry_seq",
 						)
 						.all(sessionId) as { label: string; tasks: number }[]
 				).map(({ label, tasks }) => ({ label, tasks }));

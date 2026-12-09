@@ -54,6 +54,18 @@ const allowedRuntimeBoundaries: readonly AllowedRuntimeBoundary[] = [
 
 const allowedPlainErrorThrows: readonly AllowedPlainThrow[] = [
 	{
+		path: "src/lib/provider/run-ledger/run-ledger-records.ts",
+		snippetPattern: /throw new Error\(`run ledger: \$\{field\} has a gap at/,
+		reason:
+			"pure evolve defect: a list record's changes left a hole, so the log is corrupt",
+	},
+	{
+		path: "src/lib/provider/run-ledger/run-ledger-records.ts",
+		snippetPattern: /throw new Error\(`run ledger: unknown record kind/,
+		reason:
+			"pure codec defect: a stored kind no Schema knows; loadLedger surfaces it as a load failure",
+	},
+	{
 		path: "src/lib/provider/opencode-worktree-plugin.ts",
 		snippetPattern: /if \(!reply\.ok\) throw new Error\(reply\.error\)/,
 		reason:

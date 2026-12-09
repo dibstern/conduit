@@ -153,6 +153,7 @@ describe("Bound project provenance", () => {
 			"0100_events_forked_from_any_project",
 			"0101_page_previews",
 			"0102_tool_row_end_backfill",
+			"0103_run_ledger_decided_records",
 		]);
 	});
 

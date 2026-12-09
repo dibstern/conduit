@@ -60,6 +60,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
 
 interface TraceRow {
@@ -112,16 +113,29 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				reattached: number | null;
 			}[],
 			ends: db
-				.prepare(
-					"SELECT event_sequence AS sequence, json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.outcome') AS outcome, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as {
-				sequence: number;
-				runId: string;
-				outcome: string;
-				reason: string;
-				forced: number | null;
-			}[],
+				.prepare<
+					[string],
+					{
+						runId: string;
+						outcome: string;
+						reason: string;
+						forced: number | null;
+					}
+				>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ runId, outcome, reason, forced }) => ({
+					// The event whose decision ended the Run: its Run record's first `ended`.
+					sequence: db
+						.prepare<[string, string], number>(
+							"SELECT MIN(e.event_sequence) FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'run' AND json_extract(c.value, '$.value.runId') = ? AND json_extract(c.value, '$.value.ended') IS NOT NULL",
+						)
+						.pluck()
+						.get(sessionId, runId),
+					runId,
+					outcome,
+					reason,
+					forced,
+				})),
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",

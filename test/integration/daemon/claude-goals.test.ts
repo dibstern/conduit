@@ -30,9 +30,13 @@ import {
 import {
 	evolve,
 	initialSessionLedgerState,
-	type LedgerEvent,
+	recordsEvent,
 	viewLedger,
 } from "../../../src/lib/provider/run-ledger/run-ledger-decider.js";
+import {
+	decodeChange,
+	type RecordKind,
+} from "../../../src/lib/provider/run-ledger/run-ledger-records.js";
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
@@ -43,16 +47,20 @@ const processTable = makeProductionProcessTable();
 const read = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
-		const entries = db
-			.prepare(
-				"SELECT entry_json AS entry FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
+		const records = db
+			.prepare<[string], { kind: RecordKind; key: string; value: string }>(
+				"SELECT kind, key, value_json AS value FROM run_ledger_records WHERE session_id = ? ORDER BY id",
 			)
-			.all(sessionId) as { entry: string }[];
+			.all(sessionId);
 		return {
 			nativeCommands: viewLedger(
-				entries.reduce(
-					(state, { entry }) => evolve(state, JSON.parse(entry) as LedgerEvent),
+				evolve(
 					initialSessionLedgerState(sessionId, "claude"),
+					recordsEvent(
+						records.map(({ kind, key, value }) =>
+							decodeChange({ kind, key, value: JSON.parse(value) }),
+						),
+					),
 				),
 			).nativeCommands,
 			runs: db

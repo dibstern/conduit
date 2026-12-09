@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { STOP_ABORT_WAIT_MS } from "../../../src/lib/provider/orchestration-command-contracts.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 // Cases and source evidence: docs/plans/2026-10-22-run-ledger-failure-catalogue.md.
 // Implement with the isolated process harness, recorded traces and per-case JSON artifacts.
@@ -91,10 +92,22 @@ describe("Run Ledger e2e regressions", () => {
 				doneMs,
 				done,
 				ends: db
-					.prepare(
-						"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.outcome') AS outcome, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-					)
-					.all(sessionId),
+					.prepare<
+						[string],
+						{
+							runId: string;
+							outcome: string;
+							reason: string;
+							forced: number | null;
+						}
+					>(LEDGER_ENDS_SQL)
+					.all(sessionId)
+					.map(({ runId, outcome, reason, forced }) => ({
+						runId,
+						outcome,
+						reason,
+						forced,
+					})),
 				questions: db
 					.prepare(
 						"SELECT type, json_extract(metadata, '$.runId') AS runId FROM events WHERE session_id = ? AND type IN ('question.asked', 'question.resolved') ORDER BY sequence",

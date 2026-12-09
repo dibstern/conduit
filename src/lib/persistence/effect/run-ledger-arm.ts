@@ -203,7 +203,7 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
 	);
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
-const commandFor = (
+export const commandFor = (
 	event: StoredEvent,
 	provider: ProviderKind,
 	state: SessionLedgerState,
@@ -840,6 +840,13 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					policy: RUN_LEDGER_POLICY,
 				});
 				if (decision.tag === "Rejected" || decision.events.length === 0) {
+					// LI11: the event is decided even when nothing changes, so it is never decided again.
+					yield* commitLedger(
+						event.sessionId,
+						ledger,
+						{ events: [], alarmAt: ledger.row?.alarmAt ?? undefined },
+						{ event: event.sequence },
+					);
 					if (!handedOver.has(event.sessionId)) {
 						const view = viewLedger(ledger.state);
 						handOver(
@@ -859,7 +866,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					event.sessionId,
 					ledger,
 					decision,
-					event.sequence,
+					{ event: event.sequence },
 				);
 				const { state } = next;
 				if ((next.row?.alarmAt ?? null) !== (ledger.row?.alarmAt ?? null))

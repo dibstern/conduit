@@ -46,6 +46,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
 
 // The default managed instance: its sessions' provider names the OpenCode driver.
@@ -108,10 +109,9 @@ describe("OpenCode on the Run Ledger", () => {
 					reattached: number | null;
 				}[],
 				ends: db
-					.prepare(
-						"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-					)
-					.all(sessionId) as { runId: string; reason: string }[],
+					.prepare<[string], { runId: string; reason: string }>(LEDGER_ENDS_SQL)
+					.all(sessionId)
+					.map(({ runId, reason }) => ({ runId, reason })),
 				// Control rows carry the control path's promptProcessId; send_turn rows carry none.
 				controls: db
 					.prepare(
@@ -567,27 +567,33 @@ describe("OpenCode on the Run Ledger", () => {
 
 		const after = read(fixture, sessionId);
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
-		const facts = (
-			db
+		const decided = {
+			// Every input the ledger ever recorded as admitted (D53).
+			admitted: db
 				.prepare(
-					"SELECT json_extract(entry_json, '$.command') AS command FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'fact' ORDER BY entry_seq",
+					"SELECT DISTINCT json_extract(c.value, '$.key') FROM run_ledger_entries e, json_each(e.changes_json) c WHERE e.session_id = ? AND json_extract(c.value, '$.kind') = 'input'",
 				)
-				.all(sessionId) as { command: string }[]
-		).map(({ command }) => JSON.parse(command) as Record<string, unknown>);
+				.pluck()
+				.all(sessionId) as string[],
+			sends: (
+				db
+					.prepare(
+						"SELECT value_json FROM run_ledger_records WHERE session_id = ? AND kind = 'send' ORDER BY CAST(key AS INTEGER)",
+					)
+					.pluck()
+					.all(sessionId) as string[]
+			).map((value) => JSON.parse(value) as Record<string, unknown>),
+		};
 		db.close();
-		proofs.push({ scenario: "send-steer-stop", before, after, facts });
+		proofs.push({ scenario: "send-steer-stop", before, after, decided });
 		expect(started(after)).toEqual([first]);
-		expect(
-			facts
-				.filter(({ verb }) => verb === "admit")
-				.map(({ inputId }) => inputId),
-		).not.toContain(steerId);
-		// The Stop is the ledger's control fact, and main's interrupt is addressed to the process
-		// the ledger's label names (the control path's promptProcessId).
-		expect(facts).toContainEqual(
+		expect(decided.admitted).not.toContain(steerId);
+		// The ledger decides the Stop: main's interrupt is its send under the Stop's commandId, and
+		// is addressed to the process the ledger's label names (the control path's promptProcessId).
+		expect(decided.sends).toContainEqual(
 			expect.objectContaining({
-				verb: "control",
-				control: expect.objectContaining({ kind: "stop", commandId }),
+				commandId,
+				effect: expect.objectContaining({ kind: "interrupt" }),
 			}),
 		);
 		expect(after.controls).toContainEqual({

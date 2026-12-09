@@ -135,7 +135,7 @@ const observed = Effect.gen(function* () {
 			WHERE e.type = 'evidence.alarm_fired' AND NOT EXISTS (SELECT 1 FROM run_ledger_entries r
 				WHERE r.event_sequence = e.sequence) ORDER BY e.sequence`,
 		forced: yield* sql<{ session_id: string }>`SELECT DISTINCT session_id
-			FROM run_ledger_entries WHERE entry_json LIKE '%"forced":true%' ORDER BY session_id`,
+			FROM run_ledger_entries WHERE changes_json LIKE '%"forced":true%' ORDER BY session_id`,
 	};
 });
 
@@ -267,8 +267,8 @@ describe("Run Ledger alarm scheduler", () => {
 							yield* commit(wakeThenStop("x", 6000));
 							const sql = yield* SqlClient.SqlClient;
 							const ended = yield* sql<{
-								entry_json: string;
-							}>`SELECT entry_json FROM run_ledger_entries WHERE session_id = 'w'
+								changes_json: string;
+							}>`SELECT changes_json FROM run_ledger_entries WHERE session_id = 'w'
 								AND event_sequence = (SELECT MAX(sequence) FROM events
 									WHERE session_id = 'w' AND type = 'evidence.turn_ended')`;
 							const fired = commit.committed();
@@ -285,8 +285,15 @@ describe("Run Ledger alarm scheduler", () => {
 						// 6: the wake's turn_ended ended its work, not forced.
 						expect(
 							ended
-								.map((row) => JSON.parse(row.entry_json))
-								.find((entry) => entry.kind === "end"),
+								.flatMap(
+									(row) =>
+										JSON.parse(row.changes_json) as {
+											kind: string;
+											value: { ended?: unknown } | null;
+										}[],
+								)
+								.find((change) => change.kind === "run" && change.value?.ended)
+								?.value?.ended,
 						).toMatchObject({
 							outcome: "interrupted",
 							reason: { tag: "interrupted", forced: false },

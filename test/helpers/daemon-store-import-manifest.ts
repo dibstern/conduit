@@ -64,6 +64,7 @@ const eventColumns: Readonly<Record<string, readonly string[]>> = {
 	provider_command_meta: ["last_applied_sequence"],
 	provider_command_tombstones: ["event_sequence"],
 	run_ledger_entries: ["event_sequence"],
+	run_ledger_sessions: ["event_sequence"],
 };
 const outboxColumns: Readonly<Record<string, readonly string[]>> = {
 	provider_command_outbox: ["request_sequence"],
@@ -344,6 +345,15 @@ export function projectManifest(
 							value === null
 						)
 							return [key, projectId];
+						if (table === "run_ledger_entries" && key === "cause_json") {
+							const cause = parsed(value) as Row;
+							return [
+								key,
+								"event" in cause
+									? { event: visit(cause["event"], "event", transform) }
+									: cause,
+							];
+						}
 						if (table === "sessions" && key === "claude_worktree_state") {
 							const state = parsed(value);
 							if (
@@ -417,7 +427,9 @@ export function projectManifest(
 					);
 					if (table === "turns" || table === "pending_inputs")
 						result["__order"] = index + 1;
-					if (table === "projection_failures") result["id"] = index + 1;
+					// Shifted on import; their rank keeps the order a reload reads.
+					if (table === "projection_failures" || table === "run_ledger_records")
+						result["id"] = index + 1;
 					return sorted(logicalPaths(result)) as Row;
 				})
 				.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));

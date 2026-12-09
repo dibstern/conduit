@@ -31,6 +31,7 @@ import {
 } from "../../../src/lib/persistence/events.js";
 import type { LedgerView } from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const SESSIONS = ["c", "o"] as const;
 const at = (
@@ -221,9 +222,12 @@ const tables = Effect.gen(function* () {
 			session_id: string;
 			entry_seq: number;
 			event_sequence: number;
-			entry_json: string;
-		}>`SELECT session_id, entry_seq, event_sequence, entry_json FROM run_ledger_entries
-			ORDER BY session_id, entry_seq`,
+			cause_json: string;
+			changes_json: string;
+		}>`SELECT session_id, entry_seq, event_sequence, cause_json, changes_json
+			FROM run_ledger_entries ORDER BY session_id, entry_seq`,
+		records:
+			yield* sql`SELECT session_id, kind, key, value_json FROM run_ledger_records ORDER BY id`,
 		sessions:
 			yield* sql`SELECT session_id, provider, state, alarm_at FROM run_ledger_sessions ORDER BY session_id`,
 	};
@@ -304,14 +308,12 @@ const evaluate = (steps: typeof Trace.Type) =>
 						}
 						const record = Effect.gen(function* () {
 							const loaded = yield* views;
-							const { entries } = yield* tables;
 							for (const [position, id] of SESSIONS.entries()) {
 								const view = loaded[position];
-								const ended = entries
-									.filter((entry) => entry.session_id === id)
-									.map((entry) => JSON.parse(entry.entry_json))
-									.filter((entry) => entry.kind === "end")
-									.map((entry) => String(entry.runId));
+								const ended = (yield* sql.unsafe<{ runId: string }>(
+									LEDGER_ENDS_SQL,
+									[id],
+								)).map((end) => String(end.runId));
 								if (view) traces.get(id)?.push({ view, ended });
 							}
 							return loaded;

@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import type {
 	ActiveRunView,
 	Consumption,
@@ -13,13 +14,11 @@ import type {
 	Label,
 	LedgerCommand,
 	LedgerView,
-	LostWork,
 	NativeCommandView,
 	ProviderDecisionRules,
 	ProviderKind,
 	RunEffect,
 	RunEnded,
-	RunOutcome,
 	SendToken,
 	Server,
 	Task,
@@ -27,8 +26,25 @@ import type {
 	TasksView,
 	Transport,
 } from "./run-ledger-model.js";
-import { ledgerTask } from "./run-ledger-model.js";
+import { Evidence as EvidenceSchema, ledgerTask } from "./run-ledger-model.js";
 import { nativePolicies } from "./run-ledger-policy-adapters.js";
+import {
+	applyChanges,
+	type Book,
+	type Change,
+	diffBook,
+	type Exec,
+	type FoldItem,
+	type Interaction,
+	type NativeCommandRec,
+	type Probe,
+	type Run,
+	type Send,
+	type StopItem,
+	type TaskState,
+	type Tx,
+	type Value,
+} from "./run-ledger-records.js";
 
 declare const stateBrand: unique symbol;
 declare const eventBrand: unique symbol;
@@ -39,66 +55,18 @@ export type LedgerEvent = { readonly [eventBrand]: true };
 // Book (3.3): evidence and conduit's decisions, each once. Only `record` writes it, on a draft
 // copy, so every public function stays pure.
 
-/** 3.6 reached test. */
-type Value = "never" | "possibly" | "reached";
-
-interface Tx {
-	/** A control's claim is bound at its first outcome naming its transmission (3.4). */
-	token?: SendToken | undefined;
-	readonly seq: number;
-	/** A control's claim number, per row from 1 (3.4, CONTRACT.md 449-455). */
-	readonly n?: number | undefined;
-	/** Its send's address, or the runner its run.dispatched names; null while pending (L2). */
-	label: Label | null;
-	runnerId: string | null;
-	transport: Transport;
-	consumption: Consumption;
-	/** A runner-held try that ended before any hold (3.4): never handed over. */
-	readonly unheld: boolean;
-	notSent: boolean;
-	/** run.released: the runner returned the hold unconsumed (4.11). */
-	released: boolean;
-	/** D48: a rejected resume's start never reached the agent and starts the next one fresh. */
-	resumeRejected: boolean;
-	/** Stop's own outcome (4.8, 9): never retried, never fails an input. */
-	stopOwn: boolean;
-	retryable: boolean;
-	permanent?: string | undefined;
-	retryAt?: number | undefined;
-	/** 3.10 lastRefusal: a retryable outcome's code. */
-	refusal?: string | undefined;
-	declined: boolean;
-	/** 9: an input_absent finding; a later acceptance beats it. */
-	absent: boolean;
-	/** A result answered it (3.8 5C: proof after an unknown delivery). */
-	resulted: boolean;
-	/** L1 item 1, 3.4: its coverage, recorded whatever its tries got, so after its work ended too (3.8 reason 2.3). */
-	covered?: "process_lost" | "session_ended" | undefined;
-	/** The first delivery-recovery probe's deadline (3.7, D20). */
-	recovery?: { readonly at: number; readonly opened: number } | undefined;
-	/** Its answers, the evidence section 9's work-ended column reads. */
-	readonly answers: Evidence[];
-	/** D52: sealed at its first closing fact, reading its value then. */
-	sealed?: { readonly value: Value; readonly unconsumed: boolean } | undefined;
-	/**
-	 * Why its work ended (3.5): its evidence, main's terminal (D59), coverage, an unlaunch or the
-	 * ledger stop deadline's alarm (L6).
-	 */
-	ended?:
-		| "evidence"
-		| "main"
-		| "process_lost"
-		| "session_ended"
-		| "dropped"
-		| "forced"
-		| undefined;
-	/**
-	 * D59: main's terminal ended its Run, but this OpenCode abort or cancel_request (3101-3106), or
-	 * this start or steer of an abandoned run (3113-3117), stays a fence member.
-	 */
-	mainEnded?: boolean | undefined;
-	nativeMessageId?: string | undefined;
-	accounted: boolean;
+/**
+ * Unknown tasks keep the runner's last known list, shown greyed while checking and read by no
+ * decision. CONTRACT.md 1389 types Unknown as its label only; this is the nearest reading of the
+ * user's decision to keep the last list in sight.
+ */
+const lastKnown = (tasks: TaskState | undefined): Task[] =>
+	tasks?.tag === "Known" ? tasks.tasks : (tasks?.stale ?? []);
+function unknownTasks(label: Label, prior: TaskState | undefined): TaskState {
+	const stale = lastKnown(prior);
+	return stale.length > 0
+		? { tag: "Unknown", label, stale }
+		: { tag: "Unknown", label };
 }
 
 type StartEffect = Extract<RunEffect, { kind: "start" }>;
@@ -118,238 +86,10 @@ type ControlEffect = Extract<
 >;
 type SendEffect = StartEffect | SteerEffect | ProbeEffect | ControlEffect;
 
-/** A probe's target and what it covers, stored at issue (3.7, 3.12). */
-interface Probe {
-	readonly target: ProbeEffect["target"];
-	/** The transmission an input probe recovers. */
-	readonly subject?: { readonly send: number; readonly tx: number } | undefined;
-	deadline?: { readonly at: number; readonly opened: number } | undefined;
-	done: boolean;
-	/** 3.7: it ended at its cap with no finding. */
-	exhausted?: boolean | undefined;
-}
-
 /**
- * Send (issue decision, 3.3): a start or steer main issues (D60), a Stop's interrupt, an
- * end_session or an answer's deliver_answer main issues under its Control, or a probe or
- * cancel_request decide issues (3.12).
- */
-interface Send<Effect extends SendEffect = SendEffect> {
-	readonly seq: number;
-	readonly effect: Effect;
-	readonly held: boolean;
-	commandId?: string | undefined;
-	/**
-	 * Its Run, null for a send no Run reads (an idle Stop's, a Run-less end_session). A pending steer's
-	 * moves into the Run its host joins it to (J2, AMENDMENT-2026-11-16).
-	 */
-	runId: string | null;
-	/** Its execution (3.3). */
-	exec: number;
-	/** L2 case 3: the current process at issue, null while pending, then resolved once. */
-	runnerId: string | null;
-	label: Label | null;
-	/** L2 case 2: the seq of the pending start it follows, resolving with it. */
-	readonly follows?: number | undefined;
-	/** L2, 3.6: a send of an execution an unlaunch dropped resolves no further. */
-	dropped: boolean;
-	readonly txs: Tx[];
-	/** 4.3: hold_exhausted settled it failed at the cap. */
-	exhausted: boolean;
-	probe?: Probe | undefined;
-}
-
-/** 3.10: an interaction is its label's, Pending until resolved; the first answer wins. */
-interface Interaction {
-	readonly interactionId: string;
-	readonly kind: "permission" | "question";
-	readonly label: Label;
-	answer?: unknown;
-	/** Its deliver_answer sends, by index. */
-	readonly deliveries: number[];
-	resolved: boolean;
-}
-
-/** D53, 3.9: an admitted input; its reservation is main's first run.requested runId for it. */
-interface Input {
-	readonly delivery: "queue" | "steer";
-	runId?: string | undefined;
-	failed?: string | undefined;
-	reservation?: string | undefined;
-}
-
-interface FoldItem {
-	readonly seq: number;
-	readonly outcome: RunOutcome;
-	readonly code?: string | undefined;
-	readonly retryable: boolean;
-}
-
-/** Execution (launch decision, 3.3) and its evidence. */
-interface Exec {
-	readonly n: number;
-	evidence: boolean;
-	activity: boolean;
-	result: boolean;
-	afterResult: boolean;
-	endEvidence: boolean;
-	endedBy?: "process_lost" | "session_ended" | undefined;
-	/** 3.7: Settling, fixed at the result; `opened` is the entry that opened it. */
-	settle?: { readonly at: number; readonly opened: number } | undefined;
-	readonly fold: FoldItem[];
-}
-
-/** Run (decisions only, 3.3); a wake Run's id is decide's (8.3). */
-interface Run {
-	readonly runId: string;
-	readonly origin: "input" | "wake";
-	readonly wakeTask?: TaskKey | undefined;
-	/** 8.3: the labels whose wake executions are this wake Run's, oldest first. */
-	readonly wakeLabels: Label[];
-	readonly inputs: string[];
-	phase: "Queued" | "Launched" | "Interrupting" | "Ended";
-	/** 3.6: a Stop, Run now or end commit asked it to stop; its retries are withdrawn. */
-	asked: boolean;
-	/** The commit that made it Interrupting. */
-	by?: InterruptBy | undefined;
-	exec: Exec;
-	/** 3.6: after an unlaunch, the unlaunching outcome's retryAt (a field, not a deadline). */
-	retryAt?: number | undefined;
-	/** The Tombstone (3.8). */
-	ended?: Pick<RunEnded, "outcome" | "reason"> | undefined;
-}
-
-/** 8.3: a label's wake execution, from its turn_started to its own end or coverage. */
-interface Wake {
-	readonly label: Label;
-	/** A repeat turn_started with no active Run re-arms it under the wake Run (CONTRACT.md 2837-2840). */
-	runId?: string | undefined;
-	/** Its turn_started's issue order; an end_session success covers only work before it (3.4). */
-	readonly seq: number;
-	ended?:
-		| "result"
-		| "own"
-		| "process_lost"
-		| "session_ended"
-		| "forced"
-		| undefined;
-	outcome?: FoldItem | undefined;
-	/** 8.3 (CONTRACT.md 2821-2824): older-label evidence cleared it without authority, so its Run stays. */
-	older?: true | undefined;
-}
-
-/** 8.5: a native command, a projection of its send. */
-interface NativeCommandRec {
-	readonly commandId: string;
-	readonly send: number;
-	state:
-		| "Sent"
-		| "Started"
-		| "Queued"
-		| "Unconfirmed"
-		| "Completed"
-		| "Cancelled"
-		| "Failed";
-	code?: string | undefined;
-	/** Time left while the provider reports it queued; the deadline resumes with it (8.5). */
-	remaining: number;
-	deadline?: { readonly at: number; readonly opened: number } | undefined;
-}
-
-/** 8.4, D44: a runner's latest snapshot and its label; a raised label's tasks are unknown. */
-type TaskState =
-	| { readonly tag: "Unknown"; readonly label: Label; readonly stale?: Task[] }
-	| { readonly tag: "Known"; readonly label: Label; readonly tasks: Task[] };
-/**
- * Unknown tasks keep the runner's last known list, shown greyed while checking and read by no
- * decision. CONTRACT.md 1389 types Unknown as its label only; this is the nearest reading of the
- * user's decision to keep the last list in sight.
- */
-const lastKnown = (tasks: TaskState | undefined): Task[] =>
-	tasks?.tag === "Known" ? tasks.tasks : (tasks?.stale ?? []);
-function unknownTasks(label: Label, prior: TaskState | undefined): TaskState {
-	const stale = lastKnown(prior);
-	return stale.length > 0
-		? { tag: "Unknown", label, stale }
-		: { tag: "Unknown", label };
-}
-
-/** L6: a stop item is a transmission, or a wake execution by index. */
-type StopItem =
-	| { readonly send: number; readonly tx: number }
-	| { readonly wake: number };
-
-interface Book {
-	readonly sessionId: string;
-	readonly provider: ProviderKind;
-	/** Fact entries recorded; a deadline is due only at a later entry (3.7). */
-	entry: number;
-	/** Issue order of sends and transmissions (3.4 freshness, 10A). */
-	seq: number;
-	readonly runs: Run[];
-	readonly inputs: Map<string, Input>;
-	readonly sends: Send[];
-	/** Cache written only by record (3.2). */
-	readonly tokens: Map<string, { readonly send: number; readonly tx: number }>;
-	/** `steer`: a joined steer's own run, not yet started; its end is the steer's, not its Run's (4.8). */
-	readonly mainRuns: Map<
-		string,
-		{ readonly runId: string; open: boolean; readonly steer?: true }
-	>;
-	readonly seen: Set<string>;
-	/** The seq of the last session end or rejected resume (3.4). */
-	freshSince: number;
-	/** 3.4: the latest session end covers the sends issued before this seq. */
-	coveredBefore: number;
-	/** L1: a runner retired before it started has no label. */
-	readonly runners: Map<
-		string,
-		| { readonly retired: false; latest: Label; tasks: TaskState }
-		| { readonly retired: true; readonly latest: Label | null }
-	>;
-	current: string | null;
-	readonly retirements: Set<string>;
-	readonly interactions: Interaction[];
-	readonly wakes: Wake[];
-	readonly nativeCommands: NativeCommandRec[];
-	/** 8.3: the latest notification's task, a wake Run's wakeTask when its turn_started names none. */
-	lastNotified?: TaskKey | undefined;
-	/** L6: the one ledger stop deadline, over transmissions and wake executions. */
-	stop?:
-		| {
-				readonly at: number;
-				readonly opened: number;
-				readonly items: StopItem[];
-		  }
-		| undefined;
-	/** L5: lost work in record order, and each label decided once. */
-	readonly lostWork: LostWork[];
-	readonly lostDecided: Set<Label>;
-	/** 8.4 (L3): the confirm gate holds only its step; D43 drops it with its Run. */
-	confirm?:
-		| {
-				readonly step: "retire" | "end_session";
-				readonly runId?: string | undefined;
-				readonly commandId?: string | undefined;
-		  }
-		| undefined;
-	/** 8.4, D45: raised by every non-older snapshot, process_started and raised label. */
-	snapshotEntry: number;
-	/**
-	 * 8.4 (2876-2877, 2893-2897): the Run whose retire a confirm released, which no snapshot asks
-	 * about again, and the entry it matched, which U2's close carries once to continue that step.
-	 * D45 still counts every snapshot.
-	 */
-	retireConfirmed?:
-		| { readonly runId?: string | undefined; entry?: number | undefined }
-		| undefined;
-	/** 8.7: by port; only server_gone removes one (8.2). */
-	readonly servers: Map<number, Server>;
-}
-
-/**
- * LedgerEvent is one entry (3.2): a fact (the command with the time and policy it was decided
- * under, and the ids it minted) or a decision `reconcile` made from the views.
+ * One step of a decision (3.2): a fact (the command with the time and policy it is decided under)
+ * or a decision `reconcile` made from the views. Steps stay inside decide; only the legacy log
+ * stored them, with the ids each fact minted.
  */
 type Entry =
 	| {
@@ -357,7 +97,7 @@ type Entry =
 			readonly command: LedgerCommand;
 			readonly now: number;
 			readonly policy: DecideContext["policy"];
-			readonly ids: readonly string[];
+			readonly ids?: readonly string[];
 	  }
 	| ({ readonly kind: "end"; readonly runId: string } & Pick<
 			RunEnded,
@@ -366,7 +106,7 @@ type Entry =
 	| { readonly kind: "unlaunch"; readonly runId: string }
 	| { readonly kind: "release" };
 type Fact = Extract<Entry, { kind: "fact" }>;
-/** A fact's minting: decide draws ids from ctx.newId, evolve replays the entry's (3.2, 3.12). */
+/** A fact's minting: decide draws ids from ctx.newId, the legacy fold replays the entry's (3.12). */
 interface Step {
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
@@ -2210,7 +1950,7 @@ function unsolicited(
 							run.phase !== "Ended" &&
 							send.exec === run.exec.n &&
 							tx.ended === undefined;
-						tx.answers.push(observation);
+						tx.answers.push(answerOf(observation));
 						evidenceTable.result.merge(
 							book,
 							fact,
@@ -2582,7 +2322,7 @@ function observe(
 				send.exec === run.exec.n &&
 				tx.ended === undefined;
 			// The draft is discarded unless the merge changed it, so only folded answers stay.
-			tx.answers.push(observation);
+			tx.answers.push(answerOf(observation));
 			const outcome = merge(
 				book,
 				fact,
@@ -3254,6 +2994,9 @@ function record(book: Book, entry: Entry, step: Step): Recorded {
 // ---------------------------------------------------------------------------------------------
 // The public seam (3.1).
 
+/** An answer as its send stores it: only its Evidence, since a record holds no other key. */
+const answerOf = Schema.decodeSync(EvidenceSchema);
+
 const bookOf = (state: SessionLedgerState) => state as unknown as Book;
 const stateOf = (book: Book) => book as unknown as SessionLedgerState;
 
@@ -3290,28 +3033,26 @@ export function initialSessionLedgerState(
 /** Fixpoint bound for reconcile (3.2). */
 const reconcileBound = 64;
 
+/**
+ * LedgerEvent is one decision's changed records (AMENDMENT-2026-12-09-DECIDED-RECORDS, 3.2):
+ * decide runs every rule on a copy of the Book and returns what differs.
+ */
+interface Decided {
+	readonly changes: readonly Change[];
+}
+
 export function decide(
 	state: SessionLedgerState,
 	command: LedgerCommand,
 	ctx: DecideContext,
 ): Decision<LedgerEvent> {
 	const book = bookOf(state);
-	// 3.12: the fact keeps the ids it mints, so evolve replays them.
-	const ids: string[] = [];
-	const step: Step = {
-		newId: () => {
-			const id = ctx.newId();
-			ids.push(id);
-			return id;
-		},
-		effects: [],
-	};
+	const step: Step = { newId: ctx.newId, effects: [] };
 	const fact: Entry = {
 		kind: "fact",
 		command,
 		now: ctx.now,
 		policy: ctx.policy,
-		ids,
 	};
 	const recorded = record(book, fact, step);
 	if (recorded.tag === "Rejected") return recorded;
@@ -3349,9 +3090,10 @@ export function decide(
 		entries.push(next);
 		current = decided.book;
 	}
+	const event: Decided = { changes: diffBook(book, current) };
 	return {
 		tag: "Accepted",
-		events: entries as readonly Entry[] as unknown as readonly LedgerEvent[],
+		events: [event as unknown as LedgerEvent],
 		effects: step.effects,
 		ended: entries.flatMap((entry): RunEnded[] =>
 			entry.kind === "end"
@@ -3362,41 +3104,59 @@ export function decide(
 	};
 }
 
-/** evolve is record (3.2): it replays the entry and never reconciles. */
+/** The records an event changes: the store's reading of it (only the decider and the store see records). */
+export const eventChanges = (event: LedgerEvent): readonly Change[] =>
+	(event as unknown as Decided).changes;
+/** The event that writes these records: how the store loads a session's records into its state. */
+export const recordsEvent = (changes: readonly Change[]): LedgerEvent => {
+	const event: Decided = { changes };
+	return event as unknown as LedgerEvent;
+};
+
+/** The event that moves one state to another: a correction's (only the conversion makes one). */
+export const correctionTo = (
+	from: SessionLedgerState,
+	to: SessionLedgerState,
+): LedgerEvent => recordsEvent(diffBook(bookOf(from), bookOf(to)));
+
+/** evolve writes a decision's records into the state; it holds no rule. */
 export function evolve(
 	state: SessionLedgerState,
 	event: LedgerEvent,
 ): SessionLedgerState {
-	const entry = event as unknown as Entry;
-	const ids = entry.kind === "fact" ? [...entry.ids] : [];
-	const recorded = record(bookOf(state), entry, {
-		newId: () => ids.shift() ?? "",
-		effects: [],
-	});
-	return recorded.tag === "Recorded" ? stateOf(recorded.book) : state;
+	return stateOf(
+		applyChanges(bookOf(state), (event as unknown as Decided).changes),
+	);
 }
 
+/** A legacy entry's step: a fact replays the ids it stored. */
+const legacyStep = (entry: Entry): Step => {
+	const ids = entry.kind === "fact" ? [...(entry.ids ?? [])] : [];
+	return { newId: () => ids.shift() ?? "", effects: [] };
+};
+
 /**
- * evolve over a stored log with one copy of the book. A copy per entry made replay quadratic, and
- * boot replays every Open session's log in one block.
+ * The legacy fold (AMENDMENT-2026-12-09-DECIDED-RECORDS, "Conversion"): today's rules over a log of
+ * the commands the ledger stored before it stored decisions. Only the conversion calls it; it stays
+ * while a store may not yet have converted. A copy per entry made it quadratic, so it keeps one draft.
  */
-export function replay(
+export function foldLegacyLog(
 	state: SessionLedgerState,
-	events: readonly LedgerEvent[],
+	entries: readonly unknown[],
 ): SessionLedgerState {
-	if (events.length === 0) return state;
+	if (entries.length === 0) return state;
 	let clean = state;
 	let cleanEnd = 0;
 	let draft = copyBook(bookOf(state));
-	for (const [index, event] of events.entries()) {
-		const entry = event as unknown as Entry;
-		const ids = entry.kind === "fact" ? [...entry.ids] : [];
-		const step: Step = { newId: () => ids.shift() ?? "", effects: [] };
-		if (apply(draft, entry, step).tag === "Changed") continue;
+	for (const [index, stored] of entries.entries()) {
+		if (
+			apply(draft, stored as Entry, legacyStep(stored as Entry)).tag ===
+			"Changed"
+		)
+			continue;
 		// Every stored entry was recorded. One this decider no longer records may have half-applied
-		// the draft, so rebuild it from the entries before this one and skip it whole, as evolve does.
-		// Those entries all applied, so their refold takes one pass.
-		clean = replay(clean, events.slice(cleanEnd, index));
+		// the draft, so rebuild it from the entries before this one and skip it whole.
+		clean = foldLegacyLog(clean, entries.slice(cleanEnd, index));
 		cleanEnd = index + 1;
 		draft = copyBook(bookOf(clean));
 	}
@@ -3489,6 +3249,10 @@ function activeView(book: Book, run: Run): ActiveRunView {
 				deadline: { owner: "Run", runId: run.runId, at: run.exec.settle.at },
 			};
 }
+
+/** The earliest deadline (3.7): the alarm decide hands the store's index row for this state. */
+export const ledgerAlarmAt = (state: SessionLedgerState) =>
+	read(bookOf(state)).alarmAt;
 
 export function viewLedger(state: SessionLedgerState): LedgerView {
 	const book = bookOf(state);

@@ -30,7 +30,8 @@ function providerLiterals(file: string, source: string): string[] {
 	const visit = (node: ts.Node): void => {
 		if (
 			file === "run-ledger-model.ts" &&
-			ts.isTypeAliasDeclaration(node) &&
+			(ts.isTypeAliasDeclaration(node) || ts.isVariableDeclaration(node)) &&
+			ts.isIdentifier(node.name) &&
 			node.name.text === "ProviderKind"
 		)
 			return;

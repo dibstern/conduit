@@ -175,6 +175,7 @@ describe("Persistence Effect", () => {
 					"provider_state",
 					"read_model_counter",
 					"run_ledger_entries",
+					"run_ledger_records",
 					"run_ledger_sessions",
 					"sent_alerts",
 					"session_git_published",
@@ -387,6 +388,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 100, name: "events_forked_from_any_project" },
 				{ migration_id: 101, name: "page_previews" },
 				{ migration_id: 102, name: "tool_row_end_backfill" },
+				{ migration_id: 103, name: "run_ledger_decided_records" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

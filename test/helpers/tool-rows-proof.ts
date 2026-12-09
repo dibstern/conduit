@@ -22,7 +22,7 @@ export function proveToolRowsOnLedger(
 		const runs = (
 			db
 				.prepare(
-					"SELECT DISTINCT json_extract(entry_json, '$.runId') AS runId FROM run_ledger_entries WHERE json_extract(entry_json, '$.runId') IS NOT NULL",
+					"SELECT json_extract(value_json, '$.runId') AS runId FROM run_ledger_records WHERE kind = 'run'",
 				)
 				.all() as { runId: string }[]
 		).map(({ runId }) => runId);

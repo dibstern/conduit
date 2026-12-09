@@ -2,9 +2,8 @@ import { assert, describe, expect, it, vi } from "vitest";
 import {
 	decide,
 	evolve,
+	foldLegacyLog,
 	initialSessionLedgerState,
-	type LedgerEvent,
-	replay,
 	viewLedger,
 } from "../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import type {
@@ -205,22 +204,24 @@ describe("Run Ledger public model", () => {
 		]).toHaveLength(10);
 	});
 
-	it("replays a stored log as evolve folds it, skipping an entry it no longer records", () => {
+	it("folds a legacy command log as decide decides it, skipping an entry it no longer records", () => {
 		let minted = 0;
 		const policy = { settleMs: 7_000, probeMs: 10, nativeCommandMs: 30 };
 		const initial = initialSessionLedgerState("session", "opencode");
-		const admitted = decide(
-			initial,
-			{
-				verb: "admit",
-				inputId: "A",
-				delivery: "queue",
-				request: { text: "hello" },
-			},
-			{ now: 100, newId: () => `id-${++minted}`, policy },
-		);
+		const command = {
+			verb: "admit",
+			inputId: "A",
+			delivery: "queue",
+			request: { text: "hello" },
+		} as const;
+		const admitted = decide(initial, command, {
+			now: 100,
+			newId: () => `id-${++minted}`,
+			policy,
+		});
 		assert(admitted.tag === "Accepted");
-		const folded = admitted.events.reduce(evolve, initial);
+		const ids = Array.from({ length: minted }, (_, i) => `id-${i + 1}`);
+		const admit = { kind: "fact", command, now: 100, policy, ids };
 		// A stored fact this decider now rejects, as after an upgrade, changes nothing,
 		// though rejecting it starts by counting it (8.1: OpenCode has no task snapshot).
 		const stale = {
@@ -238,31 +239,23 @@ describe("Run Ledger public model", () => {
 			now: 100,
 			policy,
 			ids: [],
-		} as unknown as LedgerEvent;
-		expect(evolve(folded, stale)).toBe(folded);
-		const log = [
-			...admitted.events,
-			stale,
-			...admitted.events,
-			stale,
-			...admitted.events,
-		];
-		expect(replay(initial, log)).toEqual(log.reduce(evolve, initial));
-		expect(replay(folded, [])).toBe(folded);
+		};
+		const folded = admitted.events.reduce(evolve, initial);
+		expect(foldLegacyLog(initial, [stale, admit, stale])).toEqual(folded);
+		expect(foldLegacyLog(folded, [])).toBe(folded);
 	});
 
-	// Boot replays every Open session's log in one block. One stale entry used to send
+	// The conversion folds every session's legacy log. One stale entry used to send
 	// the whole log through a book copy per entry: a 107k-entry log froze boot ~160s.
-	it("replays a long stored log in one pass though it holds an entry this decider no longer records", () => {
+	it("folds a long legacy log in one pass though it holds an entry this decider no longer records", () => {
 		const policy = { settleMs: 7_000, probeMs: 10, nativeCommandMs: 30 };
-		const fact = (command: unknown) =>
-			({
-				kind: "fact",
-				command,
-				now: 100,
-				policy,
-				ids: [],
-			}) as unknown as LedgerEvent;
+		const fact = (command: unknown) => ({
+			kind: "fact",
+			command,
+			now: 100,
+			policy,
+			ids: [],
+		});
 		const admit = (inputId: string) =>
 			fact({
 				verb: "admit",
@@ -286,7 +279,7 @@ describe("Run Ledger public model", () => {
 			...Array.from({ length: 6_000 }, (_, i) => admit(`B${i}`)),
 		];
 		const started = performance.now();
-		replay(initialSessionLedgerState("session", "opencode"), log);
+		foldLegacyLog(initialSessionLedgerState("session", "opencode"), log);
 		// One pass takes a few ms; a copy per entry takes seconds.
 		expect(performance.now() - started).toBeLessThan(250);
 	});

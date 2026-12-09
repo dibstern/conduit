@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { expect } from "vitest";
+import { LEDGER_ENDS_SQL } from "./run-ledger-log.js";
 
 export const CELLS = "test-results/82tn-32-14-crash-matrix/cells";
 
@@ -16,8 +17,8 @@ const read = (storePath: string, sessionId: string) => {
 			runs: all<{ id: string; status: string }>(
 				"SELECT id, status FROM provider_runs WHERE session_id = ?",
 			),
-			ends: all<{ runId: string; outcome: string }>(
-				"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.outcome') AS outcome FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end'",
+			ends: all<{ runId: string; outcome: string }>(LEDGER_ENDS_SQL).map(
+				({ runId, outcome }) => ({ runId, outcome }),
 			),
 			// S9.6: once every Run has ended, an effect still running or held has no owner left.
 			unowned: all<{ commandId: string }>(

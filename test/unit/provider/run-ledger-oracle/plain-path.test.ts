@@ -1453,8 +1453,8 @@ describe("[32.2.5] activity throttling (3.8) and the evidence registry (3.2)", (
 		expect(d.view().active?.tag).toBe("Running");
 		expect(d.alarmAt).toBeUndefined();
 		expect(answer({ kind: "activity" })).toBe(0);
-		// The owned execution's end is the Run's end: the fact and its Tombstone.
-		expect(answer({ kind: "query_ended" })).toBe(2);
+		// The owned execution's end is the Run's end, decided as one records event.
+		expect(answer({ kind: "query_ended" })).toBe(1);
 		expect(d.view().active).toBeUndefined();
 	});
 

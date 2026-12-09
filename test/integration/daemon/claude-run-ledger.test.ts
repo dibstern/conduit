@@ -50,13 +50,18 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
 	evolve,
 	initialSessionLedgerState,
-	type LedgerEvent,
+	recordsEvent,
 	viewLedger,
 } from "../../../src/lib/provider/run-ledger/run-ledger-decider.js";
+import {
+	decodeChange,
+	type RecordKind,
+} from "../../../src/lib/provider/run-ledger/run-ledger-records.js";
 import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 import { proveToolRowsOnLedger } from "../../helpers/tool-rows-proof.js";
 
 const OLD_BUILD = "82tn-32-6-before";
@@ -81,17 +86,17 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 				deadlineAt: number | null;
 			}[],
 			ends: db
-				.prepare(
-					"SELECT json_extract(entry_json, '$.runId') AS runId, json_extract(entry_json, '$.reason.tag') AS reason, json_extract(entry_json, '$.reason.forced') AS forced FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'end' ORDER BY entry_seq",
-				)
-				.all(sessionId) as {
-				runId: string;
-				reason: string;
-				forced: number | null;
-			}[],
+				.prepare<
+					[string],
+					{ runId: string; reason: string; forced: number | null }
+				>(LEDGER_ENDS_SQL)
+				.all(sessionId)
+				.map(({ runId, reason, forced }) => ({ runId, reason, forced })),
+			// The facts the ledger folded: each decision's main event, its kind as the ledger names it
+			// (run.dispatched is run_dispatched); a fact the ledger dropped changed nothing, so no entry.
 			facts: db
 				.prepare(
-					"SELECT event_sequence AS sequence, coalesce(json_extract(entry_json, '$.command.observation.kind'), json_extract(entry_json, '$.command.settlement.kind')) AS kind, json_extract(entry_json, '$.command.observation.runId') AS runId, json_extract(entry_json, '$.command.observation.runnerId') AS runnerId FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'fact' ORDER BY entry_seq",
+					"SELECT e.event_sequence AS sequence, replace(ev.type, '.', '_') AS kind, coalesce(json_extract(ev.data, '$.runId'), json_extract(ev.metadata, '$.runId')) AS runId, json_extract(ev.data, '$.runnerId') AS runnerId FROM run_ledger_entries e JOIN events ev ON ev.session_id = e.session_id AND ev.sequence = json_extract(e.cause_json, '$.event') WHERE e.session_id = ? ORDER BY e.entry_seq",
 				)
 				.all(sessionId) as {
 				sequence: number;
@@ -2153,19 +2158,23 @@ describe("Claude on the Run Ledger", () => {
 	}, 60_000);
 });
 
-/** The session's interactions as the ledger's view reads them, rebuilt from its entries (3.10). */
+/** The session's interactions as the ledger's view reads them, loaded from its records (3.10). */
 const interactionsOf = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
-		const entries = db
-			.prepare(
-				"SELECT entry_json AS entry FROM run_ledger_entries WHERE session_id = ? ORDER BY entry_seq",
+		const records = db
+			.prepare<[string], { kind: RecordKind; key: string; value: string }>(
+				"SELECT kind, key, value_json AS value FROM run_ledger_records WHERE session_id = ? ORDER BY id",
 			)
-			.all(sessionId) as { entry: string }[];
+			.all(sessionId);
 		return viewLedger(
-			entries.reduce(
-				(state, { entry }) => evolve(state, JSON.parse(entry) as LedgerEvent),
+			evolve(
 				initialSessionLedgerState(sessionId, "claude"),
+				recordsEvent(
+					records.map(({ kind, key, value }) =>
+						decodeChange({ kind, key, value: JSON.parse(value) }),
+					),
+				),
 			),
 		).interactions;
 	} finally {
@@ -2179,16 +2188,18 @@ const sdkMarks = (harness: ProcessHarness) =>
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>);
 
-/** A session's prompts and answers: main's events, its outbox rows and the ledger's facts (3.10). */
+/** A session's prompts and answers: main's events, its outbox rows and the ledger's records (3.10). */
 const answers = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
-		const facts = (path: string, where: string) =>
+		const records = (kind: string, path: string, where = "1") =>
 			db
 				.prepare(
-					`SELECT ${path} FROM run_ledger_entries WHERE session_id = ? AND json_extract(entry_json, '$.kind') = 'fact' AND ${where} ORDER BY entry_seq`,
+					`SELECT ${path} FROM run_ledger_records WHERE session_id = ? AND kind = '${kind}' AND ${where} ORDER BY CAST(key AS INTEGER)`,
 				)
 				.all(sessionId);
+		const answerSends =
+			"json_extract(value_json, '$.effect.kind') = 'deliver_answer'";
 		return {
 			state: (
 				db
@@ -2222,22 +2233,27 @@ const answers = (harness: ProcessHarness, sessionId: string) => {
 					)
 					.all(sessionId) as { decision: string }[]
 			).map((row) => row.decision),
-			requested: facts(
-				"json_extract(entry_json, '$.command.observation.interactionId') AS interactionId, json_extract(entry_json, '$.command.observation.label') AS label",
-				"json_extract(entry_json, '$.command.observation.kind') = 'interaction_requested'",
+			requested: records(
+				"interaction",
+				"json_extract(value_json, '$.interactionId') AS interactionId, json_extract(value_json, '$.label') AS label",
 			),
-			answers: facts(
-				"json_extract(entry_json, '$.command.control.commandId') AS commandId, json_extract(entry_json, '$.command.control.interactionId') AS interactionId",
-				"json_extract(entry_json, '$.command.control.kind') = 'answer'",
+			// Each answer main issued is a deliver_answer send (3.10).
+			answers: records(
+				"send",
+				"json_extract(value_json, '$.commandId') AS commandId, json_extract(value_json, '$.effect.interactionId') AS interactionId",
+				answerSends,
 			),
-			resolved: facts(
-				"json_extract(entry_json, '$.command.observation.interactionId') AS interactionId",
-				"json_extract(entry_json, '$.command.observation.kind') = 'interaction_resolved'",
+			resolved: records(
+				"interaction",
+				"json_extract(value_json, '$.interactionId') AS interactionId",
+				"json_extract(value_json, '$.resolved')",
 			),
-			outcomes: facts(
-				"json_extract(entry_json, '$.command.observation.transmission.commandId') AS commandId, json_extract(entry_json, '$.command.observation.transmission.transmission') AS transmission, json_extract(entry_json, '$.command.observation.outcome.tag') AS outcome",
-				"json_extract(entry_json, '$.command.observation.kind') = 'effect_outcome' AND json_extract(entry_json, '$.command.observation.transmission.commandId') IN (SELECT command_id FROM provider_command_outbox WHERE effect_type = 'resolve_permission')",
-			),
+			// The effect_outcomes the ledger folded, per transmission of each answer's send (3.4).
+			outcomes: db
+				.prepare(
+					`SELECT json_extract(s.value_json, '$.commandId') AS commandId, json_extract(t.value, '$.n') AS transmission, json_extract(a.value, '$.outcome.tag') AS outcome FROM run_ledger_records s, json_each(s.value_json, '$.txs') t, json_each(t.value, '$.answers') a WHERE s.session_id = ? AND s.kind = 'send' AND json_extract(s.value_json, '$.effect.kind') = 'deliver_answer' AND json_extract(a.value, '$.kind') = 'effect_outcome' ORDER BY CAST(s.key AS INTEGER), t.key, a.key`,
+				)
+				.all(sessionId),
 		};
 	} finally {
 		db.close();

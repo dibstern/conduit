@@ -25,6 +25,7 @@ import {
 	canonicalEvent,
 } from "../../../src/lib/persistence/events.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
+import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 const withStore = <A, E>(
 	effect: Effect.Effect<A, E, PersistenceEffectContext>,
@@ -111,17 +112,17 @@ const project = (events: readonly CanonicalEvent[]) =>
 			yield* runner.projectEvent(yield* store.append(event));
 	});
 
-/** Run r1's end entries, s1's view, its ledger row and the ledger effects naming r1. */
+/** Run r1's ends, s1's view, its ledger row and the ledger effects naming r1. */
 const settled = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	return {
-		ends: (yield* sql<{ entry_json: string }>`
-			SELECT entry_json FROM run_ledger_entries
-			WHERE session_id = 's1' AND json_extract(entry_json, '$.kind') = 'end'
-				AND json_extract(entry_json, '$.runId') = 'r1'
-			ORDER BY entry_seq`).map(({ entry_json }): unknown =>
-			JSON.parse(entry_json),
-		),
+		ends: (yield* sql.unsafe<{
+			runId: string;
+			outcome: string;
+			reason: string;
+		}>(LEDGER_ENDS_SQL, ["s1"]))
+			.filter(({ runId }) => runId === "r1")
+			.map(({ outcome, reason }) => ({ outcome, reason })),
 		view: yield* loadLedgerView("s1"),
 		row: yield* sql`SELECT state, alarm_at FROM run_ledger_sessions WHERE session_id = 's1'`,
 		effects:
@@ -192,17 +193,17 @@ const confirmed = (id: string, createdAt: number) =>
 		{ id, providerProcessId: "R1" },
 		at("claude", createdAt),
 	);
-/** s1's interactions, the answers the ledger folded, its row and its Run's ends. */
+/** s1's interactions, the answers the ledger issued a delivery for, its row and its Run's ends. */
 const prompts = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	return {
 		interactions: (yield* loadLedgerView("s1"))?.interactions,
 		answers: (yield* sql<{ commandId: string; interactionId: string }>`
-			SELECT json_extract(entry_json, '$.command.control.commandId') AS commandId,
-				json_extract(entry_json, '$.command.control.interactionId') AS interactionId
-			FROM run_ledger_entries WHERE session_id = 's1'
-				AND json_extract(entry_json, '$.command.control.kind') = 'answer'
-			ORDER BY entry_seq`).map((row) => ({ ...row })),
+			SELECT json_extract(value_json, '$.commandId') AS commandId,
+				json_extract(value_json, '$.effect.interactionId') AS interactionId
+			FROM run_ledger_records WHERE session_id = 's1' AND kind = 'send'
+				AND json_extract(value_json, '$.effect.kind') = 'deliver_answer'
+			ORDER BY CAST(key AS INTEGER)`).map((row) => ({ ...row })),
 		row: yield* sql`SELECT state FROM run_ledger_sessions WHERE session_id = 's1'`,
 		ends: (yield* settled).ends,
 	};
@@ -281,7 +282,7 @@ describe("Run Ledger ledger regressions the arm reaches", () => {
 					]);
 					const lost = yield* settled;
 					expect(lost.ends).toMatchObject([
-						{ outcome: "error", reason: { tag: "process_lost" } },
+						{ outcome: "error", reason: "process_lost" },
 					]);
 					expect(lost.view?.active).toBeUndefined();
 					expect(lost.row).toEqual(quiescent);
@@ -448,11 +449,12 @@ describe("Run Ledger ledger regressions the arm reaches", () => {
 			withStore(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					// The arm's reads (run-ledger-arm.ts), each as it runs there.
+					// The arm's reads (run-ledger-arm.ts) and its store's (run-ledger-store.ts), each as it runs there.
 					const reads = [
-						"SELECT provider, state, alarm_at FROM run_ledger_sessions WHERE session_id = 's1'",
-						"SELECT provider FROM sessions WHERE id = 's1'",
-						"SELECT entry_seq, event_sequence, stamp, entry_json FROM run_ledger_entries WHERE session_id = 's1' ORDER BY entry_seq",
+						"SELECT provider, state, alarm_at, active_run_id, event_sequence, entry_seq FROM run_ledger_sessions WHERE session_id = 's1'",
+						"SELECT provider, model_provider FROM sessions WHERE id = 's1'",
+						"SELECT kind, key, value_json FROM run_ledger_records WHERE session_id = 's1' ORDER BY id",
+						"DELETE FROM run_ledger_records WHERE session_id = 's1' AND kind = 'run' AND key = '0'",
 						`SELECT json_remove(json_extract(data, '$.request'), '$.images') AS request FROM events
 							WHERE session_id = 's1' AND type = 'input.admitted'
 								AND json_extract(data, '$.inputId') = 'u1' AND sequence < 9
@@ -529,7 +531,7 @@ describe("Run Ledger ledger regressions the arm reaches", () => {
 					]);
 					const lost = yield* prompts;
 					expect(lost.ends).toMatchObject([
-						{ outcome: "error", reason: { tag: "process_lost" } },
+						{ outcome: "error", reason: "process_lost" },
 					]);
 					expect(lost.interactions).toEqual([]);
 					expect(lost.row).toEqual([{ state: "Quiescent" }]);

@@ -2,12 +2,21 @@
  * Public contract (CONTRACT.md 3.1, 3.13). State and entries stay opaque behind the four ledger
  * functions in run-ledger-decider.ts.
  */
+import { Schema } from "effect";
 import type {
 	CanonicalEvent,
 	InputRequest,
 } from "../../contracts/stored-event.js";
 
-export type ProviderKind = "claude" | "codex" | "cursor" | "opencode";
+// The types a stored record reaches are Schemas, so the stored shape has one owner
+// (AMENDMENT-2026-12-09-DECIDED-RECORDS, "Stored shape"); run-ledger-records.ts builds on them.
+export const ProviderKind = Schema.Literals([
+	"claude",
+	"codex",
+	"cursor",
+	"opencode",
+]);
+export type ProviderKind = typeof ProviderKind.Type;
 /**
  * Opaque host string, never parsed; its issuer's (3.4). An effect main issues: each transmission's
  * from main's (commandId, transmission), a runner-held start or steer's from its run_dispatched (n
@@ -15,15 +24,52 @@ export type ProviderKind = "claude" | "codex" | "cursor" | "opencode";
  * outbox row's attempt_count); a direct start's is its run.requested runId. probe, stop_task and
  * cancel_request: from ctx.newId.
  */
-export type SendToken = string & { readonly __brand: "SendToken" };
+export const SendToken = Schema.String.pipe(Schema.brand("SendToken"));
+export type SendToken = typeof SendToken.Type;
 /**
  * Host-owned `runnerId:querySeq`, or `runnerId` on an older host. Never minted here. Only L1 and
  * 3.4 split it, at the last `:`.
  */
-export type Label = string;
-export type SendErrorCode = string;
-export type RunOutcome = "completed" | "error" | "interrupted";
-export type InterruptBy = "stop" | "run_now" | "end";
+export const Label = Schema.String;
+export type Label = typeof Label.Type;
+export const RunOutcome = Schema.Literals([
+	"completed",
+	"error",
+	"interrupted",
+]);
+export type RunOutcome = typeof RunOutcome.Type;
+export const InterruptBy = Schema.Literals(["stop", "run_now", "end"]);
+export type InterruptBy = typeof InterruptBy.Type;
+export const TaskKey = Schema.Struct({
+	taskId: Schema.String,
+	runId: Schema.optionalKey(Schema.String),
+});
+export type TaskKey = typeof TaskKey.Type;
+/** 8.2: a listening process; pid reuse or a new process on the port is a new ServerKey. */
+export const ServerKey = Schema.Struct({
+	pid: Schema.Number,
+	startedAt: Schema.Number,
+	port: Schema.Number,
+});
+export type ServerKey = typeof ServerKey.Type;
+export const Server = Schema.Struct({
+	key: ServerKey,
+	command: Schema.String,
+	cwd: Schema.String,
+	taskKey: Schema.optionalKey(TaskKey),
+	source: Schema.Literals(["detected", "declared"]),
+	role: Schema.Literals(["serving", "awaited"]),
+});
+export type Server = typeof Server.Type;
+/**
+ * Main's name for one transmission of an effect it issues: the commandId and its n (3.4); n 0 names
+ * none, only an issue's end before any claim.
+ */
+export const MainTransmission = Schema.Struct({
+	commandId: Schema.String,
+	transmission: Schema.Number,
+});
+export type MainTransmission = typeof MainTransmission.Type;
 
 export type InputState =
 	| { readonly tag: "Queued" }
@@ -119,120 +165,144 @@ export type Unsolicited = Extract<
 	}
 >;
 
-export type Evidence =
-	| { readonly kind: "started" }
-	| { readonly kind: "input_accepted"; readonly nativeMessageId?: string }
-	| { readonly kind: "input_declined"; readonly reason: string }
-	| { readonly kind: "activity" }
-	| {
-			readonly kind: "interaction_requested";
-			readonly interactionId: string;
-			readonly interactionKind: "permission" | "question";
-	  }
-	| { readonly kind: "interaction_resolved"; readonly interactionId: string }
-	| {
-			readonly kind: "result";
-			readonly outcome: RunOutcome;
-			readonly error?: { readonly code: string; readonly retryable: boolean };
-	  }
-	| { readonly kind: "query_ended" }
-	| { readonly kind: "accounting" }
+const kind = <K extends string>(name: K) => Schema.Literal(name);
+const SnapshotTask = Schema.Struct({
+	key: TaskKey,
+	taskType: Schema.String,
+	subagentType: Schema.optionalKey(Schema.String),
+	description: Schema.String,
+	ambient: Schema.Boolean,
+});
+export const Evidence = Schema.Union([
+	Schema.Struct({ kind: kind("started") }),
+	Schema.Struct({
+		kind: kind("input_accepted"),
+		nativeMessageId: Schema.optionalKey(Schema.String),
+	}),
+	Schema.Struct({ kind: kind("input_declined"), reason: Schema.String }),
+	Schema.Struct({ kind: kind("activity") }),
+	Schema.Struct({
+		kind: kind("interaction_requested"),
+		interactionId: Schema.String,
+		interactionKind: Schema.Literals(["permission", "question"]),
+	}),
+	Schema.Struct({
+		kind: kind("interaction_resolved"),
+		interactionId: Schema.String,
+	}),
+	Schema.Struct({
+		kind: kind("result"),
+		outcome: RunOutcome,
+		error: Schema.optionalKey(
+			Schema.Struct({ code: Schema.String, retryable: Schema.Boolean }),
+		),
+	}),
+	Schema.Struct({ kind: kind("query_ended") }),
+	Schema.Struct({ kind: kind("accounting") }),
 	/**
 	 * transmission: present for an effect main issues with no hold but a direct start, its outbox
 	 * row's command_id and attempt_count from every writer of its outcome, a sweep's included; n 0
 	 * when no claim reached the row, which ends the issue never transmitted (3.4); absent for the
 	 * three effects decide issues.
 	 */
-	| {
-			readonly kind: "effect_outcome";
-			readonly transmission?: MainTransmission;
-			readonly outcome:
-				| { readonly tag: "succeeded" }
-				/** code: main's receipt error_code, an answer's lastRefusal (3.10). */
-				| {
-						readonly tag: "retryable";
-						readonly retryAt: number;
-						readonly code?: string;
-				  }
-				/** Includes "native_resume_rejected". */
-				| { readonly tag: "permanent"; readonly code: string }
-				/**
-				 * Host never called the provider (H4): an effect decide issues only, never with a
-				 * transmission, as main's gate precedes its claim (3.4); retryAt is the outcome time.
-				 */
-				| { readonly tag: "not_sent"; readonly retryAt: number }
-				| { readonly tag: "delivery_unknown" };
-	  }
-	| {
-			readonly kind: "probe_result";
-			readonly finding:
-				| { readonly tag: "input_present"; readonly nativeMessageId?: string }
-				| { readonly tag: "input_absent" }
-				| { readonly tag: "native_idle" }
-				| { readonly tag: "native_busy" };
-	  }
+	Schema.Struct({
+		kind: kind("effect_outcome"),
+		transmission: Schema.optionalKey(MainTransmission),
+		outcome: Schema.Union([
+			Schema.Struct({ tag: Schema.Literal("succeeded") }),
+			/** code: main's receipt error_code, an answer's lastRefusal (3.10). */
+			Schema.Struct({
+				tag: Schema.Literal("retryable"),
+				retryAt: Schema.Number,
+				code: Schema.optionalKey(Schema.String),
+			}),
+			/** Includes "native_resume_rejected". */
+			Schema.Struct({ tag: Schema.Literal("permanent"), code: Schema.String }),
+			/**
+			 * Host never called the provider (H4): an effect decide issues only, never with a
+			 * transmission, as main's gate precedes its claim (3.4); retryAt is the outcome time.
+			 */
+			Schema.Struct({
+				tag: Schema.Literal("not_sent"),
+				retryAt: Schema.Number,
+			}),
+			Schema.Struct({ tag: Schema.Literal("delivery_unknown") }),
+		]),
+	}),
+	Schema.Struct({
+		kind: kind("probe_result"),
+		finding: Schema.Union([
+			Schema.Struct({
+				tag: Schema.Literal("input_present"),
+				nativeMessageId: Schema.optionalKey(Schema.String),
+			}),
+			Schema.Struct({ tag: Schema.Literal("input_absent") }),
+			Schema.Struct({ tag: Schema.Literal("native_idle") }),
+			Schema.Struct({ tag: Schema.Literal("native_busy") }),
+		]),
+	}),
 	// background work (section 8)
-	| {
-			readonly kind: "tasks_snapshot";
-			readonly tasks: readonly {
-				readonly key: TaskKey;
-				readonly taskType: string;
-				readonly subagentType?: string;
-				readonly description: string;
-				readonly ambient: boolean;
-			}[];
-	  }
-	| {
-			readonly kind: "task_event";
-			readonly key: TaskKey;
-			readonly event:
-				| "started"
-				| "completed"
-				| "failed"
-				| "killed"
-				| "notification";
-	  }
-	| { readonly kind: "turn_started"; readonly wakeTask?: TaskKey }
+	Schema.Struct({
+		kind: kind("tasks_snapshot"),
+		tasks: Schema.Array(SnapshotTask),
+	}),
+	Schema.Struct({
+		kind: kind("task_event"),
+		key: TaskKey,
+		event: Schema.Literals([
+			"started",
+			"completed",
+			"failed",
+			"killed",
+			"notification",
+		]),
+	}),
+	Schema.Struct({
+		kind: kind("turn_started"),
+		wakeTask: Schema.optionalKey(TaskKey),
+	}),
 	/** A Claude wake's end (8.3). */
-	| { readonly kind: "turn_ended" }
-	| {
-			readonly kind: "command_lifecycle";
-			readonly commandId: string;
-			readonly state: "queued" | "started" | "completed" | "cancelled";
-	  }
-	| { readonly kind: "command_result"; readonly commandId: string }
+	Schema.Struct({ kind: kind("turn_ended") }),
+	Schema.Struct({
+		kind: kind("command_lifecycle"),
+		commandId: Schema.String,
+		state: Schema.Literals(["queued", "started", "completed", "cancelled"]),
+	}),
+	Schema.Struct({ kind: kind("command_result"), commandId: Schema.String }),
 	// Hold facts of a runner-held send (4.11): read from the existing event stream, never copied
 	// into a second store. runId names the Run, commandId its issue (3.4).
-	| {
-			readonly kind: "run_dispatched";
-			readonly runId: string;
-			readonly runnerId: string;
-			readonly commandId: string;
-			readonly transmission: number;
-	  }
-	| {
-			readonly kind: "run_released";
-			readonly reason:
-				| {
-						readonly tag: "Refused";
-						readonly why: "exiting" | "retiring" | "interrupted";
-				  }
-				| "NotSent"
-				| "JournalAbsent"
-				| "ResumeRejected";
-	  }
+	Schema.Struct({
+		kind: kind("run_dispatched"),
+		runId: Schema.String,
+		runnerId: Schema.String,
+		commandId: Schema.String,
+		transmission: Schema.Number,
+	}),
+	Schema.Struct({
+		kind: kind("run_released"),
+		reason: Schema.Union([
+			Schema.Struct({
+				tag: Schema.Literal("Refused"),
+				why: Schema.Literals(["exiting", "retiring", "interrupted"]),
+			}),
+			Schema.Literals(["NotSent", "JournalAbsent", "ResumeRejected"]),
+		]),
+	}),
 	/** The effect row's marker; Settle writes it. */
-	| { readonly kind: "delivery_indeterminate" }
-	| {
-			readonly kind: "runner_reply";
-			readonly outcome:
-				| { readonly tag: "succeeded" }
-				| { readonly tag: "failed"; readonly code: string };
-	  }
-	| {
-			readonly kind: "journal_answer";
-			readonly answer: "running" | "finished" | "uncertain" | "absent";
-	  };
+	Schema.Struct({ kind: kind("delivery_indeterminate") }),
+	Schema.Struct({
+		kind: kind("runner_reply"),
+		outcome: Schema.Union([
+			Schema.Struct({ tag: Schema.Literal("succeeded") }),
+			Schema.Struct({ tag: Schema.Literal("failed"), code: Schema.String }),
+		]),
+	}),
+	Schema.Struct({
+		kind: kind("journal_answer"),
+		answer: Schema.Literals(["running", "finished", "uncertain", "absent"]),
+	}),
+]);
+export type Evidence = typeof Evidence.Type;
 
 /**
  * commandId on each control main issues an effect for: its commit event's metadata.commandId, its
@@ -322,50 +392,58 @@ export type Settlement =
  * is a main call the arm folds into `live` as Main (3.5, 3.10, 8.4, 8.5), a start or steer from its
  * Main observation or its run.dispatched Answer, any other from its Control, and decide never issues.
  */
-export type RunEffect =
-	| {
-			readonly kind: "start";
-			readonly runId: string;
-			readonly inputId: string;
-			readonly mode: "resume" | "fresh";
-	  }
-	| { readonly kind: "steer"; readonly runId: string; readonly inputId: string }
+const RunIdOrNull = Schema.NullOr(Schema.String);
+export const RunEffect = Schema.Union([
+	Schema.Struct({
+		kind: kind("start"),
+		runId: Schema.String,
+		inputId: Schema.String,
+		mode: Schema.Literals(["resume", "fresh"]),
+	}),
+	Schema.Struct({
+		kind: kind("steer"),
+		runId: Schema.String,
+		inputId: Schema.String,
+	}),
 	/** A Stop or Run now commit's `payload.stop.owners` (L6), as runIds only (4.6); runId null with no active Run. */
-	| {
-			readonly kind: "interrupt";
-			readonly runId: string | null;
-			readonly runIds: readonly string[];
-	  }
+	Schema.Struct({
+		kind: kind("interrupt"),
+		runId: RunIdOrNull,
+		runIds: Schema.Array(Schema.String),
+	}),
 	/** label: the runner's latest label, a projection of the send's address (L2, 3.3); null while it has none. */
-	| {
-			readonly kind: "end_session";
-			readonly runId: string | null;
-			readonly label: Label | null;
-	  }
+	Schema.Struct({
+		kind: kind("end_session"),
+		runId: RunIdOrNull,
+		label: Schema.NullOr(Label),
+	}),
 	/** runId null: no Run reads the label (3.10, L6). */
-	| {
-			readonly kind: "deliver_answer";
-			readonly runId: string | null;
-			readonly label: Label;
-			readonly interactionId: string;
-			readonly answer: unknown;
-	  }
+	Schema.Struct({
+		kind: kind("deliver_answer"),
+		runId: RunIdOrNull,
+		label: Label,
+		interactionId: Schema.String,
+		answer: Schema.Unknown,
+	}),
 	/** OpenCode Stop fallback; the fence stays held. */
-	| { readonly kind: "cancel_request"; readonly runId: string | null }
-	| {
-			readonly kind: "probe";
-			readonly runId: string | null;
-			readonly target:
-				| { readonly tag: "input"; readonly inputId: string }
-				/** No answer probe: main's answer outcome is never Unknown (3.4, 3.10). */
-				| { readonly tag: "native_session" };
-	  }
-	| { readonly kind: "stop_task"; readonly key: TaskKey }
-	| {
-			readonly kind: "send_native_command";
-			readonly commandId: string;
-			readonly text: string;
-	  };
+	Schema.Struct({ kind: kind("cancel_request"), runId: RunIdOrNull }),
+	Schema.Struct({
+		kind: kind("probe"),
+		runId: RunIdOrNull,
+		target: Schema.Union([
+			Schema.Struct({ tag: Schema.Literal("input"), inputId: Schema.String }),
+			/** No answer probe: main's answer outcome is never Unknown (3.4, 3.10). */
+			Schema.Struct({ tag: Schema.Literal("native_session") }),
+		]),
+	}),
+	Schema.Struct({ kind: kind("stop_task"), key: TaskKey }),
+	Schema.Struct({
+		kind: kind("send_native_command"),
+		commandId: Schema.String,
+		text: Schema.String,
+	}),
+]);
+export type RunEffect = typeof RunEffect.Type;
 
 export interface DecideContext {
 	readonly now: number;
@@ -400,32 +478,29 @@ export type IssuedEffect =
 			readonly token: SendToken;
 			readonly effect: RunEffect;
 	  };
-/**
- * Main's name for one transmission of an effect it issues: the commandId and its n (3.4); n 0 names
- * none, only an issue's end before any claim.
- */
-export interface MainTransmission {
-	readonly commandId: string;
-	readonly transmission: number;
-}
 export interface RunEnded {
 	readonly runId: string;
 	readonly outcome: RunOutcome;
 	readonly reason: EndReason;
 }
 /** 3.8. */
-export type EndReason =
-	| { readonly tag: "completed" }
+export const EndReason = Schema.Union([
+	Schema.Struct({ tag: Schema.Literal("completed") }),
 	/** code: the fold's first specific (10A). */
-	| { readonly tag: "process_lost" | "session_ended"; readonly code?: string }
+	Schema.Struct({
+		tag: Schema.Literals(["process_lost", "session_ended"]),
+		code: Schema.optionalKey(Schema.String),
+	}),
 	/** forced: only the ledger stop deadline's alarm ended the work (3.8, L6). */
-	| { readonly tag: "interrupted"; readonly forced: boolean }
-	| {
-			readonly tag: "provider_error";
-			readonly code: string;
-			readonly retryable: boolean;
-	  }
-	| { readonly tag: "refused"; readonly code: string };
+	Schema.Struct({ tag: Schema.Literal("interrupted"), forced: Schema.Boolean }),
+	Schema.Struct({
+		tag: Schema.Literal("provider_error"),
+		code: Schema.String,
+		retryable: Schema.Boolean,
+	}),
+	Schema.Struct({ tag: Schema.Literal("refused"), code: Schema.String }),
+]);
+export type EndReason = typeof EndReason.Type;
 
 export type Decision<Event> =
 	| {
@@ -439,18 +514,22 @@ export type Decision<Event> =
 	| { readonly tag: "Rejected"; readonly diagnostic: string };
 
 // Send chains (3.5): separate unions.
-export type Transport =
-	| { readonly tag: "Retrying"; readonly at: number }
-	| { readonly tag: "Failed"; readonly code: SendErrorCode }
-	| { readonly tag: "Issued" | "Unknown" | "Sent" };
-export type Consumption =
-	| { readonly tag: "None" }
-	| {
-			readonly tag: "NotConsumed";
-			readonly why: "declined" | "absent" | "released" | "cancelled";
-	  }
-	| { readonly tag: "Observed" }
-	| { readonly tag: "Accepted" };
+export const Transport = Schema.Union([
+	Schema.Struct({ tag: Schema.Literal("Retrying"), at: Schema.Number }),
+	Schema.Struct({ tag: Schema.Literal("Failed"), code: Schema.String }),
+	Schema.Struct({ tag: Schema.Literals(["Issued", "Unknown", "Sent"]) }),
+]);
+export type Transport = typeof Transport.Type;
+export const Consumption = Schema.Union([
+	Schema.Struct({ tag: Schema.Literal("None") }),
+	Schema.Struct({
+		tag: Schema.Literal("NotConsumed"),
+		why: Schema.Literals(["declined", "absent", "released", "cancelled"]),
+	}),
+	Schema.Struct({ tag: Schema.Literal("Observed") }),
+	Schema.Struct({ tag: Schema.Literal("Accepted") }),
+]);
+export type Consumption = typeof Consumption.Type;
 
 /**
  * Run: Settling only; Send: a probe or a delivery recovery (3.7); Stop: the ledger stop deadline,
@@ -538,34 +617,15 @@ export type ActiveRunView = {
 		  }
 	);
 
-export interface TaskKey {
-	readonly taskId: string;
-	readonly runId?: string;
-}
-/** 8.2: a listening process; pid reuse or a new process on the port is a new ServerKey. */
-export interface ServerKey {
-	readonly pid: number;
-	readonly startedAt: number;
-	readonly port: number;
-}
-export interface Server {
-	readonly key: ServerKey;
-	readonly command: string;
-	readonly cwd: string;
-	readonly taskKey?: TaskKey;
-	readonly source: "detected" | "declared";
-	readonly role: "serving" | "awaited";
-}
 /** By port, per session; survives labels, queries and restarts (8.2). */
 export type Servers = ReadonlyMap<number, Server>;
 /** kind from taskType; class per 8.2. */
-export type Task = Extract<
-	Evidence,
-	{ readonly kind: "tasks_snapshot" }
->["tasks"][number] & {
-	readonly kind: string;
-	readonly class: "monitoring" | "serving" | "work";
-};
+export const Task = Schema.Struct({
+	...SnapshotTask.fields,
+	kind: Schema.String,
+	class: Schema.Literals(["monitoring", "serving", "work"]),
+});
+export type Task = typeof Task.Type;
 /**
  * 8.2 (CONTRACT.md 2778-2781): a snapshot task's kind and class, read alike by the decider and the
  * runner host's idle check (8.3, 2812). Serving is derived from linked servers at view time.
@@ -617,10 +677,15 @@ export interface PendingConfirm {
 	readonly snapshotEntry: number;
 	readonly tasks: Exclude<TasksView, { readonly tag: "none" }>;
 }
-export type LostWork = { readonly label: Label } & (
-	| { readonly tag: "known"; readonly tasks: readonly Task[] }
-	| { readonly tag: "unknown" }
-);
+export const LostWork = Schema.Union([
+	Schema.Struct({
+		label: Label,
+		tag: Schema.Literal("known"),
+		tasks: Schema.Array(Task),
+	}),
+	Schema.Struct({ label: Label, tag: Schema.Literal("unknown") }),
+]);
+export type LostWork = typeof LostWork.Type;
 /** Only the waiting variants carry a deadline (8.5). */
 export type NativeCommand = { readonly commandId: string } & (
 	| {
