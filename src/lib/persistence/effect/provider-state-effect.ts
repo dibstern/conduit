@@ -122,6 +122,51 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 			return session.project_id;
 		});
 
+	// Legacy keys belong to the account before its first switch, otherwise
+	// the active binding or the session's projected provider.
+	const legacyOwner = (sessionId: string) =>
+		sql<{ provider: string | null }>`
+			SELECT COALESCE(
+				(SELECT json_extract(data, '$.oldProvider') FROM events
+					WHERE session_id = ${sessionId} AND type = 'session.provider_changed'
+					ORDER BY sequence ASC LIMIT 1),
+				(SELECT provider FROM session_providers
+					WHERE session_id = ${sessionId} AND status = 'active'
+					ORDER BY activated_at DESC, id DESC LIMIT 1),
+				(SELECT provider FROM sessions WHERE id = ${sessionId})
+			) AS provider`.pipe(Effect.map(([owner]) => owner?.provider));
+
+	const legacyNativeThread = (
+		sessionId: string,
+		instanceId: string,
+		state: Record<string, string>,
+	) =>
+		Effect.gen(function* () {
+			const resumeSessionId = state["resumeSessionId"];
+			if ((yield* legacyOwner(sessionId)) !== instanceId || !resumeSessionId)
+				return undefined;
+			const legacyFolder = state["claudeConfigDir"];
+			const configDir =
+				legacyFolder === undefined
+					? undefined
+					: yield* Schema.decodeUnknownEffect(ClaudeConfigDirSchema)(
+							configuredClaudeConfigDir(legacyFolder),
+						);
+			const [bounds = { firstSequence: 0, deliveredThrough: 0 }] = yield* sql<{
+				firstSequence: number;
+				deliveredThrough: number;
+			}>`SELECT COALESCE(MIN(sequence), 0) AS firstSequence,
+				COALESCE(MAX(sequence), 0) AS deliveredThrough
+				FROM events WHERE session_id = ${sessionId}`;
+			return {
+				projectId: yield* sessionProject(sessionId),
+				...(configDir !== undefined ? { configDir } : {}),
+				resumeSessionId,
+				firstSequence: bounds.firstSequence,
+				deliveredThrough: bounds.deliveredThrough,
+			} satisfies NativeThread;
+		});
+
 	const nativeThread = (sessionId: string, instanceId: string) =>
 		Effect.gen(function* () {
 			const state = yield* getState(sessionId);
@@ -137,41 +182,7 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 				Object.keys(state).some((key) => key.startsWith(NATIVE_THREAD_PREFIX))
 			)
 				return undefined;
-			// Legacy keys belong to the account before its first switch, otherwise
-			// the active binding or the session's projected provider.
-			const [owner] = yield* sql<{ provider: string | null }>`
-				SELECT COALESCE(
-					(SELECT json_extract(data, '$.oldProvider') FROM events
-						WHERE session_id = ${sessionId} AND type = 'session.provider_changed'
-						ORDER BY sequence ASC LIMIT 1),
-					(SELECT provider FROM session_providers
-						WHERE session_id = ${sessionId} AND status = 'active'
-						ORDER BY activated_at DESC, id DESC LIMIT 1),
-					(SELECT provider FROM sessions WHERE id = ${sessionId})
-				) AS provider`;
-			if (owner?.provider !== instanceId) return undefined;
-			const resumeSessionId = state["resumeSessionId"];
-			if (!resumeSessionId) return undefined;
-			const legacyFolder = state["claudeConfigDir"];
-			const configDir =
-				legacyFolder === undefined
-					? undefined
-					: yield* Schema.decodeUnknownEffect(ClaudeConfigDirSchema)(
-							configuredClaudeConfigDir(legacyFolder),
-						);
-			const [bounds] = yield* sql<{
-				firstSequence: number;
-				deliveredThrough: number;
-			}>`SELECT COALESCE(MIN(sequence), 0) AS firstSequence,
-				COALESCE(MAX(sequence), 0) AS deliveredThrough
-				FROM events WHERE session_id = ${sessionId}`;
-			return {
-				projectId: yield* sessionProject(sessionId),
-				...(configDir !== undefined ? { configDir } : {}),
-				resumeSessionId,
-				firstSequence: bounds?.firstSequence ?? 0,
-				deliveredThrough: bounds?.deliveredThrough ?? 0,
-			} satisfies NativeThread;
+			return yield* legacyNativeThread(sessionId, instanceId, state);
 		}).pipe(
 			Effect.mapError(
 				(cause) =>
@@ -194,15 +205,38 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 			}
 			return result;
 		}).pipe(
-			Effect.mapError((e) =>
-				e instanceof ProviderStateEffectError
-					? e
-					: new ProviderStateEffectError({
-							operation: "getState",
-							cause: e,
-						}),
+			Effect.mapError(
+				(cause) =>
+					new ProviderStateEffectError({ operation: "getState", cause }),
 			),
 		);
+
+	// The adapter's completion and its SDK cursor share one receipt.
+	// Zero marks a new thread before its first persisted receipt.
+	// A switched thread begins at its handoff, not the parent's origin.
+	const storedValue = (sessionId: string, update: ProviderStateEffectUpdate) =>
+		Effect.gen(function* () {
+			if (!update.key.startsWith(NATIVE_THREAD_PREFIX)) return update.value;
+			const thread = yield* Schema.decodeUnknownEffect(NativeThreadSchema)(
+				update.value,
+			);
+			const instanceId = update.key.slice(NATIVE_THREAD_PREFIX.length);
+			const [bounds = { firstSequence: 0, deliveredThrough: 0 }] = yield* sql<{
+				firstSequence: number;
+				deliveredThrough: number;
+			}>`SELECT COALESCE(
+				(SELECT MAX(sequence) FROM events
+					WHERE session_id = ${sessionId} AND type = 'session.provider_changed'
+						AND json_extract(data, '$.newProvider') = ${instanceId}),
+				MIN(sequence), 0) AS firstSequence,
+				COALESCE(MAX(sequence), 0) AS deliveredThrough
+				FROM events WHERE session_id = ${sessionId}`;
+			return JSON.stringify({
+				...thread,
+				firstSequence: thread.firstSequence || bounds.firstSequence,
+				deliveredThrough: bounds.deliveredThrough,
+			});
+		});
 
 	const saveUpdates = (
 		sessionId: string,
@@ -214,31 +248,7 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 			.withTransaction(
 				Effect.gen(function* () {
 					for (const update of updates) {
-						let value = update.value;
-						if (update.key.startsWith(NATIVE_THREAD_PREFIX)) {
-							const thread =
-								yield* Schema.decodeUnknownEffect(NativeThreadSchema)(value);
-							const instanceId = update.key.slice(NATIVE_THREAD_PREFIX.length);
-							const [bounds] = yield* sql<{
-								firstSequence: number;
-								deliveredThrough: number;
-							}>`SELECT COALESCE(
-								(SELECT MAX(sequence) FROM events
-									WHERE session_id = ${sessionId} AND type = 'session.provider_changed'
-										AND json_extract(data, '$.newProvider') = ${instanceId}),
-								MIN(sequence), 0) AS firstSequence,
-								COALESCE(MAX(sequence), 0) AS deliveredThrough
-								FROM events WHERE session_id = ${sessionId}`;
-							// The adapter's completion and its SDK cursor share one receipt.
-							// Zero marks a new thread before its first persisted receipt.
-							// A switched thread begins at its handoff, not the parent's origin.
-							value = JSON.stringify({
-								...thread,
-								firstSequence:
-									thread.firstSequence || bounds?.firstSequence || 0,
-								deliveredThrough: bounds?.deliveredThrough ?? 0,
-							});
-						}
+						const value = yield* storedValue(sessionId, update);
 						yield* sql`
 							INSERT INTO provider_state (session_id, key, value)
 							VALUES (${sessionId}, ${update.key}, ${value})
@@ -255,13 +265,9 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 				}),
 			)
 			.pipe(
-				Effect.mapError((e) =>
-					e instanceof ProviderStateEffectError
-						? e
-						: new ProviderStateEffectError({
-								operation: "saveUpdates",
-								cause: e,
-							}),
+				Effect.mapError(
+					(cause) =>
+						new ProviderStateEffectError({ operation: "saveUpdates", cause }),
 				),
 			);
 	};
@@ -271,13 +277,9 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 	): Effect.Effect<void, ProviderStateEffectError | SqlError> =>
 		sql`DELETE FROM provider_state WHERE session_id = ${sessionId}`.pipe(
 			Effect.asVoid,
-			Effect.mapError((e) =>
-				e instanceof ProviderStateEffectError
-					? e
-					: new ProviderStateEffectError({
-							operation: "clearState",
-							cause: e,
-						}),
+			Effect.mapError(
+				(cause) =>
+					new ProviderStateEffectError({ operation: "clearState", cause }),
 			),
 		);
 

@@ -37,6 +37,52 @@ const isOpenCodeSeed = (event: CanonicalEvent): boolean =>
 	event.provider === "opencode" &&
 	event.eventId === `evt_opencode_session_created_${event.sessionId}`;
 
+// Re-projecting a child seed would reset a renamed title. OpenCode
+// seeds still return their stored row for projection recovery.
+const skipIfStored = (event: CanonicalEvent): boolean =>
+	event.type === "message.snapshot" ||
+	(event.type === "session.created" &&
+		event.provider === "claude" &&
+		event.data.parentId !== undefined) ||
+	(event.type === "session.compaction" &&
+		event.provider === "opencode" &&
+		event.data.state === "completed");
+
+/** Plain events need no identity check, so they are inserted in chunks. */
+const isPlainAppend = (event: CanonicalEvent): boolean =>
+	!skipIfStored(event) &&
+	openCodeRequestId(event) === undefined &&
+	!isOpenCodeSeed(event);
+
+const explicitClaimError = (
+	sessionId: string,
+	ownerProjectId: string | null | undefined,
+	projectId: string,
+): EventStoreError | undefined => {
+	if (!projectId.trim())
+		return new EventStoreError({
+			operation: "appendOwnership",
+			sessionId,
+			projectId,
+			cause: "An explicit project id must be non-empty",
+		});
+	// An unstamped row (NULL or '') can only be claimed explicitly.
+	if (ownerProjectId && ownerProjectId !== projectId)
+		return new EventStoreError({
+			operation: "appendOwnership",
+			sessionId,
+			projectId,
+			ownerProjectId,
+			cause: `Project ${projectId} cannot append to session ${sessionId} owned by project ${ownerProjectId}`,
+		});
+	return undefined;
+};
+
+type OwnedEvent = {
+	readonly event: CanonicalEvent;
+	readonly projectId: string;
+};
+
 export interface UnboundEventStoreEffect {
 	readonly append: (
 		event: CanonicalEvent,
@@ -109,34 +155,20 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 		Effect.gen(function* () {
 			const [session] = yield* sql<{ project_id: string | null }>`
 				SELECT project_id FROM sessions WHERE id = ${sessionId}`;
-			if (projectId !== undefined && !projectId.trim())
-				return yield* new EventStoreError({
-					operation: "appendOwnership",
-					sessionId,
-					projectId,
-					cause: "An explicit project id must be non-empty",
-				});
-			// An unstamped row (NULL or '') can only be claimed explicitly.
-			if (
-				projectId !== undefined &&
-				session?.project_id &&
-				session.project_id !== projectId
-			)
-				return yield* new EventStoreError({
-					operation: "appendOwnership",
-					sessionId,
-					projectId,
-					ownerProjectId: session.project_id,
-					cause: `Project ${projectId} cannot append to session ${sessionId} owned by project ${session.project_id}`,
-				});
-			const owner = session?.project_id || projectId;
-			if (!owner)
+			const owner = session?.project_id;
+			const refused =
+				projectId === undefined
+					? undefined
+					: explicitClaimError(sessionId, owner, projectId);
+			if (refused) return yield* refused;
+			const resolved = owner || projectId;
+			if (!resolved)
 				return yield* new EventStoreError({
 					operation: "appendOwnership",
 					sessionId,
 					cause: `Session ${sessionId} has no project; creation requires an explicit project id`,
 				});
-			return owner;
+			return resolved;
 		});
 
 	const getNextStreamVersion = (
@@ -158,6 +190,30 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 			),
 		);
 
+	// The stored row an insert skipped: the original ask, even when it predates
+	// request deduplication, or the durable seed so a failed projection can retry.
+	const existingRow = (
+		event: CanonicalEvent,
+		requestId: string | undefined,
+	): Effect.Effect<readonly StoredEventRow[], SqlError> => {
+		if (requestId !== undefined)
+			return sql<StoredEventRow>`
+				SELECT project_id, sequence, event_id, session_id, stream_version,
+					type, data, metadata, provider, created_at
+				FROM events
+				WHERE session_id = ${event.sessionId}
+					AND provider = ${event.provider} AND type = ${event.type}
+					AND json_extract(data, '$.id') = ${requestId}
+				ORDER BY sequence LIMIT 1`;
+		if (isOpenCodeSeed(event))
+			return sql<StoredEventRow>`
+				SELECT project_id, sequence, event_id, session_id, stream_version,
+					type, data, metadata, provider, created_at
+				FROM events
+				WHERE event_id = ${event.eventId}`;
+		return Effect.succeed([]);
+	};
+
 	const appendInCurrentTransaction = (
 		event: CanonicalEvent,
 		projectId: string,
@@ -168,17 +224,15 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 		Effect.gen(function* () {
 			yield* validateCanonicalEvent(event);
 
-			const dataJson = JSON.stringify(event.data);
-			const metadataJson = JSON.stringify(event.metadata);
 			const requestId = openCodeRequestId(event);
-			const isOpenCodeSessionSeed = isOpenCodeSeed(event);
+			const requestKey = requestId ?? null;
 
 			// Check request identity in the first write statement so independent
 			// SQLite connections cannot race a read snapshot into a write upgrade.
 			// MAX stays in its own subquery: as an aggregate under HAVING it loses
 			// SQLite's index lookup and scans the whole session on every append.
 			const rows = yield* sql<StoredEventRow>`
-				${sql.literal(isOpenCodeSessionSeed ? "INSERT OR IGNORE" : "INSERT")} INTO events (
+				${sql.literal(isOpenCodeSeed(event) ? "INSERT OR IGNORE" : "INSERT")} INTO events (
 					project_id, event_id, session_id, stream_version, type, data, metadata, provider, created_at
 				)
 				SELECT
@@ -187,43 +241,23 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 					${event.sessionId},
 					(SELECT COALESCE(MAX(stream_version) + 1, 0) FROM events WHERE session_id = ${event.sessionId}),
 					${event.type},
-					${dataJson},
-					${metadataJson},
+					${JSON.stringify(event.data)},
+					${JSON.stringify(event.metadata)},
 					${event.provider},
 					${event.createdAt}
-				WHERE ${requestId ?? null} IS NULL OR NOT EXISTS (
+				WHERE ${requestKey} IS NULL OR NOT EXISTS (
 					SELECT 1 FROM events
 					WHERE session_id = ${event.sessionId}
 						AND provider = ${event.provider} AND type = ${event.type}
-						AND json_extract(data, '$.id') = ${requestId ?? null}
+						AND json_extract(data, '$.id') = ${requestKey}
 				)
 				RETURNING
 					project_id, sequence, event_id, session_id, stream_version,
 					type, data, metadata, provider, created_at`;
 
-			let row = rows[0];
-			const duplicateAsk = !row && requestId !== undefined;
-			if (!row && isOpenCodeSessionSeed) {
-				// Retry projection with the durable seed after a failed projection.
-				const existingRows = yield* sql<StoredEventRow>`
-					SELECT project_id, sequence, event_id, session_id, stream_version,
-						type, data, metadata, provider, created_at
-					FROM events
-					WHERE event_id = ${event.eventId}`;
-				row = existingRows[0];
-			}
-			if (duplicateAsk) {
-				// Return the original event even when it predates request deduplication.
-				const existingRows = yield* sql<StoredEventRow>`
-					SELECT project_id, sequence, event_id, session_id, stream_version,
-						type, data, metadata, provider, created_at
-					FROM events
-					WHERE session_id = ${event.sessionId}
-						AND provider = ${event.provider} AND type = ${event.type}
-						AND json_extract(data, '$.id') = ${requestId}
-					ORDER BY sequence LIMIT 1`;
-				row = existingRows[0];
-			}
+			const duplicateAsk = rows.length === 0 && requestId !== undefined;
+			const [row] =
+				rows.length > 0 ? rows : yield* existingRow(event, requestId);
 			if (!row) {
 				return yield* new EventStoreError({
 					operation: "append",
@@ -258,6 +292,83 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 			}),
 		);
 
+	const resolveProjects = (
+		events: readonly CanonicalEvent[],
+		explicitProjectId: string | undefined,
+	) =>
+		Effect.gen(function* () {
+			const projects = new Map<string, string>();
+			const owned: OwnedEvent[] = [];
+			for (const event of events) {
+				const projectId =
+					projects.get(event.sessionId) ??
+					(yield* resolveSessionProject(event.sessionId, explicitProjectId));
+				projects.set(event.sessionId, projectId);
+				owned.push({ event, projectId });
+			}
+			return owned;
+		});
+
+	// The writer slot is held, so these versions cannot race another connection.
+	const insertRows = (
+		chunk: readonly OwnedEvent[],
+		nextVersions: Map<string, number>,
+	) =>
+		Effect.gen(function* () {
+			if (chunk.length === 0) return [];
+			const rows = [];
+			for (const { event, projectId } of chunk) {
+				const version =
+					nextVersions.get(event.sessionId) ??
+					(yield* getNextStreamVersion(event.sessionId));
+				nextVersions.set(event.sessionId, version + 1);
+				rows.push({
+					project_id: projectId,
+					event_id: event.eventId,
+					session_id: event.sessionId,
+					stream_version: version,
+					type: event.type,
+					data: JSON.stringify(event.data),
+					metadata: JSON.stringify(event.metadata),
+					provider: event.provider,
+					created_at: event.createdAt,
+				});
+			}
+			const inserted = yield* sql<StoredEventRow>`
+				INSERT INTO events ${sql.insert(rows)}
+				RETURNING
+					project_id, sequence, event_id, session_id, stream_version,
+					type, data, metadata, provider, created_at`.pipe(
+				Effect.mapError(
+					(cause) => new EventStoreError({ operation: "append", cause }),
+				),
+			);
+			// RETURNING order is unspecified; sequence follows VALUES order.
+			const stored: StoredEvent[] = [];
+			for (const row of [...inserted].sort((a, b) => a.sequence - b.sequence))
+				stored.push(yield* decodeEventStoreRow(row));
+			return stored;
+		});
+
+	const appendOne = (
+		{ event, projectId }: OwnedEvent,
+		nextVersions: Map<string, number>,
+	) =>
+		Effect.gen(function* () {
+			if (skipIfStored(event)) {
+				const existing = yield* sql<{ sequence: number }>`
+					SELECT sequence FROM events WHERE event_id = ${event.eventId}`;
+				if (existing.length > 0) return [];
+			}
+			const { stored, duplicateAsk } = yield* appendInCurrentTransaction(
+				event,
+				projectId,
+			);
+			nextVersions.delete(event.sessionId);
+			// Recovery must not project an already stored ask again.
+			return duplicateAsk ? [] : [stored];
+		});
+
 	const appendBatch = (
 		events: readonly CanonicalEvent[],
 		explicitProjectId?: string,
@@ -267,97 +378,26 @@ export const makeUnboundEventStoreEffect = Effect.gen(function* () {
 		return sql.withTransaction(
 			Effect.gen(function* () {
 				yield* sql`UPDATE sessions SET project_id = project_id WHERE 0`;
-				const projects = new Map<string, string>();
-				const ownedEvents: { event: CanonicalEvent; projectId: string }[] = [];
-				for (const event of events) {
-					let projectId = projects.get(event.sessionId);
-					if (projectId === undefined) {
-						projectId = yield* resolveSessionProject(
-							event.sessionId,
-							explicitProjectId,
-						);
-						projects.set(event.sessionId, projectId);
-					}
-					ownedEvents.push({ event, projectId });
-				}
+				const owned = yield* resolveProjects(events, explicitProjectId);
 				const results: StoredEvent[] = [];
 				// Plain events are inserted many rows per statement: inside a caller's
 				// transaction each statement runs in a savepoint, where a one-row
-				// insert costs several times the row itself. The writer slot is held,
-				// so these versions cannot race another connection.
+				// insert costs several times the row itself.
 				const nextVersions = new Map<string, number>();
-				let pending: { event: CanonicalEvent; projectId: string }[] = [];
+				let pending: OwnedEvent[] = [];
 				const flush = Effect.gen(function* () {
-					if (pending.length === 0) return;
-					const chunk = pending;
+					results.push(...(yield* insertRows(pending, nextVersions)));
 					pending = [];
-					const rows = [];
-					for (const { event, projectId } of chunk) {
-						const version =
-							nextVersions.get(event.sessionId) ??
-							(yield* getNextStreamVersion(event.sessionId));
-						nextVersions.set(event.sessionId, version + 1);
-						rows.push({
-							project_id: projectId,
-							event_id: event.eventId,
-							session_id: event.sessionId,
-							stream_version: version,
-							type: event.type,
-							data: JSON.stringify(event.data),
-							metadata: JSON.stringify(event.metadata),
-							provider: event.provider,
-							created_at: event.createdAt,
-						});
-					}
-					const inserted = yield* sql<StoredEventRow>`
-						INSERT INTO events ${sql.insert(rows)}
-						RETURNING
-							project_id, sequence, event_id, session_id, stream_version,
-							type, data, metadata, provider, created_at`.pipe(
-						Effect.mapError(
-							(cause) => new EventStoreError({ operation: "append", cause }),
-						),
-					);
-					// RETURNING order is unspecified; sequence follows VALUES order.
-					for (const row of [...inserted].sort(
-						(a, b) => a.sequence - b.sequence,
-					))
-						results.push(yield* decodeEventStoreRow(row));
 				});
-				for (const { event, projectId } of ownedEvents) {
-					// Re-projecting a child seed would reset a renamed title. OpenCode
-					// seeds still return their stored row for projection recovery.
-					const skipIfStored =
-						event.type === "message.snapshot" ||
-						(event.type === "session.created" &&
-							event.provider === "claude" &&
-							event.data.parentId !== undefined) ||
-						(event.type === "session.compaction" &&
-							event.provider === "opencode" &&
-							event.data.state === "completed");
-					if (
-						!skipIfStored &&
-						openCodeRequestId(event) === undefined &&
-						!isOpenCodeSeed(event)
-					) {
-						yield* validateCanonicalEvent(event);
-						pending.push({ event, projectId });
+				for (const entry of owned) {
+					if (isPlainAppend(entry.event)) {
+						yield* validateCanonicalEvent(entry.event);
+						pending.push(entry);
 						if (pending.length === APPEND_CHUNK_ROWS) yield* flush;
 						continue;
 					}
 					yield* flush;
-					if (skipIfStored) {
-						const existing = yield* sql<{ sequence: number }>`
-							SELECT sequence FROM events WHERE event_id = ${event.eventId}`;
-						if (existing.length > 0) continue;
-					}
-					const { stored, duplicateAsk } = yield* appendInCurrentTransaction(
-						event,
-						projectId,
-					);
-					nextVersions.delete(event.sessionId);
-					// Recovery must not project an already stored ask again.
-					if (!duplicateAsk) results.push(stored);
+					results.push(...(yield* appendOne(entry, nextVersions)));
 				}
 				yield* flush;
 				return results;

@@ -1304,11 +1304,6 @@
 		"src/lib/persistence/effect/commit-and-signal.ts": {
 			"lib.persistence.effect.commit-and-signal.write": 52
 		},
-		"src/lib/persistence/effect/event-store-effect.ts": {
-			"lib.persistence.effect.event-store-effect.appendBatch": 22,
-			"lib.persistence.effect.event-store-effect.appendInCurrentTransaction": 10,
-			"lib.persistence.effect.event-store-effect.resolveSessionProject": 10
-		},
 		"src/lib/persistence/effect/head-realignment.ts": {
 			"lib.persistence.effect.head-realignment.readOpenCodeHolders": 7,
 			"lib.persistence.effect.head-realignment.readOwedRealignment": 18,
@@ -1327,11 +1322,6 @@
 		"src/lib/persistence/effect/projectors-effect.ts": {
 			"lib.persistence.effect.projectors-effect.runTerminalStatus": 11,
 			"lib.persistence.effect.projectors-effect.settleRunCommands": 13
-		},
-		"src/lib/persistence/effect/provider-state-effect.ts": {
-			"lib.persistence.effect.provider-state-effect.getState": 3,
-			"lib.persistence.effect.provider-state-effect.nativeThread": 12,
-			"lib.persistence.effect.provider-state-effect.saveUpdates": 11
 		},
 		"src/lib/persistence/effect/read-query-effect.ts": {
 			"lib.persistence.effect.read-query-effect.getGoalDetails": 21,
