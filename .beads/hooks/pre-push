@@ -1,4 +1,23 @@
 #!/usr/bin/env sh
+# --- BEGIN CONDUIT CHECK:UB GATE ---
+# A push to main must pass check:ub, scored in a clean worktree of the pushed
+# commit (scripts/check-ub-push.mjs). Git's refs arrive on stdin; Beads reads
+# them too, so they are replayed to it from a file.
+if [ "$CHECK_UB" != "0" ]; then
+  if command -v mise >/dev/null 2>&1; then
+    eval "$(mise env -s bash)"
+  fi
+  _check_ub_refs="$(mktemp)"
+  cat >"$_check_ub_refs"
+  node scripts/check-ub-push.mjs <"$_check_ub_refs" || {
+    _check_ub_exit=$?
+    rm -f "$_check_ub_refs"
+    exit "$_check_ub_exit"
+  }
+  exec <"$_check_ub_refs"
+  rm -f "$_check_ub_refs"
+fi
+# --- END CONDUIT CHECK:UB GATE ---
 # --- BEGIN BEADS INTEGRATION v1.3.1 ---
 # This section is managed by beads. Do not remove these markers.
 if command -v bd >/dev/null 2>&1; then

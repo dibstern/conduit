@@ -188,7 +188,15 @@ if command -v bd >/dev/null 2>&1; then
 fi
 # --- END BEADS INTEGRATION v1.0.4 ---
 HOOK
-chmod +x .beads/hooks/pre-commit
+cat > .beads/hooks/pre-push <<'HOOK'
+#!/usr/bin/env sh
+# --- BEGIN BEADS INTEGRATION v1.0.4 ---
+if command -v bd >/dev/null 2>&1; then
+  bd hooks run pre-push "$@"
+fi
+# --- END BEADS INTEGRATION v1.0.4 ---
+HOOK
+chmod +x .beads/hooks/pre-commit .beads/hooks/pre-push
 `,
 			);
 			writeExecutable(
@@ -212,6 +220,13 @@ exit 42
 			expect(hookContent.indexOf("BEGIN CONDUIT LEFTHOOK GATE")).toBeLessThan(
 				hookContent.indexOf("BEGIN BEADS INTEGRATION"),
 			);
+			const pushHook = readFileSync(
+				join(sandbox, ".beads/hooks/pre-push"),
+				"utf8",
+			);
+			expect(pushHook.indexOf("BEGIN CONDUIT CHECK:UB GATE")).toBeLessThan(
+				pushHook.indexOf("BEGIN BEADS INTEGRATION"),
+			);
 
 			writeExecutable(
 				join(bin, "bd"),
@@ -232,5 +247,60 @@ exit 0
 		} finally {
 			rmSync(sandbox, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("Beads pre-push hook", () => {
+	const refs =
+		"refs/heads/work 1111111111111111111111111111111111111111 refs/heads/main 2222222222222222222222222222222222222222\n";
+
+	/** Runs the tracked pre-push hook with stubbed check:ub gate and Beads. */
+	function push(gateExit: number) {
+		const sandbox = mkdtempSync(join(tmpdir(), "conduit-pre-push-"));
+		const bin = join(sandbox, "bin");
+		const log = join(sandbox, "hook.log");
+		try {
+			makeStubBin(bin);
+			mkdirSync(join(sandbox, "scripts"));
+			writeFileSync(log, "");
+			writeFileSync(
+				join(sandbox, "scripts/check-ub-push.mjs"),
+				`import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(process.env.HOOK_LOG, "check-ub " + readFileSync(0, "utf8"));
+process.exit(${gateExit});
+`,
+			);
+			writeExecutable(
+				join(bin, "bd"),
+				`#!/usr/bin/env sh
+echo "bd $*" >> "$HOOK_LOG"
+cat >> "$HOOK_LOG"
+`,
+			);
+			const result = spawnSync(
+				"sh",
+				[join(repoRoot, ".beads/hooks/pre-push")],
+				{
+					cwd: sandbox,
+					encoding: "utf8",
+					input: refs,
+					env: stubbedHookEnv(bin, { HOOK_LOG: log }),
+				},
+			);
+			return { status: result.status, log: readLog(log) };
+		} finally {
+			rmSync(sandbox, { recursive: true, force: true });
+		}
+	}
+
+	it("stops before Beads when check:ub fails", () => {
+		expect(push(1)).toEqual({ status: 1, log: `check-ub ${refs}` });
+	});
+
+	it("hands Beads git's refs after check:ub passes", () => {
+		expect(push(0)).toEqual({
+			status: 0,
+			log: `check-ub ${refs}bd hooks run pre-push\n${refs}`,
+		});
 	});
 });

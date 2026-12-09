@@ -42,6 +42,14 @@ The list only shrinks:
   rewrites most of the file reads as a delete and an add, and its functions
   count as new.
 
+`pnpm verify` runs the check on your working tree. Pushing to `main` runs it
+again from the pre-push hook (`.beads/hooks/pre-push`, written by
+`scripts/install-git-hooks.mjs`), which scores the pushed commit in a clean
+temporary worktree, so uncommitted and untracked files in your checkout cannot
+change the result. A push that fails is refused with the failures shown. A push
+that changes neither `src` nor the baseline skips it. `CHECK_UB=0` skips the
+gate for one push.
+
 Gotchas:
 
 - Neither tool reads `.svelte` files; logic in `<script>` blocks goes unscored.

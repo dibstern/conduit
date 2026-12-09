@@ -5,7 +5,6 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BEADS_MARKER = "# --- BEGIN BEADS INTEGRATION";
-const HOOK_PATH = ".beads/hooks/pre-commit";
 
 const LEFTHOOK_GATE = `# --- BEGIN CONDUIT LEFTHOOK GATE ---
 # Lefthook must run before Beads so failures stop before Beads exports/stages state.
@@ -42,6 +41,26 @@ if [ "$_lefthook_exit" -ne 0 ]; then
 fi
 # --- END CONDUIT LEFTHOOK GATE ---`;
 
+const CHECK_UB_GATE = `# --- BEGIN CONDUIT CHECK:UB GATE ---
+# A push to main must pass check:ub, scored in a clean worktree of the pushed
+# commit (scripts/check-ub-push.mjs). Git's refs arrive on stdin; Beads reads
+# them too, so they are replayed to it from a file.
+if [ "$CHECK_UB" != "0" ]; then
+  if command -v mise >/dev/null 2>&1; then
+    eval "$(mise env -s bash)"
+  fi
+  _check_ub_refs="$(mktemp)"
+  cat >"$_check_ub_refs"
+  node scripts/check-ub-push.mjs <"$_check_ub_refs" || {
+    _check_ub_exit=$?
+    rm -f "$_check_ub_refs"
+    exit "$_check_ub_exit"
+  }
+  exec <"$_check_ub_refs"
+  rm -f "$_check_ub_refs"
+fi
+# --- END CONDUIT CHECK:UB GATE ---`;
+
 function commandExists(command) {
 	return (
 		spawnSync("sh", ["-c", `command -v ${command} >/dev/null 2>&1`], {
@@ -59,24 +78,26 @@ function run(command, args) {
 	return result.status === 0;
 }
 
-function ensureLefthookGate(root) {
-	const hookPath = join(root, HOOK_PATH);
+/** Puts `gate` ahead of the Beads block in a Beads-managed hook. */
+function ensureGate(root, hook, gate) {
+	const relativePath = `.beads/hooks/${hook}`;
+	const hookPath = join(root, relativePath);
 	if (!existsSync(hookPath)) {
-		throw new Error(`${HOOK_PATH} does not exist after Beads hook install`);
+		throw new Error(`${relativePath} does not exist after Beads hook install`);
 	}
 
-	const hook = readFileSync(hookPath, "utf8");
-	const beadsIndex = hook.indexOf(BEADS_MARKER);
+	const text = readFileSync(hookPath, "utf8");
+	const beadsIndex = text.indexOf(BEADS_MARKER);
 	if (beadsIndex < 0) {
-		throw new Error(`${HOOK_PATH} is missing the Beads integration marker`);
+		throw new Error(`${relativePath} is missing the Beads integration marker`);
 	}
 
-	const beadsBlock = hook.slice(beadsIndex).trimStart();
+	const beadsBlock = text.slice(beadsIndex).trimStart();
 	const nextHook = `#!/usr/bin/env sh
-${LEFTHOOK_GATE}
+${gate}
 ${beadsBlock}`;
 
-	if (hook !== nextHook) {
+	if (text !== nextHook) {
 		writeFileSync(hookPath, nextHook);
 		chmodSync(hookPath, 0o755);
 	}
@@ -93,7 +114,8 @@ function main() {
 			);
 			return;
 		}
-		ensureLefthookGate(root);
+		ensureGate(root, "pre-commit", LEFTHOOK_GATE);
+		ensureGate(root, "pre-push", CHECK_UB_GATE);
 		return;
 	}
 
