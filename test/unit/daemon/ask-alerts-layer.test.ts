@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, PubSub } from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import type { Alert } from "../../../src/lib/contracts/ws-rpc.js";
 import { AskAlertsLive } from "../../../src/lib/domain/daemon/Layers/ask-alerts-layer.js";
@@ -138,8 +139,22 @@ const pushes = () => {
 	return { sent, sender };
 };
 
+/**
+ * Real time for committed events to reach the layer. The test clock stays
+ * frozen meanwhile, so no grace window can end during it.
+ */
+const propagate = TestClock.withLive(Effect.sleep("300 millis"));
+
+/** Waits in real time until `count` pushes went out. */
+const pushed = (sent: readonly Payload[], count: number) =>
+	TestClock.withLive(
+		Effect.gen(function* () {
+			while (sent.length < count) yield* Effect.sleep("10 millis");
+		}).pipe(Effect.timeout("5 seconds")),
+	);
+
 describe("ask alerts layer", () => {
-	it.live(
+	it.effect(
 		"announces each pending ask once after the grace window and pushes it with its project",
 		() => {
 			const { sent, sender } = pushes();
@@ -151,9 +166,13 @@ describe("ask alerts layer", () => {
 					permissionAsked("s1", "per_pending"),
 					questionAsked("s1", "que_pending"),
 				]);
-				yield* Effect.sleep("100 millis");
+				yield* propagate;
+				yield* TestClock.adjust("100 millis");
 				yield* commit([permissionResolved("s1", "per_auto")]);
-				yield* Effect.sleep("1500 millis");
+				yield* propagate;
+				yield* TestClock.adjust("1 second");
+				yield* pushed(sent, 2);
+				yield* propagate;
 				const alerts: Alert[] = [];
 				while ((yield* PubSub.remaining(feed)) > 0)
 					alerts.push(yield* PubSub.take(feed));
@@ -183,7 +202,9 @@ describe("ask alerts layer", () => {
 				}
 				// A later ask re-reads nothing already told.
 				yield* commit([permissionAsked("s1", "per_late")]);
-				yield* Effect.sleep("1500 millis");
+				yield* propagate;
+				yield* TestClock.adjust("1 second");
+				yield* pushed(sent, 3);
 				expect((yield* PubSub.take(feed)).alertId).toBe("per_late");
 				expect(yield* PubSub.remaining(feed)).toBe(0);
 				expect(sent).toHaveLength(3);

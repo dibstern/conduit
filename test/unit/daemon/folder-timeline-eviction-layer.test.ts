@@ -248,7 +248,9 @@ describe("folder timeline eviction layer", () => {
 				["old-settled", 100],
 				["merged-then-settled", 100],
 				["unsettled-in-race", 100],
+				["between-merges", 100],
 				["merged", 100],
+				["late-settled", 101],
 				["partly-merged", 300],
 				["missing", 10],
 				["no-git", 11],
@@ -281,7 +283,11 @@ describe("folder timeline eviction layer", () => {
 					...captured("old-settled", 10),
 					...captured("merged-then-settled", 50),
 					...captured("unsettled-in-race", 20),
+					// Settled between the merged session's two merges: it goes first
+					// only when the last owned merge decides.
+					...captured("between-merges", 23),
 					...captured("merged"),
+					...captured("late-settled", 40),
 					...captured("partly-merged"),
 					...captured("missing"),
 					...captured("no-git"),
@@ -294,16 +300,21 @@ describe("folder timeline eviction layer", () => {
 				yield* pass;
 				expect(evicted).toEqual([]);
 
-				yield* setBudget(500, 400);
+				// 934 bytes against a 650 budget: 634 left after "between-merges" is
+				// under the budget but over its 90% (585), so "merged" goes too, and
+				// "late-settled" stays.
+				yield* setBudget(650, 400);
 				yield* pass;
 				expect(evicted).toEqual([
 					"old-settled",
 					"merged-then-settled",
+					"between-merges",
 					"merged",
 				]);
 				expect(yield* evictionEvents).toEqual([
 					{ session_id: "old-settled", reason: "settled" },
 					{ session_id: "merged-then-settled", reason: "merged" },
+					{ session_id: "between-merges", reason: "settled" },
 					{ session_id: "merged", reason: "merged" },
 				]);
 				const [warning, ...rest] = yield* drain(feed);
@@ -312,19 +323,19 @@ describe("folder timeline eviction layer", () => {
 					_tag: "alert",
 					kind: "warning",
 					message:
-						"Turn diff snapshots use 1 KB, over the 1 KB alert, and nothing more can be evicted yet. Largest: T-partly-merged (1 KB), T-unsettled-in-race (1 KB), T-shared-only (1 KB).",
+						"Turn diff snapshots use 1 KB, over the 1 KB alert, and nothing more can be evicted yet. Largest: T-partly-merged (1 KB), T-late-settled (1 KB), T-unsettled-in-race (1 KB).",
 				});
 
 				yield* pass;
 				expect(yield* drain(feed)).toEqual([]);
-				yield* setBudget(500, 10_000);
+				yield* setBudget(650, 10_000);
 				yield* pass;
-				yield* setBudget(500, 400);
+				yield* setBudget(650, 400);
 				yield* pass;
 				expect((yield* drain(feed)).map((alert) => alert.kind)).toEqual([
 					"warning",
 				]);
-				expect(evicted).toHaveLength(3);
+				expect(evicted).toHaveLength(4);
 			}).pipe(Effect.scoped, Effect.provide(harness(git)));
 		},
 	);

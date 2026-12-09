@@ -4,10 +4,10 @@
 // instead of failing; an oversized or non-JPEG resize is returned; the
 // resize's temporary directory outlives the read.
 
-import { readdirSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, truncateSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { AccountPictureLive } from "../../../src/lib/domain/daemon/Layers/account-picture-layer.js";
@@ -77,13 +77,19 @@ const read = (script: Script) => {
 	);
 };
 
-const avatarDirectories = () =>
-	readdirSync(tmpdir()).filter((name) => name.startsWith("conduit-avatar-"));
+/** Whether any resize's temporary directory, named by its sips output path, still exists. */
+const resizeDirectoryLeft = (
+	calls: readonly { readonly file: string; readonly args: readonly string[] }[],
+) =>
+	calls.some(
+		(call) =>
+			call.file === "/usr/bin/sips" &&
+			existsSync(dirname(call.args.at(-1) ?? "")),
+	);
 
 describe.skipIf(process.platform !== "darwin")("account picture layer", () => {
 	it.effect("resizes a JPEGPhoto without reading the Picture path", () =>
 		Effect.gen(function* () {
-			const before = avatarDirectories();
 			const { picture, calls } = yield* read({
 				jpegPhoto: ok("JPEGPhoto:\n ffd8 ffe0\n<0102>\n"),
 			});
@@ -103,7 +109,7 @@ describe.skipIf(process.platform !== "darwin")("account picture layer", () => {
 				"-Z",
 				"160",
 			]);
-			expect(avatarDirectories()).toEqual(before);
+			expect(resizeDirectoryLeft(calls)).toBe(false);
 		}),
 	);
 
@@ -183,7 +189,6 @@ describe.skipIf(process.platform !== "darwin")("account picture layer", () => {
 
 	it.effect("fails when dscl, sips or the Picture file fail", () =>
 		Effect.gen(function* () {
-			const before = avatarDirectories();
 			for (const script of [
 				{ jpegPhoto: { stdout: "", stderr: "no such user\n", exitCode: 56 } },
 				{
@@ -193,8 +198,9 @@ describe.skipIf(process.platform !== "darwin")("account picture layer", () => {
 				{ jpegPhoto: ok(""), picture: ok("Picture: /nonexistent/x.tiff") },
 				{ jpegPhoto: ok("JPEGPhoto: ffd8"), sips: { exitCode: 13 } },
 			] satisfies Script[]) {
-				const { failure } = yield* read(script);
+				const { failure, calls } = yield* read(script);
 				expect(failure?.message).toBe("Couldn't read the Mac account picture");
+				expect(resizeDirectoryLeft(calls)).toBe(false);
 			}
 			const { failure } = yield* read({
 				jpegPhoto: { stdout: "", stderr: "no such user\n", exitCode: 56 },
@@ -202,7 +208,6 @@ describe.skipIf(process.platform !== "darwin")("account picture layer", () => {
 			expect(failure?.cause).toEqual(
 				new Error("/usr/bin/dscl exited with code 56: no such user"),
 			);
-			expect(avatarDirectories()).toEqual(before);
 		}),
 	);
 });
