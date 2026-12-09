@@ -483,6 +483,27 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		},
 	},
 	{
+		// No dead space on either side of the field: it takes whatever the
+		// controls leave, up to the column gap.
+		name: "field fills the row",
+		match: /^the field fills the row from (\w+) to (\w+)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await settle(page);
+			const before = await boxOf(
+				page,
+				`#input-area ${railControls[match[1] ?? ""]}`,
+			);
+			const field = await boxOf(page, "#input-area [data-slot='field']");
+			const after = await boxOf(
+				page,
+				`#input-area ${railControls[match[2] ?? ""]}`,
+			);
+			expect(field.x - (before.x + before.width)).toBeLessThanOrEqual(8);
+			expect(after.x - (field.x + field.width)).toBeLessThanOrEqual(8);
+		},
+	},
+	{
 		name: "context hairline under the composer",
 		match: /^the context hairline sits under the composer$/,
 		run: async ({ world }) => {
