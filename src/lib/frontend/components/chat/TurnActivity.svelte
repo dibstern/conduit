@@ -747,7 +747,12 @@
 
 <style>
 	/* Sticky insets start inside scrollport padding; clear only visible chrome. */
-	.turn-activity-sticky { position:sticky; top:var(--turn-sticky-top, -1.25rem); z-index:var(--z-raised); background:var(--color-turn-bg); border-radius:13px 13px 0 0; }
+	.turn-activity-sticky { position:sticky; top:var(--turn-sticky-top, -1.25rem); z-index:var(--z-raised); }
+	/* Pinned past the card's top, the head redraws the card's rounded top edge over its straight sides:
+	   ::before paints the page into the corners, ::after the card's border and fill. Unpinned, both land on the card's own. */
+	.turn-activity-sticky::before, .turn-activity-sticky::after { content:""; position:absolute; inset:-1px -1px 0; z-index:-1; }
+	.turn-activity-sticky::before { background:var(--color-bg); }
+	.turn-activity-sticky::after { background:var(--color-turn-bg); border:1px solid var(--color-border); border-bottom:0; border-radius:14px 14px 0 0; }
 	.turn-inline-card { --card-background:var(--color-bg); }
 	/* Latest clearance must exist before the first head resize observation. */
 	.turn-head-card :global([data-log-part]), .turn-head-card :global([data-log-part] :is(a, button, input, select, textarea, [tabindex])), .turn-head-card :global([data-testid="surfacing-msg-card"]) { scroll-margin:var(--turn-reveal-margin, 0px) 0 3.5rem; }

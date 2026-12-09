@@ -403,6 +403,9 @@
 {/snippet}
 
 {#snippet overflowMenu()}
+	<!-- Absolute, not fixed: in WebKit, Floating UI adds visualViewport.offsetTop
+	     to a fixed menu's position, and a first launch of the installed app on the
+	     Duo can report a stale one, opening the menu off screen (tw49i.19). -->
 	<Menu
 		bind:open={overflowOpen}
 		onopenchange={(open) => { if (open) { overflowSelected = false; if (sessionViewState.compact) forceBarOpen(); } }}
@@ -413,6 +416,7 @@
 		class={sessionViewState.compact ? undefined : "w-[340px] max-w-[calc(100vw-16px)]"}
 		ariaLabel="More actions"
 		align="end"
+		strategy="absolute"
 		onCloseAutoFocus={(event) => {
 			if (overflowSelected) { event.preventDefault(); return; }
 			const opener = overflowOpener;

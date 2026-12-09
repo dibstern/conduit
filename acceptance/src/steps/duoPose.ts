@@ -107,6 +107,24 @@ export const duoPoseHandlers: StepHandler[] = [
 		},
 	},
 	{
+		// Chromium stands in for WebKit: Floating UI detects WebKit by
+		// `-webkit-backdrop-filter` support and only then reads the visual
+		// viewport's offsets into its positions.
+		name: "report a stale WebKit visual viewport offset",
+		match: /^WebKit reports the visual viewport (\d+)px above the page$/,
+		run: async ({ world, match }) => {
+			// A string, because tsx wraps the stub functions in a __name helper
+			// the page lacks.
+			await world.page.evaluate(`{
+				const supports = CSS.supports.bind(CSS);
+				CSS.supports = (property, value) =>
+					property === "-webkit-backdrop-filter" ||
+					(value === undefined ? supports(property) : supports(property, value));
+				Object.defineProperty(window.visualViewport, "offsetTop", { value: -${Number(match[1])} });
+			}`);
+		},
+	},
+	{
 		name: "assert the layout pose",
 		match: /^the layout pose is ([a-z0-9-]+)$/,
 		run: async ({ world, match }) => {

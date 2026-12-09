@@ -80,6 +80,7 @@
 	import { getDraftProject, projectState } from "../../stores/project.svelte.js";
 	import { getDriverTraits, getInstanceById, instanceState } from "../../stores/instance.svelte.js";
 	import { requestTranscriptFollow, sessionViewState, setKeyboardHandoff } from "../../stores/session-view.svelte.js";
+	import { hasInlineComposer, hasOneRowComposer } from "../../utils/duo-pose.js";
 	import { prepareHandoff } from "../../utils/composer-handoff.js";
 	import { showToast, uiState } from "../../stores/ui.svelte.js";
 	import { composerAccountId, usageState } from "../../stores/usage.svelte.js";
@@ -529,13 +530,20 @@
 	};
 	const foldedDuo = $derived(sessionViewState.pose === "duo-folded-portrait");
 	const unfoldedLandscape = $derived(sessionViewState.pose === "duo27-unfolded-landscape");
-	// The folded Duo's rail, and unfolded landscape's one-row composer while the
+	const oneRow = $derived(hasOneRowComposer(sessionViewState.pose));
+	/** The strip's rail and the 27.2 one-row composer: icon controls, a context hairline, and a keyboard handoff to the full composer. */
+	const duoComposer = $derived(foldedDuo || oneRow);
+	/** Every control on the field's row, keyboard or not, with no handoff. */
+	const inlineComposer = $derived(hasInlineComposer(sessionViewState.pose));
+	/** Field and controls on one row, however long the draft: the one-row composer until typing starts, the inline one always. */
+	const singleIconRow = $derived((oneRow && !sessionViewState.keyboardOpen) || inlineComposer);
+	// The Duo composers, and unfolded landscape's one-row composer while the
 	// keyboard is up, hold the icon controls whatever the saved preference. An
 	// open picker's search moves the keyboard, so while one is open the controls
 	// that opened it stay mounted: the settings button's, or the Words row's.
 	const pickerOpener = $derived(composerPickerState.request?.opener);
 	const k2 = $derived(pickerOpener ? pickerOpener.closest("#input-bottom") != null : sessionViewState.keyboardOpen);
-	const composerControls = $derived(foldedDuo || (unfoldedLandscape && k2) ? "icons" : composerPreferences.controls);
+	const composerControls = $derived(duoComposer || inlineComposer || (unfoldedLandscape && k2) ? "icons" : composerPreferences.controls);
 	let inputAreaEl: HTMLDivElement | undefined = $state();
 	// The keyboard hands the rail's controls to the full composer and back. A tap
 	// on a control must not blur the field: that would close the keyboard and send
@@ -543,12 +551,12 @@
 	// button. Menus that take focus still close it.
 	$effect(() => {
 		const root = inputAreaEl;
-		if (!(foldedDuo || unfoldedLandscape) || !root) return;
+		if (!(duoComposer || unfoldedLandscape) || !root) return;
 		const keepKeyboardOpen = (event: MouseEvent) => {
 			if (sessionViewState.keyboardOpen && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
 		};
 		root.addEventListener("mousedown", keepKeyboardOpen);
-		const endHandoff = foldedDuo ? setKeyboardHandoff((open) => prepareHandoff(root, open)) : undefined;
+		const endHandoff = duoComposer ? setKeyboardHandoff((open) => prepareHandoff(root, open)) : undefined;
 		return () => {
 			root.removeEventListener("mousedown", keepKeyboardOpen);
 			endHandoff?.();
@@ -1407,7 +1415,7 @@
 			{#if draftAttachments.length > 0}
 				<PastePreview images={draftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}
-			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons"} singleRow={composerControls === "words"}>
+			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons" && !singleIconRow} singleRow={composerControls === "words" || singleIconRow}>
 				{#snippet field()}
 					<!-- Textarea row.
 					     The composer grows with its text and then scrolls, and both of those
@@ -1634,7 +1642,7 @@
 				{/snippet}
 			</TwoRowComposerLayout>
 		</ComposerFrame>
-		{#if foldedDuo && currentChat().contextPercent > 0}
+		{#if (duoComposer || inlineComposer) && currentChat().contextPercent > 0}
 			<!-- Amber from 80% always: the hairline is a meter, not the configurable warning. -->
 			<div data-testid="context-hairline" data-warning={currentChat().contextPercent >= 80 ? "true" : undefined} class="context-hairline">
 				<span><i style:width="{Math.min(100, currentChat().contextPercent)}%"></i></span>

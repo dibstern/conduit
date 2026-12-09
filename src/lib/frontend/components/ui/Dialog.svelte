@@ -26,7 +26,7 @@
 	import { provideDialogTarget } from "./dialog-context.js";
 	import { dimThemeColor } from "../../stores/theme.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { dragToDismiss } from "../../actions/drag-to-dismiss.js";
+	import { dragToDismiss, sheetGlide } from "../../actions/drag-to-dismiss.js";
 
 	let {
 		open,
@@ -42,6 +42,7 @@
 		backdrop = "default",
 		sheetElement = $bindable<HTMLElement | undefined>(),
 		sheetDismissOffset,
+		growFrom,
 		children,
 	}: {
 		open: boolean;
@@ -65,6 +66,8 @@
 		/** The usage dock places this same shell while pulling it open. */
 		sheetElement?: HTMLElement | undefined;
 		sheetDismissOffset?: (() => number) | undefined;
+		/** A sheet that grows out of the control that opened it, and shrinks back into it. */
+		growFrom?: (() => HTMLElement | null) | undefined;
 		children: Snippet;
 	} = $props();
 
@@ -222,7 +225,7 @@
 		     Settings left it dark over a light page. Its own strip is re-read live. -->
 		{#if placement === "fullscreen"}<div class="top-edge-strip" aria-hidden="true"></div>{/if}
 		{#if placement === "sheet"}
-			<div bind:this={sheetElement} use:dragToDismiss={{ ondismiss: onclose, enabled: dismissible, dismissOffset: sheetDismissOffset }}>
+			<div bind:this={sheetElement} use:dragToDismiss={{ ondismiss: onclose, enabled: dismissible, dismissOffset: sheetDismissOffset }} transition:sheetGlide|global={{ edge: "bottom", grows: growFrom !== undefined, trigger: growFrom ?? (() => null) }}>
 				{@render children()}
 			</div>
 		{:else}

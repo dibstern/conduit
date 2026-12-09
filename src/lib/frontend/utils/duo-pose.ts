@@ -130,3 +130,19 @@ export const isDuo = (pose: string): boolean =>
 	pose === "duo27-folded-portrait" ||
 	pose === "duo27-folded-landscape" ||
 	pose === "duo27-unfolded-portrait";
+
+/**
+ * The 27.2 poses whose composer is one row while the keyboard is closed:
+ * Attach, field, Model, Send. Effort, Permissions and Directory wait in the
+ * Model sheet, and typing hands off to the full two-row composer.
+ */
+export const hasOneRowComposer = (pose: string): boolean =>
+	pose === "duo27-folded-portrait";
+
+/**
+ * The 27.2 poses wide enough for every composer control on the field's row,
+ * Model with its name, whatever the keyboard does: nothing waits in a sheet,
+ * so there is nothing to hand off.
+ */
+export const hasInlineComposer = (pose: string): boolean =>
+	pose === "duo27-folded-landscape";

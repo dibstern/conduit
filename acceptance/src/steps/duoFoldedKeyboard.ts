@@ -11,6 +11,17 @@ import {
 
 /** The full composer's one row of targets (mockup card 7). */
 const ROW_TOP = 254;
+const COMPOSER_CONTROLS = [
+	"Attach",
+	"Model",
+	"Effort",
+	"Permissions",
+	"Directory",
+	"Stop",
+	"Send",
+];
+/** "A, B and C" as [A, B, C]. */
+const listed = (text = "") => text.split(/, | and /);
 
 type Glide = {
 	name: string;
@@ -285,18 +296,18 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "effort and directory bud from or fold into Model",
-		match: /^Effort and Directory (bud out of|fold back into) Model$/,
+		name: "controls bud from or fold into Model",
+		match: /^(.+) (bud out of|fold back into) Model$/,
 		run: async ({ world, match }) => {
 			const page = world.page;
 			const glides = await handoffGlides(page);
 			await settle(page);
-			const opening = match[1] === "bud out of";
+			const opening = match[2] === "bud out of";
 			const model = glideOf(glides, "Model");
 			const modelPlace = opening
 				? await glideStart(page, model)
 				: await boxOf(page, railControls["Model"] ?? "");
-			for (const name of ["Effort", "Directory"]) {
+			for (const name of listed(match[1])) {
 				const glide = glideOf(glides, name);
 				const small = opening ? glide.keyframes[0] : glide.keyframes.at(-1);
 				expect({ name, ...small }).toMatchObject({
@@ -307,10 +318,11 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 				const place = opening
 					? await glideStart(page, glide)
 					: await boxOf(page, railControls[name] ?? "");
+				// On a fractional x the box and the transform's offset part in the fourth decimal.
 				expect({ name, x: place.x, y: place.y }).toEqual({
 					name,
-					x: modelPlace.x,
-					y: modelPlace.y,
+					x: expect.closeTo(modelPlace.x, 1),
+					y: expect.closeTo(modelPlace.y, 1),
 				});
 			}
 		},
@@ -382,12 +394,140 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "model sheet holds effort and checkout",
-		match: /^the Model sheet holds the Effort and Checkout rows$/,
-		run: async ({ world }) => {
+		name: "model sheet holds rows",
+		match: /^the Model sheet holds the (.+) rows$/,
+		run: async ({ world, match }) => {
 			const sheet = world.page.getByTestId("model-picker");
-			await expect(sheet.getByTestId("picker-row-effort")).toBeVisible();
-			await expect(sheet.getByTestId("picker-row-checkout")).toBeVisible();
+			for (const name of listed(match[1]))
+				await expect(
+					sheet.getByTestId(`picker-row-${name.toLowerCase()}`),
+				).toBeVisible();
+		},
+	},
+	{
+		// Growing sets the sheet's transform origin on its opener; a slide never does.
+		name: "model sheet grows out of Model",
+		match: /^the Model sheet grows out of Model$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const model = await boxOf(page, `#input-area ${railControls["Model"]}`);
+			const sheet = page.locator("dialog[open] > div:has(#model-picker)");
+			// The glide starts a frame after opening: wait for the sheet to rest.
+			await expect
+				.poll(() =>
+					sheet.evaluate(
+						(node: HTMLElement) =>
+							node.style.transform === "" && node.getAnimations().length === 0,
+					),
+				)
+				.toBe(true);
+			// The origin is fixed as it opens, and its rows can still grow it a
+			// little after, so it lands somewhere inside Model rather than dead centre.
+			const origin = await sheet.evaluate((node: HTMLElement) => {
+				const [x = "", y = ""] = node.style.transformOrigin.split(" ");
+				const box = node.getBoundingClientRect();
+				return {
+					x: box.left + Number.parseFloat(x),
+					y: box.top + Number.parseFloat(y),
+				};
+			});
+			expect(origin.x).toBeGreaterThanOrEqual(model.x);
+			expect(origin.x).toBeLessThanOrEqual(model.x + model.width);
+			expect(origin.y).toBeGreaterThanOrEqual(model.y);
+			expect(origin.y).toBeLessThanOrEqual(model.y + model.height);
+			// The tap that opened it leaves the pointer over a sheet row, hovering it.
+			await page.mouse.move(0, 0);
+		},
+	},
+	{
+		// Listed left to right; every composer control not listed is hidden. The
+		// field is its slot: a long draft's textarea runs on past it, scrolled.
+		// A gap limit packs the row: nothing floats with empty space beside it.
+		name: "composer row",
+		match:
+			/^the composer shows (the field above )?(.+) on one row(?:, none more than (\d+) pixels apart)?$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await settle(page);
+			const names = listed(match[2]);
+			const boxes: Array<{ name: string } & Awaited<ReturnType<typeof boxOf>>> =
+				[];
+			for (const name of names) {
+				const selector = `#input-area ${name === "field" ? "[data-slot='field']" : railControls[name]}`;
+				await expect(page.locator(selector)).toBeVisible();
+				boxes.push({ name, ...(await boxOf(page, selector)) });
+			}
+			const middle = ({ y, height }: { y: number; height: number }) =>
+				Math.round(y + height / 2);
+			const row = middle(boxes[0] ?? { y: 0, height: 0 });
+			expect(boxes.map((box) => [box.name, middle(box)])).toEqual(
+				names.map((name) => [name, row]),
+			);
+			const overlaps = boxes.filter(
+				(box, index) =>
+					index > 0 &&
+					box.x < (boxes[index - 1]?.x ?? 0) + (boxes[index - 1]?.width ?? 0),
+			);
+			expect(
+				overlaps.map(({ name }) => name),
+				"out of order or overlapping",
+			).toEqual([]);
+			if (match[3]) {
+				const limit = Number(match[3]);
+				const gaps = boxes.slice(1).map((box, index) => {
+					const before = boxes[index] ?? box;
+					const gap = Math.round(box.x - before.x - before.width);
+					return { between: `${before.name}, ${box.name}`, gap };
+				});
+				expect(
+					gaps.filter(({ gap }) => gap > limit),
+					`gaps wider than ${limit}px`,
+				).toEqual([]);
+			}
+			if (match[1]) {
+				const field = await boxOf(page, "#input-area textarea");
+				expect(field.y + field.height).toBeLessThanOrEqual(boxes[0]?.y ?? 0);
+			}
+			for (const name of COMPOSER_CONTROLS.filter(
+				(name) => !names.includes(name),
+			))
+				await expect(
+					page.locator(`#input-area ${railControls[name]}`),
+				).toBeHidden();
+		},
+	},
+	{
+		// No dead space on either side of the field: it takes whatever the
+		// controls leave, up to the column gap.
+		name: "field fills the row",
+		match: /^the field fills the row from (\w+) to (\w+)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await settle(page);
+			const before = await boxOf(
+				page,
+				`#input-area ${railControls[match[1] ?? ""]}`,
+			);
+			const field = await boxOf(page, "#input-area [data-slot='field']");
+			const after = await boxOf(
+				page,
+				`#input-area ${railControls[match[2] ?? ""]}`,
+			);
+			expect(field.x - (before.x + before.width)).toBeLessThanOrEqual(8);
+			expect(after.x - (field.x + field.width)).toBeLessThanOrEqual(8);
+		},
+	},
+	{
+		name: "context hairline under the composer",
+		match: /^the context hairline sits under the composer$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			const composer = await boxOf(page, "#input-row");
+			const hairline = await boxOf(page, "[data-testid='context-hairline']");
+			expect(hairline.y).toBeGreaterThanOrEqual(composer.y + composer.height);
+			expect(hairline.y + hairline.height).toBeLessThanOrEqual(
+				page.viewportSize()?.height ?? 0,
+			);
 		},
 	},
 ];

@@ -44,6 +44,7 @@
 	import { composerPreferences, isContextWarning } from "../../stores/composer-preferences.svelte.js";
 	import { composerPickerState, openPicker, type PickerSection } from "../../stores/composer-picker.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
+	import { hasOneRowComposer } from "../../utils/duo-pose.js";
 	import { getClaudeAccounts, type AccountAvailability } from "../../stores/claude-accounts.svelte.js";
 	import { getDriverTraits, getInstanceById, instanceStatusColor } from "../../stores/instance.svelte.js";
 	import { usageState } from "../../stores/usage.svelte.js";
@@ -925,6 +926,7 @@
 				labelledBy={titleId}
 				returnFocus={() => composerPickerState.request?.opener ?? pickerTriggerEl ?? triggerEl ?? null}
 				initialFocus="dialog"
+				growFrom={hasOneRowComposer(sessionViewState.pose) ? () => composerPickerState.request?.opener ?? pickerTriggerEl ?? null : undefined}
 			>
 				{@render pickerSurface(true)}
 			</Dialog>

@@ -175,20 +175,23 @@ function intoTrigger(
 /**
  * Hold the DOM through the same CSS glide used when a finger releases it, or
  * off the desktop grow out of and shrink back into `trigger`, measured each time.
+ * A bottom sheet stays put unless it `grows`.
  */
 export function sheetGlide(
 	node: HTMLElement,
 	{
 		edge,
+		grows = edge === "top",
 		onprogress,
 		trigger,
 	}: Pick<DragToDismissOptions, "edge" | "onprogress"> & {
+		grows?: boolean;
 		trigger: () => HTMLElement | null;
 	},
 ): (options?: { direction: "in" | "out" }) => TransitionConfig {
 	return ({ direction } = { direction: "in" }) => {
-		if (edge !== "top") return { duration: 0 };
-		const away = -node.offsetHeight;
+		if (!grows) return { duration: 0 };
+		const away = edge === "top" ? -node.offsetHeight : node.offsetHeight;
 		const putAway = intoTrigger(node, openerOf(node, trigger()));
 		if (direction === "out") {
 			onprogress?.(1, true);
