@@ -220,8 +220,8 @@ it.effect("a rolled-back hold leaves no current hold", () =>
 			// The body succeeds, then a later statement in its transaction fails.
 			const write: CommitAndSignal["write"] = (body, writeOptions) =>
 				commit.write(
-					(project, stamp) =>
-						body(project, stamp).pipe(
+					(project, stamp, overlay) =>
+						body(project, stamp, overlay).pipe(
 							Effect.tap(() => sql`SELECT missing FROM rolled_back`),
 						),
 					writeOptions,

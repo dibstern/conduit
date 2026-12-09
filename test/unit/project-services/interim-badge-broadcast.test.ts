@@ -6,7 +6,6 @@ import {
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { announceBackgroundWork } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { makeSessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { subscribeShell } from "../../../src/lib/domain/project-services/Services/shell-subscription.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
@@ -30,7 +29,11 @@ it("publishes task additions and removals from onChange without another event", 
 	);
 	const activity = await Effect.runPromise(makeSessionActivity);
 	const onChange = vi.fn((sessionId: string) => {
-		runtime.runFork(announceBackgroundWork(sessionId));
+		runtime.runFork(
+			Effect.flatMap(makeCommitAndSignal, (commit) =>
+				commit.write((_project, _stamp, overlay) => overlay([sessionId])),
+			),
+		);
 	});
 	const liveness = activity.background;
 	const runtime = ManagedRuntime.make(

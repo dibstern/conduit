@@ -744,7 +744,7 @@ export interface ReadQueryEffect {
 			/** Bound a family base to this member's view; ignored for windows. */
 			readonly viewed?: string;
 			readonly hintDismissals?: ReadonlyMap<string, number>;
-			/** In-memory liveness the row cannot carry; see announceBackgroundWork. */
+			/** In-memory liveness the row cannot carry; announced through the commit seam's overlay. */
 			readonly backgroundOf?: (
 				sessionId: string,
 			) => SessionBackground | undefined;

@@ -35,10 +35,7 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import {
-	announceBackgroundWork,
-	markSeen,
-} from "../../../src/lib/domain/project-services/Services/session-attention.js";
+import { markSeen } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import {
 	forkOpenCodeSession,
 	forkSession,
@@ -1602,7 +1599,9 @@ describe("subscribeShell", () => {
 								description: "Task",
 							})),
 						});
-						yield* announceBackgroundWork(SID);
+						yield* (yield* makeCommitAndSignal).write(
+							(_project, _stamp, overlay) => overlay([SID]),
+						);
 						yield* Effect.yieldNow;
 						const delta = yield* Queue.take(q).pipe(
 							Effect.timeout("2 seconds"),

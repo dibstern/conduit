@@ -12,6 +12,7 @@ import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../contracts/provider-instanc
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import { preWarmSession } from "../../../handlers/session-prewarm.js";
+import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { retireAsksOnProjectRemoval } from "../../../persistence/effect/retire-pending-prompts.js";
 import {
@@ -42,7 +43,6 @@ import {
 	StatusPollerTag,
 	TranslatorTag,
 } from "../../project-services/Services/services.js";
-import { announceBackgroundWork } from "../../project-services/Services/session-attention.js";
 import { SessionInboxTag } from "../../project-services/Services/session-inbox.js";
 import type { SessionManagerServiceTag } from "../../project-services/Services/session-manager-service.js";
 import { restoreSessionSettings } from "../../project-services/Services/session-model-settings.js";
@@ -93,8 +93,7 @@ export const startProject = (options: {
 		const orchestration = yield* getOrchestrationLayer;
 		// Callback work runs in the start's scope and ends with it.
 		const run = yield* FiberSet.runtime(yield* FiberSet.make())<
-			| SessionManagerServiceTag
-			| Effect.Services<ReturnType<typeof announceBackgroundWork>>
+			SessionManagerServiceTag | Effect.Services<typeof makeCommitAndSignal>
 		>();
 		const onBackgroundWorkChanged = (sessionId: string) => {
 			run(
@@ -115,7 +114,9 @@ export const startProject = (options: {
 									Effect.sync(() => activity.goals.drop(sessionId, id)),
 								),
 							);
-					yield* announceBackgroundWork(sessionId);
+					yield* (yield* makeCommitAndSignal).write(
+						(_project, _stamp, overlay) => overlay([sessionId]),
+					);
 					if (
 						config.requestWorktreeCleanup &&
 						activity.background.backgroundOf(sessionId) === undefined &&

@@ -438,8 +438,8 @@ describe("OrchestrationEngine durable controls", () => {
 						...options,
 						write: (body, settings) =>
 							options.write(
-								(project, stamp) =>
-									body(project, stamp).pipe(
+								(project, stamp, overlay) =>
+									body(project, stamp, overlay).pipe(
 										Effect.andThen(
 											Effect.fail(
 												new EventStoreError({

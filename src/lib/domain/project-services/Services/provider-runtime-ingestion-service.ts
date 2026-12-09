@@ -67,7 +67,6 @@ import type { UsageService } from "../../daemon/Services/usage.js";
 import { ContinuationLive, ContinuationTag } from "./continuation.js";
 import { InputDraftsLive, InputDraftsTag } from "./input-drafts.js";
 import type { PendingInteractionService } from "./pending-interaction-service.js";
-import { announceBackgroundWork } from "./session-attention.js";
 import { sessionPickEvents } from "./session-pick.js";
 
 /** Terminal notifications can update an existing session, but cannot create one. */
@@ -862,7 +861,7 @@ export const makeProviderRuntimeIngestionLive = (
 								);
 
 							// A compaction in progress, a retry and a goal phase live in memory,
-							// not the log (C1). Stamp their rows so the shell re-reads them.
+							// not the log (C1). Overlay their rows so the shell re-reads them.
 							const transientSessions = yield* guardCurrentWrite(
 								() =>
 									new Set([
@@ -871,13 +870,16 @@ export const makeProviderRuntimeIngestionLive = (
 										...(options.goals?.observe(domainEvents) ?? []),
 									]),
 							);
-							yield* Effect.forEach(
+							const transientIds =
 								transientSessions._tag === "Some"
-									? transientSessions.value
-									: [],
-								(id) => guardCurrentWrite(announceBackgroundWork(id)),
-								{ discard: true },
+									? [...transientSessions.value]
+									: [];
+							yield* guardCurrentWrite(
+								commitAndSignal.write((_project, _stamp, overlay) =>
+									overlay(transientIds),
+								),
 							).pipe(
+								Effect.when(Effect.succeed(transientIds.length > 0)),
 								Effect.provide(services),
 								Effect.catchCause((cause) =>
 									Effect.logWarning(

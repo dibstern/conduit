@@ -15,7 +15,6 @@ import {
 import { makeSessionRows } from "../../../src/lib/domain/daemon/Services/session-rows.js";
 import type { Envelope } from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { announceBackgroundWork } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { subscribeSessionFamily } from "../../../src/lib/domain/project-services/Services/session-family-subscription.js";
 import { makeSessionListOperations } from "../../../src/lib/domain/project-services/Services/session-manager-list.js";
@@ -313,7 +312,9 @@ describe("Session Rows read paths", () => {
 								message: "Retrying request",
 							}),
 						]);
-						yield* announceBackgroundWork(sessionId);
+						yield* commit.write((_project, _stamp, overlay) =>
+							overlay([sessionId]),
+						);
 						const operations = makeSessionListOperations({
 							stateRef: yield* Ref.make(emptySessionManagerState()),
 							readQuery,

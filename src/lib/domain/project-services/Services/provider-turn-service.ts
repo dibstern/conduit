@@ -23,6 +23,7 @@ import type {
 	ClaudeEventPersistEffectTag,
 	ClaudeEventPersistFailure,
 } from "../../../persistence/effect/claude-event-persist-effect.js";
+import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import type { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import type { ProviderStateEffectTag } from "../../../persistence/effect/provider-state-effect.js";
@@ -55,7 +56,6 @@ import {
 } from "./provider-turn-session.js";
 import type { ConfigTag } from "./services.js";
 import { LoggerTag, OrchestrationEngineTag } from "./services.js";
-import { announceBackgroundWork } from "./session-attention.js";
 import { SessionInboxTag } from "./session-inbox.js";
 import type { SessionManagerServiceTag } from "./session-manager-service.js";
 import {
@@ -298,8 +298,12 @@ const makeProviderTurnService = Effect.fnUntraced(function* (
 				const activity = Option.getOrUndefined(
 					yield* Effect.serviceOption(SessionActivityTag),
 				);
-				// The hold is in memory; only the stamp makes the project's row re-read it.
-				const announce = announceBackgroundWork(input.sessionId).pipe(
+				// The hold is in memory; the overlay makes the project's row re-read it.
+				const announce = Effect.flatMap(makeCommitAndSignal, (commit) =>
+					commit.write((_project, _stamp, overlay) =>
+						overlay([input.sessionId]),
+					),
+				).pipe(
 					Effect.catch((cause) =>
 						Effect.logWarning("Could not announce the held Stop", cause),
 					),

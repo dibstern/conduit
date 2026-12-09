@@ -4,6 +4,8 @@
 // F2 an archived session remains in the searching tab;
 // F3 cleanup removes a worktree without a Git refresh advance for its session;
 // F4 the browser's sidebar row or visible checkout notice misses workspaceMissing.
+// F5 compaction starts or clears without waking the listed row and browser sidebar;
+// F6 a compaction overlay changes the row's recency.
 //
 // pnpm build
 // pnpm exec playwright test --config test/e2e/playwright-replay.config.ts \
@@ -26,6 +28,7 @@ import { Socket } from "effect/socket";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { DaemonEventBusTag } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import type { ReplayHarness } from "../helpers/e2e-harness.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
@@ -519,6 +522,101 @@ worktreeTest(
 			writeFileSync(
 				path,
 				`${JSON.stringify({ sessionId, sweepAt, publication, sweeps, advances: log.advances, daemonSessionsChanged: log.daemonSessionsChanged, ...browser, snapshots }, null, 2)}\n`,
+			);
+			await testInfo.attach("sidebar-announce", {
+				path,
+				contentType: "application/json",
+			});
+			await log.stop();
+			await rpc.close();
+		}
+	},
+);
+
+test.extend({ claudeReplay: { turns: [] } })(
+	"compaction overlay shows, then clears",
+	async ({ page, appUrl, harness }, testInfo) => {
+		const sessionId = decodeURIComponent(harness.projectUrl.slice(3));
+		const log = await recordAnnouncements(harness);
+		const rpc = await connectRpc(harness);
+		const browser = observeSidebar(page, sessionId, log.time);
+		const snapshots: Awaited<ReturnType<typeof snapshot>>[] = [];
+		const detail = "Compacting sidebar overlay";
+		try {
+			await gotoApp(page, appUrl);
+			await expect(row(page, sessionId)).toBeVisible();
+			await expect.poll(() => browser.rows.length).toBeGreaterThan(0);
+			snapshots.push(
+				await snapshot(
+					page,
+					testInfo,
+					rpc,
+					sessionId,
+					"before-compaction",
+					browser,
+				),
+			);
+			const updatedAt = snapshots[0]?.row?.updatedAt;
+			expect(updatedAt).toBeDefined();
+			for (const state of ["started", "completed"] as const) {
+				const since = log.time();
+				await harness.project.run(
+					Effect.gen(function* () {
+						const ingestion = yield* ProviderRuntimeIngestionTag;
+						yield* ingestion.ingest({
+							eventId: `sidebar-compaction-${state}`,
+							providerId: "claude",
+							sessionId,
+							type: "session.compaction",
+							providerRefs: {},
+							rawSource: { kind: "sidebar-announce-e2e" },
+							createdAt: Date.now(),
+							data: { sessionId, state, detail },
+						});
+					}),
+				);
+				const compacting = state === "started" ? detail : undefined;
+				await expect
+					.poll(
+						async () =>
+							(await rpc.browse()).sessions.find(({ id }) => id === sessionId)
+								?.compacting,
+					)
+					.toBe(compacting);
+				await expect
+					.poll(() => browser.rows.at(-1)?.row["compacting"])
+					.toBe(compacting);
+				await expect(row(page, sessionId)).toBeVisible();
+				await expect
+					.poll(() =>
+						log.advances.some(
+							(advance) =>
+								advance.timeMs >= since &&
+								advance.collections.includes("sidebar") &&
+								advance.sessionIds.includes(sessionId),
+						),
+					)
+					.toBe(true);
+				snapshots.push(
+					await snapshot(
+						page,
+						testInfo,
+						rpc,
+						sessionId,
+						`compaction-${state}`,
+						browser,
+					),
+				);
+				if (state === "started") {
+					expect(snapshots.at(-1)?.row?.updatedAt).toBe(updatedAt);
+					expect(browser.rows.at(-1)?.row["updatedAt"]).toBe(updatedAt);
+				}
+			}
+		} finally {
+			const path = testInfo.outputPath("sidebar-announce.json");
+			writeFileSync(
+				path,
+				`${JSON.stringify({ sessionId, advances: log.advances, daemonSessionsChanged: log.daemonSessionsChanged, ...browser, snapshots }, null, 2)}\n`,
 			);
 			await testInfo.attach("sidebar-announce", {
 				path,

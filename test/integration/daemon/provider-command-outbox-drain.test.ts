@@ -1078,8 +1078,8 @@ describe("durable control outbox scheduling", () => {
 					(write: CommitAndSignal["write"]): CommitAndSignal["write"] =>
 					(body, options) =>
 						write(
-							(project, stamp) =>
-								body(project, stamp).pipe(
+							(project, stamp, overlay) =>
+								body(project, stamp, overlay).pipe(
 									Effect.tap((result) =>
 										result &&
 										typeof result === "object" &&

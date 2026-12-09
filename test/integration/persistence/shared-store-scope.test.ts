@@ -56,7 +56,6 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import { announceBackgroundWork } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
@@ -1270,8 +1269,9 @@ describe("shared-store project scope", () => {
 				const [old] = yield* sql<{
 					version: number;
 				}>`SELECT version FROM sessions WHERE id = ${id(A, "settings")}`;
-				yield* announceBackgroundWork(id(A, "settings"));
-				yield* announceBackgroundWork(id(B, "settings"));
+				yield* (yield* makeCommitAndSignal).write((_project, _stamp, overlay) =>
+					overlay([id(A, "settings"), id(B, "settings")]),
+				);
 				const [current] = yield* sql<{
 					version: number;
 				}>`SELECT version FROM sessions WHERE id = ${id(A, "settings")}`;

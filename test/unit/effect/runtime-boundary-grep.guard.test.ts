@@ -2999,7 +2999,7 @@ describe("Effect runtime boundary grep", () => {
 		// This captured context runs background session work; WebSocket programs
 		// must still enter through the Effect-owned callback wiring.
 		const backgroundRunner =
-			/const runFork = Effect\.runForkWith\(\s*yield\* Effect\.context<\s*\| SessionManagerServiceTag\s*\| Effect\.Services<ReturnType<typeof announceBackgroundWork>>\s*>\(\),\s*\);/.exec(
+			/const runFork = Effect\.runForkWith\(\s*yield\* Effect\.context<\s*\| SessionManagerServiceTag\s*\| Effect\.Services<typeof makeCommitAndSignal>\s*>\(\),\s*\);/.exec(
 				source,
 			);
 		const retiredBridgePatterns = [

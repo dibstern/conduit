@@ -596,11 +596,12 @@ as Latin-1.
 ## Sidebar Overlay
 
 **Sidebar Overlay** is sidebar state that is deliberately not a canonical
-event: background-work liveness, a dismissed Workspace Hint and Git status.
-The commit step finds sidebar changes by comparing rows, so it cannot see an
-overlay change. Overlays are announced through the commit module's one overlay
-operation, which bumps the row's version and wakes subscribers. No other code
-stamps a version or moves `session_sidebar` markers for an overlay.
+event: background-work liveness, held Stop, goal phase, compaction/retry status,
+a dismissed Workspace Hint and Git status. Change the in-memory fact first,
+then call the commit module's overlay operation so a reader woken by its advance
+reads the new fact. An overlay moves the row's version, never its recency;
+content changes move recency as today. No other code moves `session_sidebar`
+markers for an overlay.
 
 ## Turn log
 

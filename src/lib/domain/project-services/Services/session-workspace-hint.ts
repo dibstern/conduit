@@ -11,7 +11,6 @@ import {
 	EventStoreError,
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
-import { announceSidebar } from "../../../persistence/effect/sidebar-projection.js";
 import {
 	decodeStoredEventRow,
 	type StoredEventRow,
@@ -30,13 +29,17 @@ import { SessionEventBusTag } from "./session-event-bus.js";
 import { SessionWorkspaceTag } from "./session-workspace.js";
 import { SessionWorkspaceHintStateTag } from "./session-workspace-hint-state.js";
 
-/** Dismiss in memory, but stamp the normal row so every tab re-reads it. */
+/**
+ * Dismiss in memory, then announce so every tab re-reads it. A failed write leaves
+ * the dismissal in memory but unannounced and returns the error to the caller.
+ * Retrying is harmless and announces; other tabs catch up on the row's next change.
+ */
 export const dismissWorkspaceHint = (sessionId: string, path: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const commit = yield* makeCommitAndSignal;
 		const dismissals = yield* SessionWorkspaceHintStateTag;
-		yield* commit.write((_project, stamp) =>
+		yield* commit.write((_project, _stamp, overlay) =>
 			Effect.gen(function* () {
 				const [row] = yield* sql<{
 					path: string | null;
@@ -47,15 +50,7 @@ export const dismissWorkspaceHint = (sessionId: string, path: string) =>
 				// A stale browser action must not dismiss a different folder.
 				if (row?.path !== path || row.sequence === null) return;
 				dismissals.set(sessionId, row.sequence);
-				yield* stamp((version) =>
-					sql<{ id: string }>`
-							UPDATE sessions SET version = ${version}
-							WHERE id = ${sessionId} RETURNING id`.pipe(
-						Effect.map((rows) => rows.map(({ id }) => id)),
-						// Stored sidebar content stays durable, so force its range marker.
-						Effect.tap(() => announceSidebar(sessionId, version)),
-					),
-				);
+				yield* overlay([sessionId]);
 			}),
 		);
 	});

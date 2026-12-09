@@ -5,6 +5,8 @@
 // move a row's version only when what the sidebar shows has changed.
 //
 // Failure modes, written before the code:
+// F1 missed wake: an overlay changes what a reader would show but no advance wakes it
+// F3 recency: an overlay moves recency
 //  1. A child moves between parents: both the old and the new family change,
 //     and a root that gains a parent leaves the sidebar.
 //  2. A family member is deleted (the root's roll-up drops it), or the root
@@ -73,10 +75,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, ManagedRuntime, Tracer } from "effect";
+import { Effect, ManagedRuntime, Stream, Tracer } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import type {
 	CanonicalEvent,
 	EventPayloadMap,
@@ -84,10 +87,10 @@ import type {
 } from "../../../src/lib/contracts/stored-event.js";
 import type { SessionBackground } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import {
-	announceBackgroundWork,
 	markSeen,
 	markUnread,
 } from "../../../src/lib/domain/project-services/Services/session-attention.js";
+import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migrations.js";
@@ -201,6 +204,18 @@ const byId = (items: readonly Item[]) =>
  * computation after each one. Returns what the sidebar showed last.
  */
 const scenario = (store: Store) => {
+	const advances: ReadModelAdvance[] = [];
+	let overlaid = false;
+	// This persistence-only layer has no live bus. Record the seam's publications.
+	const bus = {
+		publish: () => Effect.void,
+		publishAdvance: (advance: ReadModelAdvance) =>
+			Effect.sync(() => {
+				advances.push(advance);
+			}),
+		subscribe: () => Effect.succeed(Stream.empty),
+		subscribeAdvances: () => Effect.succeed(Stream.empty),
+	};
 	let clock = Date.UTC(2026, 0, 1);
 	let messages = 0;
 	let approvals = 0;
@@ -264,13 +279,52 @@ const scenario = (store: Store) => {
 						stamp((version) =>
 							Effect.gen(function* () {
 								yield* sql`UPDATE sessions SET parent_id = ${parent}, forked_from = NULL, version = ${version} WHERE id = ${id}`;
-								yield* refreshSidebar(yield* rerootSession(id), version);
-								return [id];
+								return yield* rerootSession(id, version);
 							}),
 						),
 					{ publish: false },
 				)
 				.pipe(Effect.ensuring(Effect.orDie(sql`PRAGMA foreign_keys = ON`)));
+		});
+
+	const overlay = (id: string) =>
+		Effect.gen(function* () {
+			overlaid = true;
+			const query = yield* ReadQueryEffectTag;
+			const scope = { projectIds: ["test-project"] } as const;
+			const options = { backgroundOf, activityOf };
+			const before = yield* query.readSessionList(scope, options);
+			const start = advances.length;
+			const commit = yield* makeCommitAndSignal;
+			yield* commit.write((_project, _stamp, overlay) => overlay([id]));
+			const after = yield* query.readSessionList(scope, options);
+			const delta = yield* query.readSessionList(scope, {
+				...options,
+				after: before.version,
+			});
+			for (const now of after.rows) {
+				const old = before.rows.find(({ item }) => item.id === now.item.id);
+				if (!old) continue;
+				expect(now.item.updatedAt, "F3 overlay preserves recency").toBe(
+					old.item.updatedAt,
+				);
+				if (old.version === now.version) continue;
+				expect(
+					advances
+						.slice(start)
+						.some(
+							(advance) =>
+								advance.version >= now.version &&
+								advance.sessionIds.includes(id) &&
+								advance.collections.includes("sidebar"),
+						),
+					"F1 overlay wakes its reader",
+				).toBe(true);
+				expect(
+					delta.rows.map(({ item }) => item.id),
+					"F1 ranged read includes the overlay",
+				).toContain(now.item.id);
+			}
 		});
 
 	// Parents can form cycles, so this collects instead of recursing.
@@ -392,7 +446,7 @@ const scenario = (store: Store) => {
 						// The ledger's hand-over announces a Run that starts or ends.
 						wasRunning === running.has(command.id)
 							? Effect.void
-							: announceBackgroundWork(command.id),
+							: overlay(command.id),
 					),
 				);
 			}
@@ -513,7 +567,7 @@ const scenario = (store: Store) => {
 							},
 						],
 					});
-				return run(announceBackgroundWork(command.id));
+				return run(overlay(command.id));
 		}
 	};
 
@@ -634,7 +688,25 @@ const scenario = (store: Store) => {
 						JSON.stringify(byId([now.item])) || before.stored !== now.stored;
 				if (changed) {
 					expect(now.version, `${id} changed`).toBeGreaterThan(before.version);
-					expect(now.updatedAt).toBe(oracleUpdatedAt.get(id));
+					// F3: only an overlay keeps recency; a family change moves it
+					// even when the root's own stored row is unchanged.
+					expect(now.updatedAt).toBe(
+						overlaid && before.stored === now.stored
+							? before.updatedAt
+							: oracleUpdatedAt.get(id),
+					);
+					if (overlaid && command && "id" in command) {
+						expect(
+							advances.some(
+								(advance) =>
+									advance.version >= now.version &&
+									advance.sessionIds.includes(command.id) &&
+									advance.collections.includes("sidebar"),
+							),
+							"F1 changed overlay wakes its reader",
+						).toBe(true);
+						expect(delta.rows.map(({ item }) => item.id)).toContain(id);
+					}
 				} else if (command !== undefined && QUIET.has(command.kind)) {
 					expect(now.version, `${id} unchanged`).toBe(before.version);
 					expect(now.updatedAt).toBe(before.updatedAt);
@@ -687,11 +759,13 @@ const scenario = (store: Store) => {
 	const apply = (command: Command) =>
 		store.runPromise(
 			Effect.gen(function* () {
+				advances.length = 0;
+				overlaid = false;
 				const step = plan(command);
 				if (step === undefined) return shown;
 				yield* step;
 				return yield* check(command);
-			}),
+			}).pipe(Effect.provideService(SessionEventBusTag, bus)),
 		);
 
 	/** Replay every event from scratch, as a rebuild after a restart. */
@@ -880,6 +954,24 @@ describe("sidebar table against the full computation", () => {
 			{ numRuns: 60 },
 		);
 	}, 120_000);
+
+	it("moves recency when a running session joins a family", async () => {
+		// A shrunk property counterexample: the root's stored row is unchanged,
+		// but its family gained a running child, which is a content change.
+		await run(
+			[
+				root("e"),
+				{ kind: "turn", id: "e", error: false },
+				root("a"),
+				{ kind: "status", id: "a", status: "retry" },
+				{ kind: "chunk", id: "a" },
+				{ kind: "orphan", id: "a", parent: "a" },
+				{ kind: "turn", id: "a", error: false },
+				child("a", "e"),
+			],
+			{ backfill: true, rebuild: true },
+		);
+	});
 
 	it("tells a resuming device of deleted children, and of a re-created session that is not a root", async () => {
 		// The last check resumes the first device, which held d, and a middle

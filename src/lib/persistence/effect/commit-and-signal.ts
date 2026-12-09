@@ -42,7 +42,7 @@ import { mergeTouches } from "./projectors-effect.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
 import { readSessionWorktreeOwnershipSnapshot } from "./session-worktree-ownership.js";
-import { refreshSidebar } from "./sidebar-projection.js";
+import { overlaySidebar, refreshSidebar } from "./sidebar-projection.js";
 
 export type CommitAndSignalFailure =
 	| EventStoreError
@@ -167,6 +167,16 @@ export type CommitAndSignalStamp = <E, R>(
 	apply: (version: number) => Effect.Effect<readonly string[], E, R>,
 ) => Effect.Effect<readonly string[], E | SqlError, R>;
 
+/**
+ * Announce a Sidebar Overlay without moving recency. Change the in-memory fact
+ * first, then call overlay, so a reader woken by the advance reads the new fact.
+ * Missing or repeated ids are harmless; returns only the sessions still owned
+ * by this write's project, or any project for an unbound write.
+ */
+export type CommitAndSignalOverlay = (
+	sessionIds: readonly string[],
+) => Effect.Effect<readonly string[], SqlError>;
+
 export interface CommitAndSignal {
 	(
 		events: readonly CanonicalEvent[],
@@ -191,6 +201,7 @@ export interface CommitAndSignal {
 		body: (
 			project: CommitAndSignalProject,
 			stamp: CommitAndSignalStamp,
+			overlay: CommitAndSignalOverlay,
 		) => Effect.Effect<A, E, R>,
 		options?: CommitAndSignalOptions,
 	) => Effect.Effect<A, E | CommitAndSignalFailure, R>;
@@ -296,6 +307,51 @@ export const appendUnprojected = (
 
 const scheduledFlushes = new WeakSet<SqlClient.SqlClient>();
 
+const makeStamp =
+	(
+		sql: SqlClient.SqlClient,
+		nextVersion: Effect.Effect<number, SqlError>,
+		requireSeamTransaction: Effect.Effect<void>,
+		sessions: string[],
+		advances: ReadModelAdvance[],
+		collections: ReadModelAdvance["collections"],
+	): CommitAndSignalStamp =>
+	(apply) =>
+		Effect.gen(function* () {
+			yield* requireSeamTransaction;
+			// Direct writes and projections share the transaction's version counter.
+			const version = yield* nextVersion;
+			const sessionIds = yield* apply(version);
+			sessions.push(...sessionIds);
+			// No rows, no announcement.
+			if (sessionIds.length > 0) {
+				const owners = yield* sql<{ project_id: string }>`
+				SELECT DISTINCT project_id FROM sessions WHERE id IN ${sql.in(sessionIds)}`;
+				advances.push({
+					version,
+					projectIds: owners.map((row) => row.project_id),
+					sessionIds: [...sessionIds],
+					removedSessionIds: [],
+					collections,
+				});
+			}
+			return sessionIds;
+		});
+
+const makeOverlay =
+	(
+		sql: SqlClient.SqlClient,
+		stamp: CommitAndSignalStamp,
+		projectId: string | undefined,
+	): CommitAndSignalOverlay =>
+	(sessionIds) =>
+		stamp((version) =>
+			sql<{ id: string }>`UPDATE sessions SET version = ${version}
+			WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sessionIds)}))
+			${projectId === undefined ? sql.literal("") : sql`AND project_id = ${projectId}`}
+			RETURNING id`.pipe(Effect.map((rows) => rows.map(({ id }) => id))),
+		);
+
 /** Coalesce standalone maintenance, independent of the caller's transaction and grant. */
 export const schedulePendingWriteFlush = (sql: SqlClient.SqlClient) =>
 	Effect.gen(function* () {
@@ -335,6 +391,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 		body: (
 			project: CommitAndSignalProject,
 			stamp: CommitAndSignalStamp,
+			overlay: CommitAndSignalOverlay,
 		) => Effect.Effect<A, E, R>,
 		options: CommitAndSignalOptions = {},
 	): Effect.Effect<A, E | CommitAndSignalFailure, R> =>
@@ -367,6 +424,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 				// Sessions direct stamps wrote, whose families are refreshed once,
 				// before COMMIT, however many stamps the body makes.
 				const stampedSessions: string[] = [];
+				const overlaidSessions: string[] = [];
 
 				const result = yield* withCommitPermit(
 					Effect.gen(function* () {
@@ -493,36 +551,29 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 										advances.push(advance);
 									});
 
-								const stamp: CommitAndSignalStamp = (apply) =>
-									Effect.gen(function* () {
-										yield* requireSeamTransaction;
-										// Same counter as projection, taken in the same transaction:
-										// the version a direct write stamps has to be comparable with
-										// the ones the log produces, or "have I already seen this?"
-										// stops meaning anything.
-										const version = yield* projectionRunner.nextVersion.pipe(
-											Effect.provideService(SqlClient.SqlClient, sql),
-										);
-										const sessionIds = yield* apply(version);
-										stampedSessions.push(...sessionIds);
-										// No rows, no announcement. An advance naming a row that was
-										// not touched sends every subscriber to re-query it for
-										// nothing; worse, it claims a version for rows that did not
-										// move.
-										if (sessionIds.length > 0) {
-											const owners = yield* sql<{
-												project_id: string;
-											}>`SELECT DISTINCT project_id FROM sessions WHERE id IN ${sql.in(sessionIds)}`;
-											advances.push({
-												version,
-												projectIds: owners.map((row) => row.project_id),
-												sessionIds: [...sessionIds],
-												removedSessionIds: [],
-												collections: ["sessions", "sidebar"],
-											});
-										}
-										return sessionIds;
-									});
+								const nextVersion = projectionRunner.nextVersion.pipe(
+									Effect.provideService(SqlClient.SqlClient, sql),
+								);
+								const stamp = makeStamp(
+									sql,
+									nextVersion,
+									requireSeamTransaction,
+									stampedSessions,
+									advances,
+									["sessions", "sidebar"],
+								);
+								const overlay = makeOverlay(
+									sql,
+									makeStamp(
+										sql,
+										nextVersion,
+										requireSeamTransaction,
+										overlaidSessions,
+										advances,
+										["sessions"],
+									),
+									eventStore.projectId,
+								);
 
 								// Replay announces nothing, so this commit announces what the
 								// recovery above folded (6.5; A.21 N13). Contract silent on how.
@@ -533,16 +584,32 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 											Effect.map((rows) => rows.map(({ id }) => id)),
 										),
 									);
-								const result = yield* body(project, stamp);
+								const result = yield* body(project, stamp, overlay);
 								// A direct write to a session row can change what its
 								// family shows in the sidebar, as a projected one can. At
 								// the highest version this commit took, so the row never
 								// lands below one the advance announces.
+								const version = Math.max(
+									0,
+									...advances.map((advance) => advance.version),
+								);
 								yield* refreshSidebar(
 									stampedSessions,
-									Math.max(0, ...advances.map((advance) => advance.version)),
+									version,
 									projects ? yield* Ref.get(projects) : undefined,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+								if (
+									yield* overlaySidebar(overlaidSessions, version).pipe(
+										Effect.provideService(SqlClient.SqlClient, sql),
+									)
+								)
+									advances.push({
+										version,
+										projectIds: [],
+										sessionIds: [],
+										removedSessionIds: [],
+										collections: ["sidebar"],
+									});
 								yield* options.beforeCommit ?? Effect.void;
 								// Returning an unplaced failed steer belongs to its durable
 								// terminal fact unless its caller owns independent publication.

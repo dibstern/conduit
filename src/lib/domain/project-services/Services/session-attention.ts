@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
-import { announceSidebar } from "../../../persistence/effect/sidebar-projection.js";
 
 /**
  * The only writer of `sessions.seen_version` (ADR-0004, Scope). Read state is a
@@ -55,33 +54,6 @@ export const markSeen = (sessionId: string, upTo: number) =>
 		"MAX(COALESCE(seen_version, -1), MIN(?, COALESCE(last_turn_end_version, -1)))",
 		[upTo],
 	);
-
-/**
- * Background work (a backgrounded shell, a detached agent) outlives the turn
- * that started it, and its liveness lives in memory, not in the row. Nothing
- * else moves the row when it starts or stops, so stamp it: the advance is what
- * makes a subscriber re-read the session and its `working` attention.
- */
-export const announceBackgroundWork = (sessionId: string) =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const { projectId } = yield* EventStoreEffectTag;
-		const commitAndSignal = yield* makeCommitAndSignal;
-		yield* commitAndSignal.write((_project, stamp) =>
-			stamp((version) =>
-				sql<{ id: string }>`
-					UPDATE sessions SET version = ${version}
-					WHERE id = ${sessionId} AND project_id = ${projectId}
-					RETURNING id`.pipe(
-					Effect.map((rows) => rows.map((row) => row.id)),
-					// Its family's sidebar row cannot see the change either.
-					Effect.tap((ids) =>
-						ids.length > 0 ? announceSidebar(sessionId, version) : Effect.void,
-					),
-				),
-			),
-		);
-	});
 
 /** Seen up to just before the latest turn end, so that turn end is unread. */
 export const markUnread = (sessionId: string) =>

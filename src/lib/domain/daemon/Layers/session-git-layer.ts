@@ -673,54 +673,57 @@ export const makeSessionGit = Effect.gen(function* () {
 						)
 							return;
 						let version = 0;
-						const ids = yield* commit.write((_project, stamp) =>
+						const ids = yield* commit.write((_project, stamp, overlay) =>
 							directories.get(entry.directory) !== entry ||
 							entry.abort.signal.aborted
 								? Effect.succeed(undefined)
-								: stamp((nextVersion) =>
-										Effect.gen(function* () {
-											version = nextVersion;
-											yield* sql`INSERT INTO session_git_published (directory, git, workspace_missing, version) VALUES (${entry.directory}, ${git === undefined ? null : JSON.stringify(git)}, ${workspaceMissing === undefined ? null : JSON.stringify(workspaceMissing)}, ${version}) ON CONFLICT (directory) DO UPDATE SET git = excluded.git, workspace_missing = excluded.workspace_missing, version = excluded.version`;
-											const aliases = legacyAliases.get(entry.directory);
-											if (aliases?.length)
-												yield* sql`DELETE FROM session_git_published WHERE directory IN ${sql.in(aliases)}`;
-											const projects = yield* Ref.get(registry);
-											const projectIds = [...HashMap.keys(projects)];
-											if (projectIds.length === 0) return [];
-											const rows = yield* sql<{
-												id: string;
-												project_id: string;
-												workspace: string | null;
-											}>`SELECT id, project_id, workspace FROM sessions WHERE project_id IN ${sql.in(projectIds)}`;
-											const affected: string[] = [];
-											for (const row of rows) {
-												const project = HashMap.get(projects, row.project_id);
-												if (Option.isNone(project)) continue;
-												const workspace =
-													row.workspace === null
-														? null
-														: Option.getOrNull(decodeWorkspace(row.workspace));
-												if (
-													sessionFolders(
-														project.value.project.folders,
-														workspace,
-													).directories.some(
-														(directory) =>
-															workspaceDirectory(directory, workspace) ===
-															entry.directory,
-													)
+								: Effect.gen(function* () {
+										yield* stamp((nextVersion) =>
+											Effect.gen(function* () {
+												version = nextVersion;
+												yield* sql`INSERT INTO session_git_published (directory, git, workspace_missing, version) VALUES (${entry.directory}, ${git === undefined ? null : JSON.stringify(git)}, ${workspaceMissing === undefined ? null : JSON.stringify(workspaceMissing)}, ${version}) ON CONFLICT (directory) DO UPDATE SET git = excluded.git, workspace_missing = excluded.workspace_missing, version = excluded.version`;
+												const aliases = legacyAliases.get(entry.directory);
+												if (aliases?.length)
+													yield* sql`DELETE FROM session_git_published WHERE directory IN ${sql.in(aliases)}`;
+												return [];
+											}),
+										);
+										const projects = yield* Ref.get(registry);
+										const projectIds = [...HashMap.keys(projects)];
+										const rows = yield* sql<{
+											id: string;
+											project_id: string;
+											workspace: string | null;
+										}>`SELECT id, project_id, workspace FROM sessions WHERE ${sql.in("project_id", projectIds)}`;
+										const affected: string[] = [];
+										for (const row of rows) {
+											const project = HashMap.get(projects, row.project_id);
+											if (Option.isNone(project)) continue;
+											const workspace =
+												row.workspace === null
+													? null
+													: Option.getOrNull(decodeWorkspace(row.workspace));
+											if (
+												sessionFolders(
+													project.value.project.folders,
+													workspace,
+												).directories.some(
+													(directory) =>
+														workspaceDirectory(directory, workspace) ===
+														entry.directory,
 												)
-													affected.push(row.id);
-											}
-											if (affected.length === 0) return [];
-											yield* sql`UPDATE sessions SET version = ${version} WHERE id IN ${sql.in(affected)}`;
-											// Git is decorated after reading the stored sidebar row, so its
-											// content comparator cannot see this change. Stamp its family
-											// explicitly, in this transaction, without moving recency.
-											yield* sql`UPDATE session_sidebar SET version = ${version}, row = json_set(row, '$.version', ${version}) WHERE session_id IN (SELECT root_id FROM sessions WHERE id IN ${sql.in(affected)})`;
-											return affected;
-										}),
-									),
+											)
+												affected.push(row.id);
+										}
+										const ids = yield* overlay(affected);
+										// Overlay took the write's highest version; publish Git at it too.
+										const [published] = yield* sql<{ version: number }>`
+											UPDATE session_git_published
+											SET version = (SELECT value FROM read_model_counter WHERE id = 1)
+											WHERE directory = ${entry.directory} RETURNING version`;
+										version = published?.version ?? version;
+										return ids;
+									}),
 						);
 						if (
 							ids === undefined ||
