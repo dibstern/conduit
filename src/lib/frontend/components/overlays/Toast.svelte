@@ -24,6 +24,7 @@
 	import type { Toast, ToastAction } from "../../types.js";
 	import { belowHeader } from "../../actions/drag-to-dismiss.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
+	import { isDuo } from "../../utils/duo-pose.js";
 	import { dismissToast, uiState } from "../../stores/ui.svelte.js";
 	import Icon from "../ui/Icon.svelte";
 	import Button from "../ui/Button.svelte";
@@ -39,7 +40,8 @@
 
 	const SWIPE_DISMISS_PX = 48;
 
-	const duo = $derived(sessionViewState.pose.startsWith("duo-"));
+	// Every strip pose, and the 27.2 poses whose Duo header carries the chip row.
+	const duo = $derived(sessionViewState.pose.startsWith("duo-") || isDuo(sessionViewState.pose));
 
 	function drop(_node: Element, { y, scale, duration }: { y: number; scale: number; duration: number }) {
 		const still = prefersReducedMotion.current;

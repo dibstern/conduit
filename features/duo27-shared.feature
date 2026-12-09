@@ -29,6 +29,20 @@ Scenario Outline: A <pose> shows the Duo header and chip row, and no strip rail
   | folded landscape  | duo27-folded-landscape  | duo27-fl-header   | 98        |
   | unfolded portrait | duo27-unfolded-portrait | duo27-up-header   | 98        |
 
+Scenario Outline: A toast in a <pose> lands under the chip row, not over it
+  When the viewport is a duo <pose> on iOS 27.2
+  And goal details are available for a working goal
+  And the session has 4 live background tasks
+  Then the chip row reads Pursuing 3 checks, 4 tasks across y 58 to 102
+  When Usage footer session 2 starts asking for approval
+  Then 1 toasts stack 8 pixels under the header, newest on top, at most 400 pixels wide and centred between x 0 and x <width>
+
+  Examples:
+  | pose              | width |
+  | folded portrait   | 382   |
+  | folded landscape  | 594   |
+  | unfolded portrait | 669   |
+
 Scenario: Unfolded landscape is the wide desktop layout, with no strip rail
   When the viewport is a duo unfolded landscape on iOS 27.2
   Then the layout pose is duo27-unfolded-landscape
