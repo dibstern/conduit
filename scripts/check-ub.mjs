@@ -107,6 +107,48 @@ const touched = init
 		];
 const files = [...new Set(touched)].filter(scorable).sort();
 
+// old path -> new path for each file git sees as renamed since the merge-base.
+const renames = new Map(
+	lines(git("diff", "--name-status", "-M", base))
+		.filter((line) => line.startsWith("R"))
+		.map((line) => line.split("\t").slice(1)),
+);
+// crapper's namespace for a file: its path under src, without the extension.
+const namespace = (file) =>
+	file
+		.replace(/^src\//, "")
+		.replace(/\.[^.]+$/, "")
+		.replaceAll("/", ".");
+/** A baseline with renamed files' entries keyed by their new paths. */
+const carry = ({ crap, dry }) => ({
+	crap: Object.fromEntries(
+		Object.entries(crap).map(([file, allowed]) => {
+			const to = renames.get(file);
+			if (!to) return [file, allowed];
+			const [from, into] = [`${namespace(file)}.`, `${namespace(to)}.`];
+			return [
+				to,
+				Object.fromEntries(
+					Object.entries(allowed).map(([key, cc]) => [
+						key.startsWith(from) ? into + key.slice(from.length) : key,
+						cc,
+					]),
+				),
+			];
+		}),
+	),
+	dry: Object.fromEntries(
+		Object.entries(dry).map(([key, count]) => [
+			key
+				.split(" <-> ")
+				.map((file) => renames.get(file) ?? file)
+				.sort()
+				.join(" <-> "),
+			count,
+		]),
+	),
+});
+
 // Dryer compares whole trees only: scoped to the changed files it would miss a
 // copy of a helper that already lives elsewhere. It is the slow part (~2.5 min),
 // so it runs while the tests do.
@@ -248,7 +290,8 @@ if (init) {
 	// unchanged, and the grow guard still holds it to the merge-base.
 }
 
-const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
+const stored = JSON.parse(readFileSync(BASELINE, "utf8"));
+const baseline = carry(stored);
 const shrunk = { crap: {}, dry: duplicates ? {} : baseline.dry };
 
 for (const [file, allowed] of Object.entries(baseline.crap)) {
@@ -294,26 +337,28 @@ if (duplicates) {
 	}
 }
 
-// shrunk walks the baseline in its stored order, so equal text means nothing shrank.
-if (JSON.stringify(shrunk) !== JSON.stringify(baseline)) {
+// shrunk walks the baseline in its stored order, so equal text means nothing
+// shrank and no renamed file needs its entries re-keyed.
+if (JSON.stringify(shrunk) !== JSON.stringify(stored)) {
 	if (update) {
 		writeBaseline(shrunk);
 		console.log(`Shrank ${BASELINE}. Commit it.`);
 	} else {
 		failures.push(
-			`baseline: entries now pass. Run \`pnpm check:ub --update\` and commit ${BASELINE}.`,
+			`baseline: entries now pass or moved with a renamed file. Run \`pnpm check:ub --update\` and commit ${BASELINE}.`,
 		);
 	}
 }
 
 // Only ever shrink: an entry the merge-base did not allow is a new offender
-// written into the list by hand or by --init.
-const current = JSON.parse(readFileSync(BASELINE, "utf8"));
+// written into the list by hand or by --init. Both sides carry renames, so a
+// moved file's entries are the same entries.
+const current = carry(JSON.parse(readFileSync(BASELINE, "utf8")));
 const baseText = spawnSync("git", ["show", `${base}:${BASELINE}`], {
 	encoding: "utf8",
 });
 if (baseText.status === 0) {
-	const previous = JSON.parse(baseText.stdout);
+	const previous = carry(JSON.parse(baseText.stdout));
 	for (const [file, allowed] of Object.entries(current.crap)) {
 		for (const [key, cc] of Object.entries(allowed)) {
 			const was = previous.crap[file]?.[key];

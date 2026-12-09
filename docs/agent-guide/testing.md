@@ -37,11 +37,13 @@ The list only shrinks:
   `pnpm check:ub --update` drops it. Commit the smaller file.
 - Any entry the merge-base did not have fails the check, so neither a hand
   edit nor `--init` can grow it.
+- A file git sees as renamed since the merge-base keeps its entries under the
+  new path. The check fails until `--update` re-keys them. A move that also
+  rewrites most of the file reads as a delete and an add, and its functions
+  count as new.
 
 Gotchas:
 
-- Moving or renaming a file re-keys its entries, so its listed functions fail
-  as new until they are fixed.
 - Neither tool reads `.svelte` files; logic in `<script>` blocks goes unscored.
 - When no `src` path changed, the run skips the ~2.5 minute whole-tree dryer
   scan.
