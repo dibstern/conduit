@@ -214,9 +214,9 @@ function taskPauseClock(
 	patch: TaskPatch,
 	now: number,
 	ended: boolean,
-	{ pausedAt = null, pausedMs: knownPausedMs = 0 }: Partial<PauseClock> = {},
+	{ pausedAt = null, pausedMs: knownPausedMs }: Partial<PauseClock> = {},
 ): PauseClock {
-	const pausedMs = patch.total_paused_ms ?? knownPausedMs;
+	const pausedMs = patch.total_paused_ms ?? knownPausedMs ?? 0;
 	if (patch.status === "paused") return { pausedAt: pausedAt ?? now, pausedMs };
 	if (!ended && patch.status !== "running") return { pausedAt, pausedMs };
 	return {
@@ -382,6 +382,23 @@ function tokenCounts(usage: unknown): TokenCounts {
 		...(typeof output === "number" ? { output } : {}),
 		...(typeof cacheRead === "number" && cacheRead > 0 ? { cacheRead } : {}),
 		...(typeof cacheWrite === "number" && cacheWrite > 0 ? { cacheWrite } : {}),
+	};
+}
+
+/** A result's usage totals; cache counts only when non-zero. */
+function resultTokenCounts(usage: SDKResultSuccess["usage"] | undefined) {
+	if (!usage) return {};
+	const {
+		input_tokens: input,
+		output_tokens: output,
+		cache_read_input_tokens: cacheRead,
+		cache_creation_input_tokens: cacheWrite,
+	} = usage;
+	return {
+		...(input != null ? { input } : {}),
+		...(output != null ? { output } : {}),
+		...((cacheRead ?? 0) > 0 ? { cacheRead } : {}),
+		...((cacheWrite ?? 0) > 0 ? { cacheWrite } : {}),
 	};
 }
 
@@ -1381,7 +1398,9 @@ export class ClaudeEventTranslator {
 				yield* this.completeTaskTool(
 					ctx,
 					message.tool_use_id,
-					message.summary || "Task completed",
+					typeof message.summary === "string" && message.summary
+						? message.summary
+						: "Task completed",
 				);
 			}
 		});
@@ -1907,18 +1926,20 @@ export class ClaudeEventTranslator {
 		});
 	}
 
-	/** Capture a main-chain request's usage and the model that served it. */
+	/** Report the model that served a main-chain request, then capture its usage. */
 	private observeMainRequest(
 		ctx: ClaudeSessionContext,
 		message: SDKAssistantMessage,
 	): Effect.Effect<void, EventSinkError> {
-		const usage = (message.message as { usage?: unknown }).usage;
-		if (
-			isRecord(usage) &&
-			USAGE_TOKEN_FIELDS.some((field) => typeof usage[field] === "number")
-		)
-			this.lastMainRequestUsage = tokenCounts(usage);
-		return this.reportServingModel(ctx, message.message.model);
+		return Effect.gen({ self: this }, function* () {
+			yield* this.reportServingModel(ctx, message.message.model);
+			const usage = (message.message as { usage?: unknown }).usage;
+			if (
+				isRecord(usage) &&
+				USAGE_TOKEN_FIELDS.some((field) => typeof usage[field] === "number")
+			)
+				this.lastMainRequestUsage = tokenCounts(usage);
+		});
 	}
 
 	// `init` only arrives at query creation, so after a mid-session setModel
@@ -1942,13 +1963,11 @@ export class ClaudeEventTranslator {
 		ctx.reportedApiModelId = servedBy;
 		return this.push(
 			ctx,
-			makeProviderRuntimeEvent("turn.model_resolved", ctx.sessionId, {
-				...(ctx.currentModel ? { requestedModel: ctx.currentModel } : {}),
-				...(ctx.expectedApiModelId
-					? { expectedModel: ctx.expectedApiModelId }
-					: {}),
-				actualModel: servedBy,
-			}),
+			makeProviderRuntimeEvent(
+				"turn.model_resolved",
+				ctx.sessionId,
+				modelEvidence(ctx, servedBy),
+			),
 		);
 	}
 
@@ -1988,6 +2007,11 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			const resultContent = toolResultText(tool.toolName, block.content);
 			const path = this.workspaceMove(ctx, message, block, tool, single);
+			const fileChanges = completedFileChanges(
+				tool,
+				block.is_error,
+				single ? message.tool_use_result : undefined,
+			);
 			if (resultContent.length > 0) {
 				yield* this.push(
 					ctx,
@@ -2005,11 +2029,7 @@ export class ClaudeEventTranslator {
 					result: resultContent || null,
 					duration: 0,
 					...(block.is_error ? {} : pageToolRefs(tool.toolName, resultContent)),
-					...completedFileChanges(
-						tool,
-						block.is_error,
-						single ? message.tool_use_result : undefined,
-					),
+					...fileChanges,
 					...(path !== undefined
 						? {
 								metadata: {
@@ -2157,7 +2177,7 @@ export class ClaudeEventTranslator {
 					providerSessionId: result.session_id,
 					...(contextTokens !== undefined ? { contextTokens } : {}),
 					tokens: {
-						...tokenCounts(result.usage),
+						...resultTokenCounts(result.usage),
 						...(window ? { contextWindow: window } : {}),
 					},
 					duration: result.duration_ms,
@@ -2181,7 +2201,11 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			const text = result.result;
-			if (!text || ctx.lastAssistantUuid || this.currentAssistantMessageId)
+			if (
+				!(text && text.length > 0) ||
+				ctx.lastAssistantUuid ||
+				this.currentAssistantMessageId
+			)
 				return;
 			const resultUuid =
 				result.uuid ?? `claude-result-${ctx.sessionId}-${Date.now()}`;

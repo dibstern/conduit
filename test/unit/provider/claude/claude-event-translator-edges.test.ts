@@ -675,11 +675,12 @@ describe("ClaudeEventTranslator edges", () => {
 				usage: {},
 			}),
 		);
-		expect(dataOf("tool.running")).toEqual([
+		expect(dataOf("tool.running")).toStrictEqual([
 			{
 				messageId: "",
 				partId: "tu-x",
 				metadata: {
+					providerTaskId: undefined,
 					status: "running",
 					description: "d",
 					currentStep: "d",
