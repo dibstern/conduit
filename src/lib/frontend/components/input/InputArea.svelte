@@ -43,7 +43,7 @@
 	import PastePreview from "../chat/PastePreview.svelte";
 	import PendingInputTray from "./PendingInputTray.svelte";
 	import { openSideThreads } from "../session/side-threads.svelte.js";
-	import { currentChat, getSessionPhase, isProcessing, registerInputDraft } from "../../stores/chat.svelte.js";
+	import { currentChat, failedLaunches, getSessionPhase, isProcessing, registerInputDraft } from "../../stores/chat.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { approvals } from "../../stores/composer-settings.svelte.js";
@@ -625,6 +625,8 @@
 			cursorPos = referenceEditor.selection().start;
 		}
 		composerDraft.edited();
+		// Editing a draft whose worktree failed starts it over, so its failed rail goes.
+		if (sessionState.currentId === null) failedLaunches.delete(draftId);
 		void tick().then(revealCaret);
 		steerRefusal = null;
 		dismissedRefusal = turnControl.refusal;

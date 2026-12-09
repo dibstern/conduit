@@ -14,6 +14,7 @@
 	import {
 		consumeScrollRequest,
 		localSendsIn,
+		failedLaunchIn,
 		getSessionPhase,
 		isLlmActive,
 		isProcessing,
@@ -315,6 +316,8 @@
 	// answers. That needs the session's start loaded, so its first turn is the launch.
 	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore ? activeSession?.launch : undefined);
 	const launchSend = $derived(localSends.find((send) => send.worktreeLaunch));
+	// A draft whose worktree could not be made keeps its rail, failed, until the next edit or send.
+	const failedLaunch = $derived(primary && view.window.kind === "latest" ? failedLaunchIn(sessionState.currentId) : undefined);
 	// The rail shows the setup script, so its notice leaves the transcript once the rail has a message to sit under.
 	const setupNotice = $derived(
 		launch && (launchSend || chat.messages.some((message) => message.type === "user"))
@@ -324,9 +327,9 @@
 	const turns = $derived(projectTurns(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages, windowProcessing));
 	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
 	const launchState = $derived.by(() => {
-		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt;
-		if (startedAt === undefined || (!launchTurn && !launchSend)) return undefined;
-		const driver = getInstanceById(launchSend?.worktreeLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver;
+		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt ?? failedLaunch?.startedAt;
+		if (startedAt === undefined || (!launchTurn && !launchSend && !failedLaunch)) return undefined;
+		const driver = getInstanceById(launchSend?.worktreeLaunch?.accountId ?? failedLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver;
 		return launchRail({
 			startedAt,
 			readyAt: launch?.readyAt,
@@ -334,6 +337,7 @@
 			agent: driver === "opencode" ? "OpenCode" : "Claude",
 			setup: setupNotice,
 			turn: launchTurn,
+			failed: failedLaunch ? { at: failedLaunch.endedAt, error: failedLaunch.error } : undefined,
 		});
 	});
 	// Where the conversation branched, by the message each fork starts at (82tn.51); refetched when
@@ -767,6 +771,9 @@
 			<LaunchRail rail={launchState} />
 		{/if}
 	{/each}
+	{#if failedLaunch && launchState}
+		<LaunchRail rail={launchState} />
+	{/if}
 	{#if !launchState && (localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0))}
 		<TurnOpening opening="sending" {providerId} />
 	{/if}

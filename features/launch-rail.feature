@@ -46,6 +46,26 @@ Examples:
   | desktop  |
   | phone    |
 
+Scenario Outline: A worktree Git cannot create leaves a failed rail until the draft is edited
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the next draft resolves to worktree from the project file
+  And worktree creation fails with "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
+  When I open a new draft in the default project
+  And I type Fix the flaky sidebar test into the composer
+  And I send the composer message
+  Then the launch rail reads "Create worktree: failed · Run setup script: pending · Start OpenCode: pending"
+  And the launch rail's failed step says "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
+  And the composer holds Fix the flaky sidebar test
+  And the messages region visually matches launch-rail-worktree-failed-<viewport> at 98 percent
+  When I type Fix the flaky sidebar test again into the composer
+  Then the draft shows no launch rail
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
 Scenario: A main-checkout send shows no launch rail
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { WorktreeCreationError } from "../../../src/lib/contracts/worktree.js";
 import type { HistoryMessageSchema } from "../../../src/lib/contracts/ws-rpc.js";
 import { detailRowsOf } from "../../../test/helpers/detail-rows.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
@@ -172,6 +173,39 @@ export const launchRailHandlers: StepHandler[] = [
 				"aria-expanded",
 				"true",
 			);
+		},
+	},
+	{
+		name: "fail the worktree",
+		match: /^worktree creation fails with "([^"]+)"$/,
+		run: ({ world, match }) => {
+			requireRpcControl(world.page).setStubs({
+				CreateSession: () => {
+					throw new WorktreeCreationError({
+						reason: "git-failed",
+						path: "/src/personal/conduit",
+						message: match[1] ?? "",
+					});
+				},
+			});
+		},
+	},
+	{
+		name: "assert the failed step's error",
+		match: /^the launch rail's failed step says "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			await expect(
+				world.page.locator(
+					'[data-testid="launch-step"][data-status="failed"] .caption',
+				),
+			).toHaveText(match[1] ?? "");
+		},
+	},
+	{
+		name: "assert the draft has no rail",
+		match: /^the draft shows no launch rail$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("launch-rail")).toHaveCount(0);
 		},
 	},
 	{

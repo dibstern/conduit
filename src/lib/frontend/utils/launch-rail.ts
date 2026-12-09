@@ -46,6 +46,8 @@ export function launchRail(launch: {
 	readonly setup?: SystemMessage | undefined;
 	/** The launching turn, once the server placed it. */
 	readonly turn?: Turn | undefined;
+	/** The worktree could not be made: the launch stops at its first step. */
+	readonly failed?: { readonly at: number; readonly error: string } | undefined;
 }): LaunchRail {
 	const { startedAt, readyAt, setup, turn } = launch;
 	const state = setup?.setup;
@@ -133,22 +135,31 @@ export function launchRail(launch: {
 				: { id: "agent", title: agentTitle, status: "pending" };
 	return {
 		steps: [
-			readyAt === undefined
+			launch.failed
 				? {
 						id: "worktree",
 						title: "Create worktree",
-						status: "running",
+						status: "failed",
 						startedAt,
-						caption: "Creating a branch and checkout",
+						endedAt: launch.failed.at,
+						caption: launch.failed.error,
 					}
-				: {
-						id: "worktree",
-						title: "Create worktree",
-						status: "done",
-						startedAt,
-						endedAt: readyAt,
-						caption: launch.branch,
-					},
+				: readyAt === undefined
+					? {
+							id: "worktree",
+							title: "Create worktree",
+							status: "running",
+							startedAt,
+							caption: "Creating a branch and checkout",
+						}
+					: {
+							id: "worktree",
+							title: "Create worktree",
+							status: "done",
+							startedAt,
+							endedAt: readyAt,
+							caption: launch.branch,
+						},
 			setupStep,
 			agentStep,
 		],

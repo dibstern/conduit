@@ -92,6 +92,23 @@ export const WorktreeRunning: Story = {
 	},
 };
 
+export const WorktreeFailed: Story = {
+	args: {
+		rail: rail([
+			{
+				id: "worktree",
+				title: "Create worktree",
+				status: "failed",
+				startedAt: now - 1_400,
+				endedAt: now,
+				caption: "Could not create worktree: branch already exists",
+			},
+			{ id: "setup", title: "Run setup script", status: "pending" },
+			agentPending,
+		]),
+	},
+};
+
 export const SetupRunning: Story = {
 	args: {
 		rail: rail(

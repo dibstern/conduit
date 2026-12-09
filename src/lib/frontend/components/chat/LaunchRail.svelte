@@ -58,10 +58,11 @@
 				<span class="shrink-0 whitespace-nowrap font-medium text-text">
 					{rail.done.setupFailed ? "Worktree ready, setup script failed" : "Worktree ready"}
 				</span>
-				<span class="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-text-muted">
+				<!-- The branch takes the free width, less a gap that keeps it off the label, then cuts at the end. -->
+				<span class="ml-auto flex min-w-0 items-center gap-1.5 pl-6 text-xs text-text-muted">
 					{#if rail.done.branch}
 						<Icon name="git-branch" size={12} class="shrink-0" />
-						<span class="truncate font-mono">{rail.done.branch}</span>
+						<span class="truncate font-mono" title={rail.done.branch}>{rail.done.branch}</span>
 					{/if}
 					{#if rail.done.totalMs !== undefined}
 						<span class="shrink-0">{rail.done.branch ? "· " : ""}{seconds(rail.done.totalMs, true)}</span>
@@ -221,8 +222,11 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* A failure's caption is its only report, so it wraps rather than cut the reason off. */
 	.failed .caption {
 		color: var(--color-error);
+		white-space: normal;
+		overflow-wrap: anywhere;
 	}
 	.time {
 		font-size: 12px;

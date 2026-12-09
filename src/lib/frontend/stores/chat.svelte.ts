@@ -414,6 +414,26 @@ export function localSendsIn(sessionId: string | null): LocalSend[] {
 	);
 }
 
+/** New-worktree launches whose worktree could not be made, by draft id. The
+ *  draft's pane shows the failed rail until its next edit or send. */
+export const failedLaunches = new SvelteMap<
+	string | undefined,
+	{
+		readonly accountId: string | undefined;
+		readonly startedAt: number;
+		readonly endedAt: number;
+		readonly error: string;
+	}
+>();
+
+/** The shown draft's failed launch; a session pane has none. */
+export function failedLaunchIn(sessionId: string | null) {
+	const route = getCurrentRoute();
+	return sessionId === null && route.page === "chat"
+		? failedLaunches.get(route.draftId)
+		: undefined;
+}
+
 // Compatibility exports for transport consumers and the build-reload contract.
 export {
 	handleInputSyncReceived,
