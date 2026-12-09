@@ -1447,8 +1447,9 @@ body:has(dialog:modal) {
 	overflow: hidden;
 	clip-path: inset(50%);
 }
+/* Clear the attention badge, which overhangs Back by 6px into the 4px gap. */
 #layout[data-duo] #session-bar #session-bar-title-row {
-	padding: 0;
+	padding: 0 0 0 8px;
 }
 #layout[data-duo] #session-bar #session-bar-title {
 	font-size: 15px;
