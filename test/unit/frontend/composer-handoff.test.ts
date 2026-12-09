@@ -68,6 +68,8 @@ const controls = (
 		name,
 		first: from[name] ?? hidden,
 		last: to[name] ?? hidden,
+		// The rail hides Effort and Directory: they wait in the Model sheet.
+		bud: name === "effort" || name === "directory",
 	}));
 const withoutStop = <T extends Partial<Record<Name, Rect>>>({
 	stop: _stop,

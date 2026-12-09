@@ -17,7 +17,13 @@ const CONTROLS = {
 
 export type ControlName = keyof typeof CONTROLS;
 export type Rect = { x: number; y: number; width: number; height: number };
-export type HandoffControl = { name: ControlName; first: Rect; last: Rect };
+/** A bud lives in the Model sheet while the keyboard is closed, so it grows out of Model. */
+export type HandoffControl = {
+	name: ControlName;
+	first: Rect;
+	last: Rect;
+	bud: boolean;
+};
 export type HandoffStep<C extends HandoffControl> = {
 	control: C;
 	keyframes: Keyframe[];
@@ -25,8 +31,6 @@ export type HandoffStep<C extends HandoffControl> = {
 };
 
 const ID = "duo-handoff";
-/** Effort and Directory live in the Model sheet on the rail, so they grow out of Model. */
-const BUDS: readonly ControlName[] = ["effort", "directory"];
 /** The send controls go last, wherever they start. */
 const TRAILING: readonly ControlName[] = ["stop", "send"];
 const BUD_SCALE = "scale(0.6)";
@@ -51,7 +55,7 @@ const widths = ({ first, last }: HandoffControl): [Keyframe, Keyframe] =>
 
 function glide(control: HandoffControl, opening: boolean): Keyframe[] {
 	const from = offset(control);
-	if (!BUDS.includes(control.name)) {
+	if (!control.bud) {
 		const [start, end] = widths(control);
 		return [
 			{ transform: from, ...start },
@@ -74,7 +78,7 @@ function glide(control: HandoffControl, opening: boolean): Keyframe[] {
 
 /** Fade out where it was, jump while invisible, fade in where it goes. */
 function fadeThrough(control: HandoffControl, opening: boolean): Keyframe[] {
-	const bud = BUDS.includes(control.name);
+	const { bud } = control;
 	const from = offset(control);
 	const [start, end] = widths(control);
 	const visible = bud && !opening ? { visibility: "visible" } : {};
@@ -88,7 +92,7 @@ function fadeThrough(control: HandoffControl, opening: boolean): Keyframe[] {
 
 /**
  * One 350ms clock, 25ms apart: the controls with least to travel go first,
- * Effort and Directory right behind Model, then Stop and Send, and Send lands as
+ * the buds right behind Model, then Stop and Send, and Send lands as
  * the clock ends. Closing plays the opening backwards, easing included. Reduced motion
  * crossfades everything at once in 150ms.
  */
@@ -100,12 +104,12 @@ export function planHandoff<C extends HandoffControl>(
 		({ first, last }) => first.width > 0 && last.width > 0,
 	);
 	const movers = shown
-		.filter(({ name }) => !BUDS.includes(name) && !TRAILING.includes(name))
+		.filter(({ name, bud }) => !bud && !TRAILING.includes(name))
 		.sort((a, b) => travel(a) - travel(b));
 	const afterModel = movers.findIndex(({ name }) => name === "model") + 1;
 	const order = [
 		...movers.slice(0, afterModel),
-		...shown.filter(({ name }) => BUDS.includes(name)),
+		...shown.filter(({ bud }) => bud),
 		...movers.slice(afterModel),
 		...TRAILING.flatMap((name) => shown.filter((c) => c.name === name)),
 	];
@@ -140,6 +144,10 @@ function measure(root: Element) {
 	});
 }
 
+/** Hidden but laid out with the keyboard closed: it waits in the Model sheet. */
+const parked = (element: Element) =>
+	getComputedStyle(element).visibility === "hidden";
+
 function cancelHandoff(root: Element): void {
 	for (const animation of root
 		.getAnimations({ subtree: true })
@@ -155,10 +163,15 @@ function cancelHandoff(root: Element): void {
 export function prepareHandoff(root: Element, opening: boolean): () => void {
 	const measured = measure(root);
 	cancelHandoff(root);
+	// The closed side, read once nothing is mid-flight: opening's before, closing's after.
+	const closed = opening
+		? measured.map(({ element }) => parked(element))
+		: undefined;
 	return () => {
-		const controls = measured.map((control) => ({
+		const controls = measured.map((control, index) => ({
 			...control,
 			last: control.element.getBoundingClientRect(),
+			bud: closed?.[index] ?? parked(control.element),
 		}));
 		const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 		for (const { control, keyframes, timing } of planHandoff(controls, {
