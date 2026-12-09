@@ -17,3 +17,9 @@ as `runner_incompatible`, so retirement settles its held sends `delivery_indeter
 re-sent; a readable failure among them loses its exact error. The two-build tests now upgrade from the ledger build 4b2fe6ee to the
 current build. Crash-matrix F49 (holderless dispatched run) and F53 (`runner_idle_exit`) are not
 applicable, since only main-built hosts produced them.
+
+The current host's hello answers every retained send it can read and leaves out the ones it cannot
+(b7242084), so a missing answer never proves a send was not delivered (82tn.32.57). Recovery no
+longer re-sends a running send with no run of its own when the hello leaves it out. A send is
+re-sent only on `not_received` from the same runner process (C3) or on Absent from a runner
+confirmed exited (7.3).

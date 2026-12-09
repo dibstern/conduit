@@ -92,7 +92,7 @@ import {
 	terminalTurnResult,
 	toStoreFault,
 } from "./send-settlement.js";
-import { requeueLegacySend, settleSend } from "./send-settlement-outbox.js";
+import { settleSend } from "./send-settlement-outbox.js";
 import type {
 	SessionFailure,
 	SessionOutput,
@@ -619,7 +619,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 					answers: readonly (RunnerSendAnswer & {
 						readonly nativeResumeFallback?: boolean;
 					})[],
-					requeueMissing: boolean,
 					source: "journal" | "reply" = "journal",
 				) => {
 					const observedAt = clock.currentTimeMillisUnsafe();
@@ -717,70 +716,49 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 													)
 														continue;
 													const token = currentSendToken(row);
+													const completed = answers.find(
+														(answer) => answer.token === token,
+													);
+													// Only a finished answer settles here. A missing one proves nothing:
+													// the hello leaves out retained records the runner cannot read, and
+													// retirement settles those from the journal (CONTRACT C3, 7.3). A row
+													// with no run of its own is a pre-ledger leftover, never re-sent.
+													if (completed?.status !== "finished") continue;
 													const [modern] =
 														yield* sql`SELECT 1 FROM provider_runs run
 															WHERE run.id = ${row.run_id} AND run.session_id = ${sessionId} AND run.joined_into IS NULL`;
-													const answer = answers.find(
-														(answer) => answer.token === token,
-													);
-													if (answer?.status === "running") continue;
-													const completed =
-														answer?.status === "finished" ? answer : undefined;
-													if (completed) {
-														// Modern resume refusals continue only after their C3 release.
-														// The transmission's mode, not the payload's marker: a fresh
-														// fallback's rejection is terminal (4.8).
-														if (
-															modern &&
-															completed.fresh !== true &&
-															(completed.result?.nativeResumeRejected ||
-																isClaudeResumeRefused(
-																	completed.failure ?? completed.result?.error,
-																))
-														)
-															continue;
-														if (modern) {
-															const send = recoveredSendRefs.get(
-																completed.token,
-															);
-															if (!send) continue;
-															if (source === "reply") {
-																const result = completed.failure
-																	? terminalFailureResult(completed.failure)
-																	: terminalTurnResult(completed.result);
-																if (result)
-																	yield* settleSend(tx, {
-																		_tag: "replied",
-																		send,
-																		result,
-																		observedAt,
-																	});
-															} else
-																yield* settleSend(tx, {
-																	_tag: "journal_finished",
-																	send,
-																	answer: completed,
-																	observedAt,
-																});
-														}
+													if (!modern) continue;
+													// Resume refusals continue only after their C3 release. The
+													// transmission's mode, not the payload's marker: a fresh fallback's
+													// rejection is terminal (4.8).
+													if (
+														completed.fresh !== true &&
+														(completed.result?.nativeResumeRejected ||
+															isClaudeResumeRefused(
+																completed.failure ?? completed.result?.error,
+															))
+													)
 														continue;
-													}
-													if (answer?.status === "uncertain") continue;
-													if (!requeueMissing) continue;
-													if (modern) continue;
-													if (row.error_code === "delivery_indeterminate")
-														continue;
-													if (row.run_id) {
-														// Inspect the requested run: row.run_id already resolves to its owner.
-														// Steers retain their own replay rules after owner intake begins.
-														const [startedOwner] =
-															yield* sql`SELECT 1 FROM provider_command_outbox command
-															JOIN provider_runs requested ON requested.id = command.run_id AND requested.session_id = command.session_id
-															WHERE command.request_sequence = ${row.request_sequence} AND command.session_id = ${sessionId}
-																AND requested.joined_into IS NULL AND (requested.status <> 'pending' OR requested.started_at IS NOT NULL)`;
-														if (startedOwner) continue;
-													}
-													yield* requeueLegacySend(tx, row, observedAt);
+													const send = recoveredSendRefs.get(completed.token);
+													if (!send) continue;
+													if (source === "reply") {
+														const result = completed.failure
+															? terminalFailureResult(completed.failure)
+															: terminalTurnResult(completed.result);
+														if (result)
+															yield* settleSend(tx, {
+																_tag: "replied",
+																send,
+																result,
+																observedAt,
+															});
+													} else
+														yield* settleSend(tx, {
+															_tag: "journal_finished",
+															send,
+															answer: completed,
+															observedAt,
+														});
 												}
 											}),
 										{
@@ -1466,7 +1444,7 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 									);
 								}
 								// Journal answers do not wait for backlog delivery to unblock startup.
-								yield* settleRecoveredSends(hello.sendAnswers ?? [], true);
+								yield* settleRecoveredSends(hello.sendAnswers ?? []);
 							}
 							// Recovery can await output ACKs that publish a newer revision.
 							Entry.observeDelivery(
@@ -1511,7 +1489,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 										...(reply.failure ? { failure: reply.failure } : {}),
 									},
 								],
-								false,
 								"reply",
 							);
 						}),

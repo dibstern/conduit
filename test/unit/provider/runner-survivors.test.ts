@@ -3864,6 +3864,51 @@ it.effect(
 		),
 );
 
+it.effect(
+	"recovery never re-sends a send with no run that the runner's hello leaves out",
+	() =>
+		run(
+			Effect.gen(function* () {
+				const f = yield* setup;
+				yield* f.register("141414141414", 100_021, { retired: false });
+				// A pre-ledger send with no run of its own. The hello leaves out a send
+				// whose journal record the runner cannot read, so its absence proves
+				// nothing about delivery (CONTRACT C3).
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, provider_process_id, payload_json, status, attempt_count, requested_at, updated_at)
+					VALUES (1, 'legacy-command', 'test-project', 's', 'claude', 'send_turn', NULL, NULL, '{}', 'running', 1, 1, 1)`;
+				f.connect.mockImplementation((options) =>
+					Effect.gen(function* () {
+						const connection = {
+							closed: false,
+							commandEffect: () => Effect.void,
+							destroy: () => {},
+							write: () => {},
+						} as unknown as RunnerSocket;
+						yield* options.onHello(
+							{
+								type: "hello",
+								protocolVersion: 1,
+								buildId: runnerBuildId(),
+								stampsRunIds: true,
+								runnerId: options.runnerId,
+								sessionId: "s",
+								pid: options.pid ?? 0,
+								bindings: [],
+								sendAnswers: [],
+							},
+							connection,
+						);
+						return connection;
+					}),
+				);
+				yield* f.recover;
+				expect(
+					yield* f.sql`SELECT status, attempt_count FROM provider_command_outbox`,
+				).toEqual([{ status: "running", attempt_count: 1 }]);
+			}),
+		),
+);
+
 for (const deniedTerm of [false, true])
 	it.effect(
 		`releases a failed force-stop and starts the next message on a fresh runner (TERM refused: ${deniedTerm})`,
