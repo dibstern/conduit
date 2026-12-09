@@ -879,29 +879,48 @@ export const RunningTaskOpen: Story = {
 	},
 };
 
+const finishedShell: ToolMessage = {
+	type: "tool",
+	uuid: "story-shell",
+	id: "story-shell",
+	name: "Bash",
+	input: { tool: "Bash", command: "pnpm test:unit --run" },
+	status: "completed",
+	metadata: {
+		providerTaskId: "story-shell",
+		backgrounded: true,
+		outcome: "completed",
+	},
+};
+
 const finishedTask = {
 	...skilled,
-	segments: skilled.segments.map((segment) => ({
+	segments: skilled.segments.map((segment, index) => ({
 		...segment,
-		activity: segment.activity.map((part) =>
-			part.type === "tool" && part.name === "Task"
-				? {
-						...part,
-						metadata: {
-							providerTaskId: "story-agent",
-							sessionId: "story-child",
-							backgrounded: true,
-							outcome: "completed",
-						},
-					}
-				: part,
-		),
+		activity: [
+			...segment.activity.map((part) =>
+				part.type === "tool" && part.name === "Task"
+					? {
+							...part,
+							metadata: {
+								providerTaskId: "story-agent",
+								sessionId: "story-child",
+								backgrounded: true,
+								outcome: "completed",
+							},
+						}
+					: part,
+			),
+			...(index === 0 ? [finishedShell] : []),
+		],
 	})),
 };
 
-/** A finished subagent still opens its child session from Finished. */
+/** A finished subagent still opens its child session from Finished; a finished shell's row shows its command. */
 export const FinishedTaskOpens: Story = {
 	args: {
+		// Its own session, so RunningTaskOpen's open row stays out of this turn's panel.
+		sessionId: "turn-activity-finished-tasks",
 		turn: finishedTask,
 		segment: finishedTask.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
@@ -919,5 +938,12 @@ export const FinishedTaskOpens: Story = {
 		await expect(
 			canvas.getByRole("button", { name: /^Open .+, done$/ }),
 		).toBeVisible();
+		// The shell launched last, so it lists last.
+		const shell = canvas.getAllByTestId("turn-task").at(-1);
+		if (!shell) throw new Error("no finished rows");
+		await userEvent.click(within(shell).getByTestId("turn-task-toggle"));
+		await expect(
+			within(shell).getByTestId("turn-task-command"),
+		).toHaveTextContent("pnpm test:unit --run");
 	},
 };

@@ -189,7 +189,9 @@ function launchedTask(
 			? stored
 			: input.tool === "Task"
 				? input.subagentType
-				: undefined);
+				: input.tool === "Bash"
+					? input.command || undefined
+					: undefined);
 	const subject = toolSubject(tool);
 	const currentStep = meta["currentStep"] ?? meta["activeToolName"];
 	const lastTool = meta["lastToolName"];

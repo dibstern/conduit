@@ -44,9 +44,9 @@
 	</div>
 	{#if expanded}
 		<div class="rounded-r-[6px] border-l-2 border-(--hue) py-[2px] pl-[9px] text-[12.5px] leading-[1.45] text-text-muted">
-			<!-- Focusable so the keyboard can scroll it. -->
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div data-testid="task-prompt-text" role="region" aria-label="Prompt" tabindex="0" class="max-h-[calc(8*1.45em_+_12px)] overflow-y-auto overscroll-contain pr-[10px] select-text" {@attach scrollFade}>
+			<!-- Focusable so the keyboard can scroll it. Home and End scroll here rather than reach the turn's step keys. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+			<div data-testid="task-prompt-text" role="region" aria-label="Prompt" tabindex="0" class="max-h-[calc(8*1.45em_+_12px)] overflow-y-auto overscroll-contain pr-[10px] select-text" onkeydown={(event) => { if (event.key === "Home" || event.key === "End") event.stopPropagation(); }} {@attach scrollFade}>
 				{#each paragraphs as paragraph, index (index)}<p class="mb-[6px] whitespace-pre-wrap last:mb-0">{paragraph}</p>{/each}
 			</div>
 		</div>

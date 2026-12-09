@@ -117,6 +117,8 @@
 							{/each}
 						</dl>
 					{/if}
+					<!-- No shell output reaches the browser, so a shell's open row shows its whole command. -->
+					{#if task.kind.group === "shell" && task.detail}<code data-testid="turn-task-command" class="mb-[8px] block font-mono text-[11.5px] break-all text-text-muted">{task.detail}</code>{/if}
 					{#if task.prompt}<TaskPrompt prompt={task.prompt} hue={task.kind.hue} />{/if}
 					{#if task.childSessionId || stoppable}
 						<div class="mt-[10px] flex items-center gap-[8px]">
