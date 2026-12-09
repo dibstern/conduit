@@ -8,8 +8,9 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
+	type Cause,
 	Clock,
 	Context,
 	Deferred,
@@ -152,256 +153,354 @@ export interface ClaudeCapabilitiesServiceDeps {
 	readonly cacheDir?: string;
 }
 
-const makeClaudeCapabilitiesServiceWithCache = (
-	cacheRef: Ref.Ref<HashMap.HashMap<string, CacheEntry>>,
-	lock: Semaphore.Semaphore,
+interface CacheState {
+	readonly cacheRef: Ref.Ref<HashMap.HashMap<string, CacheEntry>>;
+	readonly lock: Semaphore.Semaphore;
+	readonly deps: ClaudeCapabilitiesServiceDeps;
+	readonly ttlMs: number;
+}
+
+/** One `get`: the launch its probe runs under and where its result is cached. */
+interface ProbeRequest {
+	readonly workspaceRoot: string;
+	readonly refresh: boolean;
+	readonly call: ProviderCall | undefined;
+	readonly launch: ClaudeLaunchConfig;
+	readonly configPath: string;
+	readonly key: string;
+	readonly file: string | undefined;
+}
+
+type InFlightProbe = Deferred.Deferred<ProbeResult, ClaudeBoundaryError>;
+
+type Lookup =
+	| { readonly _tag: "Cached"; readonly value: ProbeResult }
+	| { readonly _tag: "InFlight"; readonly inFlight: InFlightProbe }
+	| {
+			readonly _tag: "Probe";
+			readonly inFlight: InFlightProbe;
+			readonly staleValue: ProbeResult | undefined;
+	  };
+
+const probeFailure = (cause: unknown) =>
+	new ClaudeBoundaryError({ operation: "probeCapabilities", cause });
+
+const resolveLaunch = (
 	deps: ClaudeCapabilitiesServiceDeps,
-): ClaudeCapabilitiesService => {
-	const ttlMs = deps.ttlMs ?? CAPABILITY_CACHE_TTL_MS;
-	const cacheDir = deps.cacheDir;
+	call: ProviderCall | undefined,
+): Effect.Effect<ClaudeLaunchConfig, ClaudeBoundaryError> =>
+	Effect.try({
+		try: () =>
+			call?.account.driver === "claude"
+				? { configDir: call.account.folder, folderSource: "account" as const }
+				: deps.launchConfig(),
+		catch: probeFailure,
+	});
 
-	const get: ClaudeCapabilitiesService["get"] = (workspaceRoot, options) =>
-		instrumentCapabilityProbe(
+const cacheIdentity = (
+	workspaceRoot: string,
+	launch: ClaudeLaunchConfig,
+	configPath: string,
+	call: ProviderCall | undefined,
+): string =>
+	[
+		launch.configDir._tag,
+		configPath,
+		workspaceRoot,
+		...(call
+			? [
+					JSON.stringify([
+						call.projectId,
+						call.account.id,
+						Object.entries(call.account.env ?? {}).sort(),
+						call.extraFolders,
+					]),
+				]
+			: []),
+	].join("\0");
+
+const makeProbeRequest = (
+	deps: ClaudeCapabilitiesServiceDeps,
+	workspaceRoot: string,
+	options: Parameters<ClaudeCapabilitiesService["get"]>[1],
+): Effect.Effect<ProbeRequest, ClaudeBoundaryError> =>
+	Effect.map(resolveLaunch(deps, options?.call), (launch) => {
+		const call = options?.call;
+		const configPath = resolve(workspaceRoot, launch.configDir.path);
+		const identity = cacheIdentity(workspaceRoot, launch, configPath, call);
+		return {
 			workspaceRoot,
-			Effect.uninterruptibleMask((restore) =>
-				Effect.gen(function* () {
-					const refresh = options?.refresh === true;
-					const call = options?.call;
-					const launch = yield* Effect.try({
-						try: () =>
-							call?.account.driver === "claude"
-								? {
-										configDir: call.account.folder,
-										folderSource: "account" as const,
-									}
-								: deps.launchConfig(),
-						catch: (cause) =>
-							new ClaudeBoundaryError({
-								operation: "probeCapabilities",
-								cause,
-							}),
-					});
-					const configPath = resolve(workspaceRoot, launch.configDir.path);
-					const identity = [
-						launch.configDir._tag,
-						configPath,
-						workspaceRoot,
-						...(call
-							? [
-									JSON.stringify([
-										call.projectId,
-										call.account.id,
-										Object.entries(call.account.env ?? {}).sort(),
-										call.extraFolders,
-									]),
-								]
-							: []),
-					].join("\0");
-					const key = call
-						? `${identity}\0${JSON.stringify(Object.entries(call.shellEnv).sort())}`
-						: identity;
-					// The file only seeds a restart, which refreshes it under its own env. Every
-					// shell sets values like STARSHIP_SESSION_KEY, so naming it by the env missed
-					// on each new dev:all and held the first catalog reads on a cold probe.
-					const file =
-						cacheDir === undefined
-							? undefined
-							: join(
-									cacheDir,
-									`${createHash("sha256").update(identity).digest("hex")}.json`,
-								);
-
-					const lookup = yield* lock.withPermits(1)(
-						Effect.gen(function* () {
-							const state = yield* Ref.get(cacheRef);
-							let existing = Option.getOrUndefined(HashMap.get(state, key));
-							let fromDisk = false;
-							if (existing === undefined && file !== undefined) {
-								const persisted = yield* Effect.tryPromise(() =>
-									readFile(file, "utf8"),
-								).pipe(Effect.flatMap(decodeCacheFile), Effect.option);
-								if (Option.isSome(persisted)) {
-									const entry = persisted.value;
-									if (
-										entry.workspaceRoot === workspaceRoot &&
-										entry.configDir._tag === launch.configDir._tag &&
-										resolve(workspaceRoot, entry.configDir.path) === configPath
-									) {
-										// Always stale: a daemon restart is how users pick up
-										// new plugins and conduit changes, so it must refresh.
-										const seeded = { value: entry.result, expiresAt: 0 };
-										existing = seeded;
-										yield* Ref.update(cacheRef, (cache) =>
-											HashMap.set(cache, key, seeded),
-										);
-										fromDisk = true;
-									}
-								}
-							}
-
-							const now = yield* Clock.currentTimeMillis;
-							yield* Effect.annotateCurrentSpan(
-								"cache",
-								refresh
-									? "refresh"
-									: fromDisk
-										? "disk"
-										: existing?.value
-											? existing.expiresAt > now
-												? "fresh"
-												: "stale"
-											: "miss",
-							);
-							if (
-								!refresh &&
-								existing?.value &&
-								(existing.expiresAt > now || existing.inFlight)
-							) {
-								return { _tag: "Cached" as const, value: existing.value };
-							}
-							if (existing?.inFlight) {
-								return {
-									_tag: "InFlight" as const,
-									inFlight: existing.inFlight,
-								};
-							}
-
-							const inFlight = yield* Deferred.make<
-								ProbeResult,
-								ClaudeBoundaryError
-							>();
-							yield* Ref.update(cacheRef, (cache) =>
-								HashMap.set(cache, key, {
-									...existing,
-									expiresAt: existing?.expiresAt ?? 0,
-									inFlight,
-								}),
-							);
-							return {
-								_tag: "Probe" as const,
-								inFlight,
-								staleValue: existing?.value,
-							};
-						}),
-					);
-					if (lookup._tag === "Cached") return lookup.value;
-					if (lookup._tag === "InFlight")
-						return yield* restore(Deferred.await(lookup.inFlight));
-
-					const { inFlight, staleValue } = lookup;
-					const probe = restore(
-						probeClaudeCapabilitiesEffect({
-							workspaceRoot,
-							...launch,
-							...(call
-								? {
-										baseEnv: call.shellEnv,
-										extraFolders: call.extraFolders,
-									}
-								: {}),
-							...(call?.account.env ? { accountEnv: call.account.env } : {}),
-							...(deps.queryFactory ? { queryFactory: deps.queryFactory } : {}),
-						}),
-					).pipe(
-						Effect.tap((value) =>
-							Effect.gen(function* () {
-								const probedAt = yield* Clock.currentTimeMillis;
-								yield* Ref.update(cacheRef, (cache) =>
-									HashMap.set(cache, key, {
-										value,
-										expiresAt: probedAt + ttlMs,
-									}),
-								);
-								// An empty catalogue means the probe found nothing; keep the last
-								// one, which is what the next start serves while it refreshes.
-								if (
-									cacheDir !== undefined &&
-									file !== undefined &&
-									value.models.length > 0
-								) {
-									yield* Effect.tryPromise(async () => {
-										await mkdir(cacheDir, { recursive: true });
-										const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-										await writeFile(
-											temp,
-											JSON.stringify({
-												version: 1,
-												workspaceRoot,
-												configDir: launch.configDir,
-												probedAt,
-												result: value,
-											}),
-										);
-										await rename(temp, file);
-									}).pipe(
-										Effect.catch((cause) =>
-											Effect.logWarning(
-												"Failed to persist Claude capabilities",
-												cause,
-											),
-										),
-									);
-								}
-								yield* Deferred.succeed(inFlight, value);
-							}),
+			refresh: options?.refresh === true,
+			call,
+			launch,
+			configPath,
+			key: call
+				? `${identity}\0${JSON.stringify(Object.entries(call.shellEnv).sort())}`
+				: identity,
+			// The file only seeds a restart, which refreshes it under its own env. Every
+			// shell sets values like STARSHIP_SESSION_KEY, so naming it by the env missed
+			// on each new dev:all and held the first catalog reads on a cold probe.
+			file:
+				deps.cacheDir === undefined
+					? undefined
+					: join(
+							deps.cacheDir,
+							`${createHash("sha256").update(identity).digest("hex")}.json`,
 						),
-						Effect.onExit((exit) =>
-							Exit.isFailure(exit)
-								? Effect.gen(function* () {
-										const error = Option.getOrElse(
-											Failure.firstFailure(exit.cause),
-											() =>
-												new ClaudeBoundaryError({
-													operation: "probeCapabilities",
-													cause: Failure.squashCause(exit.cause),
-												}),
-										);
-										const failedAt = yield* Clock.currentTimeMillis;
-										yield* Ref.update(cacheRef, (cache) =>
-											Option.getOrUndefined(HashMap.get(cache, key))
-												?.inFlight === inFlight
-												? staleValue
-													? HashMap.set(cache, key, {
-															value: staleValue,
-															expiresAt: failedAt + ttlMs,
-														})
-													: HashMap.remove(cache, key)
-												: cache,
-										);
-										yield* Deferred.fail(inFlight, error);
-										if (staleValue)
-											yield* Effect.logWarning(
-												"Failed to refresh Claude capabilities",
-												error,
-											);
-									})
-								: Effect.void,
-						),
-					);
-					if (staleValue && !refresh) {
-						// The service has no Scope; the daemon refresh is bounded by the probe's own abort.
-						const refresh = probe.pipe(
-							Effect.withSpan("claude.capabilities.refresh", {
-								attributes: {
-									providerId: "claude",
-									workspaceRoot,
-									cache: "stale",
-								},
-							}),
-							Effect.catchCause(() => Effect.void),
-						);
-						yield* deps.forkRefresh
-							? deps.forkRefresh(refresh)
-							: Effect.asVoid(Effect.forkDetach(refresh));
-						return staleValue;
-					}
-					return yield* probe;
-				}),
+		};
+	});
+
+const readPersisted = (
+	request: ProbeRequest,
+	file: string,
+): Effect.Effect<Option.Option<ProbeResult>> =>
+	Effect.tryPromise(() => readFile(file, "utf8")).pipe(
+		Effect.flatMap(decodeCacheFile),
+		Effect.option,
+		Effect.map((persisted) =>
+			Option.map(
+				Option.filter(
+					persisted,
+					(entry) =>
+						entry.workspaceRoot === request.workspaceRoot &&
+						entry.configDir._tag === request.launch.configDir._tag &&
+						resolve(request.workspaceRoot, entry.configDir.path) ===
+							request.configPath,
+				),
+				(entry) => entry.result,
 			),
-		);
+		),
+	);
 
-	return { get };
+const loadEntry = (
+	state: CacheState,
+	request: ProbeRequest,
+): Effect.Effect<{
+	readonly existing: CacheEntry | undefined;
+	readonly fromDisk: boolean;
+}> =>
+	Effect.gen(function* () {
+		const cache = yield* Ref.get(state.cacheRef);
+		const existing = Option.getOrUndefined(HashMap.get(cache, request.key));
+		if (existing !== undefined || request.file === undefined) {
+			return { existing, fromDisk: false };
+		}
+		const persisted = yield* readPersisted(request, request.file);
+		if (Option.isNone(persisted)) return { existing, fromDisk: false };
+		// Always stale: a daemon restart is how users pick up new plugins and
+		// conduit changes, so it must refresh.
+		const seeded = { value: persisted.value, expiresAt: 0 };
+		yield* Ref.update(state.cacheRef, (entries) =>
+			HashMap.set(entries, request.key, seeded),
+		);
+		return { existing: seeded, fromDisk: true };
+	});
+
+const cacheSpanLabel = (
+	refresh: boolean,
+	fromDisk: boolean,
+	existing: CacheEntry | undefined,
+	now: number,
+): string => {
+	if (refresh) return "refresh";
+	if (fromDisk) return "disk";
+	if (!existing?.value) return "miss";
+	return existing.expiresAt > now ? "fresh" : "stale";
 };
+
+const reuseEntry = (
+	refresh: boolean,
+	existing: CacheEntry | undefined,
+	now: number,
+): Lookup | undefined => {
+	if (
+		!refresh &&
+		existing?.value &&
+		(existing.expiresAt > now || existing.inFlight)
+	) {
+		return { _tag: "Cached", value: existing.value };
+	}
+	if (existing?.inFlight) {
+		return { _tag: "InFlight", inFlight: existing.inFlight };
+	}
+	return undefined;
+};
+
+const lookupEntry = (
+	state: CacheState,
+	request: ProbeRequest,
+): Effect.Effect<Lookup> =>
+	state.lock.withPermits(1)(
+		Effect.gen(function* () {
+			const { existing, fromDisk } = yield* loadEntry(state, request);
+			const now = yield* Clock.currentTimeMillis;
+			yield* Effect.annotateCurrentSpan(
+				"cache",
+				cacheSpanLabel(request.refresh, fromDisk, existing, now),
+			);
+			const reused = reuseEntry(request.refresh, existing, now);
+			if (reused !== undefined) return reused;
+			const inFlight = yield* Deferred.make<ProbeResult, ClaudeBoundaryError>();
+			yield* Ref.update(state.cacheRef, (cache) =>
+				HashMap.set(cache, request.key, {
+					...existing,
+					expiresAt: existing?.expiresAt ?? 0,
+					inFlight,
+				}),
+			);
+			return { _tag: "Probe", inFlight, staleValue: existing?.value };
+		}),
+	);
+
+const probeDeps = (
+	deps: ClaudeCapabilitiesServiceDeps,
+	request: ProbeRequest,
+): ProbeDeps => ({
+	workspaceRoot: request.workspaceRoot,
+	...request.launch,
+	...(request.call
+		? {
+				baseEnv: request.call.shellEnv,
+				extraFolders: request.call.extraFolders,
+			}
+		: {}),
+	...(request.call?.account.env
+		? { accountEnv: request.call.account.env }
+		: {}),
+	...(deps.queryFactory ? { queryFactory: deps.queryFactory } : {}),
+});
+
+// An empty catalogue means the probe found nothing; keep the last one, which
+// is what the next start serves while it refreshes.
+const persistCapabilities = (
+	request: ProbeRequest,
+	value: ProbeResult,
+	probedAt: number,
+): Effect.Effect<void> => {
+	const file = request.file;
+	if (file === undefined || value.models.length === 0) return Effect.void;
+	return Effect.tryPromise(async () => {
+		await mkdir(dirname(file), { recursive: true });
+		const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+		await writeFile(
+			temp,
+			JSON.stringify({
+				version: 1,
+				workspaceRoot: request.workspaceRoot,
+				configDir: request.launch.configDir,
+				probedAt,
+				result: value,
+			}),
+		);
+		await rename(temp, file);
+	}).pipe(
+		Effect.catch((cause) =>
+			Effect.logWarning("Failed to persist Claude capabilities", cause),
+		),
+	);
+};
+
+const recordProbeSuccess = (
+	state: CacheState,
+	request: ProbeRequest,
+	inFlight: InFlightProbe,
+	value: ProbeResult,
+): Effect.Effect<void> =>
+	Effect.gen(function* () {
+		const probedAt = yield* Clock.currentTimeMillis;
+		yield* Ref.update(state.cacheRef, (cache) =>
+			HashMap.set(cache, request.key, {
+				value,
+				expiresAt: probedAt + state.ttlMs,
+			}),
+		);
+		yield* persistCapabilities(request, value, probedAt);
+		yield* Deferred.succeed(inFlight, value);
+	});
+
+const recordProbeFailure = (
+	state: CacheState,
+	request: ProbeRequest,
+	{ inFlight, staleValue }: Extract<Lookup, { _tag: "Probe" }>,
+	cause: Cause.Cause<ClaudeBoundaryError>,
+): Effect.Effect<void> =>
+	Effect.gen(function* () {
+		const error = Option.getOrElse(Failure.firstFailure(cause), () =>
+			probeFailure(Failure.squashCause(cause)),
+		);
+		const failedAt = yield* Clock.currentTimeMillis;
+		yield* Ref.update(state.cacheRef, (cache) => {
+			const current = Option.getOrUndefined(HashMap.get(cache, request.key));
+			if (current?.inFlight !== inFlight) return cache;
+			return staleValue
+				? HashMap.set(cache, request.key, {
+						value: staleValue,
+						expiresAt: failedAt + state.ttlMs,
+					})
+				: HashMap.remove(cache, request.key);
+		});
+		yield* Deferred.fail(inFlight, error);
+		if (staleValue) {
+			yield* Effect.logWarning("Failed to refresh Claude capabilities", error);
+		}
+	});
+
+const refreshInBackground = (
+	deps: ClaudeCapabilitiesServiceDeps,
+	workspaceRoot: string,
+	probe: Effect.Effect<ProbeResult, ClaudeBoundaryError>,
+): Effect.Effect<void> => {
+	// The service has no Scope; the daemon refresh is bounded by the probe's own abort.
+	const refresh = probe.pipe(
+		Effect.withSpan("claude.capabilities.refresh", {
+			attributes: { providerId: "claude", workspaceRoot, cache: "stale" },
+		}),
+		Effect.catchCause(() => Effect.void),
+	);
+	return deps.forkRefresh
+		? deps.forkRefresh(refresh)
+		: Effect.asVoid(Effect.forkDetach(refresh));
+};
+
+const getCapabilities = (
+	state: CacheState,
+	workspaceRoot: string,
+	options: Parameters<ClaudeCapabilitiesService["get"]>[1],
+): Effect.Effect<ProbeResult, ClaudeBoundaryError> =>
+	instrumentCapabilityProbe(
+		workspaceRoot,
+		Effect.uninterruptibleMask((restore) =>
+			Effect.gen(function* () {
+				const request = yield* makeProbeRequest(
+					state.deps,
+					workspaceRoot,
+					options,
+				);
+				const lookup = yield* lookupEntry(state, request);
+				if (lookup._tag === "Cached") return lookup.value;
+				if (lookup._tag === "InFlight") {
+					return yield* restore(Deferred.await(lookup.inFlight));
+				}
+				const probe = restore(
+					probeClaudeCapabilitiesEffect(probeDeps(state.deps, request)),
+				).pipe(
+					Effect.tap((value) =>
+						recordProbeSuccess(state, request, lookup.inFlight, value),
+					),
+					Effect.onExit((exit) =>
+						Exit.isFailure(exit)
+							? recordProbeFailure(state, request, lookup, exit.cause)
+							: Effect.void,
+					),
+				);
+				if (lookup.staleValue && !request.refresh) {
+					yield* refreshInBackground(state.deps, workspaceRoot, probe);
+					return lookup.staleValue;
+				}
+				return yield* probe;
+			}),
+		),
+	);
 
 export const makeClaudeCapabilitiesService = (
 	deps: ClaudeCapabilitiesServiceDeps,
@@ -428,7 +527,16 @@ export const makeClaudeCapabilitiesService = (
 				);
 			}).pipe(Effect.ignore, Effect.forkDetach);
 		}
-		return makeClaudeCapabilitiesServiceWithCache(cacheRef, lock, deps);
+		const state: CacheState = {
+			cacheRef,
+			lock,
+			deps,
+			ttlMs: deps.ttlMs ?? CAPABILITY_CACHE_TTL_MS,
+		};
+		return {
+			get: (workspaceRoot, options) =>
+				getCapabilities(state, workspaceRoot, options),
+		};
 	});
 
 export const ClaudeCapabilitiesServiceLive = (

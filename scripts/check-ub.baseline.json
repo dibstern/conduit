@@ -1503,12 +1503,6 @@
 		"src/lib/project-folders.ts": {
 			"lib.project-folders.checkFolders": 11
 		},
-		"src/lib/provider/claude/claude-capabilities-probe.ts": {
-			"lib.provider.claude.claude-capabilities-probe.collectClaudeCapabilities": 26
-		},
-		"src/lib/provider/claude/claude-capabilities-service.ts": {
-			"lib.provider.claude.claude-capabilities-service.makeClaudeCapabilitiesServiceWithCache": 48
-		},
 		"src/lib/provider/claude/claude-event-translator.ts": {
 			"lib.provider.claude.claude-event-translator.classifyToolItemType": 16,
 			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.flushPendingToolsMessage": 7,

@@ -285,12 +285,11 @@ export const probeClaudeCapabilitiesEffect = (
 		);
 	});
 
-async function collectClaudeCapabilities(
+function probeOptions(
 	deps: ProbeDeps,
 	abortController: AbortController,
 	spawnClaudeCodeProcess: NonNullable<SDKOptions["spawnClaudeCodeProcess"]>,
-): Promise<ProbeResult> {
-	const queryFactory = deps.queryFactory ?? sdkQuery;
+): SDKOptions {
 	const options = {
 		persistSession: false,
 		enableFileCheckpointing: false,
@@ -306,62 +305,97 @@ async function collectClaudeCapabilities(
 		allowedTools: [],
 		stderr: () => {},
 	} satisfies SDKOptions;
-	const query = queryFactory({
-		configDir: deps.configDir,
-		prompt: singleMessage(),
-		options: decodeClaudeSDKOptionsJsonShape(options),
-	});
-	const init = await query.initializationResult();
-	// Not query.reloadSkills(): this zero-turn query closes before answering it.
-	let skillNames: ReadonlySet<string> = new Set();
+	return decodeClaudeSDKOptionsJsonShape(options);
+}
+
+// Not query.reloadSkills(): this zero-turn query closes before answering it.
+async function readSkillNames(
+	query: CapabilityQuery,
+	log: Logger,
+): Promise<ReadonlySet<string>> {
 	try {
 		for await (const message of query) {
 			if (message.type === "system" && message.subtype === "init") {
-				skillNames = new Set(message.skills ?? []);
-				break;
+				return new Set(message.skills ?? []);
 			}
 		}
 	} catch (error) {
-		(deps.logger ?? defaultLog).warn(
+		log.warn(
 			`Claude system init unreadable; keeping SDK command sources: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
+	return new Set();
+}
+
+function warnOnInitializationDrift(init: unknown, log: Logger): void {
 	const decoded = decodeInitializationResult(init);
 	if (Result.isFailure(decoded)) {
-		(deps.logger ?? defaultLog).warn(
+		log.warn(
 			`Claude initializationResult failed subset decode (using raw with fallbacks): ${decoded.failure.message.slice(
 				0,
 				400,
 			)}`,
 		);
 	}
-	const subscriptionType = init.account?.subscriptionType;
-	const commands: CommandInfo[] = (init.commands ?? []).map((command) => ({
+}
+
+// The SDK flags Claude Code's own commands and bundled skills alike, but not
+// Anthropic's first-party skills plugin, which ships as a plugin.
+function commandSource(
+	command: SDKSlashCommandSubset,
+	skillNames: ReadonlySet<string>,
+): CommandInfo["source"] {
+	if (command.builtin || command.name.startsWith("anthropic-skills:")) {
+		return "builtin";
+	}
+	return skillNames.has(command.name) ? "plugin-skill" : "sdk";
+}
+
+function sdkCommandToConduit(
+	command: SDKSlashCommandSubset,
+	skillNames: ReadonlySet<string>,
+): CommandInfo {
+	return {
 		name: command.name,
 		...(command.description ? { description: command.description } : {}),
 		...(command.argumentHint ? { args: command.argumentHint } : {}),
-		// The SDK flags Claude Code's own commands and bundled skills alike, but
-		// not Anthropic's first-party skills plugin, which ships as a plugin.
-		source:
-			command.builtin || command.name.startsWith("anthropic-skills:")
-				? "builtin"
-				: skillNames.has(command.name)
-					? "plugin-skill"
-					: "sdk",
-	}));
-	const agents: ProviderAgentInfo[] = (init.agents ?? []).map((agent) => ({
+		source: commandSource(command, skillNames),
+	};
+}
+
+function sdkAgentToConduit(agent: SDKAgentInfoSubset): ProviderAgentInfo {
+	return {
 		id: agent.name,
 		name: agent.name,
 		...(agent.description ? { description: agent.description } : {}),
 		...(agent.model ? { model: agent.model } : {}),
-	}));
+	};
+}
+
+async function collectClaudeCapabilities(
+	deps: ProbeDeps,
+	abortController: AbortController,
+	spawnClaudeCodeProcess: NonNullable<SDKOptions["spawnClaudeCodeProcess"]>,
+): Promise<ProbeResult> {
+	const log = deps.logger ?? defaultLog;
+	const query = (deps.queryFactory ?? sdkQuery)({
+		configDir: deps.configDir,
+		prompt: singleMessage(),
+		options: probeOptions(deps, abortController, spawnClaudeCodeProcess),
+	});
+	const init = await query.initializationResult();
+	const skillNames = await readSkillNames(query, log);
+	warnOnInitializationDrift(init, log);
+	const subscriptionType = init.account?.subscriptionType;
 	return {
 		models: (init.models ?? []).map((model) =>
-			sdkModelToConduit(model, subscriptionType, deps.logger ?? defaultLog),
+			sdkModelToConduit(model, subscriptionType, log),
 		),
 		...(subscriptionType ? { subscriptionType } : {}),
-		commands,
-		agents,
+		commands: (init.commands ?? []).map((command) =>
+			sdkCommandToConduit(command, skillNames),
+		),
+		agents: (init.agents ?? []).map(sdkAgentToConduit),
 	};
 }
 
