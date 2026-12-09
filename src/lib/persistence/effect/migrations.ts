@@ -2012,7 +2012,7 @@ export const effectMigrationEntries = {
 	),
 	// conduit-test-819ve.2: rows that finished before 0092 have no end. Each gets the end a
 	// replay writes (ADR-0004), folding its tool events as the message projector does: the
-	// provider's time, else the receive time, of the last completion that applied, or of the
+	// provider's time, else the receive time, of the first completion that applied, or of the
 	// outcome that ended a background launch receipt. A receipt still open stays open. Rows
 	// with no events (imports, fork copies) take their last update. Off-head rows too.
 	"0102_tool_row_end_backfill": Effect.gen(function* () {
@@ -2101,7 +2101,8 @@ export const effectMigrationEntries = {
 				if (event.has_result === 0 && row.finished) continue;
 				merge();
 				row.finished = true;
-				row.end = row.backgrounded && !row.outcome ? null : event.at;
+				// The first end stands (Tool Call End); a launch receipt is not an end.
+				if (!row.backgrounded || row.outcome) row.end ??= event.at;
 			}
 			const head: Record<string, number> = {};
 			const offHead: Record<string, number> = {};

@@ -194,7 +194,7 @@ describe("Tool row end backfill", () => {
 				).toEqual({
 					plain: 905,
 					settled: 1021,
-					repeated: 1032,
+					repeated: 1031,
 					failed: 1041,
 					"bg-open": null,
 					"bg-done": 1068,
