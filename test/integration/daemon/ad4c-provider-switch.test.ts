@@ -7,7 +7,9 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
+import { Effect } from "effect";
 import { afterEach, expect, it } from "vitest";
+import { rewindTo } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // ad4c: a provider switch hands the conversation to the next account. The
@@ -336,11 +338,12 @@ it("hands Cursor only the kept history after a rewind, and a later Claude turn s
 		.filter(({ role }) => role === "user")
 		.at(-1)?.id;
 	if (!cut) throw new Error("Missing the second user message");
-	await s.fixture.requestRpc({
-		_tag: "RewindSession",
-		sessionId: s.sessionId,
-		messageId: String(cut),
-	});
+	await Effect.runPromise(
+		rewindTo(s.browser.rpc, {
+			sessionId: s.sessionId,
+			messageId: String(cut),
+		}),
+	);
 	await s.switchTo(s.cursor, s.claude);
 	await s.browser.send(s.sessionId, "ad4c-cursor-three", 90_000);
 	const cursorPrompt = s.cursorPrompts().at(-1) ?? "";
@@ -375,19 +378,20 @@ it("rewinds past a switch: Claude resumes its own row natively, and starts fresh
 	await s.browser.send(s.sessionId, "ad4c-cursor-two MARK-CUR2", 90_000);
 	await s.switchTo(s.claude, s.cursor);
 	await s.browser.send(s.sessionId, "ad4c-claude-three MARK-C3", 90_000);
-	const rewindTo = async (index: number) => {
+	const rewindToUser = async (index: number) => {
 		const messageId = (await s.browser.history(s.sessionId))
 			.filter(({ role }) => role === "user")
 			.map(({ id }) => String(id))[index];
 		if (!messageId) throw new Error(`Missing user message ${index}`);
-		await s.fixture.requestRpc({
-			_tag: "RewindSession",
-			sessionId: s.sessionId,
-			messageId,
-		});
+		await Effect.runPromise(
+			rewindTo(s.browser.rpc, {
+				sessionId: s.sessionId,
+				messageId,
+			}),
+		);
 	};
 	// Cut back past the switch: the Head ends on Claude's own first reply.
-	await rewindTo(1);
+	await rewindToUser(1);
 	const planAtClaudeRow = await s.plan();
 	await s.browser.send(s.sessionId, "ad4c-claude-four MARK-C4", 90_000);
 	const native = s.claudeTurn("ad4c-claude-four MARK-C4");
@@ -398,7 +402,7 @@ it("rewinds past a switch: Claude resumes its own row natively, and starts fresh
 	const cursorPrompt = s.cursorPrompts().at(-1) ?? "";
 	await s.switchTo(s.claude, s.cursor);
 	await s.browser.send(s.sessionId, "ad4c-claude-six MARK-C6", 90_000);
-	await rewindTo(3);
+	await rewindToUser(3);
 	const planAtCursorRow = await s.plan();
 	await s.browser.send(s.sessionId, "ad4c-claude-seven", 90_000);
 	const fresh = s.claudeTurn("ad4c-claude-seven");
@@ -440,11 +444,12 @@ it("rewinds on Cursor: the next send opens a new agent seeded once with the kept
 		({ role }) => role === "user",
 	)[2];
 	if (!cut) throw new Error("Missing Cursor's second turn");
-	await s.fixture.requestRpc({
-		_tag: "RewindSession",
-		sessionId: s.sessionId,
-		messageId: String(cut.id),
-	});
+	await Effect.runPromise(
+		rewindTo(s.browser.rpc, {
+			sessionId: s.sessionId,
+			messageId: String(cut.id),
+		}),
+	);
 	const planOwed = await s.plan();
 	await s.browser.send(s.sessionId, "ad4c-cursor-four", 90_000);
 	const seeded = s.cursorPrompts().at(-1) ?? "";

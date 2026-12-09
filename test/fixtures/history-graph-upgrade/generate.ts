@@ -31,6 +31,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -145,7 +146,7 @@ await generate("claude", {}, async (harness) => {
 		await browser.send(rewound, prompt);
 	const target = await userMessageId(browser, rewound, "rewind-two");
 	await Effect.runPromise(
-		browser.rpc.RewindSession({ sessionId: rewound, messageId: target }),
+		rewindTo(browser.rpc, { sessionId: rewound, messageId: target }),
 	);
 	// The next send commits the rewind: today's projector deletes the rows.
 	await browser.send(rewound, "rewind-after");

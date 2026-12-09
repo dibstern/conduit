@@ -19,54 +19,8 @@ import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { headMoveFiles } from "../../daemon/Services/folder-timeline.js";
 import { planFiles, restoreFiles } from "./head-move-files.js";
 import { InputDraftsTag } from "./input-drafts.js";
-import { LoggerTag } from "./services.js";
 import { admitOrRefuse, startHeadMove } from "./session-command.js";
 import { SessionInboxTag } from "./session-inbox.js";
-
-/**
- * RewindSession (82tn.51): a rewind is a head move that lands at once, proposed and confirmed in
- * one call. A cut inside a Run goes back before the Run and returns its typed text to the composer.
- */
-export const rewindSessionToMessage = ({
-	clientId,
-	sessionId,
-	messageId,
-}: {
-	clientId: string;
-	sessionId: string;
-	messageId: string;
-}) =>
-	Effect.gen(function* () {
-		const intent = { _tag: "rewind" as const, messageId };
-		const { moveId } = yield* previewHeadMove(sessionId, intent);
-		yield* commitHeadMove({ sessionId, intent, moveId });
-		const log = yield* LoggerTag;
-		log.info(
-			`client=${clientId} session=${sessionId} Rewound to message: ${messageId}`,
-		);
-	});
-
-/** UndoRewind (82tn.51): undoes the Head Log's newest entry, as a new entry. */
-export const undoSessionRewind = ({
-	clientId,
-	sessionId,
-}: {
-	clientId: string;
-	sessionId: string;
-}) =>
-	Effect.gen(function* () {
-		const [newest] = yield* readHeadLog(sessionId);
-		if (!newest) {
-			// A busy session says so first, as the undo it replaces did.
-			yield* admitOrRefuse(sessionId, { kind: "head_move" });
-			return yield* noTarget(sessionId);
-		}
-		const intent = { _tag: "undo" as const, moveId: newest.moveId };
-		const { moveId } = yield* previewHeadMove(sessionId, intent);
-		yield* commitHeadMove({ sessionId, intent, moveId });
-		const log = yield* LoggerTag;
-		log.info(`client=${clientId} session=${sessionId} Undid ${newest.moveId}`);
-	});
 
 const noTarget = (sessionId: string) =>
 	new SessionBusy({

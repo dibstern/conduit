@@ -29,19 +29,6 @@ Examples:
   | phone    | Switched branch |
   | desktop  | Switched branch |
 
-Scenario Outline: the Head Log is the way into the rewind dialog
-  Given the viewport is a <viewport>
-  And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  Then the head log is closed
-  And the rewind banner reads <banner>
-
-Examples:
-  | viewport | banner                        |
-  | phone    | Select a message to rewind to |
-  | desktop  | Select a message to rewind to |
-
 Scenario Outline: switch to another branch where the conversation branched
   Given the viewport is a <viewport>
   And a branched conversation is open
@@ -61,11 +48,29 @@ Scenario Outline: regenerate a reply as a new branch
   And a branched conversation is open
   When I regenerate the reply from the message menu of reply <reply>
   Then the conversation moves with a rewind before <messageId> resending <text>
+  And nothing asked about the files
 
 Examples:
   | viewport | reply | messageId | text                    |
   | phone    | 2     | hm-user-2 | Add a migration section |
   | desktop  | 2     | hm-user-2 | Add a migration section |
+
+Scenario Outline: regenerating after the agent changed files asks what to do with them first
+  Given the viewport is a <viewport>
+  And a rewind there would change <count> files
+  And a branched conversation is open
+  When I regenerate the reply from the message menu of reply <reply>
+  Then the files question lists <count> changed files with <count> in view
+  And the conversation did not move
+  And the screen region visually matches <baseline> at <threshold> percent
+  When I answer the files question with <answer>
+  Then the regenerate moves the conversation before <messageId> resending <text>, with the files <files>
+
+Examples:
+  | viewport | count | reply | answer                         | messageId | text                    | files    | baseline                          | threshold |
+  | phone    | 3     | 2     | Restore files and regenerate   | hm-user-2 | Add a migration section | restored | head-moves-regenerate-files-phone   | 98        |
+  | desktop  | 3     | 2     | Restore files and regenerate   | hm-user-2 | Add a migration section | restored | head-moves-regenerate-files-desktop | 98        |
+  | desktop  | 3     | 2     | Keep files and regenerate      | hm-user-2 | Add a migration section | kept     | head-moves-regenerate-files-desktop | 98        |
 
 Scenario Outline: a move into pruned history says the files there were pruned
   Given the viewport is a <viewport>
@@ -105,101 +110,89 @@ Examples:
   | phone    | 2     | Stop the current turn first. |
   | desktop  | 2     | Stop the current turn first. |
 
-Scenario Outline: rewind the conversation and files after reading the paths that change
+Scenario Outline: a rewind asks first, even when the agent changed no files
   Given the viewport is a <viewport>
-  And a rewind there would change <first_path> and <second_path>
   And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the message <message> to rewind to
-  Then the rewind dialog lists <first_path> and <second_path> as changing
-  When I choose to rewind the conversation and files
+  When I rewind to before the turn of reply <reply>
+  Then the files question says the agent changed no files
+  And the conversation did not move
+  And the screen region visually matches <baseline> at <threshold> percent
+  When I answer the files question with Rewind
+  Then the conversation moves with a rewind before <messageId>
+
+Examples:
+  | viewport | reply | messageId | baseline                    | threshold |
+  | phone    | 2     | hm-user-2 | head-moves-rewind-phone     | 98        |
+  | desktop  | 2     | hm-user-2 | head-moves-rewind-desktop   | 98        |
+
+Scenario Outline: cancelling a rewind moves nothing
+  Given the viewport is a <viewport>
+  And a branched conversation is open
+  When I rewind to before the turn of reply <reply>
+  And I answer the files question with Cancel
+  Then the conversation did not move
+
+Examples:
+  | viewport | reply |
+  | phone    | 2     |
+  | desktop  | 2     |
+
+Scenario Outline: rewind the conversation and files after reading the files that change
+  Given the viewport is a <viewport>
+  And a rewind there would change <count> files
+  And a branched conversation is open
+  When I rewind to before the turn of reply <reply>
+  Then the files question lists <count> changed files with <count> in view
+  When I answer the files question with Rewind and restore files
   Then the conversation moves with a rewind before <messageId> with files
 
 Examples:
-  | viewport | first_path        | second_path | message                 | messageId |
-  | phone    | docs/migration.md | notes.md    | Add a migration section | hm-user-2 |
-  | desktop  | docs/migration.md | notes.md    | Add a migration section | hm-user-2 |
+  | viewport | count | reply | messageId |
+  | phone    | 2     | 2     | hm-user-2 |
+  | desktop  | 2     | 2     | hm-user-2 |
 
 Scenario Outline: another session in the folder keeps the files, and the conversation-only rewind still goes
   Given the viewport is a <viewport>
   And the session <other> has run in <folder> since
   And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the message <message> to rewind to
-  Then rewinding the files is unavailable because <reason>
-  When I choose to rewind the conversation only
+  When I rewind to before the turn of reply <reply>
+  Then the files question says the files can't go back because <reason>
+  When I answer the files question with Rewind
   Then the conversation moves with a rewind before <messageId>
 
 Examples:
-  | viewport | other     | folder      | message                 | reason                                                    | messageId |
-  | phone    | Docs pass | /work/notes | Add a migration section | Docs pass changed files in /work/notes since this point. | hm-user-2 |
-  | desktop  | Docs pass | /work/notes | Add a migration section | Docs pass changed files in /work/notes since this point. | hm-user-2 |
+  | viewport | other     | folder      | reply | reason                                                    | messageId |
+  | phone    | Docs pass | /work/notes | 2     | Docs pass changed files in /work/notes since this point. | hm-user-2 |
+  | desktop  | Docs pass | /work/notes | 2     | Docs pass changed files in /work/notes since this point. | hm-user-2 |
 
-Scenario Outline: files from pruned history cannot be rewound
+Scenario Outline: files from pruned history cannot be rewound, nor go into a new worktree
   Given the viewport is a <viewport>
   And the files at every move's target were pruned
   And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the message <message> to rewind to
-  Then rewinding the files is unavailable because <reason>
+  When I rewind to before the turn of reply <reply>
+  Then the files question says the files can't go back because <reason>
+  And branching into a worktree is not offered
 
 Examples:
-  | viewport | message                 | reason                             |
-  | phone    | Add a migration section | Files from this point were pruned. |
-  | desktop  | Add a migration section | Files from this point were pruned. |
+  | viewport | reply | reason                             |
+  | phone    | 2     | Files from this point were pruned. |
+  | desktop  | 2     | Files from this point were pruned. |
 
 Scenario Outline: files another session changed since go into a new worktree instead
   Given the viewport is a <viewport>
   And the session <other> has run in <folder> since
   And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the message <message> to rewind to
-  Then rewinding the files is unavailable because <reason>
-  When I choose to branch into a worktree
+  When I rewind to before the turn of reply <reply>
+  Then the files question says the files can't go back because <reason>
+  When I answer the files question with Branch into a worktree instead
   Then one fork with files keeps the conversation up to <messageId>
   And the conversation did not move
   And the fork <fork> is open
 
 Examples:
-  | viewport | other     | folder      | message                 | reason                                                    | messageId  | fork                 |
-  | phone    | Docs pass | /work/notes | Add a migration section | Docs pass changed files in /work/notes since this point. | hm-reply-1 | sess-head-moves-fork |
-  | desktop  | Docs pass | /work/notes | Add a migration section | Docs pass changed files in /work/notes since this point. | hm-reply-1 | sess-head-moves-fork |
-
-Scenario Outline: a branch from a reply starts where the rewind would land, before the reply's turn
-  Given the viewport is a <viewport>
-  And the session <other> has run in <folder> since
-  And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the reply <reply> to rewind to
-  Then rewinding the files is unavailable because <reason>
-  When I choose to branch into a worktree
-  Then one fork with files keeps the conversation up to <messageId>
-  And the conversation did not move
-
-Examples:
-  | viewport | other     | folder      | reply                      | reason                                                    | messageId  |
-  | phone    | Docs pass | /work/notes | Added a migration section. | Docs pass changed files in /work/notes since this point. | hm-reply-1 |
-  | desktop  | Docs pass | /work/notes | Added a migration section. | Docs pass changed files in /work/notes since this point. | hm-reply-1 |
-
-Scenario Outline: files from pruned history cannot go into a new worktree either
-  Given the viewport is a <viewport>
-  And the files at every move's target were pruned
-  And a branched conversation is open
-  When I open the head log from the first reply's message menu
-  And I choose to rewind to a message from the head log
-  And I pick the message <message> to rewind to
-  Then rewinding the files is unavailable because <reason>
-  And branching into a worktree is not offered
-
-Examples:
-  | viewport | message                 | reason                             |
-  | phone    | Add a migration section | Files from this point were pruned. |
-  | desktop  | Add a migration section | Files from this point were pruned. |
+  | viewport | other     | folder      | reply | reason                                                    | messageId  | fork                 |
+  | phone    | Docs pass | /work/notes | 2     | Docs pass changed files in /work/notes since this point. | hm-reply-1 | sess-head-moves-fork |
+  | desktop  | Docs pass | /work/notes | 2     | Docs pass changed files in /work/notes since this point. | hm-reply-1 | sess-head-moves-fork |
 
 Scenario Outline: the composer says how the next message continues after a move
   Given the viewport is a <viewport>

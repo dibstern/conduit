@@ -46,7 +46,8 @@
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
-	import { confirmStuckStop, keepTasks, stopBackgroundTasks, taskKind } from "../session/background-tasks.svelte.js";
+	import { confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
+	import { taskKind } from "../../utils/task-kinds.js";
 	import type { ModelExecution, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";
@@ -59,7 +60,6 @@
 		economics,
 		fmtDuration,
 		isHandBack,
-		liveLaunchedTasks,
 		plural,
 		stepDurations,
 		stripLayout,
@@ -70,6 +70,7 @@
 		turnStats,
 		workingTime,
 	} from "../../utils/turns.js";
+	import { type TaskLists, turnTasks } from "../../utils/turn-tasks.js";
 	import ActivityRow from "./ActivityRow.svelte";
 	import ActivityStrip from "./ActivityStrip.svelte";
 	import TurnLog from "./TurnLog.svelte";
@@ -80,7 +81,7 @@
 	import { turnLog } from "../../utils/turns.js";
 	import AssistantHeader from "./AssistantHeader.svelte";
 
-	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, renderResume, runLabel = { kind: "working" }, liveTasks = [], taskListedAt = new Map<string, number>(), taskNow = Date.now(), sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
+	let { view = primaryTranscript, scrollRoot, turn, segment, final, entries, renderResume, runLabel = { kind: "working" }, tasks = { live: [], settling: new Set(), stale: [] }, sessionId, forkMessageId, modelExecution, providerId, turnUser, onsummarize, onreposition = (step) => repositionWithoutController(scrollRoot, step), numbered = false, latestTurn = true, newestSettledTurn = latestTurn, surfacing, surfacingRegions = {}, onSurfacingShortcut, onMessagesRead, onReplyToAsk, hasRecap = false, panel = createTurnPanel({
 		get viewId() { return view.id; },
 		get sessionId() { return sessionId; }, get turn() { return turn; },
 		get jev() { return surfacingActive; }, get processing() { return turn.live; },
@@ -96,9 +97,8 @@
 		final: boolean;
 		entries?: readonly TurnLogEntry[];
 		renderResume?: Snippet<[SessionResume]>;
-		liveTasks?: readonly BackgroundTask[];
-		taskListedAt?: ReadonlyMap<string, number>;
-		taskNow?: number;
+		/** The root session's task lists, which the turn's launched tasks read. */
+		tasks?: TaskLists;
 		view?: TranscriptView;
 		scrollRoot?: HTMLElement | undefined;
 		sessionId?: string | undefined;
@@ -164,7 +164,10 @@
 	const durations = $derived(stepDurations(segment, turn, final, now));
 	const duration = $derived(workingTime(turn, now));
 	const bill = $derived(economics(turn, now));
-	const running = $derived(liveLaunchedTasks(turn, liveTasks, liveTasks.length > 0 && turn.live ? clock.now : taskNow, taskListedAt));
+	const taskView = $derived(turnTasks(turn, tasks));
+	const running = $derived(taskView.running);
+	// The pill counts background tasks only; a foreground subagent is its own running step.
+	const backgroundRunning = $derived([...running].filter((id) => taskView.byId.get(id)?.state.kind !== "foreground").length);
 	const phrase = $derived(countsPhrase(stats));
 	const logEntries = $derived(entries ?? segment.activity.map((part, index): TurnLogEntry => ({ kind: "step", uuid: part.uuid, index, part })));
 	const live = $derived(panel.phase !== "settled");
@@ -727,13 +730,13 @@
 				{@const latestLiveStep = live && i === segment.activity.length - 1}
 				{@const category = surfacingActive && part.type === "assistant" ? surface.messages.find((message) => message.part.uuid === part.uuid) : undefined}
 				<div class="focus:bg-selection focus:outline-none" data-log-part={part.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: part.uuid }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1" data-testid={part.type === "tool" && (part.status === "running" || part.status === "pending" || (latestLiveStep && part.result === undefined && part.status !== "error" && !part.isError)) ? "turn-running" : undefined}>
-					<ActivityRow {part} {liveTasks} {taskListedAt} runningTasks={running} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
+					<ActivityRow {part} tasks={taskView} live={latestLiveStep} duration={durations?.[i]} messageNumber={part.type === "assistant" ? messageNumber(i) : undefined} messageCategory={category} onmessage={category && canOpenSurfaceMessage(category.part, live) ? () => pick(category) : undefined} onhandback={() => openQa(part.uuid)} {sessionId} turnLive={live} onturndiff={!live && sessionId && storeTurnId ? openTurnDiff : undefined} preview={part.type === "tool" ? transcript?.previews.get(toolPreviewId(part) ?? "") : undefined} project={transcript?.project} />
 				</div>
 				{/if}
 			{/snippet}
 		</TurnLog>
 		{#if !minimised}
-			<TurnShowBar {panel} {counts} {bill} running={final ? running.size : 0} onlevelchange={followLatest}>
+			<TurnShowBar {panel} {counts} {bill} running={final ? backgroundRunning : 0} onlevelchange={followLatest}>
 				<!-- A live run's capture is not recorded until it ends. -->
 				{#snippet changes()}{#if !live && sessionId && storeTurnId}<TurnDiff {sessionId} turnId={storeTurnId} bind:open={turnDiffOpen} />{/if}{/snippet}
 			</TurnShowBar>

@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionDiffListing } from "../../../src/lib/contracts/session-diff.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -186,12 +187,12 @@ describe("Head moves keep each returned turn linked to its messages", () => {
 
 		// 32: rewind then undo.
 		evidence["step"] = "rewind then undo";
-		await run(browser.rpc.RewindSession({ sessionId, messageId: second }));
+		await run(rewindTo(browser.rpc, { sessionId, messageId: second }));
 		expect(linksOf(sessionId, second)).toMatchObject({
 			user: null,
 			assistant: null,
 		});
-		await run(browser.rpc.UndoRewind({ sessionId }));
+		await run(undoNewestMove(browser.rpc, { sessionId }));
 		expect(await visible(sessionId)).toContain(second);
 		evidence["afterUndo"] = links(sessionId);
 		expect(evidence["afterUndo"]).toEqual(before);
@@ -199,7 +200,7 @@ describe("Head moves keep each returned turn linked to its messages", () => {
 
 		// 33: a branch switch that brings the rows back.
 		evidence["step"] = "switch back";
-		await run(browser.rpc.RewindSession({ sessionId, messageId: second }));
+		await run(rewindTo(browser.rpc, { sessionId, messageId: second }));
 		const other = await editingTurn(sessionId, "links-other.txt");
 		const [fork] = (await run(browser.rpc.GetHeadBranches({ sessionId })))
 			.forks;
@@ -241,13 +242,13 @@ describe("Head moves keep each returned turn linked to its messages", () => {
 
 		// 35: a store from before the change kept no links for rows already off the path.
 		evidence["step"] = "old store";
-		await run(browser.rpc.RewindSession({ sessionId, messageId: second }));
+		await run(rewindTo(browser.rpc, { sessionId, messageId: second }));
 		await whileDown((db) => {
 			db.prepare(
 				"DELETE FROM history_off_head WHERE session_id = ? AND source_table NOT IN ('messages', 'message_parts')",
 			).run(sessionId);
 		});
-		await run(browser.rpc.UndoRewind({ sessionId }));
+		await run(undoNewestMove(browser.rpc, { sessionId }));
 		expect(await visible(sessionId)).toContain(second);
 		evidence["oldStore"] = links(sessionId);
 		expect(evidence["oldStore"]).toEqual([

@@ -35,9 +35,7 @@ import {
 	confirm,
 	dismissToast,
 	enterPlanMode,
-	enterRewindMode,
 	exitPlanMode,
-	exitRewindMode,
 	expandSidebar,
 	openPanel,
 	removeBanner,
@@ -59,8 +57,6 @@ beforeEach(() => {
 	uiState.confirmDialog = null;
 	uiState.openPanels = new Set();
 	uiState.banners = [];
-	uiState.rewindActive = false;
-	uiState.rewindSelectedUuid = null;
 	uiState.planMode = false;
 	uiState.planContent = null;
 	uiState.planApproval = null;
@@ -394,23 +390,6 @@ describe("removeBanner", () => {
 		const firstBanner = uiState.banners[0];
 		assert.exists(firstBanner, "expected banner");
 		expect(firstBanner.id).toBe("b2");
-	});
-});
-
-describe("enterRewindMode", () => {
-	it("activates rewind mode and clears selected uuid", () => {
-		enterRewindMode();
-		expect(uiState.rewindActive).toBe(true);
-		expect(uiState.rewindSelectedUuid).toBeNull();
-	});
-});
-
-describe("exitRewindMode", () => {
-	it("deactivates rewind mode", () => {
-		enterRewindMode();
-		exitRewindMode();
-		expect(uiState.rewindActive).toBe(false);
-		expect(uiState.rewindSelectedUuid).toBeNull();
 	});
 });
 

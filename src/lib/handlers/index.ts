@@ -7,7 +7,6 @@ export {
 } from "./model.js";
 export {
 	handleMessage,
-	rewindSessionToMessage,
 	syncInputDraft,
 } from "./prompt.js";
 export { reloadProviderSessionForClient } from "./reload.js";

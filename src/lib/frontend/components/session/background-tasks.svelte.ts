@@ -16,6 +16,8 @@ import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { confirm } from "../../stores/ui.svelte.js";
 import { toastFailure } from "../../transport/rpc-errors.js";
 import { rpc } from "../../transport/ws-rpc-client.js";
+import { taskKind } from "../../utils/task-kinds.js";
+import { taskStopIds } from "../../utils/task-tree.js";
 
 /** Whether the header's background-task pull-down is open. One per page, like goalDetails. */
 export const tasksPanel = $state({ open: false });
@@ -74,58 +76,6 @@ export function returnFromTask(): boolean {
 	return true;
 }
 
-/** `hue` colours the header pills: one per kind, from the theme's category palette. */
-const KINDS: Record<string, { icon: string; label: string; hue: string }> = {
-	local_bash: {
-		icon: "terminal",
-		label: "shell",
-		hue: "var(--color-cat-replan)",
-	},
-	local_agent: {
-		icon: "bot",
-		label: "subagent",
-		hue: "var(--color-cat-scope)",
-	},
-	remote_agent: {
-		icon: "bot",
-		label: "remote agent",
-		hue: "var(--color-cat-scope)",
-	},
-	in_process_teammate: {
-		icon: "bot",
-		label: "teammate",
-		hue: "var(--color-cat-scope)",
-	},
-	local_workflow: {
-		icon: "workflow",
-		label: "workflow",
-		hue: "var(--color-cat-decision)",
-	},
-	// 8.2 (CONTRACT.md 2778-2781): only `monitor` is a monitoring kind; monitor_mcp and
-	// monitor_ws are work, so they show under their raw names (the contract is silent on them).
-	monitor: {
-		icon: "radar",
-		label: "monitor",
-		hue: "var(--color-status-green)",
-	},
-	dream: { icon: "moon", label: "dream", hue: "var(--color-cat-scope)" },
-};
-
-export function taskKind(task: BackgroundTask): {
-	icon: string;
-	label: string;
-	hue: string;
-} {
-	return (
-		KINDS[task.type] ?? {
-			icon: "zap",
-			// 8.2 (CONTRACT.md 2778-2779): a kind conduit does not know is its raw task_type.
-			label: task.kind ?? task.type,
-			hue: "var(--color-text-dimmer)",
-		}
-	);
-}
-
 /**
  * Tasks in list order with each nested task right under the agent that started
  * it, one level deeper. A task whose parent is off the list stands on its own.
@@ -150,32 +100,6 @@ export function nestTasks(
 	// A parent cycle has no root; still list every task once.
 	for (const task of tasks) place(task, 0);
 	return nested;
-}
-
-/** Snapshot the selected task's subtree, or every live task, children first. */
-export function taskStopIds(
-	tasks: readonly BackgroundTask[],
-	taskId?: string,
-): string[] {
-	const ordered = [...tasks].reverse();
-	const visited = new Set<string>();
-	const ids: string[] = [];
-	const stop = (task: BackgroundTask): void => {
-		if (visited.has(task.id)) return;
-		visited.add(task.id);
-		for (const child of ordered) {
-			if (
-				child.parentTaskId === task.id ||
-				child.ancestorTaskIds?.includes(task.id)
-			)
-				stop(child);
-		}
-		ids.push(task.id);
-	};
-	for (const task of ordered) {
-		if (taskId === undefined || task.id === taskId) stop(task);
-	}
-	return ids;
 }
 
 /**

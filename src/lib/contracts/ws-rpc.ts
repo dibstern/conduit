@@ -3134,38 +3134,6 @@ export const LoadMoreHistory = Rpc.make("LoadMoreHistory", {
 	error: WsRpcError,
 });
 
-export const RewindSessionResponseSchema = Schema.Struct({
-	ok: Schema.Literal(true),
-	sessionId: NonEmptyString,
-	messageId: NonEmptyString,
-});
-
-export type RewindSessionResponse = typeof RewindSessionResponseSchema.Type;
-
-export const RewindSession = Rpc.make("RewindSession", {
-	payload: Schema.TaggedStruct("RewindSession", {
-		sessionId: NonEmptyString,
-		messageId: NonEmptyString,
-	}),
-	success: RewindSessionResponseSchema,
-	/** SessionBusy: the admission's typed refusal (82tn.49). */
-	error: Schema.Union([WsRpcError, Schema.suspend(() => SessionBusy)]),
-});
-
-export const UndoRewindResponseSchema = Schema.Struct({
-	ok: Schema.Literal(true),
-	sessionId: NonEmptyString,
-});
-export type UndoRewindResponse = typeof UndoRewindResponseSchema.Type;
-
-export const UndoRewind = Rpc.make("UndoRewind", {
-	payload: Schema.TaggedStruct("UndoRewind", {
-		sessionId: NonEmptyString,
-	}),
-	success: UndoRewindResponseSchema,
-	error: Schema.Union([WsRpcError, Schema.suspend(() => SessionBusy)]),
-});
-
 /**
  * What a head move does (82tn.51): back to before a message, optionally sending new text from
  * there (edit-and-resend, or the same text to regenerate); back to where an earlier move left
@@ -4082,8 +4050,6 @@ const wsRpcRequests = [
 		}),
 	},
 	LoadMoreHistory,
-	RewindSession,
-	UndoRewind,
 	PreviewHeadMove,
 	CommitHeadMove,
 	GetHeadLog,

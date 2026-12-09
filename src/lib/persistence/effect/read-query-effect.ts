@@ -343,7 +343,6 @@ export const sessionRowsToSessionInfoList = (
 				: {}),
 			...(background?.checking ? { tasksChecking: true } : {}),
 			...(background?.stale ? { staleTasks: background.stale } : {}),
-			...(background?.stale ? { staleTasks: background.stale } : {}),
 			...(background?.wakeRun ? { wakeRun: background.wakeRun } : {}),
 			...(background?.stopConfirm
 				? { stopConfirm: background.stopConfirm }

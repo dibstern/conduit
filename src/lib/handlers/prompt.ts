@@ -226,9 +226,4 @@ export const cancelSessionById = (
 		yield* stopped;
 	});
 
-export {
-	rewindSessionToMessage,
-	undoSessionRewind,
-} from "../domain/project-services/Services/session-rewind.js";
-
 export { syncInputDraft } from "./input-drafts.js";

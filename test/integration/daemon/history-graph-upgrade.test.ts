@@ -18,6 +18,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -287,7 +288,7 @@ describe("the History Graph over a store written before it", () => {
 		await browser.followSession(sessionId);
 
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		);
 		const rewound = graph(store, sessionId);
 		expect(rewound.head).toBe(first);
@@ -295,12 +296,12 @@ describe("the History Graph over a store written before it", () => {
 			start.tagged.filter(({ node }) => node === first).map(({ id }) => id),
 		);
 
-		await Effect.runPromise(browser.rpc.UndoRewind({ sessionId }));
+		await Effect.runPromise(undoNewestMove(browser.rpc, { sessionId }));
 		expect(graph(store, sessionId).head).toBe(second);
 		await headPathIsRead(browser, store, sessionId);
 
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		);
 		await browser.send(sessionId, "upgrade-plain-third");
 		const committed = graph(store, sessionId);
@@ -352,7 +353,7 @@ describe("the History Graph over a store written before it", () => {
 		if (!steer || steer.role !== "user") throw new Error("Missing the steer");
 		await browser.followSession(sessionId);
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: steer.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: steer.id }),
 		);
 		const after = graph(store, sessionId);
 		expect(after.head).toBeNull();
@@ -392,7 +393,7 @@ describe("the History Graph over a store written before it", () => {
 		if (!first) throw new Error("Missing the parent's prompt");
 		await browser.followSession(parent);
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId: parent, messageId: first.id }),
+			rewindTo(browser.rpc, { sessionId: parent, messageId: first.id }),
 		);
 		expect(graph(store, parent).head).toBeNull();
 		expect(graph(store, child)).toEqual(childBefore);

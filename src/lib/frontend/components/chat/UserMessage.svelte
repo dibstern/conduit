@@ -69,8 +69,8 @@
 	const failedImages = new SvelteSet<string>();
 
 	const editing = $derived(
-		sessionId !== undefined && messageMove.current?.sessionId === sessionId &&
-		messageMove.current.messageId === message.messageId,
+		sessionId !== undefined && messageMove.current?.kind === "edit" &&
+		messageMove.current.sessionId === sessionId && messageMove.current.messageId === message.messageId,
 	);
 
 	let copied = $state(false);

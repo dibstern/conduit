@@ -16,6 +16,7 @@ import {
 	firstQueryMark,
 	type QueryMark,
 } from "../../helpers/claude-process-marks.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -212,7 +213,7 @@ describe("Claude rewind through the detached runner and real relay", () => {
 		const second = await harness.connect(sessionId);
 		const rewind = () =>
 			Effect.runPromise(
-				browser.rpc.RewindSession({
+				rewindTo(browser.rpc, {
 					sessionId,
 					messageId: target.id,
 				}),
@@ -240,7 +241,7 @@ describe("Claude rewind through the detached runner and real relay", () => {
 		);
 		evidence["rewound"] = persisted(harness, sessionId);
 
-		await Effect.runPromise(second.rpc.UndoRewind({ sessionId }));
+		await Effect.runPromise(undoNewestMove(second.rpc, { sessionId }));
 		await vi.waitFor(() => {
 			// Restored live, with their parts, without a reload.
 			for (const tab of [browser, second, reloadedRewound])
@@ -340,14 +341,14 @@ describe("Claude rewind through the detached runner and real relay", () => {
 		const original = await firstQueryMark(harness);
 		const rewind = () =>
 			Effect.runPromise(
-				browser.rpc.RewindSession({
+				rewindTo(browser.rpc, {
 					sessionId,
 					messageId: first.id,
 				}),
 			);
 		await rewind();
 		expect(await browser.history(sessionId)).toEqual([]);
-		await Effect.runPromise(browser.rpc.UndoRewind({ sessionId }));
+		await Effect.runPromise(undoNewestMove(browser.rpc, { sessionId }));
 		expect((await browser.history(sessionId)).map(({ id }) => id)).toEqual(
 			before.map(({ id }) => id),
 		);
@@ -413,7 +414,7 @@ describe("Claude rewind through the detached runner and real relay", () => {
 		);
 		if (!nativeReply) throw new Error("Missing kept native reply UUID");
 		await Effect.runPromise(
-			browser.rpc.RewindSession({
+			rewindTo(browser.rpc, {
 				sessionId,
 				messageId: target.id,
 			}),
@@ -472,7 +473,7 @@ describe("Claude rewind through the detached runner and real relay", () => {
 		const hidden = before.slice(before.indexOf(target));
 		const original = await firstQueryMark(harness);
 		await Effect.runPromise(
-			browser.rpc.RewindSession({
+			rewindTo(browser.rpc, {
 				sessionId,
 				messageId: target.id,
 			}),

@@ -13,6 +13,7 @@ import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-
 import { sealHistoryNode } from "../../../src/lib/persistence/effect/history-graph.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
@@ -182,7 +183,7 @@ test("deep rewind pages every older message once and undo restores the transcrip
 				scenario["initialPage"] = await ids();
 				const pagesFrom = olderPages.length;
 				await Effect.runPromise(
-					control.rpc.RewindSession({
+					rewindTo(control.rpc, {
 						sessionId: SESSION,
 						messageId: messageId(cut),
 					}),
@@ -214,7 +215,7 @@ test("deep rewind pages every older message once and undo restores the transcrip
 				);
 				expect(rewindPages.at(-1)?.hasMore).toBe(false);
 				await Effect.runPromise(
-					control.rpc.UndoRewind({
+					undoNewestMove(control.rpc, {
 						sessionId: SESSION,
 					}),
 				);
