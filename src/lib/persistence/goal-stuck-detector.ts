@@ -52,6 +52,12 @@ const identifierTokens =
 const similarityTokens = /[a-z0-9]+(?:[._/-][a-z0-9]+)*/g;
 const letter = /[a-z]/;
 const suffix = /\.[a-zA-Z][a-zA-Z0-9]{0,11}$/;
+const hexToken = /^[0-9a-fA-F]{7,64}$/;
+const mixedToken = /[a-zA-Z]\d|\d[a-zA-Z]/;
+const symbolToken = /[a-zA-Z]_[a-zA-Z_]/;
+// Rooted or relative, or at least two separators.
+const pathToken = /^(?:~?\/|\.\.?\/)|\/.*\//;
+const familyToken = /^([a-zA-Z]{1,12})\d+$/;
 const literalTokens =
 	/(?:^|[\s(])(["'`])([^\s"'`]{1,80})\1(?=$|[\s.,:;!?)]|\*)/g;
 const clauses = /(?<=[.!?;])\s+|\n/;
@@ -59,9 +65,8 @@ const qualifying = /\b(?:no|without)\b/;
 const copulas =
 	/\b(?:is|are|was|were|has been|have been|had been)\s+(not\s+)?([a-z]+)\b/g;
 const subjectTokens = /[a-z0-9_]+(?:[./*-][a-z0-9_*]+)*/g;
+const subjectBoundaries = [",", ";", ":", "(", ")"];
 const ordinary = /^[a-z]{2,}$/;
-const letterCode = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-const digitCode = (c: number) => c >= 48 && c <= 57;
 const singleQuotes = /[’‘]/g,
 	doubleQuotes = /[“”]/g;
 const dates =
@@ -85,6 +90,12 @@ function extract(reason: string): Vector {
 	if (cached) return cached.value;
 	const value = vector(reason);
 	if (reason.length > 4096) return value;
+	const weight = retainedUnits(reason, value);
+	if (weight <= 65536) remember(reason, value, weight);
+	return value;
+}
+
+function retainedUnits(reason: string, value: Vector): number {
 	let weight =
 		reason.length +
 		value.keys.length +
@@ -97,7 +108,10 @@ function extract(reason: string): Vector {
 		for (const id of ids) weight += id.length;
 	}
 	for (const predicate of value.polarities.keys()) weight += predicate.length;
-	if (weight > 65536) return value;
+	return weight;
+}
+
+function remember(reason: string, value: Vector, weight: number) {
 	while (memo.size >= 4096 || memoWeight + weight > memoLimit) {
 		const oldest = memo.entries().next().value;
 		if (!oldest) break;
@@ -106,137 +120,140 @@ function extract(reason: string): Vector {
 	}
 	memo.set(reason, { value, weight });
 	memoWeight += weight;
-	return value;
 }
 
 function vector(reason: string): Vector {
-	const raw = reason
+	// Quantities never supply identity, including quantities inside quotations.
+	const stable = reason
 		.normalize("NFKC")
 		.replace(singleQuotes, "'")
-		.replace(doubleQuotes, '"');
-	// Quantities never supply identity, including quantities inside quotations.
-	const stable = raw
+		.replace(doubleQuotes, '"')
 		.replace(dates, " ")
 		.replace(meridians, " ")
 		.replace(ordinals, " ")
 		.replace(clocks, " ")
 		.replace(quantities, " ");
-	const identifiers = new Set<string>();
-	const groups = new Map<string, Set<string>>();
-	const expanded = stable.replace(
-		ranges,
-		(whole: string, prefix: string, left: string, right: string) => {
-			const start = Number(left),
-				end = Number(right);
-			if (end < start || end - start > 100) return whole;
-			return Array.from(
-				{ length: end - start + 1 },
-				(_, i) => `${prefix}${start + i}`,
-			).join(" ");
-		},
-	);
-	for (const token of expanded.match(identifierTokens) ?? []) {
-		let letters = false,
-			mixed = false,
-			symbol = false,
-			slashes = 0,
-			dot = false;
-		let hex = token.length >= 7 && token.length <= 64;
-		let prefixLength = 0,
-			digits = false,
-			group = true,
-			prior = 0;
-		for (let i = 0; i < token.length; i++) {
-			const c = token.charCodeAt(i),
-				isLetter = letterCode(c),
-				isDigit = digitCode(c);
-			letters ||= isLetter;
-			if (hex && !(isDigit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)))
-				hex = false;
-			if ((isLetter && digitCode(prior)) || (isDigit && letterCode(prior)))
-				mixed = true;
-			if (c === 47) slashes++;
-			if (c === 46) dot = true;
-			if (
-				c === 95 &&
-				letterCode(prior) &&
-				(letterCode(token.charCodeAt(i + 1)) || token.charCodeAt(i + 1) === 95)
-			)
-				symbol = true;
-			if (group) {
-				if (isLetter && !digits) prefixLength++;
-				else if (isDigit) digits = true;
-				else group = false;
-			}
-			prior = c;
-		}
-		if (!letters) continue;
-		const path =
-			token[0] === "/" ||
-			token.startsWith("~/") ||
-			token.startsWith("./") ||
-			token.startsWith("../") ||
-			slashes > 1 ||
-			(dot && suffix.test(token));
-		if (hex || mixed || path || symbol) identifiers.add(token);
-		if (group && digits && prefixLength >= 1 && prefixLength <= 12) {
-			const family = token.slice(0, prefixLength);
-			if (!groups.has(family)) groups.set(family, new Set());
-			groups.get(family)?.add(token);
-		}
-	}
-	// Short literal values only, not arbitrary quotations of changing prose.
-	// Lowercase prose words stay in similarity; structured or case-marked literals are IDs.
-	for (const match of stable.matchAll(literalTokens)) {
-		const literal = (match[2] ?? "").replace(markdown, "");
-		if (asciiLetter.test(literal) && !lowercase.test(literal))
-			identifiers.add(literal);
-	}
-	// Track polarity by a syntactically selected subject and predicate, with no domain vocabulary.
-	// Ignore contradictory predicates within a check and clauses qualifying evidence.
-	const observed = new Map<string, Set<boolean>>();
-	for (const clause of stable.toLowerCase().split(clauses)) {
-		if (qualifying.test(clause)) continue;
-		for (const match of clause.matchAll(copulas)) {
-			const prefix = clause.slice(0, match.index);
-			const boundary = Math.max(
-				prefix.lastIndexOf(","),
-				prefix.lastIndexOf(";"),
-				prefix.lastIndexOf(":"),
-				prefix.lastIndexOf("("),
-				prefix.lastIndexOf(")"),
-			);
-			const words = prefix.slice(boundary + 1).match(subjectTokens);
-			let subject: string | undefined;
-			for (let i = (words?.length ?? 0) - 1; i >= 0; i--) {
-				const word = words?.[i] ?? "";
-				if (ordinary.test(word) && !stop.has(word)) {
-					subject = word;
-					break;
-				}
-			}
-			if (!subject || stop.has(match[2] ?? "")) continue;
-			const predicate = `${subject}:${match[2] ?? ""}`;
-			if (!observed.has(predicate)) observed.set(predicate, new Set());
-			observed.get(predicate)?.add(!match[1]);
-		}
-	}
-	const polarities = new Map<string, boolean>();
-	for (const [predicate, values] of observed)
-		if (values.size === 1) polarities.set(predicate, values.has(true));
-	const unique = new Set<string>();
-	for (const token of expanded.toLowerCase().match(similarityTokens) ?? []) {
-		if (token.length > 1 && letter.test(token) && !stop.has(token))
-			unique.add(token);
-	}
-	const keys = [...unique];
+	const expanded = stable.replace(ranges, expandRange);
+	const { identifiers, groups } = tokenIdentity(expanded);
+	for (const literal of quotedLiterals(stable)) identifiers.add(literal);
+	const keys = similarityKeys(expanded);
 	return {
 		keys,
 		inverseNorm: 1 / Math.sqrt(keys.length),
 		identifiers,
 		groups,
-		polarities,
+		polarities: polarities(stable),
 	};
+}
+
+/** "B1-B3" and "B1 to 3" list their members; reversed or long ranges stay as written. */
+function expandRange(
+	whole: string,
+	prefix: string,
+	left: string,
+	right: string,
+): string {
+	const start = Number(left),
+		end = Number(right);
+	if (end < start || end - start > 100) return whole;
+	return Array.from(
+		{ length: end - start + 1 },
+		(_, i) => `${prefix}${start + i}`,
+	).join(" ");
+}
+
+/** Tokens that name specific things, and the members of each letters-then-digits family. */
+function tokenIdentity(text: string) {
+	const identifiers = new Set<string>();
+	const groups = new Map<string, Set<string>>();
+	for (const token of text.match(identifierTokens) ?? []) {
+		if (isIdentifier(token)) identifiers.add(token);
+		const family = familyToken.exec(token)?.[1];
+		if (family !== undefined)
+			groups.set(family, (groups.get(family) ?? new Set()).add(token));
+	}
+	return { identifiers, groups };
+}
+
+/** A hash, mixed letters and digits, a snake_case symbol or a path, as opposed to a word. */
+const isIdentifier = (token: string) =>
+	asciiLetter.test(token) &&
+	(hexToken.test(token) ||
+		mixedToken.test(token) ||
+		symbolToken.test(token) ||
+		pathToken.test(token) ||
+		suffix.test(token));
+
+// Short literal values only, not arbitrary quotations of changing prose.
+// Lowercase prose words stay in similarity; structured or case-marked literals are IDs.
+function quotedLiterals(text: string): string[] {
+	return [...text.matchAll(literalTokens)]
+		.map((match) => (match[2] ?? "").replace(markdown, ""))
+		.filter((literal) => asciiLetter.test(literal) && !lowercase.test(literal));
+}
+
+// Track polarity by a syntactically selected subject and predicate, with no domain vocabulary.
+// Ignore contradictory predicates within a check and clauses qualifying evidence.
+function polarities(text: string): Map<string, boolean> {
+	const observed = new Map<string, Set<boolean>>();
+	for (const clause of text.toLowerCase().split(clauses))
+		for (const [predicate, positive] of assertions(clause))
+			observed.set(
+				predicate,
+				(observed.get(predicate) ?? new Set()).add(positive),
+			);
+	const consistent = new Map<string, boolean>();
+	for (const [predicate, values] of observed)
+		if (values.size === 1) consistent.set(predicate, values.has(true));
+	return consistent;
+}
+
+/** "subject:predicate" for each copula in a clause, and whether it is affirmed. */
+function assertions(clause: string): [string, boolean][] {
+	if (qualifying.test(clause)) return [];
+	return [...clause.matchAll(copulas)].flatMap((match): [string, boolean][] => {
+		const subject = copulaSubject(clause.slice(0, match.index));
+		const predicate = match[2] ?? "";
+		return subject && !stop.has(predicate)
+			? [[`${subject}:${predicate}`, !match[1]]]
+			: [];
+	});
+}
+
+/** The last ordinary word before a copula, within its phrase. */
+function copulaSubject(prefix: string): string | undefined {
+	const boundary = Math.max(
+		...subjectBoundaries.map((mark) => prefix.lastIndexOf(mark)),
+	);
+	return (prefix.slice(boundary + 1).match(subjectTokens) ?? [])
+		.reverse()
+		.find((word) => ordinary.test(word) && !stop.has(word));
+}
+
+function similarityKeys(text: string): string[] {
+	const unique = new Set<string>();
+	for (const token of text.toLowerCase().match(similarityTokens) ?? []) {
+		if (token.length > 1 && letter.test(token) && !stop.has(token))
+			unique.add(token);
+	}
+	return [...unique];
+}
+
+/** The highest-scoring item; an earlier item wins ties within 1e-12. */
+function earliestBest<T>(
+	items: Iterable<T>,
+	score: (item: T) => number,
+): T | undefined {
+	let best = -Infinity;
+	let winner: T | undefined;
+	for (const item of items) {
+		const value = score(item);
+		if (value > best + 1e-12) {
+			best = value;
+			winner = item;
+		}
+	}
+	return winner;
 }
 
 function medoid(checks: readonly Check[]): Vector | undefined {
@@ -245,128 +262,226 @@ function medoid(checks: readonly Check[]): Vector | undefined {
 	for (const value of values)
 		for (const key of value.keys)
 			sum.set(key, (sum.get(key) ?? 0) + value.inverseNorm);
-	let best = -Infinity;
-	let central: Vector | undefined;
-	for (const value of values) {
-		const score =
+	return earliestBest(
+		values,
+		(value) =>
 			value.keys.reduce((total, key) => total + (sum.get(key) ?? 0), 0) *
-			value.inverseNorm;
-		if (score > best + 1e-12) {
-			best = score;
-			central = value;
+			value.inverseNorm,
+	);
+}
+
+type Settings = Required<Options> & { retainHistory: boolean };
+
+function resolveSettings(options: Options, retainHistory: boolean): Settings {
+	const threshold = options.threshold ?? 0.55;
+	const settings = {
+		threshold,
+		minChecks: options.minChecks ?? 2,
+		maxGapMs: options.maxGapMs ?? Infinity,
+		continuationThreshold: options.continuationThreshold ?? threshold * 0.8,
+		contextGuards: options.contextGuards ?? true,
+		retainHistory,
+	};
+	if (!validSettings(settings))
+		throw new RangeError("Invalid stuck detector options");
+	return settings;
+}
+
+const validSettings = (settings: Settings) =>
+	settings.threshold >= 0 &&
+	settings.threshold <= 1 &&
+	settings.continuationThreshold >= 0 &&
+	settings.continuationThreshold <= settings.threshold &&
+	Number.isInteger(settings.minChecks) &&
+	settings.minChecks >= 2 &&
+	settings.maxGapMs >= 0;
+
+const someMissing = (ids: Iterable<string>, from: ReadonlySet<string>) =>
+	[...ids].some((id) => !from.has(id));
+
+/** A family whose members differ, among those where either side has at least `minSize`. */
+const changedFamily = (
+	before: ReadonlyMap<string, ReadonlySet<string>>,
+	after: ReadonlyMap<string, ReadonlySet<string>>,
+	minSize: number,
+) =>
+	[...after].some(([family, ids]) => {
+		const prior = before.get(family);
+		return (
+			prior !== undefined &&
+			Math.max(prior.size, ids.size) >= minSize &&
+			(prior.size !== ids.size || someMissing(prior, ids))
+		);
+	});
+
+const flipsPolarity = (
+	before: ReadonlyMap<string, boolean>,
+	after: ReadonlyMap<string, boolean>,
+) =>
+	[...after].some(
+		([predicate, positive]) =>
+			before.has(predicate) && before.get(predicate) !== positive,
+	);
+
+type Prior = {
+	run: Run;
+	medoid: Vector;
+	identifiers: ReadonlySet<string>;
+};
+
+/** Whether a new segment's central reason still describes the previous blocker. */
+function continuesRun(prior: Prior, value: Vector, settings: Settings) {
+	const keys = new Set(prior.medoid.keys);
+	const similarity =
+		value.keys.filter((key) => keys.has(key)).length *
+		value.inverseNorm *
+		prior.medoid.inverseNorm;
+	if (similarity < settings.continuationThreshold) return false;
+	if (!settings.contextGuards) return true;
+	// Added detail may describe the same blocker. Replacing an identifier with
+	// a never-observed one supplies evidence of different work.
+	return !(
+		(someMissing(value.identifiers, prior.identifiers) &&
+			someMissing(prior.medoid.identifiers, value.identifiers)) ||
+		changedFamily(prior.medoid.groups, value.groups, 1) ||
+		flipsPolarity(prior.medoid.polarities, value.polarities)
+	);
+}
+
+type Member = { check: Check; keys: number[]; inverseNorm: number };
+
+/** Consecutive similar checks: the sum of their unit vectors and the context they observed. */
+class Segment {
+	readonly members: Member[] = [];
+	readonly recent: Check[] = [];
+	count = 0;
+	first: Check | undefined;
+	confirmed: Run | null = null;
+	readonly #vocabulary = new Map<string, number>();
+	readonly #sum: number[] = [];
+	#sumSquared = 0;
+	readonly #groups = new Map<string, Set<string>>();
+	readonly #polarities = new Map<string, boolean>();
+
+	/** Cosine similarity to the centroid. */
+	similarity(value: Vector): number {
+		let dot = 0;
+		for (const token of value.keys) {
+			const id = this.#vocabulary.get(token);
+			if (id !== undefined) dot += this.#sum[id] ?? 0;
 		}
+		return (dot * value.inverseNorm) / Math.sqrt(this.#sumSquared);
 	}
-	return central;
+
+	/** Whether `value` changes a multi-member family or flips a predicate seen here. */
+	contradicts(value: Vector): boolean {
+		return (
+			changedFamily(this.#groups, value.groups, 2) ||
+			flipsPolarity(this.#polarities, value.polarities)
+		);
+	}
+
+	add(check: Check, value: Vector, settings: Settings) {
+		const keys = value.keys.map((token) =>
+			this.#accumulate(token, value.inverseNorm),
+		);
+		if (!this.count) this.first = check;
+		this.count++;
+		this.recent.push(check);
+		if (this.recent.length > settings.minChecks) this.recent.shift();
+		if (settings.retainHistory)
+			this.members.push({ check, keys, inverseNorm: value.inverseNorm });
+		for (const [family, ids] of value.groups) this.#groups.set(family, ids);
+		for (const [predicate, positive] of value.polarities)
+			this.#polarities.set(predicate, positive);
+	}
+
+	/** The retained member nearest the centroid; the common denominator is omitted. */
+	central(): Member | undefined {
+		return earliestBest(
+			this.members,
+			(member) =>
+				member.keys.reduce((score, id) => score + (this.#sum[id] ?? 0), 0) *
+				member.inverseNorm,
+		);
+	}
+
+	#accumulate(token: string, weight: number): number {
+		let id = this.#vocabulary.get(token);
+		if (id === undefined) {
+			id = this.#vocabulary.size;
+			this.#vocabulary.set(token, id);
+			this.#sum.push(0);
+		}
+		const old = this.#sum[id] ?? 0,
+			next = old + weight;
+		this.#sum[id] = next;
+		this.#sumSquared += next * next - old * old;
+		return id;
+	}
 }
 
 /** Pure online segmentation. Centroid = sum of unit vectors of the observed segment.
  * A central observed reason minimises summed cosine distance within the latest segment.
  * This computes the exact cosine medoid in O(total tokens), without a pairwise matrix.
  */
-function createStuckDetector(options: Options = {}, retainHistory = true) {
-	const threshold = options.threshold ?? 0.55;
-	const minChecks = options.minChecks ?? 2;
-	const maxGapMs = options.maxGapMs ?? Infinity;
-	const continuationThreshold =
-		options.continuationThreshold ?? threshold * 0.8;
-	const contextGuards = options.contextGuards ?? true;
-	if (
-		!(threshold >= 0 && threshold <= 1) ||
-		!(continuationThreshold >= 0 && continuationThreshold <= threshold) ||
-		!Number.isInteger(minChecks) ||
-		minChecks < 2 ||
-		!(maxGapMs >= 0)
-	) {
-		throw new RangeError("Invalid stuck detector options");
+class StuckDetector {
+	readonly #settings: Settings;
+	readonly #runs: Run[] = [];
+	readonly #verdicts: Verdict[] = [];
+	#segment = new Segment();
+	#known = new Set<string>();
+	#prior: Prior | null = null;
+	#previous: Check | undefined;
+
+	constructor(options: Options = {}, retainHistory = true) {
+		this.#settings = resolveSettings(options, retainHistory);
 	}
-	const runs: Run[] = [],
-		verdicts: Verdict[] = [];
-	let members: { check: Check; keys: number[]; inverseNorm: number }[] = [];
-	let count = 0;
-	let first: Check | undefined;
-	const vocabulary = new Map<string, number>();
-	const sum: number[] = [];
-	let sumSquared = 0;
-	let known = new Set<string>();
-	let groups = new Map<string, Set<string>>(),
-		polarities = new Map<string, boolean>();
-	let confirmed: Run | null = null;
-	let prior: {
-		run: Run;
-		medoid: Vector;
-		identifiers: ReadonlySet<string>;
-	} | null = null;
-	let recent: Check[] = [];
-	let previous: Check | undefined;
-	const continuesRun = (value: Vector) => {
-		const earlier = prior;
-		if (!earlier) return false;
-		const keys = new Set(earlier.medoid.keys);
-		const similarity =
-			value.keys.filter((key) => keys.has(key)).length *
-			value.inverseNorm *
-			earlier.medoid.inverseNorm;
-		if (similarity < continuationThreshold) return false;
-		if (!contextGuards) return true;
-		// Added detail may describe the same blocker. Replacing an identifier with
-		// a never-observed one supplies evidence of different work.
-		if (
-			[...value.identifiers].some((id) => !earlier.identifiers.has(id)) &&
-			[...earlier.medoid.identifiers].some((id) => !value.identifiers.has(id))
-		)
-			return false;
-		for (const [family, current] of value.groups) {
-			const previous = earlier.medoid.groups.get(family);
-			if (
-				previous &&
-				(previous.size !== current.size ||
-					[...previous].some((id) => !current.has(id)))
-			)
-				return false;
+
+	get first() {
+		return this.#segment.first;
+	}
+
+	get current() {
+		return this.#segment.confirmed;
+	}
+
+	add(check: Check) {
+		this.#assertFollows(check);
+		if (this.#interrupts(check)) this.#finish();
+		this.#previous = check;
+		const value = check.reason?.trim() ? extract(check.reason) : undefined;
+		if (!value?.keys.length) {
+			this.#finish();
+			this.#record(check);
+			return;
 		}
-		for (const [predicate, positive] of value.polarities)
-			if (
-				earlier.medoid.polarities.has(predicate) &&
-				earlier.medoid.polarities.get(predicate) !== positive
-			)
-				return false;
-		return true;
-	};
-	const finish = (preserveIdentifiers = false) => {
-		if (confirmed) {
-			// Denominator common to all candidates is omitted; earliest wins ties.
-			let best = -Infinity;
-			for (const member of members) {
-				let score = 0;
-				for (let i = 0; i < member.keys.length; i++)
-					score += sum[member.keys[i] ?? 0] ?? 0;
-				score *= member.inverseNorm;
-				if (score > best + 1e-12) {
-					best = score;
-					confirmed.blocker = member.check.reason ?? "";
-				}
-			}
-		}
-		const central = medoid(recent);
-		// Short segments may bridge wording changes only while they independently
-		// describe the previous blocker; unrelated progress must break the link.
-		if (preserveIdentifiers && confirmed && central)
-			prior = { run: confirmed, medoid: central, identifiers: new Set(known) };
-		else if (!preserveIdentifiers || !central || !continuesRun(central))
-			prior = null;
-		members = [];
-		recent = [];
-		count = 0;
-		first = undefined;
-		vocabulary.clear();
-		sum.length = 0;
-		sumSquared = 0;
-		if (!preserveIdentifiers) known = new Set();
-		groups = new Map();
-		polarities = new Map();
-		confirmed = null;
-	};
-	const add = (check: Check) => {
+		if (this.#segment.count && this.#breaks(value)) this.#finish(true);
+		this.#segment.add(check, value, this.#settings);
+		for (const id of value.identifiers) this.#known.add(id);
+		if (this.#segment.count >= this.#settings.minChecks) this.#confirm(check);
+		this.#record(check);
+	}
+
+	result(): Result {
+		const current = this.#segment.confirmed;
+		this.#finish();
+		return {
+			stuck: current
+				? {
+						since: current.since,
+						sinceIteration: current.sinceIteration,
+						count: current.count,
+						blocker: current.blocker,
+					}
+				: null,
+			runs: this.#runs,
+			verdicts: this.#verdicts,
+		};
+	}
+
+	#assertFollows(check: Check) {
+		const previous = this.#previous;
 		if (
 			!Number.isSafeInteger(check.iteration) ||
 			!Number.isFinite(check.at) ||
@@ -377,172 +492,108 @@ function createStuckDetector(options: Options = {}, retainHistory = true) {
 				"Checks must be ordered, with unique integer iterations and finite timestamps",
 			);
 		}
-		if (
-			previous &&
+	}
+
+	#interrupts(check: Check) {
+		const previous = this.#previous;
+		return (
+			previous !== undefined &&
 			(check.iteration !== previous.iteration + 1 ||
-				check.at - previous.at > maxGapMs)
-		)
-			finish();
-		previous = check;
-		if (!check.reason?.trim()) {
-			finish();
-			if (retainHistory)
-				verdicts.push({
-					iteration: check.iteration,
-					stuck: false,
-					blockerId: null,
-				});
-			return;
-		}
-		const value = extract(check.reason);
-		if (!value.keys.length) {
-			finish();
-			if (retainHistory)
-				verdicts.push({
-					iteration: check.iteration,
-					stuck: false,
-					blockerId: null,
-				});
-			return;
-		}
-		if (count) {
-			let dot = 0;
-			for (const token of value.keys) {
-				const id = vocabulary.get(token);
-				if (id !== undefined) dot += sum[id] ?? 0;
-			}
-			const similarity = (dot * value.inverseNorm) / Math.sqrt(sumSquared);
-			// Previously observed identifiers remain context across inferred boundaries.
-			// Missing reasons or explicit gaps clear them; incidental old details do not
-			// repeatedly reset a newly anchored run. This cannot detect every role reuse.
-			let changed = false;
-			if (contextGuards) {
-				for (const id of value.identifiers)
-					if (!known.has(id)) {
-						changed = true;
-						break;
-					}
-				if (!changed)
-					for (const [family, current] of value.groups) {
-						const prior = groups.get(family);
-						if (prior !== undefined && (prior.size > 1 || current.size > 1)) {
-							if (prior.size !== current.size) {
-								changed = true;
-								break;
-							}
-							for (const id of prior)
-								if (!current.has(id)) {
-									changed = true;
-									break;
-								}
-							if (changed) break;
-						}
-					}
-				if (!changed)
-					for (const [predicate, positive] of value.polarities) {
-						if (
-							polarities.has(predicate) &&
-							polarities.get(predicate) !== positive
-						) {
-							changed = true;
-							break;
-						}
-					}
-			}
-			if (
-				similarity < (confirmed ? continuationThreshold : threshold) ||
-				changed
-			)
-				finish(true);
-		}
-		const keys: number[] = [];
-		for (const token of value.keys) {
-			let id = vocabulary.get(token);
-			if (id === undefined) {
-				id = vocabulary.size;
-				vocabulary.set(token, id);
-				sum.push(0);
-			}
-			keys.push(id);
-			const old = sum[id] ?? 0,
-				next = old + value.inverseNorm;
-			sum[id] = next;
-			sumSquared += next * next - old * old;
-		}
-		if (!count) first = check;
-		count++;
-		recent.push(check);
-		if (recent.length > minChecks) recent.shift();
-		if (retainHistory)
-			members.push({ check, keys, inverseNorm: value.inverseNorm });
-		for (const id of value.identifiers) known.add(id);
-		for (const [family, ids] of value.groups) groups.set(family, ids);
-		for (const [predicate, positive] of value.polarities)
-			polarities.set(predicate, positive);
-		if (count >= minChecks) {
-			if (!confirmed) {
-				if (!first) return;
-				const central = medoid(recent);
-				if (central && continuesRun(central) && prior) {
-					confirmed = prior.run;
-				} else {
-					confirmed = {
-						id: `${first.iteration}@${first.at}`,
-						since: first.at,
-						sinceIteration: first.iteration,
-						count,
-						blocker: first.reason ?? "",
-						until: check.at,
-						untilIteration: check.iteration,
-						detectedAt: check.at,
-						detectedIteration: check.iteration,
-					};
-					if (retainHistory) runs.push(confirmed);
-				}
-			}
-			confirmed.count = check.iteration - confirmed.sinceIteration + 1;
-			confirmed.until = check.at;
-			confirmed.untilIteration = check.iteration;
-		}
-		if (retainHistory)
-			verdicts.push({
-				iteration: check.iteration,
-				stuck: confirmed !== null,
-				blockerId: confirmed?.id ?? null,
-			});
-	};
-	return {
-		add,
-		get first() {
-			return first;
-		},
-		get current() {
-			return confirmed;
-		},
-		result: (): Result => {
-			const current = confirmed;
-			finish();
+				check.at - previous.at > this.#settings.maxGapMs)
+		);
+	}
+
+	// Previously observed identifiers remain context across inferred boundaries.
+	// Missing reasons or explicit gaps clear them; incidental old details do not
+	// repeatedly reset a newly anchored run. This cannot detect every role reuse.
+	#breaks(value: Vector) {
+		const { threshold, continuationThreshold, contextGuards } = this.#settings;
+		const floor = this.#segment.confirmed ? continuationThreshold : threshold;
+		return (
+			this.#segment.similarity(value) < floor ||
+			(contextGuards &&
+				(someMissing(value.identifiers, this.#known) ||
+					this.#segment.contradicts(value)))
+		);
+	}
+
+	#confirm(check: Check) {
+		const run = (this.#segment.confirmed ??=
+			this.#resumed() ?? this.#opened(check));
+		run.count = check.iteration - run.sinceIteration + 1;
+		run.until = check.at;
+		run.untilIteration = check.iteration;
+	}
+
+	/** The previous run, when this segment's central reason continues it. */
+	#resumed() {
+		const central = medoid(this.#segment.recent);
+		const prior = this.#prior;
+		return central && prior && continuesRun(prior, central, this.#settings)
+			? prior.run
+			: undefined;
+	}
+
+	#opened(check: Check): Run {
+		const first = this.#segment.first ?? check;
+		const run = {
+			id: `${first.iteration}@${first.at}`,
+			since: first.at,
+			sinceIteration: first.iteration,
+			count: this.#segment.count,
+			blocker: first.reason ?? "",
+			until: check.at,
+			untilIteration: check.iteration,
+			detectedAt: check.at,
+			detectedIteration: check.iteration,
+		};
+		if (this.#settings.retainHistory) this.#runs.push(run);
+		return run;
+	}
+
+	#record(check: Check) {
+		if (!this.#settings.retainHistory) return;
+		const confirmed = this.#segment.confirmed;
+		this.#verdicts.push({
+			iteration: check.iteration,
+			stuck: confirmed !== null,
+			blockerId: confirmed?.id ?? null,
+		});
+	}
+
+	#finish(preserveIdentifiers = false) {
+		const { confirmed } = this.#segment;
+		const representative = confirmed && this.#segment.central();
+		if (representative) confirmed.blocker = representative.check.reason ?? "";
+		this.#prior = this.#nextPrior(
+			preserveIdentifiers,
+			medoid(this.#segment.recent),
+		);
+		this.#segment = new Segment();
+		if (!preserveIdentifiers) this.#known = new Set();
+	}
+
+	// Short segments may bridge wording changes only while they independently
+	// describe the previous blocker; unrelated progress must break the link.
+	#nextPrior(preserveIdentifiers: boolean, central: Vector | undefined) {
+		if (!preserveIdentifiers || !central) return null;
+		const { confirmed } = this.#segment;
+		if (confirmed)
 			return {
-				stuck: current
-					? {
-							since: current.since,
-							sinceIteration: current.sinceIteration,
-							count: current.count,
-							blocker: current.blocker,
-						}
-					: null,
-				runs,
-				verdicts,
+				run: confirmed,
+				medoid: central,
+				identifiers: new Set(this.#known),
 			};
-		},
-	};
+		const prior = this.#prior;
+		return prior && continuesRun(prior, central, this.#settings) ? prior : null;
+	}
 }
 
 export function detectStuck(
 	checks: readonly Check[],
 	options: Options = {},
 ): Result {
-	const detector = createStuckDetector(options);
+	const detector = new StuckDetector(options);
 	for (const check of checks) detector.add(check);
 	return detector.result();
 }
@@ -556,7 +607,7 @@ const goalReasonLimit = 4_096;
  * statistics and a minChecks-sized medoid window without retaining row history.
  */
 export function createGoalStuckTracker() {
-	const detector = createStuckDetector(goalOptions, false);
+	const detector = new StuckDetector(goalOptions, false);
 	let at = -Infinity;
 	let since = 0;
 	let segmentSince = 0;

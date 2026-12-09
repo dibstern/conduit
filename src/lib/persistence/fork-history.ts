@@ -66,23 +66,24 @@ const readBoundaryRows = Effect.fn("fork.readBoundaryRows")(function* (
 
 // OpenCode emits intermediate turn.completed events. Only status idle closes a
 // whole turn; a prompt after that idle is already queued before busy arrives.
+const lastStatus = (rows: readonly BoundaryRow[]) => {
+	let busy = false;
+	let idle = -1;
+	for (const row of rows) {
+		if (row.type !== "session.status") continue;
+		busy = row.status !== "idle";
+		if (!busy) idle = row.sequence;
+	}
+	return { busy, idle };
+};
+
 const midTurnForkBoundary = (rows: readonly BoundaryRow[]) =>
 	Effect.gen(function* () {
-		let busy = false;
-		let idle = -1;
-		for (const row of rows) {
-			if (row.type !== "session.status") continue;
-			busy = row.status !== "idle";
-			if (!busy) idle = row.sequence;
-		}
-		if (
-			!busy &&
-			(idle < 0 ||
-				!rows.some(
-					(row) => row.type === "message.created" && row.sequence > idle,
-				))
-		)
-			return undefined;
+		const { busy, idle } = lastStatus(rows);
+		const queued =
+			idle >= 0 &&
+			rows.some((row) => row.type === "message.created" && row.sequence > idle);
+		if (!busy && !queued) return undefined;
 		const completed = rows.reduce<BoundaryRow | undefined>(
 			(completed, row) =>
 				row.type === "turn.completed" && row.sequence < idle ? row : completed,

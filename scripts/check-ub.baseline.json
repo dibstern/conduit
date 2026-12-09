@@ -1448,18 +1448,6 @@
 		"src/lib/persistence/effect/tool-row-run.ts": {
 			"lib.persistence.effect.tool-row-run.stampToolRow": 13
 		},
-		"src/lib/persistence/fork-history.ts": {
-			"lib.persistence.fork-history.midTurnForkBoundary": 12
-		},
-		"src/lib/persistence/goal-stuck-detector.ts": {
-			"lib.persistence.goal-stuck-detector.createStuckDetector": 96,
-			"lib.persistence.goal-stuck-detector.extract": 12,
-			"lib.persistence.goal-stuck-detector.vector": 71
-		},
-		"src/lib/persistence/goal-summary-input.ts": {
-			"lib.persistence.goal-summary-input.goalSummaryKey": 13,
-			"lib.persistence.goal-summary-input.summaryHistory": 25
-		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
 			"lib.persistence.migrations.daemon-store-import.backupSource": 14,

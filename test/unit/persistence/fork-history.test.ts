@@ -1039,4 +1039,43 @@ describe("Side Thread boundaries", () => {
 			expect(yield* readSideThreadForkBoundary("parent")).toBeUndefined();
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
+
+	it.effect("needs no OpenCode cut before any status", () =>
+		Effect.gen(function* () {
+			yield* seed();
+			expect(yield* readSideThreadForkBoundary("parent")).toBeUndefined();
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect("cuts before a prompt queued after idle", () =>
+		Effect.gen(function* () {
+			yield* seed([
+				...history.slice(0, 13),
+				canonicalEvent("session.status", "parent", {
+					sessionId: "parent",
+					status: "idle",
+				}),
+				history[14],
+			]);
+			expect(yield* readSideThreadForkBoundary("parent")).toBe(
+				"msg_assistant_1",
+			);
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect("refuses a busy OpenCode Source that was never idle", () =>
+		Effect.gen(function* () {
+			yield* seed([
+				...history.slice(0, 13),
+				canonicalEvent("session.status", "parent", {
+					sessionId: "parent",
+					status: "busy",
+				}),
+			]);
+			const result = yield* Effect.result(readSideThreadForkBoundary("parent"));
+			expect(result._tag).toBe("Failure");
+			if (result._tag === "Failure")
+				expect(result.failure).toMatchObject({ reason: "no_completed_turn" });
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
 });

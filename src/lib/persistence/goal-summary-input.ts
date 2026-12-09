@@ -1,4 +1,9 @@
-import { type Check, detectGoalStuck } from "./goal-stuck-detector.js";
+import {
+	type Check,
+	detectGoalStuck,
+	type Run,
+	type Verdict,
+} from "./goal-stuck-detector.js";
 
 export type GoalSummaryInput = {
 	sessionId: string;
@@ -23,26 +28,30 @@ export function goalSummaryIdentity(input: GoalSummaryInput): string {
 	]);
 }
 
-export function goalSummaryKey(input: GoalSummaryInput): string {
+/** The blocker or check id for each stretch of history, as the cache key sees it. */
+function blockerSignature(checks: readonly Check[]): string[] {
 	const signature: string[] = [];
-	const { runs, verdicts } = detectGoalStuck(input.checks);
+	const { runs, verdicts } = detectGoalStuck(checks);
 	let runIndex = 0;
 	for (const verdict of verdicts) {
 		while (verdict.iteration > (runs[runIndex]?.untilIteration ?? Infinity))
 			runIndex++;
-		const run = runs[runIndex];
-		// Reconfirmation gaps inside one blocker must not invalidate its summary.
-		// Keep the original pre-confirmation iteration keys for existing caches.
-		if (
-			run &&
-			!verdict.stuck &&
-			verdict.iteration > run.detectedIteration &&
-			verdict.iteration <= run.untilIteration
-		)
-			continue;
+		if (isReconfirmationGap(runs[runIndex], verdict)) continue;
 		const id = verdict.blockerId ?? `i${verdict.iteration}`;
 		if (signature.at(-1) !== id) signature.push(id);
 	}
+	return signature;
+}
+
+// Reconfirmation gaps inside one blocker must not invalidate its summary.
+// Keep the original pre-confirmation iteration keys for existing caches.
+const isReconfirmationGap = (run: Run | undefined, verdict: Verdict) =>
+	run !== undefined &&
+	!verdict.stuck &&
+	verdict.iteration > run.detectedIteration &&
+	verdict.iteration <= run.untilIteration;
+
+export function goalSummaryKey(input: GoalSummaryInput): string {
 	return JSON.stringify([
 		goalSummaryIdentity(input),
 		[
@@ -50,7 +59,7 @@ export function goalSummaryKey(input: GoalSummaryInput): string {
 			input.lifecycle.pauseReason ?? null,
 			input.lifecycle.transition ?? null,
 		],
-		signature,
+		blockerSignature(input.checks),
 		PROMPT_VERSION,
 		input.model,
 	]);
@@ -66,7 +75,8 @@ type History = {
 	reasonsTruncated?: boolean;
 };
 
-function summaryHistory(checks: readonly Check[]): History {
+/** Each check on its own, except a confirmed run, which is one segment from its first check. */
+function historySegments(checks: readonly Check[]): Segment[] {
 	const { runs } = detectGoalStuck(checks);
 	const checkTimes = new Map(
 		checks.map((check) => [check.iteration, check.at]),
@@ -75,20 +85,26 @@ function summaryHistory(checks: readonly Check[]): History {
 	let runIndex = 0;
 	for (const check of checks) {
 		const run = runs[runIndex];
-		if (run && check.iteration >= run.sinceIteration) {
-			if (check.iteration === run.sinceIteration) {
-				segments.push({
-					firstAt: check.at,
-					lastAt: checkTimes.get(run.untilIteration) ?? run.until,
-					count: run.count,
-					reason: run.blocker,
-				});
-			}
-			if (check.iteration === run.untilIteration) runIndex++;
-		} else {
+		if (!run || check.iteration < run.sinceIteration) {
 			segments.push({ at: check.at, reason: check.reason });
+			continue;
 		}
+		if (check.iteration === run.sinceIteration) {
+			segments.push({
+				firstAt: check.at,
+				lastAt: checkTimes.get(run.untilIteration) ?? run.until,
+				count: run.count,
+				reason: run.blocker,
+			});
+		}
+		if (check.iteration === run.untilIteration) runIndex++;
 	}
+	return segments;
+}
+
+/** The latest segments that fit the budget, keeping at least one. */
+function recentHistory(checks: readonly Check[]): History {
+	const segments = historySegments(checks);
 	const latestReason = checks.at(-1)?.reason;
 	const history: History = {
 		olderHistoryDropped: segments.length > 8,
@@ -104,29 +120,30 @@ function summaryHistory(checks: readonly Check[]): History {
 		history.segments.shift();
 		history.olderHistoryDropped = true;
 	}
+	return history;
+}
+
+const clip = (reason: string, length: number) =>
+	reason.length > length ? `${reason.slice(0, length)} [truncated]` : reason;
+
+const shortenReasons = (history: History, length: number): History => ({
+	...history,
+	reasonsTruncated: true,
+	segments: history.segments.map((segment) => ({
+		...segment,
+		reason: segment.reason && clip(segment.reason, length),
+	})),
+	...(history.latestReason
+		? { latestReason: clip(history.latestReason, length) }
+		: {}),
+});
+
+function summaryHistory(checks: readonly Check[]): History {
+	const history = recentHistory(checks);
 	if (JSON.stringify(history).length <= HISTORY_LIMIT) return history;
 
 	// A single reason can exceed the budget, including JSON escaping. Keep the
 	// longest equal-size prefixes of its representative and latest evidence.
-	const shorten = (length: number): History => ({
-		...history,
-		reasonsTruncated: true,
-		segments: history.segments.map((segment) => ({
-			...segment,
-			reason:
-				segment.reason && segment.reason.length > length
-					? `${segment.reason.slice(0, length)} [truncated]`
-					: segment.reason,
-		})),
-		...(history.latestReason
-			? {
-					latestReason:
-						history.latestReason.length > length
-							? `${history.latestReason.slice(0, length)} [truncated]`
-							: history.latestReason,
-				}
-			: {}),
-	});
 	let low = 0;
 	let high = Math.max(
 		history.segments[0]?.reason?.length ?? 0,
@@ -134,10 +151,11 @@ function summaryHistory(checks: readonly Check[]): History {
 	);
 	while (low < high) {
 		const middle = Math.ceil((low + high) / 2);
-		if (JSON.stringify(shorten(middle)).length <= HISTORY_LIMIT) low = middle;
+		if (JSON.stringify(shortenReasons(history, middle)).length <= HISTORY_LIMIT)
+			low = middle;
 		else high = middle - 1;
 	}
-	return shorten(low);
+	return shortenReasons(history, low);
 }
 
 export function goalSummaryPrompt(input: GoalSummaryInput): string {
