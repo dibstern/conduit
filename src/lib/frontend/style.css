@@ -1422,9 +1422,14 @@ body:has(dialog:modal) {
 #layout[data-duo] #session-bar-settle-label {
 	display: none;
 }
-/* Unfolded portrait is wide enough for the chips in the header row and for
-   Settle's label (conduit-test-tw49i.17, mockup cards 15 and 17). */
-#layout[data-pose="duo27-unfolded-portrait"] #session-bar {
+/* Unfolded portrait and folded landscape are wide enough for the chips in the
+   header row (conduit-test-tw49i.17 and .15, mockup cards 15, 17 and 7).
+   Unfolded portrait also has room for Settle's label. */
+#layout:is(
+		[data-pose="duo27-unfolded-portrait"],
+		[data-pose="duo27-folded-landscape"]
+	)
+	#session-bar {
 	grid-template-columns: auto minmax(0, 1fr) auto auto auto;
 	grid-template-rows: 44px;
 	grid-template-areas: "back title chips meta more";
@@ -1468,7 +1473,11 @@ body:has(dialog:modal) {
 #layout[data-pose="duo-folded-portrait"] #duo-chips {
 	max-width: calc(394px - 26px);
 }
-#layout[data-pose="duo27-unfolded-portrait"] #duo-chips {
+#layout:is(
+		[data-pose="duo27-unfolded-portrait"],
+		[data-pose="duo27-folded-landscape"]
+	)
+	#duo-chips {
 	margin-top: 0;
 }
 #layout[data-duo] #duo-chips [data-testid="background-tasks-row"] {
