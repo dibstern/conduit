@@ -9,6 +9,7 @@ import type {
 	ResumePlan,
 } from "../../../src/lib/contracts/ws-rpc.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
+import { InputPage } from "../../../test/e2e/page-objects/input.page.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
@@ -97,6 +98,25 @@ const exchange = (
 		parts: [{ id: `hm-reply-${n}-text`, type: "text", text: reply }],
 	},
 ];
+
+const transcript = (image: boolean): HistoryMessage[] => [
+	...exchange(1, "Draft the release notes", "Here is a first draft.", image),
+	...exchange(
+		2,
+		"Add a migration section",
+		"Added a migration section.",
+		false,
+	),
+];
+
+const userMessage = (page: Page, text: string) =>
+	page.locator("#messages .msg-user").filter({ hasText: text });
+
+async function startEditing(page: Page, text: string): Promise<void> {
+	const message = userMessage(page, text);
+	await message.hover();
+	await message.getByRole("button", { name: "Edit message" }).click();
+}
 
 const reply = (page: Page, n: number) =>
 	page.locator("#messages .msg-assistant").nth(n - 1);
@@ -240,20 +260,7 @@ export const headMovesHandlers: StepHandler[] = [
 				sessionId,
 				history: {
 					hasMore: false,
-					messages: [
-						...exchange(
-							1,
-							"Draft the release notes",
-							"Here is a first draft.",
-							state.image,
-						),
-						...exchange(
-							2,
-							"Add a migration section",
-							"Added a migration section.",
-							false,
-						),
-					],
+					messages: transcript(state.image),
 				},
 			});
 			await openSessionRoute(page, sessionId);
@@ -623,17 +630,12 @@ export const headMovesHandlers: StepHandler[] = [
 		name: "edit and resend a message",
 		match: /^I edit the message (.+) to (.+) and send it$/,
 		run: async ({ world, match }) => {
-			const message = world.page
-				.locator("#messages .msg-user")
-				.filter({ hasText: match[1] ?? "" });
-			await message.hover();
-			await message.getByRole("button", { name: "Edit message" }).click();
-			// The message's text becomes the edit box's value, so find the box, not the text.
-			const edit = world.page.getByTestId("user-message-edit");
+			await startEditing(world.page, match[1] ?? "");
+			const edit = world.page.getByTestId("message-edit");
 			await edit
 				.getByRole("textbox", { name: "Edit message" })
 				.fill(match[2] ?? "");
-			await edit.getByRole("button", { name: "Send" }).click();
+			await edit.getByRole("button", { name: "Send edit" }).click();
 		},
 	},
 	{
@@ -642,9 +644,154 @@ export const headMovesHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			await expect(
 				world.page
-					.getByTestId("user-message-edit")
+					.getByTestId("message-edit")
 					.getByRole("textbox", { name: "Edit message" }),
 			).toHaveValue(match[1] ?? "");
+		},
+	},
+	{
+		name: "hover a sent message",
+		match: /^I hover the message (.+)$/,
+		run: async ({ world, match }) => {
+			await userMessage(world.page, match[1] ?? "").hover();
+		},
+	},
+	{
+		name: "a sent message offers Copy and Edit",
+		match: /^the message (.+) offers Copy and Edit$/,
+		run: async ({ world, match }) => {
+			const actions = userMessage(world.page, match[1] ?? "").getByTestId(
+				"user-message-actions",
+			);
+			// Hidden actions keep their box at opacity 0, which Playwright counts as visible.
+			await expect(actions).toHaveCSS("opacity", "1");
+			await expect(
+				actions.getByRole("button", { name: "Copy message" }),
+			).toBeVisible();
+			await expect(
+				actions.getByRole("button", { name: "Edit message" }),
+			).toBeVisible();
+		},
+	},
+	{
+		name: "start editing a sent message",
+		match: /^I start editing the message (.+)$/,
+		run: async ({ world, match }) => {
+			await startEditing(world.page, match[1] ?? "");
+		},
+	},
+	{
+		name: "the composer holds the edit",
+		match: /^the composer edits (.+) sent at (.+)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const text = match[1] ?? "";
+			await expect(page.getByTestId("message-edit-strip")).toContainText(
+				`Editing your message from ${match[2] ?? ""}`,
+			);
+			const field = page
+				.getByTestId("message-edit")
+				.getByRole("textbox", { name: "Edit message" });
+			await expect(field).toHaveValue(text);
+			await expect(field).toBeFocused();
+			await expect(new InputPage(page).textarea).toHaveCount(0);
+			await expect(
+				userMessage(page, text).getByTestId("user-message-editing"),
+			).toHaveText("Editing below");
+		},
+	},
+	{
+		name: "the transcript marks the turns that move",
+		match: /^the transcript says (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.getByTestId("edit-cut")).toHaveText(
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "end the edit",
+		match: /^I end the edit with (Cancel|Escape)$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			if (match[1] === "Escape")
+				await page
+					.getByRole("textbox", { name: "Edit message" })
+					.press("Escape");
+			else
+				await page
+					.getByTestId("message-edit-strip")
+					.getByRole("button", { name: "Cancel" })
+					.click();
+		},
+	},
+	{
+		name: "the edit has ended",
+		match: /^the edit has ended$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(new InputPage(page).textarea).toBeVisible();
+			await expect(page.getByTestId("message-edit")).toHaveCount(0);
+			await expect(page.getByTestId("user-message-editing")).toHaveCount(0);
+			await expect(page.getByTestId("edit-cut")).toHaveCount(0);
+		},
+	},
+	{
+		name: "the composer holds its draft",
+		match: /^the composer holds (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(new InputPage(world.page).textarea).toHaveValue(
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "the composer's command menu shows",
+		match: /^the command menu is (open|closed)$/,
+		run: async ({ world, match }) => {
+			// The wrap renders exactly while the composer's menu is up; this session has no
+			// command catalog, so its list stays empty and is never visible.
+			await expect(world.page.locator("#command-menu-wrap")).toHaveCount(
+				match[1] === "open" ? 1 : 0,
+			);
+		},
+	},
+	{
+		name: "the edit never wrote the synced composer draft",
+		match: /^the message (.+) was never synced as the composer draft$/,
+		run: async ({ world, match }) => {
+			const rpc = requireRpcControl(world.page);
+			// The typed draft syncs, so a sync of the edit would have gone the same way.
+			await rpc.waitForRequest((request) => request.tag === "SyncInputDraft");
+			expect(
+				rpc
+					.getRequests()
+					.filter(
+						(request) =>
+							request.tag === "SyncInputDraft" &&
+							request.payload["text"] === match[1],
+					),
+			).toHaveLength(0);
+		},
+	},
+	{
+		name: "another device rewinds before a message",
+		match: /^another device rewinds the conversation to before (.+)$/,
+		run: ({ world, match }) => {
+			const messages = transcript(scene(world.page).image);
+			const cut = messages.findIndex(
+				(message) =>
+					message.role === "user" &&
+					message.parts?.some(
+						(part) => part.type === "text" && part.text === match[1],
+					),
+			);
+			expect(cut).toBeGreaterThan(0);
+			requireRelayControl(world.page).sendMessage({
+				type: "mock_transcript_snapshot",
+				sessionId,
+				history: { hasMore: false, messages: messages.slice(0, cut) },
+			});
 		},
 	},
 	{

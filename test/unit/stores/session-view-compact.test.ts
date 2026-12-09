@@ -10,20 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const matchMediaState = vi.hoisted(() => {
 	let matches = false;
-	const query = {
-		get matches() {
-			return matches;
-		},
-		media: "",
-		onchange: null,
-	};
+	const query = Object.defineProperty(new EventTarget(), "matches", {
+		get: () => matches,
+	});
 
 	return {
 		matchMedia: vi.fn(() => query as unknown as MediaQueryList),
-		/** Crossing the breakpoint resizes the window, which the pose follows. */
+		/**
+		 * Only the query's change event, no resize: a fold's resizes can carry the
+		 * old width, so the pose must follow the query itself.
+		 */
 		setMatches(next: boolean) {
 			matches = next;
-			window.dispatchEvent(new Event("resize"));
+			query.dispatchEvent(new Event("change"));
 		},
 		reset() {
 			matches = false;

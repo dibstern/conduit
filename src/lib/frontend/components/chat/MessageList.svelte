@@ -73,6 +73,7 @@
 	import { getInstanceById } from "../../stores/instance.svelte.js";
 	import type { SessionResume } from "../../../contracts/limit-recovery.js";
 	import type { HeadFork } from "../../stores/head-moves.svelte.js";
+	import { cancelMessageMove, messageMove } from "../../stores/message-move.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
 	import { retryFeedsNow } from "../../transport/supervise.js";
 	import { primaryTranscript, transcriptFeed, type TranscriptView } from "../../stores/transcript.svelte.js";
@@ -395,6 +396,27 @@
 			lastMessageId: (last && "messageId" in last ? last.messageId ?? last.uuid : last?.uuid) ?? null,
 		});
 	});
+	// An edit moves its message's turn and every later one to a branch; the rest of that turn and
+	// the later turns dim behind a cut line.
+	const editedTurn = $derived.by(() => {
+		const move = primary ? messageMove.current : undefined;
+		const index = move?.sessionId === viewedSessionId ? turns.findIndex((turn) => turn.user?.messageId === move?.messageId) : -1;
+		return index < 0 ? undefined : {
+			id: turns[index]?.id,
+			moving: turns.length - index,
+			later: new Set(turns.slice(index + 1).map((turn) => turn.id)),
+		};
+	});
+	// The edit ends with its session, and when another device moves the Head off its message.
+	// The shown window can leave out a message still on the Head, so it must be gone from the
+	// prompt index too.
+	$effect(() => {
+		const move = primary ? messageMove.current : undefined;
+		if (!move) return;
+		if (move.sessionId !== viewedSessionId) return cancelMessageMove();
+		if (move.sending || feed !== "live" || editedTurn || view.prompts.some((prompt) => prompt.id === move.messageId)) return;
+		cancelMessageMove("The conversation moved on another device, so the edit was cancelled.");
+	});
 	const localPermissions = $derived(getLocalPermissions(viewedSessionId));
 	const transcriptToolIds = $derived.by(() => {
 		const ids = new Set<string>();
@@ -615,11 +637,17 @@
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
-		<div data-turn-item data-live-turn={turn.live ? "" : undefined}>
+		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
 		{#if turn.user}
 			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
 				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>
+			{#if editedTurn && turn.id === editedTurn.id}
+				<div data-testid="edit-cut" class="edit-cut mx-auto -mt-[6px] mb-[20px] flex max-w-[820px] items-center gap-[6px] px-[14px] text-[12.5px] text-text-muted md:pr-[32px] md:pl-[74px]">
+					<Icon name="git-branch" size={13} class="shrink-0" />
+					<span>{editedTurn.moving === 1 ? "1 later turn moves" : `${editedTurn.moving} later turns move`} to a branch when you send.</span>
+				</div>
+			{/if}
 		{/if}
 		{#if goal && turn.id === goalNoticeTurnId}
 			{@render goalNotice()}
@@ -834,6 +862,8 @@
 
 <style>
 	.with-message-rail { padding-left: 32px; }
+	/* The edited message's own reply moves to the branch with the later turns. */
+	.edit-cut ~ :global(*) { opacity: 0.4; }
 	/* The delays are the whole point: a switch that synchronizes first never
 	   shows either element. 250ms for a warm pane's pill, 150ms for a cold
 	   pane's skeleton, per the switching-visuals decision (3A). */
