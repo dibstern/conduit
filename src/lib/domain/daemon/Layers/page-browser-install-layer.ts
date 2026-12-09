@@ -95,9 +95,12 @@ export interface PageBrowserInstallOptions {
 
 const OFF: PageBrowserStatus = { state: "off" };
 const NOT_INSTALLED: PageBrowserStatus = { state: "not-installed" };
-/** Page tools off, or a browser path in place of the download. */
+/**
+ * A browser path in place of the download. Page tools off still downloads, since
+ * tab leases use the browser too (conduit-test-6zn97.2).
+ */
 const downloadRuledOut = (config: DaemonSettings) =>
-	config.pageTools === false || config.pageBrowserPath !== undefined;
+	config.pageBrowserPath !== undefined;
 /** The follower reacts only to the settings the page browser reads. */
 const samePageBrowserSettings = (left: DaemonSettings, right: DaemonSettings) =>
 	left.pageTools === right.pageTools &&
@@ -622,12 +625,7 @@ export const makePageBrowserInstallLive = (
 				});
 
 			const acquire = Effect.gen(function* () {
-				const settings = yield* daemonSettings.get;
-				if (settings.pageTools === false)
-					return yield* new PageBrowserUnavailable({
-						reason: "Page tools are off in Daemon Settings.",
-					});
-				const custom = settings.pageBrowserPath;
+				const custom = (yield* daemonSettings.get).pageBrowserPath;
 				if (custom !== undefined) {
 					if (yield* isExecutableFile(custom)) return custom;
 					return yield* new PageBrowserUnavailable({

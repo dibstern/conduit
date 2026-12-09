@@ -149,7 +149,7 @@
 			"lib.domain.daemon.Layers.page-browser-install-layer.errorCode": 3,
 			"lib.domain.daemon.Layers.page-browser-install-layer.isExecutableFile": 4,
 			"lib.domain.daemon.Layers.page-browser-install-layer.lockOwner": 4,
-			"lib.domain.daemon.Layers.page-browser-install-layer.makePageBrowserInstallLive": 69,
+			"lib.domain.daemon.Layers.page-browser-install-layer.makePageBrowserInstallLive": 68,
 			"lib.domain.daemon.Layers.page-browser-install-layer.pruneOtherVersions": 12
 		},
 		"src/lib/domain/daemon/Layers/page-browser-layer.ts": {

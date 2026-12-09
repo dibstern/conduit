@@ -1,22 +1,20 @@
-// The page browser install as a real daemon runs it: at boot only while page
-// tools are on, from a local mirror laid out like Chrome for Testing, and
-// again from the start when Daemon Settings' Retry is pressed. What this must
-// catch:
+// The page browser install as a real daemon runs it: at boot whether page
+// tools are on or off (tab leases use the browser too, 6zn97.2), from a local
+// mirror laid out like Chrome for Testing, and again from the start when
+// Daemon Settings' Retry is pressed. What this must catch:
 // - page tools on, but nothing downloads at boot;
-// - page tools off, and the boot downloads anyway, or reports anything but off;
-// - turning page tools on at runtime saves the setting but starts nothing;
-// - turning them off mid-download leaves the download running or its files behind;
+// - page tools off, and nothing downloads at boot, or the status shows anything but off;
+// - turning page tools on or off mid-download cancels it or starts another;
 // - failures retry without bound, or stop short of the configured attempts;
 // - Retry after the last failure starts nothing, or counts on from the old run;
 // - a test daemon given no mirror downloads at boot or on Retry.
-// No clock waits: turning page tools on republishes the state boot left
-// behind before it starts anything, so that frame shows whether boot
-// downloaded. Each scenario writes the statuses it saw and the mirror's
-// requests to test-results/1h0n3-22-page-browser-boot/<scenario>.json.
+// No clock waits: the mirror holds a download until the test releases it, and
+// turning page tools on republishes the current state. Each scenario writes
+// the statuses it saw and the mirror's requests to
+// test-results/1h0n3-22-page-browser-boot/<scenario>.json.
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { readdir } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Effect, Fiber, Result, Stream } from "effect";
@@ -93,13 +91,24 @@ const whole =
 	(body: Buffer): Handler =>
 	(response) =>
 		response.writeHead(200, { "content-length": body.length }).end(body);
-/** Sends half, then holds the rest until the daemon gives up on it. */
-const heldAtHalf =
-	(body: Buffer): Handler =>
-	(response) => {
+/** Sends half once requested, and the rest on `release`. */
+const heldAtHalf = (body: Buffer) => {
+	const half = body.length >> 1;
+	let release = () => {};
+	const released = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let requested = () => {};
+	const served = new Promise<void>((resolve) => {
+		requested = resolve;
+	});
+	const handler: Handler = (response) => {
 		response.writeHead(200, { "content-length": body.length });
-		response.write(body.subarray(0, body.length >> 1));
+		response.write(body.subarray(0, half), () => requested());
+		void released.then(() => response.end(body.subarray(half)));
 	};
+	return { handler, served, release };
+};
 
 // ─── Daemon ──────────────────────────────────────────────────────────────────
 
@@ -202,9 +211,6 @@ const isFailed = (
 const finallyFailed = (status: Status) =>
 	isFailed(status) && status.nextAttemptAt === null;
 const isReady = (status: Status) => status.state === "ready";
-/** What the daemon keeps under page-browser/: versions, temporaries, the lock. */
-const pageBrowserDir = (harness: ProcessHarness) =>
-	readdir(join(harness.configDir, "page-browser")).catch(() => []);
 /** A ready install's executable, inside this daemon's own config directory. */
 const expectInstalled = (harness: ProcessHarness, ready: Status) => {
 	expect(ready).toMatchObject({ state: "ready", version: VERSION });
@@ -232,49 +238,41 @@ describe.skipIf(PLATFORM === undefined)("page browser install at boot", () => {
 		);
 	});
 
-	it("downloads nothing at boot while page tools are off, starts once they are turned on, and stops when they are turned off", async () => {
-		serve = whole(good);
+	it("downloads at boot while page tools are off, and turning them on or off neither cancels it nor starts another", async () => {
+		const held = heldAtHalf(good);
+		serve = held.handler;
 		await scenario(
-			"boot-off-then-on",
+			"boot-off",
 			{ mirror: true, pageTools: false },
 			async ({ harness, browser, feed }) => {
-				expect(await feed.at(0)).toEqual({ state: "off" });
-				expect(requests).toEqual([]);
+				await held.served;
+				expect(requests).toEqual([archivePath]);
+				expect(feed.seen.every(({ state }) => state === "off")).toBe(true);
 
-				// On: the first frame is the state boot left; a boot download
-				// would show here as downloading, ready or failed.
-				serve = heldAtHalf(good);
+				// On: the download boot started, still running.
 				const onFrom = feed.seen.length;
 				await setPageTools(browser, true);
 				expect(savedConfig(harness).pageTools).toBe(true);
-				const leftByBoot = await feed.at(onFrom);
-				expect(leftByBoot).toEqual({ state: "not-installed" });
-				await feed.until(
+				const downloading = await feed.until(
 					(status) =>
 						status.state === "downloading" && status.receivedBytes > 0,
 					onFrom,
 				);
-				expect(requests).toEqual([archivePath]);
 
-				// Off mid-download: the call returns once the download is gone,
-				// its temporaries and install lock with it.
+				// Off again: the status shows off, and the download carries on.
 				const offFrom = feed.seen.length;
 				await setPageTools(browser, false);
 				expect(savedConfig(harness).pageTools).toBe(false);
 				// Progress already on the wire may land first.
 				await feed.until(({ state }) => state === "off", offFrom);
-				const leftByOff = await pageBrowserDir(harness);
-				expect(leftByOff).toEqual([]);
+				held.release();
 
-				// On again: a fresh download, which installs.
-				serve = whole(good);
 				const againFrom = feed.seen.length;
 				await setPageTools(browser, true);
-				expect(await feed.at(againFrom)).toEqual({ state: "not-installed" });
 				const ready = await feed.until(isReady, againFrom);
 				expectInstalled(harness, ready);
-				expect(requests).toEqual([archivePath, archivePath]);
-				return { leftByBoot, leftByOff, ready };
+				expect(requests).toEqual([archivePath]);
+				return { downloading, ready };
 			},
 		);
 	});

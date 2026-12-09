@@ -405,8 +405,8 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   is recorded under `<configDir>/page-browser/processes/` so the next daemon
   kills a browser this one left behind. `html_preview` and `html_render` run
   their jobs on it.
-- **Page Browser install** (`Services/page-browser-install.ts`). While page
-  tools are on, downloads the pinned Chrome for Testing build
+- **Page Browser install** (`Services/page-browser-install.ts`). Whether page
+  tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into
   `<configDir>/page-browser/`, checks its SHA-256 and unpacks it through
   `zip-guard.ts`. An `install.lock` lets one server per config directory install
