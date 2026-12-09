@@ -4,7 +4,7 @@ import { describe, it } from "@effect/vitest";
 import { Context, Effect, Exit, Layer, Option, Ref, Scope } from "effect";
 import { expect, type Mock, vi } from "vitest";
 import { AuthManager, hashPin } from "../../../src/lib/auth.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
@@ -129,7 +129,7 @@ const makeRouterLayer = (
 					close: () => Effect.void,
 				}),
 				DaemonEventBusLive,
-				ConfigPersistenceNoopLive,
+				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 			),
 		),
 	);

@@ -31,7 +31,6 @@ import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
-import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
@@ -128,12 +127,7 @@ const makeLayer = (config = initial) =>
 		launchLogin,
 		instances: config.instances ?? [],
 		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(
-				Layer.merge(
-					ConfigSnapshotFromEffectStateLive,
-					DaemonConfigFileLive(configDir),
-				),
-			),
+			Layer.provide(ConfigSnapshotFromEffectStateLive),
 		),
 	});
 
@@ -207,6 +201,66 @@ afterAll(() => {
 });
 
 describe("account mutations through daemon RPC", () => {
+	it.effect(
+		"keeps an immediately saved added and changed instance after restart",
+		() =>
+			Effect.gen(function* () {
+				const id = yield* Effect.scoped(
+					Effect.gen(function* () {
+						const client = yield* makeClient;
+						const added = yield* client.AddInstance({
+							name: "Durable server",
+							driver: "opencode",
+							managed: false,
+							port: 47005,
+							url: "http://durable.invalid:47005",
+						});
+						const id = added.addedInstanceId;
+						if (id === undefined) throw new Error("Missing added account id");
+						expect(readSaved().instances).toEqual(
+							expect.arrayContaining([
+								expect.objectContaining({
+									id,
+									name: "Durable server",
+									port: 47005,
+								}),
+							]),
+						);
+						yield* client.UpdateInstance({
+							instanceId: id,
+							name: "Durable renamed",
+							port: 47006,
+						});
+						expect(readSaved().instances).toEqual(
+							expect.arrayContaining([
+								expect.objectContaining({
+									id,
+									name: "Durable renamed",
+									port: 47006,
+								}),
+							]),
+						);
+						return id;
+					}).pipe(Effect.provide(makeLayer())),
+				);
+				const saved = readSaved();
+				yield* Effect.scoped(
+					Effect.gen(function* () {
+						const client = yield* makeClient;
+						expect((yield* client.GetInstances({})).instances).toEqual(
+							expect.arrayContaining([
+								expect.objectContaining({
+									id,
+									name: "Durable renamed",
+									port: 47006,
+								}),
+							]),
+						);
+					}).pipe(Effect.provide(makeLayer(saved))),
+				);
+			}),
+	);
+
 	it.effect("returns typed rejections and allows default removal", () =>
 		Effect.gen(function* () {
 			const client = yield* makeClient;
@@ -508,7 +562,7 @@ describe("account mutations through daemon RPC", () => {
 	);
 
 	it.effect(
-		"preserves live account metadata across OpenCode edits and merges only debug from disk",
+		"preserves live account metadata across OpenCode edits and leaves disk settings unchanged",
 		() =>
 			Effect.gen(function* () {
 				const client = yield* makeClient;
@@ -535,7 +589,7 @@ describe("account mutations through daemon RPC", () => {
 				});
 				const saved = readSaved();
 				expect(saved.debug).toBe(true);
-				expect(saved.keepAwake).toBe(false);
+				expect(saved.keepAwake).toBe(true);
 				expect(
 					saved.instances?.find((account) => account.id === "remote"),
 				).toMatchObject({
@@ -558,7 +612,7 @@ describe("account mutations through daemon RPC", () => {
 				).toBe(join(directory, "old-default-folder"));
 				evidence.push({
 					scenario:
-						"account metadata stays authoritative while only debug merges from disk",
+						"account metadata stays authoritative while unrelated disk settings are preserved",
 				});
 			}).pipe(Effect.provide(makeLayer())),
 	);
@@ -568,6 +622,7 @@ describe("account mutations through daemon RPC", () => {
 		() =>
 			Effect.gen(function* () {
 				const client = yield* makeClient;
+				const before = (yield* client.GetInstances({})).instances;
 				const invalid = "{invalid config kept for repair";
 				writeFileSync(join(configDir, "daemon.json"), invalid);
 				const result = yield* Effect.result(
@@ -584,6 +639,12 @@ describe("account mutations through daemon RPC", () => {
 				expect(readFileSync(join(configDir, "daemon.json"), "utf8")).toBe(
 					invalid,
 				);
+				expect((yield* client.GetInstances({})).instances).toEqual(before);
+				const added = yield* Effect.result(
+					client.AddInstance({ name: "Unsaved", driver: "claude" }),
+				);
+				expect(added).toMatchObject({ _tag: "Failure" });
+				expect((yield* client.GetInstances({})).instances).toEqual(before);
 				evidence.push({
 					scenario:
 						"failed persistence retains the invalid file and its typed RPC rejection",

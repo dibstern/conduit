@@ -19,6 +19,7 @@ import {
 	ConfigPersistenceNoopLive,
 	type ConfigPersistenceTag,
 } from "../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	type DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
@@ -107,10 +108,12 @@ export const makeDaemonRpcTestLayer = (
 		launchLogin?: ClaudeConfigDir;
 		accountsState?: AccountsState;
 		tailscaleCli?: Layer.Layer<TailscaleCliTag>;
+		configFile?: Layer.Layer<DaemonConfigFile>;
 		persistence?: Layer.Layer<
 			ConfigPersistenceTag,
 			never,
 			| DaemonStateTag
+			| DaemonConfigFile
 			| DaemonConfigRefTag
 			| DaemonSettings
 			| AccountDirectory
@@ -123,6 +126,10 @@ export const makeDaemonRpcTestLayer = (
 		options.configDir ? join(options.configDir, "events.db") : ":memory:",
 	);
 	const base = Layer.mergeAll(
+		options.configFile ??
+			(options.configDir
+				? DaemonConfigFileLive(options.configDir)
+				: Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
 		Layer.effect(
 			MessageSurfacingSettings,
 			makeMessageSurfacingSettings(

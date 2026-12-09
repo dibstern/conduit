@@ -7,7 +7,15 @@
  * refactor works: the process WILL exit after stop().
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -174,6 +182,155 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 		// Cleaned up
 		expect(existsSync(socketPath)).toBe(false);
 	}, 15_000);
+
+	it("saves project and instance RPC changes immediately and keeps them after restart", async () => {
+		tmpDir = mkdtempSync(join(tmpdir(), "daemon-owner-saves-"));
+		const folder = join(tmpDir, "project");
+		mkdirSync(folder);
+		const options = {
+			configDir: tmpDir,
+			socketPath: join(tmpDir, "relay.sock"),
+			port: 0,
+			keepAwake: false,
+			smartDefault: false,
+		};
+		daemon = await startForegroundDaemon(options);
+		const saved = await sendRpcRequest(options.socketPath, {
+			_tag: "SaveProject",
+			title: "Durable project",
+			folders: [folder],
+		});
+		expect(
+			JSON.parse(readFileSync(join(tmpDir, "daemon.json"), "utf-8")),
+		).toMatchObject({
+			projects: [
+				expect.objectContaining({
+					slug: saved.savedSlug,
+					title: "Durable project",
+				}),
+			],
+		});
+		const added = await sendRpcRequest(options.socketPath, {
+			_tag: "AddInstance",
+			name: "Durable account",
+			driver: "claude",
+		});
+		const accountId = added.addedInstanceId;
+		if (accountId === undefined)
+			throw new Error("AddInstance returned no account id");
+		expect(
+			JSON.parse(readFileSync(join(tmpDir, "daemon.json"), "utf-8")),
+		).toMatchObject({
+			instances: expect.arrayContaining([
+				expect.objectContaining({
+					id: accountId,
+					name: "Durable account",
+				}),
+			]),
+		});
+		await sendRpcRequest(options.socketPath, {
+			_tag: "UpdateInstance",
+			instanceId: accountId,
+			name: "Updated account",
+		});
+		expect(
+			JSON.parse(readFileSync(join(tmpDir, "daemon.json"), "utf-8")),
+		).toMatchObject({
+			instances: expect.arrayContaining([
+				expect.objectContaining({
+					id: accountId,
+					name: "Updated account",
+				}),
+			]),
+		});
+		await daemon.stop();
+		daemon = null;
+		daemon = await startForegroundDaemon(options);
+		expect(
+			await sendRpcRequest(options.socketPath, { _tag: "GetProjects" }),
+		).toMatchObject({
+			projects: [
+				expect.objectContaining({
+					slug: saved.savedSlug,
+					title: "Durable project",
+				}),
+			],
+		});
+		expect(
+			await sendRpcRequest(options.socketPath, { _tag: "GetInstances" }),
+		).toMatchObject({
+			instances: expect.arrayContaining([
+				expect.objectContaining({
+					id: accountId,
+					name: "Updated account",
+				}),
+			]),
+		});
+		mkdirSync(join(process.cwd(), "test-results"), { recursive: true });
+		writeFileSync(
+			join(process.cwd(), "test-results/huf4-2.8-owner-durability.json"),
+			JSON.stringify(
+				{
+					ticket: "conduit-test-huf4.2.8",
+					transport: "foreground daemon Unix socket RPC",
+					project: saved.savedSlug,
+					account: accountId,
+					immediateReads: ["SaveProject", "AddInstance", "UpdateInstance"],
+					restartPreserved: true,
+				},
+				null,
+				2,
+			),
+		);
+	});
+
+	it("keeps registered projects unchanged when saving a project RPC fails", async () => {
+		tmpDir = mkdtempSync(join(tmpdir(), "daemon-project-save-failure-"));
+		const folder = join(tmpDir, "project");
+		const otherFolder = join(tmpDir, "other");
+		mkdirSync(folder);
+		mkdirSync(otherFolder);
+		const socketPath = join(tmpDir, "relay.sock");
+		daemon = await startForegroundDaemon({
+			configDir: tmpDir,
+			socketPath,
+			port: 0,
+			keepAwake: false,
+			smartDefault: false,
+		});
+		const saved = await sendRpcRequest(socketPath, {
+			_tag: "SaveProject",
+			title: "Original",
+			folders: [folder],
+		});
+		const before = await sendRpcRequest(socketPath, { _tag: "GetProjects" });
+		chmodSync(tmpDir, 0o555);
+		try {
+			await expect(
+				sendRpcRequest(socketPath, {
+					_tag: "SaveProject",
+					slug: saved.savedSlug,
+					title: "Unsaved",
+					folders: [folder],
+				}),
+			).rejects.toMatchObject({ _tag: "WsRpcError" });
+			expect(await sendRpcRequest(socketPath, { _tag: "GetProjects" })).toEqual(
+				before,
+			);
+			await expect(
+				sendRpcRequest(socketPath, {
+					_tag: "SaveProject",
+					title: "Unsaved new project",
+					folders: [otherFolder],
+				}),
+			).rejects.toMatchObject({ _tag: "WsRpcError" });
+			expect(await sendRpcRequest(socketPath, { _tag: "GetProjects" })).toEqual(
+				before,
+			);
+		} finally {
+			chmodSync(tmpDir, 0o755);
+		}
+	});
 
 	it("stop() with a registered project cleans up its project services too", async () => {
 		tmpDir = mkdtempSync(join(tmpdir(), "daemon-lifecycle-"));

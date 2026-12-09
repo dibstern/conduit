@@ -9,7 +9,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Redacted } from "effect";
 import { afterEach, expect } from "vitest";
 import { makeAccountResourceScopesLive } from "../../../src/lib/domain/daemon/Layers/account-resource-scopes-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
 	applyAccountChange,
@@ -32,7 +32,7 @@ afterEach(({ task }) => {
 		rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(requestSave: Effect.Effect<void>) {
+function fixture(save: Effect.Effect<void>) {
 	const root = mkdtempSync(join(tmpdir(), "account-change-invalidation-"));
 	roots.push(root);
 	const base = Layer.mergeAll(
@@ -52,7 +52,7 @@ function fixture(requestSave: Effect.Effect<void>) {
 		),
 		DaemonEventBusLive,
 		makeAccountResourceScopesLive(),
-		Layer.succeed(ConfigPersistenceTag, { requestSave, flush: Effect.void }),
+		Layer.succeed(DaemonConfigFile, { save: () => save }),
 	);
 	return CursorAccountResourcesLive(
 		root,

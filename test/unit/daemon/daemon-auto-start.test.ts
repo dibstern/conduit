@@ -68,12 +68,12 @@ import {
 	isOpencodeInstalled,
 	probeOpenCode,
 } from "../../../src/lib/daemon/daemon-utils.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import {
 	type ForegroundDaemonHandle,
 	OpenCodeUnavailableError,
 	startForegroundDaemon,
 } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import type { DaemonInstanceConfig } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import { InstanceHealthCheckTag } from "../../../src/lib/domain/daemon/Services/instance-health-service.js";
@@ -141,7 +141,7 @@ describe("smart default", () => {
 								),
 							}),
 							DaemonEventBusLive,
-							ConfigPersistenceNoopLive,
+							Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 							Layer.succeed(InstanceHealthCheckTag)({
 								check: () => Effect.succeed(true),
 							}),

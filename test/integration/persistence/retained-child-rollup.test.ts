@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layers/daemon-shared-store-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
@@ -123,7 +123,7 @@ describe("retained child sidebar roll-up", () => {
 				makeProjectRegistryLive([alpha]),
 				makeDaemonStateLive({ configDir: root }),
 				DaemonEventBusLive,
-				ConfigPersistenceNoopLive,
+				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 				Layer.effect(SessionActivityTag, makeSessionActivity),
 				Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
 				Layer.succeed(ProjectServices)({

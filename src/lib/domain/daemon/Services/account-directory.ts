@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Ref, Result, Semaphore } from "effect";
+import { Context, Effect, Layer, Ref, Semaphore } from "effect";
 import {
 	type AccountChange,
 	type AccountsState,
@@ -40,7 +40,7 @@ export class AccountDirectory extends Context.Service<
 		readonly apply: <E = never, R = never>(
 			change: AccountChange,
 			usageOrder?: ReadonlyArray<string>,
-			afterCommit?: (state: AccountsState) => Effect.Effect<void, E, R>,
+			persist?: (state: AccountsState) => Effect.Effect<void, E, R>,
 		) => Effect.Effect<AccountsState, AccountChangeRejected | E, R>;
 	}
 >()("AccountDirectory") {}
@@ -126,27 +126,18 @@ const makeWritableAccountDirectory = (
 			<E, R>(
 				change: AccountChange,
 				usageOrder: ReadonlyArray<string> = [],
-				afterCommit?: (state: AccountsState) => Effect.Effect<void, E, R>,
+				persist?: (state: AccountsState) => Effect.Effect<void, E, R>,
 			) =>
 				changes.withPermits(1)(
 					Effect.gen(function* () {
-						const committed = yield* Ref.modify(state, (current) => {
-							const result = Result.map(
-								apply(current, change, usageOrder),
-								resolveAccountFolders,
-							);
-							return [
-								{ previous: current, result },
-								Result.isSuccess(result) ? result.success : current,
-							] as const;
-						});
-						const next = yield* Effect.fromResult(committed.result);
-						// A failed process stop must retain the account and its recovery identity.
-						// Serialize readers and changes until the post-commit work has settled.
-						if (afterCommit !== undefined)
-							yield* afterCommit(next).pipe(
-								Effect.onError(() => Ref.set(state, committed.previous)),
-							);
+						// Only this apply writes state, under the changes permit; save, then set.
+						const next = resolveAccountFolders(
+							yield* Effect.fromResult(
+								apply(yield* Ref.get(state), change, usageOrder),
+							),
+						);
+						if (persist !== undefined) yield* persist(next);
+						yield* Ref.set(state, next);
 						return next;
 					}).pipe(Effect.uninterruptible),
 				),

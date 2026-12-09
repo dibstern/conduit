@@ -4,8 +4,8 @@
 // health poll fibers are tracked in PollerFibersTag (FiberMap<string>).
 //
 // Exported free functions can be used directly in Effect pipelines.
-// addInstance uses atomic Ref.modify for capacity enforcement — two
-// concurrent addInstance calls cannot both pass the capacity check.
+// Account and runtime config writes share one lock; account capacity checks and
+// memory changes commit only after their joined daemon.json section saves.
 
 import { existsSync } from "node:fs";
 import {
@@ -18,6 +18,7 @@ import {
 	Layer,
 	Option,
 	PubSub,
+	Record,
 	Ref,
 	Schedule,
 	Scope,
@@ -27,6 +28,7 @@ import {
 	type AccountChange,
 	type AccountsState,
 	accountsStateFromInstances,
+	apply as applyAccountsChange,
 	assignAccountColorSlots,
 	HIDDEN_CURSOR_ENV_KEYS,
 	materializeDefault,
@@ -75,10 +77,7 @@ import { AccountResourceScopesTag } from "./account-resource-scopes.js";
 
 export { InstanceNotFound } from "../../../instance/instance-errors.js";
 
-import {
-	ConfigPersistenceTag,
-	requestConfigSave,
-} from "./config-persistence-service.js";
+import { ConfigWriteError, DaemonConfigFile } from "./daemon-config-file.js";
 import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import {
 	DaemonEvent,
@@ -120,7 +119,9 @@ const DEFAULT_CONFIG: InstanceManagerConfig = {
 export class ManagedOpenCodeLifecycleTag extends Context.Service<
 	ManagedOpenCodeLifecycleTag,
 	{
-		readonly start: (instance: OpenCodeInstance) => Effect.Effect<void>;
+		readonly start: (
+			instance: OpenCodeInstance,
+		) => Effect.Effect<void, ConfigWriteError>;
 		readonly withLock: <A, E, R>(
 			effect: Effect.Effect<A, E, R>,
 		) => Effect.Effect<A, E, R>;
@@ -302,6 +303,12 @@ export class InstanceManagerStateTag extends Context.Service<
 	Ref.Ref<InstanceManagerState>
 >()("InstanceManagerState") {}
 
+/** Serializes the joined account metadata and managed-runtime config section. */
+export class InstanceConfigWriteLockTag extends Context.Service<
+	InstanceConfigWriteLockTag,
+	Semaphore.Semaphore
+>()("InstanceConfigWriteLock") {}
+
 /** Tag for the FiberMap tracking per-instance health poll fibers. */
 export class PollerFibersTag extends Context.Service<
 	PollerFibersTag,
@@ -320,7 +327,12 @@ export function makeInstanceManagerStateLive(
 	config?: Partial<InstanceManagerConfig>,
 	initialInstances: ReadonlyArray<DaemonInstanceConfig> = [],
 	options?: InstanceManagerStateOptions,
-): Layer.Layer<InstanceManagerStateTag | PollerFibersTag | AccountDirectory> {
+): Layer.Layer<
+	| InstanceManagerStateTag
+	| PollerFibersTag
+	| AccountDirectory
+	| InstanceConfigWriteLockTag
+> {
 	const seeded = initialInstanceConfigs(initialInstances, options);
 	const accountsState = options?.accountsState;
 	const runtimeAccounts =
@@ -396,20 +408,32 @@ export function makeOpenCodeRuntimeStateLive(
 	config?: Partial<InstanceManagerConfig>,
 	initialInstances: ReadonlyArray<DaemonInstanceConfig> = [],
 	options?: InstanceManagerStateOptions,
-): Layer.Layer<InstanceManagerStateTag | PollerFibersTag> {
+): Layer.Layer<
+	InstanceManagerStateTag | PollerFibersTag | InstanceConfigWriteLockTag
+> {
 	return Layer.effect(
 		InstanceManagerStateTag,
 		Ref.make(
 			buildInitialInstanceManagerState(config, initialInstances, options),
 		),
-	).pipe(Layer.merge(Layer.effect(PollerFibersTag, FiberMap.make<string>())));
+	).pipe(
+		Layer.merge(
+			Layer.mergeAll(
+				Layer.effect(PollerFibersTag, FiberMap.make<string>()),
+				Layer.effect(InstanceConfigWriteLockTag, Semaphore.make(1)),
+			),
+		),
+	);
 }
 
 export function makeInstanceManagerStateFromDaemonStateLive(
 	config?: Partial<InstanceManagerConfig>,
 	options?: InstanceManagerStateOptions,
 ): Layer.Layer<
-	InstanceManagerStateTag | PollerFibersTag | AccountDirectory,
+	| InstanceManagerStateTag
+	| PollerFibersTag
+	| AccountDirectory
+	| InstanceConfigWriteLockTag,
 	never,
 	DaemonStateTag
 > {
@@ -424,7 +448,105 @@ export function makeInstanceManagerStateFromDaemonStateLive(
 const pollerKey = (id: string) => `poller:${id}`;
 const restartKey = (id: string) => `restart:${id}`;
 
-/** Commit account metadata, then reconcile the OpenCode runtime for that change. */
+const withInstanceConfigWriteLock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	Effect.gen(function* () {
+		const lock = yield* InstanceConfigWriteLockTag;
+		return yield* lock.withPermits(1)(effect.pipe(Effect.uninterruptible));
+	});
+
+const saveInstanceState = (
+	accounts: AccountsState,
+	update: (state: InstanceManagerState) => InstanceManagerState,
+) =>
+	Effect.gen(function* () {
+		const ref = yield* InstanceManagerStateTag;
+		const file = yield* DaemonConfigFile;
+		yield* file.save(
+			renderInstanceConfigSection(accounts, update(yield* Ref.get(ref))),
+		);
+		yield* Ref.update(ref, update);
+		return yield* Ref.get(ref);
+	});
+
+const updatePersistedInstanceState = (
+	update: (state: InstanceManagerState) => InstanceManagerState,
+) =>
+	withInstanceConfigWriteLock(
+		Effect.gen(function* () {
+			const accounts = yield* (yield* AccountDirectory).snapshot;
+			return yield* saveInstanceState(accounts, update);
+		}),
+	);
+
+/** Persist startup refreshes through the same owner transaction as mutations. */
+export const persistInstanceState = updatePersistedInstanceState(
+	(state) => state,
+).pipe(Effect.asVoid);
+
+const changedAccount = (change: AccountChange, accounts: AccountsState) =>
+	change._tag === "Add"
+		? accounts.accounts.at(-1)
+		: accounts.accounts.find((account) => account.id === change.id);
+
+const runsOpenCode = (account: { readonly driver: string } | undefined) =>
+	account !== undefined &&
+	getProviderDriver(account.driver)?.runsOpenCodeServer === true;
+
+const withoutInstanceRuntime =
+	(id: string) =>
+	(state: InstanceManagerState): InstanceManagerState => ({
+		...state,
+		instances: HashMap.remove(state.instances, id),
+		externalUrls: HashMap.remove(state.externalUrls, id),
+		restartTimestamps: HashMap.remove(state.restartTimestamps, id),
+		managedProcesses: HashMap.remove(
+			state.managedProcesses ?? HashMap.empty(),
+			id,
+		),
+	});
+
+/** Process shutdown can be slow, so it runs before the short section-write lock. */
+const stopProcessLeavingOpenCode = (
+	change: AccountChange,
+	prospective: AccountsState,
+) =>
+	Effect.gen(function* () {
+		if (
+			change._tag === "Add" ||
+			runsOpenCode(changedAccount(change, prospective))
+		)
+			return;
+		const state = yield* Ref.get(yield* InstanceManagerStateTag);
+		const record = HashMap.get(
+			state.managedProcesses ?? HashMap.empty(),
+			change.id,
+		);
+		if (Option.isSome(record)) yield* stopRecordedManagedOpenCode(record.value);
+	});
+
+/** Reconcile pollers and tell listeners once the change and its runtime are saved. */
+const announceAccountChange = (
+	change: AccountChange,
+	account: Account | undefined,
+	addedRuntime: boolean,
+) =>
+	Effect.gen(function* () {
+		const id = account?.id ?? change.id ?? "";
+		const fibers = yield* PollerFibersTag;
+		if (!runsOpenCode(account)) {
+			yield* FiberMap.remove(fibers, pollerKey(id));
+			yield* FiberMap.remove(fibers, restartKey(id));
+		} else if (addedRuntime)
+			yield* FiberMap.run(
+				fibers,
+				pollerKey(id),
+				Effect.never.pipe(Effect.interruptible),
+			);
+		if (change._tag === "Remove") yield* publishProviderInstanceRemoved(id);
+		else if (change._tag === "Update") yield* publishInstanceStatusChanged(id);
+	});
+
+/** Save account metadata and its reconciled runtime before publishing either. */
 export const applyAccountChange = (change: AccountChange) =>
 	Effect.gen(function* () {
 		const directory = yield* AccountDirectory;
@@ -432,168 +554,158 @@ export const applyAccountChange = (change: AccountChange) =>
 		const usageOrder = Option.isSome(config)
 			? ((yield* Ref.get(config.value)).usageLimits?.order ?? [])
 			: [];
+		const current = yield* directory.snapshot;
 		const cursorChange =
 			change._tag !== "Add" &&
-			(yield* directory.snapshot).accounts.some(
+			current.accounts.some(
 				(account) => account.id === change.id && account.driver === "cursor",
 			);
+		yield* stopProcessLeavingOpenCode(
+			change,
+			yield* Effect.fromResult(
+				applyAccountsChange(current, change, usageOrder),
+			),
+		);
 		let invalidateId: string | undefined;
-		const committed = yield* directory
-			.apply(change, usageOrder, (committed) =>
+		let addedRuntime = false;
+		const committed = yield* withInstanceConfigWriteLock(
+			directory.apply(change, usageOrder, (next) =>
 				Effect.gen(function* () {
-					const account =
-						change._tag === "Add"
-							? committed.accounts.at(-1)
-							: committed.accounts.find((item) => item.id === change.id);
+					const account = changedAccount(change, next);
 					const id = account?.id ?? change.id ?? "";
-					const ref = yield* InstanceManagerStateTag;
-					const fibers = yield* PollerFibersTag;
-					const before = yield* Ref.get(ref);
-					const previous = HashMap.get(before.instances, id);
-					const record = HashMap.get(
-						before.managedProcesses ?? HashMap.empty(),
-						id,
-					);
-					if (
-						account === undefined ||
-						!getProviderDriver(account.driver)?.runsOpenCodeServer
-					) {
-						if (Option.isSome(record))
-							yield* stopRecordedManagedOpenCode(record.value);
-						yield* Ref.update(ref, (state) => ({
-							...state,
-							instances: HashMap.remove(state.instances, id),
-							externalUrls: HashMap.remove(state.externalUrls, id),
-							restartTimestamps: HashMap.remove(state.restartTimestamps, id),
-							managedProcesses: HashMap.remove(
-								state.managedProcesses ?? HashMap.empty(),
-								id,
-							),
-						}));
-						yield* FiberMap.remove(fibers, pollerKey(id));
-						yield* FiberMap.remove(fibers, restartKey(id));
-					} else if (account.driver === "opencode") {
+					const before = yield* Ref.get(yield* InstanceManagerStateTag);
+					if (!runsOpenCode(account))
+						yield* saveInstanceState(next, withoutInstanceRuntime(id));
+					else if (account?.driver === "opencode") {
 						const now = yield* Clock.currentTimeMillis;
-						const prior = Option.getOrUndefined(previous);
-						const {
-							configDir: _folder,
-							env: _env,
-							url: _url,
-							...runtime
-						} = prior ?? {};
-						const managed = prior?.managed ?? account.managed ?? false;
-						const port =
-							(change._tag === "Update" ? change.updates.port : undefined) ??
-							prior?.port ??
-							account.port ??
-							0;
-						const url = managed
-							? undefined
-							: (Option.getOrUndefined(HashMap.get(before.externalUrls, id)) ??
-								account.url);
-						const instance: OpenCodeInstance = {
-							...runtime,
-							id: account.id,
-							name: account.name,
-							driver: "opencode",
-							port,
-							managed,
-							status: prior?.status ?? "starting",
-							restartCount: prior?.restartCount ?? 0,
-							createdAt: prior?.createdAt ?? now,
-							...(account.configuredFolder === undefined
-								? {}
-								: { configDir: account.configuredFolder }),
-							...(url === undefined ? {} : { url }),
-							...(account.env === undefined
-								? {}
-								: {
-										env: managed
-											? publicManagedOpenCodeEnv(account.env)
-											: { ...account.env },
-									}),
-						};
-						yield* Ref.update(ref, (state) => ({
-							...state,
-							instances: HashMap.set(state.instances, id, instance),
-							externalUrls:
-								url === undefined
-									? HashMap.remove(state.externalUrls, id)
-									: HashMap.set(state.externalUrls, id, url),
-							managedProcesses: !managed
-								? (state.managedProcesses ?? HashMap.empty())
-								: HashMap.set(state.managedProcesses ?? HashMap.empty(), id, {
-										...(Option.isSome(record) ? record.value : {}),
-										port,
-										...(account.env === undefined
-											? {}
-											: {
-													env: {
-														...account.env,
-														...(Option.isSome(record) &&
-														record.value.env?.["OPENCODE_SERVER_PASSWORD"] !==
-															undefined &&
-														account.env["OPENCODE_SERVER_PASSWORD"] ===
-															undefined
-															? {
-																	OPENCODE_SERVER_PASSWORD:
-																		record.value.env[
-																			"OPENCODE_SERVER_PASSWORD"
-																		],
-																	OPENCODE_SERVER_USERNAME:
-																		record.value.env[
-																			"OPENCODE_SERVER_USERNAME"
-																		] ?? "opencode",
-																}
-															: {}),
-													},
-												}),
-									}),
-						}));
-						if (Option.isNone(previous))
-							yield* FiberMap.run(
-								fibers,
-								pollerKey(id),
-								Effect.never.pipe(Effect.interruptible),
-							);
-					}
-					if (change._tag === "Remove")
-						yield* publishProviderInstanceRemoved(id);
-					else if (change._tag === "Update")
-						yield* publishInstanceStatusChanged(id);
-					yield* requestConfigSave;
+						yield* saveInstanceState(
+							next,
+							(state: InstanceManagerState): InstanceManagerState => {
+								const prior = Option.getOrUndefined(
+									HashMap.get(state.instances, id),
+								);
+								const record = Option.getOrUndefined(
+									HashMap.get(state.managedProcesses ?? HashMap.empty(), id),
+								);
+								const {
+									configDir: _folder,
+									env: _env,
+									url: _url,
+									...runtime
+								} = prior ?? {};
+								const managed = prior?.managed ?? account.managed ?? false;
+								const port =
+									(change._tag === "Update"
+										? change.updates.port
+										: undefined) ??
+									prior?.port ??
+									account.port ??
+									0;
+								const url = managed
+									? undefined
+									: (Option.getOrUndefined(
+											HashMap.get(state.externalUrls, id),
+										) ?? account.url);
+								const instance: OpenCodeInstance = {
+									...runtime,
+									id,
+									name: account.name,
+									driver: "opencode",
+									port,
+									managed,
+									status: prior?.status ?? "starting",
+									restartCount: prior?.restartCount ?? 0,
+									createdAt: prior?.createdAt ?? now,
+									...(account.configuredFolder === undefined
+										? {}
+										: { configDir: account.configuredFolder }),
+									...(url === undefined ? {} : { url }),
+									...(account.env === undefined
+										? {}
+										: {
+												env: managed
+													? publicManagedOpenCodeEnv(account.env)
+													: { ...account.env },
+											}),
+								};
+								const processes = state.managedProcesses ?? HashMap.empty();
+								return {
+									...state,
+									instances: HashMap.set(state.instances, id, instance),
+									externalUrls:
+										url === undefined
+											? HashMap.remove(state.externalUrls, id)
+											: HashMap.set(state.externalUrls, id, url),
+									managedProcesses: managed
+										? HashMap.set(processes, id, {
+												...record,
+												port,
+												...(account.env === undefined
+													? {}
+													: {
+															env: {
+																...account.env,
+																// A managed account keeps the generated server password its env does not name.
+																...(record?.env?.[
+																	"OPENCODE_SERVER_PASSWORD"
+																] !== undefined &&
+																	account.env["OPENCODE_SERVER_PASSWORD"] ===
+																		undefined && {
+																		OPENCODE_SERVER_PASSWORD:
+																			record.env["OPENCODE_SERVER_PASSWORD"],
+																		OPENCODE_SERVER_USERNAME:
+																			record.env["OPENCODE_SERVER_USERNAME"] ??
+																			"opencode",
+																	}),
+															},
+														}),
+											})
+										: processes,
+								};
+							},
+						);
+						addedRuntime = !HashMap.has(before.instances, id);
+					} else yield* saveInstanceState(next, (state) => state);
 					if (
 						change._tag === "Remove" ||
 						(cursorChange && change._tag === "Update")
 					)
 						invalidateId = change.id;
 				}),
-			)
-			.pipe(
-				// The commit can finish despite cancellation. Finalize outside its lock:
-				// interrupted account work may read the directory during cleanup.
-				Effect.ensuring(
-					Effect.gen(function* () {
-						if (invalidateId === undefined) return;
-						const resources = yield* Effect.serviceOption(
-							AccountResourceScopesTag,
-						);
-						if (Option.isSome(resources))
-							yield* resources.value.invalidate(invalidateId);
-					}),
+			),
+		).pipe(
+			Effect.tap((next) =>
+				announceAccountChange(
+					change,
+					changedAccount(change, next),
+					addedRuntime,
 				),
-			);
+			),
+			// A saved change is always announced, even if its caller is cancelled.
+			Effect.uninterruptible,
+			// The commit can finish despite cancellation. Finalize outside its lock:
+			// interrupted account work may read the directory during cleanup.
+			Effect.ensuring(
+				Effect.gen(function* () {
+					if (invalidateId === undefined) return;
+					const resources = yield* Effect.serviceOption(
+						AccountResourceScopesTag,
+					);
+					if (Option.isSome(resources))
+						yield* resources.value.invalidate(invalidateId);
+				}),
+			),
+		);
 		yield* PubSub.publish(
 			yield* DaemonEventBusTag,
 			DaemonEvent.DaemonSessionsChanged(),
 		);
-		return change._tag === "Add"
-			? committed.accounts.at(-1)
-			: committed.accounts.find((account) => account.id === change.id);
+		return changedAccount(change, committed);
 	}).pipe(
 		withManagedOpenCodeLock,
 		Effect.mapError((error) =>
-			error instanceof AccountChangeRejected
+			error instanceof AccountChangeRejected ||
+			error instanceof ConfigWriteError
 				? error
 				: new AccountChangeRejected({
 						id: change.id ?? "",
@@ -887,6 +999,17 @@ export function persistedInstanceConfigs(
 	});
 }
 
+export function renderInstanceConfigSection(
+	accounts: AccountsState,
+	state: InstanceManagerState,
+) {
+	return {
+		instances: persistedInstanceConfigs(accounts.accounts, state),
+		accountDefaults: Record.getSomes(accounts.defaults),
+		deletedAccounts: [...accounts.deleted],
+	};
+}
+
 export const getPersistedInstanceConfigs = Effect.gen(function* () {
 	const directory = yield* AccountDirectory;
 	const accounts = yield* directory.snapshot;
@@ -1020,10 +1143,9 @@ const markManagedInstanceHealthy = (
 	processState: ManagedOpenCodeRecord & { pid: number },
 ) =>
 	Effect.gen(function* () {
-		const ref = yield* InstanceManagerStateTag;
 		const now = yield* Clock.currentTimeMillis;
 		const { env, processIdentity: _identity, ...visible } = processState;
-		yield* Ref.update(ref, (state) => ({
+		yield* updatePersistedInstanceState((state) => ({
 			...state,
 			instances: HashMap.modify(state.instances, instance.id, (current) => ({
 				...current,
@@ -1050,10 +1172,10 @@ const markManagedInstanceUnhealthy = (
 		const ref = yield* InstanceManagerStateTag;
 		yield* Ref.update(ref, (state) => ({
 			...state,
-			instances: HashMap.modify(state.instances, instance.id, (current) => {
-				const { pid: _pid, version: _version, ...rest } = current;
-				return { ...rest, status: "unhealthy" as const };
-			}),
+			instances: HashMap.modify(state.instances, instance.id, (current) => ({
+				...current,
+				status: "unhealthy" as const,
+			})),
 		}));
 		const message = cause instanceof Error ? cause.message : String(cause);
 		yield* publishInstanceStatusChanged(instance.id);
@@ -1061,6 +1183,53 @@ const markManagedInstanceUnhealthy = (
 		yield* Effect.logWarning(
 			`Failed to start managed OpenCode for instance ${instance.id}: ${message}`,
 		);
+	});
+
+/** The spawn env adds the worktree plugin to the user's OpenCode config. */
+const managedOpenCodeSpawnEnv = (
+	env: Readonly<Record<string, string>>,
+	socketPath: string,
+	instanceId: string,
+) =>
+	Effect.gen(function* () {
+		const compiledPlugin = new URL(
+			"../../../provider/opencode-worktree-plugin.js",
+			import.meta.url,
+		);
+		const plugin = existsSync(compiledPlugin)
+			? compiledPlugin
+			: new URL(
+					"../../../provider/opencode-worktree-plugin.ts",
+					import.meta.url,
+				);
+		const content =
+			env["OPENCODE_CONFIG_CONTENT"] ?? process.env["OPENCODE_CONFIG_CONTENT"];
+		const config = yield* Effect.try({
+			try: (): unknown => (content ? JSON.parse(content) : {}),
+			catch: () =>
+				new ManagedOpenCodeProcessError({
+					message: "OPENCODE_CONFIG_CONTENT must be valid JSON",
+				}),
+		});
+		if (
+			!isRecord(config) ||
+			(config["plugin"] !== undefined && !Array.isArray(config["plugin"]))
+		)
+			return yield* new ManagedOpenCodeProcessError({
+				message:
+					"OPENCODE_CONFIG_CONTENT must be an object with a plugin array",
+			});
+		return {
+			...env,
+			OPENCODE_CONFIG_CONTENT: JSON.stringify({
+				...config,
+				snapshot: false,
+				plugin: [...(config["plugin"] ?? []), plugin.href],
+			}),
+			CONDUIT_DAEMON_SOCKET: socketPath,
+			CONDUIT_OPENCODE_INSTANCE_ID: instanceId,
+			CONDUIT_OPENCODE_WORKTREE_PLUGIN: plugin.href,
+		};
 	});
 
 const startManagedOpenCodeServer = (
@@ -1072,10 +1241,6 @@ const startManagedOpenCodeServer = (
 	Effect.acquireRelease(
 		Effect.gen(function* () {
 			const ref = yield* InstanceManagerStateTag;
-			const persistence = yield* ConfigPersistenceTag;
-			const save = persistence.requestSave.pipe(
-				Effect.andThen(persistence.flush),
-			);
 			let owned: ManagedOpenCodeRecord | undefined;
 			let previous: ManagedOpenCodeRecord | undefined;
 			let retryOnFreshPort = false;
@@ -1117,7 +1282,6 @@ const startManagedOpenCodeServer = (
 						pid: identity.pid,
 						...health,
 					});
-					yield* save;
 					return owned;
 				}
 				// Startup only re-adopts; anything else waits for first use.
@@ -1143,46 +1307,12 @@ const startManagedOpenCodeServer = (
 					catch: (cause) => cause,
 				});
 				const env = managedOpenCodeEnv(record.env ?? instance.env);
-				const compiledPlugin = new URL(
-					"../../../provider/opencode-worktree-plugin.js",
-					import.meta.url,
+				const spawnEnv = yield* managedOpenCodeSpawnEnv(
+					env,
+					socketPath,
+					instance.id,
 				);
-				const plugin = existsSync(compiledPlugin)
-					? compiledPlugin
-					: new URL(
-							"../../../provider/opencode-worktree-plugin.ts",
-							import.meta.url,
-						);
-				const content =
-					env["OPENCODE_CONFIG_CONTENT"] ??
-					process.env["OPENCODE_CONFIG_CONTENT"];
-				const config = yield* Effect.try({
-					try: (): unknown => (content ? JSON.parse(content) : {}),
-					catch: () =>
-						new ManagedOpenCodeProcessError({
-							message: "OPENCODE_CONFIG_CONTENT must be valid JSON",
-						}),
-				});
-				if (
-					!isRecord(config) ||
-					(config["plugin"] !== undefined && !Array.isArray(config["plugin"]))
-				)
-					return yield* new ManagedOpenCodeProcessError({
-						message:
-							"OPENCODE_CONFIG_CONTENT must be an object with a plugin array",
-					});
-				const spawnEnv = {
-					...env,
-					OPENCODE_CONFIG_CONTENT: JSON.stringify({
-						...config,
-						snapshot: false,
-						plugin: [...(config["plugin"] ?? []), plugin.href],
-					}),
-					CONDUIT_DAEMON_SOCKET: socketPath,
-					CONDUIT_OPENCODE_INSTANCE_ID: instance.id,
-					CONDUIT_OPENCODE_WORKTREE_PLUGIN: plugin.href,
-				};
-				yield* Ref.update(ref, (state) => ({
+				yield* updatePersistedInstanceState((state) => ({
 					...state,
 					instances: HashMap.modify(state.instances, instance.id, (current) => {
 						const { pid: _pid, version: _version, ...rest } = current;
@@ -1200,7 +1330,6 @@ const startManagedOpenCodeServer = (
 					),
 				}));
 				if (retryOnFreshPort) yield* publishInstanceStatusChanged(instance.id);
-				yield* save;
 				const spawned = yield* Effect.tryPromise({
 					try: () =>
 						spawnManagedOpenCode(instance.id, port, spawnEnv, configDir),
@@ -1212,7 +1341,7 @@ const startManagedOpenCodeServer = (
 					pid: spawned.pid,
 					processIdentity: spawned.processIdentity,
 				};
-				yield* Ref.update(ref, (state) => ({
+				yield* updatePersistedInstanceState((state) => ({
 					...state,
 					instances: HashMap.modify(
 						state.instances,
@@ -1232,7 +1361,6 @@ const startManagedOpenCodeServer = (
 				}));
 				// Record identity before readiness, so a crash during startup can
 				// still rediscover the detached child.
-				yield* save;
 				yield* Effect.tryPromise({
 					try: () => commitManagedOpenCodeSpawn(spawned.process, spawned.log),
 					catch: (cause) => cause,
@@ -1257,7 +1385,6 @@ const startManagedOpenCodeServer = (
 					processIdentity: spawned.processIdentity,
 					...health,
 				});
-				yield* save;
 				return {
 					port,
 					env,
@@ -1282,8 +1409,16 @@ const startManagedOpenCodeServer = (
 						yield* markManagedInstanceUnhealthy(instance, cause);
 						if (owned && released) {
 							const { port, env } = owned;
-							yield* Ref.update(ref, (state) => ({
+							yield* updatePersistedInstanceState((state) => ({
 								...state,
+								instances: HashMap.modify(
+									state.instances,
+									instance.id,
+									(current) => {
+										const { pid: _pid, version: _version, ...rest } = current;
+										return rest;
+									},
+								),
 								managedProcesses: HashMap.set(
 									state.managedProcesses ?? HashMap.empty(),
 									instance.id,
@@ -1293,16 +1428,17 @@ const startManagedOpenCodeServer = (
 										processStopped: true,
 									},
 								),
-							}));
-						}
-						yield* save.pipe(
-							Effect.catch((error) =>
-								Effect.logError(
-									"Failed to persist OpenCode startup recovery state",
-									error,
+							})).pipe(
+								Effect.tapError((error) =>
+									Effect.logError(
+										"Failed to persist OpenCode startup recovery state",
+										error,
+									),
 								),
-							),
-						);
+							);
+						}
+						if (cause instanceof ConfigWriteError)
+							return yield* Effect.fail(cause);
 						if (
 							released &&
 							!retryOnFreshPort &&
@@ -1329,10 +1465,12 @@ const startManagedOpenCodeServer = (
 			);
 		}).pipe(
 			Effect.catch((cause) =>
-				Effect.logError(
-					`Managed OpenCode startup failed for ${instance.id}`,
-					cause,
-				).pipe(Effect.as(null)),
+				cause instanceof ConfigWriteError
+					? Effect.fail(cause)
+					: Effect.logError(
+							`Managed OpenCode startup failed for ${instance.id}`,
+							cause,
+						).pipe(Effect.as(null)),
 			),
 		),
 		(record) =>
@@ -1361,7 +1499,7 @@ const startManagedOpenCodeServer = (
 				// Successful spawn or authenticated adoption establishes group
 				// ownership. Explicit stop must work even if its API later hangs.
 				yield* stopRecordedManagedOpenCode(record);
-				yield* Ref.update(ref, (state) => {
+				yield* updatePersistedInstanceState((state) => {
 					const processes = state.managedProcesses ?? HashMap.empty();
 					const current = HashMap.get(processes, instance.id);
 					if (
@@ -1387,9 +1525,6 @@ const startManagedOpenCodeServer = (
 						}),
 					};
 				});
-				const persistence = yield* ConfigPersistenceTag;
-				yield* persistence.requestSave;
-				yield* persistence.flush;
 			}).pipe(
 				Effect.catch((cause) =>
 					Effect.logError(
@@ -1415,7 +1550,11 @@ export const ManagedOpenCodeLifecycleLive = (configDir: string) =>
 				? (yield* Ref.get(daemonState.value)).socketPath
 				: `${configDir}/relay.sock`;
 			const context = yield* Effect.context<
-				InstanceManagerStateTag | ConfigPersistenceTag | DaemonEventBusTag
+				| InstanceManagerStateTag
+				| AccountDirectory
+				| InstanceConfigWriteLockTag
+				| DaemonConfigFile
+				| DaemonEventBusTag
 			>();
 			const semaphore = yield* Semaphore.make(1);
 			const start = (instance: OpenCodeInstance, adoptOnly: boolean) =>
@@ -1632,6 +1771,15 @@ export const startInstance = (instanceId: string) =>
 				smartDefaultUrl,
 			);
 			const seeded = buildInstanceManagerState(undefined, [resolved]);
+			const selected = Option.getOrThrow(
+				HashMap.get(seeded.instances, instanceId),
+			);
+			const {
+				status: _status,
+				restartCount: _restarts,
+				createdAt: _created,
+				...selectedConfig
+			} = selected;
 			const take = <V>(
 				from: HashMap.HashMap<string, V>,
 				into: HashMap.HashMap<string, V>,
@@ -1640,11 +1788,20 @@ export const startInstance = (instanceId: string) =>
 					onNone: () => HashMap.remove(into, instanceId),
 					onSome: (value) => HashMap.set(into, instanceId, value),
 				});
-			state = yield* Ref.updateAndGet(
-				stateRef,
+			state = yield* updatePersistedInstanceState(
 				({ smartDefaultUrl: _resolved, ...s }) => ({
 					...s,
-					instances: take(seeded.instances, s.instances),
+					instances: HashMap.modify(s.instances, instanceId, (current) => {
+						const {
+							env: _env,
+							url: _url,
+							pid: _pid,
+							version: _version,
+							configDir: _folder,
+							...runtime
+						} = current;
+						return { ...runtime, ...selectedConfig };
+					}),
 					externalUrls: take(seeded.externalUrls, s.externalUrls),
 					managedProcesses: take(
 						seeded.managedProcesses ?? HashMap.empty(),
@@ -1653,7 +1810,6 @@ export const startInstance = (instanceId: string) =>
 				}),
 			);
 			instance = HashMap.get(state.instances, instanceId);
-			yield* requestConfigSave;
 		}
 		yield* Ref.update(stateRef, (s) => ({
 			...s,
@@ -1699,7 +1855,7 @@ export const stopInstance = (instanceId: string) =>
 		const terminated = Option.isSome(record)
 			? yield* stopRecordedManagedOpenCode(record.value)
 			: false;
-		yield* Ref.update(stateRef, (s) => ({
+		yield* updatePersistedInstanceState((s) => ({
 			...s,
 			instances: HashMap.modify(s.instances, instanceId, (inst) => {
 				const { pid: _pid, version: _version, ...rest } = inst;
@@ -1715,7 +1871,6 @@ export const stopInstance = (instanceId: string) =>
 				: (s.managedProcesses ?? HashMap.empty()),
 		}));
 		yield* publishInstanceStatusChanged(instanceId);
-		yield* requestConfigSave;
 		return terminated && Option.isSome(instance) && instance.value.managed;
 	}).pipe(
 		withManagedOpenCodeLock,
@@ -1732,11 +1887,12 @@ export const updateInstance = (
 ) =>
 	Effect.gen(function* () {
 		const { status, ...metadata } = updates;
-		yield* applyAccountChange({
-			_tag: "Update",
-			id: instanceId,
-			updates: metadata,
-		});
+		if (Object.keys(metadata).length > 0)
+			yield* applyAccountChange({
+				_tag: "Update",
+				id: instanceId,
+				updates: metadata,
+			});
 		if (status !== undefined)
 			yield* Ref.update(yield* InstanceManagerStateTag, (state) => ({
 				...state,
@@ -1746,13 +1902,6 @@ export const updateInstance = (
 				})),
 			}));
 	});
-
-/** Persist instance mutations before their RPC acknowledgement. */
-export const persistConfig = Effect.gen(function* () {
-	const persistence = yield* ConfigPersistenceTag;
-	yield* persistence.requestSave;
-	yield* persistence.flush;
-}).pipe(Effect.withSpan("instance.persistConfig"));
 
 /**
  * Get the external URL for an instance (using the daemon's public host).

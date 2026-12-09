@@ -12,7 +12,7 @@ import { describe, it } from "@effect/vitest";
 import { Context, Effect, Layer, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterAll, afterEach, expect } from "vitest";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
@@ -64,7 +64,7 @@ const testLayer = Layer.mergeAll(
 	makeProjectRegistryLive(),
 	DaemonEventBusLive,
 	makeDaemonStateLive({ configDir }),
-	ConfigPersistenceNoopLive,
+	Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 	Layer.succeed(ProjectServices)(makeStubProjectServices()),
 );
 

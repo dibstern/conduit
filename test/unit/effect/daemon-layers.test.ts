@@ -20,7 +20,7 @@ import {
 	SignalHandlerLayer,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonConfigRefLive } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import {
 	DaemonHandleLive,
@@ -225,7 +225,7 @@ describe("DaemonHandleTag", () => {
 					hostExplicit: false,
 				}),
 				DaemonEventBusLive,
-				ConfigPersistenceNoopLive,
+				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 				makeProjectRegistryLive([
 					{
 						slug: "existing",

@@ -82,6 +82,9 @@ export const settingsHandlers = {
 					...config,
 					worktreeCleanup: request.rules,
 				}));
+				const persistence = yield* ConfigPersistenceTag;
+				yield* persistence.requestSave;
+				yield* persistence.flush;
 			} else {
 				const registry = yield* Effect.serviceOption(ProjectRegistryTag);
 				const bus = yield* Effect.serviceOption(DaemonEventBusTag);
@@ -96,9 +99,6 @@ export const settingsHandlers = {
 					Effect.provideService(DaemonEventBusTag, bus.value),
 				);
 			}
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
 			yield* requestWorktreeCleanup(
 				request.scope === "project" ? request.projectSlug : undefined,
 			);

@@ -13,7 +13,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonEventBusLive,
 	DaemonEventBusTag,
@@ -46,7 +46,7 @@ const testLayer = Layer.mergeAll(
 		launchLogin: sdkDefaultClaudeConfigDir("/isolated-home/.claude"),
 	}),
 	DaemonEventBusLive,
-	ConfigPersistenceNoopLive,
+	Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 	InstanceHealthCheckLive,
 );
 

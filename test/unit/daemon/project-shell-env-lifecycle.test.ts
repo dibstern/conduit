@@ -3,15 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	buildDaemonConfigSnapshot,
-	ConfigPersistenceNoopLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { buildDaemonConfigSnapshot } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import {
 	makeProjectShellEnvLive,
 	ProjectShellEnvTag,
 	ProjectShellEnvWiringLive,
 } from "../../../src/lib/domain/daemon/Layers/project-shell-env-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
@@ -85,7 +83,7 @@ describe("daemon project shell env lifecycle", () => {
 				},
 			}),
 			DaemonEventBusLive,
-			ConfigPersistenceNoopLive,
+			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 			DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
 			makeInstanceManagerStateLive(undefined, [], {
 				launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),

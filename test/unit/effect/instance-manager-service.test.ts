@@ -1,10 +1,12 @@
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, PubSub } from "effect";
+import { Effect, HashMap, Layer, PubSub, Ref } from "effect";
 import { expect } from "vitest";
+import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
-	ConfigPersistenceNoopLive,
-	ConfigPersistenceTag,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+	ConfigWriteError,
+	DaemonConfigFile,
+	type DaemonConfigSection,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonEventBusLive,
 	subscribeToDaemonEvents,
@@ -20,8 +22,8 @@ import {
 	getInstance,
 	getInstanceUrl,
 	getPersistedInstanceConfigs,
+	InstanceManagerStateTag,
 	makeInstanceManagerStateLive,
-	persistConfig,
 	startInstance,
 	stopInstance,
 	updateInstance,
@@ -34,7 +36,9 @@ const testLayer = makeInstanceManagerStateLive(undefined, [], {
 	launchLogin,
 }).pipe(
 	Layer.provideMerge(DaemonEventBusLive),
-	Layer.provideMerge(ConfigPersistenceNoopLive),
+	Layer.provideMerge(
+		Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+	),
 	Layer.provideMerge(InstanceHealthCheckLive),
 );
 
@@ -46,6 +50,69 @@ const sampleInput: AddInstanceInput = {
 };
 
 describe("InstanceManager — missing methods", () => {
+	it.effect(
+		"keeps account and instance state unchanged when its section cannot save",
+		() =>
+			Effect.gen(function* () {
+				const directory = yield* AccountDirectory;
+				const before = yield* directory.snapshot;
+				const error = new ConfigWriteError({
+					path: "/unwritable/daemon.json",
+					fields: ["instances"],
+					cause: "denied",
+				});
+				const result = yield* Effect.result(
+					addInstance(sampleInput).pipe(
+						Effect.provideService(DaemonConfigFile, {
+							save: () => Effect.fail(error),
+						}),
+					),
+				);
+				expect(result).toMatchObject({
+					_tag: "Failure",
+					failure: { _tag: "ConfigWriteError" },
+				});
+				expect(yield* directory.snapshot).toEqual(before);
+				expect(yield* getPersistedInstanceConfigs).toEqual([]);
+			}).pipe(Effect.provide(Layer.fresh(testLayer))),
+	);
+
+	it.effect(
+		"saves one joined section and preserves health changes during its write",
+		() =>
+			Effect.gen(function* () {
+				yield* addInstance(sampleInput);
+				const ref = yield* InstanceManagerStateTag;
+				const writes: DaemonConfigSection[] = [];
+				yield* updateInstance("inst-1", { name: "Renamed" }).pipe(
+					Effect.provideService(DaemonConfigFile, {
+						save: (section) =>
+							Effect.gen(function* () {
+								writes.push(section);
+								yield* Ref.update(ref, (state) => ({
+									...state,
+									instances: HashMap.modify(
+										state.instances,
+										"inst-1",
+										(instance) => ({ ...instance, status: "healthy" as const }),
+									),
+								}));
+							}),
+					}),
+				);
+				expect(writes).toHaveLength(1);
+				expect(Object.keys(writes[0] ?? {}).sort()).toEqual([
+					"accountDefaults",
+					"deletedAccounts",
+					"instances",
+				]);
+				expect(yield* getInstance("inst-1")).toMatchObject({
+					name: "Renamed",
+					status: "healthy",
+				});
+			}).pipe(Effect.provide(Layer.fresh(testLayer))),
+	);
+
 	describe("addInstance return type", () => {
 		it.effect("returns the created OpenCodeInstance", () =>
 			Effect.gen(function* () {
@@ -131,7 +198,7 @@ describe("InstanceManager — missing methods", () => {
 						{ launchLogin },
 					),
 					DaemonEventBusLive,
-					ConfigPersistenceNoopLive,
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 					Layer.succeed(InstanceHealthCheckTag)({
 						check: () =>
 							Effect.sync(() => {
@@ -221,29 +288,6 @@ describe("InstanceManager — missing methods", () => {
 				expect(inst.status).toBe("healthy");
 			}).pipe(Effect.provide(Layer.fresh(testLayer))),
 		);
-	});
-
-	describe("persistConfig", () => {
-		it.effect("requests config persistence", () => {
-			let requests = 0;
-			const trackingPersistence = Layer.succeed(ConfigPersistenceTag)({
-				requestSave: Effect.sync(() => {
-					requests += 1;
-				}),
-				flush: Effect.void,
-			});
-			const layer = makeInstanceManagerStateLive(undefined, [], {
-				launchLogin,
-			}).pipe(
-				Layer.provideMerge(DaemonEventBusLive),
-				Layer.provideMerge(trackingPersistence),
-			);
-			return Effect.gen(function* () {
-				yield* persistConfig;
-
-				expect(requests).toBe(1);
-			}).pipe(Effect.provide(Layer.fresh(layer)));
-		});
 	});
 
 	describe("legacy event bus", () => {

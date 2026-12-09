@@ -54,6 +54,7 @@ import {
 	type SaveProjectInput,
 	WsRpcError,
 } from "../../../contracts/ws-rpc.js";
+import type { DaemonConfig } from "../../../daemon/config-persistence.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import { readProjectFile } from "../../../daemon/project-file.js";
 import { formatErrorDetail } from "../../../errors.js";
@@ -94,7 +95,7 @@ import {
 } from "../../project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { isConduitWorktreePath } from "../Layers/worktree-layer.js";
-import { requestConfigSave } from "./config-persistence-service.js";
+import { DaemonConfigFile } from "./daemon-config-file.js";
 import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import { DaemonOrchestration } from "./daemon-orchestration.js";
 import { DaemonEvent, DaemonEventBusTag } from "./daemon-pubsub.js";
@@ -234,6 +235,46 @@ export class ProjectAlreadyReady extends Data.TaggedError(
 
 export type ProjectRegistryState = HashMap.HashMap<string, ProjectState>;
 
+/** Render only the registry's persisted fields; runtime states never reach disk. */
+export const renderProjectConfigSection = (
+	state: ProjectRegistryState,
+	now: number,
+): Pick<DaemonConfig, "projects" | "projectOrder"> => {
+	const projects = [...HashMap.values(state)]
+		.map(({ project }) => project)
+		.filter(({ slug }) => slug !== SCRATCH_PROJECT_SLUG)
+		.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
+	const order = projects
+		.flatMap(({ slug, position }) =>
+			position === undefined ? [] : [{ slug, position }],
+		)
+		.sort((a, b) => a.position - b.position)
+		.map(({ slug }) => slug);
+	return {
+		...(order.length > 0 && { projectOrder: order }),
+		projects: projects.map((project) => persistedProject(project, now)),
+	};
+};
+
+/** The file keeps a project's settings and its first-use time, never its place in the order. */
+const persistedProject = (
+	{
+		position: _position,
+		setupScript,
+		sessionMode,
+		worktreeCleanup,
+		...project
+	}: StoredProject,
+	now: number,
+): DaemonProject => ({
+	...project,
+	path: project.folders[0],
+	addedAt: project.addedAt ?? project.lastUsed ?? now,
+	...(setupScript !== undefined && { setupScript }),
+	...(sessionMode !== undefined && { sessionMode }),
+	...(worktreeCleanup !== undefined && { worktreeCleanup }),
+});
+
 const toStoredProject = (project: DaemonProject): StoredProject => ({
 	slug: project.slug,
 	folders: project.folders,
@@ -319,6 +360,39 @@ export class ProjectSaveLockTag extends Context.Service<
 	ProjectSaveLockTag,
 	Semaphore.Semaphore
 >()("ProjectSaveLock") {}
+
+export class ProjectRegistryWriteLockTag extends Context.Service<
+	ProjectRegistryWriteLockTag,
+	Semaphore.Semaphore
+>()("ProjectRegistryWriteLock") {}
+
+const withRegistryWrite = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+	Effect.flatMap(ProjectRegistryWriteLockTag, (lock) =>
+		lock.withPermit(effect),
+	);
+
+/** Call under the registry write lock; reapply the same change to retain runtime transitions. */
+const saveRegistryUpdate = (
+	ref: Ref.Ref<ProjectRegistryState>,
+	f: (state: ProjectRegistryState) => ProjectRegistryState,
+) =>
+	Effect.gen(function* () {
+		const file = yield* DaemonConfigFile;
+		const current = yield* Ref.get(ref);
+		const now = Date.now();
+		yield* file.save({
+			projectOrder: undefined,
+			...renderProjectConfigSection(f(current), now),
+		});
+		yield* Ref.update(ref, f);
+	}).pipe(Effect.uninterruptible);
+
+/** Persist the dates, identities and colours refreshed while loading the registry. */
+export const persistProjectRegistry = withRegistryWrite(
+	Effect.flatMap(ProjectRegistryTag, (ref) =>
+		saveRegistryUpdate(ref, (state) => state),
+	),
+);
 
 /**
  * The one project gate (H4, CONTRACT 3.11) every executor reads before it
@@ -489,22 +563,26 @@ export const projectOrder: Effect.Effect<
 		.map(({ slug }) => slug);
 });
 
+const reorderProjectState = (order: readonly string[]) => {
+	const slugs = [...new Set(order)];
+	return (state: ProjectRegistryState): ProjectRegistryState =>
+		HashMap.map(state, (entry, slug) => {
+			const { position: _position, ...project } = entry.project;
+			const position = slugs.indexOf(slug);
+			return {
+				...entry,
+				project: position < 0 ? project : { ...project, position },
+			};
+		});
+};
+
 /** Place the registered projects of `order` in that order and unplace the rest, in one update. */
 export const reorderProjects = (order: readonly string[]) =>
-	Effect.gen(function* () {
-		const ref = yield* ProjectRegistryTag;
-		const slugs = [...new Set(order)];
-		yield* Ref.update(ref, (state) =>
-			HashMap.map(state, (entry, slug) => {
-				const { position: _position, ...project } = entry.project;
-				const position = slugs.indexOf(slug);
-				return {
-					...entry,
-					project: position < 0 ? project : { ...project, position },
-				};
-			}),
-		);
-	});
+	withRegistryWrite(
+		Effect.flatMap(ProjectRegistryTag, (ref) =>
+			saveRegistryUpdate(ref, reorderProjectState(order)),
+		),
+	);
 
 export const projectInfos = Effect.gen(function* () {
 	const unavailable = yield* DaemonStoreAvailability;
@@ -583,34 +661,38 @@ export const addWithoutOpening = (
 		const ref = yield* ProjectRegistryTag;
 		const bus = yield* DaemonEventBusTag;
 
-		// Atomic check-and-set via Ref.modify, so two adds never pick the same colour.
-		const entry = yield* Ref.modify(ref, (state) => {
-			if (HashMap.has(state, project.slug)) {
-				return [undefined, state] as const;
-			}
-			const color =
-				project.color ??
-				leastUsedColor(Array.from(HashMap.values(state), (e) => e.project));
-			const added: ProjectRegistering = {
-				_tag: "Registering",
-				project: { ...project, color },
-			};
-			return [added, HashMap.set(state, project.slug, added)] as const;
-		});
-
-		if (entry === undefined) {
-			return yield* new ProjectAlreadyExists({ slug: project.slug });
-		}
+		const entry = yield* withRegistryWrite(
+			Effect.gen(function* () {
+				const state = yield* Ref.get(ref);
+				if (HashMap.has(state, project.slug))
+					return yield* new ProjectAlreadyExists({ slug: project.slug });
+				const color =
+					project.color ??
+					leastUsedColor(
+						Array.from(HashMap.values(state), (entry) => entry.project),
+					);
+				const added: ProjectRegistering = {
+					_tag: "Registering",
+					project: { ...project, color },
+				};
+				yield* saveRegistryUpdate(ref, (current) =>
+					HashMap.set(current, project.slug, added),
+				);
+				return added;
+			}),
+		);
 		yield* refreshProjectRollups([project.slug]).pipe(
-			Effect.onError(() =>
-				Ref.update(ref, (state) =>
-					Option.exists(
-						HashMap.get(state, project.slug),
-						(current) => current === entry,
-					)
-						? HashMap.remove(state, project.slug)
-						: state,
-				),
+			Effect.catchCause((cause) =>
+				withRegistryWrite(
+					saveRegistryUpdate(ref, (state) =>
+						Option.exists(
+							HashMap.get(state, project.slug),
+							(current) => current === entry,
+						)
+							? HashMap.remove(state, project.slug)
+							: state,
+					),
+				).pipe(Effect.andThen(Effect.failCause(cause))),
 			),
 		);
 
@@ -621,7 +703,6 @@ export const addWithoutOpening = (
 			);
 		}
 
-		yield* requestConfigSave;
 		yield* Effect.logInfo("Project registered");
 	}).pipe(
 		Effect.uninterruptible,
@@ -733,13 +814,16 @@ export const remove = (slug: string) =>
 				const bus = yield* DaemonEventBusTag;
 				const projects = yield* ProjectServices;
 
-				const removed = yield* Ref.modify(ref, (state) => {
-					const entry = HashMap.get(state, slug);
-					return [
-						entry,
-						Option.isSome(entry) ? HashMap.remove(state, slug) : state,
-					] as const;
-				});
+				const removed = yield* withRegistryWrite(
+					Effect.gen(function* () {
+						const entry = HashMap.get(yield* Ref.get(ref), slug);
+						if (Option.isSome(entry))
+							yield* saveRegistryUpdate(ref, (state) =>
+								HashMap.remove(state, slug),
+							);
+						return entry;
+					}),
+				);
 
 				if (Option.isNone(removed)) return;
 
@@ -773,16 +857,18 @@ export const remove = (slug: string) =>
 					);
 					yield* refreshProjectRollups([slug]);
 				}).pipe(
-					Effect.onError(() =>
+					Effect.catchCause((cause) =>
 						// Failed removal must remain reachable by retries and a full stop.
-						Ref.update(ref, (state) =>
-							HashMap.has(state, slug)
-								? state
-								: HashMap.set(state, slug, {
-										_tag: "Registering",
-										project: removed.value.project,
-									}),
-						).pipe(Effect.andThen(requestConfigSave)),
+						withRegistryWrite(
+							saveRegistryUpdate(ref, (state) =>
+								HashMap.has(state, slug)
+									? state
+									: HashMap.set(state, slug, {
+											_tag: "Registering",
+											project: removed.value.project,
+										}),
+							),
+						).pipe(Effect.andThen(Effect.failCause(cause))),
 					),
 				);
 				// Removal can roll back while closing the project. Retire launch
@@ -795,7 +881,6 @@ export const remove = (slug: string) =>
 				);
 				yield* PubSub.publish(bus, DaemonEvent.ProjectsChanged());
 
-				yield* requestConfigSave;
 				yield* Effect.logInfo("Project removed");
 			}),
 		),
@@ -830,27 +915,25 @@ export const updateProject = (
 		const ref = yield* ProjectRegistryTag;
 		const bus = yield* DaemonEventBusTag;
 
-		const notFound = yield* Ref.modify(ref, (state) => {
-			const existing = HashMap.get(state, slug);
-			// The No-project entry has no settings; it is not the user's project.
-			if (Option.isNone(existing) || slug === SCRATCH_PROJECT_SLUG) {
-				return [true, state] as const;
-			}
-			const entry = existing.value;
-			const updatedProject = { ...entry.project, ...updates };
-			const updatedEntry: ProjectState = { ...entry, project: updatedProject };
-			return [false, HashMap.set(state, slug, updatedEntry)] as const;
-		});
-
-		if (notFound) {
-			return yield* new ProjectNotFound({ slug });
-		}
+		yield* withRegistryWrite(
+			Effect.gen(function* () {
+				const state = yield* Ref.get(ref);
+				// The No-project entry has no settings; it is not the user's project.
+				if (!HashMap.has(state, slug) || slug === SCRATCH_PROJECT_SLUG)
+					return yield* new ProjectNotFound({ slug });
+				yield* saveRegistryUpdate(ref, (current) =>
+					HashMap.modify(current, slug, (entry) => ({
+						...entry,
+						project: { ...entry.project, ...updates },
+					})),
+				);
+			}),
+		);
 
 		yield* PubSub.publish(
 			bus,
 			DaemonEvent.InstanceStatusChanged({ instanceId: slug }),
 		);
-		yield* requestConfigSave;
 	}).pipe(
 		Effect.annotateLogs("slug", slug),
 		Effect.withSpan("projectRegistry.updateProject", {
@@ -867,25 +950,36 @@ export const touchLastUsed = (slug: string) =>
 		const ref = yield* ProjectRegistryTag;
 		const bus = yield* DaemonEventBusTag;
 
-		const existed = yield* Ref.modify(ref, (state) => {
-			const existing = HashMap.get(state, slug);
-			if (Option.isNone(existing)) {
-				return [false, state] as const;
-			}
-			const entry = existing.value;
-			const updatedProject = { ...entry.project, lastUsed: Date.now() };
-			const updatedEntry: ProjectState = { ...entry, project: updatedProject };
-			return [true, HashMap.set(state, slug, updatedEntry)] as const;
-		});
+		const existed = yield* withRegistryWrite(
+			Effect.gen(function* () {
+				const existing = HashMap.get(yield* Ref.get(ref), slug);
+				const now = Date.now();
+				if (
+					Option.isNone(existing) ||
+					(existing.value.project.lastUsed !== undefined &&
+						now - existing.value.project.lastUsed <= 60_000)
+				)
+					return false;
+				yield* saveRegistryUpdate(ref, (state) =>
+					HashMap.modify(state, slug, (entry) => ({
+						...entry,
+						project: { ...entry.project, lastUsed: now },
+					})),
+				);
+				return true;
+			}),
+		);
 
 		if (existed) {
 			yield* PubSub.publish(
 				bus,
 				DaemonEvent.InstanceStatusChanged({ instanceId: slug }),
 			);
-			yield* requestConfigSave;
 		}
 	}).pipe(
+		Effect.catchTag("ConfigWriteError", (error) =>
+			Effect.logWarning("Failed to save project lastUsed", { error }),
+		),
 		Effect.annotateLogs("slug", slug),
 		Effect.withSpan("projectRegistry.touchLastUsed"),
 	);
@@ -942,15 +1036,19 @@ export const removeAll = Effect.gen(function* () {
 	const bus = yield* DaemonEventBusTag;
 	const projects = yield* ProjectServices;
 
-	const state = yield* Ref.get(ref);
-	const allSlugs = Array.from(HashMap.keys(state)).filter(
-		(slug) => slug !== SCRATCH_PROJECT_SLUG,
-	);
-
-	// Clear all entries atomically, keeping the daemon-owned No-project entry.
-	yield* Ref.update(
-		ref,
-		HashMap.filter((_, slug) => slug === SCRATCH_PROJECT_SLUG),
+	const allSlugs = yield* withRegistryWrite(
+		Effect.gen(function* () {
+			const state = yield* Ref.get(ref);
+			const slugs = Array.from(HashMap.keys(state)).filter(
+				(slug) => slug !== SCRATCH_PROJECT_SLUG,
+			);
+			// Keep the daemon-owned No-project entry.
+			yield* saveRegistryUpdate(
+				ref,
+				HashMap.filter((_, slug) => slug === SCRATCH_PROJECT_SLUG),
+			);
+			return slugs;
+		}),
 	);
 	yield* refreshProjectRollups(allSlugs);
 
@@ -970,7 +1068,6 @@ export const removeAll = Effect.gen(function* () {
 		{ concurrency: PROJECT_REMOVE_ALL_CONCURRENCY, discard: true },
 	);
 
-	yield* requestConfigSave;
 	yield* Effect.logInfo(`Removed ${allSlugs.length} project(s)`);
 }).pipe(Effect.withSpan("projectRegistry.removeAll"));
 
@@ -1021,21 +1118,25 @@ export const isStarting = (slug: string) =>
  */
 export const makeProjectRegistryLive = (
 	initialProjects: ReadonlyArray<StoredProject> = [],
-): Layer.Layer<ProjectRegistryTag | ProjectSaveLockTag> =>
+): Layer.Layer<
+	ProjectRegistryTag | ProjectSaveLockTag | ProjectRegistryWriteLockTag
+> =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const ref = yield* Ref.make<ProjectRegistryState>(
 				makeInitialProjectState(initialProjects),
 			);
 			const lock = yield* Semaphore.make(1);
+			const writeLock = yield* Semaphore.make(1);
 			return Context.make(ProjectRegistryTag, ref).pipe(
 				Context.add(ProjectSaveLockTag, lock),
+				Context.add(ProjectRegistryWriteLockTag, writeLock),
 			);
 		}),
 	);
 
 const projectRegistryFromDaemonState: Layer.Layer<
-	ProjectRegistryTag | ProjectSaveLockTag,
+	ProjectRegistryTag | ProjectSaveLockTag | ProjectRegistryWriteLockTag,
 	never,
 	DaemonStateTag
 > = Layer.effectContext(
@@ -1093,8 +1194,10 @@ const projectRegistryFromDaemonState: Layer.Layer<
 			]),
 		);
 		const lock = yield* Semaphore.make(1);
+		const writeLock = yield* Semaphore.make(1);
 		return Context.make(ProjectRegistryTag, ref).pipe(
 			Context.add(ProjectSaveLockTag, lock),
+			Context.add(ProjectRegistryWriteLockTag, writeLock),
 		);
 	}),
 );
@@ -1105,11 +1208,9 @@ export const makeProjectRegistryFromDaemonStateLive = (
 ) =>
 	projectRegistryFromDaemonState.pipe(
 		Layer.tap((context) =>
-			reorderProjects(order).pipe(
-				Effect.provideService(
-					ProjectRegistryTag,
-					Context.get(context, ProjectRegistryTag),
-				),
+			Ref.update(
+				Context.get(context, ProjectRegistryTag),
+				reorderProjectState(order),
 			),
 		),
 	);

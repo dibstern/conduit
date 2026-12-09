@@ -22,7 +22,10 @@ import {
 } from "effect";
 import { expect, vi } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import {
+	buildDaemonConfigSnapshot,
+	ConfigPersistenceTag,
+} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import {
 	type DaemonLiveOptions,
 	makeDaemonLive,
@@ -410,68 +413,62 @@ describe("makeDaemonLive wiring", () => {
 		}),
 	);
 
-	it.effect(
-		"Effect project and instance mutations request config persistence",
-		() =>
-			Effect.gen(function* () {
-				const configDir = mkdtempSync(join(tmpdir(), "conduit-effect-config-"));
-				yield* Effect.addFinalizer(() =>
-					Effect.sync(() =>
-						rmSync(configDir, { recursive: true, force: true }),
-					),
+	it.effect("Effect project and instance mutations save before returning", () =>
+		Effect.gen(function* () {
+			const configDir = mkdtempSync(join(tmpdir(), "conduit-effect-config-"));
+			yield* Effect.addFinalizer(() =>
+				Effect.sync(() => rmSync(configDir, { recursive: true, force: true })),
+			);
+
+			const base = makeMockOptions();
+			const socketPath = join(configDir, "relay.sock");
+			const options = {
+				...base,
+				configDir,
+				socketPath,
+				initialConfig: makeDaemonConfigFromOptions({
+					port: 0,
+					host: "127.0.0.1",
+					tlsEnabled: false,
+					hostExplicit: false,
+				}),
+			} satisfies DaemonLiveOptions;
+
+			const persisted = yield* Effect.gen(function* () {
+				yield* addWithoutOpening(
+					{
+						slug: "alpha",
+						folders: ["/tmp/alpha"],
+						title: "Alpha",
+						lastUsed: 1700000000000,
+					},
+					{ silent: true },
 				);
+				yield* addInstance({
+					id: "remote-1",
+					name: "Remote",
+					port: 4096,
+					managed: false,
+					url: "https://opencode.example.test",
+				});
+				const raw = readFileSync(join(configDir, "daemon.json"), "utf-8");
+				return JSON.parse(raw) as {
+					projects: Array<{ slug: string }>;
+					instances: Array<{ id: string; url?: string }>;
+				};
+			}).pipe(Effect.provide(makeDaemonLayer(options)));
 
-				const base = makeMockOptions();
-				const socketPath = join(configDir, "relay.sock");
-				const options = {
-					...base,
-					configDir,
-					socketPath,
-					initialConfig: makeDaemonConfigFromOptions({
-						port: 0,
-						host: "127.0.0.1",
-						tlsEnabled: false,
-						hostExplicit: false,
-					}),
-				} satisfies DaemonLiveOptions;
-
-				const persisted = yield* Effect.gen(function* () {
-					yield* addWithoutOpening(
-						{
-							slug: "alpha",
-							folders: ["/tmp/alpha"],
-							title: "Alpha",
-							lastUsed: 1700000000000,
-						},
-						{ silent: true },
-					);
-					yield* addInstance({
-						id: "remote-1",
-						name: "Remote",
-						port: 4096,
-						managed: false,
-						url: "https://opencode.example.test",
-					});
-					const configPersistence = yield* ConfigPersistenceTag;
-					yield* configPersistence.flush;
-					const raw = readFileSync(join(configDir, "daemon.json"), "utf-8");
-					return JSON.parse(raw) as {
-						projects: Array<{ slug: string }>;
-						instances: Array<{ id: string; url?: string }>;
-					};
-				}).pipe(Effect.provide(makeDaemonLayer(options)));
-
-				expect(persisted.projects).toEqual([
-					expect.objectContaining({ slug: "alpha" }),
-				]);
-				expect(persisted.instances).toEqual([
-					expect.objectContaining({ id: "claude", driver: "claude" }),
-					expect.objectContaining({
-						id: "remote-1",
-						url: "https://opencode.example.test",
-					}),
-				]);
-			}),
+			expect(persisted.projects).toEqual([
+				expect.objectContaining({ slug: "alpha" }),
+			]);
+			expect(persisted.instances).toEqual([
+				expect.objectContaining({ id: "claude", driver: "claude" }),
+				expect.objectContaining({
+					id: "remote-1",
+					url: "https://opencode.example.test",
+				}),
+			]);
+		}),
 	);
 
 	it.effect(
@@ -538,18 +535,9 @@ describe("makeDaemonLive wiring", () => {
 					}),
 				} satisfies DaemonLiveOptions;
 
-				const persisted = yield* Effect.gen(function* () {
-					const bus = yield* DaemonEventBusTag;
-					const configPersistence = yield* ConfigPersistenceTag;
-					yield* PubSub.publish(bus, DaemonEvent.ConfigChanged());
-					yield* Effect.yieldNow;
-					yield* configPersistence.flush;
-					const raw = readFileSync(configPath, "utf-8");
-					return JSON.parse(raw) as {
-						projects: Array<{ slug: string }>;
-						instances: Array<{ id: string; url?: string }>;
-					};
-				}).pipe(Effect.provide(makeDaemonLayer(options)));
+				const persisted = yield* buildDaemonConfigSnapshot.pipe(
+					Effect.provide(makeDaemonLayer(options)),
+				);
 
 				expect(persisted.projects).toEqual([
 					expect.objectContaining({

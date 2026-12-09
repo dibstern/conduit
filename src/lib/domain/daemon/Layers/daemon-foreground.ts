@@ -36,7 +36,9 @@ import { captureClaudeLaunchLogin } from "../../../provider/claude/claude-sdk-en
 import { stopRegisteredRunners } from "../../../provider/runner/runner-retirement.js";
 import { stopPtyHost } from "../../../terminal/pty-host-client.js";
 import type { OpenCodeInstance, StoredProject } from "../../../types.js";
+import type { AccountDirectory } from "../Services/account-directory.js";
 import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
+import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
 import {
 	commitDaemonRuntimeConfig,
 	type DaemonConfigRefTag,
@@ -50,8 +52,10 @@ import {
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
 import { resolveDefaultStaticDir } from "../Services/daemon-static-dir.js";
 import {
+	type InstanceConfigWriteLockTag,
 	type InstanceManagerState,
 	InstanceManagerStateTag,
+	persistInstanceState,
 	requestManagedOpenCodeShutdown,
 } from "../Services/instance-manager-service.js";
 import { OpenCodeUnavailableError } from "../Services/opencode-smart-default.js";
@@ -59,6 +63,8 @@ import {
 	normalizeProjectDirectory,
 	type ProjectRegistryState,
 	ProjectRegistryTag,
+	type ProjectRegistryWriteLockTag,
+	persistProjectRegistry,
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
 import { ProviderAdapters } from "../Services/provider-adapters.js";
@@ -213,6 +219,10 @@ type ForegroundRuntimeRequirements =
 	| DaemonConfigRefTag
 	| InstanceManagerStateTag
 	| ProjectRegistryTag
+	| ProjectRegistryWriteLockTag
+	| InstanceConfigWriteLockTag
+	| AccountDirectory
+	| DaemonConfigFile
 	| ProjectServices
 	| ShutdownSignalTag
 	| ProviderAdapters
@@ -509,7 +519,10 @@ export async function startForegroundDaemon(
 			Effect.gen(function* () {
 				const projects = yield* ProjectServices;
 				const adapters = yield* ProviderAdapters;
-				// Persist startup refreshes even when no project is saved this run.
+				// The registry owns startup colour and repository-identity refreshes.
+				yield* persistProjectRegistry;
+				yield* persistInstanceState;
+				// Settings retain their transitional persistence path.
 				yield* (yield* ConfigPersistenceTag).requestSave;
 				// Every recovery project opens in its generation before the shared
 				// pass starts. Starting them together avoids serial startup

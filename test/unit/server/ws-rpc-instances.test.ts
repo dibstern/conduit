@@ -4,13 +4,12 @@ import { RpcTest } from "effect/rpc";
 import { afterEach, expect, vi } from "vitest";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
 	addInstance,
 	getInstances,
 	makeInstanceManagerStateLive,
-	persistConfig,
 	updateInstance,
 } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
@@ -52,7 +51,7 @@ const makeInstanceMgmt = (
 });
 
 const metadataLayer = () => {
-	const flushConfig = vi.fn();
+	const saveSection = vi.fn();
 	const state = Layer.mergeAll(
 		makeInstanceManagerStateLive(
 			undefined,
@@ -62,9 +61,8 @@ const metadataLayer = () => {
 			},
 		),
 		DaemonEventBusLive,
-		Layer.succeed(ConfigPersistenceTag)({
-			requestSave: Effect.void,
-			flush: Effect.sync(flushConfig),
+		Layer.succeed(DaemonConfigFile)({
+			save: (section) => Effect.sync(() => saveSection(section)),
 		}),
 	);
 	const service = Layer.effect(
@@ -77,7 +75,6 @@ const metadataLayer = () => {
 				input: Parameters<typeof updateInstance>[1],
 			) =>
 				updateInstance(id, input).pipe(
-					Effect.andThen(persistConfig),
 					Effect.andThen(getInstances),
 					Effect.provide(context),
 					Effect.mapError(
@@ -92,7 +89,6 @@ const metadataLayer = () => {
 				list: () => list,
 				add: (input) =>
 					addInstance(input).pipe(
-						Effect.andThen(persistConfig),
 						Effect.andThen(getInstances),
 						Effect.provide(context),
 						Effect.mapError(
@@ -109,7 +105,7 @@ const metadataLayer = () => {
 		}),
 	).pipe(Layer.provideMerge(state));
 	return {
-		flushConfig,
+		saveSection,
 		layer: WsRpcServerLayer.pipe(
 			Layer.provideMerge(Layer.merge(makeTestHandlerLayer(), service)),
 		),
@@ -183,7 +179,7 @@ describe("WsRpcServerLayer instance management", () => {
 	});
 
 	it.effect("delegates the rename to the account directory", () => {
-		const { layer, flushConfig } = metadataLayer();
+		const { layer, saveSection } = metadataLayer();
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
 			const directory = yield* AccountDirectory;
@@ -201,12 +197,12 @@ describe("WsRpcServerLayer instance management", () => {
 				(yield* directory.list).find((account) => account.id === "inst-1")
 					?.name,
 			).toBe("Primary");
-			expect(flushConfig).toHaveBeenCalled();
+			expect(saveSection).toHaveBeenCalled();
 		}).pipe(Effect.scoped, Effect.provide(layer, { local: true }));
 	});
 
 	it.effect("adds an unmanaged OpenCode instance with driver + url", () => {
-		const { layer, flushConfig } = metadataLayer();
+		const { layer, saveSection } = metadataLayer();
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
 			const directory = yield* AccountDirectory;
@@ -236,12 +232,12 @@ describe("WsRpcServerLayer instance management", () => {
 				managed: false,
 				url: "http://127.0.0.1:4099",
 			});
-			expect(flushConfig).toHaveBeenCalled();
+			expect(saveSection).toHaveBeenCalled();
 		}).pipe(Effect.scoped, Effect.provide(layer, { local: true }));
 	});
 
 	it.effect("adds a Claude instance as a config-only record", () => {
-		const { layer, flushConfig } = metadataLayer();
+		const { layer, saveSection } = metadataLayer();
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
 			const directory = yield* AccountDirectory;
@@ -266,12 +262,12 @@ describe("WsRpcServerLayer instance management", () => {
 					(account) => account.name === "Work Claude",
 				),
 			).toMatchObject({ driver: "claude", configuredFolder: "/profiles/work" });
-			expect(flushConfig).toHaveBeenCalled();
+			expect(saveSection).toHaveBeenCalled();
 		}).pipe(Effect.scoped, Effect.provide(layer, { local: true }));
 	});
 
 	it.effect("updates an instance name + configDir", () => {
-		const { layer, flushConfig } = metadataLayer();
+		const { layer, saveSection } = metadataLayer();
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
 			const directory = yield* AccountDirectory;
@@ -296,7 +292,7 @@ describe("WsRpcServerLayer instance management", () => {
 				name: "Renamed",
 				configuredFolder: "/profiles/personal",
 			});
-			expect(flushConfig).toHaveBeenCalled();
+			expect(saveSection).toHaveBeenCalled();
 		}).pipe(Effect.scoped, Effect.provide(layer, { local: true }));
 	});
 

@@ -270,7 +270,7 @@
 		},
 		"src/lib/domain/daemon/Services/instance-manager-service.ts": {
 			"lib.domain.daemon.Services.instance-manager-service.addInstance": 4,
-			"lib.domain.daemon.Services.instance-manager-service.applyAccountChange": 61,
+			"lib.domain.daemon.Services.instance-manager-service.applyAccountChange": 52,
 			"lib.domain.daemon.Services.instance-manager-service.buildInitialInstanceManagerState": 14,
 			"lib.domain.daemon.Services.instance-manager-service.buildInstanceManagerState": 28,
 			"lib.domain.daemon.Services.instance-manager-service.checkInstanceHealth": 15,
@@ -280,7 +280,7 @@
 			"lib.domain.daemon.Services.instance-manager-service.persistedInstanceConfigs": 31,
 			"lib.domain.daemon.Services.instance-manager-service.scheduleRestart": 8,
 			"lib.domain.daemon.Services.instance-manager-service.startInstance": 21,
-			"lib.domain.daemon.Services.instance-manager-service.startManagedOpenCodeServer": 58,
+			"lib.domain.daemon.Services.instance-manager-service.startManagedOpenCodeServer": 53,
 			"lib.domain.daemon.Services.instance-manager-service.stopInstance": 13
 		},
 		"src/lib/domain/daemon/Services/jev-client.ts": {

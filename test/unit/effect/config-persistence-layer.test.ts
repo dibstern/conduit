@@ -1,6 +1,6 @@
-// Failure modes: continuous requests postpone saves indefinitely, a burst writes
-// more than once, a flush uses stale state, failure/shutdown loses dirty state,
-// or cancellation releases the lock before an uncancellable write finishes.
+// Failure modes: a settings flush overwrites another owner's section, uses stale
+// state, loses dirty state on failure/shutdown, or releases its lock before an
+// uncancellable write finishes.
 import { describe, expect, it } from "@effect/vitest";
 import {
 	Cause,
@@ -13,20 +13,17 @@ import {
 	Ref,
 	Result,
 	Scope,
-	Struct,
 } from "effect";
 import { TestClock } from "effect/testing";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	buildDaemonConfigSnapshot,
 	ConfigPersistenceLive,
-	ConfigPersistenceNoopLive,
 	ConfigPersistenceTag,
 	ConfigSnapshotFromEffectStateLive,
 	ConfigSnapshotTag,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
-import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
 	ConfigWriteError,
 	DaemonConfigFile,
@@ -42,6 +39,7 @@ import { daemonSettingsSection } from "../../../src/lib/domain/daemon/Services/d
 import {
 	addInstance,
 	makeInstanceManagerStateLive,
+	updateInstance,
 } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
 	addWithoutOpening,
@@ -75,6 +73,7 @@ describe("ConfigPersistenceLive", () => {
 		});
 		const stateDeps = Layer.mergeAll(
 			DaemonSettingsLive(defaults).pipe(Layer.provideMerge(writerLayer)),
+			DaemonEventBusLive,
 			makeProjectRegistryLive(),
 			makeInstanceManagerStateLive(undefined, instances, {
 				launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -87,7 +86,7 @@ describe("ConfigPersistenceLive", () => {
 		return { layer, writes };
 	};
 
-	it.effect("writes config to disk after explicit save request", () =>
+	it.effect("writes only settings after an explicit save request", () =>
 		Effect.gen(function* () {
 			const { layer, writes } = makeTestLayer();
 			const ctx = yield* Layer.build(Layer.fresh(layer));
@@ -95,14 +94,7 @@ describe("ConfigPersistenceLive", () => {
 			yield* persistence.requestSave;
 			yield* TestClock.adjust(Duration.millis(600));
 			expect(writes).toHaveLength(2);
-			expect(Object.keys(writes[0] ?? {})).toEqual([
-				"pid",
-				"projectOrder",
-				"projects",
-				"instances",
-				"accountDefaults",
-				"deletedAccounts",
-			]);
+			expect(writes[0]).toEqual({ pid: process.pid });
 			expect(writes[1]).toEqual(daemonSettingsSection(defaults));
 		}),
 	);
@@ -140,24 +132,21 @@ describe("ConfigPersistenceLive", () => {
 				const scope = yield* Scope.make();
 				const ctx = yield* Layer.buildWithScope(Layer.fresh(layer), scope);
 				const persistence = Context.get(ctx, ConfigPersistenceTag);
-				const directory = Context.get(ctx, AccountDirectory);
 
 				yield* persistence.requestSave;
 				yield* persistence.flush;
-				yield* directory.apply({
-					_tag: "Update",
-					id: "claude",
-					updates: { configDir: "/isolated/claude-personal" },
-				});
+				yield* updateInstance("claude", {
+					configDir: "/isolated/claude-personal",
+				}).pipe(Effect.provide(ctx));
 				yield* persistence.requestSave;
 				yield* Scope.close(scope, Exit.void);
 
-				expect(writes.length).toBe(4);
-				expect("claudeConfigDir" in (writes[0] ?? {})).toBe(false);
-				expect(writes[2]).not.toHaveProperty("claudeConfigDir");
-				expect(
-					writes[0]?.instances?.find(({ id }) => id === "claude"),
-				).not.toHaveProperty("configDir");
+				expect(writes.length).toBe(5);
+				for (const settings of [writes[1], writes[4]]) {
+					expect(settings).not.toHaveProperty("claudeConfigDir");
+				}
+				expect(writes[0]).not.toHaveProperty("instances");
+				expect(writes[3]).not.toHaveProperty("instances");
 				expect(
 					writes[2]?.instances?.find(({ id }) => id === "claude"),
 				).toHaveProperty("configDir", "/isolated/claude-personal");
@@ -317,13 +306,13 @@ describe("ConfigPersistenceLive", () => {
 						keepAwakeArgs: ["-dims"],
 					}),
 					DaemonEventBusLive,
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 					makeProjectRegistryLive(),
 					makeInstanceManagerStateLive(undefined, [], {
 						launchLogin: sdkDefaultClaudeConfigDir(
 							"/isolated-test-home/.claude",
 						),
 					}),
-					ConfigPersistenceNoopLive,
 				);
 
 				const config = yield* Effect.gen(function* () {
@@ -508,12 +497,9 @@ describe("ConfigPersistenceLive", () => {
 					yield* persistence.flush;
 					expect(attempts).toBe(2);
 					expect(writes).toEqual([
-						expect.objectContaining(
-							Struct.pick(snapshotConfig, ["pid", "projects", "instances"]),
-						),
+						{ pid: snapshotConfig.pid },
 						daemonSettingsSection({ ...defaults, port: 7777 }),
 					]);
-					expect(writes[0]).not.toHaveProperty("debug");
 				}),
 		);
 	}
@@ -571,12 +557,9 @@ describe("ConfigPersistenceLive", () => {
 			yield* TestClock.adjust(Duration.millis(1200));
 			expect(attempts).toBe(3);
 			expect(writes).toEqual([
-				expect.objectContaining(
-					Struct.pick(snapshotConfig, ["pid", "projects", "instances"]),
-				),
+				{ pid: snapshotConfig.pid },
 				daemonSettingsSection({ ...defaults, port: 8888 }),
 			]);
-			expect(writes[0]).not.toHaveProperty("debug");
 		}),
 	);
 });

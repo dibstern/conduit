@@ -1,17 +1,6 @@
-// Coalesces explicit config save requests and writes daemon.json snapshots to
-// disk within 500 ms of the first request plus a final scope-close flush. Replaces the
-// imperative persistConfig() / flushConfigSave() closures in daemon-main.ts.
-import {
-	Duration,
-	Effect,
-	Layer,
-	Queue,
-	Record,
-	Ref,
-	Schema,
-	Semaphore,
-} from "effect";
-import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
+// Coalesces legacy save requests within 500 ms, plus a scope-close flush.
+// Project and account/instance sections are saved directly by their owners.
+import { Duration, Effect, Layer, Queue, Ref, Schema, Semaphore } from "effect";
 import { CurrentDaemonConfigSchema } from "../../../daemon/config-persistence.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import {
@@ -31,12 +20,11 @@ import {
 } from "../Services/daemon-settings.js";
 import {
 	InstanceManagerStateTag,
-	persistedInstanceConfigs,
+	renderInstanceConfigSection,
 } from "../Services/instance-manager-service.js";
 import {
-	allProjects,
 	ProjectRegistryTag,
-	projectOrder,
+	renderProjectConfigSection,
 } from "../Services/project-registry-service.js";
 
 export {
@@ -49,46 +37,18 @@ export {
 export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 	const configRef = yield* DaemonConfigRefTag;
 	const runtime = yield* Ref.get(configRef);
-	// The daemon-owned No-project entry is added on every start, never saved.
-	const projects = (yield* allProjects).filter(
-		({ slug }) => slug !== SCRATCH_PROJECT_SLUG,
-	);
-	const order = yield* projectOrder;
+	const registry = yield* Ref.get(yield* ProjectRegistryTag);
+	const now = Date.now();
 	const directory = yield* AccountDirectory;
 	const accounts = yield* directory.snapshot;
 	const instanceState = yield* Ref.get(yield* InstanceManagerStateTag);
-	const instances = persistedInstanceConfigs(accounts.accounts, instanceState);
 
 	const snapshot = {
 		pid: process.pid,
 		...daemonSettingsSection(runtime),
 		debug: false,
-		...(order.length > 0 && { projectOrder: order }),
-		projects: projects.map((project) => ({
-			path: project.folders[0],
-			folders: project.folders,
-			...(project.repositoryIdentities !== undefined && {
-				repositoryIdentities: project.repositoryIdentities,
-			}),
-			slug: project.slug,
-			title: project.title,
-			addedAt: project.addedAt ?? project.lastUsed ?? Date.now(),
-			...(project.lastUsed !== undefined && { lastUsed: project.lastUsed }),
-			...(project.shellEnv !== undefined && { shellEnv: project.shellEnv }),
-			...(project.setupScript !== undefined && {
-				setupScript: project.setupScript,
-			}),
-			...(project.sessionMode !== undefined && {
-				sessionMode: project.sessionMode,
-			}),
-			...(project.color !== undefined && { color: project.color }),
-			...(project.worktreeCleanup !== undefined && {
-				worktreeCleanup: project.worktreeCleanup,
-			}),
-		})),
-		instances,
-		accountDefaults: Record.getSomes(accounts.defaults),
-		deletedAccounts: [...accounts.deleted],
+		...renderProjectConfigSection(registry, now),
+		...renderInstanceConfigSection(accounts, instanceState),
 	} satisfies DaemonConfigSection;
 	// Snapshots remain complete decoded configs; only sections carry explicit clears.
 	return yield* Schema.decodeUnknownEffect(CurrentDaemonConfigSchema)(
@@ -135,14 +95,7 @@ export const ConfigPersistenceLive = Layer.effect(
 
 				yield* Effect.gen(function* () {
 					const config = yield* snapshot.build;
-					yield* file.save({
-						pid: config.pid,
-						projectOrder: config.projectOrder,
-						projects: config.projects,
-						instances: config.instances,
-						accountDefaults: config.accountDefaults,
-						deletedAccounts: config.deletedAccounts,
-					});
+					yield* file.save({ pid: config.pid });
 					// Read current settings under their lock, never from this snapshot.
 					yield* settings.update((current) => current);
 				}).pipe(Effect.onError(() => Ref.set(dirty, true)));

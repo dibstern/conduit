@@ -18,7 +18,8 @@ import { makeRoutedWsRpcWebSocketHandler } from "../../../server/ws-rpc-handler.
 import { ShutdownSignalTag } from "../../daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../daemon/Layers/daemon-ws-rpc-layer.js";
 import type { AccountDirectory } from "../../daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../daemon/Services/config-persistence-service.js";
+import type { ConfigPersistenceTag } from "../../daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../daemon/Services/daemon-config-file.js";
 import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../../daemon/Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../../daemon/Services/daemon-pubsub.js";
@@ -33,6 +34,7 @@ import {
 	markError,
 	markReady,
 	ProjectRegistryTag,
+	ProjectRegistryWriteLockTag,
 	touchLastUsed as touchProjectLastUsed,
 } from "../../daemon/Services/project-registry-service.js";
 import {
@@ -142,6 +144,8 @@ export const ProjectRpcContextsLive = Layer.effect(
 				| UserAvatar
 				| DaemonConfigRefTag
 				| ConfigPersistenceTag
+				| DaemonConfigFile
+				| ProjectRegistryWriteLockTag
 				| Usage
 				| WorktreeServiceTag
 				| AlertsTag
@@ -196,26 +200,32 @@ export const WebSocketProjectRouterLive: Layer.Layer<
 	| ProjectServices
 	| ProjectRegistryTag
 	| DaemonEventBusTag
-	| ConfigPersistenceTag
+	| DaemonConfigFile
+	| ProjectRegistryWriteLockTag
 > = Layer.effect(
 	WebSocketProjectRouterTag,
 	Effect.gen(function* () {
 		const projects = yield* ProjectServices;
 		const projectRegistry = yield* ProjectRegistryTag;
 		const eventBus = yield* DaemonEventBusTag;
-		const configPersistence = yield* ConfigPersistenceTag;
+		const configFile = yield* DaemonConfigFile;
+		const registryWriteLock = yield* ProjectRegistryWriteLockTag;
 
 		const withProjectRegistry = <A, E>(
 			effect: Effect.Effect<
 				A,
 				E,
-				ProjectRegistryTag | DaemonEventBusTag | ConfigPersistenceTag
+				| ProjectRegistryTag
+				| DaemonEventBusTag
+				| DaemonConfigFile
+				| ProjectRegistryWriteLockTag
 			>,
 		) =>
 			effect.pipe(
 				Effect.provideService(ProjectRegistryTag, projectRegistry),
 				Effect.provideService(DaemonEventBusTag, eventBus),
-				Effect.provideService(ConfigPersistenceTag, configPersistence),
+				Effect.provideService(DaemonConfigFile, configFile),
+				Effect.provideService(ProjectRegistryWriteLockTag, registryWriteLock),
 			);
 
 		const failProjectUnavailable = (slug: string, cause: unknown) =>

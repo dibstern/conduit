@@ -5,11 +5,13 @@ import {
 	Context,
 	Deferred,
 	Effect,
+	Exit,
 	Fiber,
 	Layer,
 	Option,
 	PubSub,
 	Ref,
+	Result,
 } from "effect";
 import { afterAll, expect, vi } from "vitest";
 import {
@@ -17,8 +19,11 @@ import {
 	materializeDefault,
 } from "../../../src/lib/account-directory.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import {
+	ConfigWriteError,
+	DaemonConfigFile,
+	type DaemonConfigSection,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonEventBusLive,
 	DaemonEventBusTag,
@@ -36,9 +41,12 @@ import {
 	markError,
 	markReady,
 	openRegisteredProject,
+	type ProjectRegistryTag,
+	projectOrder,
 	readyEntries,
 	remove,
 	removeAll,
+	reorderProjects,
 	size,
 	slugs,
 	touchLastUsed,
@@ -80,6 +88,9 @@ const stubProjectServices = (
 
 /** No-op ProjectServices for tests that don't exercise the project lifecycle. */
 const NoOpProjectServicesLive = stubProjectServices();
+const TestConfigFileLive = Layer.succeed(DaemonConfigFile)({
+	save: () => Effect.void,
+});
 
 /** ProjectServices whose start dies, for testing error paths. */
 const FailingProjectServicesLive = stubProjectServices({
@@ -93,7 +104,7 @@ const TestLayer = Layer.fresh(
 		DaemonEventBusLive,
 		TestDaemonStateLive,
 		NoOpProjectServicesLive,
-		ConfigPersistenceNoopLive,
+		TestConfigFileLive,
 	),
 );
 
@@ -104,11 +115,53 @@ const FailingProjectServicesTestLayer = Layer.fresh(
 		DaemonEventBusLive,
 		TestDaemonStateLive,
 		FailingProjectServicesLive,
-		ConfigPersistenceNoopLive,
+		TestConfigFileLive,
 	),
 );
 
 describe("ProjectRegistry Effect - addWithoutOpening", () => {
+	it.effect(
+		"leaves registration unchanged when its section cannot be saved",
+		() =>
+			Effect.gen(function* () {
+				const result = yield* Effect.result(
+					addWithoutOpening(makeProject("alpha")).pipe(
+						Effect.provideService(DaemonConfigFile, {
+							save: () =>
+								Effect.fail(
+									new ConfigWriteError({
+										path: "/config/daemon.json",
+										fields: ["projects", "projectOrder"],
+										cause: "read only",
+									}),
+								),
+						}),
+					),
+				);
+				expect(Result.isFailure(result)).toBe(true);
+				expect(yield* has("alpha")).toBe(false);
+			}).pipe(Effect.provide(TestLayer)),
+	);
+
+	it.effect("saves the registry section once before registration returns", () =>
+		Effect.gen(function* () {
+			const sections: DaemonConfigSection[] = [];
+			yield* addWithoutOpening(makeProject("alpha")).pipe(
+				Effect.provideService(DaemonConfigFile, {
+					save: (section) =>
+						Effect.sync(() => {
+							sections.push(section);
+						}),
+				}),
+			);
+			expect(sections).toHaveLength(1);
+			expect(Object.keys(sections[0] ?? {}).sort()).toEqual([
+				"projectOrder",
+				"projects",
+			]);
+			expect(sections[0]?.projects?.map(({ slug }) => slug)).toEqual(["alpha"]);
+		}).pipe(Effect.provide(TestLayer)),
+	);
 	it.effect("registers a project in Registering state", () =>
 		Effect.gen(function* () {
 			const project = makeProject("alpha");
@@ -173,30 +226,25 @@ describe("ProjectRegistry Effect - markReady", () => {
 		}).pipe(Effect.provide(TestLayer)),
 	);
 
-	it.effect("publishes once across five calls without requesting a save", () =>
+	it.effect("publishes once across five calls without saving", () =>
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
 
 			const bus = yield* DaemonEventBusTag;
 			const sub = yield* PubSub.subscribe(bus);
 
-			const requestSave = vi.fn(() => {});
+			const save = vi.fn(() => Effect.void);
 			yield* Effect.gen(function* () {
 				for (let index = 0; index < 5; index++) {
 					yield* markReady("alpha");
 				}
-			}).pipe(
-				Effect.provideService(ConfigPersistenceTag, {
-					requestSave: Effect.sync(requestSave),
-					flush: Effect.void,
-				}),
-			);
+			}).pipe(Effect.provideService(DaemonConfigFile, { save }));
 
 			const events = yield* PubSub.takeUpTo(sub, Number.POSITIVE_INFINITY);
 			expect(Array.from(events)).toEqual([
 				{ _tag: "InstanceStatusChanged", instanceId: "alpha" },
 			]);
-			expect(requestSave).not.toHaveBeenCalled();
+			expect(save).not.toHaveBeenCalled();
 		}).pipe(Effect.provide(TestLayer)),
 	);
 
@@ -263,6 +311,85 @@ describe("ProjectRegistry Effect - markError", () => {
 });
 
 describe("ProjectRegistry Effect - remove", () => {
+	it.effect("keeps a project and its order when removal cannot be saved", () =>
+		Effect.gen(function* () {
+			yield* addWithoutOpening(makeProject("alpha"));
+			yield* reorderProjects(["alpha"]);
+			const result = yield* Effect.result(
+				remove("alpha").pipe(
+					Effect.provideService(DaemonConfigFile, {
+						save: () =>
+							Effect.fail(
+								new ConfigWriteError({
+									path: "/config/daemon.json",
+									fields: ["projects", "projectOrder"],
+									cause: "read only",
+								}),
+							),
+					}),
+				),
+			);
+			expect(Result.isFailure(result)).toBe(true);
+			expect(yield* has("alpha")).toBe(true);
+			expect(yield* projectOrder).toEqual(["alpha"]);
+		}).pipe(Effect.provide(TestLayer)),
+	);
+
+	it.effect("saves removal and rollback when closing a project fails", () =>
+		Effect.gen(function* () {
+			yield* addWithoutOpening(makeProject("alpha"));
+			yield* reorderProjects(["alpha"]);
+			const sections: DaemonConfigSection[] = [];
+			const result = yield* Effect.exit(
+				remove("alpha").pipe(
+					Effect.provide(
+						stubProjectServices({
+							close: () => Effect.die(new Error("close failed")),
+						}),
+					),
+					Effect.provideService(DaemonConfigFile, {
+						save: (section) =>
+							Effect.sync(() => {
+								sections.push(section);
+							}),
+					}),
+				),
+			);
+			expect(Exit.isFailure(result)).toBe(true);
+			expect(
+				sections.map((section) => section.projects?.map(({ slug }) => slug)),
+			).toEqual([[], ["alpha"]]);
+			expect(sections.map(({ projectOrder }) => projectOrder)).toEqual([
+				undefined,
+				["alpha"],
+			]);
+			expect(yield* has("alpha")).toBe(true);
+		}).pipe(Effect.provide(TestLayer)),
+	);
+
+	it.effect(
+		"prunes the saved order in the same write as removing a project",
+		() =>
+			Effect.gen(function* () {
+				yield* addWithoutOpening(makeProject("alpha"));
+				yield* addWithoutOpening(makeProject("beta"));
+				yield* reorderProjects(["alpha", "beta"]);
+				const sections: DaemonConfigSection[] = [];
+				yield* remove("alpha").pipe(
+					Effect.provideService(DaemonConfigFile, {
+						save: (section) =>
+							Effect.sync(() => {
+								sections.push(section);
+							}),
+					}),
+				);
+				expect(sections).toHaveLength(1);
+				expect(sections[0]?.projects?.map(({ slug }) => slug)).toEqual([
+					"beta",
+				]);
+				expect(sections[0]?.projectOrder).toEqual(["beta"]);
+			}).pipe(Effect.provide(TestLayer)),
+	);
 	it.effect("removes a registered project", () =>
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
@@ -315,7 +442,7 @@ describe("ProjectRegistry Effect - remove", () => {
 				DaemonEventBusLive,
 				TestDaemonStateLive,
 				tracking,
-				ConfigPersistenceNoopLive,
+				TestConfigFileLive,
 			),
 		);
 
@@ -329,6 +456,48 @@ describe("ProjectRegistry Effect - remove", () => {
 });
 
 describe("ProjectRegistry Effect - updateProject", () => {
+	it.effect("keeps project fields unchanged when saving an update fails", () =>
+		Effect.gen(function* () {
+			yield* addWithoutOpening(makeProject("alpha"));
+			const before = yield* getProject("alpha");
+			const result = yield* Effect.result(
+				updateProject("alpha", { title: "Changed" }).pipe(
+					Effect.provideService(DaemonConfigFile, {
+						save: () =>
+							Effect.fail(
+								new ConfigWriteError({
+									path: "/config/daemon.json",
+									fields: ["projects", "projectOrder"],
+									cause: "read only",
+								}),
+							),
+					}),
+				),
+			);
+			expect(Result.isFailure(result)).toBe(true);
+			expect(yield* getProject("alpha")).toEqual(before);
+		}).pipe(Effect.provide(TestLayer)),
+	);
+
+	it.effect(
+		"preserves a runtime transition while its section is being saved",
+		() =>
+			Effect.gen(function* () {
+				yield* addWithoutOpening(makeProject("alpha"));
+				const context = yield* Effect.context<
+					ProjectRegistryTag | DaemonEventBusTag
+				>();
+				yield* updateProject("alpha", { title: "Changed" }).pipe(
+					Effect.provideService(DaemonConfigFile, {
+						save: () =>
+							markReady("alpha").pipe(Effect.provide(context), Effect.orDie),
+					}),
+				);
+				const entry = Option.getOrThrow(yield* getEntry("alpha"));
+				expect(entry._tag).toBe("Ready");
+				expect(entry.project.title).toBe("Changed");
+			}).pipe(Effect.provide(TestLayer)),
+	);
 	it.effect("updates project title", () =>
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
@@ -415,6 +584,39 @@ describe("materializeDefault for OpenCode", () => {
 });
 
 describe("ProjectRegistry Effect - touchLastUsed", () => {
+	it.effect(
+		"does not save or update a project used within the last minute",
+		() =>
+			Effect.gen(function* () {
+				const lastUsed = Date.now() + 1000;
+				yield* addWithoutOpening({ ...makeProject("alpha"), lastUsed });
+				const save = vi.fn(() => Effect.void);
+				yield* touchLastUsed("alpha").pipe(
+					Effect.provideService(DaemonConfigFile, { save }),
+				);
+				expect((yield* getProject("alpha")).lastUsed).toBe(lastUsed);
+				expect(save).not.toHaveBeenCalled();
+			}).pipe(Effect.provide(TestLayer)),
+	);
+
+	it.effect("keeps lastUsed unchanged and succeeds when its save fails", () =>
+		Effect.gen(function* () {
+			yield* addWithoutOpening({ ...makeProject("alpha"), lastUsed: 1000 });
+			yield* touchLastUsed("alpha").pipe(
+				Effect.provideService(DaemonConfigFile, {
+					save: () =>
+						Effect.fail(
+							new ConfigWriteError({
+								path: "/config/daemon.json",
+								fields: ["projects", "projectOrder"],
+								cause: "read only",
+							}),
+						),
+				}),
+			);
+			expect((yield* getProject("alpha")).lastUsed).toBe(1000);
+		}).pipe(Effect.provide(TestLayer)),
+	);
 	it.effect("bumps lastUsed timestamp", () =>
 		Effect.gen(function* () {
 			const oldTimestamp = 1000;
@@ -431,7 +633,7 @@ describe("ProjectRegistry Effect - touchLastUsed", () => {
 
 	it.effect("publishes InstanceStatusChanged", () =>
 		Effect.gen(function* () {
-			yield* addWithoutOpening(makeProject("alpha"));
+			yield* addWithoutOpening({ ...makeProject("alpha"), lastUsed: 1000 });
 
 			const bus = yield* DaemonEventBusTag;
 			const sub = yield* PubSub.subscribe(bus);
@@ -676,7 +878,7 @@ describe("ProjectRegistry Effect - removeAll", () => {
 					DaemonEventBusLive,
 					TestDaemonStateLive,
 					TrackingProjectServicesLive,
-					ConfigPersistenceNoopLive,
+					TestConfigFileLive,
 				),
 			);
 

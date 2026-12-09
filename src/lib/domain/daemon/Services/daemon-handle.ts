@@ -16,7 +16,7 @@ import type { OpenCodeInstance, StoredProject } from "../../../types.js";
 import { SSEStreamTag } from "../../project-services/Services/sse-stream-service.js";
 import { KeepAwakeTag } from "../Layers/keep-awake-layer.js";
 import { AccountDirectory } from "./account-directory.js";
-import { ConfigPersistenceTag } from "./config-persistence-service.js";
+import { DaemonConfigFile } from "./daemon-config-file.js";
 import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import { DaemonLifecycleContextTag } from "./daemon-lifecycle-context.js";
 import { DaemonEventBusTag } from "./daemon-pubsub.js";
@@ -31,6 +31,7 @@ import {
 	getProject,
 	type ProjectNotFound,
 	ProjectRegistryTag,
+	ProjectRegistryWriteLockTag,
 	ProjectSaveLockTag,
 	removeProjectFromEffectRegistry,
 	saveProject as saveProjectToRegistry,
@@ -85,8 +86,9 @@ export const DaemonHandleLive: Layer.Layer<
 	| DaemonConfigRefTag
 	| ProjectRegistryTag
 	| ProjectSaveLockTag
+	| ProjectRegistryWriteLockTag
 	| DaemonEventBusTag
-	| ConfigPersistenceTag
+	| DaemonConfigFile
 	| ProjectServices
 	| DaemonLifecycleContextTag
 	| InstanceManagerStateTag
@@ -100,8 +102,9 @@ export const DaemonHandleLive: Layer.Layer<
 		const configRef = yield* DaemonConfigRefTag;
 		const projectRef = yield* ProjectRegistryTag;
 		const projectSaveLock = yield* ProjectSaveLockTag;
+		const registryWriteLock = yield* ProjectRegistryWriteLockTag;
 		const bus = yield* DaemonEventBusTag;
-		const persistence = yield* ConfigPersistenceTag;
+		const file = yield* DaemonConfigFile;
 		const projectServices = yield* ProjectServices;
 		const lifecycleContext = yield* DaemonLifecycleContextTag;
 		const instanceState = yield* InstanceManagerStateTag;
@@ -126,19 +129,20 @@ export const DaemonHandleLive: Layer.Layer<
 					Effect.provideService(DaemonStoreAvailability, unavailable),
 					Effect.provideService(ProjectRegistryTag, projectRef),
 					Effect.provideService(DaemonEventBusTag, bus),
-					Effect.provideService(ConfigPersistenceTag, persistence),
+					Effect.provideService(DaemonConfigFile, file),
 					Effect.provideService(DaemonStateTag, daemonState),
 					Effect.provideService(ProjectServices, projectServices),
 					Effect.provideService(ProjectSaveLockTag, projectSaveLock),
-				);
-				yield* persistence.requestSave;
-				yield* persistence.flush.pipe(
-					Effect.mapError(
-						(error) => new WsRpcError({ message: error.message }),
-					),
+					Effect.provideService(ProjectRegistryWriteLockTag, registryWriteLock),
 				);
 				return result;
-			}).pipe(Effect.withSpan("daemonHandle.saveProject"));
+			}).pipe(
+				Effect.catchTag(
+					"ConfigWriteError",
+					(error) => new WsRpcError({ message: error.message }),
+				),
+				Effect.withSpan("daemonHandle.saveProject"),
+			);
 
 		const removeProject = (slug: string) =>
 			Effect.gen(function* () {
@@ -150,17 +154,19 @@ export const DaemonHandleLive: Layer.Layer<
 					Effect.provideService(DaemonStoreAvailability, unavailable),
 					Effect.provideService(ProjectRegistryTag, projectRef),
 					Effect.provideService(ProjectSaveLockTag, projectSaveLock),
+					Effect.provideService(ProjectRegistryWriteLockTag, registryWriteLock),
 					Effect.provideService(DaemonEventBusTag, bus),
 					Effect.provideService(ProjectServices, projectServices),
-					Effect.provideService(ConfigPersistenceTag, persistence),
+					Effect.provideService(DaemonConfigFile, file),
 					Effect.provideService(DaemonStateTag, daemonState),
 				);
-				yield* persistence.flush.pipe(
-					Effect.mapError(
-						(error) => new WsRpcError({ message: error.message }),
-					),
-				);
-			}).pipe(Effect.withSpan("daemonHandle.removeProject"));
+			}).pipe(
+				Effect.catchTag(
+					"ConfigWriteError",
+					(error) => new WsRpcError({ message: error.message }),
+				),
+				Effect.withSpan("daemonHandle.removeProject"),
+			);
 
 		const getProjects = () =>
 			allProjects.pipe(

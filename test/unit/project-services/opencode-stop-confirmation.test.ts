@@ -1,7 +1,7 @@
 import { Effect, Exit, Layer, Option, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { OpenCodeInstancesLive } from "../../../src/lib/domain/daemon/Layers/opencode-instances-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { InstanceHealthCheckTag } from "../../../src/lib/domain/daemon/Services/instance-health-service.js";
 import {
@@ -56,7 +56,7 @@ describe("managed OpenCode stop confirmation", () => {
 				},
 			),
 			DaemonEventBusLive,
-			ConfigPersistenceNoopLive,
+			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 			Layer.succeed(InstanceHealthCheckTag)({
 				check: () => Effect.succeed(true),
 			}),
@@ -106,7 +106,7 @@ describe("managed OpenCode stop confirmation", () => {
 				},
 			),
 			DaemonEventBusLive,
-			ConfigPersistenceNoopLive,
+			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 			Layer.succeed(InstanceHealthCheckTag)({
 				check: () => Effect.succeed(true),
 			}),
@@ -171,7 +171,7 @@ describe("managed OpenCode stop confirmation", () => {
 				},
 			),
 			DaemonEventBusLive,
-			ConfigPersistenceNoopLive,
+			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 			Layer.succeed(InstanceHealthCheckTag)({
 				check: () => Effect.succeed(true),
 			}),

@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer, ManagedRuntime, Option, Stream } from "effect";
 import { expect, it } from "vitest";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { UsageLive } from "../../../src/lib/domain/daemon/Layers/usage-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
@@ -81,7 +81,7 @@ it("filters usage by directory eligibility on the server and in both browser lis
 		}),
 		makeDaemonStateLive({ configDir: root }),
 		DaemonEventBusLive,
-		ConfigPersistenceNoopLive,
+		Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 	);
 	const runtime = ManagedRuntime.make(
 		UsageLive({

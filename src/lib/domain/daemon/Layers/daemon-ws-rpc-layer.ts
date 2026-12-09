@@ -92,6 +92,7 @@ import {
 	requestConfigSave,
 	saveConfig,
 } from "../Services/config-persistence-service.js";
+import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
 import {
 	commitDaemonRuntimeConfig,
 	DaemonConfigRefTag,
@@ -119,9 +120,9 @@ import {
 	discoverInstancesFor,
 	getInstance,
 	getInstances,
+	type InstanceConfigWriteLockTag,
 	type InstanceManagerStateTag,
 	type PollerFibersTag,
-	persistConfig,
 	removeInstance,
 	requestManagedOpenCodeShutdown,
 	startHealthPoller,
@@ -139,6 +140,7 @@ import {
 	allProjects,
 	broadcastProjectList,
 	type ProjectRegistryTag,
+	type ProjectRegistryWriteLockTag,
 	ProjectSaveLockTag,
 	projectInfos,
 	projectOrder,
@@ -175,6 +177,9 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			| SessionDirectory
 			| PersistenceStore
 			| ProjectSaveLockTag
+			| ProjectRegistryWriteLockTag
+			| InstanceConfigWriteLockTag
+			| DaemonConfigFile
 			| DaemonConfigRefTag
 			| DaemonEventBusTag
 			| ConfigPersistenceTag
@@ -349,6 +354,9 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				| SessionDirectory
 				| PersistenceStore
 				| ProjectSaveLockTag
+				| ProjectRegistryWriteLockTag
+				| InstanceConfigWriteLockTag
+				| DaemonConfigFile
 				| DaemonConfigRefTag
 				| DaemonEventBusTag
 				| SessionActivityTag
@@ -384,6 +392,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				A,
 				E,
 				| AccountDirectory
+				| InstanceConfigWriteLockTag
+				| DaemonConfigFile
 				| CursorAccountResources
 				| InstanceManagerStateTag
 				| PollerFibersTag
@@ -444,7 +454,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				if (!discovered?.signedIn) return;
 				if (yield* codexAccountKnown) return;
 				yield* addInstance({ name: "Codex", driver: "codex" });
-				yield* persistConfig;
 				yield* PubSub.publish(bus, DaemonEvent.InstancesChanged());
 			}).pipe(
 				Effect.catch((failure) =>
@@ -503,7 +512,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 									name: "Cursor",
 									driver: "cursor",
 								});
-								yield* persistConfig;
 								account = Option.some(
 									yield* accounts.resolve({ _tag: "Id", id: added.id }),
 								);
@@ -991,7 +999,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							Effect.gen(function* () {
 								yield* reorderProjects(request.projectOrder);
 								yield* PubSub.publish(bus, DaemonEvent.ProjectsChanged());
-								yield* saveConfig;
 							}),
 						),
 					),
@@ -1003,7 +1010,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							(project) => project.slug === request.slug,
 						);
 						yield* removeProjectFromEffectRegistry(request.slug);
-						yield* saveConfig;
 						// Removed folders feed the dialog's "recent" suggestions. Reversed
 						// so the main folder ends up first; a failed write must not fail
 						// the removal.
@@ -1035,7 +1041,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							yield* Effect.scoped(
 								openCodeInstances.use(request.instanceId, null),
 							);
-						yield* saveConfig;
 						return {
 							projectSlug: request.projectSlug,
 							instances: yield* instanceList(request.instanceId),
@@ -1051,7 +1056,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 								?.runsOpenCodeServer
 						)
 							yield* openCodeInstances.stop(request.instanceId);
-						yield* saveConfig;
 						return {
 							projectSlug: request.projectSlug,
 							instances: yield* instanceList(request.instanceId),
@@ -1063,7 +1067,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					request.instanceId,
 					Effect.gen(function* () {
 						yield* removeInstance(request.instanceId);
-						yield* persistConfig;
 						return {
 							projectSlug: request.projectSlug,
 							instances: yield* instanceList(request.instanceId),
@@ -1075,7 +1078,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					request.instanceId,
 					Effect.gen(function* () {
 						yield* updateInstance(request.instanceId, { name: request.name });
-						yield* persistConfig;
 						return {
 							projectSlug: request.projectSlug,
 							instances: yield* instanceList(request.instanceId),
@@ -1087,7 +1089,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					request.name,
 					Effect.gen(function* () {
 						const instance = yield* addInstance(request);
-						yield* persistConfig;
 						if (!instance.managed) yield* startHealthPoller(instance.id);
 						return {
 							projectSlug: request.projectSlug,
@@ -1101,7 +1102,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					request.instanceId,
 					Effect.gen(function* () {
 						yield* updateInstance(request.instanceId, request);
-						yield* persistConfig;
 						return {
 							projectSlug: request.projectSlug,
 							instances: yield* instanceList(request.instanceId),
@@ -1116,7 +1116,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							_tag: "SetDefault",
 							id: request.instanceId,
 						});
-						yield* persistConfig;
 						return { instances: yield* instanceList(request.instanceId) };
 					}),
 				),

@@ -2,7 +2,7 @@
 import { describe, it } from "@effect/vitest";
 import { Effect, Exit, HashMap, Layer, Ref } from "effect";
 import { expect } from "vitest";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
 	addInstance,
@@ -16,7 +16,10 @@ const testLayer = makeInstanceManagerStateLive(undefined, [], {
 	launchLogin: sdkDefaultClaudeConfigDir("/isolated-home/.claude"),
 }).pipe(
 	Layer.provideMerge(
-		Layer.merge(ConfigPersistenceNoopLive, DaemonEventBusLive),
+		Layer.merge(
+			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+			DaemonEventBusLive,
+		),
 	),
 );
 

@@ -30,7 +30,7 @@ import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layer
 import { PortScannerTag } from "../../../src/lib/domain/daemon/Layers/port-scanner-layer.js";
 import { makeProviderAdaptersLive } from "../../../src/lib/domain/daemon/Layers/provider-adapters-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
@@ -210,7 +210,7 @@ function startup(root: string, projects: readonly StoredProject[]) {
 					makeOpenCodeRuntimeStateLive(),
 					DaemonEventBusLive,
 					SessionEventBusLive,
-					ConfigPersistenceNoopLive,
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 					InstanceHealthCheckLive,
 					Layer.succeed(PortScannerTag)({
 						getKnownPorts: () => Effect.succeed(new Set<number>()),

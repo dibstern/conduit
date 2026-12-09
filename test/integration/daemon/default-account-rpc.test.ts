@@ -34,7 +34,6 @@ import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
-import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import type { DaemonInstanceConfig } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
@@ -130,12 +129,7 @@ const fixture = (
 			},
 		),
 		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(
-				Layer.merge(
-					ConfigSnapshotFromEffectStateLive,
-					DaemonConfigFileLive(root),
-				),
-			),
+			Layer.provide(ConfigSnapshotFromEffectStateLive),
 		),
 	});
 };

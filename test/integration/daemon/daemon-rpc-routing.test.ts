@@ -20,7 +20,7 @@ import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { AuthManager } from "../../../src/lib/auth.js";
 import { WsRpcError, WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
-import { ConfigPersistenceNoopLive } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
@@ -229,7 +229,7 @@ describe("daemon shared RPC routing", () => {
 							makeProjectRegistryLive(projects),
 							standInProjectServicesLayer(standIns),
 							DaemonEventBusLive,
-							ConfigPersistenceNoopLive,
+							Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 						),
 					),
 				),
@@ -448,7 +448,7 @@ describe("daemon shared RPC routing", () => {
 							makeProjectRegistryLive(projects),
 							standInProjectServicesLayer(standIns),
 							DaemonEventBusLive,
-							ConfigPersistenceNoopLive,
+							Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 						),
 					),
 				);

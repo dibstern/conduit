@@ -48,11 +48,9 @@ import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
-import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
@@ -148,12 +146,7 @@ const makeLayer = (config: DaemonConfig) => {
 				: { usageLimits: config.usageLimits }),
 		},
 		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(
-				Layer.merge(
-					ConfigSnapshotFromEffectStateLive,
-					DaemonConfigFileLive(configDir),
-				),
-			),
+			Layer.provide(ConfigSnapshotFromEffectStateLive),
 		),
 	});
 };
@@ -378,10 +371,7 @@ describe("account defaults and deletions survive persistence", () => {
 					Effect.gen(function* () {
 						const client = yield* makeClient;
 						const directory = yield* AccountDirectory;
-						yield* directory.apply({ _tag: "SetDefault", id: "personal" });
-						const persistence = yield* ConfigPersistenceTag;
-						yield* persistence.requestSave;
-						yield* persistence.flush;
+						yield* client.SetDefault({ instanceId: "personal" });
 						yield* client.RemoveInstance({ instanceId: "work" });
 						expect(
 							(yield* directory.resolve({ _tag: "Id", id: "work" })).id,
