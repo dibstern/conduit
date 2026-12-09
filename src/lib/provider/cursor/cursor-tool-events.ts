@@ -1,12 +1,14 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, resolve, sep } from "node:path";
-import { Effect, Option, Schema } from "effect";
-import { PageId, PageToolName, PreviewId } from "../../contracts/page.js";
+import { Effect, Schema } from "effect";
+import type { ToolRefs } from "../../contracts/browser.js";
+import { PageToolName } from "../../contracts/page.js";
 import type { ToolFileChange } from "../../contracts/stored-event.js";
 import type { CanonicalToolInput } from "../../persistence/events.js";
 import { assertNever } from "../../utils.js";
 import { optStr, str, toRecord } from "../normalize-tool-input-helpers.js";
+import { pageToolRefs } from "../page-tool-refs.js";
 import type { CursorToolKind } from "./sdk-real.js";
 
 export interface CursorWireToolCall {
@@ -30,12 +32,6 @@ export type ToolOutcome =
 	| { readonly _tag: "Failed"; readonly reason: string };
 
 const isPageTool = Schema.is(PageToolName);
-const decodePageReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
-);
-const decodePreviewReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
-);
 
 /** conduit's page tool, when the call is one: Cursor serves custom tools as MCP. */
 const pageToolOf = (args: Readonly<Record<string, unknown>>) =>
@@ -838,8 +834,7 @@ export function cursorToolOutcome(known: CursorToolCall): {
 	result: unknown;
 	metadata: Record<string, unknown>;
 	fileChanges?: readonly ToolFileChange[];
-	pageId?: PageId;
-	previewId?: PreviewId;
+	refs?: ToolRefs;
 } {
 	const call =
 		known._tag === "Known"
@@ -860,8 +855,7 @@ export function cursorToolOutcome(known: CursorToolCall): {
 	};
 	let result: unknown = call.result ?? null;
 	let fileChanges: readonly ToolFileChange[] | undefined;
-	let pageId: PageId | undefined;
-	let previewId: PreviewId | undefined;
+	let refs: ToolRefs | undefined;
 	const path = str(args, "path") || str(value, "path");
 	if (call.type === "computerUse")
 		metadata["computerUse"] = {
@@ -1002,12 +996,7 @@ export function cursorToolOutcome(known: CursorToolCall): {
 				result = text;
 				if (value["isError"] === true)
 					outcome = { _tag: "Failed", reason: text || "Tool failed" };
-				else if (page === "html_render")
-					pageId = Option.getOrUndefined(decodePageReply(text))?.pageId;
-				else
-					previewId = Option.getOrUndefined(
-						decodePreviewReply(text),
-					)?.previewId;
+				else refs = pageToolRefs(page, text).refs;
 				break;
 			}
 			case "grep":
@@ -1028,8 +1017,7 @@ export function cursorToolOutcome(known: CursorToolCall): {
 		result,
 		metadata,
 		...(fileChanges ? { fileChanges } : {}),
-		...(pageId ? { pageId } : {}),
-		...(previewId ? { previewId } : {}),
+		...(refs ? { refs } : {}),
 	};
 }
 

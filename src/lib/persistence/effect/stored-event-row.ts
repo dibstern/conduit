@@ -46,10 +46,12 @@ export const decodeStoredEventRow = <E>(
 			event,
 		).pipe(Effect.mapError(mapCause));
 
+		if (decoded.type !== "tool.completed") return event as StoredEvent;
+		// Events stored before refs carry pageId or previewId; decoding read them into refs.
+		const { pageId: _pageId, previewId: _previewId, ...rest } = data;
+		const { outcome, refs } = decoded.data;
 		return {
 			...event,
-			...(decoded.type === "tool.completed"
-				? { data: { ...data, outcome: decoded.data.outcome } }
-				: {}),
+			data: { ...rest, outcome, ...(refs ? { refs } : {}) },
 		} as StoredEvent;
 	});

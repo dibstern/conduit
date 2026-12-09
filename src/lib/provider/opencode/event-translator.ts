@@ -1,8 +1,6 @@
 // Translates OpenCode SSE events → browser WebSocket messages.
 // Stateful: tracks seen parts for lifecycle detection.
 
-import { Option, Schema } from "effect";
-import { PageId, PreviewId } from "../../contracts/page.js";
 import type { UntaggedBrowserMessage } from "../../shared-types.js";
 import type {
 	BrowserMessage,
@@ -87,25 +85,6 @@ const TOOL_NAME_MAP: Record<string, ToolName> = {
 /** Map lowercase OpenCode tool name → PascalCase frontend name */
 export function mapToolName(name: string): string {
 	return TOOL_NAME_MAP[name] ?? name;
-}
-
-const decodePageReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
-);
-const decodePreviewReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
-);
-
-/** The page or preview a completed html tool's output names, for its card or row. */
-export function pageToolIds(
-	toolName: string,
-	output: unknown,
-): { readonly pageId?: PageId; readonly previewId?: PreviewId } {
-	if (toolName === "html_render")
-		return Option.getOrElse(decodePageReply(output), () => ({}));
-	if (toolName === "html_preview")
-		return Option.getOrElse(decodePreviewReply(output), () => ({}));
-	return {};
 }
 
 /** Translate message.part.delta → delta or thinking_delta */

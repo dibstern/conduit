@@ -638,10 +638,7 @@ export class CursorTurnEvents {
 							...(completed.fileChanges
 								? { fileChanges: completed.fileChanges }
 								: {}),
-							...(completed.pageId ? { pageId: completed.pageId } : {}),
-							...(completed.previewId
-								? { previewId: completed.previewId }
-								: {}),
+							...(completed.refs ? { refs: completed.refs } : {}),
 							metadata: {
 								...tool?.metadata,
 								...completed.metadata,

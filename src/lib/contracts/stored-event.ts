@@ -1,8 +1,15 @@
-import { Effect, Option, Schema, type Types } from "effect";
+import {
+	Effect,
+	Option,
+	Schema,
+	SchemaTransformation,
+	type Types,
+} from "effect";
 import {
 	AttachmentRefSchema,
 	AttachmentSourceSchema,
 } from "./attachment-ref.js";
+import { ToolRefs } from "./browser.js";
 import {
 	ContinuationReasonSchema,
 	handoffDeliveryFields,
@@ -543,6 +550,25 @@ export const GoalActionSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literals(["clear", "pause", "resume"]) }),
 ]);
 
+const toolCompletedFields = {
+	messageId: Schema.String,
+	partId: Schema.String,
+	result: Schema.Unknown.pipe(
+		Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
+	),
+	outcome: Schema.UndefinedOr(Schema.Literals(["succeeded", "failed"])).pipe(
+		Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
+		Schema.optionalKey,
+	),
+	duration: Schema.Number,
+	fileChanges: Schema.optionalKey(Schema.Array(ToolFileChangeSchema)),
+	metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+	/** Final tool input when the provider streamed args after tool.started. */
+	input: Schema.optionalKey(CanonicalToolInputSchema),
+	/** The page, preview or Browser Tab a conduit tool's result names, parsed once, at entry. */
+	refs: Schema.optionalKey(ToolRefs),
+};
+
 function live<S extends Schema.Top>(payload: S) {
 	return { status: "live", payload } as const;
 }
@@ -682,29 +708,27 @@ export const CanonicalEvents = {
 	),
 	"tool.completed": live(
 		Schema.Struct({
-			messageId: Schema.String,
-			partId: Schema.String,
-			result: Schema.Unknown.pipe(
-				Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
-			),
-			outcome: Schema.UndefinedOr(
-				Schema.Literals(["succeeded", "failed"]),
-			).pipe(
-				Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
-				Schema.optionalKey,
-			),
-			duration: Schema.Number,
-			fileChanges: Schema.optionalKey(Schema.Array(ToolFileChangeSchema)),
-			metadata: Schema.optionalKey(
-				Schema.Record(Schema.String, Schema.Unknown),
-			),
-			/** Final tool input when the provider streamed args after tool.started. */
-			input: Schema.optionalKey(CanonicalToolInputSchema),
-			/** html_render's page id, parsed from its result once, at entry. */
+			...toolCompletedFields,
+			/** Before refs, html_render's page id and html_preview's preview id. */
 			pageId: Schema.optionalKey(PageId),
-			/** html_preview's preview id, parsed from its result once, at entry. */
 			previewId: Schema.optionalKey(PreviewId),
 		}).pipe(
+			Schema.decodeTo(
+				Schema.toType(Schema.Struct(toolCompletedFields)),
+				SchemaTransformation.transform({
+					decode: ({ pageId, previewId, ...data }) => {
+						const refs: ToolRefs | undefined =
+							data.refs ??
+							(pageId !== undefined
+								? { _tag: "page", pageId }
+								: previewId !== undefined
+									? { _tag: "preview", previewId }
+									: undefined);
+						return refs === undefined ? data : { ...data, refs };
+					},
+					encode: (data) => data,
+				}),
+			),
 			Schema.middlewareDecoding((effect) =>
 				Effect.map(
 					effect,

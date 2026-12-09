@@ -105,22 +105,20 @@ it("a recorded OpenCode html_preview and html_render keep canonical names and ty
 		const [preview, render] = events.filter(
 			(event) => event.type === "tool.completed",
 		);
-		expect(preview?.data).toMatchObject({ previewId });
-		expect(preview?.data).not.toHaveProperty("pageId");
-		expect(render?.data).toMatchObject({ pageId });
-		expect(render?.data).not.toHaveProperty("previewId");
+		expect(preview?.data["refs"]).toEqual({ _tag: "preview", previewId });
+		expect(render?.data["refs"]).toEqual({ _tag: "page", pageId });
 		// The snapshot of the same parts carries the ids too, and neither keeps an attachment.
 		expect(
 			snapshots.map(({ tool, state }) => [tool, state.metadata, state]),
 		).toEqual([
 			[
 				"html_preview",
-				expect.objectContaining({ previewId }),
+				expect.objectContaining({ refs: { _tag: "preview", previewId } }),
 				expect.not.objectContaining({ attachments: expect.anything() }),
 			],
 			[
 				"html_render",
-				expect.objectContaining({ pageId }),
+				expect.objectContaining({ refs: { _tag: "page", pageId } }),
 				expect.not.objectContaining({ attachments: expect.anything() }),
 			],
 		]);

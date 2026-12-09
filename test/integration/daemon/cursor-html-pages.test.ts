@@ -240,8 +240,11 @@ it("a Cursor agent's html_preview and html_render calls reach conduit's Page Too
 		RECORDED_PREVIEW,
 		RECORDED_PAGE,
 	]);
-	expect(completed[0]?.data["previewId"]).toBe(PREVIEW_ID);
-	expect(completed[1]?.data["pageId"]).toBe(PAGE_ID);
+	expect(completed[0]?.data["refs"]).toEqual({
+		_tag: "preview",
+		previewId: PREVIEW_ID,
+	});
+	expect(completed[1]?.data["refs"]).toEqual({ _tag: "page", pageId: PAGE_ID });
 
 	// Conduit's own reply to the preview, as Cursor's model received it.
 	const preview = replyParts(reply("html_preview"));

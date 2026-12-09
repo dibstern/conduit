@@ -22,8 +22,8 @@
  * All payloads match the ProviderRuntimeEventPayloadMap types.
  */
 import { randomUUID } from "node:crypto";
-import { Clock, Effect, Option, Schema } from "effect";
-import { PageId, PageToolName, PreviewId } from "../../contracts/page.js";
+import { Clock, Effect, Schema } from "effect";
+import { PageToolName } from "../../contracts/page.js";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -37,6 +37,7 @@ import { createEventId } from "../../persistence/events.js";
 import type { BackgroundTask } from "../../shared-types.js";
 import { isRecord } from "../../utils.js";
 import type { EventSinkError } from "../event-sink-errors.js";
+import { pageToolRefs } from "../page-tool-refs.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
@@ -338,13 +339,6 @@ function pageOrSdkToolName(name: string): string {
 		? bare
 		: name;
 }
-
-const decodePageReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
-);
-const decodePreviewReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
-);
 
 function canonicalToolName(
 	toolName: string,
@@ -1891,12 +1885,9 @@ export class ClaudeEventTranslator {
 						partId: matchedTool.itemId,
 						result: resultContent || null,
 						duration: 0,
-						...(!block.is_error && matchedTool.toolName === "html_render"
-							? Option.getOrUndefined(decodePageReply(resultContent))
-							: {}),
-						...(!block.is_error && matchedTool.toolName === "html_preview"
-							? Option.getOrUndefined(decodePreviewReply(resultContent))
-							: {}),
+						...(block.is_error
+							? {}
+							: pageToolRefs(matchedTool.toolName, resultContent)),
 						// A failed call changed nothing; [] keeps the input fallback away.
 						...(fileChanges.length > 0 || block.is_error
 							? { fileChanges }

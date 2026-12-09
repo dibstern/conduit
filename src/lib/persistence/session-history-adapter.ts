@@ -4,7 +4,9 @@
 
 import { Option, Schema } from "effect";
 import { AttachmentSourceSchema } from "../contracts/attachment-ref.js";
+import { ToolRefs } from "../contracts/browser.js";
 import { SurfacingMarkSchema } from "../contracts/category-set.js";
+import { PageId, PreviewId } from "../contracts/page.js";
 import { ProjectSetupStateSchema } from "../contracts/project-setup.js";
 import { TextSurfacedPayloadSchema } from "../contracts/stored-event.js";
 import {
@@ -196,8 +198,6 @@ const BROWSER_METADATA_KEYS = new Set([
 	"totalTokens",
 	"taskToolUses",
 	"toolUses",
-	"pageId",
-	"previewId",
 ]);
 
 const CURSOR_PRESENTATION_KEYS = new Set([
@@ -237,7 +237,30 @@ function browserMetadata(
 					["plan", "computerUse", "media"].includes(key)),
 		),
 	);
-	return Object.keys(kept).length > 0 ? kept : undefined;
+	const withRefs = { ...kept, ...metadataRefs(metadata) };
+	return Object.keys(withRefs).length > 0 ? withRefs : undefined;
+}
+
+const isToolRefs = Schema.is(ToolRefs);
+const isPageId = Schema.is(PageId);
+const isPreviewId = Schema.is(PreviewId);
+
+/**
+ * A part's refs. Rows projected before refs, and OpenCode snapshots taken
+ * before them, hold html_render's page id or html_preview's preview id under
+ * its own key instead.
+ */
+function metadataRefs(metadata: {
+	readonly refs?: unknown;
+	readonly pageId?: unknown;
+	readonly previewId?: unknown;
+}): { readonly refs?: ToolRefs } {
+	if (isToolRefs(metadata.refs)) return { refs: metadata.refs };
+	if (isPageId(metadata.pageId))
+		return { refs: { _tag: "page", pageId: metadata.pageId } };
+	if (isPreviewId(metadata.previewId))
+		return { refs: { _tag: "preview", previewId: metadata.previewId } };
+	return {};
 }
 
 function parseObjectJson(value: string): Record<string, unknown> | undefined {

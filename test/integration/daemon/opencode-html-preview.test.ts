@@ -340,12 +340,16 @@ it("a real OpenCode agent's html_preview shows the model its screenshots, the ht
 		const completed = events.filter((event) => event.type === "tool.completed");
 		expect(completed).toHaveLength(2);
 		const [preview, render] = completed;
-		const previewId = preview?.data["previewId"];
-		const pageId = render?.data["pageId"];
-		expect(previewId).toMatch(/^[0-9a-f]{64}$/);
-		expect(pageId).toEqual(expect.any(String));
-		expect(preview?.data).not.toHaveProperty("pageId");
-		expect(render?.data).not.toHaveProperty("previewId");
+		expect(preview?.data["refs"]).toEqual({
+			_tag: "preview",
+			previewId: expect.stringMatching(/^[0-9a-f]{64}$/),
+		});
+		expect(render?.data["refs"]).toEqual({
+			_tag: "page",
+			pageId: expect.any(String),
+		});
+		const { previewId } = preview?.data["refs"] as { previewId: string };
+		const { pageId } = render?.data["refs"] as { pageId: string };
 
 		// page.previewed and page.published under the turn's Run, naming the shown screenshots.
 		const runId = preview?.metadata["runId"];

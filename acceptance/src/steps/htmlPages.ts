@@ -373,7 +373,9 @@ export const htmlPagesHandlers: StepHandler[] = [
 										status: "completed",
 										input: { title: call.title, html: call.html },
 										output: "Rendered.",
-										metadata: { pageId: call.pageId },
+										metadata: {
+											refs: { _tag: "page", pageId: call.pageId },
+										},
 									},
 									time: {
 										start: created + 1000 * (index + 1),
@@ -1330,7 +1332,9 @@ export const htmlPagesHandlers: StepHandler[] = [
 											appearance: call.appearance,
 										},
 										output: PREVIEW_TOOL_TEXT,
-										metadata: { previewId: call.previewId },
+										metadata: {
+											refs: { _tag: "preview", previewId: call.previewId },
+										},
 									},
 									time: {
 										start: created + 4000 * (index + 1),

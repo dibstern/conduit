@@ -286,7 +286,7 @@ it("a Codex agent's html_render call is answered by conduit's Page Tool, which p
 	expect(tool).toHaveLength(2);
 	expect(started?.data["toolName"]).toBe("html_render");
 	expect(completed?.type).toBe("tool.completed");
-	expect(completed?.data["pageId"]).toBe(PAGE_ID);
+	expect(completed?.data["refs"]).toEqual({ _tag: "page", pageId: PAGE_ID });
 	const text = String(completed?.data["result"]);
 	expect(recorded[completedAt]?.message?.params?.["item"]).toMatchObject({
 		contentItems: [{ type: "inputText", text }],
@@ -363,7 +363,7 @@ it("with page tools off in Daemon Settings, Codex is not offered html_render and
 	expect(published).toEqual([]);
 	expect(pages).toEqual([]);
 	expect(tool.at(-1)?.data).toEqual(expect.objectContaining({ result: off }));
-	expect(tool.at(-1)?.data["pageId"]).toBeUndefined();
+	expect(tool.at(-1)?.data["refs"]).toBeUndefined();
 
 	const reports = await finish(fixture, reportPath);
 	evidence(root, {
@@ -471,7 +471,7 @@ it("stopping the Run cancels its call in flight, which then publishes nothing", 
 	const { tool, published, pages } = stored(fixture, sessionId, root);
 	expect(published).toEqual([]);
 	expect(pages).toEqual([]);
-	expect(tool.at(-1)?.data["pageId"]).toBeUndefined();
+	expect(tool.at(-1)?.data["refs"]).toBeUndefined();
 
 	const reports = await finish(fixture, reportPath);
 	evidence(root, { reply: reply(), waitedMs, reports });

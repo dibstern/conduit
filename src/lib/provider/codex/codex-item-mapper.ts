@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { Option, Schema } from "effect";
-import { PageId, PreviewId } from "../../contracts/page.js";
+import type { ToolRefs } from "../../contracts/browser.js";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -10,6 +9,7 @@ import type {
 	CanonicalToolInput,
 	ToolFileChange,
 } from "../../contracts/stored-event.js";
+import { pageToolRefs } from "../page-tool-refs.js";
 import type { TurnTokens } from "../types.js";
 import type {
 	FileChangeItemSchema,
@@ -26,10 +26,8 @@ type ToolPart = {
 	readonly input: CanonicalToolInput;
 	readonly result: unknown;
 	readonly fileChanges?: readonly ToolFileChange[];
-	/** html_render's page id, parsed from its result. */
-	readonly pageId?: PageId;
-	/** html_preview's preview id, parsed from its result. */
-	readonly previewId?: PreviewId;
+	/** The page or preview an html tool's result names. */
+	readonly refs?: ToolRefs;
 	readonly metadata: Record<string, unknown>;
 	readonly duration: number;
 	readonly output: string;
@@ -56,13 +54,6 @@ type ContentPart =
 			readonly closed: boolean;
 	  }
 	| ToolPart;
-
-const decodePageReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ pageId: PageId })),
-);
-const decodePreviewReply = Schema.decodeUnknownOption(
-	Schema.fromJsonString(Schema.Struct({ previewId: PreviewId })),
-);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -99,8 +90,7 @@ function toolForItem(
 	| "input"
 	| "result"
 	| "fileChanges"
-	| "pageId"
-	| "previewId"
+	| "refs"
 	| "metadata"
 	| "duration"
 > {
@@ -174,15 +164,6 @@ function toolForItem(
 			const result = (item.contentItems ?? [])
 				.flatMap((content) => ("text" in content ? [content.text] : []))
 				.join("\n");
-			const succeeded = item.success === true;
-			const pageId =
-				item.tool === "html_render" && succeeded
-					? Option.getOrUndefined(decodePageReply(result))?.pageId
-					: undefined;
-			const previewId =
-				item.tool === "html_preview" && succeeded
-					? Option.getOrUndefined(decodePreviewReply(result))?.previewId
-					: undefined;
 			return {
 				toolName: item.tool,
 				input: {
@@ -191,8 +172,7 @@ function toolForItem(
 					raw: rawArguments(item.arguments),
 				},
 				result,
-				...(pageId ? { pageId } : {}),
-				...(previewId ? { previewId } : {}),
+				...(item.success === true ? pageToolRefs(item.tool, result) : {}),
 				metadata: {
 					...metadata,
 					isError: metadata["isError"] === true || item.success === false,
@@ -289,8 +269,7 @@ function toolCompletion(
 		input: part.input,
 		result: part.result,
 		...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
-		...(part.pageId ? { pageId: part.pageId } : {}),
-		...(part.previewId ? { previewId: part.previewId } : {}),
+		...(part.refs ? { refs: part.refs } : {}),
 		metadata: part.metadata,
 		duration: part.duration,
 	};

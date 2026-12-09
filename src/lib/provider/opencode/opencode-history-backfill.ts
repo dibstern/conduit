@@ -9,7 +9,8 @@ import type { MessageSnapshotPayload } from "../../contracts/stored-event.js";
 import type { Message } from "../../instance/sdk-types.js";
 import type { AttachmentStore } from "../../persistence/attachment-store.js";
 import { isRecord } from "../../utils.js";
-import { mapToolName, pageToolIds } from "./event-translator.js";
+import { pageToolRefs } from "../page-tool-refs.js";
+import { mapToolName } from "./event-translator.js";
 import { normalizeToolInput } from "./normalize-tool-input.js";
 import { openCodeToolFileChanges } from "./opencode-tool-file-changes.js";
 
@@ -128,16 +129,14 @@ export function snapshotPayload(message: Message): MessageSnapshotPayload {
 			const fileChanges = completed
 				? openCodeToolFileChanges(input, metadata)
 				: [];
-			const ids = completed ? pageToolIds(tool, state["output"]) : {};
+			const { refs } = completed ? pageToolRefs(tool, state["output"]) : {};
 			return {
 				...part,
 				state: {
 					...state,
 					input,
 					...(fileChanges.length > 0 ? { fileChanges } : {}),
-					...(Object.keys(ids).length > 0
-						? { metadata: { ...metadata, ...ids } }
-						: {}),
+					...(refs ? { metadata: { ...metadata, refs } } : {}),
 				},
 			};
 		});

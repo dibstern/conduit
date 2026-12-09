@@ -332,7 +332,10 @@ it("a Codex agent's html_preview call loads the page in conduit's browser, store
 	// Codex reports back, which in a replay is the recorded one.
 	const { text, images } = replyParts(reply(callId));
 	expect(previews).toHaveLength(1);
-	expect(previews[0]?.data["previewId"]).toBe(PREVIEW_ID);
+	expect(previews[0]?.data["refs"]).toEqual({
+		_tag: "preview",
+		previewId: PREVIEW_ID,
+	});
 	expect(previews[0]?.data["result"]).toBe(
 		replyParts(recorded[completedAt]?.message?.params?.["item"]).text,
 	);
@@ -411,10 +414,8 @@ it("previewing the same page again in the Run answers with the first preview and
 		sessionId,
 		root,
 	);
-	expect(previews.map((event) => event.data["previewId"])).toEqual([
-		PREVIEW_ID,
-		PREVIEW_ID,
-	]);
+	const refs = { _tag: "preview", previewId: PREVIEW_ID };
+	expect(previews.map((event) => event.data["refs"])).toEqual([refs, refs]);
 	expect(previewed).toHaveLength(1);
 	expect(previewRows).toHaveLength(1);
 	const first = replyParts(reply(callId));

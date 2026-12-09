@@ -117,11 +117,11 @@ it("stores Claude's page tool calls under their canonical names with typed ids a
 					screenshotsInFixture: screenshots.length,
 					toolNames: started.map((event) => event.data["toolName"]),
 					preview: preview && {
-						previewId: preview["previewId"],
+						refs: preview["refs"],
 						result: preview["result"],
 					},
 					render: render && {
-						pageId: render["pageId"],
+						refs: render["refs"],
 						result: render["result"],
 					},
 					eventsStored: rows.length,
@@ -138,11 +138,14 @@ it("stores Claude's page tool calls under their canonical names with typed ids a
 			"html_render",
 		]);
 		expect(preview).toMatchObject({
-			previewId: JSON.parse(previewReply ?? "{}").previewId,
+			refs: {
+				_tag: "preview",
+				previewId: JSON.parse(previewReply ?? "{}").previewId,
+			},
 			result: previewReply,
 		});
 		expect(render).toMatchObject({
-			pageId: JSON.parse(pageReply ?? "{}").pageId,
+			refs: { _tag: "page", pageId: JSON.parse(pageReply ?? "{}").pageId },
 			result: pageReply,
 		});
 		expect(leaked.map((row) => row.type)).toEqual([]);

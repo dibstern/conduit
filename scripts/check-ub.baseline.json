@@ -1217,7 +1217,7 @@
 			"lib.frontend.utils.turns.stepDurations": 11,
 			"lib.frontend.utils.turns.stripLayout": 11,
 			"lib.frontend.utils.turns.thinkingVerb": 3,
-			"lib.frontend.utils.turns.toolPreviewId": 4,
+			"lib.frontend.utils.turns.toolPreviewId": 3,
 			"lib.frontend.utils.turns.toolSubject": 17,
 			"lib.frontend.utils.turns.turnLog": 15,
 			"lib.frontend.utils.turns.turnStats": 21,
@@ -1524,7 +1524,7 @@
 			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateMessage": 14,
 			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateResult": 49,
 			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateSystem": 52,
-			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateUserToolResults": 41,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateUserToolResults": 38,
 			"lib.provider.claude.claude-event-translator.claudeTaskNotificationMetadata": 9,
 			"lib.provider.claude.claude-event-translator.claudeTaskUpdatedMetadata": 18,
 			"lib.provider.claude.claude-event-translator.enrichTaskInput": 10,
@@ -1688,7 +1688,7 @@
 			"lib.provider.codex.codex-item-mapper.isRecord": 3,
 			"lib.provider.codex.codex-item-mapper.mapCodexItem": 95,
 			"lib.provider.codex.codex-item-mapper.outputTail": 4,
-			"lib.provider.codex.codex-item-mapper.toolForItem": 42,
+			"lib.provider.codex.codex-item-mapper.toolForItem": 35,
 			"lib.provider.codex.codex-item-mapper.withoutImages": 4
 		},
 		"src/lib/provider/codex/codex-page-tools.ts": {
@@ -1807,14 +1807,14 @@
 		"src/lib/provider/cursor/cursor-tool-events.ts": {
 			"lib.provider.cursor.cursor-tool-events.cursorToolCall": 19,
 			"lib.provider.cursor.cursor-tool-events.cursorToolInput": 33,
-			"lib.provider.cursor.cursor-tool-events.cursorToolOutcome": 65,
+			"lib.provider.cursor.cursor-tool-events.cursorToolOutcome": 61,
 			"lib.provider.cursor.cursor-tool-events.CursorToolResults.complete": 12,
 			"lib.provider.cursor.cursor-tool-events.CursorToolResults.read": 8,
 			"lib.provider.cursor.cursor-tool-events.fromConversationStep": 147
 		},
 		"src/lib/provider/cursor/cursor-turn-events.ts": {
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.activeShellCalls": 3,
-			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 80,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 79,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.ensureChild": 14,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.finishChildren": 11,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 16,
@@ -2013,7 +2013,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 154
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 153
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20

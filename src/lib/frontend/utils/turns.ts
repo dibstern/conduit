@@ -1,6 +1,8 @@
 // A turn is one user prompt, everything the model did in response, and its
 // reply segments. The transcript renders one activity panel for the whole turn.
 
+import { Schema } from "effect";
+import { ToolRefs } from "../../contracts/browser.js";
 import type { SessionResume } from "../../contracts/limit-recovery.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../contracts/page-constants.js";
 import { skillNameFromTool } from "../../skill-recognition.js";
@@ -348,20 +350,24 @@ export function toolVerb(
 	return tense === "past" ? tool.name : `${tool.name}…`;
 }
 
-/** The page an html_render call published, once the daemon has stored it. */
-export function toolPageId(tool: ToolMessage): string | undefined {
-	const pageId = tool.metadata?.["pageId"];
-	return tool.name === "html_render" && typeof pageId === "string"
-		? pageId
-		: undefined;
+const isToolRefs = Schema.is(ToolRefs);
+
+/** What the tool's result names, once the daemon has stored it. */
+function toolRefs(tool: ToolMessage): ToolRefs | undefined {
+	const refs = tool.metadata?.["refs"];
+	return isToolRefs(refs) ? refs : undefined;
 }
 
-/** The preview an html_preview call took, once the daemon has stored it. */
+/** The page an html_render call published. */
+export function toolPageId(tool: ToolMessage): string | undefined {
+	const refs = toolRefs(tool);
+	return refs?._tag === "page" ? refs.pageId : undefined;
+}
+
+/** The preview an html_preview call took. */
 export function toolPreviewId(tool: ToolMessage): string | undefined {
-	const previewId = tool.metadata?.["previewId"];
-	return tool.name === "html_preview" && typeof previewId === "string"
-		? previewId
-		: undefined;
+	const refs = toolRefs(tool);
+	return refs?._tag === "preview" ? refs.previewId : undefined;
 }
 
 /** The segment's published pages, in tool call order, each page once. */

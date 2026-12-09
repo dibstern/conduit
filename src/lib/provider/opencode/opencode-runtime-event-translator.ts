@@ -8,11 +8,8 @@ import {
 } from "../../persistence/events.js";
 import { isRecord } from "../../utils.js";
 import { MonotoneText } from "../monotone-text.js";
-import {
-	formatRetryMessage,
-	mapToolName,
-	pageToolIds,
-} from "./event-translator.js";
+import { pageToolRefs } from "../page-tool-refs.js";
+import { formatRetryMessage, mapToolName } from "./event-translator.js";
 import { normalizeToolInput } from "./normalize-tool-input.js";
 import type { SSEEvent } from "./opencode-events.js";
 import {
@@ -724,7 +721,7 @@ export class OpenCodeRuntimeEventTranslator {
 						// The output is the text alone; the screenshots' data URLs in
 						// state.attachments are never read.
 						...(status === "completed"
-							? pageToolIds(toolName, rawPart.state?.output)
+							? pageToolRefs(toolName, rawPart.state?.output)
 							: {}),
 						...(metadata ? { metadata } : {}),
 						...(inputRefreshed

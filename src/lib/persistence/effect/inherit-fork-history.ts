@@ -187,12 +187,14 @@ export const inheritForkHistory = (
 
 		// An inherited tool call keeps its page card. Forks copy no events: the
 		// Source's page events stay readable, and their blobs stored, because this
-		// fork's lineage holds every Source event before it (ADR-0013).
+		// fork's lineage holds every Source event before it (ADR-0013). Parts
+		// projected before refs hold the id under its own key.
 		yield* sql`WITH retained AS (${retained})
 			INSERT INTO pages (session_id, page_id, title, page_hash, heights, version)
 			SELECT ${event.sessionId}, pg.page_id, pg.title, pg.page_hash, pg.heights, ${version}
 			FROM pages pg WHERE pg.session_id = ${sourceId}
-			AND pg.page_id IN (SELECT json_extract(p.metadata, '$.pageId')
+			AND pg.page_id IN (SELECT coalesce(json_extract(p.metadata, '$.refs.pageId'),
+					json_extract(p.metadata, '$.pageId'))
 				FROM message_parts p JOIN retained m ON m.id = p.message_id)
 			ON CONFLICT (session_id, page_id) DO NOTHING`;
 		// An inherited html_preview step keeps its preview the same way.
@@ -200,7 +202,8 @@ export const inheritForkHistory = (
 			INSERT INTO page_previews (session_id, preview_id, preview, version)
 			SELECT ${event.sessionId}, pv.preview_id, pv.preview, ${version}
 			FROM page_previews pv WHERE pv.session_id = ${sourceId}
-			AND pv.preview_id IN (SELECT json_extract(p.metadata, '$.previewId')
+			AND pv.preview_id IN (SELECT coalesce(json_extract(p.metadata, '$.refs.previewId'),
+					json_extract(p.metadata, '$.previewId'))
 				FROM message_parts p JOIN retained m ON m.id = p.message_id)
 			ON CONFLICT (session_id, preview_id) DO NOTHING`;
 
