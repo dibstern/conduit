@@ -36,6 +36,7 @@ import { inheritForkHistory } from "./inherit-fork-history.js";
 import { makeProviderStateEffect } from "./provider-state-effect.js";
 import { makeRunLedgerArm } from "./run-ledger-arm.js";
 import { rerootSession } from "./sidebar-projection.js";
+import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
 import { stampToolRow } from "./tool-row-run.js";
 
 export class ProjectionError extends Data.TaggedError("ProjectionError")<{
@@ -372,6 +373,19 @@ const removeMessages = (
 function encodeJson(value: unknown): string {
 	if (value === undefined) return "null";
 	return JSON.stringify(value);
+}
+
+/** Stored tool metadata as an object; corrupt metadata reads as none. */
+function parseMetadata(
+	metadata: string | null,
+): Record<string, unknown> | undefined {
+	if (metadata == null) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(metadata);
+		return isRecord(parsed) ? parsed : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** Shallow-merge new tool metadata into the stored JSON object. Corrupt stored metadata is logged and kept as-is. */
@@ -1316,14 +1330,17 @@ export const makeMessageProjector = defineProjector(() => ({
 				const resumed =
 					getProviderDriver(event.provider)?.reusesSubagentCards === true &&
 					event.data.metadata?.["subagentResumed"] === true;
-				const rows = yield* sql<{ metadata: string | null }>`
-					SELECT metadata FROM message_parts WHERE id = ${event.data.partId}`;
+				const rows = yield* sql<{
+					metadata: string | null;
+					status: string | null;
+				}>`SELECT metadata, status FROM message_parts WHERE id = ${event.data.partId}`;
 				const metadata = yield* mergeMetadata(
 					rows[0]?.metadata ?? null,
 					event.data.metadata,
 					event.sessionId,
 					event.data.partId,
 				);
+				if (resumed) yield* reopenToolCall(event.data.partId, ctx);
 				yield* sql`
 					UPDATE message_parts
 					SET status = CASE
@@ -1336,14 +1353,26 @@ export const makeMessageProjector = defineProjector(() => ({
 						result_event_seq = CASE WHEN ${resumed ? 1 : 0} THEN NULL ELSE result_event_seq END,
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input),
 						metadata = ${metadata},
-						-- 82tn.45: a backgrounded row left open by its launch receipt ends with its outcome.
-						ended_at = CASE WHEN ${resumed ? 1 : 0} THEN NULL
-							WHEN ended_at IS NULL AND status IN ('completed', 'error')
-								AND json_extract(${metadata}, '$.outcome') IS NOT NULL
-							THEN ${event.metadata.providerCreatedAt ?? event.createdAt} ELSE ended_at END,
 						updated_at = ${event.createdAt},
 						version = ${ctx.version}
 					WHERE id = ${event.data.partId}`;
+				// 82tn.45: a backgrounded row left open by its launch receipt ends with its outcome.
+				// Until ticket 3 that outcome stays in metadata and the row keeps its receipt's status.
+				const receiptStatus = rows[0]?.status;
+				if (
+					!resumed &&
+					(receiptStatus === "completed" || receiptStatus === "error") &&
+					parseMetadata(metadata)?.["outcome"] != null
+				)
+					yield* endToolCalls(
+						{
+							_tag: "Outcome",
+							part: event.data.partId,
+							status: receiptStatus,
+							at: event.metadata.providerCreatedAt ?? event.createdAt,
+						},
+						ctx,
+					);
 				return ids(
 					yield* sql<{
 						id: string;
@@ -1399,25 +1428,37 @@ export const makeMessageProjector = defineProjector(() => ({
 					event.sessionId,
 					event.data.partId,
 				);
-				yield* sql`
+				// 82tn.45: a backgrounded task's launch receipt is not its end; its outcome is.
+				const merged = parseMetadata(metadata);
+				const launchReceipt =
+					(merged?.["backgrounded"] === true ||
+						merged?.["backgrounded"] === 1) &&
+					merged["outcome"] == null;
+				const written = yield* sql`
 					UPDATE message_parts
 					SET result = ${rows[0]?.result ?? resultJson},
 						result_event_seq = ${rows[0]?.result_bytes == null ? null : event.sequence},
 						result_bytes = ${rows[0]?.result_bytes ?? null},
-						duration = ${event.data.duration}, status = ${toolStatus}, metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
-						-- 82tn.45: a backgrounded task's launch receipt is not its end; its outcome is.
-						ended_at = CASE WHEN json_valid(${metadata})
-							AND json_extract(${metadata}, '$.backgrounded') = 1
-							AND json_extract(${metadata}, '$.outcome') IS NULL
-							THEN NULL ELSE ${event.metadata.providerCreatedAt ?? event.createdAt} END,
-						ended_by = NULL,
+						duration = ${event.data.duration}, metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
+						status = CASE WHEN ${launchReceipt ? 1 : 0} THEN ${toolStatus} ELSE status END,
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
 					WHERE id = ${event.data.partId}
 						-- A completion without a result (the turn-end settle) only closes
 						-- unfinished tools; on a finished one it would erase output that
 						-- already arrived, e.g. via a forked subagent's transcript.
 						AND (${event.data.result == null || event.data.result === "" ? 0 : 1} = 1
-							OR status NOT IN ('completed', 'error'))`;
+							OR status NOT IN ('completed', 'error'))
+					RETURNING id`;
+				if (written.length > 0 && !launchReceipt)
+					yield* endToolCalls(
+						{
+							_tag: "Outcome",
+							part: event.data.partId,
+							status: toolStatus,
+							at: event.metadata.providerCreatedAt ?? event.createdAt,
+						},
+						ctx,
+					);
 				return ids(
 					yield* sql<{
 						id: string;

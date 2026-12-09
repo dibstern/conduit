@@ -12,7 +12,7 @@ const root = join(process.cwd(), "src/lib");
 const ledger = [
 	"provider/run-ledger/",
 	"persistence/effect/run-ledger-arm.ts",
-	"persistence/effect/tool-row-run.ts",
+	"persistence/effect/tool-call-end.ts",
 ];
 // Known before 82tn.45, left as found (reported gap): when a parent's Run ends, the session
 // projector idles child sessions reached through the parent's open foreground Task rows.

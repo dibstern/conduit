@@ -53,7 +53,7 @@ import {
 	runTerminalStatus,
 	stampMessage,
 } from "./projectors-effect.js";
-import { endRunToolRows } from "./tool-row-run.js";
+import { endToolCalls } from "./tool-call-end.js";
 
 /**
  * settleMs is 3.7's settle window. probeMs and nativeCommandMs: the contract names no value
@@ -1266,10 +1266,13 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					? mergeTouches([
 							touch,
 							yield* stampMessage(
-								yield* endRunToolRows(
-									endedRun,
-									view.tasks,
-									event.createdAt,
+								yield* endToolCalls(
+									{
+										_tag: "RunEnded",
+										run: endedRun,
+										liveTasks: view.tasks,
+										at: event.createdAt,
+									},
 									ctx,
 								),
 								ctx,

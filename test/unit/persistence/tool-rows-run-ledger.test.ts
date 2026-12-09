@@ -1,18 +1,18 @@
 // Tool rows carry the Run Ledger's run id, the folder, real start and end times and the parent tool
-// (82tn.45), against real SQLite through the projection runner. Failure modes are numbered in the
-// lane audit (lane-45/audit.md):
+// (82tn.45), against real SQLite through the projection runner. This file covers the wiring from
+// events to the row; the end rules themselves are Tool Call End's (tool-call-end.test.ts). Failure
+// modes are numbered in the lane audit (lane-45/audit.md) and conduit-test-819ve.1's notes:
 // 1. a row whose run is unknown at projection time gets a guessed run id, not null;
 // 2. an old store's rows get invented values after the migration, or a replay stamps differently;
 // 3. a background Bash outliving two runs is closed at run 1's or run 2's end;
 // 4. a subagent tool nested two deep points at the root Task, or gets no run id;
-// 5. a tool.completed after the run ended is dropped, or a resultless one erases the mark;
+// 5. a resultless completion (the turn-end settle) reaches a finished row;
 // 6. run-end closing reads as failed rather than ended by the run;
-// 7. run-end closing touches another session's rows or the next Run's;
 // 8. a redelivered tool.started re-stamps a row with a later Run;
 // 9. a wake Run's row gets no folder though the session's launch folder is known;
 // 10. a subagent's terminal event ends the parent Run;
-// 12. a task-linked row is closed at its Run's end while the ledger cannot tell which tasks are live;
-// 13. run-end closing does not advance the read model.
+// 13. run-end closing does not advance the read model;
+// 14. a background launch receipt ends its row, its outcome does not, or a resume leaves it ended.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -230,13 +230,12 @@ describe("Tool rows on the Run Ledger", () => {
 	);
 
 	it.effect(
-		"ends a Run's open rows as ended by the run; a background Bash outlives two Runs (3, 5, 6, 7, 13)",
+		"ends a Run's open rows as ended by the run; a background Bash outlives two Runs (3, 5, 6, 13)",
 		() =>
 			withStore(
 				Effect.gen(function* () {
 					yield* project([
 						created("s1"),
-						created("other"),
 						canonicalEvent(
 							"evidence.process_started",
 							"s1",
@@ -244,7 +243,6 @@ describe("Tool rows on the Run Ledger", () => {
 							at(1000),
 						),
 						...start("s1", "r1", 1001, "/work/a"),
-						...start("other", "o1", 1001),
 					]);
 					yield* project([
 						toolStarted("s1", "fg", 1010),
@@ -268,7 +266,6 @@ describe("Tool rows on the Run Ledger", () => {
 						),
 						toolStarted("s1", "done", 1014),
 						toolCompleted("s1", "done", "ok", 1015),
-						toolStarted("other", "theirs", 1016),
 					]);
 					const before = (yield* row("fg"))?.version ?? 0;
 					yield* project([end("s1", "r1", 1020)]);
@@ -312,11 +309,6 @@ describe("Tool rows on the Run Ledger", () => {
 						ended_at: 1015,
 						ended_by: null,
 					});
-					// 7: another session's open row is not this Run's.
-					expect(yield* row("theirs")).toMatchObject({
-						status: "started",
-						ended_by: null,
-					});
 					// 3: a second Run starts and ends; the background row is still open.
 					yield* project([...start("s1", "r2", 1030, "/work/a")]);
 					yield* project([
@@ -339,57 +331,53 @@ describe("Tool rows on the Run Ledger", () => {
 						ended_at: 1050,
 						ended_by: null,
 					});
-					// 5: a late resultless completion leaves an ended-by-the-run row as it was; a late
-					// result is the row's own end.
+					// 5: a late resultless completion leaves an ended-by-the-run row as it was.
 					yield* project([toolCompleted("s1", "fg2", null, 1060)]);
 					expect(yield* row("fg2")).toMatchObject({
 						ended_at: 1040,
 						ended_by: "run",
 					});
-					yield* project([toolCompleted("s1", "fg", "late output", 1070)]);
-					expect(yield* row("fg")).toMatchObject({
-						status: "completed",
-						ended_at: 1070,
-						ended_by: null,
-					});
 				}),
 			),
 	);
 
-	// 12: a process harness cannot reach this. A restart reattaches at the same label and keeps the
-	// stored tasks, Codex never raises its label, and a replaced Claude query lists its empty set
-	// straight after its busy status, so no Run ends in between.
 	it.effect(
-		"keeps a task-linked row open when its Run ends while the ledger's tasks are unknown (12)",
+		"a launch receipt leaves its row open, its outcome ends it, a resume reopens it (14)",
 		() =>
 			withStore(
 				Effect.gen(function* () {
 					yield* project([
 						created("s1"),
-						canonicalEvent(
-							"evidence.process_started",
-							"s1",
-							{ runnerId: "rn", label: "rn:1", reattached: false },
-							at(1000),
-						),
-						...start("s1", "r1", 1001),
+						toolStarted("s1", "bg", 1010),
+						toolRunning("s1", "bg", { backgrounded: true }, 1011),
+						toolCompleted("s1", "bg", "launched", 1012),
 					]);
+					expect(yield* row("bg")).toMatchObject({
+						status: "completed",
+						ended_at: null,
+					});
 					yield* project([
-						toolStarted("s1", "fg", 1010),
-						toolStarted("s1", "linked", 1011),
-						toolRunning("s1", "linked", { providerTaskId: "task-9" }, 1012),
-						// A newer label's first output: its tasks are unknown until it lists them.
+						toolRunning("s1", "bg", { outcome: "completed" }, 1020),
+					]);
+					expect(yield* row("bg")).toMatchObject({
+						status: "completed",
+						ended_at: 1020,
+						ended_by: null,
+					});
+					// A provider that reuses subagent cards resumes the task on the same row.
+					yield* project([
 						canonicalEvent(
-							"evidence.turn_ended",
+							"tool.running",
 							"s1",
-							{ label: "rn:2" },
-							at(1013),
+							{
+								messageId: "m-s1",
+								partId: "bg",
+								metadata: { subagentResumed: true },
+							},
+							{ createdAt: 1030, metadata: {}, provider: "codex" },
 						),
 					]);
-					expect((yield* loadLedgerView("s1"))?.tasks.tag).toBe("unknown");
-					yield* project([end("s1", "r1", 1020)]);
-					expect(yield* row("fg")).toMatchObject({ ended_by: "run" });
-					expect(yield* row("linked")).toMatchObject({
+					expect(yield* row("bg")).toMatchObject({
 						status: "running",
 						ended_at: null,
 						ended_by: null,

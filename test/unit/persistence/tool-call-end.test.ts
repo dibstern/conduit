@@ -1,0 +1,304 @@
+// Tool Call End at its interface, on real SQLite with seeded tool rows (conduit-test-819ve.1).
+// Failure ways (bead notes): an Outcome on an ended row moves its end or rewrites ended_by; a late
+// Outcome does not fill status; an Outcome leaves a non-NULL ended_by on an open row; RunEnded
+// closes a background row (backgrounded, a live task, a task-linked row under an Unknown list), a
+// pending-question row or a row under them, misses open children, touches another Run's rows or
+// rewrites an ended row; reopen leaves ended_by or status behind; touched message ids are wrong;
+// a non-tool part or an unknown part id is written or fails.
+import { Effect, ManagedRuntime } from "effect";
+import { SqlClient } from "effect/sql";
+import fc from "fast-check";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import {
+	endToolCalls,
+	reopenToolCall,
+	type ToolCallEnd,
+} from "../../../src/lib/persistence/effect/tool-call-end.js";
+import {
+	ledgerTask,
+	type TasksView,
+} from "../../../src/lib/provider/run-ledger/run-ledger-model.js";
+
+const makeRuntime = () =>
+	ManagedRuntime.make(makePersistenceEffectLayer(":memory:", "test-project"));
+let runtime: ReturnType<typeof makeRuntime>;
+beforeEach(() => {
+	runtime = makeRuntime();
+});
+afterEach(() => runtime.dispose());
+
+const run = <A>(effect: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
+	runtime.runPromise(effect);
+
+interface Seed {
+	readonly id: string;
+	readonly message?: string;
+	readonly run?: string;
+	readonly parent?: string;
+	readonly metadata?: Record<string, unknown>;
+	readonly status?: string | null;
+	readonly endedAt?: number;
+	readonly endedBy?: string;
+	readonly type?: "tool" | "text";
+}
+
+const seed = (rows: readonly Seed[]) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`INSERT OR IGNORE INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
+			VALUES ('s1', 'test-project', 'claude', 's1', 'idle', 1, 1)`;
+		yield* sql`INSERT OR IGNORE INTO messages (id, session_id, role, text, created_at, updated_at)
+			VALUES ('m1', 's1', 'assistant', '', 1, 1), ('m2', 's1', 'assistant', '', 1, 1)`;
+		for (const [order, row] of rows.entries())
+			yield* sql`INSERT INTO message_parts
+				(id, message_id, type, tool_name, call_id, status, sort_order, created_at, updated_at,
+					metadata, run_id, parent_tool_id, ended_at, ended_by)
+				VALUES (${row.id}, ${row.message ?? "m1"}, ${row.type ?? "tool"}, 'Bash', ${row.id},
+					${row.status === undefined ? "running" : row.status}, ${order}, 1, 1,
+					${row.metadata ? JSON.stringify(row.metadata) : null}, ${row.run ?? "r1"},
+					${row.parent ?? null}, ${row.endedAt ?? null}, ${row.endedBy ?? null})`;
+	});
+
+const rows = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	const all = yield* sql<{
+		id: string;
+		status: string | null;
+		ended_at: number | null;
+		ended_by: string | null;
+	}>`SELECT id, status, ended_at, ended_by FROM message_parts ORDER BY id`;
+	return Object.fromEntries(all.map(({ id, ...rest }) => [id, rest]));
+});
+
+const ctx = { version: 7 };
+const end = (cause: ToolCallEnd) => endToolCalls(cause, ctx);
+const live = (...taskIds: string[]): TasksView => ({
+	tag: "live",
+	label: "rn:1",
+	tasks: taskIds.map((taskId) =>
+		ledgerTask({
+			key: { taskId },
+			taskType: "local_bash",
+			description: taskId,
+			ambient: false,
+		}),
+	),
+});
+
+describe("Outcome", () => {
+	it("ends an open row at its time with no cause, and fills only the status of an ended one", async () => {
+		await run(
+			seed([
+				{ id: "open" },
+				{ id: "byRun", status: "completed", endedAt: 1020, endedBy: "run" },
+				{ id: "byOutcome", status: "completed", endedAt: 1015 },
+				{ id: "text", type: "text", status: null },
+			]),
+		);
+		const touched = await run(
+			Effect.all([
+				end({ _tag: "Outcome", part: "open", status: "error", at: 1050 }),
+				end({ _tag: "Outcome", part: "byRun", status: "error", at: 1070 }),
+				end({
+					_tag: "Outcome",
+					part: "byOutcome",
+					status: "stopped",
+					at: 1080,
+				}),
+				end({ _tag: "Outcome", part: "text", status: "completed", at: 1090 }),
+				end({
+					_tag: "Outcome",
+					part: "missing",
+					status: "completed",
+					at: 1090,
+				}),
+			]),
+		);
+		expect(touched).toEqual([["m1"], ["m1"], ["m1"], [], []]);
+		expect(await run(rows)).toEqual({
+			open: { status: "error", ended_at: 1050, ended_by: null },
+			byRun: { status: "error", ended_at: 1020, ended_by: "run" },
+			byOutcome: { status: "stopped", ended_at: 1015, ended_by: null },
+			text: { status: null, ended_at: null, ended_by: null },
+		});
+	});
+});
+
+describe("RunEnded", () => {
+	it("ends the Run's open foreground rows and their open children, and nothing else", async () => {
+		await run(
+			seed([
+				{ id: "fg" },
+				{ id: "fgChild", parent: "fg", message: "m2" },
+				{ id: "fgChildDone", parent: "fg", status: "completed", endedAt: 900 },
+				{ id: "bgFlag", metadata: { backgrounded: true } },
+				{ id: "bgFlagChild", parent: "bgFlag", message: "m2" },
+				{ id: "liveTask", metadata: { providerTaskId: "task-live" } },
+				{ id: "goneTask", metadata: { providerTaskId: "task-gone" } },
+				{ id: "asking" },
+				{ id: "answered" },
+				{ id: "done", status: "error", endedAt: 950 },
+				// An OpenCode snapshot finished it without an end.
+				{ id: "snapshotError", status: "error" },
+				{ id: "otherRun", run: "r2" },
+			]),
+		);
+		await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, created_at, details) VALUES
+					('q1', 's1', 'question', 'pending', 1, '{"toolUseId":"asking"}'),
+					('q2', 's1', 'question', 'resolved', 1, '{"toolUseId":"answered"}')`;
+			}),
+		);
+		const touched = await run(
+			end({
+				_tag: "RunEnded",
+				run: "r1",
+				liveTasks: live("task-live"),
+				at: 2000,
+			}),
+		);
+		expect([...touched].sort()).toEqual(["m1", "m2"]);
+		const byRun = { status: "completed", ended_at: 2000, ended_by: "run" };
+		const open = { status: "running", ended_at: null, ended_by: null };
+		expect(await run(rows)).toEqual({
+			fg: byRun,
+			fgChild: byRun,
+			fgChildDone: { status: "completed", ended_at: 900, ended_by: null },
+			bgFlag: open,
+			bgFlagChild: open,
+			liveTask: open,
+			goneTask: byRun,
+			asking: open,
+			answered: byRun,
+			done: { status: "error", ended_at: 950, ended_by: null },
+			snapshotError: { status: "error", ended_at: null, ended_by: null },
+			otherRun: open,
+		});
+	});
+
+	it("leaves every task-linked row open while the ledger cannot tell which tasks are live", async () => {
+		await run(
+			seed([
+				{ id: "fg" },
+				{ id: "linked", metadata: { providerTaskId: "task-1" } },
+				{ id: "linkedChild", parent: "linked" },
+			]),
+		);
+		await run(
+			end({
+				_tag: "RunEnded",
+				run: "r1",
+				liveTasks: { tag: "unknown", label: "rn:2" },
+				at: 2000,
+			}),
+		);
+		expect(await run(rows)).toMatchObject({
+			fg: { ended_by: "run" },
+			linked: { ended_at: null },
+			linkedChild: { ended_at: null },
+		});
+	});
+});
+
+describe("reopenToolCall", () => {
+	it("clears the end and its cause and runs the row again, so the next cause ends it", async () => {
+		await run(
+			seed([
+				{ id: "resumed", status: "completed", endedAt: 1020, endedBy: "run" },
+			]),
+		);
+		expect(await run(reopenToolCall("resumed", ctx))).toEqual(["m1"]);
+		expect((await run(rows))["resumed"]).toEqual({
+			status: "running",
+			ended_at: null,
+			ended_by: null,
+		});
+		await run(
+			end({ _tag: "Outcome", part: "resumed", status: "completed", at: 3000 }),
+		);
+		expect((await run(rows))["resumed"]).toEqual({
+			status: "completed",
+			ended_at: 3000,
+			ended_by: null,
+		});
+		expect(await run(reopenToolCall("missing", ctx))).toEqual([]);
+	});
+});
+
+type Step =
+	| {
+			readonly kind: "outcome";
+			readonly part: number;
+			readonly status: "completed" | "error" | "stopped";
+	  }
+	| { readonly kind: "runEnded" }
+	| { readonly kind: "reopen"; readonly part: number };
+
+const PARTS = ["a", "b", "c"] as const;
+const part = fc.integer({ min: 0, max: PARTS.length - 1 });
+const step: fc.Arbitrary<Step> = fc.oneof(
+	fc.record({
+		kind: fc.constant("outcome" as const),
+		part,
+		status: fc.constantFrom(
+			"completed" as const,
+			"error" as const,
+			"stopped" as const,
+		),
+	}),
+	fc.record({ kind: fc.constant("runEnded" as const) }),
+	fc.record({ kind: fc.constant("reopen" as const), part }),
+);
+
+describe("property", () => {
+	it("an end never moves except by reopen, and ended_by is NULL exactly when the Outcome came first", async () => {
+		await fc.assert(
+			fc.asyncProperty(fc.array(step, { maxLength: 25 }), async (steps) => {
+				await run(
+					Effect.gen(function* () {
+						const sql = yield* SqlClient.SqlClient;
+						yield* sql`DELETE FROM message_parts`;
+					}),
+				);
+				// "c" sits under "a", so a Run's end reaches it through the tree.
+				await run(seed([{ id: "a" }, { id: "b" }, { id: "c", parent: "a" }]));
+				// The first cause since the row last opened.
+				const first = new Map<string, { at: number; by: string | null }>();
+				for (const [index, s] of steps.entries()) {
+					const at = 1000 + index;
+					if (s.kind === "outcome") {
+						const id = PARTS[s.part] ?? "a";
+						await run(end({ _tag: "Outcome", part: id, status: s.status, at }));
+						if (!first.has(id)) first.set(id, { at, by: null });
+					} else if (s.kind === "runEnded") {
+						await run(
+							end({
+								_tag: "RunEnded",
+								run: "r1",
+								liveTasks: { tag: "none" },
+								at,
+							}),
+						);
+						for (const id of PARTS)
+							if (!first.has(id)) first.set(id, { at, by: "run" });
+					} else {
+						const id = PARTS[s.part] ?? "a";
+						await run(reopenToolCall(id, ctx));
+						first.delete(id);
+					}
+					const stored = await run(rows);
+					for (const id of PARTS)
+						expect([id, stored[id]?.ended_at, stored[id]?.ended_by]).toEqual([
+							id,
+							first.get(id)?.at ?? null,
+							first.get(id)?.by ?? null,
+						]);
+				}
+			}),
+			{ numRuns: 100 },
+		);
+	});
+});
