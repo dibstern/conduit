@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { Clock, Effect, Layer, Option, PubSub, Ref, Stream } from "effect";
+import { Clock, Effect, Layer, Option, Ref, Stream } from "effect";
 import {
 	autoSettleIdleWindowMs,
 	DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
@@ -10,7 +10,6 @@ import { ENV } from "../../../env.js";
 import { PortWatcher } from "../../persistence/Services/port-watcher.js";
 import { SessionManagerServiceTag } from "../../project-services/Services/session-manager-service.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
-import { DaemonEvent, DaemonEventBusTag } from "../Services/daemon-pubsub.js";
 import {
 	hasColdAutoArchiveCandidate,
 	hasColdAutoDeleteCandidate,
@@ -30,7 +29,6 @@ export const AutoSettleLive = () =>
 			const registry = yield* ProjectRegistryTag;
 			const projectServices = yield* ProjectServices;
 			const managers = yield* SessionManagerServiceTag;
-			const bus = yield* DaemonEventBusTag;
 			const storeContext = yield* persistenceStoreContext;
 			const watcher = yield* PortWatcher;
 			const missingDirectories = new Set<string>();
@@ -99,21 +97,12 @@ export const AutoSettleLive = () =>
 						const manager = managers.forProject(project.slug);
 						// 8.7: until the first scan and one hold have passed, servers are unknown and
 						// auto-settle waits.
-						const settled =
-							idleWindowMs === null || !watcher.known()
-								? 0
-								: yield* manager.settleIdleSessions(idleWindowMs, now);
-						const archived =
-							archiveDays === null
-								? 0
-								: yield* manager.archiveIdleSessions(archiveWindowMs, now);
-						const deleted =
-							deleteDays === null
-								? 0
-								: yield* manager.deleteArchivedSessions(deleteWindowMs, now);
-						const count = settled + archived + deleted;
-						if (count > 0)
-							yield* PubSub.publish(bus, DaemonEvent.DaemonSessionsChanged());
+						if (idleWindowMs !== null && watcher.known())
+							yield* manager.settleIdleSessions(idleWindowMs, now);
+						if (archiveDays !== null)
+							yield* manager.archiveIdleSessions(archiveWindowMs, now);
+						if (deleteDays !== null)
+							yield* manager.deleteArchivedSessions(deleteWindowMs, now);
 					}).pipe(
 						Effect.catchCause((cause) =>
 							Failure.isInterruptedOnly(cause)

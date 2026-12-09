@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Effect, PubSub, Result } from "effect";
+import { Effect, Result } from "effect";
 import { SqlClient } from "effect/sql";
 import { accountRefFromSelection } from "../account-directory.js";
 import type { Account, AccountRef } from "../contracts/account.js";
@@ -9,10 +9,6 @@ import { WorkspaceMoveError } from "../contracts/session-workspace.js";
 import { DeleteNeedsConfirm } from "../contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../daemon/global-settings.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
-import {
-	DaemonEvent,
-	DaemonEventBusTag,
-} from "../domain/daemon/Services/daemon-pubsub.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
 import { InputDraftsTag } from "../domain/project-services/Services/input-drafts.js";
 import { loadModelCatalog } from "../domain/project-services/Services/model-catalog.js";
@@ -540,9 +536,6 @@ export const setSessionSettledForClient = ({
 		const service = yield* projectSessionManager;
 		const log = yield* LoggerTag;
 		if (yield* service.setSessionSettled(sessionId, { settled })) {
-			const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-			if (bus._tag === "Some")
-				yield* PubSub.publish(bus.value, DaemonEvent.DaemonSessionsChanged());
 			log.info(`client=${clientId} Set settled=${settled}: ${sessionId}`);
 		}
 	});
@@ -565,9 +558,6 @@ export const setSessionArchivedForClient = ({
 				archived ? { archived: true } : { archived: false },
 			)
 		) {
-			const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-			if (bus._tag === "Some")
-				yield* PubSub.publish(bus.value, DaemonEvent.DaemonSessionsChanged());
 			log.info(`client=${clientId} Set archived=${archived}: ${sessionId}`);
 		}
 	});
@@ -602,9 +592,6 @@ export const setSessionAutoSettleForClient = ({
 		const service = yield* projectSessionManager;
 		const log = yield* LoggerTag;
 		if (yield* service.setSessionAutoSettleDisabled(sessionId, disabled)) {
-			const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-			if (bus._tag === "Some")
-				yield* PubSub.publish(bus.value, DaemonEvent.DaemonSessionsChanged());
 			log.info(
 				`client=${clientId} Set auto-settle disabled=${disabled}: ${sessionId}`,
 			);
@@ -624,9 +611,6 @@ export const setSessionJevForClient = ({
 		const service = yield* projectSessionManager;
 		const log = yield* LoggerTag;
 		if (yield* service.setSessionJev(sessionId, jev)) {
-			const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-			if (bus._tag === "Some")
-				yield* PubSub.publish(bus.value, DaemonEvent.DaemonSessionsChanged());
 			log.info(`client=${clientId} Set Jev=${jev ?? "default"}: ${sessionId}`);
 		}
 	});
@@ -644,9 +628,6 @@ export const setSessionDiffBaseForClient = ({
 		const service = yield* projectSessionManager;
 		const log = yield* LoggerTag;
 		if (yield* service.setSessionDiffBase(sessionId, base)) {
-			const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-			if (bus._tag === "Some")
-				yield* PubSub.publish(bus.value, DaemonEvent.DaemonSessionsChanged());
 			log.info(
 				`client=${clientId} Set diff base=${base ?? "launch"}: ${sessionId}`,
 			);

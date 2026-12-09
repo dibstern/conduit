@@ -1,14 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-	Context,
-	Deferred,
-	Effect,
-	Exit,
-	HashMap,
-	Option,
-	PubSub,
-	Ref,
-} from "effect";
+import { Context, Deferred, Effect, Exit, HashMap, Option, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../account-directory.js";
@@ -57,7 +48,6 @@ import type {
 import type { SessionInfo } from "../../../types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
-	DaemonEvent,
 	DaemonEventBusTag,
 	publishSessionCreated,
 	publishSessionDeleted,
@@ -1490,28 +1480,21 @@ const makeProjectSessionManager: Effect.Effect<
 			triageLock.withPermits(1)(
 				Effect.gen(function* () {
 					// A sweep must see either the old state or the fully restored state.
-					let changed = false;
 					for (const operation of [
 						setSessionArchived(sessionId, { archived: false, cause: "send" }),
 						unsnoozeSession(sessionId),
 						setSessionSettled(sessionId, { settled: false }),
 					]) {
-						const restored = yield* withSessionCommandServices(operation).pipe(
+						yield* withSessionCommandServices(operation).pipe(
 							Effect.catch((error) =>
 								Effect.sync(() =>
 									log.warn(
 										`Failed to restore ${sessionId} on send: ${String(error)}`,
 									),
-								).pipe(Effect.as(false)),
+								),
 							),
 						);
-						changed ||= restored;
 					}
-					if (changed)
-						yield* PubSub.publish(
-							eventBus,
-							DaemonEvent.DaemonSessionsChanged(),
-						);
 				}),
 			),
 		setSessionAutoSettleDisabled: (sessionId, disabled) =>

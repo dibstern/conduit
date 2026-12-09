@@ -7,7 +7,6 @@ import {
 	Effect,
 	Layer,
 	Option,
-	PubSub,
 	Queue,
 	Schedule,
 } from "effect";
@@ -25,7 +24,6 @@ import {
 } from "../../../session/worktree-cleanup-sweep.js";
 import type { AlertsTag } from "../../project-services/Services/alerts.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
-import { DaemonEvent, DaemonEventBusTag } from "../Services/daemon-pubsub.js";
 import { persistenceStoreContext } from "../Services/project-read-database.js";
 import {
 	allProjects,
@@ -42,7 +40,6 @@ export const WorktreeCleanupLive = () =>
 		Effect.gen(function* () {
 			const configRef = yield* DaemonConfigRefTag;
 			const registry = yield* ProjectRegistryTag;
-			const bus = yield* DaemonEventBusTag;
 			const storeContext = yield* persistenceStoreContext;
 			const requests = yield* WorktreeCleanupQueueTag;
 			const projectServices = yield* ProjectServices;
@@ -161,8 +158,6 @@ export const WorktreeCleanupLive = () =>
 							report.removed.push(...projectReport.removed);
 							report.kept.push(...projectReport.kept);
 							report.failed.push(...projectReport.failed);
-							if (projectReport.removed.length > 0)
-								yield* PubSub.publish(bus, DaemonEvent.DaemonSessionsChanged());
 						}).pipe(
 							Effect.catchCause((cause) => {
 								if (Failure.isInterruptedOnly(cause))

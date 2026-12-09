@@ -6,10 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Context, Effect, Layer, PubSub, Ref } from "effect";
+import { Context, Effect, Layer, Ref, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
+import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import { AutoSettleLive } from "../../../src/lib/domain/daemon/Layers/auto-settle-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
@@ -17,10 +18,7 @@ import {
 	DaemonConfigRefTag,
 	makeDaemonConfigFromOptions,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import {
-	DaemonEventBusLive,
-	DaemonEventBusTag,
-} from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
@@ -39,6 +37,10 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import {
+	SessionEventBusLive,
+	SessionEventBusTag,
+} from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
@@ -117,6 +119,7 @@ describe("archived tree retention", () => {
 								makeOpenCodeInstancesStub({ opencode: api }),
 							),
 							DaemonEventBusLive,
+							SessionEventBusLive,
 							Layer.succeed(OrchestrationEngineTag)(
 								new OrchestrationEngine({ registry: new ProviderRegistry() }),
 							),
@@ -219,8 +222,15 @@ describe("archived tree retention", () => {
 					const open = vi.fn((_slug: string) =>
 						Effect.succeed(Context.empty() as Context.Context<ProjectParts>),
 					);
-					const bus = yield* DaemonEventBusTag;
-					const changes = yield* PubSub.subscribe(bus);
+					const advances: ReadModelAdvance[] = [];
+					yield* (yield* (yield* SessionEventBusTag).subscribeAdvances()).pipe(
+						Stream.runForEach((advance) =>
+							Effect.sync(() => {
+								advances.push(advance);
+							}),
+						),
+						Effect.forkScoped,
+					);
 					const activity = yield* SessionActivityTag;
 					publishLedgerTasks(activity.background, {
 						sessionId: "background-agent",
@@ -258,6 +268,13 @@ describe("archived tree retention", () => {
 							expect(
 								events.some((event) => event.type === "session.deleted"),
 							).toBe(true);
+							expect(
+								advances.some(
+									(advance) =>
+										advance.removedSessionIds.includes(id) &&
+										advance.collections.includes("sidebar"),
+								),
+							).toBe(true);
 						}
 					for (const root of [
 						"unarchived",
@@ -273,11 +290,6 @@ describe("archived tree retention", () => {
 								(yield* store.readAllBySession(id)).length,
 							).toBeGreaterThan(0);
 						}
-					expect(
-						(yield* PubSub.takeAll(changes)).some(
-							(event) => event._tag === "DaemonSessionsChanged",
-						),
-					).toBe(true);
 					expect(cleanup).not.toHaveBeenCalled();
 					for (let index = 0; index < 51; index++) {
 						yield* seed(`batch-${index}`);

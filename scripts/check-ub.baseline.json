@@ -137,7 +137,7 @@
 			"lib.domain.daemon.Layers.ask-alerts-layer.tell": 9
 		},
 		"src/lib/domain/daemon/Layers/auto-settle-layer.ts": {
-			"lib.domain.daemon.Layers.auto-settle-layer.AutoSettleLive": 23
+			"lib.domain.daemon.Layers.auto-settle-layer.AutoSettleLive": 22
 		},
 		"src/lib/domain/daemon/Layers/category-set-layer.ts": {
 			"lib.domain.daemon.Layers.category-set-layer.CategorySetLive": 15,
@@ -271,7 +271,7 @@
 			"lib.domain.daemon.Layers.working-tree-edits-layer.replace": 13
 		},
 		"src/lib/domain/daemon/Layers/worktree-cleanup-layer.ts": {
-			"lib.domain.daemon.Layers.worktree-cleanup-layer.WorktreeCleanupLive": 30
+			"lib.domain.daemon.Layers.worktree-cleanup-layer.WorktreeCleanupLive": 29
 		},
 		"src/lib/domain/daemon/Layers/worktree-layer.ts": {
 			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 221
@@ -1288,10 +1288,9 @@
 			"lib.handlers.session.createSessionForClient": 20,
 			"lib.handlers.session.deleteSessionForClient": 17,
 			"lib.handlers.session.forkSessionForClient": 21,
-			"lib.handlers.session.setSessionArchivedForClient": 4,
-			"lib.handlers.session.setSessionAutoSettleForClient": 3,
-			"lib.handlers.session.setSessionDiffBaseForClient": 4,
-			"lib.handlers.session.setSessionJevForClient": 4
+			"lib.handlers.session.setSessionArchivedForClient": 3,
+			"lib.handlers.session.setSessionDiffBaseForClient": 3,
+			"lib.handlers.session.setSessionJevForClient": 3
 		},
 		"src/lib/handlers/settings.ts": {
 			"lib.handlers.settings.listSessionCatalog": 16
