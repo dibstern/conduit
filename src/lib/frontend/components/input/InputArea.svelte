@@ -21,6 +21,7 @@
 	// biome-ignore lint/style/useImportType: FilePicker is rendered in the template and used by bind:this
 	import FilePicker from "../ui/FilePicker.svelte";
 	import TwoRowComposerLayout from "../ui/TwoRowComposerLayout.svelte";
+	import EditComposer from "./EditComposer.svelte";
 	import AttachMenu from "./AttachMenu.svelte";
 	// biome-ignore lint/style/useImportType: CommandMenu is used as a value for bind:this
 	import CommandMenu from "./CommandMenu.svelte";
@@ -68,6 +69,7 @@
 	} from "../../stores/file-tree.svelte.js";
 	import { fetchFileContent, fetchDirectoryListing, prepareFileAttachment } from "./input-utils.js";
 	import { findSession, isSessionSnoozed, sessionState } from "../../stores/session.svelte.js";
+	import { messageMove } from "../../stores/message-move.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { permissionsState } from "../../stores/permissions.svelte.js";
 	import { getCurrentRoute, getCurrentSessionId } from "../../stores/router.svelte.js";
@@ -272,6 +274,8 @@
 		getProviderDriver(composerDriver)?.readOnlySubagents === true && !!sessionState.currentParentId &&
 		!currentSession?.sideThread,
 	);
+	// An edit of a sent message takes the composer over; this composer and its draft wait underneath.
+	const edit = $derived(messageMove.current?.kind === "edit" && messageMove.current.sessionId === sessionState.currentId ? messageMove.current : undefined);
 	const composerNotices: Partial<Record<SessionPermissionMode, string>> | undefined = $derived(composerPresentation?.composerNotice);
 	const composerNotice = $derived(composerNotices?.[approvals.current?.mode ?? "ask"]);
 	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? instanceState.providerCapabilities[composerDriver ?? ""]?.supportsWorktree);
@@ -343,7 +347,8 @@
 	$effect(() => registerInputDraft(addToDraft));
 
 	const commandMatch = $derived(extractCommandQuery(composerDraft.text, cursorPos));
-	const commandMenuVisible = $derived(commandMatch !== null);
+	// An edit takes the composer over; these menus would write the draft waiting underneath.
+	const commandMenuVisible = $derived(!edit && commandMatch !== null);
 	const commandQuery = $derived(commandMatch?.query ?? "");
 	const conduitCommandNames = new Set<string>(
 		conduitCommands.flatMap((command) => [command.name, ...command.aliases]),
@@ -402,7 +407,7 @@
 
 	const atQuery = $derived(extractAtQuery(composerDraft.text, cursorPos));
 	const fileMenuVisible = $derived(
-		!commandMenuVisible && atQuery !== null,
+		!edit && !commandMenuVisible && atQuery !== null,
 	);
 	const fileQuery = $derived(atQuery?.query ?? "");
 	const filteredFiles = $derived(
@@ -1288,6 +1293,8 @@
 		<SubagentBackBar bind:this={subagentBackBarRef} />
 		{#if readOnlySubagent}
 			<p data-testid="subagent-readonly-notice" class="px-[6px] pt-2 text-[11px] text-text-muted">{composerPresentation?.subagentNotice}</p>
+		{:else if edit}
+			<EditComposer move={edit} enterSends={!isMobile()} />
 		{:else}
 
 		{#if !sessionState.currentId && routeSessionId === null && sessionViewState.compact}

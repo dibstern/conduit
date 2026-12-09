@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // Failure modes (audit.md, lane f02e9-13). No head move needs files today, so
@@ -185,10 +186,8 @@ describe("Head moves into pruned history through the built daemon", () => {
 		const undoneSecond = await editingTurn(undone, "undone-second.txt");
 		expect(await files(sent, sentFirst)).toBe("available");
 
-		await run(rpc.RewindSession({ sessionId: sent, messageId: sentSecond }));
-		await run(
-			rpc.RewindSession({ sessionId: undone, messageId: undoneSecond }),
-		);
+		await run(rewindTo(rpc, { sessionId: sent, messageId: sentSecond }));
+		await run(rewindTo(rpc, { sessionId: undone, messageId: undoneSecond }));
 		const undoneBefore = await visible(undone);
 		await browser.setSettled(sent, true);
 		await browser.setSettled(undone, true);
@@ -216,12 +215,12 @@ describe("Head moves into pruned history through the built daemon", () => {
 		});
 
 		// Undo of a rewind made before the eviction brings the messages back (5).
-		await run(rpc.UndoRewind({ sessionId: undone }));
+		await run(undoNewestMove(rpc, { sessionId: undone }));
 		expect((await visible(undone)).length).toBeGreaterThan(undoneBefore.length);
 		expect(await visible(undone)).toContain(undoneSecond);
 
 		// A rewind chosen into pruned history after the eviction goes ahead (6, 8).
-		await run(rpc.RewindSession({ sessionId: undone, messageId: undoneFirst }));
+		await run(rewindTo(rpc, { sessionId: undone, messageId: undoneFirst }));
 		expect(await visible(undone)).not.toContain(undoneFirst);
 
 		// A fork from a pruned point carries the conversation up to it (4).
@@ -265,9 +264,9 @@ describe("Head moves into pruned history through the built daemon", () => {
 			later: "available",
 		});
 		expect(await files(sent, sentFirst)).toBe("pruned");
-		await run(rpc.RewindSession({ sessionId: sent, messageId: later }));
+		await run(rewindTo(rpc, { sessionId: sent, messageId: later }));
 		expect(await visible(sent)).not.toContain(later);
-		await run(rpc.UndoRewind({ sessionId: sent }));
+		await run(undoNewestMove(rpc, { sessionId: sent }));
 		expect(await visible(sent)).toContain(later);
 		// 82tn.51: rewinds and undos are recorded as head moves.
 		evidence["headMoves"] = {

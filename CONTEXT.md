@@ -667,6 +667,17 @@ Collapsed, Open and Usage, except when that message is already selected.
 Other hovered Steps get a Step popover at the pointer. Both overlays flip
 above the Strip when space below is short, and Escape dismisses them.
 
+A **Turn task** is a provider task one of the Turn's Steps launched: a Claude
+background shell, subagent, workflow or monitor, or a foreground subagent. Its
+launching Step's outcome decides first; otherwise the root session's lists do:
+running while on the live list or inside its Settle window, unknown while the
+server re-checks tasks, gone after. Tasks it started nest under it.
+
+The **Settle window** is the 3 seconds a task still counts as running after it
+leaves its root session's live list, because the SDK drops a task just before
+its outcome arrives on another feed. The session store owns it; a switch to
+checking is not a task leaving.
+
 ## Skill Location
 
 **Skill Location** is a provider discovery's answer to where a skill's content

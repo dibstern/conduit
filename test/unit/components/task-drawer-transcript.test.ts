@@ -68,7 +68,6 @@ import {
 	type TranscriptEntry,
 	type TranscriptView,
 } from "../../../src/lib/frontend/stores/transcript.svelte.js";
-import { uiState } from "../../../src/lib/frontend/stores/ui.svelte.js";
 import {
 	openSessionForSetup,
 	setSessionWorkingForSetup,
@@ -244,8 +243,6 @@ beforeEach(() => {
 	seedTranscript(childId, "Child reply");
 	permissionsState.pendingPermissions = [];
 	permissionsState.pendingQuestions = [];
-	uiState.rewindActive = false;
-	uiState.rewindSelectedUuid = null;
 	consumeScrollRequest();
 });
 
@@ -254,7 +251,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 	permissionsState.pendingPermissions = [];
 	permissionsState.pendingQuestions = [];
-	uiState.rewindActive = false;
 	seedSessionsWithFamily([]);
 });
 
@@ -421,7 +417,7 @@ describe("Task drawer transcript", () => {
 		expect(sessionState.currentId).toBe(parentId);
 	});
 
-	it("follows live child content without consuming global scroll requests or primary rewind", async () => {
+	it("follows live child content without consuming global scroll requests", async () => {
 		const { pane } = mountDrawer();
 		await settle();
 		const child = within(pane).getByRole("region");
@@ -443,10 +439,7 @@ describe("Task drawer transcript", () => {
 		expect(within(pane).getByText("Child keeps working")).toBeTruthy();
 		expect(child.scrollTop).toBe(2000);
 		expect(consumeScrollRequest()).toBe(true);
-		uiState.rewindActive = true;
 		await fireEvent.click(within(pane).getByText("Child keeps working"));
-		expect(uiState.rewindSelectedUuid).toBeNull();
-		expect(pane.querySelector(".rewind-point")).toBeNull();
 		expect(sessionState.currentId).toBe(parentId);
 	});
 

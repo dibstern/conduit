@@ -21,6 +21,7 @@ import { followSessionResumes } from "../stores/handoff-review.svelte.js";
 import { applyShellProjects } from "../stores/project.svelte.js";
 import type { SavedShell } from "../stores/saved-shell.js";
 import {
+	followSessionTasks,
 	forgetSession,
 	leaveDeletedSession,
 	sessionState,
@@ -164,9 +165,11 @@ export function applySessionChange(change: ShellEnvelope): void {
 			followSessionResumes(row, applied.rows.get(row.id));
 		}
 	}
+	const previousRows = applied.rows;
 	applied = next;
 	savedShell = null;
 	settleReadMarks(next.rows);
+	followSessionTasks(previousRows, next.rows);
 }
 
 /** Clear the daemon shell when resetting the browser's session state. */

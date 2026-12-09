@@ -19,8 +19,7 @@
 		isProcessing,
 		insertInputDraft,
 	} from "../../stores/chat.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
-	import { findSession, rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
+	import { findSession, rootTasks, sessionState } from "../../stores/session.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
@@ -29,10 +28,6 @@
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
-	import {
-		uiState,
-		selectRewindMessage,
-	} from "../../stores/ui.svelte.js";
 	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
 	import {
@@ -43,9 +38,7 @@
 	import {
 		economics,
 		forkMessageIdAtReply,
-		LAUNCH_SETTLE_MS,
 		lastResult,
-		liveLaunchedTasks,
 		segmentPageIds,
 		segmentTurns,
 		turnLog,
@@ -60,7 +53,6 @@
 	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
 	import TurnOpening from "./TurnOpening.svelte";
 	import { insertComposerReference } from "../input/composer-reference.svelte.js";
-	import RunningPill from "./RunningPill.svelte";
 	import TurnEconomics from "./TurnEconomics.svelte";
 	import SystemMessage from "./SystemMessage.svelte";
 	import PermissionCard from "../permissions/PermissionCard.svelte";
@@ -73,6 +65,7 @@
 	import { getInstanceById } from "../../stores/instance.svelte.js";
 	import type { SessionResume } from "../../../contracts/limit-recovery.js";
 	import type { HeadFork } from "../../stores/head-moves.svelte.js";
+	import { cancelMessageMove, messageMove } from "../../stores/message-move.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
 	import { retryFeedsNow } from "../../transport/supervise.js";
 	import { primaryTranscript, transcriptFeed, type TranscriptView } from "../../stores/transcript.svelte.js";
@@ -93,47 +86,8 @@
 		primary ? isProcessing() : isLlmActive(getSessionPhase(viewedSessionId ?? ""), chat.loadLifecycle),
 	);
 	let sentinelEl: HTMLElement | undefined = $state();
-	// Rows, pills and strips share when this view last observed each live task.
-	const taskListedAt = new Map<string, number>();
-	let taskSessionId: string | null | undefined;
-	let previousTaskIds: readonly string[] = [];
-	let taskNow = $state(Date.now());
-	const liveTasks = $derived.by(() => {
-		const id = viewedSessionId;
-		if (id !== taskSessionId) {
-			taskListedAt.clear();
-			previousTaskIds = [];
-			taskSessionId = id;
-		}
-		const tasks = rootBackgroundTasks(id ?? "");
-		const now = Date.now();
-		const ids = new Set(tasks.map((task) => task.id));
-		// The outcome can trail removal from the live list. Start its grace here,
-		// rather than making every finished turn subscribe to the ticking clock.
-		for (const id of previousTaskIds) {
-			if (!ids.has(id)) taskListedAt.set(id, now);
-		}
-		for (const task of tasks) taskListedAt.set(task.id, now);
-		previousTaskIds = [...ids];
-		return tasks;
-	});
-	$effect(() => {
-		const tasks = liveTasks;
-		const ids = new Set(tasks.map((task) => task.id));
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const refresh = () => {
-			const now = Date.now();
-			taskNow = now;
-			let next = Number.POSITIVE_INFINITY;
-			for (const [id, at] of taskListedAt) {
-				const until = at + LAUNCH_SETTLE_MS;
-				if (!ids.has(id) && until > now) next = Math.min(next, until);
-			}
-			if (Number.isFinite(next)) timer = setTimeout(refresh, next - now);
-		};
-		refresh();
-		return () => clearTimeout(timer);
-	});
+	// The settle window lives in the session store, so every view of a session agrees.
+	const tasks = $derived(rootTasks(viewedSessionId ?? ""));
 
 	const scrollCtrl = createScrollController(
 		() => chat.loadLifecycle,
@@ -322,20 +276,6 @@
 		}
 	});
 
-	function handleRewindClick(e: MouseEvent) {
-		if (!primary || !uiState.rewindActive) return;
-
-		// Find the closest message element with a data-uuid attribute
-		const target = e.target as HTMLElement;
-		const msgEl = target.closest("[data-uuid]") as HTMLElement | null;
-		if (msgEl) {
-			e.preventDefault();
-			e.stopPropagation();
-			const uuid = msgEl.dataset["uuid"] ?? null;
-			selectRewindMessage(uuid);
-		}
-	}
-
 	const showJump = $derived(scrollCtrl.isDetached || view.window.kind === "historical");
 
 	// Keep finished turns' props stable when only a later part changes.
@@ -394,6 +334,27 @@
 			lastMessageRole: last?.type ?? null,
 			lastMessageId: (last && "messageId" in last ? last.messageId ?? last.uuid : last?.uuid) ?? null,
 		});
+	});
+	// An edit moves its message's turn and every later one to a branch; the rest of that turn and
+	// the later turns dim behind a cut line.
+	const editedTurn = $derived.by(() => {
+		const move = primary && messageMove.current?.kind === "edit" ? messageMove.current : undefined;
+		const index = move?.sessionId === viewedSessionId ? turns.findIndex((turn) => turn.user?.messageId === move?.messageId) : -1;
+		return index < 0 ? undefined : {
+			id: turns[index]?.id,
+			moving: turns.length - index,
+			later: new Set(turns.slice(index + 1).map((turn) => turn.id)),
+		};
+	});
+	// The edit ends with its session, and when another device moves the Head off its message.
+	// The shown window can leave out a message still on the Head, so it must be gone from the
+	// prompt index too.
+	$effect(() => {
+		const move = primary ? messageMove.current : undefined;
+		if (!move) return;
+		if (move.sessionId !== viewedSessionId) return cancelMessageMove();
+		if (move.sending || feed !== "live" || editedTurn || view.prompts.some((prompt) => prompt.id === move.messageId)) return;
+		cancelMessageMove("The conversation moved on another device, so the edit was cancelled.");
 	});
 	const localPermissions = $derived(getLocalPermissions(viewedSessionId));
 	const transcriptToolIds = $derived.by(() => {
@@ -523,7 +484,7 @@
 			.filter((turn) => !turn.live).at(-1)?.id,
 	);
 	const latestTurnId = $derived((forkSplit ? currentTurns.at(-1) ?? inheritedTurns.at(-1) : turns.at(-1))?.id);
-	const railVisible = $derived(view.prompts.length > 1 && !coldOpen && !(primary && uiState.rewindActive));
+	const railVisible = $derived(view.prompts.length > 1 && !coldOpen);
 
 </script>
 
@@ -615,11 +576,17 @@
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
-		<div data-turn-item data-live-turn={turn.live ? "" : undefined}>
+		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
 		{#if turn.user}
-			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
+			<div class="msg-container">
 				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>
+			{#if editedTurn && turn.id === editedTurn.id}
+				<div data-testid="edit-cut" class="edit-cut mx-auto -mt-[6px] mb-[20px] flex max-w-[820px] items-center gap-[6px] px-[14px] text-[12.5px] text-text-muted md:pr-[32px] md:pl-[74px]">
+					<Icon name="git-branch" size={13} class="shrink-0" />
+					<span>{editedTurn.moving === 1 ? "1 later turn moves" : `${editedTurn.moving} later turns move`} to a branch when you send.</span>
+				</div>
+			{/if}
 		{/if}
 		{#if goal && turn.id === goalNoticeTurnId}
 			{@render goalNotice()}
@@ -643,7 +610,7 @@
 				get status() { return messageSurfacing.status; },
 				get categorySet() { return messageSurfacing.categorySet; },
 			})}
-			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} {liveTasks} {taskListedAt} {taskNow} sessionId={viewedSessionId ?? undefined} {providerId}
+			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} {tasks} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}
 				onReplyToAsk={(reference, text) => { if (viewedSessionId) insertComposerReference(reference, viewedSessionId); if (text) insertInputDraft(text); }}
 				forkMessageId={reply ? forkMessageIdAtReply(turn, reply) : undefined}
@@ -667,7 +634,7 @@
 		{/if}
 		{#each segment.reply as reply (reply.uuid)}
 			{#if !log.resumedParts.has(reply.uuid)}{@render resumed(reply.uuid)}{/if}
-			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
+			<div class="msg-container">
 				<AssistantMessage {sessionId} {providerId} message={reply} forkMessageId={forkMessageIdAtReply(turn, reply)}
 					hideHeader={reply === segment.reply[0] && hasActivity} turnUser={primary ? turn.user : undefined}
 					modelExecution={turn.user?.modelExecution} />
@@ -688,7 +655,6 @@
 				     the token counts in the same order rather than overflowing. -->
 				<div class="max-w-[820px] mx-auto px-[14px] md:px-[32px]">
 					<div class="result-bar @container md:ml-[42px] -mt-[18px] mb-[26px]">
-						<RunningPill count={liveLaunchedTasks(turn, liveTasks, liveTasks.length > 0 && turn.live ? clock.now : taskNow, taskListedAt).size} />
 						<TurnEconomics economics={bill} showDuration />
 					</div>
 				</div>
@@ -732,12 +698,9 @@
 	{/snippet}
 
 	{#key viewedSessionId}
-	<!-- Single render loop for ALL messages (click delegation for rewind mode) -->
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- Inert until synchronized: answering, forking or rewinding against a
 	     transcript that is still catching up would act on stale content. -->
-	<div onclick={primary && uiState.rewindActive ? handleRewindClick : undefined} inert={feed !== "live"} hidden={coldOpen}>
+	<div inert={feed !== "live"} hidden={coldOpen}>
 	{#if goal && goalNoticeTurnId === null}
 		{@render goalNotice()}
 	{/if}
@@ -834,6 +797,8 @@
 
 <style>
 	.with-message-rail { padding-left: 32px; }
+	/* The edited message's own reply moves to the branch with the later turns. */
+	.edit-cut ~ :global(*) { opacity: 0.4; }
 	/* The delays are the whole point: a switch that synchronizes first never
 	   shows either element. 250ms for a warm pane's pill, 150ms for a cold
 	   pane's skeleton, per the switching-visuals decision (3A). */

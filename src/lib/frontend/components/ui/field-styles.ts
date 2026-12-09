@@ -127,7 +127,7 @@ export const TEXTAREA_SIZE_CLASSES: Record<FieldControlSize, string> = {
 // the neutral focus ring and the disabled treatment.
 //
 // `accent-accent` is the whole visual contract. It was previously hand-written
-// per call site and one of them, RewindBanner, wrote `accent-[var(--accent)]`
+// per call site and one of them wrote `accent-[var(--accent)]`
 // against a custom property that is defined nowhere in the codebase -- so three
 // radios in a confirmation modal had been rendering the UA default blue rather
 // than the brand pink.

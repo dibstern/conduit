@@ -13,7 +13,6 @@ const meta = {
 	title: "Chat/ActivityRow",
 	component: ActivityRow,
 	parameters: { layout: "padded" },
-	args: { liveTasks: [], taskListedAt: new Map<string, number>() },
 } satisfies Meta<typeof ActivityRow>;
 export default meta;
 type Story = StoryObj<typeof meta>;

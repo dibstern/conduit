@@ -36,6 +36,7 @@ import {
 	type TraceRow,
 	usageTraceRoute,
 } from "../../helpers/codex-app-server.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -829,7 +830,7 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 			const target = history.find(({ role }) => role === "user");
 			if (!target) throw new Error("Missing goal prompt");
 			await Effect.runPromise(
-				browser.rpc.RewindSession({ sessionId: id, messageId: target.id }),
+				rewindTo(browser.rpc, { sessionId: id, messageId: target.id }),
 			);
 			await browser.send(id, "Continue after rewind", TIMEOUT);
 			expect(requests("thread/revert")[0]?.["beforeTurnId"]).toBe(
@@ -908,11 +909,13 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 					];
 				if (!target) throw new Error("Missing rewind target");
 				await Effect.runPromise(
-					browser.rpc.RewindSession({ sessionId: id, messageId: target.id }),
+					rewindTo(browser.rpc, { sessionId: id, messageId: target.id }),
 				);
 				expect(requests("thread/revert")).toEqual([]);
 				if (scenario === "undo")
-					await Effect.runPromise(browser.rpc.UndoRewind({ sessionId: id }));
+					await Effect.runPromise(
+						undoNewestMove(browser.rpc, { sessionId: id }),
+					);
 				if (scenario === "rewind-revert-failed") {
 					const inputId = randomUUID();
 					await fixture.requestRpc({
@@ -1005,7 +1008,7 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 			if (!first || !cut) throw new Error("Missing user messages");
 			// The second and third turns become a branch Codex drops; the fourth replaces them.
 			await Effect.runPromise(
-				browser.rpc.RewindSession({ sessionId: id, messageId: cut.id }),
+				rewindTo(browser.rpc, { sessionId: id, messageId: cut.id }),
 			);
 			await browser.send(id, "Continue after rewind", TIMEOUT);
 			// The first turn never reached Codex as a native turn (as in rewind-before-native), so
@@ -1022,7 +1025,7 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 			await vi.waitFor(
 				() =>
 					Effect.runPromise(
-						browser.rpc.RewindSession({ sessionId: id, messageId: first.id }),
+						rewindTo(browser.rpc, { sessionId: id, messageId: first.id }),
 					),
 				{ timeout: TIMEOUT },
 			);
@@ -1073,7 +1076,7 @@ describe("Codex native forks and conversation rewind through the daemon", () => 
 			if (!copy) throw new Error("Missing inherited user message");
 			expect(copy.id).toMatch(new RegExp(`_${child}$`));
 			await Effect.runPromise(
-				browser.rpc.RewindSession({ sessionId: child, messageId: copy.id }),
+				rewindTo(browser.rpc, { sessionId: child, messageId: copy.id }),
 			);
 			await browser.send(child, "Start the fork over", TIMEOUT);
 			expect(requests("thread/revert")).toEqual([

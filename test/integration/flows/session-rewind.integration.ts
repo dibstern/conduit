@@ -22,6 +22,7 @@ import { readOwedRealignment } from "../../../src/lib/persistence/effect/head-re
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import type { StoredEventRow } from "../../../src/lib/persistence/effect/stored-event-row.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	createDaemonProject,
 	type DaemonProject,
@@ -380,7 +381,7 @@ describe("OpenCode rewind through the relay", () => {
 				const messageId = messageIds[cut];
 				if (!messageId) throw new Error("Missing large transcript cut");
 				await client.rpcCall((rpc) =>
-					rpc.RewindSession({
+					rewindTo(rpc, {
 						sessionId,
 						messageId,
 					}),
@@ -403,7 +404,7 @@ describe("OpenCode rewind through the relay", () => {
 					messageIds.slice(cut - visible.messages.length, cut),
 				);
 			}
-			await client.rpcCall((rpc) => rpc.UndoRewind({ sessionId }));
+			await client.rpcCall((rpc) => undoNewestMove(rpc, { sessionId }));
 			const undone = writes();
 			expect(undone.version).toBeGreaterThan(previousVersion);
 			evidence["undo"] = undone;
@@ -470,7 +471,7 @@ describe("OpenCode rewind through the relay", () => {
 			).toBeDefined(),
 		);
 		await client.rpcCall((rpc) =>
-			rpc.RewindSession({ sessionId, messageId: target }),
+			rewindTo(rpc, { sessionId, messageId: target }),
 		);
 		await vi.waitFor(() =>
 			expect(detailState(client, sessionId, messageIds)).toEqual({
@@ -621,7 +622,7 @@ describe("OpenCode rewind through the relay", () => {
 		sessionId: string,
 		messageId = "c-cut-user",
 	) {
-		await client.rpcCall((rpc) => rpc.RewindSession({ sessionId, messageId }));
+		await client.rpcCall((rpc) => rewindTo(rpc, { sessionId, messageId }));
 	}
 
 	it("hides and restores across tabs locally, then deletes the tail before prompting the same session", async () => {
@@ -632,7 +633,7 @@ describe("OpenCode rewind through the relay", () => {
 			for (const tab of [client, second])
 				expect(detailState(tab, sessionId)).toEqual({ ids: keptIds });
 		});
-		await second.rpcCall((rpc) => rpc.UndoRewind({ sessionId }));
+		await second.rpcCall((rpc) => undoNewestMove(rpc, { sessionId }));
 		await vi.waitFor(() => {
 			for (const tab of [client, second])
 				expect(detailState(tab, sessionId)).toEqual({ ids: seededIds });

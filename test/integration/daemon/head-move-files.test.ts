@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MoveIntent } from "../../../src/lib/contracts/ws-rpc.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { ClaudeTraceName } from "../../e2e/helpers/claude-trace-replayer.js";
+import { undoNewestMove } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // Failure modes (audit.md, lane 82tn.53). Through the built daemon, a head move
@@ -315,7 +316,9 @@ describe("Head moves with files through the built daemon", () => {
 
 		await move(session, rewind);
 		expect(listing(repo)).not.toEqual(afterSecond);
-		await Effect.runPromise(browser.rpc.UndoRewind({ sessionId: session }));
+		await Effect.runPromise(
+			undoNewestMove(browser.rpc, { sessionId: session }),
+		);
 		evidence["newestUndo"] = listing(repo);
 		expect(listing(repo)).toEqual(afterSecond);
 		expect(await visible(session)).toContain(second);

@@ -1,10 +1,9 @@
 <!-- The Head Log (82tn.51): every move of the session's conversation, newest first. Each can be
-     undone, and an undo is itself a new entry. "Rewind to a message" is the way into the rewind
-     dialog. Reached from a reply's message menu, so it works on a phone; a bottom sheet there. -->
+     undone, and an undo is itself a new entry. Reached from a reply's message menu, so it works on
+     a phone; a bottom sheet there. -->
 <script lang="ts">
 	import { headLog, type HeadLogEntry, undoMove } from "../../stores/head-moves.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { enterRewindMode } from "../../stores/ui.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import MessageTime from "../chat/MessageTime.svelte";
@@ -40,11 +39,6 @@
 	function close(): void {
 		headLog.sessionId = undefined;
 	}
-
-	function rewindToMessage(): void {
-		close();
-		enterRewindMode();
-	}
 </script>
 
 <Modal open={headLog.sessionId !== undefined} onclose={close} title="Head Log" placement={sessionViewState.compact ? "sheet" : "center"}>
@@ -64,6 +58,5 @@
 				{/each}
 			</ul>
 		{/if}
-		<Button variant="secondary" size="sm" class="self-start" onclick={rewindToMessage}>Rewind to a message</Button>
 	</div>
 </Modal>

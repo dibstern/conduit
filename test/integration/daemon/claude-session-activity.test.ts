@@ -20,6 +20,7 @@ import {
 import { join } from "node:path";
 import { Effect, Fiber, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -323,19 +324,17 @@ describe("Session activity over a Claude background shell and its wake", () => {
 			const messageId = (await browser.history(sessionId)).find(
 				(message) => message.role === "user",
 			)?.id;
-			const result = await fixture
-				.requestRpc({
-					_tag: "RewindSession",
-					sessionId,
-					messageId: String(messageId),
-				})
-				.then(
-					() => "rewound",
-					(error: unknown) => String(error),
-				);
+			const result = await Effect.runPromise(
+				rewindTo(browser.rpc, { sessionId, messageId: String(messageId) }),
+			).then(
+				() => "rewound",
+				(error: unknown) => String(error),
+			);
 			const undo =
 				result === "rewound"
-					? await fixture.requestRpc({ _tag: "UndoRewind", sessionId }).then(
+					? await Effect.runPromise(
+							undoNewestMove(browser.rpc, { sessionId }),
+						).then(
 							() => "undone",
 							(error: unknown) => String(error),
 						)

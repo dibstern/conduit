@@ -11,6 +11,7 @@ import { Effect, Result as Either } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
@@ -226,7 +227,7 @@ describe("a Conduit session whose OpenCode session has another id", () => {
 		);
 		if (!dropped) throw new Error("Missing the turn to rewind");
 		await Effect.runPromise(
-			target.rpc.RewindSession({ sessionId, messageId: dropped.id }),
+			rewindTo(target.rpc, { sessionId, messageId: dropped.id }),
 		);
 		// The rewind deletes the native tail when the next turn starts (82tn.55).
 		streamed.push(

@@ -93,7 +93,6 @@ const meta = {
 	beforeEach: () => {
 		// Reset state for each story
 		uiState.sidebarCollapsed = false;
-		uiState.rewindActive = false;
 		sessionViewState.filePreview = null;
 		sessionViewState.rightPaneView = "closed";
 		sessionViewState.rightPaneExpanded = false;
@@ -307,32 +306,6 @@ export const PhoneTopColour: Story = {
 			}
 		});
 		setThemeMode(context.globals["theme"] === "light" ? "light" : "dark");
-	},
-};
-
-/**
- * Rewind mode is activated AFTER mount, not in `beforeEach`. ChatLayout's connect
- * effect calls `resetProjectUI()`, which sets `rewindActive` back to false, so a
- * value seeded before render is wiped before the first paint — which is why this
- * story's baseline was byte-identical to Default's even after the ConnectOverlay
- * fix. `sidebarCollapsed` survives the same path only because `resetProjectUI()`
- * does not touch it.
- */
-export const WithRewindBanner: Story = {
-	beforeEach: () => {
-		openStorySession();
-	},
-	play: async (context) => {
-		await expectSessionVisible(context);
-		// The banner and transcript use web fonts; capture after they settle.
-		await document.fonts.ready;
-		uiState.rewindActive = true;
-		await waitFor(() => {
-			expect(
-				context.canvasElement.querySelector(".rewind-banner"),
-				"rewind banner never rendered — this baseline is indistinguishable from Default",
-			).not.toBeNull();
-		});
 	},
 };
 

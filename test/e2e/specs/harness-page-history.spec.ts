@@ -37,6 +37,7 @@ import {
 	signedInCodexDiscoveryTrace,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import {
 	installPageBrowser,
 	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
@@ -467,7 +468,7 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 		// F3: the open view follows the head away from the call and back.
 		await view("rewind", "source", true);
 		await Effect.runPromise(
-			control.rpc.RewindSession({ sessionId: source, messageId: userId }),
+			rewindTo(control.rpc, { sessionId: source, messageId: userId }),
 		);
 		await expect(anyCard).toHaveCount(0, { timeout: 30_000 });
 		steps.push({
@@ -481,7 +482,7 @@ test("a page card and its preview follow their tool calls through forks, rewinds
 			],
 			store: read(store),
 		});
-		await Effect.runPromise(control.rpc.UndoRewind({ sessionId: source }));
+		await Effect.runPromise(undoNewestMove(control.rpc, { sessionId: source }));
 		await expect(loadedCard()).toHaveCount(1, { timeout: 30_000 });
 		steps.push({
 			step: "undone",

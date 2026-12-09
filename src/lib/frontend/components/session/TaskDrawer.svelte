@@ -13,7 +13,8 @@
 	import Button from "../ui/Button.svelte";
 	import BackgroundTaskList from "./BackgroundTaskList.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
-	import { type OpenedTask, taskDrawer, taskKind } from "./background-tasks.svelte.js";
+	import { type OpenedTask, taskDrawer } from "./background-tasks.svelte.js";
+	import { taskKind } from "../../utils/task-kinds.js";
 
 	let { task }: { task: OpenedTask } = $props();
 	const view = createTranscriptView();

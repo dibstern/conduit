@@ -9,7 +9,7 @@
 		children,
 		...rest
 	}: {
-		tone?: "neutral" | "goal" | "success" | "ask" | "risk";
+		tone?: "neutral" | "accent" | "goal" | "success" | "ask" | "risk";
 		variant?: "strip" | "tray";
 		class?: string;
 		children: Snippet;
@@ -17,6 +17,7 @@
 
 	const tones = {
 		neutral: "var(--color-text-muted)",
+		accent: "var(--color-accent)",
 		goal: "var(--color-status-goal)",
 		success: "var(--color-success)",
 		ask: "var(--color-status-ask)",

@@ -1,4 +1,4 @@
-// Global UI state: sidebar, modals, toasts, scroll, rewind, plan mode, banners.
+// Global UI state: sidebar, modals, toasts, scroll, plan mode, banners.
 
 import type { SessionWorktreeInspection } from "../../contracts/session-workspace.js";
 import type { ProjectSetting } from "../transport/ws-rpc.js";
@@ -83,10 +83,6 @@ export const uiState = $state({
 		string,
 		Extract<ProjectSetting, { _tag: "opencodeConnection" }>["status"]
 	>,
-
-	// Rewind mode
-	rewindActive: false,
-	rewindSelectedUuid: null as string | null,
 
 	// Plan mode
 	planMode: false,
@@ -312,20 +308,6 @@ export function removeBanner(id: string): void {
 	uiState.banners = uiState.banners.filter((b) => b.id !== id);
 }
 
-export function enterRewindMode(): void {
-	uiState.rewindActive = true;
-	uiState.rewindSelectedUuid = null;
-}
-
-export function exitRewindMode(): void {
-	uiState.rewindActive = false;
-	uiState.rewindSelectedUuid = null;
-}
-
-export function selectRewindMessage(uuid: string | null): void {
-	uiState.rewindSelectedUuid = uuid;
-}
-
 export function enterPlanMode(): void {
 	uiState.planMode = true;
 }
@@ -387,8 +369,6 @@ export function setClientCount(count: number): void {
 
 /** Reset transient per-session UI state (for project switch). */
 export function resetProjectUI(): void {
-	uiState.rewindActive = false;
-	uiState.rewindSelectedUuid = null;
 	uiState.planMode = false;
 	uiState.planContent = null;
 	uiState.planApproval = null;

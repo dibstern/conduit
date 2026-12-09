@@ -28,6 +28,7 @@ import { PREVIEW_CODE_POINTS } from "../../../src/lib/persistence/tool-wire-proj
 import { readWorktreeCleanupPaths } from "../../../src/lib/session/worktree-cleanup-sweep.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { claudeSdk } from "../../helpers/fake-claude-process-sdk.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import {
 	createDaemonProject,
 	type DaemonProject,
@@ -732,7 +733,7 @@ describe("Fork read-model inheritance", () => {
 			cutDb.close();
 		}
 		await client.rpcCall((rpc) =>
-			rpc.RewindSession({ sessionId: sourceId, messageId: "turn-2-user" }),
+			rewindTo(rpc, { sessionId: sourceId, messageId: "turn-2-user" }),
 		);
 		await expect(
 			client.forkSession({

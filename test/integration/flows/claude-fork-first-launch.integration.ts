@@ -41,6 +41,7 @@ import {
 	type ProcessMark,
 	responseChunks,
 } from "../../helpers/fake-claude-process-sdk.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import {
 	createDaemonProject,
 	type DaemonProject,
@@ -488,7 +489,7 @@ describe("Integration: Claude forks at first launch", () => {
 			.find((entry) => entry.type === "user");
 		if (!discarded) throw new Error("Missing rewind target");
 		await client.rpcCall((rpc) =>
-			rpc.RewindSession({ sessionId: parent.id, messageId: discarded.uuid }),
+			rewindTo(rpc, { sessionId: parent.id, messageId: discarded.uuid }),
 		);
 		writeFileSync(join(login, "conduit-test-resume-drops-turn"), "");
 		expect(
@@ -598,7 +599,7 @@ describe("Integration: Claude forks at first launch", () => {
 		if (!target) throw new Error("Missing inherited rewind target");
 		const forkId = await fork(parent.id);
 		await client.rpcCall((rpc) =>
-			rpc.RewindSession({
+			rewindTo(rpc, {
 				sessionId: forkId,
 				messageId: `${target.uuid}_${forkId}`,
 			}),

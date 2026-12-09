@@ -8,8 +8,10 @@
      text a hook prepended to the message body. A queued send never renders
      here: it waits in the pending-input tray until the adapter places it. A
      steered message carries a "Steered" chip: it joined a running turn.
-     Edit resends new text as a sibling branch (82tn.51); the message where the
-     conversation branched carries the branch switcher. -->
+     Copy and Edit sit under the message, shown on hover or focus and always on
+     touch. Edit hands the message to the composer, which resends the new text as
+     a sibling branch (82tn.51); the message where the conversation branched
+     carries the branch switcher. -->
 
 <script lang="ts">
 	import { selection } from "../../stores/selection.svelte.js";
@@ -30,9 +32,12 @@
 	import UserAvatar from "../ui/UserAvatar.svelte";
 	import Button from "../ui/Button.svelte";
 	import AvatarPicker from "../overlays/AvatarPicker.svelte";
-	import Textarea from "../ui/Textarea.svelte";
 	import BranchSwitcher from "./BranchSwitcher.svelte";
-	import { type HeadFork, resendFrom } from "../../stores/head-moves.svelte.js";
+	import Icon from "../ui/Icon.svelte";
+	import type { HeadFork } from "../../stores/head-moves.svelte.js";
+	import { messageMove, startMessageMove } from "../../stores/message-move.svelte.js";
+	import { copyToClipboard } from "../../utils/clipboard.js";
+	import { onDestroy } from "svelte";
 
 	let {
 		message,
@@ -63,17 +68,23 @@
 	);
 	const failedImages = new SvelteSet<string>();
 
-	let draft = $state<string>();
-	let sending = $state(false);
+	const editing = $derived(
+		sessionId !== undefined && messageMove.current?.kind === "edit" &&
+		messageMove.current.sessionId === sessionId && messageMove.current.messageId === message.messageId,
+	);
 
-	async function resend(sessionId: string, messageId: string, text: string): Promise<void> {
-		sending = true;
-		if (await resendFrom(sessionId, messageId, text)) draft = undefined;
-		sending = false;
+	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	async function copy(): Promise<void> {
+		if (!await copyToClipboard(extractDisplayText(message.text))) return;
+		copied = true;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => { copied = false; }, 3000);
 	}
+	onDestroy(() => clearTimeout(copiedTimer));
 </script>
 
-<div class="msg-user group mx-auto mb-[26px] grid max-w-[820px] grid-cols-[20px_minmax(0,1fr)] gap-x-[8px] px-[14px] md:grid-cols-[28px_minmax(0,1fr)] md:gap-x-[14px] md:px-[32px]" data-uuid={message.uuid} data-message-id={message.messageId}>
+<div class="msg-user group relative mx-auto mb-[26px] grid max-w-[820px] grid-cols-[20px_minmax(0,1fr)] gap-x-[8px] px-[14px] md:grid-cols-[28px_minmax(0,1fr)] md:gap-x-[14px] md:px-[32px]" data-uuid={message.uuid} data-message-id={message.messageId}>
 	<AvatarPicker>
 		{#snippet trigger({ props })}<Button {...props} variant="ghost" hoverFill="none" size="content" touchTarget ariaLabel="Change your avatar" class="self-start h-[28px] rounded-full"><UserAvatar size={sessionViewState.compact ? 20 : 28} /></Button>{/snippet}
 	</AvatarPicker>
@@ -96,21 +107,9 @@
 				</Badge>
 			{/if}
 			{#if fork && sessionId}<BranchSwitcher {fork} {sessionId} />{/if}
-			{#if sessionId && message.messageId && message.text && draft === undefined}
-				<Button variant="ghost" size="content" tone="dimmer" iconOnly icon="pencil" iconSize={14} touchTarget class="ml-auto -my-[4px] size-[26px] self-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100" title="Edit message" ariaLabel="Edit message" onclick={() => { draft = extractDisplayText(message.text); }} />
-			{/if}
 		</div>
-		{#if draft !== undefined && sessionId && message.messageId}
-			{@const messageId = message.messageId}
-			<div data-testid="user-message-edit" class="flex flex-col gap-[8px] max-md:col-span-2">
-				<Textarea bind:value={draft} aria-label="Edit message" rows={3} />
-				<div class="flex justify-end gap-[8px]">
-					<Button variant="ghost" size="sm" onclick={() => { draft = undefined; }}>Cancel</Button>
-					<Button variant="primary" size="sm" disabled={sending || !draft.trim()} onclick={() => draft && resend(sessionId, messageId, draft.trim())}>Send</Button>
-				</div>
-			</div>
-		{:else if message.text}
-			<div class="break-words whitespace-pre-wrap text-[15px] leading-[1.65] text-text max-md:col-span-2">
+		{#if message.text}
+			<div class={["break-words whitespace-pre-wrap text-[15px] leading-[1.65] max-md:col-span-2", editing ? "border-l-2 border-accent pl-[10px] text-text-muted" : "text-text"]}>
 				{#each segments as seg (seg.key)}{#if seg.kind === "skill"}<span class="skill-pill">{builtinNames.has(seg.text.slice(1)) ? `$${seg.text.slice(1)}` : seg.text}</span>{:else}{seg.text}{/if}{/each}
 			</div>
 		{/if}
@@ -132,5 +131,18 @@
 				{/each}
 			</div>
 		{/if}
+		{#if editing}
+			<div data-testid="user-message-editing" class="mt-[6px] inline-flex items-center gap-[5px] text-[12px] font-medium text-accent max-md:col-span-2"><Icon name="pencil" size={11} />Editing below</div>
+		{/if}
 	</div>
+	<!-- In the bottom margin, so the row never moves the transcript when it appears. -->
+	{#if message.text}
+		<div data-testid="user-message-actions" class="absolute top-full right-[8px] flex gap-[2px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100 md:right-[26px]">
+			<Button variant="ghost" size="content" tone="dimmer" iconOnly icon={copied ? "check" : "copy"} iconSize={14} touchTarget class="size-[26px]" title={copied ? "Copied!" : "Copy message"} ariaLabel={copied ? "Copied!" : "Copy message"} onclick={copy} />
+			{#if sessionId && message.messageId && !editing}
+				{@const messageId = message.messageId}
+				<Button variant="ghost" size="content" tone="dimmer" iconOnly icon="pencil" iconSize={14} touchTarget class="size-[26px]" title="Edit message" ariaLabel="Edit message" onclick={() => startMessageMove(sessionId, { messageId, createdAt: message.createdAt }, extractDisplayText(message.text))} />
+			{/if}
+		</div>
+	{/if}
 </div>

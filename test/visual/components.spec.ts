@@ -479,7 +479,6 @@ if (stories.length > 0) {
 		["overlays-confirmmodal--hidden", "all"],
 		["overlays-mediaviewer--hidden", "all"],
 		["overlays-qrmodal--hidden", "all"],
-		["overlays-rewindbanner--inactive", "all"],
 		["overlays-connectoverlay--connected", "all"],
 		// The full App dials a real socket that Storybook cannot answer, so the
 		// frame races between "Connecting" and "Reconnecting" on each redial. It

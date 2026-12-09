@@ -45,8 +45,6 @@ it("lists an open Diff again once its turn settles", async () => {
 	render(ActivityRow, {
 		props: {
 			part: write,
-			liveTasks: [],
-			taskListedAt: new Map<string, number>(),
 			sessionId: "s",
 			get turnLive() {
 				return turnLive;

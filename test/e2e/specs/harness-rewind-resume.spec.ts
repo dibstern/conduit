@@ -32,6 +32,7 @@ import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-
 import { sealHistoryNode } from "../../../src/lib/persistence/effect/history-graph.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { rewindTo, undoNewestMove } from "../../helpers/head-moves.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 
 const OTHER = "rewind-other";
@@ -342,7 +343,7 @@ test("returning to a session after a rewind or its undo resumes it", async ({
 
 		// Rewind to the last prompt: its turn leaves the transcript.
 		await Effect.runPromise(
-			rpc.RewindSession({
+			rewindTo(rpc, {
 				sessionId: id,
 				messageId: userId(id, last),
 			}),
@@ -359,7 +360,7 @@ test("returning to a session after a rewind or its undo resumes it", async ({
 		});
 
 		// Undo it: the turn comes back.
-		await Effect.runPromise(rpc.UndoRewind({ sessionId: id }));
+		await Effect.runPromise(undoNewestMove(rpc, { sessionId: id }));
 		await expect(messages).toContainText(replyEnd(id, last), {
 			timeout: 30_000,
 		});
