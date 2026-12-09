@@ -46,8 +46,10 @@ Gotchas:
 - When no `src` path changed, the run skips the ~2.5 minute whole-tree dryer
   scan.
 
-The tools come from `mise` (`pipx:git+https://github.com/unclebob/<tool>.git`).
-Reports land in `.metrics/`, `coverage/` and `target/`, all gitignored.
+The repo's `mise.toml` pins each tool's commit and tree-sitter parser to the
+versions that scored the baseline; `mise install` fetches them, and the check
+runs them through `mise env`, whatever is on your `PATH`. Bump a pin only
+together with `pnpm check:ub --init`. Reports land in `.metrics/`, `coverage/` and `target/`, all gitignored.
 
 ## Release gate
 

@@ -42,6 +42,19 @@ const update = flags.has("--update");
 
 const env = {
 	...process.env,
+	// The checkers are pinned in mise.toml. Agent shells skip mise's prompt hook,
+	// so their PATH can hold an unpinned build that scores differently.
+	PATH: (() => {
+		try {
+			return JSON.parse(
+				execFileSync("mise", ["env", "--json"], { encoding: "utf8" }),
+			).PATH;
+		} catch {
+			throw new Error(
+				"check:ub needs mise (https://mise.jdx.dev) to run the pinned checkers.",
+			);
+		}
+	})(),
 	NODE_OPTIONS: "--max-old-space-size=8192",
 	// Its own Vite cache, so running beside `pnpm test:unit` in verify cannot race it.
 	CONDUIT_VITEST_CACHE_DIR: "node_modules/.vite-ub",
@@ -71,7 +84,7 @@ function tool(name, args, options = {}) {
 	const result = spawnSync(name, args, { encoding: "utf8", env, ...options });
 	if (result.error?.code === "ENOENT") {
 		throw new Error(
-			`${name} is not on PATH. Install: mise use -g "pipx:git+https://github.com/unclebob/${name}.git"`,
+			`${name} is not installed. Run \`mise install\`: mise.toml pins it.`,
 		);
 	}
 	return result;
