@@ -163,16 +163,6 @@
 	--color-fill-ask: #ff9f0a;
 	--color-on-fill-ask: #111113;
 
-	/* === PROJECT ACCENTS (theme-invariant) ===
-	   Identity colours for the sidebar's project square, assigned by index so a
-	   project keeps its colour as the list reorders. Six, then it wraps. */
-	--color-project-1: #b08cff;
-	--color-project-2: #ff9a4d;
-	--color-project-3: #2fd3c0;
-	--color-project-4: #f469c4;
-	--color-project-5: #5aa9f5;
-	--color-project-6: #f4b740;
-
 	/* Deliberately inverted surfaces: toast, tooltip. */
 	--color-inverse-bg: #ededf0;
 	--color-inverse-text: #111113;
@@ -274,6 +264,20 @@
 	/* Radius
 	   Panel/card corner used across setup + settings surfaces. */
 	--radius-panel: 10px;
+}
+
+/* Project identity colours (theme-invariant). Each project saves a palette
+   name; `PROJECT_PALETTE` in contracts/project-color.ts maps name N to token N.
+   Painted through var() by name, so no utility keeps them: retain every one. */
+@theme static {
+	--color-project-1: #b08cff;
+	--color-project-2: #ff9a4d;
+	--color-project-3: #2fd3c0;
+	--color-project-4: #f469c4;
+	--color-project-5: #5aa9f5;
+	--color-project-6: #f4b740;
+	--color-project-7: #8fd45a;
+	--color-project-8: #a7b0c4;
 }
 
 /* These tokens are referenced dynamically by category id, so retain every one. */

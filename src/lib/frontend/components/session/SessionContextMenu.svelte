@@ -11,7 +11,7 @@
 		session,
 		anchor,
 		projectLabel,
-		projectAccent = 1,
+		projectAccent,
 		branch,
 		presentation = "menu",
 		host,
@@ -22,7 +22,7 @@
 		session: SessionInfo;
 		anchor: HTMLElement;
 		projectLabel?: string | undefined;
-		projectAccent?: number;
+		projectAccent?: string | undefined;
 		branch?: string | undefined;
 		presentation?: "menu" | "sheet";
 		host: SessionCommandHost;

@@ -49,8 +49,18 @@ export const worktreeCleanupSettingsHandlers: StepHandler[] = [
 		match: /^the current cleanup project is (draft|routed) named "([^"]+)"$/,
 		run: async ({ world, match }) => {
 			const projects = [
-				{ slug: "other", title: "Other project", folders: ["/other"] as const },
-				{ slug: "myapp", title: match[2] ?? "", folders: ["/myapp"] as const },
+				{
+					slug: "other",
+					title: "Other project",
+					folders: ["/other"] as const,
+					color: "violet" as const,
+				},
+				{
+					slug: "myapp",
+					title: match[2] ?? "",
+					folders: ["/myapp"] as const,
+					color: "orange" as const,
+				},
 			];
 			const rpc = requireRpcControl(world.page);
 			rpc.setStubs({ GetProjects: () => ({ projects, current: "other" }) });

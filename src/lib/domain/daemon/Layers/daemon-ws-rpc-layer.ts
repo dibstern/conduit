@@ -958,6 +958,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						...(request.sessionMode !== undefined && {
 							sessionMode: request.sessionMode,
 						}),
+						...(request.color !== undefined && { color: request.color }),
 					});
 					// Saving without a slug adds a project; its first session goes there.
 					if (request.slug === undefined && kind !== "existing")

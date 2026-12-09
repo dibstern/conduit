@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Rpc } from "effect/rpc";
-	import { onMount, tick } from "svelte";
+	import { onMount, tick, untrack } from "svelte";
+	import { leastUsedColor, PROJECT_PALETTE, type ProjectColor } from "../../../contracts/project-color.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { SessionMode } from "../../../contracts/project-file.js";
 	import {
@@ -30,6 +31,10 @@
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
+	import ColourSwatches from "../ui/ColourSwatches.svelte";
+	import HueSlider from "../ui/HueSlider.svelte";
+	import ProjectSquare from "../session/ProjectSquare.svelte";
+	import { projectColor } from "../session/session-list-project.js";
 	import Dialog from "../ui/Dialog.svelte";
 	import Field from "../ui/Field.svelte";
 	import Select from "../ui/Select.svelte";
@@ -69,6 +74,8 @@
 	let setupScript = $state("");
 	let sessionMode = $state<SessionMode | "">("");
 	let gitInit = $state(true);
+	let color = $state<ProjectColor>("violet");
+	let customHue = $state(210);
 	let saving = $state(false);
 	let attemptedSave = $state(false);
 	let saveIssues = $state<readonly FolderIssue[]>([]);
@@ -81,6 +88,10 @@
 	let saveVersion = 0;
 
 	const original = $derived(createDraft(project));
+	const swatches = [
+		...PROJECT_PALETTE.map((name) => ({ value: name, paint: projectColor(name), label: name.charAt(0).toUpperCase() + name.slice(1) })),
+		{ value: "custom", paint: `conic-gradient(${[0, 60, 120, 180, 240, 300, 359].map((hue) => projectColor(hue)).join(", ")})`, label: "Custom hue" },
+	];
 	const setupValue = $derived(setupScript.trim() ? setupScript : "");
 	const folderRoots = $derived(labelProjectFolders(draft.folders.map(folderPath)));
 	const unsupportedProviders = $derived((instances ?? getAvailableInstances().map(({ id, label, capabilities }) => ({
@@ -94,7 +105,7 @@
 		...saveIssues.filter((issue) => issue.kind !== "permission-denied"),
 	]);
 	const canSave = $derived(
-		!saving && issues.errors.length === 0 && !issues.nameError && (!project || isDirty(draft, original) || setupValue !== (project.setupScript ?? "") || sessionMode !== (project.sessionMode ?? "")),
+		!saving && issues.errors.length === 0 && !issues.nameError && (!project || isDirty(draft, original) || setupValue !== (project.setupScript ?? "") || sessionMode !== (project.sessionMode ?? "") || color !== (project.color ?? "violet")),
 	);
 
 	onMount(() => {
@@ -122,6 +133,12 @@
 		draft = original;
 		setupScript = project?.setupScript ?? "";
 		sessionMode = project?.sessionMode ?? "";
+		// Edit opens on the colour the sidebar paints; Add previews the server's pick.
+		// Untracked: a project list refresh must not reset the colour mid-edit.
+		// Read from a local: reading `color` here would make every swatch click re-run this reset.
+		const initial = project ? (project.color ?? "violet") : untrack(() => leastUsedColor(projects));
+		color = initial;
+		customHue = typeof initial === "number" ? initial : 210;
 		addIssues = [];
 		saveIssues = [];
 		saveError = "";
@@ -169,6 +186,7 @@
 				...(project ? { slug: project.slug } : {}),
 				title: draft.name,
 				folders: draft.folders,
+				color,
 				...(setupValue ? { setupScript: setupValue } : project?.setupScript ? { setupScript: "" } : {}),
 				...(sessionMode ? { sessionMode } : project?.sessionMode ? { sessionMode: null } : {}),
 			});
@@ -288,8 +306,18 @@
 					</section>
 				{/if}
 				<Field label="Project name">
-					<TextInput invalid={Boolean(issues.nameError)} aria-describedby={issues.nameError ? `${uid}-name-error` : undefined} placeholder="Project name" value={draft.name} disabled={saving} oninput={(event) => changed(rename(draft, event.currentTarget.value))} class="max-md:h-[44px] max-md:text-[16px]" />
+					<div class="flex items-center gap-[10px]">
+						<ProjectSquare label={draft.name} accent={projectColor(color)} large />
+						<div class="min-w-0 flex-1"><TextInput invalid={Boolean(issues.nameError)} aria-describedby={issues.nameError ? `${uid}-name-error` : undefined} placeholder="Project name" value={draft.name} disabled={saving} oninput={(event) => changed(rename(draft, event.currentTarget.value))} class="max-md:h-[44px] max-md:text-[16px]" /></div>
+					</div>
 				</Field>
+				<div class="flex flex-col gap-1.5" data-testid="project-colour">
+					<span class="text-sm font-medium text-text">Colour</span>
+					<ColourSwatches label="Project colour" colours={swatches} value={typeof color === "number" ? "custom" : color} disabled={saving} onchange={(next) => { color = PROJECT_PALETTE.find((name) => name === next) ?? customHue; }} />
+					{#if typeof color === "number"}
+						<HueSlider label="Custom hue" value={color} paint={projectColor} disabled={saving} onchange={(hue) => { color = hue; customHue = hue; }} />
+					{/if}
+				</div>
 				{#if isPhone}
 					<Field label="Default session mode" hint="Without a project override, conduit.json takes precedence over the global default.">
 						{@render sessionModeControl()}

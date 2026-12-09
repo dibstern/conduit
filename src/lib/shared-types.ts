@@ -7,6 +7,7 @@ import {
 	LimitRecoverySchema,
 	SessionResumeSchema,
 } from "./contracts/limit-recovery.js";
+import type { ProjectColor } from "./contracts/project-color.js";
 import type { SessionMode } from "./contracts/project-file.js";
 import type { ProjectSetupState } from "./contracts/project-setup.js";
 import type {
@@ -759,6 +760,7 @@ export interface ProjectInfo {
 	folders: readonly [string, ...string[]];
 	setupScript?: string | undefined;
 	sessionMode?: SessionMode | undefined;
+	color?: ProjectColor | undefined;
 	/** Keys are Project Folder paths; absent entries have no Repository Identity. */
 	repositoryIdentities?: Readonly<Record<string, RepositoryIdentity>>;
 	missing?: boolean;

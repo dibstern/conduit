@@ -11,6 +11,7 @@
 	import Modal from "../ui/Modal.svelte";
 	import TextInput from "../ui/TextInput.svelte";
 	import ProjectSquare from "./ProjectSquare.svelte";
+	import { projectAccent } from "./session-list-project.js";
 
 	type SearchRpc = typeof rpc<"ListDaemonSessions">;
 	type SearchResponse = Awaited<ReturnType<SearchRpc>>;
@@ -47,11 +48,6 @@
 
 	function projectName(slug: string): string {
 		return projectState.projects.find((project) => project.slug === slug)?.title || slug;
-	}
-
-	function projectAccent(slug: string): number {
-		const index = projectState.projects.findIndex((project) => project.slug === slug);
-		return (Math.max(index, 0) % 6) + 1;
 	}
 
 	function shelf(result: SearchResult): string {

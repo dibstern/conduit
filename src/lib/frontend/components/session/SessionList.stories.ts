@@ -58,8 +58,13 @@ function resetSessionState() {
 	routerState.path = "/";
 	routerState.search = "";
 	projectState.projects = [
-		{ slug: "conduit", title: "conduit", folders: ["/src/conduit"] },
-		{ slug: "acme", title: "Acme", folders: ["/src/acme"] },
+		{
+			slug: "conduit",
+			title: "conduit",
+			folders: ["/src/conduit"],
+			color: "violet",
+		},
+		{ slug: "acme", title: "Acme", folders: ["/src/acme"], color: "orange" },
 	];
 }
 
@@ -528,7 +533,7 @@ function seedDrafts() {
 	sessionState.now = now;
 	projectState.projects = [
 		...projectState.projects,
-		{ slug: "api", title: "api", folders: ["/src/api"] },
+		{ slug: "api", title: "api", folders: ["/src/api"], color: "teal" },
 	];
 	draftList.rows = [
 		{
@@ -938,6 +943,7 @@ function seedCheckoutScope(projectOnly: boolean) {
 			slug: "conduit",
 			title: "Main checkout",
 			folders: ["/src/conduit"],
+			color: "violet",
 			repositoryIdentities: {
 				"/src/conduit": {
 					key: "github.com/acme/conduit",
@@ -950,6 +956,7 @@ function seedCheckoutScope(projectOnly: boolean) {
 			slug: "conduit-review",
 			title: "Review checkout",
 			folders: ["/src/conduit-review"],
+			color: "orange",
 			repositoryIdentities: {
 				"/src/conduit-review": {
 					key: "github.com/acme/conduit",

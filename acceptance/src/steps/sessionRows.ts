@@ -265,6 +265,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 				{
 					slug: "myapp",
 					title: "Checkout one",
+					color: "violet",
 					folders: ["/myapp"],
 					repositoryIdentities: {
 						"/myapp": {
@@ -277,6 +278,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 				{
 					slug: "checkout-two",
 					title: "Checkout two",
+					color: "orange",
 					folders: ["/workspaces/shared-two"],
 					repositoryIdentities: {
 						"/workspaces/shared-two": {
@@ -289,6 +291,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 				{
 					slug: "solo",
 					title: "Solo checkout",
+					color: "teal",
 					folders: ["/workspaces/solo"],
 					repositoryIdentities: {
 						"/workspaces/solo": {

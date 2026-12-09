@@ -118,6 +118,7 @@ export interface StoredProject {
 	readonly sessionMode?:
 		| import("./contracts/project-file.js").SessionMode
 		| undefined;
+	readonly color?: import("./contracts/project-color.js").ProjectColor;
 	readonly worktreeCleanup?:
 		| import("./contracts/worktree.js").ProjectWorktreeCleanup
 		| undefined;

@@ -679,6 +679,7 @@ for (const viewport of [
 				title: "Default project",
 				folders: ["/workspace/app"],
 				sessionMode: "worktree",
+				color: "violet",
 			});
 			await press(page.getByTestId("session-scope-chip"));
 			const row = page
@@ -707,6 +708,7 @@ for (const viewport of [
 				title: "Default project",
 				folders: ["/workspace/app"],
 				sessionMode: null,
+				color: "violet",
 			});
 		});
 
@@ -745,6 +747,7 @@ for (const viewport of [
 				title: "new-app",
 				folders: ["/workspace/new-app"],
 				sessionMode: "worktree",
+				color: "violet",
 			});
 		});
 	});

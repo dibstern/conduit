@@ -147,6 +147,7 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 				...(project.sessionMode !== undefined && {
 					sessionMode: project.sessionMode,
 				}),
+				...(project.color !== undefined && { color: project.color }),
 				...(project.worktreeCleanup !== undefined && {
 					worktreeCleanup: project.worktreeCleanup,
 				}),

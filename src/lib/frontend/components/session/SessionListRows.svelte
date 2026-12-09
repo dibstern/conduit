@@ -60,7 +60,7 @@
 		menuOpenId: string | undefined;
 		renamingSessionId: string | null;
 		getProjectLabel: (session: SessionInfo) => string | undefined;
-		getProjectAccent: (session: SessionInfo) => number;
+		getProjectAccent: (session: SessionInfo) => string;
 		oncontextmenu: (session: SessionInfo, anchor: HTMLElement, trigger?: "touch") => void;
 		ontoggleselection: (id: string) => void;
 		onrenamestart: (id: string) => void;

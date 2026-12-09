@@ -18,7 +18,7 @@ const meta = {
 		},
 		href: "/draft/draft-preview?project=conduit",
 		projectLabel: "Conduit",
-		projectAccent: 1,
+		projectAccent: "var(--color-project-1)",
 		now,
 		onopen: fn(),
 		ondiscard: fn(),
@@ -38,6 +38,6 @@ export const LongText: Story = {
 				"Investigate how the daemon restores drafts across multiple devices while keeping the composer responsive throughout a long, uninterrupted typing session",
 		},
 		projectLabel: "Conduit feature checkout",
-		projectAccent: 3,
+		projectAccent: "var(--color-project-3)",
 	},
 };
