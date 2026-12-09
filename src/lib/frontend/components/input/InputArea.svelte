@@ -954,7 +954,7 @@
 				onCreated: (sessionId: string) => {
 					createdSessionId = sessionId;
 					composerDraft.created(unsentDraft, sessionId);
-					releaseLaunchProgress?.();
+					releaseLaunchProgress?.(sessionId);
 				},
 			} : sentFromSessionId ? { sessionId: sentFromSessionId } : undefined;
 			if (!destination) return false;

@@ -1169,8 +1169,7 @@
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {
-			"lib.frontend.utils.launch-rail.firstOutput": 5,
-			"lib.frontend.utils.launch-rail.launchRail": 38
+			"lib.frontend.utils.launch-rail.launchRail": 27
 		},
 		"src/lib/frontend/utils/links.ts": {
 			"lib.frontend.utils.links.localLinkTarget": 6

@@ -193,6 +193,11 @@ const startFromOrigin = <
 ) =>
 	Effect.gen(function* () {
 		if (!fromOrigin) return targets;
+		// The base names the fetch on the rail ("Fetching main…").
+		yield* report("fetch", {
+			status: "running",
+			...(targets[0] && { detail: targets[0].branch }),
+		});
 		const failures: string[] = [];
 		// Folders sharing a repository fetch once, so they cannot start apart.
 		const fetched = new Map<string, string>();
@@ -1453,9 +1458,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					let owned: CreatedWorktrees | undefined;
 					let reservedPath: string | undefined;
 					return Effect.gen(function* () {
-						yield* report("fetch", {
-							status: fromOrigin ? "running" : "skipped",
-						});
+						if (!fromOrigin) yield* report("fetch", { status: "skipped" });
 						const discovered = yield* restore(
 							Effect.forEach(folders, (folder) =>
 								Effect.gen(function* () {

@@ -1,5 +1,6 @@
 // A new-worktree launch's Git steps, streamed by draft before the session
-// exists. The draft's pane reads them; nothing here renders.
+// exists and kept under the session once it does, so its launch rail can
+// still show them. Nothing here renders.
 
 import { Effect, Fiber, Stream } from "effect";
 import { SvelteMap } from "svelte/reactivity";
@@ -8,20 +9,25 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 
-/** Each draft's latest launch, kept until that draft launches again. */
+/** Each draft's latest launch, kept until that draft launches again, and each launched session's. */
 export const launchProgress = new SvelteMap<string, LaunchProgress>();
 
-type Watch = { live: boolean; fiber?: Fiber.Fiber<void, never> };
+type Watch = {
+	live: boolean;
+	fiber?: Fiber.Fiber<void, never>;
+	sessionId?: string;
+};
 const watches = new Map<string, Watch>();
 
 /** The final frame rides the control socket and can trail CreateSession's answer. */
 const FINAL_FRAME_GRACE_MS = 5_000;
 
 /** Show a frame unless it is older; true once the launch has finished. */
-const showNewer = (draftId: string, progress: LaunchProgress) => {
+const showNewer = (draftId: string, watch: Watch, progress: LaunchProgress) => {
 	const shown = launchProgress.get(draftId);
 	if (shown && shown.sequence >= progress.sequence) return false;
 	launchProgress.set(draftId, progress);
+	if (watch.sessionId) launchProgress.set(watch.sessionId, progress);
 	return progress.phase !== "running";
 };
 
@@ -37,14 +43,14 @@ const end = (draftId: string, watch: Watch | undefined) => {
 
 /**
  * Follow one launch attempt, named by the launchId sent on CreateSession, from
- * a clean slate until it finishes. Call the returned release once the session
- * exists or CreateSession fails: the watch then ends shortly even if no final
- * frame arrives. A new watch for the same draft replaces the old one.
+ * a clean slate until it finishes. Call the returned release with the session
+ * once it exists, or bare when CreateSession fails: the watch then ends shortly
+ * even if no final frame arrives. A new watch for the same draft replaces the old one.
  */
 export function watchLaunchProgress(
 	draftId: string,
 	launchId: string,
-): () => void {
+): (sessionId?: string) => void {
 	end(draftId, watches.get(draftId));
 	launchProgress.delete(draftId);
 	const watch: Watch = { live: true };
@@ -61,7 +67,7 @@ export function watchLaunchProgress(
 						),
 						(progress) =>
 							Effect.sync(() => {
-								if (watch.live && showNewer(draftId, progress))
+								if (watch.live && showNewer(draftId, watch, progress))
 									end(draftId, watch);
 							}),
 					),
@@ -69,7 +75,11 @@ export function watchLaunchProgress(
 			),
 		);
 	});
-	return () => {
+	return (sessionId) => {
+		// The final frame often lands first, so the session takes what is shown.
+		const shown = launchProgress.get(draftId);
+		if (sessionId) watch.sessionId = sessionId;
+		if (sessionId && shown) launchProgress.set(sessionId, shown);
 		setTimeout(() => end(draftId, watch), FINAL_FRAME_GRACE_MS);
 	};
 }

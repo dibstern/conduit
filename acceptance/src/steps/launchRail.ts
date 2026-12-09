@@ -1,22 +1,29 @@
 import { expect, type Page } from "@playwright/test";
+import { Stream } from "effect";
+import type {
+	LaunchProgress,
+	LaunchStep,
+} from "../../../src/lib/contracts/launch-progress.js";
 import { WorktreeCreationError } from "../../../src/lib/contracts/worktree.js";
 import type { HistoryMessageSchema } from "../../../src/lib/contracts/ws-rpc.js";
+import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { detailRowsOf } from "../../../test/helpers/detail-rows.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { openSessionRoute, requireRpcControl } from "./shared.js";
+import { requireRpcControl } from "./shared.js";
 
 type History = typeof HistoryMessageSchema.Type;
 type Setup = "is running" | "failed" | "is missing" | "succeeded";
 
 const SESSION = "sess-launch";
+const PROMPT = "Fix the flaky sidebar test";
 const BRANCH = "conduit/fix-flaky-sidebar";
 // Anchored to the pinned clock so the live step timers read the same every run.
 const STARTED_AT = PINNED_CLOCK_MS - 14_000;
 const READY_AT = PINNED_CLOCK_MS - 11_700;
 const SETUP_AT = PINNED_CLOCK_MS - 11_600;
 const SETUP_END = PINNED_CLOCK_MS - 3_200;
-const REPLY_AT = PINNED_CLOCK_MS - 1_000;
+const HANDOFF_AT = PINNED_CLOCK_MS - 1_000;
 const SETUP_OUTPUT = [
 	"$ pnpm install --frozen-lockfile",
 	"Lockfile is up to date, resolution step is skipped",
@@ -50,53 +57,65 @@ const setupMessage = (setup: Exclude<Setup, "is missing">): History => {
 	};
 };
 
-/** A session the server launched in a new worktree, opened at its transcript. */
-async function openLaunchedSession(page: Page, setup: Setup) {
-	const answered = setup === "succeeded";
-	const rpc = requireRpcControl(page);
-	rpc.upsertShellRow({
-		id: SESSION,
-		accountId: "claude",
-		title: "Fix the flaky sidebar test",
-		status: answered ? "idle" : "busy",
-		updatedAt: PINNED_CLOCK_MS,
-		git: { branch: BRANCH, worktree: "fix-flaky-sidebar" },
-		launch: { startedAt: STARTED_AT, readyAt: READY_AT, branch: BRANCH },
+/** The server's launch frames: the latest one, held open as the live subscription is. */
+function streamLaunch(
+	page: Page,
+	phase: LaunchProgress["phase"],
+	steps: readonly LaunchStep[],
+) {
+	requireRpcControl(page).setStubs({
+		SubscribeLaunchProgress: ({ launchId }) =>
+			Stream.concat(
+				Stream.make({ launchId, phase, steps, sequence: 1 }),
+				Stream.never,
+			),
 	});
-	const messages: History[] = [
-		...(setup === "is missing" ? [] : [setupMessage(setup)]),
+}
+
+/** A launch that made its worktree, whose session opens with the setup script in the given state. */
+function launchWorktree(page: Page, setup: Setup) {
+	streamLaunch(page, "done", [
+		{ id: "fetch", status: "skipped" },
 		{
-			id: "msg-launch-user",
-			role: "user",
-			time: { created: READY_AT },
-			parts: [
-				{
-					id: "part-launch-user",
-					type: "text",
-					text: "Fix the flaky sidebar test",
-				},
-			],
+			id: "branch",
+			status: "done",
+			detail: BRANCH,
+			startedAt: STARTED_AT + 100,
+			endedAt: STARTED_AT + 300,
 		},
-		...(answered
-			? [
-					{
-						id: "msg-launch-reply",
-						role: "assistant" as const,
-						time: { created: REPLY_AT, completed: REPLY_AT + 500 },
-						parts: [
-							{
-								id: "part-launch-reply",
-								type: "text",
-								text: "The sidebar test waits on a timer the pinned clock never fires.",
-								time: { start: REPLY_AT, end: REPLY_AT + 500 },
-							},
-						],
-					},
-				]
-			: []),
-	];
-	rpc.setDetailRows(SESSION, messages.flatMap(detailRowsOf));
-	await openSessionRoute(page, SESSION);
+		{
+			id: "checkout",
+			status: "done",
+			percent: 100,
+			startedAt: STARTED_AT + 300,
+			endedAt: READY_AT - 100,
+		},
+		{ id: "submodules", status: "skipped", detail: "none" },
+	]);
+	const rpc = requireRpcControl(page);
+	rpc.setStubs({
+		CreateSession: async (payload) => {
+			rpc.upsertShellRow({
+				id: SESSION,
+				accountId:
+					typeof payload["instanceId"] === "string"
+						? payload["instanceId"]
+						: null,
+				title: PROMPT,
+				status: setup === "failed" ? "idle" : "busy",
+				activity: rowActivity(setup !== "failed"),
+				projectSlug: "myapp",
+				updatedAt: PINNED_CLOCK_MS,
+				git: { branch: BRANCH, worktree: "fix-flaky-sidebar" },
+				launch: { startedAt: STARTED_AT, readyAt: READY_AT, branch: BRANCH },
+			});
+			rpc.setDetailRows(
+				SESSION,
+				setup === "is missing" ? [] : detailRowsOf(setupMessage(setup)),
+			);
+			return { projectSlug: "myapp", sessionId: SESSION };
+		},
+	});
 }
 
 const summary = (page: Page) => page.getByTestId("launch-rail-summary");
@@ -104,16 +123,67 @@ const squash = (text: string) => text.replace(/\s+/g, "");
 
 export const launchRailHandlers: StepHandler[] = [
 	{
-		name: "open a session mid-launch",
-		match:
-			/^I open a new-worktree session whose setup script (is running|failed|is missing)$/,
-		run: ({ world, match }) =>
-			openLaunchedSession(world.page, match[1] as Setup),
+		name: "stream a checkout in progress",
+		match: /^the launch is checking out files at (\d+) percent$/,
+		run: ({ world, match }) => {
+			streamLaunch(world.page, "running", [
+				{ id: "fetch", status: "skipped" },
+				{
+					id: "branch",
+					status: "done",
+					detail: BRANCH,
+					startedAt: PINNED_CLOCK_MS,
+					endedAt: PINNED_CLOCK_MS,
+				},
+				{
+					id: "checkout",
+					status: "running",
+					percent: Number(match[1]),
+					startedAt: PINNED_CLOCK_MS,
+				},
+				{ id: "submodules", status: "pending" },
+			]);
+		},
 	},
 	{
-		name: "open an answered launch",
-		match: /^I open a new-worktree session the agent has answered$/,
-		run: ({ world }) => openLaunchedSession(world.page, "succeeded"),
+		name: "make the worktree and run its setup",
+		match:
+			/^the launched worktree's setup script (is running|failed|is missing|succeeded)$/,
+		run: ({ world, match }) => launchWorktree(world.page, match[1] as Setup),
+	},
+	{
+		name: "hand the launch to the agent",
+		match: /^the server hands the launch to the agent$/,
+		run: async ({ world }) => {
+			const rpc = requireRpcControl(world.page);
+			const request = await rpc.waitForRequest(
+				(candidate) =>
+					candidate.tag === "input.submit" &&
+					candidate.payload["text"] === PROMPT,
+			);
+			// The server places the launching message as the agent takes it; its inputId replaces the browser's copy.
+			rpc.setDetailRows(SESSION, [
+				...detailRowsOf(setupMessage("succeeded")),
+				...detailRowsOf({
+					id: "msg-launch-user",
+					role: "user",
+					inputId: String(request.payload["inputId"]),
+					time: { created: HANDOFF_AT },
+					parts: [{ id: "part-launch-user", type: "text", text: PROMPT }],
+				}),
+			]);
+		},
+	},
+	{
+		name: "assert the rail's line",
+		match: /^the launch rail says "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			await expect(
+				world.page.locator(
+					'[data-testid="launch-rail-line"] .shimmer, [data-testid="launch-rail-error"]',
+				),
+			).toHaveText(match[1] ?? "");
+		},
 	},
 	{
 		name: "assert the rail's steps",
@@ -127,12 +197,25 @@ export const launchRailHandlers: StepHandler[] = [
 							steps
 								.map(
 									(step) =>
-										`${step.querySelector(".title")?.textContent?.trim()}: ${step.getAttribute("data-status")}`,
+										`${step.children[1]?.textContent?.trim()}: ${step.getAttribute("data-status")}`,
 								)
 								.join(" · "),
 						),
 				)
 				.toBe(match[1]);
+		},
+	},
+	{
+		name: "assert a step's detail",
+		match: /^the launch step "([^"]+)" says "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			await expect(
+				world.page
+					.getByTestId("launch-step")
+					.filter({ hasText: match[1] ?? "" })
+					.locator(":scope > span")
+					.nth(2),
+			).toHaveText(match[2] ?? "");
 		},
 	},
 	{
@@ -165,14 +248,40 @@ export const launchRailHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "open the folded rail",
+		name: "open the rail's steps",
 		match: /^I open the launch rail's steps$/,
 		run: async ({ world }) => {
-			await summary(world.page).click();
-			await expect(summary(world.page)).toHaveAttribute(
-				"aria-expanded",
-				"true",
-			);
+			const opener = world.page
+				.getByTestId("launch-rail-toggle")
+				.or(summary(world.page));
+			await opener.click();
+			await expect(opener).toHaveAttribute("aria-expanded", "true");
+			// Park the pointer so the shot shows no hover fill.
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "enable reduced motion for the rail",
+		match: /^reduced motion is enabled for the launch rail$/,
+		run: async ({ world }) => {
+			await world.page.emulateMedia({ reducedMotion: "reduce" });
+		},
+	},
+	{
+		name: "assert the rail has no running animation",
+		match: /^the launch rail has no running animation$/,
+		run: async ({ world }) => {
+			expect(
+				await world.page
+					.getByTestId("launch-rail")
+					.evaluate(
+						(element) =>
+							element
+								.getAnimations({ subtree: true })
+								.filter((animation) => animation.playState === "running")
+								.length,
+					),
+			).toBe(0);
 		},
 	},
 	{
@@ -188,17 +297,6 @@ export const launchRailHandlers: StepHandler[] = [
 					});
 				},
 			});
-		},
-	},
-	{
-		name: "assert the failed step's error",
-		match: /^the launch rail's failed step says "([^"]+)"$/,
-		run: async ({ world, match }) => {
-			await expect(
-				world.page.locator(
-					'[data-testid="launch-step"][data-status="failed"] .caption',
-				),
-			).toHaveText(match[1] ?? "");
 		},
 	},
 	{

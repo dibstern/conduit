@@ -1,44 +1,76 @@
-Feature: A new-worktree launch shows its steps in the transcript
+Feature: A new-worktree launch shows its steps in the agent's reply slot
 
 Scenario Outline: The rail starts at the click, before the session exists
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the next draft resolves to worktree from the project file
   And session creation takes 15000 ms
+  And the launch is checking out files at 62 percent
   When I open a new draft in the default project
   And I type Fix the flaky sidebar test into the composer
   And I send the composer message
-  Then the launch rail reads "Create worktree: running · Run setup script: pending · Start OpenCode: pending"
-  And the messages region visually matches launch-rail-creating-<viewport> at 98 percent
+  Then the launch rail says "Checking out files · 62%"
+  And the messages region visually matches launch-rail-checkout-<viewport> at 98 percent
+  When I open the launch rail's steps
+  Then the launch rail reads "Fetch base branch: skipped · Create branch: done · Check out files: running · Init submodules: pending · Run setup script: pending · Start OpenCode: pending"
+  And the launch step "Fetch base branch" says "Skipped"
+  And the launch step "Check out files" says "62%"
+  And the messages region visually matches launch-rail-checkout-open-<viewport> at 98 percent
 
 Examples:
   | viewport |
   | desktop  |
   | phone    |
 
+Scenario: The rail's line stays still under reduced motion
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And reduced motion is enabled for the launch rail
+  And the next draft resolves to worktree from the project file
+  And session creation takes 15000 ms
+  And the launch is checking out files at 62 percent
+  When I open a new draft in the default project
+  And I type Fix the flaky sidebar test into the composer
+  And I send the composer message
+  Then the launch rail says "Checking out files · 62%"
+  And the launch rail has no running animation
+
 Scenario Outline: The rail follows the setup script once the worktree is ready
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  When I open a new-worktree session whose setup script <setup>
-  Then the launch rail reads "<rail>"
+  And the next draft resolves to worktree from the project file
+  And the launched worktree's setup script <setup>
+  When I open a new draft in the default project
+  And I type Fix the flaky sidebar test into the composer
+  And I send the composer message
+  Then the launch rail says "<line>"
   And the launch rail shows <lines> lines of setup output
   And the messages region visually matches launch-rail-<baseline> at 98 percent
 
 Examples:
-  | viewport | setup       | rail                                                                         | lines | baseline              |
-  | desktop  | is running  | Create worktree: done · Run setup script: running · Start Claude: pending   | 4     | setup-running-desktop |
-  | phone    | is running  | Create worktree: done · Run setup script: running · Start Claude: pending   | 4     | setup-running-phone   |
-  | desktop  | failed      | Create worktree: done · Run setup script: failed · Start Claude: running    | 6     | setup-failed-desktop  |
-  | desktop  | is missing  | Create worktree: done · Run setup script: none · Start Claude: running      | 0     | no-setup-desktop      |
+  | viewport | setup      | line                                           | lines | baseline              |
+  | desktop  | is running | Running setup script…                          | 4     | setup-running-desktop |
+  | phone    | is running | Running setup script…                          | 4     | setup-running-phone   |
+  | desktop  | failed     | The setup script failed, so I haven't started. | 6     | setup-failed-desktop  |
+  | desktop  | is missing | Starting OpenCode…                             | 0     | no-setup-desktop      |
 
-Scenario Outline: The first reply folds the rail into one row that reopens
+Scenario Outline: Starting the agent ends at the handoff, and the turn opening takes over
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  When I open a new-worktree session the agent has answered
+  And the next draft resolves to worktree from the project file
+  And the launched worktree's setup script succeeded
+  When I open a new draft in the default project
+  And I type Fix the flaky sidebar test into the composer
+  And I send the composer message
+  Then the launch rail says "Starting OpenCode…"
+  When the server hands the launch to the agent
   Then the launch rail is folded to "Worktree ready" with "conduit/fix-flaky-sidebar · 13.0s"
+  And the turn opening reads Sending… without a card or timer
   And the messages region visually matches launch-rail-done-<viewport> at 98 percent
   When I open the launch rail's steps
-  Then the launch rail reads "Create worktree: done · Run setup script: done · Start Claude: done"
+  Then the launch rail reads "Fetch base branch: skipped · Create branch: done · Check out files: done · Init submodules: skipped · Run setup script: done · Start OpenCode: done"
+  And the launch step "Init submodules" says "Skipped · none"
+  And the launch step "Run setup script" says "Exited 0"
   And the messages region visually matches launch-rail-done-open-<viewport> at 98 percent
 
 Examples:
@@ -54,8 +86,7 @@ Scenario Outline: A worktree Git cannot create leaves a failed rail until the dr
   When I open a new draft in the default project
   And I type Fix the flaky sidebar test into the composer
   And I send the composer message
-  Then the launch rail reads "Create worktree: failed · Run setup script: pending · Start OpenCode: pending"
-  And the launch rail's failed step says "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
+  Then the launch rail says "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
   And the composer holds Fix the flaky sidebar test
   And the messages region visually matches launch-rail-worktree-failed-<viewport> at 98 percent
   When I type Fix the flaky sidebar test again into the composer

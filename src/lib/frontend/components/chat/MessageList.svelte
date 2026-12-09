@@ -56,6 +56,9 @@
 	import TurnOpening from "./TurnOpening.svelte";
 	import LaunchRail from "./LaunchRail.svelte";
 	import { launchRail } from "../../utils/launch-rail.js";
+	import { launchProgress } from "../../stores/launch-progress.svelte.js";
+	import { projectState } from "../../stores/project-state.svelte.js";
+	import { getCurrentRoute } from "../../stores/router.svelte.js";
 	import { insertComposerReference } from "../input/composer-reference.svelte.js";
 	import TurnEconomics from "./TurnEconomics.svelte";
 	import SystemMessage from "./SystemMessage.svelte";
@@ -312,8 +315,8 @@
 	// Sends show from the click until the server places them. A draft's first
 	// send starts the pane, so it is not empty and never skeletons over it.
 	const localSends = $derived(primary && view.window.kind === "latest" ? localSendsIn(sessionState.currentId) : []);
-	// A new-worktree launch shows its steps under the first message until the agent
-	// answers. That needs the session's start loaded, so its first turn is the launch.
+	// A new-worktree launch shows its steps under the first message until the server
+	// hands it to the agent. That needs the session's start loaded, so its first turn is the launch.
 	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore ? activeSession?.launch : undefined);
 	const launchSend = $derived(localSends.find((send) => send.worktreeLaunch));
 	// A draft whose worktree could not be made keeps its rail, failed, until the next edit or send.
@@ -326,18 +329,28 @@
 	);
 	const turns = $derived(projectTurns(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages, windowProcessing));
 	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
+	// The agent the launch hands to; a draft has no session to name it yet.
+	const launchDriver = $derived(getInstanceById(launchSend?.worktreeLaunch?.accountId ?? failedLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver);
 	const launchState = $derived.by(() => {
 		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt ?? failedLaunch?.startedAt;
 		if (startedAt === undefined || (!launchTurn && !launchSend && !failedLaunch)) return undefined;
-		const driver = getInstanceById(launchSend?.worktreeLaunch?.accountId ?? failedLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver;
+		// A launch's Git frames sit under its draft, then its session too.
+		const route = getCurrentRoute();
+		const launchKey = sessionState.currentId ?? (route.page === "chat" ? route.draftId : undefined);
+		const script = setupNotice?.setup?.source === "daemon"
+			? projectState.projects.find((project) => project.slug === activeSession?.projectSlug)?.setupScript?.trim().split("\n")[0]
+			: undefined;
 		return launchRail({
 			startedAt,
 			readyAt: launch?.readyAt,
 			branch: activeSession?.git?.branch ?? launch?.branch,
-			agent: driver === "opencode" ? "OpenCode" : "Claude",
+			agent: launchDriver === "opencode" ? "OpenCode" : "Claude",
+			progress: launchKey ? launchProgress.get(launchKey) : undefined,
 			setup: setupNotice,
-			turn: launchTurn,
-			failed: failedLaunch ? { at: failedLaunch.endedAt, error: failedLaunch.error } : undefined,
+			script: script || undefined,
+			// The server places the launching message as it hands the turn to the agent.
+			handoffAt: launchTurn?.user?.createdAt,
+			failed: failedLaunch,
 		});
 	});
 	// Where the conversation branched, by the message each fork starts at (82tn.51); refetched when
@@ -610,7 +623,6 @@
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
-		{@const launching = launchState !== undefined && turn.id === launchTurn?.id}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
 		{#if turn.user}
 			<div class="msg-container">
@@ -623,8 +635,8 @@
 				</div>
 			{/if}
 		{/if}
-		{#if launching && launchState}
-			<LaunchRail rail={launchState} />
+		{#if launchState && turn.id === launchTurn?.id}
+			<LaunchRail rail={launchState} providerId={launchDriver} />
 		{/if}
 		{#if goal && turn.id === goalNoticeTurnId}
 			{@render goalNotice()}
@@ -632,7 +644,7 @@
 		{#each turn.preface as part (part.uuid)}
 			<TurnOpening {part} />
 		{/each}
-		{#if turn.opening && !(launching && !launchState?.done)}
+		{#if turn.opening}
 			<TurnOpening opening={turn.opening} {providerId} />
 		{/if}
 		{#if hasActivity}
@@ -771,11 +783,11 @@
 			<UserMessage message={send.message} />
 		</div>
 		{#if send === launchSend && launchState}
-			<LaunchRail rail={launchState} />
+			<LaunchRail rail={launchState} providerId={launchDriver} />
 		{/if}
 	{/each}
 	{#if failedLaunch && launchState}
-		<LaunchRail rail={launchState} />
+		<LaunchRail rail={launchState} providerId={launchDriver} />
 	{/if}
 	{#if !launchState && (localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0))}
 		<TurnOpening opening="sending" {providerId} />
