@@ -26,7 +26,7 @@ const isCompactPose = (pose: Pose): boolean =>
 const initiallyCompact =
 	typeof matchMedia === "function" && matchMedia(COMPACT_QUERY).matches;
 
-export type RightPaneView = "files" | "diff" | "servers" | "closed";
+export type RightPaneView = "files" | "diff" | "servers" | "browser" | "closed";
 
 type RightPaneMemory = { view: RightPaneView; width: number | null };
 let rightPaneMemory: Map<string, RightPaneMemory> | undefined;
@@ -42,6 +42,7 @@ function storedPaneView(
 		view === "files" ||
 		view === "diff" ||
 		view === "servers" ||
+		view === "browser" ||
 		view === "closed"
 	)
 		return view;

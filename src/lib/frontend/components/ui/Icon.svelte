@@ -124,6 +124,11 @@
     Keyboard,
     KeyboardOff,
     ScanEye,
+    Compass,
+    Hand,
+    RotateCw,
+    MonitorSmartphone,
+    MousePointer2,
   } from '@lucide/svelte';
   import ClaudeMark from './marks/ClaudeMark.svelte';
   import OpenCodeMark from './marks/OpenCodeMark.svelte';
@@ -271,6 +276,11 @@
     'opencode': OpenCodeMark,
     'cursor': CursorMark,
     'codex': CodexMark,
+    'compass': Compass,
+    'hand': Hand,
+    'rotate-cw': RotateCw,
+    'monitor-smartphone': MonitorSmartphone,
+    'mouse-pointer-2': MousePointer2,
   };
 
   let {

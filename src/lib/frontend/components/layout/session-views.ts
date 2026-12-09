@@ -1,4 +1,5 @@
 import { type Component, tick } from "svelte";
+import { sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
 import { findSession, sessionState } from "../../stores/session.svelte.js";
 import {
 	type RightPaneView,
@@ -9,7 +10,7 @@ import { closePanel, terminalState } from "../../stores/terminal.svelte.js";
 import { toggleTerminal } from "./chrome-actions.js";
 
 export type SessionView = {
-	id: "chat" | "terminal" | "diff" | "files" | "servers";
+	id: "chat" | "terminal" | "diff" | "files" | "servers" | "browser";
 	label: string;
 	/** The rail tooltip, when it says more than the label. */
 	title?: () => string;
@@ -103,6 +104,19 @@ export const sessionViews: readonly SessionView[] = [
 			sessionViewState.rightPaneView === "servers" &&
 			(!sessionViewState.compact || !terminalState.panelOpen),
 		select: () => selectPane("servers"),
+	},
+	{
+		id: "browser",
+		label: "Browser",
+		icon: "compass",
+		shortcut: 6,
+		// The phone's Browser is the mini-player, not a pane.
+		hidden: () =>
+			sessionViewState.compact ||
+			sessionBrowserTabs(sessionState.currentId).length === 0,
+		loadPane: () => import("../browser/BrowserView.svelte"),
+		isOn: () => sessionViewState.rightPaneView === "browser",
+		select: () => selectPane("browser"),
 	},
 ];
 

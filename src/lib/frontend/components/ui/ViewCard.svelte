@@ -6,7 +6,7 @@
 		value: string;
 		label: string;
 		icon: string;
-		preview: "chat" | "terminal" | "diff" | "files" | "servers";
+		preview: "chat" | "terminal" | "diff" | "files" | "servers" | "browser";
 		badge?: number | undefined;
 		/** What the corner count counts, read after it. */
 		badgeLabel?: string | undefined;
@@ -43,6 +43,9 @@
 				{:else if preview === "servers"}
 					<span class="text-success">●</span> vite :5173<br />
 					<span class="text-success">●</span> next :3000
+				{:else if preview === "browser"}
+					<span class="text-text-dimmer">localhost:5173</span><br />
+					<i class="mt-[4px] block h-[22px] rounded-[3px] bg-text-dimmer opacity-35"></i>
 				{:else}
 					▾ stores<br />&nbsp;unread.ts <span class="text-status-pinned">M</span><br />
 					▾ test<br />&nbsp;unread.test.ts <span class="text-success">A</span>

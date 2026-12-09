@@ -5,6 +5,7 @@
 	import { activeSessionView, sessionViews } from "./session-views.js";
 	import Button from "../ui/Button.svelte";
 	import Tabs from "../ui/Tabs.svelte";
+	import BrowserTabStrip from "../browser/BrowserTabStrip.svelte";
 
 	let { children }: { children: Snippet } = $props();
 	const CHAT_MIN_WIDTH = 360;
@@ -115,12 +116,15 @@
 		<div id="right-pane" data-testid="side-pane-files" aria-label={`${label} pane`} class="flex min-h-0 min-w-0 flex-col bg-bg-surface" class:fixed={sessionViewState.compact} class:inset-0={sessionViewState.compact} class:z-50={sessionViewState.compact} class:relative={!sessionViewState.compact} style:flex={expanded ? "1 1 0%" : "0 0 auto"} style:width={sessionViewState.compact || expanded ? undefined : `${width}px`} style:padding-top={sessionViewState.compact ? "max(env(safe-area-inset-top, 0px), var(--phone-chrome-clearance, 0px))" : undefined} style:padding-bottom={sessionViewState.compact ? "env(safe-area-inset-bottom, 0px)" : undefined}>
 			<div class="flex min-h-[44px] md:min-h-9 shrink-0 items-center gap-1 border-b border-border-subtle px-2">
 				<div id="files-pane-title" class="shrink-0">
-					{#if view === "servers"}
-						<h2 class="m-0 px-1 text-sm font-medium text-text">Servers</h2>
+					{#if view === "servers" || view === "browser"}
+						<h2 class="m-0 px-1 text-sm font-medium text-text">{label}</h2>
 					{:else}
 						<Tabs value={view} options={[{ value: "files", label: "Files" }, { value: "diff", label: "Diff" }]} label="Right pane" variant="pill" onValueChange={setRightPaneView} />
 					{/if}
 				</div>
+				{#if view === "browser"}
+					<BrowserTabStrip />
+				{/if}
 				{#if preview}
 					<span class="min-w-0 truncate rounded-full border border-border-subtle bg-bg-alt px-2 py-0.5 font-mono text-xs text-text-muted" dir="rtl" title={sessionViewState.filePreview?.path}>{sessionViewState.filePreview?.path}</span>
 				{/if}
