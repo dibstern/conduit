@@ -2702,7 +2702,7 @@ function control(
 				world.confirm?.step !== "end_session" ||
 				world.confirm.commandId !== command.commandId
 			)
-				return rejected("no held close for this command (8.4)");
+				return noop();
 			world.confirm = undefined;
 			return changed;
 		}

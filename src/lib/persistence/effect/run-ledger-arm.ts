@@ -567,22 +567,19 @@ const commandFor = (
 					},
 				};
 			// Gap: 8.4 (2870-2899) gives the gate no cancel; a withdrawn send or delete drops its held close.
+			// The gate decides whether it holds this close; the outbox's held status only mirrors it.
 			case "input.cancelled":
-			case "escalation.dismissed": {
-				const commandId =
-					event.type === "input.cancelled"
-						? `inbox-close:${event.data.inputId}`
-						: event.data.commandId;
-				const [held] = yield* sql<{ command_id: string }>`
-					SELECT command_id FROM provider_command_outbox
-					WHERE command_id = ${commandId} AND status = 'held'`;
-				return held
-					? {
-							verb: "control",
-							control: { kind: "dismiss_escalation", commandId },
-						}
-					: undefined;
-			}
+			case "escalation.dismissed":
+				return {
+					verb: "control",
+					control: {
+						kind: "dismiss_escalation",
+						commandId:
+							event.type === "input.cancelled"
+								? `inbox-close:${event.data.inputId}`
+								: event.data.commandId,
+					},
+				};
 			case "native_command.requested": {
 				const commandId = event.metadata.commandId;
 				if (commandId === undefined) return undefined;

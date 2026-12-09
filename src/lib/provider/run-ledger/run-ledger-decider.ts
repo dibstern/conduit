@@ -3095,7 +3095,7 @@ function control(
 				book.confirm?.step !== "end_session" ||
 				book.confirm.commandId !== command.commandId
 			)
-				return rejected("no held close for this command (8.4)");
+				return noop();
 			book.confirm = undefined;
 			return changed;
 		}
