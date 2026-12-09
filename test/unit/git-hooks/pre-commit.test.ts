@@ -254,8 +254,11 @@ describe("Beads pre-push hook", () => {
 	const refs =
 		"refs/heads/work 1111111111111111111111111111111111111111 refs/heads/main 2222222222222222222222222222222222222222\n";
 
-	/** Runs the tracked pre-push hook with stubbed check:ub gate and Beads. */
-	function push(gateExit: number) {
+	/**
+	 * Runs the tracked pre-push hook with stubbed Beads and a stubbed check:ub
+	 * driver exiting gateExit, or no driver at all when gateExit is undefined.
+	 */
+	function push(gateExit?: number) {
 		const sandbox = mkdtempSync(join(tmpdir(), "conduit-pre-push-"));
 		const bin = join(sandbox, "bin");
 		const log = join(sandbox, "hook.log");
@@ -263,13 +266,14 @@ describe("Beads pre-push hook", () => {
 			makeStubBin(bin);
 			mkdirSync(join(sandbox, "scripts"));
 			writeFileSync(log, "");
-			writeFileSync(
-				join(sandbox, "scripts/check-ub-push.mjs"),
-				`import { appendFileSync, readFileSync } from "node:fs";
+			if (gateExit !== undefined)
+				writeFileSync(
+					join(sandbox, "scripts/check-ub-push.mjs"),
+					`import { appendFileSync, readFileSync } from "node:fs";
 appendFileSync(process.env.HOOK_LOG, "check-ub " + readFileSync(0, "utf8"));
 process.exit(${gateExit});
 `,
-			);
+				);
 			writeExecutable(
 				join(bin, "bd"),
 				`#!/usr/bin/env sh
@@ -295,6 +299,13 @@ cat >> "$HOOK_LOG"
 
 	it("stops before Beads when check:ub fails", () => {
 		expect(push(1)).toEqual({ status: 1, log: `check-ub ${refs}` });
+	});
+
+	it("skips check:ub in a checkout from before its driver existed", () => {
+		expect(push()).toEqual({
+			status: 0,
+			log: `bd hooks run pre-push\n${refs}`,
+		});
 	});
 
 	it("hands Beads git's refs after check:ub passes", () => {

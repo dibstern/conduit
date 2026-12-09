@@ -44,8 +44,10 @@ fi
 const CHECK_UB_GATE = `# --- BEGIN CONDUIT CHECK:UB GATE ---
 # A push to main must pass check:ub, scored in a clean worktree of the pushed
 # commit (scripts/check-ub-push.mjs). Git's refs arrive on stdin; Beads reads
-# them too, so they are replayed to it from a file.
-if [ "$CHECK_UB" != "0" ]; then
+# them too, so they are replayed to it from a file. Every worktree shares this
+# hook, so a checkout from before the driver existed skips it: a push to main
+# has to be rebased onto main first, which brings the driver.
+if [ "$CHECK_UB" != "0" ] && [ -f scripts/check-ub-push.mjs ]; then
   if command -v mise >/dev/null 2>&1; then
     eval "$(mise env -s bash)"
   fi
