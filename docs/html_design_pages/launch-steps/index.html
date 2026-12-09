@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>New-session launch steps: 10 designs</title>
+<title>New-session launch steps: 20 designs</title>
 <script>document.documentElement.dataset.designTheme=localStorage.getItem('tsp-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
 <style>/* tsp chrome. Styles the page around designs only; designs render in their own iframes.
    The chrome is always light: the theme toggle switches the designs (data-design-theme), never the page. */
@@ -72,7 +72,7 @@ html:not([data-design-theme=dark]) [data-theme-only=dark],html[data-design-theme
 @media (prefers-reduced-motion:reduce){.tsp-chev{transition:none}}
 </style></head>
 <body>
-<header class="tsp-bar"><div class="tsp-titles"><a class="tsp-home" href="/tsp/" hidden>tsp</a><h1>New-session launch steps: 10 designs</h1></div>
+<header class="tsp-bar"><div class="tsp-titles"><a class="tsp-home" href="/tsp/" hidden>tsp</a><h1>New-session launch steps: 20 designs</h1></div>
 <div class="tsp-actions"><button class="tsp-btn" type="button" data-tsp="toggle-all" hidden>Collapse all</button>
 <button class="tsp-btn tsp-theme" type="button" aria-label="Switch the designs between light and dark">
 <svg class="tsp-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -81,7 +81,7 @@ html:not([data-design-theme=dark]) [data-theme-only=dark],html[data-design-theme
 <main class="tsp-main">
 
 
-<p><strong>TL;DR.</strong> t3code puts a live checklist (<em>fetch → check out files → submodules → setup script → start agent</em>) right under your first message, then folds it into one "Worktree ready · 12s" row once the agent starts. Conduit shows a generic working state until Git finishes, then a separate "Setup script running" notice. Below: how t3code does it, what conduit does now, and 10 designs. Every design runs the same fake launch: use <strong>Live / Done / Failed</strong> at the top right of each card.</p>
+<p><strong>TL;DR.</strong> t3code puts a live checklist (<em>fetch → check out files → submodules → setup script → start agent</em>) right under your first message, then folds it into one "Worktree ready · 12s" row once the agent starts. Conduit shows a generic working state until Git finishes, then a separate "Setup script running" notice. Below: how t3code does it, what conduit does now, 10 straight designs and 10 playful ones. Every design runs the same fake launch: use <strong>Live / Done / Failed</strong> at the top right of each card.</p>
 
 <details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>What t3code shows, and how</h2></summary><div class="tsp-section-body">
 <h3>What you see</h3>
@@ -137,6 +137,33 @@ html:not([data-design-theme=dark]) [data-theme-only=dark],html[data-design-theme
 </div>
 </div></details>
 
+<details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>10 more, with more play</h2><span class="tsp-count">10</span></summary><div class="tsp-section-body">
+<p>Same fake launch, same <strong>Live / Done / Failed</strong> switch. The celebrations play in <strong>Live</strong> right as the launch finishes. <strong>Done</strong> jumps straight to the settled state, which is what you'd see after a reload. The real thing should respect reduced motion: keep the words and the end states, drop the bounce.</p>
+<div class="tsp-grid" style="--tsp-min:380px">
+
+<article class="tsp-card" id="d-11"><header class="tsp-card-head"><span class="tsp-n">11</span><h3>Sprout</h3><a class="tsp-open" href="_frame-11.html" target="_blank" aria-label="Open Sprout alone">↗</a></header><p class="tsp-why">Your branch, literally. Leaves unfurl as files land, it blooms when Claude arrives, and it wilts if setup fails.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-11.html" title="Sprout" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-12"><header class="tsp-card-head"><span class="tsp-n">12</span><h3>Little train</h3><a class="tsp-open" href="_frame-12.html" target="_blank" aria-label="Open Little train alone">↗</a></header><p class="tsp-why">Four stations, one tiny train. You can read it from across the room, and a delay looks like a delay.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-12.html" title="Little train" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-13"><header class="tsp-card-head"><span class="tsp-n">13</span><h3>Springy checklist</h3><a class="tsp-open" href="_frame-13.html" target="_blank" aria-label="Open Springy checklist alone">↗</a></header><p class="tsp-why">The plain checklist, with springy ticks and a confetti pop when everything&#x27;s done.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-13.html" title="Springy checklist" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-14"><header class="tsp-card-head"><span class="tsp-n">14</span><h3>Claude Code verbs</h3><a class="tsp-open" href="_frame-14.html" target="_blank" aria-label="Open Claude Code verbs alone">↗</a></header><p class="tsp-why">Claude Code&#x27;s spinner voice: a twinkling glyph and silly verbs, one line, no new block.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-14.html" title="Claude Code verbs" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-15"><header class="tsp-card-head"><span class="tsp-n">15</span><h3>Moving in</h3><a class="tsp-open" href="_frame-15.html" target="_blank" aria-label="Open Moving in alone">↗</a></header><p class="tsp-why">Files tumble into the folder while an odometer rolls the count up.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-15.html" title="Moving in" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-16"><header class="tsp-card-head"><span class="tsp-n">16</span><h3>Mission control</h3><a class="tsp-open" href="_frame-16.html" target="_blank" aria-label="Open Mission control alone">↗</a></header><p class="tsp-why">A go/no-go poll with a countdown. Claude starting is the liftoff.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-16.html" title="Mission control" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-17"><header class="tsp-card-head"><span class="tsp-n">17</span><h3>Departures board</h3><a class="tsp-open" href="_frame-17.html" target="_blank" aria-label="Open Departures board alone">↗</a></header><p class="tsp-why">Split-flap rows flip as each step boards and departs. Nostalgic, and the status words do the work.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-17.html" title="Departures board" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-18"><header class="tsp-card-head"><span class="tsp-n">18</span><h3>Claude with eyes</h3><a class="tsp-open" href="_frame-18.html" target="_blank" aria-label="Open Claude with eyes alone">↗</a></header><p class="tsp-why">Claude&#x27;s avatar watches the steps, blinks, sweats through pnpm install, and grins when ready.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-18.html" title="Claude with eyes" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-19"><header class="tsp-card-head"><span class="tsp-n">19</span><h3>Building a house</h3><a class="tsp-open" href="_frame-19.html" target="_blank" aria-label="Open Building a house alone">↗</a></header><p class="tsp-why">Lot, bricks, roof, lights on. Each step adds something you can see.</p><div class="tsp-stage" data-width="760" data-height="620"><iframe class="tsp-frame" src="_frame-19.html" title="Building a house" loading="lazy"></iframe></div></article>
+
+<article class="tsp-card" id="d-20"><header class="tsp-card-head"><span class="tsp-n">20</span><h3>Receipt</h3><a class="tsp-open" href="_frame-20.html" target="_blank" aria-label="Open Receipt alone">↗</a></header><p class="tsp-why">Each step prints as a line on a receipt, ending in a total and a thank-you. A fun thing to keep.</p><div class="tsp-stage" data-width="760" data-height="720"><iframe class="tsp-frame" src="_frame-20.html" title="Receipt" loading="lazy"></iframe></div></article>
+
+</div>
+</div></details>
+
 <details class="tsp-section" open><summary><svg class="tsp-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><h2>Building it in conduit</h2></summary><div class="tsp-section-body">
 <p><strong>The catch:</strong> branch and checkout happen before the session exists, so they have no event-store home. Two ways round it:</p>
 <ul>
@@ -148,7 +175,7 @@ html:not([data-design-theme=dark]) [data-theme-only=dark],html[data-design-theme
 </div></details>
 
 </main>
-<footer class="tsp-foot">launch-steps · 2026-11-16T20:21</footer>
+<footer class="tsp-foot">launch-steps · 2026-11-16T21:37</footer>
 <script>(() => {
   const root = document.documentElement, KEY = 'tsp-theme';
   const frames = [...document.querySelectorAll('iframe.tsp-frame')];

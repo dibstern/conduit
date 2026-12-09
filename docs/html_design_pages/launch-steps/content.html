@@ -15,6 +15,15 @@
   --ok:light-dark(#127136,#3ecf8e);
   --err:light-dark(#bc1f1f,#ff6369);
   --accent-soft:color-mix(in srgb,var(--accent) 16%,transparent);
+  --sun:light-dark(#e8920c,#ffc44d);
+  --leaf:light-dark(#2f9e58,#5fd38d);
+  --pink:light-dark(#e5487a,#ff7aa5);
+  --claude:light-dark(#c15f3c,#e5865f);
+  --sky:light-dark(#e3f0ff,#18233a);
+  --paper:light-dark(#fffdf6,#262521);
+  --board:light-dark(#18181b,#0d0d10);
+  --flap:light-dark(#2a2a30,#1c1c21);
+  --flapText:light-dark(#f4f4f5,#e4e4e7);
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -123,7 +132,7 @@ dl.dd dt{color:var(--text2)}dl.dd dd{margin:0;min-width:0;overflow:hidden;text-o
     return {
       ...W, mode, phase, t, sinceDone, stages, cur, current: stages[cur] || stages[0], pct,
       files: Math.round(W.FILES * pct / 100), tail, total: Math.min(t, TOTAL), TOTAL,
-      replyChars: Math.floor(sinceDone / 1000 * 120),
+      replyChars: Math.floor(sinceDone / 1000 * 120), wall: performance.now() - t0,
     };
   }
 
@@ -133,6 +142,11 @@ dl.dd dt{color:var(--text2)}dl.dd dd{margin:0;min-width:0;overflow:hidden;text-o
   const A = (ms) => `animation-delay:-${Math.round(performance.now() % ms)}ms`;
   const shim = (text) => `<span class="shim" style="${A(1800)}">${text}</span>`;
   const spin = () => `<span class="spin" style="${A(800)}"></span>`;
+  // One-shot animations (pops, confetti) that started `ms` ago; a negative ms starts them later.
+  const ago = (ms) => `animation-delay:${-Math.round(ms)}ms`;
+  // The celebration window right after a live launch finishes.
+  const party = (s, ms = 2600) => s.phase === "done" && s.sinceDone < ms;
+  const rand = (i) => { const x = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
   const svg = (d) => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const I = {
     check: svg('<path d="M20 6 9 17l-5-5"/>'),
@@ -216,12 +230,12 @@ dl.dd dt{color:var(--text2)}dl.dd dd{margin:0;min-width:0;overflow:hidden;text-o
     setInterval(paint, 100);
   });
 
-  Object.assign(window, { mountChat, ui, esc, fmt, A, shim, spin, I, ic, detail, tailBox, btn, acts, detailsDl, reply, replyText });
+  Object.assign(window, { mountChat, ui, esc, fmt, A, ago, party, rand, shim, spin, I, ic, detail, tailBox, btn, acts, detailsDl, reply, replyText });
 })();
 </script>
 </tsp-shared>
 
-<p><strong>TL;DR.</strong> t3code puts a live checklist (<em>fetch → check out files → submodules → setup script → start agent</em>) right under your first message, then folds it into one "Worktree ready · 12s" row once the agent starts. Conduit shows a generic working state until Git finishes, then a separate "Setup script running" notice. Below: how t3code does it, what conduit does now, and 10 designs. Every design runs the same fake launch: use <strong>Live / Done / Failed</strong> at the top right of each card.</p>
+<p><strong>TL;DR.</strong> t3code puts a live checklist (<em>fetch → check out files → submodules → setup script → start agent</em>) right under your first message, then folds it into one "Worktree ready · 12s" row once the agent starts. Conduit shows a generic working state until Git finishes, then a separate "Setup script running" notice. Below: how t3code does it, what conduit does now, 10 straight designs and 10 playful ones. Every design runs the same fake launch: use <strong>Live / Done / Failed</strong> at the top right of each card.</p>
 
 <tsp-section title="What t3code shows, and how">
 <h3>What you see</h3>
@@ -613,6 +627,565 @@ mountChat((s) => {
     <p class="sub"><code>${s.branch}</code> from <code>main</code></p>
     <ul>${s.stages.map(li).join("")}</ul>
     ${failed ? tailBox(s) + acts(s) : `<p class="eta">Usually about 10s for this project · ${left}s left</p><div class="acts">${btn(I.laptop, "Use main checkout")}${btn(I.x, "Cancel")}</div>`}</div>`;
+});
+</script>
+</tsp-card>
+
+</tsp-grid>
+</tsp-section>
+
+<tsp-section title="10 more, with more play">
+<p>Same fake launch, same <strong>Live / Done / Failed</strong> switch. The celebrations play in <strong>Live</strong> right as the launch finishes. <strong>Done</strong> jumps straight to the settled state, which is what you'd see after a reload. The real thing should respect reduced motion: keep the words and the end states, drop the bounce.</p>
+<tsp-grid min="380">
+
+<tsp-card n="11" name="Sprout" why="Your branch, literally. Leaves unfurl as files land, it blooms when Claude arrives, and it wilts if setup fails." width="760" height="620">
+<style>
+.d11{--pot:light-dark(#c8734a,#a95f3a);--rim:light-dark(#dc8d62,#c0714a);--soil:light-dark(#5e4130,#3d2a1f);--wilt:light-dark(#b0a074,#857655);--drop:light-dark(#4f8ff7,#7fb0ff);
+  display:flex;gap:18px;align-items:center;padding:10px 18px 10px 6px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}
+.pl{width:150px;height:160px;flex:none}
+.sway{transform-origin:80px 130px;animation:sway11 3.2s ease-in-out infinite}
+@keyframes sway11{0%,100%{transform:rotate(-2.5deg)}50%{transform:rotate(2.5deg)}}
+.d11.failed .sway{animation:droop11 1.4s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes droop11{from{transform:rotate(0)}to{transform:rotate(15deg)}}
+.drop{animation:drop11 1s ease-in infinite}
+@keyframes drop11{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(92px);opacity:0}}
+.fall{transform-box:fill-box;transform-origin:center;animation:fall11 2.4s ease-in both}
+@keyframes fall11{to{transform:translate(26px,44px) rotate(80deg);opacity:0}}
+.pop{transform-box:fill-box;transform-origin:center;animation:pop11 .7s cubic-bezier(.3,1.7,.5,1) both}
+@keyframes pop11{from{transform:scale(.4) rotate(-40deg)}}
+.bee{animation:bee11 2.6s ease-in-out both}
+@keyframes bee11{0%{transform:translate(172px,8px)}35%{transform:translate(108px,34px)}55%{transform:translate(96px,24px)}75%{transform:translate(110px,38px)}100%{transform:translate(100px,30px)}}
+.wing{transform-box:fill-box;transform-origin:50% 100%;animation:wing11 .12s linear infinite}
+@keyframes wing11{50%{transform:scaleY(.35)}}
+.tx{flex:1;min-width:0}
+.tx h4{margin:0;font-size:17px;font-weight:600}
+.d11.failed h4{color:var(--err)}
+.sub{margin:2px 0 8px;color:var(--muted);font-size:12.5px}
+.r{display:flex;align-items:center;gap:9px;height:25px;font-size:13px}
+.r.pending{color:var(--muted)}
+.r .t{margin-left:auto}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in11 .4s ease-out both}
+@keyframes in11{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const FLOWER = [0, 1, 2, 3, 4, 5].map((j) => `<circle cx="${(8 * Math.cos(j * Math.PI / 3)).toFixed(1)}" cy="${(8 * Math.sin(j * Math.PI / 3)).toFixed(1)}" r="6" fill="var(--pink)"/>`).join("") + '<circle r="5" fill="var(--sun)"/>';
+const LBL = { branch: "Plant the branch", checkout: "Unfurl 2,742 files", setup: "Water with pnpm install", agent: "Bloom: start Claude" };
+mountChat((s) => {
+  const [b, c, st, ag] = s.stages, failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}"><svg viewBox="-15 -15 30 30" width="18" height="18">${FLOWER}</svg>Bloomed in ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const H = 8 + 26 * b.p + 26 * c.p + 20 * st.p, top = 130 - H, green = failed ? "var(--wilt)" : "var(--leaf)";
+  const leaf = (y, k, flip) => k > 0 ? `<path transform="translate(80 ${y}) scale(${flip ? -k : k} ${k}) rotate(-24)" d="M0 0C7-9 20-9 26 0C19 7 7 7 0 0Z" fill="${green}"/>` : "";
+  const k1 = Math.min(1, c.p * 1.3), k2 = Math.min(1, st.p * 1.4), bloom = ag.status === "done" ? 1 : ag.p;
+  const head = bloom > 0
+    ? `<g transform="translate(80 ${top}) scale(${bloom})"><g class="${p ? "pop" : ""}" style="${p ? ago(s.sinceDone) : ""}">${FLOWER}</g></g>`
+    : st.p > .5 ? `<ellipse cx="80" cy="${top - 3}" rx="3.5" ry="5" fill="${green}"/>` : "";
+  const drops = st.status === "running" ? [56, 104, 68].map((x, i) => `<g class="drop" style="animation-delay:-${Math.round((performance.now() + i * 330) % 1000)}ms"><path transform="translate(${x} 16)" d="M0 0C2 3 3 5 0 7C-3 5-2 3 0 0Z" fill="var(--drop)"/></g>`).join("") : "";
+  const bee = p ? `<g class="bee" style="${ago(s.sinceDone)}"><ellipse class="wing" style="${A(120)}" cx="-1" cy="-5.5" rx="3" ry="3.5" fill="var(--surface)" stroke="var(--muted)" stroke-width=".6"/><ellipse rx="5.5" ry="4" fill="var(--sun)"/><path d="M-1.5-3.6v7.2M1.8-3.3v6.6" stroke="var(--text)" stroke-width="1.3"/></g>` : "";
+  const title = failed ? "Your sprout wilted" : p ? "In full bloom!" : { branch: "Planting your branch…", checkout: `Unfurling leaves · ${s.pct}%`, setup: "Watering with pnpm install…", agent: "Blooming…" }[s.current.id];
+  const rows = s.stages.map((x) => `<div class="r ${x.status}">${ic(x)}<span>${LBL[x.id]}</span><span class="t">${x.status === "failed" ? "exit 1" : x.id === "checkout" && x.status === "running" ? s.pct + "%" : fmt(x.elapsed)}</span></div>`).join("");
+  return `<div class="ind d11 ${s.phase}"><svg class="pl" viewBox="0 0 160 170">
+    <g class="sway" style="${failed ? ago(s.wall) : A(3200)}">
+      <path d="M80 130Q73 ${130 - H / 2} 80 ${top}" stroke="${green}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+      ${leaf(114, k1)}${leaf(114, k1, 1)}${failed ? `<g class="fall" style="${ago(s.wall - 700)}">${leaf(92, k2)}</g>` : leaf(92, k2)}${leaf(92, k2, 1)}${head}
+    </g>${drops}
+    <path d="M54 134h52l-5 30H59z" fill="var(--pot)"/><rect x="49" y="125" width="62" height="11" rx="3" fill="var(--rim)"/><ellipse cx="80" cy="126.5" rx="26" ry="2.6" fill="var(--soil)"/>${bee}
+  </svg><div class="tx"><h4>${title}</h4><div class="sub">${failed ? "pnpm install hit a 404, so Claude hasn't started." : `<code>${s.branch}</code>`}</div>${rows}${failed ? tailBox(s) + acts(s) : ""}</div></div>${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="12" name="Little train" why="Four stations, one tiny train. You can read it from across the room, and a delay looks like a delay." width="760" height="620">
+<style>
+.d12{padding:12px 14px 8px}
+.hd{display:flex;align-items:baseline;gap:8px;font-size:15px}
+.hd .dt{color:var(--muted);font-size:12.5px}
+.hd .t{margin-left:auto}
+.d12.failed .hd b{color:var(--err)}
+.scene{display:block;width:100%;height:auto;margin-top:6px}
+.wh{transform-box:fill-box;transform-origin:center;animation:spin .45s linear infinite}
+.bob{animation:bob12 .36s ease-in-out infinite}
+@keyframes bob12{50%{transform:translateY(-1.3px)}}
+.puff{transform-box:fill-box;transform-origin:center;animation:puff12 1.1s ease-out infinite}
+@keyframes puff12{from{transform:translate(0,0) scale(.4);opacity:.7}to{transform:translate(-28px,-24px) scale(1.8);opacity:0}}
+.lamp{animation:pulse12 .9s ease-in-out infinite}
+@keyframes pulse12{50%{opacity:.3}}
+.toot{transform-box:fill-box;transform-origin:100% 100%;animation:pop12 .5s cubic-bezier(.3,1.7,.5,1) both}
+@keyframes pop12{from{transform:scale(0)}}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in12 .4s ease-out both}
+@keyframes in12{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const X = [160, 310, 460, 610];
+const LAMP = { pending: "var(--border)", running: "var(--sun)", done: "var(--leaf)", failed: "var(--err)" };
+const TRACK = '<path d="M0 100H660" stroke="var(--muted)" stroke-width="2"/>' + Array.from({ length: 37 }, (_, i) => `<rect x="${4 + i * 18}" y="101" width="9" height="5" rx="1" fill="var(--border)"/>`).join("");
+const MINI = '<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="6" width="7" height="11" rx="1.5" fill="var(--accent)"/><rect x="9" y="10" width="11" height="7" rx="2" fill="var(--accent)"/><rect x="14" y="5" width="3" height="5" fill="var(--text2)"/><circle cx="7" cy="19" r="2" fill="var(--text)"/><circle cx="16" cy="19" r="2" fill="var(--text)"/></svg>';
+const smooth = (p) => p < .5 ? 2 * p * p : 1 - 2 * (1 - p) ** 2;
+const wheel = (x, moving) => `<g class="${moving ? "wh" : ""}" style="${moving ? A(450) : ""}"><circle cx="${x}" cy="95" r="6" fill="var(--text)"/><path d="M${x - 4} 95h8M${x} 91v8" stroke="var(--surface)" stroke-width="1.5"/></g>`;
+const train = (s, front, moving, p) => `<g transform="translate(${(front - 100).toFixed(1)} 0)"><g class="${moving ? "bob" : ""}" style="${moving ? A(360) : ""}">
+  <rect x="0" y="68" width="42" height="26" rx="4" fill="var(--pink)"/><rect x="6" y="73" width="12" height="9" rx="2" fill="var(--surface)"/><rect x="24" y="73" width="12" height="9" rx="2" fill="var(--surface)"/>
+  <path d="M42 88h8" stroke="var(--text2)" stroke-width="2"/>
+  <rect x="68" y="72" width="28" height="22" rx="5" fill="var(--accent)"/><rect x="50" y="60" width="20" height="34" rx="3" fill="var(--accent)"/><rect x="47" y="56" width="26" height="5" rx="2" fill="var(--text2)"/><rect x="55" y="65" width="10" height="9" rx="2" fill="var(--surface)"/>
+  <rect x="78" y="61" width="8" height="12" fill="var(--text2)"/><rect x="76" y="58" width="12" height="4" rx="1" fill="var(--text2)"/><circle cx="97" cy="78" r="2.5" fill="var(--sun)"/>
+  </g>${[10, 32, 58, 84].map((x) => wheel(x, moving)).join("")}
+  ${moving || p ? [0, 370, 740].map((o) => `<circle class="puff" cx="82" cy="53" r="5" fill="var(--muted)" style="animation-delay:-${Math.round((performance.now() + o) % 1100)}ms"/>`).join("") : ""}
+  ${p ? `<g class="toot" style="${ago(s.sinceDone - 150)}"><rect x="2" y="30" width="46" height="20" rx="10" fill="var(--surface)" stroke="var(--border)"/><text x="25" y="44" text-anchor="middle" font-size="11" font-weight="600" fill="var(--accent)">toot!</text></g>` : ""}
+</g>`;
+mountChat((s) => {
+  const failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}">${MINI}Arrived at Claude in ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const x = s.current, from = x.i ? X[x.i - 1] : 40;
+  const front = s.phase === "done" ? X[3] : failed ? X[1] + (X[2] - X[1]) * .62 : from + (X[x.i] - from) * smooth(x.p);
+  const stations = s.stages.map((y, i) => `<path d="M${X[i]} 99V46M${X[i]} 28V24" stroke="var(--border)" stroke-width="2"/>
+    <circle class="${y.status === "running" ? "lamp" : ""}" style="${y.status === "running" ? A(900) : ""}" cx="${X[i]}" cy="20" r="4.5" fill="${LAMP[y.status]}"/>
+    <rect x="${X[i] - 30}" y="28" width="60" height="18" rx="4" fill="var(--surface)" stroke="var(--border)"/>
+    <text x="${X[i]}" y="41" text-anchor="middle" font-size="11" font-weight="${y.status === "running" ? 600 : 400}" fill="var(--text)">${y.short}</text>
+    <text x="${X[i]}" y="121" text-anchor="middle" font-size="10" fill="${y.status === "failed" ? "var(--err)" : "var(--muted)"}">${y.status === "failed" ? "404" : y.id === "checkout" && y.status === "running" ? s.pct + "%" : fmt(y.elapsed)}</text>`).join("");
+  const hd = failed ? '<b>Delayed before Setup</b><span class="dt">pnpm install hit a 404</span>'
+    : p ? '<b>Arrived at Claude!</b><span class="dt">all four stops, on time</span>'
+    : x.id === "branch" ? `<b>All aboard!</b><span class="dt">leaving ${s.base} @ ${s.sha}</span>`
+    : `<span>Next stop: <b>${x.short}</b></span><span class="dt">${x.id === "checkout" ? `${s.pct}% · ${s.files.toLocaleString()} files` : x.id === "setup" ? s.script : s.model}</span>`;
+  return `<div class="ind card d12 ${s.phase}"><div class="hd">${hd}<span class="t">${fmt(s.total)}</span></div>
+    <svg class="scene" viewBox="0 0 660 128">${TRACK}${stations}${train(s, front, s.phase === "running", p)}</svg>${failed ? tailBox(s) + acts(s) : ""}</div>${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="13" name="Springy checklist" why="The plain checklist, with springy ticks and a confetti pop when everything's done." width="760" height="620">
+<style>
+.d13{padding:14px 16px 10px}
+.hd{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+.d13.failed .hd{color:var(--err)}
+.cnt{margin-left:auto;font-size:12px;padding:1px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-variant-numeric:tabular-nums;animation:bump13 .45s cubic-bezier(.3,1.8,.5,1) both}
+@keyframes bump13{from{transform:scale(1.4)}}
+.bar{height:6px;border-radius:3px;background:var(--alt);margin:10px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent),var(--pink))}
+.r{display:flex;align-items:center;gap:12px;height:34px;font-size:14px}
+.r.pending{color:var(--muted)}
+.r.failed{color:var(--err)}
+.r .t{margin-left:auto}
+.bx{position:relative;width:20px;height:20px;border-radius:6px;border:2px solid var(--border);display:grid;place-items:center;flex:none}
+.r.running .bx{border-color:var(--accent)}
+.r.done .bx{background:var(--accent);border-color:var(--accent);color:var(--bg);animation:pop13 .5s cubic-bezier(.3,1.8,.5,1) both}
+@keyframes pop13{from{transform:scale(.4)}}
+.r.failed .bx{background:var(--err);border-color:var(--err);color:var(--bg);animation:shake13 .5s both}
+@keyframes shake13{20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
+.bx svg{width:13px;height:13px;stroke-width:3.2}
+.tick{stroke-dasharray:24;animation:draw13 .3s ease-out both}
+@keyframes draw13{from{stroke-dashoffset:24}}
+.sp{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:var(--c);animation:sp13 .55s ease-out both}
+@keyframes sp13{from{transform:rotate(var(--a)) translateX(9px)}to{transform:rotate(var(--a)) translateX(22px) scale(.2);opacity:0}}
+.dots{display:inline-flex;gap:3px;margin-left:-6px}
+.dots i{width:4px;height:4px;border-radius:50%;background:var(--accent);animation:hop13 .9s ease-in-out infinite}
+@keyframes hop13{0%,60%,100%{transform:none}30%{transform:translateY(-5px)}}
+.fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:5}
+.cf{position:absolute;left:50%;top:170px;width:7px;height:10px;border-radius:2px;background:var(--c);animation:cf13 1.9s cubic-bezier(.2,.6,.4,1) both}
+@keyframes cf13{0%{transform:translate(0,0) rotate(0)}30%{transform:translate(calc(var(--x)*.55),var(--h)) rotate(calc(var(--r)*.4))}100%{transform:translate(var(--x),var(--y)) rotate(var(--r));opacity:0}}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in13 .4s ease-out both}
+@keyframes in13{from{opacity:0;transform:translateY(4px)}}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:1px 9px 1px 6px;border-radius:999px;background:var(--accent);color:var(--bg);font-weight:600;font-size:12px}
+.pill svg{width:12px;height:12px;stroke-width:3.2}
+</style>
+<script>
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path class="tick" d="M4 12.5l5 5L20 6.5"/></svg>';
+const COLORS = ["var(--accent)", "var(--pink)", "var(--sun)", "var(--leaf)", "var(--claude)"];
+const LBL = { branch: ["Make a fresh branch", "Fresh branch"], checkout: ["Unpack files", "2,742 files unpacked"], setup: ["Run pnpm install", "pnpm install done"], agent: ["Warm up Claude", "Claude, warmed up"] };
+mountChat((s) => {
+  const failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}"><span class="pill">${CHECK.replace(' class="tick"', "")}All set</span>4/4 · ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const doneAgo = (x) => s.t - x.start - x.dur;
+  const box = (x) => {
+    if (x.status === "failed") return `<span class="bx" style="${ago(s.wall)}">${I.x}</span>`;
+    if (x.status !== "done") return '<span class="bx"></span>';
+    const a = doneAgo(x);
+    const sparks = a < 700 ? [0, 1, 2, 3, 4, 5].map((k) => `<i class="sp" style="--a:${k * 60 + 30}deg;--c:${COLORS[k % 5]};${ago(a)}"></i>`).join("") : "";
+    return `<span class="bx" style="${ago(a)}">${CHECK.replace('class="tick"', `class="tick" style="${ago(a - 120)}"`)}${sparks}</span>`;
+  };
+  const dots = `<span class="dots">${[0, 1, 2].map((i) => `<i style="animation-delay:-${Math.round((performance.now() + 900 - i * 150) % 900)}ms"></i>`).join("")}</span>`;
+  const label = (x) => x.status === "failed" ? "pnpm install tripped over a 404" : x.status === "done" ? LBL[x.id][1] : x.id === "checkout" && x.status === "running" ? `Unpack files · ${s.pct}%` : LBL[x.id][0];
+  const rows = s.stages.map((x) => `<div class="r ${x.status}">${box(x)}<span>${label(x)}</span>${x.status === "running" ? dots : ""}<span class="t">${x.status === "failed" ? "exit 1" : fmt(x.elapsed)}</span></div>`).join("");
+  const done = s.stages.filter((x) => x.status === "done");
+  const cnt = done.length ? `style="${ago(Math.min(...done.map(doneAgo)))}"` : 'style="animation:none"';
+  const conf = p ? `<div class="fx">${Array.from({ length: 34 }, (_, i) => `<i class="cf" style="--x:${Math.round((rand(i) - .5) * 560)}px;--h:${-Math.round(40 + rand(i + 40) * 80)}px;--y:${Math.round(140 + rand(i + 80) * 240)}px;--r:${Math.round((rand(i + 120) - .5) * 1080)}deg;--c:${COLORS[i % 5]};${ago(s.sinceDone - (i % 4) * 50)}"></i>`).join("")}</div>` : "";
+  return `<div class="ind card d13 ${s.phase}"><div class="hd">${failed ? "Almost! Setup needs a hand" : p ? "All set!" : "Getting your workspace ready"}<span class="cnt" ${cnt}>${done.length}/4</span></div>
+    <div class="bar"><i style="width:${(s.total / s.TOTAL * 100).toFixed(1)}%"></i></div>${rows}${failed ? tailBox(s) + acts(s) : ""}</div>${conf}${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="14" name="Claude Code verbs" why="Claude Code's spinner voice: a twinkling glyph and silly verbs, one line, no new block." width="760" height="620">
+<style>
+.ln{display:flex;align-items:baseline;gap:8px;min-height:26px;font-size:14px;flex-wrap:wrap}
+.gl{display:inline-block;width:16px;text-align:center;color:var(--claude);font-size:16px}
+.vb{font-weight:500;background:linear-gradient(90deg,var(--claude) 0 30%,var(--sun) 50%,var(--claude) 70% 100%);background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 1.8s linear infinite}
+.meta{color:var(--muted);font-size:12.5px}
+kbd{font:500 11px "Geist Mono",monospace;padding:0 5px;border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;background:var(--surface);color:var(--text2);cursor:pointer}
+.crumb{font:12px/1.6 "Geist Mono",monospace;color:var(--muted);white-space:pre;overflow:hidden;text-overflow:ellipsis;margin:0 0 6px}
+.todo{font:12.5px/1.8 "Geist Mono",monospace;margin:0 0 8px;white-space:pre}
+.todo .pending{color:var(--text2)}
+.todo .running{color:var(--claude);font-weight:500}
+.todo .done{color:var(--muted)}
+.todo .done .lb{text-decoration:line-through}
+.todo .failed{color:var(--err)}
+.ln.dn{color:var(--text2)}
+.ln.err,.crumb.err{color:var(--err)}
+.pop{animation:pop14 .8s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes pop14{from{transform:scale(.2) rotate(-200deg)}}
+</style>
+<script>
+const GLYPHS = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const VERBS = { branch: ["Branching out"], checkout: ["Unpacking", "Unboxing files", "Shuffling bytes"], setup: ["Herding node_modules", "Convincing pnpm", "Reticulating splines", "Untangling dependencies"], agent: ["Waking Claude", "Pouring coffee", "Stretching"] };
+const TODO = { branch: "Create branch", checkout: "Check out 2,742 files", setup: "Run pnpm install", agent: "Start Claude" };
+const MARK = { done: "✔", running: "◼", failed: "✘", pending: "◻" };
+mountChat((s) => {
+  const p = party(s), key = `<kbd data-toggle="d14">ctrl+t</kbd> ${ui.d14 ? "hide" : "show"} steps`;
+  const todo = `<div class="todo">${s.stages.map((x, i) => `<div class="${x.status}">${i ? "   " : "⎿  "}${MARK[x.status]} <span class="lb">${TODO[x.id]}</span>${x.elapsed == null ? "" : `  <span class="muted">${x.status === "failed" ? "exit 1" : x.id === "checkout" && x.status === "running" ? s.pct + "%" : fmt(x.elapsed)}</span>`}</div>`).join("")}</div>`;
+  let body;
+  if (s.phase === "running") {
+    const x = s.current, verbs = VERBS[x.id];
+    const crumb = x.id === "setup" ? s.tail[s.tail.length - 1] || s.script : x.id === "checkout" ? `${s.files.toLocaleString()} of ${s.FILES.toLocaleString()} files written` : x.id === "branch" ? `git worktree add -b ${s.branch}` : "claude --model opus";
+    body = `<div class="ln"><span class="gl">${GLYPHS[Math.floor(performance.now() / 110) % GLYPHS.length]}</span><span class="vb" style="${A(1800)}">${verbs[Math.floor(x.elapsed / 1400) % verbs.length]}…</span><span class="meta">(${fmt(s.total)} · esc to interrupt · ${key})</span></div><div class="crumb">  ⎿  ${esc(crumb)}</div>${ui.d14 ? todo : ""}`;
+  } else if (s.phase === "failed") {
+    body = `<div class="ln err"><span class="gl" style="color:inherit">✗</span><span>pnpm install tripped over a 404</span></div><div class="crumb err">  ⎿  ERR_PNPM_FETCH_404  @acme/auth-mocks: Not Found</div>${todo}${acts(s)}`;
+  } else {
+    body = `<div class="ln dn"><span class="gl ${p ? "pop" : ""}" style="${p ? ago(s.sinceDone) : ""}">✻</span><span>Brewed a fresh workspace in ${fmt(s.total)}</span><span class="meta">(${key})</span></div>${ui.d14 ? todo : ""}<div>${replyText(s)}</div>`;
+  }
+  return `<div class="msg"><div class="av a">${I.mark}</div><div style="min-width:0"><div class="who">Claude <span class="ts">Opus</span></div>${body}</div></div>`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="15" name="Moving in" why="Files tumble into the folder while an odometer rolls the count up." width="760" height="620">
+<style>
+.d15{display:flex;gap:28px;align-items:center;padding:16px 22px}
+.sc{position:relative;width:170px;height:150px;flex:none}
+.fb{position:absolute;left:12px;right:12px;bottom:6px;height:100px;border-radius:3px 12px 12px 12px;background:color-mix(in srgb,var(--sun) 70%,var(--text))}
+.fb::before{content:"";position:absolute;left:0;top:-12px;width:58px;height:14px;border-radius:7px 7px 0 0;background:inherit}
+.lvl{position:absolute;left:10px;right:10px;bottom:4px;border-radius:3px;background:repeating-linear-gradient(0deg,var(--paper) 0 5px,color-mix(in srgb,var(--text) 18%,var(--paper)) 5px 6px)}
+.ff{position:absolute;left:12px;right:12px;bottom:6px;height:84px;border-radius:12px;background:var(--sun);transform-origin:50% 100%;transform:perspective(300px) rotateX(-38deg)}
+.ff.shut{transform:none;animation:shut15 .7s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes shut15{from{transform:perspective(300px) rotateX(-38deg)}}
+.tag{position:absolute;left:8px;top:10px;display:flex;align-items:center;gap:4px;padding:1px 6px;border-radius:5px;background:var(--surface);color:var(--text2);font:500 9.5px "Geist Mono",monospace;white-space:nowrap;animation:tag15 .5s cubic-bezier(.3,1.7,.5,1) both}
+@keyframes tag15{from{transform:scale(0) rotate(-14deg)}}
+.tag svg{width:10px;height:10px}
+.gear{position:absolute;right:12px;bottom:10px;width:26px;height:26px;border-radius:50%;border:5px dashed var(--surface);animation:spin 1.2s linear infinite}
+.gear.bad{border:5px solid var(--err);animation:none}
+.fly{position:absolute;left:0;top:0;width:13px;height:16px;border-radius:2px;background:var(--paper);box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 22%,transparent);offset-path:path("M8 6C46-30 108-12 85 72");offset-rotate:0deg;animation:fly15 .9s ease-in infinite}
+@keyframes fly15{from{offset-distance:0%;transform:rotate(-25deg)}to{offset-distance:100%;transform:rotate(30deg)}}
+.star{position:absolute;color:var(--sun);font-size:15px;line-height:1;animation:tw15 1.2s ease-in-out infinite}
+@keyframes tw15{0%,100%{transform:scale(.4);opacity:.3}50%{transform:scale(1.15);opacity:1}}
+.tx{flex:1;min-width:0}
+.tx h4{margin:0 0 8px;font-size:16px;font-weight:600}
+.d15.failed h4{color:var(--err)}
+.odo{display:flex;align-items:flex-end;font:500 42px/1 "Geist Mono",monospace;letter-spacing:-1px}
+.dg{display:inline-block;height:1em;overflow:hidden}
+.dg>span{display:block}
+.dg.lead{opacity:.18}
+.cm{opacity:.45;margin:0 -.2em}
+.of{color:var(--muted);font-size:12.5px;margin:4px 0 12px}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.st{display:inline-flex;align-items:center;gap:5px;padding:2px 9px 2px 6px;border-radius:999px;background:var(--alt);font-size:12px;color:var(--text2)}
+.st.pending{opacity:.5}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in15 .4s ease-out both}
+@keyframes in15{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const STRIP = "0<br>1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>0";
+// Each digit is a 0-9 strip; a digit rolls only while every digit below it is rolling over from 9.
+const odo = (v, places) => {
+  let out = "";
+  for (let k = places - 1; k >= 0; k--) {
+    const p = 10 ** k, d = Math.floor(v / p) % 10, roll = k === 0 ? v % 1 : Math.max(0, v % p - (p - 1));
+    out += `<span class="dg${v < p && k > 0 ? " lead" : ""}"><span style="transform:translateY(-${(d + roll).toFixed(3)}em)">${STRIP}</span></span>${k === 3 ? '<span class="cm">,</span>' : ""}`;
+  }
+  return out;
+};
+const STARS = [[8, 22], [150, 14], [158, 70], [2, 84]];
+mountChat((s) => {
+  const [b, c, st, ag] = s.stages, failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}"><span class="ic" style="color:var(--sun)">${I.folder}</span>Moved in · ${s.FILES.toLocaleString()} files · ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const v = c.status === "done" ? s.FILES : s.FILES * (1 - (1 - c.p) ** 1.6), shut = c.status === "done";
+  const fly = c.status === "running" ? [0, 1, 2, 3].map((i) => `<i class="fly" style="animation-delay:-${Math.round((performance.now() + i * 225) % 900)}ms"></i>`).join("") : "";
+  const tag = b.status === "done" ? `<span class="tag" style="${ago(s.t - b.dur)}">${I.branch}${s.branch.split("/")[1]}</span>` : "";
+  const gear = st.status === "running" ? `<i class="gear" style="${A(1200)}"></i>` : failed ? '<i class="gear bad"></i>' : "";
+  const stars = ag.status === "running" || p ? STARS.map(([x, y], i) => `<span class="star" style="left:${x}px;top:${y}px;animation-delay:-${Math.round((performance.now() + i * 300) % 1200)}ms">✦</span>`).join("") : "";
+  const title = failed ? "Moved in, but setup failed" : p ? "All moved in!" : { branch: "Labelling a fresh box…", checkout: "Moving files in…", setup: "Unpacking with pnpm install…", agent: "Inviting Claude over…" }[s.current.id];
+  const steps = s.stages.map((x) => `<span class="st ${x.status}">${ic(x)}${x.short}</span>`).join("");
+  return `<div class="ind card d15 ${s.phase}"><div class="sc"><div class="fb"><i class="lvl" style="height:${Math.round(v / s.FILES * 86)}px"></i></div>${fly}<div class="ff${shut ? " shut" : ""}" style="${shut ? ago(s.t - c.start - c.dur) : ""}">${tag}${gear}</div>${stars}</div>
+    <div class="tx"><h4>${title}</h4><div class="odo">${odo(v, 4)}</div><div class="of">of ${s.FILES.toLocaleString()} files · ${fmt(s.total)}</div><div class="steps">${steps}</div>${failed ? tailBox(s) + acts(s) : ""}</div></div>${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="16" name="Mission control" why="A go/no-go poll with a countdown. Claude starting is the liftoff." width="760" height="620">
+<style>
+.d16{display:flex;gap:14px;align-items:stretch}
+.pad{width:130px;height:200px;flex:none;border-radius:12px;display:block;border:1px solid var(--border)}
+.con{flex:1;min-width:0;border-radius:12px;background:var(--board);color:var(--flapText);font:500 12px/1.5 "Geist Mono",monospace;text-transform:uppercase;letter-spacing:.05em;padding:12px 16px;
+  --go:light-dark(#4ade80,#5fd38d);--no:light-dark(#ff7070,#ff6369);--amb:light-dark(#fbbf24,#ffc44d);--dim:light-dark(#8b8b94,#6b6b74)}
+.mh{display:flex;justify-content:space-between;color:var(--dim);font-size:11px}
+.big{font-size:30px;margin:6px 0 0;letter-spacing:.03em}
+.sub{color:var(--dim);font-size:11px;margin-bottom:8px}
+.row{display:flex;align-items:baseline;gap:8px;height:24px}
+.ld{flex:1;border-bottom:2px dotted var(--dim);opacity:.5;transform:translateY(-4px)}
+.go{color:var(--go)}.no{color:var(--no)}.amb{color:var(--amb)}.sb{color:var(--dim)}
+.bl{animation:blink 1s steps(1) infinite}
+.flame{transform-box:fill-box;transform-origin:50% 0;animation:fl16 .12s ease-in-out infinite alternate}
+@keyframes fl16{to{transform:scale(.88,.7)}}
+.lift{animation:lift16 2.2s cubic-bezier(.55,0,.85,.35) both}
+@keyframes lift16{from{transform:translateY(-22px)}to{transform:translateY(-290px)}}
+.shake{transform-box:fill-box;transform-origin:50% 100%;animation:shake16 .25s linear 3 both}
+@keyframes shake16{25%{transform:translateX(-2px) rotate(-2deg)}75%{transform:translateX(2px) rotate(2deg)}}
+.smk{transform-box:fill-box;transform-origin:center;animation:smk16 1s ease-out infinite}
+@keyframes smk16{from{transform:scale(.3);opacity:.8}to{transform:translate(var(--dx),-4px) scale(1.9);opacity:0}}
+.tw{animation:tw16 1.6s ease-in-out infinite}
+@keyframes tw16{50%{opacity:.15}}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in16 .4s ease-out both}
+@keyframes in16{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const ROCKET = '<path d="M58 140 46 164 58 160ZM86 140l12 24-12-4Z" fill="var(--pink)"/><path d="M72 96C86 110 88 140 86 160H58C56 140 58 110 72 96Z" fill="var(--surface)" stroke="var(--text2)" stroke-width="1.5"/><circle cx="72" cy="124" r="6" fill="var(--accent)" stroke="var(--text2)" stroke-width="1.5"/><path d="M62 160h20l-3 6H65z" fill="var(--text2)"/>';
+const STARS = [[16, 20], [44, 46], [104, 14], [118, 58], [24, 80]];
+mountChat((s) => {
+  const ag = s.stages[3], failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}"><svg viewBox="40 92 64 78" width="15" height="19" style="transform:rotate(35deg)">${ROCKET}</svg>Claude is airborne · ready in ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const firing = ag.status === "running" || p;
+  const flame = firing ? `<path class="flame" style="${A(240)}" d="M63 166Q72 202 81 166Z" fill="var(--sun)"/><path class="flame" style="${A(240)}" d="M67 166Q72 186 77 166Z" fill="var(--paper)"/>` : "";
+  const smoke = firing ? [-16, -7, 7, 16].map((dx, i) => `<circle class="smk" style="--dx:${dx}px;animation-delay:-${Math.round((performance.now() + i * 250) % 1000)}ms" cx="${72 + dx / 2}" cy="172" r="6" fill="var(--muted)"/>`).join("") : "";
+  const rk = p ? `class="lift" style="${ago(s.sinceDone)}"` : failed ? `class="shake" style="${ago(s.wall)}"` : `style="transform:translateY(${(-ag.p * 22).toFixed(1)}px)"`;
+  const pad = `<svg class="pad" viewBox="0 0 130 200"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sky)"/><stop offset="1" style="stop-color:var(--surface)"/></linearGradient></defs>
+    <rect width="130" height="200" fill="url(#sky)"/>${STARS.map(([x, y], i) => `<circle class="tw" style="animation-delay:-${Math.round((performance.now() + i * 330) % 1600)}ms" cx="${x}" cy="${y}" r="1.3" fill="var(--muted)"/>`).join("")}
+    <path d="M106 92v78M106 112H92M106 140H90" stroke="var(--border)" stroke-width="3"/><rect y="176" width="130" height="24" fill="var(--alt)"/><rect x="38" y="167" width="68" height="9" rx="1.5" fill="var(--text2)"/>
+    ${smoke}<g ${rk}>${flame}${ROCKET}</g></svg>`;
+  const left = Math.max(0, Math.ceil((s.TOTAL - s.t) / 1000));
+  const big = failed ? '<span class="no">Scrub</span>' : p ? '<span class="go">Liftoff!</span>' : ag.status === "running" ? `<span class="amb bl" style="${A(1000)}">Ignition</span>` : `T-00:${String(left).padStart(2, "0")}`;
+  const stat = (x) => x.status === "done" ? ["go", "Go"] : x.status === "failed" ? ["no", "No-go"] : x.status === "pending" ? ["sb", "Standby"] : ["amb", { branch: "Arming", checkout: `${s.pct}%`, setup: "Running", agent: "Ignition" }[x.id]];
+  const rows = s.stages.map((x) => { const [k, w] = stat(x); return `<div class="row"><span>${x.short}</span><i class="ld"></i><span class="${k}">${w}</span></div>`; }).join("");
+  const sub = failed ? "Setup reports no-go · pnpm 404" : p ? "Claude has cleared the tower" : "Go / no-go poll";
+  return `<div class="ind d16">${pad}<div class="con"><div class="mh"><span>Mission · ${s.branch.split("/")[1]}</span><span>T+${fmt(s.total)}</span></div><div class="big">${big}</div><div class="sub">${sub}</div>${rows}</div></div>${failed ? `<div class="ind">${tailBox(s)}${acts(s)}</div>` : ""}${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="17" name="Departures board" why="Split-flap rows flip as each step boards and departs. Nostalgic, and the status words do the work." width="760" height="620">
+<style>
+.brd{background:var(--board);border-radius:12px;padding:12px 14px 14px;color:var(--flapText);font:500 11px "Geist Mono",monospace;
+  --amb:light-dark(#fbbf24,#ffc44d);--go:light-dark(#4ade80,#5fd38d);--no:light-dark(#ff7070,#ff6369);--dim:light-dark(#8b8b94,#71717a)}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:8px;letter-spacing:.08em;text-transform:uppercase}
+.top b{color:var(--amb);font-weight:600}
+.top .clk{margin-left:auto;font-size:13px;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:98px 256px auto;align-items:center;margin-top:5px}
+.cols{color:var(--dim);letter-spacing:.12em;font-size:10px;margin-top:0}
+.fl{display:inline-block;width:13px;height:20px;margin-right:2px;border-radius:2px;background:var(--flap);text-align:center;font:600 13px/20px "Geist Mono",monospace;position:relative;vertical-align:top}
+.fl::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--board);opacity:.7}
+.fl.f{animation:flip17 .3s ease-in both}
+@keyframes flip17{0%{transform:rotateX(90deg);color:transparent}55%{transform:rotateX(-25deg)}100%{transform:none}}
+.amb .fl{color:var(--amb)}.go .fl{color:var(--go)}.no .fl{color:var(--no)}.dim .fl{color:var(--dim)}
+.pls{animation:pls17 1.2s steps(1) infinite}
+@keyframes pls17{50%{opacity:.45}}
+.ann{margin-top:12px}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in17 .4s ease-out both}
+@keyframes in17{from{opacity:0;transform:translateY(4px)}}
+.mini{display:inline-flex;padding:3px 1px 3px 3px;border-radius:5px;background:var(--board);--go:light-dark(#4ade80,#5fd38d)}
+</style>
+<script>
+// One flap per character; flipAgo staggers the flips left to right, null means a static cell.
+const cells = (text, n, flipAgo) => [...String(text).toUpperCase().padEnd(n).slice(0, n)].map((ch, i) => `<span class="fl${flipAgo == null ? "" : " f"}"${flipAgo == null ? "" : ` style="animation-delay:${Math.round(i * 35 - flipAgo)}ms"`}>${ch === " " ? "&nbsp;" : esc(ch)}</span>`).join("");
+const STATUS = { pending: ["dim", "On time"], running: ["amb", "Boarding"], done: ["go", "Departed"], failed: ["no", "Cancelled"] };
+mountChat((s) => {
+  const p = party(s), failed = s.phase === "failed";
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}"><span class="mini go">${cells("Ready", 5)}</span>Departed in ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const info = (x) => ({ branch: x.status === "done" ? "fix-flaky-auth" : "from main", checkout: x.status === "running" ? `${s.pct}% ${s.files.toLocaleString()}` : "2,742 files", setup: x.status === "failed" ? "404 @acme/auth" : "pnpm install", agent: "Opus" })[x.id];
+  const rows = s.stages.map((x) => {
+    const at = x.status === "running" ? s.t - x.start : x.status === "done" ? s.t - x.start - x.dur : x.status === "failed" ? s.wall : null;
+    const flip = at != null && at < 1500 ? at : null, [k, w] = STATUS[x.status];
+    return `<div class="row"><span>${cells(x.short, 6)}</span><span>${cells(info(x), 16, flip)}</span><span class="${k}${x.status === "running" ? " pls" : ""}" style="${x.status === "running" ? A(1200) : ""}">${cells(w, 9, flip)}</span></div>`;
+  }).join("");
+  const clk = `00:${String(Math.floor(s.total / 1000)).padStart(2, "0")}.${Math.floor(s.total % 1000 / 100)}`;
+  const ann = p ? `<div class="row ann amb" style="grid-template-columns:1fr"><span>${cells("All aboard, Claude is ready", 27, s.sinceDone)}</span></div>` : "";
+  return `<div class="ind"><div class="brd"><div class="top"><b>● Departures</b><span>Platform 1 · from ${s.base} @ ${s.sha}</span><span class="clk">${clk}</span></div>
+    <div class="row cols"><span>STEP</span><span>INFO</span><span>STATUS</span></div>${rows}${ann}</div>${failed ? tailBox(s) + acts(s) : ""}</div>${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="18" name="Claude with eyes" why="Claude's avatar watches the steps, blinks, sweats through pnpm install, and grins when ready." width="760" height="620">
+<style>
+.d18{display:flex;gap:16px;align-items:flex-start;margin-bottom:22px}
+.fc{position:relative;width:56px;height:56px;border-radius:16px;background:var(--claude);flex:none;--eyeW:light-dark(#fff,#fff7ef);--drop:light-dark(#4f8ff7,#7fb0ff)}
+.eyes{position:absolute;left:0;right:0;top:15px;height:17px;display:flex;justify-content:center;align-items:flex-end;gap:9px}
+.e{position:relative;width:12px;height:15px;border-radius:50%;background:var(--eyeW);overflow:hidden;animation:bl18 3.4s infinite}
+@keyframes bl18{0%,91%,100%{transform:none}95%{transform:scaleY(.1)}}
+.e i{position:absolute;left:3px;top:4px;width:6px;height:7px;border-radius:50%;background:var(--board)}
+.wide .e{height:17px}
+.m{position:absolute;left:50%;top:38px;width:12px;height:3px;margin-left:-6px;border-radius:2px;background:var(--eyeW)}
+.o .m{width:7px;height:7px;margin-left:-3.5px;top:36px;border-radius:50%}
+.happy .e{width:13px;height:8px;background:none;border:3px solid var(--eyeW);border-bottom:0;border-radius:8px 8px 0 0;overflow:visible;animation:none}
+.happy .e i{display:none}
+.happy .m{width:18px;height:9px;margin-left:-9px;top:32px;background:none;border:3px solid var(--eyeW);border-top:0;border-radius:0 0 11px 11px}
+.happy::before,.happy::after{content:"";position:absolute;top:33px;width:8px;height:5px;border-radius:50%;background:var(--pink);opacity:.8}
+.happy::before{left:6px}.happy::after{right:6px}
+.dead .e{background:none;overflow:visible;animation:none;color:var(--eyeW);font:700 19px/15px Geist,system-ui,sans-serif;text-align:center;border-radius:0}
+.dead .m{width:14px;height:7px;margin-left:-7px;top:37px;background:none;border:3px solid var(--eyeW);border-bottom:0;border-radius:9px 9px 0 0}
+.sw{position:absolute;right:-3px;top:6px;width:9px;height:9px;border-radius:0 50% 50% 50%;background:var(--drop);animation:sw18 1.4s ease-in infinite}
+@keyframes sw18{0%{transform:translateY(0) rotate(45deg);opacity:0}20%{opacity:1}100%{transform:translateY(16px) rotate(45deg);opacity:0}}
+.hop{animation:hop18 .55s ease-out 3 both}
+@keyframes hop18{0%,100%{transform:none}35%{transform:translateY(-12px) rotate(-4deg)}70%{transform:scale(1.06,.92)}}
+.wob{animation:wob18 .7s ease-out both}
+@keyframes wob18{20%{transform:rotate(-9deg)}45%{transform:rotate(7deg)}70%{transform:rotate(-4deg)}}
+.rt{flex:1;min-width:0}
+.bub{position:relative;padding:10px 14px;border-radius:14px;background:var(--alt);font-size:14px;margin-top:4px}
+.bub::before{content:"";position:absolute;left:-6px;top:16px;width:14px;height:14px;background:inherit;transform:rotate(45deg);border-radius:2px}
+.sm{font:11.5px "Geist Mono",monospace;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb{height:5px;border-radius:3px;background:var(--surface);margin-top:8px;overflow:hidden}
+.pb i{display:block;height:100%;background:var(--claude)}
+.sb{display:flex;align-items:center;gap:5px;margin:8px 2px 0}
+.sb i{flex:1;height:4px;border-radius:2px;background:var(--border);overflow:hidden}
+.sb i b{display:block;height:100%;background:var(--claude)}
+.sb i.failed b{background:var(--err)}
+.sb .t{margin-left:6px}
+.fw{width:28px;height:28px}
+.fw .fc{transform:scale(.5);transform-origin:0 0}
+.cmp{animation:in18 .4s ease-out both}
+@keyframes in18{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const LOOKS = [[2, 1], [-2, 0], [0, 2], [2, -1], [-1, 1], [1, 0]];
+const face = (mood, look, extra = "") => `<div class="fc ${mood}" ${extra}><div class="eyes">${mood.includes("dead") ? '<span class="e">×</span><span class="e">×</span>' : [0, 1].map(() => `<span class="e" style="${A(3400)}"><i style="transform:translate(${look[0]}px,${look[1]}px)"></i></span>`).join("")}</div><i class="m"></i>${mood.includes("sweat") ? `<i class="sw" style="${A(1400)}"></i>` : ""}</div>`;
+mountChat((s) => {
+  const failed = s.phase === "failed", p = party(s), x = s.current;
+  if (s.phase === "done" && !p)
+    return `<div class="msg cmp" style="${ago(s.sinceDone - 2600)}"><div class="fw">${face("happy", [0, 0])}</div><div style="min-width:0"><div class="who">Claude <span class="ts">Opus · ready in ${fmt(s.total)}</span></div><div>${replyText(s)}</div></div></div>`;
+  let mood = "", look = LOOKS[Math.floor(performance.now() / 850) % LOOKS.length], say, extra = "";
+  if (failed) { mood = "dead wob"; extra = `style="${ago(s.wall)}"`; say = "Uh oh. <code>pnpm install</code> hit a 404, so I haven't started."; }
+  else if (p) { mood = "happy hop"; extra = `style="${ago(s.sinceDone)}"`; say = `<b>Ready!</b> ${replyText(s)}`; }
+  else if (x.id === "checkout") { mood = "wide"; look = [3, 2]; say = `Unpacking files… <b>${s.files.toLocaleString()}</b> of ${s.FILES.toLocaleString()}<div class="pb"><i style="width:${s.pct}%"></i></div>`; }
+  else if (x.id === "setup") { mood = "o sweat"; say = `Running <code>pnpm install</code>. This is the slow bit.<div class="sm">${esc(s.tail[s.tail.length - 1] || " ")}</div>`; }
+  else if (x.id === "agent") { look = [0, 0]; say = "Waking up… almost there."; }
+  else say = `Making you a branch: <code>${s.branch}</code>`;
+  const bars = s.stages.map((y) => `<i class="${y.status}"><b style="width:${y.status === "failed" ? 100 : (y.p * 100).toFixed(1)}%"></b></i>`).join("");
+  return `<div class="d18">${face(mood, look, extra)}<div class="rt"><div class="bub">${say}</div><div class="sb">${bars}<span class="t">${failed ? "step 3 of 4" : p ? "4 of 4" : `step ${x.i + 1} of 4`} · ${fmt(s.total)}</span></div>${failed ? tailBox(s) + acts(s) : ""}</div></div>`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="19" name="Building a house" why="Lot, bricks, roof, lights on. Each step adds something you can see." width="760" height="620">
+<style>
+.d19{display:flex;gap:22px;align-items:center;padding:12px 18px 12px 10px}
+.hs{width:230px;height:159px;flex:none;overflow:visible}
+.nb{animation:nb19 .3s ease-in both}
+@keyframes nb19{from{transform:translateY(-14px);opacity:0}}
+.puff{transform-box:fill-box;transform-origin:center;animation:puff19 1.6s ease-out infinite}
+@keyframes puff19{from{transform:scale(.4);opacity:.7}to{transform:translate(10px,-26px) scale(1.8);opacity:0}}
+.door{transform-box:fill-box;transform-origin:0 50%}
+.door.op{animation:door19 .7s ease-out both}
+@keyframes door19{to{transform:scaleX(.2)}}
+.tw{transform-box:fill-box;transform-origin:center;animation:tw19 1s ease-in-out infinite}
+@keyframes tw19{0%,100%{transform:scale(.3);opacity:.2}50%{transform:scale(1.1);opacity:1}}
+.tx{flex:1;min-width:0}
+.tx h4{margin:0;font-size:17px;font-weight:600}
+.d19.failed h4{color:var(--err)}
+.sub{margin:2px 0 8px;color:var(--muted);font-size:12.5px}
+.r{display:flex;align-items:center;gap:9px;height:25px;font-size:13px}
+.r.pending{color:var(--muted)}
+.r .t{margin-left:auto}
+.cmp{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text2);animation:in19 .4s ease-out both}
+@keyframes in19{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const ease = (p) => 1 - (1 - p) ** 1.6;
+const HOUSE = '<svg viewBox="0 0 24 24" width="17" height="17"><rect x="5.5" y="11" width="13" height="9" rx="1" fill="var(--claude)"/><path d="M3 11.5 12 4l9 7.5" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="10.5" y="14" width="3" height="6" fill="var(--sun)"/></svg>';
+const LBL = { branch: "Stake the lot", checkout: "Lay 2,742 bricks", setup: "Raise the roof · pnpm install", agent: "Lights on · Claude" };
+const SPARKS = [[26, 44], [192, 34], [108, 12]];
+mountChat((s) => {
+  const [b, c, st, ag] = s.stages, failed = s.phase === "failed", p = party(s);
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 2600)}">${HOUSE}Home built · ready in ${fmt(s.total)} · <code>${s.branch}</code></div>${reply(s)}`;
+  const n = Math.round(ease(c.p) * 48), f = Math.min(1, c.p * 6);
+  const bricks = Array.from({ length: n }, (_, i) => {
+    // When brick i landed: invert the checkout easing.
+    const age = s.t - (c.start + c.dur * (1 - (1 - (i + 1) / 48) ** (1 / 1.6))), fresh = age < 300;
+    return `<rect class="${fresh ? "nb" : ""}" style="${fresh ? ago(age) + ";" : ""}fill:color-mix(in srgb,var(--claude) ${70 + Math.round(rand(i) * 30)}%,var(--surface))" x="${44 + (i % 8) * 15}" y="${113 - Math.floor(i / 8) * 9}" width="14" height="8" rx="1"/>`;
+  }).join("");
+  const lit = ag.status === "done" || ag.p > .35;
+  const win = (x) => `<rect x="${x}" y="80" width="22" height="18" rx="1.5" fill="${lit ? "var(--sun)" : "var(--surface)"}" stroke="var(--text2)" stroke-width="1.5" style="${lit ? "filter:drop-shadow(0 0 5px var(--sun))" : ""}"/><path d="M${x + 11} 80v18M${x} 89h22" stroke="var(--text2)" stroke-width="1.2"/>`;
+  const openings = c.status === "done" ? `${win(56)}${win(132)}<rect x="95" y="96" width="20" height="25" fill="var(--sun)"/><rect class="door${p ? " op" : ""}" style="${p ? ago(s.sinceDone - 300) : ""}" x="95" y="96" width="20" height="25" rx="1.5" fill="var(--text2)"/>` : "";
+  const smoke = lit ? [0, 530, 1060].map((o) => `<circle class="puff" cx="146" cy="25" r="4.5" fill="var(--muted)" style="animation-delay:-${Math.round((performance.now() + o) % 1600)}ms"/>`).join("") : "";
+  const roof = st.status === "pending" ? "" : `<g transform="translate(0 ${(-(1 - st.p) * 46).toFixed(1)})" opacity="${Math.min(1, st.p * 5).toFixed(2)}"><g ${failed ? 'transform="rotate(-9 178 70)"' : ""}>${smoke}
+    <rect x="140" y="30" width="12" height="26" fill="var(--text2)"/><path d="M30 70 105 27 180 70Z" fill="var(--accent)" style="stroke:color-mix(in srgb,var(--accent) 60%,var(--text));stroke-width:3;stroke-linejoin:round"/></g></g>`;
+  const cone = failed ? '<path d="M182 128 188 108 194 128Z" fill="var(--sun)"/><path d="M184.6 120h6.8" stroke="var(--surface)" stroke-width="2.5"/><rect x="179" y="126" width="18" height="3" rx="1" fill="var(--sun)"/>' : "";
+  const sparks = p ? SPARKS.map(([x, y], i) => `<text class="tw" style="animation-delay:-${Math.round((performance.now() + i * 330) % 1000)}ms" x="${x}" y="${y}" font-size="13" text-anchor="middle" fill="var(--sun)">✦</text>`).join("") : "";
+  const title = failed ? "The roof is stuck" : p ? "Welcome home!" : { branch: "Staking out the lot…", checkout: `Laying bricks · ${s.pct}%`, setup: "Raising the roof…", agent: "Switching the lights on…" }[s.current.id];
+  const rows = s.stages.map((x) => `<div class="r ${x.status}">${ic(x)}<span>${LBL[x.id]}</span><span class="t">${x.status === "failed" ? "exit 1" : x.id === "checkout" && x.status === "running" ? s.pct + "%" : fmt(x.elapsed)}</span></div>`).join("");
+  return `<div class="ind card d19 ${s.phase}"><svg class="hs" viewBox="0 0 210 145">
+    <rect y="128" width="210" height="17" fill="var(--alt)"/><path d="M0 128.5H210" stroke="var(--leaf)" stroke-width="2.5"/>
+    <g transform="translate(22 128) scale(${b.p.toFixed(3)}) translate(-22 -128)"><path d="M22 128V94" stroke="var(--text2)" stroke-width="2"/><path d="M22 94l17 5-17 5z" fill="var(--pink)"/></g>
+    <rect x="38" y="121" width="130" height="7" rx="1" fill="var(--text2)" transform="translate(0 ${(-(1 - f) * 14).toFixed(1)})" opacity="${f.toFixed(2)}"/>
+    ${bricks}${openings}${roof}${cone}${sparks}</svg>
+    <div class="tx"><h4>${title}</h4><div class="sub">${failed ? "pnpm install hit a 404 halfway up." : `<code>${s.branch}</code>`}</div>${rows}${failed ? tailBox(s) + acts(s) : ""}</div></div>${reply(s)}`;
+});
+</script>
+</tsp-card>
+
+<tsp-card n="20" name="Receipt" why="Each step prints as a line on a receipt, ending in a total and a thank-you. A fun thing to keep." width="760" height="720">
+<style>
+.d20{width:300px;margin:0 auto 22px}
+.prn{position:relative;z-index:1;display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:10px;background:var(--alt);border:1px solid var(--border);font:500 11px "Geist Mono",monospace;color:var(--text2)}
+.prn .nm{margin-left:auto;color:var(--muted)}
+.led{width:8px;height:8px;border-radius:50%;background:var(--sun)}
+.led.on{animation:blink .5s steps(1) infinite}
+.led.ok{background:var(--ok)}.led.err{background:var(--err)}
+.pw{width:262px;margin:-8px auto 0;filter:drop-shadow(0 2px 3px color-mix(in srgb,var(--text) 16%,transparent))}
+.paper{position:relative;padding:18px 16px 24px;background:var(--paper);font:11.5px/1.5 "Geist Mono",monospace;
+  -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/12px 100%;mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/12px 100%}
+.c{text-align:center}
+.b{font-weight:600}
+.dim{color:var(--muted)}
+.ln{display:flex;justify-content:space-between;gap:8px}
+.dt{padding-left:2.3em}
+.hr{border-top:1px dashed color-mix(in srgb,var(--text) 35%,transparent);margin:8px 0}
+.pt{animation:pt20 .45s steps(16) both}
+@keyframes pt20{from{clip-path:inset(0 100% 0 0)}}
+.tot{font-size:15px;font-weight:600}
+.ty{margin-top:8px}
+.bc{display:flex;justify-content:center;gap:2px;height:24px;margin:8px 0 0}
+.bc i{background:var(--text)}
+.void{position:absolute;left:50%;top:48%;padding:0 12px;border:3px solid var(--err);border-radius:6px;color:var(--err);font:700 28px/1.3 "Geist Mono",monospace;letter-spacing:.2em;transform:translate(-50%,-50%) rotate(-14deg);opacity:.85;animation:stamp20 .35s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes stamp20{from{transform:translate(-50%,-50%) rotate(-14deg) scale(2.4);opacity:0}}
+.cmp{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text2);animation:in20 .4s ease-out both}
+@keyframes in20{from{opacity:0;transform:translateY(4px)}}
+</style>
+<script>
+const RECEIPT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 3h14v18l-2.3-1.5-2.4 1.5-2.3-1.5-2.3 1.5-2.4-1.5L5 21z"/><path d="M9 8h6M9 12h6"/></svg>';
+const BARS = Array.from({ length: 34 }, (_, i) => `<i style="width:${1 + Math.round(rand(i + 7) * 2.6)}px"></i>`).join("");
+const ITEM = { branch: ["1 × BRANCH", "fix-flaky-auth-test"], checkout: ["2,742 × FILE", "fresh from main @ 3f9c2e1"], setup: ["1 × SETUP", "pnpm install"], agent: ["1 × CLAUDE", "Opus, warmed up"] };
+// A line that prints in, dot-matrix style, `a` ms after it was due.
+const P = (cls, a, html) => `<div class="${cls} pt" style="${ago(a)}">${html}</div>`;
+const receipt = (s) => {
+  let h = P("c b", s.t, "CONDUIT WORKSPACE CO.") + P("c dim", s.t - 120, "fresh worktrees, made to order") + P("c dim", s.t - 240, "16 NOV 2026 · SESSION 84B6") + '<div class="hr"></div>';
+  for (const x of s.stages) {
+    const a = s.t - x.start - x.dur;
+    if (x.status === "done") h += P("ln", a, `<span>${ITEM[x.id][0]}</span><span>${fmt(x.elapsed)}</span>`) + P("dt dim", a - 150, ITEM[x.id][1]);
+    else if (x.status === "failed") h += P("ln err", s.wall, `<span>${ITEM.setup[0]}</span><span>404</span>`) + P("dt err", s.wall - 150, "pnpm install · exit 1");
+    else if (x.status === "running") h += `<div class="ln dim"><span>${ITEM[x.id][0]}</span><span>${x.id === "checkout" ? s.pct + "%" : "…"}</span></div>`;
+  }
+  if (s.phase === "done") {
+    const a = s.sinceDone;
+    h += '<div class="hr"></div>' + P("ln tot", a, `<span>TOTAL</span><span>${fmt(s.total)}</span>`) + P("ln dim", a - 220, "<span>ITEMS 4</span><span>CHANGE 0</span>") + P("c ty", a - 440, "THANK YOU · HAPPY HACKING") + P("bc", a - 660, BARS);
+  }
+  return `<div class="pw"><div class="paper">${h}${s.phase === "failed" ? `<div class="void" style="${ago(s.wall - 500)}">VOID</div>` : ""}</div></div>`;
+};
+mountChat((s) => {
+  const p = party(s, 3400), failed = s.phase === "failed";
+  if (s.phase === "done" && !p)
+    return `<div class="ind cmp" style="${ago(s.sinceDone - 3400)}"><span class="ic">${RECEIPT}</span>Receipt · 4 items · ${fmt(s.total)}${btn(ui.d20 ? I.chevD : I.chevR, ui.d20 ? "Hide receipt" : "View receipt", "d20")}</div>${ui.d20 ? `<div class="d20">${receipt(s)}</div>` : ""}${reply(s)}`;
+  const led = failed ? "err" : s.phase === "done" ? "ok" : "on";
+  return `<div class="d20"><div class="prn"><i class="led ${led}" style="${led === "on" ? A(500) : ""}"></i>${failed ? "paper jam" : s.phase === "done" ? "printed" : "printing…"}<span class="nm">CONDUIT-POS</span></div>${receipt(s)}</div>${failed ? `<div class="ind">${tailBox(s)}${acts(s)}</div>` : ""}${reply(s)}`;
 });
 </script>
 </tsp-card>
