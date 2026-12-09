@@ -8,7 +8,9 @@
 -->
 <script lang="ts">
 	import { clock } from "../../stores/clock.svelte.js";
-	import { taskKind } from "../../utils/task-kinds.js";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
+	import { landTurnTarget, type PendingReveal } from "../../stores/turn-panel.svelte.js";
+	import { TASK_GROUP_LOOKS, taskKind } from "../../utils/task-kinds.js";
 	import { elapsed, launchMeta, launchStatus, type TurnTask, type TurnTasks } from "../../utils/turn-tasks.js";
 	import { fmtDuration, fmtTokens } from "../../utils/turns.js";
 	import { openTask, stopBackgroundTasks, stoppingTasks } from "../session/background-tasks.svelte.js";
@@ -16,7 +18,7 @@
 	import Icon from "../ui/Icon.svelte";
 	import TaskPrompt from "./TaskPrompt.svelte";
 
-	let { tasks, sessionId, canStop, finished, onfinished, opened, onopen }: {
+	let { tasks, sessionId, canStop, finished, onfinished, opened, onopen, pending, onland, onreveal }: {
 		tasks: TurnTasks;
 		sessionId: string | undefined;
 		canStop: boolean;
@@ -26,14 +28,12 @@
 		/** The open row's task id; the Turn panel keeps it with the pick too. */
 		opened: string | null;
 		onopen: (id: string | null) => void;
+		/** A reveal of one of the turn's tasks lands on its row, as a step's lands on its log row. */
+		pending: PendingReveal | null;
+		onland: (seq: number) => void;
+		onreveal: (node: HTMLElement) => void;
 	} = $props();
 
-	const GROUPS = {
-		subagent: { name: "Subagents", icon: taskKind({ type: "local_agent" }) },
-		shell: { name: "Shells", icon: taskKind({ type: "local_bash" }) },
-		workflow: { name: "Workflows", icon: taskKind({ type: "local_workflow" }) },
-		other: { name: "Other", icon: taskKind({}) },
-	};
 	const OUTCOME_TONE = { completed: "text-success", failed: "text-error", stopped: "text-warning" };
 
 	// An open row stays in view when its task finishes, so Finished shows with
@@ -55,7 +55,11 @@
 
 	const open = (task: TurnTask) => {
 		const childSessionId = task.childSessionId;
-		if (childSessionId) openTask({ id: task.id, sessionId: childSessionId, description: task.title }, task.stepRef);
+		if (!childSessionId) return;
+		// On phones, Back returns to this row: the task names it, the step finds its turn.
+		// Kept open, the row stays mounted under Finished if the task ends meanwhile.
+		if (sessionViewState.compact) onopen(task.id);
+		openTask({ id: task.id, sessionId: childSessionId, description: task.title }, { ...task.stepRef, task: task.id });
 	};
 </script>
 
@@ -68,10 +72,10 @@
 	{@const stopping = stoppingTasks.has(task.id)}
 	{@const stoppable = canStop && task.state.kind === "running"}
 	{@const stopLabel = stopping ? `Stopping ${task.title}, ${kindText(task)}` : `Stop ${task.title}, ${kindText(task)}, ${status}`}
-	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} class="{isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {checking ? 'opacity-50 grayscale' : ''} {ended ? 'text-text-secondary' : ''}">
+	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} tabindex="-1" use:landTurnTarget={{ pending, target: { kind: "task", id: task.id }, ack: onland, scroll: onreveal }} class="focus:bg-selection focus:outline-none {isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {checking ? 'opacity-50 grayscale' : ''} {ended ? 'text-text-secondary' : ''}">
 		<div class="grid items-center gap-[10px] px-[10px] {isOpen ? 'grid-cols-[16px_minmax(0,1fr)] bg-[color-mix(in_srgb,var(--hue)_9%,transparent)]' : ended ? 'grid-cols-[16px_minmax(0,1fr)_22px]' : 'grid-cols-[16px_minmax(0,1fr)_auto]'}">
 			{#if ended}
-				<span class={task.state.kind === "finished" ? OUTCOME_TONE[task.state.outcome] : "text-text-dimmer"}><Icon name={GROUPS[task.kind.group].icon.icon} size={12} /></span>
+				<span class={task.state.kind === "finished" ? OUTCOME_TONE[task.state.outcome] : "text-text-dimmer"}><Icon name={TASK_GROUP_LOOKS[task.kind.group].icon.icon} size={12} /></span>
 			{:else}
 				<i role="img" aria-label={stopping ? "stopping" : status} class="mx-auto size-[7px] rounded-full bg-current {checking ? 'text-text-dimmer' : 'task-pulse text-accent'}"></i>
 			{/if}
@@ -167,8 +171,8 @@
 		{@const checks = group.tasks.length - running}
 		<section data-testid="turn-tasks-group" data-kind={group.kind}>
 			<h3 class="flex items-center gap-[7px] px-[6px] pt-[10px] pb-[5px] text-[12px] font-semibold">
-				<span style:color={GROUPS[group.kind].icon.hue}><Icon name={GROUPS[group.kind].icon.icon} size={14} /></span>
-				{GROUPS[group.kind].name}
+				<span style:color={TASK_GROUP_LOOKS[group.kind].icon.hue}><Icon name={TASK_GROUP_LOOKS[group.kind].icon.icon} size={14} /></span>
+				{TASK_GROUP_LOOKS[group.kind].name}
 				<span class="font-mono text-[11px] font-normal text-text-dimmer">{[running ? `${running} running` : "", checks ? `${checks} checking` : ""].filter(Boolean).join(" · ")}</span>
 			</h3>
 			<ul class="m-0 list-none p-0">

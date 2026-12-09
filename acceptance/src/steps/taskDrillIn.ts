@@ -181,6 +181,15 @@ export const taskDrillInHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "end the Settle window",
+		match: /^the Settle window ends$/,
+		run: async ({ world }) => {
+			// SETTLE_WINDOW_MS is 3s. The scenario's fixed clock keeps Date.now
+			// pinned while runFor fires the window's timers in virtual time.
+			await world.page.clock.runFor(3_000);
+		},
+	},
+	{
 		name: "open a task from the pull-down",
 		match: /^I open "(.+)" from the background tasks pull-down$/,
 		run: async ({ world, match }) => {

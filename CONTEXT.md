@@ -648,7 +648,8 @@ with access to earlier steps. The **Show bar** is the Open panel's view
 control. The **Notes line** explains hidden or unjudged messages and offers
 read actions. **Opened directly** marks a message reached through a citation
 or reveal even when its level would hide it. A **Reveal target** identifies
-the message or step a reveal request should open.
+the message, step or Turn task a reveal request should open; a task's lands
+on its Tasks tab row without opening it.
 
 A **Strip** is the Turn's activity timeline, with one pointer owner for the
 Collapsed dots and Open pins. A **Step** is one log row, identified by its
@@ -683,6 +684,11 @@ finished ones under a collapsed **Finished**. Its badge counts the tasks still
 running or unknown and is gone at none. Picking Tasks saves both the live and
 the settled pick, so a Tasks pick made while Live is still there after the Turn
 settles. Finished's expansion is stored with the pick.
+
+A **Head chip** is a count in the Turn heading, either of one kind's running
+or unknown tasks or of finished ones ("2 done"). Head chips show only while a
+task runs or is being checked. Tapping one picks the Tasks tab at its group,
+or with Finished open, straight from the panel rather than through a reveal.
 
 ## Skill Location
 

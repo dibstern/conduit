@@ -3,6 +3,7 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { DEFAULT_CATEGORY_SET } from "../../../contracts/category-set.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../contracts/message-surfacing.js";
 import { Utf8Bytes } from "../../../contracts/tool-wire.js";
+import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { connectedSocket, failRpc } from "../../stories/sockets.js";
 import { expandTurn, showTurnStop } from "../../stories/turn-controls.js";
 import { turnFixtureMessages } from "../../stories/turn-fixtures.js";
@@ -824,31 +825,33 @@ const runningTasks: Turn = {
 	})),
 };
 
+const runningTaskList = turnTasks(runningTasks, {
+	live: [
+		{
+			id: "story-agent",
+			type: "local_agent",
+			description: "Review the changes",
+			firstSeenAt: 10_000,
+		},
+		{
+			id: "story-shell",
+			type: "local_bash",
+			description: "Run the checks",
+			parentTaskId: "story-agent",
+			firstSeenAt: 10_000,
+		},
+	],
+	settling: new Set(),
+	stale: [],
+});
+
 /** The launched agent and its nested shell keep running after their turn ends. */
 export const RunningTasks: Story = {
 	args: {
 		turn: runningTasks,
 		segment: runningTasks.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
-		tasks: turnTasks(runningTasks, {
-			live: [
-				{
-					id: "story-agent",
-					type: "local_agent",
-					description: "Review the changes",
-					firstSeenAt: 10_000,
-				},
-				{
-					id: "story-shell",
-					type: "local_bash",
-					description: "Run the checks",
-					parentTaskId: "story-agent",
-					firstSeenAt: 10_000,
-				},
-			],
-			settling: new Set(),
-			stale: [],
-		}),
+		tasks: runningTaskList,
 	},
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);
@@ -900,6 +903,62 @@ export const RunningTaskOpen: Story = {
 		await expect(
 			within(row).getByTestId("turn-task-nested-title"),
 		).toHaveTextContent("Run the checks");
+	},
+};
+
+const agentTasks = runningTaskList.groups[0]?.tasks ?? [];
+
+/** On a phone with Jev on, the task chips wrap below the head rather than overflow Jev's chips. */
+export const RunningTasksJevPhone: Story = {
+	args: {
+		...RunningTasks.args,
+		// The ✦ summary chip needs a stored turn.
+		turn: { ...runningTasks, storeId: "running-tasks-jev-phone-turn" },
+		sessionId: "turn-activity-running-tasks-jev-phone",
+		surfacing: {
+			...skillSurfacing,
+			status: { ...skillSurfacing.status, summariesEnabled: true },
+		},
+		// Three kinds running and three done: more than a phone head holds on one line.
+		tasks: {
+			...runningTaskList,
+			groups: (["subagent", "shell", "workflow"] as const).map((kind) => ({
+				kind,
+				tasks: agentTasks,
+			})),
+			finished: [...agentTasks, ...agentTasks, ...agentTasks],
+		},
+	},
+	parameters: {
+		viewport: {
+			options: {
+				phone: {
+					name: "Phone",
+					styles: { width: "320px", height: "700px" },
+					type: "mobile",
+				},
+			},
+		},
+	},
+	globals: { viewport: { value: "phone", isRotated: false } },
+	beforeEach: () => {
+		sessionViewState.compact = true;
+		return () => {
+			sessionViewState.compact = false;
+		};
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const toggle = canvas.getByTestId("surfacing-minimise-toggle");
+		if (toggle.getAttribute("aria-expanded") === "true")
+			await userEvent.click(toggle);
+		await expect(
+			canvas.getByTestId("surfacing-summary-generate"),
+		).toBeVisible();
+		const head = (await canvas.findAllByTestId("turn-task-chip"))[0]
+			?.parentElement;
+		if (!head) throw new Error("Head chips are missing");
+		await expect(head.scrollWidth).toBeLessThanOrEqual(head.clientWidth);
 	},
 };
 

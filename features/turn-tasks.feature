@@ -34,6 +34,7 @@ Scenario: Checking rows are greyed with no Stop or time, and Finished opens with
   And I select the turn Tasks tab
   And the server re-checks the session's tasks
   Then the Tasks badge reads "2 running"
+  And the turn's head chips read "1 subagent · 1 shell · 5 done"
   And the Tasks tab groups read "Subagents 1 checking | Shells 1 checking"
   And the "Fix the flaky test" task is checking and reads "general-purpose agent · checking"
   And the "Run the dev server" task is checking and reads "shell · checking"
@@ -139,3 +140,25 @@ Scenario: One row opens at a time, stays open across tabs, and stays in view whe
   When I close the "Run the dev server" task
   Then no task is open
   And Finished is open with 7 tasks
+
+Scenario Outline: Head chips count what still runs by kind and what finished, and jump to it
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the live "Run the dev server" task runs "pnpm dev"
+  And the transcript has a turn that launched a task in every state
+  Then the turn's head chips read "1 subagent · 1 shell · 5 done"
+  And the messages region visually matches turn-tasks-chips-<viewport> at 98 percent
+  When I tap the "shell" head chip
+  Then the Shells group is in view
+  And Finished is collapsed with 5 tasks
+  When I tap the "finished" head chip
+  Then Finished is open with 5 tasks
+  When the session's live background tasks all finish
+  Then the turn has no head chips
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |

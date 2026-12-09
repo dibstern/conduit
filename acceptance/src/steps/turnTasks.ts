@@ -19,6 +19,7 @@ const openRow = (page: Page) =>
 const prompt = (page: Page) => openRow(page).getByTestId("task-prompt");
 const fold = (page: Page) => prompt(page).getByTestId("task-prompt-fold");
 const promptText = (page: Page) => prompt(page).getByTestId("task-prompt-text");
+const chips = (page: Page) => turn(page).getByTestId("turn-task-chip");
 
 /** Replace the session row's fields, keeping the rest. */
 function patchRow(
@@ -97,6 +98,75 @@ export const turnTasksHandlers: StepHandler[] = [
 			await expect(
 				tab(world.page).getByTestId("turn-tasks-group").locator("h3"),
 			).toHaveText((match[1] ?? "").split(" | "));
+		},
+	},
+	{
+		name: "assert the turn's head chips",
+		match: /^the turn's head chips read "(.+)"$/,
+		// What a screen reader reads: a phone hides the noun, not from it.
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					chips(world.page).evaluateAll((all) =>
+						all
+							.map((chip) => {
+								const copy = chip.cloneNode(true) as HTMLElement;
+								for (const hidden of copy.querySelectorAll(
+									'[aria-hidden="true"]',
+								))
+									hidden.remove();
+								return copy.textContent?.trim();
+							})
+							.join(" · "),
+					),
+				)
+				.toBe(match[1]);
+		},
+	},
+	{
+		name: "assert the turn has no head chips",
+		match: /^the turn has no head chips$/,
+		run: ({ world }) => expect(chips(world.page)).toHaveCount(0),
+	},
+	{
+		name: "tap a head chip",
+		match: /^I tap the "(subagent|shell|workflow|other|finished)" head chip$/,
+		run: async ({ world, match }) => {
+			await chips(world.page)
+				.and(world.page.locator(`[data-kind="${match[1]}"]`))
+				.click();
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert a Tasks group is in view",
+		match: /^the (Subagents|Shells|Workflows|Other) group is in view$/,
+		run: async ({ world, match }) => {
+			await expect(tab(world.page)).toBeVisible();
+			await expect(
+				tab(world.page)
+					.getByTestId("turn-tasks-group")
+					.filter({
+						has: world.page.locator("h3", { hasText: match[1] ?? "" }),
+					}),
+			).toBeInViewport();
+		},
+	},
+	{
+		name: "open a Tasks row's session from its arrow",
+		match: /^I open the "([^"]+)" task's session$/,
+		run: ({ world, match }) =>
+			taskRow(world.page, match[1] ?? "")
+				.getByTestId("turn-task-open")
+				.click(),
+	},
+	{
+		name: "assert a Tasks row has focus in view",
+		match: /^the "([^"]+)" task row has focus and is in view$/,
+		run: async ({ world, match }) => {
+			const row = taskRow(world.page, match[1] ?? "");
+			await expect(row).toBeFocused();
+			await expect(row).toBeInViewport();
 		},
 	},
 	{

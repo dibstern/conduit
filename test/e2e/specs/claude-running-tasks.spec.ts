@@ -13,12 +13,14 @@
 // result (shell, A, B and A's first nested shell live) and again while both of
 // A's nested shells are live, so each count is a state the test holds.
 //
-// The report lists the turn head, strip and session surfaces at each step,
+// At each held state the launching turn's Head chips, Tasks badge, Tasks tab
+// groups, agent A's nested shells and Finished agree on what runs. The report
+// lists the turn head, Tasks tab, strip and session surfaces at each step,
 // with a screenshot per step.
 
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { gotoApp } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -37,11 +39,62 @@ async function openStepLogs(page: Page) {
 	await page.mouse.move(0, 0);
 }
 
+/** The turn's Tasks tab row for agent A. */
+const agentARow = (turn: Locator) =>
+	turn.getByTestId("turn-task").filter({
+		has: turn
+			.page()
+			.getByTestId("turn-task-title")
+			.getByText("agent A", { exact: true }),
+	});
+
+/** The launching turn's Head chips, as a screen reader reads them: phones hide only the noun. */
+const readChips = (turn: Locator) =>
+	turn.getByTestId("turn-task-chip").evaluateAll((chips) =>
+		chips.map((chip) => {
+			const copy = chip.cloneNode(true) as HTMLElement;
+			for (const hidden of copy.querySelectorAll('[aria-hidden="true"]'))
+				hidden.remove();
+			return copy.textContent?.trim() ?? "";
+		}),
+	);
+
+/** What the launching turn's Head chips and Tasks tab say runs, once it shows Tasks. */
+async function expectTurnTasks(
+	turn: Locator,
+	want: {
+		chips: string[];
+		groups: string[];
+		nested: number;
+		finished: string | null;
+	},
+) {
+	await expect.poll(() => readChips(turn)).toEqual(want.chips);
+	await expect(
+		turn.locator('[data-testid="turn-tasks-group"]:visible h3'),
+	).toHaveText(want.groups);
+	await expect(agentARow(turn).getByTestId("turn-task-nested")).toHaveCount(
+		want.nested,
+	);
+	const finished = turn.getByTestId("turn-tasks-finished");
+	if (want.finished) await expect(finished).toHaveText(want.finished);
+	else await expect(finished).toHaveCount(0);
+}
+
 /** What the parent turn and the session say about live background work. */
 async function readSurfaces(page: Page, sessionId: string) {
 	const turn = page.locator(".turn-activity").first();
 	const panel = page.getByTestId("background-tasks-panel");
+	const finished = turn.locator('[data-testid="turn-tasks-finished"]:visible');
 	return {
+		chips: await readChips(turn),
+		groups: await turn
+			.locator('[data-testid="turn-tasks-group"]:visible h3')
+			.allInnerTexts(),
+		nested: await agentARow(turn)
+			.locator('[data-testid="turn-task-nested"]:visible')
+			.count(),
+		finished: (await finished.count()) ? await finished.innerText() : null,
 		badge: (await page.getByTestId("turn-tasks-badge").allTextContents()).map(
 			(text) => text.replace(/\s+/g, " ").trim(),
 		),
@@ -171,11 +224,24 @@ test.describe("Claude running tasks", () => {
 
 			// The parent's result: the shell, both agents and agent A's first
 			// nested shell are live. The three launching steps still breathe.
+			// Agent A's row opens in the Tasks tab with that shell under it.
+			const launchingTurn = page.locator(".turn-activity").first();
+			const agentA = agentARow(launchingTurn);
 			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
 			await expect(tasksRow).toHaveAccessibleName(/^4 background tasks: /);
 			await expect(
 				page.getByRole("button", { name: /^4 background tasks(:|$)/ }),
 			).toBeVisible();
+			await launchingTurn.getByRole("tab", { name: /^Tasks/ }).click();
+			await agentA.getByTestId("turn-task-toggle").click();
+			await expect(agentA).toHaveAttribute("data-open", "true");
+			await page.mouse.move(0, 0);
+			await expectTurnTasks(launchingTurn, {
+				chips: ["2 subagents", "1 shell"],
+				groups: ["Subagents 2 running", "Shells 1 running"],
+				nested: 1,
+				finished: null,
+			});
 			const atResult = await steps.record("parent-result");
 			expect.soft(atResult.breathing, "launching steps breathing").toBe(3);
 
@@ -183,8 +249,15 @@ test.describe("Claude running tasks", () => {
 			await replayer.held();
 			await chat.waitForStreamingComplete();
 
-			// Both of agent A's nested shells are live: the header counts each, the badge its agent.
+			// Both of agent A's nested shells are live: the header counts each;
+			// the badge and chips count its agent, its row lists both.
 			await expect(badge).toHaveText(/^\s*3\s+running\s*$/);
+			await expectTurnTasks(launchingTurn, {
+				chips: ["2 subagents", "1 shell"],
+				groups: ["Subagents 2 running", "Shells 1 running"],
+				nested: 2,
+				finished: null,
+			});
 			await expect(
 				sidebarRow,
 				"background agents ran after the turn but the session did not read as working",
@@ -210,16 +283,8 @@ test.describe("Claude running tasks", () => {
 			expect.soft(nested.pulldown[firstNested + 1]?.depth).toBe(1);
 			await tasksRow.click();
 
-			// The turn's Tasks tab opens agent A's row in place: the prompt it
-			// was given, and both of its nested shells under Started.
-			const launchingTurn = page.locator(".turn-activity").first();
-			await launchingTurn.getByRole("tab", { name: /^Tasks/ }).click();
-			const agentA = launchingTurn.getByTestId("turn-task").filter({
-				has: page
-					.getByTestId("turn-task-title")
-					.getByText("agent A", { exact: true }),
-			});
-			await agentA.getByTestId("turn-task-toggle").click();
+			// Agent A's row stays open in place: the prompt it was given, and
+			// both of its nested shells under Started.
 			await expect(agentA).toHaveAttribute("data-open", "true");
 			await expect(agentA.getByTestId("turn-task-nested")).toHaveCount(2);
 			await expect(agentA.getByTestId("task-prompt")).toBeVisible();
@@ -281,6 +346,15 @@ test.describe("Claude running tasks", () => {
 				page.getByRole("button", { name: /^\d+ background tasks?(:|$)/ }),
 			).toHaveCount(0);
 			await expect(sidebarRow).not.toHaveAttribute("aria-label", /^Working/);
+			// Nothing runs, so the chips go; the Tasks tab keeps all three under Finished.
+			await launchingTurn.getByRole("tab", { name: /^Tasks/ }).click();
+			await page.mouse.move(0, 0);
+			await expectTurnTasks(launchingTurn, {
+				chips: [],
+				groups: [],
+				nested: 0,
+				finished: "Finished (3)",
+			});
 			const finished = await steps.record("finished");
 			expect.soft(finished.breathing, "launching steps breathing").toBe(0);
 

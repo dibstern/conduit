@@ -73,6 +73,16 @@ export function taskKind(task: {
 	);
 }
 
+/** How each group heads its list in the Tasks tab, and counts in a Head chip. */
+export const TASK_GROUP_LOOKS: Readonly<
+	Record<TaskGroup, { readonly name: string; readonly icon: TaskKind }>
+> = {
+	subagent: { name: "Subagents", icon: taskKind({ type: "local_agent" }) },
+	shell: { name: "Shells", icon: taskKind({ type: "local_bash" }) },
+	workflow: { name: "Workflows", icon: taskKind({ type: "local_workflow" }) },
+	other: { name: "Other", icon: taskKind({}) },
+};
+
 /**
  * Whether a stored value is an SDK task_type rather than an agent type: a type
  * conduit knows, or one shaped like the SDK's (local_bash, monitor_mcp).

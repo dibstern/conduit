@@ -47,7 +47,7 @@
 	import { shownCut, toolDetails } from "../../stores/tool-details.js";
 	import { backgroundTaskText } from "../../../shared-types.js";
 	import { canStopTasks, confirmStuckStop, keepTasks, stopBackgroundTasks } from "../session/background-tasks.svelte.js";
-	import { taskKind } from "../../utils/task-kinds.js";
+	import { TASK_GROUP_LOOKS, type TaskGroup, taskKind } from "../../utils/task-kinds.js";
 	import type { ModelExecution, UserMessage } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Badge from "../ui/Badge.svelte";
@@ -142,6 +142,14 @@
 		await tick();
 		const diff = panelEl?.querySelector<HTMLElement>('[data-testid="turn-diff"]');
 		if (diff) await repositionTarget(diff);
+	}
+	/** A Head chip shows Tasks at its group, or with Finished open, and brings that into view. */
+	async function jumpToTasks(at: TaskGroup | "finished") {
+		panel.tasks(at === "finished" ? at : undefined);
+		await tick();
+		const selector = at === "finished" ? '[data-testid="turn-tasks-finished"]' : `[data-testid="turn-tasks-group"][data-kind="${at}"]`;
+		const target = panelEl?.querySelector<HTMLElement>(selector);
+		if (target) await repositionTarget(target);
 	}
 	let headTooltip = $state(false);
 	$effect(() => {
@@ -614,7 +622,7 @@
 {/snippet}
 
 {#snippet turnHeading()}
-			<div data-testid={live ? "turn-live-head" : undefined} class="flex items-center gap-[6px] min-w-0 {stuck && phone ? 'flex-wrap' : ''}">
+			<div data-testid={live ? "turn-live-head" : undefined} class="flex items-center gap-[6px] min-w-0 {phone && (stuck || (surfacingActive && listedTasks > 0)) ? 'flex-wrap' : ''}">
 				<Tooltip interaction="passive" bind:open={headTooltip}>
 					{#snippet trigger({ props })}
 						{@const headPhrase = phone && surfacingActive ? plural(stats.skills, "skill") : phrase}
@@ -650,6 +658,15 @@
 						<!-- A send waiting on the close can be withdrawn: the process and its tasks stay, the message returns. -->
 						{#if closing && view.chat.transcript?.pending?.length}<Button variant="ghost" size="content" touchTarget class="rounded-full px-[10px] py-[4px] text-[12px] bg-chip" onclick={() => keepTasks(stuckSession)}>Keep tasks</Button>{/if}
 					</span>
+				{/if}
+				{#if listedTasks > 0}
+					<!-- Head chips: what still runs, by kind, and what finished. Phones keep the icon and count,
+					     and with Jev's chips beside them wrap to a second line rather than overflow. -->
+					{#each tasks.groups as group (group.kind)}
+						{@const look = TASK_GROUP_LOOKS[group.kind].icon}
+						<Button variant="ghost" size="content" tone="inherit" hoverFill="none" touchTarget class="shrink-0 h-[24px] gap-[5px] rounded-full px-[9px] text-[12px] font-medium bg-chip text-text-secondary" data-testid="turn-task-chip" data-kind={group.kind} onclick={() => jumpToTasks(group.kind)}><span class="flex" style:color={look.hue}><Icon name={look.icon} size={12} /></span><span class="max-md:sr-only">{plural(group.tasks.length, look.label)}</span><span class="md:hidden" aria-hidden="true">{group.tasks.length}</span></Button>
+					{/each}
+					{#if tasks.finished.length}<Button variant="ghost" size="content" tone="inherit" hoverFill="none" touchTarget class="shrink-0 h-[24px] rounded-full px-[9px] text-[12px] font-medium bg-chip text-text-secondary" data-testid="turn-task-chip" data-kind="finished" onclick={() => jumpToTasks("finished")}>{tasks.finished.length} done</Button>{/if}
 				{/if}
 				{#if surfacingActive || summaryEnabled}
 					<div class="surface-head-chips" data-surfacing-region="head-chips">
@@ -724,7 +741,7 @@
 				</SurfacingCard>
 		{#if usage}<TurnUsage {turn} {bill} />{/if}
 		{#if qa || qaMounted}<div hidden={!qa} onclickcapture={panel.hold}><TurnQa handBacks={turnLog(turn).handBacks} {sessionId} /></div>{/if}
-		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} /></div>{/if}
+		{#if tasksTab || tasksMounted}<div hidden={!tasksTab}><TurnTasksTab {tasks} {sessionId} canStop={canStopTasks(sessionId)} finished={panel.finished} onfinished={panel.showFinished} opened={panel.opened} onopen={panel.openRow} pending={panel.pending} onland={panel.ack} onreveal={repositionTarget} /></div>{/if}
 		<TurnLog class="step-log border-t border-border bg-bg px-[12px] py-[6px]" mode={minimised ? "collapsed" : usage ? "hidden" : fullLog ? "shown" : "hidden"} phase={panel.phase} pending={panel.pending} stepCount={counts.log} entries={logEntries} {onreposition}>
 			{#snippet row(entry: TurnLogEntry)}
 				{@const i = entry.index}

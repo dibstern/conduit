@@ -1,6 +1,7 @@
 import { tick } from "svelte";
+import type { ChatMessage } from "../types.js";
 import { pendingMessage } from "../utils/turn-stops.js";
-import { segmentTurns, turnLog } from "../utils/turns.js";
+import { segmentTurns, type Turn, turnLog } from "../utils/turns.js";
 import { getSessionPhase } from "./chat.svelte.js";
 import {
 	messageSurfacing,
@@ -8,13 +9,45 @@ import {
 } from "./message-surfacing.svelte.js";
 import { repositionWithoutController } from "./scroll-controller.svelte.js";
 import { findSession } from "./session.svelte.js";
-import { primaryTranscript, type TranscriptView } from "./transcript.svelte.js";
-import { revealTurnTarget } from "./turn-panel.svelte.js";
+import {
+	primaryTranscript,
+	type TranscriptView,
+	transcriptFeed,
+} from "./transcript.svelte.js";
+import { revealTurnTarget, type TurnTarget } from "./turn-panel.svelte.js";
+
+/** A surfaced message lands on its card; any other step on its log row. */
+function stepTarget(target: ChatMessage, turn: Turn, jev: boolean): TurnTarget {
+	return jev &&
+		target.type === "assistant" &&
+		(target.surfacingProbabilities != null ||
+			!!target.surfacingMark ||
+			pendingMessage(turnLog(turn).segment.activity, turn.live) === target)
+		? { kind: "message", uuid: target.uuid }
+		: { kind: "step", id: target.uuid };
+}
+
+/** Resolves once the view's transcript is live, or after `ms`: until then it is inert, so nothing in it takes focus. */
+const live = (view: TranscriptView, ms: number) =>
+	new Promise<void>((resolve) => {
+		const stop = $effect.root(() => {
+			$effect(() => {
+				if (transcriptFeed(view.chat.transcript) === "live") settle();
+			});
+		});
+		const timer = setTimeout(settle, ms);
+		function settle() {
+			clearTimeout(timer);
+			queueMicrotask(stop);
+			resolve();
+		}
+	});
 
 /** Land in the viewed session, defaulting to the primary transcript, paging if needed.
- *  A loaded part can be named by its uuid: live parts have no message id yet. */
+ *  A loaded part can be named by its uuid: live parts have no message id yet.
+ *  Naming a task the step launched lands on its row in the Tasks tab instead. */
 export async function reveal(
-	anchor: { sessionId?: string | undefined } & (
+	anchor: { sessionId?: string | undefined; task?: string | undefined } & (
 		| { messageId: string; partId?: string | undefined }
 		| { uuid: string }
 	),
@@ -81,6 +114,8 @@ export async function reveal(
 			requestAnimationFrame(() => resolve()),
 		);
 	}
+	// Back to a session lands while it catches up: wait, so the landing can focus.
+	await live(view, 2000);
 	if (!current()) return "missing";
 	const turns = segmentTurns(
 		chat()?.messages ?? [],
@@ -97,13 +132,9 @@ export async function reveal(
 		const result = await revealTurnTarget(
 			view.id,
 			turn.id,
-			jev &&
-				target.type === "assistant" &&
-				(target.surfacingProbabilities != null ||
-					!!target.surfacingMark ||
-					pendingMessage(turnLog(turn).segment.activity, turn.live) === target)
-				? { kind: "message", uuid: target.uuid }
-				: { kind: "step", id: target.uuid },
+			anchor.task
+				? { kind: "task", id: anchor.task }
+				: stepTarget(target, turn, jev),
 		);
 		return current() ? result : "missing";
 	}

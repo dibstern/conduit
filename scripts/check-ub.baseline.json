@@ -924,7 +924,7 @@
 			"lib.frontend.stores.project.svelte.toProjectInfoList": 10
 		},
 		"src/lib/frontend/stores/reveal.svelte.ts": {
-			"lib.frontend.stores.reveal.svelte.reveal": 55
+			"lib.frontend.stores.reveal.svelte.reveal": 51
 		},
 		"src/lib/frontend/stores/router.svelte.ts": {
 			"lib.frontend.stores.router.svelte.getCurrentRoute": 11,
@@ -1006,8 +1006,8 @@
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
-			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 78,
-			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 14,
+			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 76,
+			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 10,
 			"lib.frontend.stores.turn-panel.svelte.revealTurnTarget": 7
 		},
 		"src/lib/frontend/stores/turn-recap.svelte.ts": {

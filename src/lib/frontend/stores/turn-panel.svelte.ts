@@ -37,7 +37,15 @@ type TurnChoice = "level" | "log" | "qa" | "usage" | "tasks";
 
 export type TurnTarget =
 	| { kind: "message"; uuid: string }
-	| { kind: "step"; id: string };
+	| { kind: "step"; id: string }
+	| { kind: "task"; id: string };
+const targetId = (target: TurnTarget) =>
+	target.kind === "message" ? target.uuid : target.id;
+/** The view a step or task target forces; a message's depends on the pick. */
+const REVEAL_STOPS = { step: "log", task: "tasks" } as const satisfies Record<
+	Exclude<TurnTarget["kind"], "message">,
+	TurnChoice
+>;
 export type PendingReveal = { turnId: string; target: TurnTarget; seq: number };
 const pending = new SvelteMap<symbol, PendingReveal>();
 const receipts = new Map<number, (result: "landed" | "missing") => void>();
@@ -88,21 +96,11 @@ export function landTurnTarget(
 		void tick().then(() => {
 			const { pending, target, ack, navigation = "scroll", scroll } = current;
 			if (pending?.seq !== seq || !node.isConnected) return;
-			let matches: boolean;
-			switch (target.kind) {
-				case "message":
-					matches =
-						pending.target.kind === "message" &&
-						pending.target.uuid === target.uuid;
-					break;
-				case "step":
-					matches =
-						pending.target.kind === "step" && pending.target.id === target.id;
-					break;
-				default:
-					return assertNever(target);
-			}
-			if (!matches) return;
+			if (
+				pending.target.kind !== target.kind ||
+				targetId(pending.target) !== targetId(target)
+			)
+				return;
 			if (navigation === "scroll") {
 				if (scroll) scroll(node);
 				else
@@ -197,14 +195,11 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 	});
 	const revealStop = $derived.by(() => {
 		if (!reveal) return null;
-		switch (reveal.target.kind) {
-			case "message":
-				return choice === "log" ? "log" : "level";
-			case "step":
-				return "log";
-			default:
-				return assertNever(reveal.target);
-		}
+		return reveal.target.kind === "message"
+			? choice === "log"
+				? "log"
+				: "level"
+			: REVEAL_STOPS[reveal.target.kind];
 	});
 	const phase = $derived(
 		turnPhase(input.turn, input.processing, input.latestTurn),
@@ -364,7 +359,7 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		ack(seq) {
 			if (!reveal || reveal.seq !== seq) return;
 			open();
-			pick(revealStop === "log" ? "log" : "level");
+			pick(revealStop ?? "level");
 			pending.delete(input.viewId);
 			receipts.get(seq)?.("landed");
 			receipts.delete(seq);

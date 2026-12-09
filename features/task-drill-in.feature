@@ -115,6 +115,27 @@ Examples:
   | baseline                     | threshold |
   | task-drill-in-finished-phone | 98        |
 
+Scenario: On a phone back from a task opened in the Tasks tab lands on its row, open, after it finished
+  Given the conduit app is served with the connected mockup
+  And the viewport is a phone
+  And the launching row clock advances by 0 seconds
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the transcript has a turn that launched a task in every state
+  And the flaky-test agent's Child Session is part way through its work
+  Then the task drill-in clock matches its fixture time
+  When I open the turn's steps
+  And I select the turn Tasks tab
+  And I open the "Fix the flaky test" task's session
+  Then the flaky-test agent's Child Session fills the screen
+  When every background task finishes
+  And the Settle window ends
+  And I go back to the parent session
+  Then Finished is open with 7 tasks
+  And the "Fix the flaky test" task is the open row
+  And the "Fix the flaky test" task row has focus and is in view
+  And the layout region visually matches task-drill-in-tasks-row-phone at 98 percent
+
 Scenario: Closing the drawer after its launching row folded away puts focus on the background tasks row
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop
