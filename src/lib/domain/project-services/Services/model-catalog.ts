@@ -47,6 +47,32 @@ const DISCOVERY_PROVIDER_NAMES: Partial<Record<Harness, string>> = {
 	cursor: "Cursor",
 };
 
+/** A model's context-window and routing choices, each only when it offers some. */
+const choiceLists = (model: ModelInfo) => ({
+	...(model.contextWindowOptions?.length
+		? {
+				contextWindowOptions:
+					cloneContextWindowOptions(model.contextWindowOptions) ?? [],
+			}
+		: {}),
+	...(model.routingOptions?.length
+		? { routingOptions: cloneContextWindowOptions(model.routingOptions) ?? [] }
+		: {}),
+});
+
+const catalogModel = (model: ModelInfo, driver: Harness) => {
+	const efforts = modelParameterChoices(model).offered();
+	return {
+		id: model.id,
+		name: model.name,
+		provider: driver,
+		...(efforts.length > 0 ? { variants: [...efforts] } : {}),
+		...(model.parameters ? { parameters: model.parameters } : {}),
+		...(model.limit ? { limit: { ...model.limit } } : {}),
+		...choiceLists(model),
+	};
+};
+
 const providerFromCatalog = (
 	models: readonly ModelInfo[],
 	driver: Harness,
@@ -55,29 +81,7 @@ const providerFromCatalog = (
 	name: DISCOVERY_PROVIDER_NAMES[driver] ?? driver,
 	configured: true,
 	models: models
-		.map((model) => {
-			const efforts = modelParameterChoices(model).offered();
-			return {
-				id: model.id,
-				name: model.name,
-				provider: driver,
-				...(efforts.length > 0 ? { variants: [...efforts] } : {}),
-				...(model.parameters ? { parameters: model.parameters } : {}),
-				...(model.limit ? { limit: { ...model.limit } } : {}),
-				...(model.contextWindowOptions?.length
-					? {
-							contextWindowOptions:
-								cloneContextWindowOptions(model.contextWindowOptions) ?? [],
-						}
-					: {}),
-				...(model.routingOptions?.length
-					? {
-							routingOptions:
-								cloneContextWindowOptions(model.routingOptions) ?? [],
-						}
-					: {}),
-			};
-		})
+		.map((model) => catalogModel(model, driver))
 		.sort((a, b) =>
 			a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
 		),
@@ -99,49 +103,41 @@ export const publishDiscoveredModels = (
 		yield* refreshModelSettings;
 	});
 
-/** Catalog discovery for interactive picks; turn dispatch uses cached catalogs. */
-export const loadModelCatalog = (
-	harness: Harness,
-	instanceId?: string,
-	options?: { readonly startIfStopped?: boolean },
+/** Asks the account's provider for its catalog and publishes it; a failure publishes none. */
+const discoveredModels = (account: Account) =>
+	Effect.gen(function* () {
+		const capsResult = yield* Effect.result(
+			(yield* OrchestrationEngineTag).dispatchEffect({
+				type: "discover",
+				providerId: account.id,
+				account,
+			}),
+		);
+		if (capsResult._tag === "Failure") {
+			yield* publishDiscoveredModels([], account);
+			(yield* LoggerTag).warn(
+				`Failed to fetch ${account.driver} model catalog: ${formatErrorDetail(capsResult.failure)}`,
+			);
+			return [] as ModelInfo[];
+		}
+		const models = capsResult.success.models;
+		yield* publishDiscoveredModels(models, account);
+		return models;
+	});
+
+/** Lists the OpenCode account's providers and flattens their models. */
+const openCodeModels = (
+	account: Account,
+	options: { readonly startIfStopped?: boolean } | undefined,
 ) =>
 	Effect.gen(function* () {
-		const log = yield* LoggerTag;
-		const account = yield* (yield* AccountDirectory).resolve(
-			instanceId === undefined
-				? { _tag: "DriverDefault", driver: harness }
-				: { _tag: "Id", id: instanceId },
-		);
-		if (account.driver !== harness) return [] as ModelInfo[];
-		if (PROVIDER_DRIVERS[harness].catalogSource === "discovery") {
-			const engine = yield* OrchestrationEngineTag;
-
-			const capsResult = yield* Effect.result(
-				engine.dispatchEffect({
-					type: "discover",
-					providerId: account.id,
-					account,
-				}),
-			);
-			if (capsResult._tag === "Failure") {
-				yield* publishDiscoveredModels([], account);
-				log.warn(
-					`Failed to fetch ${account.driver} model catalog: ${formatErrorDetail(capsResult.failure)}`,
-				);
-				return [] as ModelInfo[];
-			}
-			const models = capsResult.success.models;
-			yield* publishDiscoveredModels(models, account);
-			return models;
-		}
-
 		const modelService = yield* Effect.serviceOption(OpenCodeModelServiceTag);
 		if (modelService._tag === "None") return [] as ModelInfo[];
 		const provListResult = yield* Effect.result(
 			modelService.value.listProviders({ ...options, instanceId: account.id }),
 		);
 		if (provListResult._tag === "Failure") {
-			log.warn(
+			(yield* LoggerTag).warn(
 				`Failed to fetch OpenCode model catalog: ${formatErrorDetail(provListResult.failure)}`,
 			);
 			return yield* Effect.fail(provListResult.failure);
@@ -154,4 +150,22 @@ export const loadModelCatalog = (
 				providerId: provider.id || provider.name || "",
 			})),
 		);
+	});
+
+/** Catalog discovery for interactive picks; turn dispatch uses cached catalogs. */
+export const loadModelCatalog = (
+	harness: Harness,
+	instanceId?: string,
+	options?: { readonly startIfStopped?: boolean },
+) =>
+	Effect.gen(function* () {
+		const account = yield* (yield* AccountDirectory).resolve(
+			instanceId === undefined
+				? { _tag: "DriverDefault", driver: harness }
+				: { _tag: "Id", id: instanceId },
+		);
+		if (account.driver !== harness) return [] as ModelInfo[];
+		return yield* PROVIDER_DRIVERS[harness].catalogSource === "discovery"
+			? discoveredModels(account)
+			: openCodeModels(account, options);
 	});

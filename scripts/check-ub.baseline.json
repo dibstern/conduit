@@ -430,20 +430,6 @@
 		"src/lib/domain/project-services/Services/goal-summary-service.ts": {
 			"lib.domain.project-services.Services.goal-summary-service.makeGoalSummaryServiceLive": 37
 		},
-		"src/lib/domain/project-services/Services/head-move-files.ts": {
-			"lib.domain.project-services.Services.head-move-files.check": 10,
-			"lib.domain.project-services.Services.head-move-files.filesAt": 4,
-			"lib.domain.project-services.Services.head-move-files.planFiles": 5,
-			"lib.domain.project-services.Services.head-move-files.restoreFiles": 4,
-			"lib.domain.project-services.Services.head-move-files.targets": 14
-		},
-		"src/lib/domain/project-services/Services/input-drafts.ts": {
-			"lib.domain.project-services.Services.input-drafts.addRow": 7
-		},
-		"src/lib/domain/project-services/Services/model-catalog.ts": {
-			"lib.domain.project-services.Services.model-catalog.loadModelCatalog": 11,
-			"lib.domain.project-services.Services.model-catalog.providerFromCatalog": 11
-		},
 		"src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": {
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.applyBackfill": 63,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.backfill": 37,

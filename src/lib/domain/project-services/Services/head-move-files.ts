@@ -30,54 +30,88 @@ interface Target {
 	readonly to: string | undefined;
 }
 
+/** An undo puts back what the undone move's Restore Receipts hold. */
+const undoTargets = (timeline: Timeline, sessionId: string, undoes: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [entry] = yield* sql<{ sequence: number; files: string | null }>`
+			SELECT sequence, json_extract(data, '$.files') AS files FROM events
+			WHERE session_id = ${sessionId} AND type = 'head.move_started'
+				AND json_extract(data, '$.moveId') = ${undoes}`;
+		if (!entry) return [];
+		const directories: readonly string[] = entry.files
+			? JSON.parse(entry.files)
+			: [];
+		return yield* Effect.forEach(directories, (directory) =>
+			timeline.receipt(sessionId, undoes, directory).pipe(
+				Effect.orElseSucceed(() => undefined),
+				Effect.map(
+					(receipt): Target => ({
+						directory,
+						sequence: entry.sequence,
+						to: receipt?.before,
+					}),
+				),
+			),
+		);
+	});
+
+interface Capture {
+	readonly node: string;
+	readonly runId: string;
+	readonly sequence: number;
+	readonly started: number | null;
+	readonly directory: string;
+}
+
 /**
- * Where each folder goes (82tn.53). A folder a run joining the Head captured goes to the end of
- * the joining run nearest the target; else one a leaving run captured goes to the start of the
- * oldest leaving run. An undo puts back what the undone move's Restore Receipts hold.
+ * Each folder's checkpoint: its first capture in node order, the joining nodes' (an end) before
+ * the leaving nodes' (a start).
  */
-const targets = (
+const chooseCheckpoints = (
+	joining: readonly string[],
+	leaving: readonly string[],
+	captures: readonly Capture[],
+) => {
+	const chosen = new Map<
+		string,
+		{ runId: string; side: "start" | "end"; sequence: number }
+	>();
+	for (const [nodes, side] of [
+		[joining, "end"],
+		[leaving, "start"],
+	] as const)
+		for (const node of nodes)
+			for (const capture of captures)
+				if (capture.node === node && !chosen.has(capture.directory))
+					chosen.set(capture.directory, {
+						runId: capture.runId,
+						side,
+						// A start checkpoint is as old as its run's start.
+						sequence:
+							side === "end" ? capture.sequence : (capture.started ?? 0),
+					});
+	return chosen;
+};
+
+/**
+ * A folder a run joining the Head captured goes to the end of the joining run nearest the target;
+ * else one a leaving run captured goes to the start of the oldest leaving run.
+ */
+const pathTargets = (
 	timeline: Timeline,
 	sessionId: string,
 	head: string | null,
 	to: string | null,
-	undoes: string | undefined,
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		if (undoes !== undefined) {
-			const [entry] = yield* sql<{ sequence: number; files: string | null }>`
-				SELECT sequence, json_extract(data, '$.files') AS files FROM events
-				WHERE session_id = ${sessionId} AND type = 'head.move_started'
-					AND json_extract(data, '$.moveId') = ${undoes}`;
-			if (!entry) return [];
-			const directories: readonly string[] = entry.files
-				? JSON.parse(entry.files)
-				: [];
-			return yield* Effect.forEach(directories, (directory) =>
-				timeline.receipt(sessionId, undoes, directory).pipe(
-					Effect.orElseSucceed(() => undefined),
-					Effect.map(
-						(receipt): Target => ({
-							directory,
-							sequence: entry.sequence,
-							to: receipt?.before,
-						}),
-					),
-				),
-			);
-		}
 		const onHead = yield* pathToRoot(sessionId, head);
 		const onTarget = yield* pathToRoot(sessionId, to);
 		const joining = onTarget.filter((id) => !onHead.includes(id));
 		const leaving = onHead.filter((id) => !onTarget.includes(id)).reverse();
 		if (joining.length + leaving.length === 0) return [];
-		const captures = yield* sql<{
-			node: string;
-			runId: string;
-			sequence: number;
-			started: number | null;
-			directory: string;
-		}>`
+		const captures = yield* sql<Capture>`
 			SELECT n.id AS node, n.run_id AS runId, e.sequence AS sequence,
 				json_extract(f.value, '$.directory') AS directory,
 				(SELECT MIN(s.sequence) FROM events s WHERE s.session_id = n.session_id
@@ -87,26 +121,8 @@ const targets = (
 				AND json_extract(e.data, '$.runId') = n.run_id
 			JOIN json_each(e.data, '$.folders') f
 			WHERE n.session_id = ${sessionId} AND n.id IN ${sql.in([...joining, ...leaving])}`;
-		const chosen = new Map<
-			string,
-			{ runId: string; side: "start" | "end"; sequence: number }
-		>();
-		for (const [nodes, side] of [
-			[joining, "end"],
-			[leaving, "start"],
-		] as const)
-			for (const node of nodes)
-				for (const capture of captures)
-					if (capture.node === node && !chosen.has(capture.directory))
-						chosen.set(capture.directory, {
-							runId: capture.runId,
-							side,
-							// A start checkpoint is as old as its run's start.
-							sequence:
-								side === "end" ? capture.sequence : (capture.started ?? 0),
-						});
 		return yield* Effect.forEach(
-			[...chosen],
+			[...chooseCheckpoints(joining, leaving, captures)],
 			([directory, { runId, side, sequence }]) =>
 				timeline.checkpoint(sessionId, runId, directory).pipe(
 					Effect.orElseSucceed(() => undefined),
@@ -121,35 +137,41 @@ const targets = (
 		);
 	});
 
-/**
- * Why the folder's files cannot go back to what was kept at `sequence`: pruned since, or another
- * session ran in it or restored it after, or has a run open there now. Sessions that never ran
- * there are exempt.
- */
-const check = (
+/** Where each folder goes (82tn.53): along the Head's path, or back for an undo. */
+const targets = (
 	timeline: Timeline,
+	sessionId: string,
+	head: string | null,
+	to: string | null,
+	undoes: string | undefined,
+) =>
+	undoes === undefined
+		? pathTargets(timeline, sessionId, head, to)
+		: undoTargets(timeline, sessionId, undoes);
+
+/** Another session's runs captured in the folder or its moves restored it. */
+const touchedByOthers = (
+	sql: SqlClient.SqlClient,
+	sessionId: string,
+	directory: string,
+) => sql`e.session_id != ${sessionId}
+	AND ((e.type = 'run.changes_captured' AND EXISTS (SELECT 1 FROM json_each(e.data, '$.folders') f
+			WHERE json_extract(f.value, '$.directory') = ${directory}))
+		OR (e.type = 'head.move_started' AND EXISTS (SELECT 1 FROM json_each(e.data, '$.files') f
+			WHERE f.value = ${directory})))`;
+
+/** Refuses when another session ran in the folder or restored it after `sequence`. */
+const refuseLaterSession = (
 	sessionId: string,
 	directory: string,
 	sequence: number,
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		if (yield* isPruned(sessionId, sequence))
-			return yield* new FilesRefused({
-				sessionId,
-				reason: "pruned",
-				directory,
-			});
-		/** Another session's runs captured in the folder or its moves restored it. */
-		const touched = sql`e.session_id != ${sessionId}
-			AND ((e.type = 'run.changes_captured' AND EXISTS (SELECT 1 FROM json_each(e.data, '$.folders') f
-					WHERE json_extract(f.value, '$.directory') = ${directory}))
-				OR (e.type = 'head.move_started' AND EXISTS (SELECT 1 FROM json_each(e.data, '$.files') f
-					WHERE f.value = ${directory})))`;
 		const [after] = yield* sql<{ id: string; title: string | null }>`
 			SELECT e.session_id AS id, s.title AS title FROM events e
 			LEFT JOIN sessions s ON s.id = e.session_id
-			WHERE e.sequence > ${sequence} AND ${touched}
+			WHERE e.sequence > ${sequence} AND ${touchedByOthers(sql, sessionId, directory)}
 			ORDER BY e.sequence LIMIT 1`;
 		if (after)
 			return yield* new FilesRefused({
@@ -162,18 +184,32 @@ const check = (
 					running: false,
 				},
 			});
-		// CONTRACT.md 2849-2851: every liveness reader asks the Run Ledger's anythingMayAct. Its
-		// per-session row (822-825) is Open whenever anything may act (3.12 Load), so only an Open
-		// session is folded, and one with no row or a Quiescent row acts no more. Of those, the
-		// sessions that ran in the folder: a run open there now, or one ended at any time whose
-		// background task may still act there after its capture left the timeline. A deleted
-		// session's events wait for retention, but it acts no more.
+	});
+
+/**
+ * Refuses when another session that ran in the folder may still act.
+ *
+ * CONTRACT.md 2849-2851: every liveness reader asks the Run Ledger's anythingMayAct. Its
+ * per-session row (822-825) is Open whenever anything may act (3.12 Load), so only an Open
+ * session is folded, and one with no row or a Quiescent row acts no more. Of those, the
+ * sessions that ran in the folder: a run open there now, or one ended at any time whose
+ * background task may still act there after its capture left the timeline. A deleted
+ * session's events wait for retention, but it acts no more.
+ */
+const refuseActingSession = (
+	timeline: Timeline,
+	sessionId: string,
+	directory: string,
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
 		const live = new Set(
 			(yield* timeline.runsIn(directory)).map((run) => run.sessionId),
 		);
 		const open = yield* sql<{ id: string; title: string | null; ran: number }>`
 			SELECT l.session_id AS id, s.title AS title,
-				EXISTS (SELECT 1 FROM events e WHERE e.session_id = l.session_id AND ${touched}) AS ran
+				EXISTS (SELECT 1 FROM events e WHERE e.session_id = l.session_id
+					AND ${touchedByOthers(sql, sessionId, directory)}) AS ran
 			FROM run_ledger_sessions l JOIN sessions s ON s.id = l.session_id
 			WHERE l.state = 'Open' AND l.session_id != ${sessionId}`;
 		for (const other of open) {
@@ -186,6 +222,28 @@ const check = (
 				other: { sessionId: other.id, title: other.title ?? "", running: true },
 			});
 		}
+	});
+
+/**
+ * Why the folder's files cannot go back to what was kept at `sequence`: pruned since, or another
+ * session ran in it or restored it after, or has a run open there now. Sessions that never ran
+ * there are exempt.
+ */
+const check = (
+	timeline: Timeline,
+	sessionId: string,
+	directory: string,
+	sequence: number,
+) =>
+	Effect.gen(function* () {
+		if (yield* isPruned(sessionId, sequence))
+			return yield* new FilesRefused({
+				sessionId,
+				reason: "pruned",
+				directory,
+			});
+		yield* refuseLaterSession(sessionId, directory, sequence);
+		yield* refuseActingSession(timeline, sessionId, directory);
 	});
 
 /** The folders a move with files restores and each one's Restore Plan, or why it cannot. */
