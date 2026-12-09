@@ -340,7 +340,11 @@ function partRowToHistoryPart(
 					type: "setup",
 					text: row.text ?? "",
 					setup: setup.value,
-					time: { start: row.created_at },
+					// The finish is the part's last write: output stops before it.
+					time: {
+						start: row.created_at,
+						...(setup.value.status !== "running" && { end: row.updated_at }),
+					},
 				};
 		}
 	}

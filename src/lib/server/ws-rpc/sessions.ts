@@ -788,6 +788,7 @@ export const sessionsHandlers = {
 						});
 					const worktrees = yield* WorktreeServiceTag;
 					const sessionId = createLocalSessionId();
+					const startedAt = yield* Clock.currentTimeMillis;
 					const session = yield* workspace.withLaunch(
 						sessionId,
 						Effect.uninterruptibleMask((restore) =>
@@ -823,7 +824,12 @@ export const sessionsHandlers = {
 														"launch",
 														"conduit",
 														folder,
-														index === 0 ? created.ownership : undefined,
+														index === 0
+															? created.ownership.map((owned) => ({
+																	...owned,
+																	startedAt,
+																}))
+															: undefined,
 													),
 												{ discard: true },
 											),

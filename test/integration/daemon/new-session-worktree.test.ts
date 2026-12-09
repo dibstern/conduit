@@ -451,8 +451,14 @@ process.exit(result.status ?? 1);
 		expect(isolated.session?.git?.branch).not.toBe(
 			parallel.session?.git?.branch,
 		);
+		const launch = isolated.session?.launch;
+		expect(launch?.branch).toBe(isolated.session?.git?.branch);
+		expect(launch?.startedAt).toBeLessThanOrEqual(launch?.readyAt ?? 0);
+		expect(isolated.session?.canRenameBranch).toBe(true);
 		expect(local.session?.workspace ?? null).toBeNull();
 		expect(local.session?.git?.branch).toBe("main");
+		expect(local.session?.launch).toBeUndefined();
+		expect(local.session?.canRenameBranch).toBe(false);
 		const browser = await fixture.connect();
 		await browser.view(isolated.id);
 		await browser.send(isolated.id, "workspace-isolation-write one", 120_000);

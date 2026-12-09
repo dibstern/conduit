@@ -522,6 +522,14 @@ export const SessionInfoSchema = Schema.Struct({
 	workspaceMissing: Schema.optional(WorkspaceMissingSchema),
 	/** Explicit Conduit launch ownership permits renaming its branches. */
 	canRenameBranch: Schema.optional(Schema.Boolean),
+	/** A timed Conduit new-worktree launch: request start, worktree ready, launch branch. */
+	launch: Schema.optional(
+		Schema.Struct({
+			startedAt: Schema.Number,
+			readyAt: Schema.Number,
+			branch: Schema.String,
+		}),
+	),
 	workspaceHint: Schema.optional(Schema.String),
 	workspaceMismatch: Schema.optional(
 		Schema.Struct({ actualPath: Schema.String }),

@@ -394,6 +394,10 @@ export type LocalSend = {
 	readonly message: UserMessage;
 	/** A draft's first send: it starts its session, so the pane begins with it. */
 	readonly opensSession: boolean;
+	/** That first send also creates a worktree on this account: the pane shows its launch rail. */
+	readonly worktreeLaunch?:
+		| { readonly accountId: string | undefined }
+		| undefined;
 };
 
 /** Sends shown from the click until the server places them, by input id.

@@ -53,6 +53,8 @@
 	import { createTurnPanel } from "../../stores/turn-panel.svelte.js";
 	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
 	import TurnOpening from "./TurnOpening.svelte";
+	import LaunchRail from "./LaunchRail.svelte";
+	import { launchRail } from "../../utils/launch-rail.js";
 	import { insertComposerReference } from "../input/composer-reference.svelte.js";
 	import TurnEconomics from "./TurnEconomics.svelte";
 	import SystemMessage from "./SystemMessage.svelte";
@@ -305,7 +307,35 @@
 	const projectInheritedTurns = turnProjection();
 	const projectCurrentTurns = turnProjection();
 	const windowProcessing = $derived(processing && view.window.kind === "latest");
-	const turns = $derived(projectTurns(chat.messages, windowProcessing));
+	const activeSession = $derived(findSession(viewedSessionId ?? ""));
+	// Sends show from the click until the server places them. A draft's first
+	// send starts the pane, so it is not empty and never skeletons over it.
+	const localSends = $derived(primary && view.window.kind === "latest" ? localSendsIn(sessionState.currentId) : []);
+	// A new-worktree launch shows its steps under the first message until the agent
+	// answers. That needs the session's start loaded, so its first turn is the launch.
+	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore ? activeSession?.launch : undefined);
+	const launchSend = $derived(localSends.find((send) => send.worktreeLaunch));
+	// The rail shows the setup script, so its notice leaves the transcript once the rail has a message to sit under.
+	const setupNotice = $derived(
+		launch && (launchSend || chat.messages.some((message) => message.type === "user"))
+			? chat.messages.find((message): message is SystemMessageType => message.type === "system" && message.setup !== undefined)
+			: undefined,
+	);
+	const turns = $derived(projectTurns(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages, windowProcessing));
+	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
+	const launchState = $derived.by(() => {
+		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt;
+		if (startedAt === undefined || (!launchTurn && !launchSend)) return undefined;
+		const driver = getInstanceById(launchSend?.worktreeLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver;
+		return launchRail({
+			startedAt,
+			readyAt: launch?.readyAt,
+			branch: activeSession?.git?.branch ?? launch?.branch,
+			agent: driver === "opencode" ? "OpenCode" : "Claude",
+			setup: setupNotice,
+			turn: launchTurn,
+		});
+	});
 	// Where the conversation branched, by the message each fork starts at (82tn.51); refetched when
 	// the user messages change, which every head move does. Only the primary transcript moves its
 	// Head; a drawer's child session does not.
@@ -386,7 +416,6 @@
 	);
 
 	// Fork context: detect if current session is a user fork
-	const activeSession = $derived(findSession(viewedSessionId ?? ""));
 	// 8.4: a stuck Stop names the tasks closing would end; 8.3: a Run the provider started by
 	// itself names its waking task on the live turn's head.
 	const headLabel = $derived.by((): RunLabel | undefined => {
@@ -471,9 +500,6 @@
 	// Turns render from chat.messages, which can still hold items from before the
 	// transcript reset. A cold open shows only the skeleton, never those leftovers.
 	const coldOpen = $derived(feed === "catchingUp" && !hasRows);
-	// Sends show from the click until the server places them. A draft's first
-	// send starts the pane, so it is not empty and never skeletons over it.
-	const localSends = $derived(primary && view.window.kind === "latest" ? localSendsIn(sessionState.currentId) : []);
 	const firstSend = $derived(localSends.some((send) => send.opensSession));
 	// A cold pane has not heard from the feed, so it cannot yet claim the start.
 	const startConfirmed = $derived(transcript != null && transcript.hwm !== null);
@@ -577,6 +603,7 @@
 		     what is happening now, so it follows the reply instead of preceding it. -->
 		{@const rowStatus = turn.notices.filter((notice) => notice.compaction === "started" || notice.retry)}
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
+		{@const launching = launchState !== undefined && turn.id === launchTurn?.id}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
 		{#if turn.user}
 			<div class="msg-container">
@@ -589,13 +616,16 @@
 				</div>
 			{/if}
 		{/if}
+		{#if launching && launchState}
+			<LaunchRail rail={launchState} />
+		{/if}
 		{#if goal && turn.id === goalNoticeTurnId}
 			{@render goalNotice()}
 		{/if}
 		{#each turn.preface as part (part.uuid)}
 			<TurnOpening {part} />
 		{/each}
-		{#if turn.opening}
+		{#if turn.opening && !(launching && !launchState?.done)}
 			<TurnOpening opening={turn.opening} {providerId} />
 		{/if}
 		{#if hasActivity}
@@ -733,8 +763,11 @@
 		<div class="msg-container">
 			<UserMessage message={send.message} />
 		</div>
+		{#if send === launchSend && launchState}
+			<LaunchRail rail={launchState} />
+		{/if}
 	{/each}
-	{#if localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0)}
+	{#if !launchState && (localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0))}
 		<TurnOpening opening="sending" {providerId} />
 	{/if}
 	{/key}

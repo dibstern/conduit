@@ -49,6 +49,7 @@ import { headMovesHandlers } from "./steps/headMoves.js";
 import { htmlPagesHandlers } from "./steps/htmlPages.js";
 import { htmlPagesSettingsHandlers } from "./steps/htmlPagesSettings.js";
 import { launchingRowsHandlers } from "./steps/launchingRows.js";
+import { launchRailHandlers } from "./steps/launchRail.js";
 import { mockAppHandlers } from "./steps/mockApp.js";
 import { modelDriftHandlers } from "./steps/modelDrift.js";
 import { opencodeConnectionBannerHandlers } from "./steps/opencodeConnectionBanner.js";
@@ -147,6 +148,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...stuckStopHandlers,
 	...launchingRowsHandlers,
 	...turnTasksHandlers,
+	...launchRailHandlers,
 	...toolRowsEndedByRunHandlers,
 	...htmlPagesHandlers,
 	...taskDrillInHandlers,

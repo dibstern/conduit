@@ -239,6 +239,8 @@ export interface SystemMessage {
 	/** Canonical worktree setup state and its merged process output. */
 	setup?: ProjectSetupState;
 	setupOutput?: string;
+	/** When a finished setup script ended. */
+	completedAt?: number;
 }
 
 // Session Types (frontend-only)

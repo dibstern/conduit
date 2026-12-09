@@ -44,6 +44,8 @@ export const SessionWorktreeOwnershipSchema = Schema.Struct({
 	path: Schema.String,
 	branchName: Schema.String,
 	head: Schema.String,
+	/** Epoch ms the launch request began; absent on launches recorded before it. */
+	startedAt: Schema.optionalKey(Schema.Number),
 });
 export type SessionWorktreeOwnership =
 	typeof SessionWorktreeOwnershipSchema.Type;

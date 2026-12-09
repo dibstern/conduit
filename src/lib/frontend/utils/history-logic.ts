@@ -367,6 +367,7 @@ function convertAssistantParts(
 						setup: part.setup,
 						setupOutput: part.text ?? "",
 						...(partCreatedAt != null && { createdAt: partCreatedAt }),
+						...(part.time?.end != null && { completedAt: part.time.end }),
 					} satisfies SystemMessage);
 				}
 				break;

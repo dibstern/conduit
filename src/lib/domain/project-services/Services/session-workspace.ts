@@ -369,18 +369,40 @@ export const withSessionWorktreeStatus = (
 		const launched =
 			session.workspace?.origin === "conduit" &&
 			Object.keys(session.workspace.worktrees).length > 0;
-		const canRenameBranch =
+		// Every entry of one launch shares its branch and start time.
+		const owned =
 			launched && sql._tag === "Some"
-				? yield* sql.value<{ owned: number }>`
-		SELECT EXISTS(SELECT 1 FROM events WHERE session_id = ${session.id}
+				? yield* sql.value<{
+						readyAt: number;
+						startedAt: number | null;
+						branch: string;
+					}>`
+		SELECT created_at AS readyAt,
+			json_extract(data, '$.ownership[0].startedAt') AS startedAt,
+			json_extract(data, '$.ownership[0].branchName') AS branch
+		FROM events WHERE session_id = ${session.id}
 			AND type = 'session.workspace_changed' AND json_extract(data, '$.cause') = 'launch'
 			AND json_extract(data, '$.origin') = 'conduit'
-			AND json_array_length(data, '$.ownership') > 0) AS owned`.pipe(
-						Effect.map((rows) => rows[0]?.owned === 1),
-						Effect.orElseSucceed(() => false),
+			AND json_array_length(data, '$.ownership') > 0
+		ORDER BY sequence LIMIT 1`.pipe(
+						Effect.map((rows) => rows[0]),
+						Effect.orElseSucceed(() => undefined),
 					)
-				: false;
-		const base = { ...session, workspaceMissing, canRenameBranch };
+				: undefined;
+		const base = {
+			...session,
+			workspaceMissing,
+			canRenameBranch: owned !== undefined,
+			...(typeof owned?.startedAt === "number"
+				? {
+						launch: {
+							startedAt: owned.startedAt,
+							readyAt: owned.readyAt,
+							branch: owned.branch,
+						},
+					}
+				: {}),
+		};
 		if (!workspaceMissing) return base satisfies SessionInfo;
 		if (!workspaceMissing.folders)
 			return { ...base, git: undefined } satisfies SessionInfo;

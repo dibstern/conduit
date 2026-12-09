@@ -243,6 +243,10 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 	const inputId = input.inputId ?? crypto.randomUUID();
 	let sessionId: string | undefined;
 	let creating = false;
+	const worktreeLaunch =
+		"draft" in input && input.draft.newWorktree === true
+			? { accountId: input.draft.instanceId }
+			: undefined;
 	const message = {
 		type: "user",
 		uuid: inputId,
@@ -292,6 +296,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				draftId,
 				message,
 				opensSession: true,
+				worktreeLaunch,
 			});
 			try {
 				const created = await rpc("CreateSession", input.draft);
@@ -318,6 +323,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				sessionId,
 				message,
 				opensSession: "draft" in input,
+				worktreeLaunch,
 			});
 		if ("draft" in input) {
 			// follow records the session's project and only moves a sender who
