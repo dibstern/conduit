@@ -10,6 +10,25 @@ import { routerState } from "../../stores/router.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import NewSessionContext from "./NewSessionContext.svelte";
 
+/** An instance without supportsMultiFolder reports no capabilities at all. */
+function capabilities(
+	supportsMultiFolder: boolean | undefined,
+	supportsWorktree: boolean,
+	supportsNewWorktree: boolean,
+) {
+	if (supportsMultiFolder === undefined) return {};
+	return {
+		capabilities: {
+			supportsMultiFolder,
+			supportsWorktree,
+			supportsNewWorktree,
+		},
+	};
+}
+
+// A Claude project is a Git checkout.
+const projectGit = { claude: { git: { branch: "main" } }, opencode: {} };
+
 function seed(
 	supportsMultiFolder: boolean | undefined,
 	folders = 2,
@@ -37,15 +56,11 @@ function seed(
 			status: "healthy",
 			restartCount: 0,
 			createdAt: 0,
-			...(supportsMultiFolder !== undefined
-				? {
-						capabilities: {
-							supportsMultiFolder,
-							supportsWorktree,
-							supportsNewWorktree,
-						},
-					}
-				: {}),
+			...capabilities(
+				supportsMultiFolder,
+				supportsWorktree,
+				supportsNewWorktree,
+			),
 		},
 	];
 	instanceState.providerCapabilities = {};
@@ -54,8 +69,8 @@ function seed(
 		{
 			slug: "workspace",
 			title: "Workspace",
-			folders: folders === 1 ? ["/src/app"] : ["/src/app", "/src/docs"],
-			...(driver === "claude" ? { git: { branch: "main" } } : {}),
+			folders: ["/src/app", ...["/src/docs"].slice(0, folders - 1)],
+			...projectGit[driver],
 		},
 	];
 	routerState.path = "/new";

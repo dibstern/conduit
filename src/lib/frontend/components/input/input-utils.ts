@@ -119,57 +119,57 @@ async function toPngDataUrl(dataUrl: string): Promise<string> {
 	return canvas.toDataURL("image/png");
 }
 
+// Browsers type some source files as non-text (.ts as video/mp2t, .sh as application/x-sh).
+const TEXT_EXTENSIONS =
+	/^(txt|md|markdown|csv|json|xml|ya?ml|log|[cm]?[jt]sx?|py|rb|rs|go|java|c|h|cpp|hpp|sh|sql|css|html)$/;
+const TEXT_MIMES = new Set([
+	"application/json",
+	"application/xml",
+	"application/javascript",
+	"application/yaml",
+	"application/x-yaml",
+]);
+/** What an untyped file is by its extension; anything else is tried as text. */
+const UNTYPED_MIMES = new Map([
+	["pdf", "application/pdf"],
+	["jpg", "image/jpeg"],
+	["jpeg", "image/jpeg"],
+	["png", "image/png"],
+	["gif", "image/gif"],
+	["webp", "image/webp"],
+]);
+
 /** The MIME a picked file is sent as. Untyped and textual files are tried as
  *  UTF-8 text; parseAttachmentDataUrl then rejects what is not. */
 function attachmentMime(file: File): string {
 	const mime = file.type.toLowerCase().split(";")[0] ?? "";
-	const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-	// Browsers type some source files as non-text (.ts as video/mp2t, .sh as application/x-sh).
-	if (
-		/^(txt|md|markdown|csv|json|xml|ya?ml|log|[cm]?[jt]sx?|py|rb|rs|go|java|c|h|cpp|hpp|sh|sql|css|html)$/.test(
-			extension,
-		)
-	)
-		return "text/plain";
-	if (!mime || mime === "application/octet-stream") {
-		if (extension === "pdf") return "application/pdf";
-		if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
-		if (["png", "gif", "webp"].includes(extension)) return `image/${extension}`;
-		return "text/plain";
-	}
-	if (
-		mime.startsWith("text/") ||
-		[
-			"application/json",
-			"application/xml",
-			"application/javascript",
-			"application/yaml",
-			"application/x-yaml",
-		].includes(mime)
-	)
-		return "text/plain";
-	return mime;
+	// The text after the last dot, or the whole name when it has none.
+	const extension = file.name
+		.slice(file.name.lastIndexOf(".") + 1)
+		.toLowerCase();
+	if (TEXT_EXTENSIONS.test(extension)) return "text/plain";
+	if (!mime || mime === "application/octet-stream")
+		return UNTYPED_MIMES.get(extension) ?? "text/plain";
+	return mime.startsWith("text/") || TEXT_MIMES.has(mime) ? "text/plain" : mime;
 }
 
-/** Prepare a picked file as a named data URL for the shared attachment path. */
-export async function prepareFileAttachment(file: File): Promise<ResizeResult> {
-	const mime = attachmentMime(file);
-	if (!isAttachmentMime(mime) && !mime.startsWith("image/")) {
+/** Rejects, before reading, a file no provider takes or one over the limit. */
+function assertAttachable(file: File, mime: string): void {
+	const image = mime.startsWith("image/");
+	if (!isAttachmentMime(mime) && !image)
 		throw new AttachmentValidationError(
 			"Claude and OpenCode both accept plain text, PDF, PNG, JPEG, GIF and WebP.",
 		);
-	}
 	if (file.size === 0)
 		throw new AttachmentValidationError("The file is empty.");
-	if (
-		!mime.startsWith("image/") &&
-		Math.ceil(file.size / 3) * 4 > MAX_ATTACHMENT_BASE64_BYTES
-	) {
+	if (!image && Math.ceil(file.size / 3) * 4 > MAX_ATTACHMENT_BASE64_BYTES)
 		throw new AttachmentValidationError(
 			"The file is over the 5 MB attachment limit.",
 		);
-	}
-	const original = await new Promise<string>((resolve, reject) => {
+}
+
+function readDataUrl(file: File): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onload = () =>
 			typeof reader.result === "string"
@@ -185,6 +185,13 @@ export async function prepareFileAttachment(file: File): Promise<ResizeResult> {
 			reject(new AttachmentValidationError("Reading the file was cancelled."));
 		reader.readAsDataURL(file);
 	});
+}
+
+/** Prepare a picked file as a named data URL for the shared attachment path. */
+export async function prepareFileAttachment(file: File): Promise<ResizeResult> {
+	const mime = attachmentMime(file);
+	assertAttachable(file, mime);
+	const original = await readDataUrl(file);
 	let dataUrl = `data:${mime};base64,${original.slice(original.indexOf(",") + 1)}`;
 	if (!isAttachmentMime(mime)) dataUrl = await toPngDataUrl(dataUrl);
 	const prepared = dataUrl.startsWith("data:image/")

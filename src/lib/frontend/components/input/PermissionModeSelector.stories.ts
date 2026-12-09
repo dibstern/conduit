@@ -95,11 +95,13 @@ async function assertMode(
 ) {
 	await waitFor(() => expect(discoveryState.permissionMode).toBe(mode));
 	await tick();
-	const badge = within(canvasElement).queryByTestId("permission-mode-badge");
+	const badge = within(canvasElement).getByTestId("permission-mode-badge");
 	await expect(badge).toBeVisible();
-	await expect(badge?.textContent?.trim()).toBe("");
-	await expect(badge?.querySelector("svg")).toBeInTheDocument();
-	const label = ranked.find(([value]) => value === mode)?.[1];
+	await expect(badge.textContent.trim()).toBe("");
+	await expect(badge.querySelector("svg")).toBeInTheDocument();
+	const label = new Map(ranked.map(([value, label]) => [value, label])).get(
+		mode,
+	);
 	await expect(badge).toHaveAccessibleName(
 		new RegExp(`Permissions:? ${label}\\. Open options`),
 	);

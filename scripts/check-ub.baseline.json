@@ -563,34 +563,6 @@
 			"lib.domain.server.Services.static-file-handler.serveFileContent": 11,
 			"lib.domain.server.Services.static-file-handler.serveStaticFile": 9
 		},
-		"src/lib/frontend/components/input/composer-reference.svelte.ts": {
-			"lib.frontend.components.input.composer-reference.svelte.insertComposerReference": 3,
-			"lib.frontend.components.input.composer-reference.svelte.removeComposerReference": 3
-		},
-		"src/lib/frontend/components/input/input-utils.ts": {
-			"lib.frontend.components.input.input-utils.attachmentMime": 13,
-			"lib.frontend.components.input.input-utils.dataUrlMime": 3,
-			"lib.frontend.components.input.input-utils.fetchDirectoryListing": 7,
-			"lib.frontend.components.input.input-utils.fetchFileContent": 6,
-			"lib.frontend.components.input.input-utils.prepareFileAttachment": 9,
-			"lib.frontend.components.input.input-utils.resizeImageIfNeeded": 8
-		},
-		"src/lib/frontend/components/input/InputArea.stories.ts": {
-			"lib.frontend.components.input.InputArea.stories.narrowComposer": 17,
-			"lib.frontend.components.input.InputArea.stories.phoneTouchBounds": 6,
-			"lib.frontend.components.input.InputArea.stories.setupComposerStage": 28,
-			"lib.frontend.components.input.InputArea.stories.setupGoal": 25,
-			"lib.frontend.components.input.InputArea.stories.setupWords": 7
-		},
-		"src/lib/frontend/components/input/NewSessionContext.stories.ts": {
-			"lib.frontend.components.input.NewSessionContext.stories.seed": 4
-		},
-		"src/lib/frontend/components/input/PermissionModeSelector.stories.ts": {
-			"lib.frontend.components.input.PermissionModeSelector.stories.assertMode": 5
-		},
-		"src/lib/frontend/components/input/reference-editing.ts": {
-			"lib.frontend.components.input.reference-editing.referenceEditing": 104
-		},
 		"src/lib/frontend/components/layout/ChatLayout.stories.ts": {
 			"lib.frontend.components.layout.ChatLayout.stories.stubProjectFetches": 5
 		},

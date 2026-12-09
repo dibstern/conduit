@@ -501,6 +501,29 @@ export const OverflowingInsert: Story = {
 	},
 };
 
+/** Restores an attribute read with getAttribute, removing it if it was absent. */
+function restoreAttribute(
+	element: Element,
+	name: string,
+	value: string | null,
+) {
+	if (value === null) element.removeAttribute(name);
+	else element.setAttribute(name, value);
+}
+
+/** Restores window.innerWidth's own descriptor, or drops the override. */
+function restoreInnerWidth(descriptor: PropertyDescriptor | undefined) {
+	if (descriptor) Object.defineProperty(window, "innerWidth", descriptor);
+	else Reflect.deleteProperty(window, "innerWidth");
+	window.dispatchEvent(new Event("resize"));
+}
+
+function claudeDriverTraits() {
+	const claudeTraits = getProviderDriver("claude");
+	if (!claudeTraits) throw new Error("Claude driver traits are missing");
+	return claudeTraits;
+}
+
 function setupWords(
 	canvasElement: HTMLElement,
 	phone: boolean,
@@ -516,25 +539,30 @@ function setupWords(
 	const compact = sessionViewState.compact;
 	const composerWidth = sessionViewState.composerWidth;
 	const style = canvasElement.getAttribute("style");
+	const layout = phone
+		? {
+				innerWidth: phoneWidth,
+				maxWidth: `${phoneWidth}px`,
+				composerWidth: 393,
+			}
+		: { innerWidth: 1440, maxWidth: "none", composerWidth: 760 };
 	Object.defineProperty(window, "innerWidth", {
 		configurable: true,
-		value: phone ? phoneWidth : 1440,
+		value: layout.innerWidth,
 	});
 	window.dispatchEvent(new Event("resize"));
 	canvasElement.setAttribute(
 		"style",
-		`display:flex;flex-direction:column;justify-content:flex-end;min-height:100vh;max-width:${phone ? `${phoneWidth}px` : "none"}`,
+		`display:flex;flex-direction:column;justify-content:flex-end;min-height:100vh;max-width:${layout.maxWidth}`,
 	);
-	const claudeTraits = getProviderDriver("claude");
-	if (!claudeTraits) throw new Error("Claude driver traits are missing");
 	instanceState.providerTraits = {
 		...traits,
-		claude: { ...claudeTraits, supportsGoalState: true },
+		claude: { ...claudeDriverTraits(), supportsGoalState: true },
 	};
 	// The route is the only record of the open session.
 	routerState.path = `/s/${testId}`;
 	sessionViewState.compact = phone;
-	sessionViewState.composerWidth = phone ? 393 : 760;
+	sessionViewState.composerWidth = layout.composerWidth;
 	instanceState.instances = [
 		{
 			id: "claude",
@@ -626,11 +654,8 @@ function setupWords(
 		sessionViewState.compact = compact;
 		sessionViewState.composerWidth = composerWidth;
 		routerState.path = path;
-		if (width) Object.defineProperty(window, "innerWidth", width);
-		else Reflect.deleteProperty(window, "innerWidth");
-		window.dispatchEvent(new Event("resize"));
-		if (style != null) canvasElement.setAttribute("style", style);
-		else canvasElement.removeAttribute("style");
+		restoreInnerWidth(width);
+		restoreAttribute(canvasElement, "style", style);
 	};
 }
 
@@ -1008,23 +1033,99 @@ export const ProcessingLight: Story = {
 
 let goalStorySetAt = new Date(2026, 9, 17, 10, 24).getTime();
 
-function setupGoal(
-	state: "checking" | "not_yet" | "not_yet_idle" | "paused" | "met" | "cleared",
-) {
-	const previous = sessionGoals.get(testId);
-	const pick = getSessionPick(testId);
-	const previousModels = {
+/** The story session's models as a GetModels reply, to restore afterwards. */
+function currentModels() {
+	const pick = getSessionPick(testId) ?? {
+		instanceId: "opencode",
+		modelId: "",
+		providerId: "",
+		variant: "",
+		variants: [],
+		contextWindow: "",
+		contextWindowOptions: [],
+	};
+	return {
 		projectSlug: "conduit",
-		instanceId: pick?.instanceId ?? "opencode",
+		instanceId: pick.instanceId,
 		providers: discoveryState.providers,
-		active: { model: pick?.modelId ?? "", provider: pick?.providerId ?? "" },
-		variant: { variant: pick?.variant ?? "", variants: pick?.variants ?? [] },
+		active: { model: pick.modelId, provider: pick.providerId },
+		variant: { variant: pick.variant, variants: pick.variants },
 		contextWindow: {
-			contextWindow: pick?.contextWindow ?? "",
-			options: pick?.contextWindowOptions ?? [],
+			contextWindow: pick.contextWindow,
+			options: pick.contextWindowOptions,
 		},
 		permissionMode: discoveryState.permissionMode,
 	};
+}
+
+type GoalStory =
+	| "checking"
+	| "not_yet"
+	| "not_yet_idle"
+	| "paused"
+	| "met"
+	| "cleared";
+type StoryGoal = {
+	condition: string;
+	iterations: number;
+	setAt: number;
+	tokensAtStart: number;
+};
+
+function endedGoal(
+	goal: StoryGoal,
+	ended: "met" | "cleared",
+	endedAt: number,
+): SessionGoalChangedPayload {
+	return {
+		sessionId: testId,
+		goal: null,
+		ended,
+		endedAt,
+		endedGoal: {
+			...goal,
+			iterations: 7,
+			turnCount: 4,
+			lastReason: "38 of 38 scenarios pass",
+		},
+	};
+}
+
+const goalNotYet = (goal: StoryGoal): SessionGoalChangedPayload => ({
+	sessionId: testId,
+	goal: { ...goal, lastReason: "35 of 38 scenarios pass" },
+});
+
+const goalFacts: Record<
+	GoalStory,
+	(goal: StoryGoal) => SessionGoalChangedPayload
+> = {
+	checking: (goal) => ({ sessionId: testId, goal: { ...goal } }),
+	not_yet: goalNotYet,
+	not_yet_idle: goalNotYet,
+	paused: (goal) => ({
+		sessionId: testId,
+		goal: { ...goal },
+		pausedReason: "Goal check interrupted",
+	}),
+	met: (goal) => endedGoal(goal, "met", goal.setAt + 38 * 60_000),
+	cleared: (goal) => endedGoal(goal, "cleared", Date.now()),
+};
+
+function restoreGoal(previous: SessionGoalChangedPayload | undefined) {
+	if (previous) handleGoalChanged(previous);
+	else sessionGoals.delete(testId);
+}
+
+/** Marks the story session idle; the matching cleanup has nothing to undo. */
+function idleTurn() {
+	setSessionWorkingForSetup(testId, false);
+	return () => {};
+}
+
+function setupGoal(state: GoalStory) {
+	const previous = sessionGoals.get(testId);
+	const previousModels = currentModels();
 	applyGetModelsResponse(
 		{
 			...previousModels,
@@ -1058,41 +1159,12 @@ function setupGoal(
 		setAt: goalStorySetAt,
 		tokensAtStart: 0,
 	};
-	const facts: SessionGoalChangedPayload =
-		state === "met" || state === "cleared"
-			? {
-					sessionId: testId,
-					goal: null,
-					ended: state,
-					endedAt:
-						state === "met" ? activeGoal.setAt + 38 * 60_000 : Date.now(),
-					endedGoal: {
-						...activeGoal,
-						iterations: 7,
-						turnCount: 4,
-						lastReason: "38 of 38 scenarios pass",
-					},
-				}
-			: {
-					sessionId: testId,
-					goal: {
-						...activeGoal,
-						...(state === "not_yet" || state === "not_yet_idle"
-							? { lastReason: "35 of 38 scenarios pass" }
-							: {}),
-					},
-					...(state === "paused"
-						? { pausedReason: "Goal check interrupted" }
-						: {}),
-				};
-	const endTurn = state === "not_yet" ? startTurn() : undefined;
-	if (!endTurn) setSessionWorkingForSetup(testId, false);
+	const endTurn = state === "not_yet" ? startTurn() : idleTurn();
 	// Set after the row snapshot above, which loads the row's goal (none) (82tn.32.30).
-	handleGoalChanged(facts);
+	handleGoalChanged(goalFacts[state](activeGoal));
 	return () => {
-		endTurn?.();
-		if (previous) handleGoalChanged(previous);
-		else sessionGoals.delete(testId);
+		endTurn();
+		restoreGoal(previous);
 		applyGetModelsResponse(previousModels, testId);
 		localStorage.removeItem(
 			`conduit:goal-met-dismissed:${testId}:${activeGoal.setAt}`,
@@ -1416,199 +1488,261 @@ export const CommandMenuInteraction: Story = {
 	},
 };
 
-function narrowComposer(
+type NarrowMode = "reply" | "goal" | "limited";
+type StoryContext = Parameters<NonNullable<Story["play"]>>[0];
+
+function storySession(missing: string) {
+	const session = sessionState.sessions.get(testId);
+	if (!session) throw new Error(missing);
+	return session;
+}
+
+function required<T>(element: T | null, missing: string): T {
+	if (!element) throw new Error(missing);
+	return element;
+}
+
+/** Puts the open session's account at its five-hour limit, with a second account. */
+function limitNarrowAccount() {
+	Date.now = () => new Date("2026-10-17T13:00:00+11:00").getTime();
+	instanceState.instances = [
+		...instanceState.instances.map((account) => ({
+			...account,
+			usageEligible: true,
+		})),
+		{
+			...mockClaudeAccount,
+			id: "work",
+			colorSlot: 1,
+			name: "work",
+			isDefault: false,
+			usageEligible: true,
+		},
+	];
+	usageState.limits = { ...usageState.limits, autoSwitch: false };
+	usageState.readings = [
+		{
+			accountId: "claude",
+			harness: "claude",
+			status: "limited",
+			windows: [
+				{
+					kind: "five_hour",
+					utilization: 100,
+					resetsAt: new Date("2026-10-17T15:40:00+11:00").toISOString(),
+				},
+			],
+			readAt: Date.now(),
+			stale: false,
+		},
+	];
+}
+
+function setupNarrow(
+	canvasElement: HTMLElement,
+	mode: NarrowMode,
+	goalSets: unknown[],
+) {
+	// Each story owns its sends and the client limiter's queued callbacks.
+	_resetRateLimit();
+	goalSets.length = 0;
+	const cleanup = setupWords(canvasElement, false);
+	const restoreSetGoal = replyRpc("SetGoal", (payload) => {
+		goalSets.push(payload);
+		return { ok: true };
+	});
+	const restoreDraftSync = replyRpc("SyncInputDraft", () => ({ ok: true }));
+	const restoreSubmit = replyRpc("input.submit", () => ({
+		ok: true,
+		sessionId: testId,
+		handedOff: mode !== "limited",
+	}));
+	setComposerPreferences({ controls: "icons" });
+	const readings = usageState.readings;
+	const limits = usageState.limits;
+	const realNow = Date.now;
+	const chat = getOrCreateSessionMessages(testId);
+	const previousMessages = chat.messages;
+	chat.messages = [
+		{
+			type: "user",
+			uuid: "narrow-composer-prompt",
+			text: "Verify send visibility",
+			turnTiming: { startedAt: Date.now(), waits: [] },
+		},
+	];
+	applySessionChange({
+		_tag: "upsert",
+		sequence: Date.now() + 1,
+		item: {
+			...storySession("Composer story session is missing"),
+			git: {
+				branch: "feature/session-account-chip-redesign",
+				worktree: "account-chip",
+				dirty: true,
+			},
+		},
+	});
+	if (mode === "limited") limitNarrowAccount();
+	return () => {
+		_resetRateLimit();
+		restoreSubmit();
+		restoreSetGoal();
+		restoreDraftSync();
+		Date.now = realNow;
+		chat.messages = previousMessages;
+		usageState.readings = readings;
+		usageState.limits = limits;
+		setSessionWorkingForSetup(testId, false);
+		cleanup();
+	};
+}
+
+type Area = { left: number; right: number; top: number; bottom: number };
+
+/** Narrows an area to a box on one axis when that axis clips its overflow. */
+function clipAxis(
+	area: Area,
+	rect: DOMRect,
+	overflow: string,
+	[start, end]: ["left", "right"] | ["top", "bottom"],
+) {
+	if (!/hidden|clip|scroll|auto/.test(overflow)) return;
+	area[start] = Math.max(area[start], rect[start]);
+	area[end] = Math.min(area[end], rect[end]);
+}
+
+/** The part of the viewport and composer that no clipping ancestor hides. */
+function visibleArea(element: HTMLElement, bounds: DOMRect): Area {
+	const area = {
+		left: Math.max(0, bounds.left),
+		top: Math.max(0, bounds.top),
+		right: Math.min(document.documentElement.clientWidth, bounds.right),
+		bottom: Math.min(document.documentElement.clientHeight, bounds.bottom),
+	};
+	for (
+		let ancestor = element.parentElement;
+		ancestor;
+		ancestor = ancestor.parentElement
+	) {
+		const css = getComputedStyle(ancestor),
+			rect = ancestor.getBoundingClientRect();
+		clipAxis(area, rect, css.overflowX, ["left", "right"]);
+		clipAxis(area, rect, css.overflowY, ["top", "bottom"]);
+	}
+	return area;
+}
+
+function expectHit(send: HTMLButtonElement, x: number, y: number) {
+	const target = document.elementFromPoint(x, y);
+	expect(target && send.contains(target)).toBe(true);
+}
+
+function expectSendReachable(
+	composer: HTMLElement,
+	send: HTMLButtonElement,
+	sendControl: HTMLElement,
 	width: number,
-	mode: "reply" | "goal" | "limited" = "reply",
-): Story {
+) {
+	const bounds = composer.getBoundingClientRect();
+	const button = send.getBoundingClientRect();
+	const control = sendControl.getBoundingClientRect();
+	expect(Math.abs(bounds.width - width)).toBeLessThanOrEqual(0.5);
+	expect(send.disabled).toBe(false);
+	const { left, right, top, bottom } = visibleArea(sendControl, bounds);
+	expect(control.left).toBeGreaterThanOrEqual(left - 0.5);
+	expect(control.right).toBeLessThanOrEqual(right + 0.5);
+	expect(control.top).toBeGreaterThanOrEqual(top - 0.5);
+	expect(control.bottom).toBeLessThanOrEqual(bottom + 0.5);
+	const middle = button.top + button.height / 2;
+	expectHit(send, button.left + 2, middle);
+	expectHit(send, button.right - 2, middle);
+	expectHit(send, button.left + button.width / 2, middle);
+}
+
+const narrowDrafts: Record<NarrowMode, string> = {
+	reply: "Verify send visibility",
+	goal: "$goal Verify send visibility",
+	limited: "Verify send visibility",
+};
+
+/** What a send leaves behind: a goal set, a running turn, or (limited) neither. */
+const expectNarrowSubmit: Record<
+	NarrowMode,
+	(goalSets: unknown[]) => Promise<unknown>
+> = {
+	reply: () => waitFor(() => expect(readTurn().working).toBe(true)),
+	goal: async (goalSets) =>
+		expect(goalSets).toEqual([
+			expect.objectContaining({ condition: "Verify send visibility" }),
+		]),
+	limited: async () => {},
+};
+
+async function playNarrow(
+	{ canvasElement, step }: StoryContext,
+	width: number,
+	mode: NarrowMode,
+	goalSets: unknown[],
+) {
+	const canvas = within(canvasElement);
+	const composer = required(
+		canvasElement.querySelector<HTMLElement>("#input-row"),
+		"Composer is missing",
+	);
+	const wrapper = required(
+		canvasElement.querySelector<HTMLElement>("#input-wrapper"),
+		"Composer is missing",
+	);
+	wrapper.style.width = `${width}px`;
+	const textarea = canvas.getByRole<HTMLTextAreaElement>("textbox", {
+		name: "Message",
+	});
+	const draft = narrowDrafts[mode];
+	await userEvent.type(textarea, draft);
+	const send = required(
+		canvasElement.querySelector<HTMLButtonElement>("#send"),
+		"Send is missing",
+	);
+	const sendControl =
+		canvasElement.querySelector<HTMLElement>(
+			'[data-testid="composer-send-control"]',
+		) ?? send;
+	await step(
+		`${width}px ${mode}: the whole send control fits and can be hit`,
+		async () => {
+			await waitFor(() =>
+				expectSendReachable(composer, send, sendControl, width),
+			);
+		},
+	);
+	await step(
+		`${width}px ${mode}: clicking send submits the draft`,
+		async () => {
+			await userEvent.click(send);
+			await waitFor(() => expect(textarea).toHaveValue(""));
+			await expectNarrowSubmit[mode](goalSets);
+			composer.dataset["sendVisibilityProof"] = JSON.stringify({
+				width,
+				mode,
+				fullyVisible: true,
+				clickClearedDraft: true,
+			});
+		},
+	);
+	setSessionWorkingForSetup(testId, false);
+	await userEvent.type(textarea, draft);
+}
+
+function narrowComposer(width: number, mode: NarrowMode = "reply"): Story {
 	// A Claude goal draft is a browser goal action, not a chat send (82tn.32.26).
 	const goalSets: unknown[] = [];
 	return {
 		tags: ["autodocs"],
 		globals: { theme: "dark" },
-		beforeEach: ({ canvasElement }) => {
-			// Each story owns its sends and the client limiter's queued callbacks.
-			_resetRateLimit();
-			goalSets.length = 0;
-			const cleanup = setupWords(canvasElement, false);
-			const restoreSetGoal = replyRpc("SetGoal", (payload) => {
-				goalSets.push(payload);
-				return { ok: true };
-			});
-			const restoreDraftSync = replyRpc("SyncInputDraft", () => ({ ok: true }));
-			const restoreSubmit = replyRpc("input.submit", () => ({
-				ok: true,
-				sessionId: testId,
-				handedOff: mode !== "limited",
-			}));
-			setComposerPreferences({ controls: "icons" });
-			const readings = usageState.readings;
-			const limits = usageState.limits;
-			const realNow = Date.now;
-			const chat = getOrCreateSessionMessages(testId);
-			const previousMessages = chat.messages;
-			chat.messages = [
-				{
-					type: "user",
-					uuid: "narrow-composer-prompt",
-					text: "Verify send visibility",
-					turnTiming: { startedAt: Date.now(), waits: [] },
-				},
-			];
-			const session = sessionState.sessions.get(testId);
-			if (!session) throw new Error("Composer story session is missing");
-			applySessionChange({
-				_tag: "upsert",
-				sequence: Date.now() + 1,
-				item: {
-					...session,
-					git: {
-						branch: "feature/session-account-chip-redesign",
-						worktree: "account-chip",
-						dirty: true,
-					},
-				},
-			});
-			if (mode === "limited") {
-				Date.now = () => new Date("2026-10-17T13:00:00+11:00").getTime();
-				instanceState.instances = [
-					...instanceState.instances.map((account) => ({
-						...account,
-						usageEligible: true,
-					})),
-					{
-						...mockClaudeAccount,
-						id: "work",
-						colorSlot: 1,
-						name: "work",
-						isDefault: false,
-						usageEligible: true,
-					},
-				];
-				usageState.limits = { ...limits, autoSwitch: false };
-				usageState.readings = [
-					{
-						accountId: "claude",
-						harness: "claude",
-						status: "limited",
-						windows: [
-							{
-								kind: "five_hour",
-								utilization: 100,
-								resetsAt: new Date("2026-10-17T15:40:00+11:00").toISOString(),
-							},
-						],
-						readAt: Date.now(),
-						stale: false,
-					},
-				];
-			}
-			return () => {
-				_resetRateLimit();
-				restoreSubmit();
-				restoreSetGoal();
-				restoreDraftSync();
-				Date.now = realNow;
-				chat.messages = previousMessages;
-				usageState.readings = readings;
-				usageState.limits = limits;
-				setSessionWorkingForSetup(testId, false);
-				cleanup();
-			};
-		},
-		play: async ({ canvasElement, step }) => {
-			const canvas = within(canvasElement);
-			const composer = canvasElement.querySelector<HTMLElement>("#input-row");
-			const wrapper =
-				canvasElement.querySelector<HTMLElement>("#input-wrapper");
-			if (!composer || !wrapper) throw new Error("Composer is missing");
-			wrapper.style.width = `${width}px`;
-			const textarea = canvas.getByRole<HTMLTextAreaElement>("textbox", {
-				name: "Message",
-			});
-			const draft =
-				mode === "goal"
-					? "$goal Verify send visibility"
-					: "Verify send visibility";
-			await userEvent.type(textarea, draft);
-			const send = canvasElement.querySelector<HTMLButtonElement>("#send");
-			if (!send) throw new Error("Send is missing");
-			const sendControl =
-				canvasElement.querySelector<HTMLElement>(
-					'[data-testid="composer-send-control"]',
-				) ?? send;
-			await step(
-				`${width}px ${mode}: the whole send control fits and can be hit`,
-				async () => {
-					await waitFor(() => {
-						const bounds = composer.getBoundingClientRect();
-						const button = send.getBoundingClientRect();
-						const control = sendControl.getBoundingClientRect();
-						expect(Math.abs(bounds.width - width)).toBeLessThanOrEqual(0.5);
-						expect(send.disabled).toBe(false);
-						let left = Math.max(0, bounds.left),
-							top = Math.max(0, bounds.top);
-						let right = Math.min(
-								document.documentElement.clientWidth,
-								bounds.right,
-							),
-							bottom = Math.min(
-								document.documentElement.clientHeight,
-								bounds.bottom,
-							);
-						for (
-							let ancestor = sendControl.parentElement;
-							ancestor;
-							ancestor = ancestor.parentElement
-						) {
-							const css = getComputedStyle(ancestor),
-								rect = ancestor.getBoundingClientRect();
-							if (/hidden|clip|scroll|auto/.test(css.overflowX)) {
-								left = Math.max(left, rect.left);
-								right = Math.min(right, rect.right);
-							}
-							if (/hidden|clip|scroll|auto/.test(css.overflowY)) {
-								top = Math.max(top, rect.top);
-								bottom = Math.min(bottom, rect.bottom);
-							}
-						}
-						expect(control.left).toBeGreaterThanOrEqual(left - 0.5);
-						expect(control.right).toBeLessThanOrEqual(right + 0.5);
-						expect(control.top).toBeGreaterThanOrEqual(top - 0.5);
-						expect(control.bottom).toBeLessThanOrEqual(bottom + 0.5);
-						for (const [x, y] of [
-							[button.left + 2, button.top + button.height / 2],
-							[button.right - 2, button.top + button.height / 2],
-							[button.left + button.width / 2, button.top + button.height / 2],
-						]) {
-							const target = document.elementFromPoint(x ?? 0, y ?? 0);
-							expect(target && send.contains(target)).toBe(true);
-						}
-					});
-				},
-			);
-			await step(
-				`${width}px ${mode}: clicking send submits the draft`,
-				async () => {
-					await userEvent.click(send);
-					await waitFor(() => expect(textarea).toHaveValue(""));
-					if (mode === "goal") {
-						expect(goalSets).toEqual([
-							expect.objectContaining({ condition: "Verify send visibility" }),
-						]);
-					} else if (mode !== "limited") {
-						await waitFor(() => expect(readTurn().working).toBe(true));
-					}
-					composer.dataset["sendVisibilityProof"] = JSON.stringify({
-						width,
-						mode,
-						fullyVisible: true,
-						clickClearedDraft: true,
-					});
-				},
-			);
-			setSessionWorkingForSetup(testId, false);
-			await userEvent.type(textarea, draft);
-		},
+		beforeEach: ({ canvasElement }) =>
+			setupNarrow(canvasElement, mode, goalSets),
+		play: (context) => playNarrow(context, width, mode, goalSets),
 	};
 }
 
@@ -1658,17 +1792,20 @@ export const NarrowLimited395Light: Story = {
 	globals: { theme: "light" },
 };
 
+function px(value: string) {
+	return Number.parseFloat(value) || 0;
+}
+
+/** A ::before touch target's minimum size, or 0 when it is not drawn. */
+function touchMinimum(target: CSSStyleDeclaration, size: string) {
+	return target.display === "none" ? 0 : px(size);
+}
+
 function phoneTouchBounds(control: Element) {
 	const rect = control.getBoundingClientRect();
 	const target = getComputedStyle(control, "::before");
-	const width = Math.max(
-		rect.width,
-		target.display === "none" ? 0 : Number.parseFloat(target.minWidth) || 0,
-	);
-	const height = Math.max(
-		rect.height,
-		target.display === "none" ? 0 : Number.parseFloat(target.minHeight) || 0,
-	);
+	const width = Math.max(rect.width, touchMinimum(target, target.minWidth));
+	const height = Math.max(rect.height, touchMinimum(target, target.minHeight));
 	const left = rect.x + (rect.width - width) / 2;
 	return new DOMRect(
 		left,
@@ -1677,9 +1814,9 @@ function phoneTouchBounds(control: Element) {
 			rect.right,
 			left +
 				width -
-				(Number.parseFloat(
+				px(
 					getComputedStyle(control).getPropertyValue("--composer-target-clip"),
-				) || 0),
+				),
 		) - left,
 		height,
 	);
@@ -2311,12 +2448,155 @@ export const ModeMenuOpenLight: Story = {
 	globals: { theme: "light" },
 };
 
+const STAGE_NOW = new Date(2026, 9, 17, 13).getTime();
+const STAGE_RESET = new Date(2026, 9, 17, 15, 40).getTime();
+
+/** How each composer stage differs from an idle session with room to spare. */
+type ComposerStage = {
+	/** The open session's account, and the standby account's colour. */
+	account: { name: string; colorSlot: number };
+	standbySlot: number;
+	usage: {
+		status: "limited" | "available";
+		utilization: number;
+		resetsAt: number;
+	};
+	/** A third account, already limited, to switch past. */
+	lab: boolean;
+	/** The session is cut off; `scheduledAt` when it resumes on its own. */
+	recovery: { scheduledAt?: number; auto?: boolean } | null;
+	contextPercent: number;
+	queued: string | null;
+	paused: boolean;
+	steer: "no_steering" | null;
+	working: boolean;
+};
+
+const idleStage: ComposerStage = {
+	account: { name: "personal", colorSlot: 0 },
+	standbySlot: 1,
+	usage: {
+		status: "available",
+		utilization: 42,
+		resetsAt: STAGE_RESET + 30 * 60_000,
+	},
+	lab: false,
+	recovery: null,
+	contextPercent: 42,
+	queued: null,
+	paused: false,
+	steer: "no_steering",
+	working: false,
+};
+const limitedStage: ComposerStage = {
+	...idleStage,
+	account: { name: "lab", colorSlot: 2 },
+	standbySlot: 0,
+	usage: { status: "limited", utilization: 100, resetsAt: STAGE_RESET },
+	recovery: {},
+};
+const composerStages = {
+	usage: {
+		...idleStage,
+		account: { name: "work", colorSlot: 1 },
+		standbySlot: 0,
+		usage: { ...idleStage.usage, utilization: 91 },
+		lab: true,
+	},
+	limited: limitedStage,
+	waiting: {
+		...limitedStage,
+		recovery: { scheduledAt: STAGE_RESET / 1000, auto: true },
+		queued: "Rerun the webkit suite and fix what's left",
+	},
+	working: {
+		...idleStage,
+		queued: "Also run it on chromium",
+		steer: null,
+		working: true,
+	},
+	paused: { ...idleStage, queued: "Also run it on chromium", paused: true },
+	context: { ...idleStage, contextPercent: 86 },
+} satisfies Record<string, ComposerStage>;
+
+function labAccounts(lab: boolean) {
+	return lab
+		? [
+				{
+					...mockClaudeAccount,
+					id: "lab",
+					colorSlot: 2,
+					name: "lab",
+					isDefault: false,
+					usageEligible: true,
+				},
+			]
+		: [];
+}
+
+function labReadings(lab: boolean) {
+	return lab
+		? [
+				{
+					accountId: "lab",
+					harness: "claude" as const,
+					status: "limited" as const,
+					windows: [
+						{
+							kind: "five_hour" as const,
+							utilization: 100,
+							resetsAt: new Date(STAGE_RESET).toISOString(),
+						},
+					],
+					readAt: STAGE_NOW,
+					stale: false,
+				},
+			]
+		: [];
+}
+
+function limitRecovery(recovery: ComposerStage["recovery"]) {
+	return recovery
+		? {
+				limitRecovery: {
+					instanceId: "claude",
+					rateLimitType: "five_hour",
+					limitedAt: STAGE_NOW - 1,
+					resetsAt: STAGE_RESET / 1000,
+					cutOffMessageId: "composer-limit-turn",
+					rearms: 0,
+					continued: false,
+					...recovery,
+				},
+			}
+		: {};
+}
+
+function queuedInputs(text: string | null) {
+	return text === null
+		? []
+		: [
+				{
+					inputId: "composer-queued-message",
+					state: "queued" as const,
+					request: { text },
+					admittedAt: STAGE_NOW - 2 * 60_000,
+				},
+			];
+}
+
+function restoreStorage(key: string, value: string | null) {
+	if (value === null) localStorage.removeItem(key);
+	else localStorage.setItem(key, value);
+}
+
 function setupComposerStage(
 	canvasElement: HTMLElement,
-	stage: "usage" | "limited" | "waiting" | "working" | "paused" | "context",
+	stage: keyof typeof composerStages,
 	phone = false,
 	controls: "icons" | "words" = "icons",
 ) {
+	const facts: ComposerStage = composerStages[stage];
 	const chat = getOrCreateSessionMessages(testId);
 	const previousMessages = chat.messages;
 	const previousTranscript = chat.transcript;
@@ -2329,40 +2609,27 @@ function setupComposerStage(
 		`conduit-usage-warning-dismissal:${testId}`,
 		`conduit:context-warning-dismissed:${testId}`,
 	].map((key) => [key, localStorage.getItem(key)] as const);
-	for (const [key] of dismissalKeys) localStorage.removeItem(key);
+	dismissalKeys.forEach(([key]) => {
+		localStorage.removeItem(key);
+	});
 	const cleanup = setupWords(canvasElement, phone);
 	setComposerPreferences({ controls, contextWarning: 80 });
-	const now = new Date(2026, 9, 17, 13).getTime();
-	const reset = new Date(2026, 9, 17, 15, 40).getTime();
-	Date.now = () => now;
-	const limited = stage === "limited" || stage === "waiting";
+	Date.now = () => STAGE_NOW;
 	instanceState.instances = [
 		...instanceState.instances.map((account) => ({
 			...account,
-			name: limited ? "lab" : stage === "usage" ? "work" : "personal",
-			colorSlot: limited ? 2 : stage === "usage" ? 1 : 0,
+			...facts.account,
 			usageEligible: true,
 		})),
 		{
 			...mockClaudeAccount,
 			id: "standby",
-			colorSlot: limited || stage === "usage" ? 0 : 1,
+			colorSlot: facts.standbySlot,
 			name: "personal",
 			isDefault: false,
 			usageEligible: true,
 		},
-		...(stage === "usage"
-			? [
-					{
-						...mockClaudeAccount,
-						id: "lab",
-						colorSlot: 2,
-						name: "lab",
-						isDefault: false,
-						usageEligible: true,
-					},
-				]
-			: []),
+		...labAccounts(facts.lab),
 	];
 	usageState.limits = {
 		...limits,
@@ -2374,17 +2641,15 @@ function setupComposerStage(
 		{
 			accountId: "claude",
 			harness: "claude",
-			status: limited ? "limited" : "available",
+			status: facts.usage.status,
 			windows: [
 				{
 					kind: "five_hour",
-					utilization: limited ? 100 : stage === "usage" ? 91 : 42,
-					resetsAt: new Date(
-						limited ? reset : reset + 30 * 60_000,
-					).toISOString(),
+					utilization: facts.usage.utilization,
+					resetsAt: new Date(facts.usage.resetsAt).toISOString(),
 				},
 			],
-			readAt: now,
+			readAt: STAGE_NOW,
 			stale: false,
 		},
 		{
@@ -2392,60 +2657,26 @@ function setupComposerStage(
 			harness: "claude",
 			status: "available",
 			windows: [{ kind: "five_hour", utilization: 42 }],
-			readAt: now,
+			readAt: STAGE_NOW,
 			stale: false,
 		},
-		...(stage === "usage"
-			? [
-					{
-						accountId: "lab",
-						harness: "claude" as const,
-						status: "limited" as const,
-						windows: [
-							{
-								kind: "five_hour" as const,
-								utilization: 100,
-								resetsAt: new Date(reset).toISOString(),
-							},
-						],
-						readAt: now,
-						stale: false,
-					},
-				]
-			: []),
+		...labReadings(facts.lab),
 	];
-	const session = sessionState.sessions.get(testId);
-	if (!session) throw new Error("Composer stage session is missing");
 	applySessionChange({
 		_tag: "upsert",
 		// Past the seeded session's real-clock sequence, or the store keeps the older row.
 		sequence: realNow() + 1,
 		item: {
-			...session,
+			...storySession("Composer stage session is missing"),
 			git: {
 				branch: "feat/typed-session-list",
 				worktree: "composer",
 				dirty: true,
 			},
-			...(limited
-				? {
-						limitRecovery: {
-							instanceId: "claude",
-							rateLimitType: "five_hour",
-							limitedAt: now - 1,
-							resetsAt: reset / 1000,
-							cutOffMessageId: "composer-limit-turn",
-							rearms: 0,
-							continued: false,
-							...(stage === "waiting"
-								? { scheduledAt: reset / 1000, auto: true }
-								: {}),
-						},
-					}
-				: {}),
+			...limitRecovery(facts.recovery),
 		},
 	});
-	chat.contextPercent = stage === "context" ? 86 : 42;
+	chat.contextPercent = facts.contextPercent;
 	chat.transcript = {
 		rows: [],
 		hwm: 1,
@@ -2454,30 +2685,15 @@ function setupComposerStage(
 		project: "conduit",
 		pages: new Map(),
 		previews: new Map(),
-		pending:
-			stage === "waiting" || stage === "working" || stage === "paused"
-				? [
-						{
-							inputId: "composer-queued-message",
-							state: "queued",
-							request: {
-								text:
-									stage === "waiting"
-										? "Rerun the webkit suite and fix what's left"
-										: "Also run it on chromium",
-							},
-							admittedAt: now - 2 * 60_000,
-						},
-					]
-				: [],
-		paused: stage === "paused",
-		steer: stage === "working" ? null : "no_steering",
+		pending: queuedInputs(facts.queued),
+		paused: facts.paused,
+		steer: facts.steer,
 		waiting: new Map<string, never[]>(),
 		partOrder: new Map<string, number>(),
 	};
-	const endTurn = stage === "working" ? startTurn() : undefined;
+	const endTurn = facts.working ? startTurn() : () => {};
 	return () => {
-		endTurn?.();
+		endTurn();
 		setSessionWorkingForSetup(testId, false);
 		chat.messages = previousMessages;
 		chat.transcript = previousTranscript;
@@ -2487,10 +2703,9 @@ function setupComposerStage(
 		usageState.limits = limits;
 		cleanup();
 		setComposerPreferences(preferences);
-		for (const [key, value] of dismissalKeys) {
-			if (value === null) localStorage.removeItem(key);
-			else localStorage.setItem(key, value);
-		}
+		dismissalKeys.forEach(([key, value]) => {
+			restoreStorage(key, value);
+		});
 	};
 }
 
