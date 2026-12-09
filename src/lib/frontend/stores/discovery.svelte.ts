@@ -2033,7 +2033,7 @@ export function applyDefaultSessionMode(mode: DefaultSessionMode): void {
 	serverDiscovery.defaultSessionMode = mode;
 }
 
-/** Clear all discovery state (for project switch). */
+/** Clear all discovery state (test and story reset). */
 export function clearDiscoveryState(): void {
 	for (const id of Object.keys(sessionPicks)) delete sessionPicks[id];
 	for (const key of Object.keys(modelCatalogs)) delete modelCatalogs[key];

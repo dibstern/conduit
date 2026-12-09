@@ -278,7 +278,7 @@ export function clearAll(): void {
 	publish(emptySubscription());
 }
 
-/** Clear all permissions state (for project switch). */
+/** Clear all permissions state (when the approvals feed stops). */
 export function clearAllPermissions(): void {
 	publish(emptySubscription());
 }

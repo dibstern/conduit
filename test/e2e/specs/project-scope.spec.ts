@@ -93,7 +93,7 @@ async function setupWithProjectManagement(
 				],
 			}),
 			ListDaemonSessions: async (params) => {
-				// Keep paging in flight so project switching exercises its cancellation race.
+				// Keep paging in flight so a filter change exercises its cancellation race.
 				await new Promise((resolve) => setTimeout(resolve, 150));
 				const limit = Number(params["limit"] ?? Infinity);
 				const cursor = params["cursor"] as { id: string } | undefined;
@@ -491,7 +491,7 @@ async function requestRemoveMylib(page: Page): Promise<void> {
 	await expect(page.locator("#confirm-modal")).toBeVisible();
 }
 
-test("direct project URL scopes the list and another URL switches projects", async ({
+test("a direct project URL filters the list and another URL changes the filter", async ({
 	page,
 	baseURL,
 }) => {
@@ -601,7 +601,7 @@ test("clearing the scope after adding a project pages in every session", async (
 	await expect(sessions).toHaveCount(before.length);
 });
 
-test("switching projects while the list pages does not fail the switch", async ({
+test("changing the project filter while the list pages does not fail", async ({
 	page,
 	baseURL,
 }) => {
@@ -653,7 +653,7 @@ test("switching projects while the list pages does not fail the switch", async (
 	await expect(page.getByText(/^Failed to /)).toHaveCount(0);
 });
 
-test("switching projects loads the new project's file tree on the same connection", async ({
+test("changing the project filter loads that project's file tree on the same connection", async ({
 	page,
 	baseURL,
 }) => {

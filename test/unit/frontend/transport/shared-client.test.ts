@@ -162,9 +162,9 @@ describe("shared two-socket RPC client in memory", () => {
 		}),
 	);
 
-	// The server routes by payload, so a project switch must not reopen the pair:
-	// closing it would fail every in-flight call and flip `connected`, which
-	// re-ran ChatLayout's effects into a switch-projects ping-pong.
+	// The server routes by payload, so showing another project's session must not
+	// reopen the pair: closing it would fail every in-flight call and flip
+	// `connected`, which re-ran ChatLayout's effects into a reconnect ping-pong.
 	it.effect(
 		"shares one pair across projects, never closing it on a switch",
 		() =>

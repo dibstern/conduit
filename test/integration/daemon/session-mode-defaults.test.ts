@@ -16,7 +16,8 @@
  * - The remembered mode must survive restart and yield to a project override.
  * - A settings write failure must not fail an otherwise successful create.
  * Browser-only failure cases are covered by session-mode-default.spec.ts:
- * no Git folder/provider capability, a user's earlier choice, project switches,
+ * no Git folder/provider capability, a user's earlier choice, moving a draft
+ * between projects,
  * and a global change applying to the next draft.
  */
 import { execFileSync } from "node:child_process";

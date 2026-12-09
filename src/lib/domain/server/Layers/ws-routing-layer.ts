@@ -337,7 +337,6 @@ export const WebSocketRoutingLive: Layer.Layer<
 		const rpcHandler = yield* makeRoutedWsRpcWebSocketHandler(
 			resolveRpcContext,
 			daemonHandlers,
-			undefined,
 			(tag) =>
 				Deferred.succeed(
 					shutdownSignal,

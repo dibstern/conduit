@@ -243,7 +243,6 @@ vi.mock("../../../src/lib/frontend/stores/ui.svelte.js", () => ({
 		sidebarWidth: 256,
 	},
 	showToast: vi.fn(),
-	resetProjectUI: vi.fn(),
 	setSidebarWidth: vi.fn(),
 	SIDEBAR_MIN_WIDTH: 200,
 	SIDEBAR_MAX_WIDTH: 400,

@@ -136,11 +136,11 @@ describe("applyApprovalEnvelope", () => {
 		]);
 	});
 
-	it("a project switch forgets everything, so the next snapshot starts clean", () => {
+	it("stopping the feed forgets everything, so the next snapshot starts clean", () => {
 		applyApprovalEnvelope({ _tag: "snapshot", rows: [question], sequence: 50 });
 		clearAllPermissions();
 		expect(permissionsState.pendingQuestions).toEqual([]);
-		// Another project's store is at a lower sequence; it must still apply.
+		// A restarted feed may be at a lower sequence; it must still apply.
 		expect(
 			applyApprovalEnvelope({
 				_tag: "snapshot",

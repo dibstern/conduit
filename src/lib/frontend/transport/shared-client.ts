@@ -438,9 +438,9 @@ export class WsRpcClients extends Context.Service<
 		 * The app's one socket pair, opened on first use and kept for the
 		 * runtime's lifetime, with subscriptions bound to `projectSlug`. The
 		 * server routes by payload, not by connection, so every project shares
-		 * the pair. A project switch must not reopen it: closing the pair fails
-		 * every in-flight call and flips `connected`, which re-runs the effects
-		 * that issued those calls (the switch-projects ping-pong).
+		 * the pair. Showing another project's session must not reopen it: closing
+		 * the pair fails every in-flight call and flips `connected`, which re-runs
+		 * the effects that issued those calls (a reconnect ping-pong).
 		 *
 		 * Opening cannot fail in a way a caller could act on, so there is no
 		 * error channel: `WsRpcConnect` is typed `never` because the WebSocket

@@ -546,7 +546,7 @@ describe("session selection at the browser RPC wire", () => {
 		expect(routerState.sessionNotFound).toBe(false);
 		expect(routerState.path).toBe("/s/resolve-new");
 	});
-	it("two quick project switches finish on the second project with no round trip", async () => {
+	it("two quick new drafts in different projects finish on the second project with no round trip", async () => {
 		projectState.projects = ["A", "B", "C"].map((slug) => ({
 			slug,
 			title: slug,
