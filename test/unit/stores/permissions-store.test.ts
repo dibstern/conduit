@@ -729,7 +729,7 @@ describe("getLocalPermissions with subagent hierarchy", () => {
 });
 
 // Unknown session (sessionId="") permissions
-// When the SSE event lacks sessionID, the relay stores sessionId: "".
+// When the SSE event lacks sessionID, the server stores sessionId: "".
 // These permissions need human attention and MUST be visible inline regardless
 // of which session the user is viewing.
 

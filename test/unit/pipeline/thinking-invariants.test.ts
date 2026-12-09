@@ -20,7 +20,7 @@ import { splitAtForkPoint } from "../../../src/lib/frontend/utils/fork-split.js"
 let _ta: SessionActivity;
 let _tm: SessionMessages;
 
-// Helper to create typed relay messages
+// Helper to create typed browser messages
 function _msg<T extends BrowserMessage["type"]>(
 	type: T,
 	data?: Partial<Extract<BrowserMessage, { type: T }>>,

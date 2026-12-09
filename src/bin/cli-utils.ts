@@ -388,7 +388,7 @@ Options:
   --claude-config-dir <path>
                         Claude Code config dir (CLAUDE_CONFIG_DIR) for Claude
                         sessions; persisted in daemon.json for future starts
-  --managed             Mark as managed (spawned by relay-daemon; used with --instance add)
+  --managed             Mark as managed (spawned by the conduit server; used with --instance add)
   --url <url>           External URL for unmanaged instances (used with --instance add)
   --log-level <level>   Set log level: error, warn, info (default), verbose, debug
   --log-format <format> Set output format: pretty (default), json

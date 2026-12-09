@@ -318,7 +318,7 @@ describe("Event Audiences failure catalogue", () => {
 		expect(activity.selectedSession("project-b", "client")).toBe("session-b");
 	});
 
-	it("EA14 daemon and relay streams share the delivery seam", async () => {
+	it("EA14 daemon and project streams share the delivery seam", async () => {
 		const { EventDelivery } = await import(
 			"../../../src/lib/server/event-audiences.js"
 		);

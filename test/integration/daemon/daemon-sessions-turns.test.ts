@@ -2,9 +2,9 @@
  * 82tn.10 acceptance, for 82tn.10.9: the daemon owns sessions and turns.
  * Failure catalogue entries covered: 15-20 (lane audit).
  * Turns run in two projects at once while one client moves between them and
- * project A's relay is replaced. One engine runs every command, each command
+ * project A's services reopen. One engine runs every command, each command
  * is claimed and finished once, and each project's commands run under that
- * project's owner scopes, the same ones before and after the replacement.
+ * project's owner scopes, the same ones before and after the reopening.
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -188,7 +188,7 @@ describe("daemon-owned sessions and turns (82tn.10.9)", () => {
 
 	it("runs both projects' turns on one engine, each command once, under its project's owner scopes", async () => {
 		for (const key of gitOverrides) vi.stubEnv(key, undefined);
-		evidence = { scenario: "two-projects-navigate-relay-replace" };
+		evidence = { scenario: "two-projects-navigate-reopen" };
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
@@ -270,7 +270,7 @@ describe("daemon-owned sessions and turns (82tn.10.9)", () => {
 			);
 		}
 
-		// Project A's relay is replaced while both turns run.
+		// Project A's services reopen while both turns run.
 		const extra = join(fixture.root, "added-folder");
 		mkdirSync(extra);
 		await fixture.requestRpc({

@@ -75,7 +75,7 @@ describe("daemon overrides ownership", () => {
 		}
 	});
 
-	it("shares live defaults across projects and retains overrides and one timeout across relay replacement", async () => {
+	it("shares live defaults across projects and retains overrides and one timeout across a project reopening", async () => {
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
@@ -91,7 +91,7 @@ describe("daemon overrides ownership", () => {
 		await fixture.requestRpc({ _tag: "SaveProject", folders: [projectB] });
 		const a = await fixture.connect();
 		const b = await fixture.connect(undefined, undefined, "project-b");
-		// Both relays are already alive when A changes an in-memory default.
+		// Both projects are already open when A changes an in-memory default.
 		await fixture.requestRpc({
 			_tag: "SetAgent",
 			slug: "process-test",
@@ -104,7 +104,7 @@ describe("daemon overrides ownership", () => {
 		);
 
 		const sessionA = await a.createSession(
-			"Overrides survive relay replacement",
+			"Overrides survive a project reopening",
 		);
 		void a
 			.send(sessionA, "tool-long-overrides-replacement", 30_000)

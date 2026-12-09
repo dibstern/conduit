@@ -7,7 +7,7 @@
  * - a delete in one project leaves the other project's sessions alone;
  * - a fresh browser connection after delete and fork reads the same state;
  * - a delete stops the session's running setup (the run lives in the session's
- *   owner scope, not the relay's).
+ *   owner scope, not the project services').
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -322,7 +322,7 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 			);
 		});
 
-	it("keeps a session's running setup through its project's relay rebuild", async () => {
+	it("keeps a session's running setup while its project's services rebuild", async () => {
 		const { fixture, projects, create } = await start("rebuild-keeps-setup");
 		const project = projects[1];
 		const marker = join(fixture.root, "setup-finished-after-rebuild");
@@ -340,7 +340,7 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 		const sessionId = await create(project.slug, "Setup across rebuild", true);
 		const alive = await fifos.started();
 		const gate = await open(fifos.gate, "w");
-		// Adding a folder rebuilds the project's relay while the setup runs.
+		// Adding a folder rebuilds the project's services while the setup runs.
 		await fixture.requestRpc({
 			_tag: "SaveProject",
 			slug: project.slug,

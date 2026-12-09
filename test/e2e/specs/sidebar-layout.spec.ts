@@ -1,7 +1,7 @@
 // Tests responsive sidebar behavior across viewports:
 // - Desktop: sidebar visible, collapse/expand toggle
 // - Mobile: session list and session are separate routes
-// Uses real relay backed by MockOpenCodeServer.
+// Uses a real daemon backed by MockOpenCodeServer.
 
 import { PNG } from "pngjs";
 import { createSession } from "../helpers/e2e-harness.js";
@@ -389,7 +389,7 @@ test.describe("Sidebar Layout — Desktop", () => {
 		await expect(rows.first()).toBeVisible();
 		await expect(app.sidebar).toHaveCSS("width", "300px");
 		await expect(page.locator("#sidebar-footer")).toHaveCount(0);
-		// The standalone replay relay has no daemon account feed for drafts.
+		// The replay harness has no daemon account feed for drafts.
 		await createSession(harness.appPort, "opencode");
 		await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(2);
 		await expect(rows.first()).toHaveCSS("margin-bottom", "0px");

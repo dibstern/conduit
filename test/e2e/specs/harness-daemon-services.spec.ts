@@ -126,7 +126,7 @@ test.use({
 // Failure cases: a project tab gets standalone adapters, mutations lose daemon
 // persistence, session reads narrow to the attached project, typed errors lose
 // their browser message, or SetAgent changes a different OverridesState.
-test("project relays retain daemon services and their own default agent", async ({
+test("each project uses the daemon's services and keeps its own default agent", async ({
 	page,
 	harness,
 	daemonServicesReport: report,

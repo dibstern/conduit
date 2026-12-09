@@ -148,8 +148,8 @@ it("the poller returns source statuses without parent or message-activity augmen
 	);
 });
 
-// Lane 16o row 111: a closed relay's "changed" listener would recover commands and
-// reduce monitoring a second time for each status change after it was replaced.
+// Lane 16o row 111: a closed scope's "changed" listener would recover commands and
+// reduce monitoring a second time for each status change after the project reopened.
 it("drops a changed listener when the scope that added it closes", async () => {
 	const seen = vi.fn();
 	await Effect.runPromise(

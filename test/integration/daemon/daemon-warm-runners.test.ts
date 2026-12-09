@@ -14,7 +14,7 @@ import { discoverAllRunners } from "../../../src/lib/provider/runner/runner-regi
 import { testRunnerAlive } from "../../helpers/claude-runner-cleanup.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
-// Failures: relay disposal loses a reservation, foreign projects adopt an
+// Failures: closing a project loses a reservation, foreign projects adopt an
 // identical launch, discard leaves a runner alive, and removal leaves a stale
 // reservation that gets reused when the project is registered again. Pending
 // launch hints must not replace newer reservations or warm discarded drafts.
@@ -103,10 +103,10 @@ describe("daemon draft warm runners", () => {
 		harness = undefined;
 	});
 
-	it("keeps one reservation through relay replacement and sends on its original registration", async () => {
+	it("keeps one reservation through a project reopening and sends on its original registration", async () => {
 		const fixture = prepare();
-		// A missing extra folder is omitted from launch inputs. Removing it replaces
-		// the relay without changing the effective folders of the warm runner.
+		// A missing extra folder is omitted from launch inputs. Removing it reopens
+		// the project without changing the effective folders of the warm runner.
 		const configPath = join(fixture.configDir, "daemon.json");
 		const config = JSON.parse(readFileSync(configPath, "utf8")) as DaemonConfig;
 		writeFileSync(
@@ -140,7 +140,7 @@ describe("daemon draft warm runners", () => {
 		expect(testRunnerAlive(runner.pid)).toBe(true);
 		await replacement.preWarmDraft(draftId);
 		const sessionId = await replacement.createSession(
-			"Warm across relay",
+			"Warm across reopening",
 			undefined,
 			"claude",
 			{ draftId },
@@ -470,7 +470,7 @@ describe("daemon draft warm runners", () => {
 		"missing",
 		"matching",
 		"mismatched",
-	] as const)("fences a delayed hint across relay replacement and send with a %s reservation", async (reservation) => {
+	] as const)("fences a delayed hint across a project reopening and send with a %s reservation", async (reservation) => {
 		const fixture = prepare();
 		const workspaceB = join(fixture.root, "workspace-b");
 		mkdirSync(workspaceB);

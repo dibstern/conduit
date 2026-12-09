@@ -1,5 +1,5 @@
 // The ding, wired (ni8.23, loop 4b)
-// `sendPushForEventEffect` is the only push path the live relay uses. These
+// `sendPushForEventEffect` is the only push path a live project uses. These
 // tests pin the two halves of the guarantee at the seam where real events
 // arrive: the same alert observed twice pushes once, and a push that never
 // left the process is never recorded as delivered.
@@ -75,7 +75,7 @@ const reachedOneDevice: PushDeliveryReport = {
 	failed: [],
 };
 
-/** Records what actually reached the push layer, and what the relay said about it. */
+/** Records what actually reached the push layer, and what the pipeline logged about it. */
 const recorder = () => {
 	const pushed: string[] = [];
 	const warned: string[] = [];
@@ -314,7 +314,7 @@ it("waits for a working ledger after a storage failure before delivering", async
 	);
 });
 
-it("is reachable from the tag, so the relay can hand it in", async () => {
+it("is reachable from the tag, so project services can hand it in", async () => {
 	const seen = await withStore(
 		Effect.gen(function* () {
 			yield* seed("s1", "turn-1");

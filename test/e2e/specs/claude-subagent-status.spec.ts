@@ -1,6 +1,6 @@
 // A Claude subagent's child session carries a persisted status derived from
 // its parent's Task tool: busy while the tool runs, idle once it completes or
-// the parent turn is interrupted (conduit-test-zbct). Real relay and event
+// the parent turn is interrupted (conduit-test-zbct). Real daemon and event
 // store; the SDK turn replays a committed Task trace held mid-subagent.
 
 import { DatabaseSync } from "node:sqlite";

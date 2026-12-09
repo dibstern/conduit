@@ -327,7 +327,7 @@ describe("session handler metadata", () => {
 	);
 
 	it.effect(
-		"session selection does not query OpenCode models with a relay default",
+		"session selection does not query OpenCode models when a default model is set",
 		() => {
 			const { api, layer } = makeSessionMetadataLayer({});
 

@@ -593,7 +593,7 @@ describe("ClaudeEventTranslator", () => {
 		expect(dataOf(completed[0])["partId"]).toBe("toolu-local-bash");
 	});
 
-	it("maps assistant snapshot thinking blocks through relay, history, and frontend messages", async () => {
+	it("maps assistant snapshot thinking blocks through the project event sink, history, and frontend messages", async () => {
 		const harness = makeEffectProjectionHarness();
 		try {
 			await harness.query(

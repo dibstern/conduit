@@ -578,7 +578,7 @@ describe("message surfacing settings", () => {
 				const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 					Effect.provide(
 						makeRoutedWsRpcServerLayer(
-							() => Effect.die("Unexpected relay"),
+							() => Effect.die("Unexpected project resolution"),
 							handlers,
 						),
 					),

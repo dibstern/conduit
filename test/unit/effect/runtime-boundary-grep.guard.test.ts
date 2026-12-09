@@ -243,7 +243,7 @@ describe("Effect runtime boundary grep", () => {
 		expect(hits).toEqual([]);
 	});
 
-	it("keeps provider-turn interrupt relay policy out of prompt handlers", () => {
+	it("keeps provider-turn interrupt policy out of prompt handlers", () => {
 		const path = "src/lib/handlers/prompt.ts";
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const cancelStart = source.indexOf("export const cancelSessionById");
@@ -255,7 +255,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bOrchestrationEngineTag\b/,
 				reason:
-					"prompt handlers should delegate provider-turn relay policy to ProviderTurnService",
+					"prompt handlers should delegate provider-turn interrupt policy to ProviderTurnService",
 			},
 			{
 				pattern: /\bisProviderTurnInterruptProvider\b/,
@@ -1640,7 +1640,8 @@ describe("Effect runtime boundary grep", () => {
 			{
 				path: "src/lib/domain/daemon/Layers/daemon-main.ts",
 				pattern: /wsHandler:\s*\{\s*handleUpgrade:\s*\(\)\s*=>\s*\{\s*\}\s*\}/,
-				reason: "daemon-main must not install a no-op relay fallback",
+				reason:
+					"daemon-main must not install a no-op WebSocket upgrade fallback",
 			},
 		] as const;
 
@@ -1960,13 +1961,13 @@ describe("Effect runtime boundary grep", () => {
 		expect(hits).toEqual([]);
 	});
 
-	it("does not drive relay internals directly from daemon-main IPC handlers", () => {
+	it("does not drive project runtime internals directly from daemon-main IPC handlers", () => {
 		const retiredBridgePatterns = [
 			{
 				pattern:
 					/relay\.effectRuntime\.runtime\.runPromise(?:Exit)?(?:With)?|Effect\.runPromise(?:Exit)?With\s*\(\s*relay\.effectRuntime/,
 				reason:
-					"daemon-main should use the ProjectRelay public surface, not its runtime internals",
+					"daemon-main should use the ProjectServices public surface, not a project's runtime internals",
 			},
 		] as const;
 		const path = "src/lib/domain/daemon/Layers/daemon-main.ts";
@@ -2014,7 +2015,7 @@ describe("Effect runtime boundary grep", () => {
 				pattern:
 					/\b(?:config\.persistence|new ReadQueryService|new ProviderStateService|new SessionSeeder|new OpenCodeRuntimeIngress|ReadQueryTag|ClaudeEventPersistTag|ProviderStateServiceTag)\b/,
 				reason:
-					"relay-stack must not bridge legacy persistence objects into Effect services",
+					"project startup must not bridge legacy persistence objects into Effect services",
 			},
 			{
 				path: "src/lib/handlers/prompt.ts",
@@ -2222,7 +2223,7 @@ describe("Effect runtime boundary grep", () => {
 				path: "src/lib/domain/daemon/Layers/project-startup.ts",
 				pattern: /\bSessionManagerTag\b/,
 				reason:
-					"relay runtime should use SessionManagerServiceTag/SessionManagerStateTag instead of injecting a legacy SessionManager",
+					"project startup should use SessionManagerServiceTag/SessionManagerStateTag instead of injecting a legacy SessionManager",
 			},
 			{
 				path: "src/lib/domain/project-services/Services/session-manager-service.ts",
@@ -2315,12 +2316,12 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bInstanceMgmtTag\b/,
 				reason:
-					"relay instance management must be derived from relay config, not a daemon tag bridge",
+					"project instance management must be derived from project config, not a daemon tag bridge",
 			},
 			{
 				pattern: /Layer\.succeed\s*\(\s*InstanceMgmtTag\s*(?:,|\)\s*\()/,
 				reason:
-					"InstanceMgmtTag must not wrap prebuilt daemon callbacks in relay composition",
+					"InstanceMgmtTag must not wrap prebuilt daemon callbacks in project services composition",
 			},
 		] as const;
 
@@ -2348,7 +2349,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bmakeDeferredStatusPollerRuntime\b/,
 				reason:
-					"relay-stack must not late-attach a status poller runtime facade",
+					"project services must not late-attach a status poller runtime facade",
 			},
 			{
 				pattern: /\bcreateStatusPollerService\b/,
@@ -2454,7 +2455,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\btransportRuntime\b/,
 				reason:
-					"RPC websocket transport should be scoped into the relay runtime, not a second ManagedRuntime",
+					"RPC websocket transport should be scoped into the project's runtime, not a second ManagedRuntime",
 			},
 			{
 				pattern: /\.run(?:Promise|Sync)(?:Exit)?(?:With)?\s*\(/,
@@ -2481,7 +2482,7 @@ describe("Effect runtime boundary grep", () => {
 		expect(hits).toEqual([]);
 	});
 
-	it("does not inject core relay ports into project services", () => {
+	it("does not inject core project ports into project services", () => {
 		const path = "src/lib/domain/daemon/Layers/project-services-layer.ts";
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const retiredBridgePatterns = [
@@ -2491,11 +2492,11 @@ describe("Effect runtime boundary grep", () => {
 			},
 			{
 				pattern: /Layer\.succeed\s*\(\s*ConfigTag\s*(?:,|\)\s*\()/,
-				reason: "ConfigTag must be provided by the relay config Layer",
+				reason: "ConfigTag must be provided by the project config Layer",
 			},
 			{
 				pattern: /Layer\.succeed\s*\(\s*LoggerTag\s*(?:,|\)\s*\()/,
-				reason: "LoggerTag must be derived by the relay logger Layer",
+				reason: "LoggerTag must be derived by the project logger Layer",
 			},
 		] as const;
 
@@ -2519,12 +2520,12 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bClientInitDeps\b/,
 				reason:
-					"client init should consume relay Effect services directly, not a Promise-shaped dependency object",
+					"client init should consume project Effect services directly, not a Promise-shaped dependency object",
 			},
 			{
 				pattern: /\bclientInitDeps\b/,
 				reason:
-					"relay-stack should dispatch one Effect at the WebSocket callback boundary",
+					"project services should dispatch one Effect at the WebSocket callback boundary",
 			},
 			{
 				pattern: /\bresolveClientInitHistory\b/,
@@ -2553,37 +2554,37 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bsessionServiceBridge\.initialize\b/,
 				reason:
-					"relay startup should initialize the session inside the startup Effect acquisition",
+					"project startup should initialize the session inside the startup Effect acquisition",
 			},
 			{
 				pattern:
 					/Effect\.runSync(?:Exit)?(?:With)?\s*\((?:[^;]*?\)\s*\()?\s*StatusPollerTag\s*\)/,
 				reason:
-					"relay startup should acquire StatusPollerTag inside the startup Effect acquisition",
+					"project startup should acquire StatusPollerTag inside the startup Effect acquisition",
 			},
 			{
 				pattern:
 					/const pollerManager = await Effect\.runPromise(?:Exit)?(?:With)?/,
 				reason:
-					"relay startup should acquire PollerManagerTag inside the startup Effect acquisition",
+					"project startup should acquire PollerManagerTag inside the startup Effect acquisition",
 			},
 			{
 				pattern:
 					/Effect\.runSync(?:Exit)?(?:With)?\s*\((?:[^;]*?\)\s*\()?\s*OpenCodeAPITag\s*\)/,
 				reason:
-					"relay startup should acquire OpenCodeAPITag inside the startup Effect acquisition",
+					"project startup should acquire OpenCodeAPITag inside the startup Effect acquisition",
 			},
 			{
 				pattern:
 					/Effect\.runSync(?:Exit)?(?:With)?\s*\((?:[^;]*?\)\s*\()?\s*WebSocketHandlerTag\s*\)/,
 				reason:
-					"relay startup should acquire WebSocketHandlerTag inside the startup Effect acquisition",
+					"project startup should acquire WebSocketHandlerTag inside the startup Effect acquisition",
 			},
 			{
 				pattern:
 					/const startupHandles = await Effect\.runPromise(?:Exit)?(?:With)?/,
 				reason:
-					"relay startup should not split API/WebSocket acquisition into a separate runtime bridge",
+					"project startup should not split API/WebSocket acquisition into a separate runtime bridge",
 			},
 		] as const;
 
@@ -2657,14 +2658,14 @@ describe("Effect runtime boundary grep", () => {
 				source: ingestionSource,
 				pattern: /\bEffectOpenCodeRuntimeIngress\(\{\s*runtime:/gs,
 				reason:
-					"relay-stack must not construct a separate persistence runtime for OpenCode runtime ingress",
+					"project ingestion must not construct a separate persistence runtime for OpenCode runtime ingress",
 			},
 			{
 				path: ingestionPath,
 				source: ingestionSource,
 				pattern: /\beffectPersistenceRuntime\b/g,
 				reason:
-					"OpenCode runtime ingress persistence should be owned by the relay runtime Layer graph",
+					"OpenCode runtime ingress persistence should be owned by the project's runtime Layer graph",
 			},
 		] as const;
 
@@ -2798,13 +2799,13 @@ describe("Effect runtime boundary grep", () => {
 				pattern:
 					/recordPermissionRequest:\s*\([^)]*\)\s*=>\s*Effect\.runSync(?:Exit)?(?:With)?/s,
 				reason:
-					"permission recording should not use a sync runtime bridge in relay-stack",
+					"permission recording should not use a sync runtime bridge in project startup",
 			},
 			{
 				pattern:
 					/markPermissionReplied:\s*\([^)]*\)\s*=>\s*Effect\.runSync(?:Exit)?(?:With)?/s,
 				reason:
-					"permission reply tracking should not use a sync runtime bridge in relay-stack",
+					"permission reply tracking should not use a sync runtime bridge in project startup",
 			},
 		] as const;
 
@@ -2898,7 +2899,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /wireSSEConsumerEffect\([\s\S]*processingTimeouts/,
 				reason:
-					"production SSE wiring should not consume relay-stack timeout bridges",
+					"production SSE wiring should not consume project startup timeout bridges",
 			},
 			{
 				pattern:
@@ -2954,7 +2955,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bsessionServiceBridge\b/,
 				reason:
-					"relay-stack should call required SessionManagerService methods explicitly instead of keeping a broad bridge object",
+					"project startup should call required SessionManagerService methods explicitly instead of keeping a broad bridge object",
 			},
 		] as const;
 
@@ -2977,12 +2978,12 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bgetDefaultSessionId\(title\?: string\)/,
 				reason:
-					"relay startup should expose the initial session id as data instead of re-entering the session service through a Promise bridge",
+					"project startup should expose the initial session id as data instead of re-entering the session service through a Promise bridge",
 			},
 			{
 				pattern: /\brunSessionServicePromise\b/,
 				reason:
-					"relay-stack should not keep Promise-shaped session service accessors",
+					"project startup should not keep Promise-shaped session service accessors",
 			},
 		] as const;
 
@@ -3006,11 +3007,12 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\bgetLastKnownSessionCount\(\)/,
 				reason:
-					"daemon status should read the relay status snapshot instead of re-entering the session service synchronously",
+					"daemon status should read the project status snapshot instead of re-entering the session service synchronously",
 			},
 			{
 				pattern: /\brunSessionServiceSync\b/,
-				reason: "relay-stack should not keep sync session service accessors",
+				reason:
+					"project startup should not keep sync session service accessors",
 			},
 		] as const;
 
@@ -3040,7 +3042,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /\b(?:Effect|Runtime)\.run(?:Fork|Callback)(?:With)?\s*\(/,
 				reason:
-					"WebSocket callback registration should be owned by the relay WebSocket callback wiring effect",
+					"WebSocket callback registration should be owned by the project's WebSocket callback wiring effect",
 			},
 		] as const;
 

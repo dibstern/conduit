@@ -9,7 +9,7 @@ import {
 	type DaemonProject,
 } from "../../helpers/in-process-daemon.js";
 
-describe("Tool presentation compatibility through the relay", () => {
+describe("Tool presentation compatibility through the daemon", () => {
 	let harness: DaemonProject;
 	beforeAll(async () => {
 		harness = await createDaemonProject();

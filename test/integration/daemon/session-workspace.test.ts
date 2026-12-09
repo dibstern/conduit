@@ -266,7 +266,7 @@ describe("Session workspace through the built daemon", () => {
 		await fixture.shutdown();
 		await fixture.restart();
 		// A daemon list can read a cold project's persisted workspace without
-		// opening its relay or relying on cache entries from the prior process.
+		// opening its services or relying on cache entries from the prior process.
 		await vi.waitFor(
 			async () => {
 				const { sessions } = await list();

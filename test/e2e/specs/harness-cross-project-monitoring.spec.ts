@@ -7,7 +7,7 @@ import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
 // Failure cases: another project's row misses live activity; its idle status
-// misses its owning project; a relay rebuild drops that activity;
+// misses its owning project; reopening the project drops that activity;
 // ending a task never refreshes the final row. The SDK gate holds the task
 // after its foreground result, so these assertions do not race a real shell.
 test.use({ harnessOptions: { restartProof: true } });
@@ -41,7 +41,7 @@ async function exercise(
 		{ step: "idle-before-turn", attention: null, pass: false },
 		{ step: "turn-ended-task-live", attention: null, pass: false },
 		...(rebuild
-			? [{ step: "relay-rebuilt-task-live", attention: null, pass: false }]
+			? [{ step: "project-reopened-task-live", attention: null, pass: false }]
 			: []),
 		{ step: "task-ended", attention: null, pass: false },
 	];
@@ -227,7 +227,7 @@ async function exercise(
 			expect(
 				saved.projects.find((project) => project.slug === slugB),
 			).toMatchObject({ folders: [folderB, extra] });
-			// Acquire a new relay subscription and read the daemon separately.
+			// Open a new subscription to the reopened project and read the daemon separately.
 			// A cached browser row alone would not prove rebuild survival.
 			const rebuilt = await harness.connect(undefined, undefined, slugB);
 			const shell = await rebuilt.waitFor(
@@ -303,7 +303,7 @@ test("another project's background shell updates A's sidebar without opening B",
 	await exercise(page, harness, testInfo, false);
 });
 
-test("Session Activity survives a project-folder relay rebuild", async ({
+test("Session Activity survives reopening the project after a folder change", async ({
 	page,
 	harness,
 }, testInfo) => {

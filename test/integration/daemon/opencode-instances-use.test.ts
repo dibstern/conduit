@@ -518,7 +518,7 @@ describe("OpenCode Instances use", () => {
 		);
 		const browser = await fixture.connect();
 		// A live-only ask cannot be recovered by /permission polling. Browsing
-		// recreates the relay, but no create/send/answer/start may use B.
+		// opens the project, but no create/send/answer/start may use B.
 		await fixture.emitOpenCodeEvent(
 			{
 				directory: fixture.projectDir,

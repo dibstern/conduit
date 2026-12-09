@@ -6,7 +6,7 @@ import {
 } from "../../helpers/claude-process-marks.js";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 
-// Relay turn completion can arrive before the SDK's file/IPC query mark.
+// The server's turn completion can arrive before the SDK's file/IPC query mark.
 it("reads the first SDK query after delayed mark delivery", async () => {
 	const events = new EventEmitter();
 	const marks: ProcessMark[] = [];

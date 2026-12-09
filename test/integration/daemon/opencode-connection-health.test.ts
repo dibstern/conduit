@@ -24,7 +24,7 @@ import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
-// Failure cases: quiet SSE loss leaves cached relay health connected, restart
+// Failure cases: quiet SSE loss leaves cached health reporting connected, restart
 // exhaustion leaves Settings unhealthy, and managed stop strands busy rows or
 // keeps a viewed session's fallback poller warning against a stopped client.
 describe("managed OpenCode connection health reaches daemon clients", () => {

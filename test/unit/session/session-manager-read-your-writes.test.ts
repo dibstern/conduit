@@ -61,7 +61,7 @@ type OperationsOutsideReadModelParity = keyof Pick<
 	| "holdSession"
 	| "getSessionParentMap"
 	| "refreshSessionLineage"
-	// Archive's read-model parity is covered by the real-relay session-archive E2E.
+	// Archive's read-model parity is covered by the real-daemon session-archive E2E.
 	| "setSessionArchived"
 	| "restoreSessionForSend"
 	// Jev's RPC and DTO behavior is covered by session-jev-override E2E.

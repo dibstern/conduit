@@ -300,7 +300,7 @@ describe("daemon shared RPC routing", () => {
 			const activityA = activities.get("project-a");
 			const activityB = activities.get("project-b");
 			if (!activityA || !activityB) {
-				return yield* Effect.fail(new Error("Expected both relays to start"));
+				return yield* Effect.fail(new Error("Expected both projects to open"));
 			}
 			expect(activityB.selectedSession("project-b", "daemon-client")).toBe(
 				"session-b",
@@ -313,7 +313,7 @@ describe("daemon shared RPC routing", () => {
 	);
 
 	it.effect(
-		"adds the first project over one daemon RPC socket without starting a relay",
+		"adds the first project over one daemon RPC socket without opening it",
 		() =>
 			Effect.gen(function* () {
 				const directory = yield* Effect.acquireRelease(

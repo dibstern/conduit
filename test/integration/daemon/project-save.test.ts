@@ -405,7 +405,7 @@ describe("SaveProject through the built daemon", () => {
 		evidence["projectsAfter"] = await projectFolders(fixture);
 	}, 60_000);
 
-	it("replaces the relay for extra folders without duplicating a held turn and rejects a running main change", async () => {
+	it("rebuilds the project's services for extra folders without duplicating a held turn and rejects a running main change", async () => {
 		const fixture = await start("running-turn-folders", { restartProof: true });
 		const before = await fixture.connect();
 		const sessionId = await before.createSession("Folder change during a turn");
@@ -462,7 +462,7 @@ describe("SaveProject through the built daemon", () => {
 				const adoptions = fixture.marks
 					.slice(markCursor)
 					.filter((mark) => mark.kind === "runner-started");
-				evidence["relayReplacementAdoptions"] = adoptions;
+				evidence["reopeningAdoptions"] = adoptions;
 				expect(adoptions).toContainEqual(
 					expect.objectContaining({ sessionId, pid: runner.pid }),
 				);

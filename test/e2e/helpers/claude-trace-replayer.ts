@@ -210,7 +210,7 @@ type Hold =
 	| { readonly kind: "input"; readonly input: number }
 	| { readonly kind: "interrupt"; readonly stillQueued: readonly number[] };
 
-/** Decode every line up front so a drifted trace fails before any relay starts. */
+/** Decode every line up front so a drifted trace fails before any daemon starts. */
 function loadTrace(dir: string, name: ClaudeTraceName) {
 	const file = join(dir, `${name}.jsonl`);
 	const lines = readFileSync(file, "utf8")

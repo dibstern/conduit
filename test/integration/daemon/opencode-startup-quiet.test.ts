@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
-// Failure cases: daemon or relay startup or browser attach spawning or probing
+// Failure cases: daemon startup, project opening or browser attach spawning or probing
 // OpenCode, the first OpenCode session spawning twice or not at all, a
 // automatic discovery or a delayed history retry restarting a stopped instance,
 // reachable external server being replaced by a spawned one, a restart

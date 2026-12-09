@@ -730,7 +730,7 @@ describe("Claude runner admission socket probes", () => {
 		);
 	}, 15_000);
 
-	it("detaches a retrying adoption when its relay is disposed", async () => {
+	it("detaches a retrying adoption when its provider instance shuts down", async () => {
 		const fixture = await probe("reject");
 		probes.push(fixture);
 		await Effect.runPromise(
@@ -758,7 +758,7 @@ describe("Claude runner admission socket probes", () => {
 		);
 	}, 15_000);
 
-	it("detaches a late verified adoption when its relay is disposed", async () => {
+	it("detaches a late verified adoption when its provider instance shuts down", async () => {
 		const fixture = await probe("delayed");
 		probes.push(fixture);
 		await Effect.runPromise(

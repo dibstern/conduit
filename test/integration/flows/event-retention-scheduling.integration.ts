@@ -214,7 +214,7 @@ describe("event retention scheduling", () => {
 		}
 	});
 
-	it("reclaims an existing backlog once at relay startup", async () => {
+	it("reclaims an existing backlog once at daemon startup", async () => {
 		const directory = mkdtempSync(join(tmpdir(), "conduit-retention-startup-"));
 		const filename = join(directory, "events.db");
 		cleanup.push(async () =>

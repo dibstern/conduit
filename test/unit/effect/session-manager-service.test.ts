@@ -2395,7 +2395,7 @@ describe("SessionManagerService", () => {
 	);
 
 	it.effect(
-		"live service updates the relay status session-count snapshot",
+		"live service updates the project status session-count snapshot",
 		() => {
 			const dbFile = join(
 				tmpdir(),
@@ -2653,7 +2653,7 @@ describe("SessionManagerService", () => {
 
 			expect(readQuery.listSessionInfos).toHaveBeenCalled();
 			expect(api.session.list).not.toHaveBeenCalled();
-			// The relay adds ownership to the projected session.
+			// The session manager adds ownership to the projected session.
 			expect(sessions).toEqual([
 				{
 					id: "forked-1",

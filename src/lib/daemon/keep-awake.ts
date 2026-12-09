@@ -44,7 +44,7 @@ export function resolveKeepAwakeCommand(
 			args: [
 				"--what=idle",
 				"--who=conduit",
-				"--why=Conduit relay running",
+				"--why=Conduit server running",
 				"sleep",
 				"infinity",
 			],

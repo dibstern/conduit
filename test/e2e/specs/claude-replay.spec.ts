@@ -999,7 +999,7 @@ test.describe("Claude replay lane", () => {
 		});
 
 		test.describe("a restart that cuts the running turn off", () => {
-			// The in-process runner dies with the relay, so the running turn can
+			// The in-process runner dies with the in-process daemon, so the running turn can
 			// never finish. (The daemon lane covers a turn that survives a restart.)
 			test.use({
 				claudeReplay: {

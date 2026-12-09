@@ -3350,7 +3350,7 @@ describe("provider command outbox drain", () => {
 		proof.outcome = "passed";
 	});
 
-	it("routes a restarted pending turn's approval through the relay", async () => {
+	it("routes a restarted pending turn's approval to a reconnected browser", async () => {
 		const proof = {
 			case: "restarted-approval",
 			outcome: "failed",

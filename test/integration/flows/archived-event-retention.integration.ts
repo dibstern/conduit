@@ -43,7 +43,7 @@ interface EventRow {
 // Failure modes: the sweep destroys history or markers, live forks veto logical
 // deletion, a deleted middle fork loses its Source hold, or a child's reclaimed
 // approval leaves an ancestor's read annotation looking like replay corruption.
-describe("archived event retention through the relay", () => {
+describe("archived event retention through the daemon", () => {
 	let harness: DaemonProject | undefined;
 	let db: Database.Database | undefined;
 	let directory: string;

@@ -1,4 +1,4 @@
-// Validates the full relay pipeline end-to-end using a self-spawned
+// Validates the full daemon pipeline end-to-end using a self-spawned
 // ephemeral OpenCode instance.  Unlike replay-based specs this test hits
 // the real OpenCode API, so it requires the `opencode` binary on $PATH
 // and valid API credentials.
@@ -34,7 +34,7 @@ test.describe("Live Smoke", () => {
 	test("send prompt and receive pong", async ({ page }) => {
 		const app = new AppPage(page);
 		const chat = new ChatPage(page);
-		// Standalone relays do not provide the daemon's draft placement RPCs.
+		// The E2E harness does not provide the daemon's draft placement RPCs.
 		const sessionId = await createSession(
 			harness.appPort,
 			"opencode",

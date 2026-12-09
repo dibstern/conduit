@@ -382,7 +382,7 @@ test.describe("Terminal Panel", () => {
 	});
 });
 
-// The relay runs in this worker, so the PTY host it spawns inherits this
+// The daemon runs in this worker, so the PTY host it spawns inherits this
 // process's environment (conduit-test-ni8.59).
 test.describe("Terminal host startup", () => {
 	test("a slow host start shows the starting tab, then attaches", async ({

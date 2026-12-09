@@ -1,6 +1,6 @@
-// A Claude session keeps showing its harness and model after a relay restart
+// A Claude session keeps showing its harness and model after a daemon restart
 // and a page reload. Overrides live in memory, so the persisted turn is the
-// only record left once the relay restarts.
+// only record left once the daemon restarts.
 
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,7 +29,7 @@ async function turnsCompleted(dbPath: string, count: number): Promise<void> {
 		.toBe(count);
 }
 
-test.describe("Claude session model across a relay restart", () => {
+test.describe("Claude session model across a daemon restart", () => {
 	test.use({
 		claudeReplay: {
 			turns: ["pong-thinking-text-turn", "pong-thinking-text-turn"],
@@ -87,7 +87,7 @@ test.describe("Claude session model across a relay restart", () => {
 	});
 });
 
-test.describe("Claude session effort and context window across a relay restart", () => {
+test.describe("Claude session effort and context window across a daemon restart", () => {
 	test.use({
 		claudeReplay: {
 			turns: [

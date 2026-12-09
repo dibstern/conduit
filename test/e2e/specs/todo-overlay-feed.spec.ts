@@ -1,7 +1,7 @@
 // Todo overlay feed: the overlay renders the viewed session's
 // SubscribeSessionTodos snapshot, then follows its upserts without a refetch.
 //
-// Uses WS + RPC mocks — no real relay needed.
+// Uses WS + RPC mocks — no real daemon needed.
 
 import { expect, test } from "@playwright/test";
 import { initMessages } from "../fixtures/mockup-state.js";

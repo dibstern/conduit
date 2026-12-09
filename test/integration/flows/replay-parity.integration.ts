@@ -11,7 +11,7 @@ import {
 	type DaemonProject,
 } from "../../helpers/in-process-daemon.js";
 
-describe("Replay parity through the relay", () => {
+describe("Replay parity through the daemon", () => {
 	let harness: DaemonProject | undefined;
 	let evidence: Record<string, unknown> = {};
 

@@ -155,7 +155,7 @@ function seedProjectedSessionBinding(sessionId: string, providerId: string) {
 }
 
 /**
- * Mirrors relay-stack: the same persistence layer reference is provided to
+ * Mirrors project services: the same persistence layer reference is provided to
  * orchestration and merged into the outer runtime. An in-memory SQLite
  * database is private to its connection, so a row seeded through the outer
  * SqlClient is visible to orchestration only when both share one connection.
@@ -405,7 +405,7 @@ describe("Orchestration wiring", () => {
 		}
 	});
 
-	it("shares the relay's single SqlClient connection with orchestration", async () => {
+	it("shares the project's single SqlClient connection with orchestration", async () => {
 		const runtime = makeSharedPersistenceRuntime((persistence) => persistence);
 
 		try {

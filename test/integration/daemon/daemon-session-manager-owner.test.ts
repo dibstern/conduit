@@ -1,9 +1,9 @@
 /*
  * 82tn.10.6: the daemon owns each project's session manager state.
  * Failure catalogue entries covered (recorded on the 82tn.10.6 bead):
- * 12 two relays of one project delete the same session at once and both run
- *    the delete (the in-flight table lived in each relay);
- * 13 a relay rebuild drops the project's manager caches (parent map, side
+ * 12 two holders of one project's services delete the same session at once
+ *    and both run the delete (the in-flight table once lived in each relay);
+ * 13 reopening a project drops its manager caches (parent map, side
  *    threads, session count) until the next list;
  * 14 removing a project leaves its manager state in the daemon, so a project
  *    added again under the same slug reads the old caches;
@@ -12,8 +12,8 @@
  *    its provider cleanup ran, so cleanup loses the resources it depends on;
  * 22 a session scope that cannot open for a reason other than a delete (an
  *    unregistered project, a directory read error) still lets the write land;
- * 23 each relay builds its own session manager, so the service a caller holds
- *    depends on which relay it came from and dies with that relay;
+ * 23 each opening of a project builds its own session manager, so the service
+ *    a caller holds depends on which opening it came from and dies with it;
  * 24 a call naming one project runs against another project's store.
  */
 import { execFileSync } from "node:child_process";
@@ -252,7 +252,7 @@ const start = async (scenario: string) => {
 };
 
 describe("daemon-owned session manager state", () => {
-	it("keeps a project's manager state through a relay rebuild and apart from other projects", async () => {
+	it("keeps a project's manager state through a close and reopen and apart from other projects", async () => {
 		const daemon = await start("rebuild-keeps-state");
 		await daemon.register("alpha");
 		await daemon.register("beta");
@@ -300,8 +300,8 @@ describe("daemon-owned session manager state", () => {
 		});
 	});
 
-	it("runs one delete when two relays of a project delete the same session", async () => {
-		const daemon = await start("one-delete-across-relays");
+	it("runs one delete when two holders of a project's services delete the same session", async () => {
+		const daemon = await start("one-delete-across-holders");
 		await daemon.register("alpha");
 		const first = await daemon.daemonProject("alpha");
 		await daemon.run(
@@ -472,7 +472,7 @@ describe("daemon-owned session manager state", () => {
 		});
 	});
 
-	it("serves every project from one daemon session manager, whichever relay a caller came from", async () => {
+	it("serves every project from one daemon session manager, whichever project's services a caller came from", async () => {
 		const daemon = await start("one-daemon-manager");
 		await daemon.register("alpha");
 		await daemon.register("beta");
@@ -495,7 +495,7 @@ describe("daemon-owned session manager state", () => {
 			beta: (await held(beta)) === owned,
 		};
 		const listed = { alpha: await ids("alpha"), beta: await ids("beta") };
-		// alpha's relay deletes beta's session by naming beta.
+		// alpha's services delete beta's session by naming beta.
 		const deletedThroughAlpha = await daemon.run(
 			alpha,
 			Effect.flatMap(SessionManagerServiceTag, (service) =>

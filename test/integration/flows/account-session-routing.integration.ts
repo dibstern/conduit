@@ -1,5 +1,5 @@
 /*
- * Session-routing failure modes, through the browser RPC and relay boundary:
+ * Session-routing failure modes, through the browser RPC and project services boundary:
  * - An unknown provider selection must name its ref and create no OpenCode session.
  * - An unknown stored binding must reject sends with its typed ref intact,
  *   without calling either provider.

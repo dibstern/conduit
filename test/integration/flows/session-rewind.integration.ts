@@ -220,7 +220,7 @@ async function seedTurns(
 }
 
 // 82tn.51: a rewind is a head move, so each seeded turn is an ended Run's history node. The
-// relay's SSE-only replies end no Run here, so the seed records the nodes a Run's end would.
+// mock's SSE-only replies end no Run here, so the seed records the nodes a Run's end would.
 const seedNodes = (sessionId: string, messageIds: readonly string[]) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
@@ -291,7 +291,7 @@ async function replayRewind(
 	);
 }
 
-describe("OpenCode rewind through the relay", () => {
+describe("OpenCode rewind through the daemon", () => {
 	let harness: DaemonProject | undefined;
 	let evidence: Record<string, unknown> = {};
 

@@ -2914,7 +2914,7 @@ describe("OrchestrationEngine durable receipts", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				// Seed a session-scope tombstone directly in the command read model
-				// (no full relay/UI snapshot rows exist).
+				// (no full UI snapshot rows exist).
 				yield* sql.unsafe(
 					`INSERT INTO provider_command_tombstones
 						(project_key, scope_kind, scope_id, event_sequence, reason_code, tombstoned_at)

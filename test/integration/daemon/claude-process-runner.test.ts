@@ -916,7 +916,7 @@ describe("Claude session process runner", () => {
 			{ timeout: 5000 },
 		);
 		expect(existsSync(`${runner.socketPath}.json`)).toBe(false);
-		// The disposed relay cannot acknowledge shutdown output. With the runner
+		// The stopped server cannot acknowledge shutdown output. With the runner
 		// gone, the next startup settles this turn through the ownership check.
 		await harness.restart();
 		const after = await harness.connect(sessionId);

@@ -1,7 +1,7 @@
 // Smoke tests for the WS debug observability feature: feature flags, debug
 // panel, Settings Advanced group, desktop overflow action, keyboard shortcut, and the
 // window.__wsDebug() console API.
-// Uses real relay backed by MockOpenCodeServer.
+// Uses a real daemon backed by MockOpenCodeServer.
 
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";

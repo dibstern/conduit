@@ -4,7 +4,7 @@
 //
 // 1. Undecodable trace: a planned trace line that fails ClaudeSDKMessageSchema
 //    (or a trace name with no fixture) throws when the replayer is created,
-//    before any relay starts.
+//    before the server starts.
 // 2. Too many turns: a prompt beyond the plan throws into the SDK stream AND
 //    makes assertComplete() throw.
 // 3. Too few turns: assertComplete() throws when planned turns were never sent.

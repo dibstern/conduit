@@ -143,9 +143,9 @@ describe("wirePollers", () => {
 		]).toEqual([]);
 	});
 
-	// Lane 16o row 109: a relay replaced while the poller manager outlives it would
+	// Lane 16o row 109: a project reopened while the poller manager outlives it would
 	// handle each batch twice if its listeners stayed behind.
-	it("drops its poller and SSE listeners when the relay's scope closes", async () => {
+	it("drops its poller and SSE listeners when its scope closes", async () => {
 		const pollerListeners = new Set<(...args: never[]) => void>();
 		const sseListeners = new Set<(...args: never[]) => void>();
 		const markMessageActivity = vi.fn();

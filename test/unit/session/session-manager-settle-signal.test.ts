@@ -48,7 +48,7 @@ import {
 
 describe("SessionManagerService settle signal", () => {
 	it.live(
-		"a settle run outside the relay context still updates the shell",
+		"a settle run with only the service in context still updates the shell",
 		() => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-settle-signal-"));
 			const projectDir = join(dir, "project");

@@ -71,7 +71,7 @@ describe("OpenCode provider contract schemas", () => {
 		expect(Exit.isSuccess(result)).toBe(true);
 	});
 
-	it("decodes relay session-detail extension fields returned by OpenCode", () => {
+	it("decodes the session-detail extension fields conduit reads from OpenCode", () => {
 		const permission = [
 			{
 				permission: "external_directory",

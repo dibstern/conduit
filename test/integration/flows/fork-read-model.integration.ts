@@ -57,7 +57,7 @@ const checkParity = (harness: DaemonProject) =>
 		}),
 	);
 
-/** Fake provider output still enters the relay's production ingestion seam. */
+/** Fake provider output still enters the project's production ingestion seam. */
 async function emit(harness: DaemonProject, events: readonly CanonicalEvent[]) {
 	await harness.run(
 		Effect.gen(function* () {
@@ -65,7 +65,7 @@ async function emit(harness: DaemonProject, events: readonly CanonicalEvent[]) {
 				ProviderRuntimeIngestionTag,
 			);
 			if (ingestion._tag === "None")
-				throw new Error("Relay ingestion unavailable");
+				throw new Error("Project ingestion unavailable");
 			const commit = yield* makeCommitAndSignal;
 			let pending: ProviderRuntimeEvent[] = [];
 			for (const event of events) {
@@ -1467,7 +1467,7 @@ describe("Fork read-model inheritance", () => {
 
 	// Statement count must be independent of history size, including the
 	// projection and all command bookkeeping. SQL instrumentation counts the
-	// actual statements executed by this command's fiber in the relay runtime.
+	// actual statements executed by this command's fiber in the daemon runtime.
 	it("creates N and 10N message forks with equal statement counts", async () => {
 		harness = await createDaemonProject("chat-simple", { claudeSdk });
 		const run = harness.run;

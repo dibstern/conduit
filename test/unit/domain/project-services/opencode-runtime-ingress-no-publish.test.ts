@@ -1,7 +1,7 @@
 // The OpenCode runtime ingress persists provider events and signals committed
 // events to SessionEventBus. The legacy SSE translator (sse-wiring.ts) is the
 // sole live-delivery path to the browser for OpenCode. If the ingress also
-// publishes to the relay, each streamed text delta reaches the browser twice
+// publishes to the browser, each streamed text delta reaches the browser twice
 // and renders doubled ("I'mI'm ready. ready.").
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -56,7 +56,7 @@ function makeTestRuntime(
 	);
 }
 
-describe("OpenCode runtime ingress does not publish to relay/browser", () => {
+describe("OpenCode runtime ingress does not publish to the browser", () => {
 	let dir: string;
 	let runtime: ReturnType<typeof makeTestRuntime> | undefined;
 	let publishToBus: Mock<SessionEventBus["publish"]>;
@@ -118,7 +118,7 @@ describe("OpenCode runtime ingress does not publish to relay/browser", () => {
 		);
 
 		// The legacy translator is the only path allowed to deliver OpenCode
-		// events to the browser. If the ingress publishes to the relay, deltas double.
+		// events to the browser. If the ingress publishes to the browser, deltas double.
 		expect(publishToBrowser).not.toHaveBeenCalled();
 	});
 

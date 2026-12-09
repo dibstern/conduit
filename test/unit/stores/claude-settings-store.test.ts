@@ -32,7 +32,7 @@ const NOTHING_RESOLVED: ResolvedClaudeSettings = {
 	attribution: {},
 };
 
-/** Fill the store the way the relay does: the overrides broadcast, then the
+/** Fill the store the way the server does: the overrides broadcast, then the
  *  resolution response for the project those overrides belong to. */
 function seedSettings(
 	overrides: ClaudeSettingsOverrides,
@@ -70,7 +70,7 @@ describe("Claude settings store", () => {
 		});
 	});
 
-	it("keeps this user's edit marks when the relay broadcasts", () => {
+	it("keeps this user's edit marks when the server broadcasts", () => {
 		setClaudeSettingEdited("autoCompactEnabled", true);
 
 		handleClaudeSettingsInfo({
@@ -80,7 +80,7 @@ describe("Claude settings store", () => {
 		expect(claudeSettingsState.editedKeys).toEqual(["autoCompactEnabled"]);
 	});
 
-	it("reverts a failed write to the relay's value, not a remembered one", () => {
+	it("reverts a failed write to the server's value, not a remembered one", () => {
 		handleClaudeSettingsInfo({
 			overrides: { autoCompactEnabled: true },
 		});

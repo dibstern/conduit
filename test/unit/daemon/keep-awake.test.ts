@@ -38,7 +38,7 @@ describe("Keep-awake command resolution", () => {
 			args: [
 				"--what=idle",
 				"--who=conduit",
-				"--why=Conduit relay running",
+				"--why=Conduit server running",
 				"sleep",
 				"infinity",
 			],

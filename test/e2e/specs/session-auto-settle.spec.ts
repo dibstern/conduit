@@ -12,7 +12,7 @@ import { ChatPage } from "../page-objects/chat.page.js";
 
 const IDLE_WINDOW_MS = 3 * 86_400_000;
 
-/** A typed WS RPC client on the relay, open until `close`. */
+/** A typed WS RPC client on the daemon, open until `close`. */
 async function connectRpc(appPort: number) {
 	const scope = Effect.runSync(Scope.make());
 	const protocol = RpcClient.layerProtocolSocket().pipe(

@@ -305,7 +305,7 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		).toHaveLength(2);
 	});
 
-	it("draft pre-warm adopts the inherited relay agent", async () => {
+	it("draft pre-warm adopts the project's inherited agent", async () => {
 		const { harness, browser } = await start();
 		await Effect.runPromise(
 			browser.rpc.SetAgent({ slug: "process-test", agent: "Explore" }),
@@ -323,7 +323,7 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		if (runner?.kind !== "runner-started")
 			throw new Error("Missing inherited-agent draft runner");
 		const sessionId = await browser.createSession(
-			"Inherited relay agent draft",
+			"Inherited project agent draft",
 			undefined,
 			"claude",
 			{ draftId },
@@ -1489,7 +1489,7 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		);
 		if (!added.addedInstanceId)
 			throw new Error("Missing named Claude instance");
-		// The relay's instance facade does not persist foreground daemon config.
+		// AddInstance does not persist foreground daemon config.
 		// Seed only the harness's config file so routing resolves the named id.
 		writeFileSync(
 			join(harness.root, "config/daemon.json"),
@@ -1862,7 +1862,7 @@ describe("Claude session pre-warm through daemon RPC", () => {
 			() => {
 				expect(alive(runner.pid)).toBe(false);
 				expect(existsSync(runner.socketPath)).toBe(false);
-				// Relay disposal disconnects IPC. The SDK writes this proof before
+				// Shutdown or project removal disconnects IPC. The SDK writes this proof before
 				// sending its optional IPC mark, so detached cleanup is still visible.
 				const proof = sdkProof(harness);
 				const queries = proof

@@ -66,7 +66,7 @@ it.effect(
 		}),
 );
 
-it.effect("releases retryable relay failures without blocking recovery", () => {
+it.effect("releases retryable open failures without blocking recovery", () => {
 	const unavailable = new Map<string, string>();
 	return Effect.scoped(
 		Effect.gen(function* () {
@@ -76,7 +76,7 @@ it.effect("releases retryable relay failures without blocking recovery", () => {
 					cleaned.push(projectId);
 				}),
 			);
-			yield* markError("a", "Relay startup failed");
+			yield* markError("a", "Project startup failed");
 			expect(cleaned).toEqual(["a"]);
 			expect(unavailable.has("a")).toBe(false);
 			yield* markReady("a");

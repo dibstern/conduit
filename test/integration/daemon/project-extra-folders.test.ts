@@ -176,7 +176,7 @@ describe("Claude project extra folders through the built daemon", () => {
 		let resumeSessionId: string | undefined;
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
-			// Completion can arrive while SaveProject replaces the relay, before
+			// Completion can arrive while SaveProject reopens the project, before
 			// this browser reconnects. The durable turn survives that WS gap.
 			await vi.waitFor(
 				async () => {

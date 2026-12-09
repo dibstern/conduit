@@ -1,4 +1,4 @@
-// Real relay, SQLite projections and browser family pushes over recorded OpenCode.
+// Real daemon, SQLite projections and browser family pushes over recorded OpenCode.
 import { writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import type { Page, TestInfo } from "@playwright/test";

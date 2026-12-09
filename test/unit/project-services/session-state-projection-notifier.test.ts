@@ -18,7 +18,7 @@ import {
 
 describe("SessionStateProjectionNotifier", () => {
 	it.effect(
-		"interrupts an in-flight lineage refresh when its relay scope closes",
+		"interrupts an in-flight lineage refresh when its scope closes",
 		() =>
 			Effect.gen(function* () {
 				const started = yield* Deferred.make<void>();

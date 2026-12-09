@@ -1,10 +1,10 @@
 // Tests the full question/answer lifecycle via WS mock:
 //   1. Agent asks a question (an approvals-subscription upsert) → QuestionCard appears
 //   2. User selects an option and submits
-//   3. Frontend sends AnswerQuestion RPC back to the relay
+//   3. Frontend sends AnswerQuestion RPC back to the server
 //   4. Agent continues processing after the answer → more deltas/done arrive
 //
-// Uses WS mock — no real OpenCode or relay needed.
+// Uses WS mock — no real OpenCode or daemon needed.
 // Reproduces: "When I answer a question in a session, the agent doesn't respond."
 
 import { expect, test } from "@playwright/test";
@@ -234,7 +234,7 @@ test.describe("Question/Answer Flow", () => {
 		);
 
 		// NOW simulate the agent continuing after the answer
-		// (in the real system, the relay receives OpenCode SSE events
+		// (in the real system, the server receives OpenCode SSE events
 		// and forwards them to the browser). The resolved question leaves the
 		// approvals subscription first.
 		control.rpc.sendChunk("SubscribeApprovals", [

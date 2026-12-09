@@ -175,7 +175,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 		expect(existsSync(socketPath)).toBe(false);
 	}, 15_000);
 
-	it("stop() with a registered project cleans up relay services too", async () => {
+	it("stop() with a registered project cleans up its project services too", async () => {
 		tmpDir = mkdtempSync(join(tmpdir(), "daemon-lifecycle-"));
 
 		daemon = await startForegroundDaemon({
@@ -188,7 +188,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 
 		const port = daemon.getStatus().port;
 
-		// Add a project — creates a relay stack with its own services
+		// Add a project, whose services the daemon owns
 		await daemon.addProject(process.cwd());
 
 		await vi.waitFor(
@@ -201,7 +201,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 			{ timeout: 2_000 },
 		);
 
-		// Stop everything — daemon + all relay services
+		// Stop everything — daemon + all project services
 		await daemon.stop();
 		daemon = null;
 		await vi.waitFor(

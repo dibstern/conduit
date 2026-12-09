@@ -175,7 +175,7 @@ export class MockOpenCodeServer {
 	/**
 	 * Session IDs from the recording's prompt_async URLs, in order.
 	 * Used to rewrite SSE event session IDs to match the actual session
-	 * used by the test, enabling correct per-session routing in the relay.
+	 * used by the test, enabling correct per-session routing in conduit.
 	 */
 	private recordedPromptSessionIds: string[] = [];
 
@@ -360,8 +360,8 @@ export class MockOpenCodeServer {
 	 * match the given session ID, and populates sseMessages so that
 	 * GET /session/{id}/message returns accumulated data.
 	 *
-	 * Use when the relay's prompt call doesn't reach the mock (e.g., in
-	 * integration tests where the relay routes through the orchestration
+	 * Use when conduit's prompt call doesn't reach the mock (e.g., in
+	 * integration tests where conduit routes through the orchestration
 	 * engine which may send the prompt to a different backend).
 	 */
 	triggerPromptSse(actualSessionId: string): void {
@@ -478,7 +478,7 @@ export class MockOpenCodeServer {
 
 	/**
 	 * Reset response queues without disconnecting SSE clients.
-	 * For multi-test reuse within a shared relay.
+	 * For multi-test reuse within a shared daemon.
 	 */
 	resetQueues(): void {
 		for (const release of this.heldPromptReleases) release();
@@ -789,7 +789,7 @@ export class MockOpenCodeServer {
 			return;
 		}
 
-		// The relay answers permissions on the session-scoped route.
+		// Conduit answers permissions on the session-scoped route.
 		const answered =
 			(/^\/(?:permission|question)\/([^/]+)\/(?:reply|reject)$/.exec(
 				basePath,
@@ -848,8 +848,8 @@ export class MockOpenCodeServer {
 			return;
 		}
 
-		// These endpoints are called by relay handlers but may not appear in
-		// the recorded interactions. Return empty arrays so the relay doesn't
+		// These endpoints are called by conduit's handlers but may not appear in
+		// the recorded interactions. Return empty arrays so conduit doesn't
 		// crash with 404 errors during integration tests.
 		if (method === "GET" && basePath === "/command") {
 			const queue =
@@ -1293,7 +1293,7 @@ export class MockOpenCodeServer {
 			return;
 		}
 
-		// Recordings capture /permission/:id/reply; the relay answers on the
+		// Recordings capture /permission/:id/reply; conduit answers on the
 		// session-scoped route, which OpenCode also answers with `true`.
 		if (!queue && method === "POST" && answered) {
 			res.writeHead(200, { "Content-Type": "application/json" });
@@ -1394,7 +1394,7 @@ export class MockOpenCodeServer {
 		}
 
 		// Detect prompt_async — emit the corresponding SSE segment.
-		// Rewrite session IDs in SSE events so that the relay routes them
+		// Rewrite session IDs in SSE events so that conduit routes them
 		// to the session the test is actually using (not the recording's).
 		if (
 			method === "POST" &&
@@ -1558,7 +1558,7 @@ export class MockOpenCodeServer {
 
 	/**
 	 * Inject SSE events directly into all connected SSE clients.
-	 * For use in tests that need to trigger relay behavior (e.g., done events)
+	 * For use in tests that need to trigger conduit behavior (e.g., done events)
 	 * without going through the recorded queue system.
 	 */
 	public injectSSEEvents(
@@ -1616,7 +1616,7 @@ export class MockOpenCodeServer {
 			let emitCount = 0;
 			for (const event of events) {
 				// No artificial delay — integration tests care about ordering,
-				// not timing fidelity. Delays cause relay pipeline accumulation
+				// not timing fidelity. Delays cause event pipeline accumulation
 				// that exceeds waitFor timeouts.
 
 				const heldFor = event.properties["requestID"];

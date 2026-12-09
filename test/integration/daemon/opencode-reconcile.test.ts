@@ -11,7 +11,7 @@ import {
 
 // Failure cases: prompts asked while the stream was down are lost, one
 // project's prompt leaks into another, a reconnect re-delivers a prompt once
-// per subscriber, a relay joining a live stream misses state, and a dropped
+// per subscriber, a project joining a live stream misses state, and a dropped
 // idle event leaves a session busy forever, or recovered prompts duplicate
 // canonical events across reconnects and daemon restarts.
 describe("OpenCode Instances recovery and reconciliation", () => {
@@ -333,7 +333,7 @@ describe("OpenCode Instances recovery and reconciliation", () => {
 		expect(restarted).toEqual(initial);
 	}, 90_000);
 
-	it("reconciles a relay that subscribes after the stream is connected", async () => {
+	it("reconciles a project that subscribes after the stream is connected", async () => {
 		const fixture = await start("late-subscriber");
 		const a = await fixture.connect();
 		// Events are passive: the first OpenCode use opens the shared stream.
@@ -345,8 +345,8 @@ describe("OpenCode Instances recovery and reconciliation", () => {
 					.filter(({ action }) => action === "open"),
 			).toHaveLength(1);
 		});
-		// State exists before project B's relay subscribes, so its live events
-		// reach no relay and only the subscribe-time reconcile can deliver it.
+		// State exists before project B subscribes, so its live events
+		// reach no project and only the subscribe-time reconcile can deliver it.
 		const directoryB = join(fixture.root, "project-b");
 		mkdirSync(directoryB, { recursive: true });
 		const sessionB = "ses_pa4_late";

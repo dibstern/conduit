@@ -2163,7 +2163,7 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 		).toBeUndefined();
 	});
 
-	it("does not pass direct Anthropic API credentials from the relay environment into Claude Code", async () => {
+	it("does not pass direct Anthropic API credentials from the daemon's environment into Claude Code", async () => {
 		const originalApiKey = process.env["ANTHROPIC_API_KEY"];
 		const originalAuthToken = process.env["ANTHROPIC_AUTH_TOKEN"];
 		const originalBaseUrl = process.env["ANTHROPIC_BASE_URL"];

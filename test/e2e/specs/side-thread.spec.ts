@@ -1,4 +1,4 @@
-// Real relay and event store, with OpenCode REST/SSE replayed from the capture
+// Real daemon and event store, with OpenCode REST/SSE replayed from the capture
 // and Claude SDK turns replayed from committed traces.
 
 import { randomUUID } from "node:crypto";

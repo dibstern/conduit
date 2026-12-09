@@ -1,5 +1,5 @@
 // Verifies that tool SSE events (pending → running → completed) flow through
-// the relay pipeline and publish transcript states in the correct order.
+// the daemon's event pipeline and publish transcript states in the correct order.
 // Also covers the history + SSE overlap scenario.
 
 import Database from "better-sqlite3";

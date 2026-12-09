@@ -1361,10 +1361,10 @@ describe("ProviderSideEffectReactor", () => {
 
 	// Regression: streamed provider output must mark the session as alive on the
 	// same-process dispatch path. The reactor sink used to push straight to
-	// ingestion, so the relay's 120s processing timeout was only ever reset by a
+	// ingestion, so the 120s processing timeout was only ever reset by a
 	// permission request — any longer Claude turn without one emitted a false
 	// "No response received" PROCESSING_TIMEOUT error mid-turn.
-	it.effect("notes relay activity for streamed provider output", () =>
+	it.effect("notes session activity for streamed provider output", () =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			const runtimeEvent = decodeProviderRuntimeEvent({

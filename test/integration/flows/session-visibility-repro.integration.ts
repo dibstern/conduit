@@ -463,7 +463,7 @@ describe("Integration: Session Visibility Repros", () => {
 	it("OpenCode session: first send keeps message visible, refreshes its family, and survives a second tab", async () => {
 		const client1 = await harness.connectWsClient();
 		await client1.waitForInitialState();
-		// A relay-owned detour exercises an explicit OpenCode choice afterwards.
+		// A Claude detour exercises an explicit OpenCode choice afterwards.
 		const detour = await client1.createSession("Detour", {
 			instanceId: "claude",
 		});
@@ -554,7 +554,7 @@ describe("Integration: Session Visibility Repros", () => {
 
 	it("projected history matches provider REST history content after a turn", async () => {
 		// Own harness: the projection can only contain what actually streamed
-		// through this relay, so the turn must not race other tests' replay
+		// through this daemon, so the turn must not race other tests' replay
 		// queue consumption on the shared recording session.
 		const textHarness = await createDaemonProject("chat-simple");
 		const textStore = textHarness;

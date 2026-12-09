@@ -2,7 +2,7 @@
 // adding a project through the Add project dialog, and removing one from the
 // scope menu.
 //
-// Uses WS mock — no real OpenCode or relay needed.
+// Uses WS mock — no real OpenCode or daemon needed.
 // Frontend served by Vite preview, WebSocket intercepted by page.routeWebSocket().
 
 import { expect, test } from "@playwright/test";

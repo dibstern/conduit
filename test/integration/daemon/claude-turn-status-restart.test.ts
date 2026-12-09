@@ -398,7 +398,8 @@ describe("Claude turn status before the model streams", () => {
 		await Effect.runPromise(
 			browser.rpc.SwitchPermissionMode({ ...payload, mode: "full" }),
 		);
-		// The SDK's own report of the new mode, rather than the relay's request.
+		// The SDK's own report of the new mode, rather than conduit's request
+		// (persisted with metadata source "relay").
 		// Runtime-event conversion no longer stores the translator rawSource.
 		await vi.waitFor(() => {
 			if (!harness) throw new Error("Missing harness");

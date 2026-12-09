@@ -251,7 +251,7 @@ describe("one daemon orchestration engine", () => {
 		harness = undefined;
 	});
 
-	it("shares the engine across projects, relay replacement, and runtime registration", async () => {
+	it("shares the engine across projects, a project reopening, and runtime registration", async () => {
 		const fixture = prepare();
 		await fixture.restart();
 		const a = await fixture.connect();
@@ -336,7 +336,7 @@ describe("one daemon orchestration engine", () => {
 				}),
 			);
 			commands.push(
-				await submit(replacement, sessionA, "After relay replacement"),
+				await submit(replacement, sessionA, "After project reopening"),
 			);
 			const projectC = join(fixture.root, "project-c");
 			mkdirSync(projectC);
@@ -1034,7 +1034,7 @@ describe("one daemon orchestration engine", () => {
 		"attach",
 		"restart",
 		"remove",
-	] as const)("keeps commands pending during a relay gap until %s", async (finish) => {
+	] as const)("keeps commands pending while the project's services are closed until %s", async (finish) => {
 		const fixture = prepare();
 		await fixture.restart({
 			serviceEnvironment: { CONDUIT_OUTBOX_DRAIN_INTERVAL_MS: "30" },
@@ -1415,7 +1415,7 @@ describe("one daemon orchestration engine", () => {
 					claim_count: 0,
 				});
 				if (replacement === "failure") {
-					// A relay load error is not served (CONTRACT 3.11, 1053-1108): the
+					// A failed project open is not served (CONTRACT 3.11, 1053-1108): the
 					// send waits unseen instead of failing.
 					const later = observations(fixture).filter(
 						({ kind }) => kind === "outbox-drain",
@@ -1722,9 +1722,9 @@ describe("one daemon orchestration engine", () => {
 		}
 	}, 120_000);
 
-	// Reuse review14-sinks' clock advance. The old relay's sweep is disposed;
-	// only registration in the replacement relay can expire this permission.
-	it("round 15: times out foreground approval on the current relay after replacement", async () => {
+	// Reuse review14-sinks' clock advance. The closed services' sweep is disposed;
+	// only registration in the reopened services can expire this permission.
+	it("round 15: times out foreground approval in the reopened project's services", async () => {
 		const fixture = prepare();
 		const clockFile = join(fixture.root, "advance-clock");
 		const clockModule = join(fixture.root, "clock.mjs");
@@ -1743,7 +1743,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 		});
 		const browser = await fixture.connect();
 		const sessionId = await browser.createSession(
-			"Approval after relay replacement",
+			"Approval after project reopening",
 		);
 		const gate = join(fixture.root, "hold-provider-intake");
 		const db = new Database(fixture.daemonStorePath());
@@ -1782,7 +1782,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 				{ timeout: 30_000 },
 			);
 			const controlSession = await current.createSession(
-				"Current relay approval control",
+				"Reopened project approval control",
 			);
 			const controlId = await submit(
 				current,
@@ -1798,7 +1798,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 				approval.get(controlSession),
 			];
 			// Detaching a waiter must mark the sink that owns that request, so
-			// replacement preserves both approvals for the new relay's sweep.
+			// reopening preserves both approvals for the reopened services' sweep.
 			const pendingExtra = join(fixture.root, "pending-approval-folder");
 			mkdirSync(pendingExtra);
 			await fixture.requestRpc({
@@ -1848,7 +1848,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 		}
 	}, 120_000);
 
-	it("preserves a live runner send when relay replacement precedes native intake", async () => {
+	it("preserves a live runner send when a project reopening precedes native intake", async () => {
 		const fixture = prepare();
 		await fixture.restart({
 			serviceEnvironment: { CONDUIT_OUTBOX_DRAIN_INTERVAL_MS: "30" },
@@ -1932,7 +1932,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 	it.each([
 		"cursor",
 		"opencode",
-	] as const)("preserves a %s send across relay replacement during execution", async (driver) => {
+	] as const)("preserves a %s send across a project reopening during execution", async (driver) => {
 		const fixture = prepare(undefined, driver === "opencode");
 		const gate = join(fixture.root, "cursor-send-gate");
 		const capture = join(fixture.root, "cursor-capture.jsonl");
@@ -2072,7 +2072,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 		}
 	}, 90_000);
 
-	it("keeps mid-intake ownership across two relay replacements", async () => {
+	it("keeps mid-intake ownership across two project reopenings", async () => {
 		const fixture = prepare();
 		await fixture.restart({
 			serviceEnvironment: { CONDUIT_OUTBOX_DRAIN_INTERVAL_MS: "30" },
@@ -2487,7 +2487,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 		const a = await fixture.connect();
 		const b = await fixture.connect(undefined, undefined, "project-b");
 		const sessionA = await a.createSession("Available after restart");
-		const sessionB = await b.createSession("Unavailable relay after restart");
+		const sessionB = await b.createSession("Unavailable project after restart");
 		const db = new Database(fixture.daemonStorePath());
 		try {
 			countTransitions(db);

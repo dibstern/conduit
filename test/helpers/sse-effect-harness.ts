@@ -93,7 +93,7 @@ export async function wireSSEConsumerForTest(
 	await Effect.runPromise(
 		wireSSEConsumerEffect(deps, consumer).pipe(
 			Effect.provide(services.layer, { local: true }),
-			// The wiring lives for the test, as a relay's lives for its scope.
+			// The wiring lives for the test, as a project's lives for its services' scope.
 			Scope.provide(Effect.runSync(Scope.make())),
 		),
 	);

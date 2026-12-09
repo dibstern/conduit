@@ -343,7 +343,7 @@ describe("handleSSEEventEffect", () => {
 	it("calls notifySSEIdle on status poller when session.status:idle arrives", async () => {
 		const mockStatusPoller = { notifySSEIdle: vi.fn(() => Effect.void) };
 		const deps = createMockSSEWiringDeps({ statusPoller: mockStatusPoller });
-		// Translator returns ok: false for idle (no relay messages produced)
+		// Translator returns ok: false for idle (no browser messages produced)
 		vi.mocked(deps.translator.translate).mockReturnValue({
 			ok: false,
 			reason: "session status: unhandled status type",
@@ -931,10 +931,10 @@ describe("alert published for dropped notification-worthy events", () => {
 	});
 });
 
-// Lane 16o row 110: a closed relay's SSE consumer listeners would handle the next
+// Lane 16o row 110: a closed scope's SSE consumer listeners would handle the next
 // stream's events a second time.
 describe("wireSSEConsumerEffect scope", () => {
-	it("drops every listener it adds when the relay's scope closes", async () => {
+	it("drops every listener it adds when its scope closes", async () => {
 		const listeners = new Set<string>();
 		const consumer = partialFake<Parameters<typeof wireSSEConsumerEffect>[1]>({
 			on: (name: string) => void listeners.add(name),

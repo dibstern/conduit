@@ -1,6 +1,6 @@
 // Two pipelines meet in the sidebar and this spec covers both.
 //
-// The row's status word is server-derived: the relay computes one attention
+// The row's status word is server-derived: the server computes one attention
 // tier per session and sends it on the session list, so the word follows the
 // list and nothing else. It used to be a client-side dot assembled from
 // notification events, local phase and read state, which could disagree with
@@ -9,7 +9,7 @@
 // The arrival toast fires once when another session's root-row counts start
 // asking for you, including when a reconciling list brings them in.
 //
-// Uses WS mock — no real OpenCode or relay needed.
+// Uses WS mock — no real OpenCode or daemon needed.
 // Frontend served by Vite preview, WebSocket intercepted by page.routeWebSocket().
 
 import { expect, test } from "@playwright/test";

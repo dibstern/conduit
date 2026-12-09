@@ -27,7 +27,7 @@ import {
 } from "../../helpers/mock-factories.js";
 
 describe("WsRpcServerLayer SetDefaultPermissionMode", () => {
-	it.effect("sets and persists the relay default permission mode", () => {
+	it.effect("sets the default permission mode and persists it globally", () => {
 		const configDir = mkdtempSync(
 			join(tmpdir(), "conduit-rpc-default-permission-mode-"),
 		);

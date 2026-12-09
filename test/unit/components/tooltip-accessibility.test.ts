@@ -37,7 +37,7 @@ describe("non-focusable tooltip accessibility", () => {
 		cleanup();
 	});
 
-	it("renders the full relay error with wrapping and scrolling", () => {
+	it("renders the full project error with wrapping and scrolling", () => {
 		const projectError = `ProviderError: ${"unbroken".repeat(40)}`;
 		connectionState.projectStatus = "error";
 		connectionState.projectError = projectError;

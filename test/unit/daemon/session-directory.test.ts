@@ -22,8 +22,8 @@ import type { StoredProject } from "../../../src/lib/types.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 import { writeEventStore } from "../../helpers/persistence-factories.js";
 
-// Failure modes: a cold non-first project is missed; session routing starts a
-// relay before its owner is known; direct child writes and cascades leave stale
+// Failure modes: a cold non-first project is missed; session routing opens a
+// project's services before its owner is known; direct child writes and cascades leave stale
 // ownership; rolled-back sessions become visible.
 const roots: string[] = [];
 afterEach(() => {

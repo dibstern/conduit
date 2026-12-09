@@ -2,9 +2,9 @@
 // background reactive state changes occur (permission resolves, session
 // list updates, etc.). Regression test for mobile scroll snap-back bug.
 //
-// Uses the replay fixture for the relay URL (handles auth, serves frontend),
+// Uses the replay fixture for the daemon URL (handles auth, serves frontend),
 // with page.routeWebSocket() intercepting the WS to inject controlled
-// messages. This gives us both a working relay endpoint and fine-grained
+// messages. This gives us both a working daemon endpoint and fine-grained
 // control over when messages arrive.
 //
 // The tests create 40+ conversation turns with varied message sizes
@@ -529,14 +529,14 @@ test.describe("Scroll Stability — Mobile", () => {
 	}) => {
 		const initMessages = createInitMessages(TURN_COUNT);
 
-		// Intercept WebSocket BEFORE navigating — this replaces the relay's WS
+		// Intercept WebSocket BEFORE navigating — this replaces the daemon's WS
 		// with our controlled mock that sends a large conversation history.
 		const wsMock = await mockDaemonWebSocket(page, {
 			initMessages,
 			responses: new Map(),
 		});
 
-		// Navigate to the relay URL (relay serves the built frontend)
+		// Navigate to the daemon URL (the daemon serves the built frontend)
 		await page.goto(new URL("/s/sess-scroll-001", appUrl).href);
 		await page.locator("#connect-overlay").waitFor({
 			state: "hidden",

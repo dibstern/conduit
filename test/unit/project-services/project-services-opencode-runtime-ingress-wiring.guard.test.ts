@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-describe("Relay stack Effect OpenCode runtime ingress wiring", () => {
+describe("Project services Effect OpenCode runtime ingress wiring", () => {
 	it("does not construct the legacy OpenCodeRuntimeIngress fallback", () => {
 		const source = [
 			"src/lib/domain/daemon/Layers/project-services-layer.ts",

@@ -2,7 +2,7 @@
 // An OpenCode session Conduit first sights mid-conversation — started in the
 // TUI, or while the daemon was down — must still project its whole history:
 // the ingress backfills the provider's REST record on first sighting. These
-// drive the real relay stack against the mock OpenCode server: REST history is
+// drive a real in-process daemon against the mock OpenCode server: REST history is
 // served for a session Conduit never created, and live SSE arrives for it.
 
 import { mkdtempSync } from "node:fs";

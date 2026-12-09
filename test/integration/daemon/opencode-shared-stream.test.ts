@@ -23,7 +23,7 @@ import {
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
 
-// Failure cases: one connection per relay, cross-directory delivery, path
+// Failure cases: one connection per project, cross-directory delivery, path
 // aliases missing events, malformed frames killing the stream, late subscribers
 // missing connection state, and leaked subscriptions after project removal.
 describe("daemon shared OpenCode global stream", () => {
@@ -262,7 +262,7 @@ describe("daemon shared OpenCode global stream", () => {
 	it("backfills an unseen native session from its first worktree idle event", async () => {
 		scenario = "first-sighting-backfill";
 		evidence = { ticket: "conduit-test-82tn.7" };
-		// Source mode exercises the current relay without relying on a prior build.
+		// Source mode exercises the current source without relying on a prior build.
 		const fixture = ProcessHarness.create();
 		harness = fixture;
 		const worktree = join(fixture.root, "native-worktree");
@@ -596,7 +596,7 @@ describe("daemon shared OpenCode global stream", () => {
 		).toHaveLength(0);
 	}, 90_000);
 
-	it("refreshes the shared transport for a new relay after the default endpoint changes", async () => {
+	it("refreshes the shared transport for a new project after the default endpoint changes", async () => {
 		const fixture = await start("endpoint-change", true);
 		const socket = join(fixture.configDir, "relay.sock");
 		const { instances } = await sendRpcRequest(socket, {
@@ -816,7 +816,7 @@ describe("daemon shared OpenCode global stream", () => {
 		).toHaveLength(1);
 	}, 90_000);
 
-	it("keeps the stream through relay removal and reuses it for a new scope", async () => {
+	it("keeps the stream through project removal and reuses it for a new scope", async () => {
 		const fixture = await start("scopes");
 		const a = await fixture.connect();
 		await a.createSession("Scoped A", "opencode", "opencode");
@@ -855,7 +855,7 @@ describe("daemon shared OpenCode global stream", () => {
 		expect(warnings).toEqual([]);
 		await b.close();
 		await removeProject(fixture, slugB);
-		// Relays never hold the stream: it follows the instance's demand and
+		// Projects never hold the stream: it follows the instance's demand and
 		// idle grace, so a new project reuses it.
 		const reopenedSlug = await addProject(fixture, directoryB);
 		const reopened = await fixture.connect(undefined, undefined, reopenedSlug);

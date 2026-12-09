@@ -1312,7 +1312,7 @@ describe("ResolveSession", () => {
 			const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 				Effect.provide(
 					makeRoutedWsRpcServerLayer(
-						() => Effect.die("Must not resolve a relay"),
+						() => Effect.die("Must not resolve a project"),
 						handlers,
 					),
 				),

@@ -331,7 +331,7 @@ describe("foreground conduit serve", () => {
 
 	// Recovery failures must be local to one project. Signals cannot weaken a
 	// later explicit stop or an ordinary project removal while recovery waits.
-	it("keeps healthy projects usable when one persisted project cannot recover its relay", async () => {
+	it("keeps healthy projects usable when one persisted project cannot be recovered", async () => {
 		harness = await ProcessHarness.start({
 			dist: DIST,
 			foregroundCli: true,
@@ -505,7 +505,7 @@ describe("foreground conduit serve", () => {
 		}
 	}, 60_000);
 
-	it("retries failed relay adoption on the same server and persists output produced while detached", async () => {
+	it("retries a failed project recovery on the same server and persists output produced while detached", async () => {
 		harness = await ProcessHarness.start({
 			dist: DIST,
 			foregroundCli: true,
@@ -572,7 +572,7 @@ describe("foreground conduit serve", () => {
 				).chunks.join(""),
 			).toContain("Echo(adopt-before-rollback)");
 			expect(existsSync(release)).toBe(false);
-			writeFileSync(release, "fail the partially acquired relay");
+			writeFileSync(release, "fail the partially recovered project");
 			await vi.waitFor(() => {
 				const proof = harness?.proof() as { logTail: string };
 				expect(proof.logTail).toContain(
@@ -580,7 +580,7 @@ describe("foreground conduit serve", () => {
 				);
 			});
 			expect(alive(failed.runner.pid)).toBe(true);
-			// Retry through ordinary lazy relay startup on this same live server.
+			// Retry through the project's ordinary lazy open on this same live server.
 			const attempt = sendRpcRequest(join(harness.configDir, "relay.sock"), {
 				_tag: "ViewSession",
 				sessionId: failed.sessionId,
@@ -590,7 +590,7 @@ describe("foreground conduit serve", () => {
 			expect(alive(failed.runner.pid)).toBe(true);
 			expect(alive(replacement.pid)).toBe(true);
 			evidence["aliveAfterFailedLazyAdoption"] = true;
-			writeFileSync(sdkRelease, "finish the turn with no relay attached");
+			writeFileSync(sdkRelease, "finish the turn with the project detached");
 			await vi.waitFor(() => {
 				const spool = readFileSync(`${failed.runner.socketPath}.spool`, "utf8");
 				expect(spool).toContain('"type":"turn.completed"');
@@ -677,7 +677,7 @@ describe("foreground conduit serve", () => {
 					{ timeout: 5000 },
 				);
 				expect(alive(failed.runner.pid)).toBe(true);
-				writeFileSync(release, "fail the acquired relay");
+				writeFileSync(release, "fail the recovered project");
 				await vi.waitFor(
 					() => {
 						const proof = harness?.proof() as { logTail: string };
@@ -812,7 +812,7 @@ describe("foreground conduit serve", () => {
 					timeout: 5000,
 				},
 			);
-			writeFileSync(release, "detach the partially acquired relay");
+			writeFileSync(release, "detach the partially recovered project");
 			await vi.waitFor(
 				() => {
 					const proof = harness?.proof() as { logTail: string };
@@ -823,7 +823,7 @@ describe("foreground conduit serve", () => {
 				{ timeout: 5000 },
 			);
 			expect(alive(runner.pid)).toBe(true);
-			writeFileSync(sdkRelease, "finish the turn without an attached relay");
+			writeFileSync(sdkRelease, "finish the turn with the project detached");
 			await vi.waitFor(
 				() => {
 					const buffered = readFileSync(`${runner.socketPath}.spool`, "utf8");
@@ -1419,7 +1419,7 @@ writeFileSync(gate + "-release", "fail the pending identity rename");
 		}
 	}, 60_000);
 
-	it("stops all registered runners even when their replacement relays never start", async () => {
+	it("stops all registered runners even when their projects fail to recover after restart", async () => {
 		harness = await ProcessHarness.start({
 			dist: DIST,
 			foregroundCli: true,

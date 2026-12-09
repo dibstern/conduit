@@ -111,7 +111,7 @@ describe("RPC connection status recovery", () => {
 		viewProjectStatus(null);
 	});
 
-	it("waits for a shown project before fetching its relay status", async () => {
+	it("waits for a shown project before fetching its status", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(
 			new Response(JSON.stringify({ status: "ready" }), {
 				status: 200,
@@ -184,7 +184,7 @@ describe("RPC connection status recovery", () => {
 		expect(replaceStateMock).toHaveBeenCalledOnce();
 	});
 
-	it("applies a successful relay status without replacing the route", async () => {
+	it("applies a successful project status without replacing the route", async () => {
 		// The shown project, picked while the network is offline.
 		viewProjectStatus("conduit");
 		vi.stubGlobal(
@@ -283,7 +283,7 @@ describe("RPC connection status recovery", () => {
 			),
 		);
 		bodyController.close();
-		// Flush the closed stale stream before asserting it did not change relay state.
+		// Flush the closed stale stream before asserting it did not change the project status.
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(connectionState.projectError).toBeUndefined();
 	});

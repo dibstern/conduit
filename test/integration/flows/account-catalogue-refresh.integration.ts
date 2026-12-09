@@ -4,7 +4,7 @@
  * - Repeated reads of the same account must share the pending discovery.
  * - Late discoveries and CreateSession validation must identify their account,
  *   so clients can keep explicit picks while another account's catalogue changes.
- * The provider is fake; all daemon and relay state and folders are isolated.
+ * The provider is fake; all daemon and project state and folders are isolated.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -2,7 +2,7 @@
 // navigation between parent and child sessions.
 //
 // Uses WS mock with fixture data captured from a real OpenCode instance.
-// No real OpenCode or relay needed.
+// No real OpenCode or daemon needed.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

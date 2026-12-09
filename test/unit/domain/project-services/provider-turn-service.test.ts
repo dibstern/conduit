@@ -2155,8 +2155,8 @@ describe("ProviderTurnService", () => {
 				}),
 		);
 
-		// 82tn.10.9: one turn service per daemon. Every relay of a project lends
-		// the same store and engine, as relays of one project do in the daemon.
+		// 82tn.10.9: one turn service per daemon. Every opening of a project's
+		// services lends the same store and engine, as reopenings do in the daemon.
 		describe("daemon-owned turn service", () => {
 			const owned = (scope: Scope.Scope): OwnerScope => ({
 				acquire: (resource) => resource.pipe(Scope.provide(scope)),
@@ -2218,7 +2218,7 @@ describe("ProviderTurnService", () => {
 			});
 
 			it.effect(
-				"a Stop begun through one relay outlives it, and its lift reaches the next",
+				"a Stop begun through one opening of the project outlives it, and its lift reaches the next",
 				() =>
 					Effect.scoped(
 						Effect.gen(function* () {
@@ -2288,7 +2288,7 @@ describe("ProviderTurnService", () => {
 			);
 
 			it.effect(
-				"recovers an outbox Stop once per project, before the first relay is served",
+				"recovers an outbox Stop once per project, before its first opening is served",
 				() =>
 					Effect.scoped(
 						Effect.gen(function* () {
@@ -2304,7 +2304,7 @@ describe("ProviderTurnService", () => {
 							const b = yield* daemonProject(yield* Effect.scope);
 							expect(b.turnFences("session-1").stopping).toBe(true);
 							expect(accepted.count).toBe(1);
-							// The project is removed and added again: its next relay recovers.
+							// The project is removed and added again: its next opening recovers.
 							for (const scope of [scopes.project, ...scopes.sessions.values()])
 								yield* Scope.close(scope, Exit.void);
 							scopes.project = yield* Scope.make();

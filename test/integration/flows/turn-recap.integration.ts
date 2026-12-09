@@ -1,5 +1,5 @@
 // The browser replay runs the full UI. This seam also runs without Chromium:
-// the real Svelte recap state, RPC transport and relay, with mock OpenCode.
+// the real Svelte recap state, RPC transport and daemon, with mock OpenCode.
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

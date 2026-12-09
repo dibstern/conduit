@@ -295,7 +295,7 @@ export async function createDaemonProject(
 				// projects are up; Stop's abort and probe effects run there.
 				yield* (yield* DaemonOrchestration).start;
 				// The daemon treats an external OpenCode as running only once it is
-				// in use; the relay harness found each one live at start.
+				// in use; the deleted relay harness found each one live at start.
 				const instances = yield* OpenCodeInstancesTag;
 				yield* Effect.forEach(
 					yield* (yield* AccountDirectory).list,

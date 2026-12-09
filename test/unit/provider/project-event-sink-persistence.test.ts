@@ -22,7 +22,7 @@ describe("EventSink Effect persistence integration", () => {
 	it.effect(
 		"persisted Claude events are readable through ReadQueryEffect",
 		() => {
-			const dir = mkdtempSync(join(tmpdir(), "conduit-relay-sink-effect-"));
+			const dir = mkdtempSync(join(tmpdir(), "conduit-project-sink-effect-"));
 			const layer = makePersistenceEffectLayer(
 				join(dir, "events.db"),
 				"test-project",
@@ -76,7 +76,7 @@ describe("EventSink Effect persistence integration", () => {
 	it.effect(
 		"does not create a session row for a missing compatibility event",
 		() => {
-			const dir = mkdtempSync(join(tmpdir(), "conduit-relay-sink-effect-"));
+			const dir = mkdtempSync(join(tmpdir(), "conduit-project-sink-effect-"));
 			const layer = makePersistenceEffectLayer(
 				join(dir, "events.db"),
 				"test-project",

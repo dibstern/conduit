@@ -750,7 +750,7 @@ describe("daemon-owned provider adapters", () => {
 		);
 	}, 180_000);
 
-	it("preserves a running session when new project folders replace its relay", async () => {
+	it("preserves a running session when new project folders reopen its project", async () => {
 		harness = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
@@ -760,7 +760,7 @@ describe("daemon-owned provider adapters", () => {
 		await fixture.restart();
 		let browser = await fixture.connect();
 		const sessionId = await browser.createSession(
-			"Keep the same runner across relay replacement",
+			"Keep the same runner across a project reopening",
 		);
 		const pending = browser
 			.send(sessionId, "tool-long-replace-project-relay", 30_000)
@@ -822,11 +822,7 @@ describe("daemon-owned provider adapters", () => {
 		await stop;
 		expect(
 			(
-				await browser.send(
-					sessionId,
-					"After replacing the project relay",
-					15_000,
-				)
+				await browser.send(sessionId, "After reopening the project", 15_000)
 			).chunks.join(""),
 		).not.toBe("");
 		const pids = fixture.marks
@@ -837,7 +833,7 @@ describe("daemon-owned provider adapters", () => {
 			.map((mark) => (mark.kind === "runner-started" ? mark.pid : undefined));
 		const nextLaunch = fixture
 			.claudeOptions()
-			.find(({ prompt }) => prompt === "After replacing the project relay");
+			.find(({ prompt }) => prompt === "After reopening the project");
 		expect(nextLaunch?.options["additionalDirectories"]).toEqual([extra]);
 		evidence = {
 			sessionId,

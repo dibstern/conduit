@@ -459,7 +459,7 @@ export class RpcMockControl {
 			]);
 	}
 
-	/** Publish one alert on the open SubscribeAlerts stream, as the relay does
+	/** Publish one alert on the open SubscribeAlerts stream, as the server does
 	 *  when a session no tab is viewing finishes or fails. */
 	sendAlert(alert: Alert): void {
 		this.sendChunk("SubscribeAlerts", [alert]);
@@ -1525,7 +1525,7 @@ export async function mockWsRpc(
 	return control;
 }
 
-/** Relay fixtures share the page's RPC mock and its replayable detail feed. */
+/** Legacy relay-message fixtures share the page's RPC mock and its replayable detail feed. */
 export async function ensureMockTranscriptRpc(
 	page: Page,
 ): Promise<RpcMockControl> {

@@ -1,5 +1,5 @@
-// Projects canned relay fixtures into the frontend's mocked RPC feeds.
-// No real relay or OpenCode server needed.
+// Projects canned legacy relay-message fixtures into the frontend's mocked
+// RPC feeds. No real daemon or OpenCode server needed.
 
 import type { Page } from "@playwright/test";
 import type { MockMessage } from "../fixtures/mockup-state.js";
@@ -182,7 +182,7 @@ export function normalizeMockDaemonMessages(
 }
 
 /**
- * Set up RPC interception and relay fixture projections before navigating.
+ * Set up RPC interception and legacy fixture projections before navigating.
  * Must be called BEFORE page.goto().
  *
  * Returns a control object to await specific states.
@@ -193,7 +193,7 @@ export async function mockDaemonWebSocket(
 ): Promise<WsMockControl> {
 	const catalog = mockCatalog(options.initMessages);
 	if (catalog) setMockRpcCatalog(page, catalog);
-	// The project attach is an RPC reply, so every mocked relay needs /rpc.
+	// The project attach is an RPC reply, so every mocked page needs /rpc.
 	const rpc = await ensureMockTranscriptRpc(page);
 	const control = new WsMockControl(page, rpc);
 	// Seed roots first so status messages can update their rows.

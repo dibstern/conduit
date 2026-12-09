@@ -312,7 +312,7 @@ describe("Claude runner interaction transport", () => {
 	it.each([
 		"Bash",
 		"AskUserQuestion",
-	])("cancels the relay's %s wait when the SDK aborts, before a warm retry", async (toolName) => {
+	])("cancels the pending %s wait when the SDK aborts, before a warm retry", async (toolName) => {
 		const requested = await Effect.runPromise(Deferred.make<void>());
 		const abort = new AbortController();
 		const finalized = vi.fn();

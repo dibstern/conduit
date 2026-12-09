@@ -47,7 +47,7 @@ it.effect(
 );
 
 it.effect(
-	"refuses retryable relay errors and prepares after relay recovery",
+	"refuses retryable project startup errors and prepares after the project recovers",
 	() =>
 		Effect.gen(function* () {
 			const drafts = yield* DraftPreWarmTag;
@@ -56,7 +56,7 @@ it.effect(
 				prepared++;
 				return undefined;
 			});
-			yield* markError("a", "Relay startup failed");
+			yield* markError("a", "Project startup failed");
 			yield* drafts.warm("origin", "draft", "a", input);
 			expect(prepared).toBe(0);
 			yield* markReady("a");

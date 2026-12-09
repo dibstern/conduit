@@ -45,7 +45,7 @@ const DAY = 86_400_000;
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("relay automatic settlement sweep", () => {
+describe("automatic settlement sweep", () => {
 	it.effect("settles recent merged work from published git", () => {
 		const projectDir = "/auto-settle-git";
 		const now = Date.now();

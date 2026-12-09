@@ -333,7 +333,7 @@ describe("smart default", () => {
 	});
 
 	// The supervisor outlives a restart on purpose. Treating its listener as a
-	// stranger's server drops the credentials the relay needs to call it.
+	// stranger's server drops the credentials the daemon needs to call it.
 	it("keeps a persisted managed default whose own OpenCode survived the restart", async () => {
 		mockProbe.mockResolvedValue(true);
 		mockCanReuse.mockResolvedValueOnce(true);

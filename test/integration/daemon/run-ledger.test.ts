@@ -287,7 +287,7 @@ describe("Run Ledger e2e regressions", () => {
 		"RL-091: Preserve every process-proof scenario under concurrent writers",
 	);
 	it.todo(
-		"RL-092: Preserve accepted effects during temporary relay replacement",
+		"RL-092: Preserve accepted effects while a project's services reopen",
 	);
 	it.todo(
 		"RL-096: Verify surviving native ownership before synthetic project refusal",

@@ -30,7 +30,7 @@ describe("DebugPanel", () => {
 		cleanup();
 	});
 
-	it("keeps local verbose logging enabled when the relay RPC is unavailable", async () => {
+	it("keeps local verbose logging enabled when the server log-level RPC is unavailable", async () => {
 		const { getByText } = render(DebugPanel, {
 			props: { visible: true },
 		});

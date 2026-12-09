@@ -113,7 +113,7 @@ async function setUp(page: Page, appUrl: string, harness: ReplayHarness) {
 	});
 	await recorded.click();
 	await expect(recorded.getByTestId("session-unread-dot")).toHaveCount(0);
-	// This standalone relay has no daemon account feed for the draft composer.
+	// This replay harness has no daemon account feed for the draft composer.
 	// Seed the other session through RPC, then leave the gesture target unselected.
 	const otherId = await createSession(harness.appPort, "opencode");
 	await gotoApp(page, new URL(`/s/${otherId}`, appUrl).toString());

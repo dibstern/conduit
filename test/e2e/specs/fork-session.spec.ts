@@ -27,7 +27,7 @@ import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
 
-// Session ownership determines the relay on the daemon /rpc endpoint.
+// Session ownership determines the project on the daemon /rpc endpoint.
 async function callRpc<A>(
 	appUrl: string,
 	call: (

@@ -1,8 +1,8 @@
 /**
- * Integration test: Relay stack stop() cleans up all services.
+ * Integration test: stopping an in-process daemon cleans up a project's services.
  *
- * Uses the existing relay harness (MockOpenCodeServer + real relay stack)
- * to verify that stopping a relay stack properly tears down all services.
+ * Uses the in-process daemon harness (MockOpenCodeServer + a real daemon)
+ * to verify that stopping it properly tears down the HTTP server and clients.
  */
 
 import http from "node:http";
@@ -36,7 +36,7 @@ async function httpStatus(url: string): Promise<number | "ECONNREFUSED"> {
 	});
 }
 
-describe("Relay stack lifecycle (real timers)", () => {
+describe("In-process daemon project lifecycle (real timers)", () => {
 	let harness: DaemonProject;
 
 	beforeEach(() => {
@@ -60,11 +60,11 @@ describe("Relay stack lifecycle (real timers)", () => {
 		harness = await createDaemonProject("chat-simple");
 		const baseUrl = harness.baseUrl;
 
-		// Relay is alive
+		// Daemon is alive
 		const statusBefore = await httpStatus(`${baseUrl}/health`);
 		expect(statusBefore).toBe(200);
 
-		// Stop the relay
+		// Stop the daemon
 		await harness.stop();
 
 		// Server is gone
@@ -78,7 +78,7 @@ describe("Relay stack lifecycle (real timers)", () => {
 
 		await client.waitForInitialState();
 
-		// Stop relay — should close WS connections and shut down cleanly
+		// Stop the daemon — should close WS connections and shut down cleanly
 		// If services leak, this would hang or leave timers running
 		await harness.stop();
 

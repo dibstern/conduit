@@ -44,7 +44,7 @@ describe("probeOpenCode", () => {
 	});
 
 	// A server that rejects our credentials is unusable. Calling it reachable
-	// made smart default point the relay at a listener it could not talk to.
+	// made smart default point the daemon at a listener it could not talk to.
 	it("returns false when server responds 401 (auth required)", async () => {
 		const port = await startMockServer(401);
 		const result = await probeOpenCode(`http://127.0.0.1:${port}`);

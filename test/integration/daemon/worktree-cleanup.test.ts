@@ -1052,7 +1052,7 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 		const ask = await create("Off delete rule", true, { slug, directory });
 		const inspect = (sessionId: string) =>
 			sendRpcRequest(socket, { _tag: "InspectSessionWorktrees", sessionId });
-		// Both relays are already loaded. Changes must be read at inspection time.
+		// Both projects are already open. Changes must be read at inspection time.
 		for (const session of [remove, ask]) {
 			expect((await inspect(session.id)).onDelete).toBe("ask");
 		}

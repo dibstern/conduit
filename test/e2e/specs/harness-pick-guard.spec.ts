@@ -5629,7 +5629,7 @@ test.describe("runtime and stopped OpenCode picks", () => {
 					runnerStartupTimeoutMs: 30_000,
 				});
 				const restartedBrowser = await harness.connect();
-				// Relays start lazily. A store-only read mounts this project without discovery.
+				// Project services open lazily. A store-only read mounts this project without discovery.
 				await Effect.runPromise(
 					restartedBrowser.rpc.LoadMoreHistory({
 						sessionId: firstSample.sessionId,

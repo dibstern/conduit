@@ -954,7 +954,7 @@ export class TestWsClient {
 	}
 
 	/** Wait for a message matching a type (and optional predicate).
-	 *  Default 10s: full relay pipeline (SSE → translate → tag → broadcast)
+	 *  Default 10s: full event pipeline (SSE → translate → tag → broadcast)
 	 *  processes 26+ events with real I/O; measured throughput is 4-8s. */
 	waitFor(
 		type: string,

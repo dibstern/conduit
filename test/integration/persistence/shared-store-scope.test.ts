@@ -432,7 +432,7 @@ async function fixture() {
 	return { root, filename, runtime };
 }
 
-describe("shared-store relay project scope", () => {
+describe("shared-store project scope", () => {
 	let store: Awaited<ReturnType<typeof fixture>>;
 	beforeEach(async () => {
 		store = await fixture();
@@ -524,7 +524,7 @@ describe("shared-store relay project scope", () => {
 		);
 	});
 
-	it("session-targeted runner recovery uses stored ownership instead of the relay scope", async () => {
+	it("session-targeted runner recovery uses stored ownership instead of the runtime's project scope", async () => {
 		const rows = await store.runtime.runPromise(
 			Effect.gen(function* () {
 				return yield* runningRunnerCommands(

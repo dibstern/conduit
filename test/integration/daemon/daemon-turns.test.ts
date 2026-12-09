@@ -2,7 +2,7 @@
  * 82tn.10.7 acceptance: the daemon owns running turns.
  * Failure catalogue entries covered: 1-7, 10 (lane audit).
  * A turn in each of two projects runs while one client moves between the
- * projects and project A's relay is replaced. Neither turn is interrupted,
+ * projects and project A's services reopen. Neither turn is interrupted,
  * the daemon runs exactly one continuation sweep, and each session's queued
  * input is sent once.
  */
@@ -115,7 +115,7 @@ describe("daemon-owned turns (82tn.10.7)", () => {
 
 	it("keeps both projects' turns while one tab moves between them and one project's folders change", async () => {
 		for (const key of gitOverrides) vi.stubEnv(key, undefined);
-		evidence = { scenario: "two-projects-relay-replace" };
+		evidence = { scenario: "two-projects-reopen" };
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
@@ -155,7 +155,7 @@ describe("daemon-owned turns (82tn.10.7)", () => {
 
 		// One client starts A's turn, moves to B and starts B's turn there.
 		const browser = await fixture.connect(sessionA, undefined, "process-test");
-		// A relay replacement ends that relay's browser streams (browser routing
+		// Reopening project A can end its browser streams (browser routing
 		// is 82tn.13), so the sends are not awaited; the ledger is the evidence.
 		void browser
 			.send(sessionA, "tool-long-project-a", 90_000)
@@ -196,7 +196,7 @@ describe("daemon-owned turns (82tn.10.7)", () => {
 			expect(ledger(fixture, sessionId).queued).toEqual([inputId]);
 		}
 
-		// Project A's relay is replaced while both turns run.
+		// Project A's services reopen while both turns run.
 		const extra = join(fixture.root, "added-folder");
 		mkdirSync(extra);
 		expect(

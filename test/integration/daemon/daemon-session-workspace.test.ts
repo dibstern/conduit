@@ -21,9 +21,9 @@ interface WorkspaceObservation {
 	requestedPath: string;
 }
 
-// Failures: each relay constructs an owner; a retained owner borrows another
-// project's root, worktree mapping, or pending Claude move; relay replacement
-// discards that owner. All Git repositories and processes belong to the fixture.
+// Failures: each project opening constructs an owner; a retained owner borrows
+// another project's root, worktree mapping, or pending Claude move; reopening a
+// project discards that owner. All Git repositories and processes belong to the fixture.
 // A held rename must block only its project; removal must retire its permit,
 // including while held, and empty/no-project calls must not retain a slug.
 describe("daemon-owned SessionWorkspace", () => {
@@ -318,7 +318,7 @@ process.exit(result.status ?? 1);
 		evidence["projectCompletedWhileContextFreeHeld"] = true;
 	});
 
-	it("keeps one owner across projects, workspace moves, resets and relay replacement", async () => {
+	it("keeps one owner across projects, workspace moves, resets and a project reopening", async () => {
 		const fixture = ProcessHarness.create();
 		harness = fixture;
 		writeFileSync(join(fixture.root, "daemon-session-workspace-proof"), "");

@@ -33,9 +33,9 @@ import { refreshSidebar } from "../../../src/lib/persistence/effect/sidebar-proj
 import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 
-// Failures: list decoration reads disk instead of the publication; a cold project
-// starts a relay or git; a missing workspace triggers recovery on a read; repeat
-// reads change git without changing the row version; the shell has its own reader.
+// Failures: list decoration reads disk instead of the publication; a cold
+// project opens its services or runs git; a missing workspace triggers recovery
+// on a read; repeat reads change git without changing the row version; the shell has its own reader.
 const temporaryRoots: string[] = [];
 
 const git = (directory: string, ...args: string[]) => {
@@ -204,7 +204,7 @@ describe("session git publication through daemon RPC reads", () => {
 					const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 						Effect.provide(
 							makeRoutedWsRpcServerLayer(
-								() => Effect.die("A list read started a relay"),
+								() => Effect.die("A list read opened a project"),
 								handlers,
 							),
 							{ local: true },

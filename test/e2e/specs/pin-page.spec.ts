@@ -1,5 +1,5 @@
 // Tests the PIN login page behavior: verifies no-PIN behavior when PIN is
-// not configured. Uses real relay backed by MockOpenCodeServer.
+// not configured. Uses a real daemon backed by MockOpenCodeServer.
 
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";

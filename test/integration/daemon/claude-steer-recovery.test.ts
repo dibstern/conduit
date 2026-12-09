@@ -489,7 +489,7 @@ describe("Claude pending steer recovery through the process seam", () => {
 	}, 90_000);
 });
 
-// Exercise the provider-facing operation through a real relay, store, projectors
+// Exercise the provider-facing operation through real project services, store, projectors
 // and pending-tray query. The handoff facts stand in for a provider's decline.
 it("returns a declined steer to the front and ignores duplicate or obsolete recovery", async () => {
 	const root = mkdtempSync(join(tmpdir(), "conduit-declined-steer-"));
@@ -506,7 +506,7 @@ it("returns a declined steer to the front and ignores duplicate or obsolete reco
 				const inboxService = yield* Effect.serviceOption(SessionInboxTag);
 				if (persistService._tag === "None" || inboxService._tag === "None")
 					return yield* Effect.die(
-						new Error("Relay inbox or persistence service missing"),
+						new Error("Project inbox or persistence service missing"),
 					);
 				const persist = persistService.value;
 				const read = yield* ReadQueryEffectTag;
@@ -678,7 +678,7 @@ it("returns a declined steer to the front and ignores duplicate or obsolete reco
 			"test-results/conduit-test-xqsg-20-decline.json",
 			JSON.stringify(
 				{
-					scenario: "decline through the relay inbox operation",
+					scenario: "decline through the project inbox operation",
 					invariants: {
 						frontOfQueue: true,
 						duplicateOperationIdempotent: true,

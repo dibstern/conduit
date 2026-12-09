@@ -9,7 +9,7 @@
 //      dispatch (the same path a real push notification click takes)
 //   4. Verifying the frontend sends ViewSession RPC and the URL updates
 //
-// Uses WS mock — no real OpenCode or relay needed.
+// Uses WS mock — no real OpenCode or daemon needed.
 // Frontend served by Vite preview, WebSocket intercepted by page.routeWebSocket().
 
 import { expect, test } from "@playwright/test";

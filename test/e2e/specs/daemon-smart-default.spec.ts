@@ -8,7 +8,7 @@
 //   http://localhost:4096 in prod). Startup itself probes nothing.
 // - Probe succeeds → creates unmanaged "Default" instance on that port.
 // - Instance becomes healthy (auth-aware health check works)
-// - Browser can connect and use the relay normally
+// - Browser can connect and use the daemon normally
 //
 // Requires:
 //   - OPENCODE_URL set to a disposable OpenCode server. There is no fallback

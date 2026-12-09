@@ -1,6 +1,6 @@
 // conduit-test-ni8.56: fan-out can fail if a writer never reaches the daemon
-// bus, the daemon misses a live relay, or the receiver only notifies subscribers
-// and leaves its defaults stale. A write during relay startup can be missed
+// bus, the daemon misses an open project, or the receiver only notifies subscribers
+// and leaves its defaults stale. A write while a project opens can be missed
 // between loading settings and entering the live cache. Queued writes from
 // both projects can roll the latest writer back if a receiver applies a stale
 // payload, or an older sync publishes after a newer sync. Delivery can also
@@ -133,7 +133,7 @@ it("fans global settings out to another live project's subscribers and defaults"
 			},
 			{ _tag: "claudeSettings", overrides: { alwaysThinkingEnabled: true } },
 		];
-		// Catalog discovery and its validation state are local to each relay.
+		// Catalog discovery and its validation state are local to each project's services.
 		const changes = (received: readonly ProjectSettingsEnvelope[]) =>
 			received.flatMap((envelope) =>
 				envelope._tag === "upsert" &&
@@ -186,7 +186,7 @@ it("fans global settings out to another live project's subscribers and defaults"
 				{ item: { selection: null, status: "unverified" } },
 			]);
 
-		// Re-read from B's already-running relay, after observing the live changes.
+		// Re-read from B's already-open services, after observing the live changes.
 		const fresh = await Effect.runPromise(
 			browserB.rpc
 				.SubscribeProjectSettings({ projectSlug: projectB })

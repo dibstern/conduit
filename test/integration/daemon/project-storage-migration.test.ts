@@ -394,7 +394,7 @@ describe("project storage migration through the daemon", () => {
 		expect(secondSlug).not.toBe(firstSlug);
 		expect(readProjectStorageOwner(harness.configDir, firstSlug)).toBe(first);
 		const other = await harness.connect(undefined, undefined, secondSlug);
-		// The WS opens before the new project's relay finishes starting and writes its owner.
+		// The WS opens before the new project's services finish opening and write its owner.
 		const { configDir } = harness;
 		await vi.waitFor(
 			() => expect(readProjectStorageOwner(configDir, secondSlug)).toBe(second),

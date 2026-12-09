@@ -47,7 +47,7 @@ const published = Effect.flatMap(ProjectSettingsTag, ({ changes }) =>
 
 describe("setHiddenEntriesGlobally", () => {
 	it.effect(
-		"persists provided lists to relay settings and publishes the visibility setting",
+		"persists provided lists to global settings and publishes the visibility setting",
 		() => {
 			const configDir = mkdtempSync(join(tmpdir(), "conduit-visibility-"));
 			const layer = makeLayer(configDir);

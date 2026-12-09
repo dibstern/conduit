@@ -1,4 +1,4 @@
-// The parent's Side Threads list, against the real relay and event store with
+// The parent's Side Threads list, against the real daemon and event store with
 // OpenCode replayed from the "side-thread" capture: a parent turn, one Side
 // Thread question, then one follow-up.
 

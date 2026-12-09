@@ -66,7 +66,7 @@ describe("createProjectEventSink — processing timeouts", () => {
 		expect(clearTimeout).toHaveBeenCalled();
 	});
 
-	// A retry is transient status on the shell row (C1), not a relay message;
+	// A retry is transient status on the shell row (C1), not a browser message;
 	// it must still keep the turn alive while the SDK retries.
 	it("keeps the turn alive while the SDK retries", async () => {
 		const clearTimeout = vi.fn();
@@ -92,7 +92,7 @@ describe("createProjectEventSink — processing timeouts", () => {
 	});
 
 	// The orchestration reactor streams provider output straight to ingestion,
-	// bypassing this sink's push(); noteActivity is how it keeps the relay's
+	// bypassing this sink's push(); noteActivity is how it keeps the
 	// processing timeout alive so long turns don't emit a false timeout error,
 	// and ends it with the turn so a reconnecting client is not told the
 	// finished turn is still processing.

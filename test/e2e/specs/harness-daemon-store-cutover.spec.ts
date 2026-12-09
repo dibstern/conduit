@@ -411,7 +411,7 @@ cutoverTest(
 			evidence.removedHistoryRetained = true;
 			// Removing A must not close the store borrowed by B.
 			const afterRemoval = await afterRestartB.createSession(
-				"Store survives relay disposal",
+				"Store survives closing another project",
 			);
 			readStore((db) =>
 				expect(

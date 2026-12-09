@@ -364,7 +364,7 @@ describe("WsRpcServerLayer input.submit", () => {
 		);
 	});
 
-	it.effect("applies the relay rate limit when a limiter is available", () => {
+	it.effect("applies the rate limit when a limiter is available", () => {
 		const dispatchEffect = vi.fn(
 			(command: { onAccepted?: Effect.Effect<void> }) =>
 				// The engine commits the handoff, then the turn runs on.

@@ -360,7 +360,7 @@ const s7Fixture = (driverKind: "claude" | "cursor" = "cursor") =>
 			ingestion,
 			write: commit.write,
 			persistUserMessage: (...args) => persist.persistUserMessage(...args),
-			// The project relay hands the reactor its draft owner.
+			// The project's services hand the reactor its draft owner.
 			projectContext: () => Option.some(Context.make(InputDraftsTag, drafts)),
 		});
 		const seed = (

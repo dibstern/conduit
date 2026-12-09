@@ -1,6 +1,6 @@
 // Main kept read state as timestamps (read_at, marked_unread_at); this branch
 // keeps turn-end positions (seen_version against last_turn_end_version). Each
-// case builds a session, rewrites the stopped relay's event store into main's
+// case builds a session, rewrites the stopped daemon's event store into main's
 // shape with the given read state, and restarts: the dot must be what main
 // showed. Spec: conduit-test-hk9m.7.
 

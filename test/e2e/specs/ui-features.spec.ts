@@ -1,6 +1,6 @@
 // Tests standalone UI features: connection overlay, input area, attach popup,
 // todo overlay.
-// Uses real relay backed by MockOpenCodeServer.
+// Uses a real daemon backed by MockOpenCodeServer.
 
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";

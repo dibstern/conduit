@@ -28,7 +28,9 @@ describe("daemon RPC handlers", () => {
 		Effect.gen(function* () {
 			const handlers = yield* DaemonWsRpcHandlersTag;
 			const resolve = vi.fn(() =>
-				Effect.fail(new WsRpcError({ message: "unexpected relay resolution" })),
+				Effect.fail(
+					new WsRpcError({ message: "unexpected project resolution" }),
+				),
 			);
 			const createSession = yield* WsRpcGroup.accessHandler(
 				"CreateSession",
@@ -54,11 +56,11 @@ describe("daemon RPC handlers", () => {
 	);
 
 	it.effect(
-		"serves daemon operations without a project or relay context",
+		"serves daemon operations without a project or its services",
 		() => {
 			const directory = mkdtempSync("/tmp/rpc-first-project-");
 			fixtureDirs.push(directory);
-			const resolve = vi.fn(() => Effect.die("Unexpected relay resolution"));
+			const resolve = vi.fn(() => Effect.die("Unexpected project resolution"));
 			return Effect.gen(function* () {
 				const handlers = yield* DaemonWsRpcHandlersTag;
 				const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(

@@ -1,8 +1,8 @@
 // Starts a real foreground daemon pointed at a real OpenCode
-// instance. Unlike E2EHarness (which wraps RelayStack), this provides the
-// full daemon experience: project routing, instance management, health
-// polling, and the session list. Browser tests connect to the daemon's own
-// HTTP server.
+// instance. Unlike E2EHarness, which runs the daemon in-process, this
+// provides the full daemon experience: project routing, instance management,
+// health polling, and the session list. Browser tests connect to the daemon's
+// own HTTP server.
 //
 // Requires:
 //   - OpenCode running at localhost:4096 (or OPENCODE_URL)

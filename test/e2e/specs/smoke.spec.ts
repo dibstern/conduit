@@ -1,4 +1,4 @@
-// Structural smoke test proving the UI renders correctly with a real relay
+// Structural smoke test proving the UI renders correctly with a real daemon
 // backed by MockOpenCodeServer. No real OpenCode needed.
 
 import { expect, test } from "../helpers/replay-fixture.js";
@@ -7,7 +7,7 @@ import { AppPage } from "../page-objects/app.page.js";
 test.use({ recording: "chat-simple" });
 
 test.describe("E2E Smoke Test", () => {
-	test("page loads and connects to relay", async ({ page, appUrl }) => {
+	test("page loads and connects to the daemon", async ({ page, appUrl }) => {
 		const app = new AppPage(page);
 		await app.goto(appUrl);
 

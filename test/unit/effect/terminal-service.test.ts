@@ -616,7 +616,7 @@ describe("OpenCodeTerminalServiceLive", () => {
 		},
 	);
 
-	it.effect("closes a hosted terminal before the relay discovers it", () => {
+	it.effect("closes a hosted terminal the PTY manager never saw", () => {
 		const upstream = makeUpstream(openState);
 		const hosted: LocalPtySession = {
 			pty: {

@@ -130,7 +130,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 	}
 }
 
-describe("Claude rewind through the detached runner and real relay", () => {
+describe("Claude rewind through the detached runner and a real daemon", () => {
 	let harness: ProcessHarness | undefined;
 	let evidence: Record<string, unknown> = {};
 

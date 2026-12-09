@@ -122,7 +122,7 @@ function saveEvidence(name: string, evidence: unknown): void {
 	);
 }
 
-describe("Integration: OpenCode compaction through the relay", () => {
+describe("Integration: OpenCode compaction through the daemon", () => {
 	let harness: DaemonProject | undefined;
 
 	beforeEach(() => {

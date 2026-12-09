@@ -461,7 +461,7 @@ describe("a send claimed before daemon SIGKILL", () => {
 		} finally {
 			proof["after"] = snapshot(fixture, sessionId, prompt);
 		}
-		// Recovery must settle without a browser action acquiring the relay.
+		// Recovery must settle without a browser action opening the project.
 		browser = await fixture.connect(sessionId);
 		const history = await browser.history(sessionId);
 		if (survives) {

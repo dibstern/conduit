@@ -299,7 +299,7 @@ export class ProcessHarness {
 			readonly subagentReads?: boolean;
 			/** A session's replacement runner plays on from the session's next turn. */
 			readonly turnsOutliveRunner?: boolean;
-			/** Enable relay diagnostics when a replay checks warning logs. */
+			/** Enable server diagnostics when a replay checks warning logs. */
 			readonly logLevel?: "warn" | "info";
 		},
 		private readonly claudeCaptureDir?: string,
@@ -646,7 +646,7 @@ Object.assign(ClaudeDriver, { create: deps => create({ ...deps, capabilitiesServ
     ? JSON.parse(readFileSync(join(root, "capabilities-probe-result.json"), "utf8"))
     : { models: [], agents: [], commands: [] }
 ) } }) });
-// Registry lookup runs in the relay context, after the daemon adapter exists.
+// Registry lookup runs in a project's services, after the daemon adapter exists.
 // Gate each project borrow, and inject failure only after its real adoption.
 const observedAdapters = new WeakSet();
 const getInstance = ProviderRegistry.prototype.getInstanceEffect;
@@ -1609,7 +1609,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 			projects.find((project) => project.slug === "process-test") ??
 			projects[0];
 		// The ready handshake and daemon RPC succeeded. With no available project,
-		// there is no relay to activate, so the project SDK probe is inapplicable.
+		// there are no project services to open, so the project SDK probe is inapplicable.
 		if (!project) return;
 		probeProjectDir = project.folders[0];
 		fakeSdkActive = fakeSdkProjects.has(probeProjectDir);

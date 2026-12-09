@@ -78,7 +78,7 @@ it("after a restart, the daemon reclaims a deleted session of a project no tab h
 	await store.dispose();
 
 	harness = await createDaemonProject("chat-simple", { configDir });
-	// The opened project's relay hands the daemon's one scheduler on.
+	// The opened project's services hand the daemon's one scheduler on.
 	const scheduler = await harness.daemon.runPromise(EventRetentionSchedulerTag);
 	expect(await harness.run(EventRetentionSchedulerTag)).toBe(scheduler);
 	// Startup already kicked; a drain of "unopened" ending after this point has reclaimed it.

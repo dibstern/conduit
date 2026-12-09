@@ -314,7 +314,7 @@ it("rejects unrelated parts and removes marks with their session", async () => {
 	}
 });
 
-it("reads the daemon-wide feedback ledger without starting a project relay", async () => {
+it("reads the daemon-wide feedback ledger without starting a project's services", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "conduit-global-marks-"));
 	const runtime = ManagedRuntime.make(
 		makePersistenceEffectLayer(join(directory, "events.db"), "test-project"),

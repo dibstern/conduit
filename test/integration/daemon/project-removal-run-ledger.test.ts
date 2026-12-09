@@ -191,7 +191,7 @@ describe("Removing a project on the Run Ledger", () => {
 		const otherFirst = await other.send(otherSession, "other-first");
 		const otherSecond = await other.send(otherSession, "other-second");
 		await removing;
-		// The queued inputs never became sends: with no relay their inbox waits, as main's does,
+		// The queued inputs never became sends: with the project closed their inbox waits, as main's does,
 		// and behind the failed turn it is paused (CONTRACT.md 3.9, 3.11).
 		// test-waits-allow polling: the outcome reports through the store only.
 		await vi.waitFor(

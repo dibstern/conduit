@@ -242,7 +242,7 @@ describe("Integration: Claude forks at first launch", () => {
 	}
 
 	function assertNoHiddenOutput(sessionId: string, completedTurns = 1) {
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		expect(JSON.stringify(client.getReceived())).not.toMatch(
 			/\/goal clear|Goal cleared:|<command-name>|<local-command-stdout>|Unknown command: goal|I cleared your goal/,
 		);
@@ -301,7 +301,7 @@ describe("Integration: Claude forks at first launch", () => {
 			providerForkCalls,
 		};
 		const forkId = await fork(parent.id, parent.cutId);
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		const side = await harness.run(
 			forkSession(parent.id, {
 				side: { title: "Side question", inputId: randomUUID() },
@@ -511,7 +511,7 @@ describe("Integration: Claude forks at first launch", () => {
 		expect(JSON.stringify(client.getReceived())).not.toContain(
 			"Resume rejected by --resume-drops-turn:",
 		);
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		const db = new Database(harness.eventsDbPath, { readonly: true });
 		try {
 			expect(
@@ -608,7 +608,7 @@ describe("Integration: Claude forks at first launch", () => {
 		expect(
 			(await send(forkId, "First replacement failed to launch")).attention,
 		).toBe("error");
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		const db = new Database(harness.eventsDbPath, { readonly: true });
 		try {
 			expect(
@@ -647,7 +647,7 @@ describe("Integration: Claude forks at first launch", () => {
 		const parent = await source();
 		const forkId = await fork(parent.id);
 		await send(forkId, "usage-limit-before-first-receipt");
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		const db = new Database(harness.eventsDbPath, { readonly: true });
 		try {
 			expect(
@@ -812,7 +812,7 @@ describe("Integration: Claude forks at first launch", () => {
 		expect((await send(parent.id, "Later Source work")).attention).not.toBe(
 			"error",
 		);
-		if (!harness) throw new Error("Missing relay harness");
+		if (!harness) throw new Error("Missing daemon harness");
 		const db = new Database(harness.eventsDbPath);
 		try {
 			// An account's receipt can start later than records retained in its transcript.

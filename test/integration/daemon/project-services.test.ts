@@ -1,15 +1,15 @@
 /*
  * 82tn.16 (S5): the daemon builds each project's context from its registry, so
- * a project's session manager works with no relay running. Failure modes
+ * a project's session manager works without opening the project. Failure modes
  * (audit.md rows 70-77), written before the code:
- * 70 a project no relay has opened since the daemon started cannot list or
- *    rename its sessions ("No relay serves project");
+ * 70 a project not opened since the daemon started cannot list or rename
+ *    its sessions (the deleted relay's "No relay serves project");
  * 71 a removed project's call fails without saying why, or deletes its rows;
- * 72 a project added while the daemon runs has no context until a relay starts;
+ * 72 a project added while the daemon runs has no context until it is opened;
  * 73 after a restart a project's stored sessions are unreachable until a tab
  *    opens it;
  * 74 two projects sharing a folder list each other's sessions;
- * 77 the manager dies with the relay that lent its parts.
+ * 77 the manager dies when the project that lent its parts closes.
  * Modes 75 (reconnect) and 76 (store isolation) are covered by
  * daemon-session-manager.test.ts and daemon-session-manager-owner.test.ts
  * ("serves every project from one daemon session manager").
@@ -186,8 +186,8 @@ const start = (scenario: string) => {
 };
 
 describe("82tn.16: the daemon builds each project's context", () => {
-	it("serves a project added while running, with no relay open", async () => {
-		const daemon = start("no-relay").boot();
+	it("serves a project added while running without opening it", async () => {
+		const daemon = start("unopened").boot();
 		await daemon.register("alpha");
 		await daemon.seed("alpha", "s1");
 		await daemon.manager("alpha", (service) =>
@@ -319,7 +319,7 @@ describe("82tn.16: the daemon builds each project's context", () => {
 		});
 	});
 
-	it("serves a project's stored sessions after a restart without a relay", async () => {
+	it("serves a project's stored sessions after a restart without opening it", async () => {
 		const harness = start("restart");
 		const first = harness.boot();
 		await first.register("alpha");

@@ -134,7 +134,7 @@ it("after a restart, the daemon rejects orphaned Claude asks in every registered
 				const events = yield* (yield* SessionEventBusTag).subscribe({
 					sessionId: "added-session",
 				});
-				// On the daemon's own bus: a project relay's context carries its own.
+				// On the daemon's own bus: an opened project's context carries its own.
 				yield* Effect.promise(() =>
 					daemon.runPromise(
 						addWithoutOpening({

@@ -349,7 +349,7 @@ it.each([
 
 // A fork must use the kept branch even while the native transcript still has
 // its discarded tail. Exercise canonical events, SQLite projection, the fork
-// command and the child's real turn planner without opening a relay socket.
+// command and the child's real turn planner without opening an RPC socket.
 it.each([
 	"owed",
 	"committed",

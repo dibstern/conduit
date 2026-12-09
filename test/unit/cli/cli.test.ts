@@ -1077,14 +1077,14 @@ describe("instance subcommands", () => {
 	it("--port sets instancePort when command is instance", () => {
 		const args = parseArgs(["--instance", "add", "foo", "--port", "5000"]);
 		expect(args.instancePort).toBe(5000);
-		// relay port should remain default
+		// server port should remain default
 		expect(args.port).toBe(DEFAULT_PORT);
 	});
 
 	it("--port before --instance still sets instancePort", () => {
 		const args = parseArgs(["--port", "4097", "--instance", "add", "work"]);
 		expect(args.instancePort).toBe(4097);
-		// relay port should be reset to default
+		// server port should be reset to default
 		expect(args.port).toBe(DEFAULT_PORT);
 	});
 

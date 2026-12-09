@@ -49,7 +49,7 @@ describe("Effect domain organization guard", () => {
 		expect(staleImports).toEqual([]);
 	});
 
-	it("does not use the relay services index as a cross-domain export barrel", () => {
+	it("does not use the project services index as a cross-domain export barrel", () => {
 		const text = readFileSync(PROJECT_SERVICES_INDEX, "utf8");
 
 		expect(text).not.toMatch(

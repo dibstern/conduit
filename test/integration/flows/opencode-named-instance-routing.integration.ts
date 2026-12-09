@@ -25,7 +25,7 @@ function withCreatedSessionId(
 	// The recording addresses one session by a fixed id embedded in REST paths,
 	// response bodies, and SSE event sessionIDs. Rewrite EVERY occurrence to the
 	// target id so the mock's path-keyed queues (prompt_async, message GET) and
-	// SSE stream all match the id the relay uses after create.
+	// SSE stream all match the id the daemon uses after create.
 	const createInteraction = recording.interactions.find(
 		(
 			interaction,

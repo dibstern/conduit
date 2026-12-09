@@ -260,7 +260,7 @@ function watchReaderPreparation() {
 }
 
 describe("daemon shared-store startup", () => {
-	it("blocks a corrupt project's readers and relay while another project remains available", async () => {
+	it("blocks a corrupt project's history reads while another project remains available", async () => {
 		const root = mkdtempSync(join(tmpdir(), "conduit-shared-unavailable-"));
 		const alpha = project(root, "alpha");
 		const beta = project(root, "beta");

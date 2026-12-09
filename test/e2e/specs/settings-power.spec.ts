@@ -250,7 +250,7 @@ test("an argument containing spaces survives Edit and Save", async ({
 	const args = [
 		"--what=idle",
 		"--who=conduit",
-		"--why=Conduit relay running",
+		"--why=Conduit server running",
 		"sleep",
 		"infinity",
 	];
@@ -262,14 +262,14 @@ test("an argument containing spaces survives Edit and Save", async ({
 	await new AppPage(page).mountWithoutProjects(harness);
 	await openServer(page);
 	await expect(page.getByTestId("server-power-command-value")).toHaveText(
-		"systemd-inhibit --what=idle --who=conduit '--why=Conduit relay running' sleep infinity",
+		"systemd-inhibit --what=idle --who=conduit '--why=Conduit server running' sleep infinity",
 	);
 	await page.getByTestId("server-power-edit").click();
 	await expect(page.getByTestId("server-power-command")).toHaveValue(
 		"systemd-inhibit",
 	);
 	await expect(page.getByTestId("server-power-args")).toHaveValue(
-		"--what=idle --who=conduit '--why=Conduit relay running' sleep infinity",
+		"--what=idle --who=conduit '--why=Conduit server running' sleep infinity",
 	);
 	await page.getByTestId("server-power-save").click();
 	await expect(page.getByTestId("server-power-form")).toBeHidden();

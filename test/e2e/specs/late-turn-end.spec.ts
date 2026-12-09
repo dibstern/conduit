@@ -1,7 +1,7 @@
 // A turn's end can only finish that same turn (conduit-test-jyr9.10). OpenCode
 // reports a turn ending on every completed message.updated, separately from its
 // idle status, so an earlier turn's end can land after the next prompt is sent.
-// Real relay, SQLite projections and browser over recorded OpenCode.
+// Real daemon, SQLite projections and browser over recorded OpenCode.
 
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";

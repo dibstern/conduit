@@ -83,7 +83,7 @@ const NoOpProjectServicesLive = stubProjectServices();
 
 /** ProjectServices whose start dies, for testing error paths. */
 const FailingProjectServicesLive = stubProjectServices({
-	open: () => Effect.die(new Error("relay-boom")),
+	open: () => Effect.die(new Error("open-boom")),
 });
 
 /** Standard test layer providing all deps with fresh state. */
@@ -204,7 +204,7 @@ describe("ProjectRegistry Effect - markReady", () => {
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
 			yield* markReady("alpha");
-			yield* markError("alpha", "relay failed");
+			yield* markError("alpha", "open failed");
 
 			const bus = yield* DaemonEventBusTag;
 			const sub = yield* PubSub.subscribe(bus);
@@ -544,7 +544,7 @@ describe("ProjectRegistry Effect - Queries", () => {
 
 describe("ProjectRegistry Effect - openRegisteredProject", () => {
 	it.effect(
-		"transitions Registering -> Ready on successful relay creation",
+		"transitions Registering -> Ready when the project's services open",
 		() =>
 			Effect.gen(function* () {
 				yield* addWithoutOpening(makeProject("alpha"));
@@ -568,7 +568,7 @@ describe("ProjectRegistry Effect - openRegisteredProject", () => {
 		}).pipe(Effect.provide(TestLayer)),
 	);
 
-	it.effect("transitions to Error state when relay creation fails", () =>
+	it.effect("transitions to Error state when its services fail to open", () =>
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
 			yield* openRegisteredProject("alpha");
@@ -577,7 +577,7 @@ describe("ProjectRegistry Effect - openRegisteredProject", () => {
 			const val = Option.getOrThrow(entry);
 			expect(val._tag).toBe("Error");
 			if (val._tag === "Error") {
-				expect(val.error).toBe("relay-boom");
+				expect(val.error).toBe("open-boom");
 			}
 		}).pipe(Effect.provide(FailingRelayTestLayer)),
 	);

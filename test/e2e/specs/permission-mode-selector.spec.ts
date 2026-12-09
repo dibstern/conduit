@@ -3,7 +3,7 @@
 // A draft keeps its approval choice until CreateSession; selecting an existing
 // session must leave that session's own mode intact (2ba9fc5b).
 //
-// Uses WS mock — no real relay needed. The RPC mock is stateful (per-session
+// Uses WS mock — no real daemon needed. The RPC mock is stateful (per-session
 // mode map) so re-sync paths return what a correct server would.
 
 import { expect, test } from "@playwright/test";

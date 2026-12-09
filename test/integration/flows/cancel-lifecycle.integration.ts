@@ -27,7 +27,7 @@ describe("Integration: Cancel / Abort Lifecycle", () => {
 			);
 		});
 		// The marker travels after the replay on the same SSE stream. Its shell
-		// update proves late terminal events have reached the relay too.
+		// update proves late terminal events have reached the project's services too.
 		const title = `Replay drained ${crypto.randomUUID()}`;
 		harness.mock.injectSSEEvents([
 			{
@@ -137,7 +137,7 @@ describe("Integration: Cancel / Abort Lifecycle", () => {
 			);
 		expect(failedTurns).toHaveLength(0);
 
-		// Should still be able to send a message (relay not crashed)
+		// Should still be able to send a message (project services not crashed)
 		await client.sendMessage("Reply with just 'ok'.");
 
 		await client.waitForTurnStart();

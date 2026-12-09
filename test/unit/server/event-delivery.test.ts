@@ -506,7 +506,7 @@ describe("RPC event audiences", () => {
 		}),
 	);
 
-	it.effect("EA17 daemon input drafts restore without a relay context", () =>
+	it.effect("EA17 daemon input drafts restore without project services", () =>
 		Effect.gen(function* () {
 			const { deliverEventStream } = yield* Effect.promise(
 				() => import("../../../src/lib/server/event-delivery.js"),

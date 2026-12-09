@@ -1,6 +1,6 @@
 // Failure modes: off-by-one verdict counting, synthetic user messages or steers
 // resetting the count, progress/user replies not resetting it, waiting for turn
-// end inside the bus consumer, duplicate stops/pushes, and missing relay layers.
+// end inside the bus consumer, duplicate stops/pushes, and missing project service layers.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -129,7 +129,7 @@ it("stops and pushes after ten live stuck verdicts, restarting the count after u
 				const turns = yield* Effect.serviceOption(ProviderTurnServiceTag);
 				const inbox = yield* Effect.serviceOption(SessionInboxTag);
 				if (inbox._tag === "None" || turns._tag === "None")
-					return yield* Effect.die("Missing relay inbox/turn service");
+					return yield* Effect.die("Missing project inbox/turn service");
 				const inputId = randomUUID();
 				yield* turns.value
 					.prepareTurnSession({

@@ -8,7 +8,7 @@
 // 5, 14. the completion never reaches a tab on another project;
 // 6. a tab that reconnects inside the grace loses its poller to the pending stop, or gains a second;
 // 7. a turn started elsewhere whose messages the stream missed never reaches stored history;
-// 8. a relay replacement leaves the old relay's poller reading, or the new relay never polls;
+// 8. reopening a project leaves the closed services' poller reading, or the reopened ones never poll;
 // 13. the done is notified twice;
 // 17. a session deleted while a tab views it keeps its poller.
 import { randomUUID } from "node:crypto";
@@ -562,7 +562,7 @@ describe("OpenCode pollers keyed by demand", () => {
 		expect(afterGrace).toBeLessThanOrEqual(6);
 	}, 120_000);
 
-	it("a relay replaced mid-turn hands its viewed session to one message poller", async () => {
+	it("a project reopened mid-turn hands its viewed session to one message poller", async () => {
 		const fixture = await start();
 		const author = await fixture.connect(
 			undefined,
@@ -592,7 +592,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			{ timeout: 15_000 },
 		);
 		const before = await window(fixture, messages);
-		// Saving the project with another folder replaces its relay.
+		// Saving the project with another folder reopens its services.
 		const extra = join(fixture.root, "added-mid-turn");
 		mkdirSync(extra, { recursive: true });
 		await sendRpcRequest(join(fixture.configDir, "relay.sock"), {
@@ -618,7 +618,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			{ timeout: 15_000 },
 		);
 		proofs.push({
-			test: "relay-replaced",
+			test: "project-reopened",
 			windowMs: WINDOW_MS,
 			messageReadsBefore: before,
 			messageReadsAfterReplace: afterReplace,
@@ -626,7 +626,7 @@ describe("OpenCode pollers keyed by demand", () => {
 			runEnds: runEnds(fixture, sessionId).length,
 		});
 		expect(before).toBeGreaterThanOrEqual(2);
-		// One poller, not the old relay's and the new one's.
+		// One poller, not the closed services' and the reopened ones'.
 		expect(afterReplace).toBeGreaterThanOrEqual(2);
 		expect(afterReplace).toBeLessThanOrEqual(6);
 		expect(afterLeave).toBe(0);

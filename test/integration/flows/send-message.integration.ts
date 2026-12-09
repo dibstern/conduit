@@ -1,4 +1,4 @@
-// Verifies Bug A: the relay sends the correct body format to OpenCode's
+// Verifies Bug A: the daemon sends the correct body format to OpenCode's
 // prompt_async endpoint. If this test passes, messages actually work.
 
 import { randomUUID } from "node:crypto";

@@ -60,7 +60,7 @@ afterEach(async () => {
 	vi.unstubAllEnvs();
 });
 
-// Failures: the relay's project rejects A's retained runner, restored bindings
+// Failures: the opened project rejects A's retained runner, restored bindings
 // lose A's input/run identity, or a partial registry scan settles B's command.
 // Retirement must clear A's old cache entries while preserving its current and
 // legacy prompts and B's cache; a repeated refusal recovery must stay empty.

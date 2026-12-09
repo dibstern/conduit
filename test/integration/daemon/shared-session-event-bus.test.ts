@@ -104,7 +104,7 @@ describe("daemon-wide committed session signals", () => {
 		);
 		try {
 			const bus = await daemon.runPromise(SessionEventBusTag);
-			// Registered projects, as the daemon serves them: no relay (82tn.84).
+			// Registered projects, as the daemon serves them, unopened (82tn.84).
 			const contexts: Context.Context<ProjectParts>[] = [];
 			for (const project of projects) {
 				await daemon.runPromise(addWithoutOpening(project, { silent: true }));

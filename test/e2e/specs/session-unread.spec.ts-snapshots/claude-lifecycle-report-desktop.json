@@ -61,7 +61,7 @@
   },
   {
     "provider": "claude",
-    "scenario": "relay restart",
+    "scenario": "daemon restart",
     "window": "A",
     "dot": true,
     "lastTurnEndVersion": "turn end 2",
@@ -71,7 +71,7 @@
   },
   {
     "provider": "claude",
-    "scenario": "relay restart",
+    "scenario": "daemon restart",
     "window": "B",
     "dot": true,
     "lastTurnEndVersion": "turn end 2",

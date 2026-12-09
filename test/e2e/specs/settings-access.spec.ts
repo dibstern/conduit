@@ -113,7 +113,7 @@ test("Access toggles Tailscale Serve, keeps it across a restart, and shows read-
 		keepPort: true,
 		startupTimeoutMs: 60_000,
 		serviceEnvironment,
-		// The fixture removed the default project, so there is no relay to probe.
+		// The fixture removed the default project, so there is no project to probe.
 		skipBrowserProbe: true,
 	});
 	expect((await harness.requestRpc({ _tag: "GetStatus" })).projects).toEqual(

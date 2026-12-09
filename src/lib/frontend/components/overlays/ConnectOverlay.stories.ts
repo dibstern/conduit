@@ -51,7 +51,7 @@ export const Connecting: Story = {
 };
 
 /**
- * Relay failed to start — overlay shows the error text.
+ * The project failed to open — overlay shows the error text.
  */
 export const RelayError: Story = {
 	beforeEach: () => {
@@ -62,7 +62,7 @@ export const RelayError: Story = {
 };
 
 /**
- * Relay registering — shows "Starting project..." status text.
+ * The project is still opening — shows "Starting project..." status text.
  */
 export const RelayRegistering: Story = {
 	beforeEach: () => {

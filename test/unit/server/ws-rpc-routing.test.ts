@@ -78,7 +78,9 @@ describe("routed RPC server", () => {
 	it.effect("rejects session creation without a project", () =>
 		Effect.gen(function* () {
 			const resolve = vi.fn(() =>
-				Effect.fail(new WsRpcError({ message: "unexpected relay resolution" })),
+				Effect.fail(
+					new WsRpcError({ message: "unexpected project resolution" }),
+				),
 			);
 			const createSession = yield* WsRpcGroup.accessHandler(
 				"CreateSession",
@@ -92,7 +94,7 @@ describe("routed RPC server", () => {
 			);
 			const malformed = {
 				_tag: "CreateSession" as const,
-				originId: "relay-client",
+				originId: "browser-client",
 			};
 			const result = yield* Effect.result(
 				// @ts-expect-error CreateSession requires an explicit projectSlug.
@@ -126,7 +128,7 @@ describe("routed RPC server", () => {
 			expect(
 				yield* client.ViewSession({
 					sessionId: "session-a",
-					originId: "relay-client",
+					originId: "browser-client",
 				}),
 			).toEqual({ ok: true });
 			expect(resolve).toHaveBeenCalledWith("project-a");

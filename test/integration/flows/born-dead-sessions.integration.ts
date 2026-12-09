@@ -28,7 +28,7 @@ interface EventRow {
 	data: string;
 }
 
-describe("born-dead sessions through the relay", () => {
+describe("born-dead sessions through the daemon", () => {
 	let harness: DaemonProject | undefined;
 	let db: Database.Database | undefined;
 	const evidence: Record<string, unknown> = {};

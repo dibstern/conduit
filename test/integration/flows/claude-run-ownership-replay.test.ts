@@ -67,7 +67,7 @@ function ledger(harness: ReplayHarness) {
 
 // Failure modes: cleanup loses the accepted run, an early interruption leaves
 // its reservation busy, restart drains a paused queue, or slash interrupts twice.
-describe("Claude run ownership through the browser's in-process replay relay", () => {
+describe("Claude run ownership through an in-process replay daemon", () => {
 	let harness: ReplayHarness | undefined;
 	const cases: {
 		case: string;

@@ -30,7 +30,7 @@ const isClaudeModel = (model: unknown): boolean =>
 
 test.use({ harnessOptions: { opencodeRecording: "chat-simple" } });
 
-/** A project whose relay default is a Claude-harness model, as the reporter's
+/** A project whose default is a Claude-harness model, as the reporter's
  *  was, opened on a new-session draft. `prepare` runs
  *  before the page loads. Returns the composer's model picker. */
 async function openDraft(

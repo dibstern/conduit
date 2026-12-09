@@ -325,7 +325,7 @@ test("adds with the keyboard alone and cancels without creating a folder", async
 	);
 	expect(existsSync(join(created, ".git"))).toBe(true);
 	await page.reload();
-	// The new project's relay needs a few seconds; keys sent while the page
+	// The new project's services need a few seconds; keys sent while the page
 	// is still reconnecting are lost.
 	await page
 		.locator("#connect-overlay")

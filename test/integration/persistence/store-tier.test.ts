@@ -34,8 +34,9 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
-// Match the relay's daemonConfigContext path: these layers borrow the built
-// Context. They must not acquire the store layer inside either project scope.
+// Match how ProjectServices builds a project's persistence: these layers
+// borrow the daemon's built store Context. They must not acquire the store
+// layer inside either project scope.
 function projectLayer(
 	projectId: string,
 	store: Context.Context<PersistenceStoreContext>,

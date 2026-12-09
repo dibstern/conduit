@@ -300,7 +300,7 @@ describe("makeDaemonHttpRouterLive", () => {
 		}),
 	);
 	it.effect(
-		"serves daemon project list from Effect-owned registry and relay snapshots",
+		"serves daemon project list from Effect-owned registry and project status snapshots",
 		() =>
 			Effect.gen(function* () {
 				const staticDir = yield* makeStaticDir;
@@ -328,7 +328,7 @@ describe("makeDaemonHttpRouterLive", () => {
 									title: "Broken",
 									lastUsed: 100,
 								},
-								error: "relay failed",
+								error: "startup failed",
 							},
 						],
 					],
@@ -386,7 +386,7 @@ describe("makeDaemonHttpRouterLive", () => {
 							path: "/work/broken",
 							title: "Broken",
 							status: "error",
-							error: "relay failed",
+							error: "startup failed",
 							sessions: 5,
 							clients: 0,
 							isProcessing: false,

@@ -364,7 +364,7 @@ describe("Integration: Terminal (PTY)", () => {
 		expect(local).toBeDefined();
 		if (!local) throw new Error("Missing local terminal");
 		try {
-			// The PTY host survives detaching the relay proxy. Reproduce a provider
+			// The PTY host survives detaching its upstream proxies. Reproduce a provider
 			// discovery racing restoration by installing the colliding cache row.
 			manager.detachAll();
 			const collision = {
@@ -396,7 +396,7 @@ describe("Integration: Terminal (PTY)", () => {
 		}
 	}, 20_000);
 
-	it("does not attach after relay stop while provider acquisition is pending", async () => {
+	it("does not attach after daemon stop while provider acquisition is pending", async () => {
 		const isolated = await createDaemonProject();
 		await connect(isolated);
 		const { manager, instances } = await projectServices(isolated);
@@ -446,8 +446,8 @@ describe("Integration: Terminal (PTY)", () => {
 	}, 20_000);
 
 	it("reconciles a PTY another client opens while no tab views the project", async () => {
-		// Lane 16q: the project's own SSE consumer, not a relay, tells its
-		// terminals; no browser has connected to this project.
+		// Lane 16q: the project's own SSE consumer tells its terminals; no
+		// browser has connected to this project.
 		const isolated = await createDaemonProject();
 		try {
 			const { manager } = await projectServices(isolated);
@@ -474,7 +474,7 @@ describe("Integration: Terminal (PTY)", () => {
 		const cached = await createExternalPty(harness);
 		manager.registerSession(cached.id, undefined, "opencode", cached);
 		// Model the stopped-instance acquisition boundary while retaining SSE
-		// delivery, so a queued event from before stop still reaches the relay.
+		// delivery, so a queued event from before stop still reaches the project's services.
 		const lease = vi
 			.spyOn(instances, "useIfRunning")
 			.mockReturnValue(Effect.succeed(Option.none()));
@@ -588,7 +588,7 @@ describe("Integration: Terminal (PTY)", () => {
 		await client.close();
 	}, 10_000);
 
-	it("PtyInput after close fails and the relay stays responsive", async () => {
+	it("PtyInput after close fails and the daemon stays responsive", async () => {
 		const client = await connect(harness);
 
 		await client.createPty();

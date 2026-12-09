@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe("daemon project shell env lifecycle", () => {
-	it("prewarms registered projects without relays, resolves additions, preserves config and removes caches", async () => {
+	it("prewarms registered projects without opening their services, resolves additions, preserves config and removes caches", async () => {
 		home = mkdtempSync(join(tmpdir(), "conduit-env-lifecycle-"));
 		configDir = mkdtempSync("/tmp/project-env-config-");
 		const project = join(home, "project");

@@ -9,7 +9,7 @@
  *   against the down selection, breaking creation/forks and catalog reads.
  * - GetModels' OpenCode presence read and SwitchModel's cross-harness fallback
  *   can depend on the down selection instead of managed.
- * - Drafts can retain the relay's home account, persist a temporary fallback,
+ * - Drafts can retain the project's home account, persist a temporary fallback,
  *   or remain on managed after the selected server returns.
  * - A non-home draft can display one account but create/send on another.
  * - OpenCode title generation can succeed only through the live managed
@@ -183,7 +183,7 @@ test("OpenCode selection survives an outage while drafts fall back and recover",
 	};
 	try {
 		evidence["beforeOutage"] = await openDraft(selected);
-		// Prove the relay creates and sends on the selected concrete server.
+		// Prove the daemon creates and sends on the selected concrete server.
 		await new AppPage(page).sendMessage("selected server draft");
 		await expect(page).toHaveURL(/\/s\/[^/?]+/);
 		evidence["selectedDraftRequest"] = await expectPromptOnServer(

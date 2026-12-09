@@ -128,7 +128,7 @@ test.describe("Turn working clock", () => {
 		);
 	});
 
-	test("the settled working time reads the same after a relay restart", async ({
+	test("the settled working time reads the same after a daemon restart", async ({
 		page,
 		appUrl,
 		harness,

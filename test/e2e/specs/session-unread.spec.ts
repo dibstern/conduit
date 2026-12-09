@@ -3,7 +3,7 @@
 // click, a wheel scroll, a keypress, focus moved into the view, or a pointer
 // resting over the transcript. Watching, window focus, a passing pointer, a
 // hidden page, an off-screen view and a scrolled-up transcript do not clear
-// it. Reload, reconnect and a relay restart keep the dot; a sub-agent never
+// it. Reload, reconnect and a daemon restart keep the dot; a sub-agent never
 // gets one. A report that lands late marks only the turn end it was made for;
 // one lost to a dropped connection is sent on reconnect if the dot is still
 // there.
@@ -16,7 +16,7 @@
 // Each step records dot state plus the row's last_turn_end_version and
 // seen_version into a report. The raw report is attached to the run; the
 // golden holds a normalised copy, because stream versions depend on how many
-// text deltas the relay coalesced and so vary from run to run.
+// text deltas the server coalesced and so vary from run to run.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -267,7 +267,7 @@ async function attachSendState(
 
 // Claude turns go through the composer and the trace replayer. OpenCode turns
 // are released straight from the mock's recording: in the persistence lane
-// the relay routes a composer send for the initial session to Claude (its row
+// the daemon routes a composer send for the initial session to Claude (its row
 // is recorded with provider "claude"), so the prompt never reaches the mock.
 async function endTurn(
 	provider: Provider,
@@ -328,7 +328,7 @@ async function dotLifecycle(
 		await screenshotRow(windows.A, sessionId, `${provider}-seen.png`);
 	});
 
-	await test.step("a relay restart keeps a new dot", async () => {
+	await test.step("a daemon restart keeps a new dot", async () => {
 		await endTurn(provider, windows, harness, sessionId, "Second turn");
 		await expectDot(windows, sessionId, true);
 		await harness.restart();
@@ -337,7 +337,7 @@ async function dotLifecycle(
 				timeout: 30_000,
 			});
 		await expectDot(windows, sessionId, true);
-		await report.record("relay restart", windows, sessionId);
+		await report.record("daemon restart", windows, sessionId);
 	});
 
 	await test.step("a keyboard pick in A clears it in both", async () => {
@@ -694,7 +694,7 @@ async function markUnreadHolds(
 	const ctx = await openInteraction(provider, fixtures);
 	const { A, B } = ctx.windows;
 	// Somewhere to switch away to, made the way the provider's sessions are.
-	// The relay opens OpenCode's event stream only once OpenCode is used, so
+	// The daemon opens OpenCode's event stream only once OpenCode is used, so
 	// events streamed in a Claude run would reach nobody (conduit-test-e0np).
 	let otherSession = "ses_e2e_other";
 	if (provider === "claude")

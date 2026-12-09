@@ -290,7 +290,7 @@ describe("instance status broadcast", () => {
 		expect(instance.id).toBe("opencode");
 	});
 
-	it("status_changed listener is wired (does not throw without relays)", async () => {
+	it("status_changed listener is wired (does not throw with no project open)", async () => {
 		daemon = await startForegroundDaemon({
 			...daemonOpts(tmpDir),
 			opencodeUrl: "http://localhost:4096",

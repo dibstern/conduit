@@ -1,4 +1,4 @@
-// Failure modes: subscribing starts cold relays; rows acquire another project's
+// Failure modes: subscribing opens cold projects; rows acquire another project's
 // decoration; per-project cursors reorder updates; child changes miss their root;
 // resume loses deletions or trusts another membership/store; project changes
 // miss a rebase or turn retained history into deletion; blocked imports leak rows;

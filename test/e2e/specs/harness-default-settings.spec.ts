@@ -337,7 +337,7 @@ test("RPC rejects the other harness and unoffered choices without writing", asyn
 	expect(after).toBe(before);
 });
 
-test("defaults follow RPC writes across relays", async ({
+test("defaults follow RPC writes across projects", async ({
 	page,
 	harness,
 }, testInfo) => {
@@ -375,7 +375,7 @@ test("defaults follow RPC writes across relays", async ({
 			)?.dataset["value"] === "claude/opus",
 	);
 	const published = latestDefaults(other);
-	await artifact(testInfo, "5-relay-fanout", page, harness, {
+	await artifact(testInfo, "5-project-fanout", page, harness, {
 		otherProject: savedSlug,
 		published,
 	});

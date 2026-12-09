@@ -203,7 +203,7 @@ describe("Shared OpenCode stream reconnect", () => {
 				onInstanceStopped,
 			},
 		});
-		// The wiring lives as long as the project, as a relay's does.
+		// The wiring lives as long as the project's scope.
 		await project.runPromise(
 			wireSSEConsumerEffect(deps, stream).pipe(
 				Effect.provideService(Scope.Scope, project.scope),
@@ -479,7 +479,7 @@ describe("Shared OpenCode stream reconnect", () => {
 			}
 		});
 
-		// A new SSEStream after explicit stop is also a reconnect for these relays.
+		// A new SSEStream after explicit stop is also a reconnect for these projects.
 		await runtime.runPromise(
 			Effect.flatMap(OpenCodeInstancesTag, (instances) =>
 				instances.stop("opencode"),

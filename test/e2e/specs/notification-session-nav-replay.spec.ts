@@ -1,8 +1,8 @@
 // Notification → Session Navigation (Replay E2E)
-// Real relay alert delivery and notification clicks over the typed RPC mock.
+// Real daemon alert delivery and notification clicks over the typed RPC mock.
 //
 // Proves the complete path:
-//   SSE event → relay event pipeline → alert on SubscribeAlerts →
+//   SSE event → server event pipeline → alert on SubscribeAlerts →
 //   frontend receives it → SW message → selection.open → ViewSession RPC.
 //
 // Uses the `chat-simple` recording with `injectSSEEvents()` to inject
@@ -308,7 +308,7 @@ test.describe("Notification → session navigation (replay)", () => {
 
 		// Inject a session.error for an unwatched session.
 		// session.error is translated by the event translator into a failed
-		// { type: "done", error, ... } relay message, which is notification-worthy.
+		// { type: "done", error, ... } message, which is notification-worthy.
 		// Since no browser client is viewing this session, the pipeline
 		// drops the message and publishes an alert instead.
 		const TARGET = await createSession(harness.appPort, "opencode");
@@ -584,7 +584,7 @@ test.describe("Notification → session navigation (replay)", () => {
 		const watchedId = watchedSession;
 
 		// The tab views the session through ViewSession (197cbb7c retired
-		// session_switched). Its success reply proves the relay registered the
+		// session_switched). Its success reply proves the server registered the
 		// viewer before the error arrives.
 		await expect
 			.poll(() => {

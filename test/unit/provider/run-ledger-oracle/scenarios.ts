@@ -1270,7 +1270,7 @@ export const scenarios: readonly OracleScenario[] = [
 	{
 		id: "F58-load-error",
 		title:
-			"[F58] a relay load error leaves Run now's B Queued with no transmission counted, tried again at each backoff and delivered once",
+			"[F58] a project load error leaves Run now's B Queued with no transmission counted, tried again at each backoff and delivered once",
 		provider: "claude",
 		run(d) {
 			const a = running(d);

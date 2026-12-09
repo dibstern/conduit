@@ -35,7 +35,7 @@ interface ReplayOptions {
 
 /** Fixtures provided to tests */
 interface ReplayFixtures {
-	/** The full URL to navigate to (relay base URL + project path) */
+	/** The full URL to navigate to (daemon base URL + project path) */
 	appUrl: string;
 	/** The mock OpenCode server (for assertions or mid-test inspection) */
 	mockServer: MockOpenCodeServer;
@@ -90,7 +90,7 @@ export const test = base.extend<ReplayFixtures & ReplayOptions>({
 		await use(harness.mock);
 	},
 
-	// Override Playwright's baseURL to point at the relay
+	// Override Playwright's baseURL to point at the daemon
 	baseURL: async ({ harness }, use) => {
 		await use(harness.appBaseUrl);
 	},
@@ -99,7 +99,7 @@ export const test = base.extend<ReplayFixtures & ReplayOptions>({
 export { expect } from "@playwright/test";
 
 /**
- * Navigate to the relay project URL and wait for the WebSocket to connect.
+ * Navigate to the daemon project URL and wait for the WebSocket to connect.
  * Convenience wrapper matching the old `app.goto(PROJECT_URL)` pattern.
  */
 export async function gotoApp(page: Page, appUrl: string): Promise<void> {

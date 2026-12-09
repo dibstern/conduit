@@ -1780,7 +1780,7 @@ for (const scenario of [
 						.poll(() => Date.now() / 1000, { timeout: 30_000 })
 						.toBeGreaterThan(at);
 					// A 60-second recurring sweep cannot satisfy the 30-second
-					// assertion below: this must be the pass at relay startup.
+					// assertion below: this must be the pass at daemon startup.
 					await harness.restart({ continuationSweepIntervalMs: 60_000 });
 					browser = await harness.connect(sessionId, undefined, projectSlug);
 					subscription = subscribe();
@@ -1959,7 +1959,7 @@ for (const scenario of ["auto", "restart", "no-reset", "off"] as const) {
 					browser.rpc.SetUsageLimitsSetting({ usageLimits }),
 				),
 			).toEqual({ usageLimits });
-		// The relay reads the setting and the account from daemon.json, which
+		// The daemon reads the setting and the account from daemon.json, which
 		// reaches disk 500 ms after the last settings or project RPC.
 		await expect
 			.poll(() => {

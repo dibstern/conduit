@@ -66,7 +66,7 @@ const BASE_TS = 1710000000000; // stable base timestamp
 const TS_STEP = 1000; // 1 second between events
 
 /**
- * Normalize a raw OpenCode message into the relay HistoryMessage shape
+ * Normalize a raw OpenCode message into the HistoryMessage shape
  * with stable IDs and timestamps.
  */
 function normalizeMessage(

@@ -72,8 +72,8 @@ describe("Integration: attachment delivery through the daemon", () => {
 					},
 				}),
 		};
-		// Exercise the production OpenCode SDK's HTTP serialization without a
-		// listener. This is the same fetch boundary used by relay tracing tests.
+		// Exercise the production OpenCode SDK's HTTP serialization at its fetch
+		// boundary, without a listener.
 		vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
 			const request =
 				input instanceof Request ? input : new Request(input, init);

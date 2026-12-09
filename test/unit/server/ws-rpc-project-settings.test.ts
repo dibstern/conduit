@@ -188,7 +188,7 @@ describe("SubscribeProjectSettings", () => {
 	);
 });
 
-// Failure case: a session-mode write must notify an open draft on this relay,
+// Failure case: a session-mode write must notify an open draft in this project,
 // and a later subscriber must read the persisted default rather than Local.
 describe("defaultSessionMode subscriptions", () => {
 	it.effect("publishes writes and includes the mode in later snapshots", () =>
@@ -215,8 +215,8 @@ describe("defaultSessionMode subscriptions", () => {
 	);
 });
 
-// ni8.15 / ni8.40: live project facts ride the same subscription. The relay
-// publishes them as they change; a tab that opens later still sees the latest.
+// ni8.15 / ni8.40: live project facts ride the same subscription. The project's
+// services publish them as they change; a tab that opens later still sees the latest.
 describe("SubscribeProjectSettings live facts", () => {
 	it.effect(
 		"the browser count and OpenCode upstream state reach open tabs and later snapshots",

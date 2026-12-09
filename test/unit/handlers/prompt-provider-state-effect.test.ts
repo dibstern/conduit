@@ -92,7 +92,7 @@ const establishClaudeSession = (sessionId: string) =>
 		for (const event of creation) yield* runner.projectEvent(event);
 	});
 
-// Mirror relay-stack production wiring: cev.3 makes ProviderRuntimeIngestion the
+// Mirror the project services' production wiring: cev.3 makes ProviderRuntimeIngestion the
 // mandatory Claude provider-output seam. Provider events pushed through the sink
 // are persisted and republished via this ingestion path, exactly as production
 // builds it from the daemon's always-present persistence DB.

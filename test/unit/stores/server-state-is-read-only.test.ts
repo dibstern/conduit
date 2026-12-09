@@ -52,7 +52,7 @@ describe("the server half of a store", () => {
 			// Bracket access, so the only error left is the ownership one: reading
 			// an index signature with a dot is its own error (TS4111), and it would
 			// keep this directive satisfied long after the readonly went missing.
-			// @ts-expect-error the relay's settings belong to the server
+			// @ts-expect-error the project's settings belong to the server
 			claudeSettingsState.overrides["autoCompactEnabled"] = false;
 		}
 

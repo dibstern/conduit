@@ -1,5 +1,5 @@
 // Tests session management operations: create, switch, rename, delete, and
-// manage sessions through the relay WebSocket interface.
+// manage sessions through the daemon's WebSocket RPC interface.
 
 import { Option, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

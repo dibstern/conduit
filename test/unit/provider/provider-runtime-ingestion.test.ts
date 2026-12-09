@@ -550,13 +550,13 @@ describe("ProviderRuntimeIngestion", () => {
 			expectedBrowserCalls: 1,
 		},
 		{
-			name: "publishes only to the bus when relay publishing is disabled",
+			name: "publishes only to the bus when browser publishing is disabled",
 			options: { publishToBrowser: false },
 			expectedBusCalls: 1,
 			expectedBrowserCalls: 0,
 		},
 		{
-			name: "publishes only to the relay when bus publishing is disabled",
+			name: "publishes only to the browser when bus publishing is disabled",
 			options: { publishToBus: false },
 			expectedBusCalls: 0,
 			expectedBrowserCalls: 1,

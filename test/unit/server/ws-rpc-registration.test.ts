@@ -27,7 +27,7 @@ describe("RPC registration", () => {
 		Effect.gen(function* () {
 			const handlers = yield* DaemonWsRpcHandlersTag;
 			const nonRpcHook = vi.fn(() => Effect.void);
-			const resolve = vi.fn(() => Effect.die("Unexpected relay resolution"));
+			const resolve = vi.fn(() => Effect.die("Unexpected project resolution"));
 			const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 				Effect.provide(
 					Server.makeRoutedWsRpcServerLayer(resolve, {

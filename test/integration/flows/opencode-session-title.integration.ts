@@ -43,7 +43,7 @@ describe("Integration: OpenCode session titles", () => {
 	let inference:
 		| Awaited<ReturnType<typeof startControlledOpenCodeInference>>
 		| undefined;
-	// Each test installs its own title model behind the relay's stub.
+	// Each test installs its own title model behind the daemon's stub.
 	let titleQuery: ClaudeOneShotQueryFactory = () => titleReply("Unused");
 	const titleCalls = vi.fn();
 

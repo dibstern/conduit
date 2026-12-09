@@ -465,7 +465,7 @@ describe("82tn.14: removing a project tears down exactly its work", () => {
 						askCards: { tabA: [], tabA2: [], tabB: [] },
 						sidebarRows: { tabA: [], tabA2: [], tabB: [] },
 					});
-					// The aborted OpenCode Run ends by its deadlines or at a re-add, as no relay reads its
+					// The aborted OpenCode Run ends by its deadlines or at a re-add, as no open project reads its
 					// evidence (CONTRACT.md 6754-6758); every other Run of A has ended.
 					expect(
 						(now["A"]?.["runs"] as { sessionId: string }[]).filter(

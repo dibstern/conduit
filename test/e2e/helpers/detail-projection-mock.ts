@@ -252,7 +252,7 @@ function assistant(
 	);
 }
 
-/** Fold recorded relay content into the whole-row detail envelopes the UI now consumes. */
+/** Fold recorded legacy relay messages into the whole-row detail envelopes the UI now consumes. */
 export function projectLegacyRelayMessage(
 	page: Page,
 	event: MockMessage,

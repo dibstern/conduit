@@ -286,7 +286,7 @@ describe("a Claude session forks into another project", () => {
 			mkdirSync(directory, { recursive: true });
 			await fixture.requestRpc({ _tag: "SaveProject", folders: [directory] });
 		}
-		// The relay is live when the project goes away.
+		// The project is open when it goes away.
 		await fixture.connect(undefined, undefined, "project-c");
 		await fixture.requestRpc({ _tag: "RemoveProject", slug: "project-c" });
 		await fixture.connect(undefined, undefined, "project-d");

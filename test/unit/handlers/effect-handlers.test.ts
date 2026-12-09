@@ -3243,7 +3243,7 @@ describe("handleMessage", () => {
 					Layer.succeed(ConfigTag)(config),
 					PendingInteractionServiceLive,
 					// Production always supplies ProviderRuntimeIngestion for Claude output
-					// (relay-stack builds it from the daemon's always-present persistence
+					// (the project ingestion layer builds it from the daemon's always-present persistence
 					// DB). cev.3 makes the seam mandatory, so the Claude event sink needs
 					// it present to avoid the failing guard sink.
 					Layer.succeed(ProviderRuntimeIngestionTag)({

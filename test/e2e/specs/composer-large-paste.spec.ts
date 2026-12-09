@@ -8,7 +8,7 @@
 // the textarea scrolls its own text, with height pinned to the cap without
 // measuring. This asserts that mechanism (a timing assertion would flake).
 //
-// Uses WS + RPC mocks — no real relay needed.
+// Uses WS + RPC mocks — no real daemon needed.
 
 import { expect, test } from "@playwright/test";
 import { initMessages } from "../fixtures/mockup-state.js";

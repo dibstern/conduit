@@ -1,6 +1,6 @@
 // iOS fires `pagehide` every time the standalone PWA is backgrounded, not just
 // on unload. These tests pin down what the app must survive across a
-// background → foreground cycle: it must keep handling relay messages, and it
+// background → foreground cycle: it must keep handling server messages, and it
 // must not throw away text the user has typed.
 
 import type { Page } from "@playwright/test";
@@ -82,7 +82,7 @@ test.describe("PWA background/resume", () => {
 		).toHaveAttribute("data-testid", "banner-action");
 	});
 
-	test("keeps handling relay messages after a background/foreground cycle", async ({
+	test("keeps handling server messages after a background/foreground cycle", async ({
 		page,
 		appUrl,
 	}) => {
@@ -96,7 +96,7 @@ test.describe("PWA background/resume", () => {
 			.locator("#connect-overlay")
 			.waitFor({ state: "hidden", timeout: 15_000 });
 
-		// Baseline: the client-count badge tracks relay messages.
+		// Baseline: the client-count badge tracks server messages.
 		const badge = page.locator("#client-count-badge");
 		ws.sendMessage({ type: "client_count", count: 3 });
 		await expect(badge).toHaveText("3", { timeout: 5_000 });
@@ -105,7 +105,7 @@ test.describe("PWA background/resume", () => {
 		await foreground(page);
 
 		// The user's symptom: after coming back the app is mute, so nothing the
-		// relay says lands and the only way out is a reload.
+		// server says lands and the only way out is a reload.
 		ws.sendMessage({ type: "client_count", count: 7 });
 		await expect(badge).toHaveText("7", { timeout: 5_000 });
 	});

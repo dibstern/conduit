@@ -1,7 +1,7 @@
 // Option-clicking the effort badge opens the model picker, whose Effort row
 // lists the model's levels.
 //
-// Uses WS mock — no real OpenCode or relay needed.
+// Uses WS mock — no real OpenCode or daemon needed.
 // Frontend served by Vite preview, WebSocket intercepted by page.routeWebSocket().
 
 import { expect, test } from "@playwright/test";

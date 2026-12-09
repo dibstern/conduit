@@ -5,7 +5,7 @@
 // overflowed and painted on top of the approvals pill and the send button —
 // looking like a stray toast pinned over the bottom-right of the input area.
 //
-// Uses WS + RPC mocks — no real relay needed.
+// Uses WS + RPC mocks — no real daemon needed.
 
 import { expect, test } from "@playwright/test";
 import {

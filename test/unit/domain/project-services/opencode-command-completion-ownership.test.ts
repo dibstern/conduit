@@ -848,7 +848,7 @@ for (const duplicate of [false, true]) {
 	);
 }
 
-// Idle clears the relay timer; the executor must resolve missing intake safely.
+// Idle clears the processing timer; the executor must resolve missing intake safely.
 for (const confirmedStop of [false, true]) {
 	it.effect(
 		`a missed OpenCode intake after idle clears the processing timer waits with no clock (2.1 row 202) until a confirmed stop (confirmed stop=${confirmedStop})`,

@@ -2,7 +2,7 @@
 //
 // The SDK is the source of truth for a session's permission mode, so a
 // translator-reported change has to reach all three places conduit keeps one:
-// the durable event log, the relay's in-memory override (which the *next*
+// the durable event log, the project's in-memory override (which the *next*
 // turn reads), and the connected clients' picker.
 
 import { Effect } from "effect";

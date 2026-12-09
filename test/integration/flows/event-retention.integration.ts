@@ -104,7 +104,7 @@ const drainCopy = (filename: string, owner = projectId) =>
 		),
 	);
 
-describe("EventRetention through the relay", () => {
+describe("EventRetention through the daemon", () => {
 	let harness: DaemonProject;
 	let db: Database.Database;
 	let directory: string;

@@ -6,7 +6,7 @@
 import { defineConfig } from "@playwright/test";
 
 // Auto-settle waits for the PortWatcher's first scan and hold (CONTRACT.md 8.7). Specs sweep
-// within seconds of starting a relay, so the hold is zero here: readiness is the first scan.
+// within seconds of starting a daemon, so the hold is zero here: readiness is the first scan.
 process.env["CONDUIT_PORT_WATCH_HOLD_MS"] ??= "0";
 // The daemon adds a signed-in host Codex as an account and discovers it; a
 // missing binary keeps the host's Codex out of replay runs.
@@ -54,7 +54,7 @@ export default defineConfig({
 	// The retry only labels a failure flaky with a trace; CI still fails on it.
 	retries: 1,
 	failOnFlakyTests: !!process.env["CI"],
-	// Each worker runs Chromium, an in-process relay and real child processes
+	// Each worker runs Chromium, an in-process daemon and real child processes
 	// (PTY hosts, shells). One worker per core saturates the machine and pushes
 	// every test toward its timeouts. Terminals no longer fail on a slow PTY
 	// host start alone: the server waits while the host is alive, up to a 15 s
@@ -82,7 +82,7 @@ export default defineConfig({
 	},
 
 	use: {
-		// No baseURL — each test gets a dynamic relay URL via the replay fixture.
+		// No baseURL — each test gets a dynamic daemon URL via the replay fixture.
 		// Tests use `appUrl` fixture or `page.goto(harness.appBaseUrl + path)`.
 		trace: "on-first-retry",
 		screenshot: "only-on-failure",
@@ -99,6 +99,6 @@ export default defineConfig({
 		},
 	],
 
-	// No webServer — the relay serves the built frontend directly.
+	// No webServer — the daemon serves the built frontend directly.
 	// Ensure `pnpm build:frontend` has been run before executing these tests.
 });

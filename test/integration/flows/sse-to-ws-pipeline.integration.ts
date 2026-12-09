@@ -1,4 +1,4 @@
-// Verifies that SSE events from OpenCode flow through the relay and arrive at
+// Verifies that SSE events from OpenCode flow through the daemon and arrive at
 // RPC clients. Sends prompts and observes the full event pipeline:
 // SSE -> persisted projections -> SubscribeSessionDetail and SubscribeShell.
 
@@ -162,7 +162,7 @@ describe("Integration: SSE to RPC Pipeline", () => {
 		expect(done.status).toBe("idle");
 		expect(done.attention).not.toBe("error");
 
-		// Verify no relay-level errors occurred during the pipeline
+		// Verify no daemon-side errors occurred during the pipeline
 		// (filter out SSE-sourced session.error events from previous tests)
 		const db = new Database(harness.eventsDbPath, { readonly: true });
 		try {

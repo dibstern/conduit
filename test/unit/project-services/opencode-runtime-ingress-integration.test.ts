@@ -1,4 +1,4 @@
-// Verifies that SSE events flow through both the Effect relay pipeline and the
+// Verifies that SSE events flow through both the Effect SSE wiring and the
 // Effect OpenCode runtime ingress wiring.
 
 import { Cause, Effect, Layer } from "effect";
@@ -74,7 +74,7 @@ async function runSSEEvent(
 }
 
 describe("OpenCode Runtime Ingress Integration (Effect SSE wiring)", () => {
-	it("calls runtime ingress before relay translation and still routes translated messages", async () => {
+	it("calls runtime ingress before SSE translation and still routes translated messages", async () => {
 		const order: string[] = [];
 		const runtimeIngress = createRuntimeIngress(
 			vi.fn(() =>
@@ -117,7 +117,7 @@ describe("OpenCode Runtime Ingress Integration (Effect SSE wiring)", () => {
 		expect(order).toEqual(["ingress-effect", "translator"]);
 	});
 
-	it("calls runtime ingress even when relay translation skips the event", async () => {
+	it("calls runtime ingress even when SSE translation skips the event", async () => {
 		const runtimeIngress = createRuntimeIngress();
 		const deps = createEffectDeps({
 			opencodeRuntimeIngress: runtimeIngress,
@@ -143,7 +143,7 @@ describe("OpenCode Runtime Ingress Integration (Effect SSE wiring)", () => {
 		);
 	});
 
-	it("calls runtime ingress on permission.asked before the relay early return", async () => {
+	it("calls runtime ingress on permission.asked before the SSE handler's early return", async () => {
 		const runtimeIngress = createRuntimeIngress();
 		const deps = createEffectDeps({
 			opencodeRuntimeIngress: runtimeIngress,
@@ -166,7 +166,7 @@ describe("OpenCode Runtime Ingress Integration (Effect SSE wiring)", () => {
 		expect(deps.translator.translate).not.toHaveBeenCalled();
 	});
 
-	it("continues relay handling when runtime ingress reports an internal persistence error", async () => {
+	it("continues SSE handling when runtime ingress reports an internal persistence error", async () => {
 		const runtimeIngress = createRuntimeIngress(
 			vi.fn(() =>
 				Effect.succeed({
@@ -244,7 +244,7 @@ describe("OpenCode Runtime Ingress Integration (Effect SSE wiring)", () => {
 		expect(deps.translator.translate).not.toHaveBeenCalled();
 	});
 
-	it("continues relay handling when runtime ingress is absent", async () => {
+	it("continues SSE handling when runtime ingress is absent", async () => {
 		const translated: BrowserMessage = {
 			type: "delta",
 			sessionId: "s1",

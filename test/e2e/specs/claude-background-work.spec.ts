@@ -142,7 +142,7 @@ processTest.describe("Claude background work", () => {
 					.getByTestId("background-tasks-panel")
 					.getByTestId("background-task-age");
 				await tasksButton.click();
-				// Ages count from when the relay first saw the task, so a reload
+				// Ages count from when the server first saw the task, so a reload
 				// must not restart them.
 				const seconds = async () =>
 					Number.parseInt((await age.textContent()) ?? "", 10);

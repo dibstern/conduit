@@ -1,6 +1,6 @@
 // Tests the core chat flow: send message, receive response, markdown
 // rendering, and code blocks.
-// Uses real relay backed by MockOpenCodeServer replaying recorded HTTP
+// Uses a real daemon backed by MockOpenCodeServer replaying recorded HTTP
 // interactions — no real OpenCode needed.
 
 import type { Page } from "@playwright/test";

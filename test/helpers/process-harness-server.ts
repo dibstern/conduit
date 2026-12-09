@@ -598,7 +598,7 @@ async function main(): Promise<void> {
 								() => Effect.sync(() => record({ kind: "timeout", sessionId })),
 							);
 						}
-						// Inject transient state at the real relay context. Durable picks
+						// Inject transient state in the real project services. Durable picks
 						// would otherwise hide replacement with startup restoration.
 						if (fixture.seedSession === sessionId && !seeded.has(sessionId)) {
 							seeded.add(sessionId);
@@ -711,8 +711,9 @@ async function main(): Promise<void> {
 						const gate = join(root, `workspace-launch-${request.sessionId}`);
 						if (existsSync(gate) && !heldLaunches.has(gate)) {
 							heldLaunches.add(gate);
-							// Keep a caller alive beyond relay disposal to prove a removed
-							// generation's held permit cannot block its replacement.
+							// Keep a caller alive beyond closing the project's services to
+							// prove a removed generation's held permit cannot block its
+							// replacement.
 							const hold = workspace.value.withLaunch(
 								request.sessionId,
 								Effect.gen(function* () {
@@ -777,7 +778,7 @@ async function main(): Promise<void> {
 						firstEngine ??= caller;
 						if (!engines.has(caller)) engines.set(caller, engines.size + 1);
 						// No caller-provided folders: the retained engine must find the
-						// session's current project itself, even after another relay changes.
+						// session's current project itself, even after another project changes.
 						const call = yield* resolveCall.call(firstEngine, {
 							sessionId: request.sessionId,
 							...(request.account ? { account: request.account } : {}),
@@ -1536,7 +1537,7 @@ async function main(): Promise<void> {
 		claudeConfigDir: process.env["CLAUDE_CONFIG_DIR"] ?? join(root, "claude"),
 		staticDir: dist ? join(dist, "frontend") : join(root, "static"),
 		smartDefault: false,
-		// An unreachable unmanaged placeholder also keeps the relay's legacy
+		// An unreachable unmanaged placeholder also keeps the project's
 		// OpenCode pollers away from a developer's localhost:4096 instance.
 		opencodeUrl:
 			process.env["CONDUIT_TEST_OPENCODE_URL"] ?? "http://127.0.0.1:0",

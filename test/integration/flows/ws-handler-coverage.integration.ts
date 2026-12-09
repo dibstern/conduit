@@ -1,4 +1,4 @@
-// Verifies that browser RPC requests reach their relay handlers.
+// Verifies that browser RPC requests reach their handlers through /rpc.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {

@@ -798,7 +798,7 @@ describe("legacy history added after daemon startup", () => {
 		}
 	}, 60_000);
 
-	it("imports two legacy projects before either relay opens and preserves both on restart", async () => {
+	it("imports two legacy projects before either project opens and preserves both on restart", async () => {
 		const root = realpathSync(
 			mkdtempSync(join(tmpdir(), "conduit-two-imports-")),
 		);
@@ -842,7 +842,7 @@ describe("legacy history added after daemon startup", () => {
 						reply: "Legacy reply",
 					},
 				});
-				// Save both projects before any history read can start a relay and recover cursors.
+				// Save both projects before any history read can open a project and recover cursors.
 				const saved = await browserCall(port, (client) =>
 					client.SaveProject({ folders: [folder] }),
 				);
@@ -916,7 +916,7 @@ describe("legacy history added after daemon startup", () => {
 			expect.soft(stages["afterRestart"]).toEqual(stages["beforeRestart"]);
 		} finally {
 			await daemon?.stop();
-			evidence["twoProjectsBeforeRelay"] = stages;
+			evidence["twoProjectsBeforeOpen"] = stages;
 			writeImportArtifact("test-results/82tn28-runtime-import.json", evidence);
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -1012,7 +1012,7 @@ describe("legacy history added after daemon startup", () => {
 							const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 								Effect.provide(
 									makeRoutedWsRpcServerLayer(
-										() => Effect.die("Unexpected relay routing"),
+										() => Effect.die("Unexpected project routing"),
 										handlers,
 									),
 								),

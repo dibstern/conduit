@@ -1,6 +1,6 @@
 // A Side Thread started while its parent is mid-turn forks at the parent's
 // last completed turn: no dangling tool call, no turn that never ends, and the
-// parent's turn keeps running. Real relay and event store; Claude SDK turns
+// parent's turn keeps running. Real daemon and event store; Claude SDK turns
 // replay committed traces, OpenCode REST/SSE replays a real capture.
 
 import { DatabaseSync } from "node:sqlite";

@@ -1,7 +1,7 @@
 // OpenCode can't steer (conduit-test-jyr9.11; see
 // docs/plans/2026-10-05-steer-and-queue/opencode-v2.md): its adapter declares
 // no `steering`, so a busy OpenCode session offers only Queue, and the server
-// refuses a steer with `no_steering`. Real relay and event store; OpenCode
+// refuses a steer with `no_steering`. Real daemon and event store; OpenCode
 // REST/SSE replays a real capture that holds the turn in a running bash call.
 
 import { randomUUID } from "node:crypto";
