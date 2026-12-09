@@ -355,6 +355,10 @@ describe("Cursor recovery through the built daemon and detached runner", () => {
 						aborted: false,
 						sinkId,
 						input: {
+							facts: {
+								_tag: "Cursor",
+								model: { _tag: "Resolved", params: [] },
+							},
 							...(JSON.parse(command.payload_json) as SessionTurn),
 							runId: command.run_id,
 						},

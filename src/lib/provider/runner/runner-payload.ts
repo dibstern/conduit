@@ -7,9 +7,9 @@ import type {
 	TurnResult,
 } from "../types.js";
 import type {
+	PreparedSessionTurn,
 	SessionCommand,
 	SessionFailure,
-	SessionTurn,
 } from "./session-runner.js";
 
 export type PayloadFailure = SessionFailure;
@@ -27,7 +27,7 @@ export interface RunnerPayload {
 	hasActiveTurnsEffect?(sessionId: string): Effect.Effect<boolean>;
 	/** A concurrent send is a steer, passed through without host serialization. */
 	sendTurn(
-		input: SessionTurn,
+		input: PreparedSessionTurn,
 		sink: EventSink,
 		signal: AbortSignal,
 	): Effect.Effect<TurnResult, PayloadFailure>;

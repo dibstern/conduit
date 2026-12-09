@@ -289,6 +289,7 @@ describe("runner host at-most-once delivery through Claude's process seam", () =
 								sinkId: `${command.command_id}:${command.attempt_count}`,
 								aborted: false,
 								input: {
+									facts: { _tag: "Claude" },
 									...(JSON.parse(command.payload_json) as SessionTurn),
 									runId: command.run_id,
 									commandAttempt: command.attempt_count,

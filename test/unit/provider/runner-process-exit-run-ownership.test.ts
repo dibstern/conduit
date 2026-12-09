@@ -436,6 +436,7 @@ it("preserves an unaccepted reservation when idle exit retries on a replacement"
 					sinkId: "retry-sink",
 					aborted: false,
 					input: {
+						facts: { _tag: "Claude" },
 						...input,
 						inputId: "retry-input",
 						runId: "retry-run",
@@ -1095,6 +1096,7 @@ effectIt.effect(
 						aborted: false,
 						input: yield* reserveTestRun(
 							{
+								facts: { _tag: "Claude" as const },
 								...input,
 								account: accountB,
 								configDir: accountB.folder,

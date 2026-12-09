@@ -89,7 +89,6 @@ import type {
 	SessionRunner,
 	SessionTurn,
 } from "./session-runner.js";
-import type { TurnFacts } from "./turn-facts.js";
 
 const log = createLogger("runner-provider-instance");
 
@@ -122,8 +121,8 @@ export const assertSessionRunnerAvailable = (
 
 type PreparedTurnFields = Omit<
 	Extract<SessionCommand, { type: "send-turn" }>,
-	"type" | "sinkId" | "aborted" | "input"
-> & { readonly input: SessionTurn & { readonly facts: TurnFacts } };
+	"type" | "sinkId" | "aborted"
+>;
 
 /** A send-turn's prepared fields; only launchRunnerTurn builds one. */
 export type PreparedTurn = PreparedTurnFields & Brand.Brand<"PreparedTurn">;

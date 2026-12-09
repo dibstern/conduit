@@ -450,6 +450,7 @@ export const replayStoredSend = (options: {
 										: {}),
 									instanceId,
 									...planned,
+									facts: { _tag: "Claude" },
 								},
 							})
 							.pipe(

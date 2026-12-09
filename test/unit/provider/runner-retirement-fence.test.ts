@@ -2276,7 +2276,7 @@ it.effect(
 							type: "send-turn",
 							sinkId: "steer-sink",
 							aborted: false,
-							input,
+							input: { ...input, facts: { _tag: "Claude" } },
 						})
 						.pipe(Effect.result),
 				);
@@ -2990,7 +2990,13 @@ it.effect(
 									{
 										type: "send-turn",
 										sinkId: f.sinkId,
-										input: reserved,
+										input: {
+											...reserved,
+											facts: {
+												_tag: "Cursor",
+												model: { _tag: "Resolved", params: [] },
+											},
+										},
 										aborted: false,
 									},
 									send,
@@ -4054,6 +4060,7 @@ it.effect(
 					sinkId: "cold",
 					aborted: false,
 					input: {
+						facts: { _tag: "Claude" },
 						...f.input,
 						account: accountsStateFromInstances(
 							[{ id: "account", driver: "claude", name: "Account" }],
@@ -4095,6 +4102,7 @@ it.effect("releases retained sinks and account demand on normal exit", () =>
 				sinkId: "cold",
 				aborted: false,
 				input: {
+					facts: { _tag: "Claude" },
 					...f.input,
 					account: accountsStateFromInstances(
 						[{ id: "account", driver: "claude", name: "Account" }],
@@ -5211,6 +5219,7 @@ for (const survived of [false, true])
 							sinkId: "original-sink",
 							aborted: false,
 							input: {
+								facts: { _tag: "Claude" },
 								...f.input,
 								inputId: "original-input",
 								prompt: "Keep using the original",
@@ -5492,6 +5501,7 @@ it.effect(
 					sinkId: "new-sink",
 					aborted: false,
 					input: {
+						facts: { _tag: "Claude" },
 						...f.input,
 						inputId: "new-input",
 						prompt: "Replacement turn",
@@ -5592,6 +5602,7 @@ for (const interleaving of ["replacement", "retirement", "pending"] as const) {
 								sinkId: "old-sink",
 								aborted: false,
 								input: {
+									facts: { _tag: "Claude" },
 									...f.input,
 									inputId: "old-input",
 									prompt: "old",
@@ -5627,6 +5638,7 @@ for (const interleaving of ["replacement", "retirement", "pending"] as const) {
 									sinkId: "old-sink",
 									aborted: false,
 									input: {
+										facts: { _tag: "Claude" },
 										...f.input,
 										inputId: "new-input",
 										prompt: "new",
@@ -5649,6 +5661,7 @@ for (const interleaving of ["replacement", "retirement", "pending"] as const) {
 										sinkId: "old-sink",
 										aborted: false,
 										input: {
+											facts: { _tag: "Claude" },
 											...f.input,
 											inputId: "new-input",
 											prompt: "new",
@@ -5677,6 +5690,7 @@ for (const interleaving of ["replacement", "retirement", "pending"] as const) {
 							sinkId: "old-sink",
 							aborted: false,
 							input: {
+								facts: { _tag: "Claude" },
 								...f.input,
 								inputId: "new-input",
 								prompt: "new",

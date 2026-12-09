@@ -24,10 +24,10 @@ import type { ConduitToolCall } from "../runner/runner-protocol.js";
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
 import type {
+	PreparedSessionTurn,
 	SessionFailure,
 	SessionOutput,
 	SessionOutputReply,
-	SessionTurn,
 } from "../runner/session-runner.js";
 import { TurnFacts } from "../runner/turn-facts.js";
 import type { EventSink, TurnErrorCode, TurnResult } from "../types.js";
@@ -95,7 +95,7 @@ interface CursorSession {
 	onCancel?: (() => void) | undefined;
 	steer?:
 		| ((
-				input: SessionTurn,
+				input: PreparedSessionTurn,
 				sink: EventSink,
 				claim: () => boolean,
 		  ) => Effect.Effect<TurnResult, SessionFailure>)
@@ -213,7 +213,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 	}
 
 	sendTurn(
-		input: SessionTurn,
+		input: PreparedSessionTurn,
 		sink: EventSink,
 		signal: AbortSignal,
 	): Effect.Effect<TurnResult, SessionFailure> {
@@ -274,7 +274,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 	}
 
 	private runTurn(
-		input: SessionTurn,
+		input: PreparedSessionTurn,
 		sink: EventSink,
 		claim: () => boolean,
 		intake: Deferred.Deferred<TurnResult, SessionFailure>,
@@ -365,7 +365,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 			const steers = new Map<
 				string,
 				{
-					input: SessionTurn;
+					input: PreparedSessionTurn;
 					sink: EventSink;
 					sinkId: string;
 					shellCalls: readonly string[];

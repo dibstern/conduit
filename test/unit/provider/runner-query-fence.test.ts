@@ -38,6 +38,7 @@ import { RunnerSpool } from "../../../src/lib/provider/runner/runner-spool.js";
 import {
 	currentRunnerQuery,
 	type NativeSessionRunner,
+	type PreparedSessionTurn,
 	type SessionCommand,
 	type SessionFailure,
 	type SessionOutput,
@@ -469,12 +470,13 @@ it("keeps a coalesced delta with the query that produced it", async () => {
 
 const claudeTurn = (
 	inputId: string,
-	input: Partial<Extract<SessionCommand, { type: "send-turn" }>["input"]> = {},
-) => ({
+	input: Partial<PreparedSessionTurn> = {},
+): Extract<SessionCommand, { type: "send-turn" }> => ({
 	type: "send-turn" as const,
 	sinkId: inputId,
 	aborted: false,
 	input: {
+		facts: { _tag: "Claude" },
 		sessionId: "session-1",
 		inputId,
 		prompt: inputId,

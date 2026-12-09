@@ -41,14 +41,15 @@ export type SessionTurn = Omit<
 	ResolvedSendTurnInput,
 	"eventSink" | "abortSignal" | "awaitIntake" | "reconcileIntake"
 > & {
-	/** Prepare's decisions; Cursor and Codex payloads refuse a turn without them. */
-	readonly facts?: TurnFacts;
 	/** Native commands made while no process was live, sent before the prompt (8.5). */
 	readonly nativeFirst?: readonly {
 		readonly commandId: string;
 		readonly text: string;
 	}[];
 };
+
+/** A send-turn command's turn: prepare's facts are required; Cursor and Codex payloads refuse a turn without them. */
+export type PreparedSessionTurn = SessionTurn & { readonly facts: TurnFacts };
 
 /** The outbox keeps refs until replay crosses the provider boundary. */
 export type DurableSessionTurn = Omit<
@@ -111,7 +112,7 @@ export type SessionCommand = (
 			readonly claudeSettingsOverrides?: Settings | undefined;
 			readonly shellEnv?: Readonly<Record<string, string | undefined>>;
 			readonly shellConfig?: ProviderCall["shellConfig"];
-			readonly input: SessionTurn;
+			readonly input: PreparedSessionTurn;
 	  }
 	| {
 			readonly type: "answer-permission";

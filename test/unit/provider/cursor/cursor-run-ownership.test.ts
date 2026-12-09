@@ -8,7 +8,7 @@ import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/c
 import { makeCursorSessionRunner } from "../../../../src/lib/provider/cursor/cursor-runner-payload.js";
 import type { CursorSdkPort } from "../../../../src/lib/provider/cursor/sdk-port.js";
 import type { SendScope } from "../../../../src/lib/provider/runner/send-scope.js";
-import type { SessionTurn } from "../../../../src/lib/provider/runner/session-runner.js";
+import type { PreparedSessionTurn } from "../../../../src/lib/provider/runner/session-runner.js";
 import { cursorCredentialFixture } from "../../../helpers/cursor-account-resources-fixture.js";
 import { makeRunnerAdmission } from "../../../helpers/runner-provider-admission.js";
 
@@ -161,7 +161,8 @@ describe("Cursor accepted run ownership", () => {
 						const admission = yield* makeRunnerAdmission(runner, "cursor");
 						let activeSend: SendScope | undefined;
 						const send = (inputId: string, runId: string) => {
-							const input: SessionTurn = {
+							// The unprepared case deliberately models malformed wire input.
+							const input = {
 								sessionId: "session",
 								inputId,
 								runId,
@@ -181,7 +182,7 @@ describe("Cursor accepted run ownership", () => {
 												model: { _tag: "Resolved" as const, params: [] },
 											},
 										}),
-							};
+							} as PreparedSessionTurn;
 							return admission
 								.admitSendEffect(
 									{ origin: { _tag: "Fresh" }, sinkId: inputId, input },
@@ -565,7 +566,7 @@ describe("Cursor accepted run ownership", () => {
 								).pipe(Effect.as({})),
 						);
 						const admission = yield* makeRunnerAdmission(runner, "cursor");
-						const input: SessionTurn = {
+						const input: PreparedSessionTurn = {
 							sessionId: "session",
 							inputId: "shared-input",
 							runId: "run-new",

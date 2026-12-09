@@ -61,6 +61,7 @@ import {
 import { stopRegisteredRunners } from "../../../src/lib/provider/runner/runner-retirement.js";
 import { RunnerSendJournal } from "../../../src/lib/provider/runner/runner-send-journal.js";
 import type {
+	PreparedSessionTurn,
 	SessionCommand,
 	SessionOutput,
 } from "../../../src/lib/provider/runner/session-runner.js";
@@ -307,9 +308,7 @@ const setup = Effect.gen(function* () {
 	};
 });
 
-const reserveOwnerSend = (
-	input: Extract<SessionCommand, { type: "send-turn" }>["input"],
-) =>
+const reserveOwnerSend = (input: PreparedSessionTurn) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const commit = yield* makeCommitAndSignal;
@@ -434,6 +433,7 @@ const stopIntentFixture = Effect.gen(function* () {
 				sinkId: `sink-${runId}`,
 				aborted: false,
 				input: yield* reserveOwnerSend({
+					facts: { _tag: "Claude" },
 					...input,
 					inputId: `input-${runId}`,
 					runId,
@@ -634,6 +634,7 @@ const swapFixture = Effect.gen(function* () {
 				sinkId: `sink-${runId}`,
 				aborted: false,
 				input: yield* reserveOwnerSend({
+					facts: { _tag: "Claude" },
 					...input,
 					inputId: `input-${runId}`,
 					runId,
@@ -833,6 +834,7 @@ for (const race of [
 									sinkId: "sink-after-recovery",
 									aborted: false,
 									input: yield* reserveOwnerSend({
+										facts: { _tag: "Claude" },
 										...f.input,
 										inputId: "input-after-recovery",
 										runId: "swap-run",
@@ -4034,6 +4036,7 @@ for (const deniedTerm of [false, true])
 						sinkId: "new-sink",
 						aborted: false,
 						input: yield* reserveOwnerSend({
+							facts: { _tag: "Claude" },
 							...input,
 							inputId: "new-input",
 							runId: "new-run",
@@ -4389,6 +4392,7 @@ const continuationFixture = (
 				sinkId: `${commandId}:${runId}:${nativeResumeFallback}`,
 				aborted: false,
 				input: {
+					facts: { _tag: "Claude" },
 					...input,
 					inputId: commandId,
 					runId,
@@ -4558,6 +4562,7 @@ for (const variant of ["flag", "failure", "result"] as const)
 												sinkId: send.sinkId,
 												aborted: false,
 												input: {
+													facts: { _tag: "Claude" },
 													...f.input,
 													inputId: "send",
 													runId: "run",

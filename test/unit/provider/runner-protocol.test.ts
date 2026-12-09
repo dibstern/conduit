@@ -22,6 +22,7 @@ const send: SessionCommand = {
 	sinkId: "sink",
 	aborted: false,
 	input: {
+		facts: { _tag: "Claude" },
 		sessionId: "session",
 		inputId: "input",
 		runId: "run",

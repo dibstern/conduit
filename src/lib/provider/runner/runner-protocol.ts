@@ -12,6 +12,7 @@ import type { ProviderControlCommandStatus, TurnResult } from "../types.js";
 import type { ProcessMember } from "./process-table.js";
 import type { RunnerUpgradeState } from "./runner-upgrade.js";
 import type {
+	PreparedSessionTurn,
 	SessionCommand,
 	SessionFailure,
 	SessionOutput,
@@ -299,7 +300,7 @@ export type RunnerWireMessage =
 			readonly command:
 				| Exclude<SessionCommand, { type: "send-turn" }>
 				| (Omit<Extract<SessionCommand, { type: "send-turn" }>, "input"> & {
-						readonly input: Omit<SessionTurn, "images"> & {
+						readonly input: Omit<PreparedSessionTurn, "images"> & {
 							readonly images?: SessionTurn["images"] | readonly string[];
 						};
 				  });

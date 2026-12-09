@@ -29,6 +29,7 @@ import type {
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
 import type {
+	PreparedSessionTurn,
 	SessionCommand,
 	SessionFailure,
 	SessionOutput,
@@ -102,6 +103,9 @@ import { codexUsageReading, mergeCodexRateLimits } from "./codex-usage.js";
 
 const log = createLogger("codex-runner");
 const decodeTurnFacts = Schema.decodeUnknownOption(TurnFacts);
+
+/** Pre-warm opens a session from a turn with no facts; runTurn refuses one at decode. */
+type CodexPayloadTurn = SessionTurn & { readonly facts?: TurnFacts };
 
 export interface CodexRunnerDeps {
 	readonly workspaceRoot: string;
@@ -181,13 +185,15 @@ interface CodexSession {
 	readonly steers: Map<
 		string,
 		{
-			readonly input: SessionTurn;
+			readonly input: CodexPayloadTurn;
 			readonly sink: EventSink;
 			readonly host: ActiveTurn;
 		}
 	>;
 	/** The last send and its sink: a turn Codex starts while idle runs on them. */
-	last?: { readonly input: SessionTurn; readonly sink: EventSink } | undefined;
+	last?:
+		| { readonly input: CodexPayloadTurn; readonly sink: EventSink }
+		| undefined;
 	/** The goal as the last turn left it; main's copy is the send's, not the wake's. */
 	goalState?: CodexTurnState["goalState"] | undefined;
 	/** The newest goal Codex has notified, by its updatedAt; a reply older than it is stale. */
@@ -272,7 +278,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 	) {}
 
 	sendTurn(
-		input: SessionTurn,
+		input: PreparedSessionTurn,
 		sink: EventSink,
 		signal: AbortSignal,
 	): Effect.Effect<TurnResult, SessionFailure> {
@@ -327,7 +333,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 
 	/** A turn Codex started while idle runs on the last send's input and sink. */
 	private wake(
-		last: { readonly input: SessionTurn; readonly sink: EventSink },
+		last: { readonly input: CodexPayloadTurn; readonly sink: EventSink },
 		turnId: string,
 	): Effect.Effect<void> {
 		const { runId: _runId, ...input } = last.input;
@@ -355,7 +361,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 
 	/** The session's state, made from its durable identity on first use. */
 	private sessionFor(
-		input: SessionTurn,
+		input: CodexPayloadTurn,
 	): Effect.Effect<CodexSession, SessionFailure> {
 		return Effect.gen({ self: this }, function* () {
 			const prepared = yield* prepareCodexAccount(
@@ -438,7 +444,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 	}
 
 	private runTurn(
-		input: SessionTurn,
+		input: CodexPayloadTurn,
 		sink: EventSink,
 		claim: () => boolean,
 		intake: Deferred.Deferred<TurnResult, SessionFailure>,
@@ -1317,7 +1323,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 
 	private steer(
 		session: CodexSession,
-		input: SessionTurn,
+		input: CodexPayloadTurn,
 		sink: EventSink,
 		claim: () => boolean,
 	): Effect.Effect<TurnResult, SessionFailure> {
@@ -1648,7 +1654,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 		return Effect.sync(() => this.sessions.get(sessionId)?.threadId);
 	}
 
-	private open(session: CodexSession, input: SessionTurn) {
+	private open(session: CodexSession, input: CodexPayloadTurn) {
 		return Effect.gen({ self: this }, function* () {
 			if (session.child && !session.child.dead) return session.child;
 			const previousPid = session.controllerPid;

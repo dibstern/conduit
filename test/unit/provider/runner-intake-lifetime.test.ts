@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { makeInProcessSessionRunner } from "../../../src/lib/provider/runner/in-process-session-runner.js";
-import type { SessionTurn } from "../../../src/lib/provider/runner/session-runner.js";
+import type { PreparedSessionTurn } from "../../../src/lib/provider/runner/session-runner.js";
 import {
 	admitRunnerCommand,
 	makeRunnerAdmission,
@@ -39,7 +39,8 @@ it("keeps native activity after intake acknowledgement and waits for it before s
 					() => Effect.succeed({}),
 				);
 				const admission = yield* makeRunnerAdmission(runner, "claude");
-				const input: SessionTurn = {
+				const input: PreparedSessionTurn = {
+					facts: { _tag: "Claude" },
 					sessionId: "session",
 					inputId: "input",
 					runId: "run",

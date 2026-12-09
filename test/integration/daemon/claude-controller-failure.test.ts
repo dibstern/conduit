@@ -42,6 +42,7 @@ it.each([
 		sinkId: inputId,
 		aborted: false,
 		input: {
+			facts: { _tag: "Claude" },
 			sessionId: "session",
 			inputId,
 			runId: inputId,
@@ -287,6 +288,7 @@ it.each([
 							sinkId: account,
 							aborted: false,
 							input: {
+								facts: { _tag: "Claude" },
 								sessionId: "session",
 								inputId: index === 0 ? randomUUID() : goalInputId,
 								runId: account,

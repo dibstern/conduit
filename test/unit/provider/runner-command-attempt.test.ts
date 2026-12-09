@@ -84,6 +84,7 @@ for (const phase of ["newer-attempt", "fallback"] as const)
 						sinkId: current,
 						aborted: false,
 						input: {
+							facts: { _tag: "Claude" },
 							sessionId: "session",
 							inputId: "input",
 							prompt: "first",

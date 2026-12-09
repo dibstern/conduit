@@ -176,15 +176,18 @@ export function makeClaudeRunnerWire(
 							...decoded,
 							command: {
 								...decoded.command,
-								input: normalizeClaudeSessionTurn(
-									{
-										...decoded.command.input,
-										shellConfig:
-											decoded.command.input.shellConfig ??
-											decoded.command.shellConfig,
-									},
-									defaultFolder,
-								),
+								input: {
+									...normalizeClaudeSessionTurn(
+										{
+											...decoded.command.input,
+											shellConfig:
+												decoded.command.input.shellConfig ??
+												decoded.command.shellConfig,
+										},
+										defaultFolder,
+									),
+									facts: decoded.command.input.facts,
+								},
 							},
 						}
 					: decoded;

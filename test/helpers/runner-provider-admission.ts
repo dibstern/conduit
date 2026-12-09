@@ -13,6 +13,7 @@ import {
 	type RunnerProviderInstance,
 } from "../../src/lib/provider/runner/runner-provider-instance.js";
 import type {
+	PreparedSessionTurn,
 	SessionCommand,
 	SessionRunner,
 	SessionTurn,
@@ -119,7 +120,9 @@ export const makeRunnerAdmission = (
 					Effect.map((input) => ({
 						input: {
 							...input,
-							facts: input.facts ?? { _tag: "Claude" as const },
+							facts: (input as Partial<PreparedSessionTurn>).facts ?? {
+								_tag: "Claude" as const,
+							},
 						},
 					})),
 				),

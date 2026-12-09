@@ -488,6 +488,7 @@ for (const { name, mode } of [
 								sinkId: "resume-sink",
 								aborted: false,
 								input: {
+									facts: { _tag: "Claude" },
 									...sourceInput,
 									inputId: "resume-input",
 									runId: "resume-run",
@@ -560,6 +561,7 @@ for (const { name, mode } of [
 								sinkId: "covered-sink",
 								aborted: false,
 								input: {
+									facts: { _tag: "Claude" },
 									...sourceInput,
 									inputId: "shared-cut-off",
 									runId: "covered-run",
@@ -626,6 +628,7 @@ for (const { name, mode } of [
 										sinkId: "uncovered-sink",
 										aborted: false,
 										input: {
+											facts: { _tag: "Claude" },
 											...sourceInput,
 											inputId: "shared-cut-off",
 											runId: "uncovered-run",
@@ -645,6 +648,7 @@ for (const { name, mode } of [
 									sinkId: `${inputId}-sink`,
 									aborted: false,
 									input: {
+										facts: { _tag: "Claude" },
 										...sourceInput,
 										inputId,
 										runId: `${inputId}-run`,
@@ -794,6 +798,7 @@ for (const { name, mode } of [
 									sinkId: "last-old-sink",
 									aborted: false,
 									input: {
+										facts: { _tag: "Claude" },
 										...sourceInput,
 										inputId: "last-old-input",
 										runId: "last-old-run",
@@ -928,6 +933,7 @@ for (const { name, mode } of [
 								sinkId: "source-sink",
 								aborted: false,
 								input: {
+									facts: { _tag: "Claude" },
 									...sourceInput,
 									inputId: "source-input",
 									runId: "source-run",
@@ -977,6 +983,7 @@ for (const { name, mode } of [
 										sinkId: "same-account-sink",
 										aborted: false,
 										input: {
+											facts: { _tag: "Claude" },
 											...sourceInput,
 											inputId: "same-account-input",
 											runId: "same-account-run",
@@ -1001,6 +1008,7 @@ for (const { name, mode } of [
 										sinkId: "target-sink",
 										aborted: false,
 										input: {
+											facts: { _tag: "Claude" },
 											...sourceInput,
 											account: {
 												...sourceAccount,

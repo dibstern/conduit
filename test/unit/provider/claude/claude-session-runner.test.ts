@@ -45,6 +45,7 @@ const send = (
 	sinkId: inputId,
 	aborted: false,
 	input: {
+		facts: { _tag: "Claude" },
 		sessionId: "session-1",
 		inputId,
 		prompt: inputId,

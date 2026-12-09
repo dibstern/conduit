@@ -421,6 +421,7 @@ describe("Claude runner admission socket probes", () => {
 				sinkId: runnerSinkId("probe-user"),
 				aborted: false,
 				input: {
+					facts: { _tag: "Claude" as const },
 					sessionId,
 					inputId: "probe-user",
 					prompt: "admission-respawn",

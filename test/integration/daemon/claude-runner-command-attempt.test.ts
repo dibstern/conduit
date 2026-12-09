@@ -127,6 +127,7 @@ it.effect("runner hello and status keep each send token separate", () =>
 			sinkId: "send:1",
 			aborted: false,
 			input: {
+				facts: { _tag: "Claude" },
 				sessionId: "session",
 				inputId: "input",
 				prompt: "first",

@@ -777,6 +777,7 @@ describe("Claude runners survive server replacement through built dist", () => {
 						sinkId: binding.sinkId,
 						aborted: false,
 						input: {
+							facts: { _tag: "Claude" },
 							...(JSON.parse(command.payload_json) as SessionTurn),
 							runId: command.run_id,
 							commandAttempt: command.attempt_count,
