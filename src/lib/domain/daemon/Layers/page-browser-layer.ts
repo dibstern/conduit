@@ -2,7 +2,8 @@
 // chrome-headless-shell over Playwright's pipe transport, with Chromium's
 // process sandbox on, every connection through its own public-only proxy, and a
 // record per launch under <configDir>/page-browser/processes/ so the next
-// daemon can kill a browser this one left behind.
+// daemon can kill a browser this one left behind. Tab leases
+// (conduit-test-6zn97.2) share it, each context behind a proxy of its own.
 //
 // The launch switches, the WebRTC removal and the made-up origin with its
 // main-frame lock are ported from t3code's
@@ -33,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	Deferred,
 	Effect,
 	Exit,
 	Layer,
@@ -76,11 +78,18 @@ import {
 	PageBrowserInstall,
 	PageBrowserUnavailable,
 } from "../Services/page-browser-install.js";
-import { type PublicProxy, publicProxy } from "../Services/public-proxy.js";
+import {
+	type ProxyPolicy,
+	type PublicProxy,
+	publicProxy,
+} from "../Services/public-proxy.js";
 
 // Browser-only *.localhost: never resolved, and a secure context.
 const ORIGIN = "http://conduit-page.localhost";
 const DOCUMENT_URL = `${ORIGIN}/`;
+
+const NO_WEBRTC =
+	"delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;";
 
 const SANDBOX_OFF = /^--(no-sandbox|disable-[\w-]*sandbox|single-process)(=|$)/;
 const SANDBOX_REFUSAL =
@@ -150,6 +159,15 @@ const switchRefusal = (
 		? undefined
 		: "The page browser started without conduit's network proxy, so it was stopped.";
 };
+
+/** Succeeds once the browser's connection is gone: a crash, or a close. */
+const disconnected = (browser: Browser) =>
+	Effect.callback<void>((resume) => {
+		const done = () => resume(Effect.void);
+		browser.once("disconnected", done);
+		if (!browser.isConnected()) done();
+		return Effect.sync(() => browser.off("disconnected", done));
+	});
 
 const serve = (
 	context: BrowserContext,
@@ -400,6 +418,27 @@ export const makePageBrowserLive = (
 					record.browser,
 					table.identify([record.browser.pid]).get(record.browser.pid),
 				) === "gone";
+			/** `first`, or a relaunch if it crashed unnoticed, held until the scope closes. */
+			const relaunchIfCrashed = (first: LiveBrowser) =>
+				crashed(first)
+					? retire(first).pipe(Effect.andThen(RcRef.get(browsers)))
+					: Effect.succeed(first);
+			/** Retires `live` and fails, if it crashed. */
+			const failIfCrashed = (live: LiveBrowser) =>
+				crashed(live)
+					? retire(live).pipe(
+							Effect.andThen(Effect.fail(new PageBrowserCrashed())),
+						)
+					: Effect.void;
+			const closeContext = (live: LiveBrowser, context: BrowserContext) =>
+				Effect.tryPromise(() => context.close()).pipe(
+					Effect.timeoutOption(PAGE_BROWSER_CLOSE_WAIT_MS),
+					// A browser that cannot close a context is wedged: replace it.
+					Effect.flatMap((closed) =>
+						Option.isNone(closed) ? retire(live) : Effect.void,
+					),
+					Effect.ignore,
+				);
 
 			const calls = yield* Ref.make(0);
 			const slots = yield* Semaphore.make(PAGE_BROWSER_MAX_CONCURRENT_JOBS);
@@ -425,9 +464,7 @@ export const makePageBrowserLive = (
 						{ interruptible: true },
 					).pipe(Effect.timeoutOption(PAGE_BROWSER_MAX_QUEUE_WAIT_MS));
 					if (Option.isNone(slot)) return yield* new PageBrowserBusy();
-					const live = crashed(first)
-						? yield* retire(first).pipe(Effect.andThen(RcRef.get(browsers)))
-						: first;
+					const live = yield* relaunchIfCrashed(first);
 
 					const refusals = yield* live.proxy.refusals;
 					const requested = new Set<string>();
@@ -446,21 +483,11 @@ export const makePageBrowserLive = (
 											}),
 										catch: pageFailure,
 									}),
-									(context) =>
-										Effect.tryPromise(() => context.close()).pipe(
-											Effect.timeoutOption(PAGE_BROWSER_CLOSE_WAIT_MS),
-											// A browser that cannot close a context is wedged: replace it.
-											Effect.flatMap((closed) =>
-												Option.isNone(closed) ? retire(live) : Effect.void,
-											),
-											Effect.ignore,
-										),
+									(context) => closeContext(live, context),
 								);
 								const page = yield* Effect.tryPromise({
 									try: async () => {
-										await context.addInitScript(
-											"delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;",
-										);
+										await context.addInitScript(NO_WEBRTC);
 										await serve(context, job.document, requested);
 										const page = await context.newPage();
 										context.on(
@@ -487,14 +514,61 @@ export const makePageBrowserLive = (
 							),
 						};
 					}
-					if (crashed(live)) {
-						yield* retire(live);
-						return yield* new PageBrowserCrashed();
-					}
+					yield* failIfCrashed(live);
 					if (Exit.isSuccess(outcome)) return yield* new PageBrowserTimedOut();
 					return yield* Effect.failCause(outcome.cause);
 				}).pipe(Effect.scoped);
 
-			return PageBrowser.of({ run });
+			const lease = <Reason extends string = never>(
+				policy: ProxyPolicy<Reason>,
+			) =>
+				Effect.gen(function* () {
+					const live = yield* RcRef.get(browsers).pipe(
+						Effect.flatMap(relaunchIfCrashed),
+					);
+					const proxy = yield* publicProxy({ policy }).pipe(
+						Effect.mapError((error) =>
+							unavailable(`The tab's proxy could not start: ${error.message}`),
+						),
+					);
+					const context = yield* Effect.acquireRelease(
+						Effect.tryPromise({
+							try: () =>
+								live.browser.newContext({
+									// Explicit, so PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK
+									// cannot send loopback around the proxy.
+									proxy: {
+										server: `socks5://127.0.0.1:${proxy.port}`,
+										bypass: "<-loopback>",
+									},
+									serviceWorkers: "block",
+									acceptDownloads: false,
+									permissions: [],
+								}),
+							catch: pageFailure,
+						}).pipe(Effect.tapError(() => failIfCrashed(live))),
+						(context) => closeContext(live, context),
+					);
+					yield* Effect.tryPromise({
+						try: () => context.addInitScript(NO_WEBRTC),
+						catch: pageFailure,
+					}).pipe(Effect.tapError(() => failIfCrashed(live)));
+					// Holding the lease keeps the browser from an idle close, so a
+					// disconnect until release is a crash. Interrupted first on release.
+					const crash = yield* Deferred.make<void>();
+					yield* Effect.forkScoped(
+						disconnected(live.browser).pipe(
+							Effect.andThen(retire(live)),
+							Effect.andThen(Deferred.succeed(crash, undefined)),
+						),
+					);
+					return {
+						context,
+						crashed: Deferred.await(crash),
+						refusals: proxy.refusals,
+					};
+				});
+
+			return PageBrowser.of({ run, lease });
 		}),
 	);

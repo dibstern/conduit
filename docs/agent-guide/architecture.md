@@ -404,7 +404,10 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   per-launch public-only SOCKS5 proxy (`Services/public-proxy.ts`). Each launch
   is recorded under `<configDir>/page-browser/processes/` so the next daemon
   kills a browser this one left behind. `html_preview` and `html_render` run
-  their jobs on it.
+  their jobs on it. A tab lease (`lease`) holds a long-lived context behind a
+  proxy of its own, whose caller-supplied policy decides each connection,
+  loopback included. Leases take no job slots, keep the browser from idling
+  out, and see `crashed` when it dies; the next lease relaunches it.
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

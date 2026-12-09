@@ -194,6 +194,8 @@ export async function createDaemonProject(
 		readonly port?: number;
 		/** The page browser's executable, so the daemon never installs one. */
 		readonly pageBrowserPath?: string;
+		/** Daemon Settings' page tools switch; on by default. */
+		readonly pageTools?: boolean;
 	} = {},
 ) {
 	const slug = options.slug ?? "integration-test";
@@ -238,6 +240,7 @@ export async function createDaemonProject(
 			...(options.pageBrowserPath !== undefined && {
 				pageBrowserPath: options.pageBrowserPath,
 			}),
+			...(options.pageTools !== undefined && { pageTools: options.pageTools }),
 		}),
 		smartDefault: false,
 		defaultOpencodeUrl: options.opencodeUrl ?? mock.url,

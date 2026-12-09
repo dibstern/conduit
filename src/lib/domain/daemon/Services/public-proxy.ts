@@ -1,6 +1,7 @@
 // Per-launch public-only SOCKS5 proxy (conduit-test-1h0n3.4). Every Page
 // Browser launch gets one, so a page can reach the public internet and
-// nothing on the host or its networks.
+// nothing on the host or its networks. Every tab lease gets its own, whose
+// caller's policy decides each connection (conduit-test-6zn97.2).
 //
 // Ported from t3code's apps/server/src/htmlRender/publicProxy.ts:
 //
@@ -35,7 +36,7 @@ import {
 	SocketAddress,
 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { Effect, PubSub, type Scope } from "effect";
+import { Effect, FiberSet, Match, PubSub, type Scope } from "effect";
 import {
 	PAGE_PROXY_MAX_EARLY_BYTES,
 	PAGE_PROXY_MAX_PINNED_HOSTS,
@@ -56,24 +57,41 @@ export type PublicProxyRefusalReason =
 	| "dns-failed"
 	| "unsupported-request";
 
-export type PublicProxyRefusal = {
+export type PublicProxyRefusal<
+	Reason extends string = PublicProxyRefusalReason,
+> = {
 	readonly host: string;
 	readonly port: number;
-	readonly reason: PublicProxyRefusalReason;
+	readonly reason: Reason;
 	/** The resolved address that was refused, for address refusals. */
 	readonly address?: string;
 	readonly via?: Ipv4Embedding;
 };
 
-export type PublicProxy = {
+export type PublicProxy<Reason extends string = PublicProxyRefusalReason> = {
 	readonly port: number;
 	/** Refusals from the moment of subscribing, each with its named reason. */
 	readonly refusals: Effect.Effect<
-		PubSub.Subscription<PublicProxyRefusal>,
+		PubSub.Subscription<PublicProxyRefusal<Reason>>,
 		never,
 		Scope.Scope
 	>;
 };
+
+/**
+ * A policy's answer for one connection: the public rules, an address the
+ * policy vouches for (connected to as is), or a refusal with its reason.
+ */
+export type ProxyDecision<Reason extends string> =
+	| { readonly _tag: "Public" }
+	| { readonly _tag: "Connect"; readonly address: string }
+	| { readonly _tag: "Refuse"; readonly reason: Reason };
+
+/** Decides each connection from the host and port the page asked for. */
+export type ProxyPolicy<Reason extends string> = (target: {
+	readonly host: string;
+	readonly port: number;
+}) => Effect.Effect<ProxyDecision<Reason>>;
 
 // SOCKS5 replies (RFC 1928 section 6).
 const REPLY = {
@@ -139,21 +157,45 @@ const hostAddresses = () =>
  * Starts a SOCKS5 proxy on 127.0.0.1 that only CONNECTs to public addresses.
  * Each host name is resolved once and pinned for the proxy's life, and the
  * proxy connects only to the addresses it checked, so a name cannot answer
- * public for the check and private for the connection. Closing the scope
- * closes every connection.
+ * public for the check and private for the connection. A `policy` decides
+ * each connection first; without one, every connection takes the public
+ * rules. Closing the scope closes every connection.
  */
-export const publicProxy = ({
+export const publicProxy = <Reason extends string = never>({
 	lookup = systemLookup,
 	ownAddresses = hostAddresses,
+	policy = () => Effect.succeed({ _tag: "Public" }),
 }: {
 	readonly lookup?: HostLookup;
 	readonly ownAddresses?: () => ReadonlyArray<string>;
-} = {}): Effect.Effect<PublicProxy, Error, Scope.Scope> =>
+	readonly policy?: ProxyPolicy<Reason>;
+} = {}): Effect.Effect<
+	PublicProxy<PublicProxyRefusalReason | Reason>,
+	Error,
+	Scope.Scope
+> =>
 	Effect.gen(function* () {
+		type Refusal = Omit<
+			PublicProxyRefusal<PublicProxyRefusalReason | Reason>,
+			"host" | "port"
+		>;
+		/**
+		 * `host` is what to connect to. Node skips `lookup` for an IP literal, so
+		 * a vouched address is the host itself, never the one the page asked for.
+		 */
+		type Route =
+			| {
+					readonly host: string;
+					readonly addresses: ReadonlyArray<LookupAddress>;
+			  }
+			| { readonly code: number; readonly refusal: Refusal };
 		const refusals = yield* Effect.acquireRelease(
-			PubSub.dropping<PublicProxyRefusal>(PAGE_PROXY_MAX_QUEUED_REFUSALS),
+			PubSub.dropping<PublicProxyRefusal<PublicProxyRefusalReason | Reason>>(
+				PAGE_PROXY_MAX_QUEUED_REFUSALS,
+			),
 			PubSub.shutdown,
 		);
+		const decide = yield* FiberSet.makeRuntimePromise();
 		const pins = new Map<string, Promise<ReadonlyArray<LookupAddress>>>();
 
 		const resolve = (host: string): Promise<ReadonlyArray<LookupAddress>> => {
@@ -190,7 +232,7 @@ export const publicProxy = ({
 
 		const forward = (
 			client: Socket,
-			request: SocksRequest,
+			target: { readonly host: string; readonly port: number },
 			addresses: ReadonlyArray<LookupAddress>,
 			early: ReadonlyArray<Buffer>,
 		) => {
@@ -201,8 +243,8 @@ export const publicProxy = ({
 			// Every checked address is tried, so a broken IPv6 route cannot block IPv4.
 			const upstream = track(
 				connect({
-					host: request.host,
-					port: request.port,
+					host: target.host,
+					port: target.port,
 					autoSelectFamily: true,
 					lookup: (_host, options, callback) =>
 						options.all
@@ -231,12 +273,46 @@ export const publicProxy = ({
 			client.on("close", () => upstream.destroy());
 		};
 
+		/** The public rules: every address the host resolves to must be public. */
+		const publicRoute = (host: string): Promise<Route> =>
+			resolve(host).then(
+				(addresses) => {
+					const own = ownAddresses();
+					for (const { address } of addresses) {
+						const verdict = classifyAddress(address, own);
+						if (verdict.allowed) continue;
+						const { allowed: _, ...why } = verdict;
+						return {
+							code: REPLY.notAllowedByRuleset,
+							refusal: { ...why, address },
+						};
+					}
+					return { host, addresses };
+				},
+				() => ({
+					code: REPLY.hostUnreachable,
+					refusal: { reason: "dns-failed" },
+				}),
+			);
+
+		const route = (host: string, port: number): Promise<Route> =>
+			decide(policy({ host, port })).then((decision): Promise<Route> | Route =>
+				Match.valueTags(decision, {
+					Public: () => publicRoute(host),
+					Connect: ({ address }) => ({
+						host: address,
+						addresses: [{ address, family: isIP(address) }],
+					}),
+					Refuse: ({ reason }) => ({
+						code: REPLY.notAllowedByRuleset,
+						refusal: { reason },
+					}),
+				}),
+			);
+
 		const handle = (client: Socket, request: SocksRequest) => {
 			const { host, port } = request;
-			const refuse = (
-				code: number,
-				refusal: Omit<PublicProxyRefusal, "host" | "port">,
-			) => {
+			const refuse = (code: number, refusal: Refusal) => {
 				PubSub.publishUnsafe(refusals, { host, port, ...refusal });
 				answer(client, code);
 			};
@@ -253,26 +329,15 @@ export const publicProxy = ({
 				else early.push(chunk);
 			};
 			client.on("data", holdEarly);
-			void resolve(host).then(
-				(addresses) => {
+			void route(host, port).then(
+				(next) => {
 					client.off("data", holdEarly);
-					if (client.destroyed) return;
-					const own = ownAddresses();
-					for (const { address } of addresses) {
-						const verdict = classifyAddress(address, own);
-						if (verdict.allowed) continue;
-						return refuse(REPLY.notAllowedByRuleset, {
-							reason: verdict.reason,
-							address,
-							...(verdict.via === undefined ? {} : { via: verdict.via }),
-						});
-					}
-					forward(client, request, addresses, early);
+					if ("refusal" in next) return refuse(next.code, next.refusal);
+					if (!client.destroyed)
+						forward(client, { host: next.host, port }, next.addresses, early);
 				},
-				() => {
-					client.off("data", holdEarly);
-					refuse(REPLY.hostUnreachable, { reason: "dns-failed" });
-				},
+				// The policy was interrupted: the proxy is closing.
+				() => client.destroy(),
 			);
 		};
 
