@@ -194,6 +194,16 @@ export const AdjacentRepliesLight: Story = {
 	globals: { theme: "light" },
 };
 
+/** Sets the root's inline style, returning what puts the old one back. */
+function restyle(root: HTMLElement, css: string): () => void {
+	const style = root.getAttribute("style");
+	root.setAttribute("style", css);
+	return () => {
+		if (style === null) root.removeAttribute("style");
+		else root.setAttribute("style", style);
+	};
+}
+
 // The canvas, not #storybook-root: the Vitest runner mounts stories elsewhere.
 async function liveTranscript(root: HTMLElement, phone = false) {
 	// Lay the transcript out once, in its final fonts. The visual harness's
@@ -203,9 +213,8 @@ async function liveTranscript(root: HTMLElement, phone = false) {
 	await Promise.all(
 		["1em Geist", "1em 'Geist Mono'"].map((font) => document.fonts.load(font)),
 	);
-	const style = root.getAttribute("style");
-	root.setAttribute(
-		"style",
+	const restore = restyle(
+		root,
 		`display:flex;height:640px;width:${phone ? "393px" : "100%"};max-width:100%;overflow:hidden`,
 	);
 	seed(
@@ -225,10 +234,7 @@ async function liveTranscript(root: HTMLElement, phone = false) {
 		],
 		true,
 	);
-	return () => {
-		if (style === null) root.removeAttribute("style");
-		else root.setAttribute("style", style);
-	};
+	return restore;
 }
 
 export const LiveTurnVisible: Story = {

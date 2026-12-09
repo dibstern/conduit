@@ -410,7 +410,7 @@ export const PreviewedOutputRetry: Story = {
 
 function compaction(
 	uuid: string,
-	at: ActivityPart | undefined,
+	at: ActivityPart,
 	preTokens: number,
 	postTokens: number,
 ): CompactionPart {
@@ -423,7 +423,7 @@ function compaction(
 		preTokens,
 		postTokens,
 		// Stamped where the next step starts, so the step before it ends there.
-		...(at?.createdAt !== undefined ? { createdAt: at.createdAt } : {}),
+		...(at.createdAt !== undefined ? { createdAt: at.createdAt } : {}),
 	};
 }
 
@@ -450,16 +450,23 @@ const twice = compacted(3, 8);
 const [onceSegment = EMPTY_SEGMENT] = once.segments;
 const [twiceSegment = EMPTY_SEGMENT] = twice.segments;
 
-async function expand(canvasElement: HTMLElement) {
-	const canvas = within(canvasElement);
-	const toggle = canvas.getByRole("button", {
+/** Clicks the turn head open unless it already is, returning the head. */
+async function openTurn(canvasElement: HTMLElement): Promise<HTMLElement> {
+	const head = within(canvasElement).getByRole("button", {
 		name: /^(Expand|Collapse) turn$/,
 	});
-	if (toggle.getAttribute("aria-expanded") !== "true")
-		await userEvent.click(toggle);
+	if (head.getAttribute("aria-expanded") !== "true")
+		await userEvent.click(head);
+	return head;
+}
+
+async function expand(canvasElement: HTMLElement) {
+	const toggle = await openTurn(canvasElement);
 	// A synthetic click leaves a focus ring; the baseline is the resting state.
 	toggle.blur();
-	await expect(canvas.getAllByText("Compacted context")[0]).toBeVisible();
+	await expect(
+		within(canvasElement).getAllByText("Compacted context")[0],
+	).toBeVisible();
 }
 
 /** A fixed-width seam cuts the strip, and the header discloses the compaction. */
@@ -479,25 +486,28 @@ export const CompactedTwice: Story = {
 	play: ({ canvasElement }) => expand(canvasElement),
 };
 
+/** A completed Skill call stamped where `next` starts, taking 40ms. */
+function skillCall(i: number, name: string, next: ActivityPart): ToolMessage {
+	return {
+		type: "tool",
+		uuid: `skill-${i}`,
+		id: `skill-${i}`,
+		name: "Skill",
+		input: { tool: "Skill", name },
+		status: "completed",
+		result: `Launching skill: ${name}`,
+		...(next.createdAt !== undefined
+			? { createdAt: next.createdAt, endedAt: next.createdAt + 40 }
+			: {}),
+	};
+}
+
 /** A turn with a Skill call spliced in before each named step, stamped where that step starts. */
 function withSkills(turn: Turn, skills: Record<number, string>): Turn {
 	const [segment = EMPTY_SEGMENT] = turn.segments;
 	const activity = segment.activity.flatMap((part, i): ActivityPart[] => {
 		const name = skills[i];
-		if (name === undefined) return [part];
-		const skill: ToolMessage = {
-			type: "tool",
-			uuid: `skill-${i}`,
-			id: `skill-${i}`,
-			name: "Skill",
-			input: { tool: "Skill", name },
-			status: "completed",
-			result: `Launching skill: ${name}`,
-			...(part.createdAt !== undefined
-				? { createdAt: part.createdAt, endedAt: part.createdAt + 40 }
-				: {}),
-		};
-		return [skill, part];
+		return name === undefined ? [part] : [skillCall(i, name, part), part];
 	});
 	return {
 		...turn,
@@ -516,21 +526,32 @@ const skilledLive = withSkills(live, {
 const [skilledSegment = EMPTY_SEGMENT] = skilled.segments;
 const [skilledLiveSegment = EMPTY_SEGMENT] = skilledLive.segments;
 
-async function showSkillEvents(canvasElement: HTMLElement) {
-	const canvas = within(canvasElement);
-	await expandTurn(canvasElement);
-	await showTurnStop(canvasElement, "log");
-	const earlier = canvas.queryByRole("button", {
+async function showEarlierSteps(canvasElement: HTMLElement) {
+	const earlier = within(canvasElement).queryByRole("button", {
 		name: /^\+ \d+ earlier steps?$/,
 	});
 	if (earlier) await userEvent.click(earlier);
-	(document.activeElement as HTMLElement | null)?.blur();
-	const rows = canvas.getAllByRole("button", { name: /^Skill / });
+}
+
+/** Both skill rows show, each with its 40ms load in the time column. */
+async function expectSkillRows(canvasElement: HTMLElement) {
+	const rows = within(canvasElement).getAllByRole("button", {
+		name: /^Skill /,
+	});
 	await expect(rows).toHaveLength(2);
 	for (const row of rows) {
 		await expect(row).toBeVisible();
 		await expect(row.querySelector("time")).toHaveTextContent("40ms");
 	}
+}
+
+async function showSkillEvents(canvasElement: HTMLElement) {
+	const canvas = within(canvasElement);
+	await expandTurn(canvasElement);
+	await showTurnStop(canvasElement, "log");
+	await showEarlierSteps(canvasElement);
+	(document.activeElement as HTMLElement | null)?.blur();
+	await expectSkillRows(canvasElement);
 	await expect(
 		canvas.queryByRole("button", { name: /^\d+ skills?$/ }),
 	).not.toBeInTheDocument();
@@ -650,9 +671,7 @@ const [usageSegment = EMPTY_SEGMENT] = usageTurn.segments;
 
 async function openUsage(canvasElement: HTMLElement) {
 	const canvas = within(canvasElement);
-	const head = canvas.getByRole("button", { name: /^(Expand|Collapse) turn$/ });
-	if (head.getAttribute("aria-expanded") !== "true")
-		await userEvent.click(head);
+	await openTurn(canvasElement);
 	const usage = canvas.getByRole("tab", { name: /^Usage$/ });
 	await userEvent.click(usage);
 	await expect(usage).toHaveAttribute("aria-selected", "true");

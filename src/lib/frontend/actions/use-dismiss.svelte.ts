@@ -29,33 +29,39 @@ export interface DismissOptions {
 	enabled?: boolean;
 }
 
-/** Stack of dismissers in mount order; only the topmost enabled entry handles
- * Escape so stacked surfaces dismiss one per keypress. */
-const activeDismissers: Array<{
-	node: HTMLElement;
-	isEnabled: () => boolean;
-}> = [];
+/** One mounted surface: what it counts as inside, and the gestures that dismiss it. */
+class Dismisser {
+	private pointerDownTarget: EventTarget | null = null;
 
-export function dismiss(
-	node: HTMLElement,
-	options: DismissOptions,
-): {
-	update(options: DismissOptions): void;
-	destroy(): void;
-} {
-	let pointerDownTarget: EventTarget | null = null;
-
-	function isOutside(target: EventTarget | null) {
-		if (!(target instanceof Node) || node.contains(target)) return false;
-
-		return !options.ignore?.some((candidate) => {
-			const element = typeof candidate === "function" ? candidate() : candidate;
-			return element?.contains(target);
-		});
+	constructor(
+		private readonly node: HTMLElement,
+		public options: DismissOptions,
+	) {
+		activeDismissers.push(this);
 	}
 
-	function handlePointerdown(event: PointerEvent) {
-		pointerDownTarget = event.target;
+	isEnabled(): boolean {
+		return this.options.enabled !== false;
+	}
+
+	pointerdown(event: PointerEvent): void {
+		this.pointerDownTarget = event.target;
+	}
+
+	click(event: MouseEvent): void {
+		const startedInside = this.beganInside();
+		this.pointerDownTarget = null;
+		if (!this.clickDismisses(event, startedInside)) return;
+		if (this.options.consumeClick) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+		}
+		this.options.onDismiss();
+	}
+
+	keydown(event: KeyboardEvent): void {
+		if (topmostEnabled()?.node === this.node && this.escapes(event))
+			this.options.onDismiss();
 	}
 
 	/**
@@ -71,66 +77,75 @@ export function dismiss(
 	 * interaction we positively saw start inside is suppressed; anything else
 	 * dismisses as before.
 	 */
-	function beganInside() {
+	private beganInside(): boolean {
 		return (
-			pointerDownTarget instanceof Node && node.contains(pointerDownTarget)
+			this.pointerDownTarget instanceof Node &&
+			this.node.contains(this.pointerDownTarget)
 		);
 	}
 
-	function handleClick(event: MouseEvent) {
-		const startedInside = beganInside();
-		pointerDownTarget = null;
-		if (
-			options.enabled === false ||
-			options.outsideClick === false ||
-			startedInside ||
-			!isOutside(event.target)
-		) {
-			return;
-		}
-
-		if (options.consumeClick) {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-		}
-		options.onDismiss();
+	private clickDismisses(event: MouseEvent, startedInside: boolean): boolean {
+		return (
+			this.isEnabled() &&
+			this.options.outsideClick !== false &&
+			!startedInside &&
+			this.isOutside(event.target)
+		);
 	}
 
-	function handleKeydown(event: KeyboardEvent) {
-		let topmostEnabled: (typeof activeDismissers)[number] | undefined;
-		for (let index = activeDismissers.length - 1; index >= 0; index -= 1) {
-			const entry = activeDismissers[index];
-			if (entry?.isEnabled()) {
-				topmostEnabled = entry;
-				break;
-			}
-		}
-		if (topmostEnabled?.node !== node) return;
-		if (
-			options.enabled !== false &&
-			options.escape !== false &&
+	private escapes(event: KeyboardEvent): boolean {
+		return (
+			this.isEnabled() &&
+			this.options.escape !== false &&
 			event.key === "Escape" &&
 			!event.isComposing
-		) {
-			options.onDismiss();
-		}
+		);
 	}
 
-	const stackEntry = {
-		node,
-		isEnabled: () => options.enabled !== false,
-	};
-	activeDismissers.push(stackEntry);
+	private isOutside(target: EventTarget | null): boolean {
+		if (!(target instanceof Node) || this.node.contains(target)) return false;
+		return !this.options.ignore?.some((candidate) =>
+			resolve(candidate)?.contains(target),
+		);
+	}
+}
+
+function resolve(
+	candidate: NonNullable<DismissOptions["ignore"]>[number],
+): HTMLElement | null {
+	return typeof candidate === "function" ? candidate() : candidate;
+}
+
+/** Stack of dismissers in mount order; only the topmost enabled entry handles
+ * Escape so stacked surfaces dismiss one per keypress. */
+const activeDismissers: Dismisser[] = [];
+
+const topmostEnabled = (): Dismisser | undefined =>
+	[...activeDismissers].reverse().find((entry) => entry.isEnabled());
+
+export function dismiss(
+	node: HTMLElement,
+	options: DismissOptions,
+): {
+	update(options: DismissOptions): void;
+	destroy(): void;
+} {
+	const dismisser = new Dismisser(node, options);
+	const handlePointerdown = (event: PointerEvent) =>
+		dismisser.pointerdown(event);
+	const handleClick = (event: MouseEvent) => dismisser.click(event);
+	const handleKeydown = (event: KeyboardEvent) => dismisser.keydown(event);
+
 	document.addEventListener("pointerdown", handlePointerdown, true);
 	document.addEventListener("click", handleClick, true);
 	document.addEventListener("keydown", handleKeydown);
 
 	return {
 		update(nextOptions: DismissOptions) {
-			options = nextOptions;
+			dismisser.options = nextOptions;
 		},
 		destroy() {
-			const stackIndex = activeDismissers.lastIndexOf(stackEntry);
+			const stackIndex = activeDismissers.lastIndexOf(dismisser);
 			if (stackIndex !== -1) activeDismissers.splice(stackIndex, 1);
 			document.removeEventListener("pointerdown", handlePointerdown, true);
 			document.removeEventListener("click", handleClick, true);

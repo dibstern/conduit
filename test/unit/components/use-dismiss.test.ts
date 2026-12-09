@@ -1,9 +1,27 @@
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { dismiss } from "../../../src/lib/frontend/actions/use-dismiss.svelte.js";
 import DismissHost from "./fixtures/DismissHost.svelte";
 
 describe("dismiss", () => {
 	afterEach(cleanup);
+
+	it("counts ignored elements, given directly or as null, as inside", async () => {
+		const onDismiss = vi.fn();
+		const surface = document.createElement("div");
+		const trigger = document.createElement("button");
+		document.body.append(surface, trigger);
+		const action = dismiss(surface, { onDismiss, ignore: [null, trigger] });
+
+		await fireEvent.click(trigger);
+		expect(onDismiss).not.toHaveBeenCalled();
+		await fireEvent.click(document.body);
+		expect(onDismiss).toHaveBeenCalledOnce();
+
+		action.destroy();
+		surface.remove();
+		trigger.remove();
+	});
 
 	it("dismisses on outside clicks but not inside or ignored clicks", async () => {
 		const onDismiss = vi.fn();

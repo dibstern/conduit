@@ -6,6 +6,7 @@ import {
 } from "../../stores/discovery.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { mockAssistantSimple } from "../../stories/mocks.js";
+import { textBaselines } from "../../stories/text-baselines.js";
 import AssistantHeader from "./AssistantHeader.svelte";
 
 const meta = {
@@ -25,23 +26,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-// The title and time must share a baseline, not a box centre.
-const baselines = (root: Element) =>
-	[...root.querySelectorAll("span, time")]
-		.filter((el) => el.childElementCount === 0 && el.textContent?.trim())
-		.map((el) => {
-			const mark = el.ownerDocument.createElement("span");
-			mark.style.cssText = "display:inline-block;width:0;height:0";
-			el.append(mark);
-			const y = mark.getBoundingClientRect().top;
-			mark.remove();
-			return y;
-		});
-
 export const Default: Story = {
 	play: async ({ canvasElement }) => {
 		await canvasElement.ownerDocument.fonts.ready;
-		const [label, ...rest] = baselines(canvasElement);
+		const [label, ...rest] = textBaselines(canvasElement);
 		await expect(rest).toHaveLength(2);
 		for (const y of rest) await expect(y).toBeCloseTo(label ?? 0, 1);
 		const tile = canvasElement.querySelector(".assistant-header > span");

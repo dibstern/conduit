@@ -248,17 +248,25 @@ export const CitedRepliedLight: Story = {
 };
 
 const QUOTE = "The job grew: the unread counter has three consumers";
-function selectProse(canvasElement: HTMLElement) {
-	const prose = canvasElement.querySelector(".summary-prose");
-	const node = [...(prose?.childNodes ?? [])].find((child) =>
-		child.textContent?.startsWith(QUOTE),
-	);
+const proseNodes = (root: HTMLElement): ChildNode[] => {
+	const prose = root.querySelector(".summary-prose");
+	return prose ? [...prose.childNodes] : [];
+};
+const quotesRecap = (child: ChildNode) => child.textContent?.startsWith(QUOTE);
+function quoteNode(root: HTMLElement): ChildNode {
+	const node = proseNodes(root).find(quotesRecap);
 	if (!node) throw new Error("Recap prose moved");
+	return node;
+}
+function selectProse(canvasElement: HTMLElement) {
+	const node = quoteNode(canvasElement);
 	const range = document.createRange();
 	range.setStart(node, 0);
 	range.setEnd(node, QUOTE.length);
-	window.getSelection()?.removeAllRanges();
-	window.getSelection()?.addRange(range);
+	const selection = window.getSelection();
+	if (!selection) return;
+	selection.removeAllRanges();
+	selection.addRange(range);
 }
 
 /** Selected recap words offer ❝ Reply to this, which quotes exactly the selection. */

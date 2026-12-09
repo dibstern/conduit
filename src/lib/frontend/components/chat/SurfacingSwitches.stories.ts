@@ -102,6 +102,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** Desktop opens the saved summary after it loads; phones open it on tap. */
+async function openSummary(trigger: HTMLElement) {
+	if (sessionViewState.compact) await userEvent.click(trigger);
+	else
+		await waitFor(() =>
+			expect(trigger).toHaveAttribute("aria-expanded", "true"),
+		);
+}
+
 const summaryLog: NonNullable<Story["play"]> = async ({ canvasElement }) => {
 	const canvas = within(canvasElement);
 	const body = within(canvasElement.ownerDocument.body);
@@ -117,11 +126,7 @@ const summaryLog: NonNullable<Story["play"]> = async ({ canvasElement }) => {
 	await expect(
 		canvas.getByRole("slider", { name: /Activity timeline/ }),
 	).toBeVisible();
-	if (sessionViewState.compact) await userEvent.click(trigger);
-	else
-		await waitFor(() =>
-			expect(trigger).toHaveAttribute("aria-expanded", "true"),
-		);
+	await openSummary(trigger);
 	const citation = await body.findByTestId("surfacing-recap-cite-3");
 	await expect(citation).toHaveAttribute("data-ask", "false");
 	await userEvent.click(citation);

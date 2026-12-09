@@ -588,46 +588,6 @@
 			"lib.domain.server.Services.static-file-handler.serveFileContent": 11,
 			"lib.domain.server.Services.static-file-handler.serveStaticFile": 9
 		},
-		"src/lib/frontend/actions/click-on-lift.ts": {
-			"lib.frontend.actions.click-on-lift.clickOnLift": 5,
-			"lib.frontend.actions.click-on-lift.guardClicks": 6,
-			"lib.frontend.actions.click-on-lift.isTap": 3,
-			"lib.frontend.actions.click-on-lift.suppressFollowupClick": 5,
-			"lib.frontend.actions.click-on-lift.touchPress": 6
-		},
-		"src/lib/frontend/actions/hold.ts": {
-			"lib.frontend.actions.hold.hold": 51
-		},
-		"src/lib/frontend/actions/use-dismiss.svelte.ts": {
-			"lib.frontend.actions.use-dismiss.svelte.dismiss": 22
-		},
-		"src/lib/frontend/components/chat/activity-style.ts": {
-			"lib.frontend.components.chat.activity-style.segmentAppearance": 14
-		},
-		"src/lib/frontend/components/chat/AssistantHeader.stories.ts": {
-			"lib.frontend.components.chat.AssistantHeader.stories.baselines": 3
-		},
-		"src/lib/frontend/components/chat/MessageList.stories.ts": {
-			"lib.frontend.components.chat.MessageList.stories.liveTranscript": 3
-		},
-		"src/lib/frontend/components/chat/QuestionCard.stories.ts": {
-			"lib.frontend.components.chat.QuestionCard.stories.expectOptionGeometry": 7
-		},
-		"src/lib/frontend/components/chat/SurfacingSummary.stories.ts": {
-			"lib.frontend.components.chat.SurfacingSummary.stories.selectProse": 7
-		},
-		"src/lib/frontend/components/chat/SurfacingSwitches.stories.ts": {
-			"lib.frontend.components.chat.SurfacingSwitches.stories.summaryLog": 3
-		},
-		"src/lib/frontend/components/chat/TurnActivity.stories.ts": {
-			"lib.frontend.components.chat.TurnActivity.stories.compaction": 3,
-			"lib.frontend.components.chat.TurnActivity.stories.openUsage": 3,
-			"lib.frontend.components.chat.TurnActivity.stories.showSkillEvents": 4,
-			"lib.frontend.components.chat.TurnActivity.stories.withSkills": 3
-		},
-		"src/lib/frontend/components/chat/UserMessage.stories.ts": {
-			"lib.frontend.components.chat.UserMessage.stories.baselines": 3
-		},
 		"src/lib/frontend/components/input/composer-reference.svelte.ts": {
 			"lib.frontend.components.input.composer-reference.svelte.insertComposerReference": 3,
 			"lib.frontend.components.input.composer-reference.svelte.removeComposerReference": 3
@@ -2350,7 +2310,6 @@
 		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/persistence/effect/history-graph.ts": 1,
 		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,
 		"src/lib/effect/failure-classification.ts <-> src/lib/effect/failure-classification.ts": 1,
-		"src/lib/frontend/components/chat/AssistantHeader.stories.ts <-> src/lib/frontend/components/chat/UserMessage.stories.ts": 1,
 		"src/lib/frontend/components/chat/SubagentBackBar.stories.ts <-> src/lib/frontend/components/layout/SessionBar.stories.ts": 1,
 		"src/lib/frontend/components/chat/SubagentBackBar.stories.ts <-> src/lib/frontend/components/overlays/NotificationStack.stories.ts": 1,
 		"src/lib/frontend/components/input/AttachMenu.stories.ts <-> src/lib/frontend/components/input/PermissionModeSelector.stories.ts": 1,
