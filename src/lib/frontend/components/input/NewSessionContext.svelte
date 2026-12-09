@@ -199,7 +199,7 @@
 			</MenuGroup>
 		{/if}
 		<MenuSeparator />
-		<MenuItem class={rowClass} data-testid="draft-new-project" onselect={() => { addProjectOpen = true; }}>New project…</MenuItem>
+		<MenuItem class={rowClass} data-testid="draft-new-project" onselect={() => { addProjectOpen = true; }}>Add a project…</MenuItem>
 	</Menu>
 
 	{#if scratch}

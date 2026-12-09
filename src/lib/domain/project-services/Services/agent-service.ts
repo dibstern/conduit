@@ -18,6 +18,7 @@ import {
 	OverridesStateTag,
 	setAgent,
 } from "./session-overrides-state.js";
+import { SessionWorkspaceTag } from "./session-workspace.js";
 
 export interface WireAgent {
 	readonly id: string;
@@ -163,6 +164,7 @@ export const AgentServiceLive: Layer.Layer<
 	| OverridesStateTag
 	| OrchestrationEngineTag
 	| AccountDirectory
+	| SessionWorkspaceTag
 > = Layer.effect(
 	AgentServiceTag,
 	Effect.gen(function* () {
@@ -172,6 +174,7 @@ export const AgentServiceLive: Layer.Layer<
 		const overridesRef = yield* OverridesStateTag;
 		const engine = yield* OrchestrationEngineTag;
 		const directory = yield* AccountDirectory;
+		const workspace = yield* SessionWorkspaceTag;
 		const provideOverrides = <A, E>(
 			effect: Effect.Effect<A, E, OverridesStateTag>,
 		) => Effect.provideService(effect, OverridesStateTag, overridesRef);
@@ -232,9 +235,14 @@ export const AgentServiceLive: Layer.Layer<
 					if (PROVIDER_DRIVERS[account.driver].catalogSource === "discovery")
 						return yield* listClaudeAgents(account);
 
+					// A session in a worktree or another folder reads that folder's agents.
 					const running = yield* instances.ifRunning(
 						account.id,
-						config.projectDir,
+						activeSessionId
+							? yield* workspace
+									.get(activeSessionId)
+									.pipe(Effect.orElseSucceed(() => config.projectDir))
+							: config.projectDir,
 					);
 					if (Option.isNone(running)) {
 						// A stopped instance has no catalog to validate the saved selection against.

@@ -5,6 +5,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -118,6 +119,41 @@ it("reads an older build's attempt-keyed record of the same command as unreadabl
 		allowOpaqueFences: true,
 	});
 	expect(host.tokens).toEqual([]);
+});
+
+it("reads absent past another send's empty file, but unreadable past a damaged one", () => {
+	const f = fixture();
+	const other = join(f.sends, `${"0".repeat(64)}.json`);
+	// A host that died between creating a record and writing it.
+	writeFileSync(other, "");
+	expect(readRunnerSendJournal(f.input)).toEqual({ _tag: "Absent" });
+	// Bytes that do not parse may be this command's older-build record.
+	writeFileSync(other, '{"commandId":"c","att');
+	expect(readRunnerSendJournal(f.input)).toEqual({ _tag: "Unreadable" });
+	rmSync(other);
+	mkdirSync(other);
+	expect(readRunnerSendJournal(f.input)).toEqual({ _tag: "Unreadable" });
+});
+
+it("keeps scanning past a file removed after the listing", () => {
+	const f = fixture();
+	// Listed by readdir, then ENOENT on read, as if acknowledged mid-scan.
+	symlinkSync(join(f.sends, "gone"), join(f.sends, `${"0".repeat(64)}.json`));
+	writeFileSync(
+		join(
+			f.sends,
+			`${createHash("sha256")
+				.update(JSON.stringify(["claude", "s", "c", 0, false]))
+				.digest("hex")}.json`,
+		),
+		JSON.stringify({
+			commandId: "c",
+			attempt: 0,
+			runnerPid: 123,
+			startedAt: 1,
+		}),
+	);
+	expect(readRunnerSendJournal(f.input)).toEqual({ _tag: "Unreadable" });
 });
 
 it.effect(

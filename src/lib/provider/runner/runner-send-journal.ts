@@ -145,18 +145,33 @@ export function readRunnerSendJournal(input: {
 		if (!isRecord(cause) || cause["code"] !== "ENOENT")
 			return { _tag: "Unreadable" };
 	}
+	let names: string[];
 	try {
-		for (const name of readdirSync(sends)) {
-			if (!name.endsWith(".json")) continue;
-			const record: unknown = JSON.parse(
-				readFileSync(join(sends, name), "utf8"),
-			);
+		names = readdirSync(sends);
+	} catch (cause) {
+		return isRecord(cause) && cause["code"] === "ENOENT"
+			? { _tag: "Absent" }
+			: { _tag: "Unreadable" };
+	}
+	// Names are hashes, so a damaged file could be this command's older record.
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		let text: string;
+		try {
+			text = readFileSync(join(sends, name), "utf8");
+		} catch (cause) {
+			if (isRecord(cause) && cause["code"] === "ENOENT") continue;
+			return { _tag: "Unreadable" };
+		}
+		// Every build fsyncs a record before its send runs, so an empty file's never ran.
+		if (text === "") continue;
+		try {
+			const record: unknown = JSON.parse(text);
 			if (isRecord(record) && record["commandId"] === input.commandId)
 				return { _tag: "Unreadable" };
-		}
-	} catch (cause) {
-		if (!isRecord(cause) || cause["code"] !== "ENOENT")
+		} catch {
 			return { _tag: "Unreadable" };
+		}
 	}
 	return { _tag: "Absent" };
 }

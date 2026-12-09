@@ -31,6 +31,7 @@ import {
 	makeMockConfig,
 	makeOpenCodeInstancesStub,
 	makeTestSessionActivityLayer,
+	noSessionWorkspaces,
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
 
@@ -56,6 +57,7 @@ function agentHandlerLayer({
 		overridesLayer,
 		logLayer,
 		Layer.succeed(ConfigTag)(makeMockConfig()),
+		noSessionWorkspaces,
 		Layer.succeed(OrchestrationEngineTag)(
 			engine ??
 				new OrchestrationEngineLive({ registry: new ProviderRegistry() }),

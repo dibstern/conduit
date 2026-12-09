@@ -26,6 +26,7 @@ import {
 	makeMockLogger,
 	makeMockOpenCodeAPI,
 	makeOpenCodeInstancesStub,
+	noSessionWorkspaces,
 } from "../../helpers/mock-factories.js";
 
 function makeDiscoverCapabilities(
@@ -73,6 +74,7 @@ function makeLayer({
 	const deps = Layer.mergeAll(
 		Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
 		Layer.succeed(ConfigTag)(makeMockConfig()),
+		noSessionWorkspaces,
 		Layer.succeed(OpenCodeInstancesTag)(
 			makeOpenCodeInstancesStub({ opencode: api }),
 		),

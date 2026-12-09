@@ -106,6 +106,7 @@ import {
 	type StatusPollerShape,
 	StatusPollerTag,
 } from "../../src/lib/domain/project-services/Services/services.js";
+import { SessionCommandError } from "../../src/lib/domain/project-services/Services/session-command.js";
 import { SessionInboxTag } from "../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerError } from "../../src/lib/domain/project-services/Services/session-manager-error.js";
 import {
@@ -130,6 +131,10 @@ import {
 	type SessionTitleService,
 	SessionTitleServiceTag,
 } from "../../src/lib/domain/project-services/Services/session-title-service.js";
+import {
+	type SessionWorkspace,
+	SessionWorkspaceTag,
+} from "../../src/lib/domain/project-services/Services/session-workspace.js";
 import {
 	type LocalPtyService,
 	LocalPtyServiceTag,
@@ -349,6 +354,14 @@ export function makeOpenCodeInstancesStub(
 		stop: () => Effect.void,
 	};
 }
+
+/** No session has a recorded folder, so services fall back to the project's own. */
+export const noSessionWorkspaces = Layer.succeed(SessionWorkspaceTag)({
+	get: (sessionId: string) =>
+		Effect.fail(
+			new SessionCommandError({ operation: "workspace.get", cause: sessionId }),
+		),
+} as unknown as SessionWorkspace);
 
 export function makeMockOpenCodeAPI(
 	overrides?: Partial<OpenCodeAPI>,
@@ -1016,18 +1029,6 @@ export function makeTestHandlerLayer(
 		Layer.provide(Layer.mergeAll(configLayer, accountDirectoryLayer)),
 	);
 	const scanServiceLayer = ScanServiceLive.pipe(Layer.provide(configLayer));
-	const agentServiceLayer = AgentServiceLive.pipe(
-		Layer.provide(
-			Layer.mergeAll(
-				configLayer,
-				openCodeInstancesLayer,
-				loggerLayer,
-				overridesStateLayer,
-				orchestrationLayer,
-				persistenceLayer,
-			),
-		),
-	);
 	const toolContentServiceLayer = ToolContentServiceNoop;
 	const openCodeTerminalServiceLayer = OpenCodeTerminalServiceLive.pipe(
 		Layer.provide(
@@ -1050,6 +1051,19 @@ export function makeTestHandlerLayer(
 				loggerLayer,
 				providerTurnPersistenceLayer,
 				accountDirectoryLayer,
+			),
+		),
+	);
+	const agentServiceLayer = AgentServiceLive.pipe(
+		Layer.provide(
+			Layer.mergeAll(
+				configLayer,
+				openCodeInstancesLayer,
+				loggerLayer,
+				overridesStateLayer,
+				orchestrationLayer,
+				persistenceLayer,
+				sessionWorkspaceLayer,
 			),
 		),
 	);

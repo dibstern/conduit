@@ -162,7 +162,7 @@ test("a draft prefills the project last added or given a session, on every clien
 	expect(errors).toEqual([]);
 });
 
-// ADR-0011 failure cases: "New project…" on the draft's chip must land the
+// ADR-0011 failure cases: "Add a project…" on the draft's chip must land the
 // draft in the saved project, hand focus to the prompt, and leave the list
 // scope alone; a draft opened while reading a session must start in that
 // session's project even with the list scoped to another; and a pick in the
@@ -205,7 +205,7 @@ test("a draft starts in the open session's project, keeps its pick, and lands in
 
 	if (isPhone) await draftChip.tap();
 	else await draftChip.click();
-	await page.getByRole("menuitem", { name: "New project…" }).click();
+	await page.getByRole("menuitem", { name: "Add a project…" }).click();
 	await addFolder(page, beta);
 	await expect(page).toHaveURL(/\/draft\/[^/?]+\?/);
 	await expect(draftChip).toHaveText(/beta\s*$/);
