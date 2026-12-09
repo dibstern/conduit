@@ -1,0 +1,37 @@
+Feature: The folded iPhone Duo on iOS 27.2 keeps a one-row composer until typing starts
+
+# Mockup https://davids-mac-studio.tail662561.ts.net/tsp/duo-27/ (folded
+# portrait cards 1, 4 and 5), bead conduit-test-tw49i.14. With the keyboard
+# closed the composer is one row: Attach, field, Model, Send. Effort,
+# Permissions and Directory wait in the Model sheet, which grows out of Model.
+# Typing hands off to the full two-row composer: they bud out of Model into the
+# second row, and fold back into it when the keyboard closes.
+
+Background:
+  Given the conduit app is served with the long-transcript mockup
+  And a session already exists on the Claude harness
+  And the viewport is a duo folded portrait on iOS 27.2
+  And the model offers effort levels low, medium, high, xhigh, max
+  And the mock relay reports context 42 percent
+
+Scenario: With the keyboard closed the composer is one row, with the context hairline under it
+  Then the keyboard is closed
+  And the composer shows Attach, field, Model, Send on one row
+  And the context hairline sits under the composer
+  And the screen region visually matches fp-keyboard-closed at 99 percent
+
+Scenario: Typing hands off to the full two-row composer, and closing the keyboard folds it back
+  When I focus the composer
+  Then the keyboard is open
+  And Effort, Permissions and Directory bud out of Model
+  And the composer shows the field above Attach, Model, Effort, Permissions, Directory, Send on one row
+  And the screen region visually matches fp-keyboard-open at 99 percent
+  When I close the keyboard
+  Then Effort, Permissions and Directory fold back into Model
+  And the composer shows Attach, field, Model, Send on one row
+
+Scenario: The Model sheet grows out of Model and holds Effort, Permissions and Directory
+  When I open the phone Session panel
+  Then the Model sheet grows out of Model
+  And the Model sheet holds the Effort, Permissions and Checkout rows
+  And the screen region visually matches fp-model-sheet at 99 percent
