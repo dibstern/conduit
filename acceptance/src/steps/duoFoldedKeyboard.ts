@@ -442,8 +442,10 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 	{
 		// Listed left to right; every composer control not listed is hidden. The
 		// field is its slot: a long draft's textarea runs on past it, scrolled.
+		// A gap limit packs the row: nothing floats with empty space beside it.
 		name: "composer row",
-		match: /^the composer shows (the field above )?(.+) on one row$/,
+		match:
+			/^the composer shows (the field above )?(.+) on one row(?:, none more than (\d+) pixels apart)?$/,
 		run: async ({ world, match }) => {
 			const page = world.page;
 			await settle(page);
@@ -470,6 +472,18 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 				overlaps.map(({ name }) => name),
 				"out of order or overlapping",
 			).toEqual([]);
+			if (match[3]) {
+				const limit = Number(match[3]);
+				const gaps = boxes.slice(1).map((box, index) => {
+					const before = boxes[index] ?? box;
+					const gap = Math.round(box.x - before.x - before.width);
+					return { between: `${before.name}, ${box.name}`, gap };
+				});
+				expect(
+					gaps.filter(({ gap }) => gap > limit),
+					`gaps wider than ${limit}px`,
+				).toEqual([]);
+			}
 			if (match[1]) {
 				const field = await boxOf(page, "#input-area textarea");
 				expect(field.y + field.height).toBeLessThanOrEqual(boxes[0]?.y ?? 0);
