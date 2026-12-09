@@ -1567,6 +1567,45 @@ body:has(dialog:modal) {
 	padding-bottom: 18px;
 }
 
+/* The one-row composer (conduit-test-tw49i.14) shows Model as its logo. Effort,
+   Permissions and Directory live in the Model sheet: they wait folded into
+   Model, hidden but laid out, so the keyboard handoff can bud them from it. */
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom-right {
+	position: relative;
+}
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom-right
+	:is(
+		[data-testid="variant-badge"],
+		[data-testid="permission-mode-badge"],
+		.git-pill
+	) {
+	position: absolute;
+	top: 0;
+	left: 0;
+	visibility: hidden;
+}
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom-right
+	.model-btn {
+	width: 44px;
+}
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom-right
+	:is(.model-label, [data-testid="model-chip-chevron"]) {
+	display: none;
+}
+/* The context hairline is centred in the composer's 18px gap, and the
+   keyboard covers it. */
+#layout[data-pose="duo27-folded-portrait"] .context-hairline {
+	top: calc(100% + 3px);
+}
+#layout[data-pose="duo27-folded-portrait"][data-keyboard="open"]
+	.context-hairline {
+	display: none;
+}
+
 /* The composer is the field alone; its controls are in the rail. The bottom
    padding holds the context hairline, 8pt above the home indicator, and it is
    the same with the keyboard up, so it has no keyboard delay to wait out. */
