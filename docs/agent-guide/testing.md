@@ -18,10 +18,14 @@ Start there unless the change crosses a boundary that unit tests cannot cover.
 ## ub-mode checkers
 
 `pnpm check:ub` (`scripts/check-ub.mjs`) runs `/ub-mode`'s checkers on the src
-files changed since the merge-base with `main`, including uncommitted ones:
+files changed since the merge-base with `main`, including uncommitted ones,
+and on listed files that a changed test imports:
 
-- **crapper**: every function scores CRAP 10 or less. Coverage comes from
-  `vitest related` on the changed files.
+- **crapper**: every function scores CRAP 10 or less. Coverage comes first from
+  the unit tests that import a file directly, which takes seconds. A file that
+  still has an unlisted function over 10 is rescored with `vitest related`
+  before that counts as a failure. A listed function that only indirect tests
+  clear stays listed until a run that reaches it.
 - **dryer**: no two functions anywhere in `src` are 0.8 or more similar.
 - **mutator**, with `--mutate`: every covered mutant is killed. It takes minutes
   per file, so it is opt-in and not part of `pnpm verify`.

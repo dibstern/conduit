@@ -31,7 +31,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 const BASELINE = "scripts/check-ub.baseline.json";
 const CRAP_LIMIT = 10;
@@ -105,7 +105,6 @@ const touched = init
 			...lines(git("diff", "--name-only", base)),
 			...lines(git("ls-files", "--others", "--exclude-standard")),
 		];
-const files = [...new Set(touched)].filter(scorable).sort();
 
 // old path -> new path for each file git sees as renamed since the merge-base.
 const renames = new Map(
@@ -149,6 +148,38 @@ const carry = ({ crap, dry }) => ({
 	),
 });
 
+// The tests vitest's unit projects run (vitest.config.ts). They import src by
+// relative path, so a test's imports name the files it covers directly.
+const isUnitTest = (file) => /^test\/(unit|fixture)\/.*\.test\.ts$/.test(file);
+const unitTests = lines(
+	git("ls-files", "--cached", "--others", "--exclude-standard", "test"),
+).filter((file) => isUnitTest(file) && existsSync(file));
+// A module's import path: no extension, and a directory for its index file.
+const stem = (file) => file.replace(/\.[^./]+$/, "").replace(/\/index$/, "");
+const importsOf = (test) =>
+	[
+		...readFileSync(test, "utf8").matchAll(
+			/(?:from|import|mock|require)\s*\(?\s*["'](\.\.?\/[^"']+)["']/g,
+		),
+	].map(([, specifier]) => stem(join(dirname(test), specifier)));
+
+const listed = existsSync(BASELINE)
+	? carry(JSON.parse(readFileSync(BASELINE, "utf8"))).crap
+	: {};
+// A changed test can clear a listed file's offenders without touching the
+// file, so those files are scored too and --update can shrink their entries.
+const retested = new Set(
+	touched.filter((file) => unitTests.includes(file)).flatMap(importsOf),
+);
+const files = [
+	...new Set([
+		...touched.filter(scorable),
+		...Object.keys(listed).filter(
+			(file) => retested.has(stem(file)) && scorable(file),
+		),
+	]),
+].sort();
+
 // Dryer compares whole trees only: scoped to the changed files it would miss a
 // copy of a helper that already lives elsewhere. It is the slow part (~2.5 min),
 // so it runs while the tests do.
@@ -163,14 +194,13 @@ const dryRun = touched.some((file) => file.startsWith("src/"))
 		})
 	: null;
 
-/** LCOV from every test that imports `files`; the whole suite for --init. */
-function measureCoverage() {
+/** LCOV from the vitest run `scope` selects. */
+function measureCoverage(scope) {
 	rmSync("coverage/lcov.info", { force: true });
 	mkdirSync(".metrics", { recursive: true });
 	// The suite logs megabytes, past spawnSync's 1 MB buffer, so it goes to a file.
 	const log = ".metrics/vitest.log";
 	const fd = openSync(log, "w");
-	const scope = init ? ["run"] : ["related", "--run", ...files];
 	const result = spawnSync(
 		"pnpm",
 		["exec", "vitest", ...scope, ...COVERAGE_FLAGS],
@@ -186,9 +216,9 @@ function measureCoverage() {
 }
 
 /** file -> [{ key, cc, crap }]. One crapper run per file, so every entry maps to its file. */
-function scoreFunctions() {
+function scoreFunctions(targets) {
 	const scores = {};
-	for (const file of files) {
+	for (const file of targets) {
 		const result = tool("crapper", ["--use-existing-coverage", file]);
 		if (result.status !== 0)
 			throw new Error(
@@ -248,8 +278,41 @@ const writeBaseline = (baseline) =>
 		`${JSON.stringify({ crap: sortKeys(baseline.crap), dry: sortKeys(baseline.dry) }, null, "\t")}\n`,
 	);
 
-if (files.length > 0) measureCoverage();
-const scores = scoreFunctions();
+const scores = {};
+if (init) {
+	measureCoverage(["run"]);
+	Object.assign(scores, scoreFunctions(files));
+} else if (files.length > 0) {
+	// The tests that import a file directly first: they take seconds where
+	// `related` takes minutes. More coverage only lowers CRAP, so whatever
+	// passes here passes the full run too. mutator reuses this coverage to pick
+	// its mutants, so --mutate keeps the full run.
+	const direct = flags.has("--mutate")
+		? []
+		: unitTests.filter((test) =>
+				importsOf(test).some((imported) =>
+					files.some((file) => stem(file) === imported),
+				),
+			);
+	if (direct.length > 0) {
+		measureCoverage(["run", ...direct]);
+		Object.assign(scores, scoreFunctions(files));
+	}
+	// An unlisted function over the limit fails the check, so its file is
+	// rescored with every test that reaches it before that is final. A listed
+	// one is held to its complexity, which no test run changes.
+	const unsure = files.filter(
+		(file) =>
+			!scores[file] ||
+			Object.keys(offenders(scores[file])).some(
+				(key) => listed[file]?.[key] === undefined,
+			),
+	);
+	if (unsure.length > 0) {
+		measureCoverage(["related", "--run", ...unsure]);
+		Object.assign(scores, scoreFunctions(unsure));
+	}
+}
 const failures = [];
 
 if (flags.has("--mutate") && files.length > 0) {
@@ -376,10 +439,10 @@ if (baseText.status === 0) {
 if (failures.length > 0) {
 	console.error(failures.join("\n"));
 	console.error(
-		`\ncheck:ub: ${failures.length} failures in ${files.length} changed files.`,
+		`\ncheck:ub: ${failures.length} failures in ${files.length} scored files.`,
 	);
 	process.exit(1);
 }
 console.log(
-	`check:ub: ${files.length} changed files pass${duplicates ? ", no new duplicates" : ""}.`,
+	`check:ub: ${files.length} scored files pass${duplicates ? ", no new duplicates" : ""}.`,
 );
