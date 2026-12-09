@@ -49,7 +49,7 @@ import {
 } from "./connection-status.svelte.js";
 import { makeResumeLedger, type ResumeLedger, resumeStream } from "./resume.js";
 import { decodeSessionDetail } from "./session-detail-wire.js";
-import { WsRpcGroup } from "./ws-rpc.js";
+import { ClientRpcGroup } from "./ws-rpc.js";
 
 export interface WsRpcLocation {
 	readonly protocol: string;
@@ -68,7 +68,7 @@ export type TrafficClass = "control" | "stream";
 
 // The client description, reused by every transport below: an Effect is a
 // description, so providing it twice yields two independent clients.
-const wsRpcClient = RpcClient.make(WsRpcGroup, { flatten: true });
+const wsRpcClient = RpcClient.make(ClientRpcGroup, { flatten: true });
 
 export type WsRpcClient = Effect.Success<typeof wsRpcClient>;
 
@@ -242,6 +242,9 @@ function makeSubscriptions(
 		/** The bundled browser's install status. */
 		pageTools: () =>
 			resumeStream(() => sockets.control("SubscribePageTools", {})),
+		/** Every project's Browser Tabs, the whole list on each change. */
+		browserTabs: () =>
+			resumeStream(() => sockets.control("SubscribeBrowserTabs", {})),
 		/** One new-worktree launch attempt's steps, before its session exists. */
 		launchProgress: (launchId: string) =>
 			resumeStream(() =>

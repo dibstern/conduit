@@ -1,16 +1,16 @@
 import { Effect, Option, Result } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
-import type { WsRpcGroup } from "../../contracts/ws-rpc.js";
 import * as Failure from "../../effect/failure-classification.js";
 import { runTransportEffect } from "./runtime.js";
 import { WsRpcClients } from "./shared-client.js";
+import type { ClientRpcGroup } from "./ws-rpc.js";
 
 export type { GoalDetails } from "../../contracts/ws-rpc.js";
 // Keep the public URL helper available to existing callers.
 export { makeWsRpcUrl, type WsRpcLocation } from "./shared-client.js";
 
-type Rpcs = RpcGroup.Rpcs<typeof WsRpcGroup>;
+type Rpcs = RpcGroup.Rpcs<typeof ClientRpcGroup>;
 type UnaryTag = {
 	[T in Rpcs["_tag"]]: [Rpc.IsStream<Rpcs, T>] extends [never] ? T : never;
 }[Rpcs["_tag"]];

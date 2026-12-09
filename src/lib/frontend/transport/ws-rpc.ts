@@ -1,3 +1,12 @@
+import {
+	CloseBrowserTab,
+	SetBrowserDriver,
+	SetBrowserTabAppearance,
+	SetBrowserViewport,
+	SubscribeBrowserTabs,
+	WsRpcGroup,
+} from "../../contracts/ws-rpc.js";
+
 export {
 	type Alert,
 	type AlertsEnvelope,
@@ -154,3 +163,15 @@ export {
 	WsRpcGroup,
 	WsRpcRequest,
 } from "../../contracts/ws-rpc.js";
+
+/**
+ * The daemon's group plus the Browser Tab RPCs the right pane speaks. The
+ * acceptance mock serves them until the daemon does; then this is WsRpcGroup.
+ */
+export const ClientRpcGroup = WsRpcGroup.add(
+	SubscribeBrowserTabs,
+	CloseBrowserTab,
+	SetBrowserDriver,
+	SetBrowserTabAppearance,
+	SetBrowserViewport,
+);

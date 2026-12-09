@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { Cause, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { RpcSchema } from "effect/rpc";
+import type { BrowserStreamDown } from "../../../src/lib/contracts/browser.js";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
 import type { UsageReading } from "../../../src/lib/contracts/limit-recovery.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/message-surfacing.js";
@@ -32,8 +33,8 @@ import {
 	type SessionDetailWindowRequest,
 	SessionDetailWindowRequestSchema,
 	WsRpcError,
-	WsRpcGroup,
 } from "../../../src/lib/contracts/ws-rpc.js";
+import { ClientRpcGroup } from "../../../src/lib/frontend/transport/ws-rpc.js";
 import { REVIEW_MIME } from "../../../src/lib/persistence/attachment-store.js";
 import { isRecord } from "../../../src/lib/utils.js";
 import { makeRpcStream, serveRpc } from "../../helpers/rpc-wire.js";
@@ -103,7 +104,8 @@ type DaemonListTag =
 	| "SubscribeUsage"
 	| "SubscribeServerStatus"
 	| "SubscribeDaemonSettings"
-	| "SubscribePageTools";
+	| "SubscribePageTools"
+	| "SubscribeBrowserTabs";
 
 /** Subscriptions opened once per session, so each session gets its own stream. */
 const isSessionStream = (tag: string): boolean =>
@@ -786,7 +788,25 @@ export class RpcMockControl {
 						? [MOCK_PAGE_TOOLS]
 						: tag === "SubscribeDaemonSettings"
 							? [MOCK_DAEMON_SETTINGS]
-							: [];
+							: tag === "SubscribeBrowserTabs"
+								? [{ tabs: [] }]
+								: [];
+	}
+
+	/** Each Browser Tab's stream slots, replayed to a viewer when it attaches. */
+	readonly browserSlots = new Map<string, Map<string, BrowserStreamDown>>();
+	/** The open stream sockets and the tab each one views. */
+	readonly browserViewers = new Map<WebSocketRoute, string>();
+	/** What viewers sent up their stream sockets, oldest first. */
+	readonly browserUp: { readonly tabId: string; readonly message: unknown }[] =
+		[];
+
+	/** Fill a tab's slot and send it to every viewer attached to the tab. */
+	sendBrowserStream(tabId: string, message: BrowserStreamDown): void {
+		const slots = this.browserSlots.get(tabId) ?? new Map();
+		this.browserSlots.set(tabId, slots.set(message._tag, message));
+		for (const [ws, viewing] of this.browserViewers)
+			if (viewing === tabId) ws.send(JSON.stringify(message));
 	}
 
 	/** GetProjects answers from the mocked list, as the daemon does. */
@@ -1105,6 +1125,7 @@ function initialStream(
 		case "SubscribeServerStatus":
 		case "SubscribeDaemonSettings":
 		case "SubscribePageTools":
+		case "SubscribeBrowserTabs":
 			return control.initialDaemonList(tag);
 		default:
 			return isLiveOnlyStream(tag) ? [{ _tag: "synchronized" }] : [];
@@ -1122,7 +1143,7 @@ function socketTable(
 		Record<string, ((payload: Record<string, unknown>) => unknown) | undefined>
 	>;
 	const table: Record<string, (payload: never) => unknown> = {};
-	for (const rpc of WsRpcGroup.requests.values()) {
+	for (const rpc of ClientRpcGroup.requests.values()) {
 		const streamSchema = RpcSchema.isStreamSchema(rpc.successSchema)
 			? rpc.successSchema
 			: undefined;
@@ -1317,6 +1338,12 @@ export async function mockWsRpc(
 		GetCategorySet: () => DEFAULT_CATEGORY_SET,
 		SetGoal: () => ({ ok: true }),
 		ClearGoal: () => ({ ok: true }),
+		// The daemon answers ok and echoes the change on the tab list and stream;
+		// steps send the echo.
+		SetBrowserDriver: () => ({ ok: true }),
+		SetBrowserTabAppearance: () => ({ ok: true }),
+		SetBrowserViewport: () => ({ ok: true }),
+		CloseBrowserTab: () => ({ ok: true }),
 		ListRecaps: () => [],
 		// A session with no unstaged changes, until a step seeds some.
 		SessionDiffList: () => ({ revision: "clean", folders: [] }),
@@ -1455,6 +1482,20 @@ export async function mockWsRpc(
 		(url) => url.pathname === "/info",
 		(route) => route.fulfill({ json: {} }),
 	);
+	await page.routeWebSocket(/\/browser-stream/, (ws: WebSocketRoute) => {
+		const tabId = new URL(ws.url()).searchParams.get("tabId") ?? "";
+		control.browserViewers.set(ws, tabId);
+		for (const message of control.browserSlots.get(tabId)?.values() ?? [])
+			ws.send(JSON.stringify(message));
+		ws.onMessage((data) => {
+			if (typeof data === "string")
+				control.browserUp.push({ tabId, message: JSON.parse(data) });
+		});
+		ws.onClose(() => {
+			control.browserViewers.delete(ws);
+			ws.close().catch(() => undefined);
+		});
+	});
 	await page.routeWebSocket(/\/rpc/, (ws: WebSocketRoute) => {
 		const scope = Effect.runSync(Scope.make());
 		const onClose = () => control.unregisterSocket(ws);

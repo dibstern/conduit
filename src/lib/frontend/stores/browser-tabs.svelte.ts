@@ -1,0 +1,152 @@
+import { Option, Schema } from "effect";
+import { SvelteMap } from "svelte/reactivity";
+import {
+	BROWSER_STREAM_PATH,
+	BrowserStreamDown,
+	type BrowserStreamUp,
+	type BrowserTabEntry,
+	type BrowserTabId,
+	type BrowserViewport,
+	type BrowserViewportPreset,
+} from "../../contracts/browser.js";
+import {
+	BROWSER_VIEWPORT_MAX_PX,
+	BROWSER_VIEWPORT_MIN_PX,
+} from "../../contracts/page-constants.js";
+import { toastFailure } from "../transport/rpc-errors.js";
+import { rpc } from "../transport/ws-rpc-client.js";
+
+/** Every project's Browser Tabs, replaced whole by each tab list frame. */
+export const browserTabs = $state({ tabs: [] as readonly BrowserTabEntry[] });
+
+/** The tab this device shows for each session. Memory only, never synced. */
+const selectedTabs = new SvelteMap<string | null, string>();
+
+export const sessionBrowserTabs = (sessionId: string | null) =>
+	browserTabs.tabs.filter((tab) => tab.sessionId === sessionId);
+
+/** The tab you picked, or the session's first once yours closes. */
+export const selectedBrowserTab = (sessionId: string | null) => {
+	const tabs = sessionBrowserTabs(sessionId);
+	const picked = selectedTabs.get(sessionId);
+	return tabs.find((tab) => tab.tabId === picked) ?? tabs[0];
+};
+
+export function selectBrowserTab(sessionId: string, tabId: string): void {
+	selectedTabs.set(sessionId, tabId);
+}
+
+const HARNESS_INK = new Map<string | undefined, string>([
+	["claude", "var(--color-harness-claude)"],
+	["opencode", "var(--color-harness-opencode)"],
+]);
+
+/** The agent's colour for the ring, its pointer and its tab dot. Conduit has
+ *  no Codex colour, so Codex and the rest take neutral ink (V5). */
+export const agentColor = (driver: string | undefined) =>
+	HARNESS_INK.get(driver) ?? "var(--color-text-muted)";
+
+/** The viewport menu's pick: Fill, a preset, or none for a size the agent set. */
+export const viewportPick = (viewport: BrowserViewport) =>
+	viewport._tag === "preset" ? viewport.preset : viewport._tag;
+
+export function setBrowserViewport(
+	tabId: BrowserTabId,
+	pick: "fill" | BrowserViewportPreset,
+): void {
+	void rpc("SetBrowserViewport", {
+		tabId,
+		viewport:
+			pick === "fill" ? { _tag: "fill" } : { _tag: "preset", preset: pick },
+	}).catch(toastFailure("Could not change the viewport"));
+}
+
+type StreamSlots = {
+	[T in BrowserStreamDown["_tag"]]?: Extract<BrowserStreamDown, { _tag: T }>;
+};
+type ViewerReport = Extract<
+	BrowserStreamUp,
+	{ _tag: "viewerTheme" | "viewerSize" }
+>;
+
+const decodeDown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(BrowserStreamDown),
+);
+
+/**
+ * A full viewer on one tab's stream socket. Each message fills its tag's slot,
+ * and the viewer's theme and size are sent again on every redial.
+ */
+export class BrowserViewer {
+	slots = $state<StreamSlots>({});
+	readonly #tabId: string;
+	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
+	#socket: WebSocket | null = null;
+	#closed = false;
+
+	constructor(tabId: string) {
+		this.#tabId = tabId;
+		this.#dial();
+	}
+
+	#dial(): void {
+		const url = new URL(BROWSER_STREAM_PATH, location.href);
+		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+		url.search = new URLSearchParams({
+			tabId: this.#tabId,
+			viewer: "full",
+		}).toString();
+		const socket = new WebSocket(url);
+		socket.onopen = () => {
+			for (const report of this.#reports.values()) this.#send(report);
+		};
+		socket.onmessage = ({ data }) => {
+			const message = decodeDown(data);
+			// Each tag's slot holds that tag's message; the decode keeps them paired.
+			if (Option.isSome(message))
+				(this.slots as Record<string, BrowserStreamDown>)[message.value._tag] =
+					message.value;
+		};
+		socket.onclose = () => {
+			if (!this.#closed)
+				setTimeout(() => {
+					if (!this.#closed) this.#dial();
+				}, 1000);
+		};
+		this.#socket = socket;
+	}
+
+	#send(message: BrowserStreamUp): void {
+		if (this.#socket?.readyState === WebSocket.OPEN)
+			this.#socket.send(JSON.stringify(message));
+	}
+
+	/** Tell the tab this viewer's theme or size, now and after each redial. */
+	#report(message: ViewerReport): void {
+		this.#reports.set(message._tag, message);
+		this.#send(message);
+	}
+
+	reportTheme(theme: "light" | "dark"): void {
+		this.#report({ _tag: "viewerTheme", theme });
+	}
+
+	/** The pane's size, clamped to the sides a viewport may have. */
+	reportSize(width: number, height: number): void {
+		const side = (px: number) =>
+			Math.min(
+				BROWSER_VIEWPORT_MAX_PX,
+				Math.max(BROWSER_VIEWPORT_MIN_PX, Math.round(px)),
+			);
+		this.#report({
+			_tag: "viewerSize",
+			width: side(width),
+			height: side(height),
+		});
+	}
+
+	close(): void {
+		this.#closed = true;
+		this.#socket?.close();
+	}
+}

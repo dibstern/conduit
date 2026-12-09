@@ -153,6 +153,9 @@ export type BrowserTabEntry = typeof BrowserTabEntry.Type;
 export const BrowserViewerKind = Schema.Literals(["full", "mini", "thumbnail"]);
 export type BrowserViewerKind = typeof BrowserViewerKind.Type;
 
+/** The stream route, beside the RPC socket's `/rpc`. */
+export const BROWSER_STREAM_PATH = "/browser-stream";
+
 /** The stream route's query parameters. */
 export const BrowserStreamAttach = Schema.Struct({
 	tabId: BrowserTabId,

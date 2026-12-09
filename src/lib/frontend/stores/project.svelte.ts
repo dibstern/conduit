@@ -2,6 +2,7 @@
 
 import { Effect, Fiber, Schedule, Stream } from "effect";
 import type { ShellEnvelope } from "../../contracts/ws-rpc.js";
+import * as Failure from "../../effect/failure-classification.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
@@ -11,6 +12,7 @@ import type {
 } from "../transport/ws-rpc.js";
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
+import { browserTabs } from "./browser-tabs.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
@@ -131,11 +133,22 @@ function refreshUsageOnFocus(): void {
 	).catch(() => undefined);
 }
 
+/** A daemon that does not serve a feed yet answers with an unknown-tag defect;
+ *  retrying it would never succeed, so the feed waits for the next daemon. */
+const untilServed = <A, E>(feed: Stream.Stream<A, E>) =>
+	feed.pipe(
+		Stream.catchCause((cause) =>
+			Failure.renderCause(cause).includes("Unknown request tag")
+				? Stream.never
+				: Stream.failCause(cause),
+		),
+	);
+
 /**
- * Follow the daemon-global instance, usage, status and page tools feeds over the
- * tab's one socket pair. None is project-scoped, so showing another project's
- * session must not re-follow: each new usage subscription re-reads every
- * account's limits.
+ * Follow the daemon-global instance, usage, status, page tools and Browser Tab
+ * feeds over the tab's one socket pair. None is project-scoped, so showing
+ * another project's session must not re-follow: each new usage subscription
+ * re-reads every account's limits.
  */
 export function followDaemonLists(on: boolean): void {
 	if (following === on) return;
@@ -207,6 +220,12 @@ export function followDaemonLists(on: boolean): void {
 								follow(subscriptions.pageTools, (settings) => {
 									pageTools.settings = settings;
 								}),
+								follow(
+									() => untilServed(subscriptions.browserTabs()),
+									({ tabs }) => {
+										browserTabs.tabs = tabs;
+									},
+								),
 							],
 							{ concurrency: "unbounded", discard: true },
 						),

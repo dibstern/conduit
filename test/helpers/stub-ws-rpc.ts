@@ -1,8 +1,8 @@
 import { Effect, Exit, type Layer, Schema, Stream } from "effect";
 import { Rpc, type RpcGroup, RpcSchema } from "effect/rpc";
-import { WsRpcGroup } from "../../src/lib/contracts/ws-rpc.js";
+import { ClientRpcGroup } from "../../src/lib/frontend/transport/ws-rpc.js";
 
-type Rpcs = RpcGroup.Rpcs<typeof WsRpcGroup>;
+type Rpcs = RpcGroup.Rpcs<typeof ClientRpcGroup>;
 type Tag = Rpcs["_tag"];
 type Member<T extends Tag> = Rpc.ExtractTag<Rpcs, T>;
 export type WsRpcHandlers = Rpc.ToHandler<Rpcs>;
@@ -25,7 +25,7 @@ export function stubWsRpc(table: StubTable): Layer.Layer<WsRpcHandlers> {
 			payload: never,
 		) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
 	> = {};
-	for (const rpc of WsRpcGroup.requests.values()) {
+	for (const rpc of ClientRpcGroup.requests.values()) {
 		// exitSchema includes stream failures as well as unary declared errors.
 		const isDeclared = Schema.is(Schema.make(Rpc.exitSchema(rpc).ast));
 		const classify = (error: unknown) =>
@@ -58,7 +58,7 @@ export function stubWsRpc(table: StubTable): Layer.Layer<WsRpcHandlers> {
 	}
 	// Iterating the group loses tag/handler correlation. Each entry above is
 	// constructed from that same RPC; callers remain checked by StubTable.
-	return WsRpcGroup.toLayer(
+	return ClientRpcGroup.toLayer(
 		handlers as {
 			[T in Tag]: (
 				payload: Rpc.Payload<Member<T>>,
