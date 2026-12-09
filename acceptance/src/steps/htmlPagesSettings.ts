@@ -4,7 +4,10 @@ import {
 	type PublicDaemonSettings,
 	WsRpcError,
 } from "../../../src/lib/contracts/ws-rpc.js";
-import { MOCK_PAGE_TOOLS } from "../../../test/e2e/helpers/rpc-mock.js";
+import {
+	MOCK_DAEMON_SETTINGS,
+	MOCK_PAGE_TOOLS,
+} from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl } from "./shared.js";
@@ -125,6 +128,7 @@ const browserState = (value: string | undefined): BrowserState => {
 const report = (page: Page, state: BrowserState): void => {
 	const browser = browsers[state];
 	requireRpcControl(page).setDaemonList("SubscribeDaemonSettings", {
+		...MOCK_DAEMON_SETTINGS,
 		pageTools: browser.state !== "off",
 		pageBrowserPath: browser.state === "custom" ? browser.executable : null,
 	} satisfies PublicDaemonSettings);

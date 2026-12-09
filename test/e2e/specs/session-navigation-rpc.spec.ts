@@ -882,14 +882,6 @@ test("send stays disabled while switching the account before the send", async ({
 	const { rpc } = await setup(
 		page,
 		{
-			GetUsageLimitsSetting: () => ({
-				usageLimits: {
-					autoResume: false,
-					autoSwitch: true,
-					warnAt: 80,
-					order: ["claude-one", "claude-two"],
-				},
-			}),
 			ContinueSession: () =>
 				new Promise((resolve) => {
 					switched = resolve;
@@ -903,6 +895,14 @@ test("send stays disabled while switching the account before the send", async ({
 		},
 		rows.map((row) => ({ ...row, accountId: "claude-one" })),
 	);
+	rpc.setDaemonList("SubscribeDaemonSettings", {
+		usageLimits: {
+			autoResume: false,
+			autoSwitch: true,
+			warnAt: 80,
+			order: ["claude-one", "claude-two"],
+		},
+	});
 	rpc.setDaemonList("SubscribeInstances", {
 		instances: ["claude-one", "claude-two"].map((id, index) => ({
 			id,

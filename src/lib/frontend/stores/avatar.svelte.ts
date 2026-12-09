@@ -5,6 +5,7 @@ import {
 	AvatarSchema,
 } from "../../contracts/user-avatar.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { daemonSettings } from "./daemon-settings.svelte.js";
 
 const STORAGE_KEY = "conduit-avatar";
 
@@ -22,13 +23,16 @@ const stored = (): Avatar | undefined => {
 	}
 };
 
-const keep = (avatar: Avatar) => {
+const keep = (avatar: Avatar, loaded = true) => {
 	// No macPicture means the daemon couldn't read it this time: keep ours.
 	avatarState.current = {
 		macPicture: avatarState.current.macPicture ?? null,
 		...avatar,
+		choice: daemonSettings.settings
+			? daemonSettings.settings.avatar
+			: avatar.choice,
 	};
-	avatarState.loaded = true;
+	if (loaded) avatarState.loaded = true;
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(avatarState.current));
 	} catch {
@@ -42,6 +46,11 @@ export const avatarState = $state({
 	saving: false,
 	error: "",
 });
+
+/** The feed owns the choice; only GetAvatar establishes first-run readiness. */
+export function applyAvatarChoice(choice: AvatarChoice | null): void {
+	keep({ ...avatarState.current, choice }, false);
+}
 
 let revision = 0;
 

@@ -17,6 +17,8 @@
  */
 
 import type { Avatar, AvatarChoice } from "../../contracts/user-avatar.js";
+import { applyAvatarChoice } from "../stores/avatar.svelte.js";
+import { daemonSettings } from "../stores/daemon-settings.svelte.js";
 
 type Listener = (event?: unknown) => void;
 
@@ -32,8 +34,15 @@ let avatar: Avatar = {
 	macPicture: null,
 };
 
+/** Stories have no daemon, so the settings feed takes the choice directly. */
+const feedStoryAvatarChoice = (choice: AvatarChoice | null): void => {
+	if (daemonSettings.settings)
+		daemonSettings.settings = { ...daemonSettings.settings, avatar: choice };
+};
+
 export function seedStoryAvatar(value: Avatar): void {
 	avatar = value;
+	feedStoryAvatarChoice(value.choice);
 }
 
 /** Unary fixtures use the same socket boundary as the app. */
@@ -174,8 +183,11 @@ function fakeSocket(project: string | null, opensNow: boolean): () => void {
 				request._tag === "Request" &&
 				(request.tag === "GetAvatar" || request.tag === "SetAvatar")
 			) {
-				if (request.tag === "SetAvatar" && request.payload?.choice)
+				if (request.tag === "SetAvatar" && request.payload?.choice) {
 					avatar = { ...avatar, choice: request.payload.choice };
+					feedStoryAvatarChoice(avatar.choice);
+					applyAvatarChoice(avatar.choice);
+				}
 				this.emit(
 					"message",
 					new MessageEvent("message", {

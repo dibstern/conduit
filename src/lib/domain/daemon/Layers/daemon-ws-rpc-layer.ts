@@ -56,6 +56,7 @@ import {
 	isServerSupervised,
 	SERVER_BUILD_ID,
 } from "../../../server/build-update.js";
+import { daemonSettingsSetters } from "../../../server/ws-rpc/settings.js";
 import {
 	BrowserRpcConnectionsTag,
 	type DaemonRpcHandlers,
@@ -90,14 +91,10 @@ import { AccountDirectory } from "../Services/account-directory.js";
 import { CategorySet } from "../Services/category-set.js";
 import {
 	type ConfigPersistenceTag,
-	requestConfigSave,
 	saveConfig,
 } from "../Services/config-persistence-service.js";
 import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
-import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "../Services/daemon-config-ref.js";
+import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { DaemonHandleTag } from "../Services/daemon-handle.js";
 import { DaemonEvent, DaemonEventBusTag } from "../Services/daemon-pubsub.js";
 import {
@@ -181,6 +178,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			| InstanceConfigWriteLockTag
 			| DaemonConfigFile
 			| DaemonConfigRefTag
+			| DaemonSettings
 			| DaemonEventBusTag
 			| ConfigPersistenceTag
 			| UserAvatar
@@ -356,6 +354,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				| InstanceConfigWriteLockTag
 				| DaemonConfigFile
 				| DaemonConfigRefTag
+				| DaemonSettings
 				| DaemonEventBusTag
 				| SessionActivityTag
 				| ConfigPersistenceTag
@@ -418,19 +417,16 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		// or given a session. Persisted, and sent out with the project list.
 		const rememberNewSessionProject = (slug: string) =>
 			Effect.gen(function* () {
-				const config = yield* DaemonConfigRefTag;
 				// No project is an explicit pick each time; the default stays a real project.
 				if (
 					slug === SCRATCH_PROJECT_SLUG ||
-					(yield* Ref.get(config)).newSessionProject === slug
+					(yield* settings.get).newSessionProject === slug
 				)
 					return;
-				yield* commitDaemonRuntimeConfig((current) => ({
+				yield* settings.update((current) => ({
 					...current,
 					newSessionProject: slug,
 				}));
-				yield* PubSub.publish(bus, DaemonEvent.ProjectsChanged());
-				yield* requestConfigSave;
 			});
 		const codexAccountLock = yield* Semaphore.make(1);
 		// A deleted Codex account is a choice to keep, not a gap to refill.
@@ -650,9 +646,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 								Effect.provide(shellContext),
 							);
 							const order = yield* projectOrder;
-							const { newSessionProject } = yield* Ref.get(
-								yield* DaemonConfigRefTag,
-							);
+							const { newSessionProject } = yield* settings.get;
 							return {
 								_tag: "projects" as const,
 								projects,
@@ -753,14 +747,12 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}
 					return yield* run(
 						Effect.gen(function* () {
-							const state = yield* DaemonStateTag;
 							const pinHash =
 								request.pin === null ? null : hashPin(request.pin);
-							yield* commitDaemonRuntimeConfig((config) => ({
+							yield* settings.update((config) => ({
 								...config,
 								pinHash,
 							}));
-							yield* Ref.update(state, (current) => ({ ...current, pinHash }));
 							if (pinHash !== currentPinHash) {
 								yield* Effect.sync(() => {
 									if (caller.kind === "browser" && Option.isSome(afterResponse))
@@ -768,7 +760,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 									else invalidateBrowsers();
 								});
 							}
-							yield* saveConfig;
 							return { ok: true as const };
 						}),
 					).pipe(Effect.uninterruptible);
@@ -1125,19 +1116,19 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						);
 				}),
 			SetAutoSettleSetting: (request) =>
-				run(wsRpcHandlers.SetAutoSettleSetting(request)),
+				run(daemonSettingsSetters.SetAutoSettleSetting(request)),
 			GetAutoArchiveSetting: (request) =>
 				run(wsRpcHandlers.GetAutoArchiveSetting(request)),
 			SetAutoArchiveSetting: (request) =>
-				run(wsRpcHandlers.SetAutoArchiveSetting(request)),
+				run(daemonSettingsSetters.SetAutoArchiveSetting(request)),
 			GetAutoDeleteArchivedSetting: (request) =>
 				run(wsRpcHandlers.GetAutoDeleteArchivedSetting(request)),
 			SetAutoDeleteArchivedSetting: (request) =>
-				run(wsRpcHandlers.SetAutoDeleteArchivedSetting(request)),
+				run(daemonSettingsSetters.SetAutoDeleteArchivedSetting(request)),
 			GetWorktreeCleanupSetting: (request) =>
 				run(wsRpcHandlers.GetWorktreeCleanupSetting(request)),
 			SetWorktreeCleanupSetting: (request) =>
-				run(wsRpcHandlers.SetWorktreeCleanupSetting(request)),
+				run(daemonSettingsSetters.SetWorktreeCleanupSetting(request)),
 			CleanUpWorktreesNow: (request) =>
 				run(wsRpcHandlers.CleanUpWorktreesNow(request)),
 			GetTerminalKeys: (_request) =>
@@ -1196,11 +1187,11 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			GetUsageLimitsSetting: (request) =>
 				run(wsRpcHandlers.GetUsageLimitsSetting(request)),
 			SetUsageLimitsSetting: (request) =>
-				run(wsRpcHandlers.SetUsageLimitsSetting(request)),
+				run(daemonSettingsSetters.SetUsageLimitsSetting(request)),
 			GetSnapshotBudgetSetting: (request) =>
 				run(wsRpcHandlers.GetSnapshotBudgetSetting(request)),
 			SetSnapshotBudgetSetting: (request) =>
-				run(wsRpcHandlers.SetSnapshotBudgetSetting(request)),
+				run(daemonSettingsSetters.SetSnapshotBudgetSetting(request)),
 			SetCursorUsageKeychain: (request) =>
 				run(
 					wsRpcHandlers

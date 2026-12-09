@@ -751,10 +751,13 @@ if a prepare already ran, `SettingsAppliedNotSaved` reports what took effect.
 The whole update is uninterruptible. During migration the legacy config Ref
 reads and writes the same storage, and its writes also publish on `changes`.
 
-`changes` starts with the current value. `SubscribeDaemonSettings` exposes only
-`pageTools` and `pageBrowserPath`, suppressing unchanged public values. The page
-browser follows these settings, including startup, and reports install status
-separately through `SubscribePageTools`; a failed install leaves page tools on
+`changes` starts with the current value. `SubscribeDaemonSettings` exposes page
+tools, PIN enabled, avatar choice, session retention, global worktree cleanup and
+usage limits, suppressing structurally unchanged public values. Settings views
+follow this feed. A daemon follower republishes the shell projects frame when
+the new-session project changes. The page browser follows these settings,
+including startup, and reports install status separately through
+`SubscribePageTools`; a failed install leaves page tools on
 with Retry available. Batched config flushes save other owners' sections, then
 persist current settings through `update(f)`, so an old snapshot cannot revert
 them. Other code reads settings from memory. The CLI changes settings over RPC

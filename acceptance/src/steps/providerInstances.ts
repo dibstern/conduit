@@ -50,11 +50,11 @@ export function seedUsageLimits(
 	setting: ReturnType<typeof usageLimits>,
 ): void {
 	const rpc = requireRpcControl(page);
+	rpc.setDaemonList("SubscribeDaemonSettings", setting);
 	rpc.setStubs({
-		GetUsageLimitsSetting: () => setting,
 		SetUsageLimitsSetting: ({ usageLimits }) => {
 			const saved = { usageLimits };
-			rpc.setStubs({ GetUsageLimitsSetting: () => saved });
+			rpc.setDaemonList("SubscribeDaemonSettings", saved);
 			return saved;
 		},
 	});

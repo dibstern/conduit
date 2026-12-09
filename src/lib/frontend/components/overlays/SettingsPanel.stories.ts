@@ -1,12 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { DEFAULT_USAGE_LIMITS } from "../../../contracts/limit-recovery.js";
+import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import type { CodexAuthState } from "../../../contracts/ws-rpc.js";
 import {
 	composerPreferences,
 	setComposerPreferences,
 } from "../../stores/composer-preferences.svelte.js";
 import { cursorAuth } from "../../stores/cursor-auth.svelte.js";
+import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 import {
 	clearDiscoveryState,
 	handleAgentList,
@@ -33,6 +35,17 @@ import { usageResetTime } from "../../utils/continuation.js";
 import SettingsPanel from "./SettingsPanel.svelte";
 
 function resetState() {
+	daemonSettings.settings = {
+		pageTools: true,
+		pageBrowserPath: null,
+		pinEnabled: false,
+		avatar: { kind: "initial" },
+		autoSettleAfterDays: 3,
+		autoArchiveAfterDays: 30,
+		autoDeleteArchivedAfterDays: 30,
+		worktreeCleanup: DEFAULT_WORKTREE_CLEANUP,
+		usageLimits: DEFAULT_USAGE_LIMITS,
+	};
 	setComposerPreferences({ controls: "icons", contextWarning: 80 });
 	routerState.path = "/";
 	clearDiscoveryState();
@@ -1054,8 +1067,11 @@ export const PowerNotAvailable: Story = {
 export const PinOn: Story = {
 	args: { initialTab: "server" },
 	beforeEach: () => {
-		if (serverStatus.status)
-			serverStatus.status = { ...serverStatus.status, pinEnabled: true };
+		if (daemonSettings.settings)
+			daemonSettings.settings = {
+				...daemonSettings.settings,
+				pinEnabled: true,
+			};
 	},
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);

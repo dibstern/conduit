@@ -99,7 +99,6 @@ for (const [viewportName, viewport] of [
 			}));
 			const rpc = await mockWsRpc(page, {
 				stubs: {
-					GetAutoSettleSetting: () => ({ autoSettleAfterDays: 3 }),
 					GetClaudeSettings: () => ({
 						projectSlug: "e2e-replay",
 						overrides: {},
@@ -116,14 +115,14 @@ for (const [viewportName, viewport] of [
 							alwaysThinkingEnabled: {},
 						},
 					}),
-					GetUsageLimitsSetting: () => ({
-						usageLimits: {
-							autoResume: false,
-							autoSwitch: false,
-							warnAt: 80,
-							order: ["personal", "work"],
-						},
-					}),
+				},
+			});
+			rpc.setDaemonList("SubscribeDaemonSettings", {
+				usageLimits: {
+					autoResume: false,
+					autoSwitch: false,
+					warnAt: 80,
+					order: ["personal", "work"],
 				},
 			});
 			await mockDaemonWebSocket(page, {

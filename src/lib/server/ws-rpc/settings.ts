@@ -17,15 +17,12 @@ import {
 } from "../../daemon/config-persistence.js";
 import { saveGlobalSettings } from "../../daemon/global-settings.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../domain/daemon/Services/config-persistence-service.js";
-import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "../../domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigRefTag } from "../../domain/daemon/Services/daemon-config-ref.js";
 import {
 	DaemonEventBusTag,
 	publishInstanceStatusChanged,
 } from "../../domain/daemon/Services/daemon-pubsub.js";
+import { DaemonSettings } from "../../domain/daemon/Services/daemon-settings.js";
 import { FolderTimelineEviction } from "../../domain/daemon/Services/folder-timeline.js";
 import {
 	getProject,
@@ -51,6 +48,12 @@ import { setHiddenEntriesGlobally } from "../../handlers/visibility.js";
 import { setLogLevel } from "../../logger.js";
 import { mapRpcFailure, type WsRpcHandlerMap } from "./shared.js";
 
+/** The module saves and publishes, so a setter never does. */
+const updateSettings = (f: (current: DaemonSettings) => DaemonSettings) =>
+	Effect.flatMap(DaemonSettings, (settings) => settings.update(f)).pipe(
+		Effect.mapError((error) => new WsRpcError({ message: error.message })),
+	);
+
 export const settingsHandlers = {
 	GetAvatar: (_request) => Effect.flatMap(UserAvatar, (avatar) => avatar.get),
 	SetAvatar: ({ choice }) =>
@@ -75,39 +78,6 @@ export const settingsHandlers = {
 				project: project.worktreeCleanup ?? null,
 			};
 		}).pipe(Effect.catch(mapRpcFailure("GetWorktreeCleanupSetting"))),
-	SetWorktreeCleanupSetting: (request) =>
-		Effect.gen(function* () {
-			if (request.scope === "global") {
-				yield* commitDaemonRuntimeConfig((config) => ({
-					...config,
-					worktreeCleanup: request.rules,
-				}));
-				const persistence = yield* ConfigPersistenceTag;
-				yield* persistence.requestSave;
-				yield* persistence.flush;
-			} else {
-				const registry = yield* Effect.serviceOption(ProjectRegistryTag);
-				const bus = yield* Effect.serviceOption(DaemonEventBusTag);
-				if (Option.isNone(registry) || Option.isNone(bus))
-					return yield* new WsRpcError({
-						message: "Project worktree cleanup settings require the daemon",
-					});
-				yield* updateProject(request.projectSlug, {
-					worktreeCleanup: request.override ?? undefined,
-				}).pipe(
-					Effect.provideService(ProjectRegistryTag, registry.value),
-					Effect.provideService(DaemonEventBusTag, bus.value),
-				);
-			}
-			yield* requestWorktreeCleanup(
-				request.scope === "project" ? request.projectSlug : undefined,
-			);
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
-			return {
-				global: config.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
-				...(request.scope === "project" ? { project: request.override } : {}),
-			};
-		}).pipe(Effect.catch(mapRpcFailure("SetWorktreeCleanupSetting"))),
 	CleanUpWorktreesNow: ({ projectSlug }) => cleanUpWorktreesNow(projectSlug),
 	GetAutoSettleSetting: (_request) =>
 		Effect.gen(function* () {
@@ -129,22 +99,6 @@ export const settingsHandlers = {
 						: config.autoArchiveAfterDays,
 			};
 		}),
-	SetAutoArchiveSetting: ({ autoArchiveAfterDays: days }) =>
-		Effect.gen(function* () {
-			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90))
-				return yield* new WsRpcError({
-					message:
-						"Auto-archive days must be an integer from 1 to 90, or Never",
-				});
-			yield* commitDaemonRuntimeConfig((config) => ({
-				...config,
-				autoArchiveAfterDays: days,
-			}));
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
-			return { autoArchiveAfterDays: days };
-		}).pipe(Effect.catch(mapRpcFailure("SetAutoArchiveSetting"))),
 	GetAutoDeleteArchivedSetting: (_request) =>
 		Effect.gen(function* () {
 			const config = yield* Ref.get(yield* DaemonConfigRefTag);
@@ -155,39 +109,6 @@ export const settingsHandlers = {
 						: config.autoDeleteArchivedAfterDays,
 			};
 		}),
-	SetAutoDeleteArchivedSetting: ({ autoDeleteArchivedAfterDays: days }) =>
-		Effect.gen(function* () {
-			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90))
-				return yield* new WsRpcError({
-					message:
-						"Archived retention days must be an integer from 1 to 90, or Never",
-				});
-			yield* commitDaemonRuntimeConfig((config) => ({
-				...config,
-				autoDeleteArchivedAfterDays: days,
-			}));
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
-			return { autoDeleteArchivedAfterDays: days };
-		}).pipe(Effect.catch(mapRpcFailure("SetAutoDeleteArchivedSetting"))),
-	SetAutoSettleSetting: (request) =>
-		Effect.gen(function* () {
-			const days = request.autoSettleAfterDays;
-			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90)) {
-				return yield* new WsRpcError({
-					message: "Auto-settle days must be an integer from 1 to 90, or Never",
-				});
-			}
-			yield* commitDaemonRuntimeConfig((config) => ({
-				...config,
-				autoSettleAfterDays: days,
-			}));
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
-			return { autoSettleAfterDays: days };
-		}).pipe(Effect.catch(mapRpcFailure("SetAutoSettleSetting"))),
 	GetUsageLimitsSetting: (_request) =>
 		Effect.gen(function* () {
 			const config = yield* Ref.get(yield* DaemonConfigRefTag);
@@ -195,37 +116,11 @@ export const settingsHandlers = {
 				usageLimits: config.usageLimits ?? DEFAULT_USAGE_LIMITS,
 			};
 		}),
-	SetUsageLimitsSetting: ({ usageLimits }) =>
-		Effect.gen(function* () {
-			yield* commitDaemonRuntimeConfig((config) => ({
-				...config,
-				usageLimits,
-			}));
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
-			return { usageLimits };
-		}).pipe(Effect.catch(mapRpcFailure("SetUsageLimitsSetting"))),
 	GetSnapshotBudgetSetting: (_request) =>
 		Effect.gen(function* () {
 			const config = yield* Ref.get(yield* DaemonConfigRefTag);
 			return config.snapshotBudget ?? DEFAULT_SNAPSHOT_BUDGET;
 		}),
-	SetSnapshotBudgetSetting: ({ budgetBytes, alertBytes }) =>
-		Effect.gen(function* () {
-			const snapshotBudget = { budgetBytes, alertBytes };
-			yield* commitDaemonRuntimeConfig((config) => ({
-				...config,
-				snapshotBudget,
-			}));
-			const persistence = yield* ConfigPersistenceTag;
-			yield* persistence.requestSave;
-			yield* persistence.flush;
-			const eviction = yield* Effect.serviceOption(FolderTimelineEviction);
-			// The reply follows the pass, so a lowered budget has taken effect.
-			if (Option.isSome(eviction)) yield* eviction.value.pass;
-			return snapshotBudget;
-		}).pipe(Effect.catch(mapRpcFailure("SetSnapshotBudgetSetting"))),
 	SetCursorUsageKeychain: ({ accountId, enabled }) =>
 		Effect.gen(function* () {
 			const accounts = yield* (yield* AccountDirectory).list;
@@ -346,18 +241,12 @@ export const settingsHandlers = {
 	| "GetAvatar"
 	| "SetAvatar"
 	| "GetAutoSettleSetting"
-	| "SetAutoSettleSetting"
 	| "GetAutoArchiveSetting"
-	| "SetAutoArchiveSetting"
 	| "GetAutoDeleteArchivedSetting"
-	| "SetAutoDeleteArchivedSetting"
 	| "GetWorktreeCleanupSetting"
-	| "SetWorktreeCleanupSetting"
 	| "CleanUpWorktreesNow"
 	| "GetUsageLimitsSetting"
-	| "SetUsageLimitsSetting"
 	| "GetSnapshotBudgetSetting"
-	| "SetSnapshotBudgetSetting"
 	| "SetCursorUsageKeychain"
 	| "SetDefaultPermissionMode"
 	| "SetDefaultSessionMode"
@@ -366,4 +255,106 @@ export const settingsHandlers = {
 	| "SetClaudeSettings"
 	| "ResolveClaudeSettings"
 	| "SetLogLevel"
+>;
+
+/** Daemon settings writes: each one is a shape check plus one module update. */
+export const daemonSettingsSetters = {
+	SetWorktreeCleanupSetting: (request) =>
+		Effect.gen(function* () {
+			if (request.scope === "global") {
+				yield* updateSettings((config) => ({
+					...config,
+					worktreeCleanup: request.rules,
+				}));
+			} else {
+				const registry = yield* Effect.serviceOption(ProjectRegistryTag);
+				const bus = yield* Effect.serviceOption(DaemonEventBusTag);
+				if (Option.isNone(registry) || Option.isNone(bus))
+					return yield* new WsRpcError({
+						message: "Project worktree cleanup settings require the daemon",
+					});
+				yield* updateProject(request.projectSlug, {
+					worktreeCleanup: request.override ?? undefined,
+				}).pipe(
+					Effect.provideService(ProjectRegistryTag, registry.value),
+					Effect.provideService(DaemonEventBusTag, bus.value),
+				);
+			}
+			yield* requestWorktreeCleanup(
+				request.scope === "project" ? request.projectSlug : undefined,
+			);
+			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			return {
+				global: config.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
+				...(request.scope === "project" ? { project: request.override } : {}),
+			};
+		}).pipe(Effect.catch(mapRpcFailure("SetWorktreeCleanupSetting"))),
+	SetAutoArchiveSetting: ({ autoArchiveAfterDays: days }) =>
+		Effect.gen(function* () {
+			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90))
+				return yield* new WsRpcError({
+					message:
+						"Auto-archive days must be an integer from 1 to 90, or Never",
+				});
+			yield* updateSettings((config) => ({
+				...config,
+				autoArchiveAfterDays: days,
+			}));
+			return { autoArchiveAfterDays: days };
+		}).pipe(Effect.catch(mapRpcFailure("SetAutoArchiveSetting"))),
+	SetAutoDeleteArchivedSetting: ({ autoDeleteArchivedAfterDays: days }) =>
+		Effect.gen(function* () {
+			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90))
+				return yield* new WsRpcError({
+					message:
+						"Archived retention days must be an integer from 1 to 90, or Never",
+				});
+			yield* updateSettings((config) => ({
+				...config,
+				autoDeleteArchivedAfterDays: days,
+			}));
+			return { autoDeleteArchivedAfterDays: days };
+		}).pipe(Effect.catch(mapRpcFailure("SetAutoDeleteArchivedSetting"))),
+	SetAutoSettleSetting: (request) =>
+		Effect.gen(function* () {
+			const days = request.autoSettleAfterDays;
+			if (days !== null && (!Number.isInteger(days) || days < 1 || days > 90)) {
+				return yield* new WsRpcError({
+					message: "Auto-settle days must be an integer from 1 to 90, or Never",
+				});
+			}
+			yield* updateSettings((config) => ({
+				...config,
+				autoSettleAfterDays: days,
+			}));
+			return { autoSettleAfterDays: days };
+		}).pipe(Effect.catch(mapRpcFailure("SetAutoSettleSetting"))),
+	SetUsageLimitsSetting: ({ usageLimits }) =>
+		Effect.gen(function* () {
+			yield* updateSettings((config) => ({
+				...config,
+				usageLimits,
+			}));
+			return { usageLimits };
+		}).pipe(Effect.catch(mapRpcFailure("SetUsageLimitsSetting"))),
+	SetSnapshotBudgetSetting: ({ budgetBytes, alertBytes }) =>
+		Effect.gen(function* () {
+			const snapshotBudget = { budgetBytes, alertBytes };
+			yield* updateSettings((config) => ({
+				...config,
+				snapshotBudget,
+			}));
+			const eviction = yield* Effect.serviceOption(FolderTimelineEviction);
+			// The reply follows the pass, so a lowered budget has taken effect.
+			if (Option.isSome(eviction)) yield* eviction.value.pass;
+			return snapshotBudget;
+		}).pipe(Effect.catch(mapRpcFailure("SetSnapshotBudgetSetting"))),
+} satisfies Pick<
+	WsRpcHandlerMap,
+	| "SetWorktreeCleanupSetting"
+	| "SetAutoArchiveSetting"
+	| "SetAutoDeleteArchivedSetting"
+	| "SetAutoSettleSetting"
+	| "SetUsageLimitsSetting"
+	| "SetSnapshotBudgetSetting"
 >;

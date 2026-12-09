@@ -1,12 +1,8 @@
 import { userInfo } from "node:os";
-import { Effect, Layer, Option, Ref } from "effect";
+import { Effect, Layer, Option } from "effect";
 import type { Avatar } from "../../../contracts/user-avatar.js";
 import { AccountPicture } from "../Services/account-picture.js";
-import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
-import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { cachedForReads } from "../Services/read-request.js";
 import { Subprocess, type SubprocessService } from "../Services/subprocess.js";
 import { UserAvatar } from "../Services/user-avatar.js";
@@ -48,9 +44,7 @@ const globalName = (subprocess: SubprocessService) =>
 export const UserAvatarLive = Layer.effect(
 	UserAvatar,
 	Effect.gen(function* () {
-		const context = yield* Effect.context<DaemonConfigRefTag>();
-		const configRef = yield* DaemonConfigRefTag;
-		const persistence = yield* ConfigPersistenceTag;
+		const settings = yield* DaemonSettings;
 		const picture = yield* AccountPicture;
 		const subprocess = yield* Subprocess;
 		// Settings changes don't refresh the name: the daemon changes its own
@@ -73,7 +67,7 @@ export const UserAvatarLive = Layer.effect(
 					),
 				),
 			);
-			const config = yield* Ref.get(configRef);
+			const config = yield* settings.get;
 			return {
 				choice: config.avatar ?? null,
 				name: yield* name.get,
@@ -84,15 +78,13 @@ export const UserAvatarLive = Layer.effect(
 			get,
 			set: (choice) =>
 				Effect.gen(function* () {
-					yield* commitDaemonRuntimeConfig((config) => ({
+					yield* settings.update((config) => ({
 						...config,
 						avatar: choice,
 					}));
-					yield* persistence.requestSave;
-					yield* persistence.flush;
 					yield* name.refresh;
 					return yield* get;
-				}).pipe(Effect.provide(context)),
+				}),
 		});
 	}),
 );

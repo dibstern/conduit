@@ -179,41 +179,27 @@ describe("daemon control through the shared RPC group", () => {
 	);
 
 	it.effect(
-		"updates reactive auth and both PIN refs before requesting persistence",
+		"updates reactive auth through daemon settings without requesting legacy persistence",
 		() => {
-			const snapshots: Array<{
-				statePin: string | null;
-				configPin: string | null;
-			}> = [];
-			const persistence = Layer.effect(
-				ConfigPersistenceTag,
-				Effect.gen(function* () {
-					const state = yield* DaemonStateTag;
-					const config = yield* DaemonConfigRefTag;
-					return {
-						requestSave: Effect.gen(function* () {
-							const statePin = (yield* Ref.get(state)).pinHash;
-							const configPin = (yield* Ref.get(config)).pinHash;
-							yield* Effect.sync(() => snapshots.push({ statePin, configPin }));
-						}),
-						flush: Effect.void,
-					};
-				}),
-			);
+			const requestSave = vi.fn();
+			const persistence = Layer.succeed(ConfigPersistenceTag, {
+				requestSave: Effect.sync(requestSave),
+				flush: Effect.void,
+			});
 			const layer = makeDaemonRpcTestLayer([], undefined, { persistence });
 			return Effect.gen(function* () {
+				const settings = yield* DaemonSettings;
 				const auth = yield* AuthManagerTag;
 				const client = yield* makeClient;
 				expect(yield* auth.hasPin()).toBe(false);
 				expect(yield* client.SetPin({ pin: "1234" })).toEqual({ ok: true });
 				expect(yield* auth.hasPin()).toBe(true);
 				expect(yield* auth.checkPin("1234")).toBe(true);
+				expect((yield* settings.get).pinHash).toBe(hashPin("1234"));
 				yield* client.SetPin({ pin: null });
 				expect(yield* auth.hasPin()).toBe(false);
-				expect(snapshots).toEqual([
-					{ statePin: hashPin("1234"), configPin: hashPin("1234") },
-					{ statePin: null, configPin: null },
-				]);
+				expect((yield* settings.get).pinHash).toBeNull();
+				expect(requestSave).not.toHaveBeenCalled();
 			}).pipe(Effect.provide(layer));
 		},
 	);

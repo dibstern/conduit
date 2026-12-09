@@ -682,7 +682,7 @@
 		},
 		"src/lib/frontend/stores/project.svelte.ts": {
 			"lib.frontend.stores.project.svelte.confirmRemoveProjects": 10,
-			"lib.frontend.stores.project.svelte.followDaemonLists": 11,
+			"lib.frontend.stores.project.svelte.followDaemonLists": 9,
 			"lib.frontend.stores.project.svelte.refreshUsageOnFocus": 6,
 			"lib.frontend.stores.project.svelte.toProjectInfoList": 10
 		},

@@ -24,13 +24,16 @@ import {
 	WsRpcGroup,
 } from "../../../src/lib/contracts/ws-rpc.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
-import { DaemonConfigRefTag } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import {
 	DaemonEvent,
 	DaemonEventBusTag,
 } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { DaemonStoreAvailability } from "../../../src/lib/domain/daemon/Services/daemon-store-availability.js";
-import { ProjectRegistryTag } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
+import {
+	addWithoutOpening,
+	ProjectRegistryTag,
+} from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { makeEffectOpenCodeRuntimeIngress } from "../../../src/lib/domain/project-services/Services/opencode-runtime-ingress-service.js";
 import { markUnread } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
@@ -50,6 +53,7 @@ import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
+import { TestWsClient } from "../helpers/test-ws-client.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -229,6 +233,46 @@ const waitUpsert = async (
 };
 
 describe("daemon-wide shell feed", () => {
+	it("updates both subscribers' new-session project after creating a session in another project", async () => {
+		const harness = await createDaemonProject();
+		try {
+			const folder = join(harness.configDir, "beta");
+			mkdirSync(folder);
+			await harness.daemon.runPromise(
+				addWithoutOpening({ slug: "beta", title: "Beta", folders: [folder] }),
+			);
+			const first = await harness.connectWsClient();
+			const second = await harness.connectWsClient();
+			for (const client of [first, second]) {
+				await client.waitFor("shell", {
+					predicate: (frame) => frame["_tag"] === "projects",
+				});
+			}
+			const creator = new TestWsClient(
+				`${harness.baseUrl.replace("http:", "ws:")}/rpc?p=beta`,
+			);
+			try {
+				await creator.waitForOpen();
+				await creator.createSession("Beta session");
+				for (const client of [first, second]) {
+					expect(
+						await client.waitFor("shell", {
+							predicate: (frame) =>
+								frame["_tag"] === "projects" &&
+								frame["newSessionProject"] === "beta",
+						}),
+					).toMatchObject({ _tag: "projects", newSessionProject: "beta" });
+				}
+			} finally {
+				await creator.close();
+			}
+			await first.close();
+			await second.close();
+		} finally {
+			await harness.stop();
+		}
+	});
+
 	it("serves a daemon project's shell without a project payload", async () => {
 		const harness = await createDaemonProject();
 		try {
@@ -685,8 +729,8 @@ describe("daemon-wide shell feed", () => {
 		const feed = await f.open();
 		const after = feed.frames.length;
 		await f.runtime.runPromise(
-			Effect.flatMap(DaemonConfigRefTag, (config) =>
-				Ref.update(config, (value) => ({
+			Effect.flatMap(DaemonSettings, (settings) =>
+				settings.update((value) => ({
 					...value,
 					newSessionProject: "beta",
 				})),

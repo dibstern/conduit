@@ -4,7 +4,10 @@ import { Cause, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { RpcSchema } from "effect/rpc";
 import type { BrowserStreamDown } from "../../../src/lib/contracts/browser.js";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
-import type { UsageReading } from "../../../src/lib/contracts/limit-recovery.js";
+import {
+	DEFAULT_USAGE_LIMITS,
+	type UsageReading,
+} from "../../../src/lib/contracts/limit-recovery.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/message-surfacing.js";
 import type { DraftReview } from "../../../src/lib/contracts/review-comment.js";
 import { DEFAULT_TERMINAL_KEYS } from "../../../src/lib/contracts/terminal-keys.js";
@@ -96,6 +99,13 @@ export const MOCK_PAGE_TOOLS: PageToolsSettings = {
 export const MOCK_DAEMON_SETTINGS: PublicDaemonSettings = {
 	pageTools: true,
 	pageBrowserPath: null,
+	pinEnabled: false,
+	avatar: { kind: "initial" },
+	autoSettleAfterDays: 3,
+	autoArchiveAfterDays: 30,
+	autoDeleteArchivedAfterDays: 30,
+	worktreeCleanup: DEFAULT_WORKTREE_CLEANUP,
+	usageLimits: DEFAULT_USAGE_LIMITS,
 };
 
 /** Daemon-global feeds whose latest value the mock replays to each subscriber. */
@@ -769,6 +779,13 @@ export class RpcMockControl {
 	>();
 
 	setDaemonList(tag: DaemonListTag, value: Record<string, unknown>): void {
+		if (tag === "SubscribeDaemonSettings")
+			value = {
+				...MOCK_DAEMON_SETTINGS,
+				avatar: this.avatar.choice,
+				...this.daemonLists.get(tag),
+				...value,
+			};
 		this.daemonLists.set(tag, value);
 		if (this.streams.has(tag)) this.sendChunk(tag, [value]);
 	}
@@ -787,7 +804,13 @@ export class RpcMockControl {
 					: tag === "SubscribePageTools"
 						? [MOCK_PAGE_TOOLS]
 						: tag === "SubscribeDaemonSettings"
-							? [MOCK_DAEMON_SETTINGS]
+							? [
+									{
+										...MOCK_DAEMON_SETTINGS,
+										avatar: this.avatar.choice,
+										worktreeCleanup: this.worktreeCleanupGlobal,
+									},
+								]
 							: tag === "SubscribeBrowserTabs"
 								? [{ tabs: [] }]
 								: [];
@@ -1397,6 +1420,7 @@ export async function mockWsRpc(
 		GetAvatar: () => control.avatar,
 		SetAvatar: ({ choice }) => {
 			control.avatar = { ...control.avatar, choice };
+			control.setDaemonList("SubscribeDaemonSettings", { avatar: choice });
 			return control.avatar;
 		},
 		GetTerminalKeys: () => ({ terminalKeys: control.terminalKeys }),
@@ -1425,6 +1449,9 @@ export async function mockWsRpc(
 		SetWorktreeCleanupSetting: (payload) => {
 			if (payload.scope === "global") {
 				control.worktreeCleanupGlobal = payload.rules;
+				control.setDaemonList("SubscribeDaemonSettings", {
+					worktreeCleanup: payload.rules,
+				});
 				return { global: control.worktreeCleanupGlobal };
 			}
 			if (payload.override === null)
@@ -1439,6 +1466,10 @@ export async function mockWsRpc(
 				project:
 					control.worktreeCleanupProjects.get(payload.projectSlug) ?? null,
 			};
+		},
+		SetUsageLimitsSetting: ({ usageLimits }) => {
+			control.setDaemonList("SubscribeDaemonSettings", { usageLimits });
+			return { usageLimits };
 		},
 		GetUsageLimitsSetting: () => ({
 			usageLimits: {

@@ -25,7 +25,6 @@ async function openSettings(page: Page, baseUrl: string, stubs: StubTable) {
 	const projectSlug = "e2e-replay";
 	const rpc = await mockWsRpc(page, {
 		stubs: {
-			GetAutoSettleSetting: () => ({ autoSettleAfterDays: 3 }),
 			GetStatus: () => ({ ...MOCK_SERVER_STATUS, pinEnabled: true }),
 			GetClaudeSettings: () => ({ projectSlug, overrides: {} }),
 			ResolveClaudeSettings: () => ({
@@ -43,6 +42,7 @@ async function openSettings(page: Page, baseUrl: string, stubs: StubTable) {
 			...stubs,
 		},
 	});
+	rpc.setDaemonList("SubscribeDaemonSettings", { pinEnabled: true });
 	await mockDaemonWebSocket(page, {
 		initMessages: [
 			{
@@ -233,7 +233,6 @@ for (const failFirst of [false, true]) {
 		let release: (() => void) | undefined;
 		const writes: boolean[] = [];
 		const rpc = await openSettings(page, harness.appBaseUrl, {
-			GetUsageLimitsSetting: () => ({ usageLimits: saved }),
 			SetUsageLimitsSetting: ({ usageLimits }) => {
 				writes.push(usageLimits.autoResume);
 				if (writes.length === 1)
@@ -244,11 +243,18 @@ for (const failFirst of [false, true]) {
 									reject(
 										new WsRpcError({ message: "The first save was refused." }),
 									);
-								else resolve({ usageLimits: (saved = usageLimits) });
+								else {
+									saved = usageLimits;
+									rpc.setDaemonList("SubscribeDaemonSettings", {
+										usageLimits: saved,
+									});
+									resolve({ usageLimits: saved });
+								}
 							};
 						},
 					);
 				saved = usageLimits;
+				rpc.setDaemonList("SubscribeDaemonSettings", { usageLimits: saved });
 				return { usageLimits };
 			},
 		});

@@ -281,6 +281,10 @@ export const worktreeCleanupSettingsHandlers: StepHandler[] = [
 				settledAfterDays: match[2] === "never" ? null : Number(match[2]),
 				onDelete: match[3] === "true",
 			};
+			const rpc = requireRpcControl(world.page);
+			rpc.setDaemonList("SubscribeDaemonSettings", {
+				worktreeCleanup: rpc.worktreeCleanupGlobal,
+			});
 		},
 	},
 	{
@@ -548,6 +552,10 @@ export const worktreeCleanupSettingsHandlers: StepHandler[] = [
 				...DEFAULT_WORKTREE_CLEANUP,
 				onDelete: match[1] === "removes",
 			};
+			const rpc = requireRpcControl(world.page);
+			rpc.setDaemonList("SubscribeDaemonSettings", {
+				worktreeCleanup: rpc.worktreeCleanupGlobal,
+			});
 		},
 	},
 	{

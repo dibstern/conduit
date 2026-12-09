@@ -962,6 +962,21 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	).pipe(Layer.provideMerge(withWorkingTreeEdits));
+	const withNewSessionProjectChanges = Layer.effectDiscard(
+		Effect.gen(function* () {
+			const settings = yield* DaemonSettings;
+			const bus = yield* DaemonEventBusTag;
+			yield* settings.changes.pipe(
+				Stream.map((value) => value.newSessionProject),
+				Stream.changes,
+				Stream.drop(1),
+				Stream.runForEach(() =>
+					PubSub.publish(bus, DaemonEvent.ProjectsChanged()),
+				),
+				Effect.forkScoped({ startImmediately: true }),
+			);
+		}),
+	).pipe(Layer.provideMerge(withGitChanges));
 	const withSessionWorkspace = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;
@@ -973,7 +988,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				),
 			);
 		}),
-	).pipe(Layer.provideMerge(withGitChanges));
+	).pipe(Layer.provideMerge(withNewSessionProjectChanges));
 	const withSessionSetup = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;

@@ -1,5 +1,7 @@
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { Context, Data, type Effect, Stream } from "effect";
+import { DEFAULT_USAGE_LIMITS } from "../../../contracts/limit-recovery.js";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import type { PublicDaemonSettings } from "../../../contracts/ws-rpc.js";
 import {
@@ -104,10 +106,23 @@ export const publicDaemonSettingsChanges = (
 			(settings): PublicDaemonSettings => ({
 				pageTools: settings.pageTools !== false,
 				pageBrowserPath: settings.pageBrowserPath ?? null,
+				pinEnabled: settings.pinHash !== null,
+				avatar: settings.avatar ?? null,
+				autoSettleAfterDays:
+					settings.autoSettleAfterDays === undefined
+						? DEFAULT_AUTO_SETTLE_AFTER_DAYS
+						: settings.autoSettleAfterDays,
+				autoArchiveAfterDays:
+					settings.autoArchiveAfterDays === undefined
+						? DEFAULT_AUTO_ARCHIVE_AFTER_DAYS
+						: settings.autoArchiveAfterDays,
+				autoDeleteArchivedAfterDays:
+					settings.autoDeleteArchivedAfterDays === undefined
+						? DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS
+						: settings.autoDeleteArchivedAfterDays,
+				worktreeCleanup: settings.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
+				usageLimits: settings.usageLimits ?? DEFAULT_USAGE_LIMITS,
 			}),
 		),
-		Stream.changesWith(
-			(a, b) =>
-				a.pageTools === b.pageTools && a.pageBrowserPath === b.pageBrowserPath,
-		),
+		Stream.changesWith((a, b) => isDeepStrictEqual(a, b)),
 	);

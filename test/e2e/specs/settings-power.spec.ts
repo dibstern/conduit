@@ -91,8 +91,14 @@ async function openServer(page: Page): Promise<void> {
 	await expect(page.getByTestId("server-power-settings")).toBeVisible();
 }
 
+async function openGeneral(page: Page): Promise<void> {
+	const back = page.getByTestId("settings-back-btn");
+	if (await back.isVisible()) await back.click();
+	await page.getByTestId("settings-tab-general").click();
+}
+
 test.describe("page tools settings feed", () => {
-	test("page tools update another tab live and survive a daemon restart", async ({
+	test("page tools and session settings update another tab live and survive a daemon restart", async ({
 		page,
 		context,
 		harness,
@@ -130,6 +136,18 @@ test.describe("page tools settings feed", () => {
 			await toggle.click();
 			await expect(toggle).toHaveAttribute("aria-checked", "false");
 			await expect(otherToggle).toHaveAttribute("aria-checked", "false");
+			await openGeneral(page);
+			await openGeneral(other);
+			const archive = page.getByTestId("settings-auto-archive-select");
+			const otherArchive = other.getByTestId("settings-auto-archive-select");
+			await expect(archive).toHaveAttribute("data-value", "30");
+			await expect(otherArchive).toHaveAttribute("data-value", "30");
+			await archive.click();
+			await page
+				.getByRole("menuitemradio", { name: "2 weeks", exact: true })
+				.click();
+			await expect(archive).toHaveAttribute("data-value", "14");
+			await expect(otherArchive).toHaveAttribute("data-value", "14");
 			expect(navigations).toEqual([]);
 			await harness.terminate();
 			await harness.restart({ keepPort: true, startupTimeoutMs: 60_000 });
@@ -138,14 +156,18 @@ test.describe("page tools settings feed", () => {
 			});
 			await openServer(page);
 			await expect(toggle).toHaveAttribute("aria-checked", "false");
+			await openGeneral(page);
+			await expect(archive).toHaveAttribute("data-value", "14");
 			const config = Either.getOrThrowWith(
 				loadDaemonConfigResult(harness.configDir),
 				(error) => error,
 			);
 			expect(config.pageTools).toBe(false);
+			expect(config.autoArchiveAfterDays).toBe(14);
 			const persisted: unknown = JSON.parse(
 				readFileSync(resolve(harness.configDir, "daemon.json"), "utf8"),
 			);
+			expect(persisted).toMatchObject({ autoArchiveAfterDays: 14 });
 			writeFileSync(
 				resolve(artifacts, `${testInfo.project.name}-daemon.redacted.json`),
 				JSON.stringify(

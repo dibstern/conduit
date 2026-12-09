@@ -24,9 +24,7 @@ for (const [viewportName, viewport] of [
 				);
 			});
 			await mockWsRpc(page, {
-				stubs: {
-					GetAutoSettleSetting: () => ({ autoSettleAfterDays: 3 }),
-				},
+				stubs: {},
 			});
 			await mockDaemonWebSocket(page, {
 				initMessages: [

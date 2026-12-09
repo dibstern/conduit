@@ -111,15 +111,13 @@ function setAccounts(
 	])[],
 ): void {
 	const rpc = requireRpcControl(page);
-	rpc.setStubs({
-		GetUsageLimitsSetting: () => ({
-			usageLimits: {
-				autoResume: false,
-				autoSwitch: false,
-				warnAt: 80,
-				order: ["claude", "work", "spare", "unreadable", "chatgpt", "cursor"],
-			},
-		}),
+	rpc.setDaemonList("SubscribeDaemonSettings", {
+		usageLimits: {
+			autoResume: false,
+			autoSwitch: false,
+			warnAt: 80,
+			order: ["claude", "work", "spare", "unreadable", "chatgpt", "cursor"],
+		},
 	});
 	let instances = accounts.map(([id, name, driver = "claude"]) => ({
 		id,

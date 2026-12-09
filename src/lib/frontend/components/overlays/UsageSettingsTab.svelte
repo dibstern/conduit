@@ -3,18 +3,14 @@
 	import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 
-	// Saves stay ordered across Settings tab mounts, and loads wait for their flush.
+	// Saves stay ordered across Settings tab mounts.
 	let usageLimitsSaves: Promise<void> = Promise.resolve();
-
-	async function getUsageLimitsSettingRpc(): Promise<UsageLimitsSetting> {
-		await usageLimitsSaves;
-		const result = await rpc("GetUsageLimitsSetting", {});
-		return result.usageLimits;
-	}
+	let usageLimitsPending = $state(0);
 
 	async function setUsageLimitsSettingRpc(usageLimits: UsageLimitsSetting): Promise<UsageLimitsSetting> {
+		++usageLimitsPending;
 		const request = usageLimitsSaves.then(() => rpc("SetUsageLimitsSetting", { usageLimits }));
-		usageLimitsSaves = request.then(() => undefined, () => undefined);
+		usageLimitsSaves = request.then(() => { --usageLimitsPending; }, () => { --usageLimitsPending; });
 		const result = await request;
 		return result.usageLimits;
 	}
@@ -33,7 +29,7 @@
 	import { findSession } from "../../stores/session.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import { applyUsageLimitsSetting, orderedSettingsUsageAccounts, usageAlert, usageState } from "../../stores/usage.svelte.js";
-	import { getIsConnected } from "../../transport/connection-status.svelte.js";
+	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { usageDisplay, usageForecastDuration, usageForecastTime, usageForecastWindow, usagePaceLine, usageResetTime, usageWindowLimited } from "../../utils/continuation.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
@@ -66,6 +62,7 @@
 	let setting = $state<UsageLimitsSetting | null>(null);
 	let confirmed: UsageLimitsSetting | null = null;
 	let saveTicket = 0;
+	let pending = $state(0);
 	let refreshing = $state(false);
 	const refreshAllBusy = $derived(refreshing || accounts.some((account) => account.checking));
 	let keychainPending = $state<string | null>(null);
@@ -83,22 +80,19 @@
 	});
 
 	$effect(() => {
-		if (!getIsConnected()) return;
-		let current = true;
-		void getUsageLimitsSettingRpc()
-			.then((loaded) => {
-				applyUsageLimitsSetting(loaded);
-				if (current && saveTicket === 0) setting = confirmed = loaded;
-			})
-			.catch((error) => {
-				if (current) toastFailure("Couldn't load usage limit settings")(error);
-			});
-		return () => { current = false; };
+		const loaded = daemonSettings.settings?.usageLimits;
+		if (!loaded) return;
+		confirmed = loaded;
+		if (!pending && usageLimitsPending === 0) {
+			setting = loaded;
+			applyUsageLimitsSetting(loaded);
+		}
 	});
 
 	async function save(next: UsageLimitsSetting): Promise<void> {
 		if (!setting) return;
 		const ticket = ++saveTicket;
+		pending = ticket;
 		setting = next;
 		applyUsageLimitsSetting(next);
 		try {
@@ -108,6 +102,7 @@
 			if (ticket === saveTicket) setting = confirmed;
 			toastFailure("Couldn't save usage limit settings")(error);
 		}
+		if (ticket === saveTicket) pending = 0;
 		if (setting) applyUsageLimitsSetting(setting);
 	}
 

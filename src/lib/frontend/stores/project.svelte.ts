@@ -12,6 +12,7 @@ import type {
 } from "../transport/ws-rpc.js";
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
+import { applyAvatarChoice } from "./avatar.svelte.js";
 import { browserTabs } from "./browser-tabs.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { daemonSettings } from "./daemon-settings.svelte.js";
@@ -182,40 +183,24 @@ export function followDaemonLists(on: boolean): void {
 			if (currentGeneration !== generation) return;
 			const next = runtime.runFork(
 				Effect.flatMap(WsRpcClients, (clients) =>
-					Effect.flatMap(clients.forProject(""), ({ subscriptions, control }) =>
+					Effect.flatMap(clients.forProject(""), ({ subscriptions }) =>
 						Effect.all(
 							[
 								follow(subscriptions.instances, applyInstanceListResponse),
 								follow(subscriptions.drafts, (rows) => {
 									draftList.rows = rows;
 								}),
-								Stream.runForEach(
-									supervise(
-										Stream.suspend(subscriptions.usage),
-										() => undefined,
-									),
-									({ readings }) =>
-										Effect.gen(function* () {
-											if (currentGeneration !== generation) return;
-											applyUsageReadings(readings);
-											// Reload the shared order after reconnect and each snapshot.
-											yield* control("GetUsageLimitsSetting", {}).pipe(
-												Effect.tap(({ usageLimits }) =>
-													Effect.sync(() => {
-														if (currentGeneration === generation)
-															applyUsageLimitsSetting(usageLimits);
-													}),
-												),
-												Effect.catch(() => Effect.void),
-											);
-										}),
-								),
+								follow(subscriptions.usage, ({ readings }) => {
+									applyUsageReadings(readings);
+								}),
 								follow(
 									() => serverStatusFeed(subscriptions),
 									applyServerStatus,
 								),
 								follow(subscriptions.daemonSettings, (settings) => {
 									daemonSettings.settings = settings;
+									applyUsageLimitsSetting(settings.usageLimits);
+									applyAvatarChoice(settings.avatar);
 								}),
 								follow(subscriptions.pageTools, (settings) => {
 									pageTools.settings = settings;

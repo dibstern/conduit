@@ -4368,6 +4368,13 @@ export const SubscribePageTools = Rpc.make("SubscribePageTools", {
 export const PublicDaemonSettingsSchema = Schema.Struct({
 	pageTools: Schema.Boolean,
 	pageBrowserPath: Schema.NullOr(Schema.String),
+	pinEnabled: Schema.Boolean,
+	avatar: Schema.NullOr(AvatarChoiceSchema),
+	autoSettleAfterDays: Schema.NullOr(Schema.Number),
+	autoArchiveAfterDays: Schema.NullOr(Schema.Number),
+	autoDeleteArchivedAfterDays: Schema.NullOr(Schema.Number),
+	worktreeCleanup: WorktreeCleanupSchema,
+	usageLimits: UsageLimitsSettingSchema,
 });
 export type PublicDaemonSettings = typeof PublicDaemonSettingsSchema.Type;
 

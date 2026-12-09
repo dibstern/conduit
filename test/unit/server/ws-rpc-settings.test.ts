@@ -29,7 +29,10 @@ import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Ser
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { sdkDefaultClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
-import { settingsHandlers } from "../../../src/lib/server/ws-rpc/settings.js";
+import {
+	daemonSettingsSetters,
+	settingsHandlers,
+} from "../../../src/lib/server/ws-rpc/settings.js";
 
 describe("settings RPC config persistence", () => {
 	it.effect("updates memory and flushes settings before returning", () =>
@@ -86,25 +89,25 @@ describe("settings RPC config persistence", () => {
 				warnAt: 90 as const,
 				order: ["second", "first"],
 			};
-			yield* settingsHandlers
+			yield* daemonSettingsSetters
 				.SetUsageLimitsSetting({ _tag: "SetUsageLimitsSetting", usageLimits })
 				.pipe(Effect.provide(context));
 			expect((yield* Ref.get(configRef)).usageLimits).toEqual(usageLimits);
-			expect(writes).toHaveLength(2);
+			expect(writes).toHaveLength(1);
 			expect(
 				Either.getOrThrowWith(
 					loadDaemonConfigResult(configDir),
 					(error) => error,
 				)?.usageLimits,
 			).toEqual(usageLimits);
-			yield* settingsHandlers
+			yield* daemonSettingsSetters
 				.SetAutoSettleSetting({
 					_tag: "SetAutoSettleSetting",
 					autoSettleAfterDays: null,
 				})
 				.pipe(Effect.provide(context));
 			expect((yield* Ref.get(configRef)).autoSettleAfterDays).toBeNull();
-			expect(writes).toHaveLength(4);
+			expect(writes).toHaveLength(2);
 			expect(
 				Either.getOrThrowWith(
 					loadDaemonConfigResult(configDir),
@@ -121,7 +124,7 @@ describe("settings RPC config persistence", () => {
 			).toEqual({ autoDeleteArchivedAfterDays: 30 });
 			for (const days of [7, null]) {
 				expect(
-					yield* settingsHandlers
+					yield* daemonSettingsSetters
 						.SetAutoDeleteArchivedSetting({
 							_tag: "SetAutoDeleteArchivedSetting",
 							autoDeleteArchivedAfterDays: days,
@@ -140,7 +143,7 @@ describe("settings RPC config persistence", () => {
 			}
 			for (const days of [0, 1.5, 91]) {
 				const result = yield* Effect.result(
-					settingsHandlers
+					daemonSettingsSetters
 						.SetAutoDeleteArchivedSetting({
 							_tag: "SetAutoDeleteArchivedSetting",
 							autoDeleteArchivedAfterDays: days,

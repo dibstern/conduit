@@ -1,3 +1,7 @@
+import {
+	ConfigWriteError,
+	DaemonConfigFile,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 // Failure modes: global git name is missing or overridden by a repository/env;
 // old config asks once, a shape seed or other save loses the choice; unavailable
 // or changed account photos break reads; invalid choices persist; failed saves
@@ -53,7 +57,6 @@ import { AccountPicture } from "../../../src/lib/domain/daemon/Services/account-
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import {
 	commitDaemonRuntimeConfig,
-	DaemonConfigRefLive,
 	makeDaemonConfigFromOptions,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
@@ -188,18 +191,14 @@ describe("user avatar", () => {
 					UserAvatarLive.pipe(
 						Layer.provide(
 							Layer.mergeAll(
-								DaemonConfigRefLive(
+								DaemonSettingsLive(
 									makeDaemonConfigFromOptions({
 										...reloadedSettings,
 										...(reloadedPinHash !== null && {
 											pinHash: reloadedPinHash,
 										}),
 									}),
-								),
-								Layer.succeed(ConfigPersistenceTag, {
-									requestSave: Effect.void,
-									flush: Effect.void,
-								}),
+								).pipe(Layer.provide(DaemonConfigFileLive(directory))),
 								AccountPictureNone,
 							),
 						),
@@ -230,13 +229,15 @@ describe("user avatar", () => {
 					UserAvatarLive.pipe(
 						Layer.provide(
 							Layer.mergeAll(
-								DaemonConfigRefLive(
+								DaemonSettingsLive(
 									makeDaemonConfigFromOptions({ avatar: { kind: "mac" } }),
+								).pipe(
+									Layer.provide(
+										Layer.succeed(DaemonConfigFile)({
+											save: () => Effect.void,
+										}),
+									),
 								),
-								Layer.succeed(ConfigPersistenceTag, {
-									requestSave: Effect.void,
-									flush: Effect.void,
-								}),
 								Layer.succeed(AccountPicture, {
 									read: Effect.suspend(() => picture),
 								}),
@@ -266,11 +267,20 @@ describe("user avatar", () => {
 				UserAvatarLive.pipe(
 					Layer.provide(
 						Layer.mergeAll(
-							DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
-							Layer.succeed(ConfigPersistenceTag, {
-								requestSave: Effect.void,
-								flush: Effect.fail(new Error("disk full")),
-							}),
+							DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({
+										save: () =>
+											Effect.fail(
+												new ConfigWriteError({
+													path: "/tmp/avatar-test/daemon.json",
+													fields: ["avatar"],
+													cause: new Error("disk full"),
+												}),
+											),
+									}),
+								),
+							),
 							AccountPictureNone,
 						),
 					),

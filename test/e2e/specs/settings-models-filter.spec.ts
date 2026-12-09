@@ -70,7 +70,6 @@ test("filters models and agents, clears no matches and resets groups on reopen",
 				],
 				hiddenAgents,
 			}),
-			GetAutoSettleSetting: () => ({ autoSettleAfterDays: 3 }),
 			SetHiddenEntries: (params) => {
 				if (params.hiddenModels) hiddenModels = [...params.hiddenModels];
 				if (params.hiddenAgents) hiddenAgents = [...params.hiddenAgents];

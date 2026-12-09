@@ -9,6 +9,15 @@ export const subscribeDaemonSettings = () =>
 	Stream.fromEffect(daemonRequired("SubscribeDaemonSettings"));
 
 export const daemonOnlyHandlers = {
+	SetAutoSettleSetting: (_request) => daemonRequired("SetAutoSettleSetting"),
+	SetAutoArchiveSetting: (_request) => daemonRequired("SetAutoArchiveSetting"),
+	SetAutoDeleteArchivedSetting: (_request) =>
+		daemonRequired("SetAutoDeleteArchivedSetting"),
+	SetUsageLimitsSetting: (_request) => daemonRequired("SetUsageLimitsSetting"),
+	SetSnapshotBudgetSetting: (_request) =>
+		daemonRequired("SetSnapshotBudgetSetting"),
+	SetWorktreeCleanupSetting: (_request) =>
+		daemonRequired("SetWorktreeCleanupSetting"),
 	GetMessageSurfacing: (_request) => daemonRequired("GetMessageSurfacing"),
 	UpdateMessageSurfacing: (_request) =>
 		daemonRequired("UpdateMessageSurfacing"),
@@ -52,6 +61,12 @@ export const daemonOnlyHandlers = {
 	ReplaceCategorySet: (_request) => daemonRequired("ReplaceCategorySet"),
 } satisfies Pick<
 	WsRpcHandlerMap,
+	| "SetAutoSettleSetting"
+	| "SetAutoArchiveSetting"
+	| "SetAutoDeleteArchivedSetting"
+	| "SetUsageLimitsSetting"
+	| "SetSnapshotBudgetSetting"
+	| "SetWorktreeCleanupSetting"
 	| "GetMessageSurfacing"
 	| "UpdateMessageSurfacing"
 	| "SetProjectOrder"

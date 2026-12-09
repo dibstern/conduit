@@ -335,10 +335,39 @@ describe("DaemonSettings", () => {
 				yield* Deferred.await(ready);
 				yield* settings.update((s) => ({ ...s, port: 4000 }));
 				yield* Effect.yieldNow;
-				expect(frames).toEqual([{ pageTools: true, pageBrowserPath: null }]);
+				expect(frames).toEqual([
+					{
+						pageTools: true,
+						pageBrowserPath: null,
+						pinEnabled: true,
+						avatar: null,
+						autoSettleAfterDays: 3,
+						autoArchiveAfterDays: 30,
+						autoDeleteArchivedAfterDays: 30,
+						worktreeCleanup: {
+							onSettle: "nothing-missing",
+							settledAfterDays: null,
+							onDelete: false,
+							keepWhen: "uncommitted-changes",
+						},
+						usageLimits: {
+							autoResume: false,
+							autoSwitch: false,
+							warnAt: 80,
+							order: [],
+						},
+					},
+				]);
 				expect(Object.keys(frames[0] ?? {}).sort()).toEqual([
+					"autoArchiveAfterDays",
+					"autoDeleteArchivedAfterDays",
+					"autoSettleAfterDays",
+					"avatar",
 					"pageBrowserPath",
 					"pageTools",
+					"pinEnabled",
+					"usageLimits",
+					"worktreeCleanup",
 				]);
 			}),
 		);

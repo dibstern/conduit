@@ -17,7 +17,7 @@ import type {
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { openPickerAccounts, openPickerRoot } from "../helpers/model-picker.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
-import { mockWsRpc } from "../helpers/rpc-mock.js";
+import { mockWsRpc, sendMockDaemonList } from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
 
 test.use({ recording: "chat-simple" });
@@ -360,17 +360,18 @@ test("deleting Claude defaults follows usage order and adding an account restore
 		if (defaultAccount) publishCatalogue(defaultAccount.id);
 		return { instances };
 	};
+	sendMockDaemonList(page, "SubscribeDaemonSettings", {
+		usageLimits: {
+			autoResume: false,
+			autoSwitch: false,
+			warnAt: 80,
+			order: usageOrder,
+		},
+	});
 	const rpc = await mockWsRpc(page, {
 		stubs: {
 			ResolveSession: () => ({ projectSlug: "myapp" }),
-			GetUsageLimitsSetting: () => ({
-				usageLimits: {
-					autoResume: false,
-					autoSwitch: false,
-					warnAt: 80,
-					order: usageOrder,
-				},
-			}),
+
 			CreateSession: (payload) => {
 				const id = payload["instanceId"];
 				if (typeof id !== "string") throw new Error("Missing account id");

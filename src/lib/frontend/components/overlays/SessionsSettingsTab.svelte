@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import SettingsGroup from "../ui/SettingsGroup.svelte";
 	import SettingsRow from "../ui/SettingsRow.svelte";
@@ -92,44 +93,35 @@
 	}
 
 	$effect(() => {
-		if (!getIsConnected()) return;
-		const route = getCurrentRoute();
-		if (route.page === "chat" && route.sessionId && !selection.scope?.project) return;
-		let current = true;
-		void rpc("GetAutoDeleteArchivedSetting", {})
-			.then(({ autoDeleteArchivedAfterDays: days }) => {
-				if (current && !state.autoDeleteSaving) state.autoDeleteDays = days;
-			})
-			.catch((error) => {
-				if (current) toastFailure("Couldn't load archived retention setting")(error);
-			});
-		void rpc("GetAutoArchiveSetting", {})
-			.then(({ autoArchiveAfterDays: days }) => {
-				if (current && !state.autoArchiveSaving) state.autoArchiveDays = days;
-			})
-			.catch((error) => {
-				if (current) toastFailure("Couldn't load auto-archive setting")(error);
-			});
-		void rpc("GetAutoSettleSetting", {})
-			.then(({ autoSettleAfterDays: days }) => {
-				if (current && !state.autoSettleSaving) state.autoSettleDays = days;
-			})
-			.catch((error) => {
-				if (current) toastFailure("Couldn't load auto-settle setting")(error);
-			});
-		return () => { current = false; };
+		const settings = daemonSettings.settings;
+		if (settings && !state.autoSettleSaving) state.autoSettleDays = settings.autoSettleAfterDays;
+	});
+	$effect(() => {
+		const settings = daemonSettings.settings;
+		if (settings && !state.autoArchiveSaving) state.autoArchiveDays = settings.autoArchiveAfterDays;
+	});
+	$effect(() => {
+		const settings = daemonSettings.settings;
+		if (settings && !state.autoDeleteSaving) state.autoDeleteDays = settings.autoDeleteArchivedAfterDays;
+	});
+	$effect(() => {
+		const settings = daemonSettings.settings;
+		if (settings && !state.cleanupSaving) state.cleanupGlobal = settings.worktreeCleanup;
 	});
 
 	$effect(() => {
-		// Reload on reconnect or project change only; a save returns the saved rules.
+		// Only the project override belongs to this request; global rules follow the feed.
 		if (!getIsConnected()) return;
 		const projectSlug = cleanupProject?.slug;
+		if (!projectSlug) {
+			state.cleanupOverride = null;
+			state.cleanupLoaded = true;
+			return;
+		}
 		let current = true;
 		state.cleanupLoaded = false;
-		void rpc("GetWorktreeCleanupSetting", projectSlug ? { projectSlug } : {}).then((setting) => {
+		void rpc("GetWorktreeCleanupSetting", { projectSlug }).then((setting) => {
 			if (!current) return;
-			// A save in flight returns the newer global rules; this project's override is still current.
-			if (!state.cleanupSaving) state.cleanupGlobal = setting.global;
 			state.cleanupOverride = setting.project ?? null;
 			state.cleanupLoaded = true;
 		}).catch((error) => {
