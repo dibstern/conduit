@@ -549,7 +549,7 @@
 			if (sessionViewState.keyboardOpen && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
 		};
 		root.addEventListener("mousedown", keepKeyboardOpen);
-		const endHandoff = foldedDuo ? setKeyboardHandoff((open) => prepareHandoff(root, open)) : undefined;
+		const endHandoff = duoComposer ? setKeyboardHandoff((open) => prepareHandoff(root, open)) : undefined;
 		return () => {
 			root.removeEventListener("mousedown", keepKeyboardOpen);
 			endHandoff?.();
