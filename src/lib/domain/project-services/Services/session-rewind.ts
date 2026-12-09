@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { AttachmentRefSchema } from "../../../contracts/attachment-ref.js";
 import {
 	FilesRefused,
 	SessionBusy,
 } from "../../../contracts/limit-recovery.js";
-import type { InputRequest } from "../../../contracts/stored-event.js";
 import type { HeadLogEntry, MoveIntent } from "../../../contracts/ws-rpc.js";
+import { sessionInputRequest } from "../../../handlers/prompt.js";
 import { readResumePlan } from "../../../persistence/effect/head-realignment.js";
 import {
 	pathToRoot,
@@ -267,6 +268,27 @@ export const previewHeadMove = (sessionId: string, intent: MoveIntent) =>
 		};
 	});
 
+const decodeAttachmentRef = Schema.decodeUnknownOption(
+	Schema.fromJsonString(AttachmentRefSchema),
+);
+
+/** An edit's or a regenerate's request: the new text with the session's composer settings and
+ *  the images the message was sent with, as t3code's edit does. */
+const resendRequest = (sessionId: string, messageId: string, text: string) =>
+	Effect.gen(function* () {
+		const request = yield* sessionInputRequest(sessionId, text);
+		const sources = yield* (yield* SqlClient.SqlClient)<{ source: string }>`
+			SELECT json_extract(p.metadata, '$.source') AS source
+			FROM message_parts p JOIN messages m ON m.id = p.message_id
+			WHERE m.id = ${messageId} AND m.session_id = ${sessionId}
+				AND m.role = 'user' AND p.type = 'file'
+			ORDER BY p.sort_order`;
+		const images = sources.flatMap(({ source }) =>
+			Option.toArray(decodeAttachmentRef(source)),
+		);
+		return images.length > 0 ? { ...request, images } : request;
+	});
+
 /**
  * Confirms a proposal (82tn.51). The same id again returns the same receipt, however many
  * devices confirm it; a proposal the conversation moved past is refused. The move is journalled
@@ -276,13 +298,10 @@ export const commitHeadMove = ({
 	sessionId,
 	intent,
 	moveId,
-	resend,
 }: {
 	sessionId: string;
 	intent: MoveIntent;
 	moveId: string;
-	/** The resend's request, built from the session's composer settings. */
-	resend?: InputRequest;
 }) =>
 	Effect.gen(function* () {
 		const inbox = yield* SessionInboxTag;
@@ -313,6 +332,10 @@ export const commitHeadMove = ({
 						reason: "head_move_stale",
 					});
 				yield* admitOrRefuse(sessionId, { kind: "head_move" });
+				const resend =
+					intent._tag === "rewind" && intent.resend !== undefined
+						? yield* resendRequest(sessionId, intent.messageId, intent.resend)
+						: undefined;
 				const { target, folders = [] } = plan;
 				const start = startHeadMove(sessionId, row.provider, {
 					moveId,
