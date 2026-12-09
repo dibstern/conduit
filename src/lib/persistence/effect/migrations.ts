@@ -2016,18 +2016,21 @@ export const effectMigrationEntries = {
 	"0102_tool_row_end_backfill": executeSqlStatements(`
 		UPDATE message_parts SET ended_at = updated_at
 		WHERE type = 'tool' AND ended_at IS NULL AND status IN ('completed', 'error')
-			AND NOT COALESCE(json_valid(metadata)
-				AND json_extract(metadata, '$.backgrounded') IS 1
-				AND json_extract(metadata, '$.outcome') IS NULL, 0);
+			-- CASE, not AND: SQLite evaluates json_extract on malformed JSON and throws.
+			AND NOT CASE WHEN json_valid(metadata)
+				THEN json_extract(metadata, '$.backgrounded') IS 1
+					AND json_extract(metadata, '$.outcome') IS NULL
+				ELSE 0 END;
 		UPDATE history_off_head
 		SET row_json = json_set(row_json, '$.ended_at', json_extract(row_json, '$.updated_at'))
 		WHERE source_table = 'message_parts' AND json_valid(row_json)
 			AND json_extract(row_json, '$.type') = 'tool'
 			AND json_extract(row_json, '$.ended_at') IS NULL
 			AND json_extract(row_json, '$.status') IN ('completed', 'error')
-			AND NOT COALESCE(json_valid(json_extract(row_json, '$.metadata'))
-				AND json_extract(json_extract(row_json, '$.metadata'), '$.backgrounded') IS 1
-				AND json_extract(json_extract(row_json, '$.metadata'), '$.outcome') IS NULL, 0);
+			AND NOT CASE WHEN json_valid(json_extract(row_json, '$.metadata'))
+				THEN json_extract(json_extract(row_json, '$.metadata'), '$.backgrounded') IS 1
+					AND json_extract(json_extract(row_json, '$.metadata'), '$.outcome') IS NULL
+				ELSE 0 END;
 		-- The open-question lookup asks whether the call ended, not its status.
 		DROP INDEX IF EXISTS idx_message_parts_open_questions;
 		CREATE INDEX idx_message_parts_open_questions ON message_parts (message_id)

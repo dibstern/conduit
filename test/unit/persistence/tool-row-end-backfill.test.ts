@@ -7,6 +7,7 @@
 // 6. a resumed card that finished again is left open;
 // 8/9. an import (no events) or an off-head row is missed, or an open off-head receipt closed;
 // 5/10. a non-tool part is touched, or a rerun changes anything;
+// 12. malformed metadata, which the projector keeps, makes the migration throw;
 // 11. the foreground walk counts a backgrounded subagent's open launch receipt.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -204,7 +205,7 @@ describe("Tool row end backfill", () => {
 	);
 
 	it.effect(
-		"ends rows with no events and off-head rows the same way, and leaves other parts (5, 8, 9)",
+		"ends rows with no events and off-head rows the same way, malformed metadata included, and leaves other parts (5, 8, 9, 12)",
 		() =>
 			withStore(
 				Effect.gen(function* () {
@@ -231,6 +232,9 @@ describe("Tool row end backfill", () => {
 						(id, message_id, type, text, status, sort_order, created_at, updated_at, version)
 						VALUES ('thinking', 'm-s1', 'thinking', '', 'completed', 9, 1000, 1001, 1)`;
 					yield* sql`UPDATE message_parts SET updated_at = 1500 WHERE id = 'imported'`;
+					// The projector keeps malformed metadata; the backfill must not throw on it.
+					yield* sql`UPDATE message_parts SET metadata = '{oops'
+						WHERE id IN ('imported', 'off-head')`;
 					yield* sql`DELETE FROM events
 						WHERE json_extract(data, '$.partId') IN ('imported', 'imported-bg')`;
 					yield* forgetEnds;
