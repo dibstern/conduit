@@ -5,6 +5,8 @@ node = "26.10.0"
 # pnpm check:ub's checkers, pinned (commit and tree-sitter parser) to what scored
 # scripts/check-ub.baseline.json: a crapper that counts complexity differently
 # would fail every listed function at once. Bump them only with `pnpm check:ub --init`.
+# mise applies uvx_args only when it installs through uv, not pipx.
+uv = "0.11.32"
 "pipx:git+https://github.com/unclebob/crapper.git" = { version = "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d", uvx_args = "--with tree-sitter==0.27.0 --with tree-sitter-language-pack==2.1.0" }
 "pipx:git+https://github.com/unclebob/dryer.git" = { version = "66ff6d21a42c04afcad89c78a80066176d1294b0", uvx_args = "--with tree-sitter==0.26.0 --with tree-sitter-language-pack==1.22.1" }
 "pipx:git+https://github.com/unclebob/mutator.git" = { version = "a5a0cb803b66e0cdb8bf471b3b08af701d424a41", uvx_args = "--with git+https://github.com/unclebob/crapper.git@6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d --with tree-sitter==0.26.0 --with tree-sitter-language-pack==1.22.1" }
