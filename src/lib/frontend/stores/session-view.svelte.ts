@@ -142,8 +142,10 @@ export const sessionViewState = $state({
 });
 
 // A composerWidth of 0 is unmeasured, so it keeps the fuller narrow controls.
+// The unfolded Duo is a phone for its chrome but fits the desktop composer.
 const composerTier = $derived<ComposerTier>(
-	sessionViewState.compact
+	sessionViewState.compact &&
+		sessionViewState.pose !== "duo27-unfolded-portrait"
 		? "phone"
 		: sessionViewState.composerWidth >= 600
 			? "wide"

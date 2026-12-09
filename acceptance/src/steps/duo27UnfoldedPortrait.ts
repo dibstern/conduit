@@ -79,4 +79,41 @@ export const duo27UnfoldedPortraitHandlers: StepHandler[] = [
 			);
 		},
 	},
+	{
+		// The desktop composer: the field on top, a row of whole controls under it.
+		name: "desktop composer rows",
+		match: /^the composer's second row reads (.+) and (.+) in full$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			await settleTransitions(page);
+			await page.evaluate(IS_WHOLE);
+			const read = (selector: string) =>
+				page.locator(selector).evaluate((element) => {
+					const { top, bottom } = element.getBoundingClientRect();
+					return {
+						text: (element as HTMLElement).innerText
+							.replace(/\s+/g, " ")
+							.trim(),
+						whole: isWhole(element),
+						top: Math.round(top),
+						bottom: Math.round(bottom),
+					};
+				});
+			const [field, model, checkout] = await Promise.all([
+				read("#input-area textarea"),
+				read("[data-testid='model-picker-trigger'] .model-label"),
+				read("[data-testid='composer-checkout']"),
+			]);
+			expect({ model: model.text, checkout: checkout.text }).toEqual({
+				model: match[1],
+				checkout: match[2],
+			});
+			expect({ model: model.whole, checkout: checkout.whole }).toEqual({
+				model: true,
+				checkout: true,
+			});
+			expect(model.top).toBeGreaterThanOrEqual(field.bottom);
+			expect(checkout.top).toBeGreaterThanOrEqual(field.bottom);
+		},
+	},
 ];
