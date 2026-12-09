@@ -242,18 +242,8 @@ describe("session handler metadata", () => {
 		it.effect(
 			`serves SQLite older page for OpenCode history_complete=${historyComplete}`,
 			() => {
-				const loadPreRenderedHistory = vi.fn(() =>
-					Effect.succeed({
-						messages: [
-							{ id: "rest-older", role: "user" as const, text: "REST older" },
-						],
-						hasMore: false,
-					}),
-				);
 				const { layer } = makeSessionMetadataLayer({
-					sessionManagerService: makeMockSessionManagerService({
-						loadPreRenderedHistory,
-					}),
+					sessionManagerService: makeMockSessionManagerService(),
 				});
 				const readQueryEffect = makeOpenCodeRowsReadQuery(historyComplete, 51);
 				return loadMoreHistoryForSession({
@@ -269,7 +259,6 @@ describe("session handler metadata", () => {
 					),
 					Effect.tap((result) =>
 						Effect.sync(() => {
-							expect(loadPreRenderedHistory).not.toHaveBeenCalled();
 							expect(result).toMatchObject({
 								messages: [{ id: "msg-projected-1", isBackfilled: true }],
 								hasMore: false,

@@ -18,7 +18,6 @@ import { join } from "node:path";
 import { Effect, Layer, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
-import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import {
 	makeSessionActivity,
@@ -139,47 +138,6 @@ const withTempDb = async (body: (dbPath: string) => Promise<void>) => {
 		rmSync(dir, { recursive: true, force: true });
 	}
 };
-
-it("establishOpenCodeSession advances the version of the session it seeds", async () => {
-	await withTempDb(async (dbPath) => {
-		const bus = makeSessionEventBusLive();
-		const layer = Layer.mergeAll(
-			bus,
-			makeTestHandlerLayer({
-				api: makeMockOpenCodeAPI(),
-				persistenceLayer: makePersistenceEffectLayer(
-					dbPath,
-					"test-project",
-					createAllEffectProjectors(),
-					bus,
-				),
-			}),
-		);
-		await Effect.runPromise(
-			Effect.scoped(
-				Effect.gen(function* () {
-					yield* (yield* ProjectionRunnerEffectTag).recover();
-					const manager = yield* projectSessionManager;
-					const announced = yield* announcedDuring(
-						manager.establishOpenCodeSession(
-							{
-								id: "established",
-								projectID: "project",
-								directory: "/tmp/project",
-								title: "Established",
-								version: "1",
-								time: { created: 1, updated: 1 },
-							},
-							MANAGED_OPENCODE_ACCOUNT_ID,
-						),
-					);
-					expect(yield* versionOf("established")).toBeGreaterThan(0);
-					expect(announced).toContain("established");
-				}).pipe(Effect.provide(layer, { local: true }), Effect.orDie),
-			),
-		);
-	});
-});
 
 it("local session creation advances its row version and announces its session", async () => {
 	await withTempDb(async (dbPath) => {

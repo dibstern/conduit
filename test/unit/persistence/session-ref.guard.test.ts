@@ -154,25 +154,6 @@ function nodes(source: Source) {
 	return result;
 }
 
-// Compare the closed writer's payload shape without depending on whitespace.
-function tokens(text: string) {
-	const result: string[] = [];
-	const file = ts.createSourceFile(
-		"guard.ts",
-		text,
-		ts.ScriptTarget.Latest,
-		true,
-	);
-	const visit = (node: ts.Node) => {
-		const children = node.getChildren(file);
-		if (children.length === 0 && node.getText(file))
-			result.push(node.getText(file));
-		for (const child of children) visit(child);
-	};
-	visit(file);
-	return result.join(" ");
-}
-
 function appendCalls(sourceNodes: readonly ts.Node[]) {
 	return sourceNodes.filter(
 		(node) =>
@@ -190,7 +171,6 @@ const project = "src/lib/domain/project-services/Services/";
 const claudePath = "src/lib/persistence/effect/claude-event-persist-effect.ts";
 const writers = [
 	`${project}session-command.ts`,
-	`${project}session-manager-service.ts`,
 	`${project}provider-runtime-ingestion-service.ts`,
 	claudePath,
 ];
@@ -202,7 +182,20 @@ function writerFailures(sources: Source[]) {
 		if (!allowed && !source.text.includes("session.created")) continue;
 		const sourceNodes = nodes(source);
 		const creates = sourceNodes.some(
-			(node) => ts.isStringLiteralLike(node) && node.text === "session.created",
+			(node) =>
+				ts.isStringLiteralLike(node) &&
+				node.text === "session.created" &&
+				// The type of an applySessionCommand command is appended by
+				// session-command.ts, a reviewed writer.
+				!(
+					ts.isPropertyAssignment(node.parent) &&
+					node.parent.name.getText() === "type" &&
+					ts.isObjectLiteralExpression(node.parent.parent) &&
+					ts.isCallExpression(node.parent.parent.parent) &&
+					ts.isIdentifier(node.parent.parent.parent.expression) &&
+					node.parent.parent.parent.expression.text === "applySessionCommand" &&
+					node.parent.parent.parent.arguments[0] === node.parent.parent
+				),
 		);
 		if (!allowed) {
 			if (creates && appendCalls(sourceNodes).length > 0)
@@ -215,42 +208,13 @@ function writerFailures(sources: Source[]) {
 				(call) =>
 					ts.isIdentifier(call.expression) && call.expression.text === name,
 			);
-		const closedPayload =
-			source.path === `${project}session-manager-service.ts`;
 		if (
 			!callsNamed("isSessionDeleted") &&
-			(closedPayload || !callsNamed("requireUndeletedSession"))
+			!callsNamed("requireUndeletedSession")
 		)
 			failures.push(`${source.path}: missing death check`);
-		if (!closedPayload) {
-			if (!callsNamed("sessionCreatedLineage"))
-				failures.push(`${source.path}: missing sessionCreatedLineage call`);
-			continue;
-		}
-		// OpenCode constructs this closed payload from parentID and never emits
-		// forkedFrom. A new holding field here needs its own reviewed death check.
-		for (const call of calls) {
-			if (
-				!ts.isIdentifier(call.expression) ||
-				call.expression.text !== "canonicalEvent" ||
-				!call.arguments[0] ||
-				!ts.isStringLiteralLike(call.arguments[0]) ||
-				call.arguments[0].text !== "session.created"
-			)
-				continue;
-			const payload = call.arguments[2];
-			const expectedPayload = `{
-				sessionId: session.id,
-				title: normalizedTitle,
-				provider: providerInstanceId,
-				providerSessionId: session.id,
-				...(session.parentID === undefined ? {} : { parentId: session.parentID }),
-			}`;
-			if (!payload || tokens(payload.getText()) !== tokens(expectedPayload))
-				failures.push(
-					`${source.path}: unreviewed creation payload; check its holding fields`,
-				);
-		}
+		if (!callsNamed("sessionCreatedLineage"))
+			failures.push(`${source.path}: missing sessionCreatedLineage call`);
 	}
 	for (const path of writers)
 		if (!sources.some((source) => source.path === path))
@@ -403,8 +367,20 @@ describe("SessionRef contract", () => {
 		).toEqual(["src/new-writer.ts: unreviewed session.created writer"]);
 	});
 
+	it("rejects a direct append nested in an applySessionCommand call", () => {
+		expect(
+			writerFailures([
+				...reviewedSources,
+				{
+					path: "src/new-writer.ts",
+					text: `applySessionCommand({ type: "session.created", data }, { beforeWrite: () => store.append(canonicalEvent("session.created", id, data)) });`,
+				},
+			]),
+		).toEqual(["src/new-writer.ts: unreviewed session.created writer"]);
+	});
+
 	it.each(
-		writers.filter((path) => path !== `${project}session-manager-service.ts`),
+		writers,
 	)("rejects a removed sessionCreatedLineage call in %s", (path) => {
 		const mutated = reviewedSources.map((source) =>
 			source.path === path
@@ -437,19 +413,15 @@ describe("SessionRef contract", () => {
 	});
 
 	it("accepts local renames, formatting and unrelated append sites", () => {
-		const changed = reviewedSources.map((source) =>
-			source.path === `${project}session-manager-service.ts`
-				? source
-				: {
-						...source,
-						text: `${source.text
-							.replaceAll("requireLiveCreationRefs", "checkCreation")
-							.replaceAll(
-								"sessionCreatedLineage(",
-								"sessionCreatedLineage /* refs */ (\n",
-							)}\nstore.append(unrelatedEvent);`,
-					},
-		);
+		const changed = reviewedSources.map((source) => ({
+			...source,
+			text: `${source.text
+				.replaceAll("requireLiveCreationRefs", "checkCreation")
+				.replaceAll(
+					"sessionCreatedLineage(",
+					"sessionCreatedLineage /* refs */ (\n",
+				)}\nstore.append(unrelatedEvent);`,
+		}));
 		expect(writerFailures(changed)).toEqual([]);
 	});
 
@@ -492,27 +464,5 @@ describe("SessionRef contract", () => {
 				forkedFrom: "own",
 			}),
 		).toEqual(["own"]);
-	});
-
-	it("rejects an unchecked holding field emitted by the closed-payload writer", () => {
-		const path = `${project}session-manager-service.ts`;
-		const mutated = reviewedSources.map((source) =>
-			source.path === path
-				? {
-						...source,
-						text: source.text
-							.replace('"session.created",\n', "'session.created',\n")
-							.replace(
-								"title: normalizedTitle,",
-								'"forkedFrom": sourceId, title: normalizedTitle,',
-							),
-					}
-				: source,
-		);
-		expect(
-			writerFailures(mutated).some((failure) =>
-				failure.includes("unreviewed creation payload"),
-			),
-		).toBe(true);
 	});
 });

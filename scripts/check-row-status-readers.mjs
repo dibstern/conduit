@@ -31,7 +31,6 @@ const allowed = {
 	// while the ledger holds its active Run), so these read the view's status, not a row's.
 	"src/lib/session-busy.ts": "view",
 	"src/lib/provider/opencode/monitoring-reducer.ts": "view",
-	"src/lib/session/session-info-list.ts": "view",
 	// Row writers (32.13) read the row only to correct it. The poller's stale-busy pass does so only
 	// when the ledger says nothing may act (8.3).
 	"src/lib/domain/project-services/Services/session-status-poller.ts": "writer",

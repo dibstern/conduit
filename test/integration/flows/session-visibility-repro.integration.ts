@@ -11,11 +11,13 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttachmentSource } from "../../../src/lib/contracts/attachment-ref.js";
+import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { attachmentFromDataUrl } from "../../../src/lib/persistence/attachment-store.js";
 import { makeReadQueryEffect } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { messageRowsToHistory } from "../../../src/lib/persistence/session-history-adapter.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
-import { SessionManager } from "../../../src/lib/session/session-manager.js";
+import { preRenderHistoryMessages } from "../../../src/lib/session/markdown-renderer.js";
+import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import type {
 	OpenCodeInteraction,
 	OpenCodeRecording,
@@ -53,6 +55,14 @@ type DifferentialHistory = {
 	messages: readonly DifferentialMessage[];
 	hasMore: boolean;
 };
+
+async function providerHistory(client: OpenCodeAPI, sessionId: string) {
+	const messages = (await client.session.messagesPage(sessionId, {
+		limit: 50,
+	})) as unknown as HistoryMessage[];
+	preRenderHistoryMessages(messages);
+	return { messages, hasMore: messages.length >= 50 };
+}
 
 function sse(
 	type: string,
@@ -98,11 +108,6 @@ function recordingWithFirstPromptSse(
 	};
 }
 
-// Schema-complete message infos: loadPreRenderedHistory decodes REST bodies
-// against OpenCodeMessageSchema, which requires agent/model on user messages
-// and parentID/modelID/providerID/mode/path/cost/tokens on assistant
-// messages. Minimal infos fail decode and silently downgrade the "REST" side
-// of the differential to the projection fallback — trivial parity.
 function userInfo(sessionId: string, id: string, created: number) {
 	return {
 		id,
@@ -325,11 +330,10 @@ async function runPaginationDifferential(count: number) {
 		await client2.waitForInitialState();
 		await client2.viewSession(sessionId);
 		const served = await client2.loadMoreHistory(sessionId);
-		const providerHistory = new SessionManager({
-			projectSlug: "test-project",
-			client: await paginationHarness.opencode(),
-		});
-		const rest = await providerHistory.loadPreRenderedHistory(sessionId);
+		const rest = await providerHistory(
+			await paginationHarness.opencode(),
+			sessionId,
+		);
 		const projected = await projectedHistory(store, sessionId, 50);
 		const before = served.messages[0]?.id;
 		if (!before) throw new Error("served page has no cursor");
@@ -849,10 +853,10 @@ describe("Integration: Session Visibility Repros", () => {
 			await client2.waitForInitialState();
 			await client2.viewSession(sessionId);
 			const served = await client2.loadMoreHistory(sessionId);
-			const rest = await new SessionManager({
-				projectSlug: "test-project",
-				client: await metadataHarness.opencode(),
-			}).loadPreRenderedHistory(sessionId);
+			const rest = await providerHistory(
+				await metadataHarness.opencode(),
+				sessionId,
+			);
 			const projected = await projectedHistory(store, sessionId);
 			expect(projected.kind).toBe("rest-history");
 			const summarize = (messages: readonly DifferentialMessage[]) =>
@@ -977,10 +981,10 @@ describe("Integration: Session Visibility Repros", () => {
 			await client2.waitForInitialState();
 			await client2.viewSession(sessionId);
 			const served = await client2.loadMoreHistory(sessionId);
-			const rest = await new SessionManager({
-				projectSlug: "test-project",
-				client: await fileHarness.opencode(),
-			}).loadPreRenderedHistory(sessionId);
+			const rest = await providerHistory(
+				await fileHarness.opencode(),
+				sessionId,
+			);
 			const projected = await projectedHistory(store, sessionId);
 			expect(projected.kind).toBe("rest-history");
 			const summarize = (messages: readonly DifferentialMessage[]) =>

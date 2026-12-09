@@ -16,18 +16,13 @@ import type {
 } from "../../../handlers/types.js";
 import type { OpenCodeAPI } from "../../../instance/opencode-api.js";
 import { fixupConfigFile } from "../../../instance/opencode-config-fixup.js";
-import type { Message, SessionDetail } from "../../../instance/sdk-types.js";
+import type { Message } from "../../../instance/sdk-types.js";
 import type { Logger } from "../../../logger.js";
 import type { Translator } from "../../../provider/opencode/event-translator.js";
 import { discoverOpenCodeCatalog } from "../../../provider/opencode-discovery.js";
 import type { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
-import type { HistoryMessage } from "../../../shared-types.js";
 import type { PtyManager } from "../../../terminal/pty-manager.js";
-import type {
-	BrowserMessage,
-	ProjectServicesConfig,
-	SessionInfo,
-} from "../../../types.js";
+import type { BrowserMessage, ProjectServicesConfig } from "../../../types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
 	OpenCodeInstancesTag,
@@ -79,42 +74,6 @@ export type ConnectPtyUpstreamShape = (
 	ptyId: string,
 	cursor?: number,
 ) => Effect.Effect<void, unknown>;
-
-/**
- * Shape for the sessionMgr field — all SessionManager capabilities used
- * by handlers and wiring modules.
- *
- * Replaces the concrete SessionManager class import so consumers depend
- * on a structural interface, not the implementation.
- */
-export interface SessionManagerShape {
-	listSessions(options?: { roots?: boolean }): Promise<SessionInfo[]>;
-	searchSessions(
-		query: string,
-		options?: { roots?: boolean },
-	): Promise<SessionInfo[]>;
-	loadPreRenderedHistory(sessionId: string): Promise<{
-		messages: HistoryMessage[];
-		hasMore: boolean;
-		total?: number;
-	}>;
-	getDefaultSessionId(title?: string): Promise<string>;
-	getLastKnownSessionCount(): number;
-	getSessionParentMap(options?: {
-		readonly activityOnly?: boolean;
-	}): Map<string, string>;
-	getLastMessageAtMap(): ReadonlyMap<string, number>;
-
-	createSession(
-		title?: string,
-		opts?: { silent?: boolean },
-	): Promise<SessionDetail>;
-	deleteSession(sessionId: string, opts?: { silent?: boolean }): Promise<void>;
-	renameSession(sessionId: string, title: string): Promise<void>;
-	initialize(title?: string): Promise<string>;
-	recordMessageActivity(sessionId: string, timestamp?: number): void;
-	addToParentMap(childId: string, parentId: string): void;
-}
 
 // Core Tags (always present)
 
@@ -429,27 +388,25 @@ export class ClientIdTag extends Context.Service<ClientIdTag, string>()(
 // added to HandlerDeps without a matching Tag.
 
 type _AssertCoverage = {
-	[K in keyof Required<HandlerDeps>]: K extends "sessionMgr"
-		? SessionManagerShape
-		: K extends "ptyManager"
-			? PtyManager
-			: K extends "config"
-				? ProjectServicesConfig
-				: K extends "log"
-					? Logger
-					: K extends "statusPoller"
-						? StatusPollerShape
-						: K extends "pollerManager"
-							? PollerManagerShape
-							: K extends "connectPtyUpstream"
-								? ConnectPtyUpstreamShape
-								: K extends "instanceMgmt"
-									? InstanceManagementDeps
-									: K extends "projectMgmt"
-										? ProjectManagementDeps
-										: K extends "orchestrationEngine"
-											? OrchestrationEngine
-											: never;
+	[K in keyof Required<HandlerDeps>]: K extends "ptyManager"
+		? PtyManager
+		: K extends "config"
+			? ProjectServicesConfig
+			: K extends "log"
+				? Logger
+				: K extends "statusPoller"
+					? StatusPollerShape
+					: K extends "pollerManager"
+						? PollerManagerShape
+						: K extends "connectPtyUpstream"
+							? ConnectPtyUpstreamShape
+							: K extends "instanceMgmt"
+								? InstanceManagementDeps
+								: K extends "projectMgmt"
+									? ProjectManagementDeps
+									: K extends "orchestrationEngine"
+										? OrchestrationEngine
+										: never;
 };
 
 // If any field maps to `never`, this assignment will fail at compile time.

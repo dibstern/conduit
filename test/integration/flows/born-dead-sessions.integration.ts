@@ -3,14 +3,12 @@ import Database from "better-sqlite3";
 import { Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { decodeProviderRuntimeEvent } from "../../../src/lib/contracts/providers/provider-runtime-event.js";
 import {
 	type DrainReport,
 	EventRetentionTag,
 } from "../../../src/lib/domain/persistence/Services/event-retention.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
-import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeClaudeEventPersistEffect } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { isSessionDeleted } from "../../../src/lib/persistence/effect/session-seeder-effect.js";
@@ -406,10 +404,7 @@ describe("born-dead sessions through the daemon", () => {
 		};
 	});
 
-	it.each([
-		"missing-parent",
-		"batch-cascade",
-	] as const)("refuses %s without committing any events", async (scenario) => {
+	it("refuses batch-cascade without committing any events", async () => {
 		harness = await createDaemonProject();
 		const project = harness;
 		const run = project.run;
@@ -439,61 +434,39 @@ describe("born-dead sessions through the daemon", () => {
 					}),
 				]);
 				return {
-					manager: yield* projectSessionManager,
 					persist: yield* makeClaudeEventPersistEffect,
 				};
 			}),
 		);
 		const before = eventsBefore();
-		const result =
-			scenario === "missing-parent"
-				? await run(
-						Effect.result(
-							setup.manager.establishOpenCodeSession(
-								{
-									id: "unknown-parent-child",
-									parentID: "unknown-parent",
-									title: "Must not seed",
-									projectID: "integration-test",
-									directory: process.cwd(),
-									version: "1.0.0",
-									time: { created: 1, updated: 1 },
-								},
-								AccountIdSchema.make("opencode"),
-							),
-						),
-					)
-				: await run(
-						Effect.result(
-							setup.persist.persistEvents([
-								canonicalEvent("session.deleted", "batch-parent", {
-									sessionId: "batch-parent",
-								}),
-								canonicalEvent("session.created", "batch-target", {
-									sessionId: "batch-target",
-									title: "Must not fork",
-									provider: "claude",
-									forkedFrom: "batch-descendant",
-								}),
-							]),
-						),
-					);
+		const result = await run(
+			Effect.result(
+				setup.persist.persistEvents([
+					canonicalEvent("session.deleted", "batch-parent", {
+						sessionId: "batch-parent",
+					}),
+					canonicalEvent("session.created", "batch-target", {
+						sessionId: "batch-target",
+						title: "Must not fork",
+						provider: "claude",
+						forkedFrom: "batch-descendant",
+					}),
+				]),
+			),
+		);
 		expect(result._tag).toBe("Failure");
 		expect(eventsBefore()).toEqual(before);
 		const rows = database
 			.prepare(
-				"SELECT id, parent_id, forked_from FROM sessions WHERE id IN ('batch-parent', 'batch-descendant', 'batch-target', 'unknown-parent-child') ORDER BY id",
+				"SELECT id, parent_id, forked_from FROM sessions WHERE id IN ('batch-parent', 'batch-descendant', 'batch-target') ORDER BY id",
 			)
 			.all();
 		expect(rows).toHaveLength(3);
 		const parity = await project.checkReplayParity();
 		expect(parity.diffs).toEqual([]);
 		expect(parity.danglingPartPointers).toEqual([]);
-		evidence[scenario] = {
-			writer:
-				scenario === "missing-parent"
-					? "SessionManager.establishOpenCodeSession"
-					: "ClaudeEventPersist.persistEvents",
+		evidence["batch-cascade"] = {
+			writer: "ClaudeEventPersist.persistEvents",
 			eventsAppended: [],
 			projectedRows: rows,
 			refusal: result,

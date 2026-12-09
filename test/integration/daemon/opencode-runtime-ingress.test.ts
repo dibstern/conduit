@@ -24,7 +24,6 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { describe, expect, it, vi } from "vitest";
-import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	type OpenCodeInstanceEvent,
@@ -36,7 +35,6 @@ import { makeEffectOpenCodeRuntimeIngress } from "../../../src/lib/domain/projec
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { LoggerTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
-import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { SessionWorkspaceTag } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -754,18 +752,19 @@ it.each([
 		];
 		await run(
 			Effect.gen(function* () {
-				const manager = yield* projectSessionManager;
 				for (const row of rows) {
-					yield* manager.establishOpenCodeSession(
+					yield* applySessionCommand(
 						{
-							id: row.id,
-							projectID: "named-stop",
-							directory: dir,
-							title: row.id,
-							version: "test",
-							time: { created: 0, updated: 0 },
+							type: "session.created",
+							data: {
+								sessionId: row.id,
+								title: row.id,
+								provider: row.provider,
+								driver: "opencode",
+								providerSessionId: row.id,
+							},
 						},
-						AccountIdSchema.make(row.provider),
+						{ upstreamAdapter: null, nativeDirectory: dir },
 					);
 					yield* send(
 						row.provider,

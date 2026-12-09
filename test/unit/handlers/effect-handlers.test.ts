@@ -54,7 +54,6 @@ import {
 	type ProviderTurnService,
 	ProviderTurnServiceTag,
 } from "../../../src/lib/domain/project-services/Services/provider-turn-service.js";
-import type { SessionManagerShape } from "../../../src/lib/domain/project-services/Services/services.js";
 // Batch 2 imports
 import {
 	AgentLivenessTag,
@@ -155,7 +154,6 @@ import {
 	makeMockLogger,
 	makeMockOpenCodeAPI,
 	makeMockSessionManagerService,
-	makeMockSessionManagerShape,
 	makeMockSessionTitleService,
 	makeMockStatusPoller,
 	makeOpenCodeInstancesStub,
@@ -1253,35 +1251,10 @@ describe("switchContextWindowForSession", () => {
 // Batch 2 tests — permissions, session, prompt, terminal, instance, tool-content
 // ═══════════════════════════════════════════════════════════════════════════
 
-function mockSessionManager(
-	overrides?: Partial<SessionManagerShape>,
-): SessionManagerShape {
-	return makeMockSessionManagerShape({
-		createSession: vi.fn(async () => ({
-			id: "new-session-1",
-			projectID: "project-1",
-			directory: "/tmp/project",
-			title: "",
-			version: "1.0.0",
-			time: { created: 0, updated: 0 },
-		})),
-		deleteSession: vi.fn(async () => {}),
-		renameSession: vi.fn(async () => {}),
-		listSessions: vi.fn(async () => []),
-		searchSessions: vi.fn(async () => []),
-		loadPreRenderedHistory: vi.fn(async () => ({
-			messages: [],
-			hasMore: false,
-		})),
-		recordMessageActivity: vi.fn(),
-		...overrides,
-	});
-}
 
 function makeForkSessionLayer(options?: {
 	client?: OpenCodeAPI;
 	selectedSession?: string;
-	sessionMgr?: SessionManagerShape;
 	sessionManagerService?: SessionManagerService;
 	log?: Logger;
 }) {
@@ -1303,7 +1276,6 @@ function makeForkSessionLayer(options?: {
 			},
 			permission: { list: vi.fn(async () => []) },
 		}));
-	const _sessionMgr = options?.sessionMgr ?? mockSessionManager();
 	const sessionManagerService =
 		options?.sessionManagerService ?? makeMockSessionManagerService();
 	const log = options?.log ?? mockLogger();
@@ -1360,11 +1332,9 @@ function makeForkSessionLayer(options?: {
 function makeSessionLifecycleLayer(options?: {
 	client?: OpenCodeAPI;
 	selectedSession?: string;
-	sessionMgr?: SessionManagerShape;
 	sessionManagerService?: SessionManagerService;
 	log?: Logger;
 }) {
-	const _sessionMgr = options?.sessionMgr ?? mockSessionManager();
 	const sessionManagerService =
 		options?.sessionManagerService ?? makeMockSessionManagerService();
 	const client =
@@ -1411,8 +1381,6 @@ describe("handleForkSession", () => {
 	it.effect(
 		"uses the canonical fork seam without duplicate establishment",
 		() => {
-			const establishOpenCodeSession = vi.fn(() => Effect.void);
-			const setForkEntry = vi.fn(() => Effect.void);
 			const client = makeHandlerOpenCodeAPI({
 				session: {
 					fork: vi.fn(async () => makeSessionDetail({
@@ -1431,10 +1399,7 @@ describe("handleForkSession", () => {
 			});
 			const layer = makeForkSessionLayer({
 				client,
-				sessionManagerService: makeMockSessionManagerService({
-					establishOpenCodeSession,
-					setForkEntry,
-				}),
+				sessionManagerService: makeMockSessionManagerService(),
 			});
 
 			return Effect.gen(function* () {
@@ -1447,8 +1412,6 @@ describe("handleForkSession", () => {
 				expect(client.session.fork).toHaveBeenCalledWith("ses-parent", {
 					messageID: "msg-2",
 				});
-				expect(establishOpenCodeSession).not.toHaveBeenCalled();
-				expect(setForkEntry).not.toHaveBeenCalled();
 				expect(
 					(yield* SessionActivityTag).selectedSession("test-project", "client-1"),
 				).toBeUndefined();
@@ -1459,7 +1422,6 @@ describe("handleForkSession", () => {
 	it.effect(
 		"does not expose a fork when the canonical upstream fork fails",
 		() => {
-			const setForkEntry = vi.fn(() => Effect.void);
 			const client = makeHandlerOpenCodeAPI({
 				session: {
 					fork: vi.fn(async () => {
@@ -1476,9 +1438,7 @@ describe("handleForkSession", () => {
 			});
 			const layer = makeForkSessionLayer({
 				client,
-				sessionManagerService: makeMockSessionManagerService({
-					setForkEntry,
-				}),
+				sessionManagerService: makeMockSessionManagerService(),
 			});
 
 			return Effect.exit(
@@ -1489,7 +1449,6 @@ describe("handleForkSession", () => {
 			).pipe(
 				Effect.tap((exit) => Effect.sync(() => {
 					expect(Exit.isFailure(exit)).toBe(true);
-					expect(setForkEntry).not.toHaveBeenCalled();
 				})),
 			);
 		},
@@ -1525,10 +1484,6 @@ describe("handleForkSession", () => {
 	it.effect(
 		"returns the persisted fork boundary without recomputing metadata",
 		() => {
-			const legacySetForkEntry = vi.fn();
-			const legacyListSessions = vi.fn(async () => {
-				throw new Error("legacy listSessions should not be used");
-			});
 			const serviceListSessions = vi.fn(() =>
 				Effect.succeed([
 					{
@@ -1553,20 +1508,10 @@ describe("handleForkSession", () => {
 					},
 				]),
 			);
-			const serviceSetForkEntry = vi.fn(() => Effect.void);
-			const sessionMgr = mockSessionManager({
-				listSessions: legacyListSessions,
-				loadPreRenderedHistory: vi.fn(async () => ({
-					messages: [],
-					hasMore: false,
-				})),
-			});
 			const sessionManagerService = makeMockSessionManagerService({
 				listSessions: serviceListSessions,
-				setForkEntry: serviceSetForkEntry,
 			});
 			const layer = makeForkSessionLayer({
-				sessionMgr,
 				sessionManagerService,
 			});
 
@@ -1576,10 +1521,7 @@ describe("handleForkSession", () => {
 				messageId: "msg-1",
 			}).pipe(
 				Effect.tap((fork) => Effect.gen(function* () {
-					expect(serviceSetForkEntry).not.toHaveBeenCalled();
-					expect(legacySetForkEntry).not.toHaveBeenCalled();
 					expect(serviceListSessions).toHaveBeenCalledWith();
-					expect(legacyListSessions).not.toHaveBeenCalled();
 					expect(fork).toEqual({
 						id: "ses-child",
 						forkedFrom: "ses-parent",
@@ -1597,8 +1539,6 @@ describe("handleForkSession", () => {
 	);
 
 	it.effect("uses the whole-session fork fallback message as metadata", () => {
-		const legacySetForkEntry = vi.fn();
-		const serviceSetForkEntry = vi.fn(() => Effect.void);
 		const messagesPage = vi.fn(async () => [makeMessage({ id: "msg-last" })]);
 		const client = makeHandlerOpenCodeAPI({
 			session: {
@@ -1612,19 +1552,9 @@ describe("handleForkSession", () => {
 			},
 			permission: { list: vi.fn(async () => []) },
 		});
-		const sessionMgr = mockSessionManager({
-			listSessions: vi.fn(async () => []),
-			loadPreRenderedHistory: vi.fn(async () => ({
-				messages: [],
-				hasMore: false,
-			})),
-		});
-		const sessionManagerService = makeMockSessionManagerService({
-			setForkEntry: serviceSetForkEntry,
-		});
+		const sessionManagerService = makeMockSessionManagerService();
 		const layer = makeForkSessionLayer({
 			client,
-			sessionMgr,
 			sessionManagerService,
 		});
 
@@ -1634,8 +1564,6 @@ describe("handleForkSession", () => {
 			Effect.provide(layer, { local: true }),
 			Effect.tap(() => Effect.sync(() => {
 				expect(messagesPage).toHaveBeenCalledWith("ses-child", { limit: 1 });
-				expect(serviceSetForkEntry).not.toHaveBeenCalled();
-				expect(legacySetForkEntry).not.toHaveBeenCalled();
 			})),
 		);
 	});
@@ -1643,7 +1571,6 @@ describe("handleForkSession", () => {
 	it.effect(
 		"returns without forking when no active session can be resolved",
 		() => {
-			const setForkEntry = vi.fn();
 			const fork = vi.fn();
 			const client = makeHandlerOpenCodeAPI({
 				session: {
@@ -1651,14 +1578,12 @@ describe("handleForkSession", () => {
 				},
 				permission: { list: vi.fn(async () => []) },
 			});
-			const sessionMgr = mockSessionManager();
-			const layer = makeForkSessionLayer({ client, sessionMgr });
+			const layer = makeForkSessionLayer({ client,  });
 
 			return handleForkSession("client-1", {}).pipe(
 				Effect.provide(layer, { local: true }),
 				Effect.tap(() => Effect.sync(() => {
 					expect(fork).not.toHaveBeenCalled();
-					expect(setForkEntry).not.toHaveBeenCalled();
 				})),
 			);
 		},
@@ -2289,12 +2214,6 @@ describe("handleNewSession", () => {
 		"creates and switches through SessionManagerService",
 		() => {
 			const log = mockLogger();
-			const legacyCreateSession = vi.fn(async () => {
-				throw new Error("legacy createSession should not be used");
-			});
-			const sessionMgr = mockSessionManager({
-				createSession: legacyCreateSession,
-			});
 			const serviceCreateSession = vi.fn(() =>
 				Effect.succeed({
 					id: "new-session-1",
@@ -2309,7 +2228,6 @@ describe("handleNewSession", () => {
 				createSession: serviceCreateSession,
 			});
 			const layer = makeSessionLifecycleLayer({
-				sessionMgr,
 				sessionManagerService,
 				log,
 			});
@@ -2330,7 +2248,6 @@ describe("handleNewSession", () => {
 							contextWindow: "",
 						},
 					});
-					expect(legacyCreateSession).not.toHaveBeenCalled();
 					expect(
 						(yield* SessionActivityTag).selectedSession("test-project", "client-1"),
 					).toBe("new-session-1");
@@ -2558,14 +2475,7 @@ describe("handleNewSession", () => {
 				getSessionHistoryMetadata: vi.fn(() => Effect.succeed({ messageCount: 0, cumulativeTokens: 0 })),
 				getSessionMessagesWithParts: vi.fn(() => Effect.succeed([])),
 			} satisfies ReadQueryEffect;
-			const sessionManagerService = makeMockSessionManagerService({
-				loadPreRenderedHistory: vi.fn(() =>
-					Effect.succeed({
-						messages: [],
-						hasMore: false,
-					}),
-				),
-			});
+			const sessionManagerService = makeMockSessionManagerService();
 			const layer = Layer.mergeAll(
 				openCodeModelLayer(client),
 				makeTestSessionActivityLayer(),
@@ -2655,24 +2565,13 @@ describe("handleDeleteSession", () => {
 		"deletes through SessionManagerService",
 		() => {
 			const log = mockLogger();
-			const legacyListSessions = vi.fn(async () => {
-				throw new Error("legacy listSessions should not be used");
-			});
 			const serviceListSessions = vi.fn(() => Effect.succeed([]));
-			const legacyDeleteSession = vi.fn(async () => {
-				throw new Error("legacy deleteSession should not be used");
-			});
 			const serviceDeleteSession = vi.fn(() => Effect.succeed(true));
-			const sessionMgr = mockSessionManager({
-				deleteSession: legacyDeleteSession,
-				listSessions: legacyListSessions,
-			});
 			const sessionManagerService = makeMockSessionManagerService({
 				deleteSession: serviceDeleteSession,
 				listSessions: serviceListSessions,
 			});
 			const layer = makeSessionLifecycleLayer({
-				sessionMgr,
 				sessionManagerService,
 				log,
 			});
@@ -2688,9 +2587,7 @@ describe("handleDeleteSession", () => {
 				expect(serviceDeleteSession).toHaveBeenCalledWith("deleted-session", {
 					closeCommandId: expect.any(String),
 				});
-				expect(legacyDeleteSession).not.toHaveBeenCalled();
 				expect(serviceListSessions).not.toHaveBeenCalled();
-				expect(legacyListSessions).not.toHaveBeenCalled();
 				expect(log.info).toHaveBeenCalledWith(
 					"client=client-1 Deleted: deleted-session",
 				);
@@ -2729,12 +2626,6 @@ describe("renameSessionForClient", () => {
 		"renames through SessionManagerService without pushing a family",
 		() => {
 			const log = mockLogger();
-			const legacyRenameSession = vi.fn(async () => {
-				throw new Error("legacy renameSession should not be used");
-			});
-			const _sessionMgr = mockSessionManager({
-				renameSession: legacyRenameSession,
-			});
 			const calls: string[] = [];
 			const renameSession = vi.fn(() =>
 				Effect.sync(() => {
@@ -2759,7 +2650,6 @@ describe("renameSessionForClient", () => {
 				Effect.provide(layer, { local: true }),
 				Effect.tap(() => Effect.sync(() => {
 					expect(renameSession).toHaveBeenCalledWith("session-1", "New Title");
-					expect(legacyRenameSession).not.toHaveBeenCalled();
 					expect(calls).toEqual(["rename"]);
 					expect(log.info).toHaveBeenCalled();
 				})),
@@ -2769,7 +2659,6 @@ describe("renameSessionForClient", () => {
 
 	it.effect("does nothing when id or title is empty", () => {
 		const log = mockLogger();
-		const _sessionMgr = mockSessionManager();
 		const renameSession = vi.fn(() => Effect.void);
 		const sessionManagerService = makeMockSessionManagerService({
 			renameSession,
@@ -2797,12 +2686,7 @@ describe("renameSessionForClient", () => {
 describe("loadMoreHistoryForSession", () => {
 	for (const provider of ["claude", "opencode"] as const) {
 	it.effect(`loads ${provider} model execution from projected history`, () => {
-		const loadPreRenderedHistory = vi.fn(() =>
-			Effect.succeed({ messages: [], hasMore: false }),
-		);
-		const sessionManagerService = makeMockSessionManagerService({
-			loadPreRenderedHistory,
-		});
+		const sessionManagerService = makeMockSessionManagerService();
 		const readQuery = {
 			listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 			readToolDetails: vi.fn(() => Effect.succeed([])),
@@ -2938,7 +2822,6 @@ describe("loadMoreHistoryForSession", () => {
 				});
 				expect(result).toMatchObject({ hasMore: false });
 				expect(result).not.toHaveProperty("total");
-				expect(loadPreRenderedHistory).not.toHaveBeenCalled();
 			})),
 		);
 	});
@@ -3418,16 +3301,6 @@ describe("handleMessage", () => {
 		"does not run legacy session-manager auto-rename after first Claude turn",
 		() => {
 			const log = mockLogger();
-			const legacyListSessions = vi.fn(async () => {
-				throw new Error("legacy auto-rename listSessions should not be used");
-			});
-			const legacyRenameSession = vi.fn(async () => {
-				throw new Error("legacy auto-rename renameSession should not be used");
-			});
-			const _sessionMgr = mockSessionManager({
-				listSessions: legacyListSessions,
-				renameSession: legacyRenameSession,
-			});
 			const listSessions = vi.fn(() =>
 				Effect.succeed([
 					{
@@ -3483,15 +3356,12 @@ describe("handleMessage", () => {
 
 				expect(listSessions).not.toHaveBeenCalled();
 				expect(renameSession).not.toHaveBeenCalled();
-				expect(legacyListSessions).not.toHaveBeenCalled();
-				expect(legacyRenameSession).not.toHaveBeenCalled();
 			}).pipe(Effect.provide(PassThroughSessionInbox, { local: true }), Effect.provide(layer, { local: true }));
 		},
 	);
 
 	it.effect("does not inspect custom titles during prompt dispatch", () => {
 		const log = mockLogger();
-		const _sessionMgr = mockSessionManager();
 		const listSessions = vi.fn(() =>
 			Effect.succeed([
 				{
@@ -3705,7 +3575,6 @@ describe("handleMessage", () => {
 		"keeps dispatch rejection recovery after launching continuation",
 		() => {
 			const log = mockLogger();
-			const _sessionMgr = mockSessionManager();
 			const sessionManagerService = makeMockSessionManagerService();
 			const config = mockConfig();
 			const client = makeHandlerOpenCodeAPI();

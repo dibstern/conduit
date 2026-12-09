@@ -50,12 +50,8 @@ import {
 
 type OperationsOutsideReadModelParity = keyof Pick<
 	SessionManagerService,
-	| "initialize"
-	| "getDefaultSessionId"
-	| "getLastKnownSessionCount"
 	| "listSessions"
 	| "sessionExists"
-	| "loadPreRenderedHistory"
 	| "recordMessageActivity"
 	| "addToParentMap"
 	| "holdSession"
@@ -112,30 +108,6 @@ const createdSession = (
 });
 
 const READ_MODEL_PARITY_CASES: Record<ReadModelMutation, ParityCase> = {
-	establishOpenCodeSession: {
-		run: ({ service, readQuery, seedSession }) =>
-			Effect.gen(function* () {
-				yield* seedSession("established-parent", "Parent");
-				const session = createdSession(
-					"ses-established",
-					"Established through service",
-					"established-parent",
-				);
-
-				yield* service.establishOpenCodeSession(
-					session,
-					AccountIdSchema.make("opencode"),
-				);
-
-				expect(yield* readQuery.getSession(session.id)).toEqual(
-					expect.objectContaining({
-						id: session.id,
-						title: session.title,
-						parent_id: "established-parent",
-					}),
-				);
-			}),
-	},
 	createSession: {
 		run: ({ api, service, readQuery }) =>
 			Effect.gen(function* () {
@@ -296,34 +268,6 @@ const READ_MODEL_PARITY_CASES: Record<ReadModelMutation, ParityCase> = {
 				expect(
 					(yield* readQuery.getSession("ses-unsnoozed"))?.snoozed_at,
 				).toBeNull();
-			}),
-	},
-	setForkEntry: {
-		run: ({ api, service, readQuery, seedSession }) =>
-			Effect.gen(function* () {
-				const parentId = "ses-parent";
-				const forked = createdSession("ses-forked", "Forked session", parentId);
-				const forkMessageId = "msg-fork-point";
-				vi.mocked(api.session.fork).mockResolvedValueOnce(forked);
-				yield* seedSession(parentId, "Parent session");
-				yield* seedSession(forked.id, forked.title);
-
-				const providerFork = yield* Effect.promise(() =>
-					api.session.fork(parentId, { messageID: forkMessageId }),
-				);
-				yield* service.setForkEntry(providerFork.id, {
-					parentID: parentId,
-					forkMessageId,
-					forkPointTimestamp: 900,
-				});
-
-				expect(yield* readQuery.getSession(forked.id)).toEqual(
-					expect.objectContaining({
-						parent_id: null,
-						forked_from: parentId,
-						fork_point_event: forkMessageId,
-					}),
-				);
 			}),
 	},
 };

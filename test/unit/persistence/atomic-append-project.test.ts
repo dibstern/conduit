@@ -14,7 +14,6 @@ import { SqliteClient as EffectSqliteClient } from "@effect/sql-sqlite-node";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
-import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
 import {
 	ConfigTag,
@@ -22,7 +21,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
@@ -44,13 +42,11 @@ import {
 	createAllEffectProjectors,
 	type EffectProjector,
 } from "../../../src/lib/persistence/effect/projectors-effect.js";
-import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
 	makeMockConfig,
 	makeMockLogger,
 	makeMockOpenCodeAPI,
-	makeTestHandlerLayer,
 } from "../../helpers/mock-factories.js";
 
 it("batch progress survives restart and a kill before COMMIT without skipping a fresh projector", async () => {
@@ -420,51 +416,6 @@ it.each([
 				events: [{ type: "session.created" }, { type: "session.renamed" }],
 			},
 		]);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-it("failed establishment validation rolls back the seed, event and projections", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "conduit-atomic-establish-"));
-	const persistence = makePersistenceEffectLayer(
-		join(dir, "events.db"),
-		"test-project",
-		createAllEffectProjectors().filter(
-			(projector) => projector.name !== "provider",
-		),
-	);
-	const layer = makeTestHandlerLayer({ persistenceLayer: persistence });
-	try {
-		await Effect.runPromise(
-			Effect.gen(function* () {
-				const manager = yield* projectSessionManager;
-				const store = yield* EventStoreEffectTag;
-				const readQuery = yield* ReadQueryEffectTag;
-				const result = yield* Effect.result(
-					manager.establishOpenCodeSession(
-						{
-							id: "failed-establishment",
-							projectID: "project",
-							directory: "/tmp/project",
-							title: "Failed",
-							version: "1",
-							time: { created: 1, updated: 1 },
-						},
-						MANAGED_OPENCODE_ACCOUNT_ID,
-					),
-				);
-				expect(result._tag).toBe("Failure");
-				if (result._tag === "Failure")
-					expect(result.failure.operation).toBe(
-						"establishOpenCodeSession.project",
-					);
-				expect(
-					yield* readQuery.getSession("failed-establishment"),
-				).toBeUndefined();
-				expect(yield* store.readBySession("failed-establishment")).toEqual([]);
-			}).pipe(Effect.provide(layer)),
-		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

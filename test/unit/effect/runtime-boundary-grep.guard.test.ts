@@ -2035,12 +2035,6 @@ describe("Effect runtime boundary grep", () => {
 					"SessionManagerService must not fall back to the sync ReadQueryService bridge",
 			},
 			{
-				path: "src/lib/domain/project-services/Services/session-manager-history.ts",
-				pattern: /\bReadQueryTag\b/,
-				reason:
-					"SessionManagerService must not fall back to the sync ReadQueryService bridge",
-			},
-			{
 				path: "src/lib/domain/project-services/Services/session-manager-triage.ts",
 				pattern: /\bReadQueryTag\b/,
 				reason:
@@ -2076,13 +2070,6 @@ describe("Effect runtime boundary grep", () => {
 					/\b(?:ReadQueryService|readQuery\?:|deps\.readQuery|resolveSessionHistoryFromSqlite)\b/,
 				reason:
 					"session switching must not accept the sync ReadQueryService bridge",
-			},
-			{
-				path: "src/lib/session/session-manager.ts",
-				pattern:
-					/\b(?:ReadQueryService|readQuery\?:|this\.readQuery|private readonly readQuery)\b/,
-				reason:
-					"SessionManager must not expose a sync persistence read-query fallback",
 			},
 			{
 				path: "src/lib/session/session-status-sqlite.ts",
@@ -2188,15 +2175,9 @@ describe("Effect runtime boundary grep", () => {
 			{
 				path: "src/lib/provider/opencode/session-lifecycle-wiring.ts",
 				pattern:
-					/\b(?:wireSessionLifecycle|SessionLifecycleWiringDeps|SessionManagerLike|sessionMgr\.on)\b/,
+					/\b(?:wireSessionLifecycle|SessionLifecycleWiringDeps|SessionManagerLike)\b/,
 				reason:
 					"session lifecycle wiring should consume DaemonEventBus, not legacy SessionManager EventEmitter callbacks",
-			},
-			{
-				path: "src/lib/domain/project-services/Services/services.ts",
-				pattern: /\b(?:on|off)\(event: "(?:broadcast|session_lifecycle)"/,
-				reason:
-					"SessionManagerShape should not expose EventEmitter bridge methods",
 			},
 		] as const;
 
@@ -2237,12 +2218,6 @@ describe("Effect runtime boundary grep", () => {
 					"SessionManagerServiceLive must not mirror state into the legacy SessionManager bridge",
 			},
 			{
-				path: "src/lib/domain/project-services/Services/session-manager-history.ts",
-				pattern: /\bSessionManagerTag\b/,
-				reason:
-					"SessionManagerServiceLive must not mirror state into the legacy SessionManager bridge",
-			},
-			{
 				path: "src/lib/domain/project-services/Services/session-manager-triage.ts",
 				pattern: /\bSessionManagerTag\b/,
 				reason:
@@ -2274,19 +2249,19 @@ describe("Effect runtime boundary grep", () => {
 			},
 			{
 				path: "src/lib/provider/opencode/sse-wiring.ts",
-				pattern: /\b(?:SessionManagerLike|sessionMgr)\b/,
+				pattern: /\bSessionManagerLike\b/,
 				reason:
 					"SSE wiring should use a SessionManagerService-shaped port, not the legacy manager shape",
 			},
 			{
 				path: "src/lib/provider/opencode/monitoring-wiring.ts",
-				pattern: /\b(?:SessionManagerLike|sessionMgr)\b/,
+				pattern: /\bSessionManagerLike\b/,
 				reason:
 					"monitoring wiring should read session lists and parent maps through the service port",
 			},
 			{
 				path: "src/lib/provider/opencode/poller-wiring.ts",
-				pattern: /\b(?:SessionManagerLike|sessionMgr)\b/,
+				pattern: /\bSessionManagerLike\b/,
 				reason:
 					"poller wiring should read parent maps through the service port",
 			},
@@ -2975,11 +2950,6 @@ describe("Effect runtime boundary grep", () => {
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const retiredBridgePatterns = [
 			{
-				pattern: /\bgetDefaultSessionId\(title\?: string\)/,
-				reason:
-					"project startup should expose the initial session id as data instead of re-entering the session service through a Promise bridge",
-			},
-			{
 				pattern: /\brunSessionServicePromise\b/,
 				reason:
 					"project startup should not keep Promise-shaped session service accessors",
@@ -3003,11 +2973,6 @@ describe("Effect runtime boundary grep", () => {
 		const path = "src/lib/domain/daemon/Layers/project-startup.ts";
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");
 		const retiredBridgePatterns = [
-			{
-				pattern: /\bgetLastKnownSessionCount\(\)/,
-				reason:
-					"daemon status should read the project status snapshot instead of re-entering the session service synchronously",
-			},
 			{
 				pattern: /\brunSessionServiceSync\b/,
 				reason:

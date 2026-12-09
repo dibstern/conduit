@@ -48,7 +48,6 @@ import { subscribeSessionFamily } from "../../../src/lib/domain/project-services
 import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import { deleteSession } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
-import { setForkEntry } from "../../../src/lib/domain/project-services/Services/session-manager-state-operations.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import { subscribeShell } from "../../../src/lib/domain/project-services/Services/shell-subscription.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -545,42 +544,6 @@ describe("subscribeShell", () => {
 				expect(synchronized).toEqual({ _tag: "synchronized" });
 			}).pipe(Effect.provide(makeShellTestLayer(), { local: true })),
 	);
-	for (const provider of ["opencode", "claude"] as const) {
-		it.effect(
-			`${provider} fork commands update an open subscription from the event store`,
-			() =>
-				Effect.gen(function* () {
-					yield* recoverProjections;
-					yield* commit([
-						sessionCreated("parent"),
-						canonicalEvent(
-							"session.created",
-							"child",
-							{ sessionId: "child", title: "Child", provider },
-							{ provider },
-						),
-					]);
-					const { q } = yield* openShell();
-					yield* takeN(q, 2);
-					yield* setForkEntry("child", {
-						parentID: "parent",
-						forkMessageId: "fork-point",
-					});
-					// Recording lineage keeps the Fork in the shell as its own root.
-					const upsert = yield* Queue.take(q);
-					expect(upsert).toMatchObject({
-						_tag: "upsert",
-						item: { id: "child", forkedFrom: "parent" },
-					});
-					expect(upsert).not.toHaveProperty("item.parentID");
-				}).pipe(
-					Effect.provide(
-						Layer.merge(makeShellTestLayer(), makeSessionManagerStateLive()),
-						{ local: true },
-					),
-				),
-		);
-	}
 	for (const entry of ["command", "handler"] as const) {
 		it.effect(
 			`a new Claude fork through the ${entry} publishes lineage and saves its launch source without provider work`,

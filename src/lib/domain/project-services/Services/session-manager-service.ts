@@ -6,14 +6,12 @@ import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../account-directory.js";
 import type { Account } from "../../../contracts/account.js";
 import { AccountUnroutable } from "../../../contracts/limit-recovery.js";
 import {
-	type AccountId,
 	getProviderDriver,
 	PROVIDER_DRIVERS,
 } from "../../../contracts/provider-instance.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import type { SessionDetail } from "../../../instance/sdk-types.js";
-import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	type EventStoreEffect,
 	EventStoreEffectTag,
@@ -26,7 +24,6 @@ import {
 	type ReadQueryEffect,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
-import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 import { SESSION_SUBTREE_SQL } from "../../../persistence/projectors/session-handlers.js";
 import type { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
@@ -41,10 +38,7 @@ import {
 import { archiveIdleSessions } from "../../../session/auto-archive-sweep.js";
 import { deleteArchivedSessions } from "../../../session/auto-delete-archived-sweep.js";
 import { settleIdleSessions } from "../../../session/auto-settle-sweep.js";
-import type {
-	HistoryMessage,
-	SessionPermissionMode,
-} from "../../../shared-types.js";
+import type { SessionPermissionMode } from "../../../shared-types.js";
 import type { SessionInfo } from "../../../types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
@@ -79,7 +73,6 @@ import {
 } from "./session-command.js";
 import { SessionEventBusTag } from "./session-event-bus.js";
 import { SessionManagerError } from "./session-manager-error.js";
-import { loadPreRenderedHistory } from "./session-manager-history.js";
 import {
 	incrementLastKnownSessionCount,
 	makeSessionListOperations,
@@ -91,11 +84,8 @@ import {
 } from "./session-manager-state.js";
 import {
 	addToParentMap,
-	type ForkEntry,
-	getLastKnownSessionCount,
 	getSessionParentMap,
 	recordMessageActivity,
-	setForkEntry,
 } from "./session-manager-state-operations.js";
 import {
 	markSessionRead,
@@ -175,16 +165,6 @@ export interface CreateSessionOptions {
 	/** Reserved locally before a draft creates its workspace. */
 	readonly sessionId?: string;
 	readonly draftChange?: (sessionId: string) => DraftChange;
-}
-
-export interface HistoryPage {
-	messages: HistoryMessage[];
-	hasMore: boolean;
-	total?: number;
-}
-
-export interface LoadHistoryOptions {
-	historyPageSize?: number;
 }
 
 export interface SetSessionSettledOptions {
@@ -700,19 +680,6 @@ export const deleteSession = (
 	);
 
 export interface SessionManagerService {
-	initialize(
-		title?: string,
-	): Effect.Effect<
-		string,
-		SessionManagerError | PickRejection | AccountUnroutable
-	>;
-	getDefaultSessionId(
-		title?: string,
-	): Effect.Effect<
-		string,
-		SessionManagerError | PickRejection | AccountUnroutable
-	>;
-	getLastKnownSessionCount(): Effect.Effect<number, SessionManagerError>;
 	listSessions(
 		options?: ListSessionsOptions,
 	): Effect.Effect<SessionInfo[], SessionManagerError>;
@@ -724,10 +691,6 @@ export interface SessionManagerService {
 		SessionDetail,
 		SessionManagerError | PickRejection | AccountUnroutable
 	>;
-	establishOpenCodeSession(
-		session: SessionDetail,
-		providerInstanceId: AccountId,
-	): Effect.Effect<void, SessionManagerError>;
 	deleteSession(
 		sessionId: string,
 		options?: {
@@ -799,9 +762,6 @@ export interface SessionManagerService {
 	markSessionUnread(
 		sessionId: string,
 	): Effect.Effect<void, SessionManagerError>;
-	loadPreRenderedHistory(
-		sessionId: string,
-	): Effect.Effect<HistoryPage, SessionManagerError>;
 	/**
 	 * Open the session's owner scope and hold its manager state there. Create
 	 * does this itself; fork callers call it once the fork commits. False once
@@ -819,10 +779,6 @@ export interface SessionManagerService {
 	getSessionParentMap(options?: {
 		readonly activityOnly?: boolean;
 	}): Effect.Effect<Map<string, string>, SessionManagerError>;
-	setForkEntry(
-		sessionId: string,
-		entry: ForkEntry,
-	): Effect.Effect<void, SessionManagerError>;
 	/**
 	 * Re-read session lineage into the parent map, side-thread set and session
 	 * count. Status propagation reads these caches, so
@@ -1034,143 +990,6 @@ const makeProjectSessionManager: Effect.Effect<
 			projectFolders: [config.projectDir, ...(config.extraFolders ?? [])],
 			projectSlug: config.slug,
 		});
-	const establishOpenCodeSession = (
-		session: SessionDetail,
-		providerInstanceId: AccountId,
-	): Effect.Effect<void, SessionManagerError> =>
-		Effect.gen(function* () {
-			// `write` rather than the plain form: the seed and the verification
-			// query belong in the same transaction as the append, and projecting
-			// through the handle it hands us is what makes the announcement
-			// unskippable.
-			const commitAndSignal = yield* makeCommitAndSignal.pipe(
-				Effect.provideService(SqlClient.SqlClient, sql),
-				Effect.provideService(EventStoreEffectTag, eventStore),
-				Effect.provideService(ProjectionRunnerEffectTag, projectionRunner),
-			);
-
-			const now = Date.now();
-			const normalizedTitle = normalizeSessionTitle(session.title);
-			yield* commitAndSignal
-				.write((project) =>
-					Effect.gen(function* () {
-						for (const id of [session.id, session.parentID]) {
-							if (
-								id !== undefined &&
-								(yield* isSessionDeleted(id).pipe(
-									Effect.provideService(SqlClient.SqlClient, sql),
-								))
-							)
-								return yield* new SessionManagerError({
-									operation: "establishOpenCodeSession.deleted",
-									cause: `Session ${id} has been deleted`,
-								});
-						}
-						if (session.parentID !== undefined) {
-							const [parent] =
-								yield* sql`SELECT id FROM sessions WHERE id = ${session.parentID}`;
-							if (!parent)
-								return yield* new SessionManagerError({
-									operation: "establishOpenCodeSession.parent",
-									cause: `Parent session ${session.parentID} is missing`,
-								});
-						}
-						yield* sql`
-					INSERT OR IGNORE INTO sessions (
-						id, project_id, provider, provider_sid, title, status, created_at, updated_at
-					) VALUES (
-						${session.id}, ${eventStore.projectId}, ${providerInstanceId}, ${session.id}, ${normalizedTitle}, 'idle', ${now}, ${now}
-					)
-					`.pipe(
-							Effect.mapError(
-								(cause) =>
-									new SessionManagerError({
-										operation: "establishOpenCodeSession.seed",
-										cause,
-									}),
-							),
-						);
-						const stored = yield* eventStore
-							.append(
-								canonicalEvent(
-									"session.created",
-									session.id,
-									{
-										sessionId: session.id,
-										title: normalizedTitle,
-										provider: providerInstanceId,
-										providerSessionId: session.id,
-										...(session.parentID === undefined
-											? {}
-											: { parentId: session.parentID }),
-									},
-									{
-										provider: providerInstanceId,
-										createdAt: now,
-										metadata: { source: "relay", synthetic: true },
-									},
-								),
-							)
-							.pipe(
-								Effect.mapError(
-									(cause) =>
-										new SessionManagerError({
-											operation: "establishOpenCodeSession.append",
-											cause,
-										}),
-								),
-							);
-
-						yield* project([stored]).pipe(
-							Effect.mapError(
-								(cause) =>
-									new SessionManagerError({
-										operation: "establishOpenCodeSession.project",
-										cause,
-									}),
-							),
-						);
-
-						const establishedRows = yield* sql<{ readonly id: string }>`
-						SELECT sessions.id
-						FROM sessions
-						JOIN session_providers
-							ON session_providers.session_id = sessions.id
-						WHERE sessions.id = ${session.id}
-							AND sessions.provider = ${providerInstanceId}
-							AND sessions.provider_sid = ${session.id}
-							AND session_providers.id = ${`${session.id}:initial`}
-							AND session_providers.provider = ${providerInstanceId}
-							AND session_providers.status = 'active'
-						LIMIT 1`.pipe(
-							Effect.mapError(
-								(cause) =>
-									new SessionManagerError({
-										operation: "establishOpenCodeSession.project",
-										cause,
-									}),
-							),
-						);
-						if (establishedRows.length === 0) {
-							return yield* new SessionManagerError({
-								operation: "establishOpenCodeSession.project",
-								cause: `Projected session ${session.id} has no matching active provider binding`,
-							});
-						}
-					}),
-				)
-				.pipe(
-					// BEGIN failures are typed; Effect SQL leaves COMMIT failures as defects.
-					Effect.mapError((cause) =>
-						cause instanceof SessionManagerError
-							? cause
-							: new SessionManagerError({
-									operation: "establishOpenCodeSession.transaction",
-									cause,
-								}),
-					),
-				);
-		});
 	const serviceCreateSession = makeServiceCreateSession({
 		engine,
 		accounts,
@@ -1234,41 +1053,6 @@ const makeProjectSessionManager: Effect.Effect<
 	};
 
 	const service: SessionManagerService = {
-		getDefaultSessionId: (title) =>
-			Effect.gen(function* () {
-				const sessions = yield* serviceListSessions();
-				if (sessions.length > 0) {
-					const topLevel = sessions.find((session) => !session.parentID);
-					return (topLevel ?? sessions[0])?.id ?? "";
-				}
-				const session = yield* createSessionWithServices(title);
-				yield* incrementLastKnownSessionCount().pipe(
-					Effect.provideService(SessionManagerStateTag, stateRef),
-				);
-				yield* publishSessionCreated(session.id).pipe(
-					Effect.provideService(DaemonEventBusTag, eventBus),
-				);
-				return session.id;
-			}),
-		initialize: (title) =>
-			Effect.gen(function* () {
-				const sessions = yield* serviceListSessions();
-				if (sessions.length > 0) {
-					const sorted = [...sessions].sort(
-						(a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0),
-					);
-					return sorted[0]?.id ?? "";
-				}
-				const session = yield* createSessionWithServices(title);
-				yield* incrementLastKnownSessionCount().pipe(
-					Effect.provideService(SessionManagerStateTag, stateRef),
-				);
-				return session.id;
-			}),
-		getLastKnownSessionCount: () =>
-			getLastKnownSessionCount().pipe(
-				Effect.provideService(SessionManagerStateTag, stateRef),
-			),
 		listSessions: serviceListSessions,
 		sessionExists: (sessionId) =>
 			sessionExists(sessionId).pipe(
@@ -1285,7 +1069,6 @@ const makeProjectSessionManager: Effect.Effect<
 				);
 				return session;
 			}),
-		establishOpenCodeSession,
 		deleteSession: (sessionId, options) =>
 			Effect.gen(function* () {
 				const completion = yield* Deferred.make<void, SessionManagerError>();
@@ -1508,52 +1291,6 @@ const makeProjectSessionManager: Effect.Effect<
 			triageLock.withPermits(1)(
 				withSessionCommandServices(unsnoozeSession(sessionId)),
 			),
-		loadPreRenderedHistory: (sessionId) =>
-			Effect.gen(function* () {
-				const row = yield* readQuery.getSession(sessionId).pipe(
-					Effect.mapError(
-						(cause) =>
-							new SessionManagerError({
-								operation: "loadPreRenderedHistory",
-								cause,
-							}),
-					),
-				);
-				const account =
-					row === undefined
-						? undefined
-						: yield* accounts.resolve({ _tag: "Id", id: row.provider }).pipe(
-								Effect.mapError(
-									(cause) =>
-										new SessionManagerError({
-											operation: "loadPreRenderedHistory",
-											cause,
-										}),
-								),
-							);
-				// A session with no OpenCode account asks the managed instance, in its own folder.
-				const instanceApi = yield* Effect.gen(function* () {
-					const directory = yield* workspace.get(sessionId);
-					return yield* instanceClients.use(
-						account !== undefined &&
-							PROVIDER_DRIVERS[account.driver].runsOpenCodeServer
-							? account.id
-							: MANAGED_OPENCODE_ACCOUNT_ID,
-						directory,
-					);
-				}).pipe(
-					Effect.mapError(
-						(cause) =>
-							new SessionManagerError({
-								operation: "loadPreRenderedHistory",
-								cause,
-							}),
-					),
-				);
-				return yield* loadPreRenderedHistory(sessionId).pipe(
-					Effect.provideService(OpenCodeAPITag, instanceApi),
-				);
-			}).pipe(Effect.scoped),
 		holdSession: hold,
 		recordMessageActivity: (sessionId, timestamp) =>
 			recordMessageActivity(sessionId, timestamp).pipe(
@@ -1571,20 +1308,6 @@ const makeProjectSessionManager: Effect.Effect<
 			getSessionParentMap(options).pipe(
 				Effect.provideService(SessionManagerStateTag, stateRef),
 			),
-		setForkEntry: (sessionId, entry) =>
-			Effect.gen(function* () {
-				if (!(yield* hold(sessionId))) return;
-				yield* setForkEntry(sessionId, entry).pipe(
-					Effect.provideService(AccountDirectory, accounts),
-					Effect.provideService(SessionManagerStateTag, stateRef),
-					Effect.provideService(ReadQueryEffectTag, readQuery),
-					Effect.provideService(EventStoreEffectTag, eventStore),
-					Effect.provideService(ProjectionRunnerEffectTag, projectionRunner),
-					Effect.provideService(SqlClient.SqlClient, sql),
-					Effect.provideService(ConfigTag, config),
-					Effect.provideService(LoggerTag, log),
-				);
-			}),
 		refreshSessionLineage,
 	};
 	return service;
@@ -1621,17 +1344,10 @@ export const makeSessionManagers = (
 				use: (service: SessionManagerService) => Effect.Effect<A, E>,
 			) => Effect.flatMap(project(projectId), use);
 			const service: SessionManagerService = {
-				initialize: (title) => run((s) => s.initialize(title)),
-				getDefaultSessionId: (title) =>
-					run((s) => s.getDefaultSessionId(title)),
-				getLastKnownSessionCount: () =>
-					run((s) => s.getLastKnownSessionCount()),
 				listSessions: (options) => run((s) => s.listSessions(options)),
 				sessionExists: (id) => run((s) => s.sessionExists(id)),
 				createSession: (title, options) =>
 					run((s) => s.createSession(title, options)),
-				establishOpenCodeSession: (session, instanceId) =>
-					run((s) => s.establishOpenCodeSession(session, instanceId)),
 				deleteSession: (id, options) =>
 					run((s) => s.deleteSession(id, options)),
 				deleteArchivedSessions: (windowMs, now) =>
@@ -1658,8 +1374,6 @@ export const makeSessionManagers = (
 				snoozeSession: (id, until) => run((s) => s.snoozeSession(id, until)),
 				unsnoozeSession: (id) => run((s) => s.unsnoozeSession(id)),
 				markSessionUnread: (id) => run((s) => s.markSessionUnread(id)),
-				loadPreRenderedHistory: (id) =>
-					run((s) => s.loadPreRenderedHistory(id)),
 				holdSession: (id) => run((s) => s.holdSession(id)),
 				recordMessageActivity: (id, timestamp) =>
 					run((s) => s.recordMessageActivity(id, timestamp)),
@@ -1667,7 +1381,6 @@ export const makeSessionManagers = (
 					run((s) => s.addToParentMap(childId, parentId)),
 				getSessionParentMap: (options) =>
 					run((s) => s.getSessionParentMap(options)),
-				setForkEntry: (id, entry) => run((s) => s.setForkEntry(id, entry)),
 				refreshSessionLineage: () => run((s) => s.refreshSessionLineage()),
 			};
 			services.set(projectId, service);

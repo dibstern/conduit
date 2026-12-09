@@ -102,7 +102,6 @@ import {
 	type PollerManagerShape,
 	PollerManagerTag,
 	PtyManagerTag,
-	type SessionManagerShape,
 	type StatusPollerShape,
 	StatusPollerTag,
 } from "../../src/lib/domain/project-services/Services/services.js";
@@ -182,41 +181,6 @@ import { withDispatchEffect } from "./orchestration-engine-test-double.js";
 import { partialFake } from "./partial-fake.js";
 import { ProviderTurnServiceLive } from "./provider-turns.js";
 
-function createMockSessionMgr(): HandlerDeps["sessionMgr"] {
-	return {
-		getDefaultSessionId: vi.fn().mockResolvedValue("session-1"),
-		createSession: vi.fn().mockResolvedValue({ id: "session-new" }),
-		deleteSession: vi.fn().mockResolvedValue(undefined),
-		renameSession: vi.fn().mockResolvedValue(undefined),
-		listSessions: vi
-			.fn()
-			.mockResolvedValue([
-				{ id: "s1", title: "Session 1", updatedAt: 0, messageCount: 0 },
-			]),
-		searchSessions: vi.fn().mockResolvedValue([]),
-		loadHistory: vi.fn().mockResolvedValue({
-			messages: [],
-			hasMore: false,
-			total: 0,
-		}),
-		loadPreRenderedHistory: vi.fn().mockResolvedValue({
-			messages: [],
-			hasMore: false,
-			total: 0,
-		}),
-		recordMessageActivity: vi.fn(),
-		getSessionParentMap: vi.fn().mockReturnValue(new Map()),
-		getLastMessageAtMap: vi.fn().mockReturnValue(new Map()),
-		getLastKnownSessionCount: vi.fn().mockReturnValue(0),
-		initialize: vi.fn().mockResolvedValue("session-1"),
-		incrementPendingQuestionCount: vi.fn(),
-		decrementPendingQuestionCount: vi.fn(),
-		setPendingQuestionCounts: vi.fn(),
-		addToParentMap: vi.fn(),
-		on: vi.fn().mockReturnThis(),
-	} as unknown as HandlerDeps["sessionMgr"];
-}
-
 function createMockPtyManager(): HandlerDeps["ptyManager"] {
 	return partialFake<HandlerDeps["ptyManager"]>({
 		sendInput: vi.fn(),
@@ -259,7 +223,6 @@ export function createMockHandlerDeps(
 	overrides?: Partial<HandlerDeps>,
 ): HandlerDeps {
 	return {
-		sessionMgr: createMockSessionMgr(),
 		ptyManager: createMockPtyManager(),
 		config: createMockConfig(),
 		log: createSilentLogger(),
@@ -442,38 +405,6 @@ export function makeMockOpenCodeAPI(
 	} as unknown as OpenCodeAPI;
 }
 
-/** Create a mock SessionManagerShape for Effect tests. */
-export function makeMockSessionManagerShape(
-	overrides?: Partial<SessionManagerShape>,
-): SessionManagerShape {
-	return {
-		getDefaultSessionId: vi.fn(async () => "session-1"),
-		createSession: vi.fn(async () => ({ id: "session-new" })),
-		deleteSession: vi.fn(async () => undefined),
-		renameSession: vi.fn(async () => undefined),
-		listSessions: vi.fn(async () => [
-			{ id: "s1", title: "Session 1", updatedAt: 0, messageCount: 0 },
-		]),
-		searchSessions: vi.fn(async () => []),
-		loadPreRenderedHistory: vi.fn(async () => ({
-			messages: [],
-			hasMore: false,
-			total: 0,
-		})),
-		recordMessageActivity: vi.fn(),
-		getSessionParentMap: vi.fn(() => new Map()),
-		getLastMessageAtMap: vi.fn(() => new Map()),
-		getLastKnownSessionCount: vi.fn(() => 0),
-		initialize: vi.fn(async () => "session-1"),
-		incrementPendingQuestionCount: vi.fn(),
-		decrementPendingQuestionCount: vi.fn(),
-		setPendingQuestionCounts: vi.fn(),
-		addToParentMap: vi.fn(),
-		on: vi.fn().mockReturnThis(),
-		...overrides,
-	} as unknown as SessionManagerShape;
-}
-
 /** A daemon session manager handing `service` to every project. */
 export const mockSessionManagers = (
 	service: SessionManagerService = makeMockSessionManagerService(),
@@ -533,9 +464,6 @@ export function makeMockSessionManagerService(
 	overrides?: Partial<SessionManagerService>,
 ): SessionManagerService {
 	return {
-		initialize: vi.fn(() => Effect.succeed("s1")),
-		getDefaultSessionId: vi.fn(() => Effect.succeed("s1")),
-		getLastKnownSessionCount: vi.fn(() => Effect.succeed(1)),
 		sessionExists: vi.fn(() => Effect.succeed(false)),
 		listSessions: vi.fn(() =>
 			Effect.succeed([
@@ -543,7 +471,6 @@ export function makeMockSessionManagerService(
 			]),
 		),
 		createSession: vi.fn(() => Effect.succeed({ id: "session-new" })),
-		establishOpenCodeSession: vi.fn(() => Effect.void),
 		deleteSession: vi.fn(() => Effect.succeed(true)),
 		renameSession: vi.fn(() => Effect.void),
 		markSessionRead: vi.fn(() => Effect.void),
@@ -558,16 +485,12 @@ export function makeMockSessionManagerService(
 		setSessionDiffBase: vi.fn(() => Effect.succeed(false)),
 		snoozeSession: vi.fn(() => Effect.succeed(false)),
 		unsnoozeSession: vi.fn(() => Effect.succeed(false)),
-		loadPreRenderedHistory: vi.fn(() =>
-			Effect.succeed({ messages: [], hasMore: false }),
-		),
 		recordMessageActivity: vi.fn(() => Effect.void),
 		addToParentMap: vi.fn(() => Effect.void),
 		getSessionParentMap: vi.fn(() => Effect.succeed(new Map())),
 		incrementPendingQuestionCount: vi.fn(() => Effect.void),
 		decrementPendingQuestionCount: vi.fn(() => Effect.void),
 		setPendingQuestionCounts: vi.fn(() => Effect.void),
-		setForkEntry: vi.fn(() => Effect.void),
 		holdSession: vi.fn(() => Effect.succeed(true)),
 		refreshSessionLineage: vi.fn(() => Effect.void),
 		...overrides,
@@ -840,7 +763,6 @@ export interface TestHandlerLayerOptions {
 	openCodeModelService?: OpenCodeModelService;
 	/** The session every tab has picked, as the daemon's SessionActivity reports it. */
 	selectedSession?: string;
-	sessionMgr?: SessionManagerShape;
 	sessionManagerService?: SessionManagerService;
 	ptyManager?: PtyManager;
 	config?: ProjectServicesConfig;

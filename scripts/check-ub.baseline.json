@@ -2274,15 +2274,6 @@
 			"lib.session.session-goals.confirmedOf": 7,
 			"lib.session.session-goals.makeSessionGoals": 31
 		},
-		"src/lib/session/session-info-list.ts": {
-			"lib.session.session-info-list.toSessionInfoList": 13
-		},
-		"src/lib/session/session-manager.ts": {
-			"lib.session.session-manager.SessionManager.deleteSession": 8,
-			"lib.session.session-manager.SessionManager.initialize": 16,
-			"lib.session.session-manager.SessionManager.listSessions": 16,
-			"lib.session.session-manager.SessionManager.recordMessageActivity": 4
-		},
 		"src/lib/session/session-skills.ts": {
 			"lib.session.session-skills.collectSessionSkillLoads": 21
 		},
@@ -2430,7 +2421,6 @@
 		"src/lib/provider/event-sink-errors.ts <-> src/lib/provider/orchestration-engine.ts": 2,
 		"src/lib/provider/opencode/message-poller-impl.ts <-> src/lib/terminal/pty-manager.ts": 1,
 		"src/lib/provider/opencode/opencode-events.ts <-> src/lib/provider/opencode/opencode-events.ts": 18,
-		"src/lib/provider/opencode/sse-stream.ts <-> src/lib/session/session-manager.ts": 1,
 		"src/lib/provider/orchestration-command-commit.ts <-> src/lib/provider/orchestration-read-model.ts": 1,
 		"src/lib/provider/orchestration-command-fingerprint.ts <-> src/lib/provider/orchestration-command-fingerprint.ts": 1,
 		"src/lib/provider/provider-runtime-event-to-domain.ts <-> src/lib/provider/provider-runtime-event-to-domain.ts": 3,

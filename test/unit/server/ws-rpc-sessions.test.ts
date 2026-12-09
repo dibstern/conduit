@@ -496,7 +496,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 			{ id: "message-1", time: { created: 9 } },
 			{ id: "message-2", time: { created: 11 } },
 		] as unknown as Awaited<ReturnType<typeof api.session.messages>>);
-		const setForkEntry = vi.fn(() => Effect.void);
 		const sessionManagerService = makeMockSessionManagerService({
 			listSessions: vi.fn(() =>
 				Effect.succeed([
@@ -509,7 +508,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 					},
 				]),
 			),
-			setForkEntry,
 		});
 		const persistenceLayer = makePersistenceEffectLayer(
 			":memory:",
@@ -543,7 +541,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 			});
 			// The fork command commits its boundary id with creation. The handler
 			// must not recompute it and append a second lineage event.
-			expect(setForkEntry).not.toHaveBeenCalled();
 			const readQuery = yield* ReadQueryEffectTag;
 			expect(yield* readQuery.getSession("session-forked")).toMatchObject({
 				parent_id: null,
@@ -635,9 +632,7 @@ describe("WsRpcServerLayer ListSessions", () => {
 				}),
 			);
 			const api = makeMockOpenCodeAPI();
-			const setForkEntry = vi.fn(() => Effect.void);
 			const sessionManagerService = makeMockSessionManagerService({
-				setForkEntry,
 				listSessions: vi.fn(() =>
 					Effect.succeed([
 						{
@@ -962,7 +957,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 					forkMessageId: "api-first",
 					forkPointTimestamp: expect.any(Number),
 				});
-				expect(setForkEntry).not.toHaveBeenCalled();
 				const history = yield* readQuery.getSessionMessagesWithParts(
 					result.sessionId,
 				);

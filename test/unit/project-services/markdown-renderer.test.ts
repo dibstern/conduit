@@ -1,10 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
-import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
+import { describe, expect, it } from "vitest";
 import {
 	preRenderHistoryMessages,
 	renderMarkdownServer,
 } from "../../../src/lib/session/markdown-renderer.js";
-import { SessionManager } from "../../../src/lib/session/session-manager.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 
 describe("Server-side markdown rendering", () => {
@@ -72,41 +70,5 @@ describe("preRenderHistoryMessages", () => {
 
 		preRenderHistoryMessages(messages);
 		expect(messages[0]?.parts?.[0]?.renderedHtml).toBeUndefined();
-	});
-});
-
-describe("SessionManager.loadPreRenderedHistory", () => {
-	it("returns messages with renderedHtml on assistant text parts", async () => {
-		const mockMessages = [
-			{
-				id: "m1",
-				role: "user",
-				parts: [{ id: "p1", type: "text", text: "hello" }],
-			},
-			{
-				id: "m2",
-				role: "assistant",
-				parts: [{ id: "p2", type: "text", text: "**bold**" }],
-			},
-		];
-
-		const mockClient = {
-			session: {
-				messagesPage: vi.fn().mockResolvedValue(mockMessages),
-			},
-		};
-
-		const mgr = new SessionManager({
-			projectSlug: "test-project",
-			client: mockClient as unknown as OpenCodeAPI,
-		});
-
-		const result = await mgr.loadPreRenderedHistory("test-session");
-
-		// Assistant text part should have renderedHtml with <strong>
-		expect(result.messages[0]?.parts?.[0]?.renderedHtml).toBeUndefined(); // user part
-		expect(result.messages[1]?.parts?.[0]?.renderedHtml).toContain(
-			"<strong>bold</strong>",
-		);
 	});
 });

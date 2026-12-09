@@ -51,7 +51,6 @@ import {
 	OrchestrationEngineTag,
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import { loadPreRenderedHistory } from "../../../src/lib/domain/project-services/Services/session-manager-history.js";
 import { listSessions } from "../../../src/lib/domain/project-services/Services/session-manager-list.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import {
@@ -77,10 +76,6 @@ import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
-import {
-	createAllEffectProjectors,
-	ProjectionError,
-} from "../../../src/lib/persistence/effect/projectors-effect.js";
 import type { ReadQueryEffect } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import {
 	pendingApprovalCountsByType,
@@ -102,7 +97,6 @@ import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js
 import { SqliteProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import type { TurnSettings } from "../../../src/lib/provider/turn-settings.js";
 import type { ProviderInstance } from "../../../src/lib/provider/types.js";
-import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import type { ProjectServicesConfig } from "../../../src/lib/types.js";
 import { publishRun } from "../../helpers/ledger-tasks.js";
 import {
@@ -373,28 +367,6 @@ function readTombstoneFirstState(dbFile: string, sessionId: string) {
 	}
 }
 
-function makeHistoryMessage(
-	id: string,
-	role: "user" | "assistant" = "assistant",
-	text?: string,
-): HistoryMessage {
-	return {
-		id,
-		role,
-		...(text
-			? {
-					parts: [
-						{
-							id: `part-${id}`,
-							type: "text",
-							text,
-						},
-					],
-				}
-			: {}),
-	};
-}
-
 const sessionConfigLayer = Layer.succeed(ConfigTag)(
 	makeMockConfig({ configDir: "/tmp/conduit-session-manager-tests" }),
 );
@@ -432,63 +404,6 @@ const requiredSessionServices = Layer.mergeAll(
 );
 
 describe("SessionManagerService", () => {
-	for (const deadRef of ["sessionId", "parentId"] as const) {
-		it.effect(`refuses OpenCode establishment with a dead ${deadRef}`, () => {
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					makeSessionManagerStateLive(),
-					DaemonEventBusLive,
-				),
-			);
-			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
-				const sql = yield* SqlClient.SqlClient;
-				const eventStore = yield* EventStoreEffectTag;
-				const runner = yield* ProjectionRunnerEffectTag;
-				yield* runner.markRecovered();
-				const sessionId = "born-dead-opencode";
-				const deletedId = deadRef === "sessionId" ? sessionId : "dead-parent";
-				yield* sql`INSERT INTO sessions
-					(id, project_id, provider, title, status, created_at, updated_at)
-					VALUES (${deletedId}, 'test-project', 'opencode', 'Stale row', 'idle', 1, 1)`;
-				yield* eventStore.append(
-					canonicalEvent("session.deleted", deletedId, {
-						sessionId: deletedId,
-					}),
-				);
-
-				const result = yield* Effect.result(
-					service.establishOpenCodeSession(
-						{
-							id: sessionId,
-							projectID: "project-1",
-							directory: "/tmp/project",
-							title: "Must stay dead",
-							version: "1.0.0",
-							time: { created: 10, updated: 10 },
-							...(deadRef === "parentId" ? { parentID: deletedId } : {}),
-						},
-						AccountIdSchema.make("opencode"),
-					),
-				);
-
-				expect(result).toMatchObject({
-					_tag: "Failure",
-					failure: { _tag: "SessionManagerError" },
-				});
-				expect(yield* sql<{ id: string }>`SELECT id FROM sessions`).toEqual([
-					{ id: deletedId },
-				]);
-				expect(yield* sql`SELECT id FROM session_providers`).toEqual([]);
-				expect(yield* sql<{ type: string }>`SELECT type FROM events`).toEqual([
-					{ type: "session.deleted" },
-				]);
-			}).pipe(Effect.provide(Layer.fresh(layer)));
-		});
-	}
-
 	it.effect("checks session existence in the store", () => {
 		const api = makeMockOpenCodeAPI();
 		const readQuery = makeReadQueryEffect([makeRow("existing")]);
@@ -843,220 +758,6 @@ describe("SessionManagerService", () => {
 				});
 				expect(api.session.create).toHaveBeenCalledOnce();
 			}).pipe(Effect.provide(Layer.fresh(layer)));
-		},
-	);
-
-	it.effect(
-		"establishes a fork-shaped OpenCode child before Claude message persistence",
-		() => {
-			const dbFile = join(
-				tmpdir(),
-				`conduit-session-manager-fork-establish-${Date.now()}.sqlite`,
-			);
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
-					makeOverridesStateLive(),
-					DaemonEventBusLive,
-					makePersistenceEffectLayer(dbFile, "test-project"),
-				),
-			);
-
-			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
-				const persist = yield* ClaudeEventPersistEffectTag;
-				const child = {
-					id: "forked-opencode-child",
-					projectID: "project-1",
-					directory: "/tmp/project",
-					title: "Forked Session",
-					version: "1.0.0",
-					time: { created: 10, updated: 10 },
-				};
-				yield* service.establishOpenCodeSession(
-					child,
-					AccountIdSchema.make("opencode"),
-				);
-				yield* persist.persistUserMessage(child.id, "Claude turn on fork");
-
-				const state = yield* Effect.sync(() => {
-					const db = openFixtureDb(dbFile);
-					try {
-						return {
-							session: db.queryOne<{
-								provider: string;
-								provider_sid: string | null;
-							}>("SELECT provider, provider_sid FROM sessions WHERE id = ?", [
-								child.id,
-							]),
-							creations: db.queryOne<{ count: number }>(
-								"SELECT COUNT(*) AS count FROM events WHERE session_id = ? AND type = 'session.created'",
-								[child.id],
-							)?.count,
-							binding: db.queryOne<{ provider: string }>(
-								"SELECT provider FROM session_providers WHERE session_id = ? AND status = 'active'",
-								[child.id],
-							)?.provider,
-						};
-					} finally {
-						db.close();
-					}
-				});
-
-				expect(state).toEqual({
-					session: {
-						provider: "opencode",
-						provider_sid: child.id,
-					},
-					creations: 1,
-					binding: "opencode",
-				});
-			}).pipe(
-				Effect.provide(Layer.fresh(layer)),
-				Effect.provide(requiredSessionServices, { local: true }),
-				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
-			);
-		},
-	);
-
-	it.effect(
-		"fails establishment when projection does not create an active provider binding",
-		() => {
-			const dbFile = join(
-				tmpdir(),
-				`conduit-session-manager-project-failure-${Date.now()}.sqlite`,
-			);
-			const projectors = createAllEffectProjectors().map((projector) =>
-				projector.name === "provider"
-					? {
-							...projector,
-							project: () =>
-								Effect.fail(
-									new ProjectionError({
-										projector: "provider",
-										operation: "project",
-										cause: new Error("provider binding unavailable"),
-									}),
-								),
-						}
-					: projector,
-			);
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
-					DaemonEventBusLive,
-					makePersistenceEffectLayer(dbFile, "test-project", projectors),
-				),
-			);
-
-			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
-				const result = yield* Effect.result(
-					service.establishOpenCodeSession(
-						{
-							id: "missing-provider-binding",
-							projectID: "project-1",
-							directory: "/tmp/project",
-							title: "Missing binding",
-							version: "1.0.0",
-							time: { created: 10, updated: 10 },
-						},
-						AccountIdSchema.make("opencode"),
-					),
-				);
-				const sql = yield* SqlClient.SqlClient;
-				const sessions = yield* sql<{ readonly id: string }>`
-					SELECT id FROM sessions WHERE id = 'missing-provider-binding'`;
-				const bindings = yield* sql<{ readonly id: string }>`
-					SELECT id FROM session_providers WHERE session_id = 'missing-provider-binding'`;
-				const creations = yield* sql<{ readonly count: number }>`
-					SELECT COUNT(*) AS count FROM events
-					WHERE session_id = 'missing-provider-binding' AND type = 'session.created'`;
-
-				expect(result).toMatchObject({
-					_tag: "Failure",
-					failure: expect.objectContaining({
-						operation: "establishOpenCodeSession.project",
-					}),
-				});
-				expect(sessions).toEqual([]);
-				expect(bindings).toEqual([]);
-				expect(creations[0]?.count).toBe(0);
-			}).pipe(
-				Effect.provide(Layer.fresh(layer)),
-				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
-			);
-		},
-	);
-
-	it.effect(
-		"removes a newly seeded row when canonical establishment append fails",
-		() => {
-			const dbFile = join(
-				tmpdir(),
-				`conduit-session-manager-append-failure-${Date.now()}.sqlite`,
-			);
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
-					DaemonEventBusLive,
-					makePersistenceEffectLayer(dbFile, "test-project"),
-				),
-			);
-
-			return Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				yield* sql.unsafe(`
-					CREATE TRIGGER reject_session_creation_event
-					BEFORE INSERT ON events
-					WHEN NEW.type = 'session.created'
-					BEGIN
-						SELECT RAISE(ABORT, 'simulated append failure');
-					END
-				`);
-				const service = yield* projectSessionManager;
-				const result = yield* Effect.result(
-					service.establishOpenCodeSession(
-						{
-							id: "append-failed-session",
-							projectID: "project-1",
-							directory: "/tmp/project",
-							title: "Append failed",
-							version: "1.0.0",
-							time: { created: 10, updated: 10 },
-						},
-						AccountIdSchema.make("opencode"),
-					),
-				);
-				const sessions = yield* sql<{ readonly id: string }>`
-					SELECT id FROM sessions WHERE id = 'append-failed-session'`;
-				const events = yield* sql<{ readonly id: string }>`
-					SELECT event_id AS id FROM events WHERE session_id = 'append-failed-session'`;
-
-				expect(result).toMatchObject({
-					_tag: "Failure",
-					failure: expect.objectContaining({
-						operation: "establishOpenCodeSession.append",
-					}),
-				});
-				expect(sessions).toEqual([]);
-				expect(events).toEqual([]);
-			}).pipe(
-				Effect.provide(Layer.fresh(layer)),
-				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
-			);
 		},
 	);
 
@@ -2443,36 +2144,21 @@ describe("SessionManagerService", () => {
 			return Effect.gen(function* () {
 				const service = yield* projectSessionManager;
 				const stateRef = yield* SessionManagerStateTag;
-				const sql = yield* SqlClient.SqlClient;
 				const runner = yield* ProjectionRunnerEffectTag;
 				yield* runner.markRecovered();
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-					VALUES ('session-1', 'opencode', 'Session 1', 'idle', 1, 1),
-						('session-2', 'opencode', 'Session 2', 'idle', 2, 2)`;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit(
+					["session-1", "session-2"].map((id, index) =>
+						canonicalEvent("session.created", id, {
+							sessionId: id,
+							title: `Session ${index + 1}`,
+							provider: "opencode",
+							providerSessionId: id,
+						}),
+					),
+				);
 
 				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(0);
-				yield* service.establishOpenCodeSession(
-					{
-						id: "session-1",
-						projectID: "project-1",
-						directory: "/tmp/project",
-						title: "Session 1",
-						version: "1.0.0",
-						time: { created: 1, updated: 1 },
-					},
-					AccountIdSchema.make("opencode"),
-				);
-				yield* service.establishOpenCodeSession(
-					{
-						id: "session-2",
-						projectID: "project-1",
-						directory: "/tmp/project",
-						title: "Session 2",
-						version: "1.0.0",
-						time: { created: 2, updated: 2 },
-					},
-					AccountIdSchema.make("opencode"),
-				);
 				yield* service.listSessions();
 				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(2);
 
@@ -2495,37 +2181,6 @@ describe("SessionManagerService", () => {
 			);
 		},
 	);
-
-	it.effect("loads and pre-renders the newest REST history page", () => {
-		const api = makeMockOpenCodeAPI();
-		const messages = [
-			makeHistoryMessage("msg-oldest", "user", "hello"),
-			makeHistoryMessage("msg-newest", "assistant", "**bold**"),
-		];
-		vi.spyOn(api.session, "messagesPage").mockResolvedValue(
-			messages.map((message) => ({ ...message, sessionID: "session-1" })),
-		);
-		const layer = Layer.mergeAll(
-			Layer.succeed(OpenCodeAPITag)(api),
-			Layer.succeed(OpenCodeInstancesTag)(
-				makeOpenCodeInstancesStub({ opencode: api }),
-			),
-			Layer.succeed(LoggerTag)(makeMockLogger()),
-			makeSessionManagerStateLive(),
-		);
-
-		return Effect.gen(function* () {
-			const page = yield* loadPreRenderedHistory("session-1");
-
-			expect(api.session.messagesPage).toHaveBeenCalledWith("session-1", {
-				limit: 50,
-			});
-			expect(page.messages).toHaveLength(2);
-			expect(page.messages[1]?.parts?.[0]?.renderedHtml).toContain(
-				"<strong>bold</strong>",
-			);
-		}).pipe(Effect.provide(layer));
-	});
 
 	it.effect("renames a session through the provider API", () => {
 		const api = makeMockOpenCodeAPI();
