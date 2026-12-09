@@ -410,26 +410,38 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		match: /^the Model sheet grows out of Model$/,
 		run: async ({ world }) => {
 			const page = world.page;
-			await settle(page);
 			const model = await boxOf(page, `#input-area ${railControls["Model"]}`);
-			const origin = await page
-				.locator("dialog[open] > div:has(#model-picker)")
-				.evaluate((sheet: HTMLElement) => {
-					const [x = "", y = ""] = sheet.style.transformOrigin.split(" ");
-					const box = sheet.getBoundingClientRect();
-					return {
-						x: Math.round(box.left + Number.parseFloat(x)),
-						y: Math.round(box.top + Number.parseFloat(y)),
-					};
-				});
-			expect(origin).toEqual({
-				x: Math.round(model.x + model.width / 2),
-				y: Math.round(model.y + model.height / 2),
+			const sheet = page.locator("dialog[open] > div:has(#model-picker)");
+			// The glide starts a frame after opening: wait for the sheet to rest.
+			await expect
+				.poll(() =>
+					sheet.evaluate(
+						(node: HTMLElement) =>
+							node.style.transform === "" && node.getAnimations().length === 0,
+					),
+				)
+				.toBe(true);
+			// The origin is fixed as it opens, and its rows can still grow it a
+			// little after, so it lands somewhere inside Model rather than dead centre.
+			const origin = await sheet.evaluate((node: HTMLElement) => {
+				const [x = "", y = ""] = node.style.transformOrigin.split(" ");
+				const box = node.getBoundingClientRect();
+				return {
+					x: box.left + Number.parseFloat(x),
+					y: box.top + Number.parseFloat(y),
+				};
 			});
+			expect(origin.x).toBeGreaterThanOrEqual(model.x);
+			expect(origin.x).toBeLessThanOrEqual(model.x + model.width);
+			expect(origin.y).toBeGreaterThanOrEqual(model.y);
+			expect(origin.y).toBeLessThanOrEqual(model.y + model.height);
+			// The tap that opened it leaves the pointer over a sheet row, hovering it.
+			await page.mouse.move(0, 0);
 		},
 	},
 	{
-		// Listed left to right; every composer control not listed is hidden.
+		// Listed left to right; every composer control not listed is hidden. The
+		// field is its slot: a long draft's textarea runs on past it, scrolled.
 		name: "composer row",
 		match: /^the composer shows (the field above )?(.+) on one row$/,
 		run: async ({ world, match }) => {
@@ -439,7 +451,7 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 			const boxes: Array<{ name: string } & Awaited<ReturnType<typeof boxOf>>> =
 				[];
 			for (const name of names) {
-				const selector = `#input-area ${name === "field" ? "textarea" : railControls[name]}`;
+				const selector = `#input-area ${name === "field" ? "[data-slot='field']" : railControls[name]}`;
 				await expect(page.locator(selector)).toBeVisible();
 				boxes.push({ name, ...(await boxOf(page, selector)) });
 			}

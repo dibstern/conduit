@@ -528,6 +528,8 @@
 	const oneRow = $derived(hasOneRowComposer(sessionViewState.pose));
 	/** The strip's rail and the 27.2 one-row composer: icon controls, a context hairline, and a keyboard handoff to the full composer. */
 	const duoComposer = $derived(foldedDuo || oneRow);
+	/** Until typing starts the one-row composer stays one row, however long its draft. */
+	const oneRowClosed = $derived(oneRow && !sessionViewState.keyboardOpen);
 	// The Duo composers, and unfolded landscape's one-row composer while the
 	// keyboard is up, hold the icon controls whatever the saved preference. An
 	// open picker's search moves the keyboard, so while one is open the controls
@@ -1404,7 +1406,7 @@
 			{#if draftAttachments.length > 0}
 				<PastePreview images={draftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}
-			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons" && !(oneRow && !sessionViewState.keyboardOpen)} singleRow={composerControls === "words"}>
+			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons" && !oneRowClosed} singleRow={composerControls === "words" || oneRowClosed}>
 				{#snippet field()}
 					<!-- Textarea row.
 					     The composer grows with its text and then scrolls, and both of those

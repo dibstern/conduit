@@ -30,6 +30,14 @@ Scenario: Typing hands off to the full two-row composer, and closing the keyboar
   Then Effort, Permissions and Directory fold back into Model
   And the composer shows Attach, field, Model, Send on one row
 
+Scenario: A draft that wraps keeps the one-row composer once the keyboard closes
+  When I type Check that a long draft wraps onto several lines and still leaves the composer one row once the keyboard closes into the composer
+  Then the keyboard is open
+  When I close the keyboard
+  Then the composer has 1 row
+  And the composer shows Attach, field, Model, Send on one row
+  And the screen region visually matches fp-long-draft-closed at 99 percent
+
 Scenario: The Model sheet grows out of Model and holds Effort, Permissions and Directory
   When I open the phone Session panel
   Then the Model sheet grows out of Model
