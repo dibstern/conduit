@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { OpenCodeInstance } from "../../../src/lib/frontend/types.js";
 import type { StepHandler } from "../runtime.js";
 import { mockInstances, requireRpcControl } from "./shared.js";
@@ -426,8 +426,14 @@ export const providerSettingsHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			const column = list(world.page);
 			const accountDetail = detail(world.page);
+			const fades = (pane: Locator) =>
+				pane.evaluate((element) =>
+					["--fade-top", "--fade-bottom"]
+						.map((name) => element.style.getPropertyValue(name))
+						.join(" "),
+				);
 			for (const pane of [column, accountDetail]) {
-				await expect(pane).toHaveAttribute("data-more", "true");
+				await expect.poll(() => fades(pane)).toBe("0px 24px");
 				expect(
 					await pane.evaluate((element) => getComputedStyle(element).overflowY),
 				).toBe("auto");
@@ -461,7 +467,7 @@ export const providerSettingsHandlers: StepHandler[] = [
 			const detailOffset = (await offsets())[1];
 			await column.hover();
 			await world.page.mouse.wheel(0, 10000);
-			await expect(column).toHaveAttribute("data-more", "false");
+			await expect.poll(() => fades(column)).toBe("24px 0px");
 			expect((await offsets())[1]).toBe(detailOffset);
 		},
 	},

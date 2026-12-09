@@ -5,6 +5,7 @@
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { usageState } from "../../stores/usage.svelte.js";
 	import { PROVIDER_PRESENTATION } from "../../utils/provider-presentation.js";
+	import { scrollFade } from "../../utils/scroll-fade.js";
 	import HarnessLogo from "../model/HarnessLogo.svelte";
 	import AccountDot from "../ui/AccountDot.svelte";
 	import Badge from "../ui/Badge.svelte";
@@ -82,16 +83,6 @@
 		document.getElementById(`provider-account-${accounts[next]?.id}`)?.focus();
 	}
 
-	function scrollFade(node: HTMLElement) {
-		const update = () => { node.dataset["more"] = String(node.scrollHeight - node.clientHeight - node.scrollTop > 1); };
-		const resize = new ResizeObserver(update);
-		resize.observe(node);
-		if (node.firstElementChild) resize.observe(node.firstElementChild);
-		node.addEventListener("scroll", update, { passive: true });
-		update();
-		return { destroy() { resize.disconnect(); node.removeEventListener("scroll", update); } };
-	}
-
 	function subline(account: OpenCodeInstance): string {
 		if ((account.driver ?? "opencode") === "opencode") return [
 			account.port ? `:${account.port}` : null,
@@ -107,7 +98,7 @@
 
 <div data-testid="providers-settings" class="providers-split" class:phone={sessionViewState.compact}>
 	{#if !phoneDetail}
-		<section aria-label="Provider accounts" class="provider-column provider-list" data-more="false" use:scrollFade>
+		<section aria-label="Provider accounts" class="provider-column provider-list" {@attach scrollFade}>
 			<div class="grid gap-[10px]">
 				{#each groups as group (group.driver)}
 					<section aria-labelledby={`provider-heading-${group.driver}`} class="rounded-[12px] bg-settings-card px-[6px] pb-[6px]">
@@ -148,7 +139,7 @@
 		</section>
 	{/if}
 	{#if !sessionViewState.compact || phoneDetail}
-		<section aria-label="Account detail" class="provider-column min-w-0" data-more="false" use:scrollFade>
+		<section aria-label="Account detail" class="provider-column min-w-0" {@attach scrollFade}>
 			<div>
 				{#if selected}
 					{@const driver = selected.driver ?? "opencode"}
@@ -190,7 +181,6 @@
 		min-height: 0;
 	}
 	.provider-column { overflow-y: auto; scrollbar-width: thin; }
-	.provider-column:global([data-more="true"]) { mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent); }
 	.phone.providers-split { display: block; height: auto; }
 	.phone .provider-column { overflow: visible; }
 </style>
