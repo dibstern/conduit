@@ -6,7 +6,8 @@ Feature: The iPhone Duo on iOS 27.2 keeps the Duo header and chip row without th
 # bottom edge. Unfolded landscape stays the wide desktop layout.
 #
 # Coordinates are CSS px in the installed app's measured layout viewports:
-# folded portrait 382x678, folded landscape 594x466, unfolded portrait 669x869.
+# folded portrait 382x678, folded landscape 594x466. Unfolded portrait puts the
+# chips in the header row: features/duo27-unfolded-portrait.feature.
 
 Background:
   Given the conduit app is served with the long-transcript mockup
@@ -27,7 +28,6 @@ Scenario Outline: A <pose> shows the Duo header and chip row, and no strip rail
   | pose              | marker                  | header            | threshold |
   | folded portrait   | duo27-folded-portrait   | duo27-fp-header   | 98        |
   | folded landscape  | duo27-folded-landscape  | duo27-fl-header   | 98        |
-  | unfolded portrait | duo27-unfolded-portrait | duo27-up-header   | 98        |
 
 Scenario Outline: A toast in a <pose> lands under the chip row, not over it
   When the viewport is a duo <pose> on iOS 27.2
@@ -41,7 +41,6 @@ Scenario Outline: A toast in a <pose> lands under the chip row, not over it
   | pose              | width |
   | folded portrait   | 382   |
   | folded landscape  | 594   |
-  | unfolded portrait | 669   |
 
 Scenario: Unfolded landscape is the wide desktop layout, with no strip rail
   When the viewport is a duo unfolded landscape on iOS 27.2

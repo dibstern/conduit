@@ -32,6 +32,7 @@ import { cursorTurnHandlers } from "./steps/cursorTurn.js";
 import { cursorUsageHandlers } from "./steps/cursorUsage.js";
 import { cursorUsageErrorsHandlers } from "./steps/cursorUsageErrors.js";
 import { draftAttachmentFailureHandlers } from "./steps/draftAttachmentFailures.js";
+import { duo27UnfoldedPortraitHandlers } from "./steps/duo27UnfoldedPortrait.js";
 import { duoAlertsHandlers } from "./steps/duoAlerts.js";
 import { duoFoldedChipsHandlers } from "./steps/duoFoldedChips.js";
 import { duoFoldedKeyboardHandlers } from "./steps/duoFoldedKeyboard.js";
@@ -128,6 +129,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...duoFoldedPortraitHandlers,
 	...duoAlertsHandlers,
 	...duoFoldedChipsHandlers,
+	...duo27UnfoldedPortraitHandlers,
 	...sessionRowsHandlers,
 	...projectTreeHandlers,
 	...crossProjectAsksHandlers,
