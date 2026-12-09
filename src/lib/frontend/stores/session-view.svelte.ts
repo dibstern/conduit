@@ -284,7 +284,12 @@ export function watchViewportPose(): () => void {
 	insetObserver.observe(probe, { box: "border-box" });
 	addEventListener("resize", measure);
 	addEventListener("orientationchange", measure);
+	// Folding the Duo fires resizes that still carry the old width, and the last
+	// one can leave the desktop layout on a 382px screen. The query's own change
+	// event fires once the breakpoint really flips, so it corrects that.
+	compactQuery.addEventListener("change", measure);
 	return () => {
+		compactQuery.removeEventListener("change", measure);
 		insetObserver.disconnect();
 		removeEventListener("resize", measure);
 		removeEventListener("orientationchange", measure);
