@@ -308,8 +308,13 @@ export const turnTasksHandlers: StepHandler[] = [
 	},
 	{
 		name: "expand the prompt",
-		match: /^I expand the prompt$/,
-		run: async ({ world }) => {
+		match: /^I expand the prompt( from the keyboard)?$/,
+		run: async ({ world, match }) => {
+			if (match[1]) {
+				await fold(world.page).focus();
+				await world.page.keyboard.press("Enter");
+				return;
+			}
 			await fold(world.page).click();
 			await world.page.mouse.move(0, 0);
 		},
@@ -366,13 +371,13 @@ export const turnTasksHandlers: StepHandler[] = [
 	},
 	{
 		name: "copy the prompt",
-		match: /^I copy the prompt$/,
+		match: /^I copy the prompt from the keyboard$/,
 		run: async ({ world }) => {
 			await world.page
 				.context()
 				.grantPermissions(["clipboard-read", "clipboard-write"]);
-			await prompt(world.page).getByTestId("task-prompt-copy").click();
-			await world.page.mouse.move(0, 0);
+			await prompt(world.page).getByTestId("task-prompt-copy").focus();
+			await world.page.keyboard.press("Enter");
 		},
 	},
 	{

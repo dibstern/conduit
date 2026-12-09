@@ -109,10 +109,12 @@ Scenario: The prompt tints on hover, expands to scroll between edge fades, copie
   Then the prompt's fades read top 24px and bottom 10px
   When I scroll the prompt to the end
   Then the prompt's fades read top 24px and bottom 0px
-  When I copy the prompt
+  When I copy the prompt from the keyboard
   Then Copy reads "Copied" and the clipboard holds the flaky-test agent's prompt
   When I fold the prompt with Show less from the keyboard
   Then the prompt is folded to two lines and has focus
+  When I expand the prompt from the keyboard
+  Then the prompt is expanded in 4 paragraphs and Show less has focus
 
 Scenario: One row opens at a time, stays open across tabs, and stays in view when its task finishes
   Given the conduit app is served with the connected mockup
