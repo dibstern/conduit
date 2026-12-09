@@ -1351,5 +1351,7 @@
 		"renamedTo": "grid-cols-[16px_minmax(0,1fr)_auto_22px]",
 		"reason": "conduit-test-rm1bn.2 gives finished rows a column for Open, so a finished subagent still opens its child session."
 	},
-	"src/lib/frontend/components/chat/RunningPill.svelte :: bg-tool/7,border,border-tool/35,font-mono,gap-1.5,inline-flex,items-center,max-[336px]:hidden,px-2,py-px,rounded-full,text-[11px],text-tool,turn-running,whitespace-nowrap": "conduit-test-rm1bn.2 deletes the running pill: the turn's Tasks tab badge counts its running tasks instead."
+	"src/lib/frontend/components/chat/RunningPill.svelte :: bg-tool/7,border,border-tool/35,font-mono,gap-1.5,inline-flex,items-center,max-[336px]:hidden,px-2,py-px,rounded-full,text-[11px],text-tool,turn-running,whitespace-nowrap": "conduit-test-rm1bn.2 deletes the running pill: the turn's Tasks tab badge counts its running tasks instead.",
+	"src/lib/frontend/components/project/ProjectDialog.svelte :: gap-1.5,max-md:pb-[env(safe-area-inset-bottom)],min-h-[28px],pt-[2px],text-[12.5px],text-sm,w-[160px]": "conduit-test-2so6f.2 lays the dialog out as browser and preview panes. The visible Colour heading goes (the swatch group keeps its accessible name), desktop chips become 38px rows, the footer gains its own border and padding, and the footer's \"New sessions in\" select moves into Advanced as a labelled Field.",
+	"src/lib/frontend/components/session/ProjectSquare.svelte :: large": "conduit-test-2so6f.2 replaces the large boolean with size=\"sm\" | \"lg\" | \"xl\"; size=\"lg\" keeps the old 44px square and xl adds the dialog's 72px preview."
 }

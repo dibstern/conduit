@@ -276,6 +276,11 @@ test("ProjectDialog edits and explicitly clears the stored setup script", async 
 		color: "violet",
 	});
 	dialog = await openEdit(page);
+	// Nothing is set any more, so Advanced folds and says so.
+	const advanced = dialog.getByRole("button", { name: /^Advanced/ });
+	await expect(advanced).toHaveAttribute("aria-expanded", "false");
+	await expect(advanced).toContainText("Global default · no script");
+	await advanced.click();
 	await expect(
 		dialog.getByRole("textbox", { name: "Setup script", exact: true }),
 	).toHaveValue("");

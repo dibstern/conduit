@@ -36,6 +36,7 @@
 	import ProjectSquare from "../session/ProjectSquare.svelte";
 	import { projectColor } from "../session/session-list-project.js";
 	import Dialog from "../ui/Dialog.svelte";
+	import Disclosure from "../ui/Disclosure.svelte";
 	import Field from "../ui/Field.svelte";
 	import Select from "../ui/Select.svelte";
 	import SheetChrome from "../ui/SheetChrome.svelte";
@@ -76,6 +77,7 @@
 	let gitInit = $state(true);
 	let color = $state<ProjectColor>("violet");
 	let customHue = $state(210);
+	let advancedOpen = $state(false);
 	let saving = $state(false);
 	let attemptedSave = $state(false);
 	let saveIssues = $state<readonly FolderIssue[]>([]);
@@ -93,6 +95,7 @@
 		{ value: "custom", paint: `conic-gradient(${[0, 60, 120, 180, 240, 300, 359].map((hue) => projectColor(hue)).join(", ")})`, label: "Custom hue" },
 	];
 	const setupValue = $derived(setupScript.trim() ? setupScript : "");
+	const advancedSummary = $derived(`${sessionMode === "local" ? "Local folder" : sessionMode === "worktree" ? "New worktree" : "Global default"} · ${setupScript.trim().split("\n")[0] || "no script"}`);
 	const folderRoots = $derived(labelProjectFolders(draft.folders.map(folderPath)));
 	const unsupportedProviders = $derived((instances ?? getAvailableInstances().map(({ id, label, capabilities }) => ({
 		id, name: getInstanceById(id)?.name ?? label, capabilities,
@@ -133,6 +136,8 @@
 		draft = original;
 		setupScript = project?.setupScript ?? "";
 		sessionMode = project?.sessionMode ?? "";
+		// Saved settings are never hidden behind a closed fold.
+		advancedOpen = Boolean(project?.sessionMode || project?.setupScript?.trim());
 		// Edit opens on the colour the sidebar paints; Add previews the server's pick.
 		// Untracked: a project list refresh must not reset the colour mid-edit.
 		// Read from a local: reading `color` here would make every swatch click re-run this reset.
@@ -210,27 +215,19 @@
 	}
 </script>
 
-{#snippet sessionModeControl()}
-	<Select bind:value={sessionMode} aria-label="Default session mode" title="Without a project override, conduit.json takes precedence over the global default." disabled={saving} touchTarget>
-		<option value="">Use global default</option>
-		<option value="local">Local folder</option>
-		<option value="worktree">New worktree</option>
-	</Select>
-{/snippet}
-
 {#snippet folderChips()}
 	{#if draft.folders.length === 0}
 		<p class="py-[12px] text-[12px] text-text-muted">No folders added yet</p>
 	{:else}
-		<ul aria-label="Project folders" class="flex flex-wrap gap-[6px]">
+		<ul aria-label="Project folders" class="flex gap-[6px] {isPhone ? 'flex-wrap' : 'flex-col'}">
 			{#each draft.folders as folder, index (folderPath(folder))}
 				{@const path = folderPath(folder)}
 				{@const label = folderRoots[index]?.label ?? path}
 				{@const repository = project?.repositoryIdentities?.[path]}
 				{@const git = project?.git?.folders?.find(({ root }) => root === path) ?? (path === project?.folders[0] && !project?.git?.folders ? project?.git : undefined)}
 				<li data-testid="project-folder-chip" data-path={path} aria-label={`${index === 0 ? "Main" : "Extra"} folder: ${path}`}>
-					<div class="flex min-h-[28px] max-w-full items-center gap-[6px] rounded-full bg-chip pl-[10px] pr-[6px] text-[13px] max-md:min-h-[44px]">
-						<div class="min-w-0" title={path}>
+					<div class="flex max-w-full items-center gap-[6px] pr-[6px] text-[13px] {isPhone ? 'min-h-[44px] rounded-full bg-chip pl-[10px]' : 'min-h-[38px] rounded-[10px] border border-border-subtle bg-bg-surface py-[3px] pl-[12px] max-md:min-h-[44px]'}">
+						<div class="min-w-0 {isPhone ? '' : 'flex-1'}" title={path}>
 							<span class="block truncate">{label}</span>
 							{#if repository || git}
 								<span class="block break-all text-[9px] text-text-muted">{repository?.name ?? label} · {git?.branch ?? (git?.head ? `Detached at ${git.head}` : "Branch unavailable")}</span>
@@ -250,7 +247,7 @@
 {/snippet}
 
 {#snippet saveButton()}
-	<Button variant="primary" size="content" ariaLabel={project ? "Save" : "Add project"} class={isPhone ? "h-[46px] w-full gap-[6px] rounded-full px-[14px] text-[15px] font-medium" : "h-[34px] gap-[6px] rounded-full px-[14px] text-[13.5px] font-medium max-md:min-h-[44px]"} loading={saving} disabled={!canSave} onclick={() => void save()}>{project ? "Save" : "Add project"} {#if !picker?.folderQuery().isPath}<span aria-hidden="true" class="font-mono text-[9px] max-md:hidden pointer-coarse:hidden">⌘↵</span>{/if}</Button>
+	<Button variant="primary" size="content" ariaLabel={project ? "Save" : "Add project"} class={isPhone ? "h-[46px] w-full rounded-full px-[14px] text-[15px] font-medium" : "h-[34px] rounded-full px-[14px] text-[13.5px] font-medium max-md:min-h-[44px]"} loading={saving} disabled={!canSave} onclick={() => void save()}>{project ? "Save" : "Add project"}</Button>
 {/snippet}
 
 {#snippet phoneFooter()}
@@ -281,12 +278,12 @@
 		variant={isPhone ? "bare" : "card"}
 		radius="none"
 		elevation={isPhone ? "none" : "modal"}
-		class={isPhone ? "project-dialog flex w-full flex-col gap-[14px] px-[16px] pt-[4px]" : "project-dialog flex w-[540px] max-w-[calc(100vw-24px)] flex-col gap-[14px] rounded-[16px] p-[18px] max-md:w-screen max-md:max-w-none max-md:gap-[9px] max-md:rounded-none max-md:border-x-0 max-md:p-[16px]"}
+		class={isPhone ? "project-dialog flex w-full flex-col gap-[14px] px-[16px] pt-[4px]" : "project-dialog flex w-[800px] max-w-[calc(100vw-24px)] flex-col rounded-[16px] max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-x-0"}
 		style={isPhone ? undefined : "max-height: 80dvh; "}
 		data-testid="project-dialog"
 		onkeydown={isPhone ? undefined : handleKeydown}
 	>
-		<header class="flex shrink-0 items-start gap-[10px]">
+		<header class="flex shrink-0 items-start gap-[10px] {isPhone ? '' : 'border-b border-border-subtle px-[20px] pt-[18px] pb-[14px]'}">
 			<div class="min-w-0 flex-1">
 				<h2 id={titleId} class="text-[17px] font-semibold text-text">{project ? "Edit project" : "Add a project"}</h2>
 				<p id={hintId} class={isPhone ? "sr-only" : "mt-[2px] text-[13px] text-text-secondary"}>Pick one or more folders. The first is the project's main folder.</p>
@@ -294,54 +291,71 @@
 			<Button variant="ghost" size="sm" iconOnly icon="x" iconSize={18} ariaLabel="Close" touchTarget disabled={saving} onclick={onclose} />
 		</header>
 		<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-			<div class="flex flex-col gap-[9px]">
-				<FolderPicker bind:this={picker} selectedPaths={draft.folders.map(folderPath)} ontoggle={toggleFolder} {findFolders} bind:gitInit disabled={saving} />
-				{#if permissionIssues.length}<div role="alert" class="break-words text-[11px] text-error">{#each permissionIssues as issue}<p>{issueText(issue)}</p>{/each}</div>{/if}
-				{#if !isPhone}{@render folderChips()}{/if}
-				{#if draft.folders.length > 1 && unsupportedProviders.length > 0}
-					<section aria-label="Provider folder support" data-testid="project-provider-capabilities" class="text-[11px] text-text-secondary">
-						{#each unsupportedProviders as instance (instance.id)}
-							<p>{instance.name} works in the main folder only.</p>
-						{/each}
-					</section>
-				{/if}
-				<Field label="Project name">
-					<div class="flex items-center gap-[10px]">
-						<ProjectSquare label={draft.name} accent={projectColor(color)} large />
-						<div class="min-w-0 flex-1"><TextInput invalid={Boolean(issues.nameError)} aria-describedby={issues.nameError ? `${uid}-name-error` : undefined} placeholder="Project name" value={draft.name} disabled={saving} oninput={(event) => changed(rename(draft, event.currentTarget.value))} class="max-md:h-[44px] max-md:text-[16px]" /></div>
-					</div>
-				</Field>
-				<div class="flex flex-col gap-1.5" data-testid="project-colour">
-					<span class="text-sm font-medium text-text">Colour</span>
-					<ColourSwatches label="Project colour" colours={swatches} value={typeof color === "number" ? "custom" : color} disabled={saving} onchange={(next) => { color = PROJECT_PALETTE.find((name) => name === next) ?? customHue; }} />
-					{#if typeof color === "number"}
-						<HueSlider label="Custom hue" value={color} paint={projectColor} disabled={saving} onchange={(hue) => { color = hue; customHue = hue; }} />
-					{/if}
+			<!-- Desktop: the browser on the left, the live preview on the right; narrower windows stack them. -->
+			<div class={isPhone ? "flex flex-col gap-[14px]" : "grid min-[860px]:grid-cols-[minmax(0,1fr)_330px]"}>
+				<div data-testid="project-dialog-browser" class={isPhone ? "flex flex-col gap-[9px]" : "flex min-w-0 flex-col gap-[12px] border-border-subtle px-[20px] py-[16px] max-[860px]:border-b min-[860px]:border-r"}>
+					<FolderPicker bind:this={picker} selectedPaths={draft.folders.map(folderPath)} ontoggle={toggleFolder} {findFolders} bind:gitInit disabled={saving} />
+					{#if permissionIssues.length}<div role="alert" class="break-words text-[11px] text-error">{#each permissionIssues as issue}<p>{issueText(issue)}</p>{/each}</div>{/if}
 				</div>
-				{#if isPhone}
-					<Field label="Default session mode" hint="Without a project override, conduit.json takes precedence over the global default.">
-						{@render sessionModeControl()}
-					</Field>
-				{/if}
-				<Field label="Setup script" hint="It runs in each new worktree before the agent starts.">
-					<Textarea bind:value={setupScript} rows={3} disabled={saving} spellcheck={false} autocapitalize="none" class="font-mono text-xs max-md:text-[16px]" />
-				</Field>
-				{#if errors.length || saveError || issues.nameError}
-					<div role="alert" class="flex flex-col gap-[5px] break-words text-[11px] text-error">
-						{#if issues.nameError}<p id={`${uid}-name-error`}>{issues.nameError}</p>{/if}
-						{#each errors as issue}<p>{issueText(issue)}{#if issue.kind === "main-taken"}{" "}<Button href={`/?p=${encodeURIComponent(issue.slug)}`} variant="ghost-accent" size="content" touchTarget class="underline" onclick={onclose}>{projects.find((project) => project.slug === issue.slug)?.title ?? issue.slug}</Button>.{/if}</p>{/each}
-						{#if saveError}<p>{saveError}</p>{/if}
+				<div data-testid="project-dialog-preview" class={isPhone ? "flex flex-col gap-[14px]" : "flex min-w-0 flex-col gap-[18px] bg-bg-raised p-[20px]"}>
+					<div class="flex flex-col items-center gap-[10px]">
+						<ProjectSquare label={draft.name} accent={projectColor(color)} size="xl" />
+						<TextInput aria-label="Project name" chrome="focus-only" size="content" invalid={Boolean(issues.nameError)} aria-describedby={issues.nameError ? `${uid}-name-error` : undefined} placeholder="Project name" value={draft.name} disabled={saving} oninput={(event) => changed(rename(draft, event.currentTarget.value))} class="w-full rounded-[8px] px-[8px] py-[4px] text-center text-[19px] font-semibold text-text placeholder:text-text-muted hover:bg-bg-alt focus:bg-bg-alt aria-[invalid=true]:text-error" />
 					</div>
-				{/if}
-				{#if issues.warnings.length}<div role="status" class="flex flex-col gap-[5px] break-words text-[11px] text-warning">{#each issues.warnings as issue}<p>{issueText(issue)}</p>{/each}</div>{/if}
+					<div data-testid="project-colour" class={isPhone ? "flex flex-col gap-[10px] rounded-[16px] border border-border-subtle bg-bg-raised p-[14px]" : "flex flex-col items-center gap-[12px]"}>
+						{#if isPhone}<span class="font-mono text-[10.5px] font-semibold uppercase tracking-widest text-text-muted">Colour</span>{/if}
+						<ColourSwatches label="Project colour" colours={swatches} dense={!isPhone} value={typeof color === "number" ? "custom" : color} disabled={saving} onchange={(next) => { color = PROJECT_PALETTE.find((name) => name === next) ?? customHue; }} />
+						{#if typeof color === "number"}
+							<HueSlider label="Custom hue" value={color} paint={projectColor} disabled={saving} onchange={(hue) => { color = hue; customHue = hue; }} />
+						{/if}
+					</div>
+					{#if !isPhone}
+						<div class="flex flex-col gap-[8px]">
+							<span class="font-mono text-[10.5px] font-semibold uppercase tracking-widest text-text-muted">Folders</span>
+							{@render folderChips()}
+						</div>
+					{/if}
+					{#if draft.folders.length > 1 && unsupportedProviders.length > 0}
+						<section aria-label="Provider folder support" data-testid="project-provider-capabilities" class="text-[11px] text-text-secondary">
+							{#each unsupportedProviders as instance (instance.id)}
+								<p>{instance.name} works in the main folder only.</p>
+							{/each}
+						</section>
+					{/if}
+					{#if errors.length || saveError || issues.nameError}
+						<div role="alert" class="flex flex-col gap-[5px] break-words text-[11px] text-error">
+							{#if issues.nameError}<p id={`${uid}-name-error`}>{issues.nameError}</p>{/if}
+							{#each errors as issue}<p>{issueText(issue)}{#if issue.kind === "main-taken"}{" "}<Button href={`/?p=${encodeURIComponent(issue.slug)}`} variant="ghost-accent" size="content" touchTarget class="underline" onclick={onclose}>{projects.find((project) => project.slug === issue.slug)?.title ?? issue.slug}</Button>.{/if}</p>{/each}
+							{#if saveError}<p>{saveError}</p>{/if}
+						</div>
+					{/if}
+					{#if issues.warnings.length}<div role="status" class="flex flex-col gap-[5px] break-words text-[11px] text-warning">{#each issues.warnings as issue}<p>{issueText(issue)}</p>{/each}</div>{/if}
+					<div class={isPhone ? "rounded-[16px] border border-border-subtle bg-bg-raised p-[2px]" : "-mx-[6px]"}>
+						<Disclosure look="section" density={isPhone ? "row" : "list"} expanded={advancedOpen} onToggle={() => (advancedOpen = !advancedOpen)} class="rounded-[8px]">
+							Advanced
+							{#if !advancedOpen}<span class="ml-auto min-w-0 truncate text-[12px] font-normal text-text-muted">{advancedSummary}</span>{/if}
+						</Disclosure>
+						{#if advancedOpen}
+							<div class="flex flex-col gap-[14px] {isPhone ? 'px-[12px] pt-[4px] pb-[12px]' : 'px-[6px] pt-[8px] pb-[6px]'}">
+								<Field label="Default session mode" hint="Without a project override, conduit.json takes precedence over the global default.">
+									<Select bind:value={sessionMode} aria-label="Default session mode" disabled={saving} touchTarget>
+										<option value="">Use global default</option>
+										<option value="local">Local folder</option>
+										<option value="worktree">New worktree</option>
+									</Select>
+								</Field>
+								<Field label="Setup script" hint="It runs in each new worktree before the agent starts.">
+									<Textarea bind:value={setupScript} rows={3} disabled={saving} spellcheck={false} autocapitalize="none" class="font-mono text-xs max-md:text-[16px]" />
+								</Field>
+							</div>
+						{/if}
+					</div>
+				</div>
 			</div>
 		</div>
 		{#if !isPhone}
-		<footer class="flex shrink-0 items-center justify-end gap-[7px] pt-[2px] max-md:pb-[env(safe-area-inset-bottom)]">
-			<div class="mr-auto flex min-w-0 items-center gap-[8px]">
-				<span class="shrink-0 text-[12.5px] text-text-muted">New sessions in</span>
-				<div class="w-[160px] min-w-0">{@render sessionModeControl()}</div>
-			</div>
+		<footer class="flex shrink-0 items-center justify-end gap-[7px] border-t border-border-subtle px-[20px] py-[12px] max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
+			<span class="mr-auto text-[12px] text-text-muted max-md:hidden pointer-coarse:hidden">{#if !picker?.folderQuery().isPath}<kbd class="rounded bg-chip px-[5px] py-[1px] font-mono text-[11px] font-medium text-text-secondary">⌘↵</kbd> {project ? "saves" : "adds"}{/if}</span>
 			<Button variant="secondary" size="content" class="h-[34px] rounded-full px-[14px] text-[13.5px] font-medium max-md:min-h-[44px]" disabled={saving} onclick={onclose}>Cancel</Button>
 			{@render saveButton()}
 		</footer>

@@ -733,6 +733,10 @@ for (const viewport of [
 			await press(folder);
 			await expect(folder).toHaveAttribute("aria-selected", "true");
 			await expect(folders).toHaveValue("/workspace/new-app");
+			// A new project has nothing set, so Advanced starts folded.
+			const advanced = dialog.getByRole("button", { name: /^Advanced/ });
+			await expect(advanced).toHaveAttribute("aria-expanded", "false");
+			await press(advanced);
 			await dialog
 				.getByRole("combobox", { name: "Default session mode" })
 				.selectOption("worktree");
