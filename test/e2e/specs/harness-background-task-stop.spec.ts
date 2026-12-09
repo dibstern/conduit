@@ -477,10 +477,18 @@ test("Stop on a Tasks row stops the agent's subtree; the row leaves only once th
 		// The pull-down floats over the transcript; close it to reach the turn card.
 		await toggle.click();
 		await expect(page.getByTestId("background-tasks-panel")).toHaveCount(0);
-		await page
-			.locator("#messages")
-			.getByRole("tab", { name: /^Tasks/ })
-			.click();
+		await chat.expandTurnActivity();
+		// Phones fold the turn's views into the Show menu once it has tasks.
+		const showMenu = page.locator("#messages").getByTestId("surfacing-level");
+		if (await showMenu.isVisible()) {
+			await showMenu.click();
+			await page.getByRole("menuitemradio", { name: "Tasks" }).click();
+		} else {
+			await page
+				.locator("#messages")
+				.getByRole("tab", { name: /^Tasks/ })
+				.click();
+		}
 		await row
 			.getByRole("button", { name: `Stop ${agent.description}`, exact: true })
 			.click();

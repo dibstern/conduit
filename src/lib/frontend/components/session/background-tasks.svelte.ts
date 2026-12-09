@@ -123,9 +123,12 @@ export function canStopTasks(sessionId: string | null | undefined): boolean {
 
 /**
  * The task ids a Stop was sent for. Every Stop button shows its task as stopping while its id is
- * here; the task's row leaves when a snapshot drops it, so a sent id is only removed on failure.
+ * here. The row leaves when a snapshot drops it; an id leaves on a refused request, or after
+ * STOP_PENDING_MS, since a stop the provider fails is only a timeline notice.
  */
 export const stoppingTasks = new SvelteSet<string>();
+
+const STOP_PENDING_MS = 10_000;
 
 /**
  * Stop tasks (CONTRACT.md 8.4): the selected task's live subtree, or "all", which the server reads
@@ -146,11 +149,16 @@ export async function stopBackgroundTasks(
 	const tasks: "all" | [string, ...string[]] =
 		first === undefined ? "all" : [first, ...rest];
 	const ids = tasks === "all" ? listed.map((task) => task.id) : tasks;
+	const settle = () => {
+		for (const id of ids) stoppingTasks.delete(id);
+	};
 	for (const id of ids) stoppingTasks.add(id);
 	try {
 		await rpc("StopTasks", { sessionId: root.id, tasks });
+		// A row that outlives the window offers Stop again; sending it twice is harmless.
+		setTimeout(settle, STOP_PENDING_MS);
 	} catch (error) {
-		for (const id of ids) stoppingTasks.delete(id);
+		settle();
 		toastFailure(
 			taskId
 				? "Failed to stop background task"
