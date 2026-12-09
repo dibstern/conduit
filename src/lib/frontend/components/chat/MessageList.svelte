@@ -522,7 +522,10 @@
 <!-- Focusable so keyboard users can scroll it and `u` can target the open session. -->
 <div class="relative flex flex-1 min-h-0 min-w-0">
 <!-- break-words is inherited, so a long path or URL in any row wraps instead of
-     widening the transcript (overflow-y-auto makes overflow-x scroll too). -->
+     widening the transcript. Unwrapped text (a truncate that lost its min-w-0)
+     can still overflow, and overflow-y-auto alone would let it scroll the whole
+     transcript sideways, so overflow-x-hidden clips it at the edge instead.
+     scrollWidth still reports the overflow, so width tests keep catching it. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
 	id={messagesId}
@@ -530,7 +533,7 @@
 	role="region"
 	aria-label="Transcript"
 	tabindex="0"
-	class="flex-1 overflow-y-auto pt-5 pb-3 relative break-words"
+	class="flex-1 overflow-y-auto overflow-x-hidden pt-5 pb-3 relative break-words"
 	class:with-message-rail={railVisible}
 	style="-webkit-overflow-scrolling: touch;"
 	bind:this={messagesEl}

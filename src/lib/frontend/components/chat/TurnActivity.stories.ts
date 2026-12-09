@@ -145,6 +145,26 @@ export const Live: Story = {
 
 export const LiveLight: Story = { ...Live, globals: { theme: "light" } };
 
+/** A long wake label truncates inside a narrow head instead of widening the page. */
+export const LiveWokenNarrow: Story = {
+	args: {
+		...Live.args,
+		runLabel: { kind: "woken", task: "Review browser ticket for the composer" },
+	},
+	play: async ({ canvasElement }) => {
+		canvasElement.style.width = "280px";
+		const head = within(canvasElement).getByTestId("turn-live-head");
+		await expect(head).toHaveTextContent(/woken by Review browser ticket/);
+		await expect(canvasElement.scrollWidth).toBeLessThanOrEqual(
+			canvasElement.clientWidth,
+		);
+		const elapsed = within(head).getByTestId("turn-live-elapsed");
+		await expect(elapsed.getBoundingClientRect().right).toBeLessThanOrEqual(
+			head.getBoundingClientRect().right,
+		);
+	},
+};
+
 const liveFourSteps: Turn = {
 	...live,
 	segments: [{ ...liveSegment, activity: liveSegment.activity.slice(-4) }],
@@ -771,7 +791,7 @@ export const JevOffLive: Story = {
 	},
 };
 
-/** A narrow collapsed head truncates its phrase and keeps the whole elapsed time. */
+/** A narrow collapsed head truncates its phrase and keeps the whole label and elapsed time. */
 export const JevOffLiveNarrow: Story = {
 	args: { ...JevOffLive.args, sessionId: "turn-activity-jev-off-live-narrow" },
 	play: async ({ canvasElement }) => {
@@ -780,6 +800,10 @@ export const JevOffLiveNarrow: Story = {
 		const elapsed = within(canvasElement).getByTestId("turn-live-elapsed");
 		await expect(elapsed.scrollWidth).toBeLessThanOrEqual(elapsed.clientWidth);
 		const phrase = elapsed.nextElementSibling;
+		const label = elapsed.previousElementSibling;
+		await expect(label?.scrollWidth).toBeLessThanOrEqual(
+			label?.clientWidth ?? 0,
+		);
 		await expect(phrase).toHaveClass("truncate");
 		await expect(phrase?.scrollWidth).toBeGreaterThan(phrase?.clientWidth ?? 0);
 	},

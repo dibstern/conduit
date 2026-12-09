@@ -624,13 +624,14 @@
 							<Icon name={minimised ? "chevron-right" : "chevron-down"} size={14} class="shrink-0 text-text-dimmer" />
 							{#if live}<ConduitMark size={16} variant="running" />
 							{/if}
-							<span class="text-[14px] font-semibold text-text {stuck ? 'min-w-0 truncate' : ''}" title={stuck ? runText(runLabel) : undefined}>{live || closing ? (stuck && phone ? (closing ? "Close held" : "Stopping") : runText(runLabel)) : "Worked"}</span>
+							<span class="min-w-0 truncate text-[14px] font-semibold text-text" title={live || closing ? runText(runLabel) : undefined}>{live || closing ? (stuck && phone ? (closing ? "Close held" : "Stopping") : runText(runLabel)) : "Worked"}</span>
 							{#if live && !turn.user}
 								<span class="text-[12px] text-text-dimmer" data-testid="turn-live-elapsed">(no prompt to time from)</span>
 							{:else if duration !== undefined}
 								<span class="turn-duration font-mono text-[12px] text-text-dimmer shrink-0" data-testid={live ? "turn-live-elapsed" : undefined}>{live && duration < 1000 ? "0s" : fmtDuration(duration)}</span>
 							{/if}
-							{#if headPhrase}<span class="truncate text-[12px] text-text-muted">· {headPhrase}</span>{/if}
+							<!-- The phrase gives up its width before the run label starts truncating. -->
+								{#if headPhrase}<span class="shrink-[100000000] truncate text-[12px] text-text-muted">· {headPhrase}</span>{/if}
 						</Button>
 					{/snippet}
 					<div class="max-w-[340px] flex flex-col gap-[6px] text-[12px]">
