@@ -63,24 +63,28 @@ export const projectTreeHandlers: StepHandler[] = [
 					slug: "myapp",
 					title: "Atlas",
 					folders: ["/myapp"],
+					color: "violet",
 					addedAt: PINNED_CLOCK_MS - 30 * DAY,
 				},
 				{
 					slug: "beacon",
 					title: "Beacon",
 					folders: ["/beacon"],
+					color: "orange",
 					addedAt: PINNED_CLOCK_MS - 10 * DAY,
 				},
 				{
 					slug: "comet",
 					title: "Comet",
 					folders: ["/comet"],
+					color: "teal",
 					addedAt: PINNED_CLOCK_MS - 5 * DAY,
 				},
 				{
 					slug: "delta",
 					title: "Delta",
 					folders: ["/delta"],
+					color: "pink",
 					addedAt: PINNED_CLOCK_MS - 20 * DAY,
 				},
 			];

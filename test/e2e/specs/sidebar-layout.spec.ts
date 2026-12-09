@@ -431,7 +431,6 @@ test.describe("Sidebar Layout — Desktop", () => {
 		await expect(square).toHaveText("");
 		await expect(square).toHaveCSS("width", "7px");
 		await expect(square).toHaveCSS("height", "7px");
-		await expect(square).toHaveClass(/bg-project-1/);
 		expect(
 			await square.evaluate(
 				(element) => getComputedStyle(element).backgroundColor,

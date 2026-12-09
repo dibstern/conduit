@@ -26,6 +26,7 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
+import { type ProjectColor, ProjectColorSchema } from "./project-color.js";
 import {
 	SessionDiffEditError,
 	SessionDiffEditSchema,
@@ -343,6 +344,7 @@ export const ProjectInfoSchema = Schema.Struct({
 	folders: Schema.NonEmptyArray(Schema.String),
 	setupScript: Schema.optional(Schema.String),
 	sessionMode: Schema.optional(SessionModeSchema),
+	color: Schema.optional(ProjectColorSchema),
 	/** Keyed by Project Folder path; non-git folders have no entry. */
 	repositoryIdentities: Schema.optional(
 		Schema.Record(Schema.String, RepositoryIdentitySchema),
@@ -928,6 +930,7 @@ export interface SaveProjectInput {
 	readonly folders: readonly ProjectFolderInput[];
 	readonly setupScript?: string | undefined;
 	readonly sessionMode?: SessionMode | null | undefined;
+	readonly color?: ProjectColor | undefined;
 }
 
 export class ProjectSaveRejected extends Schema.TaggedError<ProjectSaveRejected>()(
@@ -1509,6 +1512,7 @@ export const SaveProject = Rpc.make("SaveProject", {
 		folders: Schema.Array(ProjectFolderInputSchema),
 		setupScript: Schema.optional(Schema.String),
 		sessionMode: Schema.optional(Schema.NullOr(SessionModeSchema)),
+		color: Schema.optional(ProjectColorSchema),
 	}),
 	success: SaveProjectResponseSchema,
 	error: Schema.Union([WsRpcError, ProjectSaveRejected]),

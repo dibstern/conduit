@@ -28,6 +28,7 @@ import {
 	UsageLimitsSettingSchema,
 } from "../contracts/limit-recovery.js";
 import { ManagedOpenCodeProcessIdentitySchema } from "../contracts/managed-opencode.js";
+import { ProjectColorSchema } from "../contracts/project-color.js";
 import { SessionModeSchema } from "../contracts/project-file.js";
 import { ProjectShellEnvConfigSchema } from "../contracts/project-shell-env.js";
 import {
@@ -109,6 +110,7 @@ const ProjectSchema = Schema.Struct({
 	shellEnv: Schema.optionalKey(ProjectShellEnvConfigSchema),
 	setupScript: Schema.optionalKey(Schema.String),
 	sessionMode: Schema.optionalKey(SessionModeSchema),
+	color: Schema.optionalKey(ProjectColorSchema),
 	worktreeCleanup: Schema.optionalKey(ProjectWorktreeCleanupSchema),
 	sessionCount: Schema.optionalKey(Schema.Number),
 });

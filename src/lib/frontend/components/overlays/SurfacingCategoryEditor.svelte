@@ -14,6 +14,8 @@
 		category: Category; creating: boolean; persisted: boolean; categories: readonly Category[]; disabled?: boolean;
 		onSave: (category: Category) => void; onCancel: () => void;
 	} = $props();
+	// Persisted category colours, not theme paint. The pill maps built-ins to tokens.
+	const swatches = ["#8e9bff", "#2a9fd6", "#3ecf8e", "#ff9f0a", "#ff6369", "#b07cff"].map((colour) => ({ value: colour, paint: colour, label: `Use ${colour}` }));
 	// The keyed parent remounts the form for each edit; typing only changes this draft.
 	const initial = untrack(() => category);
 	let label = $state(initial.label);
@@ -57,7 +59,7 @@
 				</Field>
 				<Field variant="settings" label="Colour" id="surfacing-category-colour" error={errors.colour}>
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<ColourSwatches value={colour} onchange={(next) => { colour = next; }} {disabled} />
+						<ColourSwatches label="Category colour palette" colours={swatches} value={colour} onchange={(next) => { colour = next; }} {disabled} />
 						<div class="w-[96px]"><TextInput bind:value={colour} {disabled} class="font-mono" /></div>
 					</div>
 				</Field>

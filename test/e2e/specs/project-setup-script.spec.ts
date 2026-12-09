@@ -248,6 +248,7 @@ test("ProjectDialog edits and explicitly clears the stored setup script", async 
 		title: "Setup project",
 		folders: ["/workspace/app"],
 		setupScript: updated,
+		color: "violet",
 	});
 	dialog = await openEdit(page);
 	await expect(
@@ -272,6 +273,7 @@ test("ProjectDialog edits and explicitly clears the stored setup script", async 
 		title: "Setup project",
 		folders: ["/workspace/app"],
 		setupScript: "",
+		color: "violet",
 	});
 	dialog = await openEdit(page);
 	await expect(

@@ -1,4 +1,8 @@
 import {
+	PROJECT_PALETTE,
+	type ProjectColor,
+} from "../../../contracts/project-color.js";
+import {
 	SCRATCH_PROJECT_SLUG,
 	SCRATCH_PROJECT_TITLE,
 } from "../../../contracts/scratch-project.js";
@@ -19,13 +23,19 @@ export function getProjectLabel(session: SessionInfo): string | undefined {
 	return projectDisplayName(slug);
 }
 
-export function projectAccent(slug: string | null): number {
-	const index = projectState.projects.findIndex(
-		(project) => project.slug === slug,
-	);
-	return (Math.max(index, 0) % 6) + 1;
+/** A custom hue is drawn at the palette's lightness so initials stay readable on it. */
+export function projectColor(color: ProjectColor | undefined): string {
+	return typeof color === "number"
+		? `oklch(0.78 0.14 ${color})`
+		: `var(--color-project-${PROJECT_PALETTE.indexOf(color ?? "violet") + 1})`;
 }
 
-export function getProjectAccent(session: SessionInfo): number {
+export function projectAccent(slug: string | null): string {
+	return projectColor(
+		projectState.projects.find((project) => project.slug === slug)?.color,
+	);
+}
+
+export function getProjectAccent(session: SessionInfo): string {
 	return projectAccent(session.projectSlug);
 }

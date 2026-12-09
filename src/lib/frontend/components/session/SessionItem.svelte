@@ -84,7 +84,7 @@
 	let {
 		session,
 		projectLabel,
-		projectAccent = 1,
+		projectAccent,
 		href = "",
 		active = false,
 		renaming: isRenaming = false,
@@ -118,7 +118,7 @@
 		// `| undefined` because the list passes it unconditionally before the
 		// attached project's slug is available.
 		projectLabel?: string | undefined;
-		projectAccent?: number;
+		projectAccent?: string | undefined;
 		href?: string;
 		active?: boolean;
 		renaming?: boolean;

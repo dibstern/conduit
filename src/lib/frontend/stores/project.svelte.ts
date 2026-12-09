@@ -91,6 +91,7 @@ const toProjectInfoList = (
 		...(project.sessionMode !== undefined
 			? { sessionMode: project.sessionMode }
 			: {}),
+		...(project.color !== undefined ? { color: project.color } : {}),
 		...(project.repositoryIdentities != null
 			? { repositoryIdentities: project.repositoryIdentities }
 			: {}),

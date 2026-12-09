@@ -1,15 +1,20 @@
 <script lang="ts">
-	let { value, onchange, disabled = false }: { value: string; onchange: (colour: string) => void; disabled?: boolean } = $props();
-	// Persisted category colours, not theme paint. The pill maps built-ins to tokens.
-	const colours = ["#8e9bff", "#2a9fd6", "#3ecf8e", "#ff9f0a", "#ff6369", "#b07cff"];
+	let { value, onchange, colours, label, disabled = false }: {
+		value: string;
+		onchange: (colour: string) => void;
+		/** `paint` is any CSS background, so a swatch can be a gradient. */
+		colours: readonly { value: string; paint: string; label: string }[];
+		label: string;
+		disabled?: boolean;
+	} = $props();
 </script>
 
-<div class="flex flex-wrap gap-[6px]" role="group" aria-label="Category colour palette">
-	{#each colours as colour}
-		<button type="button" {disabled} aria-label={`Use ${colour}`} aria-pressed={value.toLowerCase() === colour}
-			onclick={() => onchange(colour)}
+<div class="flex flex-wrap gap-[6px]" role="group" aria-label={label}>
+	{#each colours as colour (colour.value)}
+		<button type="button" {disabled} aria-label={colour.label} aria-pressed={value.toLowerCase() === colour.value}
+			onclick={() => onchange(colour.value)}
 			class="flex size-[38px] max-md:size-[44px] items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-text disabled:opacity-50">
-			<span class="size-[22px] rounded-full ring-offset-2 ring-offset-settings-card {value.toLowerCase() === colour ? 'ring-2 ring-text' : ''}" style:background={colour}></span>
+			<span class="size-[22px] rounded-full ring-offset-2 ring-offset-settings-card {value.toLowerCase() === colour.value ? 'ring-2 ring-text' : ''}" style:background={colour.paint}></span>
 		</button>
 	{/each}
 </div>

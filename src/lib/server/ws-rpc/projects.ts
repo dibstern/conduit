@@ -40,6 +40,7 @@ export const projectsHandlers = {
 				...(request.sessionMode !== undefined && {
 					sessionMode: request.sessionMode,
 				}),
+				...(request.color !== undefined && { color: request.color }),
 			});
 			return {
 				kind: result.kind,

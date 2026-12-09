@@ -562,6 +562,7 @@ export const NewFolderWithoutGit: Story = {
 		await expect(args["saveProject"]).toHaveBeenCalledWith({
 			title: "conduit-notes",
 			folders: [{ path: notes, create: { gitInit: false } }],
+			color: "violet",
 		});
 	},
 };
@@ -662,11 +663,12 @@ export const KeyboardSave: Story = {
 		await userEvent.type(input, docs);
 		await canvas.findByRole("option", { name: docs });
 		await userEvent.keyboard("{Enter}");
-		// The phone sheet pins the chips below the form, so the Tab count differs by layout.
+		// The phone sheet pins the chips below the form and its colour swatches, so
+		// the Tab count differs by layout.
 		const makeMain = canvas.getByRole("button", { name: `Make main: ${docs}` });
 		for (
 			let step = 0;
-			step < 12 && document.activeElement !== makeMain;
+			step < 24 && document.activeElement !== makeMain;
 			step++
 		) {
 			await userEvent.tab();
@@ -679,6 +681,7 @@ export const KeyboardSave: Story = {
 		await expect(args["saveProject"]).toHaveBeenCalledWith({
 			title: "conduit-docs",
 			folders: [docs, { path: notes, create: { gitInit: true } }],
+			color: "violet",
 		});
 	},
 };
@@ -751,6 +754,7 @@ export const TickedFolders: Story = {
 		await expect(args["saveProject"]).toHaveBeenCalledWith({
 			title: "conduit-site",
 			folders: [site, app],
+			color: "violet",
 		});
 	},
 };
@@ -936,6 +940,7 @@ export const Edit: Story = {
 			slug: "conduit",
 			title: "Conduit",
 			folders: [docs, app],
+			color: "violet",
 		});
 	},
 };

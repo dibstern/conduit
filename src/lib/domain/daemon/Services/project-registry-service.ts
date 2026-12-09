@@ -36,6 +36,10 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import {
+	leastUsedColor,
+	PROJECT_PALETTE,
+} from "../../../contracts/project-color.js";
+import {
 	SCRATCH_FOLDER,
 	SCRATCH_PROJECT_SLUG,
 	SCRATCH_PROJECT_TITLE,
@@ -248,6 +252,7 @@ const toStoredProject = (project: DaemonProject): StoredProject => ({
 	...(project.sessionMode !== undefined && {
 		sessionMode: project.sessionMode,
 	}),
+	...(project.color !== undefined && { color: project.color }),
 	...(project.worktreeCleanup !== undefined && {
 		worktreeCleanup: project.worktreeCleanup,
 	}),
@@ -255,6 +260,25 @@ const toStoredProject = (project: DaemonProject): StoredProject => ({
 		repositoryIdentities: project.repositoryIdentities,
 	}),
 });
+
+/**
+ * Give each uncoloured project the least-used of the first six colours, keeping
+ * every saved one. The sidebar used to cycle six colours by recency, so this
+ * keeps the colour a legacy project already showed.
+ */
+const withColors = (projects: readonly StoredProject[]): StoredProject[] => {
+	const assigned = projects.filter(({ color }) => color !== undefined);
+	const legacyPalette = PROJECT_PALETTE.slice(0, 6);
+	return projects.map((project) => {
+		if (project.color !== undefined) return project;
+		const colored = {
+			...project,
+			color: leastUsedColor(assigned, legacyPalette),
+		};
+		assigned.push(colored);
+		return colored;
+	});
+};
 
 const deriveRepositoryIdentities = (folders: readonly string[]) =>
 	Effect.forEach(
@@ -470,6 +494,7 @@ export const projectInfos = Effect.gen(function* () {
 				...(project.sessionMode !== undefined && {
 					sessionMode: project.sessionMode,
 				}),
+				...(project.color !== undefined && { color: project.color }),
 				...(project.repositoryIdentities !== undefined && {
 					repositoryIdentities: project.repositoryIdentities,
 				}),
@@ -525,17 +550,23 @@ export const addWithoutOpening = (
 	Effect.gen(function* () {
 		const ref = yield* ProjectRegistryTag;
 		const bus = yield* DaemonEventBusTag;
-		const entry: ProjectRegistering = { _tag: "Registering", project };
 
-		// Atomic check-and-set via Ref.modify
-		const alreadyExists = yield* Ref.modify(ref, (state) => {
+		// Atomic check-and-set via Ref.modify, so two adds never pick the same colour.
+		const entry = yield* Ref.modify(ref, (state) => {
 			if (HashMap.has(state, project.slug)) {
-				return [true, state] as const;
+				return [undefined, state] as const;
 			}
-			return [false, HashMap.set(state, project.slug, entry)] as const;
+			const color =
+				project.color ??
+				leastUsedColor(Array.from(HashMap.values(state), (e) => e.project));
+			const added: ProjectRegistering = {
+				_tag: "Registering",
+				project: { ...project, color },
+			};
+			return [added, HashMap.set(state, project.slug, added)] as const;
 		});
 
-		if (alreadyExists) {
+		if (entry === undefined) {
 			return yield* new ProjectAlreadyExists({ slug: project.slug });
 		}
 		yield* refreshProjectRollups([project.slug]).pipe(
@@ -769,6 +800,7 @@ export const updateProject = (
 			| "repositoryIdentities"
 			| "setupScript"
 			| "sessionMode"
+			| "color"
 			| "worktreeCleanup"
 		>
 	>,
@@ -1025,7 +1057,12 @@ export const makeProjectRegistryFromDaemonStateLive: Layer.Layer<
 		mkdirSync(scratchRoot, { recursive: true });
 		const ref = yield* Ref.make<ProjectRegistryState>(
 			makeInitialProjectState([
-				...initialProjects.filter(({ slug }) => slug !== SCRATCH_PROJECT_SLUG),
+				// Most recent first, so projects keep the colours their old list positions gave them.
+				...withColors(
+					initialProjects
+						.filter(({ slug }) => slug !== SCRATCH_PROJECT_SLUG)
+						.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0)),
+				),
 				{
 					slug: SCRATCH_PROJECT_SLUG,
 					title: SCRATCH_PROJECT_TITLE,
@@ -1287,6 +1324,7 @@ export const saveProject = (input: SaveProjectInput) =>
 					input.sessionMode === undefined
 						? existing?.sessionMode
 						: (input.sessionMode ?? undefined);
+				const color = input.color ?? existing?.color;
 				const project: StoredProject = existing
 					? {
 							...existing,
@@ -1294,6 +1332,7 @@ export const saveProject = (input: SaveProjectInput) =>
 							repositoryIdentities,
 							setupScript,
 							sessionMode,
+							...(color !== undefined && { color }),
 							...(title !== undefined && { title }),
 						}
 					: {
@@ -1302,6 +1341,7 @@ export const saveProject = (input: SaveProjectInput) =>
 							repositoryIdentities,
 							setupScript,
 							sessionMode,
+							...(color !== undefined && { color }),
 							title: title ?? titleForDirectory(mainFolder),
 							lastUsed: Date.now(),
 							addedAt: Date.now(),
@@ -1313,6 +1353,7 @@ export const saveProject = (input: SaveProjectInput) =>
 						title: project.title,
 						setupScript,
 						sessionMode,
+						...(color !== undefined && { color }),
 					});
 				} else {
 					const unavailable = yield* DaemonStoreAvailability;

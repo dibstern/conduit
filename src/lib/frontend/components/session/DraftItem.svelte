@@ -5,11 +5,11 @@
 	import DraftPencil from "./DraftPencil.svelte";
 	import ProjectSquare from "./ProjectSquare.svelte";
 
-	let { draft, href, projectLabel, projectAccent = 1, active = false, now = Date.now(), onopen, ondiscard }: {
+	let { draft, href, projectLabel, projectAccent, active = false, now = Date.now(), onopen, ondiscard }: {
 		draft: DraftListItem;
 		href: string;
 		projectLabel: string;
-		projectAccent?: number;
+		projectAccent?: string | undefined;
 		active?: boolean;
 		now?: number;
 		onopen?: () => void;
