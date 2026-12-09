@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * `check`, `lint` and `test:unit` at once, reporting ALL failures rather than
- * the first.
+ * `check`, `lint`, `test:unit` and `check:ub` at once, reporting ALL failures
+ * rather than the first.
  *
  * Run serially they are roughly 30s + 20s + 90s of mostly-idle waiting, and the
  * `&&` chain means a lint error hides a test failure until the next round trip.
@@ -20,6 +20,7 @@ const JOBS = [
 	["check", ["pnpm", "check"]],
 	["lint", ["pnpm", "lint"]],
 	["unit", ["pnpm", "test:unit"]],
+	["ub", ["pnpm", "check:ub"]],
 ];
 
 const results = await Promise.all(

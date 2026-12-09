@@ -32,6 +32,7 @@
 		"check": "tsgo --noEmit && tsgo --noEmit --project src/lib/frontend/tsconfig.json && pnpm check:svelte",
 		"check:frontend": "tsgo --noEmit --project src/lib/frontend/tsconfig.json",
 		"check:svelte": "svelte-check --tsconfig ./src/lib/frontend/tsconfig.json --output human --fail-on-warnings",
+		"check:ub": "node scripts/check-ub.mjs",
 		"lint": "biome check . && pnpm lint:rules",
 		"codex:record-traces": "tsx scripts/record-codex-app-server-trace.ts",
 		"codex:replay-traces": "tsx scripts/record-codex-app-server-trace.ts --replay",

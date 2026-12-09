@@ -45,11 +45,14 @@ Default verification path for most changes:
 pnpm check
 pnpm lint
 pnpm test:unit
+pnpm check:ub  # crapper and dryer, strict against a shrinking baseline
 # Needs to be logged since the output is large and gets truncated.
 pnpm test:all > test-output.log 2>&1 || (echo "Tests failed, see test-output.log" && exit 1)
 ```
 
 Read `docs/agent-guide/testing.md` before choosing broader verification. Use the narrowest integration, E2E, daemon, multi-instance, or visual command that matches the changed surface.
+
+`pnpm verify` runs the first four at once. A `check:ub` failure means fix the code: split the function, test it, or remove the duplicate. Never add entries to `scripts/check-ub.baseline.json`; see "ub-mode checkers" in `docs/agent-guide/testing.md`.
 
 `pnpm test:unit` always checks that selected committed Darwin and Linux Storybook baselines contain palette colours recomputed from the source theme. Release CI (`npm-release.yml`) is the authoritative release gate and runs all `pnpm test:all` groups through `scripts/test-all.sh`, including strict Darwin Storybook visuals on macOS. Run one group locally with `bash scripts/test-all.sh <group>`; see `docs/agent-guide/testing.md` for groups and prerequisites.
 

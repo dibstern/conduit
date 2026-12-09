@@ -10,9 +10,44 @@ For most changes, run only the narrow default path:
 pnpm check
 pnpm lint
 pnpm test:unit
+pnpm check:ub
 ```
 
 Start there unless the change crosses a boundary that unit tests cannot cover.
+
+## ub-mode checkers
+
+`pnpm check:ub` (`scripts/check-ub.mjs`) runs `/ub-mode`'s checkers on the src
+files changed since the merge-base with `main`, including uncommitted ones:
+
+- **crapper**: every function scores CRAP 10 or less. Coverage comes from
+  `vitest related` on the changed files.
+- **dryer**: no two functions anywhere in `src` are 0.8 or more similar.
+- **mutator**, with `--mutate`: every covered mutant is killed. It takes minutes
+  per file, so it is opt-in and not part of `pnpm verify`.
+
+`scripts/check-ub.baseline.json` lists the offenders that existed when the
+check landed. A listed function may keep failing, but its complexity may not
+rise. A listed file pair may keep its duplicates, but not gain more. Everything
+else fails.
+
+The list only shrinks:
+
+- When a listed function or pair starts passing, the check fails until
+  `pnpm check:ub --update` drops it. Commit the smaller file.
+- Any entry the merge-base did not have fails the check, so neither a hand
+  edit nor `--init` can grow it.
+
+Gotchas:
+
+- Moving or renaming a file re-keys its entries, so its listed functions fail
+  as new until they are fixed.
+- Neither tool reads `.svelte` files; logic in `<script>` blocks goes unscored.
+- When no `src` path changed, the run skips the ~2.5 minute whole-tree dryer
+  scan.
+
+The tools come from `mise` (`pipx:git+https://github.com/unclebob/<tool>.git`).
+Reports land in `.metrics/`, `coverage/` and `target/`, all gitignored.
 
 ## Release gate
 

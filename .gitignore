@@ -55,3 +55,8 @@ media/_test_output/
 /test/e2e/opencode-default/artifacts/
 /test/unit/persistence/artifacts/
 /test/integration/daemon/artifacts/
+
+# ub-mode checkers (pnpm check:ub): coverage, metrics, and mutator worker overlays
+/coverage/
+/.metrics/
+/target/

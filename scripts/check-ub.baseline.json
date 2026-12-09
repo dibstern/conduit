@@ -1,0 +1,2509 @@
+{
+	"crap": {
+		"src/bin/cli-command-handlers.ts": {
+			"bin.cli-command-handlers.handleServe": 32,
+			"bin.cli-command-handlers.handleServer": 4,
+			"bin.cli-command-handlers.handleStatus": 7
+		},
+		"src/bin/cli-core.ts": {
+			"bin.cli-core.run": 52
+		},
+		"src/bin/cli-default-command.ts": {
+			"bin.cli-default-command.showServerUrl": 27
+		},
+		"src/bin/cli-doctor.ts": {
+			"bin.cli-doctor.handleDoctor": 14
+		},
+		"src/bin/cli-service.ts": {
+			"bin.cli-service.createServiceRunner": 16,
+			"bin.cli-service.generateServiceUnit": 14,
+			"bin.cli-service.handleService": 17,
+			"bin.cli-service.runServiceCommand": 47,
+			"bin.cli-service.serviceManagerState": 16,
+			"bin.cli-service.serviceUnitState": 13,
+			"bin.cli-service.supervisedServicePid": 7
+		},
+		"src/bin/cli-utils.ts": {
+			"bin.cli-utils.parseArgs": 77
+		},
+		"src/bin/pty-host.ts": {
+			"bin.pty-host.main": 6
+		},
+		"src/lib/account-directory.ts": {
+			"lib.account-directory.accountsStateFromInstances": 34,
+			"lib.account-directory.apply": 63,
+			"lib.account-directory.migrateLegacyClaudeAccount": 13
+		},
+		"src/lib/attachment-data-url.ts": {
+			"lib.attachment-data-url.base64ByteLength": 3,
+			"lib.attachment-data-url.parseAttachmentDataUrl": 18
+		},
+		"src/lib/auth.ts": {
+			"lib.auth.AuthManager.authenticate": 12
+		},
+		"src/lib/cli/cli-menu.ts": {
+			"lib.cli.cli-menu.showMainMenu": 19
+		},
+		"src/lib/cli/cli-notifications.ts": {
+			"lib.cli.cli-notifications.showNotificationWizard": 42
+		},
+		"src/lib/cli/cli-projects.ts": {
+			"lib.cli.cli-projects.handleAddOther": 10,
+			"lib.cli.cli-projects.handleSetTitle": 6,
+			"lib.cli.cli-projects.showProjectDetail": 15,
+			"lib.cli.cli-projects.showProjectsMenu": 17
+		},
+		"src/lib/cli/cli-settings.ts": {
+			"lib.cli.cli-settings.showSettingsMenu": 26
+		},
+		"src/lib/cli/cli-setup.ts": {
+			"lib.cli.cli-setup.defaultGetRecentProjects": 3
+		},
+		"src/lib/cli/prompts.ts": {
+			"lib.cli.prompts.promptMultiSelect": 28,
+			"lib.cli.prompts.promptPin": 18,
+			"lib.cli.prompts.promptSelect": 38,
+			"lib.cli.prompts.promptText": 50,
+			"lib.cli.prompts.promptToggle": 19
+		},
+		"src/lib/cli/tls.ts": {
+			"lib.cli.tls.ensureCerts": 28,
+			"lib.cli.tls.getTailscaleIP": 16
+		},
+		"src/lib/composer-references.ts": {
+			"lib.composer-references.decodeReference": 22,
+			"lib.composer-references.editReferenceDraft": 13
+		},
+		"src/lib/contracts/account-limit.ts": {
+			"lib.contracts.account-limit.decideAccountLimit": 45,
+			"lib.contracts.account-limit.narrowAccountLimit": 28
+		},
+		"src/lib/contracts/category-set.ts": {
+			"lib.contracts.category-set.surfacingLevel": 18
+		},
+		"src/lib/contracts/limit-recovery.ts": {
+			"lib.contracts.limit-recovery.FilesRefused.message": 11
+		},
+		"src/lib/contracts/providers/claude-agent-sdk.ts": {
+			"lib.contracts.providers.claude-agent-sdk.isClaudeSDKReadStreamContentBlock": 23,
+			"lib.contracts.providers.claude-agent-sdk.isClaudeSDKReadStreamDelta": 9,
+			"lib.contracts.providers.claude-agent-sdk.isClaudeSDKReadStreamEvent": 13
+		},
+		"src/lib/contracts/session-ref-schema.ts": {
+			"lib.contracts.session-ref-schema.holdingSessionRefs": 11,
+			"lib.contracts.session-ref-schema.storedEventFields": 10
+		},
+		"src/lib/contracts/turn-phase.ts": {
+			"lib.contracts.turn-phase.persistedTurnState": 4
+		},
+		"src/lib/daemon/config-persistence.ts": {
+			"lib.daemon.config-persistence.readDaemonConfigResult": 14,
+			"lib.daemon.config-persistence.resolveOpenCodeInstanceUrl": 9,
+			"lib.daemon.config-persistence.sanitizeRestartMetadata": 28
+		},
+		"src/lib/daemon/daemon-lifecycle.ts": {
+			"lib.daemon.daemon-lifecycle.startHttpServer": 12,
+			"lib.daemon.daemon-lifecycle.startOnboardingServer": 22
+		},
+		"src/lib/daemon/daemon-rpc-server.ts": {
+			"lib.daemon.daemon-rpc-server.makeDaemonRpcSocketLayer": 18
+		},
+		"src/lib/daemon/daemon-utils.ts": {
+			"lib.daemon.daemon-utils.readDaemonBuild": 6
+		},
+		"src/lib/daemon/global-settings.ts": {
+			"lib.daemon.global-settings.loadGlobalSettings": 10,
+			"lib.daemon.global-settings.saveGlobalSettings": 13
+		},
+		"src/lib/daemon/keep-awake.ts": {
+			"lib.daemon.keep-awake.resolveKeepAwakeCommand": 13
+		},
+		"src/lib/daemon/port-scanner.ts": {
+			"lib.daemon.port-scanner.PortScanner.scan": 11
+		},
+		"src/lib/daemon/version-check.ts": {
+			"lib.daemon.version-check.comparePrereleases": 15,
+			"lib.daemon.version-check.isNewer": 14,
+			"lib.daemon.version-check.parseSemver": 10,
+			"lib.daemon.version-check.VersionChecker.constructor": 12
+		},
+		"src/lib/domain/daemon/Layers/account-picture-layer.ts": {
+			"lib.domain.daemon.Layers.account-picture-layer.readMacPicture": 11
+		},
+		"src/lib/domain/daemon/Layers/account-resource-scopes-layer.ts": {
+			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
+		},
+		"src/lib/domain/daemon/Layers/ask-alerts-layer.ts": {
+			"lib.domain.daemon.Layers.ask-alerts-layer.tell": 9
+		},
+		"src/lib/domain/daemon/Layers/auto-settle-layer.ts": {
+			"lib.domain.daemon.Layers.auto-settle-layer.AutoSettleLive": 23
+		},
+		"src/lib/domain/daemon/Layers/category-set-layer.ts": {
+			"lib.domain.daemon.Layers.category-set-layer.CategorySetLive": 15,
+			"lib.domain.daemon.Layers.category-set-layer.validateCategories": 17
+		},
+		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 56,
+			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 43
+		},
+		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
+			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 32
+		},
+		"src/lib/domain/daemon/Layers/daemon-orchestration-layer.ts": {
+			"lib.domain.daemon.Layers.daemon-orchestration-layer.projectOfSession": 3,
+			"lib.domain.daemon.Layers.daemon-orchestration-layer.projectServices": 3
+		},
+		"src/lib/domain/daemon/Layers/daemon-shared-store-layer.ts": {
+			"lib.domain.daemon.Layers.daemon-shared-store-layer.makeDaemonSharedStoreLayer": 13
+		},
+		"src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts": {
+			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.cursorAuth": 10,
+			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.forBoundOpenCodeSession": 6
+		},
+		"src/lib/domain/daemon/Layers/folder-timeline-eviction-layer.ts": {
+			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.append": 4,
+			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.eligibility": 12,
+			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.mayAct": 3
+		},
+		"src/lib/domain/daemon/Layers/folder-timeline-layer.ts": {
+			"lib.domain.daemon.Layers.folder-timeline-layer.captureFolder": 5,
+			"lib.domain.daemon.Layers.folder-timeline-layer.commitCapture": 5,
+			"lib.domain.daemon.Layers.folder-timeline-layer.makeFolderTimeline": 93,
+			"lib.domain.daemon.Layers.folder-timeline-layer.markShared": 6,
+			"lib.domain.daemon.Layers.folder-timeline-layer.openSessionStore": 3,
+			"lib.domain.daemon.Layers.folder-timeline-layer.parseRaw": 8,
+			"lib.domain.daemon.Layers.folder-timeline-layer.pause": 3,
+			"lib.domain.daemon.Layers.folder-timeline-layer.remove": 4
+		},
+		"src/lib/domain/daemon/Layers/keep-awake-layer.ts": {
+			"lib.domain.daemon.Layers.keep-awake-layer.KeepAwakeLive": 14
+		},
+		"src/lib/domain/daemon/Layers/opencode-instances-layer.ts": {
+			"lib.domain.daemon.Layers.opencode-instances-layer.makeOpenCodeInstancesLive": 222
+		},
+		"src/lib/domain/daemon/Layers/opencode-instances-reconcile.ts": {
+			"lib.domain.daemon.Layers.opencode-instances-reconcile.createOpenCodeReconciler": 70
+		},
+		"src/lib/domain/daemon/Layers/page-browser-install-layer.ts": {
+			"lib.domain.daemon.Layers.page-browser-install-layer.clearLeftovers": 7,
+			"lib.domain.daemon.Layers.page-browser-install-layer.errorCode": 3,
+			"lib.domain.daemon.Layers.page-browser-install-layer.isExecutableFile": 4,
+			"lib.domain.daemon.Layers.page-browser-install-layer.lockOwner": 4,
+			"lib.domain.daemon.Layers.page-browser-install-layer.makePageBrowserInstallLive": 69,
+			"lib.domain.daemon.Layers.page-browser-install-layer.pruneOtherVersions": 12
+		},
+		"src/lib/domain/daemon/Layers/page-browser-layer.ts": {
+			"lib.domain.daemon.Layers.page-browser-layer.makePageBrowserLive": 32,
+			"lib.domain.daemon.Layers.page-browser-layer.member": 4,
+			"lib.domain.daemon.Layers.page-browser-layer.serve": 6,
+			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
+		},
+		"src/lib/domain/daemon/Layers/permission-timeout-layer.ts": {
+			"lib.domain.daemon.Layers.permission-timeout-layer.check": 3
+		},
+		"src/lib/domain/daemon/Layers/pino-logger-layer.ts": {
+			"lib.domain.daemon.Layers.pino-logger-layer.makePinoLoggerLive": 12
+		},
+		"src/lib/domain/daemon/Layers/port-scanner-layer.ts": {
+			"lib.domain.daemon.Layers.port-scanner-layer.PortScannerLive": 11
+		},
+		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
+			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 52
+		},
+		"src/lib/domain/daemon/Layers/project-context-layer.ts": {
+			"lib.domain.daemon.Layers.project-context-layer.forProject": 6
+		},
+		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
+			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 30
+		},
+		"src/lib/domain/daemon/Layers/project-startup.ts": {
+			"lib.domain.daemon.Layers.project-startup.startProject": 32
+		},
+		"src/lib/domain/daemon/Layers/provider-adapters-layer.ts": {
+			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 111
+		},
+		"src/lib/domain/daemon/Layers/session-diff-layer.ts": {
+			"lib.domain.daemon.Layers.session-diff-layer.blob": 3,
+			"lib.domain.daemon.Layers.session-diff-layer.blobSizes": 3,
+			"lib.domain.daemon.Layers.session-diff-layer.branchBase": 18,
+			"lib.domain.daemon.Layers.session-diff-layer.list": 14,
+			"lib.domain.daemon.Layers.session-diff-layer.listFiles": 8,
+			"lib.domain.daemon.Layers.session-diff-layer.listFolder": 3,
+			"lib.domain.daemon.Layers.session-diff-layer.listingOf": 5,
+			"lib.domain.daemon.Layers.session-diff-layer.listScope": 6,
+			"lib.domain.daemon.Layers.session-diff-layer.listTurn": 7,
+			"lib.domain.daemon.Layers.session-diff-layer.memoOf": 3,
+			"lib.domain.daemon.Layers.session-diff-layer.modes": 6,
+			"lib.domain.daemon.Layers.session-diff-layer.output": 3,
+			"lib.domain.daemon.Layers.session-diff-layer.parseDiffTree": 10,
+			"lib.domain.daemon.Layers.session-diff-layer.prunedFile": 12,
+			"lib.domain.daemon.Layers.session-diff-layer.recall": 5,
+			"lib.domain.daemon.Layers.session-diff-layer.revisionOf": 3
+		},
+		"src/lib/domain/daemon/Layers/session-git-layer.ts": {
+			"lib.domain.daemon.Layers.session-git-layer.attach": 10,
+			"lib.domain.daemon.Layers.session-git-layer.missingState": 10,
+			"lib.domain.daemon.Layers.session-git-layer.probe": 17,
+			"lib.domain.daemon.Layers.session-git-layer.refresh": 32,
+			"lib.domain.daemon.Layers.session-git-layer.setProbeTargets": 19
+		},
+		"src/lib/domain/daemon/Layers/session-git/git-reader.ts": {
+			"lib.domain.daemon.Layers.session-git.git-reader.makeSessionGitReader": 122,
+			"lib.domain.daemon.Layers.session-git.git-reader.readGitFiles": 20
+		},
+		"src/lib/domain/daemon/Layers/tailscale-serve-layer.ts": {
+			"lib.domain.daemon.Layers.tailscale-serve-layer.isMissingBinary": 3,
+			"lib.domain.daemon.Layers.tailscale-serve-layer.reconcile": 23
+		},
+		"src/lib/domain/daemon/Layers/usage-layer.ts": {
+			"lib.domain.daemon.Layers.usage-layer.makeConfiguredCursorUsage": 6,
+			"lib.domain.daemon.Layers.usage-layer.UsageLive": 9
+		},
+		"src/lib/domain/daemon/Layers/working-tree-edits-layer.ts": {
+			"lib.domain.daemon.Layers.working-tree-edits-layer.discardFile": 7,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.edit": 3,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.git": 4,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.guard": 7,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.hunkOf": 3,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.hunkPatch": 5,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.listable": 4,
+			"lib.domain.daemon.Layers.working-tree-edits-layer.replace": 13
+		},
+		"src/lib/domain/daemon/Layers/worktree-cleanup-layer.ts": {
+			"lib.domain.daemon.Layers.worktree-cleanup-layer.WorktreeCleanupLive": 30
+		},
+		"src/lib/domain/daemon/Layers/worktree-layer.ts": {
+			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 221
+		},
+		"src/lib/domain/daemon/Services/account-directory.ts": {
+			"lib.domain.daemon.Services.account-directory.makeAccountDirectory": 11
+		},
+		"src/lib/domain/daemon/Services/claude-one-shot.ts": {
+			"lib.domain.daemon.Services.claude-one-shot.collectGeneratedText": 19
+		},
+		"src/lib/domain/daemon/Services/daemon-config-ref.ts": {
+			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 24
+		},
+		"src/lib/domain/daemon/Services/daemon-handle.ts": {
+			"lib.domain.daemon.Services.daemon-handle.getStatus": 12
+		},
+		"src/lib/domain/daemon/Services/daemon-session-reader.ts": {
+			"lib.domain.daemon.Services.daemon-session-reader.countRunningProjectSessions": 3,
+			"lib.domain.daemon.Services.daemon-session-reader.listArchivedSessions": 4,
+			"lib.domain.daemon.Services.daemon-session-reader.listProjectSessions": 15
+		},
+		"src/lib/domain/daemon/Services/daemon-turns.ts": {
+			"lib.domain.daemon.Services.daemon-turns.sweep": 4
+		},
+		"src/lib/domain/daemon/Services/instance-manager-service.ts": {
+			"lib.domain.daemon.Services.instance-manager-service.addInstance": 4,
+			"lib.domain.daemon.Services.instance-manager-service.applyAccountChange": 61,
+			"lib.domain.daemon.Services.instance-manager-service.buildInitialInstanceManagerState": 14,
+			"lib.domain.daemon.Services.instance-manager-service.buildInstanceManagerState": 28,
+			"lib.domain.daemon.Services.instance-manager-service.checkInstanceHealth": 15,
+			"lib.domain.daemon.Services.instance-manager-service.discoverInstancesFor": 10,
+			"lib.domain.daemon.Services.instance-manager-service.isManagedOpenCodeStopped": 14,
+			"lib.domain.daemon.Services.instance-manager-service.makeInstanceManagerStateLive": 14,
+			"lib.domain.daemon.Services.instance-manager-service.persistedInstanceConfigs": 31,
+			"lib.domain.daemon.Services.instance-manager-service.scheduleRestart": 8,
+			"lib.domain.daemon.Services.instance-manager-service.startInstance": 21,
+			"lib.domain.daemon.Services.instance-manager-service.startManagedOpenCodeServer": 58,
+			"lib.domain.daemon.Services.instance-manager-service.stopInstance": 13
+		},
+		"src/lib/domain/daemon/Services/jev-client.ts": {
+			"lib.domain.daemon.Services.jev-client.judge": 8
+		},
+		"src/lib/domain/daemon/Services/local-trace-artifact.ts": {
+			"lib.domain.daemon.Services.local-trace-artifact.compactTraceAttributes": 31,
+			"lib.domain.daemon.Services.local-trace-artifact.makeLocalFileTracer": 14,
+			"lib.domain.daemon.Services.local-trace-artifact.makeTraceSink": 18,
+			"lib.domain.daemon.Services.local-trace-artifact.safeJsonLine": 10
+		},
+		"src/lib/domain/daemon/Services/message-surfacing-settings.ts": {
+			"lib.domain.daemon.Services.message-surfacing-settings.makeMessageSurfacingSettings": 61
+		},
+		"src/lib/domain/daemon/Services/opencode-project-streams.ts": {
+			"lib.domain.daemon.Services.opencode-project-streams.makeOpenCodeProjectStreamsLive": 54,
+			"lib.domain.daemon.Services.opencode-project-streams.renameCopyIds": 6,
+			"lib.domain.daemon.Services.opencode-project-streams.renameSessionIds": 5
+		},
+		"src/lib/domain/daemon/Services/project-registry-service.ts": {
+			"lib.domain.daemon.Services.project-registry-service.makeProjectGate": 8,
+			"lib.domain.daemon.Services.project-registry-service.refreshProjectRollups": 8,
+			"lib.domain.daemon.Services.project-registry-service.remove": 12,
+			"lib.domain.daemon.Services.project-registry-service.resolveSessionMode": 9,
+			"lib.domain.daemon.Services.project-registry-service.saveProject": 67,
+			"lib.domain.daemon.Services.project-registry-service.toStoredProject": 12
+		},
+		"src/lib/domain/daemon/Services/project-services.ts": {
+			"lib.domain.daemon.Services.project-services.projectConfig": 4
+		},
+		"src/lib/domain/daemon/Services/public-proxy.ts": {
+			"lib.domain.daemon.Services.public-proxy.publicProxy": 32,
+			"lib.domain.daemon.Services.public-proxy.readRequest": 13
+		},
+		"src/lib/domain/daemon/Services/read-request.ts": {
+			"lib.domain.daemon.Services.read-request.withReadRequestContext": 11
+		},
+		"src/lib/domain/daemon/Services/session-activity.ts": {
+			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 84
+		},
+		"src/lib/domain/daemon/Services/session-rows.ts": {
+			"lib.domain.daemon.Services.session-rows.makeSessionRows": 25
+		},
+		"src/lib/domain/daemon/Services/shell-subscription.ts": {
+			"lib.domain.daemon.Services.shell-subscription.subscribeShellProjects": 25
+		},
+		"src/lib/domain/daemon/Services/subprocess.ts": {
+			"lib.domain.daemon.Services.subprocess.makeSubprocess": 87,
+			"lib.domain.daemon.Services.subprocess.spawnOwnedSubprocess": 23
+		},
+		"src/lib/domain/daemon/Services/turn-timeline.ts": {
+			"lib.domain.daemon.Services.turn-timeline.attachTurnTimeline": 12,
+			"lib.domain.daemon.Services.turn-timeline.bindTurnTimelineSink": 4,
+			"lib.domain.daemon.Services.turn-timeline.mark": 11,
+			"lib.domain.daemon.Services.turn-timeline.observeTurnTimelineCommit": 9,
+			"lib.domain.daemon.Services.turn-timeline.observeTurnTimelineFrame": 19,
+			"lib.domain.daemon.Services.turn-timeline.observeTurnTimelineSocketWrite": 25
+		},
+		"src/lib/domain/daemon/Services/usage-forecast.ts": {
+			"lib.domain.daemon.Services.usage-forecast.forecastUsage": 12
+		},
+		"src/lib/domain/daemon/Services/worktree-cleanup-service.ts": {
+			"lib.domain.daemon.Services.worktree-cleanup-service.cleanUpWorktreesNow": 3,
+			"lib.domain.daemon.Services.worktree-cleanup-service.requestWorktreeCleanup": 3
+		},
+		"src/lib/domain/persistence/Services/port-watcher.ts": {
+			"lib.domain.persistence.Services.port-watcher.killServer": 31,
+			"lib.domain.persistence.Services.port-watcher.listenerOn": 25,
+			"lib.domain.persistence.Services.port-watcher.lsofFields": 11,
+			"lib.domain.persistence.Services.port-watcher.makePortWatcherLive": 146,
+			"lib.domain.persistence.Services.port-watcher.procHost": 11,
+			"lib.domain.persistence.Services.port-watcher.procListening": 21,
+			"lib.domain.persistence.Services.port-watcher.procTable": 10
+		},
+		"src/lib/domain/persistence/Services/run-ledger-scheduler.ts": {
+			"lib.domain.persistence.Services.run-ledger-scheduler.makeRunLedgerSchedulerLive": 9
+		},
+		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
+			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7
+		},
+		"src/lib/domain/project-services/Layers/rate-limiter-layer.ts": {
+			"lib.domain.project-services.Layers.rate-limiter-layer.RateLimiterLive": 3
+		},
+		"src/lib/domain/project-services/Layers/session-workspace-layer.ts": {
+			"lib.domain.project-services.Layers.session-workspace-layer.inherit": 7,
+			"lib.domain.project-services.Layers.session-workspace-layer.projectFor": 7,
+			"lib.domain.project-services.Layers.session-workspace-layer.record": 24,
+			"lib.domain.project-services.Layers.session-workspace-layer.resolve": 39
+		},
+		"src/lib/domain/project-services/Services/agent-service.ts": {
+			"lib.domain.project-services.Services.agent-service.filterAgents": 11
+		},
+		"src/lib/domain/project-services/Services/approvals-subscription.ts": {
+			"lib.domain.project-services.Services.approvals-subscription.followApprovals": 17,
+			"lib.domain.project-services.Services.approvals-subscription.normalizeQuestions": 11
+		},
+		"src/lib/domain/project-services/Services/category-tuning.ts": {
+			"lib.domain.project-services.Services.category-tuning.makeCategoryTuning": 63
+		},
+		"src/lib/domain/project-services/Services/continuation.ts": {
+			"lib.domain.project-services.Services.continuation.continuationPlanner": 6,
+			"lib.domain.project-services.Services.continuation.intakeLimit": 12,
+			"lib.domain.project-services.Services.continuation.previewContinuation": 6,
+			"lib.domain.project-services.Services.continuation.requestContinuation": 146,
+			"lib.domain.project-services.Services.continuation.tryAutoResume": 15,
+			"lib.domain.project-services.Services.continuation.tryAutoSwitch": 13
+		},
+		"src/lib/domain/project-services/Services/directory-listing-service.ts": {
+			"lib.domain.project-services.Services.directory-listing-service.findFolders": 18,
+			"lib.domain.project-services.Services.directory-listing-service.suggestFolders": 17
+		},
+		"src/lib/domain/project-services/Services/draft-prewarm.ts": {
+			"lib.domain.project-services.Services.draft-prewarm.end": 4,
+			"lib.domain.project-services.Services.draft-prewarm.refresh": 4
+		},
+		"src/lib/domain/project-services/Services/goal-stuck-stop.ts": {
+			"lib.domain.project-services.Services.goal-stuck-stop.observe": 19
+		},
+		"src/lib/domain/project-services/Services/goal-summary-service.ts": {
+			"lib.domain.project-services.Services.goal-summary-service.makeGoalSummaryServiceLive": 37
+		},
+		"src/lib/domain/project-services/Services/head-move-files.ts": {
+			"lib.domain.project-services.Services.head-move-files.check": 10,
+			"lib.domain.project-services.Services.head-move-files.filesAt": 4,
+			"lib.domain.project-services.Services.head-move-files.planFiles": 5,
+			"lib.domain.project-services.Services.head-move-files.restoreFiles": 4,
+			"lib.domain.project-services.Services.head-move-files.targets": 14
+		},
+		"src/lib/domain/project-services/Services/input-drafts.ts": {
+			"lib.domain.project-services.Services.input-drafts.addRow": 7
+		},
+		"src/lib/domain/project-services/Services/model-catalog.ts": {
+			"lib.domain.project-services.Services.model-catalog.loadModelCatalog": 11,
+			"lib.domain.project-services.Services.model-catalog.providerFromCatalog": 11
+		},
+		"src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": {
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.applyBackfill": 63,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.backfill": 37,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ingestSessionEvent": 70,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.onInstanceStopped": 10,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.onReconnect": 13,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ownRunEvents": 59,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverCommands": 59,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverObservedRuns": 25,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.shouldStartBackfill": 8,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.startBackfill": 11,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.startStatsLogging": 3,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.isSettlingEvent": 15
+		},
+		"src/lib/domain/project-services/Services/pending-interaction-service.ts": {
+			"lib.domain.project-services.Services.pending-interaction-service.makePendingInteractionServiceLive": 91
+		},
+		"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts": {
+			"lib.domain.project-services.Services.provider-runtime-ingestion-service.canSeedSession": 15,
+			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 183
+		},
+		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
+			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 34,
+			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 12,
+			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 47,
+			"lib.domain.project-services.Services.provider-turn-dispatch.resolveLaunchFolders": 8,
+			"lib.domain.project-services.Services.provider-turn-dispatch.resolveSessionFolders": 33,
+			"lib.domain.project-services.Services.provider-turn-dispatch.restoreFailedPlacement": 27,
+			"lib.domain.project-services.Services.provider-turn-dispatch.sendTurn": 7
+		},
+		"src/lib/domain/project-services/Services/provider-turn-service.ts": {
+			"lib.domain.project-services.Services.provider-turn-service.abort": 22
+		},
+		"src/lib/domain/project-services/Services/provider-turn-session.ts": {
+			"lib.domain.project-services.Services.provider-turn-session.completeRecoveredQuestion": 14,
+			"lib.domain.project-services.Services.provider-turn-session.prepareTurnSession": 13
+		},
+		"src/lib/domain/project-services/Services/read-model-subscription.ts": {
+			"lib.domain.project-services.Services.read-model-subscription.stream": 56
+		},
+		"src/lib/domain/project-services/Services/recap-service.ts": {
+			"lib.domain.project-services.Services.recap-service.makeRecapServiceLive": 99
+		},
+		"src/lib/domain/project-services/Services/retry-fetch.ts": {
+			"lib.domain.project-services.Services.retry-fetch.fetchWithRetry": 11
+		},
+		"src/lib/domain/project-services/Services/services.ts": {
+			"lib.domain.project-services.Services.services.refresh": 8
+		},
+		"src/lib/domain/project-services/Services/session-command.ts": {
+			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
+			"lib.domain.project-services.Services.session-command.applySessionCommand": 50,
+			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
+			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 36,
+			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 111,
+			"lib.domain.project-services.Services.session-command.openCodeUpstreamAdapter": 22,
+			"lib.domain.project-services.Services.session-command.readSessionCommandFacts": 9,
+			"lib.domain.project-services.Services.session-command.sessionUpstreamAdapter": 11
+		},
+		"src/lib/domain/project-services/Services/session-detail-subscription.ts": {
+			"lib.domain.project-services.Services.session-detail-subscription.subscribeSessionDetail": 76
+		},
+		"src/lib/domain/project-services/Services/session-detail-wire.ts": {
+			"lib.domain.project-services.Services.session-detail-wire.encodeSessionDetail": 17
+		},
+		"src/lib/domain/project-services/Services/session-event-bus.ts": {
+			"lib.domain.project-services.Services.session-event-bus.makeSessionEventBusLive": 12
+		},
+		"src/lib/domain/project-services/Services/session-family-subscription.ts": {
+			"lib.domain.project-services.Services.session-family-subscription.subscribeSessionFamily": 10
+		},
+		"src/lib/domain/project-services/Services/session-inbox.ts": {
+			"lib.domain.project-services.Services.session-inbox.act": 20,
+			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
+			"lib.domain.project-services.Services.session-inbox.commit": 30,
+			"lib.domain.project-services.Services.session-inbox.decideInbox": 48,
+			"lib.domain.project-services.Services.session-inbox.readView": 37,
+			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
+			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4,
+			"lib.domain.project-services.Services.session-inbox.submitHeld": 21
+		},
+		"src/lib/domain/project-services/Services/session-manager-service.ts": {
+			"lib.domain.project-services.Services.session-manager-service.deleteSession": 83,
+			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 22
+		},
+		"src/lib/domain/project-services/Services/session-manager-triage.ts": {
+			"lib.domain.project-services.Services.session-manager-triage.setSessionArchived": 9,
+			"lib.domain.project-services.Services.session-manager-triage.setSessionDiffBase": 4,
+			"lib.domain.project-services.Services.session-manager-triage.setSessionJev": 4,
+			"lib.domain.project-services.Services.session-manager-triage.snoozeSession": 11
+		},
+		"src/lib/domain/project-services/Services/session-model-settings.ts": {
+			"lib.domain.project-services.Services.session-model-settings.restoreSessionSettings": 17
+		},
+		"src/lib/domain/project-services/Services/session-overrides-state.ts": {
+			"lib.domain.project-services.Services.session-overrides-state.clearProject": 5
+		},
+		"src/lib/domain/project-services/Services/session-pick.ts": {
+			"lib.domain.project-services.Services.session-pick.backfillSessionPicks": 54
+		},
+		"src/lib/domain/project-services/Services/session-prompt-index.ts": {
+			"lib.domain.project-services.Services.session-prompt-index.subscribeSessionPromptIndex": 11
+		},
+		"src/lib/domain/project-services/Services/session-rewind.ts": {
+			"lib.domain.project-services.Services.session-rewind.commitHeadMove": 14,
+			"lib.domain.project-services.Services.session-rewind.planHeadMove": 32,
+			"lib.domain.project-services.Services.session-rewind.readHeadBranches": 9
+		},
+		"src/lib/domain/project-services/Services/session-setup.ts": {
+			"lib.domain.project-services.Services.session-setup.makeSessionSetup": 32
+		},
+		"src/lib/domain/project-services/Services/session-status-poller.ts": {
+			"lib.domain.project-services.Services.session-status-poller.hasChanged": 8,
+			"lib.domain.project-services.Services.session-status-poller.runReconciliation": 11
+		},
+		"src/lib/domain/project-services/Services/session-title-service.ts": {
+			"lib.domain.project-services.Services.session-title-service.makeSessionTitleServiceLive": 30
+		},
+		"src/lib/domain/project-services/Services/session-workspace-hint.ts": {
+			"lib.domain.project-services.Services.session-workspace-hint.observeTurn": 17
+		},
+		"src/lib/domain/project-services/Services/session-workspace.ts": {
+			"lib.domain.project-services.Services.session-workspace.inspectSessionWorktree": 23,
+			"lib.domain.project-services.Services.session-workspace.recreateSessionWorktrees": 9,
+			"lib.domain.project-services.Services.session-workspace.withSessionWorktreeStatus": 20
+		},
+		"src/lib/domain/project-services/Services/session-worktree-deletion.ts": {
+			"lib.domain.project-services.Services.session-worktree-deletion.cleanupSessionWorktrees": 9,
+			"lib.domain.project-services.Services.session-worktree-deletion.containsPath": 4,
+			"lib.domain.project-services.Services.session-worktree-deletion.prepareSessionWorktreeDeletion": 8,
+			"lib.domain.project-services.Services.session-worktree-deletion.readSessionWorktreeOwnership": 17,
+			"lib.domain.project-services.Services.session-worktree-deletion.scratchFolderDeletion": 8,
+			"lib.domain.project-services.Services.session-worktree-deletion.worktreeUsers": 12
+		},
+		"src/lib/domain/project-services/Services/sse-stream-service.ts": {
+			"lib.domain.project-services.Services.sse-stream-service.makeChannel": 13,
+			"lib.domain.project-services.Services.sse-stream-service.route": 14
+		},
+		"src/lib/domain/project-services/Services/terminal-service.ts": {
+			"lib.domain.project-services.Services.terminal-service.makeLocalPtyServiceLive": 14,
+			"lib.domain.project-services.Services.terminal-service.registerLocalSession": 12
+		},
+		"src/lib/domain/server/Layers/auth-middleware.ts": {
+			"lib.domain.server.Layers.auth-middleware.withAuthGate": 10
+		},
+		"src/lib/domain/server/Layers/http-router-layer.ts": {
+			"lib.domain.server.Layers.http-router-layer.makeDaemonHttpRouterLive": 7,
+			"lib.domain.server.Layers.http-router-layer.makeDaemonProjectsReader": 12,
+			"lib.domain.server.Layers.http-router-layer.makeHttpRouterLayer": 10
+		},
+		"src/lib/domain/server/Layers/ws-routing-layer.ts": {
+			"lib.domain.server.Layers.ws-routing-layer.routeUpgrade": 12,
+			"lib.domain.server.Layers.ws-routing-layer.WebSocketUpgradeError.message": 3
+		},
+		"src/lib/domain/server/Services/push-service.ts": {
+			"lib.domain.server.Services.push-service.PushManagerLive": 5
+		},
+		"src/lib/domain/server/Services/static-file-handler.ts": {
+			"lib.domain.server.Services.static-file-handler.serveFileContent": 11,
+			"lib.domain.server.Services.static-file-handler.serveStaticFile": 9
+		},
+		"src/lib/frontend/actions/click-on-lift.ts": {
+			"lib.frontend.actions.click-on-lift.clickOnLift": 5,
+			"lib.frontend.actions.click-on-lift.guardClicks": 6,
+			"lib.frontend.actions.click-on-lift.isTap": 3,
+			"lib.frontend.actions.click-on-lift.suppressFollowupClick": 5,
+			"lib.frontend.actions.click-on-lift.touchPress": 6
+		},
+		"src/lib/frontend/actions/hold.ts": {
+			"lib.frontend.actions.hold.hold": 51
+		},
+		"src/lib/frontend/actions/use-dismiss.svelte.ts": {
+			"lib.frontend.actions.use-dismiss.svelte.dismiss": 22
+		},
+		"src/lib/frontend/components/chat/activity-style.ts": {
+			"lib.frontend.components.chat.activity-style.segmentAppearance": 14
+		},
+		"src/lib/frontend/components/chat/AssistantHeader.stories.ts": {
+			"lib.frontend.components.chat.AssistantHeader.stories.baselines": 3
+		},
+		"src/lib/frontend/components/chat/MessageList.stories.ts": {
+			"lib.frontend.components.chat.MessageList.stories.liveTranscript": 3
+		},
+		"src/lib/frontend/components/chat/QuestionCard.stories.ts": {
+			"lib.frontend.components.chat.QuestionCard.stories.expectOptionGeometry": 7
+		},
+		"src/lib/frontend/components/chat/SurfacingSummary.stories.ts": {
+			"lib.frontend.components.chat.SurfacingSummary.stories.selectProse": 7
+		},
+		"src/lib/frontend/components/chat/SurfacingSwitches.stories.ts": {
+			"lib.frontend.components.chat.SurfacingSwitches.stories.summaryLog": 3
+		},
+		"src/lib/frontend/components/chat/TurnActivity.stories.ts": {
+			"lib.frontend.components.chat.TurnActivity.stories.compaction": 3,
+			"lib.frontend.components.chat.TurnActivity.stories.openUsage": 3,
+			"lib.frontend.components.chat.TurnActivity.stories.showSkillEvents": 4,
+			"lib.frontend.components.chat.TurnActivity.stories.withSkills": 3
+		},
+		"src/lib/frontend/components/chat/UserMessage.stories.ts": {
+			"lib.frontend.components.chat.UserMessage.stories.baselines": 3
+		},
+		"src/lib/frontend/components/input/composer-reference.svelte.ts": {
+			"lib.frontend.components.input.composer-reference.svelte.insertComposerReference": 3,
+			"lib.frontend.components.input.composer-reference.svelte.removeComposerReference": 3
+		},
+		"src/lib/frontend/components/input/input-utils.ts": {
+			"lib.frontend.components.input.input-utils.attachmentMime": 13,
+			"lib.frontend.components.input.input-utils.dataUrlMime": 3,
+			"lib.frontend.components.input.input-utils.fetchDirectoryListing": 7,
+			"lib.frontend.components.input.input-utils.fetchFileContent": 6,
+			"lib.frontend.components.input.input-utils.prepareFileAttachment": 9,
+			"lib.frontend.components.input.input-utils.resizeImageIfNeeded": 8
+		},
+		"src/lib/frontend/components/input/InputArea.stories.ts": {
+			"lib.frontend.components.input.InputArea.stories.narrowComposer": 17,
+			"lib.frontend.components.input.InputArea.stories.phoneTouchBounds": 6,
+			"lib.frontend.components.input.InputArea.stories.setupComposerStage": 28,
+			"lib.frontend.components.input.InputArea.stories.setupGoal": 25,
+			"lib.frontend.components.input.InputArea.stories.setupWords": 7
+		},
+		"src/lib/frontend/components/input/NewSessionContext.stories.ts": {
+			"lib.frontend.components.input.NewSessionContext.stories.seed": 4
+		},
+		"src/lib/frontend/components/input/PermissionModeSelector.stories.ts": {
+			"lib.frontend.components.input.PermissionModeSelector.stories.assertMode": 5
+		},
+		"src/lib/frontend/components/input/reference-editing.ts": {
+			"lib.frontend.components.input.reference-editing.referenceEditing": 104
+		},
+		"src/lib/frontend/components/layout/ChatLayout.stories.ts": {
+			"lib.frontend.components.layout.ChatLayout.stories.stubProjectFetches": 5
+		},
+		"src/lib/frontend/components/layout/chrome-actions.ts": {
+			"lib.frontend.components.layout.chrome-actions.openSettings": 3,
+			"lib.frontend.components.layout.chrome-actions.terminalAccountId": 4,
+			"lib.frontend.components.layout.chrome-actions.toggleTerminal": 8
+		},
+		"src/lib/frontend/components/layout/SessionBar.stories.ts": {
+			"lib.frontend.components.layout.SessionBar.stories.answerDesktopAutoSettle": 7,
+			"lib.frontend.components.layout.SessionBar.stories.assertGoalDetails": 9,
+			"lib.frontend.components.layout.SessionBar.stories.assertSideThreadRows": 5,
+			"lib.frontend.components.layout.SessionBar.stories.goalSummaryStory": 89,
+			"lib.frontend.components.layout.SessionBar.stories.setupGoal": 6,
+			"lib.frontend.components.layout.SessionBar.stories.setupGoalDetails": 13
+		},
+		"src/lib/frontend/components/layout/Sidebar.stories.ts": {
+			"lib.frontend.components.layout.Sidebar.stories.expectSessionTitle": 10,
+			"lib.frontend.components.layout.Sidebar.stories.fitSidebarToViewport": 3,
+			"lib.frontend.components.layout.Sidebar.stories.seedFinalSidebar": 7
+		},
+		"src/lib/frontend/components/model/InstanceModelPicker.stories.ts": {
+			"lib.frontend.components.model.InstanceModelPicker.stories.bottomRightFrame": 3,
+			"lib.frontend.components.model.InstanceModelPicker.stories.drillModel": 4,
+			"lib.frontend.components.model.InstanceModelPicker.stories.seedClaude": 3
+		},
+		"src/lib/frontend/components/model/model-parameters.ts": {
+			"lib.frontend.components.model.model-parameters.resolveModelParameters": 26
+		},
+		"src/lib/frontend/components/model/model-selection.svelte.ts": {
+			"lib.frontend.components.model.model-selection.svelte.createModelSelectionState": 29,
+			"lib.frontend.components.model.model-selection.svelte.formatCost": 4,
+			"lib.frontend.components.model.model-selection.svelte.modelContextLabel": 8
+		},
+		"src/lib/frontend/components/model/ModelVariant.stories.ts": {
+			"lib.frontend.components.model.ModelVariant.stories.assertMeter": 4
+		},
+		"src/lib/frontend/components/model/title-model-selection-target.svelte.ts": {
+			"lib.frontend.components.model.title-model-selection-target.svelte.createTitleModelSelectionTarget": 52
+		},
+		"src/lib/frontend/components/overlays/account-form.svelte.ts": {
+			"lib.frontend.components.overlays.account-form.svelte.createAccountForm": 71
+		},
+		"src/lib/frontend/components/overlays/NotificationStack.stories.ts": {
+			"lib.frontend.components.overlays.NotificationStack.stories.setupAttention": 5
+		},
+		"src/lib/frontend/components/overlays/QrModal.stories.ts": {
+			"lib.frontend.components.overlays.QrModal.stories.stubHealth": 3
+		},
+		"src/lib/frontend/components/overlays/SettingsPanel.stories.ts": {
+			"lib.frontend.components.overlays.SettingsPanel.stories.codexSignIn": 6,
+			"lib.frontend.components.overlays.SettingsPanel.stories.scrollSettingsIntoView": 4
+		},
+		"src/lib/frontend/components/overlays/SurfacingSettings.stories.ts": {
+			"lib.frontend.components.overlays.SurfacingSettings.stories.categories": 9,
+			"lib.frontend.components.overlays.SurfacingSettings.stories.general": 3
+		},
+		"src/lib/frontend/components/overlays/SurfacingTuning.stories.ts": {
+			"lib.frontend.components.overlays.SurfacingTuning.stories.feedback": 7,
+			"lib.frontend.components.overlays.SurfacingTuning.stories.review": 3,
+			"lib.frontend.components.overlays.SurfacingTuning.stories.showPreview": 3
+		},
+		"src/lib/frontend/components/project/FirstRunProjects.stories.ts": {
+			"lib.frontend.components.project.FirstRunProjects.stories.saveProject": 4
+		},
+		"src/lib/frontend/components/project/folder-issue-text.ts": {
+			"lib.frontend.components.project.folder-issue-text.issueText": 14
+		},
+		"src/lib/frontend/components/project/folder-query.ts": {
+			"lib.frontend.components.project.folder-query.parseFolderQuery": 19
+		},
+		"src/lib/frontend/components/project/ProjectDialog.stories.ts": {
+			"lib.frontend.components.project.ProjectDialog.stories.findFolders": 13
+		},
+		"src/lib/frontend/components/session/background-tasks.svelte.ts": {
+			"lib.frontend.components.session.background-tasks.svelte.askMoved": 4,
+			"lib.frontend.components.session.background-tasks.svelte.canStopTasks": 9,
+			"lib.frontend.components.session.background-tasks.svelte.confirmStuckStop": 9,
+			"lib.frontend.components.session.background-tasks.svelte.deleteAsking": 11,
+			"lib.frontend.components.session.background-tasks.svelte.nestTasks": 8,
+			"lib.frontend.components.session.background-tasks.svelte.stopBackgroundTasks": 11
+		},
+		"src/lib/frontend/components/session/GitIdentity.stories.ts": {
+			"lib.frontend.components.session.GitIdentity.stories.playAgentMove": 4
+		},
+		"src/lib/frontend/components/session/session-commands.ts": {
+			"lib.frontend.components.session.session-commands.archive": 6,
+			"lib.frontend.components.session.session-commands.autoSettle": 8,
+			"lib.frontend.components.session.session-commands.findSessionCommandForKey": 14,
+			"lib.frontend.components.session.session-commands.getSessionCommands": 39,
+			"lib.frontend.components.session.session-commands.remove": 11,
+			"lib.frontend.components.session.session-commands.rename": 3,
+			"lib.frontend.components.session.session-commands.runSessionCommandShortcut": 4,
+			"lib.frontend.components.session.session-commands.settle": 18,
+			"lib.frontend.components.session.session-commands.snooze": 8
+		},
+		"src/lib/frontend/components/session/session-deletion.ts": {
+			"lib.frontend.components.session.session-deletion.confirmSessionDeletion": 9
+		},
+		"src/lib/frontend/components/session/session-list-bulk-actions.ts": {
+			"lib.frontend.components.session.session-list-bulk-actions.runBulkChange": 24,
+			"lib.frontend.components.session.session-list-bulk-actions.runBulkSnooze": 12,
+			"lib.frontend.components.session.session-list-bulk-actions.writeBulkChange": 4
+		},
+		"src/lib/frontend/components/session/SessionContextMenu.stories.ts": {
+			"lib.frontend.components.session.SessionContextMenu.stories.phoneSheet": 20
+		},
+		"src/lib/frontend/components/session/SessionItem.stories.ts": {
+			"lib.frontend.components.session.SessionItem.stories.dragStory": 4
+		},
+		"src/lib/frontend/components/session/SessionList.stories.ts": {
+			"lib.frontend.components.session.SessionList.stories.seedDrafts": 9
+		},
+		"src/lib/frontend/components/terminal/TerminalPanel.stories.ts": {
+			"lib.frontend.components.terminal.TerminalPanel.stories.setTabs": 7
+		},
+		"src/lib/frontend/components/ui/actions/use-background-inert.svelte.ts": {
+			"lib.frontend.components.ui.actions.use-background-inert.svelte.backgroundInert": 10,
+			"lib.frontend.components.ui.actions.use-background-inert.svelte.syncBackground": 19
+		},
+		"src/lib/frontend/components/ui/button-recipes.ts": {
+			"lib.frontend.components.ui.button-recipes.buttonClasses": 19
+		},
+		"src/lib/frontend/components/ui/HoldMenu.stories.ts": {
+			"lib.frontend.components.ui.HoldMenu.stories.pointer": 3
+		},
+		"src/lib/frontend/components/ui/TwoRowComposerLayout.stories.ts": {
+			"lib.frontend.components.ui.TwoRowComposerLayout.stories.assertFullWidth": 7
+		},
+		"src/lib/frontend/stores/alerts.ts": {
+			"lib.frontend.stores.alerts.applyAlert": 19,
+			"lib.frontend.stores.alerts.followAlerts": 4
+		},
+		"src/lib/frontend/stores/approvals.ts": {
+			"lib.frontend.stores.approvals.followApprovals": 3
+		},
+		"src/lib/frontend/stores/chat.svelte.ts": {
+			"lib.frontend.stores.chat.svelte.addSystemMessage": 7,
+			"lib.frontend.stores.chat.svelte.advanceTurnIfNewMessage": 8,
+			"lib.frontend.stores.chat.svelte.applyTerminalTurn": 14,
+			"lib.frontend.stores.chat.svelte.currentContextLimit": 8,
+			"lib.frontend.stores.chat.svelte.findMessage": 4,
+			"lib.frontend.stores.chat.svelte.flushAndFinalizeAssistant": 8,
+			"lib.frontend.stores.chat.svelte.followSessionTurn": 19,
+			"lib.frontend.stores.chat.svelte.restoreContextFromMessages": 21,
+			"lib.frontend.stores.chat.svelte.updateContextFromTokens": 13
+		},
+		"src/lib/frontend/stores/claude-accounts.svelte.ts": {
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.availabilityOf": 8,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.beginSwitch": 12,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.confirm": 3,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.readingOf": 6,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.sendOptions": 10,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.shouldAccountSpin": 6,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.suggestedAccount": 9,
+			"lib.frontend.stores.claude-accounts.svelte.ClaudeAccounts.switchTargets": 3
+		},
+		"src/lib/frontend/stores/claude-settings.svelte.ts": {
+			"lib.frontend.stores.claude-settings.svelte.describeClaudeSettingProvenance": 23,
+			"lib.frontend.stores.claude-settings.svelte.getClaudeSettingValue": 7
+		},
+		"src/lib/frontend/stores/codex-auth.svelte.ts": {
+			"lib.frontend.stores.codex-auth.svelte.CodexAuth.change": 8,
+			"lib.frontend.stores.codex-auth.svelte.CodexAuth.refresh": 6
+		},
+		"src/lib/frontend/stores/composer-draft/runner.svelte.ts": {
+			"lib.frontend.stores.composer-draft.runner.svelte.createComposerDraft": 112
+		},
+		"src/lib/frontend/stores/composer-draft/state.ts": {
+			"lib.frontend.stores.composer-draft.state.clear": 7,
+			"lib.frontend.stores.composer-draft.state.step": 245
+		},
+		"src/lib/frontend/stores/composer-preferences.svelte.ts": {
+			"lib.frontend.stores.composer-preferences.svelte.readPreferences": 14
+		},
+		"src/lib/frontend/stores/composer-settings.svelte.ts": {
+			"lib.frontend.stores.composer-settings.svelte.approvalOptions": 9
+		},
+		"src/lib/frontend/stores/cursor-auth.svelte.ts": {
+			"lib.frontend.stores.cursor-auth.svelte.changeCursorAuth": 9,
+			"lib.frontend.stores.cursor-auth.svelte.openCursorLogin": 4,
+			"lib.frontend.stores.cursor-auth.svelte.refreshCursorAuth": 7
+		},
+		"src/lib/frontend/stores/discovery.svelte.ts": {
+			"lib.frontend.stores.discovery.svelte.accountRefForSelection": 9,
+			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 42,
+			"lib.frontend.stores.discovery.svelte.buildAgentTooltip": 3,
+			"lib.frontend.stores.discovery.svelte.catalogScope": 13,
+			"lib.frontend.stores.discovery.svelte.chooseAgent": 4,
+			"lib.frontend.stores.discovery.svelte.chooseContextWindow": 5,
+			"lib.frontend.stores.discovery.svelte.chooseModel": 17,
+			"lib.frontend.stores.discovery.svelte.chooseSessionPick": 8,
+			"lib.frontend.stores.discovery.svelte.fillDraftDefault": 11,
+			"lib.frontend.stores.discovery.svelte.followSessionModelSettings": 17,
+			"lib.frontend.stores.discovery.svelte.followSessionPickChange": 9,
+			"lib.frontend.stores.discovery.svelte.getAvailableInstances": 14,
+			"lib.frontend.stores.discovery.svelte.getProviderGroupsForInstance": 10,
+			"lib.frontend.stores.discovery.svelte.handleModelList": 15,
+			"lib.frontend.stores.discovery.svelte.loadModelCatalog": 5,
+			"lib.frontend.stores.discovery.svelte.providersFromGetModelsResponse": 14,
+			"lib.frontend.stores.discovery.svelte.selectInstance": 17,
+			"lib.frontend.stores.discovery.svelte.setDraftModel": 23,
+			"lib.frontend.stores.discovery.svelte.viewDraftModels": 25,
+			"lib.frontend.stores.discovery.svelte.watchCatalogs": 20
+		},
+		"src/lib/frontend/stores/feature-flags.svelte.ts": {
+			"lib.frontend.stores.feature-flags.svelte.initFeatureFlags": 3
+		},
+		"src/lib/frontend/stores/file-tree.svelte.ts": {
+			"lib.frontend.stores.file-tree.svelte.filterFiles": 14
+		},
+		"src/lib/frontend/stores/goal.svelte.ts": {
+			"lib.frontend.stores.goal.svelte.dismissGoalMet": 3,
+			"lib.frontend.stores.goal.svelte.goalView": 27,
+			"lib.frontend.stores.goal.svelte.handleGoalChanged": 4,
+			"lib.frontend.stores.goal.svelte.isGoalMetDismissed": 3,
+			"lib.frontend.stores.goal.svelte.metDismissalKey": 3
+		},
+		"src/lib/frontend/stores/handoff-review.svelte.ts": {
+			"lib.frontend.stores.handoff-review.svelte.followSessionResumes": 12
+		},
+		"src/lib/frontend/stores/head-moves.svelte.ts": {
+			"lib.frontend.stores.head-moves.svelte.moveHead": 8,
+			"lib.frontend.stores.head-moves.svelte.planFiles": 13
+		},
+		"src/lib/frontend/stores/input-draft.ts": {
+			"lib.frontend.stores.input-draft.refreshInputDraftAttachments": 3,
+			"lib.frontend.stores.input-draft.viewInputDraft": 12
+		},
+		"src/lib/frontend/stores/instance.svelte.ts": {
+			"lib.frontend.stores.instance.svelte.applyInstanceListResponse": 28,
+			"lib.frontend.stores.instance.svelte.beginProxyDetection": 3
+		},
+		"src/lib/frontend/stores/message-move.svelte.ts": {
+			"lib.frontend.stores.message-move.svelte.answerFilesQuestion": 13,
+			"lib.frontend.stores.message-move.svelte.go": 8,
+			"lib.frontend.stores.message-move.svelte.land": 3,
+			"lib.frontend.stores.message-move.svelte.sendMessageMove": 5,
+			"lib.frontend.stores.message-move.svelte.settle": 4
+		},
+		"src/lib/frontend/stores/message-surfacing.svelte.ts": {
+			"lib.frontend.stores.message-surfacing.svelte.loadMessageSurfacing": 6,
+			"lib.frontend.stores.message-surfacing.svelte.overrides": 11,
+			"lib.frontend.stores.message-surfacing.svelte.validLevel": 4
+		},
+		"src/lib/frontend/stores/permissions.svelte.ts": {
+			"lib.frontend.stores.permissions.svelte.toPermission": 8,
+			"lib.frontend.stores.permissions.svelte.toQuestion": 8
+		},
+		"src/lib/frontend/stores/project-settings.ts": {
+			"lib.frontend.stores.project-settings.applyProjectSetting": 14,
+			"lib.frontend.stores.project-settings.viewProjectSettings": 10
+		},
+		"src/lib/frontend/stores/project-state.svelte.ts": {
+			"lib.frontend.stores.project-state.svelte.getDraftProject": 11
+		},
+		"src/lib/frontend/stores/project-tree.svelte.ts": {
+			"lib.frontend.stores.project-tree.svelte.buildProjectTree": 15,
+			"lib.frontend.stores.project-tree.svelte.setProjectOrder": 3,
+			"lib.frontend.stores.project-tree.svelte.sortProjects": 11
+		},
+		"src/lib/frontend/stores/project.svelte.ts": {
+			"lib.frontend.stores.project.svelte.confirmRemoveProjects": 10,
+			"lib.frontend.stores.project.svelte.followDaemonLists": 11,
+			"lib.frontend.stores.project.svelte.refreshUsageOnFocus": 6,
+			"lib.frontend.stores.project.svelte.toProjectInfoList": 10
+		},
+		"src/lib/frontend/stores/reveal.svelte.ts": {
+			"lib.frontend.stores.reveal.svelte.reveal": 55
+		},
+		"src/lib/frontend/stores/router.svelte.ts": {
+			"lib.frontend.stores.router.svelte.getCurrentRoute": 11,
+			"lib.frontend.stores.router.svelte.normalizeRoute": 16
+		},
+		"src/lib/frontend/stores/saved-shell.ts": {
+			"lib.frontend.stores.saved-shell.openSavedShell": 3,
+			"lib.frontend.stores.saved-shell.saveShell": 3
+		},
+		"src/lib/frontend/stores/saved-transcripts.ts": {
+			"lib.frontend.stores.saved-transcripts.readSavedTranscript": 6,
+			"lib.frontend.stores.saved-transcripts.saveTranscript": 7
+		},
+		"src/lib/frontend/stores/scroll-controller.svelte.ts": {
+			"lib.frontend.stores.scroll-controller.svelte.anchorTop": 3,
+			"lib.frontend.stores.scroll-controller.svelte.createScrollController": 77,
+			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
+		},
+		"src/lib/frontend/stores/selection.svelte.ts": {
+			"lib.frontend.stores.selection.svelte.watchSelection": 72
+		},
+		"src/lib/frontend/stores/server-status.svelte.ts": {
+			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10,
+			"lib.frontend.stores.server-status.svelte.loadServerStatus": 3,
+			"lib.frontend.stores.server-status.svelte.refreshServerStatus": 4
+		},
+		"src/lib/frontend/stores/session-family-feed.ts": {
+			"lib.frontend.stores.session-family-feed.viewFamily": 19
+		},
+		"src/lib/frontend/stores/session-list.svelte.ts": {
+			"lib.frontend.stores.session-list.svelte.followSessionList": 19
+		},
+		"src/lib/frontend/stores/session-scope.ts": {
+			"lib.frontend.stores.session-scope.getSessionScopeLabel": 4
+		},
+		"src/lib/frontend/stores/session-skills.svelte.ts": {
+			"lib.frontend.stores.session-skills.svelte.loadSessionSkills": 13,
+			"lib.frontend.stores.session-skills.svelte.sessionSkillRows": 3
+		},
+		"src/lib/frontend/stores/session-view.svelte.ts": {
+			"lib.frontend.stores.session-view.svelte.noteSessionChanged": 13
+		},
+		"src/lib/frontend/stores/session.svelte.ts": {
+			"lib.frontend.stores.session.svelte.applyFamilyChange": 31,
+			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
+			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
+			"lib.frontend.stores.session.svelte.runSearchPage": 11,
+			"lib.frontend.stores.session.svelte.setSearchIncludeArchived": 4,
+			"lib.frontend.stores.session.svelte.settleReadMarks": 5,
+			"lib.frontend.stores.session.svelte.withReadMark": 7
+		},
+		"src/lib/frontend/stores/surfacing-feedback.svelte.ts": {
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.begin": 17,
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.cancel": 4,
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.reasons": 8,
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.retype": 4,
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.save": 18,
+			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.submit": 4
+		},
+		"src/lib/frontend/stores/terminal.svelte.ts": {
+			"lib.frontend.stores.terminal.svelte.viewPtys": 9,
+			"lib.frontend.stores.terminal.svelte.writeOutput": 16
+		},
+		"src/lib/frontend/stores/todo.svelte.ts": {
+			"lib.frontend.stores.todo.svelte.viewTodos": 14
+		},
+		"src/lib/frontend/stores/tool-details.ts": {
+			"lib.frontend.stores.tool-details.makeToolDetails": 32,
+			"lib.frontend.stores.tool-details.shownCut": 13
+		},
+		"src/lib/frontend/stores/transcript.svelte.ts": {
+			"lib.frontend.stores.transcript.svelte.applyTranscriptEnvelope": 35,
+			"lib.frontend.stores.transcript.svelte.deriveTranscriptMessages": 25,
+			"lib.frontend.stores.transcript.svelte.mergeSticky": 21,
+			"lib.frontend.stores.transcript.svelte.reconcileInputs": 12,
+			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
+			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
+			"lib.frontend.stores.transcript.svelte.transcriptView": 233,
+			"lib.frontend.stores.transcript.svelte.withRow": 18
+		},
+		"src/lib/frontend/stores/turn-panel.svelte.ts": {
+			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 80,
+			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 14,
+			"lib.frontend.stores.turn-panel.svelte.revealTurnTarget": 7
+		},
+		"src/lib/frontend/stores/turn-recap.svelte.ts": {
+			"lib.frontend.stores.turn-recap.svelte.TurnRecapState.connect": 16,
+			"lib.frontend.stores.turn-recap.svelte.TurnRecapState.generate": 10
+		},
+		"src/lib/frontend/stores/turn.svelte.ts": {
+			"lib.frontend.stores.turn.svelte.predictsHandoff": 16,
+			"lib.frontend.stores.turn.svelte.send": 49,
+			"lib.frontend.stores.turn.svelte.stop": 27,
+			"lib.frontend.stores.turn.svelte.turn": 23
+		},
+		"src/lib/frontend/stores/ui.svelte.ts": {
+			"lib.frontend.stores.ui.svelte.showToast": 11
+		},
+		"src/lib/frontend/stores/usage.svelte.ts": {
+			"lib.frontend.stores.usage.svelte.orderedSettingsUsageAccounts": 5,
+			"lib.frontend.stores.usage.svelte.orderedUsageAccounts": 6,
+			"lib.frontend.stores.usage.svelte.usageAlert": 7
+		},
+		"src/lib/frontend/stores/version.svelte.ts": {
+			"lib.frontend.stores.version.svelte.fetchCurrentVersion": 4
+		},
+		"src/lib/frontend/stores/workspace-checkout.svelte.ts": {
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.dismiss": 8,
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.move": 5,
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.openBranchRename": 6,
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.openWorktrees": 6,
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.recover": 7,
+			"lib.frontend.stores.workspace-checkout.svelte.WorkspaceCheckout.renameBranch": 6
+		},
+		"src/lib/frontend/stores/ws-debug.svelte.ts": {
+			"lib.frontend.stores.ws-debug.svelte.wsDebugLogMessage": 10
+		},
+		"src/lib/frontend/stores/ws-notifications.ts": {
+			"lib.frontend.stores.ws-notifications.showBrowserNotification": 3,
+			"lib.frontend.stores.ws-notifications.triggerNotifications": 27
+		},
+		"src/lib/frontend/stories/avatar.ts": {
+			"lib.frontend.stories.avatar.prepareAvatarStory": 6
+		},
+		"src/lib/frontend/stories/frames.ts": {
+			"lib.frontend.stories.frames.menuOpensUpwardFrame": 7
+		},
+		"src/lib/frontend/stories/glyph-alignment.ts": {
+			"lib.frontend.stories.glyph-alignment.expectSessionGlyphAlignment": 15
+		},
+		"src/lib/frontend/stories/sockets.ts": {
+			"lib.frontend.stories.sockets.OpenSocket.constructor": 3,
+			"lib.frontend.stories.sockets.OpenSocket.emit": 3,
+			"lib.frontend.stories.sockets.OpenSocket.send": 24
+		},
+		"src/lib/frontend/stories/touch-target.ts": {
+			"lib.frontend.stories.touch-target.inspectTouchTarget": 29
+		},
+		"src/lib/frontend/stories/turn-controls.ts": {
+			"lib.frontend.stories.turn-controls.expandTurn": 4,
+			"lib.frontend.stories.turn-controls.expectTurnStop": 3,
+			"lib.frontend.stories.turn-controls.showTurnStop": 3,
+			"lib.frontend.stories.turn-controls.tabName": 3
+		},
+		"src/lib/frontend/stories/turn-fixtures.ts": {
+			"lib.frontend.stories.turn-fixtures.tool": 8
+		},
+		"src/lib/frontend/stories/turn-setup.ts": {
+			"lib.frontend.stories.turn-setup.setupTurnStory": 12
+		},
+		"src/lib/frontend/sw.ts": {
+			"lib.frontend.sw.deliverPush": 17,
+			"lib.frontend.sw.dingInFocusedTab": 14
+		},
+		"src/lib/frontend/transport/connection-status.svelte.ts": {
+			"lib.frontend.transport.connection-status.svelte.fetchProjectStatus": 9,
+			"lib.frontend.transport.connection-status.svelte.reconnectIfStale": 3
+		},
+		"src/lib/frontend/transport/resume.ts": {
+			"lib.frontend.transport.resume.advance": 13,
+			"lib.frontend.transport.resume.holdRow": 10,
+			"lib.frontend.transport.resume.payloadOf": 11,
+			"lib.frontend.transport.resume.record": 26,
+			"lib.frontend.transport.resume.resumeStream": 25
+		},
+		"src/lib/frontend/transport/rpc-errors.ts": {
+			"lib.frontend.transport.rpc-errors.isPromptSettled": 3
+		},
+		"src/lib/frontend/transport/session-detail-wire.ts": {
+			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
+		},
+		"src/lib/frontend/transport/session-subscription.svelte.ts": {
+			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 18
+		},
+		"src/lib/frontend/transport/shared-client.ts": {
+			"lib.frontend.transport.shared-client.connectWebSocket": 15,
+			"lib.frontend.transport.shared-client.logRpcFrames": 18,
+			"lib.frontend.transport.shared-client.makeSubscriptions": 19
+		},
+		"src/lib/frontend/transport/subscription-state.ts": {
+			"lib.frontend.transport.subscription-state.reduce": 13
+		},
+		"src/lib/frontend/transport/supervise.ts": {
+			"lib.frontend.transport.supervise.supervise": 11
+		},
+		"src/lib/frontend/utils/account-actions.svelte.ts": {
+			"lib.frontend.utils.account-actions.svelte.createAccountActions": 4
+		},
+		"src/lib/frontend/utils/account-color.ts": {
+			"lib.frontend.utils.account-color.accountColorClass": 5
+		},
+		"src/lib/frontend/utils/account-switch.ts": {
+			"lib.frontend.utils.account-switch.showAccountSwitchRefusal": 3
+		},
+		"src/lib/frontend/utils/attention.ts": {
+			"lib.frontend.utils.attention.decide": 9,
+			"lib.frontend.utils.attention.flushPendingSeen": 5,
+			"lib.frontend.utils.attention.markSessionSeenRpc": 3,
+			"lib.frontend.utils.attention.observeOpenSession": 13,
+			"lib.frontend.utils.attention.trackSeen": 15,
+			"lib.frontend.utils.attention.turnEndInView": 7
+		},
+		"src/lib/frontend/utils/auto-settle.ts": {
+			"lib.frontend.utils.auto-settle.describeAutoSettle": 12
+		},
+		"src/lib/frontend/utils/avatar-face.ts": {
+			"lib.frontend.utils.avatar-face.face": 12
+		},
+		"src/lib/frontend/utils/build-id.ts": {
+			"lib.frontend.utils.build-id.refreshAppShell": 9
+		},
+		"src/lib/frontend/utils/category-tuning.ts": {
+			"lib.frontend.utils.category-tuning.changedAgreement": 8,
+			"lib.frontend.utils.category-tuning.hunkDiff": 10,
+			"lib.frontend.utils.category-tuning.movedMessages": 5
+		},
+		"src/lib/frontend/utils/clipboard.ts": {
+			"lib.frontend.utils.clipboard.copyToClipboard": 5
+		},
+		"src/lib/frontend/utils/continuation.ts": {
+			"lib.frontend.utils.continuation.handoffMessagesLine": 10,
+			"lib.frontend.utils.continuation.limitWindowName": 4,
+			"lib.frontend.utils.continuation.planUsageWindows": 4,
+			"lib.frontend.utils.continuation.quotaReading": 9,
+			"lib.frontend.utils.continuation.usageDisplay": 31,
+			"lib.frontend.utils.continuation.usageForecastCopy": 14,
+			"lib.frontend.utils.continuation.usageForecastDuration": 5,
+			"lib.frontend.utils.continuation.usageForecastLevel": 4,
+			"lib.frontend.utils.continuation.usageForecastWindow": 13,
+			"lib.frontend.utils.continuation.usageOtherForecast": 8,
+			"lib.frontend.utils.continuation.usagePaceLine": 12,
+			"lib.frontend.utils.continuation.usageWarning": 16
+		},
+		"src/lib/frontend/utils/diagram-loader.ts": {
+			"lib.frontend.utils.diagram-loader.resetIfZoomed": 3
+		},
+		"src/lib/frontend/utils/fork-split.ts": {
+			"lib.frontend.utils.fork-split.splitAtForkPoint": 34
+		},
+		"src/lib/frontend/utils/history-logic.ts": {
+			"lib.frontend.utils.history-logic.convertAssistantParts": 124,
+			"lib.frontend.utils.history-logic.historyToChatMessages": 67
+		},
+		"src/lib/frontend/utils/launch-rail.ts": {
+			"lib.frontend.utils.launch-rail.firstOutput": 5,
+			"lib.frontend.utils.launch-rail.launchRail": 38
+		},
+		"src/lib/frontend/utils/links.ts": {
+			"lib.frontend.utils.links.localLinkTarget": 6
+		},
+		"src/lib/frontend/utils/page-frame.ts": {
+			"lib.frontend.utils.page-frame.actOnReaderMessage": 13
+		},
+		"src/lib/frontend/utils/review-excerpt.ts": {
+			"lib.frontend.utils.review-excerpt.patchRows": 7,
+			"lib.frontend.utils.review-excerpt.reviewExcerpt": 5
+		},
+		"src/lib/frontend/utils/session-prewarm.ts": {
+			"lib.frontend.utils.session-prewarm.requestDraftPreWarm": 8
+		},
+		"src/lib/frontend/utils/session-read.ts": {
+			"lib.frontend.utils.session-read.backToSessions": 3,
+			"lib.frontend.utils.session-read.toggleSessionRead": 14
+		},
+		"src/lib/frontend/utils/setup-utils.ts": {
+			"lib.frontend.utils.setup-utils.buildStepList": 17,
+			"lib.frontend.utils.setup-utils.detectPlatform": 9,
+			"lib.frontend.utils.setup-utils.detectPushSubscription": 8
+		},
+		"src/lib/frontend/utils/shell-tokens.ts": {
+			"lib.frontend.utils.shell-tokens.shellTokens": 22
+		},
+		"src/lib/frontend/utils/subagent-tools.ts": {
+			"lib.frontend.utils.subagent-tools.subagentSessionId": 17
+		},
+		"src/lib/frontend/utils/surface-turn.ts": {
+			"lib.frontend.utils.surface-turn.surfacePinRows": 33,
+			"lib.frontend.utils.surface-turn.surfaceTurn": 86
+		},
+		"src/lib/frontend/utils/table-scroll.ts": {
+			"lib.frontend.utils.table-scroll.initTableScrollShadows": 9
+		},
+		"src/lib/frontend/utils/terminal-keys.svelte.ts": {
+			"lib.frontend.utils.terminal-keys.svelte.charKey": 6,
+			"lib.frontend.utils.terminal-keys.svelte.createTerminalKeys": 54,
+			"lib.frontend.utils.terminal-keys.svelte.encode": 9,
+			"lib.frontend.utils.terminal-keys.svelte.param": 4
+		},
+		"src/lib/frontend/utils/tool-message-factory.ts": {
+			"lib.frontend.utils.tool-message-factory.createToolMessage": 12
+		},
+		"src/lib/frontend/utils/tool-summarizers/write.ts": {
+			"lib.frontend.utils.tool-summarizers.write.stripRepoRoot": 4
+		},
+		"src/lib/frontend/utils/turn-stops.ts": {
+			"lib.frontend.utils.turn-stops.cardLevelFor": 13,
+			"lib.frontend.utils.turn-stops.pendingMessage": 6
+		},
+		"src/lib/frontend/utils/turn-tasks.ts": {
+			"lib.frontend.utils.turn-tasks.launchedTask": 51
+		},
+		"src/lib/frontend/utils/turns.ts": {
+			"lib.frontend.utils.turns.currentStepLabel": 7,
+			"lib.frontend.utils.turns.economics": 30,
+			"lib.frontend.utils.turns.forkMessageIdAtReply": 12,
+			"lib.frontend.utils.turns.isPaused": 6,
+			"lib.frontend.utils.turns.latestStamp": 11,
+			"lib.frontend.utils.turns.segmentEnd": 15,
+			"lib.frontend.utils.turns.segmentTurns": 27,
+			"lib.frontend.utils.turns.stepDurations": 11,
+			"lib.frontend.utils.turns.stripLayout": 11,
+			"lib.frontend.utils.turns.thinkingVerb": 3,
+			"lib.frontend.utils.turns.toolPreviewId": 4,
+			"lib.frontend.utils.turns.toolSubject": 17,
+			"lib.frontend.utils.turns.turnLog": 15,
+			"lib.frontend.utils.turns.turnStats": 21,
+			"lib.frontend.utils.turns.workingTime": 30
+		},
+		"src/lib/git/repository-identity.ts": {
+			"lib.git.repository-identity.normalizeRepositoryRemote": 16,
+			"lib.git.repository-identity.readRepositoryIdentity": 14
+		},
+		"src/lib/git/worktrees.ts": {
+			"lib.git.worktrees.listProjectWorktrees": 9
+		},
+		"src/lib/handlers/background-tasks.ts": {
+			"lib.handlers.background-tasks.confirmEscalation": 5,
+			"lib.handlers.background-tasks.dismissEscalation": 3,
+			"lib.handlers.background-tasks.stopTasks": 9
+		},
+		"src/lib/handlers/claude-settings.ts": {
+			"lib.handlers.claude-settings.resolveClaudeSettingsForInstance": 13
+		},
+		"src/lib/handlers/context-window.ts": {
+			"lib.handlers.context-window.switchContextWindowForSession": 16
+		},
+		"src/lib/handlers/files.ts": {
+			"lib.handlers.files.getFileTreeEntries": 17
+		},
+		"src/lib/handlers/input-drafts.ts": {
+			"lib.handlers.input-drafts.syncInputDraft": 5
+		},
+		"src/lib/handlers/model.ts": {
+			"lib.handlers.model.applyLiveSessionSettings": 12,
+			"lib.handlers.model.getModelsResponse": 134,
+			"lib.handlers.model.groupGeoRoutingModels": 16,
+			"lib.handlers.model.setTitleGenerationGlobally": 9,
+			"lib.handlers.model.switchModelForSession": 14,
+			"lib.handlers.model.switchVariantForSession": 19
+		},
+		"src/lib/handlers/permissions.ts": {
+			"lib.handlers.permissions.expirePrompt": 4,
+			"lib.handlers.permissions.handleAskUserResponse": 87,
+			"lib.handlers.permissions.handlePermissionResponse": 81,
+			"lib.handlers.permissions.handleQuestionReject": 70,
+			"lib.handlers.permissions.persistPermissionRule": 13,
+			"lib.handlers.permissions.readPromptReference": 18,
+			"lib.handlers.permissions.recordPermissionTimedOut": 3,
+			"lib.handlers.permissions.resolveAsyncQuestion": 16,
+			"lib.handlers.permissions.resolveOpenCodePromptTarget": 20
+		},
+		"src/lib/handlers/prompt.ts": {
+			"lib.handlers.prompt.handleMessage": 6,
+			"lib.handlers.prompt.sendMessageToSession": 24
+		},
+		"src/lib/handlers/reload.ts": {
+			"lib.handlers.reload.reloadProviderSessionForClient": 10
+		},
+		"src/lib/handlers/session-draft-prewarm.ts": {
+			"lib.handlers.session-draft-prewarm.preWarmDraft": 7,
+			"lib.handlers.session-draft-prewarm.resolveDraftLaunchInput": 3
+		},
+		"src/lib/handlers/session-prewarm.ts": {
+			"lib.handlers.session-prewarm.preWarmSession": 34
+		},
+		"src/lib/handlers/session.ts": {
+			"lib.handlers.session.createSessionForClient": 20,
+			"lib.handlers.session.deleteSessionForClient": 17,
+			"lib.handlers.session.forkSessionForClient": 21,
+			"lib.handlers.session.setSessionArchivedForClient": 4,
+			"lib.handlers.session.setSessionAutoSettleForClient": 3,
+			"lib.handlers.session.setSessionDiffBaseForClient": 4,
+			"lib.handlers.session.setSessionJevForClient": 4
+		},
+		"src/lib/handlers/settings.ts": {
+			"lib.handlers.settings.listSessionCatalog": 16
+		},
+		"src/lib/instance/managed-opencode-process.ts": {
+			"lib.instance.managed-opencode-process.availableOpenCodePort": 7,
+			"lib.instance.managed-opencode-process.canReuseManagedOpenCode": 16,
+			"lib.instance.managed-opencode-process.commitManagedOpenCodeSpawn": 8,
+			"lib.instance.managed-opencode-process.controlRequest": 6,
+			"lib.instance.managed-opencode-process.inspectManagedOpenCodeProcess": 5,
+			"lib.instance.managed-opencode-process.isProcessAlive": 5,
+			"lib.instance.managed-opencode-process.probeOpenCodeHealth": 7,
+			"lib.instance.managed-opencode-process.spawnManagedOpenCode": 10,
+			"lib.instance.managed-opencode-process.startupExitError": 5,
+			"lib.instance.managed-opencode-process.stopManagedOpenCode": 11,
+			"lib.instance.managed-opencode-process.waitForOpenCodeHealth": 10
+		},
+		"src/lib/instance/managed-opencode-supervisor.ts": {
+			"lib.instance.managed-opencode-supervisor.listenerPid": 23
+		},
+		"src/lib/instance/opencode-api.ts": {
+			"lib.instance.opencode-api.FindNamespace.files": 5,
+			"lib.instance.opencode-api.OpenCodeAPI.conduitSession": 4,
+			"lib.instance.opencode-api.OpenCodeAPI.sdk": 22,
+			"lib.instance.opencode-api.SessionNamespace.command": 8,
+			"lib.instance.opencode-api.SessionNamespace.copy": 15,
+			"lib.instance.opencode-api.SessionNamespace.create": 10,
+			"lib.instance.opencode-api.SessionNamespace.fork": 4,
+			"lib.instance.opencode-api.SessionNamespace.holdAt": 22,
+			"lib.instance.opencode-api.SessionNamespace.prompt": 9
+		},
+		"src/lib/instance/sdk-factory.ts": {
+			"lib.instance.sdk-factory.createSdkClient": 26,
+			"lib.instance.sdk-factory.rebase": 3
+		},
+		"src/lib/notification-content.ts": {
+			"lib.notification-content.notificationContent": 12
+		},
+		"src/lib/page-browser/zip-guard.ts": {
+			"lib.page-browser.zip-guard.readEntries": 40
+		},
+		"src/lib/page-tool/drawing-check.ts": {
+			"lib.page-tool.drawing-check.checkDrawing": 40
+		},
+		"src/lib/page-tool/layout-check.ts": {
+			"lib.page-tool.layout-check.checkLayoutAndLegibility": 101
+		},
+		"src/lib/page-tool/page-tool-calls.ts": {
+			"lib.page-tool.page-tool-calls.browserTrouble": 6,
+			"lib.page-tool.page-tool-calls.makePageToolCalls": 8
+		},
+		"src/lib/page-tool/prepare-page.ts": {
+			"lib.page-tool.prepare-page.afterDoctype": 13,
+			"lib.page-tool.prepare-page.clip": 4,
+			"lib.page-tool.prepare-page.hasSvgRoot": 6,
+			"lib.page-tool.prepare-page.imageMime": 7,
+			"lib.page-tool.prepare-page.isWithin": 3,
+			"lib.page-tool.prepare-page.layoutFindings": 12,
+			"lib.page-tool.prepare-page.localPath": 7,
+			"lib.page-tool.prepare-page.prepare": 60,
+			"lib.page-tool.prepare-page.srcsetCandidates": 13
+		},
+		"src/lib/page-tool/preview-page.ts": {
+			"lib.page-tool.preview-page.collector": 4,
+			"lib.page-tool.preview-page.fitted": 6,
+			"lib.page-tool.preview-page.previewJob": 22,
+			"lib.page-tool.preview-page.previewReport": 13
+		},
+		"src/lib/page/wrap-page.ts": {
+			"lib.page.wrap-page.blankNonMarkup": 7,
+			"lib.page.wrap-page.declarations": 3,
+			"lib.page.wrap-page.sharedHead": 3,
+			"lib.page.wrap-page.wrapPage": 7
+		},
+		"src/lib/persistence/contention-metrics.ts": {
+			"lib.persistence.contention-metrics.isSqliteBusy": 12,
+			"lib.persistence.contention-metrics.makeContentionMetrics": 12
+		},
+		"src/lib/persistence/effect/claude-event-persist-effect.ts": {
+			"lib.persistence.effect.claude-event-persist-effect.ensureClaudeSubagentSession": 23,
+			"lib.persistence.effect.claude-event-persist-effect.persistEvents": 17,
+			"lib.persistence.effect.claude-event-persist-effect.persistUserMessage": 53
+		},
+		"src/lib/persistence/effect/commit-and-signal.ts": {
+			"lib.persistence.effect.commit-and-signal.write": 52
+		},
+		"src/lib/persistence/effect/event-store-effect.ts": {
+			"lib.persistence.effect.event-store-effect.appendBatch": 22,
+			"lib.persistence.effect.event-store-effect.appendInCurrentTransaction": 10,
+			"lib.persistence.effect.event-store-effect.resolveSessionProject": 10
+		},
+		"src/lib/persistence/effect/head-realignment.ts": {
+			"lib.persistence.effect.head-realignment.readOpenCodeHolders": 7,
+			"lib.persistence.effect.head-realignment.readOwedRealignment": 18,
+			"lib.persistence.effect.head-realignment.readResumePlan": 33
+		},
+		"src/lib/persistence/effect/input-requeue-effect.ts": {
+			"lib.persistence.effect.input-requeue-effect.requeueFailedSteers": 23
+		},
+		"src/lib/persistence/effect/migrations.ts": {
+			"lib.persistence.effect.migrations.makeEffectMigrationLoader": 11,
+			"lib.persistence.effect.migrations.makeEffectSqlMigrator": 10
+		},
+		"src/lib/persistence/effect/projection-runner-effect.ts": {
+			"lib.persistence.effect.projection-runner-effect.makeProjectionRunnerEffect": 47
+		},
+		"src/lib/persistence/effect/projectors-effect.ts": {
+			"lib.persistence.effect.projectors-effect.runTerminalStatus": 11,
+			"lib.persistence.effect.projectors-effect.settleRunCommands": 13
+		},
+		"src/lib/persistence/effect/provider-state-effect.ts": {
+			"lib.persistence.effect.provider-state-effect.getState": 3,
+			"lib.persistence.effect.provider-state-effect.nativeThread": 12,
+			"lib.persistence.effect.provider-state-effect.saveUpdates": 11
+		},
+		"src/lib/persistence/effect/read-query-effect.ts": {
+			"lib.persistence.effect.read-query-effect.getGoalDetails": 21,
+			"lib.persistence.effect.read-query-effect.getSessionStatus": 3,
+			"lib.persistence.effect.read-query-effect.groupMessagesWithPartsAndTurnModels": 15,
+			"lib.persistence.effect.read-query-effect.listSessionGitRefreshTargets": 3,
+			"lib.persistence.effect.read-query-effect.listSessionInfos": 13,
+			"lib.persistence.effect.read-query-effect.readPendingInputs": 6,
+			"lib.persistence.effect.read-query-effect.readSessionList": 66,
+			"lib.persistence.effect.read-query-effect.readSessionTodos": 14,
+			"lib.persistence.effect.read-query-effect.readSessionTranscript": 23,
+			"lib.persistence.effect.read-query-effect.readSessionTranscriptPage": 56,
+			"lib.persistence.effect.read-query-effect.sessionRowsToSessionInfoList": 103,
+			"lib.persistence.effect.read-query-effect.sidebarItem": 31,
+			"lib.persistence.effect.read-query-effect.todoWriteItems": 13
+		},
+		"src/lib/persistence/effect/retire-pending-prompts.ts": {
+			"lib.persistence.effect.retire-pending-prompts.retireAsksOnProjectRemoval": 6
+		},
+		"src/lib/persistence/effect/run-ledger-arm.ts": {
+			"lib.persistence.effect.run-ledger-arm.commandFor": 105,
+			"lib.persistence.effect.run-ledger-arm.ledgerRow": 11,
+			"lib.persistence.effect.run-ledger-arm.loadLedger": 30,
+			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 91
+		},
+		"src/lib/persistence/effect/session-git-publication.ts": {
+			"lib.persistence.effect.session-git-publication.sessionPublication": 29
+		},
+		"src/lib/persistence/effect/session-seeder-effect.ts": {
+			"lib.persistence.effect.session-seeder-effect.EffectSessionSeeder.ensureSession": 12
+		},
+		"src/lib/persistence/effect/session-worktree-ownership.ts": {
+			"lib.persistence.effect.session-worktree-ownership.readSessionWorktreeOwnershipSnapshot": 31
+		},
+		"src/lib/persistence/effect/sidebar-projection.ts": {
+			"lib.persistence.effect.sidebar-projection.refreshCrossProjectSidebar": 4,
+			"lib.persistence.effect.sidebar-projection.refreshSidebar": 17,
+			"lib.persistence.effect.sidebar-projection.sidebarRows": 17
+		},
+		"src/lib/persistence/effect/tool-row-run.ts": {
+			"lib.persistence.effect.tool-row-run.stampToolRow": 13
+		},
+		"src/lib/persistence/fork-history.ts": {
+			"lib.persistence.fork-history.midTurnForkBoundary": 12
+		},
+		"src/lib/persistence/goal-stuck-detector.ts": {
+			"lib.persistence.goal-stuck-detector.createStuckDetector": 96,
+			"lib.persistence.goal-stuck-detector.extract": 12,
+			"lib.persistence.goal-stuck-detector.vector": 71
+		},
+		"src/lib/persistence/goal-summary-input.ts": {
+			"lib.persistence.goal-summary-input.goalSummaryKey": 13,
+			"lib.persistence.goal-summary-input.summaryHistory": 25
+		},
+		"src/lib/persistence/migrations/daemon-store-import.ts": {
+			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
+			"lib.persistence.migrations.daemon-store-import.backupSource": 14,
+			"lib.persistence.migrations.daemon-store-import.clearImportScratch": 17,
+			"lib.persistence.migrations.daemon-store-import.collisions": 13,
+			"lib.persistence.migrations.daemon-store-import.copyProject": 28,
+			"lib.persistence.migrations.daemon-store-import.excludeSharedSessions": 17,
+			"lib.persistence.migrations.daemon-store-import.finishBackup": 17,
+			"lib.persistence.migrations.daemon-store-import.formatDaemonStoreImportReport": 10,
+			"lib.persistence.migrations.daemon-store-import.importError": 13,
+			"lib.persistence.migrations.daemon-store-import.importOne": 15,
+			"lib.persistence.migrations.daemon-store-import.importRegisteredProjectStores": 14,
+			"lib.persistence.migrations.daemon-store-import.markerStatus": 4,
+			"lib.persistence.migrations.daemon-store-import.seed": 10,
+			"lib.persistence.migrations.daemon-store-import.verifySource": 9,
+			"lib.persistence.migrations.daemon-store-import.verifyStore": 10,
+			"lib.persistence.migrations.daemon-store-import.withNormalisedSource": 17
+		},
+		"src/lib/persistence/migrations/fork-lineage-import.ts": {
+			"lib.persistence.migrations.fork-lineage-import.migrateForkLineage": 83
+		},
+		"src/lib/persistence/migrations/normalise-inline-attachments.ts": {
+			"lib.persistence.migrations.normalise-inline-attachments.rewrite": 23
+		},
+		"src/lib/persistence/migrations/project-storage-migration.ts": {
+			"lib.persistence.migrations.project-storage-migration.migrateProjectStorageForProject": 15
+		},
+		"src/lib/persistence/project-storage.ts": {
+			"lib.persistence.project-storage.chooseProjectSlug": 9,
+			"lib.persistence.project-storage.projectEventsDbPath": 3,
+			"lib.persistence.project-storage.readProjectStorageOwner": 6
+		},
+		"src/lib/persistence/projectors/session-handlers.ts": {
+			"lib.persistence.projectors.session-handlers.getSessionStatements": 19,
+			"lib.persistence.projectors.session-handlers.sessionPlacement": 12
+		},
+		"src/lib/persistence/replay-parity.ts": {
+			"lib.persistence.replay-parity.compareProjectionStores": 32,
+			"lib.persistence.replay-parity.normalizedRow": 14,
+			"lib.persistence.replay-parity.replayProjectionStore": 11
+		},
+		"src/lib/persistence/rewrite-store.ts": {
+			"lib.persistence.rewrite-store.rewriteStore": 16
+		},
+		"src/lib/persistence/session-history-adapter.ts": {
+			"lib.persistence.session-history-adapter.browserMetadata": 17,
+			"lib.persistence.session-history-adapter.messageRowsToHistory": 28,
+			"lib.persistence.session-history-adapter.partRowToHistoryPart": 57,
+			"lib.persistence.session-history-adapter.snapshotRowToHistory": 61
+		},
+		"src/lib/project-draft.ts": {
+			"lib.project-draft.check": 3,
+			"lib.project-draft.createDraft": 3,
+			"lib.project-draft.isDirty": 8,
+			"lib.project-draft.mainName": 3,
+			"lib.project-draft.makeMain": 3
+		},
+		"src/lib/project-folders.ts": {
+			"lib.project-folders.checkFolders": 11
+		},
+		"src/lib/provider/claude/claude-capabilities-probe.ts": {
+			"lib.provider.claude.claude-capabilities-probe.collectClaudeCapabilities": 26
+		},
+		"src/lib/provider/claude/claude-capabilities-service.ts": {
+			"lib.provider.claude.claude-capabilities-service.makeClaudeCapabilitiesServiceWithCache": 48
+		},
+		"src/lib/provider/claude/claude-event-translator.ts": {
+			"lib.provider.claude.claude-event-translator.classifyToolItemType": 16,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.flushPendingToolsMessage": 7,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockDelta": 19,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockStart": 16,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.handleBlockStop": 11,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.observeGoal": 4,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.publishBackgroundTasks": 31,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.push": 25,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.pushTaskMetadata": 19,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.rememberToolOwner": 11,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateAssistantSnapshot": 38,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateMessage": 14,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateResult": 49,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateSystem": 52,
+			"lib.provider.claude.claude-event-translator.ClaudeEventTranslator.translateUserToolResults": 41,
+			"lib.provider.claude.claude-event-translator.claudeTaskNotificationMetadata": 9,
+			"lib.provider.claude.claude-event-translator.claudeTaskUpdatedMetadata": 18,
+			"lib.provider.claude.claude-event-translator.enrichTaskInput": 10,
+			"lib.provider.claude.claude-event-translator.serializeToolResultContent": 10,
+			"lib.provider.claude.claude-event-translator.taskCompletionResult": 5
+		},
+		"src/lib/provider/claude/claude-fork-query.ts": {
+			"lib.provider.claude.claude-fork-query.makeClaudeForkQuery": 32
+		},
+		"src/lib/provider/claude/claude-goal-tracker.ts": {
+			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.observe": 47,
+			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.settle": 12,
+			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.update": 16,
+			"lib.provider.claude.claude-goal-tracker.isGoalClearRecord": 17,
+			"lib.provider.claude.claude-goal-tracker.readClaudeGoalStatus": 25
+		},
+		"src/lib/provider/claude/claude-message-ownership-runtime.ts": {
+			"lib.provider.claude.claude-message-ownership-runtime.applyClaudeOwnershipDecisionEffect": 80,
+			"lib.provider.claude.claude-message-ownership-runtime.decideClaudeMessageOwnershipEffect": 34,
+			"lib.provider.claude.claude-message-ownership-runtime.endClaudeMessageOwnershipEffect": 18,
+			"lib.provider.claude.claude-message-ownership-runtime.finalReadClaudeSubagentFeedEffect": 9,
+			"lib.provider.claude.claude-message-ownership-runtime.settleClaudeSubagentRunEffect": 11,
+			"lib.provider.claude.claude-message-ownership-runtime.subagentTranscript": 17
+		},
+		"src/lib/provider/claude/claude-message-ownership.ts": {
+			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 84,
+			"lib.provider.claude.claude-message-ownership.launcherInput": 11
+		},
+		"src/lib/provider/claude/claude-permission-service.ts": {
+			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleQuestionEffect": 10,
+			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleToolPermissionEffect": 23,
+			"lib.provider.claude.claude-permission-service.toSdkPermissionUpdates": 10
+		},
+		"src/lib/provider/claude/claude-process-session-runner.ts": {
+			"lib.provider.claude.claude-process-session-runner.makeProcessClaudeSessionRunner": 12
+		},
+		"src/lib/provider/claude/claude-provider-runtime.ts": {
+			"lib.provider.claude.claude-provider-runtime.makeClaudeProviderRuntime": 17
+		},
+		"src/lib/provider/claude/claude-query-options.ts": {
+			"lib.provider.claude.claude-query-options.buildClaudeQueryOptions": 18
+		},
+		"src/lib/provider/claude/claude-runner-connection.ts": {
+			"lib.provider.claude.claude-runner-connection.connectClaudeRunner": 10
+		},
+		"src/lib/provider/claude/claude-runner-driver.ts": {
+			"lib.provider.claude.claude-runner-driver.makeClaudeRunnerDriver": 38
+		},
+		"src/lib/provider/claude/claude-runner-launch.ts": {
+			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 209
+		},
+		"src/lib/provider/claude/claude-runner-payload.ts": {
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 121,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.consumeStreamLoopEffect": 31,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.createSessionAndSendTurnEffect": 95,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.discoverEffect": 11,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.enqueueNativeEffect": 4,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.enqueueTurnEffect": 35,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleCommandLifecycleEffect": 19,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.handleStreamFailureEffect": 18,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.hasDemandEffect": 11,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.holdsNativeCommand": 6,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.interruptSessionEffect": 94,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.launchIdleEffect": 22,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.nativeCommandMessageEffect": 18,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendNativeCommand": 5,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnEffect": 10,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.sendTurnLocalEffect": 33,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.shutdownLocalEffect": 16,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.startInputRunEffect": 13,
+			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.syncQuerySettingsEffect": 12,
+			"lib.provider.claude.claude-runner-payload.makeClaudeSessionRunner": 7,
+			"lib.provider.claude.claude-runner-payload.sessionFailure": 19
+		},
+		"src/lib/provider/claude/claude-runner-settings.ts": {
+			"lib.provider.claude.claude-runner-settings.claudeRunnerFileSettingsFingerprint": 9,
+			"lib.provider.claude.claude-runner-settings.hasOnceHook": 6,
+			"lib.provider.claude.claude-runner-settings.mergeReplaySettings": 10,
+			"lib.provider.claude.claude-runner-settings.replayable": 34,
+			"lib.provider.claude.claude-runner-settings.replayClaudeRunnerFileSettings": 15
+		},
+		"src/lib/provider/claude/claude-runner-wire.ts": {
+			"lib.provider.claude.claude-runner-wire.makeClaudeRunnerWire": 40,
+			"lib.provider.claude.claude-runner-wire.normalizeClaudeLaunchInput": 10,
+			"lib.provider.claude.claude-runner-wire.normalizeClaudeSessionTurn": 9,
+			"lib.provider.claude.claude-runner-wire.normalizeClaudeSnapshotInput": 3
+		},
+		"src/lib/provider/claude/claude-runtime-discovery.ts": {
+			"lib.provider.claude.claude-runtime-discovery.enumerateSkills": 7,
+			"lib.provider.claude.claude-runtime-discovery.expectedApiModelIdEffect": 11,
+			"lib.provider.claude.claude-runtime-discovery.parseFrontmatter": 6
+		},
+		"src/lib/provider/claude/claude-runtime-state.ts": {
+			"lib.provider.claude.claude-runtime-state.claudeProviderStateUpdates": 12
+		},
+		"src/lib/provider/claude/claude-runtime-turn.ts": {
+			"lib.provider.claude.claude-runtime-turn.sdkResultToTurnResult": 26
+		},
+		"src/lib/provider/claude/claude-sdk-env.ts": {
+			"lib.provider.claude.claude-sdk-env.applyClaudeSdkProcessLogin": 3,
+			"lib.provider.claude.claude-sdk-env.claudeLoginChange": 11
+		},
+		"src/lib/provider/claude/claude-session-fork.ts": {
+			"lib.provider.claude.claude-session-fork.forkClaudeTranscript": 11,
+			"lib.provider.claude.claude-session-fork.isConversationEntry": 8,
+			"lib.provider.claude.claude-session-fork.isRealUserPrompt": 11,
+			"lib.provider.claude.claude-session-fork.resolveForkUpToUuid": 13,
+			"lib.provider.claude.claude-session-fork.resolveRewindUpToUuid": 22
+		},
+		"src/lib/provider/claude/claude-settings-resolver.ts": {
+			"lib.provider.claude.claude-settings-resolver.runClaudeSettingsChild": 5
+		},
+		"src/lib/provider/claude/claude-subagent-materializer.ts": {
+			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 32,
+			"lib.provider.claude.claude-subagent-materializer.stageSessionMessagesToEvents": 11
+		},
+		"src/lib/provider/claude/claude-usage-limit.ts": {
+			"lib.provider.claude.claude-usage-limit.interceptClaudeUsageLimit": 51
+		},
+		"src/lib/provider/claude/claude-usage-probe.ts": {
+			"lib.provider.claude.claude-usage-probe.usageFailure": 6
+		},
+		"src/lib/provider/claude/claude-usage-schema.ts": {
+			"lib.provider.claude.claude-usage-schema.decodeClaudeUsage": 18
+		},
+		"src/lib/provider/claude/claude-warmed-query.ts": {
+			"lib.provider.claude.claude-warmed-query.inheritedSettingsFingerprint": 13,
+			"lib.provider.claude.claude-warmed-query.makeClaudeWarmedQueryOwner": 28
+		},
+		"src/lib/provider/claude/normalize-tool-input.ts": {
+			"lib.provider.claude.normalize-tool-input.normalizeToolInput": 17
+		},
+		"src/lib/provider/claude/prepare-turn.ts": {
+			"lib.provider.claude.prepare-turn.makePrepareTurn": 142,
+			"lib.provider.claude.prepare-turn.planTurn": 91,
+			"lib.provider.claude.prepare-turn.sendPreparedClaudeTurn": 20
+		},
+		"src/lib/provider/claude/sdk-trace-capture.ts": {
+			"lib.provider.claude.sdk-trace-capture.captureDir": 8
+		},
+		"src/lib/provider/codex/app-server/app-server.ts": {
+			"lib.provider.codex.app-server.app-server.openAppServerTransport": 25
+		},
+		"src/lib/provider/codex/app-server/client.ts": {
+			"lib.provider.codex.app-server.client.connectAppServer": 25,
+			"lib.provider.codex.app-server.client.supportedVersion": 8
+		},
+		"src/lib/provider/codex/app-server/trace-player.ts": {
+			"lib.provider.codex.app-server.trace-player.createTraceAppServerTransport": 87,
+			"lib.provider.codex.app-server.trace-player.describe": 5,
+			"lib.provider.codex.app-server.trace-player.row": 10
+		},
+		"src/lib/provider/codex/app-server/transport.ts": {
+			"lib.provider.codex.app-server.transport.spawnAppServerTransport": 46
+		},
+		"src/lib/provider/codex/codex-account-resources.ts": {
+			"lib.provider.codex.codex-account-resources.CodexAccountResourcesLive": 3
+		},
+		"src/lib/provider/codex/codex-auth.ts": {
+			"lib.provider.codex.codex-auth.makeCodexAuth": 34
+		},
+		"src/lib/provider/codex/codex-discovery.ts": {
+			"lib.provider.codex.codex-discovery.discoverCodex": 33
+		},
+		"src/lib/provider/codex/codex-home.ts": {
+			"lib.provider.codex.codex-home.prepareCodexAccount": 28
+		},
+		"src/lib/provider/codex/codex-interactions.ts": {
+			"lib.provider.codex.codex-interactions.CodexInteractions.approval": 36,
+			"lib.provider.codex.codex-interactions.CodexInteractions.elicitation": 76,
+			"lib.provider.codex.codex-interactions.CodexInteractions.matches": 4,
+			"lib.provider.codex.codex-interactions.CodexInteractions.request": 15,
+			"lib.provider.codex.codex-interactions.CodexInteractions.wait": 4
+		},
+		"src/lib/provider/codex/codex-item-mapper.ts": {
+			"lib.provider.codex.codex-item-mapper.isRecord": 3,
+			"lib.provider.codex.codex-item-mapper.mapCodexItem": 95,
+			"lib.provider.codex.codex-item-mapper.outputTail": 4,
+			"lib.provider.codex.codex-item-mapper.toolForItem": 42,
+			"lib.provider.codex.codex-item-mapper.withoutImages": 4
+		},
+		"src/lib/provider/codex/codex-page-tools.ts": {
+			"lib.provider.codex.codex-page-tools.answerPageTool": 8,
+			"lib.provider.codex.codex-page-tools.toResponse": 3
+		},
+		"src/lib/provider/codex/codex-provider-runtime.ts": {
+			"lib.provider.codex.codex-provider-runtime.makeCodexProviderRuntime": 28
+		},
+		"src/lib/provider/codex/codex-runner-driver.ts": {
+			"lib.provider.codex.codex-runner-driver.makeCodexRunnerDriver": 61
+		},
+		"src/lib/provider/codex/codex-runner-launch.ts": {
+			"lib.provider.codex.codex-runner-launch.makeCodexRunnerLaunch": 9
+		},
+		"src/lib/provider/codex/codex-runner-payload.ts": {
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.hasPendingSubagentFinalizers": 4,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.interrupt": 21,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.interruptChildren": 7,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.open": 102,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.persistIdentity": 7,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.pushGoal": 15,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.refreshTerminals": 11,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.runTurn": 179,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendNativeCommand": 37,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendTurn": 9,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sessionFor": 35,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.steer": 24,
+			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.stopTask": 11,
+			"lib.provider.codex.codex-runner-payload.turnFailure": 11
+		},
+		"src/lib/provider/codex/codex-server-mark.ts": {
+			"lib.provider.codex.codex-server-mark.answerServerMark": 4
+		},
+		"src/lib/provider/codex/codex-session-config.ts": {
+			"lib.provider.codex.codex-session-config.codexSessionConfig": 9
+		},
+		"src/lib/provider/codex/codex-session-store.ts": {
+			"lib.provider.codex.codex-session-store.readCodexSessionIdentity": 37
+		},
+		"src/lib/provider/codex/codex-session-upstream.ts": {
+			"lib.provider.codex.codex-session-upstream.codexUpstreamAdapter": 8
+		},
+		"src/lib/provider/codex/codex-subagents.ts": {
+			"lib.provider.codex.codex-subagents.CodexSubagents.card": 16,
+			"lib.provider.codex.codex-subagents.CodexSubagents.ensureChild": 15,
+			"lib.provider.codex.codex-subagents.CodexSubagents.handle": 76,
+			"lib.provider.codex.codex-subagents.CodexSubagents.interrupt": 10,
+			"lib.provider.codex.codex-subagents.CodexSubagents.owner": 14,
+			"lib.provider.codex.codex-subagents.CodexSubagents.request": 14,
+			"lib.provider.codex.codex-subagents.CodexSubagents.runningTurns": 3
+		},
+		"src/lib/provider/codex/codex-text-generation.ts": {
+			"lib.provider.codex.codex-text-generation.generateCodexText": 15
+		},
+		"src/lib/provider/codex/codex-turn-lifecycle.ts": {
+			"lib.provider.codex.codex-turn-lifecycle.codexGoalFacts": 17,
+			"lib.provider.codex.codex-turn-lifecycle.handleNotification": 67,
+			"lib.provider.codex.codex-turn-lifecycle.settle": 19
+		},
+		"src/lib/provider/codex/codex-usage.ts": {
+			"lib.provider.codex.codex-usage.codexUsageReading": 23
+		},
+		"src/lib/provider/context-handoff.ts": {
+			"lib.provider.context-handoff.buildContextHandoff": 20
+		},
+		"src/lib/provider/cursor/cursor-account-resources.ts": {
+			"lib.provider.cursor.cursor-account-resources.CursorAccountResourcesLive": 24
+		},
+		"src/lib/provider/cursor/cursor-auth.ts": {
+			"lib.provider.cursor.cursor-auth.makeCursorAuth": 28
+		},
+		"src/lib/provider/cursor/cursor-credential.ts": {
+			"lib.provider.cursor.cursor-credential.resolveCursorCredential": 16
+		},
+		"src/lib/provider/cursor/cursor-keychain.ts": {
+			"lib.provider.cursor.cursor-keychain.decodeToken": 5,
+			"lib.provider.cursor.cursor-keychain.readCursorKeychain": 8,
+			"lib.provider.cursor.cursor-keychain.readFakeKeychain": 7
+		},
+		"src/lib/provider/cursor/cursor-page-tools.ts": {
+			"lib.provider.cursor.cursor-page-tools.cursorPageTools": 6
+		},
+		"src/lib/provider/cursor/cursor-provider-runtime.ts": {
+			"lib.provider.cursor.cursor-provider-runtime.makeCursorProviderRuntime": 8
+		},
+		"src/lib/provider/cursor/cursor-questions.ts": {
+			"lib.provider.cursor.cursor-questions.cursorAskUserTool": 12
+		},
+		"src/lib/provider/cursor/cursor-runner-driver.ts": {
+			"lib.provider.cursor.cursor-runner-driver.cursorModelInfo": 37,
+			"lib.provider.cursor.cursor-runner-driver.discoverCursorCatalog": 18,
+			"lib.provider.cursor.cursor-runner-driver.makeCursorRunnerDriver": 51
+		},
+		"src/lib/provider/cursor/cursor-runner-launch.ts": {
+			"lib.provider.cursor.cursor-runner-launch.makeCursorRunnerLaunch": 15
+		},
+		"src/lib/provider/cursor/cursor-runner-payload.ts": {
+			"lib.provider.cursor.cursor-runner-payload.CursorRunnerPayload.runTurn": 180,
+			"lib.provider.cursor.cursor-runner-payload.CursorRunnerPayload.sendTurn": 10
+		},
+		"src/lib/provider/cursor/cursor-sdk.ts": {
+			"lib.provider.cursor.cursor-sdk.createCursorSdkPort": 18
+		},
+		"src/lib/provider/cursor/cursor-session-recovery.ts": {
+			"lib.provider.cursor.cursor-session-recovery.readCursorSessionIdentity": 14
+		},
+		"src/lib/provider/cursor/cursor-session-upstream.ts": {
+			"lib.provider.cursor.cursor-session-upstream.cursorUpstreamAdapter": 9
+		},
+		"src/lib/provider/cursor/cursor-skill-discovery.ts": {
+			"lib.provider.cursor.cursor-skill-discovery.discoverCursorSkillsEffect": 137,
+			"lib.provider.cursor.cursor-skill-discovery.readDocument": 6,
+			"lib.provider.cursor.cursor-skill-discovery.readSkill": 20
+		},
+		"src/lib/provider/cursor/cursor-tool-events.ts": {
+			"lib.provider.cursor.cursor-tool-events.cursorToolCall": 19,
+			"lib.provider.cursor.cursor-tool-events.cursorToolInput": 33,
+			"lib.provider.cursor.cursor-tool-events.cursorToolOutcome": 65,
+			"lib.provider.cursor.cursor-tool-events.CursorToolResults.complete": 12,
+			"lib.provider.cursor.cursor-tool-events.CursorToolResults.read": 8,
+			"lib.provider.cursor.cursor-tool-events.fromConversationStep": 147
+		},
+		"src/lib/provider/cursor/cursor-turn-events.ts": {
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.activeShellCalls": 3,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 80,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.ensureChild": 14,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.finishChildren": 11,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 16,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.progress": 7,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.reconcileTask": 15,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.reconcileUsage": 6,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.shellOutput": 6,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.steerDelivered": 11,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.stream": 25,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.trackQuestionSource": 13
+		},
+		"src/lib/provider/cursor/cursor-usage.ts": {
+			"lib.provider.cursor.cursor-usage.cursorUsageSource": 5,
+			"lib.provider.cursor.cursor-usage.makeCursorUsage": 57
+		},
+		"src/lib/provider/cursor/sdk-error.ts": {
+			"lib.provider.cursor.sdk-error.cursorSdkFailure": 14,
+			"lib.provider.cursor.sdk-error.cursorTurnError": 56
+		},
+		"src/lib/provider/cursor/sdk-real.ts": {
+			"lib.provider.cursor.sdk-real.adoptLegacyCursorCredential": 5,
+			"lib.provider.cursor.sdk-real.createRealCursorSdkPort": 52,
+			"lib.provider.cursor.sdk-real.cursorSdkVersion": 10
+		},
+		"src/lib/provider/cursor/sdk-trace-player.ts": {
+			"lib.provider.cursor.sdk-trace-player.createTraceCursorSdkPort": 187,
+			"lib.provider.cursor.sdk-trace-player.runStatus": 6
+		},
+		"src/lib/provider/cursor/sdk-trace.ts": {
+			"lib.provider.cursor.sdk-trace.createCursorSdkTrace": 23,
+			"lib.provider.cursor.sdk-trace.teeCursorSdkPort": 33
+		},
+		"src/lib/provider/errors.ts": {
+			"lib.provider.errors.isTransientProviderError": 46
+		},
+		"src/lib/provider/event-sink-errors.ts": {
+			"lib.provider.event-sink-errors.isClaudeResumeFailure": 16,
+			"lib.provider.event-sink-errors.isClaudeResumeRefused": 11
+		},
+		"src/lib/provider/fork-digest.ts": {
+			"lib.provider.fork-digest.renderForkDigest": 9
+		},
+		"src/lib/provider/goal-tracker.ts": {
+			"lib.provider.goal-tracker.goalPhase": 12
+		},
+		"src/lib/provider/historical-message-text.ts": {
+			"lib.provider.historical-message-text.historicalPart": 45
+		},
+		"src/lib/provider/legacy-control-outbox.ts": {
+			"lib.provider.legacy-control-outbox.enqueueCommittedControlAnswers": 21
+		},
+		"src/lib/provider/opencode-discovery.ts": {
+			"lib.provider.opencode-discovery.discoverOpenCodeCatalog": 16
+		},
+		"src/lib/provider/opencode-provider-instance.ts": {
+			"lib.provider.opencode-provider-instance.OpenCodeProviderInstance.generateTextEffect": 24,
+			"lib.provider.opencode-provider-instance.OpenCodeProviderInstance.resolvePermissionEffect": 11,
+			"lib.provider.opencode-provider-instance.OpenCodeProviderInstance.sendTurnEffect": 106,
+			"lib.provider.opencode-provider-instance.OpenCodeProviderInstance.setPermissionModeEffect": 3
+		},
+		"src/lib/provider/opencode-text-server.ts": {
+			"lib.provider.opencode-text-server.openCodeTextServerEffect": 15
+		},
+		"src/lib/provider/opencode-worktree-plugin.ts": {
+			"lib.provider.opencode-worktree-plugin.ConduitWorktreePlugin": 19
+		},
+		"src/lib/provider/opencode/event-translator.ts": {
+			"lib.provider.opencode.event-translator.createTranslator": 57,
+			"lib.provider.opencode.event-translator.formatResetTime": 8,
+			"lib.provider.opencode.event-translator.formatRetryMessage": 5,
+			"lib.provider.opencode.event-translator.handlePartUpdated": 11,
+			"lib.provider.opencode.event-translator.openCodeTurnTotals": 11,
+			"lib.provider.opencode.event-translator.rebuildTranslatorFromHistory": 3,
+			"lib.provider.opencode.event-translator.translateMessageCreated": 10,
+			"lib.provider.opencode.event-translator.translateMessageUpdated": 23,
+			"lib.provider.opencode.event-translator.translateToolPartUpdated": 19
+		},
+		"src/lib/provider/opencode/message-poller-impl.ts": {
+			"lib.provider.opencode.message-poller-impl.MessagePoller.emitDone": 3,
+			"lib.provider.opencode.message-poller-impl.MessagePoller.poll": 17
+		},
+		"src/lib/provider/opencode/message-poller.ts": {
+			"lib.provider.opencode.message-poller.buildSeedSnapshot": 20,
+			"lib.provider.opencode.message-poller.diffAndSynthesize": 15,
+			"lib.provider.opencode.message-poller.synthesizePartEvents": 20,
+			"lib.provider.opencode.message-poller.synthesizeResultEvent": 19,
+			"lib.provider.opencode.message-poller.synthesizeTextPart": 14,
+			"lib.provider.opencode.message-poller.synthesizeToolPart": 21
+		},
+		"src/lib/provider/opencode/monitoring-reducer.ts": {
+			"lib.provider.opencode.monitoring-reducer.applySafetyCap": 20,
+			"lib.provider.opencode.monitoring-reducer.evaluateAll": 10,
+			"lib.provider.opencode.monitoring-reducer.evaluateSession": 33,
+			"lib.provider.opencode.monitoring-reducer.selectMonitoringCandidates": 15
+		},
+		"src/lib/provider/opencode/monitoring-wiring.ts": {
+			"lib.provider.opencode.monitoring-wiring.executeMonitoringEffectsEffect": 16,
+			"lib.provider.opencode.monitoring-wiring.processAndApplyDoneEffect": 30,
+			"lib.provider.opencode.monitoring-wiring.wireMonitoring": 25,
+			"lib.provider.opencode.monitoring-wiring.wireMonitoringEffect": 14
+		},
+		"src/lib/provider/opencode/normalize-tool-input.ts": {
+			"lib.provider.opencode.normalize-tool-input.normalizeToolInput": 19
+		},
+		"src/lib/provider/opencode/opencode-history-backfill.ts": {
+			"lib.provider.opencode.opencode-history-backfill.completedCompactionEvent": 7,
+			"lib.provider.opencode.opencode-history-backfill.fileReadEcho": 6,
+			"lib.provider.opencode.opencode-history-backfill.openCodeAttachmentSource": 4,
+			"lib.provider.opencode.opencode-history-backfill.snapshotPayload": 11
+		},
+		"src/lib/provider/opencode/opencode-runtime-event-translator.ts": {
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateCompaction": 13,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateInto": 45,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateMessageCreated": 12,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateMessageUpdated": 39,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePartDelta": 14,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePartUpdated": 87,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePermissionAsked": 7,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateSessionStatus": 12,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateSessionUpdated": 4,
+			"lib.provider.opencode.opencode-runtime-event-translator.providerRefs": 11
+		},
+		"src/lib/provider/opencode/poller-wiring.ts": {
+			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 17,
+			"lib.provider.opencode.poller-wiring.wirePollers": 17
+		},
+		"src/lib/provider/opencode/sse-stream.ts": {
+			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27
+		},
+		"src/lib/provider/opencode/sse-wiring.ts": {
+			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 49,
+			"lib.provider.opencode.sse-wiring.handleSSEEventEffect": 44,
+			"lib.provider.opencode.sse-wiring.pushAlert": 10,
+			"lib.provider.opencode.sse-wiring.sendPushForEventEffect": 24,
+			"lib.provider.opencode.sse-wiring.wireSSEConsumerEffect": 14
+		},
+		"src/lib/provider/orchestration-command-commit.ts": {
+			"lib.provider.orchestration-command-commit.DurableCommandCommitRepository.commit": 11,
+			"lib.provider.orchestration-command-commit.DurableCommandCommitRepository.commitControl": 20,
+			"lib.provider.orchestration-command-commit.DurableCommandCommitRepository.recordOutboxRequest": 16
+		},
+		"src/lib/provider/orchestration-command-fingerprint.ts": {
+			"lib.provider.orchestration-command-fingerprint.effectiveDispatchFingerprint": 15
+		},
+		"src/lib/provider/orchestration-engine.ts": {
+			"lib.provider.orchestration-engine.OrchestrationEngine.acceptStopEffect": 46,
+			"lib.provider.orchestration-engine.OrchestrationEngine.commandRuntimeEffect": 15,
+			"lib.provider.orchestration-engine.OrchestrationEngine.commitAcceptedSendTurn": 24,
+			"lib.provider.orchestration-engine.OrchestrationEngine.constructor": 16,
+			"lib.provider.orchestration-engine.OrchestrationEngine.dispatchEffect": 32,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableControlEffect": 52,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableSendTurnEffect": 17,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleEndSessionEffect": 12,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleNativeCommandEffect": 3,
+			"lib.provider.orchestration-engine.OrchestrationEngine.ownsPendingSend": 3,
+			"lib.provider.orchestration-engine.OrchestrationEngine.prepareProjectRecovery": 3,
+			"lib.provider.orchestration-engine.OrchestrationEngine.resolveControlProcessEffect": 28,
+			"lib.provider.orchestration-engine.OrchestrationEngine.resolveSessionCallContextEffect": 42,
+			"lib.provider.orchestration-engine.OrchestrationEngine.runCommandEffect": 9
+		},
+		"src/lib/provider/orchestration-side-effect-reactor.ts": {
+			"lib.provider.orchestration-side-effect-reactor.isSendTurnOutboxPayload": 20,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.armRetryWake": 14,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.drain": 23,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.durableOutcome": 18,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 19,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeRow": 89,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.makeReactorEventSink": 36,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.parseSendTurnPayload": 10,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.readFailedControlPrompt": 48,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordControlOutcome": 39,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordSendReply": 44,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.refuseProjectCommand": 43,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runLedgerEffect": 38,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runProviderEffect": 216,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.writeFailure": 4
+		},
+		"src/lib/provider/orchestration-wiring.ts": {
+			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51
+		},
+		"src/lib/provider/project-event-sink.ts": {
+			"lib.provider.project-event-sink.createProjectEventSink": 98,
+			"lib.provider.project-event-sink.toEventSinkError": 9
+		},
+		"src/lib/provider/project-shell-env.ts": {
+			"lib.provider.project-shell-env.ProjectShellEnvResolver.getSnapshot": 11,
+			"lib.provider.project-shell-env.ProjectShellEnvResolver.refresh": 18,
+			"lib.provider.project-shell-env.ProjectShellEnvResolver.registerEntry": 21,
+			"lib.provider.project-shell-env.ProjectShellEnvResolver.snapshot": 11
+		},
+		"src/lib/provider/provider-runtime-event-to-domain.ts": {
+			"lib.provider.provider-runtime-event-to-domain.canonicalToolInput": 44,
+			"lib.provider.provider-runtime-event-to-domain.eventMetadata": 10,
+			"lib.provider.provider-runtime-event-to-domain.isSnapshotPayload": 13,
+			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
+			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
+			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 154
+		},
+		"src/lib/provider/provider-runtime-refs.ts": {
+			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20
+		},
+		"src/lib/provider/run-ledger/run-ledger-decider.ts": {
+			"lib.provider.run-ledger.run-ledger-decider.activeView": 18,
+			"lib.provider.run-ledger.run-ledger-decider.addressAt": 13,
+			"lib.provider.run-ledger.run-ledger-decider.apply": 29,
+			"lib.provider.run-ledger.run-ledger-decider.closeConfirm": 3,
+			"lib.provider.run-ledger.run-ledger-decider.commit": 37,
+			"lib.provider.run-ledger.run-ledger-decider.control": 31,
+			"lib.provider.run-ledger.run-ledger-decider.copyBook": 11,
+			"lib.provider.run-ledger.run-ledger-decider.deadlines": 25,
+			"lib.provider.run-ledger.run-ledger-decider.decide": 10,
+			"lib.provider.run-ledger.run-ledger-decider.dispatched": 32,
+			"lib.provider.run-ledger.run-ledger-decider.effectOutcome": 26,
+			"lib.provider.run-ledger.run-ledger-decider.inputPlacement": 13,
+			"lib.provider.run-ledger.run-ledger-decider.inputState": 16,
+			"lib.provider.run-ledger.run-ledger-decider.issue": 10,
+			"lib.provider.run-ledger.run-ledger-decider.liveness": 14,
+			"lib.provider.run-ledger.run-ledger-decider.mayStillAct": 25,
+			"lib.provider.run-ledger.run-ledger-decider.observe": 99,
+			"lib.provider.run-ledger.run-ledger-decider.oweNativeSessionProbe": 12,
+			"lib.provider.run-ledger.run-ledger-decider.reconcile": 21,
+			"lib.provider.run-ledger.run-ledger-decider.retire": 23,
+			"lib.provider.run-ledger.run-ledger-decider.retryPending": 20,
+			"lib.provider.run-ledger.run-ledger-decider.sessionEnd": 19,
+			"lib.provider.run-ledger.run-ledger-decider.settle": 63,
+			"lib.provider.run-ledger.run-ledger-decider.summarize": 17,
+			"lib.provider.run-ledger.run-ledger-decider.taskView": 13,
+			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
+			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 84,
+			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 44,
+			"lib.provider.run-ledger.run-ledger-decider.wakeEnd": 12
+		},
+		"src/lib/provider/run-ledger/run-ledger-policy-adapters.ts": {
+			"lib.provider.run-ledger.run-ledger-policy-adapters.openCodeTerminal": 5,
+			"lib.provider.run-ledger.run-ledger-policy-adapters.runnerTerminal": 10
+		},
+		"src/lib/provider/runner/in-process-session-runner.ts": {
+			"lib.provider.runner.in-process-session-runner.InProcessSessionRunner.executeCommand": 50
+		},
+		"src/lib/provider/runner/process-identity.ts": {
+			"lib.provider.runner.process-identity.sameProcess": 15
+		},
+		"src/lib/provider/runner/process-session-runner.ts": {
+			"lib.provider.runner.process-session-runner.makeProcessSessionRunner": 74,
+			"lib.provider.runner.process-session-runner.ProcessSessionRunner.getAccountSwitchBlockEffect": 13,
+			"lib.provider.runner.process-session-runner.ProcessSessionRunner.getControlCommandStatusEffect": 26,
+			"lib.provider.runner.process-session-runner.ProcessSessionRunner.hasActiveTurnsEffect": 4,
+			"lib.provider.runner.process-session-runner.ProcessSessionRunner.hasLiveProcessEffect": 26
+		},
+		"src/lib/provider/runner/process-table.ts": {
+			"lib.provider.runner.process-table.absent": 4,
+			"lib.provider.runner.process-table.makeDarwinProcessAdapter": 44,
+			"lib.provider.runner.process-table.makeLinuxProcessAdapter": 42,
+			"lib.provider.runner.process-table.makeMemoryProcessAdapter": 10,
+			"lib.provider.runner.process-table.makeProcessTable": 47,
+			"lib.provider.runner.process-table.makeProductionProcessTable": 8,
+			"lib.provider.runner.process-table.makePsProcessAdapter": 27
+		},
+		"src/lib/provider/runner/runner-authority.ts": {
+			"lib.provider.runner.runner-authority.makeRunnerAuthority": 88
+		},
+		"src/lib/provider/runner/runner-connection.ts": {
+			"lib.provider.runner.runner-connection.connectRunner": 112
+		},
+		"src/lib/provider/runner/runner-dispatch.ts": {
+			"lib.provider.runner.runner-dispatch.makeRunnerDispatch": 335
+		},
+		"src/lib/provider/runner/runner-entry-lifecycle.ts": {
+			"lib.provider.runner.runner-entry-lifecycle.decideSend": 21,
+			"lib.provider.runner.runner-entry-lifecycle.hasVerifiedIdentity": 5,
+			"lib.provider.runner.runner-entry-lifecycle.identify": 13,
+			"lib.provider.runner.runner-entry-lifecycle.mustDrainBeforeSend": 3,
+			"lib.provider.runner.runner-entry-lifecycle.nextRunnerLifecycle": 36,
+			"lib.provider.runner.runner-entry-lifecycle.observeDelivery": 13,
+			"lib.provider.runner.runner-entry-lifecycle.trackInteraction": 9
+		},
+		"src/lib/provider/runner/runner-event-sink.ts": {
+			"lib.provider.runner.runner-event-sink.makeRecoveredEventSink": 16
+		},
+		"src/lib/provider/runner/runner-fork-digest.ts": {
+			"lib.provider.runner.runner-fork-digest.resolveRunnerForkDigest": 10
+		},
+		"src/lib/provider/runner/runner-host.ts": {
+			"lib.provider.runner.runner-host.decideRunnerRole": 13,
+			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
+			"lib.provider.runner.runner-host.runSessionRunner": 276
+		},
+		"src/lib/provider/runner/runner-idle.ts": {
+			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 29
+		},
+		"src/lib/provider/runner/runner-protocol.ts": {
+			"lib.provider.runner.runner-protocol.runnerFailure": 12,
+			"lib.provider.runner.runner-protocol.runnerHelloFailure": 13,
+			"lib.provider.runner.runner-protocol.RunnerSocket.commandEffect": 15,
+			"lib.provider.runner.runner-protocol.RunnerSocket.constructor": 43,
+			"lib.provider.runner.runner-protocol.RunnerSocket.observedCommandStatus": 3,
+			"lib.provider.runner.runner-protocol.RunnerSocket.requestEffect": 21,
+			"lib.provider.runner.runner-protocol.RunnerSocket.write": 11
+		},
+		"src/lib/provider/runner/runner-provider-instance.ts": {
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.abortSendEffect": 10,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.getControlCommandStatusEffect": 3,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.handleOutputEffect": 63,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.launchForCommandsEffect": 14,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.preWarmSessionEffect": 11,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.releaseSessionsEffect": 12,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.sendNativeCommandEffect": 8,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.sendTurnUnscopedEffect": 11,
+			"lib.provider.runner.runner-provider-instance.RunnerProviderInstance.withAccountResources": 17,
+			"lib.provider.runner.runner-provider-instance.USE#2": 8
+		},
+		"src/lib/provider/runner/runner-receipts.ts": {
+			"lib.provider.runner.runner-receipts.decodeRetirement": 16,
+			"lib.provider.runner.runner-receipts.makeRunnerReceiptStore": 86
+		},
+		"src/lib/provider/runner/runner-recovery.ts": {
+			"lib.provider.runner.runner-recovery.runningRunnerCommands": 11,
+			"lib.provider.runner.runner-recovery.settleRunnerCommand": 12,
+			"lib.provider.runner.runner-recovery.settleUnclaimedRunnerCommands": 52
+		},
+		"src/lib/provider/runner/runner-registry.ts": {
+			"lib.provider.runner.runner-registry.discoverRunnersInDirectories": 18,
+			"lib.provider.runner.runner-registry.readRunnerEvidence": 12,
+			"lib.provider.runner.runner-registry.registerRunner": 15,
+			"lib.provider.runner.runner-registry.runnerOwnedBy": 18
+		},
+		"src/lib/provider/runner/runner-retirement.ts": {
+			"lib.provider.runner.runner-retirement.decideRunnerKill": 39,
+			"lib.provider.runner.runner-retirement.decideRunnerStop": 28,
+			"lib.provider.runner.runner-retirement.makeRunnerRetirement": 108,
+			"lib.provider.runner.runner-retirement.makeRunnerRunLifecycle": 60,
+			"lib.provider.runner.runner-retirement.makeRunnerStopReconciler": 239,
+			"lib.provider.runner.runner-retirement.runRunnerKill": 13,
+			"lib.provider.runner.runner-retirement.stopRegisteredRunners": 19
+		},
+		"src/lib/provider/runner/runner-send-feeder.ts": {
+			"lib.provider.runner.runner-send-feeder.makeRunnerSendFeeder": 75,
+			"lib.provider.runner.runner-send-feeder.makeRunnerSendGate": 75
+		},
+		"src/lib/provider/runner/runner-send-journal.ts": {
+			"lib.provider.runner.runner-send-journal.readRunnerSendJournal": 22,
+			"lib.provider.runner.runner-send-journal.runnerSendCommandsForProcess": 8,
+			"lib.provider.runner.runner-send-journal.RunnerSendJournal.acknowledge": 10,
+			"lib.provider.runner.runner-send-journal.RunnerSendJournal.constructor": 14,
+			"lib.provider.runner.runner-send-journal.RunnerSendJournal.execute": 12,
+			"lib.provider.runner.runner-send-journal.RunnerSendJournal.reportProviderRun": 4
+		},
+		"src/lib/provider/runner/runner-sends.ts": {
+			"lib.provider.runner.runner-sends.makeRunnerSends": 77
+		},
+		"src/lib/provider/runner/runner-sink-bindings.ts": {
+			"lib.provider.runner.runner-sink-bindings.RunnerSinkBindings.emitForSession": 16,
+			"lib.provider.runner.runner-sink-bindings.RunnerSinkBindings.releaseSinkEffect": 12,
+			"lib.provider.runner.runner-sink-bindings.RunnerSinkBindings.settle": 15,
+			"lib.provider.runner.runner-sink-bindings.RunnerSinkBindings.withdrawInteraction": 4
+		},
+		"src/lib/provider/runner/runner-spool.ts": {
+			"lib.provider.runner.runner-spool.RunnerSpool.emit": 21,
+			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
+		},
+		"src/lib/provider/runner/runner-starter.ts": {
+			"lib.provider.runner.runner-starter.makeRunnerStarter": 514
+		},
+		"src/lib/provider/runner/runner-stored-send.ts": {
+			"lib.provider.runner.runner-stored-send.replayStoredSend": 57
+		},
+		"src/lib/provider/runner/runner-turn-failure.ts": {
+			"lib.provider.runner.runner-turn-failure.failRunnerTurn": 13
+		},
+		"src/lib/provider/runner/runner-upgrade.ts": {
+			"lib.provider.runner.runner-upgrade.makeRunnerUpgrade": 12
+		},
+		"src/lib/provider/runner/send-scope.ts": {
+			"lib.provider.runner.send-scope.makeSendScopes": 16
+		},
+		"src/lib/provider/runner/send-settlement-outbox.ts": {
+			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
+			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 18,
+			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 76,
+			"lib.provider.runner.send-settlement-outbox.settleSend": 15
+		},
+		"src/lib/provider/runner/send-settlement.ts": {
+			"lib.provider.runner.send-settlement.classify": 17
+		},
+		"src/lib/provider/switch-handoff.ts": {
+			"lib.provider.switch-handoff.planSwitchHandoff": 8,
+			"lib.provider.switch-handoff.previewFreshHandoff": 5,
+			"lib.provider.switch-handoff.readKeptHistory": 5
+		},
+		"src/lib/provider/turn-ended-alert.ts": {
+			"lib.provider.turn-ended-alert.turnEndedAlert": 13
+		},
+		"src/lib/provider/turn-settings.ts": {
+			"lib.provider.turn-settings.harnessDefaultPick": 16,
+			"lib.provider.turn-settings.modelParameterChoices": 20,
+			"lib.provider.turn-settings.resolveTurnSettings": 14
+		},
+		"src/lib/server/http-utils.ts": {
+			"lib.server.http-utils.isOwnOrigin": 10
+		},
+		"src/lib/server/push.ts": {
+			"lib.server.push.PushNotificationManager.loadSubscriptions": 11
+		},
+		"src/lib/server/static-files.ts": {
+			"lib.server.static-files.serveStaticFile": 10
+		},
+		"src/lib/server/ws-rpc-handler.ts": {
+			"lib.server.ws-rpc-handler.runRpcWebSocketConnection": 18,
+			"lib.server.ws-rpc-handler.withSlowRpcLogging": 31,
+			"lib.server.ws-rpc-handler.WsRpcWebSocketHandler.onConnection": 16
+		},
+		"src/lib/server/ws-rpc.ts": {
+			"lib.server.ws-rpc.makeRoutedWsRpcServerLayer": 30
+		},
+		"src/lib/server/ws-rpc/conversation.ts": {
+			"lib.server.ws-rpc.conversation.goalPause": 3
+		},
+		"src/lib/server/ws-rpc/instances.ts": {
+			"lib.server.ws-rpc.instances.accountMutationFailure": 5,
+			"lib.server.ws-rpc.instances.instanceFailure": 3
+		},
+		"src/lib/server/ws-rpc/models.ts": {
+			"lib.server.ws-rpc.models.subscribeDraftModels": 3
+		},
+		"src/lib/server/ws-rpc/session-diff.ts": {
+			"lib.server.ws-rpc.session-diff.edit": 3,
+			"lib.server.ws-rpc.session-diff.parseJson": 3,
+			"lib.server.ws-rpc.session-diff.scopeRecords": 6,
+			"lib.server.ws-rpc.session-diff.sessionFolders": 4,
+			"lib.server.ws-rpc.session-diff.subscribeSessionDiff": 3,
+			"lib.server.ws-rpc.session-diff.toolCallChanges": 9,
+			"lib.server.ws-rpc.session-diff.turnCapture": 7
+		},
+		"src/lib/session-busy.ts": {
+			"lib.session-busy.busySessionIds": 14
+		},
+		"src/lib/session/auto-archive-sweep.ts": {
+			"lib.session.auto-archive-sweep.archiveIdleSessions": 4
+		},
+		"src/lib/session/auto-settle-policy.ts": {
+			"lib.session.auto-settle-policy.getAutoSettleOutlook": 38,
+			"lib.session.auto-settle-policy.sessionRowToAutoSettleFacts": 16
+		},
+		"src/lib/session/auto-settle-reader.ts": {
+			"lib.session.auto-settle-reader.readPersistedAutoSettleFacts": 18
+		},
+		"src/lib/session/claude-worktree-state.ts": {
+			"lib.session.claude-worktree-state.projectClaudeWorktreeState": 28
+		},
+		"src/lib/session/session-compactions.ts": {
+			"lib.session.session-compactions.makeSessionCompactions": 13
+		},
+		"src/lib/session/session-goals.ts": {
+			"lib.session.session-goals.confirmedOf": 7,
+			"lib.session.session-goals.makeSessionGoals": 31
+		},
+		"src/lib/session/session-info-list.ts": {
+			"lib.session.session-info-list.toSessionInfoList": 13
+		},
+		"src/lib/session/session-manager.ts": {
+			"lib.session.session-manager.SessionManager.deleteSession": 8,
+			"lib.session.session-manager.SessionManager.initialize": 16,
+			"lib.session.session-manager.SessionManager.listSessions": 16,
+			"lib.session.session-manager.SessionManager.recordMessageActivity": 4
+		},
+		"src/lib/session/session-skills.ts": {
+			"lib.session.session-skills.collectSessionSkillLoads": 21
+		},
+		"src/lib/session/stop-settled-agents.ts": {
+			"lib.session.stop-settled-agents.stopQuiescentSettledAgents": 8
+		},
+		"src/lib/session/why-busy.ts": {
+			"lib.session.why-busy.openToolsOf": 11,
+			"lib.session.why-busy.whyBusy": 20
+		},
+		"src/lib/session/workspace-directories.ts": {
+			"lib.session.workspace-directories.makeWorkspaceDirectories": 14
+		},
+		"src/lib/session/workspace-hint.ts": {
+			"lib.session.workspace-hint.collectWorkspaceHintPaths": 16,
+			"lib.session.workspace-hint.resolveWorkspaceHint": 18
+		},
+		"src/lib/session/worktree-cleanup-rules.ts": {
+			"lib.session.worktree-cleanup-rules.decideWorktreeCleanup": 11,
+			"lib.session.worktree-cleanup-rules.sessionQuiescenceBlockReason": 14
+		},
+		"src/lib/session/worktree-cleanup-sweep.ts": {
+			"lib.session.worktree-cleanup-sweep.checkoutRetrySnapshot": 4,
+			"lib.session.worktree-cleanup-sweep.cleanUpProjectWorktrees": 66,
+			"lib.session.worktree-cleanup-sweep.readSessionQuiescence": 3
+		},
+		"src/lib/skill-recognition.ts": {
+			"lib.skill-recognition.editDistanceOSA": 17,
+			"lib.skill-recognition.skillNameFromTool": 13,
+			"lib.skill-recognition.tokenizeCommands": 14
+		},
+		"src/lib/terminal/pty-host-client.ts": {
+			"lib.terminal.pty-host-client.HostedSession.constructor": 14,
+			"lib.terminal.pty-host-client.HostedSession.disconnected": 5,
+			"lib.terminal.pty-host-client.HostedSession.readyState": 4,
+			"lib.terminal.pty-host-client.PtyHostClient.attach": 3,
+			"lib.terminal.pty-host-client.PtyHostClient.connect": 24,
+			"lib.terminal.pty-host-client.PtyHostClient.constructor": 21,
+			"lib.terminal.pty-host-client.PtyHostClient.create": 16,
+			"lib.terminal.pty-host-client.PtyHostClient.list": 6,
+			"lib.terminal.pty-host-client.PtyHostClient.request": 4,
+			"lib.terminal.pty-host-client.PtyHostClient.requestStop": 3,
+			"lib.terminal.pty-host-client.PtyHostClient.stop": 13,
+			"lib.terminal.pty-host-client.spawnHost": 7
+		},
+		"src/lib/terminal/pty-host-protocol.ts": {
+			"lib.terminal.pty-host-protocol.readPtyFrames": 7,
+			"lib.terminal.pty-host-protocol.writePtyFrame": 4
+		},
+		"src/lib/terminal/pty-host.ts": {
+			"lib.terminal.pty-host.ensureSpawnHelperExecutable": 5,
+			"lib.terminal.pty-host.runPtyHost": 101
+		},
+		"src/lib/terminal/pty-manager.ts": {
+			"lib.terminal.pty-manager.PtyManager.registerSession": 11
+		},
+		"src/lib/terminal/pty-upstream.ts": {
+			"lib.terminal.pty-upstream.connectPtyUpstream": 23
+		},
+		"src/lib/tool-file-changes.ts": {
+			"lib.tool-file-changes.deriveToolFileChanges": 12
+		}
+	},
+	"dry": {
+		"src/bin/cli-instance-command.ts <-> src/bin/cli-instance-command.ts": 3,
+		"src/bin/cli-utils.ts <-> src/lib/frontend/utils/turns.ts": 1,
+		"src/lib/contracts/limit-recovery.ts <-> src/lib/provider/opencode-process-identity.ts": 1,
+		"src/lib/daemon/port-scanner.ts <-> src/lib/daemon/storage-monitor.ts": 1,
+		"src/lib/daemon/storage-monitor.ts <-> src/lib/daemon/version-check.ts": 2,
+		"src/lib/daemon/storage-monitor.ts <-> src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": 1,
+		"src/lib/daemon/version-check.ts <-> src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": 1,
+		"src/lib/domain/daemon/Layers/config-persistence-layer.ts <-> src/lib/provider/errors.ts": 1,
+		"src/lib/domain/daemon/Layers/config-persistence-layer.ts <-> src/lib/provider/opencode/session-lifecycle-wiring.ts": 1,
+		"src/lib/domain/daemon/Layers/daemon-foreground.ts <-> src/lib/domain/daemon/Layers/daemon-foreground.ts": 1,
+		"src/lib/domain/daemon/Layers/daemon-foreground.ts <-> src/lib/provider/claude/claude-session-fork.ts": 2,
+		"src/lib/domain/daemon/Services/daemon-session-reader.ts <-> src/lib/provider/event-sink-errors.ts": 2,
+		"src/lib/domain/daemon/Services/daemon-session-reader.ts <-> src/lib/provider/orchestration-engine.ts": 1,
+		"src/lib/domain/daemon/Services/local-trace-artifact.ts <-> src/lib/domain/daemon/Services/local-trace-artifact.ts": 1,
+		"src/lib/domain/project-services/Services/model-catalog.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 1,
+		"src/lib/domain/project-services/Services/resource.ts <-> src/lib/domain/project-services/Services/resource.ts": 1,
+		"src/lib/domain/project-services/Services/session-attention.ts <-> src/lib/domain/project-services/Services/surfacing-feedback.ts": 1,
+		"src/lib/domain/project-services/Services/session-attention.ts <-> src/lib/persistence/effect/history-graph.ts": 1,
+		"src/lib/domain/project-services/Services/session-command.ts <-> src/lib/persistence/inbox-run-status-query.ts": 1,
+		"src/lib/domain/project-services/Services/session-command.ts <-> src/lib/provider/codex/codex-native-history.ts": 1,
+		"src/lib/domain/project-services/Services/session-manager-triage.ts <-> src/lib/domain/project-services/Services/session-manager-triage.ts": 1,
+		"src/lib/domain/project-services/Services/session-overrides-state.ts <-> src/lib/domain/project-services/Services/session-overrides-state.ts": 11,
+		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/persistence/effect/history-graph.ts": 1,
+		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,
+		"src/lib/effect/failure-classification.ts <-> src/lib/effect/failure-classification.ts": 1,
+		"src/lib/frontend/components/chat/AssistantHeader.stories.ts <-> src/lib/frontend/components/chat/UserMessage.stories.ts": 1,
+		"src/lib/frontend/components/chat/SubagentBackBar.stories.ts <-> src/lib/frontend/components/layout/SessionBar.stories.ts": 1,
+		"src/lib/frontend/components/chat/SubagentBackBar.stories.ts <-> src/lib/frontend/components/overlays/NotificationStack.stories.ts": 1,
+		"src/lib/frontend/components/input/AttachMenu.stories.ts <-> src/lib/frontend/components/input/PermissionModeSelector.stories.ts": 1,
+		"src/lib/frontend/components/input/input-utils.ts <-> src/lib/frontend/utils/format.ts": 1,
+		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/overlays/NotificationStack.stories.ts": 1,
+		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/session/SessionContextMenu.stories.ts": 1,
+		"src/lib/frontend/components/layout/Sidebar.stories.ts <-> src/lib/frontend/components/model/InstanceModelPicker.stories.ts": 1,
+		"src/lib/frontend/stores/chat.svelte.ts <-> src/lib/frontend/stores/chat.svelte.ts": 1,
+		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/claude-settings.svelte.ts": 1,
+		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 1,
+		"src/lib/frontend/stores/composer-draft/runner.svelte.ts <-> src/lib/frontend/stores/composer-draft/runner.svelte.ts": 1,
+		"src/lib/frontend/stores/composer-settings.svelte.ts <-> src/lib/frontend/stores/composer-settings.svelte.ts": 1,
+		"src/lib/frontend/stores/discovery.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 6,
+		"src/lib/frontend/stores/message-surfacing.svelte.ts <-> src/lib/frontend/stores/transcript.svelte.ts": 1,
+		"src/lib/frontend/stores/project-tree.svelte.ts <-> src/lib/frontend/stores/ui.svelte.ts": 1,
+		"src/lib/frontend/stores/session-list.svelte.ts <-> src/lib/frontend/stores/ws-listeners.ts": 1,
+		"src/lib/frontend/stores/session-list.svelte.ts <-> src/lib/frontend/stories/sockets.ts": 1,
+		"src/lib/frontend/stores/session-scope.ts <-> src/lib/frontend/stores/session-scope.ts": 1,
+		"src/lib/frontend/stores/ui.svelte.ts <-> src/lib/frontend/stores/ui.svelte.ts": 7,
+		"src/lib/frontend/stores/ws-listeners.ts <-> src/lib/frontend/stories/sockets.ts": 1,
+		"src/lib/frontend/stories/turn-fixtures.ts <-> src/lib/frontend/stories/turn-fixtures.ts": 1,
+		"src/lib/frontend/transport/resume.ts <-> src/lib/frontend/transport/resume.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/edit.ts <-> src/lib/frontend/utils/tool-summarizers/glob.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/edit.ts <-> src/lib/frontend/utils/tool-summarizers/grep.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/edit.ts <-> src/lib/frontend/utils/tool-summarizers/lsp.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/edit.ts <-> src/lib/frontend/utils/tool-summarizers/read.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/edit.ts <-> src/lib/frontend/utils/tool-summarizers/write.ts": 2,
+		"src/lib/frontend/utils/tool-summarizers/glob.ts <-> src/lib/frontend/utils/tool-summarizers/grep.ts": 2,
+		"src/lib/frontend/utils/tool-summarizers/glob.ts <-> src/lib/frontend/utils/tool-summarizers/lsp.ts": 2,
+		"src/lib/frontend/utils/tool-summarizers/glob.ts <-> src/lib/frontend/utils/tool-summarizers/read.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/glob.ts <-> src/lib/frontend/utils/tool-summarizers/write.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/grep.ts <-> src/lib/frontend/utils/tool-summarizers/lsp.ts": 2,
+		"src/lib/frontend/utils/tool-summarizers/grep.ts <-> src/lib/frontend/utils/tool-summarizers/read.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/grep.ts <-> src/lib/frontend/utils/tool-summarizers/write.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/lsp.ts <-> src/lib/frontend/utils/tool-summarizers/read.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/lsp.ts <-> src/lib/frontend/utils/tool-summarizers/write.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/read.ts <-> src/lib/frontend/utils/tool-summarizers/write.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/skill.ts <-> src/lib/frontend/utils/tool-summarizers/web-search.ts": 1,
+		"src/lib/frontend/utils/tool-summarizers/web-fetch.ts <-> src/lib/provider/opencode/normalize-tool-input.ts": 1,
+		"src/lib/frontend/utils/turns.ts <-> src/lib/frontend/utils/turns.ts": 1,
+		"src/lib/handlers/model.ts <-> src/lib/handlers/session.ts": 1,
+		"src/lib/logger.ts <-> src/lib/logger.ts": 1,
+		"src/lib/page-tool/prepare-page.ts <-> src/lib/session/workspace-directories.ts": 1,
+		"src/lib/persistence/effect/read-query-effect.ts <-> src/lib/persistence/effect/read-query-effect.ts": 1,
+		"src/lib/persistence/inbox-run-status-query.ts <-> src/lib/provider/codex/codex-native-history.ts": 1,
+		"src/lib/provider/claude/assistant-text-ledger.ts <-> src/lib/provider/claude/assistant-text-ledger.ts": 1,
+		"src/lib/provider/claude/claude-runtime-state.ts <-> src/lib/provider/claude/claude-runtime-state.ts": 2,
+		"src/lib/provider/claude/claude-runtime-turn.ts <-> src/lib/provider/claude/claude-runtime-turn.ts": 1,
+		"src/lib/provider/claude/claude-sdk-env.ts <-> src/lib/provider/claude/claude-sdk-env.ts": 1,
+		"src/lib/provider/claude/claude-sdk-env.ts <-> src/lib/provider/run-ledger/run-ledger-decider.ts": 2,
+		"src/lib/provider/claude/claude-subagent-materializer.ts <-> src/lib/provider/claude/claude-subagent-materializer.ts": 1,
+		"src/lib/provider/codex/app-server/protocol.ts <-> src/lib/provider/codex/app-server/protocol.ts": 10,
+		"src/lib/provider/codex/codex-page-tools.ts <-> src/lib/provider/cursor/cursor-page-tools.ts": 1,
+		"src/lib/provider/codex/codex-runner-payload.ts <-> src/lib/provider/cursor/cursor-runner-payload.ts": 2,
+		"src/lib/provider/errors.ts <-> src/lib/provider/opencode/session-lifecycle-wiring.ts": 1,
+		"src/lib/provider/event-sink-errors.ts <-> src/lib/provider/event-sink-errors.ts": 1,
+		"src/lib/provider/event-sink-errors.ts <-> src/lib/provider/orchestration-engine.ts": 2,
+		"src/lib/provider/opencode/message-poller-impl.ts <-> src/lib/terminal/pty-manager.ts": 1,
+		"src/lib/provider/opencode/opencode-events.ts <-> src/lib/provider/opencode/opencode-events.ts": 18,
+		"src/lib/provider/opencode/sse-stream.ts <-> src/lib/session/session-manager.ts": 1,
+		"src/lib/provider/orchestration-command-commit.ts <-> src/lib/provider/orchestration-read-model.ts": 1,
+		"src/lib/provider/orchestration-command-fingerprint.ts <-> src/lib/provider/orchestration-command-fingerprint.ts": 1,
+		"src/lib/provider/provider-runtime-event-to-domain.ts <-> src/lib/provider/provider-runtime-event-to-domain.ts": 3,
+		"src/lib/provider/provider-session-binding-read-model.ts <-> src/lib/provider/provider-session-binding-read-model.ts": 2,
+		"src/lib/provider/runner/runner-protocol.ts <-> src/lib/provider/runner/runner-protocol.ts": 3,
+		"src/lib/provider/runner/runner-provider-instance.ts <-> src/lib/provider/runner/runner-provider-instance.ts": 1,
+		"src/lib/provider/runner/runner-receipts.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,
+		"src/lib/provider/runner/runner-registry.ts <-> src/lib/provider/runner/runner-registry.ts": 1
+	}
+}
