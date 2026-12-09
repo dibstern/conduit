@@ -522,23 +522,26 @@
 		refused: "can't continue from here. Switch back to the branch it last saw.",
 	};
 	const foldedDuo = $derived(sessionViewState.pose === "duo-folded-portrait");
-	// The folded Duo's rail holds the icon controls, whatever the saved preference.
-	const composerControls = $derived(foldedDuo ? "icons" : composerPreferences.controls);
+	const unfoldedLandscape = $derived(sessionViewState.pose === "duo27-unfolded-landscape");
+	// The folded Duo's rail, and unfolded landscape's one-row composer while the
+	// keyboard is up, hold the icon controls whatever the saved preference.
+	const composerControls = $derived(foldedDuo || (unfoldedLandscape && sessionViewState.keyboardOpen) ? "icons" : composerPreferences.controls);
 	let inputAreaEl: HTMLDivElement | undefined = $state();
 	// The keyboard hands the rail's controls to the full composer and back. A tap
 	// on a control must not blur the field: that would close the keyboard and send
-	// the controls back to the rail mid-tap. Menus that take focus still close it.
+	// the controls back to the rail mid-tap, or move unfolded landscape's settings
+	// button. Menus that take focus still close it.
 	$effect(() => {
 		const root = inputAreaEl;
-		if (!foldedDuo || !root) return;
+		if (!(foldedDuo || unfoldedLandscape) || !root) return;
 		const keepKeyboardOpen = (event: MouseEvent) => {
 			if (sessionViewState.keyboardOpen && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
 		};
 		root.addEventListener("mousedown", keepKeyboardOpen);
-		const endHandoff = setKeyboardHandoff((open) => prepareHandoff(root, open));
+		const endHandoff = foldedDuo ? setKeyboardHandoff((open) => prepareHandoff(root, open)) : undefined;
 		return () => {
 			root.removeEventListener("mousedown", keepKeyboardOpen);
-			endHandoff();
+			endHandoff?.();
 		};
 	});
 	let contextDismissed = $state(false);

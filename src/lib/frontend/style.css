@@ -1720,6 +1720,56 @@ body:has(dialog:modal) {
 	left: 282px;
 }
 
+/* Unfolded landscape on iOS 27.2 while typing (conduit-test-tw49i.16, K2 from
+   tw49i.3, mockup card 13): the composer is one row, the model picker as a
+   settings button that holds every composer setting, then the field and Send. */
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	#input-bottom {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	#input-bottom
+	> * {
+	grid-row: 1;
+	margin: 0;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	#input-bottom
+	> [data-slot="controls"] {
+	grid-column: 1;
+	width: auto;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	#input-bottom
+	> [data-slot="field"] {
+	grid-column: 2;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	#input-bottom
+	> [data-slot="send"] {
+	grid-column: 3;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	:is(
+		#input-bottom > [data-slot="leading"],
+		#input-bottom-right > :not(#model-display),
+		#model-display [data-testid="variant-badge"],
+		[data-testid="model-picker-trigger"] > :not(.model-settings-icon)
+	) {
+	display: none;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	[data-testid="model-picker-trigger"] {
+	width: 44px;
+	height: 44px;
+	justify-content: center;
+	padding: 0;
+}
+#layout[data-pose="duo27-unfolded-landscape"][data-keyboard="open"]
+	.model-settings-icon {
+	display: block;
+}
+
 #layout[data-pose="duo-folded-portrait"] #sidebar-header {
 	height: 54px;
 	padding: 10px 8px 0 26px;

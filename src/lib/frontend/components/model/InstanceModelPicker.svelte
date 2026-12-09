@@ -783,6 +783,8 @@
 			<span aria-hidden="true">·</span>{@render phoneMode?.()}
 		{/if}
 		<span data-testid="model-chip-chevron" class="inline-flex shrink-0 {variant === 'words' ? 'text-text-dimmer' : 'text-text-muted'}"><Icon name="chevron-down" size={12} /></span>
+		<!-- Unfolded landscape's one-row composer shows only this (style.css). -->
+		{#if variant !== "words"}<Icon name="sliders-horizontal" size={20} class="model-settings-icon hidden" />{/if}
 	{/snippet}
 	<Button
 		bind:element={triggerEl}
