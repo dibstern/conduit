@@ -21,7 +21,7 @@ const known = [
 ];
 
 const openToolRows =
-	/message_parts[\s\S]*status\s+IN\s*\(\s*'started'|message_parts[\s\S]*status\s+IS\s+NOT\s+'completed'/i;
+	/message_parts[\s\S]*(status\s+IN\s*\(\s*'started'|status\s+IS\s+NOT\s+'completed'|ended_at\s+IS\s+NULL)/i;
 const busyOrRunEnd =
 	/'busy'|'idle'|UPDATE\s+(sessions|turns|provider_runs)\b|turn\.completed|turn\.interrupted/i;
 
@@ -85,9 +85,10 @@ describe("tool rows never settle busy or a run outside the Run Ledger", () => {
 			violations(
 				"a.ts",
 				"const idleChildren = (x: string) => sql`UPDATE sessions SET status = 'idle' WHERE id IN (SELECT m.session_id FROM message_parts p JOIN messages m ON ${x} WHERE p.status IN ('started', 'running'))`;\n" +
-					"function endTurn() { return \"UPDATE turns SET state = 'done' WHERE NOT EXISTS (SELECT 1 FROM message_parts WHERE status IS NOT 'completed')\"; }",
+					"function endTurn() { return \"UPDATE turns SET state = 'done' WHERE NOT EXISTS (SELECT 1 FROM message_parts WHERE status IS NOT 'completed')\"; }\n" +
+					"const idleByEnd = sql`UPDATE sessions SET status = 'idle' WHERE id IN (SELECT 1 FROM message_parts WHERE ended_at IS NULL)`;",
 			),
-		).toEqual(["a.ts:idleChildren", "a.ts:endTurn"]);
+		).toEqual(["a.ts:idleChildren", "a.ts:endTurn", "a.ts:idleByEnd"]);
 		expect(
 			violations(
 				"b.ts",

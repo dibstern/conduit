@@ -1316,10 +1316,10 @@ describe("ReadQueryEffect session lookups", () => {
 					yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
 					VALUES (${messageId}, ${sessionId}, 'assistant', '', 0, 1, 1)`;
 					yield* sql`INSERT INTO message_parts
-					(id, message_id, type, tool_name, call_id, input, status, sort_order, created_at, updated_at)
+					(id, message_id, type, tool_name, call_id, input, status, sort_order, created_at, updated_at, ended_at)
 					VALUES (${`part-${messageId}`}, ${messageId}, 'tool', 'AskUserQuestion', ${`toolu-${messageId}`},
 						${JSON.stringify({ questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "red" }], multiSelect: false }] })},
-						${status}, 0, 1, 1)`;
+						${status}, 0, 1, 1, ${status === "completed" ? 1 : null})`;
 				}
 				// The user moved on after this question, so it must not come back.
 				yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
@@ -1725,6 +1725,12 @@ describe("startup restore reads", () => {
 				"SCAN mp USING INDEX idx_message_parts_open_questions",
 			);
 			expect(plan.join("\n")).not.toContain("idx_message_parts_message");
+			// The index asks whether the call ended, as the query does.
+			const sql = yield* SqlClient.SqlClient;
+			const [index] = yield* sql<{ sql: string }>`
+				SELECT sql FROM sqlite_master WHERE name = 'idx_message_parts_open_questions'`;
+			expect(index?.sql).toContain("ended_at IS NULL");
+			expect(index?.sql).not.toContain("status");
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 });

@@ -386,6 +386,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 99, name: "pages" },
 				{ migration_id: 100, name: "events_forked_from_any_project" },
 				{ migration_id: 101, name: "page_previews" },
+				{ migration_id: 102, name: "tool_row_end_backfill" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

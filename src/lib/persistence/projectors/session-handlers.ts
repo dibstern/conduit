@@ -198,7 +198,7 @@ function settleOpenSubagents(
 				SELECT ${PART_CHILD} FROM foreground f
 				JOIN messages m ON m.session_id = f.id
 				JOIN message_parts p ON p.message_id = m.id
-				WHERE p.type = 'tool' AND p.status IN ('started', 'running')
+				WHERE p.type = 'tool' AND p.ended_at IS NULL
 				AND (f.id <> ? OR m.turn_id IN (
 					SELECT id FROM turns WHERE session_id = ? AND run_id = ?))
 				AND ${PART_CHILD} IS NOT NULL AND NOT (${PART_BACKGROUND_RUNNING}))
@@ -747,7 +747,7 @@ export const sessionHandlers = {
 				sql: `UPDATE sessions SET status = 'busy', updated_at = ?
 					WHERE id = ? AND status <> 'busy' AND NOT EXISTS (
 						SELECT 1 FROM message_parts p WHERE p.id = ?
-						AND (p.status IN ('completed', 'error') OR ${PART_CHILD} IS NOT NULL))`,
+						AND (p.ended_at IS NOT NULL OR ${PART_CHILD} IS NOT NULL))`,
 				params: [event.createdAt, child, event.data.partId],
 			},
 		];

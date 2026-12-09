@@ -1113,7 +1113,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 	const turnMetadataColumns = sql`
 		CASE WHEN EXISTS (SELECT 1 FROM message_parts part
 			WHERE part.message_id = messages.id AND part.type = 'tool' AND part.result IS NULL
-				AND part.status IS NOT 'completed' AND part.status IS NOT 'error'
+				AND part.ended_at IS NULL
 				AND json_type(CASE WHEN json_valid(part.metadata) THEN part.metadata END, '$.output') = 'text')
 		THEN CASE COALESCE(CASE WHEN COALESCE(turns.run_id, t.run_id) IS NOT NULL THEN COALESCE((SELECT json_extract(command.payload_json, '$.account.driver')
 			FROM provider_command_outbox command
@@ -1633,7 +1633,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			JOIN messages m ON m.id = mp.message_id
 			WHERE m.session_id = ${sessionId}
 				AND mp.call_id = ${callId} AND mp.tool_name = 'AskUserQuestion'
-				AND mp.status IN ('started', 'running', 'pending')
+				AND mp.ended_at IS NULL
 			LIMIT 1`.pipe(
 			Effect.map((rows) => rows[0]),
 			Effect.mapError(

@@ -21,7 +21,7 @@ export const pendingClaudeQuestionToolsQuery = `
 		AND (pa.id IS NULL OR pa.status = 'pending')
 		AND mp.type = 'tool'
 		AND mp.tool_name = 'AskUserQuestion'
-		AND mp.status IN ('started', 'running', 'pending')
+		AND mp.ended_at IS NULL
 		-- A later user message means the conversation moved on (e.g. after a
 		-- crash), so the question is abandoned rather than still pending.
 		-- This index carries created_at, so earlier messages are skipped

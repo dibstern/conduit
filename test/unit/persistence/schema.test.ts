@@ -65,6 +65,7 @@ describe("Schema Migration", () => {
 					[99, "pages"],
 					[100, "events_forked_from_any_project"],
 					[101, "page_previews"],
+					[102, "tool_row_end_backfill"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -150,6 +151,7 @@ describe("Schema Migration", () => {
 					[99, "pages"],
 					[100, "events_forked_from_any_project"],
 					[101, "page_previews"],
+					[102, "tool_row_end_backfill"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
