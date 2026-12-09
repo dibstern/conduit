@@ -90,12 +90,9 @@ function mark(page: Page, slug: string) {
 
 async function openEdit(page: Page, slug: string) {
 	await page.getByTestId("session-scope-chip").click();
-	const row = page
-		.getByRole("menu", { name: "Project scope" })
-		.getByRole("menuitemradio")
-		.filter({ hasText: `project:${slug}` });
-	await row.hover();
-	await row.getByTestId("session-scope-edit").click();
+	const menu = page.getByRole("menu", { name: "Project scope" });
+	await menu.locator(`[data-project-slug="${slug}"]`).hover();
+	await menu.getByTestId("session-scope-peek-edit").click();
 	const dialog = page.getByRole("dialog", {
 		name: "Edit project",
 		exact: true,

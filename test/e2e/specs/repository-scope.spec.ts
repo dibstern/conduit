@@ -179,10 +179,7 @@ function listRequests(rpc: RpcMockControl) {
 }
 async function chooseProject(page: Page, slug = secondary) {
 	await page.getByTestId("session-scope-chip").click();
-	await page
-		.getByRole("menuitemradio")
-		.filter({ hasText: `project:${slug}` })
-		.click();
+	await page.locator(`[data-project-slug="${slug}"]`).click();
 	await expect.poll(() => new URL(page.url()).searchParams.get("p")).toBe(slug);
 }
 

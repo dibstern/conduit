@@ -67,7 +67,7 @@ async function openScopeMenu(page: Page): Promise<void> {
 }
 
 function projectRow(page: Page, slug: string): Locator {
-	return page.getByRole("menuitemradio").filter({ hasText: `project:${slug}` });
+	return page.locator(`[role="menuitemradio"][data-project-slug="${slug}"]`);
 }
 
 for (const provider of providers) {
@@ -199,13 +199,20 @@ for (const provider of providers) {
 				.toMatchObject({ title: "edit-app", folders: [existing, created] });
 			await shot("3-reloaded");
 
-			// 4. Edit from the pencil, adding a second New folder.
+			// 4. Edit from the pane (desktop) or the row's ⋯ (phone), adding a
+			// second New folder.
 			await openScopeMenu(page);
 			const row = projectRow(page, slug);
-			const pencil = row.getByTestId("session-scope-edit");
+			const dots = row.getByTestId("session-scope-edit");
+			const pane = page.getByTestId("session-scope-peek");
+			const edit =
+				testInfo.project.name === "mobile"
+					? dots
+					: page.getByTestId("session-scope-peek-edit");
 			if (testInfo.project.name === "mobile") {
-				await expect(pencil).toBeVisible();
-				const hitArea = await pencil.evaluate((element) => {
+				await expect(dots).toBeVisible();
+				await expect(pane).toHaveCount(0);
+				const hitArea = await dots.evaluate((element) => {
 					const before = getComputedStyle(element, "::before");
 					return Math.min(
 						Number.parseFloat(before.height),
@@ -214,10 +221,11 @@ for (const provider of providers) {
 				});
 				expect(hitArea).toBeGreaterThanOrEqual(44);
 			} else {
-				await page.mouse.move(0, 0);
-				await expect(pencil).toBeHidden();
+				// A fine pointer has the pane, so the row carries no ⋯.
+				await expect(dots).toBeHidden();
 				await row.hover();
-				await expect(pencil).toBeVisible();
+				await expect(pane).toHaveAttribute("data-slug", slug);
+				await expect(edit).toBeVisible();
 			}
 			await page.getByTestId("session-scope-select").click();
 			await expect(
@@ -230,7 +238,7 @@ for (const provider of providers) {
 				exact: true,
 			});
 			if (testInfo.project.name !== "mobile") {
-				// Keyboard route: the pencil is pointer-only, F2 on the row opens Edit.
+				// Keyboard route: the pane is pointer-only, F2 on the row opens Edit.
 				await row.hover();
 				await expect(row).toBeFocused();
 				await page.keyboard.press("F2");
@@ -240,8 +248,8 @@ for (const provider of providers) {
 				await openScopeMenu(page);
 				await row.hover();
 			}
-			await shot("4-pencil");
-			await pencil.click();
+			await shot("4-pane");
+			await edit.click();
 			await expect(editDialog).toBeVisible();
 			await expect(editDialog.getByLabel("Project name")).toHaveValue(
 				"edit-app",

@@ -34,7 +34,7 @@
 	import ColourSwatches from "../ui/ColourSwatches.svelte";
 	import HueSlider from "../ui/HueSlider.svelte";
 	import ProjectSquare from "../session/ProjectSquare.svelte";
-	import { projectColor } from "../session/session-list-project.js";
+	import { PROJECT_SWATCHES, projectColor } from "../session/session-list-project.js";
 	import Dialog from "../ui/Dialog.svelte";
 	import Disclosure from "../ui/Disclosure.svelte";
 	import Field from "../ui/Field.svelte";
@@ -90,10 +90,6 @@
 	let saveVersion = 0;
 
 	const original = $derived(createDraft(project));
-	const swatches = [
-		...PROJECT_PALETTE.map((name) => ({ value: name, paint: projectColor(name), label: name.charAt(0).toUpperCase() + name.slice(1) })),
-		{ value: "custom", paint: `conic-gradient(${[0, 60, 120, 180, 240, 300, 359].map((hue) => projectColor(hue)).join(", ")})`, label: "Custom hue" },
-	];
 	const setupValue = $derived(setupScript.trim() ? setupScript : "");
 	const advancedSummary = $derived(`${sessionMode === "local" ? "Local folder" : sessionMode === "worktree" ? "New worktree" : "Global default"} · ${setupScript.trim().split("\n")[0] || "no script"}`);
 	const folderRoots = $derived(labelProjectFolders(draft.folders.map(folderPath)));
@@ -304,7 +300,7 @@
 					</div>
 					<div data-testid="project-colour" class={isPhone ? "flex flex-col gap-[10px] rounded-[16px] border border-border-subtle bg-bg-raised p-[14px]" : "flex flex-col items-center gap-[12px]"}>
 						{#if isPhone}<span class="font-mono text-[10.5px] font-semibold uppercase tracking-widest text-text-muted">Colour</span>{/if}
-						<ColourSwatches label="Project colour" colours={swatches} dense={!isPhone} value={typeof color === "number" ? "custom" : color} disabled={saving} onchange={(next) => { color = PROJECT_PALETTE.find((name) => name === next) ?? customHue; }} />
+						<ColourSwatches label="Project colour" colours={PROJECT_SWATCHES} dense={!isPhone} value={typeof color === "number" ? "custom" : color} disabled={saving} onchange={(next) => { color = PROJECT_PALETTE.find((name) => name === next) ?? customHue; }} />
 						{#if typeof color === "number"}
 							<HueSlider label="Custom hue" value={color} paint={projectColor} disabled={saving} onchange={(hue) => { color = hue; customHue = hue; }} />
 						{/if}

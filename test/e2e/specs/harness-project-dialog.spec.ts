@@ -270,9 +270,11 @@ test("adds with the keyboard alone and cancels without creating a folder", async
 	await tabTo(page, page.getByTestId("session-scope-chip"));
 	await page.keyboard.press("Enter");
 	// The project list can re-render the open menu and drop the highlight.
+	// Add a project… sits just above Select projects…, the last item.
 	const addProject = page.getByRole("menuitem", { name: "Add a project…" });
 	await expect(async () => {
 		await page.keyboard.press("End");
+		await page.keyboard.press("ArrowUp");
 		await expect(addProject).toHaveAttribute("data-highlighted", "", {
 			timeout: 500,
 		});
@@ -338,6 +340,7 @@ test("adds with the keyboard alone and cancels without creating a folder", async
 	await page.keyboard.press("Enter");
 	await expect(async () => {
 		await page.keyboard.press("End");
+		await page.keyboard.press("ArrowUp");
 		await expect(addProject).toHaveAttribute("data-highlighted", "", {
 			timeout: 500,
 		});

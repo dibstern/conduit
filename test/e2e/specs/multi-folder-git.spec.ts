@@ -170,11 +170,8 @@ for (const scenario of [
 		if (await back.isVisible()) await back.click();
 		await page.getByTestId("session-scope-chip").click();
 		const scope = page.getByRole("menu", { name: "Project scope" });
-		const projectRow = scope
-			.getByRole("menuitemradio")
-			.filter({ hasText: `project:${slug}` });
-		await projectRow.hover();
-		await projectRow.getByTestId("session-scope-edit").click();
+		await scope.locator(`[data-project-slug="${slug}"]`).hover();
+		await scope.getByTestId("session-scope-peek-edit").click();
 		const dialog = page.getByRole("dialog", {
 			name: "Edit project",
 			exact: true,

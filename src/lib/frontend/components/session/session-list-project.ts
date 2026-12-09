@@ -30,6 +30,20 @@ export function projectColor(color: ProjectColor | undefined): string {
 		: `var(--color-project-${PROJECT_PALETTE.indexOf(color ?? "violet") + 1})`;
 }
 
+/** The palette plus a Custom hue swatch, as the Edit dialog and the scope picker's pane offer them. */
+export const PROJECT_SWATCHES = [
+	...PROJECT_PALETTE.map((name) => ({
+		value: name,
+		paint: projectColor(name),
+		label: name.charAt(0).toUpperCase() + name.slice(1),
+	})),
+	{
+		value: "custom",
+		paint: `conic-gradient(${[0, 60, 120, 180, 240, 300, 359].map((hue) => projectColor(hue)).join(", ")})`,
+		label: "Custom hue",
+	},
+];
+
 export function projectAccent(slug: string | null): string {
 	return projectColor(
 		projectState.projects.find((project) => project.slug === slug)?.color,

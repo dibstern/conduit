@@ -104,9 +104,9 @@ for (const viewport of [
 			).toHaveCount(0);
 			for (const project of projects) {
 				await expect(
-					page
-						.getByRole("menuitemradio")
-						.filter({ hasText: `project:${project.slug}` }),
+					page.locator(
+						`[role="menuitemradio"][data-project-slug="${project.slug}"]`,
+					),
 				).toHaveCount(1);
 			}
 		});
@@ -133,10 +133,7 @@ for (const viewport of [
 					.some(({ payload }) => payload["projectSlug"] === oldScope),
 			).toBe(false);
 			await page.getByTestId("session-scope-chip").click();
-			await page
-				.getByRole("menuitemradio")
-				.filter({ hasText: "project:review-checkout" })
-				.click();
+			await page.locator('[data-project-slug="review-checkout"]').click();
 			await expect(
 				page.locator("#session-list a[data-session-id]"),
 			).toHaveCount(1);
@@ -180,11 +177,14 @@ for (const viewport of [
 			});
 			await closeSettings(page);
 			await page.getByTestId("session-scope-chip").click();
-			const row = page
-				.getByRole("menuitemradio")
-				.filter({ hasText: "project:e2e-replay" });
+			const row = page.locator('[data-project-slug="e2e-replay"]');
 			await row.hover();
-			await row.getByTestId("session-scope-edit").click();
+			// Desktop edits from the pane the row raises; a phone row has ⋯.
+			await page
+				.getByTestId("session-scope-peek-edit")
+				.or(row.getByTestId("session-scope-edit"))
+				.filter({ visible: true })
+				.click();
 			const dialog = page.getByRole("dialog", {
 				name: "Edit project",
 				exact: true,

@@ -10,6 +10,7 @@
 		setSessionScope,
 		takeScopeToken,
 	} from "../../stores/session-scope.js";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { ProjectInfo } from "../../types.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
@@ -19,7 +20,10 @@
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
+	import ProjectPeekPane from "./ProjectPeekPane.svelte";
 	import ProjectScopeItem from "./ProjectScopeItem.svelte";
+	import ProjectSquare from "./ProjectSquare.svelte";
+	import { projectColor } from "./session-list-project.js";
 	import Surface from "../ui/Surface.svelte";
 	import SearchInput from "../ui/SearchInput.svelte";
 
@@ -46,6 +50,9 @@
 	let selecting = $state(false);
 	let selected: readonly string[] = $state([]);
 	let editing: ProjectInfo | null = $state(null);
+	// The project the desktop pane shows: the last one hovered or arrowed to.
+	// "All projects" and the commands leave it be, as the pointer crosses them.
+	let peekSlug: string | null = $state(null);
 	// Focusing or typing in the input raises the suggestions; they stay up while
 	// focus is anywhere in the field, and Escape hides them without leaving it.
 	let focused = $state(false);
@@ -69,6 +76,14 @@
 
 	const scope = $derived(getSessionScope());
 	const scopeLabel = $derived(getSessionScopeLabel(scope));
+	const compact = $derived(sessionViewState.compact);
+	const peeked = $derived(
+		projectState.projects.find((project) => project.slug === peekSlug) ??
+			projectState.projects.find((project) => project.slug === scope) ??
+			projectState.projects[0],
+	);
+	// Phones group the rows into cards; desktop keeps one plain list.
+	const group = $derived(compact ? "mx-[12px] mb-[18px] overflow-hidden rounded-[16px] border border-border-subtle bg-bg-alt divide-y divide-border-subtle" : "contents");
 
 	// A finished project: token becomes the chip and leaves the text, so the
 	// two can never both be on screen saying different things.
@@ -102,6 +117,12 @@
 		if (open) return;
 		selecting = false;
 		selected = [];
+		peekSlug = null;
+	}
+
+	function editProject(project: ProjectInfo) {
+		setPickerOpen(false);
+		editing = project;
 	}
 
 	// The menu closes first so the confirm opens over the list, not the menu.
@@ -178,7 +199,15 @@
 	<!-- One pill: "All projects ▾" at rest, a removable "conduit ✕" token once
 	     scoped, the same thing `project:conduit` compiles to. -->
 	<span class="flex max-w-[60%] shrink-0 items-center {scope !== null ? 'h-[30px] rounded-[9px] bg-chip pr-[6px]' : ''}">
-	<Menu bind:open={() => pickerOpen, setPickerOpen} ariaLabel="Project scope">
+	<!-- Phones get a full-height Projects sheet; desktop a popover with the
+	     list on the left and the highlighted project's pane on the right. -->
+	<Menu
+		bind:open={() => pickerOpen, setPickerOpen}
+		ariaLabel="Project scope"
+		appearance="final"
+		presentation={compact ? "sheet" : "popover"}
+		class={compact ? "h-[90dvh]" : undefined}
+	>
 		{#snippet trigger({ props })}
 			<Button
 				{...props}
@@ -195,72 +224,21 @@
 			</Button>
 		{/snippet}
 
-		{#if selecting}
-			{#each projectState.projects as project (project.slug)}
-				<MenuCheckboxItem
-					class="min-h-[44px] md:min-h-0"
-					closeOnSelect={false}
-					data-testid="session-scope-select-item"
-					bind:checked={
-						() => selected.includes(project.slug),
-						(on) => {
-							selected = on
-								? [...selected, project.slug]
-								: selected.filter((slug) => slug !== project.slug);
-						}
-					}
-				>
-					{project.title || project.slug}
-				</MenuCheckboxItem>
-			{/each}
-			<MenuSeparator />
-			<MenuItem
-				variant="danger"
-				class="min-h-[44px] md:min-h-0"
-				disabled={selected.length === 0}
-				data-testid="session-scope-remove-selected"
-				onselect={() => void removeProjects(selected)}
-			>
-				{selected.length === 0
-					? "Remove projects"
-					: `Remove ${selected.length} project${selected.length === 1 ? "" : "s"}`}
-			</MenuItem>
-			<MenuItem
-				class="min-h-[44px] md:min-h-0"
-				closeOnSelect={false}
-				onselect={() => { selecting = false; selected = []; }}
-			>
-				Cancel
-			</MenuItem>
+		{#if compact}
+			<div class="px-[18px] pt-[2px] pb-[14px] text-[28px] font-bold leading-tight tracking-[-0.01em] text-text">Projects</div>
+			{@render scopeList()}
 		{:else}
-			<MenuRadioGroup
-				value={scope ?? ALL_PROJECTS}
-				onvaluechange={(next) => setSessionScope(next === ALL_PROJECTS ? null : next)}
-			>
-				<MenuRadioItem value={ALL_PROJECTS} class="min-h-[44px] md:min-h-0">All projects</MenuRadioItem>
-				{#each projectState.projects as project (project.slug)}
-					<ProjectScopeItem
-						{project}
-						label={getSessionScopeLabel(project.slug)}
+			<div class={peeked ? "grid w-[608px] grid-cols-[228px_minmax(0,1fr)] gap-[6px]" : "w-[228px]"}>
+				<div class="min-w-0">{@render scopeList()}</div>
+				{#if peeked}
+					<ProjectPeekPane
+						project={peeked}
+						label={getSessionScopeLabel(peeked.slug)}
+						onedit={editProject}
 						onremove={(slug) => void removeProjects([slug])}
-						onedit={(target) => { setPickerOpen(false); editing = target; }}
 					/>
-				{/each}
-			</MenuRadioGroup>
-			{#if projectState.projects.length > 0 || onaddproject}<MenuSeparator />{/if}
-			{#if projectState.projects.length > 0}
-				<MenuItem
-					class="min-h-[44px] md:min-h-0"
-					closeOnSelect={false}
-					data-testid="session-scope-select"
-					onselect={() => { selecting = true; }}
-				>
-					Select projects…
-				</MenuItem>
-			{/if}
-			{#if onaddproject}
-				<MenuItem class="min-h-[44px] md:min-h-0" onselect={onaddproject}>Add a project…</MenuItem>
-			{/if}
+				{/if}
+			</div>
 		{/if}
 	</Menu>
 	{#if scope !== null}
@@ -320,6 +298,110 @@
 		</Surface>
 	{/if}
 </div>
+
+{#snippet scopeList()}
+	{#if selecting}
+		<div class={group}>
+			{#each projectState.projects as project (project.slug)}
+				<MenuCheckboxItem
+					density="touch"
+					closeOnSelect={false}
+					data-testid="session-scope-select-item"
+					onfocus={() => { peekSlug = project.slug; }}
+					bind:checked={
+						() => selected.includes(project.slug),
+						(on) => {
+							selected = on
+								? [...selected, project.slug]
+								: selected.filter((slug) => slug !== project.slug);
+						}
+					}
+				>
+					<!-- As on the scope rows, the name leads the DOM for typeahead. -->
+					<span class="flex min-w-0 items-center gap-[10px]">
+						<span class="order-last min-w-0 truncate">{project.title || project.slug}</span>
+						<ProjectSquare label={project.title || project.slug} accent={projectColor(project.color)} />
+					</span>
+				</MenuCheckboxItem>
+			{/each}
+		</div>
+		{#if !compact}<MenuSeparator />{/if}
+		<div class={group}>
+			<MenuItem
+				variant="danger"
+				density="touch"
+				disabled={selected.length === 0}
+				data-testid="session-scope-remove-selected"
+				onselect={() => void removeProjects(selected)}
+			>
+				{selected.length === 0
+					? "Remove projects"
+					: `Remove ${selected.length} project${selected.length === 1 ? "" : "s"}`}
+			</MenuItem>
+			<MenuItem
+				density="touch"
+				closeOnSelect={false}
+				onselect={() => { selecting = false; selected = []; }}
+			>
+				Cancel
+			</MenuItem>
+		</div>
+	{:else}
+		<MenuRadioGroup
+			value={scope ?? ALL_PROJECTS}
+			onvaluechange={(next) => setSessionScope(next === ALL_PROJECTS ? null : next)}
+		>
+			<div class={group}>
+				<MenuRadioItem value={ALL_PROJECTS} density="touch">
+					<span class="flex items-center gap-[10px]">
+						<span
+							aria-hidden="true"
+							class="size-[16px] shrink-0 rounded-[4.5px]"
+							style:background="conic-gradient(var(--color-project-1) 0 25%, var(--color-project-2) 0 50%, var(--color-project-3) 0 75%, var(--color-project-4) 0)"
+						></span>
+						All projects
+					</span>
+				</MenuRadioItem>
+			</div>
+			{#if projectState.projects.length > 0}
+				<div class={group}>
+					{#each projectState.projects as project (project.slug)}
+						<ProjectScopeItem
+							{project}
+							label={getSessionScopeLabel(project.slug)}
+							peeked={project.slug === peeked?.slug}
+							onpeek={(slug) => { peekSlug = slug; }}
+							onremove={(slug) => void removeProjects([slug])}
+							onedit={editProject}
+						/>
+					{/each}
+				</div>
+			{/if}
+		</MenuRadioGroup>
+		{#if projectState.projects.length > 0 || onaddproject}
+			{#if !compact}<MenuSeparator />{/if}
+			<div class={group}>
+				{#if onaddproject}
+					<MenuItem density="touch" onselect={onaddproject}>
+						<Icon name="plus" size={14} class="shrink-0 text-accent" />
+						<span class="text-accent">Add a project…</span>
+					</MenuItem>
+				{/if}
+				{#if projectState.projects.length > 0}
+					<MenuItem
+						density="touch"
+						closeOnSelect={false}
+						data-testid="session-scope-select"
+						onselect={() => { selecting = true; }}
+					>
+						<Icon name="circle-check" size={14} class="shrink-0 text-text-dimmer" />
+						Select projects…
+					</MenuItem>
+				{/if}
+			</div>
+		{/if}
+	{/if}
+{/snippet}
 
 {#snippet option(slug: string | null, label: string, token: string | null)}
 	<Button

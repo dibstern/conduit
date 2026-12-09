@@ -1,21 +1,30 @@
 <!-- One project in the scope picker. Three ways to remove it, all through the -->
-<!-- same confirm: the ✕ on hover, a left swipe on touch, or Delete/Backspace. -->
-<!-- The pencil beside it, or F2, opens the project in the Edit dialog.        -->
+<!-- same confirm: Remove in the desktop pane, a left swipe on touch, or      -->
+<!-- Delete/Backspace. F2, the pane's Edit…, or the ⋯ on touch opens the     -->
+<!-- project in the Edit dialog.                                              -->
 
 <script lang="ts">
 	import { onDestroy } from "svelte";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import type { ProjectInfo } from "../../types.js";
 	import { getSwipeStage, MOVEMENT_SLOP_PX } from "../../utils/swipe.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
+	import ProjectSquare from "./ProjectSquare.svelte";
+	import { projectColor } from "./session-list-project.js";
 
-	let { project, label, onremove, onedit }: {
+	let { project, label, peeked = false, onpeek, onremove, onedit }: {
 		project: ProjectInfo;
 		label?: string;
+		/** The project the desktop pane shows, kept lit while the pointer is over the pane. */
+		peeked?: boolean;
+		onpeek: (slug: string) => void;
 		onremove: (slug: string) => void;
 		onedit: (project: ProjectInfo) => void;
 	} = $props();
+
+	const name = $derived(label ?? (project.title || project.slug));
 
 	// A touch release can still fire a click on the row; that click must not
 	// also pick the project the user just swiped away.
@@ -98,30 +107,44 @@
 			{stage === "none" ? "Remove" : "Release to remove"}
 		</div>
 	{/if}
+	<!-- The menu focuses a row on hover and on arrow keys, so focus is what
+	     the pane follows. -->
 	<MenuRadioItem
 		value={project.slug}
-		class="group min-h-[44px] md:min-h-0 {offset < 0 ? 'bg-bg-alt' : ''} {dragging ? '' : 'transition-transform duration-150 motion-reduce:transition-none'}"
+		density="touch"
+		class="group relative {sessionViewState.compact ? 'pr-[42px]' : 'pointer-coarse:pr-[42px]'} {offset < 0 ? 'bg-bg-alt' : peeked && !sessionViewState.compact ? 'bg-bg' : ''} {dragging ? '' : 'transition-transform duration-150 motion-reduce:transition-none'}"
 		style="touch-action: pan-y; transform: translateX({offset}px);"
 		aria-keyshortcuts="Delete F2"
+		data-project-slug={project.slug}
+		onfocus={() => onpeek(project.slug)}
 		onkeydown={handleKeydown}
 	>
-		<!-- The token beside each name teaches the typed form by use. -->
-		<span class="flex min-w-0 items-center justify-between gap-3">
-			<span class="truncate">{label ?? (project.title || project.slug)}</span>
-			<span class="flex shrink-0 items-center gap-[6px]">
-			<span class="font-mono text-xs text-text-dimmer">project:{project.slug}</span>
-			<!-- Same reveal as the ✕ on desktop; touch has no hover, so phones and
-			     coarse pointers always show it, with a 44px hit area on phones. -->
+		<!-- Typeahead matches the row's text, so the name leads the DOM and the
+		     square, whose initials are text, only leads on screen. -->
+		<span class="flex min-w-0 items-center gap-[10px]">
+			<span class="order-last flex min-w-0 flex-1 flex-col">
+				<span class="truncate">{name}</span>
+				<!-- On a phone the token sits under the name; desktop shows it in the pane. -->
+				{#if sessionViewState.compact}<span class="truncate font-mono text-[11px] text-text-dimmer">project:{project.slug}</span>{/if}
+			</span>
+			<ProjectSquare label={name} accent={projectColor(project.color)} />
+		</span>
+		<!-- Touch has no hover to raise the pane, so every touch row carries ⋯
+		     for the Edit dialog, last in the row after the check, with a 44px
+		     hit area on phones. Pointer-only: keyboard users press F2 on the
+		     row, so it stays out of the focus order and the a11y tree. Press
+		     events stop here or the row would select. -->
+		<span class="absolute inset-y-0 right-[8px] flex items-center {sessionViewState.compact ? '' : 'pointer-fine:hidden'}">
 			<Button
 				variant="toolbar"
 				size="content"
 				iconOnly
-				icon="pencil"
-				iconSize={11}
+				icon="ellipsis"
+				iconSize={15}
 				touchTarget
-				class="h-[16px] w-[16px] shrink-0 rounded-full md:pointer-fine:invisible md:group-hover:visible md:group-data-highlighted:visible"
+				class="size-[26px] rounded-full"
 				title="Edit project (F2)"
-				ariaLabel="Edit {project.title || project.slug}"
+				ariaLabel="Edit {name}"
 				aria-hidden="true"
 				tabindex={-1}
 				data-testid="session-scope-edit"
@@ -132,32 +155,6 @@
 					onedit(project);
 				}}
 			/>
-			<!-- Desktop holds its slot while hidden so nothing shifts on hover;
-			     phones swipe instead. Pointer-only: keyboard users press Delete
-			     on the row, so the button stays out of the focus order and the
-			     a11y tree. Press events stop here or the row would select.
-			     layout="flow": Button's default inline-flex would beat `hidden`. -->
-			<Button
-				variant="toolbar"
-				size="content"
-				iconOnly
-				icon="x"
-				iconSize={11}
-				layout="flow"
-				class="hidden h-[16px] w-[16px] shrink-0 items-center justify-center rounded-full md:flex md:invisible md:group-hover:visible md:group-data-highlighted:visible"
-				title="Remove project"
-				ariaLabel="Remove {project.title || project.slug}"
-				aria-hidden="true"
-				tabindex={-1}
-				data-testid="session-scope-remove"
-				onpointerdown={(event: PointerEvent) => event.stopPropagation()}
-				onpointerup={(event: PointerEvent) => event.stopPropagation()}
-				onclick={(event: MouseEvent) => {
-					event.stopPropagation();
-					onremove(project.slug);
-				}}
-			/>
-			</span>
 		</span>
 	</MenuRadioItem>
 </div>

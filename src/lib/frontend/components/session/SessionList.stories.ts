@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { tick } from "svelte";
 import { draftList } from "../../stores/draft-list.svelte.js";
 import { projectState } from "../../stores/project.svelte.js";
@@ -9,6 +9,7 @@ import {
 	sessionState,
 	setSearchQuery,
 } from "../../stores/session.svelte.js";
+import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { uiState } from "../../stores/ui.svelte.js";
 import { mockSessionsAllGroups } from "../../stories/mocks.js";
 import { openSessionForSetup } from "../../stories/session-setup.js";
@@ -922,6 +923,7 @@ export const Scoped: Story = {
 };
 
 export const ScopePickerOpen: Story = {
+	tags: ["viewport-capture"],
 	beforeEach: () => {
 		seedSessions([...mockSessionsAllGroups]);
 	},
@@ -933,7 +935,69 @@ export const ScopePickerOpen: Story = {
 		await expect(
 			await menu.findByRole("menuitemradio", { name: /All projects/ }),
 		).toHaveAttribute("aria-checked", "true");
-		await expect(menu.getByText("project:acme")).toBeVisible();
+		if (sessionViewState.compact) {
+			// The phone sheet: the token under each name, ⋯ on every project
+			// row, and rows a thumb can hit.
+			await expect(menu.getByText("project:acme")).toBeVisible();
+			await expect(menu.getAllByTestId("session-scope-edit")).toHaveLength(2);
+			for (const row of menu.getAllByRole("menuitemradio"))
+				await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+					44,
+				);
+		} else {
+			// With All projects checked, the pane opens on the first project.
+			await expect(menu.getByTestId("session-scope-peek")).toHaveAttribute(
+				"data-slug",
+				"conduit",
+			);
+		}
+	},
+};
+
+// Arrow keys move the pane with the highlight; a custom hue brings the slider.
+export const ScopePickerPeek: Story = {
+	tags: ["viewport-capture"],
+	args: { onaddproject: fn() },
+	beforeEach: () => {
+		seedSessions([...mockSessionsAllGroups]);
+		projectState.projects = [
+			{
+				slug: "conduit",
+				title: "conduit",
+				folders: ["/src/conduit"],
+				color: "violet",
+			},
+			{
+				slug: "acme",
+				title: "Acme",
+				folders: ["/src/acme", "/src/acme-docs"],
+				color: 160,
+			},
+		];
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByTestId("session-scope-chip"));
+		const menu = within(canvasElement.ownerDocument.body);
+		await menu.findByRole("menuitemradio", { name: /All projects/ });
+		if (sessionViewState.compact) return;
+		// Keys sent before the menu takes focus land on the chip.
+		await waitFor(() =>
+			expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull(),
+		);
+		await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+		await waitFor(() =>
+			expect(menu.getByRole("menuitemradio", { name: /Acme/ })).toHaveFocus(),
+		);
+		const pane = menu.getByTestId("session-scope-peek");
+		await expect(pane).toHaveAttribute("data-slug", "acme");
+		await expect(pane).toHaveAttribute("aria-hidden", "true");
+		await expect(within(pane).getByText("acme-docs")).toBeVisible();
+		await expect(within(pane).getByText("project:acme")).toBeVisible();
+		await expect(pane.querySelector("input[type=range]")).toHaveValue("160");
+		// Pointer-only: nothing in the pane joins the tab order.
+		for (const control of pane.querySelectorAll("button, input"))
+			await expect(control).toHaveAttribute("tabindex", "-1");
 	},
 };
 
@@ -1026,6 +1090,10 @@ export const SharedRepositoryPickerOpen: Story = {
 		await expect(
 			await menu.findByRole("menuitemradio", { name: /All projects/ }),
 		).toHaveAttribute("aria-checked", "true");
+		// The pane follows the pointer; a phone row shows its own token.
+		await userEvent.hover(
+			menu.getByRole("menuitemradio", { name: /Review checkout/ }),
+		);
 		await expect(menu.getByText("project:conduit-review")).toBeVisible();
 	},
 };
@@ -1050,6 +1118,7 @@ export const CheckoutScopePickerOpen: Story = {
 };
 
 export const ScopePickerSelecting: Story = {
+	tags: ["viewport-capture"],
 	beforeEach: () => {
 		seedSessions([...mockSessionsAllGroups]);
 	},
@@ -1065,5 +1134,44 @@ export const ScopePickerSelecting: Story = {
 		await expect(
 			menu.getByTestId("session-scope-remove-selected"),
 		).toHaveTextContent("Remove 1 project");
+	},
+};
+
+// The phone's Projects sheet: grouped cards, a ⋯ on every project row.
+export const ScopePickerPhoneSheet: Story = {
+	tags: ["viewport-capture", "visual-phone-viewport"],
+	globals: { viewport: { value: "mobile1", isRotated: false } },
+	args: { onaddproject: fn() },
+	beforeEach: () => {
+		seedSessions([...mockSessionsAllGroups]);
+		projectState.projects = [
+			{
+				slug: "conduit",
+				title: "conduit",
+				folders: ["/src/conduit"],
+				color: "violet",
+			},
+			{ slug: "acme", title: "Acme", folders: ["/src/acme"], color: "orange" },
+			{ slug: "docs", title: "Docs site", folders: ["/src/docs"], color: 200 },
+		];
+		routerState.search = "?p=acme";
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByTestId("session-scope-chip"));
+		const menu = within(canvasElement.ownerDocument.body);
+		await expect(
+			await menu.findByRole("menuitemradio", { name: /Acme/ }),
+		).toHaveAttribute("aria-checked", "true");
+		if (!sessionViewState.compact) return;
+		await expect(menu.getByText("Projects")).toBeVisible();
+		await expect(
+			menu.queryByTestId("session-scope-peek"),
+		).not.toBeInTheDocument();
+		await expect(menu.getAllByTestId("session-scope-edit")).toHaveLength(3);
+		for (const row of menu.getAllByRole("menuitem"))
+			await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+				44,
+			);
 	},
 };

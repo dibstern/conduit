@@ -7,12 +7,14 @@
 		MENU_ITEM_DENSITY_CLASSES,
 		MENU_RADIO_ITEM_COLOR_CLASSES,
 		MENU_SHEET_LEADING_ICON_CLASSES,
+		type MenuItemDensity,
 	} from "./floating-styles.js";
 	import { menuDensityContextKey, type MenuDensityContext } from "./menu-context.js";
 
 	type MenuRadioItemProps = {
 		value: string;
 		icon?: string | undefined;
+		density?: MenuItemDensity | undefined;
 		indicatorPosition?: "leading" | "trailing";
 		disabled?: boolean | undefined;
 		closeOnSelect?: boolean | undefined;
@@ -33,6 +35,7 @@
 	let {
 		value,
 		icon,
+		density: densityProp,
 		indicatorPosition = "trailing",
 		disabled = false,
 		closeOnSelect = true,
@@ -42,7 +45,7 @@
 		...rest
 	}: MenuRadioItemProps = $props();
 	const menuDensity = getContext<MenuDensityContext | undefined>(menuDensityContextKey);
-	const density = $derived(menuDensity?.() ?? "default");
+	const density = $derived(densityProp ?? menuDensity?.() ?? "default");
 
 	const itemClass = $derived(
 		[

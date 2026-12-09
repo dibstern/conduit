@@ -482,12 +482,15 @@ function scopeRow(page: Page, slug: string) {
 	return page.getByRole("menuitemradio", { name: new RegExp(`^${slug}\\b`) });
 }
 
-/** Ask to remove mylib with the row's hover ✕. */
+/** Ask to remove mylib with Remove in the pane its row raises. */
 async function requestRemoveMylib(page: Page): Promise<void> {
 	await page.getByTestId("session-scope-chip").click();
-	const row = scopeRow(page, "mylib");
-	await row.hover();
-	await row.getByTestId("session-scope-remove").click();
+	await scopeRow(page, "mylib").hover();
+	await expect(page.getByTestId("session-scope-peek")).toHaveAttribute(
+		"data-slug",
+		"mylib",
+	);
+	await page.getByTestId("session-scope-peek-remove").click();
 	await expect(page.locator("#confirm-modal")).toBeVisible();
 }
 

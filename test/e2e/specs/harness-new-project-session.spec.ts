@@ -216,10 +216,7 @@ test("a draft starts in the open session's project, keeps its pick, and lands in
 
 	await toList(page);
 	await page.getByTestId("session-scope-chip").click();
-	await page
-		.getByRole("menuitemradio")
-		.filter({ hasText: `project:${originalSlug}` })
-		.click();
+	await page.locator(`[data-project-slug="${originalSlug}"]`).click();
 	await expect
 		.poll(() => new URL(page.url()).searchParams.get("p"))
 		.toBe(originalSlug);

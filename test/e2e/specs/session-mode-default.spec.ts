@@ -242,10 +242,13 @@ for (const viewport of [
 			await press(page.getByTestId("session-scope-chip"));
 			const row = page
 				.getByRole("menu", { name: "Project scope" })
-				.getByRole("menuitemradio")
-				.filter({ hasText: `project:${slug}` });
-			if (!viewport.phone) await row.hover();
-			await press(row.getByTestId("session-scope-edit"));
+				.locator(`[data-project-slug="${slug}"]`);
+			// A phone row has ⋯; desktop edits from the pane the row raises.
+			if (viewport.phone) await press(row.getByTestId("session-scope-edit"));
+			else {
+				await row.hover();
+				await page.getByTestId("session-scope-peek-edit").click();
+			}
 			return page.getByRole("dialog", { name: "Edit project", exact: true });
 		}
 
@@ -684,10 +687,12 @@ for (const viewport of [
 			await press(page.getByTestId("session-scope-chip"));
 			const row = page
 				.getByRole("menu", { name: "Project scope" })
-				.getByRole("menuitemradio")
-				.filter({ hasText: `project:${slug}` });
-			if (!viewport.phone) await row.hover();
-			await press(row.getByTestId("session-scope-edit"));
+				.locator(`[data-project-slug="${slug}"]`);
+			if (viewport.phone) await press(row.getByTestId("session-scope-edit"));
+			else {
+				await row.hover();
+				await page.getByTestId("session-scope-peek-edit").click();
+			}
 			dialog = page.getByRole("dialog", { name: "Edit project", exact: true });
 			await expect(
 				dialog.getByRole("combobox", { name: "Default session mode" }),
