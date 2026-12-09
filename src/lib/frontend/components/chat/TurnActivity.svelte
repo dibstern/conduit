@@ -166,6 +166,8 @@
 	const bill = $derived(economics(turn, now));
 	const taskView = $derived(turnTasks(turn, tasks));
 	const running = $derived(taskView.running);
+	// The pill counts background tasks only; a foreground subagent is its own running step.
+	const backgroundRunning = $derived([...running].filter((id) => taskView.byId.get(id)?.state.kind !== "foreground").length);
 	const phrase = $derived(countsPhrase(stats));
 	const logEntries = $derived(entries ?? segment.activity.map((part, index): TurnLogEntry => ({ kind: "step", uuid: part.uuid, index, part })));
 	const live = $derived(panel.phase !== "settled");
@@ -734,7 +736,7 @@
 			{/snippet}
 		</TurnLog>
 		{#if !minimised}
-			<TurnShowBar {panel} {counts} {bill} running={final ? running.size : 0} onlevelchange={followLatest}>
+			<TurnShowBar {panel} {counts} {bill} running={final ? backgroundRunning : 0} onlevelchange={followLatest}>
 				<!-- A live run's capture is not recorded until it ends. -->
 				{#snippet changes()}{#if !live && sessionId && storeTurnId}<TurnDiff {sessionId} turnId={storeTurnId} bind:open={turnDiffOpen} />{/if}{/snippet}
 			</TurnShowBar>
