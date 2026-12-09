@@ -1,12 +1,12 @@
-<!-- What to do with the files when the conversation goes back to before a message the agent
-     changed files after, or whose files can't go back here: a popover over the button that asked,
-     a bottom sheet on phones. The caller names the answers, so each move can word its own.
+<!-- What to do with the files when the conversation goes back to before a message: a popover
+     over the button that asked, a bottom sheet on phones. A rewind asks even when no files
+     changed, as its confirmation. The caller names the answers, so each move can word its own.
      Back comes first, so focus starts on the answer that changes nothing. -->
 
 <script lang="ts">
 	import type { Snippet } from "svelte";
-	import type { FileChange } from "../../stores/head-moves.svelte.js";
-	import type { FilesAnswer, FilesQuestion } from "../../stores/message-move.svelte.js";
+	import type { FileChange, FilesPlan } from "../../stores/head-moves.svelte.js";
+	import type { FilesAnswer } from "../../stores/message-move.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
@@ -14,7 +14,7 @@
 
 	let { files, answers, onanswer, trigger }: {
 		/** Open while set. */
-		files: FilesQuestion | undefined;
+		files: FilesPlan | undefined;
 		answers: { back: string; keep: string; restore: string };
 		onanswer: (answer: FilesAnswer) => void;
 		trigger: Snippet<[{ props: Record<string, unknown> }]>;
@@ -40,6 +40,8 @@
 		<h2 id={titleId} class="text-[14px] font-semibold text-text">
 			{#if files.kind === "changed"}
 				The agent changed {files.changes.length} {files.changes.length === 1 ? "file" : "files"} after this message
+			{:else if files.kind === "none"}
+				The agent changed no files after this message
 			{:else}
 				The files can't go back here
 			{/if}
@@ -53,7 +55,7 @@
 					</li>
 				{/each}
 			</ul>
-		{:else}
+		{:else if files.kind !== "none"}
 			<p class="mt-[6px] text-[13px] text-text-secondary">{files.reason}</p>
 		{/if}
 		<div class="mt-[14px] flex flex-col gap-[8px]">

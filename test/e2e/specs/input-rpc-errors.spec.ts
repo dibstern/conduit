@@ -1,6 +1,4 @@
 import type { Page, TestInfo } from "@playwright/test";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { build } from "vite";
 import { AccountUnroutable } from "../../../src/lib/contracts/limit-recovery.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
@@ -276,63 +274,6 @@ for (const ending of [
 		});
 	});
 }
-
-test.describe("rewind confirmation", () => {
-	let browserCode: string;
-	test.beforeAll(async () => {
-		// Compile the real component's store graph outside the browser-action budget.
-		test.setTimeout(120_000);
-		const output = await build({
-			configFile: false,
-			logLevel: "error",
-			plugins: [svelte()],
-			resolve: { conditions: ["browser"] },
-			build: {
-				write: false,
-				minify: false,
-				lib: {
-					entry: new URL(
-						"../helpers/input-rpc-error-browser.ts",
-						import.meta.url,
-					).pathname,
-					formats: ["es"],
-				},
-			},
-		});
-		if (!("output" in output) && !Array.isArray(output))
-			throw new Error("Expected browser bundle");
-		const chunk = (Array.isArray(output) ? output[0] : output)?.output.find(
-			(item) => item.type === "chunk" && item.isEntry,
-		);
-		if (chunk?.type !== "chunk") throw new Error("Missing browser entry");
-		browserCode = chunk.code;
-	});
-
-	test("shows the server refusal", async ({ page }, testInfo) => {
-		const rpc = await mockWsRpc(page, {
-			stubs: {
-				// 82tn.51: the dialog's rewind is a head move, refused at its preview.
-				PreviewHeadMove: () => {
-					throw new WsRpcError({ message: "That message cannot be rewound." });
-				},
-			},
-		});
-		await page.route("http://rpc.test/", (route) =>
-			route.fulfill({
-				contentType: "text/html",
-				body: "<!doctype html>",
-			}),
-		);
-		await page.goto("http://rpc.test/");
-		await page.addScriptTag({ type: "module", content: browserCode });
-		await page.getByRole("button", { name: "Conversation only" }).click();
-		await rpc.waitForRequest(({ tag }) => tag === "PreviewHeadMove");
-		const toast = page.getByTestId("toast");
-		await expect(toast).toContainText("Could not move the conversation.");
-		await expect(toast).toContainText("That message cannot be rewound.");
-		await attachScreen(page, testInfo);
-	});
-});
 
 for (const action of ["remove", "resume"] as const) {
 	test(`queue ${action} shows the server refusal and keeps the input`, async ({

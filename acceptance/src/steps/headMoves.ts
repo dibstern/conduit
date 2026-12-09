@@ -164,8 +164,6 @@ const editStop = (page: Page) =>
 		.getByRole("button", { name: "Stop generating" });
 
 const headLog = (page: Page) => page.getByTestId("head-log");
-const rewindDialog = (page: Page) =>
-	page.getByRole("dialog", { name: "Rewind to this point?" });
 const entry = (page: Page, text: string) =>
 	headLog(page).getByTestId("head-log-entry").filter({ hasText: text });
 
@@ -338,15 +336,6 @@ export const headMovesHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "a rewind with files would change paths",
-		match: /^a rewind there would change (.+) and (.+)$/,
-		run: ({ world, match }) => {
-			scene(world.page).changes = [match[1] ?? "", match[2] ?? ""].map(
-				(path) => ({ path, change: "modified" }),
-			);
-		},
-	},
-	{
 		name: "a rewind with files would change a number of files",
 		match: /^a rewind there would change (\d+) files$/,
 		run: ({ world, match }) => {
@@ -366,77 +355,6 @@ export const headMovesHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "pick the message to rewind to",
-		match: /^I pick the message (.+) to rewind to$/,
-		run: async ({ world, match }) => {
-			await expect(headLog(world.page)).toBeHidden();
-			await world.page
-				.locator("#messages .msg-user")
-				.filter({ hasText: match[1] ?? "" })
-				// The message text: its header holds the branch switcher.
-				.getByText(match[1] ?? "", { exact: true })
-				.click();
-			await expect(rewindDialog(world.page)).toBeVisible();
-		},
-	},
-	{
-		name: "pick the reply to rewind to",
-		match: /^I pick the reply (.+) to rewind to$/,
-		run: async ({ world, match }) => {
-			await expect(headLog(world.page)).toBeHidden();
-			await world.page
-				.locator("#messages .msg-assistant")
-				.getByText(match[1] ?? "", { exact: true })
-				.click();
-			await expect(rewindDialog(world.page)).toBeVisible();
-		},
-	},
-	{
-		name: "the rewind dialog lists the paths that change",
-		match: /^the rewind dialog lists (.+) and (.+) as changing$/,
-		run: async ({ world, match }) => {
-			const paths = rewindDialog(world.page).getByRole("list", {
-				name: "Files that change",
-			});
-			await expect(paths.getByRole("listitem")).toHaveCount(2);
-			await expect(paths).toContainText(match[1] ?? "");
-			await expect(paths).toContainText(match[2] ?? "");
-		},
-	},
-	{
-		name: "rewinding the files is unavailable, with the reason",
-		match: /^rewinding the files is unavailable because (.+)$/,
-		run: async ({ world, match }) => {
-			const files = rewindDialog(world.page).getByRole("button", {
-				name: "Rewind conversation and files",
-			});
-			await expect(files).toBeDisabled();
-			// A screen reader hears the reason with the control.
-			await expect(files).toHaveAccessibleDescription(match[1] ?? "");
-			await expect(rewindDialog(world.page).getByRole("status")).toHaveText(
-				match[1] ?? "",
-			);
-		},
-	},
-	{
-		name: "rewind the conversation and files",
-		match: /^I choose to rewind the conversation and files$/,
-		run: async ({ world }) => {
-			await rewindDialog(world.page)
-				.getByRole("button", { name: "Rewind conversation and files" })
-				.click();
-		},
-	},
-	{
-		name: "rewind the conversation only",
-		match: /^I choose to rewind the conversation only$/,
-		run: async ({ world }) => {
-			await rewindDialog(world.page)
-				.getByRole("button", { name: "Conversation only" })
-				.click();
-		},
-	},
-	{
 		name: "the conversation moves with a rewind with files",
 		match: /^the conversation moves with a rewind before (\S+) with files$/,
 		run: async ({ world, match }) => {
@@ -448,21 +366,12 @@ export const headMovesHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "branch into a worktree",
-		match: /^I choose to branch into a worktree$/,
-		run: async ({ world }) => {
-			await rewindDialog(world.page)
-				.getByRole("button", { name: "Branch into a worktree" })
-				.click();
-		},
-	},
-	{
 		name: "branching into a worktree is not offered",
 		match: /^branching into a worktree is not offered$/,
 		run: async ({ world }) => {
 			await expect(
-				rewindDialog(world.page).getByRole("button", {
-					name: "Branch into a worktree",
+				filesQuestion(world.page).getByRole("button", {
+					name: "Branch into a worktree instead",
 				}),
 			).toHaveCount(0);
 		},
@@ -528,9 +437,7 @@ export const headMovesHandlers: StepHandler[] = [
 		match: /^I open the head log from the first reply's message menu$/,
 		run: async ({ world }) => {
 			await openMessageMenu(world.page, 1);
-			await world.page
-				.getByRole("menuitem", { name: "Rewind and undo…" })
-				.click();
+			await world.page.getByRole("menuitem", { name: "Undo a move…" }).click();
 			await expect(headLog(world.page)).toBeVisible();
 		},
 	},
@@ -559,31 +466,6 @@ export const headMovesHandlers: StepHandler[] = [
 			await expect(
 				entry(world.page, match[1] ?? "").getByRole("button", { name: "Undo" }),
 			).toBeDisabled();
-		},
-	},
-	{
-		name: "rewind from the head log",
-		match: /^I choose to rewind to a message from the head log$/,
-		run: async ({ world }) => {
-			await headLog(world.page)
-				.getByRole("button", { name: "Rewind to a message" })
-				.click();
-		},
-	},
-	{
-		name: "the head log is closed",
-		match: /^the head log is closed$/,
-		run: async ({ world }) => {
-			await expect(headLog(world.page)).toBeHidden();
-		},
-	},
-	{
-		name: "the rewind banner text",
-		match: /^the rewind banner reads (.+)$/,
-		run: async ({ world, match }) => {
-			await expect(world.page.locator(".rewind-banner-text")).toHaveText(
-				match[1] ?? "",
-			);
 		},
 	},
 	{
@@ -657,9 +539,9 @@ export const headMovesHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "the edit moves the conversation, keeping or restoring the files",
+		name: "the edit or regenerate moves the conversation, keeping or restoring the files",
 		match:
-			/^the edit moves the conversation before (\S+) resending (.+), with the files (kept|restored)$/,
+			/^the (?:edit|regenerate) moves the conversation before (\S+) resending (.+), with the files (kept|restored)$/,
 		run: async ({ world, match }) => {
 			await expectMove(world.page, {
 				_tag: "rewind",
@@ -701,6 +583,15 @@ export const headMovesHandlers: StepHandler[] = [
 				"The files can't go back here",
 			);
 			await expect(question).toContainText(match[1] ?? "");
+		},
+	},
+	{
+		name: "the files question says the agent changed no files",
+		match: /^the files question says the agent changed no files$/,
+		run: async ({ world }) => {
+			await expect(filesQuestion(world.page).getByRole("heading")).toHaveText(
+				"The agent changed no files after this message",
+			);
 		},
 	},
 	{
@@ -940,6 +831,17 @@ export const headMovesHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			await openMessageMenu(world.page, Number(match[1]));
 			await world.page.getByRole("menuitem", { name: "Regenerate" }).click();
+		},
+	},
+	{
+		name: "rewind to before a reply's turn",
+		match: /^I rewind to before the turn of reply (\d+)$/,
+		run: async ({ world, match }) => {
+			await openMessageMenu(world.page, Number(match[1]));
+			await world.page
+				.getByRole("menuitem", { name: "Rewind to before this turn…" })
+				.click();
+			await expect(filesQuestion(world.page)).toBeVisible();
 		},
 	},
 	{

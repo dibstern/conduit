@@ -29,10 +29,6 @@
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
 	import ForkDivider from "./ForkDivider.svelte";
-	import {
-		uiState,
-		selectRewindMessage,
-	} from "../../stores/ui.svelte.js";
 	import { permissionsState, getLocalPermissions } from "../../stores/permissions.svelte.js";
 	import { createScrollController } from "../../stores/scroll-controller.svelte.js";
 	import {
@@ -323,20 +319,6 @@
 		}
 	});
 
-	function handleRewindClick(e: MouseEvent) {
-		if (!primary || !uiState.rewindActive) return;
-
-		// Find the closest message element with a data-uuid attribute
-		const target = e.target as HTMLElement;
-		const msgEl = target.closest("[data-uuid]") as HTMLElement | null;
-		if (msgEl) {
-			e.preventDefault();
-			e.stopPropagation();
-			const uuid = msgEl.dataset["uuid"] ?? null;
-			selectRewindMessage(uuid);
-		}
-	}
-
 	const showJump = $derived(scrollCtrl.isDetached || view.window.kind === "historical");
 
 	// Keep finished turns' props stable when only a later part changes.
@@ -399,7 +381,7 @@
 	// An edit moves its message's turn and every later one to a branch; the rest of that turn and
 	// the later turns dim behind a cut line.
 	const editedTurn = $derived.by(() => {
-		const move = primary ? messageMove.current : undefined;
+		const move = primary && messageMove.current?.kind === "edit" ? messageMove.current : undefined;
 		const index = move?.sessionId === viewedSessionId ? turns.findIndex((turn) => turn.user?.messageId === move?.messageId) : -1;
 		return index < 0 ? undefined : {
 			id: turns[index]?.id,
@@ -545,7 +527,7 @@
 			.filter((turn) => !turn.live).at(-1)?.id,
 	);
 	const latestTurnId = $derived((forkSplit ? currentTurns.at(-1) ?? inheritedTurns.at(-1) : turns.at(-1))?.id);
-	const railVisible = $derived(view.prompts.length > 1 && !coldOpen && !(primary && uiState.rewindActive));
+	const railVisible = $derived(view.prompts.length > 1 && !coldOpen);
 
 </script>
 
@@ -639,7 +621,7 @@
 		{@const pages = transcript ? segmentPageIds(segment).flatMap((pageId) => transcript.pages.get(pageId) ?? []) : []}
 		<div data-turn-item data-live-turn={turn.live ? "" : undefined} class:opacity-40={editedTurn?.later.has(turn.id)}>
 		{#if turn.user}
-			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
+			<div class="msg-container">
 				<UserMessage message={turn.user} sessionId={primary ? viewedSessionId ?? undefined : undefined} fork={turn.user.messageId ? forks.get(turn.user.messageId) : undefined} onDismissCutOff={turn.user.messageId !== undefined && turn.user.messageId === cutOffMessageId ? dismissCutOff : undefined} />
 			</div>
 			{#if editedTurn && turn.id === editedTurn.id}
@@ -695,7 +677,7 @@
 		{/if}
 		{#each segment.reply as reply (reply.uuid)}
 			{#if !log.resumedParts.has(reply.uuid)}{@render resumed(reply.uuid)}{/if}
-			<div class="msg-container" class:rewind-point={primary && uiState.rewindActive}>
+			<div class="msg-container">
 				<AssistantMessage {sessionId} {providerId} message={reply} forkMessageId={forkMessageIdAtReply(turn, reply)}
 					hideHeader={reply === segment.reply[0] && hasActivity} turnUser={primary ? turn.user : undefined}
 					modelExecution={turn.user?.modelExecution} />
@@ -760,12 +742,9 @@
 	{/snippet}
 
 	{#key viewedSessionId}
-	<!-- Single render loop for ALL messages (click delegation for rewind mode) -->
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<!-- Inert until synchronized: answering, forking or rewinding against a
 	     transcript that is still catching up would act on stale content. -->
-	<div onclick={primary && uiState.rewindActive ? handleRewindClick : undefined} inert={feed !== "live"} hidden={coldOpen}>
+	<div inert={feed !== "live"} hidden={coldOpen}>
 	{#if goal && goalNoticeTurnId === null}
 		{@render goalNotice()}
 	{/if}

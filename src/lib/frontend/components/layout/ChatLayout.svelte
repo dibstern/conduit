@@ -26,7 +26,6 @@
 	import NotificationStack from "../overlays/NotificationStack.svelte";
 	import MediaViewer from "../overlays/MediaViewer.svelte";
 	import type { SettingsOpenDetail, SettingsSection } from "./chrome-actions.js";
-	import RewindBanner from "../overlays/RewindBanner.svelte";
 	import HeadLogDialog from "../overlays/HeadLogDialog.svelte";
 	import Button from "../ui/Button.svelte";
 	import { clickOnLift } from "../../actions/click-on-lift.js";
@@ -549,10 +548,6 @@
 				{/await}
 			{/if}
 
-			<!-- Rewind Banner -->
-			{#if uiState.rewindActive}
-				<RewindBanner />
-			{/if}
 			<HeadLogDialog />
 		</div>
 

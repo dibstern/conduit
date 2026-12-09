@@ -74,10 +74,6 @@ vi.mock(
 	"../../../src/lib/frontend/components/overlays/InfoPanels.svelte",
 	emptyComponent,
 );
-vi.mock(
-	"../../../src/lib/frontend/components/overlays/RewindBanner.svelte",
-	emptyComponent,
-);
 
 // Feature components
 vi.mock(
@@ -245,7 +241,6 @@ vi.mock("../../../src/lib/frontend/stores/ui.svelte.js", () => ({
 		openPanels: new Set<string>(),
 		sidebarCollapsed: false,
 		sidebarWidth: 256,
-		rewindActive: false,
 	},
 	showToast: vi.fn(),
 	resetProjectUI: vi.fn(),

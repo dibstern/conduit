@@ -2252,32 +2252,10 @@ body:has(dialog:modal) {
 	background: var(--color-status-risk);
 }
 
-/* Banner hidden state */
-.rewind-banner.hidden {
-	display: none;
-}
-
-/* Rewind point — toggled on arbitrary message elements, @utility block */
-@utility rewind-point {
-	outline: 2px solid var(--color-accent);
-	outline-offset: 2px;
-	border-radius: 8px;
-	cursor: pointer;
-	transition: outline-color 0.15s;
-
-	/* Nested rather than a sibling `.rewind-point:hover` rule: a loose global
-	   selector outranks the utility it is modifying, which is the whole reason
-	   the ownership check flags one. */
-	&:hover {
-		outline-color: var(--color-accent-hover);
-		background: var(--color-accent-bg);
-	}
-}
-
 /* Tells the browser to skip rendering (layout, paint, style) for off-screen
    message containers. The browser maintains scroll height via the intrinsic
    size estimate. Unlike JS virtualization, elements remain in the DOM so
-   rewind mode, auto-scroll, and accessibility all work unchanged.
+   auto-scroll and accessibility work unchanged.
    
    The `auto` keyword in contain-intrinsic-size tells the browser: "use 100px
    as the initial estimate, but once you've rendered this element, remember its
@@ -2291,13 +2269,6 @@ body:has(dialog:modal) {
    and causing scroll snap-back. The rendering cost without it is negligible
    for typical message lists (hundreds of messages). If very long sessions
    become a performance concern, use DOM virtualization instead. */
-
-/* Dimmed elements in rewind mode — @utility block */
-@utility rewind-dimmed {
-	opacity: 0.5;
-	pointer-events: none;
-	transition: opacity 0.2s;
-}
 
 .rewind-timeline {
 	position: absolute;

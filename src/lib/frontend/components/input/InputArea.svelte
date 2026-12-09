@@ -273,7 +273,7 @@
 		!currentSession?.sideThread,
 	);
 	// An edit of a sent message takes the composer over; this composer and its draft wait underneath.
-	const edit = $derived(messageMove.current?.sessionId === sessionState.currentId ? messageMove.current : undefined);
+	const edit = $derived(messageMove.current?.kind === "edit" && messageMove.current.sessionId === sessionState.currentId ? messageMove.current : undefined);
 	const composerNotices: Partial<Record<SessionPermissionMode, string>> | undefined = $derived(composerPresentation?.composerNotice);
 	const composerNotice = $derived(composerNotices?.[approvals.current?.mode ?? "ask"]);
 	const supportsWorktree = $derived(composerInstance?.capabilities?.supportsWorktree ?? instanceState.providerCapabilities[composerDriver ?? ""]?.supportsWorktree);

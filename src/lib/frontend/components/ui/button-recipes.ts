@@ -563,8 +563,7 @@ const SIZE_CLASSES: Record<
 	// Literally no classes, by design — see the ButtonSize doc comment. Not
 	// even `h-auto`: that is a button's default height anyway, so emitting it
 	// buys nothing and costs a `!` at every call site that wants an explicit
-	// height (RewindBanner's `w-6 h-6` exit control, for one), which is the
-	// exact tax this size exists to avoid.
+	// height, which is the exact tax this size exists to avoid.
 	content: "",
 	"row-action": "size-[21px] rounded-[6px]",
 	transcript: TRANSCRIPT_ROW_CLASSES,

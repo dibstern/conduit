@@ -5,13 +5,15 @@
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { followFork, sessionState } from "../../stores/session.svelte.js";
-	import { headLog, resendFrom } from "../../stores/head-moves.svelte.js";
+	import { headLog } from "../../stores/head-moves.svelte.js";
+	import { answerFilesQuestion, type MessageMove, messageMove, regenerate, rewind } from "../../stores/message-move.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import { effortLevels } from "../model/effort-levels.js";
 	import { resolveModelParameters } from "../model/model-parameters.js";
+	import FilesQuestion from "../overlays/FilesQuestion.svelte";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import Menu from "../ui/Menu.svelte";
@@ -39,7 +41,8 @@
 		/** Before the turn's first step: a dimmed avatar and this pulsing label stand in for the name. */
 		pending?: string | undefined;
 		/** The message that opened this reply's turn, where the conversation's Head can move:
-		 *  Regenerate resends it as a sibling branch, and the Head Log opens from here. */
+		 *  Regenerate resends it as a sibling branch, Rewind goes back to before it, and the Head
+		 *  Log opens from here. */
 		turnUser?: UserMessage | undefined;
 		copyState?: "idle" | "primed" | "done";
 	} = $props();
@@ -85,9 +88,16 @@
 	}
 
 	const moveSessionId = $derived(sessionId ?? sessionState.currentId ?? undefined);
-	function regenerate() {
+	// Several replies can share a turn, so the files question opens on the one whose menu started
+	// the move.
+	let move = $state.raw<MessageMove>();
+	const question = $derived(move && messageMove.current === move ? move.files : undefined);
+	const answers = $derived(move?.kind === "rewind"
+		? { back: "Cancel", keep: "Rewind", restore: "Rewind and restore files" }
+		: { back: "Cancel", keep: "Keep files and regenerate", restore: "Restore files and regenerate" });
+	function moveFrom(kind: "regenerate" | "rewind") {
 		if (!moveSessionId || !turnUser?.messageId) return;
-		void resendFrom(moveSessionId, turnUser.messageId, turnUser.text);
+		move = kind === "rewind" ? rewind(moveSessionId, turnUser.messageId) : regenerate(moveSessionId, turnUser.messageId, turnUser.text);
 	}
 
 	onDestroy(() => clearTimeout(copyResetTimer));
@@ -123,22 +133,29 @@
 			</span>
 		{/if}
 		{#if message?.finalized}
-			<div class="msg-actions ml-auto flex items-center gap-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-hover/header:opacity-100 group-focus-within/header:opacity-100 touch:opacity-100" class:opacity-100={copyState !== "idle" || menuOpen}>
+			<div class="msg-actions ml-auto flex items-center gap-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-hover/header:opacity-100 group-focus-within/header:opacity-100 touch:opacity-100" class:opacity-100={copyState !== "idle" || menuOpen || question}>
 				<Button variant="ghost" size="content" tone={copyState === "done" ? "success" : "dimmer"} iconOnly icon={copyState === "done" ? "check" : "copy"} iconSize={14} touchTarget class="size-[26px]" title={copyLabel} ariaLabel={copyLabel} onclick={copyMessage} />
 				{#if forkMessageId}
 					<Button variant="ghost" size="content" tone="dimmer" iconOnly icon="git-fork" iconSize={14} touchTarget class="size-[26px]" title="Fork from here" ariaLabel="Fork from here" onclick={forkMessage} />
 				{/if}
-				<Menu bind:open={menuOpen} align="end" ariaLabel="Message actions">
-					{#snippet trigger({ props })}
-						<Button {...props} variant="ghost" size="content" tone="dimmer" iconOnly icon="ellipsis" iconSize={14} touchTarget class="size-[26px]" ariaLabel="More message actions" />
+				<FilesQuestion files={question} {answers} onanswer={(answer) => void answerFilesQuestion(answer)}>
+					<!-- The question opens over ⋯ only once a move from its menu asks, so the menu keeps the button's clicks and keys. -->
+					{#snippet trigger({ props: anchor })}
+						<Menu bind:open={menuOpen} align="end" ariaLabel="Message actions">
+							{#snippet trigger({ props })}
+								<Button {...anchor} {...props} variant="ghost" size="content" tone="dimmer" iconOnly icon="ellipsis" iconSize={14} touchTarget class="size-[26px]" ariaLabel="More message actions" />
+							{/snippet}
+							<MenuItem onselect={copyMessage}>Copy message</MenuItem>
+							{#if forkMessageId}<MenuItem onselect={forkMessage}>Fork from here</MenuItem>{/if}
+							{#if moveSessionId && turnUser?.messageId}
+								<!-- One move at a time: another would drop an open edit's draft. -->
+								{#if turnUser.text}<MenuItem disabled={messageMove.current !== undefined} onselect={() => moveFrom("regenerate")}>Regenerate</MenuItem>{/if}
+								<MenuItem disabled={messageMove.current !== undefined} onselect={() => moveFrom("rewind")}>Rewind to before this turn…</MenuItem>
+							{/if}
+							{#if moveSessionId && turnUser}<MenuItem onselect={() => { headLog.sessionId = moveSessionId; }}>Undo a move…</MenuItem>{/if}
+						</Menu>
 					{/snippet}
-					<MenuItem onselect={copyMessage}>Copy message</MenuItem>
-					{#if forkMessageId}<MenuItem onselect={forkMessage}>Fork from here</MenuItem>{/if}
-					{#if moveSessionId && turnUser?.messageId && turnUser.text}
-						<MenuItem onselect={regenerate}>Regenerate</MenuItem>
-					{/if}
-					{#if moveSessionId && turnUser}<MenuItem onselect={() => { headLog.sessionId = moveSessionId; }}>Rewind and undo…</MenuItem>{/if}
-				</Menu>
+				</FilesQuestion>
 			</div>
 		{/if}
 	</div>

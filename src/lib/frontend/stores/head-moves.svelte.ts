@@ -17,19 +17,20 @@ export const headLog = $state<{ sessionId: string | undefined }>({
 
 export type { HeadFork, HeadLogEntry } from "../../contracts/ws-rpc.js";
 
-/** Back to before a message, sending nothing: the rewind dialog's move, with the files there
- *  too when `withFiles` (82tn.53). The dialog has already said whether the files there are kept,
- *  so the move does not say it again. */
+/** Back to before a message with only the conversation, sending `resend` from there if given.
+ *  The caller has already said what happens to the files there. */
 export const rewindTo = (
 	sessionId: string,
 	messageId: string,
-	withFiles = false,
+	resend?: string,
 ): Promise<boolean> =>
 	moveHead(
 		sessionId,
-		withFiles
-			? { _tag: "rewind", messageId, withFiles }
-			: { _tag: "rewind", messageId },
+		{
+			_tag: "rewind",
+			messageId,
+			...(resend === undefined ? {} : { resend }),
+		},
 		{ saysFiles: false },
 	);
 
@@ -128,16 +129,6 @@ export const branchIntoWorktree = (sessionId: string, messageId: string) => {
 		.then((response) => followFork(from, response))
 		.catch(toastFailure("Could not branch into a worktree."));
 };
-
-/** Back to before a message, sending `resend` from there: edit-and-resend, or regenerate.
- *  `saysFiles` false when the caller already knows what happened to the files there. */
-export const resendFrom = (
-	sessionId: string,
-	messageId: string,
-	resend: string,
-	saysFiles = true,
-): Promise<boolean> =>
-	moveHead(sessionId, { _tag: "rewind", messageId, resend }, { saysFiles });
 
 /** Back to where the move before `moveId` left the conversation; the undo is a new entry. */
 export const undoMove = (sessionId: string, moveId: string): Promise<boolean> =>
