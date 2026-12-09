@@ -95,10 +95,7 @@ import {
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { isConduitWorktreePath } from "../Layers/worktree-layer.js";
 import { requestConfigSave } from "./config-persistence-service.js";
-import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "./daemon-config-ref.js";
+import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import { DaemonOrchestration } from "./daemon-orchestration.js";
 import { DaemonEvent, DaemonEventBusTag } from "./daemon-pubsub.js";
 import { countRunningProjectSessions } from "./daemon-session-reader.js";
@@ -474,6 +471,41 @@ export const allProjects = Effect.gen(function* () {
 	return projects.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
 }).pipe(Effect.withSpan("projectRegistry.allProjects"));
 
+/** Slugs of the projects the user has placed, in the order they placed them. */
+export const projectOrder: Effect.Effect<
+	readonly string[],
+	never,
+	ProjectRegistryTag
+> = Effect.gen(function* () {
+	const ref = yield* ProjectRegistryTag;
+	const state = yield* Ref.get(ref);
+	return [...HashMap.values(state)]
+		.flatMap(({ project }) =>
+			project.position === undefined
+				? []
+				: [{ slug: project.slug, position: project.position }],
+		)
+		.sort((a, b) => a.position - b.position)
+		.map(({ slug }) => slug);
+});
+
+/** Place the registered projects of `order` in that order and unplace the rest, in one update. */
+export const reorderProjects = (order: readonly string[]) =>
+	Effect.gen(function* () {
+		const ref = yield* ProjectRegistryTag;
+		const slugs = [...new Set(order)];
+		yield* Ref.update(ref, (state) =>
+			HashMap.map(state, (entry, slug) => {
+				const { position: _position, ...project } = entry.project;
+				const position = slugs.indexOf(slug);
+				return {
+					...entry,
+					project: position < 0 ? project : { ...project, position },
+				};
+			}),
+		);
+	});
+
 export const projectInfos = Effect.gen(function* () {
 	const unavailable = yield* DaemonStoreAvailability;
 	const projects = (yield* allProjects).filter(
@@ -753,17 +785,6 @@ export const remove = (slug: string) =>
 						).pipe(Effect.andThen(requestConfigSave)),
 					),
 				);
-				const config = yield* Effect.serviceOption(DaemonConfigRefTag);
-				if (Option.isSome(config)) {
-					yield* commitDaemonRuntimeConfig((current) => ({
-						...current,
-						...(current.projectOrder !== undefined && {
-							projectOrder: current.projectOrder.filter(
-								(item) => item !== slug,
-							),
-						}),
-					})).pipe(Effect.provideService(DaemonConfigRefTag, config.value));
-				}
 				// Removal can roll back while closing the project. Retire launch
 				// serialization only after it succeeds, before a locked re-add can run.
 				const workspace = yield* Effect.serviceOption(SessionWorkspaceTag);
@@ -1013,7 +1034,7 @@ export const makeProjectRegistryLive = (
 		}),
 	);
 
-export const makeProjectRegistryFromDaemonStateLive: Layer.Layer<
+const projectRegistryFromDaemonState: Layer.Layer<
 	ProjectRegistryTag | ProjectSaveLockTag,
 	never,
 	DaemonStateTag
@@ -1077,6 +1098,21 @@ export const makeProjectRegistryFromDaemonStateLive: Layer.Layer<
 		);
 	}),
 );
+
+/** The registry of the saved projects, in the saved project order. */
+export const makeProjectRegistryFromDaemonStateLive = (
+	order: readonly string[] = [],
+) =>
+	projectRegistryFromDaemonState.pipe(
+		Layer.tap((context) =>
+			reorderProjects(order).pipe(
+				Effect.provideService(
+					ProjectRegistryTag,
+					Context.get(context, ProjectRegistryTag),
+				),
+			),
+		),
+	);
 
 export const normalizeProjectDirectory = (directory: string): string => {
 	const expanded =

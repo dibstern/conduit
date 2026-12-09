@@ -51,7 +51,7 @@ describe("daemon project shell env lifecycle", () => {
 			interactive: false,
 			overrides: { PROJECT_CONFIG: "persisted" },
 		};
-		const registry = makeProjectRegistryFromDaemonStateLive.pipe(
+		const registry = makeProjectRegistryFromDaemonStateLive().pipe(
 			Layer.provideMerge(
 				makeDaemonStateLive({
 					configDir,

@@ -27,6 +27,7 @@ import {
 import {
 	allProjects,
 	ProjectRegistryTag,
+	projectOrder,
 } from "../Services/project-registry-service.js";
 
 export {
@@ -43,6 +44,7 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 	const projects = (yield* allProjects).filter(
 		({ slug }) => slug !== SCRATCH_PROJECT_SLUG,
 	);
+	const order = yield* projectOrder;
 	const directory = yield* AccountDirectory;
 	const accounts = yield* directory.snapshot;
 	const instanceState = yield* Ref.get(yield* InstanceManagerStateTag);
@@ -95,11 +97,7 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 			pageBrowserPath: runtime.pageBrowserPath,
 		}),
 		...(runtime.pageTools !== undefined && { pageTools: runtime.pageTools }),
-		...(runtime.projectOrder !== undefined && {
-			projectOrder: runtime.projectOrder.filter((slug) =>
-				projects.some((project) => project.slug === slug),
-			),
-		}),
+		...(order.length > 0 && { projectOrder: order }),
 		projects: projects.map((project) => ({
 			path: project.folders[0],
 			folders: project.folders,

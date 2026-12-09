@@ -113,6 +113,8 @@ export interface StoredProject {
 	readonly title: string;
 	readonly lastUsed?: number;
 	readonly addedAt?: number;
+	/** The project's place in the user's manual project order; absent when the user never placed it. */
+	readonly position?: number;
 	readonly shellEnv?: import("./contracts/project-shell-env.js").ProjectShellEnvConfig;
 	readonly setupScript?: string | undefined;
 	readonly sessionMode?:

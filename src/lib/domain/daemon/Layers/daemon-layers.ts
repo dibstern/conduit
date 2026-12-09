@@ -740,7 +740,9 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 
 	// Compose registry layers explicitly to preserve type information.
 	const projectRegistryLayer = options.persistedConfig
-		? makeProjectRegistryFromDaemonStateLive
+		? makeProjectRegistryFromDaemonStateLive(
+				options.persistedConfig.projectOrder,
+			)
 		: makeProjectRegistryLive();
 	const instanceManagerOptions = {
 		launchLogin,

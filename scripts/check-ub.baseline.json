@@ -144,7 +144,7 @@
 			"lib.domain.daemon.Layers.category-set-layer.validateCategories": 17
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
-			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 56,
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 54,
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 43
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
@@ -283,7 +283,7 @@
 			"lib.domain.daemon.Services.claude-one-shot.collectGeneratedText": 19
 		},
 		"src/lib/domain/daemon/Services/daemon-config-ref.ts": {
-			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 23
+			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 22
 		},
 		"src/lib/domain/daemon/Services/daemon-session-reader.ts": {
 			"lib.domain.daemon.Services.daemon-session-reader.countRunningProjectSessions": 3,
@@ -328,7 +328,7 @@
 		"src/lib/domain/daemon/Services/project-registry-service.ts": {
 			"lib.domain.daemon.Services.project-registry-service.makeProjectGate": 8,
 			"lib.domain.daemon.Services.project-registry-service.refreshProjectRollups": 8,
-			"lib.domain.daemon.Services.project-registry-service.remove": 12,
+			"lib.domain.daemon.Services.project-registry-service.remove": 10,
 			"lib.domain.daemon.Services.project-registry-service.resolveSessionMode": 9,
 			"lib.domain.daemon.Services.project-registry-service.saveProject": 67,
 			"lib.domain.daemon.Services.project-registry-service.toStoredProject": 12

@@ -1,6 +1,7 @@
 // Failure modes: provider activity changes human recency; child activity rolls
 // into the parent; old history is not backfilled; project metadata is lost on
-// restart; order writes fail to reach another device or retain unknown slugs.
+// restart; order writes fail to reach another device or retain unknown slugs;
+// removal frames retain the removed project's position.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -334,12 +335,21 @@ it("shares project order between devices, filters unknown slugs and persists rem
 	await expect
 		.poll(() => harness && config(harness).projectOrder)
 		.toEqual(["process-test"]);
+	for (const frame of restartedFrames) {
+		if (
+			frame._tag === "projects" &&
+			!frame.projects.some(({ slug }) => slug === savedSlug)
+		) {
+			expect(frame.projectOrder ?? []).not.toContain(savedSlug);
+		}
+	}
 	proof["projectOrder"] = {
 		devices: [1, 2],
 		shared: [2, 1],
 		restarted: [2, 1],
 		afterRemoval: [1],
 		unknownDropped: true,
+		removalFramesConsistent: true,
 	};
 }, 90_000);
 

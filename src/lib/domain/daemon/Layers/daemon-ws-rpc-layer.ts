@@ -138,7 +138,9 @@ import {
 	type ProjectRegistryTag,
 	ProjectSaveLockTag,
 	projectInfos,
+	projectOrder,
 	removeProjectFromEffectRegistry,
+	reorderProjects,
 	resolveSessionMode,
 } from "../Services/project-registry-service.js";
 import { ProjectServices } from "../Services/project-services.js";
@@ -652,14 +654,15 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							const projects = yield* projectInfos.pipe(
 								Effect.provide(shellContext),
 							);
-							const { newSessionProject, projectOrder } = yield* Ref.get(
+							const order = yield* projectOrder;
+							const { newSessionProject } = yield* Ref.get(
 								yield* DaemonConfigRefTag,
 							);
 							return {
 								_tag: "projects" as const,
 								projects,
 								...(newSessionProject !== undefined && { newSessionProject }),
-								...(projectOrder !== undefined && { projectOrder }),
+								...(order.length > 0 && { projectOrder: order }),
 							};
 						}),
 					),
@@ -990,16 +993,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					Effect.flatMap(ProjectSaveLockTag, (lock) =>
 						lock.withPermits(1)(
 							Effect.gen(function* () {
-								const registered = new Set(
-									(yield* allProjects).map(({ slug }) => slug),
-								);
-								const projectOrder = [...new Set(request.projectOrder)].filter(
-									(slug) => registered.has(slug),
-								);
-								yield* commitDaemonRuntimeConfig((current) => ({
-									...current,
-									projectOrder,
-								}));
+								yield* reorderProjects(request.projectOrder);
 								yield* PubSub.publish(bus, DaemonEvent.ProjectsChanged());
 								yield* saveConfig;
 							}),

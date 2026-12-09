@@ -172,9 +172,6 @@ const buildInitialRuntimeConfig = (
 		...(persisted?.pageTools !== undefined && {
 			pageTools: persisted.pageTools,
 		}),
-		...(persisted?.projectOrder !== undefined && {
-			projectOrder: persisted.projectOrder,
-		}),
 		startTime: Date.now(),
 	});
 };
