@@ -59,6 +59,7 @@
 	import { fileTreeState } from "../../stores/file-tree.svelte.js";
 	import { followDaemonLists, getDraftProject, projectState } from "../../stores/project.svelte.js";
 	import { isBarCollapsed, sessionViewState, watchKeyboard, watchViewportPose } from "../../stores/session-view.svelte.js";
+	import { isDuo } from "../../utils/duo-pose.js";
 	import { featureFlags, initFeatureFlags, toggleFeature } from "../../stores/feature-flags.svelte.js";
 	import { wsDebugState } from "../../stores/ws-debug.svelte.js";
 	import { fetchCurrentVersion } from "../../stores/version.svelte.js";
@@ -485,7 +486,7 @@
 {#if firstRun}
 	<FirstRunProjects oncomplete={() => { firstRun = false; }} />
 {:else}
-<div id="layout" class={layoutClass} data-pose={sessionViewState.pose} data-keyboard={sessionViewState.keyboardOpen ? "open" : undefined}>
+<div id="layout" class={layoutClass} data-pose={sessionViewState.pose} data-duo={isDuo(sessionViewState.pose) ? "" : undefined} data-keyboard={sessionViewState.keyboardOpen ? "open" : undefined}>
 	<!--
 		iOS 26 paints a progressive blur under the status bar unless WebKit finds an
 		opaque fixed or sticky box at the top edge (hit-tested at x = width/2, y = 4).
