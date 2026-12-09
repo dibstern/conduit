@@ -331,6 +331,40 @@ describe("probeClaudeCapabilities", () => {
 		);
 	});
 
+	it("keeps the init skills when closing the stream throws", async () => {
+		const logger = createTestLogger();
+		logger.warn = vi.fn();
+		const result = await probeClaudeCapabilities({
+			workspaceRoot,
+			configDir,
+			logger,
+			queryFactory: () => ({
+				initializationResult: async () => ({
+					models: [],
+					commands: [{ name: "my-plugin:my-skill" }],
+				}),
+				async *[Symbol.asyncIterator]() {
+					try {
+						yield {
+							type: "system",
+							subtype: "init",
+							skills: ["my-plugin:my-skill"],
+						};
+					} finally {
+						// biome-ignore lint/correctness/noUnsafeFinally: models an SDK stream whose close rejects
+						throw new Error("close failed");
+					}
+				},
+			}),
+		});
+		expect(result.commands).toEqual([
+			{ name: "my-plugin:my-skill", source: "plugin-skill" },
+		]);
+		expect(logger.warn).toHaveBeenCalledWith(
+			expect.stringContaining("close failed"),
+		);
+	});
+
 	it("captures agents from init", async () => {
 		const queryFactory = makeFakeQuery({
 			initResult: {

@@ -313,10 +313,13 @@ async function readSkillNames(
 	query: CapabilityQuery,
 	log: Logger,
 ): Promise<ReadonlySet<string>> {
+	// Assigned before the loop exits, so a stream that fails to close keeps it.
+	let skillNames: ReadonlySet<string> = new Set();
 	try {
 		for await (const message of query) {
 			if (message.type === "system" && message.subtype === "init") {
-				return new Set(message.skills ?? []);
+				skillNames = new Set(message.skills ?? []);
+				break;
 			}
 		}
 	} catch (error) {
@@ -324,7 +327,7 @@ async function readSkillNames(
 			`Claude system init unreadable; keeping SDK command sources: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
-	return new Set();
+	return skillNames;
 }
 
 function warnOnInitializationDrift(init: unknown, log: Logger): void {
