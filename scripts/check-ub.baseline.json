@@ -2357,8 +2357,6 @@
 		"src/lib/daemon/storage-monitor.ts <-> src/lib/daemon/version-check.ts": 2,
 		"src/lib/daemon/storage-monitor.ts <-> src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": 1,
 		"src/lib/daemon/version-check.ts <-> src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": 1,
-		"src/lib/domain/daemon/Layers/config-persistence-layer.ts <-> src/lib/provider/errors.ts": 1,
-		"src/lib/domain/daemon/Layers/config-persistence-layer.ts <-> src/lib/provider/opencode/session-lifecycle-wiring.ts": 1,
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts <-> src/lib/domain/daemon/Layers/daemon-foreground.ts": 1,
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts <-> src/lib/provider/claude/claude-session-fork.ts": 2,
 		"src/lib/domain/daemon/Services/daemon-session-reader.ts <-> src/lib/provider/event-sink-errors.ts": 2,

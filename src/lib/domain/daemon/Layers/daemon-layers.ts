@@ -161,8 +161,8 @@ import {
 	ConfigPersistenceLive,
 	ConfigPersistenceTag,
 	ConfigSnapshotFromEffectStateLive,
-	makeConfigWriterLive,
 } from "./config-persistence-layer.js";
+import { DaemonConfigFileLive } from "./daemon-config-file-layer.js";
 import { DaemonOrchestrationLive } from "./daemon-orchestration-layer.js";
 import { makeDaemonSharedStoreLayer } from "./daemon-shared-store-layer.js";
 import {
@@ -670,7 +670,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		InstanceHealthCheckLive,
 		SignalHandlerLayer,
 		ProcessErrorHandlerLayer,
-		makeConfigWriterLive(configDir),
+		DaemonConfigFileLive(configDir),
 	).pipe(Layer.provideMerge(storageStartup));
 
 	// These Layers depend on Tags from Tier 0 (primarily DaemonConfigRefTag).

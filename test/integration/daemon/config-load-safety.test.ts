@@ -56,7 +56,7 @@ const probePath = ${JSON.stringify(probePath)};
 const originalWrite = fs.writeFileSync;
 const events = [];
 function record(kind) {
-  events.push({ kind, ...(kind === "read" ? { writer: new Error().stack.includes("config-persistence-layer") } : {}) });
+  events.push({ kind, ...(kind === "read" ? { writer: new Error().stack.includes("daemon-config-file-layer") } : {}) });
   originalWrite(probePath, JSON.stringify(events));
 }
 for (const [owner, key] of [[fs, "readFileSync"], [fs, "readFile"], [promises, "readFile"]]) {
@@ -453,7 +453,9 @@ syncBuiltinESMExports();
 					expect.objectContaining({ id: "claude", name: "After" }),
 				);
 			} else {
-				await expect(request).rejects.toThrow(/saveDaemonConfig failed/);
+				await expect(request).rejects.toThrow(
+					/Couldn't save daemon settings to/,
+				);
 				if (kind === "unreadable") chmodSync(fixture.configPath, 0o600);
 				expect(readFileSync(fixture.configPath)).toEqual(
 					kind === "unreadable" ? original : Buffer.from(damaged),

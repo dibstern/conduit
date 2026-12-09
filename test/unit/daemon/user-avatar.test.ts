@@ -44,8 +44,8 @@ import {
 import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
-	makeConfigWriterLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { makeSubprocessLive } from "../../../src/lib/domain/daemon/Layers/subprocess-layer.js";
 import { UserAvatarLive } from "../../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
 import { AccountPicture } from "../../../src/lib/domain/daemon/Services/account-picture.js";
@@ -107,7 +107,7 @@ describe("user avatar", () => {
 							"/isolated-test-home/.claude",
 						),
 					}),
-					makeConfigWriterLive(directory),
+					DaemonConfigFileLive(directory),
 					AccountPictureNone,
 					makeSubprocessLive(),
 				);

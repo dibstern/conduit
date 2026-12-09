@@ -47,8 +47,8 @@ import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
-	makeConfigWriterLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -151,7 +151,7 @@ const makeLayer = (config: DaemonConfig) => {
 			Layer.provide(
 				Layer.merge(
 					ConfigSnapshotFromEffectStateLive,
-					makeConfigWriterLive(configDir),
+					DaemonConfigFileLive(configDir),
 				),
 			),
 		),

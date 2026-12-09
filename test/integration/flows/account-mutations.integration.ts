@@ -30,8 +30,8 @@ import {
 import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
-	makeConfigWriterLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
@@ -131,7 +131,7 @@ const makeLayer = (config = initial) =>
 			Layer.provide(
 				Layer.merge(
 					ConfigSnapshotFromEffectStateLive,
-					makeConfigWriterLive(configDir),
+					DaemonConfigFileLive(configDir),
 				),
 			),
 		),

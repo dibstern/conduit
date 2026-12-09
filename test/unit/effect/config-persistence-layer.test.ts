@@ -13,9 +13,13 @@ import {
 	Ref,
 	Result,
 	Scope,
+	Struct,
 } from "effect";
 import { TestClock } from "effect/testing";
-import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import {
+	type DaemonConfig,
+	DaemonConfigKeys,
+} from "../../../src/lib/daemon/config-persistence.js";
 import {
 	buildDaemonConfigSnapshot,
 	ConfigPersistenceLive,
@@ -23,9 +27,13 @@ import {
 	ConfigPersistenceTag,
 	ConfigSnapshotFromEffectStateLive,
 	ConfigSnapshotTag,
-	ConfigWriterTag,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
+import {
+	ConfigWriteError,
+	DaemonConfigFile,
+	type DaemonConfigSection,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	DaemonConfigRefTag,
@@ -60,9 +68,9 @@ describe("ConfigPersistenceLive", () => {
 	const makeTestLayer = (
 		instances: readonly import("../../../src/lib/domain/daemon/Services/daemon-state.js").DaemonInstanceConfig[] = [],
 	) => {
-		const writes: DaemonConfig[] = [];
-		const writerLayer = Layer.succeed(ConfigWriterTag)({
-			write: (config: DaemonConfig) =>
+		const writes: DaemonConfigSection[] = [];
+		const writerLayer = Layer.succeed(DaemonConfigFile)({
+			save: (config: DaemonConfigSection) =>
 				Effect.sync(() => {
 					writes.push(config);
 				}),
@@ -90,6 +98,10 @@ describe("ConfigPersistenceLive", () => {
 			yield* persistence.requestSave;
 			yield* TestClock.adjust(Duration.millis(600));
 			expect(writes.length).toBeGreaterThanOrEqual(1);
+			expect(Object.keys(writes[0] ?? {})).toEqual(
+				DaemonConfigKeys.filter((key) => key !== "debug"),
+			);
+			expect(writes[0]).toHaveProperty("keepAwakeCommand", undefined);
 		}),
 	);
 
@@ -206,7 +218,7 @@ describe("ConfigPersistenceLive", () => {
 		"keeps an interrupted write locked until the disk operation ends",
 		() =>
 			Effect.gen(function* () {
-				const writes: DaemonConfig[] = [];
+				const writes: DaemonConfigSection[] = [];
 				const pendingWrites: { complete: () => void }[] = [];
 				const stateDeps = Layer.mergeAll(
 					DaemonConfigRefLive(defaults),
@@ -216,10 +228,10 @@ describe("ConfigPersistenceLive", () => {
 							"/isolated-test-home/.claude",
 						),
 					}),
-					Layer.succeed(ConfigWriterTag)({
+					Layer.succeed(DaemonConfigFile)({
 						// Like a filesystem Promise, the operation can finish even if
 						// the waiting fiber has been interrupted.
-						write: (config) =>
+						save: (config) =>
 							Effect.callback<void>((resume) => {
 								pendingWrites.push({
 									complete: () => {
@@ -388,8 +400,15 @@ describe("ConfigPersistenceLive", () => {
 
 	it.effect("writer failure does not crash the persistence loop", () =>
 		Effect.gen(function* () {
-			const failingWriterLayer = Layer.succeed(ConfigWriterTag)({
-				write: (_config: DaemonConfig) => Effect.fail(new Error("disk full")),
+			const failingWriterLayer = Layer.succeed(DaemonConfigFile)({
+				save: (_config: DaemonConfigSection) =>
+					Effect.fail(
+						new ConfigWriteError({
+							path: "/test/daemon.json",
+							fields: [],
+							cause: new Error("disk full"),
+						}),
+					),
 			});
 			const stateDeps = Layer.mergeAll(
 				DaemonConfigRefLive(defaults),
@@ -419,7 +438,7 @@ describe("ConfigPersistenceLive", () => {
 			`snapshot ${failureMode} keeps pending save dirty for manual retry`,
 			() =>
 				Effect.gen(function* () {
-					const writes: DaemonConfig[] = [];
+					const writes: DaemonConfigSection[] = [];
 					let attempts = 0;
 					const failure = new Error("snapshot boom");
 					const snapshotConfig = {
@@ -442,8 +461,8 @@ describe("ConfigPersistenceLive", () => {
 							return snapshotConfig;
 						}),
 					});
-					const writerLayer = Layer.succeed(ConfigWriterTag)({
-						write: (config: DaemonConfig) =>
+					const writerLayer = Layer.succeed(DaemonConfigFile)({
+						save: (config: DaemonConfigSection) =>
 							Effect.sync(() => {
 								writes.push(config);
 							}),
@@ -473,14 +492,17 @@ describe("ConfigPersistenceLive", () => {
 
 					yield* persistence.flush;
 					expect(attempts).toBe(2);
-					expect(writes).toEqual([snapshotConfig]);
+					expect(writes).toEqual([
+						expect.objectContaining(Struct.omit(snapshotConfig, ["debug"])),
+					]);
+					expect(writes[0]).not.toHaveProperty("debug");
 				}),
 		);
 	}
 
 	it.effect("background flush retries after transient writer failure", () =>
 		Effect.gen(function* () {
-			const writes: DaemonConfig[] = [];
+			const writes: DaemonConfigSection[] = [];
 			let attempts = 0;
 			const snapshotConfig = {
 				pid: process.pid,
@@ -495,12 +517,18 @@ describe("ConfigPersistenceLive", () => {
 			const snapshotLayer = Layer.succeed(ConfigSnapshotTag)({
 				build: Effect.succeed(snapshotConfig),
 			});
-			const writerLayer = Layer.succeed(ConfigWriterTag)({
-				write: (config: DaemonConfig) =>
+			const writerLayer = Layer.succeed(DaemonConfigFile)({
+				save: (config: DaemonConfigSection) =>
 					Effect.gen(function* () {
 						attempts += 1;
 						if (attempts === 1) {
-							return yield* Effect.fail(new Error("disk busy"));
+							return yield* Effect.fail(
+								new ConfigWriteError({
+									path: "/test/daemon.json",
+									fields: [],
+									cause: new Error("disk busy"),
+								}),
+							);
 						}
 						writes.push(config);
 					}),
@@ -517,7 +545,10 @@ describe("ConfigPersistenceLive", () => {
 
 			yield* TestClock.adjust(Duration.millis(1200));
 			expect(attempts).toBe(2);
-			expect(writes).toEqual([snapshotConfig]);
+			expect(writes).toEqual([
+				expect.objectContaining(Struct.omit(snapshotConfig, ["debug"])),
+			]);
+			expect(writes[0]).not.toHaveProperty("debug");
 		}),
 	);
 });

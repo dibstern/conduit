@@ -6,8 +6,8 @@ const root = process.cwd();
 // Allowed disk boundaries and their loader call-site counts.
 const diskLoaderSites = new Map([
 	["src/lib/domain/daemon/Layers/daemon-foreground.ts", 1],
-	// The writer validates the destination and retains legacy debug before replacing it.
-	["src/lib/domain/daemon/Layers/config-persistence-layer.ts", 1],
+	// The writer rereads the destination before merging a section.
+	["src/lib/domain/daemon/Layers/daemon-config-file-layer.ts", 1],
 	["src/lib/domain/daemon/Services/account-directory.ts", 1],
 	["src/bin/cli-doctor.ts", 1],
 	// Service install/start runs without a daemon and injects the loader into its commands.
@@ -17,6 +17,11 @@ const diskLoaderSites = new Map([
 	["src/lib/provider/runner/runner-idle.ts", 1],
 ]);
 const owner = "src/lib/daemon/config-persistence.ts";
+const diskWriterSites = new Set([
+	"src/lib/domain/daemon/Layers/daemon-config-file-layer.ts",
+	owner, // Startup migration runs before the daemon's writer starts.
+	"src/bin/cli-service.ts", // Service commands run with the daemon down.
+]);
 const configPathOwners = new Set([
 	// Legacy Effect config writer owns its injected file path.
 	"src/lib/domain/daemon/Services/daemon-config-persistence.ts",
@@ -51,7 +56,10 @@ function violationsIn(path: string, source: string): string[] {
 		violations.push(
 			`${path}: expected ${diskLoaderSites.get(path)} allowed loader sites, found ${calls}`,
 		);
-	if (/["'`][^"'`\r\n]*daemon\.json[^"'`\r\n]*["'`]/.test(source))
+	if (
+		/["'`][^"'`\r\n]*daemon\.json[^"'`\r\n]*["'`]/.test(source) &&
+		path !== "src/lib/domain/daemon/Layers/daemon-config-file-layer.ts"
+	)
 		violations.push(
 			`${path}: constructs a daemon.json path outside its disk owner`,
 		);
@@ -75,6 +83,10 @@ describe("daemon config disk boundary", () => {
 			const path = relative(root, file);
 			const source = readFileSync(file, "utf8");
 			violations.push(...violationsIn(path, source));
+			if (/\bsaveDaemonConfig\s*\(/.test(source) && !diskWriterSites.has(path))
+				violations.push(
+					`${path}: calls saveDaemonConfig outside its disk owner`,
+				);
 		}
 		expect(violations).toEqual([]);
 	});

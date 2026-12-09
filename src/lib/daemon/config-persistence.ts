@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { chmod, open, rename, writeFile } from "node:fs/promises";
+import { chmod, open, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -260,7 +260,9 @@ const DaemonConfigFields = {
 	),
 };
 
-const CurrentDaemonConfigSchema = Schema.Struct(DaemonConfigFields)
+export const DaemonConfigKeys = Struct.keys(DaemonConfigFields);
+
+export const CurrentDaemonConfigSchema = Schema.Struct(DaemonConfigFields)
 	.mapFields(Struct.map(Schema.mutableKey))
 	.annotate({ identifier: "DaemonConfig" });
 
@@ -649,22 +651,23 @@ export async function saveDaemonConfig(
 	const tmpPath = join(dir, `.daemon.json.tmp.${process.pid}.${Date.now()}`);
 	const finalPath = join(dir, "daemon.json");
 	const normalized = normalizeAccountConfig(config);
-	const projects = normalized.projects.map(migrateProjectFolders);
-	await writeFile(
-		tmpPath,
-		JSON.stringify(
-			{ ...normalized, configVersion: CURRENT_CONFIG_VERSION, projects },
-			null,
-			2,
-		),
-		{
+	const persisted = {
+		...normalized,
+		configVersion: CURRENT_CONFIG_VERSION,
+		projects: normalized.projects.map(migrateProjectFolders),
+	};
+	try {
+		await writeFile(tmpPath, JSON.stringify(persisted, null, 2), {
 			encoding: "utf-8",
 			mode: 0o600,
 			flush: true,
-		},
-	);
-	await chmod(tmpPath, 0o600);
-	await rename(tmpPath, finalPath);
+		});
+		await chmod(tmpPath, 0o600);
+		await rename(tmpPath, finalPath);
+	} catch (cause) {
+		await rm(tmpPath, { force: true });
+		throw cause;
+	}
 	const directory = await open(dir, "r");
 	try {
 		await directory.sync();

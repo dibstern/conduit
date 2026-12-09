@@ -6,7 +6,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { Context, Effect, Result as Either, Layer, Ref } from "effect";
 
 import {
-	type DaemonConfig,
 	defaultDaemonConfig,
 	loadDaemonConfigResult,
 	saveDaemonConfig,
@@ -14,9 +13,13 @@ import {
 import {
 	ConfigPersistenceLive,
 	ConfigSnapshotFromEffectStateLive,
-	ConfigWriterTag,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
+import {
+	DaemonConfigFile,
+	type DaemonConfigSection,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefLive,
 	DaemonConfigRefTag,
@@ -38,7 +41,7 @@ describe("settings RPC config persistence", () => {
 						rmSync(directory, { recursive: true, force: true }),
 					),
 			);
-			const writes: DaemonConfig[] = [];
+			const writes: DaemonConfigSection[] = [];
 			const state = Layer.mergeAll(
 				DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
 				makeProjectRegistryLive(),
@@ -52,12 +55,20 @@ describe("settings RPC config persistence", () => {
 					persistenceDbPath: join(configDir, "events.db"),
 					publishGlobalSetting: () => Effect.void,
 				}),
-				Layer.succeed(ConfigWriterTag)({
-					write: (config) =>
-						Effect.tryPromise(() => saveDaemonConfig(config, configDir)).pipe(
-							Effect.tap(() => Effect.sync(() => writes.push(config))),
-						),
-				}),
+				Layer.effect(
+					DaemonConfigFile,
+					Effect.gen(function* () {
+						const file = yield* DaemonConfigFile;
+						return {
+							save: (section: DaemonConfigSection) =>
+								file
+									.save(section)
+									.pipe(
+										Effect.tap(() => Effect.sync(() => writes.push(section))),
+									),
+						};
+					}),
+				).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
 			);
 			const context = yield* Layer.build(
 				ConfigPersistenceLive.pipe(

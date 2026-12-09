@@ -32,6 +32,7 @@ import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-l
 import { StorageMonitorTag } from "../../../src/lib/domain/daemon/Layers/storage-monitor-layer.js";
 import { TlsCertTag } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
 import { VersionCheckerTag } from "../../../src/lib/domain/daemon/Layers/version-checker-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
 	DaemonConfigRefTag,
 	makeDaemonConfigFromOptions,
@@ -391,6 +392,7 @@ describe("makeDaemonLive wiring", () => {
 			const persisted = yield* Effect.gen(function* () {
 				const bus = yield* DaemonEventBusTag;
 				const configPersistence = yield* ConfigPersistenceTag;
+				expect(typeof (yield* DaemonConfigFile).save).toBe("function");
 				yield* PubSub.publish(bus, DaemonEvent.ConfigChanged());
 				yield* Effect.yieldNow;
 				yield* configPersistence.flush;

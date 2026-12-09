@@ -1,30 +1,15 @@
 // Coalesces explicit config save requests and writes daemon.json snapshots to
 // disk within 500 ms of the first request plus a final scope-close flush. Replaces the
 // imperative persistConfig() / flushConfigSave() closures in daemon-main.ts.
-//
-// The ConfigWriterTag service exists for dependency injection — production
-// code provides a real disk writer, tests provide a mock.
-
-import {
-	Context,
-	Data,
-	Duration,
-	Effect,
-	Layer,
-	Queue,
-	Record,
-	Ref,
-	Semaphore,
-} from "effect";
+import { Duration, Effect, Layer, Queue, Record, Ref, Semaphore } from "effect";
 import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import {
 	type DaemonConfig,
+	DaemonConfigKeys,
 	DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
 	DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS,
 	DEFAULT_AUTO_SETTLE_AFTER_DAYS,
-	loadDaemonConfigResult,
-	saveDaemonConfig,
 } from "../../../daemon/config-persistence.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import {
@@ -33,6 +18,7 @@ import {
 	type ConfigSnapshot,
 	ConfigSnapshotTag,
 } from "../Services/config-persistence-service.js";
+import { DaemonConfigFile } from "../Services/daemon-config-file.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import {
 	InstanceManagerStateTag,
@@ -49,19 +35,6 @@ export {
 	ConfigSnapshotTag,
 	requestConfigSave,
 } from "../Services/config-persistence-service.js";
-
-export class ConfigPersistenceWriteError extends Data.TaggedError(
-	"ConfigPersistenceWriteError",
-)<{
-	operation: string;
-	cause: unknown;
-}> {
-	get message(): string {
-		const inner =
-			this.cause instanceof Error ? this.cause.message : String(this.cause);
-		return `${this.operation} failed: ${inner}`;
-	}
-}
 
 export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 	const configRef = yield* DaemonConfigRefTag;
@@ -178,50 +151,13 @@ export const ConfigSnapshotFromEffectStateLive = Layer.effect(
 	}),
 );
 
-export interface ConfigWriter {
-	readonly write: (config: DaemonConfig) => Effect.Effect<void, Error>;
-}
-
-export class ConfigWriterTag extends Context.Service<
-	ConfigWriterTag,
-	ConfigWriter
->()("ConfigWriter") {}
-
-export const makeConfigWriterLive = (configDir: string) =>
-	Layer.succeed(ConfigWriterTag, {
-		write: (config: DaemonConfig) =>
-			Effect.tryPromise({
-				try: () => {
-					const loaded = loadDaemonConfigResult(configDir);
-					if (loaded._tag === "Failure" && loaded.failure._tag !== "NotFound") {
-						throw loaded.failure;
-					}
-					const persisted = loaded._tag === "Success" ? loaded.success : null;
-					return saveDaemonConfig(
-						{
-							...config,
-							// This legacy setting has no runtime Ref; retain its
-							// saved value when writing the live runtime snapshot.
-							debug: persisted?.debug ?? config.debug,
-						},
-						configDir,
-					);
-				},
-				catch: (cause) =>
-					new ConfigPersistenceWriteError({
-						operation: "saveDaemonConfig",
-						cause,
-					}),
-			}),
-	});
-
 const CONFIG_PERSISTENCE_RETRY_DELAY = Duration.millis(500);
 
 export const ConfigPersistenceLive = Layer.effect(
 	ConfigPersistenceTag,
 	Effect.gen(function* () {
 		const snapshot = yield* ConfigSnapshotTag;
-		const writer = yield* ConfigWriterTag;
+		const file = yield* DaemonConfigFile;
 		const dirty = yield* Ref.make(false);
 		const permits = yield* Semaphore.make(1);
 		const requests = yield* Queue.dropping<void>(1);
@@ -233,7 +169,13 @@ export const ConfigPersistenceLive = Layer.effect(
 
 				yield* Effect.gen(function* () {
 					const config = yield* snapshot.build;
-					yield* writer.write(config);
+					const section = Object.fromEntries(
+						DaemonConfigKeys.filter((key) => key !== "debug").map((key) => [
+							key,
+							config[key],
+						]),
+					);
+					yield* file.save(section);
 				}).pipe(Effect.onError(() => Ref.set(dirty, true)));
 			}).pipe(
 				// Disk writes cannot be cancelled. Retain the permit until the
