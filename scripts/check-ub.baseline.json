@@ -1696,21 +1696,6 @@
 		"src/lib/provider/claude/sdk-trace-capture.ts": {
 			"lib.provider.claude.sdk-trace-capture.captureDir": 8
 		},
-		"src/lib/provider/codex/app-server/app-server.ts": {
-			"lib.provider.codex.app-server.app-server.openAppServerTransport": 25
-		},
-		"src/lib/provider/codex/app-server/client.ts": {
-			"lib.provider.codex.app-server.client.connectAppServer": 25,
-			"lib.provider.codex.app-server.client.supportedVersion": 8
-		},
-		"src/lib/provider/codex/app-server/trace-player.ts": {
-			"lib.provider.codex.app-server.trace-player.createTraceAppServerTransport": 87,
-			"lib.provider.codex.app-server.trace-player.describe": 5,
-			"lib.provider.codex.app-server.trace-player.row": 10
-		},
-		"src/lib/provider/codex/app-server/transport.ts": {
-			"lib.provider.codex.app-server.transport.spawnAppServerTransport": 46
-		},
 		"src/lib/provider/codex/codex-account-resources.ts": {
 			"lib.provider.codex.codex-account-resources.CodexAccountResourcesLive": 3
 		},
