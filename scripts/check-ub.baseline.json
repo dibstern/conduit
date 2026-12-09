@@ -1023,7 +1023,7 @@
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
-			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 80,
+			"lib.frontend.stores.turn-panel.svelte.createTurnPanel": 78,
 			"lib.frontend.stores.turn-panel.svelte.landTurnTarget": 14,
 			"lib.frontend.stores.turn-panel.svelte.revealTurnTarget": 7
 		},
@@ -1241,7 +1241,7 @@
 			"lib.frontend.utils.turn-stops.pendingMessage": 6
 		},
 		"src/lib/frontend/utils/turn-tasks.ts": {
-			"lib.frontend.utils.turn-tasks.launchedTask": 51
+			"lib.frontend.utils.turn-tasks.launchedTask": 48
 		},
 		"src/lib/frontend/utils/turns.ts": {
 			"lib.frontend.utils.turns.currentStepLabel": 7,

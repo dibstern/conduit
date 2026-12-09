@@ -1,6 +1,7 @@
 // The Turn tasks one Turn's Steps launched: each task's state, kind and nested
 // tasks, read once per turn for the turn card and its step rows.
 
+import type { CanonicalToolInput } from "../../persistence/events.js";
 import type { BackgroundTask } from "../../shared-types.js";
 import type { ToolMessage } from "../types.js";
 import { isSubagentToolName, subagentSessionId } from "./subagent-tools.js";
@@ -183,15 +184,7 @@ function launchedTask(
 				: input.tool === "Bash"
 					? "local_bash"
 					: undefined);
-	const detail =
-		listed?.detail ??
-		(typeof stored === "string" && !isTaskType(stored)
-			? stored
-			: input.tool === "Task"
-				? input.subagentType
-				: input.tool === "Bash"
-					? input.command || undefined
-					: undefined);
+	const detail = taskDetail(listed, stored, input);
 	const subject = toolSubject(tool);
 	const currentStep = meta["currentStep"] ?? meta["activeToolName"];
 	const lastTool = meta["lastToolName"];
@@ -228,6 +221,24 @@ function launchedTask(
 		stepRef: partId === undefined ? { messageId } : { messageId, partId },
 		nested: tasksUnder(lists.live, id),
 	};
+}
+
+/** The list's detail, else the stored agent type, else what the step's input names. */
+function taskDetail(
+	listed: BackgroundTask | undefined,
+	stored: unknown,
+	input: CanonicalToolInput,
+): string | undefined {
+	return (
+		listed?.detail ??
+		(typeof stored === "string" && !isTaskType(stored)
+			? stored
+			: input.tool === "Task"
+				? input.subagentType
+				: input.tool === "Bash"
+					? input.command || undefined
+					: undefined)
+	);
 }
 
 /** How long the task has run, or ran. Undefined when the SDK gave no way to know. */

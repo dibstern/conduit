@@ -338,10 +338,10 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 			return input.hasTasks;
 		},
 		get finished() {
-			return choices.get(key)?.finished ?? false;
+			return stored().finished;
 		},
 		get opened() {
-			return choices.get(key)?.opened ?? null;
+			return stored().opened;
 		},
 		get stops() {
 			return stops;
