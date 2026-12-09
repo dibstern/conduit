@@ -23,6 +23,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { taskStopFixture } from "../../helpers/fake-claude-process-sdk.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import {
 	type ProcessBrowser as BrowserClient,
 	ProcessHarness,
@@ -1095,7 +1096,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		);
 		if (!target) throw new Error("Missing rewind target");
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		);
 		const launch = await holdsSend("rewind", started, sessionId, queryId);
 		// The cut is the first message, so the new process resumes nothing.
@@ -1120,9 +1121,7 @@ describe("a stuck Stop asks before it ends background tasks", () => {
 		);
 		if (!target) throw new Error("Missing rewind target");
 		const refused = await Effect.runPromise(
-			Effect.flip(
-				browser.rpc.RewindSession({ sessionId, messageId: target.id }),
-			),
+			Effect.flip(rewindTo(browser.rpc, { sessionId, messageId: target.id })),
 		);
 		await confirmNewest(browser, sessionId, cursor);
 		// test-waits-allow polling: the fake SDK reports its queries only through sdk-proof.ndjson.

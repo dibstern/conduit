@@ -83,11 +83,7 @@ import {
 	listProjectWorktrees,
 	realWorkspacePath,
 } from "../../git/worktrees.js";
-import {
-	rewindSessionToMessage,
-	sendMessageToSession,
-	undoSessionRewind,
-} from "../../handlers/prompt.js";
+import { sendMessageToSession } from "../../handlers/prompt.js";
 import { reloadProviderSessionForClient } from "../../handlers/reload.js";
 import {
 	createSessionForClient,
@@ -1301,19 +1297,6 @@ export const sessionsHandlers = {
 				),
 			),
 		),
-	UndoRewind: (request) =>
-		undoSessionRewind({
-			clientId: "rpc",
-			sessionId: request.sessionId,
-		}).pipe(
-			Effect.as({ ok: true as const, sessionId: request.sessionId }),
-			Effect.catch(
-				(error): Effect.Effect<never, SessionBusy | WsRpcError> =>
-					error instanceof SessionBusy
-						? Effect.fail(error)
-						: mapRpcFailure("UndoRewind")(error),
-			),
-		),
 	PreviewHeadMove: (request) =>
 		previewHeadMove(request.sessionId, request.intent).pipe(
 			Effect.catch(
@@ -1350,27 +1333,6 @@ export const sessionsHandlers = {
 		readHeadLog(request.sessionId).pipe(
 			Effect.map((entries) => ({ entries })),
 			Effect.catch(mapRpcFailure("GetHeadLog")),
-		),
-	RewindSession: (request) =>
-		rewindSessionToMessage({
-			clientId: "rpc",
-			sessionId: request.sessionId,
-			messageId: request.messageId,
-		}).pipe(
-			Effect.as({
-				ok: true as const,
-				sessionId: request.sessionId,
-				messageId: request.messageId,
-			}),
-			Effect.catch((error) =>
-				Effect.fail(
-					error instanceof SessionBusy
-						? error
-						: new WsRpcError({
-								message: `RewindSession failed: ${String(error)}`,
-							}),
-				),
-			),
 		),
 } satisfies Pick<
 	WsRpcHandlerMap,
@@ -1417,8 +1379,6 @@ export const sessionsHandlers = {
 	| "ForkSession"
 	| "StartSideThread"
 	| "LoadMoreHistory"
-	| "RewindSession"
-	| "UndoRewind"
 	| "PreviewHeadMove"
 	| "CommitHeadMove"
 	| "GetHeadLog"

@@ -15,6 +15,11 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProcessMark } from "../../helpers/fake-claude-process-sdk.js";
 import {
+	moveHead,
+	rewindTo,
+	undoNewestMove,
+} from "../../helpers/head-moves.js";
+import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
@@ -173,9 +178,12 @@ describe("a head move, a fork and a provider switch are admitted from the Run Le
 		});
 		const duringRun = {
 			rewind: await refusal(
-				browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+				rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 			),
-			undo: await refusal(browser.rpc.UndoRewind({ sessionId })),
+			// Admission refuses before it looks for the move to undo, so none need exist yet.
+			undo: await refusal(
+				moveHead(browser.rpc, sessionId, { _tag: "undo", moveId: "none-yet" }),
+			),
 			switch: await refusal(
 				browser.rpc.ContinueSession({
 					sessionId,
@@ -229,9 +237,9 @@ describe("a head move, a fork and a provider switch are admitted from the Run Le
 			stoppedFrom,
 		);
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		);
-		await Effect.runPromise(browser.rpc.UndoRewind({ sessionId }));
+		await Effect.runPromise(undoNewestMove(browser.rpc, { sessionId }));
 		const moves = journal(fixture, sessionId)
 			.map(({ type }) => type)
 			.filter(
@@ -256,7 +264,7 @@ describe("a head move, a fork and a provider switch are admitted from the Run Le
 		const target = await userMessage(browser, sessionId, "admission-cut");
 
 		const moving = Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		);
 		// test-waits-allow polling: the move's start is a store event, not a frame this test follows.
 		await vi.waitFor(() =>
@@ -279,9 +287,12 @@ describe("a head move, a fork and a provider switch are admitted from the Run Le
 		const submitted = await submit(browser);
 		const duringMove = {
 			rewind: await refusal(
-				browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+				rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 			),
-			undo: await refusal(browser.rpc.UndoRewind({ sessionId })),
+			// Admission refuses before it looks for the move to undo, so none need exist yet.
+			undo: await refusal(
+				moveHead(browser.rpc, sessionId, { _tag: "undo", moveId: "none-yet" }),
+			),
 			fork: await refusal(
 				browser.rpc.ForkSession({ sessionId, originId: browser.originId }),
 			),
@@ -360,7 +371,7 @@ describe("a head move, a fork and a provider switch are admitted from the Run Le
 		await browser.send(sessionId, "admission-cut");
 		const target = await userMessage(browser, sessionId, "admission-cut");
 		void Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId, messageId: target.id }),
 		).catch(() => undefined);
 		// test-waits-allow polling: the move's start is a store event, not a frame this test follows.
 		await vi.waitFor(() =>

@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import {
 	makeMockOpenCodeAPI,
 	makeTestHandlerLayer,
@@ -15,7 +16,7 @@ const rpcClient = Effect.gen(function* () {
 	return yield* RpcTest.makeClient(WsRpcGroup);
 });
 
-describe("WsRpcServerLayer RewindSession", () => {
+describe("WsRpcServerLayer rewind", () => {
 	it.effect(
 		"rejects an unknown transcript target without any OpenCode request",
 		() => {
@@ -23,7 +24,7 @@ describe("WsRpcServerLayer RewindSession", () => {
 			return Effect.gen(function* () {
 				const client = yield* rpcClient;
 				const result = yield* Effect.result(
-					client.RewindSession({
+					rewindTo(client, {
 						sessionId: "session-1",
 						messageId: "client-only-uuid",
 					}),
@@ -73,16 +74,13 @@ describe("WsRpcServerLayer RewindSession", () => {
 			yield* sql`UPDATE messages SET history_node_id = 'run-1' WHERE id = 'message-1'`;
 			yield* sql`INSERT INTO history_heads (session_id, node_id) VALUES ('session-1', 'run-1')`;
 
-			const result = yield* client.RewindSession({
+			const { moveId } = yield* rewindTo(client, {
 				sessionId: "session-1",
 				messageId: "message-1",
 			});
 
-			expect(result).toEqual({
-				ok: true,
-				sessionId: "session-1",
-				messageId: "message-1",
-			});
+			const { entries } = yield* client.GetHeadLog({ sessionId: "session-1" });
+			expect(entries[0]?.moveId).toBe(moveId);
 			for (const request of Object.values(api.session))
 				expect(request).not.toHaveBeenCalled();
 		}).pipe(

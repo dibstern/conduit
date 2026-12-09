@@ -21,6 +21,7 @@ import {
 	snapshot,
 	type TraceRow,
 } from "../../helpers/codex-app-server.js";
+import { rewindTo } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const TIMEOUT = 90_000;
@@ -344,7 +345,7 @@ describe("Codex unjournaled commands through daemon recovery", () => {
 			await restart(true);
 			const before = await fixture.connect(id);
 			await Effect.runPromise(
-				before.rpc.RewindSession({ sessionId: id, messageId: target.id }),
+				rewindTo(before.rpc, { sessionId: id, messageId: target.id }),
 			);
 			const pending = before
 				.send(id, "Continue after rewind", TIMEOUT)
@@ -392,7 +393,7 @@ describe("Codex unjournaled commands through daemon recovery", () => {
 		const target = (await users())[1];
 		if (!target) throw new Error("Missing rewind target");
 		await Effect.runPromise(
-			browser.rpc.RewindSession({ sessionId: id, messageId: target.id }),
+			rewindTo(browser.rpc, { sessionId: id, messageId: target.id }),
 		);
 		const plan = async () =>
 			(await Effect.runPromise(browser.rpc.GetResumePlan({ sessionId: id })))

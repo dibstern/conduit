@@ -290,7 +290,6 @@ const group = RpcGroup.make(
 	Contracts.GetClaudeSettings,
 	Contracts.SetClaudeSettings,
 	Contracts.ResolveClaudeSettings,
-	Contracts.RewindSession,
 );
 const handlers = group.toLayer({
 	SubscribeApprovals: (payload) => {
@@ -298,19 +297,6 @@ const handlers = group.toLayer({
 		return Rpc.fork(
 			Stream.fromIterable(approvalEnvelopes).pipe(Stream.rechunk(1)),
 		);
-	},
-	RewindSession: (payload) => {
-		expect(payload).toEqual({
-			_tag: "RewindSession",
-
-			sessionId: "session-1",
-			messageId: "provider-message-1",
-		});
-		return Effect.succeed({
-			ok: true as const,
-			sessionId: "session-1",
-			messageId: "provider-message-1",
-		});
 	},
 	ResolveClaudeSettings: (payload) => {
 		expect(payload).toEqual({
@@ -595,26 +581,6 @@ it("ResolveClaudeSettings preserves display values and provenance", async () => 
 						},
 					}),
 				);
-			}),
-		).pipe(Effect.timeout("3 seconds")),
-	);
-});
-
-it("RewindSession preserves the changed response target identifiers", async () => {
-	await Effect.runPromise(
-		Effect.scoped(
-			Effect.gen(function* () {
-				const { client } = yield* connect;
-				expect(
-					yield* client.RewindSession({
-						sessionId: "session-1",
-						messageId: "provider-message-1",
-					}),
-				).toEqual({
-					ok: true,
-					sessionId: "session-1",
-					messageId: "provider-message-1",
-				});
 			}),
 		).pipe(Effect.timeout("3 seconds")),
 	);

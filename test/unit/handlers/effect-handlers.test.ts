@@ -107,7 +107,6 @@ import {
 import {
 	cancelSessionById,
 	handleMessage,
-	rewindSessionToMessage,
 	sendMessageToSession,
 } from "../../../src/lib/handlers/prompt.js";
 import { reloadProviderSessionForClient } from "../../../src/lib/handlers/reload.js";
@@ -3116,47 +3115,6 @@ describe("cancelSessionById", () => {
 				sessionId: "session-1",
 			});
 		}).pipe(Effect.provide(PassThroughSessionInbox, { local: true }), Effect.provide(layer, { local: true }));
-	});
-});
-
-describe("rewindSessionToMessage", () => {
-	it.effect("records a local rewind without any OpenCode request", () => {
-		const log = mockLogger();
-		const client = makeHandlerOpenCodeAPI();
-
-		const layer = makeTestHandlerLayer({
-			api: client,
-			log,
-			seedEvents: [
-				canonicalEvent("session.created", "session-1", {
-					sessionId: "session-1", title: "Rewind", provider: "opencode",
-				}, { provider: "opencode" }),
-				canonicalEvent("message.created", "session-1", {
-					sessionId: "session-1", messageId: "msg-1", role: "user",
-				}, { provider: "opencode" }),
-			],
-		});
-
-		// 82tn.51: a rewind is a head move, so its target must sit in an ended Run's node.
-		return Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
-			yield* sql`INSERT INTO history_nodes (session_id, id, parent_id, run_id, available, created_at)
-				VALUES ('session-1', 'run-1', NULL, 'run-1', 1, 0)`;
-			yield* sql`UPDATE messages SET history_node_id = 'run-1' WHERE id = 'msg-1'`;
-			yield* sql`INSERT INTO history_heads (session_id, node_id) VALUES ('session-1', 'run-1')`;
-			yield* rewindSessionToMessage({
-				clientId: "client-1",
-				sessionId: "session-1",
-				messageId: "msg-1",
-			});
-		}).pipe(
-			Effect.provide(layer, { local: true }),
-			Effect.tap(() => Effect.sync(() => {
-				for (const request of Object.values(client.session))
-				expect(request).not.toHaveBeenCalled();
-				expect(log.info).toHaveBeenCalled();
-			})),
-		);
 	});
 });
 
