@@ -1583,6 +1583,22 @@ body:has(dialog:modal) {
 	#input-bottom-right {
 	position: relative;
 }
+/* Model sits beside Attach and the field fills the rest (conduit-test-tw49i.18).
+   The footer fit reserves a named chip's width beside Effort; the logo alone
+   needs none of it. */
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom {
+	grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#input-bottom
+	> :is([data-slot="field"], [data-slot="send"]) {
+	order: 1;
+}
+#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
+	#model-display {
+	min-width: 0;
+}
 #layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
 	#input-bottom-right
 	:is(
