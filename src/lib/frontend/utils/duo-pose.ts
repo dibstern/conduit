@@ -8,20 +8,41 @@
  *   unfolded landscape  951x648  0/84/34/0
  *   unfolded portrait   669x930  61/0/34/0
  *
+ * iOS 27.2 dropped the strip: every pose reports side insets 0 and bottom 34.
+ * Its poses come from the 466x678 screen and the layout viewport's size band,
+ * and only when the inset rule above finds nothing:
+ *
+ *   folded portrait     382x678
+ *   folded landscape    594x466
+ *   unfolded landscape  867x669
+ *   unfolded portrait   669x869
+ *
  * Anything outside the bands is null, so an unknown device or a future iOS
  * falls back to the ordinary layout rather than a wrong pose.
  */
 
-export type DuoPose =
+/** The strip poses. Strip-rail CSS keys on these values, so 27.2 cannot reach it. */
+type StripPose =
 	| "duo-folded-portrait"
 	| "duo-folded-landscape"
 	| "duo-unfolded-landscape"
 	| "duo-unfolded-portrait";
 
+/** The iOS 27.2 poses: no strip, so no "duo-" prefix for strip rules to match. */
+type Duo27Pose =
+	| "duo27-folded-portrait"
+	| "duo27-folded-landscape"
+	| "duo27-unfolded-landscape"
+	| "duo27-unfolded-portrait";
+
+export type DuoPose = StripPose | Duo27Pose;
+
 export type PoseInput = {
 	/** Layout viewport, which the keyboard leaves alone. */
 	width: number;
 	height: number;
+	/** window.screen, which no pose, rotation or keyboard changes on the Duo. */
+	screen: { width: number; height: number };
 	standalone: boolean;
 	insets: { top: number; right: number; bottom: number; left: number };
 };
@@ -33,7 +54,7 @@ const NO_INSET = 8;
 const hasStrip = ({ right, left }: PoseInput["insets"]): boolean =>
 	right >= 76 && right <= 92 && left < NO_INSET;
 
-const stripPose = (portrait: boolean, width: number): DuoPose | null => {
+const stripPose = (portrait: boolean, width: number): StripPose | null => {
 	if (portrait) return width < 600 ? "duo-folded-portrait" : null;
 	return width < 768 ? "duo-folded-landscape" : "duo-unfolded-landscape";
 };
@@ -50,13 +71,7 @@ const isUnfoldedPortraitBand = (
 	width >= 600 &&
 	width < 768;
 
-export function classifyDuoPose({
-	width,
-	height,
-	standalone,
-	insets,
-}: PoseInput): DuoPose | null {
-	if (!standalone) return null;
+function insetPose({ width, height, insets }: PoseInput): StripPose | null {
 	// Orientation comes from the same size it is checked against, so a rotation
 	// frame can never pair one pose's orientation with another's width.
 	const portrait = height >= width;
@@ -65,3 +80,53 @@ export function classifyDuoPose({
 		? "duo-unfolded-portrait"
 		: null;
 }
+
+/** Inclusive CSS px bands around each measured 27.2 size. */
+const DUO27_BANDS: ReadonlyArray<{
+	pose: Duo27Pose;
+	width: readonly [number, number];
+	height: readonly [number, number];
+}> = [
+	{ pose: "duo27-folded-portrait", width: [360, 420], height: [620, 700] },
+	{ pose: "duo27-folded-landscape", width: [560, 720], height: [420, 500] },
+	{ pose: "duo27-unfolded-landscape", width: [820, 960], height: [580, 700] },
+	{ pose: "duo27-unfolded-portrait", width: [640, 700], height: [820, 960] },
+];
+
+const within = (value: number, [min, max]: readonly [number, number]) =>
+	value >= min && value <= max;
+
+function screenPose({
+	width,
+	height,
+	screen,
+	insets,
+}: PoseInput): Duo27Pose | null {
+	const duoScreen =
+		Math.min(screen.width, screen.height) === 466 &&
+		Math.max(screen.width, screen.height) === 678;
+	if (!duoScreen || insets.left >= NO_INSET || insets.right >= NO_INSET)
+		return null;
+	return (
+		DUO27_BANDS.find(
+			(band) => within(width, band.width) && within(height, band.height),
+		)?.pose ?? null
+	);
+}
+
+export function classifyDuoPose(input: PoseInput): DuoPose | null {
+	if (!input.standalone) return null;
+	return insetPose(input) ?? screenPose(input);
+}
+
+/**
+ * The poses that draw the Duo pieces both families share (session header, chip
+ * row, composer gap): the strip's folded portrait, and every 27.2 pose but
+ * unfolded landscape, which is the desktop layout. The strip's other poses keep
+ * their own strip-only layouts.
+ */
+export const isDuo = (pose: string): boolean =>
+	pose === "duo-folded-portrait" ||
+	pose === "duo27-folded-portrait" ||
+	pose === "duo27-folded-landscape" ||
+	pose === "duo27-unfolded-portrait";

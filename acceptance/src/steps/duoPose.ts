@@ -10,6 +10,14 @@ const DUO_POSES = {
 	"unfolded portrait": { width: 669, height: 930, top: 61, right: 0 },
 };
 
+/** Measured on iOS 27.2 (standalone, dpr 3): no strip, side insets 0, bottom 34. */
+const DUO27_POSES = {
+	"folded portrait": { width: 382, height: 678 },
+	"folded landscape": { width: 594, height: 466 },
+	"unfolded landscape": { width: 867, height: 669 },
+	"unfolded portrait": { width: 669, height: 869 },
+};
+
 /**
  * The only stub in the pose path: Chromium cannot emulate (display-mode:
  * standalone), so the page gets iOS's navigator.standalone instead. The init
@@ -37,6 +45,29 @@ export const duoPoseHandlers: StepHandler[] = [
 				width,
 				height,
 				insets: { top, right, bottom: 34, left: 0 },
+			} satisfies Viewport);
+		},
+	},
+	{
+		name: "set a measured iOS 27.2 Duo pose",
+		match:
+			/^the viewport is a duo (folded portrait|folded landscape|unfolded landscape|unfolded portrait) on iOS 27\.2( in a Safari tab| with a (\d+)x(\d+) screen)?$/,
+		run: async ({ world, match }) => {
+			const pose = match[1] as keyof typeof DUO27_POSES;
+			const { width, height } = DUO27_POSES[pose];
+			if (match[2] !== " in a Safari tab") await installAsPwa(world.page);
+			// The device reports its screen as either order; the poses cover both.
+			const screen = match[3]
+				? { width: Number(match[3]), height: Number(match[4]) }
+				: width > height
+					? { width: 678, height: 466 }
+					: { width: 466, height: 678 };
+			await world.driver.setViewport(world.page, {
+				name: `duo27-${pose.replace(" ", "-")}`,
+				width,
+				height,
+				insets: { top: 0, right: 0, bottom: 34, left: 0 },
+				screen,
 			} satisfies Viewport);
 		},
 	},
@@ -77,11 +108,31 @@ export const duoPoseHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert the layout pose",
-		match: /^the layout pose is ([a-z-]+)$/,
+		match: /^the layout pose is ([a-z0-9-]+)$/,
 		run: async ({ world, match }) => {
 			await expect(world.page.locator("#layout")).toHaveAttribute(
 				"data-pose",
 				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "assert no strip rail",
+		match: /^the strip rail is absent and Send or Stop sits in the composer$/,
+		run: async ({ world }) => {
+			const page = world.page;
+			await expect(page.locator("#duo-rail")).toBeHidden();
+			const [send, composer] = await Promise.all([
+				page.locator(":is(#send, #stop)").first().boundingBox(),
+				page.locator("#input-area").boundingBox(),
+			]);
+			if (!send || !composer)
+				throw new Error("Send, Stop or the composer is not shown");
+			expect(send.x + send.width).toBeLessThanOrEqual(
+				composer.x + composer.width,
+			);
+			expect(send.y + send.height).toBeLessThanOrEqual(
+				composer.y + composer.height,
 			);
 		},
 	},

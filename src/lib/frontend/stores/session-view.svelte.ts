@@ -2,7 +2,7 @@
 // place so the bar and the message list cannot disagree.
 
 import { tick, untrack } from "svelte";
-import { classifyDuoPose, type DuoPose } from "../utils/duo-pose.js";
+import { classifyDuoPose, type DuoPose, isDuo } from "../utils/duo-pose.js";
 import { DIFF_PATH_PARAM, getCurrentSearchParams } from "./router.svelte.js";
 
 /**
@@ -17,9 +17,11 @@ export const RIGHT_PANE_MIN_WIDTH = 280;
 export type ComposerTier = "wide" | "narrow" | "thin" | "phone";
 export type Pose = "desktop" | "phone" | DuoPose;
 
-/** Unfolded landscape is the Duo's desktop; its other poses are phone-sized. */
+/** Unfolded landscape is the Duo's desktop in both families; its other poses are phone-sized. */
 const isCompactPose = (pose: Pose): boolean =>
-	pose !== "desktop" && pose !== "duo-unfolded-landscape";
+	pose !== "desktop" &&
+	pose !== "duo-unfolded-landscape" &&
+	pose !== "duo27-unfolded-landscape";
 
 const initiallyCompact =
 	typeof matchMedia === "function" && matchMedia(COMPACT_QUERY).matches;
@@ -151,19 +153,19 @@ const composerTier = $derived<ComposerTier>(
 				: "narrow",
 );
 
-/** The folded Duo's header stays put: its controls live in the side rail. */
+/** The Duo header stays put: its chip row folds instead. */
 export function isBarCollapsed(): boolean {
 	return (
 		sessionViewState.compact &&
 		!sessionViewState.barOpen &&
-		sessionViewState.pose !== "duo-folded-portrait"
+		!isDuo(sessionViewState.pose)
 	);
 }
 
-/** The folded Duo's goal and task chips fold into its header while reading down or typing. */
+/** The Duo's goal and task chips fold into its header while reading down or typing. */
 export function isDuoChipRowFolded(): boolean {
 	return (
-		sessionViewState.pose === "duo-folded-portrait" &&
+		isDuo(sessionViewState.pose) &&
 		(!sessionViewState.barOpen || sessionViewState.keyboardOpen)
 	);
 }
@@ -263,6 +265,7 @@ export function watchViewportPose(): () => void {
 			classifyDuoPose({
 				width: innerWidth,
 				height: innerHeight,
+				screen: { width: screen.width, height: screen.height },
 				standalone:
 					standaloneQuery.matches ||
 					(navigator as Navigator & { standalone?: boolean }).standalone ===

@@ -23,6 +23,8 @@ export type Viewport = {
 	height: number;
 	/** Safe-area insets in CSS pixels, as env(safe-area-inset-*) reports them. */
 	insets?: { top: number; right: number; bottom: number; left: number };
+	/** window.screen, where it differs from the viewport (Chromium makes them equal). */
+	screen?: { width: number; height: number };
 };
 
 export type VisualMatchResult = {
@@ -146,6 +148,14 @@ export class PlaywrightDriver {
 	}
 
 	async setViewport(page: Page, viewport: Viewport): Promise<void> {
+		if (viewport.screen) {
+			// Before the resize, so the pose check the resize runs reads this screen.
+			// The init script covers later navigations, the evaluate this page.
+			const { width, height } = viewport.screen;
+			const stub = `for (const [key, value] of [["width", ${width}], ["height", ${height}]]) Object.defineProperty(Screen.prototype, key, { get: () => value, configurable: true })`;
+			await page.addInitScript(stub);
+			await page.evaluate(stub);
+		}
 		await page.setViewportSize({
 			width: viewport.width,
 			height: viewport.height,
