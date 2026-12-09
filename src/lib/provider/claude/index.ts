@@ -38,11 +38,6 @@ export {
 	claudeSubagentSessionId,
 	defaultClaudeSubagentSdk,
 } from "./claude-subagent-materializer.js";
-export type { ClaudeTranslationServiceDeps } from "./claude-translation-service.js";
-export {
-	ClaudeTranslationService,
-	makeClaudeTranslationService,
-} from "./claude-translation-service.js";
 export {
 	EffectPromptQueue,
 	makeEffectPromptQueue,

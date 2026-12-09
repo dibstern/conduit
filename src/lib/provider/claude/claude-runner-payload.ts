@@ -85,6 +85,7 @@ import { claudeApiModelId } from "./claude-api-model-id.js";
 import type { ClaudeCapabilitiesService } from "./claude-capabilities-service.js";
 import {
 	type BackgroundTaskTransition,
+	ClaudeEventTranslator,
 	isInterruptedResult,
 } from "./claude-event-translator.js";
 import { makeClaudeForkQuery } from "./claude-fork-query.js";
@@ -164,10 +165,6 @@ import {
 } from "./claude-session-fork.js";
 import type { ClaudeSubagentSdk } from "./claude-subagent-materializer.js";
 import { claudeSubagentSessionId } from "./claude-subagent-materializer.js";
-import {
-	type ClaudeTranslationService,
-	makeClaudeTranslationService,
-} from "./claude-translation-service.js";
 import {
 	emitClaudeUsageLimit,
 	interceptClaudeUsageLimit,
@@ -944,7 +941,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		});
 	}
 	private runStreamEffect(ctx: ClaudeSessionContext) {
-		const translator = makeClaudeTranslationService({
+		const translator = new ClaudeEventTranslator({
 			getSink: (ctx) => ctx.eventSink,
 			...(this.deps.readGoalStatus
 				? { readGoalStatus: this.deps.readGoalStatus }
@@ -2370,7 +2367,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private runStreamConsumerEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 	): Effect.Effect<void, ClaudeAdapterError> {
 		const attributes = {
 			providerId: this.providerId,
@@ -2385,7 +2382,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private consumeStreamEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 	): Effect.Effect<void, ClaudeAdapterError> {
 		return Effect.gen({ self: this }, function* () {
 			yield* this.consumeStreamLoopEffect(ctx, translator).pipe(
@@ -2413,7 +2410,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private consumeStreamLoopEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 	): Effect.Effect<void, ClaudeAdapterError> {
 		return Effect.gen({ self: this }, function* () {
 			const iterator = (ctx.query as AsyncIterable<unknown>)[
@@ -2557,7 +2554,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private applyClaudeOwnershipDecisionsEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 		decisions: readonly ClaudeOwnershipDecision[],
 		parentClaudeSessionId = ctx.resumeSessionId,
 	): Effect.Effect<void, ClaudeAdapterError> {
@@ -2915,7 +2912,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private finishStreamOutputEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 	): Effect.Effect<void, ClaudeAdapterError> {
 		return Effect.gen(function* () {
 			yield* emitClaudeUsageLimit(ctx);
@@ -3161,7 +3158,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 
 	private handleStreamFailureEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 		err: unknown,
 	): Effect.Effect<void, ClaudeAdapterError> {
 		return Effect.gen({ self: this }, function* () {
@@ -3255,7 +3252,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	 */
 	private nativeCommandMessageEffect(
 		ctx: ClaudeSessionContext,
-		translator: ClaudeTranslationService,
+		translator: ClaudeEventTranslator,
 		message: SDKMessage,
 	): Effect.Effect<boolean, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {

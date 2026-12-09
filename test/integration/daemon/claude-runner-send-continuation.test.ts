@@ -114,7 +114,7 @@ function installContinuationFixture(harness: ProcessHarness) {
 		join(harness.root, "runner-identity-fixture.mjs"),
 		`
 import { RunnerSocket as ContinuationSocket } from ${JSON.stringify(moduleUrl("provider/runner/runner-protocol.js"))};
-import { ClaudeTranslationService as ContinuationTranslator } from ${JSON.stringify(moduleUrl("provider/claude/claude-translation-service.js"))};
+import { ClaudeEventTranslator as ContinuationTranslator } from ${JSON.stringify(moduleUrl("provider/claude/claude-event-translator.js"))};
 import { Effect as ContinuationEffect } from ${JSON.stringify(effectUrl)};
 const continuationControl = () => existsSync(join(root,"continuation-control.json")) ? JSON.parse(readFileSync(join(root,"continuation-control.json"),"utf8")) : {};
 const continuationRecord = (kind,fields={}) => fs.appendFileSync(join(root,"continuation-wire.ndjson"),JSON.stringify({kind,pid:process.pid,...fields})+"\\n");
