@@ -210,6 +210,22 @@ test.describe("Claude running tasks", () => {
 			expect.soft(nested.pulldown[firstNested + 1]?.depth).toBe(1);
 			await tasksRow.click();
 
+			// The turn's Tasks tab opens agent A's row in place: the prompt it
+			// was given, and both of its nested shells under Started.
+			const launchingTurn = page.locator(".turn-activity").first();
+			await launchingTurn.getByRole("tab", { name: /^Tasks/ }).click();
+			const agentA = launchingTurn.getByTestId("turn-task").filter({
+				has: page
+					.getByTestId("turn-task-title")
+					.getByText("agent A", { exact: true }),
+			});
+			await agentA.getByTestId("turn-task-toggle").click();
+			await expect(agentA).toHaveAttribute("data-open", "true");
+			await expect(agentA.getByTestId("turn-task-nested")).toHaveCount(2);
+			await expect(agentA.getByTestId("task-prompt")).toBeVisible();
+			await page.mouse.move(0, 0);
+			await steps.record("agent-a-open");
+
 			// Agent A's Child Session reads the root's list: its own launches.
 			const db = new DatabaseSync(harness.daemonStorePath(), {
 				readOnly: true,

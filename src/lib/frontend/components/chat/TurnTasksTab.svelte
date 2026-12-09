@@ -144,7 +144,7 @@
 									<li data-testid="turn-task-nested" class="flex h-[26px] min-w-0 items-center gap-[7px] text-[12px]">
 										<span class="flex shrink-0" style:color={kind.hue}><Icon name={kind.icon} size={12} /></span>
 										<span data-testid="turn-task-nested-title" class="truncate">{nested.description}</span>
-										{#if nested.detail}<code class="truncate font-mono text-[11px] text-text-muted">{nested.detail}</code>{/if}
+										{#if nested.detail}<code class="shrink-3 truncate font-mono text-[11px] text-text-muted">{nested.detail}</code>{/if}
 										{#if canStop}
 											<Button variant="ghost" size="content" tone="inherit" icon="square" iconSize={9} iconOnly touchTarget loading={nestedStopping} class="ml-auto size-[22px] shrink-0 rounded-full bg-chip text-status-red" data-testid="turn-task-nested-stop" ariaLabel={nestedStopping ? `Stopping ${nested.description}, ${kind.label}` : `Stop ${nested.description}, ${kind.label}`} onclick={() => { void stopBackgroundTasks(sessionId ?? null, nested.id); }} />
 										{/if}

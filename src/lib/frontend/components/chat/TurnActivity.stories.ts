@@ -859,6 +859,26 @@ export const RunningTasksLight: Story = {
 	globals: { theme: "light" },
 };
 
+/** The agent's row opens in place from the keyboard: its prompt, and the shell it started. */
+export const RunningTaskOpen: Story = {
+	...RunningTasks,
+	play: async ({ canvasElement }) => {
+		await expandTurn(canvasElement);
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("tab", { name: /^Tasks/ }));
+		const row = canvas.getByTestId("turn-task");
+		within(row).getByTestId("turn-task-toggle").focus();
+		await userEvent.keyboard("{Enter}");
+		await expect(row).toHaveAttribute("data-open", "true");
+		await expect(within(row).getByTestId("task-prompt")).toHaveTextContent(
+			"Build the component...",
+		);
+		await expect(
+			within(row).getByTestId("turn-task-nested-title"),
+		).toHaveTextContent("Run the checks");
+	},
+};
+
 const finishedTask = {
 	...skilled,
 	segments: skilled.segments.map((segment) => ({
