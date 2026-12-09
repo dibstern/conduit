@@ -27,6 +27,7 @@ export interface DaemonRuntimeConfig {
 	readonly host: string;
 	readonly pinHash: string | null;
 	readonly tlsEnabled: boolean;
+	readonly debug: boolean;
 	readonly tailscaleServeEnabled?: boolean;
 	readonly tailscaleServeCleanupPending?: boolean;
 	readonly tailscaleServe?: DaemonStatus["tailscaleServe"];
@@ -55,18 +56,6 @@ export class DaemonConfigRefTag extends Context.Service<
 	Ref.Ref<DaemonRuntimeConfig>
 >()("DaemonConfigRef") {}
 
-export interface DaemonConfigMirror {
-	readonly set: (config: DaemonRuntimeConfig) => Effect.Effect<void>;
-}
-
-export class DaemonConfigMirrorTag extends Context.Service<
-	DaemonConfigMirrorTag,
-	DaemonConfigMirror
->()("DaemonConfigMirror") {}
-
-export const DaemonConfigMirrorLive = (mirror: DaemonConfigMirror) =>
-	Layer.succeed(DaemonConfigMirrorTag, mirror);
-
 export const DaemonConfigRefLive = (initial: DaemonRuntimeConfig) =>
 	Layer.effect(DaemonConfigRefTag, Ref.make(initial));
 
@@ -75,13 +64,7 @@ export const commitDaemonRuntimeConfig = (
 ) =>
 	Effect.gen(function* () {
 		const ref = yield* DaemonConfigRefTag;
-		const next = yield* Ref.updateAndGet(ref, update);
-		// DaemonLive omits the legacy config mirror when no mirror is configured.
-		const mirror = yield* Effect.serviceOption(DaemonConfigMirrorTag);
-		if (mirror._tag === "Some") {
-			yield* mirror.value.set(next);
-		}
-		return next;
+		return yield* Ref.updateAndGet(ref, update);
 	});
 
 /** Build initial config from DaemonOptions + disk state. */
@@ -91,6 +74,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	hostExplicit?: boolean;
 	pinHash?: string;
 	tlsEnabled?: boolean;
+	debug?: boolean;
 	tailscaleServeEnabled?: boolean;
 	tailscaleServeCleanupPending?: boolean;
 	keepAwake?: boolean;
@@ -115,6 +99,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	tlsEnabled: options.tailscaleServeEnabled
 		? false
 		: (options.tlsEnabled ?? false),
+	debug: options.debug === true,
 	tailscaleServeEnabled: options.tailscaleServeEnabled ?? false,
 	tailscaleServeCleanupPending: options.tailscaleServeCleanupPending ?? false,
 	keepAwake: options.keepAwake ?? false,

@@ -12,13 +12,14 @@ import {
 	makeHttpServerLive,
 	makeOnboardingServerLive,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	EnsureCertsTag,
 	TlsCertLive,
 	TlsCertTag,
 } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefLive,
 	DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
@@ -33,6 +34,7 @@ const baseConfig: DaemonRuntimeConfig = {
 	host: "127.0.0.1",
 	pinHash: null,
 	tlsEnabled: false,
+	debug: false,
 	keepAwake: false,
 	keepAwakeCommand: undefined,
 	keepAwakeArgs: undefined,
@@ -40,6 +42,11 @@ const baseConfig: DaemonRuntimeConfig = {
 	startTime: Date.now(),
 	hostExplicit: false,
 };
+
+const settingsLayer = (config: DaemonRuntimeConfig) =>
+	DaemonSettingsLive(config).pipe(
+		Layer.provide(Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
+	);
 
 const NullTlsLayer = Layer.succeed(TlsCertTag)({
 	certs: null,
@@ -141,7 +148,7 @@ function activeTlsLayer(caCertDer: Buffer | null = null) {
 describe("makeHttpServerLive", () => {
 	it.effect("binds to the host from DaemonConfigRefTag", () => {
 		const ctx = makeContext();
-		const configLayer = DaemonConfigRefLive({
+		const configLayer = settingsLayer({
 			...baseConfig,
 			host: "127.0.0.1",
 			port: 0,
@@ -162,7 +169,7 @@ describe("makeHttpServerLive", () => {
 
 	it.effect("writes the actual bound port back to the config Ref", () => {
 		const ctx = makeContext();
-		const configLayer = DaemonConfigRefLive({
+		const configLayer = settingsLayer({
 			...baseConfig,
 			port: 0,
 		});
@@ -187,7 +194,7 @@ describe("makeHttpServerLive", () => {
 		"uses TLS material from TlsCertTag and starts the upgrade server",
 		() => {
 			const ctx = makeContext();
-			const configLayer = DaemonConfigRefLive({
+			const configLayer = settingsLayer({
 				...baseConfig,
 				port: 0,
 				host: "127.0.0.1",
@@ -217,7 +224,7 @@ describe("makeHttpServerLive", () => {
 		"uses real TlsCertLive handoff and binds TLS to 0.0.0.0 when host was not explicit",
 		() => {
 			const ctx = makeContext();
-			const configLayer = DaemonConfigRefLive({
+			const configLayer = settingsLayer({
 				...baseConfig,
 				host: "127.0.0.1",
 				port: 0,
@@ -254,7 +261,7 @@ describe("makeOnboardingServerLive", () => {
 	it.effect("skips when TlsCertTag has no certs", () => {
 		return withStaticDir((staticDir) => {
 			const ctx = makeContext();
-			const configLayer = DaemonConfigRefLive(baseConfig);
+			const configLayer = settingsLayer(baseConfig);
 			const testLayer = makeOnboardingServerLive(ctx, staticDir).pipe(
 				Layer.provideMerge(configLayer),
 				Layer.provide(NullTlsLayer),
@@ -271,7 +278,7 @@ describe("makeOnboardingServerLive", () => {
 		() => {
 			return withStaticDir((staticDir) => {
 				const ctx = makeContext();
-				const configLayer = DaemonConfigRefLive({
+				const configLayer = settingsLayer({
 					...baseConfig,
 					host: "127.0.0.1",
 					port: 0,
@@ -297,7 +304,7 @@ describe("makeOnboardingServerLive", () => {
 		return withStaticDir((staticDir) => {
 			const ctx = makeContext();
 			const caPayload = Buffer.from("test-ca-der");
-			const configLayer = DaemonConfigRefLive({
+			const configLayer = settingsLayer({
 				...baseConfig,
 				host: "127.0.0.1",
 				port: 0,
@@ -335,7 +342,7 @@ describe("makeOnboardingServerLive", () => {
 						return realStart(context, deps, { ...config, listenPort: 0 });
 					});
 				onTestFinished(() => start.mockRestore());
-				const configLayer = DaemonConfigRefLive({
+				const configLayer = settingsLayer({
 					...baseConfig,
 					host: "127.0.0.1",
 					port: 0,

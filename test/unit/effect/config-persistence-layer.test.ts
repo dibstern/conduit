@@ -53,6 +53,7 @@ describe("ConfigPersistenceLive", () => {
 		host: "127.0.0.1",
 		pinHash: null,
 		tlsEnabled: false,
+		debug: false,
 		keepAwake: false,
 		keepAwakeCommand: undefined,
 		keepAwakeArgs: undefined,
@@ -141,10 +142,9 @@ describe("ConfigPersistenceLive", () => {
 				yield* persistence.requestSave;
 				yield* Scope.close(scope, Exit.void);
 
-				expect(writes.length).toBe(5);
-				for (const settings of [writes[1], writes[4]]) {
-					expect(settings).not.toHaveProperty("claudeConfigDir");
-				}
+				// The second flush's settings section is unchanged, so it is skipped.
+				expect(writes.length).toBe(4);
+				expect(writes[1]).not.toHaveProperty("claudeConfigDir");
 				expect(writes[0]).not.toHaveProperty("instances");
 				expect(writes[3]).not.toHaveProperty("instances");
 				expect(
@@ -262,17 +262,15 @@ describe("ConfigPersistenceLive", () => {
 				yield* Effect.sync(() => pendingWrites[1]?.complete());
 				yield* TestClock.adjust(Duration.zero);
 				yield* Effect.sync(() => pendingWrites[2]?.complete());
-				yield* TestClock.adjust(Duration.zero);
-				yield* Effect.sync(() => pendingWrites[3]?.complete());
 				yield* Fiber.join(secondSave);
 				yield* Fiber.join(interruption);
 				expect(writesBeforeCompletion).toBe(1);
-				expect(pendingWrites).toHaveLength(4);
+				// The second flush finds the settings section already saved.
+				expect(pendingWrites).toHaveLength(3);
 				expect(writes.map((config) => config.port)).toEqual([
 					undefined,
 					7777,
 					undefined,
-					7777,
 				]);
 			}),
 	);

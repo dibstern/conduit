@@ -39,17 +39,13 @@ import type { OpenCodeInstance, StoredProject } from "../../../types.js";
 import type { AccountDirectory } from "../Services/account-directory.js";
 import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
 import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
-import {
-	commitDaemonRuntimeConfig,
-	type DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-	makeDaemonConfigFromOptions,
-} from "../Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../Services/daemon-config-ref.js";
 import {
 	DaemonHandleTag,
 	type EffectDaemonHandle,
 } from "../Services/daemon-handle.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { resolveDefaultStaticDir } from "../Services/daemon-static-dir.js";
 import {
 	type InstanceConfigWriteLockTag,
@@ -119,9 +115,8 @@ const buildInitialRuntimeConfig = (
 ) => {
 	const pinHash = options.pinHash ?? persisted?.pinHash ?? undefined;
 	const keepAwakeCommand =
-		options.keepAwakeCommand ?? persisted?.keepAwakeCommand ?? undefined;
-	const keepAwakeArgs =
-		options.keepAwakeArgs ?? persisted?.keepAwakeArgs ?? undefined;
+		options.keepAwakeCommand ?? persisted?.keepAwakeCommand;
+	const keepAwakeArgs = options.keepAwakeArgs ?? persisted?.keepAwakeArgs;
 
 	const tailscaleServeEnabled =
 		options.tailscaleServe ?? persisted?.tailscaleServe ?? false;
@@ -142,6 +137,7 @@ const buildInitialRuntimeConfig = (
 				(options.tailscaleServe === false &&
 					persisted?.tailscaleServe === true)),
 		keepAwake: options.keepAwake ?? persisted?.keepAwake ?? false,
+		debug: persisted?.debug === true,
 		...(persisted?.avatar !== undefined && { avatar: persisted.avatar }),
 		autoSettleAfterDays:
 			persisted?.autoSettleAfterDays === undefined
@@ -216,7 +212,7 @@ const makeInitialStatus = (options: DaemonOptions): DaemonStatus => ({
 type ForegroundRuntimeRequirements =
 	| DaemonHandleTag
 	| ConfigPersistenceTag
-	| DaemonConfigRefTag
+	| DaemonSettings
 	| InstanceManagerStateTag
 	| ProjectRegistryTag
 	| ProjectRegistryWriteLockTag
@@ -378,7 +374,8 @@ export async function startForegroundDaemon(
 				await runRuntimeEffect(
 					currentRuntime,
 					Effect.gen(function* () {
-						yield* commitDaemonRuntimeConfig((config) => ({
+						const settings = yield* DaemonSettings;
+						yield* settings.update((config) => ({
 							...config,
 							shuttingDown: true,
 						}));
@@ -404,29 +401,12 @@ export async function startForegroundDaemon(
 		return stopInFlight;
 	};
 
-	const mirrorRuntimeConfig = (config: DaemonRuntimeConfig) => {
-		status = {
-			...status,
-			port: config.port,
-			host: config.host,
-			pinEnabled: config.pinHash !== null,
-			tlsEnabled: config.tlsEnabled,
-			keepAwake: config.keepAwake,
-		};
-	};
 	const liveOptions: DaemonLiveOptions = {
 		launchLogin,
 		configDir,
 		socketPath,
 		staticDir: options.staticDir ?? resolveDefaultStaticDir(),
 		initialConfig,
-		configMirror: {
-			set: (config) =>
-				Effect.sync(() => {
-					mirrorRuntimeConfig(config);
-				}),
-		},
-
 		...(options.opencodeUrl !== undefined && {
 			defaultOpencodeUrl: options.opencodeUrl,
 		}),

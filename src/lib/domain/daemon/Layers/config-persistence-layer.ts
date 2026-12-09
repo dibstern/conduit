@@ -46,7 +46,6 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 	const snapshot = {
 		pid: process.pid,
 		...daemonSettingsSection(runtime),
-		debug: false,
 		...renderProjectConfigSection(registry, now),
 		...renderInstanceConfigSection(accounts, instanceState),
 	} satisfies DaemonConfigSection;

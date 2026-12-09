@@ -12,8 +12,8 @@ import { CodexAccountResources } from "../../../provider/codex/codex-account-res
 import { makeCursorUsage } from "../../../provider/cursor/cursor-usage.js";
 import { usageAccounts } from "../../../provider/usage-reader.js";
 import { AccountDirectory } from "../Services/account-directory.js";
-import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { DaemonStateTag } from "../Services/daemon-state.js";
 import {
 	makeUsage,
@@ -26,43 +26,24 @@ export const makeConfiguredCursorUsage = (
 	reread: (accountId: string) => Effect.Effect<unknown>,
 ) =>
 	Effect.gen(function* () {
-		const config = yield* Effect.serviceOption(DaemonConfigRefTag);
-		const persistence = yield* Effect.serviceOption(ConfigPersistenceTag);
-		let binding = Option.isSome(config)
-			? (yield* Ref.get(config.value)).cursorUsageBinding
+		const settings = yield* Effect.serviceOption(DaemonSettings);
+		let binding = Option.isSome(settings)
+			? (yield* settings.value.get).cursorUsageBinding
 			: undefined;
 		return makeCursorUsage({
 			reread,
 			getBinding: () => binding,
 			saveBinding: (next) =>
 				Effect.gen(function* () {
-					if (Option.isNone(config) || Option.isNone(persistence))
+					if (Option.isNone(settings))
 						return yield* Effect.fail(
 							new Error("Cursor usage settings are unavailable"),
 						);
-					const previous = yield* Ref.get(config.value);
-					yield* Ref.update(
-						config.value,
+					yield* settings.value.update(
 						({ cursorUsageBinding: _binding, ...current }) => ({
 							...current,
 							...(next ? { cursorUsageBinding: next } : {}),
 						}),
-					);
-					yield* Effect.andThen(
-						persistence.value.requestSave,
-						persistence.value.flush,
-					).pipe(
-						Effect.onError(() =>
-							Ref.update(
-								config.value,
-								({ cursorUsageBinding: _binding, ...current }) => ({
-									...current,
-									...(previous.cursorUsageBinding
-										? { cursorUsageBinding: previous.cursorUsageBinding }
-										: {}),
-								}),
-							),
-						),
 					);
 					binding = next;
 				}),

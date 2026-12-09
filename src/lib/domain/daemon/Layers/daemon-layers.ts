@@ -97,9 +97,6 @@ import {
 } from "../../server/Services/http-server-ref.js";
 import { PushNotificationManagerLive } from "../../server/Services/push-service.js";
 import {
-	commitDaemonRuntimeConfig,
-	type DaemonConfigMirror,
-	DaemonConfigMirrorLive,
 	DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
 } from "../Services/daemon-config-ref.js";
@@ -113,10 +110,8 @@ import {
 	DaemonEventBusLive,
 	DaemonEventBusTag,
 } from "../Services/daemon-pubsub.js";
-import {
-	DaemonStateTag,
-	makeDaemonStateLive,
-} from "../Services/daemon-state.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
+import { makeDaemonStateLive } from "../Services/daemon-state.js";
 import { DaemonTurnsLive } from "../Services/daemon-turns.js";
 import { EventLoopBlockMonitorLive } from "../Services/event-loop-delay.js";
 import { InstanceHealthCheckLive } from "../Services/instance-health-service.js";
@@ -339,11 +334,11 @@ export const makeKeepAwakeLive = (options?: {
 }) =>
 	Layer.unwrap(
 		Effect.gen(function* () {
-			const state = yield* Ref.get(yield* DaemonStateTag);
-			const command = options?.command ?? state.keepAwakeCommand;
-			const args = options?.args ?? state.keepAwakeArgs;
+			const settings = yield* (yield* DaemonSettings).get;
+			const command = options?.command ?? settings.keepAwakeCommand;
+			const args = options?.args ?? settings.keepAwakeArgs;
 			return KeepAwakeLive({
-				enabled: state.keepAwake,
+				enabled: settings.keepAwake,
 				...(command !== undefined && { command }),
 				...(args !== undefined && { args }),
 			});
@@ -411,11 +406,11 @@ export const DaemonWiringLive: Layer.Layer<
 export const HttpServerLive = Layer.effectDiscard(
 	Effect.gen(function* () {
 		const ctx = yield* DaemonLifecycleContextTag;
-		const configRef = yield* DaemonConfigRefTag;
+		const settings = yield* DaemonSettings;
 		const httpServerRef = yield* HttpServerRefTag;
 		const requestHandler = yield* DaemonHttpRequestHandlerTag;
 		const tls = yield* TlsCertTag;
-		const config = yield* Ref.get(configRef);
+		const config = yield* settings.get;
 
 		const startConfig: HttpServerStartConfig = {
 			port: config.port,
@@ -450,7 +445,6 @@ export const HttpServerLive = Layer.effectDiscard(
 			),
 		);
 		yield* Ref.set(httpServerRef, ctx.upgradeServer ?? ctx.httpServer);
-		yield* commitDaemonRuntimeConfig((c) => ({ ...c, port: actualPort }));
 		yield* Effect.addFinalizer(() =>
 			closeLifecycleServer("closeHttpServer", () => closeHttpServer(ctx)).pipe(
 				Effect.andThen(Ref.set(httpServerRef, null)),
@@ -461,6 +455,7 @@ export const HttpServerLive = Layer.effectDiscard(
 				),
 			),
 		);
+		yield* settings.update((c) => ({ ...c, port: actualPort }));
 	}),
 );
 
@@ -566,10 +561,8 @@ export interface DaemonLiveOptions {
 	// Server lifecycle (still partially imperative — AP-38 deferred)
 	staticDir: string;
 
-	/** Full runtime config snapshot used to seed DaemonConfigRef. */
+	/** Full runtime config snapshot used to seed DaemonSettings. */
 	initialConfig: DaemonRuntimeConfig;
-	/** Optional mirror for sync legacy DaemonHandle reads during migration. */
-	configMirror?: DaemonConfigMirror;
 
 	// Background services — Effect-native config types (all optional for phased migration)
 	keepAwake?: Parameters<typeof KeepAwakeLive>[0];
@@ -662,9 +655,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		PinoLoggerLive,
 		makeDaemonTracingLive(resolveTraceConfig(configDir)),
 		DaemonSettingsLive(options.initialConfig).pipe(Layer.provide(configFile)),
-		options.configMirror
-			? DaemonConfigMirrorLive(options.configMirror)
-			: Layer.empty,
 		DaemonLifecycleContextLive(socketPath),
 		InstanceHealthCheckLive,
 		SignalHandlerLayer,
@@ -675,7 +665,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// These Layers depend on Tags from Tier 0 (primarily DaemonConfigRefTag).
 	// Layer.provideMerge makes Tier 0 Tags available AND passes them through.
 	//
-	// TlsCertLive depends on both DaemonConfigRefTag (Tier 0) and EnsureCertsTag.
+	// TlsCertLive depends on both DaemonSettings (Tier 0) and EnsureCertsTag.
 	// EnsureCertsLive is provided to TlsCertLive directly (intra-tier dependency).
 	const tlsCertWithDeps = TlsCertLive(configDir).pipe(
 		Layer.provide(EnsureCertsLive),
@@ -714,29 +704,15 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// State containers and factories. ProjectRegistryLive and
 	// InstanceManagerStateLive have no construction deps but are logically
 	// grouped here.
-	const stateLayer = makeDaemonStateLive(
-		options.persistedConfig === undefined
-			? undefined
-			: {
-					...options.persistedConfig,
-					instances: options.persistedConfig.instances ?? [],
-				},
-	).pipe(
-		Layer.tap((context) =>
-			Ref.update(Context.get(context, DaemonStateTag), (current) => ({
-				...current,
-				configDir,
-				socketPath,
-				keepAwake: options.initialConfig.keepAwake,
-				...(options.initialConfig.keepAwakeCommand !== undefined && {
-					keepAwakeCommand: options.initialConfig.keepAwakeCommand,
-				}),
-				...(options.initialConfig.keepAwakeArgs !== undefined && {
-					keepAwakeArgs: options.initialConfig.keepAwakeArgs,
-				}),
-			})),
-		),
-	);
+	const stateLayer = makeDaemonStateLive({
+		configDir,
+		socketPath,
+		...(options.persistedConfig !== undefined && {
+			pid: options.persistedConfig.pid,
+			projects: options.persistedConfig.projects,
+			instances: options.persistedConfig.instances ?? [],
+		}),
+	});
 
 	// Compose registry layers explicitly to preserve type information.
 	const projectRegistryLayer = options.persistedConfig

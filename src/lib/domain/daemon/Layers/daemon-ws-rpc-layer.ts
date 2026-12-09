@@ -859,12 +859,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				run(
 					Effect.gen(function* () {
 						yield* requestManagedOpenCodeShutdown;
-						const state = yield* DaemonStateTag;
-						yield* Ref.update(state, (current) => ({
-							...current,
-							shuttingDown: true,
-						}));
-						yield* commitDaemonRuntimeConfig((config) => ({
+						yield* settings.update((config) => ({
 							...config,
 							shuttingDown: true,
 						}));
@@ -884,12 +879,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			RestartWithConfig: () =>
 				run(
 					Effect.gen(function* () {
-						const state = yield* DaemonStateTag;
-						yield* Ref.update(state, (current) => ({
-							...current,
-							shuttingDown: true,
-						}));
-						yield* commitDaemonRuntimeConfig((config) => ({
+						yield* settings.update((config) => ({
 							...config,
 							shuttingDown: true,
 						}));

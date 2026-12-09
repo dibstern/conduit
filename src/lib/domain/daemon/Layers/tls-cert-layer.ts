@@ -1,17 +1,14 @@
 // Converts the imperative TLS cert loading block (daemon-main.ts) to an
-// Effect Layer. Loads certs via `ensureCerts`, updates DaemonConfigRefTag
+// Effect Layer. Loads certs via `ensureCerts`, updates DaemonSettings
 // on success/failure, and exposes loaded certs through TlsCertTag.
 //
 // DI: EnsureCertsTag allows tests to mock the `ensureCerts` call without
 // vi.mock — inject controlled results via Layer.succeed(EnsureCertsTag, ...).
 
-import { Context, Data, Effect, Layer, Ref } from "effect";
+import { Context, Data, Effect, Layer } from "effect";
 import type { TlsCerts } from "../../../cli/tls.js";
 import { ensureCerts } from "../../../cli/tls.js";
-import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 
 export interface TlsCertService {
 	readonly certs: TlsCerts | null;
@@ -62,8 +59,8 @@ export const TlsCertLive = (configDir: string) =>
 	Layer.effect(
 		TlsCertTag,
 		Effect.gen(function* () {
-			const configRef = yield* DaemonConfigRefTag;
-			const config = yield* Ref.get(configRef);
+			const settings = yield* DaemonSettings;
+			const config = yield* settings.get;
 
 			// TLS not requested — short-circuit
 			if (!config.tlsEnabled) {
@@ -72,24 +69,23 @@ export const TlsCertLive = (configDir: string) =>
 
 			const certService = yield* EnsureCertsTag;
 			const certs = yield* certService.ensureCerts({ configDir }).pipe(
-				Effect.catchTag("TlsCertLoadError", (_e) =>
-					Effect.gen(function* () {
-						yield* Effect.logWarning("TLS unavailable — falling back to HTTP");
-						yield* commitDaemonRuntimeConfig((c) => ({
-							...c,
-							tlsEnabled: false,
-						}));
-						return null;
-					}),
+				// AP-15: ensureCerts can return null (mkcert not found)
+				Effect.tap((loaded) =>
+					loaded
+						? Effect.void
+						: Effect.logWarning(
+								"TLS unavailable — mkcert not found, falling back to HTTP",
+							),
+				),
+				Effect.catchTag("TlsCertLoadError", () =>
+					Effect.logWarning("TLS unavailable — falling back to HTTP").pipe(
+						Effect.as(null),
+					),
 				),
 			);
 
-			// AP-15: ensureCerts can return null (mkcert not found)
 			if (!certs) {
-				yield* Effect.logWarning(
-					"TLS unavailable — mkcert not found, falling back to HTTP",
-				);
-				yield* commitDaemonRuntimeConfig((c) => ({
+				yield* settings.update((c) => ({
 					...c,
 					tlsEnabled: false,
 				}));
@@ -98,7 +94,7 @@ export const TlsCertLive = (configDir: string) =>
 
 			// AP-12: Only change host when not explicitly set
 			if (!config.hostExplicit) {
-				yield* commitDaemonRuntimeConfig((c) => ({ ...c, host: "0.0.0.0" }));
+				yield* settings.update((c) => ({ ...c, host: "0.0.0.0" }));
 			}
 
 			return {

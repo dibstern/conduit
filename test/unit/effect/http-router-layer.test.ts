@@ -65,6 +65,7 @@ const baseConfig = {
 	host: "127.0.0.1",
 	pinHash: null,
 	tlsEnabled: true,
+	debug: false,
 	keepAwake: false,
 	keepAwakeCommand: undefined,
 	keepAwakeArgs: undefined,

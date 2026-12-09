@@ -131,11 +131,11 @@
 			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
-			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 54,
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 53,
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 43
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
-			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 32
+			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 29
 		},
 		"src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts": {
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.cursorAuth": 10,
@@ -204,7 +204,6 @@
 			"lib.domain.daemon.Layers.tailscale-serve-layer.reconcile": 23
 		},
 		"src/lib/domain/daemon/Layers/usage-layer.ts": {
-			"lib.domain.daemon.Layers.usage-layer.makeConfiguredCursorUsage": 6,
 			"lib.domain.daemon.Layers.usage-layer.UsageLive": 9
 		},
 		"src/lib/domain/daemon/Layers/working-tree-edits-layer.ts": {

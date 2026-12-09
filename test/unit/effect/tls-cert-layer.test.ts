@@ -2,14 +2,15 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Ref } from "effect";
 import { expect } from "vitest";
 import type { TlsCerts } from "../../../src/lib/cli/tls.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	EnsureCertsTag,
 	TlsCertLive,
 	TlsCertLoadError,
 	TlsCertTag,
 } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefLive,
 	DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
@@ -19,6 +20,7 @@ const baseConfig: DaemonRuntimeConfig = {
 	host: "127.0.0.1",
 	pinHash: null,
 	tlsEnabled: false,
+	debug: false,
 	keepAwake: false,
 	keepAwakeCommand: undefined,
 	keepAwakeArgs: undefined,
@@ -26,6 +28,11 @@ const baseConfig: DaemonRuntimeConfig = {
 	startTime: Date.now(),
 	hostExplicit: false,
 };
+
+const settingsLayer = (config: DaemonRuntimeConfig) =>
+	DaemonSettingsLive(config).pipe(
+		Layer.provide(Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
+	);
 
 const fakeCerts: TlsCerts = {
 	key: Buffer.from("fake-key"),
@@ -59,7 +66,7 @@ const makeTestLayer = (
 	callTracker?: { called: boolean },
 ) => {
 	const config = { ...baseConfig, ...configOverrides };
-	const configRefLayer = DaemonConfigRefLive(config);
+	const configRefLayer = settingsLayer(config);
 	const ensureCertsLayer = mockEnsureCerts(ensureCertsResult, callTracker);
 	return TlsCertLive("/fake/config").pipe(
 		Layer.provide(configRefLayer),
@@ -87,7 +94,7 @@ describe("TlsCertLive", () => {
 	it.effect(
 		"falls back when ensureCerts returns null (mkcert not found)",
 		() => {
-			const configRefLayer = DaemonConfigRefLive({
+			const configRefLayer = settingsLayer({
 				...baseConfig,
 				tlsEnabled: true,
 			});
@@ -113,7 +120,7 @@ describe("TlsCertLive", () => {
 
 	// (c) TLS enabled, ensureCerts throws - catch, log, tlsEnabled set to false
 	it.effect("falls back when ensureCerts throws", () => {
-		const configRefLayer = DaemonConfigRefLive({
+		const configRefLayer = settingsLayer({
 			...baseConfig,
 			tlsEnabled: true,
 		});
@@ -138,7 +145,7 @@ describe("TlsCertLive", () => {
 	it.effect(
 		"updates host to 0.0.0.0 when TLS succeeds and host is not explicit",
 		() => {
-			const configRefLayer = DaemonConfigRefLive({
+			const configRefLayer = settingsLayer({
 				...baseConfig,
 				tlsEnabled: true,
 				hostExplicit: false,
@@ -167,7 +174,7 @@ describe("TlsCertLive", () => {
 
 	// (e) TLS enabled, succeeds, host explicit - host NOT changed
 	it.effect("preserves host when TLS succeeds and host is explicit", () => {
-		const configRefLayer = DaemonConfigRefLive({
+		const configRefLayer = settingsLayer({
 			...baseConfig,
 			tlsEnabled: true,
 			hostExplicit: true,

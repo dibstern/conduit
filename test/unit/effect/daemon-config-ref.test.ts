@@ -14,6 +14,7 @@ describe("DaemonConfigRef", () => {
 		host: "127.0.0.1",
 		pinHash: null,
 		tlsEnabled: false,
+		debug: false,
 		keepAwake: false,
 		keepAwakeCommand: undefined,
 		keepAwakeArgs: undefined,

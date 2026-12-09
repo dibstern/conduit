@@ -28,6 +28,9 @@ export const DaemonSettingsLive = (
 			const file = yield* DaemonConfigFile;
 			const storage = yield* SubscriptionRef.make(initial);
 			const lock = yield* Semaphore.make(1);
+			// Runtime facts (shutting down, start time) change no saved field, so
+			// they must not write the file or fail on a broken one. Guarded by lock.
+			let saved: string | undefined;
 			const legacy = Ref.makeUnsafe(initial);
 			// Migration bridge, removed by huf4.2.6/.7. Effect 4 Ref operations all
 			// access ref.current; SubscriptionRef sets value then publishes it.
@@ -56,15 +59,20 @@ export const DaemonSettingsLive = (
 									next = yield* prepare.run(next, prev);
 									applied.push(prepare.applied(next));
 								}
-								yield* file
-									.save(daemonSettingsSection(next))
-									.pipe(
-										Effect.mapError((cause) =>
-											applied.length > 0
-												? new SettingsAppliedNotSaved({ applied, cause })
-												: cause,
-										),
-									);
+								const section = daemonSettingsSection(next);
+								const serialized = JSON.stringify(section);
+								if (serialized !== saved) {
+									yield* file
+										.save(section)
+										.pipe(
+											Effect.mapError((cause) =>
+												applied.length > 0
+													? new SettingsAppliedNotSaved({ applied, cause })
+													: cause,
+											),
+										);
+									saved = serialized;
+								}
 								yield* SubscriptionRef.set(storage, next);
 								return next;
 							}),

@@ -61,6 +61,7 @@ export const daemonSettingsSection = (settings: DaemonSettings) =>
 		port: settings.port,
 		pinHash: settings.pinHash,
 		tls: settings.tlsEnabled,
+		debug: settings.debug,
 		tailscaleServe: settings.tailscaleServeEnabled ?? false,
 		tailscaleServeCleanupPending:
 			settings.tailscaleServeCleanupPending || undefined,

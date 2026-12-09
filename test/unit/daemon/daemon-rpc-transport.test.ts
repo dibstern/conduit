@@ -27,7 +27,7 @@ import {
 import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { DaemonConfigRefTag } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import { DaemonStateTag } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { ReadRequest } from "../../../src/lib/domain/daemon/Services/read-request.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
@@ -96,7 +96,7 @@ describe("committed daemon shutdown replies", () => {
 						yield* Deferred.await(replyAttempted).pipe(
 							Effect.timeout("1 second"),
 						);
-						expect((yield* Ref.get(yield* DaemonStateTag)).shuttingDown).toBe(
+						expect((yield* (yield* DaemonSettings).get).shuttingDown).toBe(
 							true,
 						);
 						expect(

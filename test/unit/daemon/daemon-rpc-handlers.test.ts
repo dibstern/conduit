@@ -22,6 +22,7 @@ import {
 } from "../../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import { DaemonConfigRefTag } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { DaemonStateTag } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
 	type ProjectParts,
@@ -611,14 +612,14 @@ describe("daemon control through the shared RPC group", () => {
 							: yield* client.RestartWithConfig({});
 					expect(result).toEqual({ ok: true });
 					expect(yield* Deferred.isDone(signal)).toBe(false);
-					const state = yield* Ref.get(yield* DaemonStateTag);
+					const settings = yield* (yield* DaemonSettings).get;
 					const config = yield* Ref.get(yield* DaemonConfigRefTag);
-					expect(state.shuttingDown).toBe(true);
+					expect(settings.shuttingDown).toBe(true);
 					expect(config.shuttingDown).toBe(true);
 					if (command === "RestartWithConfig") {
-						expect(state).toMatchObject({
+						expect(settings).toMatchObject({
 							port: 0,
-							tls: false,
+							tlsEnabled: false,
 							pinHash: null,
 							keepAwake: false,
 						});

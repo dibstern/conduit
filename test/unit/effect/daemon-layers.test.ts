@@ -217,6 +217,7 @@ describe("DaemonHandleTag", () => {
 					host: "127.0.0.1",
 					pinHash: "pin-hash",
 					tlsEnabled: true,
+					debug: false,
 					keepAwake: true,
 					keepAwakeCommand: undefined,
 					keepAwakeArgs: undefined,
