@@ -841,7 +841,10 @@ body:has(dialog:modal) {
 	display: none;
 }
 
+/* No bottom padding: the last message's own 26px gap already clears the
+   composer, which has no top padding on a phone either. */
 #app.phone-session #messages {
+	padding-bottom: 0;
 	padding-top: var(--phone-chrome-clearance, 0px);
 	scroll-padding-top: var(--phone-chrome-clearance, 0px);
 	--turn-sticky-top: calc(

@@ -135,9 +135,12 @@
 			<div data-testid="user-message-editing" class="mt-[6px] inline-flex items-center gap-[5px] text-[12px] font-medium text-accent max-md:col-span-2"><Icon name="pencil" size={11} />Editing below</div>
 		{/if}
 	</div>
-	<!-- In the bottom margin, so the row never moves the transcript when it appears. -->
+	<!-- In the bottom margin, so the row never moves the transcript when it appears.
+	     Layout containment keeps the 44px phone targets, which hang 9px past the
+	     margin, out of the scroll height: under the last message they would add 9px
+	     to its gap above the composer. -->
 	{#if message.text}
-		<div data-testid="user-message-actions" class="absolute top-full right-[8px] flex gap-[2px] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100 md:right-[26px]">
+		<div data-testid="user-message-actions" class="absolute top-full right-[8px] flex gap-[2px] contain-layout opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100 md:right-[26px]">
 			<Button variant="ghost" size="content" tone="dimmer" iconOnly icon={copied ? "check" : "copy"} iconSize={14} touchTarget class="size-[26px]" title={copied ? "Copied!" : "Copy message"} ariaLabel={copied ? "Copied!" : "Copy message"} onclick={copy} />
 			{#if sessionId && message.messageId && !editing}
 				{@const messageId = message.messageId}

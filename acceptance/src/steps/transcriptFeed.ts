@@ -31,6 +31,28 @@ export const transcriptFeedHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert the gap between the last message and the composer",
+		match: /^the composer starts (\d+) pixels below the last message$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					world.page.evaluate(() => {
+						const rows = document.querySelectorAll(
+							"#messages :is(.msg-user, .msg-assistant)",
+						);
+						const last = rows[rows.length - 1];
+						const field = document.getElementById("input-wrapper");
+						if (!last || !field) return null;
+						return Math.round(
+							field.getBoundingClientRect().top -
+								last.getBoundingClientRect().bottom,
+						);
+					}),
+				)
+				.toBe(Number(match[1]));
+		},
+	},
+	{
 		name: "set transcript feed behaviour",
 		match: /^the transcript feed will (synchronize|stall|hold|fail)$/,
 		run: async ({ world, match }) => {

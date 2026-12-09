@@ -841,8 +841,10 @@
 		<div class="flex justify-center py-3"><TextButton touchTarget disabled={view.navigation !== null} onclick={() => { void view.loadNewer().catch(() => {}); }}>Load later messages</TextButton></div>
 	{/if}
 
-	<!-- Zero-height rail keeps the floating action out of transcript geometry. -->
-	<div class="sticky bottom-[10px] h-0 flex justify-center z-5" hidden={!showJump}>
+	<!-- Zero-height rail keeps the floating action out of transcript geometry.
+	     On phones its 44px tap target hangs 8px below the 28px button, so the
+	     rail starts 8px early: showing it must not lengthen the transcript. -->
+	<div class="sticky bottom-[10px] h-0 flex justify-center z-5 max-md:-mt-[8px]" hidden={!showJump}>
 		<TranscriptJump
 			id={primary ? "scroll-btn" : `${messagesId}-scroll-btn`}
 			data-testid={processing ? "jump-to-live" : "jump-to-latest"}

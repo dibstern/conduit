@@ -54,3 +54,12 @@ Scenario: Sending while scrolled up returns to the bottom
   When I type Check the build into the composer
   And I send the composer message
   Then the transcript is pinned to the bottom
+
+# The last message keeps the 26px gap every message has below it; the
+# transcript's bottom padding and the composer's top padding stacked another
+# 16px on top of it.
+Scenario: The composer sits one message gap below the last message
+  Given the viewport is a phone
+  And the conduit app is served with the long-transcript mockup
+  When I scroll the transcript back to the bottom
+  Then the composer starts 26 pixels below the last message

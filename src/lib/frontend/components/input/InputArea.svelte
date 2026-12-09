@@ -1695,7 +1695,7 @@
 </div>
 
 <style>
-	#input-area[data-compact="true"] { padding: 6px 12px calc(env(safe-area-inset-bottom, 0px) + 8px); }
+	#input-area[data-compact="true"] { padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 8px); }
 	#input-area[data-compact="true"]:has(:global(textarea:focus)) { padding-bottom: 8px; }
 	/* The folded Duo's context reading: a hairline under the field, 8pt above the home indicator. */
 	.context-hairline { position: absolute; top: calc(100% + 6px); inset-inline: 12px; height: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; color: var(--color-text-secondary); }
