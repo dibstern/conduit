@@ -14,10 +14,11 @@
 	import { chatState } from "../../stores/chat.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import {
-		branchIntoWorktree,
-		planRewindFiles,
+		type FilesPlan,
+		planFiles,
 		rewindTo,
 	} from "../../stores/head-moves.svelte.js";
+	import { failureLine } from "../../transport/rpc-errors.js";
 	import Surface from "../ui/Surface.svelte";
 
 	const showBanner = $derived(uiState.rewindActive);
@@ -31,20 +32,21 @@
 	});
 	// 82tn.53: the rewind with files, previewed on open: its Restore Plan (the paths that change),
 	// or why the files cannot go back. The conversation-only rewind stays open either way.
-	let files = $state<
-		| { paths: string[] }
-		| { refused: string; branchFrom?: string }
-		| undefined
-	>();
+	let files = $state<FilesPlan>();
 	$effect(() => {
 		const sessionId = sessionState.currentId;
 		const messageId = selectedMessageId;
 		files = undefined;
 		if (!showModal || !sessionId || !messageId) return;
 		let current = true;
-		void planRewindFiles(sessionId, messageId).then((plan) => {
-			if (current) files = plan;
-		});
+		void planFiles(sessionId, messageId).then(
+			(plan) => {
+				if (current) files = plan;
+			},
+			(error: unknown) => {
+				if (current) files = { kind: "refused", reason: failureLine(error, "The files could not be checked.") };
+			},
+		);
 		return () => {
 			current = false;
 		};
@@ -75,11 +77,10 @@
 	}
 
 	function handleBranch(): void {
-		const sessionId = sessionState.currentId;
 		// 82tn.54: the branch starts where the rewind would land.
-		const messageId = files && "branchFrom" in files ? files.branchFrom : undefined;
+		const branch = files?.kind === "refused" ? files.branch : undefined;
 		exitRewindMode();
-		if (sessionId && messageId) branchIntoWorktree(sessionId, messageId);
+		branch?.();
 	}
 
 	function handleKeydown(e: KeyboardEvent): void {
@@ -129,18 +130,18 @@
 			<p id="rewind-files-status" role="status" class="mb-2 text-sm text-text-secondary">
 				{files === undefined
 					? "Checking the files…"
-					: "refused" in files
-						? files.refused
-						: files.paths.length > 0
+					: files.kind === "refused" || files.kind === "unavailable"
+						? files.reason
+						: files.kind === "changed"
 							? "With files, these change:"
 							: "No files change."}
 			</p>
-			{#if files && "paths" in files && files.paths.length > 0}
+			{#if files?.kind === "changed"}
 				<ul
 					aria-label="Files that change"
 					class="max-h-40 overflow-y-auto font-mono text-xs text-text-secondary break-all"
 				>
-					{#each files.paths as path (path)}
+					{#each files.changes as { path } (path)}
 						<li>{path}</li>
 					{/each}
 				</ul>
@@ -166,7 +167,7 @@
 			>
 				Conversation only
 			</Button>
-			{#if files && "branchFrom" in files}
+			{#if files?.kind === "refused" && files.branch}
 				<!-- 82tn.54: the files go back in a new worktree instead, leaving this folder alone. -->
 				<Button
 					variant="secondary"
@@ -181,8 +182,8 @@
 				variant="primary"
 				size="content"
 				class="rounded-lg py-1.5 px-4 text-base font-medium"
-				disabled={files === undefined || "refused" in files}
-				aria-describedby={files && "refused" in files ? "rewind-files-status" : undefined}
+				disabled={files === undefined || files.kind === "refused" || files.kind === "unavailable"}
+				aria-describedby={files?.kind === "refused" || files?.kind === "unavailable" ? "rewind-files-status" : undefined}
 				onclick={() => handleConfirm(true)}
 			>
 				Rewind conversation and files

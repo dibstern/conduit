@@ -8,6 +8,7 @@ import type {
 	MoveIntent,
 	ResumePlan,
 } from "../../../src/lib/contracts/ws-rpc.js";
+import type { FileChange } from "../../../src/lib/frontend/stores/head-moves.svelte.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { InputPage } from "../../../test/e2e/page-objects/input.page.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
@@ -16,6 +17,7 @@ import {
 	openSessionRoute,
 	requireRelayControl,
 	requireRpcControl,
+	setSessionRowStatus,
 } from "./shared.js";
 
 const sessionId = "sess-head-moves";
@@ -25,8 +27,8 @@ const at = PINNED_CLOCK_MS - 600_000;
 type Scene = {
 	pruned: boolean;
 	image: boolean;
-	/** The paths a rewind with files would change. */
-	changes: string[];
+	/** The files a rewind with files would change. */
+	changes: FileChange[];
 	/** Another session that ran in a folder since, which keeps the files. */
 	other: { title: string; folder: string } | undefined;
 	log: HeadLogEntry[];
@@ -141,6 +143,26 @@ async function expectMove(page: Page, intent: MoveIntent): Promise<void> {
 	expect(commit.payload["moveId"]).toBe(`preview-${JSON.stringify(intent)}`);
 }
 
+/** Files a scenario's rewind can change, in the order it changes them. */
+// The Restore Plan's side: what the restore does, so the question shows "deleted" as added.
+const changedFiles: FileChange[] = [
+	{ path: "docs/release-notes.md", change: "modified" },
+	{ path: "docs/migration.md", change: "deleted" },
+	{ path: "CHANGELOG.md", change: "modified" },
+	{ path: "docs/upgrade-guide-draft.md", change: "added" },
+	{ path: "src/config/defaults.ts", change: "modified" },
+	{ path: "test/upgrade.test.ts", change: "deleted" },
+	{ path: "README.md", change: "modified" },
+];
+
+const filesQuestion = (page: Page) => page.getByTestId("files-question");
+const editSend = (page: Page) =>
+	page.getByTestId("message-edit").getByRole("button", { name: "Send edit" });
+const editStop = (page: Page) =>
+	page
+		.getByTestId("message-edit")
+		.getByRole("button", { name: "Stop generating" });
+
 const headLog = (page: Page) => page.getByTestId("head-log");
 const rewindDialog = (page: Page) =>
 	page.getByRole("dialog", { name: "Rewind to this point?" });
@@ -222,10 +244,7 @@ export const headMovesHandlers: StepHandler[] = [
 										folders: [
 											{
 												directory: "/work/notes",
-												changes: state.changes.map((path) => ({
-													path,
-													change: "modified" as const,
-												})),
+												changes: state.changes,
 											},
 										],
 									},
@@ -322,7 +341,18 @@ export const headMovesHandlers: StepHandler[] = [
 		name: "a rewind with files would change paths",
 		match: /^a rewind there would change (.+) and (.+)$/,
 		run: ({ world, match }) => {
-			scene(world.page).changes = [match[1] ?? "", match[2] ?? ""];
+			scene(world.page).changes = [match[1] ?? "", match[2] ?? ""].map(
+				(path) => ({ path, change: "modified" }),
+			);
+		},
+	},
+	{
+		name: "a rewind with files would change a number of files",
+		match: /^a rewind there would change (\d+) files$/,
+		run: ({ world, match }) => {
+			const count = Number(match[1]);
+			expect(count).toBeLessThanOrEqual(changedFiles.length);
+			scene(world.page).changes = changedFiles.slice(0, count);
 		},
 	},
 	{
@@ -624,6 +654,105 @@ export const headMovesHandlers: StepHandler[] = [
 				messageId: match[1] ?? "",
 				resend: match[2] ?? "",
 			});
+		},
+	},
+	{
+		name: "the edit moves the conversation, keeping or restoring the files",
+		match:
+			/^the edit moves the conversation before (\S+) resending (.+), with the files (kept|restored)$/,
+		run: async ({ world, match }) => {
+			await expectMove(world.page, {
+				_tag: "rewind",
+				messageId: match[1] ?? "",
+				resend: match[2] ?? "",
+				...(match[3] === "restored" ? { withFiles: true } : {}),
+			});
+		},
+	},
+	{
+		name: "the files question lists the changed files",
+		match: /^the files question lists (\d+) changed files with (\d+) in view$/,
+		run: async ({ world, match }) => {
+			const question = filesQuestion(world.page);
+			await expect(question.getByRole("heading")).toHaveText(
+				`The agent changed ${match[1]} files after this message`,
+			);
+			const list = question.getByRole("list", {
+				name: "Files the agent changed",
+			});
+			await expect(list.getByRole("listitem")).toHaveCount(Number(match[1]));
+			// Rows wholly inside the list's box; the rest scroll.
+			const inView = await list.evaluate((element) => {
+				const box = element.getBoundingClientRect();
+				return [...element.children].filter((row) => {
+					const { top, bottom } = row.getBoundingClientRect();
+					return top >= box.top - 0.5 && bottom <= box.bottom + 0.5;
+				}).length;
+			});
+			expect(inView).toBe(Number(match[2]));
+		},
+	},
+	{
+		name: "the files question says the files can't go back",
+		match: /^the files question says the files can't go back because (.+)$/,
+		run: async ({ world, match }) => {
+			const question = filesQuestion(world.page);
+			await expect(question.getByRole("heading")).toHaveText(
+				"The files can't go back here",
+			);
+			await expect(question).toContainText(match[1] ?? "");
+		},
+	},
+	{
+		name: "answer the files question",
+		match: /^I answer the files question with (.+)$/,
+		run: async ({ world, match }) => {
+			await filesQuestion(world.page)
+				.getByRole("button", { name: match[1] ?? "", exact: true })
+				.click();
+			await expect(filesQuestion(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "nothing asked about the files",
+		match: /^nothing asked about the files$/,
+		run: async ({ world }) => {
+			await expect(filesQuestion(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "the conversation runs a turn",
+		match: /^a turn (starts|ends) in the conversation$/,
+		run: ({ world, match }) => {
+			requireRpcControl(world.page).setStubs({
+				CancelSession: () => ({ ok: true }),
+			});
+			setSessionRowStatus(
+				world.page,
+				sessionId,
+				match[1] === "starts" ? "busy" : "idle",
+			);
+		},
+	},
+	{
+		name: "the edit's Send waits for the turn",
+		match: /^the edit's Send is (held, with Stop beside it|ready)$/,
+		run: async ({ world, match }) => {
+			const held = match[1] !== "ready";
+			if (held) await expect(editSend(world.page)).toBeDisabled();
+			else await expect(editSend(world.page)).toBeEnabled();
+			await expect(editStop(world.page)).toHaveCount(held ? 1 : 0);
+		},
+	},
+	{
+		name: "stop the turn from the edit",
+		match: /^I stop the turn from the edit$/,
+		run: async ({ world }) => {
+			await editStop(world.page).click();
+			const cancel = await requireRpcControl(world.page).waitForRequest(
+				(request) => request.tag === "CancelSession",
+			);
+			expect(cancel.payload).toMatchObject({ sessionId });
 		},
 	},
 	{
