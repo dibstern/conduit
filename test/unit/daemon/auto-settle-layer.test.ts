@@ -10,6 +10,7 @@ import {
 	Logger,
 	Option,
 	PubSub,
+	Ref,
 	References,
 	Scope,
 	Stream,
@@ -21,6 +22,7 @@ import { AutoSettleLive } from "../../../src/lib/domain/daemon/Layers/auto-settl
 import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layers/daemon-shared-store-layer.js";
 import {
 	DaemonConfigRefLive,
+	DaemonConfigRefTag,
 	makeDaemonConfigFromOptions,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
@@ -330,6 +332,77 @@ describe("daemon automatic settlement layer", () => {
 					yield* Scope.close(scope, Exit.void);
 					rmSync(dir, { recursive: true, force: true });
 				}
+			}),
+	);
+
+	it.effect(
+		"runs only the sweeps that are on, holds settlement until servers are known, and opens nothing while all are off",
+		() =>
+			Effect.gen(function* () {
+				const dir = mkdtempSync(join(tmpdir(), "conduit-auto-off-"));
+				yield* Effect.addFinalizer(() =>
+					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+				);
+				const swept: string[] = [];
+				const record = (name: string) =>
+					Effect.sync(() => {
+						swept.push(name);
+						return 0;
+					});
+				const opened = vi.fn((_slug: string) =>
+					Effect.succeed(Option.some(openedContext)),
+				);
+				const open = vi.fn((_slug: string) => Effect.succeed(openedContext));
+				const layer = AutoSettleLive().pipe(
+					Layer.provide(
+						Layer.succeed(PortWatcher)({
+							mark: () => Effect.succeed({ kind: "unclaimed" } as const),
+							known: () => false,
+						}),
+					),
+					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),
+					Layer.provideMerge(
+						Layer.mergeAll(
+							DaemonConfigRefLive(
+								makeDaemonConfigFromOptions({
+									autoSettleAfterDays: 3,
+									autoArchiveAfterDays: null,
+									autoDeleteArchivedAfterDays: null,
+								}),
+							),
+							makeProjectRegistryLive([
+								{ slug: "warm", title: "Warm", folders: [dir], lastUsed: 1 },
+							]),
+							projectServices({ opened, open }),
+							Layer.succeed(SessionManagerServiceTag)({
+								forProject: () =>
+									makeMockSessionManagerService({
+										settleIdleSessions: () => record("settle"),
+										archiveIdleSessions: () => record("archive"),
+										deleteArchivedSessions: () => record("delete"),
+									}),
+								parts: () => Effect.die("unused"),
+							}),
+							DaemonEventBusLive,
+						),
+					),
+				);
+				const scope = yield* Scope.make();
+				const context = yield* Layer.buildWithScope(Layer.fresh(layer), scope);
+				yield* TestClock.adjust("1 millis");
+				expect(open).toHaveBeenCalledWith("warm");
+				expect(swept).toEqual([]);
+				yield* Ref.update(
+					Context.get(context, DaemonConfigRefTag),
+					(config) => ({
+						...config,
+						autoSettleAfterDays: null,
+					}),
+				);
+				opened.mockClear();
+				yield* TestClock.adjust("1 minute");
+				expect(opened).not.toHaveBeenCalled();
+				yield* Scope.close(scope, Exit.void);
 			}),
 	);
 

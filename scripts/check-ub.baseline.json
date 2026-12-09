@@ -127,21 +127,8 @@
 			"lib.daemon.version-check.parseSemver": 10,
 			"lib.daemon.version-check.VersionChecker.constructor": 12
 		},
-		"src/lib/domain/daemon/Layers/account-picture-layer.ts": {
-			"lib.domain.daemon.Layers.account-picture-layer.readMacPicture": 11
-		},
 		"src/lib/domain/daemon/Layers/account-resource-scopes-layer.ts": {
 			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
-		},
-		"src/lib/domain/daemon/Layers/ask-alerts-layer.ts": {
-			"lib.domain.daemon.Layers.ask-alerts-layer.tell": 9
-		},
-		"src/lib/domain/daemon/Layers/auto-settle-layer.ts": {
-			"lib.domain.daemon.Layers.auto-settle-layer.AutoSettleLive": 22
-		},
-		"src/lib/domain/daemon/Layers/category-set-layer.ts": {
-			"lib.domain.daemon.Layers.category-set-layer.CategorySetLive": 15,
-			"lib.domain.daemon.Layers.category-set-layer.validateCategories": 17
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
 			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 54,
@@ -150,21 +137,9 @@
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
 			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 32
 		},
-		"src/lib/domain/daemon/Layers/daemon-orchestration-layer.ts": {
-			"lib.domain.daemon.Layers.daemon-orchestration-layer.projectOfSession": 3,
-			"lib.domain.daemon.Layers.daemon-orchestration-layer.projectServices": 3
-		},
-		"src/lib/domain/daemon/Layers/daemon-shared-store-layer.ts": {
-			"lib.domain.daemon.Layers.daemon-shared-store-layer.makeDaemonSharedStoreLayer": 13
-		},
 		"src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.ts": {
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.cursorAuth": 10,
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.forBoundOpenCodeSession": 6
-		},
-		"src/lib/domain/daemon/Layers/folder-timeline-eviction-layer.ts": {
-			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.append": 4,
-			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.eligibility": 12,
-			"lib.domain.daemon.Layers.folder-timeline-eviction-layer.mayAct": 3
 		},
 		"src/lib/domain/daemon/Layers/folder-timeline-layer.ts": {
 			"lib.domain.daemon.Layers.folder-timeline-layer.captureFolder": 5,

@@ -34,6 +34,7 @@ import { loadClaudeSdkTestModule } from "../../../provider/claude/claude-sdk-mod
 import { ProviderInstanceFailure } from "../../../provider/errors.js";
 import { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
 import { CommandReadModelRepository } from "../../../provider/orchestration-read-model.js";
+import type { ProjectGate } from "../../../provider/orchestration-side-effect-reactor.js";
 import { makeProviderCallContextResolver } from "../../../provider/orchestration-wiring.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { SqliteProviderSessionBindingReadModel } from "../../../provider/provider-session-binding-read-model.js";
@@ -71,6 +72,66 @@ import { SessionDirectory } from "../Services/session-directory.js";
 import { WorktreeServiceTag } from "../Services/worktree-service.js";
 import { makeOrphanedClaudePermissions } from "./orphaned-permissions-layer.js";
 
+/** Which registered project owns a session, and that project's provider services. */
+export const makeSessionProjects = (deps: {
+	readonly projectOf: SessionDirectory["Service"]["projectOf"];
+	readonly projectContext: ProviderAdapters["Service"]["projectContext"];
+	readonly projectGate: (projectId: string) => Effect.Effect<ProjectGate>;
+}) => {
+	const projectOfSession = (sessionId: string) =>
+		deps.projectOf(sessionId).pipe(
+			Effect.mapError(
+				(cause) =>
+					new ProviderInstanceFailure({
+						providerId: "conduit",
+						operation: "resolveProject",
+						cause,
+					}),
+			),
+			Effect.flatMap((owner) =>
+				Option.isSome(owner)
+					? Effect.succeed(owner.value)
+					: Effect.fail(
+							new ProviderInstanceFailure({
+								providerId: "conduit",
+								operation: "resolveProject",
+								code: "project_inactive",
+								cause: `No registered project owns session ${sessionId}`,
+							}),
+						),
+			),
+		);
+	const projectServices = (
+		sessionId: string,
+	): Effect.Effect<
+		{
+			projectId: string;
+			context: Context.Context<ProviderAdapterProjectContext>;
+		},
+		ProviderInstanceFailure
+	> =>
+		Effect.gen(function* () {
+			const projectId = yield* projectOfSession(sessionId);
+			const context = deps.projectContext(projectId);
+			if (Option.isSome(context)) return { projectId, context: context.value };
+			if ((yield* deps.projectGate(projectId)) === "removed")
+				return yield* Effect.fail(
+					new ProviderInstanceFailure({
+						providerId: "conduit",
+						operation: "executeCommand",
+						code: "project_inactive",
+						cause: `Project ${projectId} is no longer registered`,
+					}),
+				);
+			// A project not served (H4) keeps the existing claim while waiting
+			// for current services, before intake.
+			return yield* Effect.sleep("30 millis").pipe(
+				Effect.andThen(projectServices(sessionId)),
+			);
+		});
+	return { projectOfSession, projectServices };
+};
+
 export const DaemonOrchestrationLive = Layer.effect(
 	DaemonOrchestration,
 	Effect.gen(function* () {
@@ -97,60 +158,11 @@ export const DaemonOrchestrationLive = Layer.effect(
 				Queue.offerUnsafe(unservedKick, undefined);
 			},
 		);
-		const projectOfSession = (sessionId: string) =>
-			directory.projectOf(sessionId).pipe(
-				Effect.flatMap((owner) =>
-					Option.isSome(owner)
-						? Effect.succeed(owner.value)
-						: Effect.fail(
-								new ProviderInstanceFailure({
-									providerId: "conduit",
-									operation: "resolveProject",
-									code: "project_inactive",
-									cause: `No registered project owns session ${sessionId}`,
-								}),
-							),
-				),
-				Effect.mapError((cause) =>
-					cause instanceof ProviderInstanceFailure
-						? cause
-						: new ProviderInstanceFailure({
-								providerId: "conduit",
-								operation: "resolveProject",
-								cause,
-							}),
-				),
-			);
-		const projectServices = (
-			sessionId: string,
-		): Effect.Effect<
-			{
-				projectId: string;
-				context: Context.Context<ProviderAdapterProjectContext>;
-			},
-			ProviderInstanceFailure
-		> =>
-			Effect.gen(function* () {
-				const projectId = yield* projectOfSession(sessionId);
-				const context = adapters.projectContext(projectId);
-				if (Option.isNone(context)) {
-					if ((yield* projectGate(projectId)) === "removed")
-						return yield* Effect.fail(
-							new ProviderInstanceFailure({
-								providerId: "conduit",
-								operation: "executeCommand",
-								code: "project_inactive",
-								cause: `Project ${projectId} is no longer registered`,
-							}),
-						);
-					// A project not served (H4) keeps the existing claim while waiting
-					// for current services, before intake.
-					return yield* Effect.sleep("30 millis").pipe(
-						Effect.andThen(projectServices(sessionId)),
-					);
-				}
-				return { projectId, context: context.value };
-			});
+		const { projectOfSession, projectServices } = makeSessionProjects({
+			projectOf: directory.projectOf,
+			projectContext: adapters.projectContext,
+			projectGate,
+		});
 		const storeFailure = (sessionId: string, cause: unknown) =>
 			new EventStoreError({
 				operation: "routeProviderOutput",

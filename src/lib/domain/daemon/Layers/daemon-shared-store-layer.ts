@@ -12,7 +12,10 @@ import {
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { SessionRollupProjects } from "../../../persistence/effect/session-rollup-projects.js";
 import { refreshCrossProjectSidebar } from "../../../persistence/effect/sidebar-projection.js";
-import { importRegisteredProjectStores } from "../../../persistence/migrations/daemon-store-import.js";
+import {
+	importRegisteredProjectStores,
+	type ProjectStoreImportResult,
+} from "../../../persistence/migrations/daemon-store-import.js";
 import { migrateForkLineage } from "../../../persistence/migrations/fork-lineage-import.js";
 import { migrateProjectStorage } from "../../../persistence/migrations/project-storage-migration.js";
 import {
@@ -24,6 +27,43 @@ import {
 	DaemonStoreAvailability,
 	markProjectUnavailable,
 } from "../Services/daemon-store-availability.js";
+
+/** Unregistered project folders that still hold a store, so their history imports as retained. */
+const retainedProjects = (
+	configDir: string,
+	registered: ReadonlySet<string>,
+) => {
+	const projectsDir = join(configDir, "projects");
+	if (!existsSync(projectsDir)) return [];
+	return readdirSync(projectsDir, { withFileTypes: true })
+		.filter(
+			(entry) =>
+				(entry.isDirectory() || entry.isSymbolicLink()) &&
+				!registered.has(entry.name) &&
+				existsSync(join(projectsDir, entry.name, "events.db")),
+		)
+		.map((entry) => entry.name)
+		.sort();
+};
+
+const recordImport = (
+	unavailable: Map<string, string>,
+	result: ProjectStoreImportResult,
+) =>
+	Effect.gen(function* () {
+		// An error means nothing committed. A marker-backed source-changed
+		// result has no error: its history is already imported.
+		if (result.error) {
+			yield* markProjectUnavailable(
+				unavailable,
+				result.projectId,
+				`History import failed (${result.error.kind})`,
+			);
+		}
+		const log =
+			result.error || result.backupError ? Effect.logWarning : Effect.logInfo;
+		yield* log("Daemon store project import", result);
+	});
 
 /** Offline preparation and import must finish before any daemon consumer opens SQLite. */
 export const makeDaemonSharedStoreLayer = (
@@ -44,20 +84,9 @@ export const makeDaemonSharedStoreLayer = (
 				yield* reclaimStore(filename);
 			}
 			const registered = new Set(config.projects.map(({ slug }) => slug));
-			const retained = yield* Effect.sync(() => {
-				const projectsDir = join(configDir, "projects");
-				return existsSync(projectsDir)
-					? readdirSync(projectsDir, { withFileTypes: true })
-							.filter(
-								(entry) =>
-									(entry.isDirectory() || entry.isSymbolicLink()) &&
-									!registered.has(entry.name) &&
-									existsSync(join(projectsDir, entry.name, "events.db")),
-							)
-							.map((entry) => entry.name)
-							.sort()
-					: [];
-			});
+			const retained = yield* Effect.sync(() =>
+				retainedProjects(configDir, registered),
+			);
 			const results = yield* importRegisteredProjectStores(configDir, [
 				...config.projects
 					.filter(({ slug }) => !unavailable.has(slug))
@@ -71,22 +100,7 @@ export const makeDaemonSharedStoreLayer = (
 					retained: true,
 				})),
 			]);
-			for (const result of results) {
-				// An error means nothing committed. A marker-backed source-changed
-				// result has no error: its history is already imported.
-				if (result.error) {
-					yield* markProjectUnavailable(
-						unavailable,
-						result.projectId,
-						`History import failed (${result.error.kind})`,
-					);
-				}
-				const log =
-					result.error || result.backupError
-						? Effect.logWarning
-						: Effect.logInfo;
-				yield* log("Daemon store project import", result);
-			}
+			for (const result of results) yield* recordImport(unavailable, result);
 			return unavailable;
 		}),
 	);

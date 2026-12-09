@@ -9,6 +9,7 @@ import {
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-arm.js";
+import type { SessionFolderGit } from "../../../shared-types.js";
 import {
 	AlertsTag,
 	publishAlert,
@@ -38,6 +39,30 @@ const readableSize = (bytes: number) =>
 	bytes < 1024 * 1024
 		? `${Math.ceil(bytes / 1024)} KB`
 		: `${Math.round(bytes / 1024 / 1024)} MB`;
+
+/** When the last worktree the session owns merged; undefined while one is unmerged or missing, or it owns none. */
+const mergedAtOf = (folders: readonly SessionFolderGit[]) => {
+	const owned = folders.filter((folder) => folder.shared !== true);
+	const merged = owned.flatMap((folder) =>
+		folder.missing !== true && folder.mergedAt !== undefined
+			? [folder.mergedAt]
+			: [],
+	);
+	return owned.length > 0 && merged.length === owned.length
+		? Math.max(...merged)
+		: undefined;
+};
+
+/** Settled or merged, whichever came first; undefined while neither. */
+const settledOrMerged = (
+	settledAt: number | null,
+	mergedAt: number | undefined,
+) =>
+	settledAt !== null && (mergedAt === undefined || settledAt <= mergedAt)
+		? { reason: "settled" as const, at: settledAt }
+		: mergedAt === undefined
+			? undefined
+			: { reason: "merged" as const, at: mergedAt };
 
 /**
  * Folder Timeline's eviction: the one place that decides which sessions'
@@ -82,25 +107,8 @@ export const FolderTimelineEvictionLive = Layer.effect(
 		const eligibility = (candidate: Candidate) =>
 			Effect.gen(function* () {
 				if (yield* mayAct(candidate.id)) return undefined;
-				const owned = ((yield* git.read(candidate.id))?.folders ?? []).filter(
-					(folder) => folder.shared !== true,
-				);
-				const mergedAt =
-					owned.length > 0 &&
-					owned.every(
-						(folder) =>
-							folder.missing !== true && folder.mergedAt !== undefined,
-					)
-						? Math.max(...owned.map((folder) => folder.mergedAt ?? 0))
-						: undefined;
-				if (
-					candidate.settledAt !== null &&
-					(mergedAt === undefined || candidate.settledAt <= mergedAt)
-				)
-					return { reason: "settled" as const, at: candidate.settledAt };
-				return mergedAt === undefined
-					? undefined
-					: { reason: "merged" as const, at: mergedAt };
+				const folders = (yield* git.read(candidate.id))?.folders ?? [];
+				return settledOrMerged(candidate.settledAt, mergedAtOf(folders));
 			});
 
 		/** Appends the eviction unless, under the write permit, the session may act again or unsettled. */
