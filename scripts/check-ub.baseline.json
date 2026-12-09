@@ -873,7 +873,7 @@
 		},
 		"src/lib/frontend/stores/turn.svelte.ts": {
 			"lib.frontend.stores.turn.svelte.predictsHandoff": 16,
-			"lib.frontend.stores.turn.svelte.send": 49,
+			"lib.frontend.stores.turn.svelte.send": 40,
 			"lib.frontend.stores.turn.svelte.stop": 27,
 			"lib.frontend.stores.turn.svelte.turn": 23
 		},

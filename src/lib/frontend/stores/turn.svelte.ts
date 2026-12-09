@@ -239,6 +239,101 @@ export async function stop(sessionId: string): Promise<void> {
 	}
 }
 
+/** An image data URL as the user message's attachment. */
+function imageAttachment(image: string) {
+	const { mime, name, size } = parseAttachmentDataUrl(image);
+	return {
+		id: crypto.randomUUID(),
+		name: name ?? "Attachment",
+		mime,
+		source: { url: image },
+		size,
+	};
+}
+
+/** The user message a pane shows from the click until the server places it. */
+function userMessage(
+	uuid: string,
+	text: string,
+	images: readonly string[] | undefined,
+) {
+	return {
+		type: "user",
+		uuid,
+		text,
+		createdAt: Date.now(),
+		...(images?.length ? { attachments: images.map(imageAttachment) } : {}),
+	} as const;
+}
+
+/** What every send carries beside its text: the composer's draft and the sending browser. */
+function composerFields(input: SendInput) {
+	return {
+		...(input.draftText !== undefined ? { draftText: input.draftText } : {}),
+		...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
+		originId: getBrowserClientId(),
+	};
+}
+
+type SubmitReply = Awaited<ReturnType<typeof rpc<"input.submit">>>;
+
+/** Submits the input to its session once the chat send rate limit allows. */
+function submitInput(
+	sessionId: string,
+	inputId: string,
+	input: SendInput,
+): Promise<SubmitReply> {
+	return new Promise((resolve, reject) =>
+		rateLimitChatSend(() => {
+			rpc("input.submit", {
+				sessionId,
+				text: input.text,
+				inputId,
+				delivery: input.delivery,
+				...(input.images ? { images: input.images } : {}),
+				...("draft" in input
+					? { draftKey: { session: sessionId } }
+					: input.draftKey
+						? { draftKey: input.draftKey }
+						: {}),
+				...composerFields(input),
+			}).then(resolve, reject);
+		}),
+	);
+}
+
+/** Records the send's press baseline; one predicted to start a turn works at once. */
+function trackInput(
+	inputId: string,
+	sessionId: string,
+	delivery: InputDelivery,
+): Intent {
+	const intent = {
+		sessionId,
+		baseline: findSession(sessionId)?.lastTurnEndVersion ?? 0,
+	};
+	pendingReplies.set(inputId, intent);
+	if (delivery !== "steer" && predictsHandoff(sessionId))
+		intents.set(inputId, intent);
+	return intent;
+}
+
+/** The reply ends the send's wait for its turn, or moves it to the session that took the input. */
+function applySubmitReply(
+	inputId: string,
+	intent: Intent,
+	reply: SubmitReply,
+	delivery: InputDelivery,
+): void {
+	if (!reply.ok || !reply.handedOff || delivery === "steer")
+		intents.delete(inputId);
+	else if (!settledInputs.has(inputId))
+		intents.set(inputId, {
+			sessionId: reply.sessionId,
+			baseline: reply.sessionId === intent.sessionId ? intent.baseline : 0,
+		});
+}
+
 export async function send(input: SendInput): Promise<SendOutcome> {
 	const from = input.from === undefined ? selection.scope : input.from;
 	const inputId = input.inputId ?? crypto.randomUUID();
@@ -248,26 +343,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		"draft" in input && input.draft.newWorktree === true
 			? { accountId: input.draft.instanceId }
 			: undefined;
-	const message = {
-		type: "user",
-		uuid: inputId,
-		text: input.text,
-		createdAt: Date.now(),
-		...(input.images?.length
-			? {
-					attachments: input.images.map((image) => {
-						const { mime, name, size } = parseAttachmentDataUrl(image);
-						return {
-							id: crypto.randomUUID(),
-							name: name ?? "Attachment",
-							mime,
-							source: { url: image },
-							size,
-						};
-					}),
-				}
-			: {}),
-	} as const;
+	const message = userMessage(inputId, input.text, input.images);
 	try {
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {
@@ -277,11 +353,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				text: input.text,
 				...(input.images?.length ? { images: input.images } : {}),
 				...(input.draftKey ? { draftKey: input.draftKey } : {}),
-				...(input.draftText !== undefined
-					? { draftText: input.draftText }
-					: {}),
-				...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
-				originId: getBrowserClientId(),
+				...composerFields(input),
 			});
 			// Settle the source composer before navigation resets its attachments.
 			input.onCreated?.(created.sessionId);
@@ -310,13 +382,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		} else sessionId = input.sessionId;
 
 		getOrCreateSessionSlot(sessionId);
-		const intent = {
-			sessionId,
-			baseline: findSession(sessionId)?.lastTurnEndVersion ?? 0,
-		};
-		pendingReplies.set(inputId, intent);
-		if (input.delivery !== "steer" && predictsHandoff(sessionId))
-			intents.set(inputId, intent);
+		const intent = trackInput(inputId, sessionId, input.delivery);
 		refusals.delete(sessionId);
 		// A send that will start a turn shows at once; a queued one shows in
 		// the tray, and a steer stays in the composer until it lands.
@@ -333,49 +399,16 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			selection.follow(from, sessionId, "push");
 			input.onCreated?.(sessionId);
 		}
-		const sentToSessionId = sessionId;
 		const sentFrom =
-			"draft" in input && from
-				? { project: from.project, sessionId: sentToSessionId }
-				: from;
-		const reply = await new Promise<
-			Awaited<ReturnType<typeof rpc<"input.submit">>>
-		>((resolve, reject) =>
-			rateLimitChatSend(() => {
-				rpc("input.submit", {
-					sessionId: sentToSessionId,
-					text: input.text,
-					inputId,
-					delivery: input.delivery,
-					...(input.images ? { images: input.images } : {}),
-					...("draft" in input
-						? { draftKey: { session: sentToSessionId } }
-						: input.draftKey
-							? { draftKey: input.draftKey }
-							: {}),
-					...(input.draftText !== undefined
-						? { draftText: input.draftText }
-						: {}),
-					...(input.attachmentIds
-						? { attachmentIds: input.attachmentIds }
-						: {}),
-					originId: getBrowserClientId(),
-				}).then(resolve, reject);
-			}),
-		);
-		if (!reply.ok || !reply.handedOff || input.delivery === "steer")
-			intents.delete(inputId);
-		else if (!settledInputs.has(inputId))
-			intents.set(inputId, {
-				sessionId: reply.sessionId,
-				baseline: reply.sessionId === sessionId ? intent.baseline : 0,
-			});
+			"draft" in input && from ? { project: from.project, sessionId } : from;
+		const reply = await submitInput(sessionId, inputId, input);
+		applySubmitReply(inputId, intent, reply, input.delivery);
 		if (!reply.ok) {
 			localSends.delete(inputId);
 			refusals.set(sessionId, { reason: reply.reason });
 			return { kind: "refused", reason: reply.reason };
 		}
-		if (reply.sessionId !== sentToSessionId) {
+		if (reply.sessionId !== sessionId) {
 			const shown = localSends.get(inputId);
 			if (shown)
 				localSends.set(inputId, { ...shown, sessionId: reply.sessionId });
@@ -390,17 +423,14 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		localSends.delete(inputId);
 		if (Schema.is(DraftAttachmentMissing)(error))
 			return { kind: "failed", draftAttachmentMissing: error.message };
+		const worktreeFailed =
+			Schema.is(WorktreeCreationError)(error) ||
+			Schema.is(WorkspaceMoveError)(error);
 		// The draft's pane keeps the launch rail, failed at its first step, in place of a toast.
-		if (
-			creating &&
-			worktreeLaunch &&
-			(Schema.is(WorktreeCreationError)(error) ||
-				Schema.is(WorkspaceMoveError)(error))
-		) {
+		if (creating && worktreeLaunch && worktreeFailed) {
 			failedLaunches.set(from?.draftId, {
 				accountId: worktreeLaunch.accountId,
 				startedAt: message.createdAt,
-				endedAt: Date.now(),
 				error: failureLine(error, "Could not create the worktree"),
 			});
 			// A sender still on that draft sees the rail; one who left gets the toast too.
@@ -416,8 +446,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			"sideThread" in input
 				? "Failed to start Side Thread"
 				: creating
-					? Schema.is(WorktreeCreationError)(error) ||
-						Schema.is(WorkspaceMoveError)(error)
+					? worktreeFailed
 						? "Could not start session"
 						: "Failed to create session"
 					: "Failed to send message",

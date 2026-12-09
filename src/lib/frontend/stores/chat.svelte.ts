@@ -421,7 +421,6 @@ export const failedLaunches = new SvelteMap<
 	{
 		readonly accountId: string | undefined;
 		readonly startedAt: number;
-		readonly endedAt: number;
 		readonly error: string;
 	}
 >();
