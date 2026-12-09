@@ -18,11 +18,11 @@ import type {
 import { createLogger } from "../../logger.js";
 import { createEventId } from "../../persistence/events.js";
 import { isRecord } from "../../utils.js";
+import type { ConduitTool, ConduitToolCall } from "../conduit-tools.js";
 import { EventSinkIngestionError } from "../event-sink-errors.js";
 import { makeInProcessSessionRunner } from "../runner/in-process-session-runner.js";
 import type { LiveSettings, RunnerPayload } from "../runner/runner-payload.js";
 import type {
-	ConduitToolCall,
 	ServerMarkInput,
 	ServerMarkResult,
 } from "../runner/runner-protocol.js";
@@ -66,6 +66,10 @@ import {
 	TurnSteerResponseSchema,
 } from "./app-server/protocol.js";
 import { AppServerExited } from "./app-server/transport.js";
+import {
+	answerConduitToolCall,
+	codexConduitTools,
+} from "./codex-conduit-tools.js";
 import { invalidateCodexAuth } from "./codex-discovery.js";
 import { prepareCodexAccount } from "./codex-home.js";
 import { CodexInteractions } from "./codex-interactions.js";
@@ -74,11 +78,6 @@ import {
 	codexRuntimeEvent,
 	mapCodexItem,
 } from "./codex-item-mapper.js";
-import {
-	answerPageTool,
-	HTML_PREVIEW_TOOL,
-	HTML_RENDER_TOOL,
-} from "./codex-page-tools.js";
 import { answerServerMark, SERVER_MARK_TOOL } from "./codex-server-mark.js";
 import { codexSessionConfig } from "./codex-session-config.js";
 import {
@@ -116,9 +115,9 @@ export interface CodexRunnerDeps {
 	readonly markServer?: (
 		input: ServerMarkInput,
 	) => Effect.Effect<ServerMarkResult, unknown>;
-	/** Daemon Settings had page tools on at the runner's start. */
-	readonly pageTools?: boolean;
-	/** The daemon's answer to a page tool call, reached over the runner socket. */
+	/** The conduit tools Daemon Settings gave the runner at its start. */
+	readonly conduitTools?: readonly ConduitTool[];
+	/** The daemon's answer to a conduit tool call, reached over the runner socket. */
 	readonly callConduitTool?: (
 		call: ConduitToolCall,
 	) => Effect.Effect<PageToolReply, unknown>;
@@ -1701,7 +1700,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 									this.deps.markServer ??
 										(() => Effect.fail("No daemon to mark the server")),
 								) ??
-								answerPageTool(
+								answerConduitToolCall(
 									params,
 									active?.state.items.runId,
 									!active ||
@@ -1712,7 +1711,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 											active.state.items.nativeTurnId !== undefined &&
 											params["turnId"] !== active.state.items.nativeTurnId),
 									this.deps.callConduitTool ??
-										(() => Effect.fail("No daemon to publish the page")),
+										(() => Effect.fail("No daemon to answer the tool")),
 								)
 							);
 						const interaction: Effect.Effect<unknown, unknown> | undefined =
@@ -1895,9 +1894,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 								model: input.model?.modelId,
 								dynamicTools: [
 									SERVER_MARK_TOOL,
-									...(this.deps.pageTools
-										? [HTML_RENDER_TOOL, HTML_PREVIEW_TOOL]
-										: []),
+									...codexConduitTools(this.deps.conduitTools ?? []),
 								],
 							},
 							ThreadStartResponseSchema,

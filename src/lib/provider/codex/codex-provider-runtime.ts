@@ -8,6 +8,7 @@ import { Usage } from "../../domain/daemon/Services/usage.js";
 import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import type { ProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffect } from "../../persistence/effect/read-query-effect.js";
+import type { ConduitToolServices } from "../conduit-tools.js";
 import { makeProcessSessionRunner } from "../runner/process-session-runner.js";
 import { connectRunner } from "../runner/runner-connection.js";
 import type {
@@ -38,15 +39,23 @@ export const makeCodexProviderRuntime = (
 		sessionId: string,
 		input: ServerMarkInput,
 	) => Effect.Effect<ServerMarkResult, unknown>,
-	/** Page tool calls; without them, no runner declares page tools. */
-	pageTools?: PageToolCalls,
+	/** What answers conduit tool calls; without page tool calls, no runner declares page tools. */
+	conduitTools: {
+		readonly pageTools?: PageToolCalls;
+		readonly readThread?: ConduitToolServices["readThread"];
+	} = {},
 ): Effect.Effect<RunnerProviderInstance, never, Scope.Scope> =>
 	Effect.gen(function* () {
 		const { read } = persistence;
 		const driver = makeCodexRunnerDriver(persistence, deps.daemonConfigDir);
 		const usage = Option.getOrUndefined(yield* Effect.serviceOption(Usage));
 		return yield* makeRunnerProviderInstance(
-			{ ...deps, ...(pageTools && { cancelToolCalls: pageTools.cancel }) },
+			{
+				...deps,
+				...(conduitTools.pageTools && {
+					cancelToolCalls: conduitTools.pageTools.cancel,
+				}),
+			},
 			driver,
 			(emit) =>
 				makeProcessSessionRunner(
@@ -135,7 +144,7 @@ export const makeCodexProviderRuntime = (
 							connectRunner({
 								...options,
 								markServer,
-								...(pageTools && { pageTools }),
+								...conduitTools,
 							}),
 						settingsDeferredCode: "codex_settings_deferred",
 						snapshotCommandSettings: () => ({}),

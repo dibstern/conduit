@@ -277,6 +277,7 @@ it("a Codex agent's html_render call is answered by conduit's Page Tool, which p
 		}),
 		expect.objectContaining({ type: "function", name: "html_render" }),
 		expect.objectContaining({ type: "function", name: "html_preview" }),
+		expect.objectContaining({ type: "function", name: "conduit_thread_read" }),
 	]);
 	const { tool, published, pages } = stored(fixture, sessionId, root);
 	// Recorded under its canonical name, with the page id parsed out and the text of the reply
@@ -356,6 +357,7 @@ it("with page tools off in Daemon Settings, Codex is not offered html_render and
 			type: "function",
 			name: "conduit_server_mark",
 		}),
+		expect.objectContaining({ type: "function", name: "conduit_thread_read" }),
 	]);
 	// The daemon reads the setting at call time too: a thread keeps the tools it started with.
 	expect(reply()).toEqual(failed(off));

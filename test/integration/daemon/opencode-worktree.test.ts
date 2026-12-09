@@ -254,8 +254,9 @@ describe("OpenCode declared worktree moves", () => {
 		vi.stubEnv("CONDUIT_OPENCODE_INSTANCE_ID", "managed-test");
 		const plugin = await worktreePlugin();
 		expect(Object.keys(plugin.tool)).toEqual([
-			"html_preview",
 			"html_render",
+			"html_preview",
+			"conduit_thread_read",
 			"conduit_use_worktree",
 		]);
 		// Seed a resumed binding whose provider id differs from Conduit's session id.

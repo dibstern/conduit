@@ -219,7 +219,12 @@ it("a Cursor agent's html_preview and html_render calls reach conduit's Page Too
 		"replay",
 		true,
 	);
-	expect(customTools()).toEqual(["ask_user", "html_render", "html_preview"]);
+	expect(customTools()).toEqual([
+		"ask_user",
+		"html_render",
+		"html_preview",
+		"conduit_thread_read",
+	]);
 	const {
 		started,
 		completed,
@@ -311,7 +316,7 @@ it("with page tools off, Cursor is not offered them and nothing is previewed or 
 		"turned-off",
 		false,
 	);
-	expect(customTools()).toEqual(["ask_user"]);
+	expect(customTools()).toEqual(["ask_user", "conduit_thread_read"]);
 	expect(reply("html_preview")).toBeUndefined();
 	expect(reply("html_render")).toBeUndefined();
 	const { previewed, previewRows, published, pages } = stored(

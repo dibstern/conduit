@@ -100,7 +100,6 @@ export interface RunnerLaunchCallbacks {
 	readonly sourceDelivery?: (
 		source: Pick<RunnerSourceDelivery, "sessionId" | "inputId" | "runId">,
 	) => (() => void) | undefined;
-	readonly readThread: RunnerSocket["threadReadEffect"];
 	readonly markServer: RunnerSocket["serverMarkEffect"];
 	/** Fails at once when the daemon is unreachable, and after the bridge timeout. */
 	readonly callConduitTool: RunnerSocket["conduitToolCallEffect"];
@@ -538,10 +537,6 @@ export const runSessionRunner = (
 					);
 				};
 			},
-			readThread: (input) =>
-				connection && attached && !connection.closed
-					? connection.threadReadEffect(input)
-					: Effect.fail(runnerFailure("read thread", "Runner is disconnected")),
 			markServer: (input) =>
 				connection && attached && !connection.closed
 					? connection.serverMarkEffect(input)

@@ -9,7 +9,7 @@ import type {
 	CanonicalToolInput,
 	ToolFileChange,
 } from "../../contracts/stored-event.js";
-import { pageToolRefs } from "../page-tool-refs.js";
+import { conduitToolRefs } from "../conduit-tools.js";
 import type { TurnTokens } from "../types.js";
 import type {
 	FileChangeItemSchema,
@@ -172,7 +172,7 @@ function toolForItem(
 					raw: rawArguments(item.arguments),
 				},
 				result,
-				...(item.success === true ? pageToolRefs(item.tool, result) : {}),
+				...(item.success === true ? conduitToolRefs(item.tool, result) : {}),
 				metadata: {
 					...metadata,
 					isError: metadata["isError"] === true || item.success === false,

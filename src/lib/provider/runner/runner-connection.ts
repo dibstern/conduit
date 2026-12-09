@@ -7,6 +7,10 @@ import { observeTurnTimelineFrame } from "../../domain/daemon/Services/turn-time
 import * as Failure from "../../effect/failure-classification.js";
 import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import { isRecord } from "../../utils.js";
+import {
+	answerConduitTool,
+	type ConduitToolServices,
+} from "../conduit-tools.js";
 import type { SendToken } from "../run-ledger/run-ledger-model.js";
 import type { ProcessStart } from "./process-table.js";
 import {
@@ -19,8 +23,6 @@ import {
 	runnerHelloFailure,
 	type ServerMarkInput,
 	type ServerMarkResult,
-	type ThreadReadInput,
-	type ThreadReadResult,
 } from "./runner-protocol.js";
 import {
 	currentRunnerOutput,
@@ -50,16 +52,13 @@ export const connectRunner = (options: {
 	readonly driverKind?: string;
 	readonly cursorBackendUrl?: import("../cursor/cursor-credential.js").CursorBackendUrl;
 	readonly wire?: RunnerWireCodec;
-	readonly readThread?: (
-		sessionId: string,
-		input: ThreadReadInput,
-	) => Effect.Effect<ThreadReadResult>;
+	readonly readThread?: ConduitToolServices["readThread"];
 	/** 8.7 Declared from an agent's tool call: this runner's session is the caller. */
 	readonly markServer?: (
 		sessionId: string,
 		input: ServerMarkInput,
 	) => Effect.Effect<ServerMarkResult, unknown>;
-	/** The page tools a runner starting on this connection declares, and their calls' answers. */
+	/** Whether a runner starting on this connection declares the page tools, and their calls' answers. */
 	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call">;
 	readonly deps: {
 		readonly workspaceRoot: string;
@@ -357,35 +356,6 @@ export const connectRunner = (options: {
 								),
 							),
 						);
-					} else if (message.type === "thread-read" && greeted) {
-						options.runFork(
-							(options.readThread
-								? options.readThread(options.sessionId, message.input)
-								: Effect.succeed({
-										code: "ServerUnavailable",
-										message: "Conduit history is unavailable.",
-									})
-							).pipe(
-								Effect.matchCause({
-									onFailure: () =>
-										connection.write({
-											type: "thread-read-reply",
-											requestId: message.requestId,
-											result: {
-												code: "ServerUnavailable",
-												message:
-													"Conduit could not read this session's history.",
-											},
-										}),
-									onSuccess: (result) =>
-										connection.write({
-											type: "thread-read-reply",
-											requestId: message.requestId,
-											result,
-										}),
-								}),
-							),
-						);
 					} else if (message.type === "server-mark" && greeted) {
 						const unavailable: ServerMarkResult = {
 							ok: false,
@@ -419,24 +389,16 @@ export const connectRunner = (options: {
 						options.runFork(
 							// A call outliving its connection is cancelled, and stores nothing.
 							Effect.raceFirst(
-								(
-									options.pageTools?.call(options.sessionId, call) ??
-									Effect.succeed({
-										ok: false as const,
-										error:
-											"Page tools are turned off in conduit's Daemon Settings.",
-									})
-								).pipe(
+								answerConduitTool(options, options.sessionId, call).pipe(
 									Effect.tapCause((cause) =>
 										Effect.logWarning(
-											`Page tool call failed: ${Failure.renderCause(cause)}`,
+											`Conduit tool call failed: ${Failure.renderCause(cause)}`,
 										),
 									),
 									Effect.matchCause({
 										onFailure: () => ({
 											ok: false as const,
-											error:
-												"Conduit could not answer the page tool. Call it again.",
+											error: `Conduit could not answer ${call.toolName}. Call it again.`,
 										}),
 										onSuccess: (result) => result,
 									}),

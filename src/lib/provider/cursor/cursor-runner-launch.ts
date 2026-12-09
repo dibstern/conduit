@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { DEFAULT_CONFIG_DIR } from "../../env.js";
+import { declaredConduitTools } from "../conduit-tools.js";
 import type {
 	RunnerLaunch,
 	RunnerLaunchCallbacks,
@@ -53,7 +54,7 @@ export const makeCursorRunnerLaunch = (
 						onAbandonedRun: (inputId) =>
 							callbacks.retireAfterCommand?.(inputId),
 						// Read once, at the runner's start: only agents it opens declare the tools.
-						pageTools: config.pageTools === true,
+						conduitTools: declaredConduitTools(config),
 						callConduitTool: callbacks.callConduitTool,
 					},
 					emit,

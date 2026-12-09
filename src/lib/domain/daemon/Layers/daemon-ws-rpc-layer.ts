@@ -49,6 +49,7 @@ import {
 } from "../../../persistence/effect/read-query-effect.js";
 import { CodexAccountResources } from "../../../provider/codex/codex-account-resources.js";
 import { discoverCodex } from "../../../provider/codex/codex-discovery.js";
+import { answerConduitTool } from "../../../provider/conduit-tools.js";
 import { CursorAccountResources } from "../../../provider/cursor/cursor-account-resources.js";
 import {
 	getRestartAvailable,
@@ -1332,35 +1333,35 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							: new WsRpcError({ message: formatErrorDetail(error) }),
 					),
 				),
-			// The managed OpenCode plugin's html_preview and html_render, over the protected socket
-			// only. The page belongs to the session's active Run, as the ledger records it.
+			// The managed OpenCode plugin's conduit tools, over the protected socket only. A page
+			// belongs to the session's active Run, as the ledger records it.
 			OpenCodePageTool: (request) =>
 				Effect.gen(function* () {
 					if ((yield* RpcCaller).kind !== "cli")
 						return yield* new WsRpcError({
-							message: "Page tools are called from Conduit's OpenCode plugin",
+							message:
+								"Conduit tools are called from Conduit's OpenCode plugin",
 						});
 					if (Option.isNone(adapters))
 						return yield* new WsRpcError({
 							message:
-								"This daemon has no provider adapters to answer page tools",
+								"This daemon has no provider adapters to answer conduit tools",
 						});
-					const pageTools = adapters.value.pageTools;
+					const { pageTools, readThread } = adapters.value;
 					return yield* forBoundOpenCodeSession(request, (sessionId) =>
 						Effect.gen(function* () {
 							const sql = yield* SqlClient.SqlClient;
 							const [ledger] = yield* sql<{ active_run_id: string | null }>`
 								SELECT active_run_id FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
-							if (!ledger?.active_run_id)
-								return {
-									ok: false as const,
-									error: `Pages can only be ${request.toolName === "html_render" ? "published" : "previewed"} during a Run the user started.`,
-								};
-							return yield* pageTools.call(sessionId, {
-								toolName: request.toolName,
-								arguments: request.arguments,
-								runId: ledger.active_run_id,
-							});
+							return yield* answerConduitTool(
+								{ pageTools, readThread },
+								sessionId,
+								{
+									toolName: request.toolName,
+									arguments: request.arguments,
+									runId: ledger?.active_run_id ?? undefined,
+								},
+							);
 						}),
 					);
 				}).pipe(

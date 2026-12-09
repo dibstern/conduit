@@ -2,6 +2,7 @@ import { Effect, type Scope } from "effect";
 import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import type { ProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffect } from "../../persistence/effect/read-query-effect.js";
+import type { ConduitToolServices } from "../conduit-tools.js";
 import { makeProcessSessionRunner } from "../runner/process-session-runner.js";
 import { connectRunner } from "../runner/runner-connection.js";
 import { runnerFailure } from "../runner/runner-protocol.js";
@@ -20,8 +21,11 @@ export function makeCursorProviderRuntime(
 		readonly read: ReadQueryEffect;
 		readonly state: Omit<ProviderStateEffect, "projectId">;
 	},
-	/** Page tool calls; without them, no runner declares page tools. */
-	pageTools?: PageToolCalls,
+	/** What answers conduit tool calls; without page tool calls, no runner declares page tools. */
+	conduitTools: {
+		readonly pageTools?: PageToolCalls;
+		readonly readThread?: ConduitToolServices["readThread"];
+	} = {},
 ): Effect.Effect<
 	RunnerProviderInstance,
 	never,
@@ -36,7 +40,12 @@ export function makeCursorProviderRuntime(
 			deps.daemonConfigDir,
 		);
 		return yield* makeRunnerProviderInstance(
-			{ ...deps, ...(pageTools && { cancelToolCalls: pageTools.cancel }) },
+			{
+				...deps,
+				...(conduitTools.pageTools && {
+					cancelToolCalls: conduitTools.pageTools.cancel,
+				}),
+			},
 			driver,
 			(emit) =>
 				makeProcessSessionRunner(
@@ -85,7 +94,7 @@ export function makeCursorProviderRuntime(
 								...options,
 								cursorBackendUrl: resources.backendUrl,
 								wire: cursorRunnerWire,
-								...(pageTools && { pageTools }),
+								...conduitTools,
 							}),
 						settingsDeferredCode: "cursor_settings_deferred",
 						snapshotCommandSettings: () => ({}),

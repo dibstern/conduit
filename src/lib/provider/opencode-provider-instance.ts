@@ -22,6 +22,7 @@ import type {
 import { createLogger } from "../logger.js";
 import { createEventId } from "../persistence/events.js";
 import type { SessionPermissionMode } from "../shared-types.js";
+import { declaredConduitTools } from "./conduit-tools.js";
 import { ProviderInstanceFailure } from "./errors.js";
 import {
 	inputIdFromOpenCodeMessageId,
@@ -565,8 +566,11 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 				promptOptions.system = [
 					promptOptions.system,
 					"To work in another git worktree, call conduit_use_worktree with its path instead of using cd.",
-					(yield* this.pageToolsEnabled ?? Effect.succeed(false)) &&
-						"To show the user a chart, diagram, table or mockup, write it as an HTML page, check it with html_preview, then show it with html_render.",
+					...declaredConduitTools({
+						pageTools: yield* this.pageToolsEnabled ?? Effect.succeed(false),
+					}).flatMap((tool) =>
+						tool.prompt ? [tool.prompt((name) => name)] : [],
+					),
 				]
 					.filter(Boolean)
 					.join("\n");

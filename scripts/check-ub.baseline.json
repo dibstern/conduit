@@ -1243,7 +1243,7 @@
 			"lib.provider.claude.claude-runner-driver.makeClaudeRunnerDriver": 38
 		},
 		"src/lib/provider/claude/claude-runner-launch.ts": {
-			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 209
+			"lib.provider.claude.claude-runner-launch.makeClaudeRunnerLaunch": 199
 		},
 		"src/lib/provider/claude/claude-runner-payload.ts": {
 			"lib.provider.claude.claude-runner-payload.ClaudeRunnerPayload.applyClaudeOwnershipDecisionsEffect": 121,
@@ -1360,12 +1360,8 @@
 			"lib.provider.codex.codex-item-mapper.toolForItem": 35,
 			"lib.provider.codex.codex-item-mapper.withoutImages": 4
 		},
-		"src/lib/provider/codex/codex-page-tools.ts": {
-			"lib.provider.codex.codex-page-tools.answerPageTool": 8,
-			"lib.provider.codex.codex-page-tools.toResponse": 3
-		},
 		"src/lib/provider/codex/codex-provider-runtime.ts": {
-			"lib.provider.codex.codex-provider-runtime.makeCodexProviderRuntime": 28
+			"lib.provider.codex.codex-provider-runtime.makeCodexProviderRuntime": 27
 		},
 		"src/lib/provider/codex/codex-runner-driver.ts": {
 			"lib.provider.codex.codex-runner-driver.makeCodexRunnerDriver": 61
@@ -1438,11 +1434,8 @@
 			"lib.provider.cursor.cursor-keychain.readCursorKeychain": 8,
 			"lib.provider.cursor.cursor-keychain.readFakeKeychain": 7
 		},
-		"src/lib/provider/cursor/cursor-page-tools.ts": {
-			"lib.provider.cursor.cursor-page-tools.cursorPageTools": 6
-		},
 		"src/lib/provider/cursor/cursor-provider-runtime.ts": {
-			"lib.provider.cursor.cursor-provider-runtime.makeCursorProviderRuntime": 8
+			"lib.provider.cursor.cursor-provider-runtime.makeCursorProviderRuntime": 7
 		},
 		"src/lib/provider/cursor/cursor-questions.ts": {
 			"lib.provider.cursor.cursor-questions.cursorAskUserTool": 12
@@ -1548,7 +1541,7 @@
 			"lib.provider.opencode-text-server.openCodeTextServerEffect": 15
 		},
 		"src/lib/provider/opencode-worktree-plugin.ts": {
-			"lib.provider.opencode-worktree-plugin.ConduitWorktreePlugin": 19
+			"lib.provider.opencode-worktree-plugin.ConduitWorktreePlugin": 16
 		},
 		"src/lib/provider/opencode/event-translator.ts": {
 			"lib.provider.opencode.event-translator.createTranslator": 57,
@@ -1748,7 +1741,7 @@
 			"lib.provider.runner.runner-authority.makeRunnerAuthority": 88
 		},
 		"src/lib/provider/runner/runner-connection.ts": {
-			"lib.provider.runner.runner-connection.connectRunner": 112
+			"lib.provider.runner.runner-connection.connectRunner": 107
 		},
 		"src/lib/provider/runner/runner-dispatch.ts": {
 			"lib.provider.runner.runner-dispatch.makeRunnerDispatch": 335
@@ -1771,7 +1764,7 @@
 		"src/lib/provider/runner/runner-host.ts": {
 			"lib.provider.runner.runner-host.decideRunnerRole": 13,
 			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
-			"lib.provider.runner.runner-host.runSessionRunner": 276
+			"lib.provider.runner.runner-host.runSessionRunner": 273
 		},
 		"src/lib/provider/runner/runner-idle.ts": {
 			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 29
@@ -1780,7 +1773,7 @@
 			"lib.provider.runner.runner-protocol.runnerFailure": 12,
 			"lib.provider.runner.runner-protocol.runnerHelloFailure": 13,
 			"lib.provider.runner.runner-protocol.RunnerSocket.commandEffect": 15,
-			"lib.provider.runner.runner-protocol.RunnerSocket.constructor": 43,
+			"lib.provider.runner.runner-protocol.RunnerSocket.constructor": 41,
 			"lib.provider.runner.runner-protocol.RunnerSocket.observedCommandStatus": 3,
 			"lib.provider.runner.runner-protocol.RunnerSocket.requestEffect": 21,
 			"lib.provider.runner.runner-protocol.RunnerSocket.write": 11
@@ -2079,7 +2072,6 @@
 		"src/lib/provider/claude/claude-sdk-env.ts <-> src/lib/provider/run-ledger/run-ledger-decider.ts": 2,
 		"src/lib/provider/claude/claude-subagent-materializer.ts <-> src/lib/provider/claude/claude-subagent-materializer.ts": 1,
 		"src/lib/provider/codex/app-server/protocol.ts <-> src/lib/provider/codex/app-server/protocol.ts": 10,
-		"src/lib/provider/codex/codex-page-tools.ts <-> src/lib/provider/cursor/cursor-page-tools.ts": 1,
 		"src/lib/provider/codex/codex-runner-payload.ts <-> src/lib/provider/cursor/cursor-runner-payload.ts": 2,
 		"src/lib/provider/errors.ts <-> src/lib/provider/opencode/session-lifecycle-wiring.ts": 1,
 		"src/lib/provider/event-sink-errors.ts <-> src/lib/provider/event-sink-errors.ts": 1,
@@ -2090,7 +2082,7 @@
 		"src/lib/provider/orchestration-command-fingerprint.ts <-> src/lib/provider/orchestration-command-fingerprint.ts": 1,
 		"src/lib/provider/provider-runtime-event-to-domain.ts <-> src/lib/provider/provider-runtime-event-to-domain.ts": 3,
 		"src/lib/provider/provider-session-binding-read-model.ts <-> src/lib/provider/provider-session-binding-read-model.ts": 2,
-		"src/lib/provider/runner/runner-protocol.ts <-> src/lib/provider/runner/runner-protocol.ts": 3,
+		"src/lib/provider/runner/runner-protocol.ts <-> src/lib/provider/runner/runner-protocol.ts": 1,
 		"src/lib/provider/runner/runner-provider-instance.ts <-> src/lib/provider/runner/runner-provider-instance.ts": 1,
 		"src/lib/provider/runner/runner-receipts.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,
 		"src/lib/provider/runner/runner-registry.ts <-> src/lib/provider/runner/runner-registry.ts": 1

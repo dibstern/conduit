@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { DEFAULT_CONFIG_DIR } from "../../env.js";
+import { declaredConduitTools } from "../conduit-tools.js";
 import type {
 	RunnerLaunch,
 	RunnerLaunchCallbacks,
@@ -23,7 +24,7 @@ export const makeCodexRunnerLaunch = (
 					onAbandonedRun: (inputId) => callbacks.retireAfterCommand?.(inputId),
 					markServer: callbacks.markServer,
 					// Read once, at the runner's start: only threads it starts declare the tools.
-					pageTools: config.pageTools === true,
+					conduitTools: declaredConduitTools(config),
 					callConduitTool: callbacks.callConduitTool,
 				},
 				emit,

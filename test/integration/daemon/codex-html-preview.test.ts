@@ -317,6 +317,7 @@ it("a Codex agent's html_preview call loads the page in conduit's browser, store
 		expect.objectContaining({ name: "conduit_server_mark" }),
 		expect.objectContaining({ name: "html_render" }),
 		expect.objectContaining({ name: "html_preview" }),
+		expect.objectContaining({ name: "conduit_thread_read" }),
 	]);
 	const {
 		previews,

@@ -17,6 +17,7 @@ import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.j
 import { readForkSource } from "../../persistence/fork-history.js";
 import type { MessageWithParts } from "../../persistence/read-model-types.js";
 import { assertNever } from "../../utils.js";
+import { THREAD_READ_TOOL_NAME } from "../conduit-tools.js";
 import { buildContextHandoff } from "../context-handoff.js";
 import {
 	isClaudeResumeFailure,
@@ -44,7 +45,7 @@ import {
 	resolveForkUpToUuid,
 	resolveRewindUpToUuid,
 } from "./claude-session-fork.js";
-import { THREAD_READ_QUALIFIED_NAME } from "./types.js";
+import { CONDUIT_TOOL_PREFIX } from "./types.js";
 
 export { HandoffTooLarge } from "../../contracts/limit-recovery.js";
 
@@ -274,7 +275,7 @@ function planTurn(input: {
 		prompt: base.prompt,
 		tokenCap: options.tokenCap,
 		contextWindow: options.modelContextWindow,
-		threadRead: THREAD_READ_QUALIFIED_NAME,
+		threadRead: `${CONDUIT_TOOL_PREFIX}${THREAD_READ_TOOL_NAME}`,
 	});
 	if (handoff instanceof HandoffTooLarge) return handoff;
 	return {

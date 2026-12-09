@@ -585,7 +585,7 @@ export const makeProviderAdaptersLive = (
 						persistUserMessage,
 					},
 					{ read, state },
-					pageTools,
+					{ pageTools, readThread },
 				),
 			);
 			registry.registerInstance(
@@ -616,7 +616,7 @@ export const makeProviderAdaptersLive = (
 												: "This session is not in an open project",
 									} as const),
 						),
-					pageTools,
+					{ pageTools, readThread },
 				),
 			);
 			const configuredAccounts = yield* accounts.snapshot;
@@ -695,6 +695,7 @@ export const makeProviderAdaptersLive = (
 				registry,
 				processTable,
 				pageTools,
+				readThread,
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),
 				shutdown,
 				projectContext: (projectId) =>

@@ -3,9 +3,10 @@ import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { Deferred, Effect } from "effect";
 import { BUILD_ID } from "../../build-id.js";
-import type { PageToolName, PageToolReply } from "../../contracts/page.js";
+import type { PageToolReply } from "../../contracts/page.js";
 import { attachmentFromDataUrl } from "../../persistence/attachment-store.js";
 import { isRecord } from "../../utils.js";
+import type { ConduitToolCall } from "../conduit-tools.js";
 import type { CursorBackendUrl } from "../cursor/cursor-credential.js";
 import type { SendToken } from "../run-ledger/run-ledger-model.js";
 import type { ProviderControlCommandStatus, TurnResult } from "../types.js";
@@ -20,25 +21,6 @@ import type {
 	SessionTurn,
 } from "./session-runner.js";
 
-export interface ThreadReadInput {
-	readonly cursor?: string | undefined;
-	readonly textOffset?: number | undefined;
-	readonly limit?: number | undefined;
-}
-export type ThreadReadResult =
-	| {
-			readonly items: readonly {
-				readonly id: string;
-				readonly role: string;
-				readonly text: string;
-				readonly textOffset: number;
-				readonly interrupted: boolean;
-			}[];
-			readonly nextCursor?: string;
-			readonly nextTextOffset?: number;
-	  }
-	| { readonly code: string; readonly message: string };
-
 /** 8.7 Declared from a Codex tool call: its thread id is the marker a scan reads as CODEX_THREAD_ID. */
 export interface ServerMarkInput {
 	readonly port: number;
@@ -49,15 +31,6 @@ export type ServerMarkResult =
 	| { readonly ok: true }
 	| { readonly ok: false; readonly reason: string };
 
-/** A conduit tool the agent called, forwarded for the daemon to answer. */
-export interface ConduitToolCall {
-	readonly toolName: PageToolName;
-	/** The provider's arguments as given; the daemon decodes them with the tool's schema. */
-	readonly arguments: unknown;
-	/** The Run whose turn made the call: what a stop cancels, and what a published page names. */
-	readonly runId: string;
-}
-
 export interface RunnerWireCodec {
 	readonly decode: (message: RunnerMessage) => RunnerMessage;
 	readonly encode: (
@@ -67,11 +40,12 @@ export interface RunnerWireCodec {
 }
 
 /**
+ * 8: conduit_thread_read is a conduit tool call like any other; thread-read is gone.
  * 7: the runner forwards conduit tool calls to the daemon over one generic request/reply pair.
  * 6: the host stamps `querySeq` on every frame and its hello (CONTRACT 6.1, 9), and keys
  * every send by its Send Token (4.9, 4.11).
  */
-export const RUNNER_PROTOCOL_VERSION = 7;
+export const RUNNER_PROTOCOL_VERSION = 8;
 
 export const runnerBuildId = (): string =>
 	process.env["NODE_ENV"] === "test"
@@ -186,12 +160,6 @@ type RunnerReply =
 			readonly failure?: SessionFailure;
 	  }
 	| {
-			readonly type: "thread-read-reply";
-			readonly requestId: string;
-			readonly result: ThreadReadResult;
-			readonly failure?: SessionFailure;
-	  }
-	| {
 			readonly type: "server-mark-reply";
 			readonly requestId: string;
 			readonly result: ServerMarkResult;
@@ -240,17 +208,12 @@ export type RunnerMessage = { readonly querySeq?: number } & (
 			readonly commandId: string;
 	  }
 	| {
-			readonly type: "thread-read";
-			readonly requestId: string;
-			readonly input: ThreadReadInput;
-	  }
-	| {
 			readonly type: "server-mark";
 			readonly requestId: string;
 			readonly input: ServerMarkInput;
 	  }
 	| ({
-			/** The call runs for the connection's session, like thread-read. */
+			/** The call runs for the connection's session. */
 			readonly type: "conduit-tool-call";
 			readonly requestId: string;
 	  } & ConduitToolCall)
@@ -614,24 +577,21 @@ export class RunnerSocket {
 					message.type === "output-reply" ||
 					message.type === "upgrade-reply" ||
 					message.type === "command-status-reply" ||
-					message.type === "thread-read-reply" ||
 					message.type === "server-mark-reply" ||
 					message.type === "conduit-tool-call-reply"
 				) {
 					const key =
 						message.type === "command-status-reply"
 							? `command-status:${message.requestId}`
-							: message.type === "thread-read-reply"
-								? `thread-read:${message.requestId}`
-								: message.type === "server-mark-reply"
-									? `server-mark:${message.requestId}`
-									: message.type === "conduit-tool-call-reply"
-										? `conduit-tool-call:${message.requestId}`
-										: message.type === "upgrade-reply"
-											? `upgrade:${message.requestId}`
-											: message.type === "command-reply"
-												? `command:${message.commandId}`
-												: `output:${message.outputId}`;
+							: message.type === "server-mark-reply"
+								? `server-mark:${message.requestId}`
+								: message.type === "conduit-tool-call-reply"
+									? `conduit-tool-call:${message.requestId}`
+									: message.type === "upgrade-reply"
+										? `upgrade:${message.requestId}`
+										: message.type === "command-reply"
+											? `command:${message.commandId}`
+											: `output:${message.outputId}`;
 					const reply = this.pending.get(key);
 					if (reply) {
 						const refusal =
@@ -814,17 +774,6 @@ export class RunnerSocket {
 			type: "output",
 			outputId,
 			output,
-		});
-	}
-
-	threadReadEffect(
-		input: ThreadReadInput,
-	): Effect.Effect<ThreadReadResult, SessionFailure> {
-		const requestId = randomUUID();
-		return this.requestEffect(`thread-read:${requestId}`, {
-			type: "thread-read",
-			requestId,
-			input,
 		});
 	}
 

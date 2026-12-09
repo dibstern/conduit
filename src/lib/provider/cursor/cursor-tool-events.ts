@@ -1,14 +1,17 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, resolve, sep } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { ToolRefs } from "../../contracts/browser.js";
-import { PageToolName } from "../../contracts/page.js";
 import type { ToolFileChange } from "../../contracts/stored-event.js";
 import type { CanonicalToolInput } from "../../persistence/events.js";
 import { assertNever } from "../../utils.js";
+import {
+	CONDUIT_TOOLS,
+	conduitTool,
+	conduitToolRefs,
+} from "../conduit-tools.js";
 import { optStr, str, toRecord } from "../normalize-tool-input-helpers.js";
-import { pageToolRefs } from "../page-tool-refs.js";
 import type { CursorToolKind } from "./sdk-real.js";
 
 export interface CursorWireToolCall {
@@ -31,13 +34,10 @@ export type ToolOutcome =
 	| { readonly _tag: "Succeeded" }
 	| { readonly _tag: "Failed"; readonly reason: string };
 
-const isPageTool = Schema.is(PageToolName);
-
-/** conduit's page tool, when the call is one: Cursor serves custom tools as MCP. */
-const pageToolOf = (args: Readonly<Record<string, unknown>>) =>
-	args["providerIdentifier"] === "custom-user-tools" &&
-	isPageTool(args["toolName"])
-		? args["toolName"]
+/** conduit's tool, when the call is one: Cursor serves custom tools as MCP. */
+const conduitToolOf = (args: Readonly<Record<string, unknown>>) =>
+	args["providerIdentifier"] === "custom-user-tools"
+		? conduitTool(CONDUIT_TOOLS, args["toolName"])?.name
 		: undefined;
 
 /** The delta boundary accepts new SDK kinds without asserting exhaustiveness. */
@@ -854,11 +854,11 @@ export function cursorToolInput(call: CursorToolCall): {
 						questions: toRecord(args["args"])["questions"] ?? null,
 					},
 				};
-			const page = pageToolOf(args);
-			if (page)
+			const conduit = conduitToolOf(args);
+			if (conduit)
 				return {
-					toolName: page,
-					input: unknown(page, toRecord(args["args"])),
+					toolName: conduit,
+					input: unknown(conduit, toRecord(args["args"])),
 				};
 			const name = `mcp__${str(args, "providerIdentifier")}__${str(args, "toolName")}`;
 			return {
@@ -1064,8 +1064,8 @@ export function cursorToolOutcome(known: CursorToolCall): {
 				result = str(args, "plan");
 				break;
 			case "mcp": {
-				const page = pageToolOf(args);
-				if (!page) {
+				const conduit = conduitToolOf(args);
+				if (!conduit) {
 					if (value["isError"] === true)
 						outcome = { _tag: "Failed", reason: "MCP tool returned an error" };
 					break;
@@ -1080,7 +1080,7 @@ export function cursorToolOutcome(known: CursorToolCall): {
 				result = text;
 				if (value["isError"] === true)
 					outcome = { _tag: "Failed", reason: text || "Tool failed" };
-				else refs = pageToolRefs(page, text).refs;
+				else refs = conduitToolRefs(conduit, text).refs;
 				break;
 			}
 			case "grep":

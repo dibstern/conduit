@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import type { HandoffSummary } from "../contracts/limit-recovery.js";
 import type { ReadQueryEffect } from "../persistence/effect/read-query-effect.js";
 import type { MessageWithParts } from "../persistence/read-model-types.js";
+import { THREAD_READ_TOOL_NAME } from "./conduit-tools.js";
 import { buildContextHandoff } from "./context-handoff.js";
 
 /** Every kept message, oldest first: the store is the handoff's only source (ad4c). */
@@ -91,6 +92,8 @@ export const planSwitchHandoff = (input: {
 			sessionId,
 			messages,
 			prompt: input.prompt,
+			// The tool's own name: only Claude qualifies it.
+			threadRead: THREAD_READ_TOOL_NAME,
 		});
 		if (built instanceof Error) return yield* built;
 		return {

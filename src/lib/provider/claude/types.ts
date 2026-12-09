@@ -35,11 +35,9 @@ import type {
 import type { ClaudeSubagentTranscriptCursor } from "./claude-subagent-materializer.js";
 import type { EffectPromptQueueClosed } from "./effect-prompt-queue.js";
 
-export const THREAD_READ_MCP_SERVER = "conduit";
-export const THREAD_READ_TOOL_NAME = "conduit_thread_read";
-export const THREAD_READ_QUALIFIED_NAME = `mcp__${THREAD_READ_MCP_SERVER}__${THREAD_READ_TOOL_NAME}`;
-/** The page tools sit on the same server; the agent sees this prefix on their names. */
-export const PAGE_TOOL_QUALIFIED_PREFIX = `mcp__${THREAD_READ_MCP_SERVER}__`;
+/** conduit's tools sit on one in-process MCP server; the agent sees this prefix on their names. */
+export const CONDUIT_MCP_SERVER = "conduit";
+export const CONDUIT_TOOL_PREFIX = `mcp__${CONDUIT_MCP_SERVER}__`;
 
 export type ClaudeSendTurnInput = ResolvedSendTurnInput & ClaudeLaunchConfig;
 export type ClaudePreWarmSessionInput = PreWarmSessionInput &

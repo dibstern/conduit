@@ -115,7 +115,6 @@ it.each([
 					turnStateChanged: () => {},
 					queryStarted: () => false,
 					isReplacedQuery: () => false,
-					readThread: () => Effect.succeed({ items: [] }),
 					markServer: () => Effect.succeed({ ok: true }),
 					callConduitTool: () => Effect.succeed({ ok: true, content: [] }),
 				});

@@ -22,8 +22,7 @@
  * All payloads match the ProviderRuntimeEventPayloadMap types.
  */
 import { randomUUID } from "node:crypto";
-import { Clock, Effect, Schema } from "effect";
-import { PageToolName } from "../../contracts/page.js";
+import { Clock, Effect } from "effect";
 import type {
 	ProviderRuntimeEvent,
 	ProviderRuntimeEventPayloadMap,
@@ -36,8 +35,12 @@ import type { CanonicalToolInput } from "../../persistence/events.js";
 import { createEventId } from "../../persistence/events.js";
 import type { BackgroundTask } from "../../shared-types.js";
 import { isRecord } from "../../utils.js";
+import {
+	CONDUIT_TOOLS,
+	conduitTool,
+	conduitToolRefs,
+} from "../conduit-tools.js";
 import type { EventSinkError } from "../event-sink-errors.js";
-import { pageToolRefs } from "../page-tool-refs.js";
 import { providerRefsFromRuntimeData } from "../provider-runtime-refs.js";
 import type { EventSink } from "../types.js";
 import { AssistantTextLedger, type Emission } from "./assistant-text-ledger.js";
@@ -63,7 +66,7 @@ import type {
 	StreamEvent,
 	ToolInFlight,
 } from "./types.js";
-import { PAGE_TOOL_QUALIFIED_PREFIX } from "./types.js";
+import { CONDUIT_TOOL_PREFIX } from "./types.js";
 
 const PROVIDER = "claude" as const;
 const defaultLog = createLogger("claude-event-translator");
@@ -305,12 +308,12 @@ function isToolResultBlock(block: UserContentBlock): block is ToolResultBlock {
 	return typeof block !== "string" && block.type === "tool_result";
 }
 
-// A page tool answers with its JSON reply, then screenshots for the agent, each
-// followed by Claude's note of the file it saved. Only the reply is stored;
+// A conduit tool answers with its JSON reply, then any screenshots for the agent,
+// each followed by Claude's note of the file it saved. Only the reply is stored;
 // tool_use_result repeats the screenshots and is never stored.
 function toolResultText(toolName: string, content: unknown): string {
 	return serializeToolResultContent(
-		isPageTool(toolName) && Array.isArray(content)
+		conduitTool(CONDUIT_TOOLS, toolName) && Array.isArray(content)
 			? content.slice(0, 1)
 			: content,
 	);
@@ -634,12 +637,11 @@ function fmtTokens(tokens: number): string {
 	return tokens >= 1_000 ? `${Math.round(tokens / 1_000)}k` : `${tokens}`;
 }
 
-const isPageTool = Schema.is(PageToolName);
-
-/** conduit's page tools under their canonical names, which the projection and frontend key off. */
-function pageOrSdkToolName(name: string): string {
-	const bare = name.slice(PAGE_TOOL_QUALIFIED_PREFIX.length);
-	return name.startsWith(PAGE_TOOL_QUALIFIED_PREFIX) && isPageTool(bare)
+/** conduit's tools under their canonical names, which the projection and frontend key off. */
+function conduitOrSdkToolName(name: string): string {
+	const bare = name.slice(CONDUIT_TOOL_PREFIX.length);
+	return name.startsWith(CONDUIT_TOOL_PREFIX) &&
+		conduitTool(CONDUIT_TOOLS, bare)
 		? bare
 		: name;
 }
@@ -1826,7 +1828,7 @@ export class ClaudeEventTranslator {
 			{ type: "tool_use" | "server_tool_use" | "mcp_tool_use" }
 		>,
 	): void {
-		const toolName = pageOrSdkToolName(block.name ?? "unknown");
+		const toolName = conduitOrSdkToolName(block.name ?? "unknown");
 		const itemId = block.id ?? randomUUID();
 		this.rememberToolOwner(ctx, itemId, this.currentAssistantMessageId);
 		ctx.inFlightTools.set(index, {
@@ -2029,7 +2031,9 @@ export class ClaudeEventTranslator {
 					partId: tool.itemId,
 					result: resultContent || null,
 					duration: 0,
-					...(block.is_error ? {} : pageToolRefs(tool.toolName, resultContent)),
+					...(block.is_error
+						? {}
+						: conduitToolRefs(tool.toolName, resultContent)),
 					...fileChanges,
 					...(path !== undefined
 						? {

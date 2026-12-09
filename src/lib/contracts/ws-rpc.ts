@@ -86,7 +86,6 @@ import {
 } from "./message-surfacing.js";
 import {
 	PagePreviewSchema,
-	PageToolName,
 	PageToolReplySchema,
 	PublishedPageSchema,
 } from "./page.js";
@@ -2324,12 +2323,16 @@ export const OpenCodeUseWorktree = Rpc.make("OpenCodeUseWorktree", {
 	error: Schema.Union([WsRpcError, WorkspaceMoveError]),
 });
 
-/** The managed OpenCode plugin runs html_preview/html_render for the session named by ToolContext.sessionID. */
+/**
+ * The managed OpenCode plugin runs a conduit tool for the session named by
+ * ToolContext.sessionID. The name predates conduit_thread_read; a managed
+ * OpenCode outlives a daemon restart, so it stays.
+ */
 export const OpenCodePageTool = Rpc.make("OpenCodePageTool", {
 	payload: Schema.TaggedStruct("OpenCodePageTool", {
 		instanceId: NonEmptyString,
 		providerSessionId: NonEmptyString,
-		toolName: PageToolName,
+		toolName: Schema.String,
 		arguments: Schema.Unknown,
 	}),
 	success: PageToolReplySchema,

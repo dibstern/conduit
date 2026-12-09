@@ -208,7 +208,7 @@ export interface ClaudeProviderInstanceDeps {
 		input: ClaudeThreadReadInput,
 	) => Effect.Effect<ClaudeThreadReadResult>;
 	readonly readGoalStatus?: ReadClaudeGoalStatus;
-	/** Answers html_preview and html_render; absent, the runner offers neither. */
+	/** Answers the page tools; absent, the runner offers none. */
 	readonly pageTools?: import("../../page-tool/page-tool-calls.js").PageToolCalls;
 	readonly daemonConfigDir?: string;
 	readonly processTable?: import("../runner/process-table.js").ProcessTable;

@@ -14,13 +14,13 @@ import {
 import { parseAttachmentDataUrl } from "../../attachment-data-url.js";
 import type { PageToolReply } from "../../contracts/page.js";
 import { createEventId } from "../../persistence/events.js";
+import type { ConduitTool, ConduitToolCall } from "../conduit-tools.js";
 import {
 	type EventSinkError,
 	EventSinkIngestionError,
 } from "../event-sink-errors.js";
 import { makeInProcessSessionRunner } from "../runner/in-process-session-runner.js";
 import type { LiveSettings, RunnerPayload } from "../runner/runner-payload.js";
-import type { ConduitToolCall } from "../runner/runner-protocol.js";
 import { runnerPidAlive } from "../runner/runner-registry.js";
 import type { RunnerSinkBindings } from "../runner/runner-sink-bindings.js";
 import type {
@@ -31,8 +31,8 @@ import type {
 } from "../runner/session-runner.js";
 import { TurnFacts } from "../runner/turn-facts.js";
 import type { EventSink, TurnErrorCode, TurnResult } from "../types.js";
+import { cursorConduitTools } from "./cursor-conduit-tools.js";
 import type { CursorCredentialEnvelope } from "./cursor-credential.js";
-import { cursorPageTools } from "./cursor-page-tools.js";
 import { cursorAskUserTool } from "./cursor-questions.js";
 import { createCursorSdkPort } from "./cursor-sdk.js";
 import { cursorSessionConfig } from "./cursor-session-config.js";
@@ -65,9 +65,9 @@ export interface CursorRunnerDeps {
 		inputId: string,
 	) => CursorCredentialEnvelope | undefined;
 	readonly onAbandonedRun?: (inputId: string) => void;
-	/** Daemon Settings had page tools on at the runner's start. */
-	readonly pageTools?: boolean;
-	/** The daemon's answer to a page tool call, reached over the runner socket. */
+	/** The conduit tools Daemon Settings gave the runner at its start. */
+	readonly conduitTools?: readonly ConduitTool[];
+	/** The daemon's answer to a conduit tool call, reached over the runner socket. */
 	readonly callConduitTool?: (
 		call: ConduitToolCall,
 	) => Effect.Effect<PageToolReply, unknown>;
@@ -609,6 +609,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 					const answerToolCall = (answer: Effect.Effect<void>) => {
 						Queue.offerUnsafe(queue, { channel: "tool-call", answer });
 					};
+					const conduitTools = this.deps.conduitTools ?? [];
 					const customTools = {
 						ask_user: cursorAskUserTool(
 							sink,
@@ -616,14 +617,14 @@ export class CursorRunnerPayload implements RunnerPayload {
 							questionAbort.signal,
 							answerToolCall,
 						),
-						...(this.deps.pageTools &&
-							cursorPageTools(
-								input.runId,
-								questionAbort.signal,
-								answerToolCall,
-								this.deps.callConduitTool ??
-									(() => Effect.fail("No daemon to publish the page")),
-							)),
+						...cursorConduitTools(
+							conduitTools,
+							input.runId,
+							questionAbort.signal,
+							answerToolCall,
+							this.deps.callConduitTool ??
+								(() => Effect.fail("No daemon to answer the tool")),
+						),
 					};
 					// The daemon places only sends that reach an idle session, so a send
 					// that starts here just after a turn ends places its own message
@@ -686,7 +687,7 @@ export class CursorRunnerPayload implements RunnerPayload {
 								? facts.value.model.params
 								: [],
 						credential,
-						pageTools: this.deps.pageTools === true,
+						conduitTools,
 					});
 					// ad4c: an unanswered switch into this account opens a new agent
 					// and seeds it once; re-delivery of the same switch keeps it.

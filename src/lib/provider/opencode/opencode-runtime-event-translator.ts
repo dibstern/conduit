@@ -7,8 +7,8 @@ import {
 	type SessionStatusValue,
 } from "../../persistence/events.js";
 import { isRecord } from "../../utils.js";
+import { conduitToolRefs } from "../conduit-tools.js";
 import { MonotoneText } from "../monotone-text.js";
-import { pageToolRefs } from "../page-tool-refs.js";
 import { formatRetryMessage, mapToolName } from "./event-translator.js";
 import { normalizeToolInput } from "./normalize-tool-input.js";
 import type { SSEEvent } from "./opencode-events.js";
@@ -721,7 +721,7 @@ export class OpenCodeRuntimeEventTranslator {
 						// The output is the text alone; the screenshots' data URLs in
 						// state.attachments are never read.
 						...(status === "completed"
-							? pageToolRefs(toolName, rawPart.state?.output)
+							? conduitToolRefs(toolName, rawPart.state?.output)
 							: {}),
 						...(metadata ? { metadata } : {}),
 						...(inputRefreshed

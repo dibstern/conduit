@@ -1,25 +1,16 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import type { PageToolName } from "../contracts/page.js";
 import { PAGE_PROVIDER_TIMEOUT_MS } from "../contracts/page-constants.js";
 import { WorkspaceMoveError } from "../contracts/session-workspace.js";
 import { WsRpcError } from "../contracts/ws-rpc.js";
 import { sendRpcRequest } from "../daemon/daemon-rpc-client.js";
-import {
-	HTML_PREVIEW_DESCRIPTION,
-	HTML_PREVIEW_INPUT_SCHEMA,
-	HTML_RENDER_DESCRIPTION,
-	HTML_RENDER_INPUT_SCHEMA,
-} from "../page-tool/page-tool-declarations.js";
+import { CONDUIT_TOOLS, type ConduitTool } from "./conduit-tools.js";
 
-/** A page tool's arguments as zod, from the JSON Schema every provider declares. */
-const pageToolArgs = (schema: {
-	readonly properties: Record<string, { readonly description: string }>;
-	readonly required: readonly string[];
-}) =>
+/** A tool's arguments as zod, from the JSON Schema every provider declares. */
+const zodArgs = (schema: ConduitTool["inputSchema"]) =>
 	Object.fromEntries(
 		Object.entries(schema.properties).map(([name, property]) => {
-			// zod only reads the schema; its type wants mutable arrays where the declarations are const.
+			// zod only reads the schema; its type wants mutable arrays where the declarations are readonly.
 			const arg = z
 				.fromJSONSchema(property as Parameters<typeof z.fromJSONSchema>[0])
 				.describe(property.description);
@@ -36,18 +27,13 @@ export default async function ConduitWorktreePlugin() {
 	 * object result with file attachments is @opencode-ai/plugin 1.19.5's ToolResult: OpenCode
 	 * sends the text as the tool message and the PNGs after it, in a user message.
 	 */
-	const pageTool = (
-		toolName: PageToolName,
-		description: string,
-		schema: Parameters<typeof pageToolArgs>[0],
-	) => ({
-		description,
-		args: pageToolArgs(schema),
+	const conduitTool = (tool: ConduitTool) => ({
+		description: tool.description,
+		args: zodArgs(tool.inputSchema),
 		async execute(
 			args: Record<string, unknown>,
 			context: { sessionID: string; abort: AbortSignal },
 		) {
-			const render = toolName === "html_render";
 			const reply =
 				socketPath && instanceId
 					? await sendRpcRequest(
@@ -56,7 +42,7 @@ export default async function ConduitWorktreePlugin() {
 								_tag: "OpenCodePageTool",
 								instanceId,
 								providerSessionId: context.sessionID,
-								toolName,
+								toolName: tool.name,
 								arguments: args,
 							},
 							{
@@ -65,14 +51,11 @@ export default async function ConduitWorktreePlugin() {
 							},
 						).catch((error: unknown) => ({
 							ok: false as const,
-							error:
-								error instanceof WsRpcError
-									? error.message
-									: `Conduit lost its connection while ${render ? "publishing" : "previewing"} this page. Call ${toolName} again${render ? " with the same page; a page already published shows once" : ""}.`,
+							error: error instanceof WsRpcError ? error.message : tool.lost,
 						}))
 					: {
 							ok: false as const,
-							error: `Conduit's daemon connection is not configured, so the page was not ${render ? "published" : "previewed"}.`,
+							error: `Conduit's daemon connection is not configured, so ${tool.name} did not run.`,
 						};
 			// OpenCode reports a thrown tool error to the agent as the call's failed result.
 			if (!reply.ok) throw new Error(reply.error);
@@ -105,15 +88,8 @@ export default async function ConduitWorktreePlugin() {
 			output.env["CONDUIT_OPENCODE_SESSION_ID"] = input.sessionID;
 		},
 		tool: {
-			html_preview: pageTool(
-				"html_preview",
-				HTML_PREVIEW_DESCRIPTION,
-				HTML_PREVIEW_INPUT_SCHEMA,
-			),
-			html_render: pageTool(
-				"html_render",
-				HTML_RENDER_DESCRIPTION,
-				HTML_RENDER_INPUT_SCHEMA,
+			...Object.fromEntries(
+				CONDUIT_TOOLS.map((tool) => [tool.name, conduitTool(tool)]),
 			),
 			conduit_use_worktree: {
 				description:

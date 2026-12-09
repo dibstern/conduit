@@ -14,7 +14,7 @@ import type {
 	PageCall,
 	PageTool,
 } from "../domain/daemon/Services/page-tool.js";
-import type { ConduitToolCall } from "../provider/runner/runner-protocol.js";
+import type { ConduitToolCall } from "../provider/conduit-tools.js";
 
 export interface PageToolCalls {
 	/** Daemon Settings has page tools on: a runner starting now declares them. */
@@ -22,7 +22,10 @@ export interface PageToolCalls {
 	/** Never fails: a problem is a reply the agent can act on. */
 	readonly call: (
 		sessionId: string,
-		call: ConduitToolCall,
+		call: ConduitToolCall & {
+			readonly toolName: PageToolName;
+			readonly runId: string;
+		},
 	) => Effect.Effect<PageToolReply>;
 	/**
 	 * Cancels a session's calls in flight, those of the named Runs or every one,
