@@ -6,7 +6,8 @@
 // 2/3. a background launch receipt still open is closed, or one whose outcome came on
 //    tool.running stays open;
 // 6. a resumed card keeps its pre-resume end;
-// 8/9. an import (no events) or an off-head row is missed;
+// 8/9. an import (no events) or an off-head row is missed, or an off-head row takes an event
+//    that landed after it moved;
 // 5/10. a non-tool part is touched, or a rerun changes anything;
 // 11. the foreground walk counts a backgrounded subagent's open launch receipt.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -225,6 +226,7 @@ describe("Tool row end backfill", () => {
 					const imported = tool("s1", "imported");
 					const importedBg = tool("s1", "imported-bg");
 					const offHead = tool("s3", "off-head");
+					const offHeadBg = tool("s3", "off-head-bg");
 					yield* project([
 						created("s1"),
 						created("s3"),
@@ -235,6 +237,9 @@ describe("Tool row end backfill", () => {
 						importedBg.completed("launched", 1022),
 						offHead.started(1030),
 						offHead.completed("ok", 1031, { providerAt: 990 }),
+						offHeadBg.started(1040),
+						offHeadBg.running({ backgrounded: true }, 1041),
+						offHeadBg.completed("launched", 1042),
 					]);
 					yield* sql`INSERT INTO message_parts
 						(id, message_id, type, text, status, sort_order, created_at, updated_at, version)
@@ -245,6 +250,10 @@ describe("Tool row end backfill", () => {
 					yield* forgetEnds;
 					yield* keepOffHead("s3", ["m-s3"]);
 					yield* sql`DELETE FROM message_parts WHERE message_id = 'm-s3'`;
+					// Its outcome lands after the move, so the projector never applied it.
+					yield* (yield* EventStoreEffectTag).append(
+						offHeadBg.running({ outcome: "completed" }, 1050),
+					);
 					yield* backfill;
 					expect(yield* parts).toEqual([
 						{
@@ -266,11 +275,14 @@ describe("Tool row end backfill", () => {
 							ended_at: null,
 						},
 					]);
-					const [kept] = yield* sql<{ ended_at: number | null }>`
-						SELECT json_extract(row_json, '$.ended_at') AS ended_at
+					const kept = yield* sql<{ row_key: string; ended_at: number | null }>`
+						SELECT row_key, json_extract(row_json, '$.ended_at') AS ended_at
 						FROM history_off_head
-						WHERE source_table = 'message_parts' AND row_key = 'off-head'`;
-					expect(kept?.ended_at).toBe(990);
+						WHERE source_table = 'message_parts' ORDER BY row_key`;
+					expect(kept).toEqual([
+						{ row_key: "off-head", ended_at: 990 },
+						{ row_key: "off-head-bg", ended_at: null },
+					]);
 				}),
 			),
 	);

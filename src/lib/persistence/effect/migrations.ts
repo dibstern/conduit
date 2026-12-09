@@ -2014,7 +2014,8 @@ export const effectMigrationEntries = {
 	// replay writes (ADR-0004), folding its tool events as the message projector does: the
 	// provider's time, else the receive time, of the first completion that applied, or of the
 	// outcome that ended a background launch receipt. A receipt still open stays open. Rows
-	// with no events (imports, fork copies) take their last update. Off-head rows too.
+	// with no events (imports, fork copies) take their last update. Off-head rows too. No Run end
+	// applies: 0092 left these rows' Run unknown, and a Run's end reaches only rows stamped with it.
 	"0102_tool_row_end_backfill": Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const backgroundOpen = (metadata: string) =>
@@ -2043,6 +2044,7 @@ export const effectMigrationEntries = {
 				type: string;
 				provider: string;
 				at: number;
+				received: number;
 				has_result: number;
 				backgrounded: number | null;
 				outcome: number | null;
@@ -2050,6 +2052,7 @@ export const effectMigrationEntries = {
 			}>`
 				SELECT json_extract(e.data, '$.partId') AS part, e.type, e.provider,
 					COALESCE(json_extract(e.metadata, '$.providerCreatedAt'), e.created_at) AS at,
+					e.created_at AS received,
 					COALESCE(json_type(e.data, '$.result') <> 'null'
 						AND NOT (json_type(e.data, '$.result') = 'text'
 							AND json_extract(e.data, '$.result') = ''), 0) AS has_result,
@@ -2072,7 +2075,15 @@ export const effectMigrationEntries = {
 					outcome: boolean;
 				}
 			>();
+			// An off-head row took no write after it moved; events after its last update missed it.
+			const offHeadUntil = new Map(
+				rows.flatMap((row) =>
+					row.off_head === 1 ? [[row.id, row.updated_at] as const] : [],
+				),
+			);
 			for (const event of events) {
+				if (event.received > (offHeadUntil.get(event.part) ?? Infinity))
+					continue;
 				const row = folded.get(event.part) ?? {
 					finished: false,
 					end: null,
