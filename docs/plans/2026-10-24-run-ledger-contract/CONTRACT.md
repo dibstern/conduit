@@ -48,6 +48,7 @@ Source names used in the comments:
 | SWAP | `AMENDMENT-2026-10-28-RUNNER-SWAP.md` |
 | CONT | `AMENDMENT-2026-10-28-SEND-CONTINUATION.md` |
 | SETTLE | `AMENDMENT-2026-10-28-SEND-SETTLEMENT.md` |
+| DECIDED | `AMENDMENT-2026-12-09-DECIDED-RECORDS.md` |
 
 <!-- src: README (precedence, renamed files); task brief 2026-10-28 -->
 
@@ -183,7 +184,9 @@ built runner path; the ledger chain must not add a second owner for them (sectio
 | Conduit's `tailscale serve` ports and gate proxies | Preview Gate | the gate only | none; reconciled to Servers, never evidence |
 | Goal: confirmed status and pending action id | goal tracker | tracker | `SessionActivity` |
 | Native command confirmation deadline | Run Ledger (ordinary deadline) | `reconcile` | tracker reacts to `unconfirmed` |
-| Per-session ledger row (`alarmAt`, open work) | Run Ledger | written only when its value changes | scheduler |
+| Ledger decisions (history): `run_ledger_entries`, one row per decision that changed a record | Run Ledger | the store's `commitLedger`, called only by the arm and by correction migrations (3.12) | the parity check (LI4), diagnosis |
+| Current ledger state: `run_ledger_records`, the log's projection | Run Ledger | `commitLedger`, in the same transaction, from the same changes (3.12) | the store's `loadLedger` |
+| Per-session ledger row (`state`, `alarm_at`, `active_run_id`, `entry_seq`, the last decided event's `event_sequence`): a projection of `viewLedger` | Run Ledger | created with the session (`createLedgerSession`); otherwise `commitLedger` (3.12) | scheduler, sweeps, `active_run_id` readers, the arm's decided-once check (LI11) |
 | Liveness ("may anything still act") | Run Ledger (`anythingMayAct`) | derived | worktree sweep, archive and delete, status poller, runner record deletion |
 | Host idle | runner host (`HostIdle`) | host | idle exit |
 
@@ -193,7 +196,7 @@ an effect owns its Send Tokens (main's `(commandId, n)` for every effect main is
 `markRunning` every other's; the ledger's `ctx.newId` for the three it issues), the send module owns the assignment, the database
 owns the serving runner.
 
-<!-- src: RA §1, §2, §3, §8; AUDIT A2, A3, A4, A8; AUDIT-2 A19, A20, T11; SEND-SCOPE S1, S2; SEND-SCOPE-2 S5; SEND-SCOPE-3 S6; SEND-SCOPE-5 S8, S9.1; STOP-INTENT S1, S2, S3, S5; SWAP S5 refined, S7, M; CONT Data shape, C1, C2, C3; BG Decision 1; FB §1, §2; review 2026-10-28 (H1, H3, H4, H10, H11); model-gaps 2026-10-28; SETTLE Data shape, S1, S2, S3, S5, Verified requirements 5 -->
+<!-- src: RA §1, §2, §3, §8; AUDIT A2, A3, A4, A8; AUDIT-2 A19, A20, T11; SEND-SCOPE S1, S2; SEND-SCOPE-2 S5; SEND-SCOPE-3 S6; SEND-SCOPE-5 S8, S9.1; STOP-INTENT S1, S2, S3, S5; SWAP S5 refined, S7, M; CONT Data shape, C1, C2, C3; BG Decision 1; FB §1, §2; review 2026-10-28 (H1, H3, H4, H10, H11); model-gaps 2026-10-28; SETTLE Data shape, S1, S2, S3, S5, Verified requirements 5; DECIDED Ownership (the log, records and per-session rows) -->
 
 ### 2.1 Deltas from main (D56)
 
@@ -253,6 +256,8 @@ main settles them nowhere and leaves them open.
 
   `SessionLedgerState` and `LedgerEvent` are opaque to callers and tests.
   `state' = decision.events.reduce(evolve, state)`. This is the only seam callers and tests cross.
+- `evolve` writes a decision's records and holds no rule; `Accepted.events` has at most one
+  event. Every rule is in `decide` (3.2).
 - `decide` is pure, never throws and never mutates. A rejection leaves state unchanged and carries
   a diagnostic. Stale evidence is Accepted with no events, no effects and no terminals. An Accepted
   decision may carry a diagnostic.
@@ -262,23 +267,26 @@ main settles them nowhere and leaves them open.
 - One active Run per session, enforced by the decider. A violation is a diagnostic, a log line and
   never an event, and never fails main's write.
 - **Transactions (one permit, D58).** `decide` runs in the body of the main write that records
-  its evidence: the ledger's projector arm runs `decide` and `evolve` inside that body's `project`,
-  in its transaction, under the one write permit, so the event store and the ledger never disagree
-  after a crash. In-memory caches update after COMMIT and before the permit is released. External
-  effects (sends, signals, browser pushes) run after the release. A rollback discards the decision.
+  its evidence: the ledger's projector arm loads the session (3.12), runs `decide` and stores the
+  decision with the store's `commitLedger` inside that body's `project`, in its transaction, under
+  the one write permit, so the event store and the ledger never disagree after a crash. The ledger
+  keeps no in-memory copy of its state. External effects (sends, signals, browser pushes) run
+  after the release. A rollback discards the decision.
 - The arm opens no transaction and calls no main function, so it never meets
   `NestedCommitAndSignal` or `ProjectOutsideSeamTransaction` (commit-and-signal.ts 49-50, 67-68 at
-  1ba91324). During replay (`replaying`, projectors-effect.ts 45 at 1ba91324) the arm folds and
-  inserts no outbox row.
+  1ba91324). It decides each main event at most once (LI11): an event at or below the session's
+  last decided event changes nothing. During replay (`replaying`, projectors-effect.ts 45 at
+  1ba91324) the arm decides only events it has not decided and inserts no outbox row.
 - There is no version check, no retry loop and no `LedgerConflict`: with one permit a concurrent
   ledger writer cannot exist.
 
-<!-- src: C0 Interface; SPEC Implementation Decisions (Run Ledger module, Decider, One active run, Illegal transitions); FB §1, §2 (model changes); AUDIT A5; AUDIT-2 A14; REDESIGN-10 r1 (the four verbs and `record` deleted, the arm is the only caller; the uniqueness constraint deleted, a violation is a log line; ub r1 P3-5, poteto r1 P2-13) -->
+<!-- src: C0 Interface; SPEC Implementation Decisions (Run Ledger module, Decider, One active run, Illegal transitions); FB §1, §2 (model changes); AUDIT A5; AUDIT-2 A14; REDESIGN-10 r1 (the four verbs and `record` deleted, the arm is the only caller; the uniqueness constraint deleted, a violation is a log line; ub r1 P3-5, poteto r1 P2-13); DECIDED The rule, The module (`evolve` holds no rule, at most one event, no cache, each event decided once) -->
 
 ### 3.2 Internal shape (Fact Book)
 
 - One deep module with three private parts:
-  - `record(state, entry)`: the only writer. An entry is evidence or a conduit decision. Evidence
+  - `record(state, entry)`: the only writer of `decide`'s copy of the Book. An entry is evidence
+    or a conduit decision. Evidence
     merges by join (order-free, duplicate-safe). Decisions are ordered and validated; an illegal
     decision (such as a second terminal for a Run) is a typed rejection, never a throw.
   - `read(state)`: every summary (Run phase, input outcome and location, inbox order, answer
@@ -286,14 +294,18 @@ main settles them nowhere and leaves them open.
   - `reconcile(situation, ctx)`: the next decision or none. It reads only `read`'s output, never
     the triggering command, and runs to a fixpoint with a hard bound of 64 steps; past the bound it
     returns Rejected.
-- `decide`: map the command to one entry and record it; run `reconcile` to a fixpoint; return the
-  entries, effects, Tombstones and `alarmAt`. A duplicate, or evidence that changes no join, is
-  Accepted with no events.
-- `LedgerEvent` is one entry and `evolve` is `record`. There are no whole-state snapshot events.
+- `decide`: copy the Book; map the command to one entry and record it on the copy; run `reconcile`
+  to a fixpoint; diff the copy against the original by record. It returns the changed records as
+  one event, with the effects, Tombstones and `alarmAt`. A duplicate, or evidence that changes no
+  join, is Accepted with no events.
+- `LedgerEvent` is one decision's changed records; `record` and `reconcile` run only inside
+  `decide`. `evolve` sets each changed record at its key or deletes it. There are no whole-state
+  snapshot events.
 - An evidence table keyed by every `Evidence["kind"]` (a mapped type, so a missing kind is a compile
   error) declares each kind's class, which effects may produce it, and its merge.
-- Lookup indexes are caches written only by `record`. Drift is caught through the public interface
-  by invariant LI4 (section 11).
+- Lookup indexes (`tokens`) are derived and never stored: `evolve` rebuilds them from the records
+  it touched, and `record` keeps them current on `decide`'s copy. Drift between the log and the
+  stored records is caught by invariant LI4 (section 11).
 - Provider policy is the one real seam, split into **intake** (provider event to evidence; called by
   the unit that appends the event, never by `decide`) and **decision rules** (plain data and pure predicates: what
   ends a Run, what fences, what an idle probe proves, when work has ended). The stop's deadline
@@ -303,7 +315,7 @@ main settles them nowhere and leaves them open.
   there is one.
 - Every decision runs in three phases: record facts, recompute views, act only on views.
 
-<!-- src: FB §1, §3; C0 §3; OW Decision 3, rider L; SPEC Implementation Decisions (Decider); REDESIGN-7 (the policy's rule is the stop's deadline step, L6); build round 1 (M2: the policy's stop rule deleted, D54) -->
+<!-- src: FB §1, §3; C0 §3; OW Decision 3, rider L; SPEC Implementation Decisions (Decider); REDESIGN-7 (the policy's rule is the stop's deadline step, L6); build round 1 (M2: the policy's stop rule deleted, D54); DECIDED What hides behind it (decide diffs, `evolve` writes records) -->
 
 ### 3.3 Stored state
 
@@ -1109,11 +1121,51 @@ For a runner-held send these chains are never stored: they are a view over the h
 
 ### 3.12 Persistence
 
-- The ledger's Fact Book tables (Runs, Run Inputs with the native message id, the per-session
-  row) are written only by its arm, in the transaction of the main write whose event they fold
-  (D58). Main's tables stay main's writers': `provider_runs` (the hold too, `runner_id`,
-  `held_transmission`, 4.1), `pending_inputs`, `joined_into` (section 2), receipts and turns.
-  There is no version column.
+- The ledger has three tables: the log (`run_ledger_entries`), its records (`run_ledger_records`)
+  and the per-session row (`run_ledger_sessions`). The store (`run-ledger-store.ts`) is the only
+  module that writes them, but for the daemon-store import's whole-table copy
+  (`daemon-store-import.ts`), and the only one that reads the log or the records; other modules
+  may read the per-session row. Its `commitLedger` is the only writer of the log and the records
+  (LI12), called by the arm in the transaction of the main write whose event it decides (D58) and
+  by correction migrations. The per-session row is created with the session
+  (`createLedgerSession`) and otherwise written only by `commitLedger`. Main's tables stay main's
+  writers': `provider_runs` (the hold too, `runner_id`, `held_transmission`, 4.1),
+  `pending_inputs`, `joined_into` (section 2), receipts and turns. There is no version column.
+- **Stored shape.** The stored state is 3.3's, split into keyed records. `session` holds the
+  scalars (the entry and seq counters, `freshSince`, `coveredBefore`, `current`, `stop`,
+  `confirm`, `snapshotEntry`, `retireConfirmed`, `lastNotified`) under one key. Each collection
+  is one kind. `run`, `send`, `interaction`, `wake`, `nativeCommand` and `lostWork` are keyed by
+  their place in the list, because order matters and `runs` loses members on a join. `input`,
+  `mainRun`, `runner` and `server` (by port) are keyed by their id. `seen`, `retirement` and
+  `lostDecided` are set members. The provider and the session id live only on the per-session
+  row; no record repeats them.
+  - One Effect Schema per record kind is the persisted shape (`run-ledger-records.ts`), and the
+    Book's types derive from it. The store encodes every record with it and decodes every row
+    with it, rejecting an unknown kind or field.
+  - A change is `{ kind, key, value }`; `value: null` deletes. Deleting a list member truncates
+    the list there.
+  - The log row is `(session_id, entry_seq, event_sequence, cause_json, changes_json)`, one per
+    decision that changed a record. `cause` is `{ event: sequence }` for a main event or
+    `{ correction: reason }`; it is for people and the parity check, and `evolve` never reads it.
+  - The records table is `run_ledger_records(id, session_id, kind, key, value_json)`, unique on
+    `(session_id, kind, key)`. `id` keeps the order a Map holds its keys in: an update keeps it, a
+    delete and re-insert moves the key last.
+  - The per-session row holds `state`, `alarm_at`, `active_run_id`, `entry_seq` (the last log
+    row's, read by the scheduler) and `event_sequence` (the last main event decided).
+- **Commit.** `commitLedger(sessionId, ledger, decision, cause)` runs inside the caller's
+  transaction. When the decision changed records it appends one log row, applies the same
+  changes to `run_ledger_records`, and recomputes the per-session row from `viewLedger` and the
+  decision's `alarmAt` (as it does when the session has no row yet). A decision that changed nothing stores no log row, but still sets
+  `event_sequence`, so its event is never decided again (LI11). A rollback discards all of it.
+- **Changing the stored shape.** A rule change touches `decide` only; nothing stored moves. An
+  additive record field is optional in the Schema, with its default at decode. Any other shape
+  change ships a migration that rewrites log rows and records together, in one transaction, so
+  storage only ever holds the current shape; there is no read-time upcaster. A change to how
+  `viewLedger` derives the per-session row ships a migration that recomputes those rows from the
+  records; it decides nothing.
+- **Corrections.** A wrong decision already stored is fixed by a new decision: a migration
+  computes the right records and calls `commitLedger` with `{ correction: "<bead>: <reason>" }`.
+  Nothing edits or deletes a log row, and nothing re-runs today's rules over the log.
 - **The outbox is the Run Effects store (D58).** A Run Effect is a `provider_command_outbox` row and
   the reactor is the effect interpreter (9), for every provider at every point: no second table,
   no per-provider authority flip and no backfill. Main's writers insert main's effects as today;
@@ -1169,16 +1221,22 @@ For a runner-held send these chains are never stored: they are a view over the h
     (retire-pending-prompts.ts 43 at 6c9ff950). Their status write is unchanged.
 - Typed unions persist as one tag column. New tables add a CHECK on it. Existing tables (SQLite
   cannot add CHECK through ALTER) decode with Schema at the store and reject unknown rows, per row.
-- **Load.** On load the ledger rebuilds caches only for sessions with open work: a Run not Ended, an
-  unsettled send, a pending interaction or native command, a future alarm, or background tasks live
-  or unknown. Other sessions load on first touch. The per-session row is the index. Startup cost is
-  proportional to the history of open sessions; checkpoints are added only if measurement shows a
-  need.
+- **Loading and caches.** The arm loads the session's records on each event it handles: `loadLedger`
+  reads the per-session row and the records and writes them into the initial state with `evolve`.
+  It is O(records of one session) and replays nothing. There is no fold and no cache.
+  - The per-session row is Open with a Run not Ended, an unsettled send, a pending interaction or
+    native command, a future alarm, or background tasks live or unknown; otherwise Quiescent.
+  - The startup hand-over of Open sessions (8.1) stays: it loads each Open session and hands its
+    view to the tasks reader. It fills nothing.
+  - The one cache allowed, only with a benchmark showing load cost matters: parsed records per
+    session, checked against a counter bumped in the same transaction. It holds stored rows, never
+    a fold, so it cannot disagree with a reload under new rules.
 - During projection replay (the projection runner's `replaying`, 3.1) nothing settles an outcome.
-- Replaying a decision's entries through `evolve` from the initial state gives the same view as the
-  live state (LI4), so entries are real facts that 32.3 can persist.
+- Applying a session's log through `evolve` from the initial state gives its records, and
+  `viewLedger` of those records gives its per-session row (LI4). Each main event is decided at most
+  once (LI11), and only `commitLedger` writes ledger records (LI12).
 
-<!-- src: SPEC Implementation Decisions (Schema); AUDIT A5, A7; AUDIT-2 A18, Typed states (persistence), Bottlenecks; FB §1, §5 (I4); STOP-INTENT S5; CONT Data shape; SEND-SCOPE-5 S9.1; review 2026-10-28 (H10); REDESIGN-10 (D58: the outbox is the Run Effects store and its status machine the ledger's transition function, called by each writer; the Run Effects table, the authority flips, the backfill, the claim guard and the dispatch deletion removed; ub R9 r3 P1-1, poteto r3 P1-2, P2-5); REDESIGN-10 r1 (the status machine stays main's, checked by T5's table and never called at runtime; the lane exemption is three effects, the kill stays in the lane; ub r1 P1-a, P3-1, removable 4, poteto r1 P2-4, P3-1, P3-6) -->
+<!-- src: SPEC Implementation Decisions (Schema); AUDIT A5, A7; AUDIT-2 A18, Typed states (persistence), Bottlenecks; FB §1, §5 (I4); STOP-INTENT S5; CONT Data shape; SEND-SCOPE-5 S9.1; review 2026-10-28 (H10); REDESIGN-10 (D58: the outbox is the Run Effects store and its status machine the ledger's transition function, called by each writer; the Run Effects table, the authority flips, the backfill, the claim guard and the dispatch deletion removed; ub R9 r3 P1-1, poteto r3 P1-2, P2-5); REDESIGN-10 r1 (the status machine stays main's, checked by T5's table and never called at runtime; the lane exemption is three effects, the kill stays in the lane; ub r1 P1-a, P3-1, removable 4, poteto r1 P2-4, P3-1, P3-6); DECIDED Ownership, Stored shape, Loading and caches, Invariants, Changing the stored shape, Corrections (the three tables, `commitLedger` their writer, Load replaced) -->
 
 ### 3.13 Model sketch
 
@@ -3425,8 +3483,11 @@ Behavioural statements the rebuilt decider must make impossible to violate:
     (D52). Accounting is checked only by a duplicate accounting
     receipt producing no events; values belong to the usage projection.
   - LI3: at most one terminal per Run; Tombstones are immutable.
-  - LI4: replaying a decision's entries through `evolve` from the initial state gives the same view as
-    the live state.
+  - LI4: applying a session's log through `evolve` from the initial state gives its
+    `run_ledger_records`, and `viewLedger` of those records gives its per-session row. This holds
+    by construction, so a failure means a store bug. `scripts/verify-replay-parity.ts` asserts it
+    for every session in a ledger pass and reports each mismatch with its session and record; the
+    ledger's integration tests assert it after every scenario.
   - LI5: live or unknown tasks are never destroyed without a confirm that matches the latest
     snapshot, except unplanned loss; lost work is recorded at most once per label, in the decision
     that ends its scope, and never for a label `Known` to have no live task (L5, 8.4).
@@ -3441,6 +3502,9 @@ Behavioural statements the rebuilt decider must make impossible to violate:
   - LI9: each self-started turn on a label that is not older (3.4), with no active Run, yields
     exactly one wake Run.
   - LI10: a zero-turn result never ends or starts a Run.
+  - LI11: each main event is decided at most once: the arm skips an event at or below the
+    session's `event_sequence` (3.12).
+  - LI12: no code path writes ledger records except `commitLedger` (3.12).
 - **Spec properties**, checked against both the pure decider and the real ledger on SQLite: every Run
   ends exactly once; every deadline 3.7 lists is data on its owner, and Starting,
   Running and label work have none; at most one active Run per
@@ -3479,7 +3543,7 @@ Behavioural statements the rebuilt decider must make impossible to violate:
   set; an environment variable enables long runs.
 - Each decider step lands as its own commit with the oracle and the differential green.
 
-<!-- src: FB §5; OW Decision 5; HLK Oracle, header; C0 §4; BG Decision 5; SPEC Testing Decisions (property invariants); D1 Testing; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L5, LI9; REDESIGN harness r12 -->
+<!-- src: FB §5; OW Decision 5; HLK Oracle, header; C0 §4; BG Decision 5; SPEC Testing Decisions (property invariants); D1 Testing; model-gaps 2026-10-28; REDESIGN 2026-10-28 (02-options-and-pick.md) L5, LI9; REDESIGN harness r12; DECIDED Invariants and the parity check (LI4 restated; its LI9 and LI10 are LI11 and LI12 here) -->
 
 ### 11.3 The ledger, runners and end to end
 
@@ -6642,6 +6706,47 @@ Build round 2e adds five amendments, and rewrites in place, counting nothing: LI
 and this appendix's round 2d `not_sent` bullet.
 
 <!-- src: REDESIGN-11 2026-10-31 (/private/tmp/r32-redesign-11); REDESIGN-10 review rounds 1 to 3 (ub, poteto, /private/tmp/r32-redesign-10/review-*-out.md); main at 1ba91324 (provider-turn-service.ts 202-405; 78 `provider_runs` query sites in 23 files); R2 at 6c9ff950 (orchestration-engine.ts 658-940; session-run-settlement.ts 27-59; orchestration-side-effect-reactor.ts 1606-1624; runner-receipts.ts 619-628); competitor survey: t3code, paseo, bb, monocode, capy, zeron (/private/tmp/r32-redesign-6/survey) -->
+
+### A.22 Decided records (2026-12-09): B
+
+Accepted by the user on 2026-12-09 (bead `conduit-test-4dgrf`, epic `conduit-test-pzg6w`).
+
+Why: the ledger stored the commands it accepted and rebuilt its state by running today's rules over
+them. A command the rules of the day ignored was never stored, so when a later rule made it
+matter, the reloaded state lacked it. Steers folded before `3e7e51d2` ignored their host's
+`run.started`; after it the join happens at that `run.started`, which was never stored, so a
+reload kept the steer's Run open for ever (`4dgrf`). The same mechanism froze boot (`cc3tu`) and
+needed three caches to avoid replaying, which hid the drift until a restart dropped them.
+
+- D62 (2, 3.1, 3.2, 3.12, LI4, LI11, LI12): ledger state changes only by a decision, and the
+  stored log holds each decision's outcome. `decide` holds every rule and returns the records it
+  changed; `evolve` holds no rule and writes those records by key. A main event is decided at most
+  once; nothing re-decides a stored decision, not boot, a projection catch-up or a release.
+  `viewLedger` is a pure read and may change with the code. A wrong stored decision is fixed by a
+  correction, never by editing or re-running the log.
+
+| Option | Stored | Verdict |
+|---|---|---|
+| A. Domain events | one event type per kind of change, each with its own `evolve` | rejected: rules creep into each `evolve` and each type is frozen for ever, so it rebuilds the drift one level down; it rewrites every rule |
+| **B. Decided records** | each decision's changed records, keyed; one generic upsert | **chosen**: `evolve` is too small to hide a rule, and today's rules stay in `decide` |
+| C. State only | the current records, no log | runner-up: simpler, but keeps no history to check the state against; B pruned is C |
+| D. Commands with rule versions or a refold | commands | rejected by the user: small now, recurring with every rule change |
+| E. Decisions as main events | `ledger.*` rows in `events` | rejected: the arm cannot append main events inside `project` (nested commit), and main's catch-up would re-run the arm |
+
+The conversion (migration `0103_run_ledger_decided_records`) renames the command log to
+`run_ledger_commands_legacy`, folds each session's commands once with today's rules and commits the
+result as `{ correction: "conversion" }`, corrects the steers main joined, then drops the legacy
+table. The fold (`foldLegacyLog`) stays: a store that has not yet run 0103 converts through it.
+`commandFor` maps
+`input.cancelled` and `escalation.dismissed` to `dismiss_escalation` always; the confirm gate,
+not the outbox's `held` status, decides whether it applies. The amendment numbers the two new
+invariants LI9 and LI10; those ids were taken (11.2), so they are LI11 and LI12 here. It rewrites in
+place: 3.1's `evolve`, transactions and replay; 3.2's `record`, `decide`, `LedgerEvent` and lookup
+indexes; 3.12's tables, Load and LI4 paragraph, with the stored shape, commit, shape changes and
+corrections added; LI4; and section 2's per-session row, with rows added for the log and the
+records.
+
+<!-- src: DECIDED (all sections); bead conduit-test-4dgrf (diagnosis); store, decider and records at the conduit-test-pzg6w.3 build (run-ledger-store.ts, run-ledger-decider.ts, run-ledger-records.ts, migrations.ts 0103) -->
 
 ## Appendix B. Old-id mapping
 

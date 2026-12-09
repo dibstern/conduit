@@ -230,9 +230,9 @@ nothing re-runs today's rules over the log to "heal" it.
 One startup migration converts every session.
 
 1. Rename the old `run_ledger_entries` to `run_ledger_commands_legacy`. Nothing reads it except
-   steps 2 and 3. A follow-up drops it once the new log has run clean.
+   steps 2 and 3, and the migration drops it after them (conduit-test-pzg6w.7).
 2. **Genesis.** Fold each session's legacy commands with today's rules (the current `replay`, kept
-   inside the migration's module until the legacy table is dropped) and `commit` the records with
+   for as long as a store may not yet have run this migration) and `commit` the records with
    `cause: { correction: "conversion" }`. This is the state every session already shows after a
    restart, so conversion changes nothing a user sees.
 3. **Join correction.** For each session with a Run that is not Ended while main's
@@ -243,8 +243,8 @@ One startup migration converts every session.
    join (section 2), so this reads the one owner's answer. It finds no session IDs by hand. On the
    live store it should touch exactly the two sessions on the bead; the migration logs every
    session it corrects.
-4. The daemon-store import (`daemon-store-import.ts`) copies `run_ledger_commands_legacy` and
-   `run_ledger_records`, and an imported old-shape store runs this conversion.
+4. The daemon-store import (`daemon-store-import.ts`) migrates its source copy first, so an
+   imported old-shape store runs this conversion and arrives with `run_ledger_records` only.
 
 ## Dismiss reads the gate, not the outbox
 
@@ -276,7 +276,6 @@ which is fixed history.
 
 ## Out of scope (follow-up beads)
 
-- Drop `run_ledger_commands_legacy` and the legacy fold once the new log has run clean.
 - `ses_f99839f97cfb…`: Open, `anythingMayAct` true, no active Run. A separate anomaly.
 - The arm writes outbox status (`held`, `pending`, `cancelled` for `end_session`, arm 1222-1243),
   but 3.12 does not list it among the outbox's writers. Either list it or move the hold into the

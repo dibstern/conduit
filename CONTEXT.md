@@ -378,6 +378,18 @@ from its decisions.
 
 _Avoid_: runner state or outbox status as an independent authority on a Run.
 
+## Decided record
+
+A **Decided record** is one keyed piece of Run Ledger state as a decision left
+it: the session's scalars, one Run, one send, one Run Input, and so on. Each
+decision stores the records it changed, and loading a session reads its
+records back. Nothing re-runs the rules over stored history, so a rule change
+alters new decisions only, and a wrong stored decision is fixed by a correction
+that commits new records. (Run ledger CONTRACT.md 3.12 and A.22.)
+
+_Avoid_: command or fact entry for what the ledger stores, and replay or refold
+for loading it. The ledger decides each event once.
+
 ## History Graph
 
 The **History Graph** is a session's conversation as History Nodes joined by
