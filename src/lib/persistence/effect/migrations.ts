@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Migrator from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
-import { getProviderDriver } from "../../contracts/provider-instance.js";
 import {
 	ATTACHMENT_STORE_MIGRATION,
 	BACKFILL_COMPACTION_MESSAGES_MIGRATION,
@@ -2010,139 +2009,30 @@ export const effectMigrationEntries = {
 	"0101_page_previews": executeSqlStatements(
 		readMigrationSql(PAGE_PREVIEWS_MIGRATION),
 	),
-	// conduit-test-819ve.2: rows that finished before 0092 have no end. Each gets the end a
-	// replay writes (ADR-0004), folding its tool events as the message projector does: the
-	// provider's time, else the receive time, of the first completion that applied, or of the
-	// outcome that ended a background launch receipt. A receipt still open stays open. Rows
-	// with no events (imports, fork copies) take their last update. Off-head rows too. No Run end
-	// applies: 0092 left these rows' Run unknown, and a Run's end reaches only rows stamped with it.
-	"0102_tool_row_end_backfill": Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const backgroundOpen = (metadata: string) =>
-			`CASE WHEN json_valid(${metadata}) THEN COALESCE(json_extract(${metadata}, '$.backgrounded'), 0) = 1
-				AND json_extract(${metadata}, '$.outcome') IS NULL ELSE 0 END`;
-		const rows = yield* sql.unsafe<{
-			id: string;
-			updated_at: number;
-			background_open: number;
-			off_head: number;
-		}>(`
-			SELECT id, updated_at, ${backgroundOpen("metadata")} AS background_open, 0 AS off_head
-			FROM message_parts
-			WHERE type = 'tool' AND ended_at IS NULL AND status IN ('completed', 'error')
-			UNION ALL
-			SELECT row_key, json_extract(row_json, '$.updated_at'),
-				${backgroundOpen("json_extract(row_json, '$.metadata')")}, 1
-			FROM history_off_head
-			WHERE source_table = 'message_parts' AND json_valid(row_json)
-				AND json_extract(row_json, '$.type') = 'tool'
-				AND json_extract(row_json, '$.ended_at') IS NULL
-				AND json_extract(row_json, '$.status') IN ('completed', 'error')`);
-		if (rows.length > 0) {
-			const events = yield* sql<{
-				part: string;
-				type: string;
-				provider: string;
-				at: number;
-				received: number;
-				has_result: number;
-				backgrounded: number | null;
-				outcome: number | null;
-				resumed: number;
-			}>`
-				SELECT json_extract(e.data, '$.partId') AS part, e.type, e.provider,
-					COALESCE(json_extract(e.metadata, '$.providerCreatedAt'), e.created_at) AS at,
-					e.created_at AS received,
-					COALESCE(json_type(e.data, '$.result') <> 'null'
-						AND NOT (json_type(e.data, '$.result') = 'text'
-							AND json_extract(e.data, '$.result') = ''), 0) AS has_result,
-					-- A key the event's metadata names replaces the row's: a shallow merge.
-					CASE WHEN json_type(e.data, '$.metadata.backgrounded') IS NOT NULL
-						THEN json_extract(e.data, '$.metadata.backgrounded') IS 1 END AS backgrounded,
-					CASE WHEN json_type(e.data, '$.metadata.outcome') IS NOT NULL
-						THEN json_extract(e.data, '$.metadata.outcome') IS NOT NULL END AS outcome,
-					COALESCE(json_type(e.data, '$.metadata.subagentResumed') = 'true', 0) AS resumed
-				FROM events e
-				WHERE e.type IN ('tool.running', 'tool.completed')
-					AND json_extract(e.data, '$.partId') IN (SELECT value FROM json_each(${JSON.stringify(rows.map(({ id }) => id))}))
-				ORDER BY e.sequence`;
-			const folded = new Map<
-				string,
-				{
-					finished: boolean;
-					end: number | null;
-					backgrounded: boolean;
-					outcome: boolean;
-				}
-			>();
-			// An off-head row took no write after it moved; events after its last update missed it.
-			const offHeadUntil = new Map(
-				rows.flatMap((row) =>
-					row.off_head === 1 ? [[row.id, row.updated_at] as const] : [],
-				),
-			);
-			for (const event of events) {
-				if (event.received > (offHeadUntil.get(event.part) ?? Infinity))
-					continue;
-				const row = folded.get(event.part) ?? {
-					finished: false,
-					end: null,
-					backgrounded: false,
-					outcome: false,
-				};
-				folded.set(event.part, row);
-				const merge = () => {
-					if (event.backgrounded !== null)
-						row.backgrounded = event.backgrounded === 1;
-					if (event.outcome !== null) row.outcome = event.outcome === 1;
-				};
-				if (event.type === "tool.running") {
-					merge();
-					if (
-						event.resumed === 1 &&
-						getProviderDriver(event.provider)?.reusesSubagentCards === true
-					) {
-						row.finished = false;
-						row.end = null;
-					} else if (row.end === null && row.finished && row.outcome)
-						row.end = event.at;
-					continue;
-				}
-				// A resultless completion (the turn-end settle) only closes unfinished tools.
-				if (event.has_result === 0 && row.finished) continue;
-				merge();
-				row.finished = true;
-				// The first end stands (Tool Call End); a launch receipt is not an end.
-				if (!row.backgrounded || row.outcome) row.end ??= event.at;
-			}
-			const head: Record<string, number> = {};
-			const offHead: Record<string, number> = {};
-			let withoutEvents = 0;
-			for (const row of rows) {
-				const end = folded.get(row.id)?.end ?? null;
-				if (end === null && row.background_open === 1) continue;
-				if (end === null) withoutEvents++;
-				(row.off_head === 1 ? offHead : head)[row.id] = end ?? row.updated_at;
-			}
-			yield* sql`UPDATE message_parts SET ended_at = ends.value
-				FROM json_each(${JSON.stringify(head)}) AS ends
-				WHERE message_parts.id = ends.key AND message_parts.ended_at IS NULL`;
-			yield* sql`UPDATE history_off_head
-				SET row_json = json_set(row_json, '$.ended_at', ends.value)
-				FROM json_each(${JSON.stringify(offHead)}) AS ends
-				WHERE history_off_head.source_table = 'message_parts'
-					AND history_off_head.row_key = ends.key`;
-			yield* Effect.logInfo("Backfilled tool row ends").pipe(
-				Effect.annotateLogs({ rows: rows.length, withoutEvents }),
-			);
-		}
-		// The open-question lookup asks whether the call ended, not its status.
-		yield* executeSqlStatements(`
-			DROP INDEX IF EXISTS idx_message_parts_open_questions;
-			CREATE INDEX idx_message_parts_open_questions ON message_parts (message_id)
-				WHERE type = 'tool' AND tool_name = 'AskUserQuestion' AND ended_at IS NULL;
-		`);
-	}),
+	// conduit-test-819ve.2: rows that finished before 0092 have no end, so "has it ended?" would
+	// call them running. Each finished row ends at its last update, which keeps today's answer
+	// for every row; the exact end is lost. A background launch receipt still waiting on its
+	// outcome stays open. The rule is the row's stored status, not a re-run of the projector's.
+	"0102_tool_row_end_backfill": executeSqlStatements(`
+		UPDATE message_parts SET ended_at = updated_at
+		WHERE type = 'tool' AND ended_at IS NULL AND status IN ('completed', 'error')
+			AND NOT COALESCE(json_valid(metadata)
+				AND json_extract(metadata, '$.backgrounded') IS 1
+				AND json_extract(metadata, '$.outcome') IS NULL, 0);
+		UPDATE history_off_head
+		SET row_json = json_set(row_json, '$.ended_at', json_extract(row_json, '$.updated_at'))
+		WHERE source_table = 'message_parts' AND json_valid(row_json)
+			AND json_extract(row_json, '$.type') = 'tool'
+			AND json_extract(row_json, '$.ended_at') IS NULL
+			AND json_extract(row_json, '$.status') IN ('completed', 'error')
+			AND NOT COALESCE(json_valid(json_extract(row_json, '$.metadata'))
+				AND json_extract(json_extract(row_json, '$.metadata'), '$.backgrounded') IS 1
+				AND json_extract(json_extract(row_json, '$.metadata'), '$.outcome') IS NULL, 0);
+		-- The open-question lookup asks whether the call ended, not its status.
+		DROP INDEX IF EXISTS idx_message_parts_open_questions;
+		CREATE INDEX idx_message_parts_open_questions ON message_parts (message_id)
+			WHERE type = 'tool' AND tool_name = 'AskUserQuestion' AND ended_at IS NULL;
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

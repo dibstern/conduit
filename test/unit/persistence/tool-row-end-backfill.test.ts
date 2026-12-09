@@ -1,13 +1,11 @@
-// conduit-test-819ve.2: rows that finished before migration 0092 get the end a replay would
-// write, and readers that ask "has this tool call ended?" read ended_at. Failure ways are
+// conduit-test-819ve.2: rows that finished before migration 0092 get an end, so readers that ask
+// "has this tool call ended?" read ended_at and give each row today's answer. Failure ways are
 // numbered on the bead:
-// 1. the end is not the replayed one (first vs last completion, createdAt vs the provider's
-//    time, a resultless settle on a finished row taken as the end);
+// 1. a finished row is left open, or an end other than its last update is written;
 // 2/3. a background launch receipt still open is closed, or one whose outcome came on
 //    tool.running stays open;
-// 6. a resumed card keeps its pre-resume end;
-// 8/9. an import (no events) or an off-head row is missed, or an off-head row takes an event
-//    that landed after it moved;
+// 6. a resumed card that finished again is left open;
+// 8/9. an import (no events) or an off-head row is missed, or an open off-head receipt closed;
 // 5/10. a non-tool part is touched, or a rerun changes anything;
 // 11. the foreground walk counts a backgrounded subagent's open launch receipt.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -119,13 +117,6 @@ const project = (events: readonly CanonicalEvent[]) =>
 			yield* runner.projectEvent(yield* store.append(event));
 	});
 
-const replay = (events: readonly CanonicalEvent[]) =>
-	Effect.gen(function* () {
-		const store = yield* EventStoreEffectTag;
-		for (const event of events) yield* store.append(event);
-		yield* (yield* ProjectionRunnerEffectTag).recover();
-	});
-
 const parts = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	return yield* sql<{
@@ -180,45 +171,40 @@ const history = [
 
 describe("Tool row end backfill", () => {
 	it.effect(
-		"gives finished rows the end a replay writes, and reruns as a no-op (1, 2, 3, 6, 10)",
+		"ends each finished row at its last update, leaves open rows open, and reruns as a no-op (1, 2, 3, 6, 10)",
 		() =>
-			Effect.gen(function* () {
-				const replayed = yield* withStore(
-					Effect.gen(function* () {
-						yield* replay(history);
-						return yield* parts;
-					}),
-				);
-				// The fixture means what it says: the replayed ends this backfill must match.
-				expect(
-					Object.fromEntries(replayed.map((p) => [p.id, p.ended_at])),
-				).toEqual({
-					plain: 905,
-					settled: 1021,
-					repeated: 1031,
-					failed: 1041,
-					"bg-open": null,
-					"bg-done": 1068,
-					resumed: 1079,
-					open: null,
-				});
-				const migrated = yield* withStore(
-					Effect.gen(function* () {
-						yield* project(history);
-						yield* forgetEnds;
-						yield* backfill;
-						const once = yield* parts;
-						yield* backfill;
-						expect(yield* parts).toEqual(once);
-						return once;
-					}),
-				);
-				expect(migrated).toEqual(replayed);
-			}),
+			withStore(
+				Effect.gen(function* () {
+					yield* project(history);
+					const sql = yield* SqlClient.SqlClient;
+					const before = yield* sql<{ id: string; updated_at: number }>`
+						SELECT id, updated_at FROM message_parts ORDER BY id`;
+					yield* forgetEnds;
+					yield* backfill;
+					const once = yield* parts;
+					yield* backfill;
+					expect(yield* parts).toEqual(once);
+					const lastUpdate = Object.fromEntries(
+						before.map((p) => [p.id, p.updated_at]),
+					);
+					expect(
+						Object.fromEntries(once.map((p) => [p.id, p.ended_at])),
+					).toEqual({
+						plain: lastUpdate["plain"],
+						settled: lastUpdate["settled"],
+						repeated: lastUpdate["repeated"],
+						failed: lastUpdate["failed"],
+						"bg-open": null,
+						"bg-done": lastUpdate["bg-done"],
+						resumed: lastUpdate["resumed"],
+						open: null,
+					});
+				}),
+			),
 	);
 
 	it.effect(
-		"falls back to the last update for rows with no events, off head too, and leaves other parts (5, 8, 9)",
+		"ends rows with no events and off-head rows the same way, and leaves other parts (5, 8, 9)",
 		() =>
 			withStore(
 				Effect.gen(function* () {
@@ -280,7 +266,7 @@ describe("Tool row end backfill", () => {
 						FROM history_off_head
 						WHERE source_table = 'message_parts' ORDER BY row_key`;
 					expect(kept).toEqual([
-						{ row_key: "off-head", ended_at: 990 },
+						{ row_key: "off-head", ended_at: 1031 },
 						{ row_key: "off-head-bg", ended_at: null },
 					]);
 				}),
