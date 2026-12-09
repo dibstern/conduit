@@ -4,9 +4,13 @@ import { Effect, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/providers/provider-runtime-event.js";
+import type { ToolMessage } from "../../../../src/lib/frontend/types.js";
 import { historyToChatMessages } from "../../../../src/lib/frontend/utils/history-logic.js";
 import { createToolMessage } from "../../../../src/lib/frontend/utils/tool-message-factory.js";
-import { launchRow } from "../../../../src/lib/frontend/utils/turns.js";
+import {
+	elapsed,
+	turnTasks,
+} from "../../../../src/lib/frontend/utils/turn-tasks.js";
 import { createTestLogger } from "../../../../src/lib/logger.js";
 import { messageRowsToHistory } from "../../../../src/lib/persistence/session-history-adapter.js";
 import {
@@ -40,6 +44,34 @@ function dataOf(
 	event: ProviderRuntimeEvent | undefined,
 ): Record<string, unknown> {
 	return event?.data as unknown as Record<string, unknown>;
+}
+
+/** How a live turn's card reads the step's task, with its time at `now`. */
+function launchedTask(
+	part: ToolMessage,
+	liveIds: readonly string[],
+	now: number,
+) {
+	const task = turnTasks(
+		{
+			id: "turn",
+			preface: [],
+			segments: [{ activity: [part], reply: [] }],
+			notices: [],
+			live: true,
+		},
+		{
+			live: liveIds.map((id) => ({
+				id,
+				type: "local_agent",
+				description: id,
+				firstSeenAt: 0,
+			})),
+			settling: new Set(),
+			stale: [],
+		},
+	).byId.get(String(part.metadata?.["providerTaskId"]));
+	return task && { ...task, time: elapsed(task, now) };
 }
 
 function makeStubSink(): EventSink & { events: ProviderRuntimeEvent[] } {
@@ -2275,7 +2307,7 @@ describe("ClaudeEventTranslator", () => {
 		}
 		expect(starts).toEqual([1000, 1000, 1000]);
 		expect(
-			launchRow(
+			launchedTask(
 				createToolMessage({
 					uuid: "nested-tool",
 					id: "nested-tool",
@@ -2462,7 +2494,7 @@ describe("ClaudeEventTranslator", () => {
 					}
 					seen = sink.events.length;
 					expect(
-						launchRow(
+						launchedTask(
 							createToolMessage({
 								uuid: "nested-tool",
 								id: "nested-tool",
@@ -2470,7 +2502,7 @@ describe("ClaudeEventTranslator", () => {
 								status: "running",
 								metadata,
 							}),
-							[{ id: "nested-task" }],
+							["nested-task"],
 							now,
 						)?.time,
 					).toBe(time);
@@ -2528,7 +2560,7 @@ describe("ClaudeEventTranslator", () => {
 			}
 			seen = sink.events.length;
 			expect(
-				launchRow(
+				launchedTask(
 					createToolMessage({
 						uuid: "progress-tool",
 						id: "progress-tool",
@@ -2537,7 +2569,7 @@ describe("ClaudeEventTranslator", () => {
 						input: { tool: "Task", description: "Audit", prompt: "Go" },
 						metadata,
 					}),
-					[{ id: "progress-task" }],
+					["progress-task"],
 					1000,
 				)?.step,
 			).toBe(step);
@@ -2626,7 +2658,7 @@ describe("ClaudeEventTranslator", () => {
 					}
 					seen = sink.events.length;
 					expect(
-						launchRow(
+						launchedTask(
 							createToolMessage({
 								uuid: "paused-tool",
 								id: "paused-tool",
@@ -2634,7 +2666,7 @@ describe("ClaudeEventTranslator", () => {
 								status: "running",
 								metadata,
 							}),
-							[{ id: "paused-task" }],
+							["paused-task"],
 							now,
 						)?.time,
 					).toBe(time);
@@ -2681,7 +2713,7 @@ describe("ClaudeEventTranslator", () => {
 				Object.assign(metadata, dataOf(event)["metadata"]);
 		}
 		expect(
-			launchRow(
+			launchedTask(
 				createToolMessage({
 					uuid: "paused-tool",
 					id: "paused-tool",
@@ -2689,7 +2721,7 @@ describe("ClaudeEventTranslator", () => {
 					status: "running",
 					metadata,
 				}),
-				[{ id: "paused-task" }],
+				["paused-task"],
 				50_000,
 			)?.time,
 		).toBe(8_000);
@@ -2738,7 +2770,7 @@ describe("ClaudeEventTranslator", () => {
 				Object.assign(metadata, dataOf(event)["metadata"]);
 		}
 		expect(
-			launchRow(
+			launchedTask(
 				createToolMessage({
 					uuid: "paused-tool",
 					id: "paused-tool",
@@ -2746,7 +2778,7 @@ describe("ClaudeEventTranslator", () => {
 					status: "running",
 					metadata,
 				}),
-				[{ id: "paused-task" }],
+				["paused-task"],
 				30_000,
 			),
 		).toMatchObject({

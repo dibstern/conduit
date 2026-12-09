@@ -10,10 +10,6 @@
 		firstLine,
 		isHandBack,
 		fmtDuration,
-		launchMeta,
-		launchRow,
-		launchStatus,
-		launchUsage,
 		plural,
 		thinkingVerb,
 		toolCommand,
@@ -27,7 +23,7 @@
 	import { clock } from "../../stores/clock.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { openTask } from "../session/background-tasks.svelte.js";
-	import type { BackgroundTask } from "../../../shared-types.js";
+	import { elapsed, launchMeta, launchStatus, launchUsage, type TurnTasks } from "../../utils/turn-tasks.js";
 	import { partStyle, segmentAppearance } from "./activity-style.js";
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import SkillDoc from "./SkillDoc.svelte";
@@ -42,15 +38,13 @@
 
 	let {
 		part,
-		liveTasks,
-		taskListedAt,
+		tasks = { running: new Set(), groups: [], finished: [], byId: new Map() },
 		duration,
 		messageNumber,
 		messageCategory,
 		onmessage,
 		onhandback,
 		live = false,
-		runningTasks = new Set<string>(),
 		sessionId,
 		turnLive = false,
 		onturndiff,
@@ -59,15 +53,13 @@
 	}: {
 		part: ActivityPart;
 		onhandback?: (() => void) | undefined;
-		liveTasks: readonly BackgroundTask[];
-		taskListedAt: ReadonlyMap<string, number>;
+		/** The turn's tasks, read once by the turn card so every row shares one snapshot. */
+		tasks?: TurnTasks;
 		duration?: number | undefined;
 		messageNumber?: number | undefined;
 		messageCategory?: { glyph: string; colour: string | undefined } | undefined;
 		onmessage?: (() => void) | undefined;
 		live?: boolean;
-		/** Shared with the strip so status overrides use the same snapshot. */
-		runningTasks?: ReadonlySet<string>;
 		/** Lets a file-writing step open its own diff. */
 		sessionId?: string | undefined;
 		/** The step's turn is still running, so its run capture has not settled. */
@@ -83,24 +75,24 @@
 	let diffOpen = $state(false);
 
 	const style = $derived(partStyle(part));
-	const iconTone = $derived(segmentAppearance(part, runningTasks, live).tone);
+	const iconTone = $derived(segmentAppearance(part, tasks.running, live).tone);
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
 	const meta = $derived(duration === undefined ? "" : fmtDuration(duration));
 	const chips = $derived(preview ? previewChips(preview) : []);
 	// A step that launched a background task tracks that task. Foreground tasks
 	// stay ordinary steps.
-	const taskId = $derived(part.type === "tool" ? part.metadata?.["providerTaskId"] : undefined);
 	const launch = $derived.by(() => {
-		if (part.type !== "tool" || typeof taskId !== "string") return undefined;
-		const row = launchRow(part, liveTasks, clock.now, taskListedAt.get(taskId));
-		return row?.state.kind === "foreground" ? undefined : row;
+		if (part.type !== "tool" || part.metadata?.["backgrounded"] !== true) return undefined;
+		const taskId = part.metadata["providerTaskId"];
+		return typeof taskId === "string" ? tasks.byId.get(taskId) : undefined;
 	});
+	const launchTime = $derived(launch && elapsed(launch, clock.now));
 	const launchTone = $derived(
 		launch?.state.kind === "running"
 			? "text-success"
 			: launch?.state.kind === "finished"
 				? { completed: "text-success", failed: "text-error", stopped: "text-warning" }[launch.state.outcome]
-				: "text-text-dimmer",
+				: "text-text-dimmer", // gone, or unknown while the server re-checks
 	);
 	const childSession = $derived(
 		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
@@ -108,10 +100,8 @@
 
 	function openChildSession(description: string) {
 		if (!childSession) return;
-		if (!launch || typeof taskId !== "string") return selection.open(childSession);
-		// Transcript step uuids read "<message id>/<part id>".
-		const [messageId = part.uuid, partId] = part.uuid.split(/\/(.*)/s);
-		openTask({ id: taskId, sessionId: childSession, description }, { messageId, partId });
+		if (!launch) return selection.open(childSession);
+		openTask({ id: launch.id, sessionId: childSession, description }, launch.stepRef);
 	}
 
 	/** An html_render row links to its page's card in the same turn. */
@@ -169,8 +159,8 @@
 							`${verb} ${subject}`,
 							launchStatus(launch.state),
 							launch.step,
-							launch.time === undefined ? undefined : fmtDuration(launch.time),
-							launch.nested > 0 ? `${plural(launch.nested, "nested task")} running` : undefined,
+							launchTime === undefined ? undefined : fmtDuration(launchTime),
+							launch.nested.length > 0 ? `${plural(launch.nested.length, "nested task")} running` : undefined,
 						]
 							.filter(Boolean)
 							.join(", ")
@@ -213,10 +203,10 @@
 					{#if launch.step}
 						<span class="launch-step flex-1 min-w-0 truncate text-text-dimmer">· {launch.step}</span>
 					{/if}
-					{#if launch.nested > 0}
-						<Badge variant="tag" size="sm" class="launch-nested shrink-0 font-mono">+{plural(launch.nested, "task")}</Badge>
+					{#if launch.nested.length > 0}
+						<Badge variant="tag" size="sm" class="launch-nested shrink-0 font-mono">+{plural(launch.nested.length, "task")}</Badge>
 					{/if}
-					{@const lead = launchMeta(launch)}
+					{@const lead = launchMeta(launch, clock.now)}
 					{@const usage = launchUsage(launch)}
 					<!-- Status and time stay whole; a narrow row drops the usage. -->
 					<span class="launch-meta ml-auto shrink-0 whitespace-nowrap font-mono text-mono-time"><span class="{launchTone} {launchTone === 'text-text-dimmer' ? 'activity-time' : ''}">{lead}</span>{#if usage}<span class="text-text-dimmer @max-[480px]:hidden">{lead ? " · " : ""}{usage}</span>{/if}</span>

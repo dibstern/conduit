@@ -180,6 +180,8 @@ const BROWSER_METADATA_KEYS = new Set([
 	"subagentResult",
 	"sessionId",
 	"providerTaskId",
+	// The SDK task_type (e.g. local_bash), under its historical key.
+	"subagentType",
 	"backgrounded",
 	"outcome",
 	"currentStep",

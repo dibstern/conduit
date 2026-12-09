@@ -14,6 +14,7 @@ vi.mock("../../../src/lib/frontend/stores/selection.svelte.js", () => ({
 
 import ActivityRow from "../../../src/lib/frontend/components/chat/ActivityRow.svelte";
 import ToolGenericCard from "../../../src/lib/frontend/components/chat/ToolGenericCard.svelte";
+import { turnTasks } from "../../../src/lib/frontend/utils/turn-tasks.js";
 
 const agent: ToolMessage = {
 	type: "tool",
@@ -34,11 +35,21 @@ const agent: ToolMessage = {
 		childSessionId: "child",
 	},
 };
-const props = {
-	part: agent,
-	liveTasks: [],
-	taskListedAt: new Map<string, number>(),
-};
+/** The row's props, with the tasks its turn card would read from its turn. */
+const rowProps = (part: ToolMessage) => ({
+	part,
+	tasks: turnTasks(
+		{
+			id: "turn",
+			preface: [],
+			segments: [{ activity: [part], reply: [] }],
+			notices: [],
+			live: false,
+		},
+		{ live: [], settling: new Set(), stale: [] },
+	),
+});
+const props = rowProps(agent);
 
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
@@ -83,15 +94,12 @@ describe("ActivityRow task actions", () => {
 
 	it("keeps a background shell inert with no drill-in arrow", async () => {
 		const { container } = render(ActivityRow, {
-			props: {
-				...props,
-				part: {
-					...agent,
-					name: "Bash",
-					input: { tool: "Bash", command: "pnpm dev" },
-					metadata: { providerTaskId: "shell", backgrounded: true },
-				},
-			},
+			props: rowProps({
+				...agent,
+				name: "Bash",
+				input: { tool: "Bash", command: "pnpm dev" },
+				metadata: { providerTaskId: "shell", backgrounded: true },
+			}),
 		});
 		expect(
 			(container.querySelector("button") as HTMLButtonElement).disabled,
@@ -107,13 +115,10 @@ describe("ActivityRow task actions", () => {
 
 	it("waits for an agent's Child Session and opens it when its id arrives", async () => {
 		const view = render(ActivityRow, {
-			props: {
-				...props,
-				part: {
-					...agent,
-					metadata: { providerTaskId: "agent", backgrounded: true },
-				},
-			},
+			props: rowProps({
+				...agent,
+				metadata: { providerTaskId: "agent", backgrounded: true },
+			}),
 		});
 		expect(
 			(view.container.querySelector("button") as HTMLButtonElement).disabled,
@@ -167,7 +172,7 @@ const liveTool: ToolMessage = {
 describe("tool live output", () => {
 	it("expands provider-neutral live output in an activity row and replaces it with the final result", async () => {
 		const view = render(ActivityRow, {
-			props: { part: liveTool, liveTasks: [], taskListedAt: new Map() },
+			props: { part: liveTool },
 		});
 		await fireEvent.click(
 			view.container.querySelector("button") as HTMLButtonElement,

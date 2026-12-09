@@ -3,7 +3,10 @@ import { Effect } from "effect";
 import { Statement } from "effect/sql";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createToolMessage } from "../../../../src/lib/frontend/utils/tool-message-factory.js";
-import { launchRow } from "../../../../src/lib/frontend/utils/turns.js";
+import {
+	elapsed,
+	turnTasks,
+} from "../../../../src/lib/frontend/utils/turn-tasks.js";
 import {
 	createAllEffectProjectors,
 	type EffectProjector,
@@ -1553,24 +1556,30 @@ describe("MessageProjector", () => {
 				string,
 				unknown
 			>;
-			const row = launchRow(
-				createToolMessage({
-					uuid: "tool1",
-					id: "tool1",
-					name: "Task",
-					status: "completed",
-					input: { tool: "Task", description: "Audit", prompt: "Go" },
-					metadata,
-				}),
-				[],
-				20_000,
-			);
-			expect(row).toMatchObject({
+			const tool = createToolMessage({
+				uuid: "tool1",
+				id: "tool1",
+				name: "Task",
+				status: "completed",
+				input: { tool: "Task", description: "Audit", prompt: "Go" },
+				metadata,
+			});
+			const task = turnTasks(
+				{
+					id: "turn",
+					preface: [],
+					segments: [{ activity: [tool], reply: [] }],
+					notices: [],
+					live: false,
+				},
+				{ live: [], settling: new Set(), stale: [] },
+			).byId.get(String(metadata["providerTaskId"]));
+			expect(task).toMatchObject({
 				state: { kind: "finished", outcome: "completed" },
-				time: 9000,
 				tokens: 1000,
 				toolCalls: 10,
 			});
+			expect(task && elapsed(task, 20_000)).toBe(9000);
 		});
 
 		it("preserves malformed tool metadata", async () => {

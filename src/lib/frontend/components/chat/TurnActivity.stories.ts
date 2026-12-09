@@ -805,26 +805,25 @@ export const RunningTasks: Story = {
 		turn: runningTasks,
 		segment: runningTasks.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
-		taskNow: 15_000,
-		taskListedAt: new Map([
-			["story-agent", 10_000],
-			["story-shell", 10_000],
-		]),
-		liveTasks: [
-			{
-				id: "story-agent",
-				type: "local_agent",
-				description: "Review the changes",
-				firstSeenAt: 10_000,
-			},
-			{
-				id: "story-shell",
-				type: "local_bash",
-				description: "Run the checks",
-				parentTaskId: "story-agent",
-				firstSeenAt: 10_000,
-			},
-		],
+		tasks: {
+			live: [
+				{
+					id: "story-agent",
+					type: "local_agent",
+					description: "Review the changes",
+					firstSeenAt: 10_000,
+				},
+				{
+					id: "story-shell",
+					type: "local_bash",
+					description: "Run the checks",
+					parentTaskId: "story-agent",
+					firstSeenAt: 10_000,
+				},
+			],
+			settling: new Set(),
+			stale: [],
+		},
 	},
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);

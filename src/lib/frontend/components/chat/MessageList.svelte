@@ -19,8 +19,7 @@
 		isProcessing,
 		insertInputDraft,
 	} from "../../stores/chat.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
-	import { findSession, rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
+	import { findSession, rootTasks, sessionState } from "../../stores/session.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
@@ -39,9 +38,7 @@
 	import {
 		economics,
 		forkMessageIdAtReply,
-		LAUNCH_SETTLE_MS,
 		lastResult,
-		liveLaunchedTasks,
 		segmentPageIds,
 		segmentTurns,
 		turnLog,
@@ -56,7 +53,6 @@
 	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
 	import TurnOpening from "./TurnOpening.svelte";
 	import { insertComposerReference } from "../input/composer-reference.svelte.js";
-	import RunningPill from "./RunningPill.svelte";
 	import TurnEconomics from "./TurnEconomics.svelte";
 	import SystemMessage from "./SystemMessage.svelte";
 	import PermissionCard from "../permissions/PermissionCard.svelte";
@@ -90,47 +86,8 @@
 		primary ? isProcessing() : isLlmActive(getSessionPhase(viewedSessionId ?? ""), chat.loadLifecycle),
 	);
 	let sentinelEl: HTMLElement | undefined = $state();
-	// Rows, pills and strips share when this view last observed each live task.
-	const taskListedAt = new Map<string, number>();
-	let taskSessionId: string | null | undefined;
-	let previousTaskIds: readonly string[] = [];
-	let taskNow = $state(Date.now());
-	const liveTasks = $derived.by(() => {
-		const id = viewedSessionId;
-		if (id !== taskSessionId) {
-			taskListedAt.clear();
-			previousTaskIds = [];
-			taskSessionId = id;
-		}
-		const tasks = rootBackgroundTasks(id ?? "");
-		const now = Date.now();
-		const ids = new Set(tasks.map((task) => task.id));
-		// The outcome can trail removal from the live list. Start its grace here,
-		// rather than making every finished turn subscribe to the ticking clock.
-		for (const id of previousTaskIds) {
-			if (!ids.has(id)) taskListedAt.set(id, now);
-		}
-		for (const task of tasks) taskListedAt.set(task.id, now);
-		previousTaskIds = [...ids];
-		return tasks;
-	});
-	$effect(() => {
-		const tasks = liveTasks;
-		const ids = new Set(tasks.map((task) => task.id));
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const refresh = () => {
-			const now = Date.now();
-			taskNow = now;
-			let next = Number.POSITIVE_INFINITY;
-			for (const [id, at] of taskListedAt) {
-				const until = at + LAUNCH_SETTLE_MS;
-				if (!ids.has(id) && until > now) next = Math.min(next, until);
-			}
-			if (Number.isFinite(next)) timer = setTimeout(refresh, next - now);
-		};
-		refresh();
-		return () => clearTimeout(timer);
-	});
+	// The settle window lives in the session store, so every view of a session agrees.
+	const tasks = $derived(rootTasks(viewedSessionId ?? ""));
 
 	const scrollCtrl = createScrollController(
 		() => chat.loadLifecycle,
@@ -653,7 +610,7 @@
 				get status() { return messageSurfacing.status; },
 				get categorySet() { return messageSurfacing.categorySet; },
 			})}
-			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} {liveTasks} {taskListedAt} {taskNow} sessionId={viewedSessionId ?? undefined} {providerId}
+			<TurnActivity {panel} {view} scrollRoot={messagesEl} runLabel={turn.id === latestTurnId ? headLabel : undefined} latestTurn={turn.id === latestTurnId} newestSettledTurn={turn.id === newestEndedTurnId} {turn} {segment} final={true} entries={log.entries} renderResume={resumeDivider} {tasks} sessionId={viewedSessionId ?? undefined} {providerId}
 				onreposition={scrollCtrl.reposition}
 				onReplyToAsk={(reference, text) => { if (viewedSessionId) insertComposerReference(reference, viewedSessionId); if (text) insertInputDraft(text); }}
 				forkMessageId={reply ? forkMessageIdAtReply(turn, reply) : undefined}
@@ -698,7 +655,6 @@
 				     the token counts in the same order rather than overflowing. -->
 				<div class="max-w-[820px] mx-auto px-[14px] md:px-[32px]">
 					<div class="result-bar @container md:ml-[42px] -mt-[18px] mb-[26px]">
-						<RunningPill count={liveLaunchedTasks(turn, liveTasks, liveTasks.length > 0 && turn.live ? clock.now : taskNow, taskListedAt).size} />
 						<TurnEconomics economics={bill} showDuration />
 					</div>
 				</div>

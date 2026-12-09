@@ -1,5 +1,5 @@
-<!-- "3 running" beside a turn's bill: the tasks it launched that are still live, -->
-<!-- nested tasks included (liveLaunchedTasks). Absent once they all finish.      -->
+<!-- "3 running" beside a turn's bill: the tasks it launched that still run,      -->
+<!-- nested tasks included (turnTasks().running). Absent once they all finish. -->
 <!-- .turn-running is an E2E hook; it stays outside .turn-meta, which is the bill. -->
 <script lang="ts">
 	import ConduitMark from "../ui/ConduitMark.svelte";
