@@ -221,18 +221,19 @@ function taskPauseClock(
 	if (!ended && patch.status !== "running") return { pausedAt, pausedMs };
 	return {
 		pausedAt: null,
-		pausedMs: pausedMs + resumedPauseMs(patch, now, pausedAt),
+		pausedMs: pausedMsAfterResume(patch, now, pausedAt, pausedMs),
 	};
 }
 
-/** The pause that just ended, unless the SDK's own total already counts it. */
-function resumedPauseMs(
+/** Adds the pause that just ended, unless the SDK's own total already counts it. */
+function pausedMsAfterResume(
 	patch: TaskPatch,
 	now: number,
 	pausedAt: number | null,
+	pausedMs: number,
 ): number {
-	if (patch.total_paused_ms !== undefined || pausedAt === null) return 0;
-	return Math.max(0, (patch.end_time ?? now) - pausedAt);
+	if (patch.total_paused_ms !== undefined || pausedAt === null) return pausedMs;
+	return pausedMs + Math.max(0, (patch.end_time ?? now) - pausedAt);
 }
 
 export function claudeToolProgressMetadata(

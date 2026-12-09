@@ -897,6 +897,12 @@ describe("Claude task metadata", () => {
 			{ pausedAt: null, pausedMs: 42 },
 		],
 		[
+			"a resume whose SDK total is not a number, passed through as is",
+			{ status: "running", total_paused_ms: "42" },
+			{ pausedAt: 100, pausedMs: 5 },
+			{ pausedAt: null, pausedMs: "42" },
+		],
+		[
 			"a status that neither pauses nor resumes",
 			{ status: "pending" },
 			{ pausedAt: 100, pausedMs: 5 },
