@@ -12,7 +12,7 @@ import { mockDaemonWebSocket } from "../helpers/ws-mock.js";
 // Failure cases, written before implementation: a lower default replaces a
 // higher one; invalid files hide their warning; worktree defaults bypass Git or
 // provider capabilities; a delayed default replaces an explicit Local choice;
-// switching projects accepts the old response; provider changes do not resolve;
+// moving a draft to another project accepts the old response; provider changes do not resolve;
 // a global edit changes the open draft or misses the next one; project saves
 // omit the explicit override or clear, including Add and mode-only edits.
 // A first send must wait for an unresolved default unless the user chose a mode.
@@ -530,7 +530,7 @@ for (const viewport of [
 			await expect(page.getByTestId("draft-base-branch-chip")).toHaveCount(0);
 		});
 
-		test("a project switch re-resolves and ignores the previous project's late result", async ({
+		test("moving the draft to another project re-resolves and ignores the previous project's late result", async ({
 			page,
 			harness,
 		}) => {

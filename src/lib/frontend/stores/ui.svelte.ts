@@ -366,14 +366,3 @@ export function closeMediaViewer(): void {
 export function setClientCount(count: number): void {
 	uiState.clientCount = count;
 }
-
-/** Reset transient per-session UI state (for project switch). */
-export function resetProjectUI(): void {
-	uiState.planMode = false;
-	uiState.planContent = null;
-	uiState.planApproval = null;
-	closeMediaViewer();
-	uiState.openPanels = new Set();
-	uiState.banners = [];
-	uiState.opencodeConnections = {};
-}

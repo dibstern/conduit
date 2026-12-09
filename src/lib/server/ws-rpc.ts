@@ -382,12 +382,11 @@ export const makeRoutedWsRpcServerLayer = <
 >(
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: D,
-	defaultProjectSlug?: string,
 ) =>
 	Layer.unwrap(
 		Effect.gen(function* () {
 			const directory = yield* SessionDirectory;
-			const projectSlugFor = (payload: object, fallback?: string) =>
+			const projectSlugFor = (payload: object) =>
 				Effect.gen(function* () {
 					const key = "key" in payload ? payload.key : undefined;
 					const sessionId =
@@ -418,7 +417,7 @@ export const makeRoutedWsRpcServerLayer = <
 					const slug =
 						"projectSlug" in payload && typeof payload.projectSlug === "string"
 							? payload.projectSlug
-							: fallback;
+							: undefined;
 					if (slug === undefined)
 						return yield* new WsRpcError({
 							message: "projectSlug is required",
@@ -428,11 +427,10 @@ export const makeRoutedWsRpcServerLayer = <
 			const routeHandler =
 				<P extends object, A, E, R>(
 					handler: (payload: P) => Effect.Effect<A, E, R>,
-					fallbackProjectSlug?: string,
 				) =>
 				(payload: P) =>
 					Effect.gen(function* () {
-						const slug = yield* projectSlugFor(payload, fallbackProjectSlug);
+						const slug = yield* projectSlugFor(payload);
 						const context = yield* resolveContext(slug);
 						// A fork into another project needs that project open.
 						if (
@@ -496,10 +494,7 @@ export const makeRoutedWsRpcServerLayer = <
 										Object.hasOwn(daemonUnaryHandlers, name)) ||
 									Object.hasOwn(daemonOnlyHandlers, name)
 								? handler
-								: routeHandler<never, unknown, unknown, unknown>(
-										handler,
-										name === "CreateSession" ? undefined : defaultProjectSlug,
-									),
+								: routeHandler<never, unknown, unknown, unknown>(handler),
 					],
 				),
 			) as {
@@ -534,15 +529,11 @@ export const makeRoutedWsRpcServerLayer = <
 				method: keyof typeof subscriptionAudiences,
 				payload: never,
 				make: () => Stream.Stream<A, E, R>,
-				fallbackProjectSlug?: string,
 			) =>
 				Rpc.fork(
 					Stream.unwrap(
 						Effect.gen(function* () {
-							const projectSlug = yield* projectSlugFor(
-								payload,
-								fallbackProjectSlug,
-							);
+							const projectSlug = yield* projectSlugFor(payload);
 							const context = yield* resolveContext(projectSlug);
 							const producerProject = Context.get(context, ConfigTag).slug;
 							const delivery = yield* currentEventDelivery;
@@ -638,13 +629,6 @@ export const makeRoutedWsRpcServerLayer = <
 									name as keyof typeof subscriptionAudiences,
 									request,
 									() => handler(request),
-									name === "SubscribeShell" ||
-										name === "SubscribeInputDraft" ||
-										name === "SubscribeDrafts" ||
-										name === "SubscribeApprovals" ||
-										name === "SubscribeAlerts"
-										? defaultProjectSlug
-										: undefined,
 								);
 							},
 						];

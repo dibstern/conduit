@@ -982,7 +982,7 @@ export async function reloadProviderSession(sessionId: string): Promise<void> {
 	await refreshCatalogs();
 }
 
-/** Clear all session state (for project switch). */
+/** Clear all session state (test and story reset). */
 export function clearSessionState(): void {
 	const held = [...serverSessions.keys()];
 	resetSessionSubscription();

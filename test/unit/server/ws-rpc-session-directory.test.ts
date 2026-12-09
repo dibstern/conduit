@@ -24,10 +24,10 @@ import {
 	mockSessionManagers,
 } from "../../helpers/mock-factories.js";
 
-// Failure modes: payload/default project overrides ownership; missing ids touch
-// a relay; subscriptions route differently from unary session operations.
+// Failure modes: a payload project overrides ownership; missing ids open a
+// project; subscriptions route differently from unary session operations.
 it.effect(
-	"unary and streaming session RPCs route by the directory and unknown ids fail before relay startup",
+	"unary and streaming session RPCs route by the directory and unknown ids fail before opening a project",
 	() =>
 		Effect.gen(function* () {
 			const bus = makeSessionEventBusLive();
@@ -72,7 +72,7 @@ it.effect(
 			);
 			const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 				Effect.provide(
-					makeRoutedWsRpcServerLayer(resolve, undefined, "a").pipe(
+					makeRoutedWsRpcServerLayer(resolve).pipe(
 						Layer.provide(Layer.succeed(SessionDirectory)(directory)),
 					),
 					{ local: true },

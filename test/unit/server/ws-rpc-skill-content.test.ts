@@ -523,7 +523,7 @@ describe("WsRpcServerLayer GetSkillContent", () => {
 				);
 				const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 					Effect.provide(
-						makeRoutedWsRpcServerLayer(resolve, undefined, "project-a").pipe(
+						makeRoutedWsRpcServerLayer(resolve).pipe(
 							Layer.provide(directoryLayer),
 						),
 						{ local: true },

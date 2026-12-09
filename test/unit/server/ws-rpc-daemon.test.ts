@@ -24,38 +24,33 @@ afterEach(() => {
 });
 
 describe("daemon RPC handlers", () => {
-	it.effect(
-		"rejects session creation without a project even with a daemon default",
-		() =>
-			Effect.gen(function* () {
-				const handlers = yield* DaemonWsRpcHandlersTag;
-				const resolve = vi.fn(() =>
-					Effect.fail(
-						new WsRpcError({ message: "unexpected relay resolution" }),
-					),
-				);
-				const createSession = yield* WsRpcGroup.accessHandler(
-					"CreateSession",
-				).pipe(
-					Effect.provide(
-						makeRoutedWsRpcServerLayer(resolve, handlers, "conduit"),
-						{ local: true },
-					),
-				);
-				const malformed = {
-					_tag: "CreateSession" as const,
-					originId: "daemon-client",
-				};
-				const result = yield* Effect.result(
-					// @ts-expect-error CreateSession requires an explicit projectSlug.
-					createSession(malformed, Headers.empty),
-				);
-				expect(result).toMatchObject({
-					_tag: "Failure",
-					failure: { message: "projectSlug is required" },
-				});
-				expect(resolve).not.toHaveBeenCalled();
-			}).pipe(Effect.provide(makeDaemonRpcTestLayer(), { local: true })),
+	it.effect("rejects session creation without a project", () =>
+		Effect.gen(function* () {
+			const handlers = yield* DaemonWsRpcHandlersTag;
+			const resolve = vi.fn(() =>
+				Effect.fail(new WsRpcError({ message: "unexpected relay resolution" })),
+			);
+			const createSession = yield* WsRpcGroup.accessHandler(
+				"CreateSession",
+			).pipe(
+				Effect.provide(makeRoutedWsRpcServerLayer(resolve, handlers), {
+					local: true,
+				}),
+			);
+			const malformed = {
+				_tag: "CreateSession" as const,
+				originId: "daemon-client",
+			};
+			const result = yield* Effect.result(
+				// @ts-expect-error CreateSession requires an explicit projectSlug.
+				createSession(malformed, Headers.empty),
+			);
+			expect(result).toMatchObject({
+				_tag: "Failure",
+				failure: { message: "projectSlug is required" },
+			});
+			expect(resolve).not.toHaveBeenCalled();
+		}).pipe(Effect.provide(makeDaemonRpcTestLayer(), { local: true })),
 	);
 
 	it.effect(

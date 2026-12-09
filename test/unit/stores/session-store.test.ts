@@ -262,7 +262,7 @@ it("a family-only child and a Side Thread's subagent name the root's family", ()
 	expect(sessionState.currentParentId).toBe("root");
 });
 
-it("a project switch forgets the family, and the next project's family applies", () => {
+it("clearing session state forgets the family, and a lower-sequence snapshot then applies", () => {
 	applyFamilyChange({
 		_tag: "snapshot",
 		sequence: 10,

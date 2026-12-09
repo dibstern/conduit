@@ -4,20 +4,11 @@ import { RpcTest } from "effect/rpc";
 import { expect, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { WsRpcError, WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
-import {
-	makeSessionActivity,
-	SessionActivityTag,
-} from "../../../src/lib/domain/daemon/Services/session-activity.js";
+import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import {
 	SessionDirectory,
 	SessionDirectoryReadError,
 } from "../../../src/lib/domain/daemon/Services/session-directory.js";
-import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { makeSessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
-import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
-import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
-import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
 	makeRoutedWsRpcServerLayer,
 	RpcSubscriptionScopeLive,
@@ -84,151 +75,35 @@ describe("routed RPC server", () => {
 				expect(activity.hasViewers("session-a")).toBe(false);
 			}),
 	);
-	it.effect(
-		"rejects session creation without a project even with a relay default",
-		() =>
-			Effect.gen(function* () {
-				const resolve = vi.fn(() =>
-					Effect.fail(
-						new WsRpcError({ message: "unexpected relay resolution" }),
+	it.effect("rejects session creation without a project", () =>
+		Effect.gen(function* () {
+			const resolve = vi.fn(() =>
+				Effect.fail(new WsRpcError({ message: "unexpected relay resolution" })),
+			);
+			const createSession = yield* WsRpcGroup.accessHandler(
+				"CreateSession",
+			).pipe(
+				Effect.provide(
+					makeRoutedWsRpcServerLayer(resolve).pipe(
+						Layer.provide(sessionDirectory),
 					),
-				);
-				const createSession = yield* WsRpcGroup.accessHandler(
-					"CreateSession",
-				).pipe(
-					Effect.provide(
-						makeRoutedWsRpcServerLayer(resolve, undefined, "conduit").pipe(
-							Layer.provide(sessionDirectory),
-						),
-						{ local: true },
-					),
-				);
-				const malformed = {
-					_tag: "CreateSession" as const,
-					originId: "relay-client",
-				};
-				const result = yield* Effect.result(
-					// @ts-expect-error CreateSession requires an explicit projectSlug.
-					createSession(malformed, Headers.empty),
-				);
-				expect(result).toMatchObject({
-					_tag: "Failure",
-					failure: { message: "projectSlug is required" },
-				});
-				expect(resolve).not.toHaveBeenCalled();
-			}),
-	);
-
-	it.effect(
-		"a standalone relay serves its own project's approvals, a subagent's included, and no other project's",
-		() =>
-			Effect.gen(function* () {
-				const contexts = new Map<string, Context.Context<unknown>>();
-				for (const slug of ["project-a", "project-b"]) {
-					const bus = makeSessionEventBusLive();
-					const context = yield* Layer.build(
-						Layer.mergeAll(
-							RpcSubscriptionScopeLive,
-							Layer.succeed(ConfigTag)(makeMockConfig({ slug })),
-							bus,
-							makePersistenceEffectLayer(":memory:", slug, undefined, bus),
-							Layer.effect(SessionActivityTag, makeSessionActivity),
-						),
-					);
-					contexts.set(slug, context as Context.Context<unknown>);
-					const at = { provider: "claude", createdAt: 1 };
-					yield* Effect.gen(function* () {
-						const runner = yield* ProjectionRunnerEffectTag;
-						yield* runner.recover();
-						const commit = yield* makeCommitAndSignal;
-						yield* commit([
-							canonicalEvent(
-								"session.created",
-								`${slug}-parent`,
-								{ sessionId: `${slug}-parent`, title: "p", provider: "claude" },
-								at,
-							),
-							canonicalEvent(
-								"session.created",
-								`${slug}-child`,
-								{
-									sessionId: `${slug}-child`,
-									title: "c",
-									provider: "claude",
-									parentId: `${slug}-parent`,
-								},
-								at,
-							),
-							canonicalEvent(
-								"permission.asked",
-								`${slug}-child`,
-								{
-									id: `${slug}-perm`,
-									sessionId: `${slug}-child`,
-									toolName: "Bash",
-									input: { command: "ls" },
-								},
-								at,
-							),
-							canonicalEvent(
-								"question.asked",
-								`${slug}-parent`,
-								{
-									id: `${slug}-que`,
-									sessionId: `${slug}-parent`,
-									questions: [
-										{
-											question: "Q?",
-											header: "H",
-											options: [],
-											multiSelect: false,
-										},
-									],
-								},
-								at,
-							),
-						]);
-					}).pipe(Effect.provide(context));
-				}
-				const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
-					Effect.provide(
-						makeRoutedWsRpcServerLayer(
-							(slug) => {
-								const context = contexts.get(slug);
-								return context
-									? Effect.succeed(context)
-									: Effect.fail(
-											new WsRpcError({ message: `Unknown project ${slug}` }),
-										);
-							},
-							undefined,
-							"project-b",
-						).pipe(Layer.provide(sessionDirectory)),
-						{ local: true },
-					),
-				);
-				const envelopes = yield* client
-					.SubscribeApprovals({})
-					.pipe(Stream.take(2), Stream.runCollect);
-				const [snapshot, synchronized] = Array.from(envelopes);
-				expect(synchronized).toEqual({ _tag: "synchronized" });
-				const rows = snapshot?._tag === "snapshot" ? snapshot.rows : [];
-				expect(rows).toHaveLength(2);
-				expect(rows).toEqual(
-					expect.arrayContaining([
-						expect.objectContaining({
-							_tag: "permission",
-							requestId: "project-b-perm",
-							sessionId: "project-b-child",
-						}),
-						expect.objectContaining({
-							_tag: "question",
-							toolId: "project-b-que",
-							sessionId: "project-b-parent",
-						}),
-					]),
-				);
-			}),
+					{ local: true },
+				),
+			);
+			const malformed = {
+				_tag: "CreateSession" as const,
+				originId: "relay-client",
+			};
+			const result = yield* Effect.result(
+				// @ts-expect-error CreateSession requires an explicit projectSlug.
+				createSession(malformed, Headers.empty),
+			);
+			expect(result).toMatchObject({
+				_tag: "Failure",
+				failure: { message: "projectSlug is required" },
+			});
+			expect(resolve).not.toHaveBeenCalled();
+		}),
 	);
 
 	it.effect("routes ViewSession through the project handler", () =>
@@ -259,27 +134,28 @@ describe("routed RPC server", () => {
 	);
 
 	it.effect(
-		"uses the initial standalone relay when a daemon request omits projectSlug",
+		"refuses a request that names no project or session, and routes one that names a project",
 		() =>
 			Effect.gen(function* () {
 				const context = yield* Layer.build(
 					makeTestHandlerLayer({
-						config: makeMockConfig({ slug: "initial" }),
+						config: makeMockConfig({ slug: "explicit" }),
 					}).pipe(Layer.provideMerge(RpcSubscriptionScopeLive)),
 				);
 				const resolve = vi.fn(() => Effect.succeed(context));
 				const client = yield* RpcTest.makeClient(WsRpcGroup).pipe(
 					Effect.provide(
-						makeRoutedWsRpcServerLayer(resolve, undefined, "initial").pipe(
+						makeRoutedWsRpcServerLayer(resolve).pipe(
 							Layer.provide(sessionDirectory),
 						),
 						{ local: true },
 					),
 				);
-				expect(yield* client.GetProjects({})).toMatchObject({
-					projects: [],
+				expect(yield* Effect.result(client.GetProjects({}))).toMatchObject({
+					_tag: "Failure",
+					failure: { message: "projectSlug is required" },
 				});
-				expect(resolve).toHaveBeenCalledWith("initial");
+				expect(resolve).not.toHaveBeenCalled();
 				yield* client.GetProjects({ projectSlug: "explicit" });
 				expect(resolve).toHaveBeenCalledWith("explicit");
 			}),

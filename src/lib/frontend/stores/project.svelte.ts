@@ -131,8 +131,9 @@ function refreshUsageOnFocus(): void {
 
 /**
  * Follow the daemon-global instance, usage, status and page tools feeds over the
- * tab's one socket pair. None is project-scoped, so a project switch must not
- * re-follow: each new usage subscription re-reads every account's limits.
+ * tab's one socket pair. None is project-scoped, so showing another project's
+ * session must not re-follow: each new usage subscription re-reads every
+ * account's limits.
  */
 export function followDaemonLists(on: boolean): void {
 	if (following === on) return;

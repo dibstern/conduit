@@ -382,7 +382,6 @@ const runRpcWebSocketConnection = <R>(
 export const makeRoutedWsRpcWebSocketHandler = (
 	resolveContext: ResolveRpcContext,
 	daemonHandlers?: DaemonRpcHandlers,
-	defaultProjectSlug?: string,
 	onSuccessfulShutdownResponse?: OnSuccessfulShutdownResponse,
 ) =>
 	Effect.gen(function* () {
@@ -400,7 +399,6 @@ export const makeRoutedWsRpcWebSocketHandler = (
 		const serverLayer = makeRoutedWsRpcServerLayer(
 			resolveContext,
 			daemonHandlers,
-			defaultProjectSlug,
 		).pipe(Layer.provide(Layer.succeed(SessionDirectory, directory)));
 		const handler = new WsRpcWebSocketHandler({
 			transport: Context.get(transportContext, WsTransportTag),

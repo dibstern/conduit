@@ -945,7 +945,7 @@ describe("getActiveContextWindowOptions", () => {
 });
 
 describe("clearDiscoveryState", () => {
-	it("resets provider-scoped agent state on project switch", () => {
+	it("resets provider-scoped agent state", () => {
 		handleAgentList({
 			providerScope: { id: "claude", name: "Claude" },
 			agents: [{ id: "Explore", name: "Explore" }],

@@ -113,7 +113,7 @@ describe("daemon-owned turns (82tn.10.7)", () => {
 		}
 	});
 
-	it("keeps both projects' turns through a project switch and a relay replacement", async () => {
+	it("keeps both projects' turns while one tab moves between them and one project's folders change", async () => {
 		for (const key of gitOverrides) vi.stubEnv(key, undefined);
 		evidence = { scenario: "two-projects-relay-replace" };
 		const fixture = ProcessHarness.create({
