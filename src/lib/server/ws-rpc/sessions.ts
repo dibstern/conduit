@@ -1,6 +1,6 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Clock, Effect, Option, Ref, Schema, Semaphore } from "effect";
+import { Clock, Effect, Exit, Option, Ref, Schema, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
 import { validateAttachmentDataUrls } from "../../attachment-data-url.js";
 import {
@@ -33,6 +33,7 @@ import { saveGlobalSettings } from "../../daemon/global-settings.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
 import { DaemonConfigRefTag } from "../../domain/daemon/Services/daemon-config-ref.js";
 import { FolderTimeline } from "../../domain/daemon/Services/folder-timeline.js";
+import { LaunchProgressTracker } from "../../domain/daemon/Services/launch-progress.js";
 import { SessionActivityTag } from "../../domain/daemon/Services/session-activity.js";
 import { SessionGit } from "../../domain/daemon/Services/session-git.js";
 import { Usage } from "../../domain/daemon/Services/usage.js";
@@ -789,68 +790,100 @@ export const sessionsHandlers = {
 					const worktrees = yield* WorktreeServiceTag;
 					const sessionId = createLocalSessionId();
 					const startedAt = yield* Clock.currentTimeMillis;
-					const session = yield* workspace.withLaunch(
-						sessionId,
-						Effect.uninterruptibleMask((restore) =>
-							Effect.gen(function* () {
-								// The id belongs to this launch, but no session exists until Git succeeds.
-								const created = yield* restore(
-									worktrees.create(
-										[config.projectDir, ...(config.extraFolders ?? [])].map(
-											(folder) => ({
-												path: folder,
-												projectSlug: config.slug,
-												sessionId,
-											}),
-										),
-										request.worktreeBase === undefined
-											? undefined
-											: { [config.projectDir]: request.worktreeBase },
-									),
-								);
-								const session = yield* restore(
-									createSessionForClient({
-										...options,
-										sessionId,
-										directory:
-											created.worktrees[config.projectDir] ?? config.projectDir,
-										initializeWorkspace: (id: string) =>
-											Effect.forEach(
-												Object.entries(created.worktrees),
-												([folder, path], index) =>
-													workspace.move(
-														id,
-														path,
-														"launch",
-														"conduit",
-														folder,
-														index === 0
-															? created.ownership.map((owned) => ({
-																	...owned,
-																	startedAt,
-																}))
-															: undefined,
-													),
-												{ discard: true },
+					// The browser watches this attempt's Git steps until the session exists.
+					const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
+					const progress =
+						request.launchId !== undefined && Option.isSome(tracker)
+							? { launchId: request.launchId, tracker: tracker.value }
+							: undefined;
+					if (progress) yield* progress.tracker.begin(progress.launchId);
+					const session = yield* workspace
+						.withLaunch(
+							sessionId,
+							Effect.uninterruptibleMask((restore) =>
+								Effect.gen(function* () {
+									// The id belongs to this launch, but no session exists until Git succeeds.
+									const created = yield* restore(
+										worktrees.create(
+											[config.projectDir, ...(config.extraFolders ?? [])].map(
+												(folder) => ({
+													path: folder,
+													projectSlug: config.slug,
+													sessionId,
+												}),
 											),
-									}),
-								).pipe(
-									Effect.catchCause((cause) =>
-										worktrees
-											.rollback(created)
-											.pipe(Effect.andThen(Effect.failCause(cause))),
-									),
-								);
-								const setup = yield* Effect.serviceOption(SessionSetupTag);
-								if (setup._tag === "Some")
-									yield* setup.value.start(
-										session.id,
-										created.worktrees[config.projectDir] ?? config.projectDir,
+											request.worktreeBase === undefined
+												? undefined
+												: { [config.projectDir]: request.worktreeBase },
+											undefined,
+											progress &&
+												((step, update) =>
+													progress.tracker.step(
+														progress.launchId,
+														step,
+														update,
+													)),
+										),
 									);
-								return session;
-							}),
-						),
-					);
+									const session = yield* restore(
+										createSessionForClient({
+											...options,
+											sessionId,
+											directory:
+												created.worktrees[config.projectDir] ??
+												config.projectDir,
+											initializeWorkspace: (id: string) =>
+												Effect.forEach(
+													Object.entries(created.worktrees),
+													([folder, path], index) =>
+														workspace.move(
+															id,
+															path,
+															"launch",
+															"conduit",
+															folder,
+															index === 0
+																? created.ownership.map((owned) => ({
+																		...owned,
+																		startedAt,
+																	}))
+																: undefined,
+														),
+													{ discard: true },
+												),
+										}),
+									).pipe(
+										Effect.catchCause((cause) =>
+											worktrees
+												.rollback(created)
+												.pipe(Effect.andThen(Effect.failCause(cause))),
+										),
+									);
+									const setup = yield* Effect.serviceOption(SessionSetupTag);
+									if (setup._tag === "Some")
+										yield* setup.value.start(
+											session.id,
+											created.worktrees[config.projectDir] ?? config.projectDir,
+										);
+									return session;
+								}),
+							),
+						)
+						.pipe(
+							Effect.onExit((exit) =>
+								progress === undefined
+									? Effect.void
+									: progress.tracker.finish(
+											progress.launchId,
+											Exit.isSuccess(exit)
+												? undefined
+												: Option.match(Failure.firstFailure(exit.cause), {
+														onNone: () => "The launch stopped.",
+														onSome: (error) => error.message,
+													}),
+										),
+							),
+						);
 					return { projectSlug: request.projectSlug, sessionId: session.id };
 				}
 				if (

@@ -239,6 +239,11 @@ function makeSubscriptions(
 		/** Page tools settings and the bundled browser's install status. */
 		pageTools: () =>
 			resumeStream(() => sockets.control("SubscribePageTools", {})),
+		/** One new-worktree launch attempt's steps, before its session exists. */
+		launchProgress: (launchId: string) =>
+			resumeStream(() =>
+				sockets.control("SubscribeLaunchProgress", { launchId }),
+			),
 	};
 }
 

@@ -60,6 +60,7 @@ import {
 	ClaudeSettingsTrustBoundaryError,
 	ResolvedClaudeSettingsSchema,
 } from "./claude-settings.js";
+import { LaunchProgressSchema } from "./launch-progress.js";
 import {
 	AccountSwitchBusy,
 	AccountUnroutable,
@@ -2887,6 +2888,8 @@ const CreateSessionWire = Rpc.make("CreateSession", {
 		draftText: Schema.optional(Schema.String),
 		title: Schema.optional(Schema.String),
 		newWorktree: Schema.optional(Schema.Boolean),
+		/** Names this attempt's new-worktree launch for SubscribeLaunchProgress. */
+		launchId: Schema.optional(NonEmptyString),
 	}),
 	success: CreateSessionResponseSchema,
 	error: Schema.Union([
@@ -4349,6 +4352,14 @@ export const SubscribePageTools = Rpc.make("SubscribePageTools", {
 	stream: true,
 });
 
+/** A new-worktree launch's steps, by CreateSession's launchId: the current snapshot, then every change. */
+export const SubscribeLaunchProgress = Rpc.make("SubscribeLaunchProgress", {
+	payload: { launchId: NonEmptyString },
+	success: LaunchProgressSchema,
+	error: WsRpcError,
+	stream: true,
+});
+
 export const OpenCodeConnectionStatusSchema = Schema.Literals([
 	"stopped",
 	"starting",
@@ -4555,6 +4566,7 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribeUsage,
 	SubscribeServerStatus,
 	SubscribePageTools,
+	SubscribeLaunchProgress,
 	...wsRpcRequests.map((entry) => ("rpc" in entry ? entry.rpc : entry)),
 );
 

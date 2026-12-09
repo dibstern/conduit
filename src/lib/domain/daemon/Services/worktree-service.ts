@@ -1,4 +1,8 @@
 import { Context, type Effect, type Stream } from "effect";
+import type {
+	LaunchStep,
+	LaunchStepId,
+} from "../../../contracts/launch-progress.js";
 import type { SessionWorktreeOwnership } from "../../../contracts/session-workspace.js";
 import type {
 	WorkspaceMissing,
@@ -20,6 +24,16 @@ export interface CreatedWorktrees {
 	/** Checkout roots and original refs, retained by the canonical launch event. */
 	readonly ownership: readonly SessionWorktreeOwnership[];
 }
+
+/** A launch step's new state; `detail` may be any length, the tracker clamps it. */
+export type LaunchStepUpdate = Pick<
+	LaunchStep,
+	"status" | "percent" | "detail"
+>;
+export type LaunchStepReport = (
+	step: LaunchStepId,
+	update: LaunchStepUpdate,
+) => Effect.Effect<void>;
 
 export interface WorktreeSetupResult {
 	readonly _tag: "finished";
@@ -112,6 +126,8 @@ export interface WorktreeService {
 		folders: readonly WorktreeFolder[],
 		baseBranches?: Readonly<Record<string, string>>,
 		branchName?: string,
+		/** Each step's progress, aggregated across folders, for a launch the browser watches. */
+		report?: LaunchStepReport,
 	) => Effect.Effect<CreatedWorktrees, WorktreeCreationError>;
 	/** Undo an uncommitted launch; this is not the session deletion policy. */
 	readonly rollback: (

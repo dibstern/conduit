@@ -108,6 +108,7 @@ import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../Services/daemon-pubsub.js";
 import { DaemonStoreAvailability } from "../Services/daemon-store-availability.js";
 import type { DaemonTurns } from "../Services/daemon-turns.js";
+import type { LaunchProgressTracker } from "../Services/launch-progress.js";
 import type { MessageSurfacingSettings } from "../Services/message-surfacing-settings.js";
 import { OpenCodeInstancesTag } from "../Services/opencode-instances-service.js";
 import { OpenCodeProjectStreams } from "../Services/opencode-project-streams.js";
@@ -203,6 +204,7 @@ export const makeProjectServicesLive = (options: {
 			>();
 			// What a turn reads from the daemon beyond the project's own parts.
 			const turnShared = yield* Effect.context<
+				| LaunchProgressTracker
 				| OwnerScopes
 				| OpenCodeProjectStreams
 				| SessionGit

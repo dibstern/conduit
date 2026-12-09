@@ -158,6 +158,7 @@ export const subscriptionAudiences = {
 	SubscribeUsage: globalAudience,
 	SubscribeServerStatus: globalAudience,
 	SubscribePageTools: globalAudience,
+	SubscribeLaunchProgress: globalAudience,
 } satisfies SubscriptionAudienceTable;
 
 type SubscribeMethod = keyof typeof subscriptionAudiences;

@@ -44,6 +44,7 @@
 	import PendingInputTray from "./PendingInputTray.svelte";
 	import { openSideThreads } from "../session/side-threads.svelte.js";
 	import { currentChat, failedLaunches, getSessionPhase, isProcessing, registerInputDraft } from "../../stores/chat.svelte.js";
+	import { watchLaunchProgress } from "../../stores/launch-progress.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { approvals } from "../../stores/composer-settings.svelte.js";
@@ -942,11 +943,15 @@
 			if (clearOnSend) {
 				cursorPos = 0;
 			}
+			// A new worktree streams this attempt's Git steps until CreateSession answers.
+			const launchId = draft?.newWorktree && draft.draftId ? crypto.randomUUID() : undefined;
+			const releaseLaunchProgress = launchId && draft?.draftId ? watchLaunchProgress(draft.draftId, launchId) : undefined;
 			const destination = draft ? {
-				draft,
+				draft: launchId ? { ...draft, launchId } : draft,
 				onCreated: (sessionId: string) => {
 					createdSessionId = sessionId;
 					composerDraft.created(unsentDraft, sessionId);
+					releaseLaunchProgress?.();
 				},
 			} : sentFromSessionId ? { sessionId: sentFromSessionId } : undefined;
 			if (!destination) return false;
@@ -957,7 +962,7 @@
 				...(textOverride === undefined ? { draftText } : {}),
 				attachmentIds,
 				...destination,
-			});
+			}).finally(() => releaseLaunchProgress?.());
 			const sentToSessionId = sentFromSessionId ?? createdSessionId;
 			if (outcome.kind === "failed" || outcome.kind === "refused") {
 				if (composerDraft.sendFailed(unsentDraft, sentToSessionId, textOverride === undefined, outcome.kind === "failed" && outcome.alreadySent === true)) {

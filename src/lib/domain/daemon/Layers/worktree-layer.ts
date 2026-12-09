@@ -1218,11 +1218,14 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				folders,
 				baseBranches,
 				requestedBranch,
+				report = () => Effect.void,
 			) =>
 				Effect.uninterruptibleMask((restore) => {
 					let owned: CreatedWorktrees | undefined;
 					let reservedPath: string | undefined;
 					return Effect.gen(function* () {
+						yield* report("fetch", { status: "skipped" });
+						yield* report("branch", { status: "running" });
 						const discovered = yield* restore(
 							Effect.forEach(folders, (folder) =>
 								Effect.gen(function* () {
@@ -1457,13 +1460,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								if (Result.isSuccess(result)) {
 									owned = created;
 									reservedPath = undefined;
-									yield* git(target.source, [
-										"worktree",
-										"add",
-										"--",
-										target.path,
-										branchName,
-									]);
 									checkouts.set(target.commonDir, {
 										path: target.path,
 										head: target.head,
@@ -1503,11 +1499,30 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								branchName = generatedBranchName(label, allBranches);
 							}
 						}
-						// Observe pending interruption before transferring all ownership to the caller.
-						if (owned) return yield* restore(Effect.succeed(owned));
-						return yield* Effect.die(
-							new Error("No worktrees created for discovered Git folders"),
+						if (!owned)
+							return yield* Effect.die(
+								new Error("No worktrees created for discovered Git folders"),
+							);
+						yield* report("branch", { status: "done" });
+						// Every branch exists before any checkout, so each step reports once across folders.
+						// Rollback removes a branch whose checkout was never added.
+						yield* report("checkout", { status: "running" });
+						yield* Effect.forEach(
+							owned.ownership,
+							(checkout) =>
+								git(checkout.folder, [
+									"worktree",
+									"add",
+									"--",
+									checkout.path,
+									checkout.branchName,
+								]),
+							{ discard: true },
 						);
+						yield* report("checkout", { status: "done" });
+						yield* report("submodules", { status: "skipped" });
+						// Observe pending interruption before transferring all ownership to the caller.
+						return yield* restore(Effect.succeed(owned));
 					}).pipe(
 						Effect.catchCause((cause) => {
 							const path = reservedPath;
