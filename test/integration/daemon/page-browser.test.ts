@@ -29,6 +29,8 @@ import {
 	PAGE_LOAD_BUDGET_MS,
 	PAGE_ROUTE_HEADERS,
 } from "../../../src/lib/contracts/page-constants.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	makePageBrowserInstallLive,
 	type PageBrowserInstallOptions,
@@ -37,10 +39,7 @@ import {
 	makePageBrowserLive,
 	type PageBrowserOptions,
 } from "../../../src/lib/domain/daemon/Layers/page-browser-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { PageBrowser } from "../../../src/lib/domain/daemon/Services/page-browser.js";
 import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
 import { ProcessMember } from "../../../src/lib/provider/runner/process-identity.js";
@@ -80,11 +79,11 @@ const installLayer = (
 ) =>
 	makePageBrowserInstallLive(configDir, options).pipe(
 		Layer.provide(
-			DaemonConfigRefLive(
+			DaemonSettingsLive(
 				makeDaemonConfigFromOptions(
 					pageBrowserPath === undefined ? {} : { pageBrowserPath },
 				),
-			),
+			).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
 		),
 	);
 
@@ -109,7 +108,6 @@ beforeAll(async () => {
 	const status = await Effect.runPromise(
 		Effect.gen(function* () {
 			const install = yield* PageBrowserInstall;
-			yield* install.followSettings;
 			return yield* install.changes.pipe(
 				Stream.filter(
 					(status) => status.state === "ready" || status.state === "failed",

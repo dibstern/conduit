@@ -32,13 +32,6 @@ export interface PageBrowserInstallShape {
 	/** The pinned download for this host; `bytes` is null when none is published. */
 	readonly bundled: { readonly version: string; readonly bytes: number | null };
 	/**
-	 * Apply the page tools setting and browser path, at start and after each
-	 * change: while either rules the download out, stop installing; otherwise
-	 * start unless installed, installing or failed for good. Publishes the state
-	 * either way, so the change shows.
-	 */
-	readonly followSettings: Effect.Effect<void>;
-	/**
 	 * Install again now after a failure, with a fresh run of automatic retries
 	 * and no wait for the next one, and forget why the browser could not start.
 	 * Does nothing to an install that has not failed.

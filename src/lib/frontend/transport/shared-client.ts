@@ -236,7 +236,10 @@ function makeSubscriptions(
 		 *  moves when the cross-project session lists go stale. */
 		serverStatus: (options: { readonly onTransportDrop?: () => void } = {}) =>
 			resumeStream(() => sockets.control("SubscribeServerStatus", {}), options),
-		/** Page tools settings and the bundled browser's install status. */
+		/** Public daemon settings, current value followed by changes. */
+		daemonSettings: () =>
+			resumeStream(() => sockets.control("SubscribeDaemonSettings", {})),
+		/** The bundled browser's install status. */
 		pageTools: () =>
 			resumeStream(() => sockets.control("SubscribePageTools", {})),
 		/** One new-worktree launch attempt's steps, before its session exists. */

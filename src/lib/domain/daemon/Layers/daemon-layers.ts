@@ -100,7 +100,6 @@ import {
 	commitDaemonRuntimeConfig,
 	type DaemonConfigMirror,
 	DaemonConfigMirrorLive,
-	DaemonConfigRefLive,
 	DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
 } from "../Services/daemon-config-ref.js";
@@ -133,7 +132,6 @@ import {
 } from "../Services/opencode-instances-service.js";
 import { makeOpenCodeProjectStreamsLive } from "../Services/opencode-project-streams.js";
 import { OpenCodeSessionIdsLive } from "../Services/opencode-session-ids.js";
-import { PageBrowserInstall } from "../Services/page-browser-install.js";
 import {
 	allProjects,
 	makeProjectRegistryFromDaemonStateLive,
@@ -164,6 +162,7 @@ import {
 } from "./config-persistence-layer.js";
 import { DaemonConfigFileLive } from "./daemon-config-file-layer.js";
 import { DaemonOrchestrationLive } from "./daemon-orchestration-layer.js";
+import { DaemonSettingsLive } from "./daemon-settings-layer.js";
 import { makeDaemonSharedStoreLayer } from "./daemon-shared-store-layer.js";
 import {
 	DaemonWsRpcHandlersLive,
@@ -641,6 +640,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// Tier 0: Foundation (no inter-dependencies)
 	// These Layers have zero dependencies on other Tags. They form the base
 	// of the Layer stack that all subsequent tiers build on.
+	const configFile = DaemonConfigFileLive(configDir);
 	const foundation = Layer.mergeAll(
 		EventLoopBlockMonitorLive.pipe(Layer.provide(PinoLoggerLive)),
 		SubprocessLive,
@@ -661,7 +661,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		BrowserRpcConnectionsLive,
 		PinoLoggerLive,
 		makeDaemonTracingLive(resolveTraceConfig(configDir)),
-		DaemonConfigRefLive(options.initialConfig),
+		DaemonSettingsLive(options.initialConfig).pipe(Layer.provide(configFile)),
 		options.configMirror
 			? DaemonConfigMirrorLive(options.configMirror)
 			: Layer.empty,
@@ -669,7 +669,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		InstanceHealthCheckLive,
 		SignalHandlerLayer,
 		ProcessErrorHandlerLayer,
-		DaemonConfigFileLive(configDir),
+		configFile,
 	).pipe(Layer.provideMerge(storageStartup));
 
 	// These Layers depend on Tags from Tier 0 (primarily DaemonConfigRefTag).
@@ -1110,13 +1110,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			);
 		}),
 	);
-	// The pinned page browser downloads in the background at server start while
-	// page tools are on (1h0n3.22).
-	const withPageBrowser = Layer.effectDiscard(
-		Effect.gen(function* () {
-			yield* (yield* PageBrowserInstall).followSettings;
-		}),
-	).pipe(Layer.provideMerge(withWsProjectRouter));
 	const scopedFibers = Layer.mergeAll(
 		DaemonRpcServerLive,
 		AskAlertsLive,
@@ -1126,7 +1119,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		WebSocketRoutingLive,
 		ServerBuildUpdateLive,
 		makePreviewGateLive(configDir),
-	).pipe(Layer.provideMerge(withPageBrowser));
+	).pipe(Layer.provideMerge(withWsProjectRouter));
 
 	return scopedFibers;
 };

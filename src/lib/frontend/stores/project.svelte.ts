@@ -12,6 +12,7 @@ import type {
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
 import { getBrowserClientId } from "./client-identity.js";
+import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
 import { applyInstanceListResponse } from "./instance.svelte.js";
 import { pageTools } from "./page-tools.svelte.js";
@@ -200,6 +201,9 @@ export function followDaemonLists(on: boolean): void {
 									() => serverStatusFeed(subscriptions),
 									applyServerStatus,
 								),
+								follow(subscriptions.daemonSettings, (settings) => {
+									daemonSettings.settings = settings;
+								}),
 								follow(subscriptions.pageTools, (settings) => {
 									pageTools.settings = settings;
 								}),

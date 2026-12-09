@@ -15,13 +15,13 @@ import {
 	ConfigSnapshotFromEffectStateLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import {
 	DaemonConfigFile,
 	type DaemonConfigSection,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefLive,
 	DaemonConfigRefTag,
 	makeDaemonConfigFromOptions,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
@@ -42,8 +42,24 @@ describe("settings RPC config persistence", () => {
 					),
 			);
 			const writes: DaemonConfigSection[] = [];
+			const writerLayer = Layer.effect(
+				DaemonConfigFile,
+				Effect.gen(function* () {
+					const file = yield* DaemonConfigFile;
+					return {
+						save: (section: DaemonConfigSection) =>
+							file
+								.save(section)
+								.pipe(
+									Effect.tap(() => Effect.sync(() => writes.push(section))),
+								),
+					};
+				}),
+			).pipe(Layer.provide(DaemonConfigFileLive(configDir)));
 			const state = Layer.mergeAll(
-				DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
+				DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+					Layer.provideMerge(writerLayer),
+				),
 				makeProjectRegistryLive(),
 				makeInstanceManagerStateLive(undefined, [], {
 					launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -55,20 +71,6 @@ describe("settings RPC config persistence", () => {
 					persistenceDbPath: join(configDir, "events.db"),
 					publishGlobalSetting: () => Effect.void,
 				}),
-				Layer.effect(
-					DaemonConfigFile,
-					Effect.gen(function* () {
-						const file = yield* DaemonConfigFile;
-						return {
-							save: (section: DaemonConfigSection) =>
-								file
-									.save(section)
-									.pipe(
-										Effect.tap(() => Effect.sync(() => writes.push(section))),
-									),
-						};
-					}),
-				).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
 			);
 			const context = yield* Layer.build(
 				ConfigPersistenceLive.pipe(
@@ -88,7 +90,7 @@ describe("settings RPC config persistence", () => {
 				.SetUsageLimitsSetting({ _tag: "SetUsageLimitsSetting", usageLimits })
 				.pipe(Effect.provide(context));
 			expect((yield* Ref.get(configRef)).usageLimits).toEqual(usageLimits);
-			expect(writes).toHaveLength(1);
+			expect(writes).toHaveLength(2);
 			expect(
 				Either.getOrThrowWith(
 					loadDaemonConfigResult(configDir),
@@ -102,7 +104,7 @@ describe("settings RPC config persistence", () => {
 				})
 				.pipe(Effect.provide(context));
 			expect((yield* Ref.get(configRef)).autoSettleAfterDays).toBeNull();
-			expect(writes).toHaveLength(2);
+			expect(writes).toHaveLength(4);
 			expect(
 				Either.getOrThrowWith(
 					loadDaemonConfigResult(configDir),

@@ -4,11 +4,10 @@
 //
 //   node --import tsx page-browser-install-child.ts <configDir> <mirror URL> <pin JSON>
 import { Effect, Layer, Schema, Stream } from "effect";
+import { DaemonConfigFileLive } from "../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { PageBrowserInstall } from "../../src/lib/domain/daemon/Services/page-browser-install.js";
 
 const [configDir = "", downloadBase = "", pinJson = "{}"] =
@@ -26,7 +25,6 @@ const pin = Schema.decodeUnknownSync(
 await Effect.runPromise(
 	Effect.gen(function* () {
 		const install = yield* PageBrowserInstall;
-		yield* install.followSettings;
 		yield* install.changes.pipe(
 			Stream.tap((status) =>
 				Effect.sync(() => process.stdout.write(`${JSON.stringify(status)}\n`)),
@@ -44,7 +42,11 @@ await Effect.runPromise(
 				platform: "linux",
 				arch: "x64",
 			}).pipe(
-				Layer.provide(DaemonConfigRefLive(makeDaemonConfigFromOptions({}))),
+				Layer.provide(
+					DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+						Layer.provide(DaemonConfigFileLive(configDir)),
+					),
+				),
 			),
 		),
 	),

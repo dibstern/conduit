@@ -95,7 +95,6 @@ import {
 import {
 	commitDaemonRuntimeConfig,
 	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
 } from "../Services/daemon-config-ref.js";
 import { DaemonHandleTag } from "../Services/daemon-handle.js";
 import { DaemonEvent, DaemonEventBusTag } from "../Services/daemon-pubsub.js";
@@ -106,6 +105,10 @@ import {
 	resolveDaemonOpenCodeSession,
 	resolveDaemonSession,
 } from "../Services/daemon-session-reader.js";
+import {
+	DaemonSettings,
+	publicDaemonSettingsChanges,
+} from "../Services/daemon-settings.js";
 import { DaemonStateTag } from "../Services/daemon-state.js";
 import { FolderTimeline } from "../Services/folder-timeline.js";
 import type { InstanceHealthCheckTag } from "../Services/instance-health-service.js";
@@ -229,7 +232,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		// Serialize process changes together with their config/persistence updates.
 		const keepAwakeLock = yield* Semaphore.make(1);
 		const tailscaleServeLock = yield* Semaphore.make(1);
-		const pageToolsLock = yield* Semaphore.make(1);
+		const settings = yield* DaemonSettings;
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
@@ -279,7 +282,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					return yield* use(sessionId);
 				}).pipe(Effect.provide(projectContext));
 			});
-		const daemonConfig = yield* DaemonConfigRefTag;
 		const auth = yield* AuthManagerTag;
 		const browserConnections = yield* BrowserRpcConnectionsTag;
 		const invalidateBrowsers = () => {
@@ -406,19 +408,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const projectList = broadcastProjectList.pipe(Effect.provide(shellContext));
 		// The project every client's new session prefills: the last one added
 		// or given a session. Persisted, and sent out with the project list.
-		// The install follows the change before it is saved, so a failed save
-		// never leaves a download running against page tools turned off.
-		const setPageToolsConfig = (
-			update: (config: DaemonRuntimeConfig) => DaemonRuntimeConfig,
-		) =>
-			run(
-				Effect.gen(function* () {
-					yield* commitDaemonRuntimeConfig(update);
-					yield* pageBrowser.followSettings;
-					yield* saveConfig;
-					return { ok: true as const };
-				}).pipe(Effect.uninterruptible, pageToolsLock.withPermits(1)),
-			);
 		const rememberNewSessionProject = (slug: string) =>
 			Effect.gen(function* () {
 				const config = yield* DaemonConfigRefTag;
@@ -703,15 +692,11 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				Option.isSome(launchProgress)
 					? launchProgress.value.stream(launchId)
 					: Stream.never,
+			SubscribeDaemonSettings: () =>
+				publicDaemonSettingsChanges(settings.changes),
 			SubscribePageTools: () =>
 				pageBrowser.changes.pipe(
-					Stream.mapEffect((browser) =>
-						Effect.map(Ref.get(daemonConfig), (config) => ({
-							browserPath: config.pageBrowserPath ?? null,
-							bundled: pageBrowser.bundled,
-							browser,
-						})),
-					),
+					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),
 				),
 			GetStatus: () =>
 				run(
@@ -813,10 +798,14 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					}).pipe(Effect.uninterruptible, tailscaleServeLock.withPermits(1)),
 				),
 			SetPageTools: (request) =>
-				setPageToolsConfig((config) => ({
-					...config,
-					pageTools: request.enabled,
-				})),
+				settings
+					.update((config) => ({ ...config, pageTools: request.enabled }))
+					.pipe(
+						Effect.as({ ok: true as const }),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					),
 			SetPageBrowserPath: (request) => {
 				const path = request.path.trim();
 				if (path !== "" && !isAbsolute(path))
@@ -825,9 +814,16 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							message: `The browser path must be absolute: ${path}`,
 						}),
 					);
-				return setPageToolsConfig(({ pageBrowserPath: _cleared, ...config }) =>
-					path === "" ? config : { ...config, pageBrowserPath: path },
-				);
+				return settings
+					.update(({ pageBrowserPath: _cleared, ...config }) =>
+						path === "" ? config : { ...config, pageBrowserPath: path },
+					)
+					.pipe(
+						Effect.as({ ok: true as const }),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					);
 			},
 			RetryPageBrowserInstall: () =>
 				pageBrowser.retry.pipe(Effect.as({ ok: true as const })),

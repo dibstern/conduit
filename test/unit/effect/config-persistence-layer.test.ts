@@ -16,10 +16,7 @@ import {
 	Struct,
 } from "effect";
 import { TestClock } from "effect/testing";
-import {
-	type DaemonConfig,
-	DaemonConfigKeys,
-} from "../../../src/lib/daemon/config-persistence.js";
+import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	buildDaemonConfigSnapshot,
 	ConfigPersistenceLive,
@@ -28,6 +25,7 @@ import {
 	ConfigSnapshotFromEffectStateLive,
 	ConfigSnapshotTag,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
 	ConfigWriteError,
@@ -40,6 +38,7 @@ import {
 	type DaemonRuntimeConfig,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { daemonSettingsSection } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	addInstance,
 	makeInstanceManagerStateLive,
@@ -75,8 +74,7 @@ describe("ConfigPersistenceLive", () => {
 				}),
 		});
 		const stateDeps = Layer.mergeAll(
-			DaemonConfigRefLive(defaults),
-			writerLayer,
+			DaemonSettingsLive(defaults).pipe(Layer.provideMerge(writerLayer)),
 			makeProjectRegistryLive(),
 			makeInstanceManagerStateLive(undefined, instances, {
 				launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -96,11 +94,16 @@ describe("ConfigPersistenceLive", () => {
 			const persistence = Context.get(ctx, ConfigPersistenceTag);
 			yield* persistence.requestSave;
 			yield* TestClock.adjust(Duration.millis(600));
-			expect(writes.length).toBeGreaterThanOrEqual(1);
-			expect(Object.keys(writes[0] ?? {})).toEqual(
-				DaemonConfigKeys.filter((key) => key !== "debug"),
-			);
-			expect(writes[0]).toHaveProperty("keepAwakeCommand", undefined);
+			expect(writes).toHaveLength(2);
+			expect(Object.keys(writes[0] ?? {})).toEqual([
+				"pid",
+				"projectOrder",
+				"projects",
+				"instances",
+				"accountDefaults",
+				"deletedAccounts",
+			]);
+			expect(writes[1]).toEqual(daemonSettingsSection(defaults));
 		}),
 	);
 
@@ -116,8 +119,8 @@ describe("ConfigPersistenceLive", () => {
 			yield* persistence.requestSave;
 			yield* Scope.close(scope, Exit.void);
 
-			expect(writes.length).toBe(1);
-			expect(writes[0]?.port).toBe(7777);
+			expect(writes.length).toBe(2);
+			expect(writes[1]?.port).toBe(7777);
 		}),
 	);
 
@@ -149,14 +152,14 @@ describe("ConfigPersistenceLive", () => {
 				yield* persistence.requestSave;
 				yield* Scope.close(scope, Exit.void);
 
-				expect(writes.length).toBe(2);
+				expect(writes.length).toBe(4);
 				expect("claudeConfigDir" in (writes[0] ?? {})).toBe(false);
-				expect(writes[1]).not.toHaveProperty("claudeConfigDir");
+				expect(writes[2]).not.toHaveProperty("claudeConfigDir");
 				expect(
 					writes[0]?.instances?.find(({ id }) => id === "claude"),
 				).not.toHaveProperty("configDir");
 				expect(
-					writes[1]?.instances?.find(({ id }) => id === "claude"),
+					writes[2]?.instances?.find(({ id }) => id === "claude"),
 				).toHaveProperty("configDir", "/isolated/claude-personal");
 			}),
 	);
@@ -180,12 +183,12 @@ describe("ConfigPersistenceLive", () => {
 			yield* TestClock.adjust(Duration.millis(99));
 			expect(writes).toHaveLength(0);
 			yield* TestClock.adjust(Duration.millis(1));
-			expect(writes).toHaveLength(1);
-			expect(writes[0]?.port).toBe(8004);
+			expect(writes).toHaveLength(2);
+			expect(writes[1]?.port).toBe(8004);
 		}),
 	);
 
-	it.effect("coalesces a burst into one write at the end of the window", () =>
+	it.effect("coalesces a burst into one flush at the end of the window", () =>
 		Effect.gen(function* () {
 			const { layer, writes } = makeTestLayer();
 			const ctx = yield* Layer.build(Layer.fresh(layer));
@@ -198,9 +201,9 @@ describe("ConfigPersistenceLive", () => {
 			yield* TestClock.adjust(Duration.millis(499));
 			expect(writes).toHaveLength(0);
 			yield* TestClock.adjust(Duration.millis(1));
-			expect(writes).toHaveLength(1);
+			expect(writes).toHaveLength(2);
 			yield* TestClock.adjust(Duration.millis(500));
-			expect(writes).toHaveLength(1);
+			expect(writes).toHaveLength(2);
 		}),
 	);
 
@@ -219,26 +222,26 @@ describe("ConfigPersistenceLive", () => {
 			Effect.gen(function* () {
 				const writes: DaemonConfigSection[] = [];
 				const pendingWrites: { complete: () => void }[] = [];
+				const writerLayer = Layer.succeed(DaemonConfigFile)({
+					// Like a filesystem Promise, the operation can finish even if
+					// the waiting fiber has been interrupted.
+					save: (config) =>
+						Effect.callback<void>((resume) => {
+							pendingWrites.push({
+								complete: () => {
+									writes.push(config);
+									resume(Effect.void);
+								},
+							});
+						}),
+				});
 				const stateDeps = Layer.mergeAll(
-					DaemonConfigRefLive(defaults),
+					DaemonSettingsLive(defaults).pipe(Layer.provideMerge(writerLayer)),
 					makeProjectRegistryLive(),
 					makeInstanceManagerStateLive(undefined, [], {
 						launchLogin: sdkDefaultClaudeConfigDir(
 							"/isolated-test-home/.claude",
 						),
-					}),
-					Layer.succeed(DaemonConfigFile)({
-						// Like a filesystem Promise, the operation can finish even if
-						// the waiting fiber has been interrupted.
-						save: (config) =>
-							Effect.callback<void>((resume) => {
-								pendingWrites.push({
-									complete: () => {
-										writes.push(config);
-										resume(Effect.void);
-									},
-								});
-							}),
 					}),
 				);
 				const context = yield* Layer.build(
@@ -268,12 +271,18 @@ describe("ConfigPersistenceLive", () => {
 				yield* Effect.sync(() => pendingWrites[0]?.complete());
 				yield* TestClock.adjust(Duration.zero);
 				yield* Effect.sync(() => pendingWrites[1]?.complete());
+				yield* TestClock.adjust(Duration.zero);
+				yield* Effect.sync(() => pendingWrites[2]?.complete());
+				yield* TestClock.adjust(Duration.zero);
+				yield* Effect.sync(() => pendingWrites[3]?.complete());
 				yield* Fiber.join(secondSave);
 				yield* Fiber.join(interruption);
 				expect(writesBeforeCompletion).toBe(1);
-				expect(pendingWrites).toHaveLength(2);
+				expect(pendingWrites).toHaveLength(4);
 				expect(writes.map((config) => config.port)).toEqual([
-					defaults.port,
+					undefined,
+					7777,
+					undefined,
 					7777,
 				]);
 			}),
@@ -288,8 +297,8 @@ describe("ConfigPersistenceLive", () => {
 			yield* Ref.update(configRef, (c) => ({ ...c, port: 9999 }));
 			yield* persistence.requestSave;
 			yield* TestClock.adjust(Duration.millis(600));
-			expect(writes.length).toBe(1);
-			expect(writes[0]?.port).toBe(9999);
+			expect(writes.length).toBe(2);
+			expect(writes[1]?.port).toBe(9999);
 		}),
 	);
 
@@ -383,7 +392,7 @@ describe("ConfigPersistenceLive", () => {
 			}),
 	);
 
-	it.effect("100+ rapid save requests coalesced to exactly 1 write", () =>
+	it.effect("100+ rapid save requests coalesced to exactly 1 flush", () =>
 		Effect.gen(function* () {
 			const { layer, writes } = makeTestLayer();
 			const ctx = yield* Layer.build(Layer.fresh(layer));
@@ -392,7 +401,7 @@ describe("ConfigPersistenceLive", () => {
 				yield* persistence.requestSave;
 			}
 			yield* TestClock.adjust(Duration.millis(600));
-			expect(writes.length).toBe(1);
+			expect(writes.length).toBe(2);
 		}),
 	);
 
@@ -409,8 +418,9 @@ describe("ConfigPersistenceLive", () => {
 					),
 			});
 			const stateDeps = Layer.mergeAll(
-				DaemonConfigRefLive(defaults),
-				failingWriterLayer,
+				DaemonSettingsLive(defaults).pipe(
+					Layer.provideMerge(failingWriterLayer),
+				),
 				makeProjectRegistryLive(),
 				makeInstanceManagerStateLive(undefined, [], {
 					launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -466,7 +476,14 @@ describe("ConfigPersistenceLive", () => {
 							}),
 					});
 					const layer = ConfigPersistenceLive.pipe(
-						Layer.provideMerge(Layer.mergeAll(snapshotLayer, writerLayer)),
+						Layer.provideMerge(
+							Layer.mergeAll(
+								snapshotLayer,
+								DaemonSettingsLive({ ...defaults, port: 7777 }).pipe(
+									Layer.provideMerge(writerLayer),
+								),
+							),
+						),
 					);
 					const ctx = yield* Layer.build(Layer.fresh(layer));
 					const persistence = Context.get(ctx, ConfigPersistenceTag);
@@ -491,7 +508,10 @@ describe("ConfigPersistenceLive", () => {
 					yield* persistence.flush;
 					expect(attempts).toBe(2);
 					expect(writes).toEqual([
-						expect.objectContaining(Struct.omit(snapshotConfig, ["debug"])),
+						expect.objectContaining(
+							Struct.pick(snapshotConfig, ["pid", "projects", "instances"]),
+						),
+						daemonSettingsSection({ ...defaults, port: 7777 }),
 					]);
 					expect(writes[0]).not.toHaveProperty("debug");
 				}),
@@ -532,7 +552,14 @@ describe("ConfigPersistenceLive", () => {
 					}),
 			});
 			const layer = ConfigPersistenceLive.pipe(
-				Layer.provideMerge(Layer.mergeAll(snapshotLayer, writerLayer)),
+				Layer.provideMerge(
+					Layer.mergeAll(
+						snapshotLayer,
+						DaemonSettingsLive({ ...defaults, port: 8888 }).pipe(
+							Layer.provideMerge(writerLayer),
+						),
+					),
+				),
 			);
 			const ctx = yield* Layer.build(Layer.fresh(layer));
 			const persistence = Context.get(ctx, ConfigPersistenceTag);
@@ -542,9 +569,12 @@ describe("ConfigPersistenceLive", () => {
 			expect(writes).toEqual([]);
 
 			yield* TestClock.adjust(Duration.millis(1200));
-			expect(attempts).toBe(2);
+			expect(attempts).toBe(3);
 			expect(writes).toEqual([
-				expect.objectContaining(Struct.omit(snapshotConfig, ["debug"])),
+				expect.objectContaining(
+					Struct.pick(snapshotConfig, ["pid", "projects", "instances"]),
+				),
+				daemonSettingsSection({ ...defaults, port: 8888 }),
 			]);
 			expect(writes[0]).not.toHaveProperty("debug");
 		}),

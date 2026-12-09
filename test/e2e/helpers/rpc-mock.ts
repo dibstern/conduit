@@ -27,6 +27,7 @@ import {
 	InputDraftKeySchema,
 	type PageToolsSettings,
 	type ProjectSetting,
+	type PublicDaemonSettings,
 	SessionDetailItemSchema,
 	type SessionDetailWindowRequest,
 	SessionDetailWindowRequestSchema,
@@ -82,7 +83,6 @@ export const MOCK_SERVER_STATUS: GetStatusResponse = {
 
 /** Page tools on, with the bundled browser installed. */
 export const MOCK_PAGE_TOOLS: PageToolsSettings = {
-	browserPath: null,
 	bundled: { version: "142.0.7444.59", bytes: 120_000_000 },
 	browser: {
 		state: "ready",
@@ -92,11 +92,17 @@ export const MOCK_PAGE_TOOLS: PageToolsSettings = {
 	},
 };
 
+export const MOCK_DAEMON_SETTINGS: PublicDaemonSettings = {
+	pageTools: true,
+	pageBrowserPath: null,
+};
+
 /** Daemon-global feeds whose latest value the mock replays to each subscriber. */
 type DaemonListTag =
 	| "SubscribeInstances"
 	| "SubscribeUsage"
 	| "SubscribeServerStatus"
+	| "SubscribeDaemonSettings"
 	| "SubscribePageTools";
 
 /** Subscriptions opened once per session, so each session gets its own stream. */
@@ -778,7 +784,9 @@ export class RpcMockControl {
 					? [{ instances: defaultInstances }]
 					: tag === "SubscribePageTools"
 						? [MOCK_PAGE_TOOLS]
-						: [];
+						: tag === "SubscribeDaemonSettings"
+							? [MOCK_DAEMON_SETTINGS]
+							: [];
 	}
 
 	/** GetProjects answers from the mocked list, as the daemon does. */
@@ -1095,6 +1103,7 @@ function initialStream(
 		case "SubscribeInstances":
 		case "SubscribeUsage":
 		case "SubscribeServerStatus":
+		case "SubscribeDaemonSettings":
 		case "SubscribePageTools":
 			return control.initialDaemonList(tag);
 		default:

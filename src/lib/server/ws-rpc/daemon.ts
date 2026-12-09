@@ -1,9 +1,12 @@
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { type SetPinRejected, WsRpcError } from "../../contracts/ws-rpc.js";
 import type { WsRpcHandlerMap } from "./shared.js";
 
 const daemonRequired = (operation: string) =>
 	Effect.fail(new WsRpcError({ message: `${operation} requires daemon mode` }));
+
+export const subscribeDaemonSettings = () =>
+	Stream.fromEffect(daemonRequired("SubscribeDaemonSettings"));
 
 export const daemonOnlyHandlers = {
 	GetMessageSurfacing: (_request) => daemonRequired("GetMessageSurfacing"),

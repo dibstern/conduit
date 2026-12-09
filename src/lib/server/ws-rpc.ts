@@ -18,6 +18,7 @@ import {
 	type InputDraftEnvelope,
 	type OpenCodeInstance,
 	type PageToolsSettings,
+	type PublicDaemonSettings,
 	type ServerStatus,
 	type ShellEnvelope,
 	WsRpcError,
@@ -47,7 +48,10 @@ import {
 	type subscriptionAudiences,
 } from "./event-delivery.js";
 import { conversationHandlers } from "./ws-rpc/conversation.js";
-import { daemonOnlyHandlers } from "./ws-rpc/daemon.js";
+import {
+	daemonOnlyHandlers,
+	subscribeDaemonSettings,
+} from "./ws-rpc/daemon.js";
 import { filesHandlers } from "./ws-rpc/files.js";
 import { instancesHandlers } from "./ws-rpc/instances.js";
 import { modelsHandlers, subscribeDraftModels } from "./ws-rpc/models.js";
@@ -103,6 +107,7 @@ const daemonOnlyStreamHandlers = {
 		Stream.fail(
 			new WsRpcError({ message: "SubscribeServerStatus requires daemon mode" }),
 		),
+	SubscribeDaemonSettings: subscribeDaemonSettings,
 	SubscribePageTools: () =>
 		Stream.fail(
 			new WsRpcError({ message: "SubscribePageTools requires daemon mode" }),
@@ -358,6 +363,10 @@ export type DaemonRpcHandlers = {
 		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeShell">>,
 	) => Stream.Stream<ShellEnvelope, WsRpcError>;
 	readonly SubscribeServerStatus: () => Stream.Stream<ServerStatus, WsRpcError>;
+	readonly SubscribeDaemonSettings: () => Stream.Stream<
+		PublicDaemonSettings,
+		WsRpcError
+	>;
 	readonly SubscribePageTools: () => Stream.Stream<
 		PageToolsSettings,
 		WsRpcError

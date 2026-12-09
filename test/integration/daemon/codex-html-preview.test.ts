@@ -12,11 +12,10 @@ import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { PagePreviewedPayloadSchema } from "../../../src/lib/contracts/page.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../../src/lib/contracts/page-constants.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
 import type { AppServerTraceReport } from "../../../src/lib/provider/codex/app-server/trace-player.js";
 import {
@@ -83,7 +82,6 @@ beforeAll(async () => {
 	const status = await Effect.runPromise(
 		Effect.gen(function* () {
 			const install = yield* PageBrowserInstall;
-			yield* install.followSettings;
 			return yield* install.changes.pipe(
 				Stream.filter(
 					(status) => status.state === "ready" || status.state === "failed",
@@ -93,7 +91,11 @@ beforeAll(async () => {
 		}).pipe(
 			Effect.provide(
 				makePageBrowserInstallLive(CACHE).pipe(
-					Layer.provide(DaemonConfigRefLive(makeDaemonConfigFromOptions({}))),
+					Layer.provide(
+						DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+							Layer.provide(DaemonConfigFileLive(CACHE)),
+						),
+					),
 				),
 			),
 		),

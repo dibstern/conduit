@@ -4,12 +4,11 @@
 //
 //   node --import tsx page-browser-child.ts <configDir> <browser path>
 import { Effect, Layer } from "effect";
+import { DaemonConfigFileLive } from "../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import { makePageBrowserLive } from "../../src/lib/domain/daemon/Layers/page-browser-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { PageBrowser } from "../../src/lib/domain/daemon/Services/page-browser.js";
 
 const [configDir = "", pageBrowserPath = ""] = process.argv.slice(2);
@@ -29,7 +28,9 @@ await Effect.runPromise(
 			makePageBrowserLive(configDir).pipe(
 				Layer.provide(makePageBrowserInstallLive(configDir)),
 				Layer.provide(
-					DaemonConfigRefLive(makeDaemonConfigFromOptions({ pageBrowserPath })),
+					DaemonSettingsLive(
+						makeDaemonConfigFromOptions({ pageBrowserPath }),
+					).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
 				),
 			),
 		),

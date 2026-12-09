@@ -702,12 +702,23 @@ Provider-managed skills without a file report that content is unavailable.
 
 ## Daemon Settings
 
-**Daemon Settings** is the one module that owns `daemon.json` while the daemon
-runs. Its single `update(patch)` writes the file atomically, then updates
-memory, then replies; callers never choose when a change reaches disk. Other
-code reads settings from the module, never from the file. The CLI changes
-settings over RPC when the daemon is up and writes the file only when it is
-down.
+**Daemon Settings** owns daemon settings through `get`, `changes` and
+`update(f)`. Updates serialize, compute the next value from current memory, run
+registered prepares for changed fields in order, save through the single
+`DaemonConfigFile` writer, then update memory and publish. A failed prepare
+saves and publishes nothing. A failed save leaves memory and the feed unchanged;
+if a prepare already ran, `SettingsAppliedNotSaved` reports what took effect.
+The whole update is uninterruptible. During migration the legacy config Ref
+reads and writes the same storage, and its writes also publish on `changes`.
+
+`changes` starts with the current value. `SubscribeDaemonSettings` exposes only
+`pageTools` and `pageBrowserPath`, suppressing unchanged public values. The page
+browser follows these settings, including startup, and reports install status
+separately through `SubscribePageTools`; a failed install leaves page tools on
+with Retry available. Batched config flushes save other owners' sections, then
+persist current settings through `update(f)`, so an old snapshot cannot revert
+them. Other code reads settings from memory. The CLI changes settings over RPC
+when the daemon is up and writes the file only when it is down.
 
 ## Cursor Credential
 

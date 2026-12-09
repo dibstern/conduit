@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
 import { Result as Either } from "effect";
@@ -90,6 +90,82 @@ async function openServer(page: Page): Promise<void> {
 	await page.getByTestId("settings-tab-server").click();
 	await expect(page.getByTestId("server-power-settings")).toBeVisible();
 }
+
+test.describe("page tools settings feed", () => {
+	test("page tools update another tab live and survive a daemon restart", async ({
+		page,
+		context,
+		harness,
+	}, testInfo) => {
+		const artifacts = resolve("test-results/settings-power");
+		mkdirSync(artifacts, { recursive: true });
+		// A retry already records the config's on-first-retry trace.
+		const ownTrace = testInfo.retry === 0;
+		if (ownTrace)
+			await context.tracing.start({
+				screenshots: true,
+				snapshots: true,
+				sources: true,
+			});
+		const other = await context.newPage();
+		try {
+			await new AppPage(page).mountWithoutProjects(harness, async () => {
+				await Promise.all([
+					new AppPage(page).goto(harness.baseUrl),
+					new AppPage(other).goto(harness.baseUrl),
+				]);
+			});
+			await openServer(page);
+			await openServer(other);
+			const toggle = page.getByRole("switch", { name: "Toggle page tools" });
+			const otherToggle = other.getByRole("switch", {
+				name: "Toggle page tools",
+			});
+			await expect(toggle).toHaveAttribute("aria-checked", "true");
+			await expect(otherToggle).toHaveAttribute("aria-checked", "true");
+			const navigations: string[] = [];
+			other.on("framenavigated", (frame) => {
+				if (frame === other.mainFrame()) navigations.push(frame.url());
+			});
+			await toggle.click();
+			await expect(toggle).toHaveAttribute("aria-checked", "false");
+			await expect(otherToggle).toHaveAttribute("aria-checked", "false");
+			expect(navigations).toEqual([]);
+			await harness.terminate();
+			await harness.restart({ keepPort: true, startupTimeoutMs: 60_000 });
+			await new AppPage(page).mountWithoutProjects(harness, async () => {
+				await page.reload();
+			});
+			await openServer(page);
+			await expect(toggle).toHaveAttribute("aria-checked", "false");
+			const config = Either.getOrThrowWith(
+				loadDaemonConfigResult(harness.configDir),
+				(error) => error,
+			);
+			expect(config.pageTools).toBe(false);
+			const persisted: unknown = JSON.parse(
+				readFileSync(resolve(harness.configDir, "daemon.json"), "utf8"),
+			);
+			writeFileSync(
+				resolve(artifacts, `${testInfo.project.name}-daemon.redacted.json`),
+				JSON.stringify(
+					persisted,
+					(key, value: unknown) => (key === "pinHash" ? "[redacted]" : value),
+					2,
+				),
+			);
+		} finally {
+			if (ownTrace)
+				await context.tracing.stop({
+					path: resolve(
+						artifacts,
+						`${testInfo.project.name}-page-tools-live-trace.zip`,
+					),
+				});
+			await other.close();
+		}
+	});
+});
 
 test("Power runs its command, shares the inline editor, persists edits and stops its child", async ({
 	page,

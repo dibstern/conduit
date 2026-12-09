@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../contracts/page-constants.js";
 	import { clock } from "../../stores/clock.svelte.js";
+	import { daemonSettings } from "../../stores/daemon-settings.svelte.js";
 	import { pageTools } from "../../stores/page-tools.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
@@ -15,7 +16,7 @@
 	type Browser = { badges: ReadonlyArray<readonly [Tone, string]>; description: string; error?: boolean; percent?: number };
 
 	const settings = $derived(pageTools.settings);
-	const on = $derived(settings !== null && settings.browser.state !== "off");
+	const on = $derived(daemonSettings.settings?.pageTools ?? false);
 	const megabytes = (bytes: number) => Math.round(bytes / 1e6);
 	const startsIn = (at: number) => {
 		const seconds = Math.max(0, Math.round((at - clock.now) / 1000));
@@ -75,12 +76,12 @@
 		id="server-page-browser-path"
 		data-testid="server-page-browser-path"
 		class="w-full font-mono md:w-[300px]"
-		value={settings?.browserPath ?? ""}
+		value={daemonSettings.settings?.pageBrowserPath ?? ""}
 		placeholder="Use the bundled browser"
 		autocomplete="off"
 		spellcheck={false}
 		invalid={badPath}
-		disabled={settings === null || saving}
+		disabled={daemonSettings.settings === null || saving}
 		onchange={(event) => { const path = event.currentTarget.value; void save(() => rpc("SetPageBrowserPath", { path }), "Could not save the browser path. Try again."); }}
 	/>
 {/snippet}
@@ -92,7 +93,7 @@
 		ariaLabel="Toggle page tools"
 		description="Agents can check HTML pages in a browser and show them in chat."
 		checked={on}
-		disabled={settings === null || saving}
+		disabled={daemonSettings.settings === null || saving}
 		onchange={() => void save(() => rpc("SetPageTools", { enabled: !on }), "Could not change page tools. Try again.")}
 	/>
 	<div class={on ? "" : "opacity-50"} data-testid="server-page-browser">

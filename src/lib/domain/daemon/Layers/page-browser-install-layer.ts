@@ -29,6 +29,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	type Cause,
 	Clock,
 	Data,
 	Effect,
@@ -65,10 +66,7 @@ import {
 } from "../../../page-browser/chrome-for-testing.js";
 import { CHROME_HEADLESS_SHELL } from "../../../page-browser/chrome-headless-shell-pin.js";
 import { extractZip } from "../../../page-browser/zip-guard.js";
-import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	PageBrowserInstall,
 	type PageBrowserPin,
@@ -87,7 +85,7 @@ export interface PageBrowserInstallOptions {
 	readonly platform?: NodeJS.Platform;
 	readonly arch?: NodeJS.Architecture;
 	/**
-	 * Install whenever settings allow, from `followSettings` (default true).
+	 * Install whenever settings allow (default true).
 	 * Off, only `acquire` starts an install.
 	 */
 	readonly autoInstall?: boolean;
@@ -98,8 +96,17 @@ export interface PageBrowserInstallOptions {
 const OFF: PageBrowserStatus = { state: "off" };
 const NOT_INSTALLED: PageBrowserStatus = { state: "not-installed" };
 /** Page tools off, or a browser path in place of the download. */
-const downloadRuledOut = (config: DaemonRuntimeConfig) =>
+const downloadRuledOut = (config: DaemonSettings) =>
 	config.pageTools === false || config.pageBrowserPath !== undefined;
+/** The follower reacts only to the settings the page browser reads. */
+const samePageBrowserSettings = (left: DaemonSettings, right: DaemonSettings) =>
+	left.pageTools === right.pageTools &&
+	left.pageBrowserPath === right.pageBrowserPath;
+/** A follower failure is logged; the follower keeps running. */
+const logFollowFailure = (cause: Cause.Cause<unknown>) =>
+	isInterruptedOnly(cause)
+		? Effect.failCause(cause)
+		: Effect.logError("Could not follow page browser settings", cause);
 
 const VERSION_NAME = /^\d+(\.\d+)*$/;
 const LOCK = "install.lock";
@@ -239,7 +246,7 @@ export const makePageBrowserInstallLive = (
 	Layer.effect(
 		PageBrowserInstall,
 		Effect.gen(function* () {
-			const config = yield* DaemonConfigRefTag;
+			const daemonSettings = yield* DaemonSettings;
 			const pin: PageBrowserPin = options.pin ?? CHROME_HEADLESS_SHELL;
 			const host = `${options.platform ?? process.platform}-${options.arch ?? process.arch}`;
 			const platform = chromeForTestingPlatform(
@@ -532,7 +539,7 @@ export const makePageBrowserInstallLive = (
 
 			const view = (current: PageBrowserStatus) =>
 				Effect.gen(function* () {
-					const settings = yield* Ref.get(config);
+					const settings = yield* daemonSettings.get;
 					if (settings.pageTools === false) return OFF;
 					const custom = settings.pageBrowserPath;
 					const failure = yield* Ref.get(startFailure);
@@ -565,21 +572,29 @@ export const makePageBrowserInstallLive = (
 
 			/** Run under `transitions`. */
 			const start = Effect.gen(function* () {
-				if (downloadRuledOut(yield* Ref.get(config))) return;
+				if (downloadRuledOut(yield* daemonSettings.get)) return;
 				if ((yield* SubscriptionRef.get(state)).state !== "not-installed")
 					return;
 				yield* FiberHandle.run(jobs, job, { onlyIfMissing: true });
 			});
 
-			const followSettings = Effect.gen(function* () {
-				if (downloadRuledOut(yield* Ref.get(config))) {
-					// Interrupting the job removes its temporaries and releases the lock.
-					yield* FiberHandle.clear(jobs);
-					return yield* setState((yield* installed) ? ready : NOT_INSTALLED);
-				}
-				yield* publish;
-				if (options.autoInstall !== false) yield* start;
-			}).pipe(transitions.withPermits(1));
+			yield* daemonSettings.changes.pipe(
+				Stream.changesWith(samePageBrowserSettings),
+				Stream.runForEach((settings) =>
+					Effect.gen(function* () {
+						if (downloadRuledOut(settings)) {
+							// Interrupting the job removes temporaries and releases the lock.
+							yield* FiberHandle.clear(jobs);
+							return yield* setState(
+								(yield* installed) ? ready : NOT_INSTALLED,
+							);
+						}
+						yield* publish;
+						if (options.autoInstall !== false) yield* start;
+					}).pipe(transitions.withPermit, Effect.catchCause(logFollowFailure)),
+				),
+				Effect.forkScoped,
+			);
 
 			const retry = Effect.gen(function* () {
 				// A browser that could not start launches again on the next job.
@@ -587,7 +602,7 @@ export const makePageBrowserInstallLive = (
 					yield* publish;
 				if (
 					(yield* SubscriptionRef.get(state)).state !== "failed" ||
-					downloadRuledOut(yield* Ref.get(config))
+					downloadRuledOut(yield* daemonSettings.get)
 				)
 					return;
 				// Drop the old failure now, so nothing waiting on the install reads it.
@@ -607,7 +622,7 @@ export const makePageBrowserInstallLive = (
 				});
 
 			const acquire = Effect.gen(function* () {
-				const settings = yield* Ref.get(config);
+				const settings = yield* daemonSettings.get;
 				if (settings.pageTools === false)
 					return yield* new PageBrowserUnavailable({
 						reason: "Page tools are off in Daemon Settings.",
@@ -659,7 +674,6 @@ export const makePageBrowserInstallLive = (
 				status: Effect.flatMap(SubscriptionRef.get(state), view),
 				changes: SubscriptionRef.changes(state).pipe(Stream.mapEffect(view)),
 				bundled: { version: pin.version, bytes: archive?.bytes ?? null },
-				followSettings,
 				retry,
 				acquire,
 				recordLaunch,

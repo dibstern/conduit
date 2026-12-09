@@ -46,6 +46,7 @@ import {
 	ConfigSnapshotFromEffectStateLive,
 } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makeSubprocessLive } from "../../../src/lib/domain/daemon/Layers/subprocess-layer.js";
 import { UserAvatarLive } from "../../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
 import { AccountPicture } from "../../../src/lib/domain/daemon/Services/account-picture.js";
@@ -94,20 +95,21 @@ describe("user avatar", () => {
 				);
 				expect(saved.avatar).toBeUndefined();
 				const { pinHash: savedPinHash, ...savedSettings } = saved;
+				const file = DaemonConfigFileLive(directory);
 				const state = Layer.mergeAll(
-					DaemonConfigRefLive(
+					DaemonSettingsLive(
 						makeDaemonConfigFromOptions({
 							...savedSettings,
 							...(savedPinHash !== null && { pinHash: savedPinHash }),
 						}),
-					),
+					).pipe(Layer.provide(file)),
 					makeProjectRegistryLive(),
 					makeInstanceManagerStateLive(undefined, [], {
 						launchLogin: sdkDefaultClaudeConfigDir(
 							"/isolated-test-home/.claude",
 						),
 					}),
-					DaemonConfigFileLive(directory),
+					file,
 					AccountPictureNone,
 					makeSubprocessLive(),
 				);

@@ -4,7 +4,9 @@ import type { AccountsState } from "../../src/lib/account-directory.js";
 import { AccountPictureNone } from "../../src/lib/domain/daemon/Layers/account-picture-layer.js";
 import { makeAccountResourceScopesLive } from "../../src/lib/domain/daemon/Layers/account-resource-scopes-layer.js";
 import { CategorySetLive } from "../../src/lib/domain/daemon/Layers/category-set-layer.js";
+import { DaemonConfigFileLive } from "../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { ShutdownSignalTag } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonWsRpcHandlersLive } from "../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { KeepAwakeTag } from "../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { OpenCodeInstancesLive } from "../../src/lib/domain/daemon/Layers/opencode-instances-layer.js";
@@ -18,7 +20,6 @@ import {
 	type ConfigPersistenceTag,
 } from "../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import {
-	DaemonConfigRefLive,
 	type DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
 	makeDaemonConfigFromOptions,
@@ -26,6 +27,7 @@ import {
 import { DaemonHandleLive } from "../../src/lib/domain/daemon/Services/daemon-handle.js";
 import { DaemonLifecycleContextLive } from "../../src/lib/domain/daemon/Services/daemon-lifecycle-context.js";
 import { DaemonEventBusLive } from "../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import type { DaemonSettings } from "../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	type DaemonInstanceConfig,
 	type DaemonState,
@@ -110,6 +112,7 @@ export const makeDaemonRpcTestLayer = (
 			never,
 			| DaemonStateTag
 			| DaemonConfigRefTag
+			| DaemonSettings
 			| AccountDirectory
 			| ProjectRegistryTag
 			| InstanceManagerStateTag
@@ -159,10 +162,14 @@ export const makeDaemonRpcTestLayer = (
 			}),
 		Layer.succeed(RpcCaller)({ kind: "cli" }),
 		InstanceHealthCheckLive,
-		DaemonConfigRefLive({
+		DaemonSettingsLive({
 			...makeDaemonConfigFromOptions({ port: 0 }),
 			...options.config,
-		}),
+		}).pipe(
+			Layer.provide(
+				DaemonConfigFileLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
+			),
+		),
 		makeDaemonStateLive({
 			port: 0,
 			configDir: options.configDir ?? "/tmp/daemon-rpc-fixture",

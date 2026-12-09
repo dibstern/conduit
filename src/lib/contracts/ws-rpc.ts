@@ -4337,7 +4337,6 @@ export type PageBrowserStatus = typeof PageBrowserStatusSchema.Type;
 
 /** Daemon Settings' page tools group: one value on subscribe, then one per change. */
 export const PageToolsSettingsSchema = Schema.Struct({
-	browserPath: Schema.NullOr(Schema.String),
 	/** The pinned download for this host; `bytes` is null when none is published. */
 	bundled: Schema.Struct({
 		version: Schema.String,
@@ -4350,6 +4349,20 @@ export type PageToolsSettings = typeof PageToolsSettingsSchema.Type;
 export const SubscribePageTools = Rpc.make("SubscribePageTools", {
 	payload: {},
 	success: PageToolsSettingsSchema,
+	error: WsRpcError,
+	stream: true,
+});
+
+/** Public settings are an allowlist; runtime state and credentials stay private. */
+export const PublicDaemonSettingsSchema = Schema.Struct({
+	pageTools: Schema.Boolean,
+	pageBrowserPath: Schema.NullOr(Schema.String),
+});
+export type PublicDaemonSettings = typeof PublicDaemonSettingsSchema.Type;
+
+export const SubscribeDaemonSettings = Rpc.make("SubscribeDaemonSettings", {
+	payload: {},
+	success: PublicDaemonSettingsSchema,
 	error: WsRpcError,
 	stream: true,
 });
@@ -4568,6 +4581,7 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribeUsage,
 	SubscribeServerStatus,
 	SubscribePageTools,
+	SubscribeDaemonSettings,
 	SubscribeLaunchProgress,
 	...wsRpcRequests.map((entry) => ("rpc" in entry ? entry.rpc : entry)),
 );

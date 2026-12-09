@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import {
 	type PageToolsSettings,
+	type PublicDaemonSettings,
 	WsRpcError,
 } from "../../../src/lib/contracts/ws-rpc.js";
 import { MOCK_PAGE_TOOLS } from "../../../test/e2e/helpers/rpc-mock.js";
@@ -123,9 +124,12 @@ const browserState = (value: string | undefined): BrowserState => {
 
 const report = (page: Page, state: BrowserState): void => {
 	const browser = browsers[state];
+	requireRpcControl(page).setDaemonList("SubscribeDaemonSettings", {
+		pageTools: browser.state !== "off",
+		pageBrowserPath: browser.state === "custom" ? browser.executable : null,
+	} satisfies PublicDaemonSettings);
 	requireRpcControl(page).setDaemonList("SubscribePageTools", {
 		...MOCK_PAGE_TOOLS,
-		browserPath: browser.state === "custom" ? browser.executable : null,
 		browser,
 	} satisfies PageToolsSettings);
 };

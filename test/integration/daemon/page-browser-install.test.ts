@@ -21,11 +21,11 @@ import { Clock, Effect, Layer, Option, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterAll, beforeAll, expect } from "vitest";
 import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../src/lib/contracts/page-constants.js";
+import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	PageBrowserInstall,
 	type PageBrowserInstallShape,
@@ -175,13 +175,13 @@ const installLayer = (
 		arch: "x64",
 	}).pipe(
 		Layer.provide(
-			DaemonConfigRefLive(
+			DaemonSettingsLive(
 				makeDaemonConfigFromOptions(
 					options.pageBrowserPath === undefined
 						? {}
 						: { pageBrowserPath: options.pageBrowserPath },
 				),
-			),
+			).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
 		),
 	);
 
@@ -226,7 +226,6 @@ const untilFirstFailure = (configDir: string, pin: PageBrowserPin) =>
 	Effect.gen(function* () {
 		const install = yield* PageBrowserInstall;
 		const statuses = yield* recordStatuses(install);
-		yield* install.followSettings;
 		const failed = yield* nextStatus(install, isFailed);
 		const directory = yield* treeOf(join(configDir, "page-browser"));
 		return { statuses, failed, directory };
@@ -324,6 +323,48 @@ const withInstallers = async (
 // ─── Scenarios ───────────────────────────────────────────────────────────────
 
 describe("page browser install", () => {
+	it.effect("a failed install keeps page tools on and can be retried", () =>
+		Effect.gen(function* () {
+			const configDir = join(yield* testRoot, "config");
+			serve = (response) => response.writeHead(503).end();
+			yield* Effect.gen(function* () {
+				const settings = yield* DaemonSettings;
+				const install = yield* PageBrowserInstall;
+				yield* settings.update((current) => ({ ...current, pageTools: true }));
+				const failed = yield* nextStatus(install, isFailed);
+				expect(failed.reason).toContain("HTTP 503");
+				expect(failed.nextAttemptAt).toBeNull();
+				expect((yield* settings.get).pageTools).toBe(true);
+				serve = whole(good);
+				yield* install.retry;
+				const retried = yield* nextSettled(install);
+				expect(retried.state).toBe("ready");
+				expect((yield* settings.get).pageTools).toBe(true);
+				report("failed-install-keeps-page-tools-on", {
+					failed,
+					retried,
+					pageTools: (yield* settings.get).pageTools,
+				});
+			}).pipe(
+				Effect.provide(
+					makePageBrowserInstallLive(configDir, {
+						pin: pinFor(good),
+						downloadBase: mirrorUrl,
+						platform: "linux",
+						arch: "x64",
+						retryDelaysMs: [],
+					}).pipe(
+						Layer.provideMerge(
+							DaemonSettingsLive(
+								makeDaemonConfigFromOptions({ pageTools: false }),
+							).pipe(Layer.provide(DaemonConfigFileLive(configDir))),
+						),
+					),
+				),
+			);
+		}),
+	);
+
 	it.effect(
 		"success: verifies the download, unpacks it into the version directory and leases it",
 		() =>
@@ -335,7 +376,6 @@ describe("page browser install", () => {
 				const observed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
 					const statuses = yield* recordStatuses(install);
-					yield* install.followSettings;
 					const final = yield* nextSettled(install);
 					const leased = yield* Effect.scoped(
 						Effect.gen(function* () {
@@ -400,7 +440,6 @@ describe("page browser install", () => {
 				const observed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
 					const statuses = yield* recordStatuses(install);
-					yield* install.followSettings;
 					const failures: Array<{
 						readonly reason: string;
 						readonly retryInMs: number | null;
@@ -587,7 +626,6 @@ describe("page browser install", () => {
 			const withPath = (path: string) =>
 				Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.followSettings;
 					const status = yield* install.status;
 					const acquired = yield* Effect.scoped(install.acquire).pipe(
 						Effect.match({
@@ -638,7 +676,6 @@ describe("page browser install", () => {
 				requests.length = 0;
 				const failed = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.followSettings;
 					return yield* nextStatus(install, isFailed);
 				}).pipe(
 					Effect.provide(
@@ -697,7 +734,6 @@ describe("page browser install", () => {
 				serve = whole(good);
 				const final = yield* Effect.gen(function* () {
 					const install = yield* PageBrowserInstall;
-					yield* install.followSettings;
 					return yield* nextSettled(install);
 				}).pipe(Effect.provide(installLayer(configDir, pinFor(good))));
 				const after = yield* treeOf(browsers);

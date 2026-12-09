@@ -1,16 +1,18 @@
 // Coalesces explicit config save requests and writes daemon.json snapshots to
 // disk within 500 ms of the first request plus a final scope-close flush. Replaces the
 // imperative persistConfig() / flushConfigSave() closures in daemon-main.ts.
-import { Duration, Effect, Layer, Queue, Record, Ref, Semaphore } from "effect";
-import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
-import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import {
-	type DaemonConfig,
-	DaemonConfigKeys,
-	DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
-	DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS,
-	DEFAULT_AUTO_SETTLE_AFTER_DAYS,
-} from "../../../daemon/config-persistence.js";
+	Duration,
+	Effect,
+	Layer,
+	Queue,
+	Record,
+	Ref,
+	Schema,
+	Semaphore,
+} from "effect";
+import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
+import { CurrentDaemonConfigSchema } from "../../../daemon/config-persistence.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import {
 	type ConfigPersistence,
@@ -18,8 +20,15 @@ import {
 	type ConfigSnapshot,
 	ConfigSnapshotTag,
 } from "../Services/config-persistence-service.js";
-import { DaemonConfigFile } from "../Services/daemon-config-file.js";
+import {
+	DaemonConfigFile,
+	type DaemonConfigSection,
+} from "../Services/daemon-config-file.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import {
+	DaemonSettings,
+	daemonSettingsSection,
+} from "../Services/daemon-settings.js";
 import {
 	InstanceManagerStateTag,
 	persistedInstanceConfigs,
@@ -50,53 +59,10 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 	const instanceState = yield* Ref.get(yield* InstanceManagerStateTag);
 	const instances = persistedInstanceConfigs(accounts.accounts, instanceState);
 
-	return {
+	const snapshot = {
 		pid: process.pid,
-		port: runtime.port,
-		pinHash: runtime.pinHash,
-		tls: runtime.tlsEnabled,
-		tailscaleServe: runtime.tailscaleServeEnabled ?? false,
-		...(runtime.tailscaleServeCleanupPending && {
-			tailscaleServeCleanupPending: true,
-		}),
+		...daemonSettingsSection(runtime),
 		debug: false,
-		keepAwake: runtime.keepAwake,
-		...(runtime.avatar !== undefined && { avatar: runtime.avatar }),
-		autoSettleAfterDays:
-			runtime.autoSettleAfterDays === undefined
-				? DEFAULT_AUTO_SETTLE_AFTER_DAYS
-				: runtime.autoSettleAfterDays,
-		autoArchiveAfterDays:
-			runtime.autoArchiveAfterDays === undefined
-				? DEFAULT_AUTO_ARCHIVE_AFTER_DAYS
-				: runtime.autoArchiveAfterDays,
-		autoDeleteArchivedAfterDays:
-			runtime.autoDeleteArchivedAfterDays === undefined
-				? DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS
-				: runtime.autoDeleteArchivedAfterDays,
-		worktreeCleanup: runtime.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
-		...(runtime.usageLimits !== undefined && {
-			usageLimits: runtime.usageLimits,
-		}),
-		...(runtime.snapshotBudget !== undefined && {
-			snapshotBudget: runtime.snapshotBudget,
-		}),
-		...(runtime.cursorUsageBinding !== undefined && {
-			cursorUsageBinding: runtime.cursorUsageBinding,
-		}),
-		...(runtime.keepAwakeCommand !== undefined && {
-			keepAwakeCommand: runtime.keepAwakeCommand,
-		}),
-		...(runtime.keepAwakeArgs !== undefined && {
-			keepAwakeArgs: runtime.keepAwakeArgs,
-		}),
-		...(runtime.newSessionProject !== undefined && {
-			newSessionProject: runtime.newSessionProject,
-		}),
-		...(runtime.pageBrowserPath !== undefined && {
-			pageBrowserPath: runtime.pageBrowserPath,
-		}),
-		...(runtime.pageTools !== undefined && { pageTools: runtime.pageTools }),
 		...(order.length > 0 && { projectOrder: order }),
 		projects: projects.map((project) => ({
 			path: project.folders[0],
@@ -123,7 +89,13 @@ export const buildDaemonConfigSnapshot = Effect.gen(function* () {
 		instances,
 		accountDefaults: Record.getSomes(accounts.defaults),
 		deletedAccounts: [...accounts.deleted],
-	} satisfies DaemonConfig;
+	} satisfies DaemonConfigSection;
+	// Snapshots remain complete decoded configs; only sections carry explicit clears.
+	return yield* Schema.decodeUnknownEffect(CurrentDaemonConfigSchema)(
+		Object.fromEntries(
+			Object.entries(snapshot).filter(([, value]) => value !== undefined),
+		),
+	);
 }).pipe(Effect.withSpan("configPersistence.buildSnapshot"));
 
 export const ConfigSnapshotFromEffectStateLive = Layer.effect(
@@ -151,6 +123,7 @@ export const ConfigPersistenceLive = Layer.effect(
 	Effect.gen(function* () {
 		const snapshot = yield* ConfigSnapshotTag;
 		const file = yield* DaemonConfigFile;
+		const settings = yield* DaemonSettings;
 		const dirty = yield* Ref.make(false);
 		const permits = yield* Semaphore.make(1);
 		const requests = yield* Queue.dropping<void>(1);
@@ -162,13 +135,16 @@ export const ConfigPersistenceLive = Layer.effect(
 
 				yield* Effect.gen(function* () {
 					const config = yield* snapshot.build;
-					const section = Object.fromEntries(
-						DaemonConfigKeys.filter((key) => key !== "debug").map((key) => [
-							key,
-							config[key],
-						]),
-					);
-					yield* file.save(section);
+					yield* file.save({
+						pid: config.pid,
+						projectOrder: config.projectOrder,
+						projects: config.projects,
+						instances: config.instances,
+						accountDefaults: config.accountDefaults,
+						deletedAccounts: config.deletedAccounts,
+					});
+					// Read current settings under their lock, never from this snapshot.
+					yield* settings.update((current) => current);
 				}).pipe(Effect.onError(() => Ref.set(dirty, true)));
 			}).pipe(
 				// Disk writes cannot be cancelled. Retain the permit until the

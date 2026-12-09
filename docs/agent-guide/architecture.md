@@ -414,9 +414,12 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   `PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS`, then stay `failed` until Retry or a
   restart. A Daemon Settings browser path replaces the download (`custom`).
   Test daemons download only from `CONDUIT_TEST_PAGE_BROWSER_MIRROR`.
-- **Status.** The Daemon Settings Browser row subscribes to
-  `SubscribePageTools`; `SetPageTools`, `SetPageBrowserPath` and
-  `RetryPageBrowserInstall` change it. When the browser in use cannot start,
+- **Status.** The Daemon Settings Browser row reads settings from
+  `SubscribeDaemonSettings` and install status from `SubscribePageTools`.
+  `SetPageTools` and `SetPageBrowserPath` persist through `DaemonSettings.update`;
+  a scoped follower applies changes at startup and after each update. Install
+  failures leave page tools on, and `RetryPageBrowserInstall` retries them.
+  When the browser in use cannot start,
   the Page Browser reports why through `recordLaunch`, and status shows `failed`
   with `failures: 0` and an actionable reason from
   `src/lib/page-browser/launch-failure.ts`: a missing shared library with its
