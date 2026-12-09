@@ -223,7 +223,13 @@
 	// row is filed under, and two answers on one screen is worse than either.
 	const attention = $derived(sessionAttention(session));
 	const status = $derived(ATTENTION_DISPLAY[attention]);
-	const titleClass = $derived(attention === "idle" || shelfRow
+	// A bold title means the row has something for you: a prompt, an error or
+	// an unread turn. A running row stays quiet, since its animated glyph and
+	// the Running section already say so; bold there read as unread.
+	const quietTitle = $derived(
+		attention === "idle" || attention === "working" || attention === "monitoring" || shelfRow,
+	);
+	const titleClass = $derived(quietTitle
 		? "font-normal text-text-secondary"
 		: "font-medium text-text");
 	const picked = $derived(selectMode && selected);
