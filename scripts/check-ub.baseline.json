@@ -1810,7 +1810,7 @@
 			"lib.provider.cursor.cursor-tool-events.cursorToolOutcome": 61,
 			"lib.provider.cursor.cursor-tool-events.CursorToolResults.complete": 12,
 			"lib.provider.cursor.cursor-tool-events.CursorToolResults.read": 8,
-			"lib.provider.cursor.cursor-tool-events.fromConversationStep": 147
+			"lib.provider.cursor.cursor-tool-events.fromConversationStep": 135
 		},
 		"src/lib/provider/cursor/cursor-turn-events.ts": {
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.activeShellCalls": 3,

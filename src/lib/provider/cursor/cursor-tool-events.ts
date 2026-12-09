@@ -132,6 +132,149 @@ function coordinate(value: unknown): { x: unknown; y: unknown } | undefined {
 }
 
 /** Mirrors the SDK converters over the JSON conversationSteps returned by Task. */
+const positiveCount = (value: unknown) => {
+	const number = Number(value ?? 0);
+	return number > 0 ? number : undefined;
+};
+
+type GrepMatch = Record<string, unknown> & { afterContext?: unknown[] };
+
+// Mirrors the SDK's own conversion: each file's rows are matches and context
+// lines. A jump in line numbers starts a new run; within a run, context lines
+// are split between the neighbouring matches.
+function grepContentMatches(
+	file: Record<string, unknown>,
+	afterLimit: number,
+): GrepMatch[] {
+	const runs: Record<string, unknown>[][] = [];
+	let previous: number | undefined;
+	for (const row of records(file["matches"])) {
+		const line = positiveCount(row["lineNumber"]);
+		const run = runs.at(-1);
+		const gap =
+			previous !== undefined && line !== undefined && line !== previous + 1;
+		if (run && !gap) run.push(row);
+		else runs.push([row]);
+		previous = line;
+	}
+	return runs.flatMap((run) => grepRunMatches(file, run, afterLimit));
+}
+
+function grepRunMatches(
+	file: Record<string, unknown>,
+	run: readonly Record<string, unknown>[],
+	afterLimit: number,
+): GrepMatch[] {
+	const matches: GrepMatch[] = [];
+	let context: unknown[] = [];
+	for (const row of run) {
+		if (row["isContextLine"]) {
+			context.push(row["content"] ?? "");
+			continue;
+		}
+		const previous = matches.at(-1);
+		const after = previous ? context.slice(0, afterLimit) : [];
+		if (previous && after.length > 0) previous.afterContext = after;
+		matches.push(grepMatch(file, row, context.slice(after.length)));
+		context = [];
+	}
+	const last = matches.at(-1);
+	if (last && context.length > 0) last.afterContext = context;
+	return matches;
+}
+
+function grepMatch(
+	file: Record<string, unknown>,
+	row: Record<string, unknown>,
+	before: unknown[],
+): GrepMatch {
+	const lineNumber = positiveCount(row["lineNumber"]);
+	return {
+		file: file["file"] ?? "",
+		...(lineNumber !== undefined ? { lineNumber } : {}),
+		line: row["content"] ?? "",
+		...(before.length > 0 ? { beforeContext: before } : {}),
+	};
+}
+
+function grepResult(raw: unknown, afterLimit: number) {
+	const result = toRecord(raw);
+	if (result["content"])
+		return grepContentResult(toRecord(result["content"]), afterLimit);
+	if (result["files"]) return grepFilesResult(toRecord(result["files"]));
+	if (result["count"]) return grepCountResult(toRecord(result["count"]));
+	return undefined;
+}
+
+function grepContentResult(
+	content: Record<string, unknown>,
+	afterLimit: number,
+) {
+	const matches = records(content["matches"]).flatMap((file) =>
+		grepContentMatches(file, afterLimit),
+	);
+	return {
+		type: "content",
+		output: {
+			matches,
+			totalMatches:
+				positiveCount(content["totalMatchedLines"]) ?? matches.length,
+		},
+	};
+}
+
+function grepFilesResult(files: Record<string, unknown>) {
+	const names = Array.isArray(files["files"]) ? files["files"] : [];
+	return {
+		type: "files",
+		output: {
+			files: names,
+			count: positiveCount(files["totalFiles"]) ?? names.length,
+		},
+	};
+}
+
+function grepCountResult(count: Record<string, unknown>) {
+	const counts = records(count["counts"]).map((item) => ({
+		file: item["file"] ?? "",
+		count: Number(item["count"] ?? 0),
+	}));
+	return {
+		type: "count",
+		output: {
+			counts,
+			total:
+				positiveCount(count["totalMatches"]) ??
+				counts.reduce((sum, item) => sum + item.count, 0),
+		},
+	};
+}
+
+function grepSuccess(
+	args: Readonly<Record<string, unknown>>,
+	value: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+	const afterLimit = Math.max(
+		0,
+		Number(
+			args["contextAfter"] ??
+				(args["contextBefore"] === undefined ? (args["context"] ?? 0) : 0),
+		),
+	);
+	const workspaceResults = Object.fromEntries(
+		Object.entries(toRecord(value["workspaceResults"]))
+			.map(([key, result]) => [key, grepResult(result, afterLimit)] as const)
+			.filter(([, result]) => result !== undefined),
+	);
+	const activeEditorResult = value["activeEditorResult"]
+		? grepResult(value["activeEditorResult"], afterLimit)
+		: undefined;
+	return {
+		...(Object.keys(workspaceResults).length > 0 ? { workspaceResults } : {}),
+		...(activeEditorResult ? { activeEditorResult } : {}),
+	};
+}
+
 export function fromConversationStep(
 	step: ProtobufStep,
 ): CursorToolCall | null {
@@ -266,66 +409,7 @@ export function fromConversationStep(
 				),
 				...fields(args, ["offset"]),
 			};
-			{
-				const grepResult = (raw: unknown) => {
-					const result = toRecord(raw);
-					if (result["content"]) {
-						const content = toRecord(result["content"]);
-						return {
-							type: "content",
-							output: {
-								matches: records(content["matches"]).map((match) => ({
-									file: match["file"] ?? "",
-									...fields(match, ["lineNumber"]),
-									line: match["line"],
-									...fields(match, ["beforeContext", "afterContext"]),
-								})),
-								totalMatches: content["totalMatches"] ?? 0,
-							},
-						};
-					}
-					if (result["files"]) {
-						const files = toRecord(result["files"]);
-						return {
-							type: "files",
-							output: {
-								files: files["files"] ?? [],
-								count: files["count"] ?? 0,
-							},
-						};
-					}
-					if (result["count"]) {
-						const count = toRecord(result["count"]);
-						return {
-							type: "count",
-							output: {
-								counts: records(count["counts"]).map((item) => ({
-									file: item["file"] ?? "",
-									count: item["count"] ?? 0,
-								})),
-								total: count["total"] ?? 0,
-							},
-						};
-					}
-					return undefined;
-				};
-				const workspace = toRecord(value["workspaceResults"]);
-				success = {
-					...(Object.keys(workspace).length
-						? {
-								workspaceResults: Object.fromEntries(
-									Object.entries(workspace).map(([key, result]) => [
-										key,
-										grepResult(result),
-									]),
-								),
-							}
-						: {}),
-					...(value["activeEditorResult"]
-						? { activeEditorResult: grepResult(value["activeEditorResult"]) }
-						: {}),
-				};
-			}
+			success = grepSuccess(args, value);
 			break;
 		case "ls":
 			input = { path: args["path"] ?? "", ...fields(args, ["ignore"], true) };

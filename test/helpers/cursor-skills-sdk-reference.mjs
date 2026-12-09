@@ -41,15 +41,15 @@ const hooks = registerHooks({
 			source += `;globalThis[Symbol.for("conduit.cursor.skills.acquire")] = ${platform}.prototype.acquireLocalExecutor;`;
 		}
 		if (source.includes("createLocalExecutor:()=>")) {
-			const anchor = ";let D,O;return(0,nF.ou)(";
+			const anchor = ";let N,U;return(0,cO.ou)(";
 			if (source.split(anchor).length !== 2)
 				throw new Error("Cursor SDK skill reference anchor changed");
-			// The workspace runtime is minified to `$`; a function replacement keeps
-			// it literal instead of a String.replace pattern.
+			// The workspace runtime is minified to `O` and its context to `o`; a
+			// function replacement keeps the source literal, not a replace pattern.
 			source = source.replace(
 				anchor,
 				() =>
-					`;let D,O;globalThis[Symbol.for("conduit.cursor.skills.reference")] = () => $.services.getAgentSkills(a);return(0,nF.ou)(`,
+					`;let N,U;globalThis[Symbol.for("conduit.cursor.skills.reference")] = () => O.services.getAgentSkills(o);return(0,cO.ou)(`,
 			);
 		}
 		return { ...loaded, source };

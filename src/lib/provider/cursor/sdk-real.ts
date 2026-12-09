@@ -119,6 +119,21 @@ export async function adoptLegacyCursorCredential(
 	return selectedStorePath;
 }
 
+// Only cloud runs answer { outcome: "queued" }; conduit's runs are local, so
+// treat it as drift, not a delivery.
+function localSteerOutcome(
+	outcome:
+		| "complete_delivered"
+		| "revert_to_followup"
+		| { readonly outcome: "queued" },
+): "complete_delivered" | "revert_to_followup" {
+	if (typeof outcome === "string") return outcome;
+	throw new CursorSdkFailure({
+		operation: "run.steer",
+		reason: "Cursor SDK queued a steer as a follow-up run",
+	});
+}
+
 export function createRealCursorSdkPort(
 	credentialStorePath?: string,
 ): CursorSdkPort {
@@ -263,7 +278,10 @@ export function createRealCursorSdkPort(
 					cancel: () => call("run.cancel", () => run.cancel()),
 					...(steer
 						? {
-								steer: (text: string) => call("run.steer", () => steer(text)),
+								steer: (text: string) =>
+									call("run.steer", async () =>
+										localSteerOutcome(await steer(text)),
+									),
 							}
 						: {}),
 				};

@@ -795,6 +795,7 @@ export function createClaudeTraceReplayer(
 			setModel: async () => {},
 			setPermissionMode: async (mode: PermissionMode) => {
 				permissionMode = mode;
+				return { mode };
 			},
 			applyFlagSettings: async () => {},
 			setMcpPermissionModeOverride: unsupported("setMcpPermissionModeOverride"),

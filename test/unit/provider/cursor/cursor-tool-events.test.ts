@@ -262,6 +262,44 @@ describe("Cursor conversation-step SDK conversions", () => {
 					},
 				},
 			},
+			{
+				name: "context lines split between matches across a gap",
+				args: { pattern: "hi", context: 1 },
+				result: {
+					success: {
+						workspaceResults: {
+							content: {
+								content: {
+									matches: [
+										{
+											file: "a",
+											matches: [
+												{ lineNumber: 1, content: "c1", isContextLine: true },
+												{ lineNumber: 2, content: "m2" },
+												{ lineNumber: 3, content: "c3", isContextLine: true },
+												{ lineNumber: 4, content: "c4", isContextLine: true },
+												{ lineNumber: 5, content: "m5" },
+												{ lineNumber: 9, content: "c9", isContextLine: true },
+												{ lineNumber: 10, content: "m10" },
+											],
+										},
+									],
+									totalMatchedLines: 3,
+								},
+							},
+							files: { files: { files: ["a", "b"], totalFiles: 5 } },
+							count: {
+								count: {
+									counts: [
+										{ file: "a", count: 2 },
+										{ file: "b", count: 3 },
+									],
+								},
+							},
+						},
+					},
+				},
+			},
 		],
 		ls: [
 			{ name: "defaults", args: {}, result: { success: {} } },
