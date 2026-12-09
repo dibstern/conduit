@@ -1,9 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import {
+	requireRelayControl,
+	requireRpcControl,
+	setSessionRowStatus,
+} from "./shared.js";
 
-const sessionIdOf = (page: Page): string => {
+export const sessionIdOf = (page: Page): string => {
 	const sessionId = new URL(page.url()).pathname.split("/")[2];
 	if (!sessionId) throw new Error("Launching rows require an open session");
 	return sessionId;
@@ -118,6 +122,69 @@ const breathing = (page: Page) =>
 					.length,
 		);
 
+/** The turn that launched one task per row state; a live one has no reply end yet. */
+const publishLaunchTurn = (page: Page, live: boolean) =>
+	requireRelayControl(page).sendMessage({
+		type: "mock_transcript_snapshot",
+		sessionId: sessionIdOf(page),
+		history: {
+			hasMore: false,
+			messages: [
+				{
+					id: "msg-launch-user",
+					role: "user",
+					time: { created },
+					parts: [
+						{
+							id: "part-launch-user",
+							type: "text",
+							text: "Fix the flaky test and keep the dev server up",
+						},
+					],
+				},
+				{
+					id: "msg-launch-agent",
+					role: "assistant",
+					parentID: "msg-launch-user",
+					time: live
+						? { created: created + 1 }
+						: { created: created + 1, completed: created + 60_000 },
+					parts: [
+						...LAUNCHES.map(({ description, tool, metadata }, index) => ({
+							id: `part-launch-${index}`,
+							type: "tool",
+							tool,
+							callID: `call-launch-${index}`,
+							state: {
+								status: "completed",
+								input:
+									tool === "Bash"
+										? { tool, command: description, description }
+										: {
+												tool,
+												description,
+												prompt: description,
+												subagentType: "general-purpose",
+											},
+								output: "Started in the background.",
+								metadata,
+							},
+							time: {
+								start: created + 1000 * (index + 1),
+								end: created + 1000 * (index + 1) + 500,
+							},
+						})),
+						{
+							id: "part-launch-reply",
+							type: "text",
+							text: "The dev server and the flaky-test agent are running in the background.",
+						},
+					],
+				},
+			],
+		},
+	});
+
 export const launchingRowsHandlers: StepHandler[] = [
 	{
 		name: "seed the root session's live background tasks",
@@ -196,15 +263,15 @@ export const launchingRowsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert the Show bar's running pill",
-		match: /^the Show bar shows (?:"([0-9]+) running"|no running pill)$/,
+		name: "assert the Tasks badge",
+		match: /^the Tasks badge (?:reads "([0-9]+) running"|is gone)$/,
 		run: async ({ world, match }) => {
-			const pill = world.page.locator(
-				'#messages [data-testid="turn-show-bar"] .turn-running',
+			const badge = world.page.locator(
+				'#messages [data-testid="turn-show-bar"] [data-testid="turn-tasks-badge"]',
 			);
-			if (match[1] === undefined) await expect(pill).toHaveCount(0);
+			if (match[1] === undefined) await expect(badge).toHaveCount(0);
 			else
-				await expect(pill).toHaveText(
+				await expect(badge).toHaveText(
 					new RegExp(`^\\s*${match[1]}\\s+running\\s*$`),
 				);
 		},
@@ -220,69 +287,27 @@ export const launchingRowsHandlers: StepHandler[] = [
 	},
 	{
 		name: "seed a turn that launched a task in every state",
-		match: /^the transcript has a turn that launched a task in every state$/,
-		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
-				type: "mock_transcript_snapshot",
-				sessionId: sessionIdOf(world.page),
-				history: {
-					hasMore: false,
-					messages: [
-						{
-							id: "msg-launch-user",
-							role: "user",
-							time: { created },
-							parts: [
-								{
-									id: "part-launch-user",
-									type: "text",
-									text: "Fix the flaky test and keep the dev server up",
-								},
-							],
-						},
-						{
-							id: "msg-launch-agent",
-							role: "assistant",
-							parentID: "msg-launch-user",
-							time: { created: created + 1, completed: created + 60_000 },
-							parts: [
-								...LAUNCHES.map(({ description, tool, metadata }, index) => ({
-									id: `part-launch-${index}`,
-									type: "tool",
-									tool,
-									callID: `call-launch-${index}`,
-									state: {
-										status: "completed",
-										input:
-											tool === "Bash"
-												? { tool, command: description, description }
-												: {
-														tool,
-														description,
-														prompt: description,
-														subagentType: "general-purpose",
-													},
-										output: "Started in the background.",
-										metadata,
-									},
-									time: {
-										start: created + 1000 * (index + 1),
-										end: created + 1000 * (index + 1) + 500,
-									},
-								})),
-								{
-									id: "part-launch-reply",
-									type: "text",
-									text: "The dev server and the flaky-test agent are running in the background.",
-								},
-							],
-						},
-					],
-				},
-			});
+		match:
+			/^the transcript has a (live )?turn that launched a task in every state$/,
+		run: async ({ world, match }) => {
+			const live = match[1] !== undefined;
+			publishLaunchTurn(world.page, live);
+			if (live)
+				setSessionRowStatus(world.page, sessionIdOf(world.page), "busy");
 			await expect(
 				world.page.locator("#messages .turn-activity-toggle").first(),
 			).toBeVisible();
+		},
+	},
+	{
+		name: "settle the launching turn",
+		match: /^the launching turn settles$/,
+		run: async ({ world }) => {
+			publishLaunchTurn(world.page, false);
+			setSessionRowStatus(world.page, sessionIdOf(world.page), "idle");
+			await expect(
+				world.page.locator("#messages .turn-activity-toggle").first(),
+			).toContainText("Worked");
 		},
 	},
 	{

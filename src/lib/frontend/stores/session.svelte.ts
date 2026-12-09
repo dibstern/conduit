@@ -80,7 +80,10 @@ export function parentOf(id: string): string | null {
  * The row of id's Claude runtime. Only SDK subagent Child Sessions share their
  * parent's runtime; forks and Side Threads own theirs.
  */
-function runtimeRoot(id: string): { id: string; row: SessionInfo | undefined } {
+export function runtimeRoot(id: string): {
+	id: string;
+	row: SessionInfo | undefined;
+} {
 	const seen = new Set([id]);
 	let root = id;
 	for (

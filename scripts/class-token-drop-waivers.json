@@ -1346,5 +1346,10 @@
 	"src/lib/frontend/components/session/ProjectSquare.svelte :: colour": "conduit-test-yzksz saves a colour per project, so the square is painted with style:background-color from projectColor() instead of a bg-project-N class picked by list position.",
 	"src/lib/frontend/components/ui/ProjectMark.svelte :: colours[0]": "conduit-test-yzksz saves a colour per project, so the square is painted with style:background-color from projectColor() instead of a bg-project-N class picked by list position.",
 	"src/lib/frontend/components/ui/ProjectMark.svelte :: colours[accent": "conduit-test-yzksz saves a colour per project, so the square is painted with style:background-color from projectColor() instead of a bg-project-N class picked by list position.",
-	"src/lib/frontend/components/ui/ColourSwatches.svelte :: colour": "conduit-test-yzksz makes each swatch an object, so the selected-ring test compares colour.value; the ring classes are unchanged."
+	"src/lib/frontend/components/ui/ColourSwatches.svelte :: colour": "conduit-test-yzksz makes each swatch an object, so the selected-ring test compares colour.value; the ring classes are unchanged.",
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: grid-cols-[16px_minmax(0,1fr)_auto]": {
+		"renamedTo": "grid-cols-[16px_minmax(0,1fr)_auto_22px]",
+		"reason": "conduit-test-rm1bn.2 gives finished rows a column for Open, so a finished subagent still opens its child session."
+	},
+	"src/lib/frontend/components/chat/RunningPill.svelte :: bg-tool/7,border,border-tool/35,font-mono,gap-1.5,inline-flex,items-center,max-[336px]:hidden,px-2,py-px,rounded-full,text-[11px],text-tool,turn-running,whitespace-nowrap": "conduit-test-rm1bn.2 deletes the running pill: the turn's Tasks tab badge counts its running tasks instead."
 }

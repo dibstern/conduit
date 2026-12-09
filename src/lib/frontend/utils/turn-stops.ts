@@ -12,7 +12,8 @@ export type ShowStop = SurfaceLevel | "log";
 export type PanelView<Stop extends ShowStop = ShowStop> =
 	| { kind: "show"; stop: Stop }
 	| { kind: "qa" }
-	| { kind: "usage" };
+	| { kind: "usage" }
+	| { kind: "tasks" };
 export type StopCounts = Record<Exclude<ShowStop, "final">, number>;
 export type Step = Exclude<ActivityPart, { type: "system" }>;
 
@@ -70,12 +71,13 @@ export function stopForLevel(level: SurfacingLevel): ShowStop {
 	}
 }
 
-/** Collapsed and Usage have plain dots; Full log surfaces every message stop. */
+/** Collapsed, Usage, Q&A and Tasks have plain dots; Full log surfaces every message stop. */
 export function cardLevelFor(view: PanelView | null): SurfaceLevel | null {
 	if (view === null) return null;
 	switch (view.kind) {
 		case "qa":
 		case "usage":
+		case "tasks":
 			return null;
 		case "show": {
 			const stop = view.stop;

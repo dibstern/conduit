@@ -298,6 +298,10 @@ export const taskDrillInHandlers: StepHandler[] = [
 			await expect(
 				world.page.getByTestId("task-drawer-transcript"),
 			).toContainText(CHILD_PROMPT);
+			// A task counts as running for its Settle window after it leaves the list.
+			await expect(rowOf(world.page, match[1] ?? "")).toContainText(
+				"no longer running",
+			);
 		},
 	},
 	{
@@ -359,7 +363,9 @@ export const taskDrillInHandlers: StepHandler[] = [
 		name: "assert the launching row is back in view",
 		match: /^the "(.+)" launching row is back in view$/,
 		run: async ({ world, match }) => {
-			await expect(rowOf(world.page, match[1] ?? "")).toBeInViewport();
+			const row = rowOf(world.page, match[1] ?? "");
+			await expect(row).toBeInViewport();
+			await expect(row).toContainText("no longer running");
 			await expect(panel(world.page)).toHaveCount(0);
 		},
 	},

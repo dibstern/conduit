@@ -33,7 +33,7 @@ import { setTurnMinimised, turnMinimised } from "./turn-minimisation.svelte.js";
 export type TurnPanel<Stop extends ShowStop = ShowStop> =
 	| { kind: "collapsed" }
 	| { kind: "open"; view: PanelView<Stop> };
-type TurnChoice = "level" | "log" | "qa" | "usage";
+type TurnChoice = "level" | "log" | "qa" | "usage" | "tasks";
 
 export type TurnTarget =
 	| { kind: "message"; uuid: string }
@@ -129,6 +129,8 @@ const choices = new SvelteMap<
 			segment: number;
 			phase: "live" | "waiting";
 		} | null;
+		/** Whether the Tasks tab shows its Finished tasks. */
+		finished: boolean;
 	}
 >();
 const messageStops = [...SURFACE_LEVELS, "log"] as const;
@@ -144,11 +146,16 @@ interface PanelInput {
 	readonly newestSettledTurn: boolean;
 	readonly status: MessageSurfacingStatus;
 	readonly categorySet: CategorySet;
+	/** Whether the Turn launched a task, so it has a Tasks tab. */
+	readonly hasTasks: boolean;
 }
 
 export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	readonly phase: TurnPhase;
 	readonly hasHandBacks: boolean;
+	readonly hasTasks: boolean;
+	/** Whether the Tasks tab shows its Finished tasks. */
+	readonly finished: boolean;
 	readonly stops: [Stop] extends ["log"]
 		? typeof logStops
 		: typeof messageStops | typeof logStops;
@@ -163,6 +170,9 @@ export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	show(stop: Stop): void;
 	usage(): void;
 	qa(): void;
+	/** Open the Tasks tab; "finished" also expands Finished. */
+	tasks(at?: "finished"): void;
+	showFinished(open: boolean): void;
 	hold(): void;
 	makeDefault(): Promise<void>;
 	resetLevel(): void;
@@ -253,6 +263,12 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 				};
 			case "usage":
 				return { kind: "open", view: { kind: "usage" } };
+			case "tasks":
+				if (input.hasTasks) return { kind: "open", view: { kind: "tasks" } };
+				return {
+					kind: "open",
+					view: { kind: "show", stop: level },
+				};
 			case null:
 			case "level":
 			case "log":
@@ -267,13 +283,18 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 				return assertNever(selected);
 		}
 	});
+	function stored() {
+		return choices.get(key) ?? { settled: null, live: null, finished: false };
+	}
 	function pick(choice: TurnChoice) {
-		const previous = choices.get(key) ?? { settled: null, live: null };
+		const previous = stored();
 		switch (phase) {
 			case "live":
 			case "waiting":
 				choices.set(key, {
 					...previous,
+					// Tasks outlive the reply, so the pick stays when the Turn settles.
+					...(choice === "tasks" ? { settled: choice } : {}),
 					live: { choice, segment: input.turn.segments.length - 1, phase },
 				});
 				return;
@@ -299,6 +320,12 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		},
 		get hasHandBacks() {
 			return hasHandBacks;
+		},
+		get hasTasks() {
+			return input.hasTasks;
+		},
+		get finished() {
+			return choices.get(key)?.finished ?? false;
 		},
 		get stops() {
 			return stops;
@@ -356,6 +383,15 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 			if (!hasHandBacks) return;
 			pick("qa");
 			open();
+		},
+		tasks(at) {
+			if (!input.hasTasks) return;
+			pick("tasks");
+			if (at === "finished") choices.set(key, { ...stored(), finished: true });
+			open();
+		},
+		showFinished(finished) {
+			choices.set(key, { ...stored(), finished });
 		},
 		hold() {
 			// Answering changes what Auto sees, so the Turn keeps the view it was answered in.

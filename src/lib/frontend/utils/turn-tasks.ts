@@ -12,6 +12,7 @@ import {
 	taskKind,
 } from "./task-kinds.js";
 import { tasksUnder } from "./task-tree.js";
+import { ensureCanonical } from "./tool-summarizers/ensure-canonical.js";
 import {
 	fmtDuration,
 	fmtTokens,
@@ -55,6 +56,8 @@ export interface TurnTask {
 	readonly id: string;
 	readonly kind: TaskKind;
 	readonly title: string;
+	/** The shell command, agent type or workflow name, when known. */
+	readonly detail?: string;
 	readonly state: LaunchState;
 	/** What a running task is doing now, e.g. "Running pnpm test". */
 	readonly step?: string;
@@ -167,12 +170,23 @@ function launchedTask(
 	// agent's type over it (general-purpose, Explore), which the SDK sends only
 	// for local_agent tasks.
 	const stored = meta["subagentType"];
+	const input = ensureCanonical(tool.name, tool.input);
+	// A shell off the lists is still a shell.
 	const type =
 		listed?.type ??
 		(typeof stored === "string" && isTaskType(stored)
 			? stored
 			: subagent || typeof stored === "string"
 				? "local_agent"
+				: input.tool === "Bash"
+					? "local_bash"
+					: undefined);
+	const detail =
+		listed?.detail ??
+		(typeof stored === "string" && !isTaskType(stored)
+			? stored
+			: input.tool === "Task"
+				? input.subagentType
 				: undefined);
 	const subject = toolSubject(tool);
 	const currentStep = meta["currentStep"] ?? meta["activeToolName"];
@@ -192,6 +206,7 @@ function launchedTask(
 		id,
 		kind: taskKind({ type, kind: listed?.kind }),
 		title: listed?.description ?? subject,
+		...(detail ? { detail } : {}),
 		state,
 		...(isRunning(state) && step ? { step } : {}),
 		timing: {

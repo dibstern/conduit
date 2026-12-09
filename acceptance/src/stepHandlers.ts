@@ -100,6 +100,7 @@ import { turnPanelHandlers } from "./steps/turnPanel.js";
 import { turnQaHandlers } from "./steps/turnQa.js";
 import { turnStickyHandlers } from "./steps/turnSticky.js";
 import { turnStripHandlers } from "./steps/turnStrip.js";
+import { turnTasksHandlers } from "./steps/turnTasks.js";
 import { turnUsageHandlers } from "./steps/turnUsage.js";
 import { usageFooterMeterHandlers } from "./steps/usageFooterMeter.js";
 import { usageLimitStripHandlers } from "./steps/usageLimitStrip.js";
@@ -145,6 +146,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...backgroundTasksHandlers,
 	...stuckStopHandlers,
 	...launchingRowsHandlers,
+	...turnTasksHandlers,
 	...toolRowsEndedByRunHandlers,
 	...htmlPagesHandlers,
 	...taskDrillInHandlers,

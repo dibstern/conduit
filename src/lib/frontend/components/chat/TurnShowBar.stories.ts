@@ -10,6 +10,8 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 	return {
 		phase: "settled",
 		hasHandBacks: false,
+		hasTasks: false,
+		finished: false,
 		stops: ["final", "key", "balanced", "all", "log"],
 		view,
 		saved: "balanced",
@@ -22,6 +24,8 @@ function panel(view: TurnPanelState["view"]): TurnPanelState {
 		show: fn(),
 		usage: fn(),
 		qa: fn(),
+		tasks: fn(),
+		showFinished: fn(),
 		hold: fn(),
 		makeDefault: fn(async () => {}),
 		resetLevel: fn(),
@@ -300,6 +304,41 @@ export const NarrowCardMenu: Story = {
 		canvasElement.style.width = "315px";
 		await waitFor(() => expect(bar.clientWidth).toBe(315));
 		await expect(bar).toHaveAttribute("data-layout", "menu");
+		await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+	},
+};
+
+/** With Tasks, the widest row needs the Tasks tab's width too before it leaves the Show menu. */
+export const NarrowCardMenuWithTasks: Story = {
+	args: {
+		...NarrowCardMenu.args,
+		running: 12,
+		panel: {
+			...panel({ kind: "open", view: { kind: "show", stop: "balanced" } }),
+			hasHandBacks: true,
+			hasTasks: true,
+		},
+	},
+	beforeEach: () => {
+		sessionViewState.compact = false;
+	},
+	play: async ({ canvasElement }) => {
+		canvasElement.style.width = "798px";
+		await document.fonts.ready;
+		const canvas = within(canvasElement);
+		const bar = canvas.getByTestId("turn-show-bar");
+		await waitFor(() => expect(bar).toHaveAttribute("data-layout", "tabs"));
+		const tabs = canvas.getByRole("tablist", { name: "Show" });
+		const cost = canvas.getByText("$0.1234").closest(".turn-meta");
+		if (!cost) throw new Error("Missing settled bill");
+		await expect(tabs.scrollWidth).toBeLessThanOrEqual(tabs.clientWidth);
+		await expect(
+			Math.abs(
+				cost.getBoundingClientRect().top - tabs.getBoundingClientRect().top,
+			),
+		).toBeLessThanOrEqual(4);
+		canvasElement.style.width = "797px";
+		await waitFor(() => expect(bar).toHaveAttribute("data-layout", "menu"));
 		await expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
 	},
 };

@@ -460,6 +460,72 @@ test("stopping an agent also stops its live descendants and leaves unrelated wor
 	}
 });
 
+test("Stop on a Tasks row stops the agent's subtree; the row leaves only once the snapshot drops it", async ({
+	page,
+	harness,
+}, testInfo) => {
+	const { queryId, chat } = await startTurn(page, harness);
+	const steps = recorder(page, harness, testInfo);
+	const toggle = page.getByRole("button", {
+		name: /^\d+ background tasks?(:|$)/,
+	});
+	const row = page
+		.locator("#messages")
+		.getByTestId("turn-task")
+		.filter({ hasText: agent.description });
+	try {
+		// The pull-down floats over the transcript; close it to reach the turn card.
+		await toggle.click();
+		await expect(page.getByTestId("background-tasks-panel")).toHaveCount(0);
+		await chat.expandTurnActivity();
+		// Phones fold the turn's views into the Show menu once it has tasks.
+		const showMenu = page.locator("#messages").getByTestId("surfacing-level");
+		if (await showMenu.isVisible()) {
+			await showMenu.click();
+			await page.getByRole("menuitemradio", { name: "Tasks" }).click();
+		} else {
+			await page
+				.locator("#messages")
+				.getByRole("tab", { name: /^Tasks/ })
+				.click();
+		}
+		await row
+			.getByRole("button", { name: `Stop ${agent.description},` })
+			.click();
+		await expect
+			.poll(() => requestedIds(harness).sort())
+			.toEqual([agent.task_id, nested.task_id].sort());
+		await expect(
+			row.getByRole("button", {
+				name: `Stopping ${agent.description},`,
+			}),
+		).toBeVisible();
+		// The nested shell has no Tasks row; the pull-down shows it stopping.
+		await toggle.click();
+		await expect(
+			page.getByTestId("background-tasks-panel").getByRole("button", {
+				name: `Stopping background task ${nested.description}`,
+				exact: true,
+			}),
+		).toBeVisible();
+		await steps.record("tasks-row-stop-requested");
+		release(harness, "task-stop-confirm-all");
+		await expectTasks(
+			page,
+			taskStopFixture
+				.filter((task) => task !== agent && task !== nested)
+				.map((task) => task.description),
+		);
+		await expect(row).toHaveCount(0);
+		assertTurnUntouched(harness, queryId);
+		await steps.record("tasks-row-gone-after-snapshot");
+		release(harness, "task-stop-release-result");
+		await chat.waitForStreamingComplete();
+	} finally {
+		await steps.write();
+	}
+});
+
 test("Stop all works after the foreground result and leaves the same query usable", async ({
 	page,
 	harness,

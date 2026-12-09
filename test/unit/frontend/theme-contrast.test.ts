@@ -317,8 +317,7 @@ describe.each(["dark", "light"] as const)("%s theme contrast", (variant) => {
 		["text-secondary", "status-amber", 0.1, "input-bg"],
 		["text-secondary", "text", 0.07, "input-bg"],
 		["text", "text", 0.07, "bg-surface"],
-		// RunningPill, background task chips/list selection.
-		["tool", "tool", 0.07, "bg"],
+		// Background task chips/list selection.
 		["tool", "tool", 0.13, "bg-surface"],
 		["text", "tool", 0.13, "bg-surface"],
 		["text-muted", "tool", 0.13, "bg-surface"],

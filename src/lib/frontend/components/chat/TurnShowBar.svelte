@@ -14,14 +14,18 @@
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
 	import Tabs from "../ui/Tabs.svelte";
 	import QuotaMeter from "../ui/QuotaMeter.svelte";
-	import RunningPill from "./RunningPill.svelte";
 
+	/** running: the turn's running and checking tasks, which the Tasks badge counts. */
 	let { panel, counts, bill, running, onlevelchange, changes }: { panel: TurnPanelState; counts: StopCounts; bill: TurnEconomics; running: number; onlevelchange: () => void; changes?: Snippet } = $props();
 	// The widest row (stops with counts, Q&A, override dot, ⋯, $0.1234, ctx 32%) first fits at
 	// 709px on macOS and 708px on Linux; NarrowCardMenu pins this. Real cards top out at 712px.
 	const TABS_MIN_WIDTH = 710;
+	// The Tasks tab with a two-digit badge adds 88px; NarrowCardMenuWithTasks pins it. A row of one
+	// stop stays well under TABS_MIN_WIDTH with it.
+	const TASKS_TAB_WIDTH = 88;
 	let width = $state(0);
-	const layout = $derived<"tabs" | "menu">((sessionViewState.compact || (width > 0 && width < TABS_MIN_WIDTH)) && (panel.stops.length > 1 || panel.hasHandBacks) ? "menu" : "tabs");
+	const minWidth = $derived(TABS_MIN_WIDTH + (panel.hasTasks && panel.stops.length > 1 ? TASKS_TAB_WIDTH : 0));
+	const layout = $derived<"tabs" | "menu">((sessionViewState.compact || (width > 0 && width < minWidth)) &&(panel.stops.length > 1 || panel.hasHandBacks || panel.hasTasks) ? "menu" : "tabs");
 	const active = $derived.by(() => {
 		const view = panel.view;
 		switch (view.kind) {
@@ -30,7 +34,7 @@
 				const tab = view.view;
 				switch (tab.kind) {
 					case "show": return tab.stop;
-					case "qa": case "usage": return tab.kind;
+					case "qa": case "usage": case "tasks": return tab.kind;
 					default: return assertNever(tab);
 				}
 			}
@@ -42,7 +46,7 @@
 		value: stop,
 		label: panel.stops.length === 1 && stop === "log" ? STOPS.log.tab : STOPS[stop].short,
 		...(stop === "log" && panel.stops.length > 1 ? { groupLabel: "Every step" } : {}),
-	})), ...(layout === "tabs" && panel.hasHandBacks ? [{ value: "qa" as const, label: "Q&A", groupLabel: "Q&A" }] : []), { value: "usage" as const, label: "Usage", groupLabel: "Usage" }]);
+	})), ...(layout === "tabs" && panel.hasHandBacks ? [{ value: "qa" as const, label: "Q&A", groupLabel: "Q&A" }] : []), ...(layout === "tabs" && panel.hasTasks ? [{ value: "tasks" as const, label: "Tasks", groupLabel: "Tasks" }] : []), { value: "usage" as const, label: "Usage", groupLabel: "Usage" }]);
 	let defaultState = $state<{ kind: "idle" } | { kind: "saving" } | { kind: "failed"; message: string }>({ kind: "idle" });
 	function show(stop: ShowStop) {
 		panel.show(stop);
@@ -64,6 +68,11 @@
 	{#if panel.overridden && active === stop}<i class="size-[6px] rounded-full bg-accent" data-testid="surfacing-level-default-dot" title="Overrides the default level"></i>{/if}
 {/snippet}
 
+<!-- "3 running": the Tasks tab's badge, gone at zero. -->
+{#snippet badge()}
+	{#if running > 0}<span data-testid="turn-tasks-badge" class="inline-flex items-center gap-[5px] font-mono text-[10.5px] text-text-muted"><i class="task-pulse size-[6px] rounded-full bg-current text-accent" aria-hidden="true"></i>{running}<span class="sr-only">{" running"}</span></span>{/if}
+{/snippet}
+
 {#snippet defaultItems()}
 	<MenuItem disabled={defaultState.kind === "saving"} onselect={makeDefault}>Make default</MenuItem>
 	<MenuItem disabled={!panel.overridden || defaultState.kind === "saving"} onselect={resetLevel}>Back to default</MenuItem>
@@ -75,7 +84,7 @@
 	{:else}
 		<Menu ariaLabel="Show, least to most" presentation="popover" side="bottom" align="start">
 			{#snippet trigger({ props })}
-				<Button {...props} variant="ghost" size="content" tone="secondary" touchTarget class="-mx-[6px] min-h-[36px] gap-[6px] px-[6px] text-[12px]" data-testid="surfacing-level" ariaLabel="Show messages">{active === "usage" ? "Show ⌄" : `Show · ${active === "qa" ? "Q&A" : STOPS[active].menu} ⌄`}{#if panel.overridden && active !== "usage" && active !== "qa"}<i class="size-[6px] rounded-full bg-accent" data-testid="surfacing-level-default-dot" title="Overrides the default level"></i>{/if}</Button>
+				<Button {...props} variant="ghost" size="content" tone="secondary" touchTarget class="-mx-[6px] min-h-[36px] gap-[6px] px-[6px] text-[12px]" data-testid="surfacing-level" ariaLabel="Show messages">{active === "usage" ? "Show ⌄" : `Show · ${active === "qa" ? "Q&A" : active === "tasks" ? "Tasks" : STOPS[active].menu} ⌄`}{#if panel.overridden && active !== "usage" && active !== "qa" && active !== "tasks"}<i class="size-[6px] rounded-full bg-accent" data-testid="surfacing-level-default-dot" title="Overrides the default level"></i>{/if}{@render badge()}</Button>
 			{/snippet}
 			<MenuGroup label="Show, least to most">
 				<MenuRadioGroup value={active}>
@@ -89,7 +98,9 @@
 							<span class="block text-[10.5px] text-text-muted">{STOPS[stop].description}</span>
 						</MenuRadioItem>
 					{/each}
-					{#if panel.hasHandBacks}<MenuSeparator /><MenuRadioItem value="qa" aria-label="Q&A" textValue="Q&A" indicatorPosition="leading" onselect={() => panel.qa()}>Q&A</MenuRadioItem>{/if}
+					{#if panel.hasHandBacks || panel.hasTasks}<MenuSeparator />{/if}
+					{#if panel.hasHandBacks}<MenuRadioItem value="qa" aria-label="Q&A" textValue="Q&A" indicatorPosition="leading" onselect={() => panel.qa()}>Q&A</MenuRadioItem>{/if}
+					{#if panel.hasTasks}<MenuRadioItem value="tasks" aria-label="Tasks" textValue="Tasks" indicatorPosition="leading" onselect={() => panel.tasks()}><span class="inline-flex items-center gap-[8px]">Tasks{@render badge()}</span></MenuRadioItem>{/if}
 				</MenuRadioGroup>
 			</MenuGroup>
 			{#if panel.stops.length > 1}
@@ -100,8 +111,8 @@
 	{/if}
 	<!-- bits' Tabs.Root takes no class; this lets the tab row shrink and scroll in a narrow card. -->
 	<div class="min-w-0 max-w-full">
-		<Tabs variant="footer" value={active} {options} label="Show" data-testid={layout === "tabs" && panel.stops.length > 1 ? "surfacing-level" : undefined} onValueChange={(stop) => { if (stop === "usage") panel.usage(); else if (stop === "qa") panel.qa(); else show(stop); }}>
-			{#snippet optionContent(option)}{#if option.value === "usage"}Usage{:else if option.value === "qa"}Q&A{:else}{@render stopContent(option.value, option.label)}{/if}{/snippet}
+		<Tabs variant="footer" value={active} {options} label="Show" data-testid={layout === "tabs" && panel.stops.length > 1 ? "surfacing-level" : undefined} onValueChange={(stop) => { if (stop === "usage") panel.usage(); else if (stop === "qa") panel.qa(); else if (stop === "tasks") panel.tasks(); else show(stop); }}>
+			{#snippet optionContent(option)}{#if option.value === "usage"}Usage{:else if option.value === "qa"}Q&A{:else if option.value === "tasks"}<span class="inline-flex items-center gap-[6px]">Tasks{@render badge()}</span>{:else}{@render stopContent(option.value, option.label)}{/if}{/snippet}
 		</Tabs>
 	</div>
 	{#if layout === "tabs" && panel.stops.length > 1}
@@ -113,7 +124,6 @@
 		</Menu>
 	{/if}
 	{@render changes?.()}
-	<RunningPill count={running} />
 	<span class="turn-meta ml-auto inline-flex items-center gap-[10px] whitespace-nowrap py-[6px] font-mono text-[11.5px] text-text-secondary">
 		<span>{bill.cost === undefined ? "Cost unavailable" : `$${bill.cost.toFixed(billDetail === "context" ? 4 : 2)}`}</span>
 		{#if billDetail === "context" && bill.context}<QuotaMeter used={bill.context.pct} caption={`${bill.context.pct}%`} labelPrefix="ctx" size="sm" gap={5} />{/if}

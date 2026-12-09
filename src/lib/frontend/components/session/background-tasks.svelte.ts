@@ -1,15 +1,19 @@
 import { Schema } from "effect";
 import { tick } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
 import { DeleteNeedsConfirm } from "../../../contracts/ws-rpc.js";
 import {
 	type BackgroundTask,
 	backgroundTaskText,
 } from "../../../shared-types.js";
+import { getAvailableInstances } from "../../stores/discovery.svelte.js";
+import { instanceState } from "../../stores/instance.svelte.js";
 import { reveal } from "../../stores/reveal.svelte.js";
 import { selection } from "../../stores/selection.svelte.js";
 import {
 	findSession,
 	rootBackgroundTasks,
+	runtimeRoot,
 	sessionState,
 } from "../../stores/session.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -102,27 +106,59 @@ export function nestTasks(
 	return nested;
 }
 
+/** Whether the session's provider can stop one task. Its root's runtime holds the tasks. */
+export function canStopTasks(sessionId: string | null | undefined): boolean {
+	const accountId = sessionId
+		? findSession(runtimeRoot(sessionId).id)?.accountId
+		: undefined;
+	const instance = getAvailableInstances().find(
+		(candidate) => candidate.id === accountId,
+	);
+	return (
+		(instance?.capabilities?.supportsTaskStop ??
+			instanceState.providerCapabilities[instance?.driver ?? ""]
+				?.supportsTaskStop) === true
+	);
+}
+
+/**
+ * The task ids a Stop was sent for. Every Stop button shows its task as stopping while its id is
+ * here. The row leaves when a snapshot drops it; an id leaves on a refused request, or after
+ * STOP_PENDING_MS, since a stop the provider fails is only a timeline notice.
+ */
+export const stoppingTasks = new SvelteSet<string>();
+
+const STOP_PENDING_MS = 10_000;
+
 /**
  * Stop tasks (CONTRACT.md 8.4): the selected task's live subtree, or "all", which the server reads
  * from its own latest snapshot. Rows leave only when the provider's next snapshot drops them; a
  * rejection shows the server's reason, and a stop the provider fails arrives as a timeline notice.
+ * A Child Session's tasks belong to its root's runtime, so the stop goes there.
  */
 export async function stopBackgroundTasks(
 	sessionId: string | null,
 	taskId?: string,
 ): Promise<void> {
 	if (!sessionId) return;
+	const root = runtimeRoot(sessionId);
+	const listed = root.row?.backgroundTasks ?? [];
 	// An id the list no longer shows is still sent, so the server says it has finished.
 	const [first = taskId, ...rest] =
-		taskId === undefined
-			? []
-			: taskStopIds(findSession(sessionId)?.backgroundTasks ?? [], taskId);
+		taskId === undefined ? [] : taskStopIds(listed, taskId);
+	const tasks: "all" | [string, ...string[]] =
+		first === undefined ? "all" : [first, ...rest];
+	const ids = tasks === "all" ? listed.map((task) => task.id) : tasks;
+	const settle = () => {
+		for (const id of ids) stoppingTasks.delete(id);
+	};
+	for (const id of ids) stoppingTasks.add(id);
 	try {
-		await rpc("StopTasks", {
-			sessionId,
-			tasks: first === undefined ? "all" : [first, ...rest],
-		});
+		await rpc("StopTasks", { sessionId: root.id, tasks });
+		// A row that outlives the window offers Stop again; sending it twice is harmless.
+		setTimeout(settle, STOP_PENDING_MS);
 	} catch (error) {
+		settle();
 		toastFailure(
 			taskId
 				? "Failed to stop background task"
