@@ -869,8 +869,7 @@ const HANDLES = [
 ] as const;
 
 const untouched: ProjectionTouch = {
-	stamped: [],
-	removed: [],
+	sessionIds: [],
 	collections: [],
 };
 
@@ -1247,8 +1246,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					UPDATE sessions SET version = ${ctx.version} WHERE id = ${event.sessionId}
 					RETURNING id`;
 				const touch: ProjectionTouch = {
-					stamped: [...noticed.stamped, ...stamped.map(({ id }) => id)],
-					removed: noticed.removed,
+					sessionIds: [...noticed.sessionIds, ...stamped.map(({ id }) => id)],
 					collections: [
 						...new Set([
 							...noticed.collections,

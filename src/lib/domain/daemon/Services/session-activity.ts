@@ -556,12 +556,13 @@ export const SessionActivityDaemonLive = Layer.effect(
 			Stream.runForEach(() => Queue.offer(pending, undefined)),
 			Effect.forkScoped,
 		);
-		// Durable sidebar changes and transient activity share one daemon refresh
-		// cadence. A dropped advance may have contained a sidebar change.
+		// Search also follows session changes that leave the sidebar unchanged.
 		yield* advances.pipe(
 			Stream.filter(
 				(advance) =>
-					advance.dropped === true || advance.collections.includes("sidebar"),
+					advance.dropped === true ||
+					advance.collections.includes("sessions") ||
+					advance.collections.includes("sidebar"),
 			),
 			Stream.runForEach(() => Queue.offer(pending, undefined)),
 			Effect.forkScoped,

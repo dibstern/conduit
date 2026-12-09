@@ -357,7 +357,6 @@ function makeHarness(options?: {
 					version: event.sequence,
 					projectIds: [event.projectId],
 					sessionIds: [event.sessionId],
-					removedSessionIds: [],
 					collections: ["messages"] as const,
 				}),
 			);
@@ -386,7 +385,6 @@ function makeHarness(options?: {
 					version: events[events.length - 1]?.sequence ?? 0,
 					projectIds: [...new Set(events.map((event) => event.projectId))],
 					sessionIds: [...new Set(events.map((event) => event.sessionId))],
-					removedSessionIds: [],
 					collections: ["messages"] as const,
 				}),
 			);
@@ -422,10 +420,15 @@ function makeHarness(options?: {
 
 	const executeSql = vi.fn((strings: TemplateStringsArray) =>
 		Effect.succeed(
-			options?.existingSession &&
-				strings.join("").includes("SELECT id FROM sessions")
-				? [{ id: "session-123" }]
-				: [],
+			strings.join("").includes("SELECT id, project_id FROM sessions")
+				? [...new Set(projected.map((event) => event.sessionId))].map((id) => ({
+						id,
+						project_id: "test-project",
+					}))
+				: options?.existingSession &&
+						strings.join("").includes("SELECT id FROM sessions")
+					? [{ id: "session-123" }]
+					: [],
 		),
 	);
 	const sql = Object.assign(executeSql, {

@@ -52,14 +52,14 @@ const advancesFor = (member: Member): readonly ReadModelAdvance[] =>
 					projectIds: ["test-project"],
 					sessionIds: [],
 					removedSessionIds: ["session-1"],
-					collections: ["sidebar"],
+					collections: ["sessions", "sidebar", "approvals"],
 				},
 				{
 					version: 2,
 					projectIds: ["test-project"],
 					sessionIds: [],
 					removedSessionIds: ["session-2"],
-					collections: ["sidebar"],
+					collections: ["sessions", "sidebar", "approvals"],
 				},
 			]
 		: [
@@ -68,14 +68,14 @@ const advancesFor = (member: Member): readonly ReadModelAdvance[] =>
 					projectIds: ["test-project"],
 					sessionIds: ["session-1"],
 					removedSessionIds: [],
-					collections: ["messages"],
+					collections: ["messages", "sessions"],
 				},
 				{
 					version: 2,
 					projectIds: ["test-project"],
 					sessionIds: ["session-1"],
 					removedSessionIds: [],
-					collections: ["messages"],
+					collections: ["messages", "sessions"],
 				},
 			];
 

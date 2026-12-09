@@ -168,7 +168,7 @@ it("rolls back the entire upstream rewind commit when the range cannot project",
 							cause: "Test removal projection failure",
 						}),
 					)
-				: Effect.succeed({ stamped: [], removed: [], collections: [] }),
+				: Effect.succeed({ sessionIds: [], collections: [] }),
 	};
 	await Effect.runPromise(
 		Effect.gen(function* () {

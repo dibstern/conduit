@@ -7,7 +7,7 @@ import { makeMockAccountDirectory } from "../../helpers/mock-factories.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Exit, Layer, Stream } from "effect";
+import { Effect, Exit, Layer, Ref, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
@@ -21,8 +21,15 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
-import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
-import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
+import {
+	makeCommitAndSignal,
+	makeUnboundCommitAndSignal,
+} from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import {
+	EventStoreEffectTag,
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../src/lib/persistence/effect/event-store-effect.js";
 import {
 	makePersistenceEffectLayer,
 	type PersistenceEffectContext,
@@ -33,6 +40,7 @@ import {
 	ReadQueryEffectTag,
 	sessionRowsToSessionInfoList,
 } from "../../../src/lib/persistence/effect/read-query-effect.js";
+import { SessionRollupProjects } from "../../../src/lib/persistence/effect/session-rollup-projects.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import {
 	makeMockConfig,
@@ -235,7 +243,7 @@ it("a changed workspace hint must stamp and announce its session row", async () 
 					projectIds: ["test-project"],
 					sessionIds: ["s1"],
 					removedSessionIds: [],
-					collections: ["sessions", "sidebar"],
+					collections: ["sessions"],
 				},
 			]);
 			yield* commit([
@@ -847,10 +855,58 @@ const deletedSession = (id: string) =>
 		{ provider: "claude" },
 	);
 
-// A commit is a sequence, not a set. The advance has to describe the row the
-// commit left behind, so the last thing that happened to a session is the only
-// thing worth announcing about it — unioning the two lists, or letting removal
-// win, tells a subscriber to drop a session that is still there.
+// Failure modes: stamps and events disagree on unregistered sessions, removal
+// loses its owner's route, or a missing row loses the bound store's route.
+it("classifies event and stamp ids using final registration and routes missing bound ids", async () => {
+	await withPersistence((advances) =>
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			const registered = yield* Ref.make<readonly string[]>(["test-project"]);
+			yield* Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				const unboundStore = yield* makeUnboundEventStoreEffect;
+				const unbound = yield* makeUnboundCommitAndSignal.pipe(
+					Effect.provideService(UnboundEventStoreEffectTag, unboundStore),
+				);
+				yield* commit([createdSession("retained")]);
+				yield* sql`UPDATE sessions SET project_id = 'unregistered' WHERE id = 'retained'`;
+				advances.length = 0;
+				yield* unbound([
+					canonicalEvent(
+						"session.renamed",
+						"retained",
+						{ sessionId: "retained", title: "Hidden" },
+						{ provider: "claude" },
+					),
+				]);
+				expect(advances.at(-1)).toMatchObject({
+					sessionIds: [],
+					removedSessionIds: ["retained"],
+					projectIds: ["unregistered"],
+				});
+				yield* commit.write((_project, stamp) =>
+					stamp((version) =>
+						sql`UPDATE sessions SET version = ${version} WHERE id = 'retained'`.pipe(
+							Effect.as(["retained", "gone"]),
+						),
+					),
+				);
+				expect(advances.at(-1)).toMatchObject({
+					sessionIds: [],
+					removedSessionIds: ["retained", "gone"],
+				});
+				expect(advances.at(-1)?.projectIds).toEqual(
+					expect.arrayContaining(["test-project", "unregistered"]),
+				);
+				expect(advances.at(-1)?.collections).toEqual(
+					expect.arrayContaining(["sessions", "approvals"]),
+				);
+			}).pipe(Effect.provideService(SessionRollupProjects, registered));
+		}),
+	);
+});
+
+// Final transaction state decides membership, regardless of intermediate touches.
 it("a delete followed by a re-create in one commit announces the row that survived", async () => {
 	await withPersistence((advances) =>
 		Effect.gen(function* () {
@@ -874,13 +930,7 @@ it("a delete followed by a re-create in one commit announces the row that surviv
 					projectIds: ["test-project"],
 					sessionIds: ["s1"],
 					removedSessionIds: [],
-					collections: [
-						"sessions",
-						"messages",
-						"approvals",
-						"inputs",
-						"sidebar",
-					],
+					collections: ["sessions", "sidebar"],
 				},
 			]);
 		}),
@@ -902,20 +952,14 @@ it("a re-create followed by a delete in one commit announces only the removal", 
 					projectIds: ["test-project"],
 					sessionIds: [],
 					removedSessionIds: ["s2"],
-					collections: [
-						"sessions",
-						"messages",
-						"approvals",
-						"inputs",
-						"sidebar",
-					],
+					collections: ["sessions", "sidebar", "approvals"],
 				},
 			]);
 		}),
 	);
 });
 
-it("a body that projects twice is judged by its last projection, not the union", async () => {
+it("a body that projects twice announces its final session state", async () => {
 	await withPersistence((advances) =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
@@ -925,8 +969,7 @@ it("a body that projects twice is judged by its last projection, not the union",
 			yield* commit([createdSession("s3")]);
 			advances.length = 0;
 
-			// Two projections, two versions, one advance. The seam folds across
-			// projection calls for the same reason the runner folds across events.
+			// Two projections, two versions, one advance classified after both.
 			yield* commit.write((project) =>
 				Effect.gen(function* () {
 					yield* project(yield* eventStore.appendBatch([deletedSession("s3")]));
@@ -946,13 +989,7 @@ it("a body that projects twice is judged by its last projection, not the union",
 					projectIds: ["test-project"],
 					sessionIds: ["s3"],
 					removedSessionIds: [],
-					collections: [
-						"sessions",
-						"messages",
-						"approvals",
-						"inputs",
-						"sidebar",
-					],
+					collections: ["sessions", "sidebar"],
 				},
 			]);
 		}),

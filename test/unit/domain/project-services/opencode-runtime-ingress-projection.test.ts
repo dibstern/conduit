@@ -1202,7 +1202,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 		expect(projectedMessages).toEqual([]);
 
 		vi.spyOn(failingProjector, "project").mockReturnValue(
-			Effect.succeed({ stamped: [], removed: [], collections: [] }),
+			Effect.succeed({ sessionIds: [], collections: [] }),
 		);
 		const retryResult = await ingestOk(
 			makeSSEEvent("message.created", {
@@ -1244,7 +1244,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 									cause: new Error("simulated transient projection failure"),
 								}),
 							)
-						: Effect.succeed({ stamped: [], removed: [], collections: [] });
+						: Effect.succeed({ sessionIds: [], collections: [] });
 				},
 			},
 		]);
@@ -1312,7 +1312,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 									cause: new Error("simulated projection failure"),
 								}),
 							)
-						: Effect.succeed({ stamped: [], removed: [], collections: [] }),
+						: Effect.succeed({ sessionIds: [], collections: [] }),
 			},
 		]);
 
@@ -1388,7 +1388,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 				handles: ["text.delta"],
 				project: () =>
 					Effect.promise(() => snapshotGate).pipe(
-						Effect.as({ stamped: [], removed: [], collections: [] }),
+						Effect.as({ sessionIds: [], collections: [] }),
 					),
 			},
 		]);
@@ -1575,7 +1575,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 				handles: ["text.delta"],
 				project: () =>
 					Effect.promise(() => gatedText).pipe(
-						Effect.as({ stamped: [], removed: [], collections: [] }),
+						Effect.as({ sessionIds: [], collections: [] }),
 					),
 			},
 		]);
@@ -2183,7 +2183,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 								currentHook().onReconnect();
 								crossed();
 							}
-							return { stamped: [], removed: [], collections: [] };
+							return { sessionIds: [], collections: [] };
 						}),
 				},
 			],

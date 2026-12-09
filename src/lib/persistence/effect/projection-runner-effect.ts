@@ -21,6 +21,12 @@ import {
 	type StoredEventRow,
 } from "./stored-event-row.js";
 
+const collectionsAfterRefresh = (
+	collections: ReadModelAdvance["collections"],
+	sidebarMoved: boolean,
+): ReadModelAdvance["collections"] =>
+	sidebarMoved ? [...collections, "sidebar"] : collections;
+
 // Reserved cursors name the projectors that completed each atomic live batch.
 const BATCH_CURSOR_PREFIX = "@batch:";
 
@@ -55,7 +61,7 @@ type SessionDeletionExpansion = (
 export interface ProjectionRunnerEffect {
 	/**
 	 * Apply events and report how far the read model moved, which sessions moved
-	 * with it, and which sessions left. The caller that owns the transaction publishes
+	 * with it. The caller that owns the transaction publishes
 	 * this once the commit lands; nothing below the projection announces, so a
 	 * new write path gets a change signal by projecting and nothing else.
 	 * `version` is the read-model counter this application stamped its rows with,
@@ -66,7 +72,7 @@ export interface ProjectionRunnerEffect {
 	readonly projectEvent: (
 		event: StoredEvent,
 	) => Effect.Effect<
-		ReadModelAdvance,
+		Omit<ReadModelAdvance, "removedSessionIds">,
 		ProjectionRunnerError | SqlError,
 		SqlClient.SqlClient
 	>;
@@ -77,7 +83,7 @@ export interface ProjectionRunnerEffect {
 		/** Append markers before each original delete; project them after the batch. */
 		expandDeletion?: SessionDeletionExpansion,
 	) => Effect.Effect<
-		ReadModelAdvance,
+		Omit<ReadModelAdvance, "removedSessionIds">,
 		ProjectionRunnerError | SqlError,
 		SqlClient.SqlClient
 	>;
@@ -206,7 +212,7 @@ export const makeProjectionRunnerEffect = (
 		const projectEvent = (
 			event: StoredEvent,
 		): Effect.Effect<
-			ReadModelAdvance,
+			Omit<ReadModelAdvance, "removedSessionIds">,
 			ProjectionRunnerError | SqlError,
 			SqlClient.SqlClient
 		> =>
@@ -220,9 +226,7 @@ export const makeProjectionRunnerEffect = (
 					// the higher version would never query low enough to see them.
 					const version = yield* nextVersion;
 					const ctx: ProjectionContext = { version, replaying };
-					// Kept in order, not unioned: a session this event removes and
-					// re-creates ends the projection alive, and the last touch is the
-					// only one that describes the row a subscriber will find.
+					// Membership is classified by the seam after every projection has run.
 					const touches: ProjectionTouch[] = [];
 
 					// Failures propagate. A caller here is applying one known event and can
@@ -254,7 +258,7 @@ export const makeProjectionRunnerEffect = (
 					}
 
 					const touched = mergeTouches(touches);
-					yield* refreshSidebar(
+					const sidebarMoved = yield* refreshSidebar(
 						touched.sidebar ?? [],
 						version,
 						yield* rollupProjectIds,
@@ -262,9 +266,11 @@ export const makeProjectionRunnerEffect = (
 					return {
 						version,
 						projectIds: [event.projectId],
-						sessionIds: touched.stamped,
-						removedSessionIds: touched.removed,
-						collections: touched.collections,
+						sessionIds: touched.sessionIds,
+						collections: collectionsAfterRefresh(
+							touched.collections,
+							sidebarMoved,
+						),
 					};
 				}),
 			);
@@ -274,7 +280,7 @@ export const makeProjectionRunnerEffect = (
 			endedRunEvents?: Set<string>,
 			expandDeletion?: SessionDeletionExpansion,
 		): Effect.Effect<
-			ReadModelAdvance,
+			Omit<ReadModelAdvance, "removedSessionIds">,
 			ProjectionRunnerError | SqlError,
 			SqlClient.SqlClient
 		> => {
@@ -283,7 +289,6 @@ export const makeProjectionRunnerEffect = (
 					version: 0,
 					projectIds: [],
 					sessionIds: [],
-					removedSessionIds: [],
 					collections: [],
 				});
 
@@ -294,8 +299,7 @@ export const makeProjectionRunnerEffect = (
 						cause: "recover() must be called before projectBatch()",
 					});
 				}
-				// Event order decides the outcome, so the touches are folded, not
-				// unioned — see projectEvent.
+				// Collect every session written, including intermediate deletes.
 				const touches: ProjectionTouch[] = [];
 				const expandedEvents = [...events];
 
@@ -307,7 +311,7 @@ export const makeProjectionRunnerEffect = (
 				// One counter bump for the batch, taken inside that transaction: every
 				// row the batch writes carries the same version, and the bump's write
 				// lock is held until the rows it stamps are committed.
-				const { version, touched } = yield* sql.withTransaction(
+				const { version, touched, sidebarMoved } = yield* sql.withTransaction(
 					Effect.gen(function* () {
 						const version = yield* nextVersion;
 						const deferredMessageStamps = new Set<string>();
@@ -345,12 +349,12 @@ export const makeProjectionRunnerEffect = (
 						);
 						// Once for the batch: a refresh reads whole families.
 						const touched = mergeTouches(touches);
-						yield* refreshSidebar(
+						const sidebarMoved = yield* refreshSidebar(
 							touched.sidebar ?? [],
 							version,
 							yield* rollupProjectIds,
 						);
-						return { version, touched };
+						return { version, touched, sidebarMoved };
 					}).pipe(
 						Effect.mapError(
 							(e) =>
@@ -367,9 +371,11 @@ export const makeProjectionRunnerEffect = (
 					projectIds: [
 						...new Set(expandedEvents.map((event) => event.projectId)),
 					],
-					sessionIds: touched.stamped,
-					removedSessionIds: touched.removed,
-					collections: touched.collections,
+					sessionIds: touched.sessionIds,
+					collections: collectionsAfterRefresh(
+						touched.collections,
+						sidebarMoved,
+					),
 				};
 			});
 		};

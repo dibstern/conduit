@@ -1190,7 +1190,7 @@
 			"lib.persistence.effect.claude-event-persist-effect.persistUserMessage": 53
 		},
 		"src/lib/persistence/effect/commit-and-signal.ts": {
-			"lib.persistence.effect.commit-and-signal.write": 52
+			"lib.persistence.effect.commit-and-signal.write": 51
 		},
 		"src/lib/persistence/effect/head-realignment.ts": {
 			"lib.persistence.effect.head-realignment.readOpenCodeHolders": 7,
@@ -1228,7 +1228,7 @@
 		},
 		"src/lib/persistence/effect/sidebar-projection.ts": {
 			"lib.persistence.effect.sidebar-projection.refreshCrossProjectSidebar": 4,
-			"lib.persistence.effect.sidebar-projection.refreshSidebar": 17,
+			"lib.persistence.effect.sidebar-projection.refreshSidebar": 16,
 			"lib.persistence.effect.sidebar-projection.sidebarRows": 17
 		},
 		"src/lib/persistence/effect/tool-row-run.ts": {

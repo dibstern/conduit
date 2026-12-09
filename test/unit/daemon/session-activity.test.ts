@@ -1,3 +1,5 @@
+// Failure modes: sessions-only changes never refresh search; unrelated advances
+// refresh it; a dropped advance fails to recover a missed session change.
 import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Layer, PubSub, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -11,12 +13,73 @@ import {
 	SessionActivityDaemonLive,
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
-import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import {
+	SessionEventBusLive,
+	SessionEventBusTag,
+} from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { EventDelivery } from "../../../src/lib/server/event-audiences.js";
 import { publishLedgerTasks } from "../../helpers/ledger-tasks.js";
 
 describe("Session Activity", () => {
+	it.effect(
+		"refreshes search for sessions-only, sidebar and dropped advances",
+		() =>
+			Effect.gen(function* () {
+				const daemon = yield* DaemonEventBusTag;
+				const sessions = yield* SessionEventBusTag;
+				const events = yield* PubSub.subscribe(daemon);
+				const changes: string[] = [];
+				yield* Stream.fromSubscription(events).pipe(
+					Stream.runForEach((event) =>
+						Effect.sync(() => changes.push(event._tag)),
+					),
+					Effect.forkScoped,
+				);
+				const advance = {
+					version: 1,
+					projectIds: ["p"],
+					sessionIds: ["s"],
+					removedSessionIds: [],
+				};
+				yield* sessions.publishAdvance({
+					...advance,
+					collections: ["messages", "inputs"],
+				});
+				yield* TestClock.adjust("1 second");
+				expect(changes).toEqual([]);
+				yield* sessions.publishAdvance({
+					...advance,
+					collections: ["sessions"],
+				});
+				yield* TestClock.adjust("0 millis");
+				expect(changes).toEqual(["DaemonSessionsChanged"]);
+				yield* sessions.publishAdvance({
+					...advance,
+					collections: ["sidebar"],
+				});
+				yield* TestClock.adjust("1 second");
+				expect(changes).toHaveLength(2);
+				const dropped = {
+					...advance,
+					collections: [],
+					dropped: true,
+				};
+				yield* sessions.publishAdvance(dropped);
+				yield* TestClock.adjust("1 second");
+				expect(changes).toHaveLength(3);
+			}).pipe(
+				Effect.provide(
+					Layer.fresh(
+						SessionActivityDaemonLive.pipe(
+							Layer.provideMerge(
+								Layer.merge(DaemonEventBusLive, SessionEventBusLive),
+							),
+						),
+					),
+				),
+			),
+	);
 	it.effect(
 		"follows live connection Interests through overlapping holds and release",
 		() =>

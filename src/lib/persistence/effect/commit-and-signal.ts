@@ -38,7 +38,6 @@ import {
 } from "./pending-writes.js";
 import type { ProjectionRunnerError } from "./projection-runner-effect.js";
 import { ProjectionRunnerEffectTag } from "./projection-runner-effect.js";
-import { mergeTouches } from "./projectors-effect.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
 import { readSessionWorktreeOwnershipSnapshot } from "./session-worktree-ownership.js";
@@ -153,7 +152,7 @@ export type CommitAndSignalProject = (
  * Move read-model rows that no event produced, and announce the move.
  *
  * `apply` is handed the read-model version it must stamp onto every row it
- * touches, and returns the ids of the session rows it actually stamped. Those
+ * touches, and returns the session ids it wrote, including deleted ids. Those
  * ids are announced by the same post-COMMIT `publishAdvance` a projection would
  * use — there is no second publish, and no way to reach this without one.
  *
@@ -309,12 +308,10 @@ const scheduledFlushes = new WeakSet<SqlClient.SqlClient>();
 
 const makeStamp =
 	(
-		sql: SqlClient.SqlClient,
 		nextVersion: Effect.Effect<number, SqlError>,
 		requireSeamTransaction: Effect.Effect<void>,
 		sessions: string[],
-		advances: ReadModelAdvance[],
-		collections: ReadModelAdvance["collections"],
+		advances: Omit<ReadModelAdvance, "removedSessionIds">[],
 	): CommitAndSignalStamp =>
 	(apply) =>
 		Effect.gen(function* () {
@@ -325,14 +322,11 @@ const makeStamp =
 			sessions.push(...sessionIds);
 			// No rows, no announcement.
 			if (sessionIds.length > 0) {
-				const owners = yield* sql<{ project_id: string }>`
-				SELECT DISTINCT project_id FROM sessions WHERE id IN ${sql.in(sessionIds)}`;
 				advances.push({
 					version,
-					projectIds: owners.map((row) => row.project_id),
+					projectIds: [],
 					sessionIds: [...sessionIds],
-					removedSessionIds: [],
-					collections,
+					collections: [],
 				});
 			}
 			return sessionIds;
@@ -351,6 +345,55 @@ const makeOverlay =
 			${projectId === undefined ? sql.literal("") : sql`AND project_id = ${projectId}`}
 			RETURNING id`.pipe(Effect.map((rows) => rows.map(({ id }) => id))),
 		);
+
+/** Describe the final state inside the transaction that will be announced. */
+const classifyAdvance = (
+	sql: SqlClient.SqlClient,
+	advances: readonly Omit<ReadModelAdvance, "removedSessionIds">[],
+	sidebarMoved: boolean,
+	registeredProjects: readonly string[] | undefined,
+	boundProject: string | undefined,
+) =>
+	Effect.gen(function* () {
+		const announced = new Set(
+			advances.flatMap((advance) => advance.sessionIds),
+		);
+		if (announced.size === 0) return undefined;
+		const rows = yield* sql<{ id: string; project_id: string }>`
+		SELECT id, project_id FROM sessions
+		WHERE id IN (SELECT value FROM json_each(${JSON.stringify([...announced])}))`;
+		const owners = new Map(rows.map((row) => [row.id, row.project_id]));
+		// Standalone stores expose every stored project.
+		const registered = new Set(
+			registeredProjects ?? rows.map((row) => row.project_id),
+		);
+		const sessionIds: string[] = [];
+		const removedSessionIds: string[] = [];
+		const projectIds = new Set(
+			advances.flatMap((advance) => advance.projectIds),
+		);
+		for (const id of announced) {
+			const owner = owners.get(id);
+			if (owner !== undefined) projectIds.add(owner);
+			else if (boundProject !== undefined) projectIds.add(boundProject);
+			if (owner === undefined || !registered.has(owner))
+				removedSessionIds.push(id);
+			else sessionIds.push(id);
+		}
+		const collections = new Set(
+			advances.flatMap((advance) => advance.collections),
+		);
+		collections.add("sessions");
+		if (sidebarMoved) collections.add("sidebar");
+		if (removedSessionIds.length > 0) collections.add("approvals");
+		return {
+			version: Math.max(...advances.map((advance) => advance.version)),
+			projectIds: [...projectIds],
+			sessionIds,
+			removedSessionIds,
+			collections: [...collections],
+		};
+	});
 
 /** Coalesce standalone maintenance, independent of the caller's transaction and grant. */
 export const schedulePendingWriteFlush = (sql: SqlClient.SqlClient) =>
@@ -420,7 +463,8 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 				// to feed them from anywhere the COMMIT does not cover.
 				const stored: StoredEvent[] = [];
 				const endedRunEvents = new Set<string>();
-				const advances: ReadModelAdvance[] = [];
+				const advances: Omit<ReadModelAdvance, "removedSessionIds">[] = [];
+				let advance: ReadModelAdvance | undefined;
 				// Sessions direct stamps wrote, whose families are refreshed once,
 				// before COMMIT, however many stamps the body makes.
 				const stampedSessions: string[] = [];
@@ -555,22 +599,18 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									Effect.provideService(SqlClient.SqlClient, sql),
 								);
 								const stamp = makeStamp(
-									sql,
 									nextVersion,
 									requireSeamTransaction,
 									stampedSessions,
 									advances,
-									["sessions", "sidebar"],
 								);
 								const overlay = makeOverlay(
 									sql,
 									makeStamp(
-										sql,
 										nextVersion,
 										requireSeamTransaction,
 										overlaidSessions,
 										advances,
-										["sessions"],
 									),
 									eventStore.projectId,
 								);
@@ -581,7 +621,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									yield* stamp((version) =>
 										sql<{ id: string }>`UPDATE sessions SET version = ${version}
 											WHERE id IN ${sql.in([...lost])} RETURNING id`.pipe(
-											Effect.map((rows) => rows.map(({ id }) => id)),
+											Effect.as([...lost]),
 										),
 									);
 								const result = yield* body(project, stamp, overlay);
@@ -593,23 +633,15 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									0,
 									...advances.map((advance) => advance.version),
 								);
-								yield* refreshSidebar(
+								const sidebarMoved = yield* refreshSidebar(
 									stampedSessions,
 									version,
 									projects ? yield* Ref.get(projects) : undefined,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-								if (
-									yield* overlaySidebar(overlaidSessions, version).pipe(
-										Effect.provideService(SqlClient.SqlClient, sql),
-									)
-								)
-									advances.push({
-										version,
-										projectIds: [],
-										sessionIds: [],
-										removedSessionIds: [],
-										collections: ["sidebar"],
-									});
+								const overlayMoved = yield* overlaySidebar(
+									overlaidSessions,
+									version,
+								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 								yield* options.beforeCommit ?? Effect.void;
 								// Returning an unplaced failed steer belongs to its durable
 								// terminal fact unless its caller owns independent publication.
@@ -628,6 +660,13 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 										{ cancelFinal: true },
 									);
 								flushedWrites = yield* applyPendingWrites(sql);
+								advance = yield* classifyAdvance(
+									sql,
+									advances,
+									sidebarMoved || overlayMoved,
+									projects ? yield* Ref.get(projects) : undefined,
+									eventStore.projectId,
+								);
 								// Pending writes can suspend: authorize only after the last one.
 								yield* authority?.check ?? Effect.void;
 								return result;
@@ -644,41 +683,13 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 						clearCommittedWrites(sql, flushedWrites);
 						if (lost) unprojected.delete(sql);
 						observeTurnTimelineCommit(stored);
-						const { stamped, removed, collections } = mergeTouches(
-							advances.map((advance) => ({
-								stamped: advance.sessionIds,
-								removed: advance.removedSessionIds,
-								collections: advance.collections,
-							})),
-						);
-						if (Option.isSome(sessionEventBus) && options.publish !== false) {
-							// Post-commit, so a subscriber that re-queries on the advance
-							// cannot read behind the rows it was told about. Keep the permit
-							// through publication so another writer cannot overtake this commit.
-							// Removals ride the same advance and stay out of `sessionIds`: one
-							// says re-query, the other says drop. Which list a session lands in
-							// is decided by the last projection that touched it, so a body that
-							// deletes and re-creates inside one commit announces the row it
-							// left behind, not the one it destroyed on the way.
-							if (
-								stamped.length > 0 ||
-								removed.length > 0 ||
-								collections.length > 0
-							)
-								yield* sessionEventBus.value.publishAdvance({
-									version: Math.max(
-										...advances.map((advance) => advance.version),
-									),
-									sessionIds: stamped,
-									projectIds: [
-										...new Set(
-											advances.flatMap((advance) => advance.projectIds),
-										),
-									],
-									removedSessionIds: removed,
-									collections,
-								});
-						}
+						// Keep the permit through publication so no later commit can overtake it.
+						if (
+							advance &&
+							Option.isSome(sessionEventBus) &&
+							options.publish !== false
+						)
+							yield* sessionEventBus.value.publishAdvance(advance);
 						return result;
 					}),
 				);

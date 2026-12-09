@@ -1566,6 +1566,8 @@ for (const outcome of ["completed", "failed"] as const)
 		() =>
 			runRetirement(
 				Effect.gen(function* () {
+					// Recovery returns before its forked replay commits the terminal.
+					const drained = yield* Deferred.make<void>();
 					const f = yield* s7Fixture();
 					const input = yield* f.seed("finished");
 					const connect = vi.mocked(f.driver.connect).getMockImplementation();
@@ -1653,11 +1655,13 @@ for (const outcome of ["completed", "failed"] as const)
 												},
 												"s",
 											);
+										yield* Deferred.succeed(drained, undefined);
 									}).pipe(Effect.asVoid),
 								),
 						}),
 					);
 					yield* f.recover;
+					yield* Deferred.await(drained);
 					expect(
 						yield* f.sql`SELECT status FROM provider_runs WHERE id = 'run:finished'`,
 					).toEqual([{ status: outcome === "failed" ? "error" : "completed" }]);

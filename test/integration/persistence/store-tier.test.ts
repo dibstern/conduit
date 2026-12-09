@@ -153,7 +153,7 @@ describe("store and project persistence tiers", () => {
 				Effect.gen(function* () {
 					yield* Effect.yieldNow;
 					projected.set(event.eventId, (projected.get(event.eventId) ?? 0) + 1);
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				}),
 		};
 		const store = ManagedRuntime.make(

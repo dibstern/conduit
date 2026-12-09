@@ -2,7 +2,7 @@
  * Failure modes: a project's context accidentally retains a local bus; removing
  * one project closes the shared bus; a sibling's turn runs workspace resolution
  * with the wrong project; sidebar advances stop reaching daemon status,
- * transcript advances trigger needless refreshes, or a continuous burst loses
+ * unrelated advances trigger needless refreshes, or a continuous burst loses
  * its final refresh.
  */
 import { execFileSync } from "node:child_process";
@@ -237,7 +237,7 @@ describe("daemon-wide committed session signals", () => {
 	}, 30_000);
 
 	it.effect(
-		"coalesces sidebar advances across projects with one trailing refresh",
+		"coalesces session and sidebar advances across projects with one trailing refresh",
 		() =>
 			Effect.gen(function* () {
 				const bus = yield* SessionEventBusTag;
@@ -262,18 +262,21 @@ describe("daemon-wide committed session signals", () => {
 					),
 					Effect.forkScoped,
 				);
-				const advance = (version: number, sidebar = true) =>
+				const advance = (
+					version: number,
+					collection: "sidebar" | "sessions" | "messages" = "sidebar",
+				) =>
 					bus.publishAdvance({
 						version,
 						projectIds: [version % 2 === 0 ? "beta" : "alpha"],
 						sessionIds: [`session-${version}`],
 						removedSessionIds: [],
-						collections: [sidebar ? "sidebar" : "messages"],
+						collections: [collection],
 					});
-				yield* advance(0, false);
+				yield* advance(0, "messages");
 				yield* TestClock.adjust("0 millis");
 				expect(publishedAt).toEqual([]);
-				yield* advance(1);
+				yield* advance(1, "sessions");
 				yield* TestClock.adjust("0 millis");
 				expect(publishedAt).toEqual([0]);
 				for (let version = 2; version <= 13; version++) {

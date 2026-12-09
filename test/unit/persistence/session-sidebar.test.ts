@@ -6,7 +6,10 @@
 //
 // Failure modes, written before the code:
 // F1 missed wake: an overlay changes what a reader would show but no advance wakes it
+// F2 dishonest tag: "sidebar" is tagged when no sidebar row moved, or a row moved untagged
 // F3 recency: an overlay moves recency
+// F5 split removal: an event commit and a stamp disagree about whether a session is removed
+// F6 failed write: it publishes anything, or changes what the shell feed shows
 //  1. A child moves between parents: both the old and the new family change,
 //     and a root that gains a parent leaves the sidebar.
 //  2. A family member is deleted (the root's roll-up drops it), or the root
@@ -92,6 +95,7 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migrations.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -162,6 +166,8 @@ type Command =
 	| { readonly kind: "seen"; readonly id: string }
 	| { readonly kind: "unread"; readonly id: string }
 	| { readonly kind: "rename"; readonly id: string }
+	| { readonly kind: "stamp"; readonly ids: readonly string[] }
+	| { readonly kind: "failed-write"; readonly id: string }
 	| {
 			readonly kind: "background";
 			readonly id: string;
@@ -205,17 +211,38 @@ const byId = (items: readonly Item[]) =>
  */
 const scenario = (store: Store) => {
 	const advances: ReadModelAdvance[] = [];
+	let publishedVersion = 0;
 	let overlaid = false;
 	// This persistence-only layer has no live bus. Record the seam's publications.
-	const bus = {
+	const bus = (sql: SqlClient.SqlClient) => ({
 		publish: () => Effect.void,
 		publishAdvance: (advance: ReadModelAdvance) =>
-			Effect.sync(() => {
+			Effect.gen(function* () {
+				const moved = yield* sql`SELECT 1 FROM session_sidebar
+					WHERE version > ${publishedVersion} AND version <= ${advance.version} LIMIT 1`;
+				expect(
+					advance.collections.includes("sidebar"),
+					"F2 honest sidebar tag",
+				).toBe(moved.length > 0);
+				for (const id of advance.sessionIds)
+					expect(parents.has(id), `F5 live ${id}`).toBe(true);
+				for (const id of advance.removedSessionIds)
+					expect(parents.has(id), `F5 removed ${id}`).toBe(false);
+				expect(
+					advance.sessionIds.some((id) =>
+						advance.removedSessionIds.includes(id),
+					),
+					"F5 disjoint ids",
+				).toBe(false);
+				expect(advance.collections).toContain("sessions");
+				if (advance.removedSessionIds.length > 0)
+					expect(advance.collections).toContain("approvals");
+				publishedVersion = advance.version;
 				advances.push(advance);
-			}),
+			}).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
 		subscribe: () => Effect.succeed(Stream.empty),
 		subscribeAdvances: () => Effect.succeed(Stream.empty),
-	};
+	});
 	let clock = Date.UTC(2026, 0, 1);
 	let messages = 0;
 	let approvals = 0;
@@ -260,7 +287,7 @@ const scenario = (store: Store) => {
 	const commit = (events: readonly CanonicalEvent[]) =>
 		Effect.gen(function* () {
 			const commitAndSignal = yield* makeCommitAndSignal;
-			yield* commitAndSignal(events, { publish: false });
+			yield* commitAndSignal(events);
 		});
 
 	// No event can name a missing parent while foreign keys are on, and the
@@ -274,15 +301,13 @@ const scenario = (store: Store) => {
 			const commitAndSignal = yield* makeCommitAndSignal;
 			yield* sql`PRAGMA foreign_keys = OFF`;
 			yield* commitAndSignal
-				.write(
-					(_project, stamp) =>
-						stamp((version) =>
-							Effect.gen(function* () {
-								yield* sql`UPDATE sessions SET parent_id = ${parent}, forked_from = NULL, version = ${version} WHERE id = ${id}`;
-								return yield* rerootSession(id, version);
-							}),
-						),
-					{ publish: false },
+				.write((_project, stamp) =>
+					stamp((version) =>
+						Effect.gen(function* () {
+							yield* sql`UPDATE sessions SET parent_id = ${parent}, forked_from = NULL, version = ${version} WHERE id = ${id}`;
+							return yield* rerootSession(id, version);
+						}),
+					),
 				)
 				.pipe(Effect.ensuring(Effect.orDie(sql`PRAGMA foreign_keys = ON`)));
 		});
@@ -552,6 +577,59 @@ const scenario = (store: Store) => {
 						}),
 					]),
 				);
+			case "stamp":
+				return Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const commit = yield* makeCommitAndSignal;
+					yield* commit.write((_project, stamp) =>
+						stamp((version) =>
+							sql`UPDATE sessions SET version = ${version}
+							WHERE id IN ${sql.in(command.ids)}`.pipe(Effect.as(command.ids)),
+						),
+					);
+				});
+			case "failed-write":
+				return Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const commit = yield* makeCommitAndSignal;
+					const events = yield* EventStoreEffectTag;
+					const before = yield* read;
+					const beforeModel = [...parents];
+					const start = advances.length;
+					const failedId = `failed-${command.id}`;
+					const failure = yield* Effect.flip(
+						commit.write((project, stamp, overlay) =>
+							Effect.gen(function* () {
+								yield* project(
+									yield* events.appendBatch([
+										canonicalEvent(
+											"session.created",
+											failedId,
+											{
+												sessionId: failedId,
+												title: "Rolled back",
+												provider: "claude",
+											},
+											{ provider: "claude", createdAt: clock },
+										),
+									]),
+								);
+								yield* stamp((version) =>
+									sql`UPDATE sessions SET version = ${version}
+							WHERE id = ${command.id}`.pipe(Effect.as([command.id])),
+								);
+								yield* overlay([failedId, command.id]);
+								return yield* Effect.fail("failed write");
+							}),
+						),
+					);
+					expect(failure, "F6 reaches the deliberate failure").toBe(
+						"failed write",
+					);
+					expect(advances.length, "F6 no publication").toBe(start);
+					expect(yield* read, "F6 shell feed unchanged").toEqual(before);
+					expect([...parents], "F6 model unchanged").toEqual(beforeModel);
+				});
 			case "background":
 				if (!exists) return undefined;
 				if (command.work === undefined) background.delete(command.id);
@@ -758,14 +836,20 @@ const scenario = (store: Store) => {
 
 	const apply = (command: Command) =>
 		store.runPromise(
-			Effect.gen(function* () {
-				advances.length = 0;
-				overlaid = false;
-				const step = plan(command);
-				if (step === undefined) return shown;
-				yield* step;
-				return yield* check(command);
-			}).pipe(Effect.provideService(SessionEventBusTag, bus)),
+			Effect.flatMap(SqlClient.SqlClient, (sql) =>
+				Effect.gen(function* () {
+					advances.length = 0;
+					overlaid = false;
+					const step = plan(command);
+					if (step === undefined) return shown;
+					yield* step;
+					expect(
+						yield* sql`SELECT 1 FROM session_sidebar WHERE version > ${publishedVersion} LIMIT 1`,
+						"F2 no unannounced sidebar move",
+					).toEqual([]);
+					return yield* check(command);
+				}).pipe(Effect.provideService(SessionEventBusTag, bus(sql))),
+			),
 		);
 
 	/** Replay every event from scratch, as a rebuild after a restart. */
@@ -872,6 +956,11 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 	fc.record({ kind: fc.constant("unread" as const), id }),
 	fc.record({ kind: fc.constant("rename" as const), id }),
 	fc.record({
+		kind: fc.constant("stamp" as const),
+		ids: fc.array(id, { minLength: 1, maxLength: 5 }),
+	}),
+	fc.record({ kind: fc.constant("failed-write" as const), id }),
+	fc.record({
 		kind: fc.constant("background" as const),
 		id,
 		work: fc.option(fc.constantFrom("working", "monitoring"), {
@@ -915,6 +1004,18 @@ const child = (
 });
 
 describe("sidebar table against the full computation", () => {
+	it("announces mixed live and deleted stamps and rolls failed writes back", async () => {
+		await run([
+			{ kind: "stamp", ids: ["a"] },
+			root("a"),
+			{ kind: "stamp", ids: ["a"] },
+			root("b"),
+			{ kind: "delete", id: "b" },
+			{ kind: "stamp", ids: ["a", "b"] },
+			{ kind: "failed-write", id: "a" },
+			{ kind: "stamp", ids: ["a", "b"] },
+		]);
+	});
 	it("refreshes a pre-ownership migration row without provider_runs", async () => {
 		const store = openStore(":memory:");
 		try {

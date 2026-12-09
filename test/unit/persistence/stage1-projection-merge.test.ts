@@ -106,7 +106,7 @@ describe("merged Effect projection", () => {
 				const touch = yield* makeMessageProjector().project(event, {
 					version: 42,
 				});
-				expect(touch.stamped).toContain("session");
+				expect(touch.sessionIds).toContain("session");
 				expect(
 					yield* sql`SELECT id, version FROM messages WHERE id = 'compaction-7'`,
 				).toEqual([{ id: "compaction-7", version: 42 }]);
@@ -142,7 +142,7 @@ describe("merged Effect projection", () => {
 				const touch = yield* makeSessionProjector().project(event, {
 					version: 43,
 				});
-				expect(touch.stamped).toContain("root");
+				expect(touch.sessionIds).toContain("root");
 				expect(
 					yield* sql`SELECT woken_reason, version FROM sessions WHERE id = 'root'`,
 				).toEqual([{ woken_reason: "approval", version: 43 }]);

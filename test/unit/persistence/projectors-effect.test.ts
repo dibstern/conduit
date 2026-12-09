@@ -3679,7 +3679,7 @@ describe("ProjectionRunnerEffect", () => {
 			project: (_event, ctx) =>
 				Effect.sync(() => {
 					observedContext = ctx;
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				}),
 		};
 
@@ -3737,7 +3737,7 @@ describe("ProjectionRunnerEffect", () => {
 			project: (event) =>
 				Effect.sync(() => {
 					projectedSequences.push(event.sequence);
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				}),
 		};
 
@@ -3814,7 +3814,7 @@ describe("ProjectionRunnerEffect", () => {
 							operation: "project",
 							cause: new Error("replay projector explosion"),
 						});
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				}),
 		};
 		const successfulProjector: EffectProjector = {
@@ -3824,7 +3824,7 @@ describe("ProjectionRunnerEffect", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`UPDATE sessions SET status = 'busy' WHERE id = ${event.sessionId}`;
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				}),
 		};
 		return runTestWithProjectors(
@@ -3884,7 +3884,7 @@ describe("ProjectionRunnerEffect", () => {
 					: Effect.gen(function* () {
 							const sql = yield* SqlClient.SqlClient;
 							yield* sql`UPDATE sessions SET title = 'batch-applied' WHERE id = ${event.sessionId}`;
-							return { stamped: [], removed: [], collections: [] };
+							return { sessionIds: [], collections: [] };
 						}),
 		};
 

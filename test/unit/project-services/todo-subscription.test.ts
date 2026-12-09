@@ -285,6 +285,7 @@ describe("subscribeSessionTodos", () => {
 						expect(count).toEqual({
 							"session-detail/fanout": 1,
 							"todos/fanout": 1,
+							"session-family/fanout": 1,
 						});
 					expect(todoChanged["todos/fanout"]).toBe(1);
 					expect(todoUnchanged["todos/fanout"]).toBe(1);

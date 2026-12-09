@@ -32,7 +32,7 @@ defineProjector(() => ({
 	name: "widened-type-check",
 	// @ts-expect-error A widened array cannot claim every live event.
 	handles: widenedHandles,
-	project: () => Effect.succeed({ stamped: [], removed: [], collections: [] }),
+	project: () => Effect.succeed({ sessionIds: [], collections: [] }),
 }));
 
 const makeProjector = defineProjector(() => ({
@@ -43,7 +43,7 @@ const makeProjector = defineProjector(() => ({
 		void messageId;
 		// @ts-expect-error The body only receives events declared in handles.
 		if (event.type === "session.created") throw new Error("Unlisted event");
-		return Effect.succeed({ stamped: [], removed: [], collections: [] });
+		return Effect.succeed({ sessionIds: [], collections: [] });
 	},
 }));
 
@@ -54,5 +54,5 @@ defineProjector(() => ({
 	name: "retired-type-check",
 	// @ts-expect-error Retired events decode but cannot be handled by projectors.
 	handles: ["session.read"],
-	project: () => Effect.succeed({ stamped: [], removed: [], collections: [] }),
+	project: () => Effect.succeed({ sessionIds: [], collections: [] }),
 }));

@@ -48,17 +48,19 @@ export const refreshSidebar = (
 	sessionIds: readonly string[],
 	version: number,
 	projectIds?: readonly string[],
-): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<boolean, SqlError, SqlClient.SqlClient> =>
 	Effect.gen(function* () {
-		if (sessionIds.length === 0) return;
+		if (sessionIds.length === 0) return false;
 		const sql = yield* SqlClient.SqlClient;
 		const ids = JSON.stringify(sessionIds);
-		yield* sql`
+		const tombstones = yield* sql`
 			INSERT INTO session_sidebar (session_id, version, last_activity, row)
 			SELECT value, ${version}, 0, NULL FROM json_each(${ids})
 			WHERE value NOT IN (SELECT id FROM sessions)
 			ON CONFLICT (session_id) DO UPDATE SET
-				version = excluded.version, row = NULL`;
+				version = excluded.version, row = NULL
+			RETURNING session_id`;
+		let writtenRows = tombstones.length;
 		const candidates = yield* sql<{ root_id: string }>`
 			SELECT root_id FROM sessions
 			WHERE id IN (SELECT value FROM json_each(${ids}))
@@ -101,10 +103,12 @@ export const refreshSidebar = (
 		for (const { root_id: rootId } of candidates) {
 			let row = next.get(rootId);
 			if (row === undefined) {
-				if (storedRows.has(rootId))
-					yield* sql`
+				if (storedRows.has(rootId)) {
+					const cleared = yield* sql`
 						UPDATE session_sidebar SET row = NULL, version = ${version}
-						WHERE session_id = ${rootId}`;
+						WHERE session_id = ${rootId} RETURNING session_id`;
+					writtenRows += cleared.length;
+				}
 				continue;
 			}
 			// The stored row's session status holds no busy (8.1, 2734: the view says it at read
@@ -124,18 +128,28 @@ export const refreshSidebar = (
 			if (!changed) continue;
 			// Migration 0039 also uses this upkeep before project_id exists.
 			const projectId = top.find((root) => root.id === rootId)?.project_id;
-			const projectColumn =
-				projectId === undefined ? sql.literal("") : sql`, project_id`;
-			const projectValue =
-				projectId === undefined ? sql.literal("") : sql`, ${projectId}`;
-			yield* sql`
-				INSERT INTO session_sidebar (session_id, version, last_activity, row ${projectColumn})
-				VALUES (${rootId}, ${row.version}, ${row.lastActivity}, ${encodeRow(row)} ${projectValue})
+			const project =
+				projectId === undefined
+					? {
+							column: sql.literal(""),
+							value: sql.literal(""),
+							update: sql.literal(""),
+						}
+					: {
+							column: sql`, project_id`,
+							value: sql`, ${projectId}`,
+							update: sql`, project_id = excluded.project_id`,
+						};
+			const written = yield* sql`
+				INSERT INTO session_sidebar (session_id, version, last_activity, row ${project.column})
+				VALUES (${rootId}, ${row.version}, ${row.lastActivity}, ${encodeRow(row)} ${project.value})
 				ON CONFLICT (session_id) DO UPDATE SET
 					version = excluded.version,
 					last_activity = excluded.last_activity,
-					row = excluded.row`;
+					row = excluded.row ${project.update} RETURNING session_id`;
+			writtenRows += written.length;
 		}
+		return writtenRows > 0;
 	});
 
 /** Reapply registration filtering after imports may have rebuilt whole families. */

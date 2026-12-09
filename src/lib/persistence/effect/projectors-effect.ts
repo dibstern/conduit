@@ -64,21 +64,10 @@ export interface ProjectionContext {
 	readonly endedRunEvents?: Set<string>;
 }
 
-/**
- * What one projection did, in the only two terms a subscriber can act on:
- * sessions to re-query, and sessions to drop.
- *
- * The split is decided by the database, not declared by the projector. Every
- * statement names the rows it wrote through `RETURNING`; the stamp pass then
- * separates them — a row still there takes the version and is `stamped`, and a
- * row the statement wrote but that is no longer there was removed underneath
- * it, by its own removal or by the cascade that followed one. So a projector
- * can neither stamp a row it did not write, nor stay quiet about one it
- * removed.
- */
+/** Sessions whose rows a projection wrote, including deletes. The seam decides
+ * membership from the final transaction state. */
 export interface ProjectionTouch {
-	readonly stamped: readonly string[];
-	readonly removed: readonly string[];
+	readonly sessionIds: readonly string[];
 	readonly collections: readonly ReadModelCollection[];
 	/**
 	 * Sessions whose family's sidebar row this projection may have changed,
@@ -88,33 +77,20 @@ export interface ProjectionTouch {
 	readonly sidebar?: readonly string[];
 }
 
-/**
- * Collapse touches into the outcome each session actually ended the commit
- * with, later touches winning over earlier ones.
- *
- * Order is the whole point: a commit that deletes a session and recreates it
- * leaves a live row, and one that creates then deletes leaves nothing. Taking
- * the union and letting removal win would announce the surviving row as gone,
- * and a subscriber would drop a session that is still there. Folding in order
- * is also what keeps the two lists disjoint, so nobody downstream has to
- * reconcile them.
- */
+/** Union candidates; their order cannot decide whether a session still exists. */
 export const mergeTouches = (
 	touches: Iterable<ProjectionTouch>,
 ): ProjectionTouch => {
-	const live = new Map<string, boolean>();
+	const sessionIds = new Set<string>();
 	const sidebar = new Set<string>();
 	const collections = new Set<ReadModelCollection>();
 	for (const touch of touches) {
-		for (const sessionId of touch.stamped) live.set(sessionId, true);
-		for (const sessionId of touch.removed) live.set(sessionId, false);
-		for (const sessionId of touch.sidebar ?? []) sidebar.add(sessionId);
+		for (const id of touch.sessionIds) sessionIds.add(id);
+		for (const id of touch.sidebar ?? []) sidebar.add(id);
 		for (const collection of touch.collections) collections.add(collection);
 	}
-	if (sidebar.size > 0) collections.add("sidebar");
 	return {
-		stamped: [...live].filter(([, alive]) => alive).map(([id]) => id),
-		removed: [...live].filter(([, alive]) => !alive).map(([id]) => id),
+		sessionIds: [...sessionIds],
 		collections: [...collections],
 		...(sidebar.size > 0 ? { sidebar: [...sidebar] } : {}),
 	};
@@ -124,8 +100,7 @@ export interface EffectProjector {
 	readonly name: string;
 	readonly handles: readonly LiveEventType[];
 	/**
-	 * Apply the event, then report what moved and what is gone. The projection
-	 * runner needs nothing from the caller to know either.
+	 * Apply the event, then report the sessions whose rows it wrote.
 	 */
 	readonly project: (
 		event: StoredEvent,
@@ -194,31 +169,20 @@ const nextOrdinal = (sql: SqlClient.SqlClient, sessionId: string) =>
 // sequence stamp a replay could rewrite a row's payload and leave its version
 // behind, and a subscriber holding that version never heard about the change.
 //
-// `RETURNING` reports only rows that were really there, so an UPDATE against a
-// missing or already-deleted row announces nothing.
+// The projection collected these ids from writes, including deletes. Stamp
+// surviving rows and leave final membership to the commit seam.
 const stampSessions = (
 	sessionIds: readonly string[],
 	version: number,
 ): Effect.Effect<ProjectionTouch, SqlError, SqlClient.SqlClient> =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const stamped: string[] = [];
-		const removed: string[] = [];
-		for (const sessionId of new Set(sessionIds)) {
-			const rows = yield* sql<{ id: string }>`
-				UPDATE sessions SET version = ${version}
-				WHERE id = ${sessionId}
-				RETURNING id`;
-			// The row was written a moment ago and is not here now: it went under
-			// this same event, by a removal statement or by the cascade one set off.
-			// Nothing declares that — the UPDATE that matched nothing is the report.
-			if (rows.length === 0) removed.push(sessionId);
-			else stamped.push(...rows.map((row) => row.id));
-		}
+		const written = [...new Set(sessionIds)];
+		for (const id of written)
+			yield* sql`UPDATE sessions SET version = ${version} WHERE id = ${id}`;
 		return {
-			stamped,
-			removed,
-			collections: stamped.length > 0 || removed.length > 0 ? ["sessions"] : [],
+			sessionIds: written,
+			collections: written.length > 0 ? ["sessions"] : [],
 		};
 	});
 
@@ -260,11 +224,11 @@ export const stampMessage = (
 		if (ctx.deferredMessageStamps) {
 			for (const messageId of messageIds)
 				ctx.deferredMessageStamps.add(messageId);
-			return { stamped: [], removed: [], collections: [] };
+			return { sessionIds: [], collections: [] };
 		}
 		const { version } = ctx;
 		const sql = yield* SqlClient.SqlClient;
-		const stamped: string[] = [];
+		const sessionIds: string[] = [];
 		const changedSessions: string[] = [];
 		for (const messageId of new Set(messageIds)) {
 			const rows = yield* sql<
@@ -299,18 +263,17 @@ export const stampMessage = (
 					),
 				);
 			}
-			stamped.push(...owners(rows));
+			sessionIds.push(...owners(rows));
 		}
 		// A message row that vanished under its own event went with the session
 		// that owned it, and the session projector reports that removal by name.
 		// Nothing to add here: the missing id is a message id, and the advance
 		// speaks in sessions.
 		const collections: ReadModelCollection[] = [];
-		if (stamped.length > 0) collections.push("messages");
+		if (sessionIds.length > 0) collections.push("messages");
 		if (changedSessions.length > 0) collections.push("sessions");
 		return {
-			stamped,
-			removed: [],
+			sessionIds,
 			collections,
 			...(changedSessions.length > 0 ? { sidebar: changedSessions } : {}),
 		};
@@ -322,8 +285,7 @@ const removeMessages = (
 	ctx: ProjectionContext,
 ): Effect.Effect<ProjectionTouch, SqlError, SqlClient.SqlClient> =>
 	Effect.gen(function* () {
-		if (messageIds.length === 0)
-			return { stamped: [], removed: [], collections: [] };
+		if (messageIds.length === 0) return { sessionIds: [], collections: [] };
 		const sql = yield* SqlClient.SqlClient;
 		const list = JSON.stringify(messageIds);
 		// A pending stamp can move a fork's clock. Preserve that clock before
@@ -362,10 +324,7 @@ const removeMessages = (
 		];
 		return {
 			...(yield* stampSessions([sessionId], ctx.version)),
-			collections:
-				changed.length > 0
-					? ["sessions", "messages", "sidebar"]
-					: ["sessions", "messages"],
+			collections: ["sessions", "messages"],
 			...(changed.length > 0 ? { sidebar: [...new Set(changed)] } : {}),
 		};
 	});
@@ -450,7 +409,7 @@ export const makeSessionProjector = defineProjector(() => {
 					};
 				}
 				if (event.type === "turn.completed" && !terminal)
-					return { stamped: [], removed: [], collections: [] };
+					return { sessionIds: [], collections: [] };
 				const unownedStatus =
 					event.type === "session.status" && !event.metadata.runId;
 				if (
@@ -463,27 +422,27 @@ export const makeSessionProjector = defineProjector(() => {
 					const open =
 						yield* sql`SELECT 1 FROM provider_runs WHERE session_id = ${event.sessionId}
 					AND status IN ('pending', 'running') LIMIT 1`;
-					if (open.length) return { stamped: [], removed: [], collections: [] };
+					if (open.length) return { sessionIds: [], collections: [] };
 				}
 				if (
 					(terminal && !unownedStatus) ||
 					(event.type === "session.status" && event.metadata.runId)
 				) {
 					const runId = event.metadata.runId;
-					if (!runId) return { stamped: [], removed: [], collections: [] };
+					if (!runId) return { sessionIds: [], collections: [] };
 					const [run] = yield* sql<{
 						status: string;
 						completed_at: number | null;
 					}>`SELECT status, completed_at FROM provider_runs
 					WHERE id = ${runId} AND session_id = ${event.sessionId}`;
-					if (!run) return { stamped: [], removed: [], collections: [] };
+					if (!run) return { sessionIds: [], collections: [] };
 					const open = run.status === "pending" || run.status === "running";
 					if (
 						terminal &&
 						!open &&
 						!(ctx.replaying && run.completed_at === event.createdAt)
 					)
-						return { stamped: [], removed: [], collections: [] };
+						return { sessionIds: [], collections: [] };
 					if (event.type === "session.status" && !open) {
 						// A background task can wake Claude into a turn on its ended run;
 						// that busy is the only sign it is working. Take it only where
@@ -496,12 +455,11 @@ export const makeSessionProjector = defineProjector(() => {
 								event.provider,
 							) !== undefined
 						)
-							return { stamped: [], removed: [], collections: [] };
+							return { sessionIds: [], collections: [] };
 						const newer =
 							yield* sql`SELECT 1 FROM provider_runs WHERE session_id = ${event.sessionId}
 						AND id <> ${runId} AND status IN ('pending', 'running') LIMIT 1`;
-						if (newer.length)
-							return { stamped: [], removed: [], collections: [] };
+						if (newer.length) return { sessionIds: [], collections: [] };
 					}
 				}
 
@@ -509,7 +467,7 @@ export const makeSessionProjector = defineProjector(() => {
 					for (const id of [event.data.parentId, event.data.forkedFrom]) {
 						if (id === undefined) continue;
 						const [row] = yield* sql`SELECT id FROM sessions WHERE id = ${id}`;
-						if (!row) return { stamped: [], removed: [], collections: [] };
+						if (!row) return { sessionIds: [], collections: [] };
 					}
 				}
 				const written: string[] = [];
@@ -723,18 +681,10 @@ export const makeSessionProjector = defineProjector(() => {
 				// A removed session, child or root, leaves a deleted tombstone.
 				return {
 					...touch,
-					collections:
-						touch.removed.length > 0
-							? ([
-									...touch.collections,
-									"messages",
-									"approvals",
-									"inputs",
-								] as const)
-							: inheritsHistory
-								? ([...touch.collections, "messages"] as const)
-								: touch.collections,
-					sidebar: [...touch.stamped, ...touch.removed, ...left],
+					collections: inheritsHistory
+						? ([...touch.collections, "messages"] as const)
+						: touch.collections,
+					sidebar: [...touch.sessionIds, ...left],
 				};
 			}).pipe(
 				Effect.mapError((e) =>
@@ -788,8 +738,7 @@ export const makeMessageProjector = defineProjector(() => ({
 				// log's move names no target: its rewind was pending, and the upgrade to 0096 wrote
 				// a move with one.
 				const to = event.data.to;
-				if (to === undefined)
-					return { stamped: [], removed: [], collections: [] };
+				if (to === undefined) return { sessionIds: [], collections: [] };
 				const { leaving, joining } = yield* headMoveDiff(event.sessionId, to);
 				yield* keepOffHead(event.sessionId, leaving);
 				const removed = yield* removeMessages(event.sessionId, leaving, ctx);
@@ -806,7 +755,7 @@ export const makeMessageProjector = defineProjector(() => ({
 			isEventType(event, "session.rewind_committed") &&
 			event.data.moveId !== undefined
 		)
-			return Effect.succeed({ stamped: [], removed: [], collections: [] });
+			return Effect.succeed({ sessionIds: [], collections: [] });
 		if (isEventType(event, "session.rewind_committed"))
 			return Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
@@ -1727,12 +1676,11 @@ export const makeMessageProjector = defineProjector(() => ({
 					if (changed.length === 0) return touch;
 					return {
 						...touch,
-						stamped: [...new Set([...touch.stamped, ...changed])],
+						sessionIds: [...new Set([...touch.sessionIds, ...changed])],
 						collections: [
 							...new Set<ReadModelCollection>([
 								...touch.collections,
 								"sessions",
-								"sidebar",
 							]),
 						],
 						sidebar: [...new Set([...(touch.sidebar ?? []), ...changed])],
@@ -2442,7 +2390,7 @@ export const makeApprovalProjector = defineProjector(() => ({
 								written.length > 0
 									? [...sessions.collections, "approvals"]
 									: sessions.collections,
-							sidebar: sessions.stamped,
+							sidebar: sessions.sessionIds,
 						},
 					]);
 				}),
@@ -2627,9 +2575,10 @@ export const makeInputProjector = defineProjector(() => ({
 			Effect.flatMap((written) => stampSessions(written, ctx.version)),
 			Effect.map((touch) => ({
 				...touch,
-				sidebar: touch.stamped,
+				sidebar: touch.sessionIds,
 				collections:
-					touch.stamped.length > 0 && event.type !== "input.interrupt_requested"
+					touch.sessionIds.length > 0 &&
+					event.type !== "input.interrupt_requested"
 						? ([...touch.collections, "inputs"] as const)
 						: touch.collections,
 			})),
@@ -2680,7 +2629,7 @@ export const makePageProjector = defineProjector(() => ({
 			Effect.map((touch) => ({
 				...touch,
 				collections:
-					touch.stamped.length > 0
+					touch.sessionIds.length > 0
 						? ([...touch.collections, "pages"] as const)
 						: touch.collections,
 			})),
