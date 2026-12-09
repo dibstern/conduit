@@ -1361,5 +1361,13 @@
 	},
 	"src/lib/frontend/components/session/ProjectScopeItem.svelte :: md:min-h-0": "conduit-test-2so6f.1 replaces the zeroed desktop height with the touch density's 36px desktop rows.",
 	"src/lib/frontend/components/session/SessionSearchField.svelte :: md:min-h-0": "conduit-test-2so6f.1 replaces the zeroed desktop height with the touch density's 36px desktop rows.",
-	"src/lib/frontend/components/session/ProjectScopeItem.svelte :: gap-3,gap-[6px],h-[16px],w-[16px],hidden,justify-between,justify-center,md:flex,md:group-data-highlighted:visible,md:group-hover:visible,md:invisible,md:pointer-fine:invisible,text-xs": "conduit-test-2so6f.1 removes the row's hover ✕ and pencil and its trailing project: token. Desktop Edit and Remove live in ProjectPeekPane, touch rows end in a ⋯, and the token shows in the pane and under the name on phones."
+	"src/lib/frontend/components/session/ProjectScopeItem.svelte :: gap-3,gap-[6px],h-[16px],w-[16px],hidden,justify-between,justify-center,md:flex,md:group-data-highlighted:visible,md:group-hover:visible,md:invisible,md:pointer-fine:invisible,text-xs": "conduit-test-2so6f.1 removes the row's hover ✕ and pencil and its trailing project: token. Desktop Edit and Remove live in ProjectPeekPane, touch rows end in a ⋯, and the token shows in the pane and under the name on phones.",
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: grid-cols-[16px_minmax(0,1fr)_50px_auto]": {
+		"renamedTo": "grid-cols-[minmax(0,1fr)_50px]",
+		"reason": "conduit-test-rm1bn.3 makes a row's title, detail and time one button that opens the row in place, so the time column moved inside it."
+	},
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: grid-cols-[16px_minmax(0,1fr)_auto_22px]": {
+		"renamedTo": "grid-cols-[16px_minmax(0,1fr)_22px]",
+		"reason": "conduit-test-rm1bn.3 makes a finished row's title, detail and launch time one button that opens the row in place, so the time column moved inside it."
+	}
 }

@@ -65,6 +65,8 @@ export interface TurnTask {
 	readonly tokens?: number;
 	readonly toolCalls?: number;
 	readonly childSessionId?: string;
+	/** What a subagent was asked to do. */
+	readonly prompt?: string;
 	/** The launching Step, as transcript anchors name it. */
 	readonly stepRef: { readonly messageId: string; readonly partId?: string };
 	/** Live tasks under this one, parents first: what its row lists and Stop ends with it. */
@@ -200,6 +202,7 @@ function launchedTask(
 	const tokens = num("taskTotalTokens") ?? num("totalTokens");
 	const toolCalls = num("taskToolUses") ?? num("toolUses");
 	const childSessionId = subagent ? subagentSessionId(tool) : null;
+	const prompt = input.tool === "Task" ? input.prompt : undefined;
 	// Transcript step uuids read "<message id>/<part id>".
 	const [messageId = tool.uuid, partId] = tool.uuid.split(/\/(.*)/s);
 	return {
@@ -219,6 +222,7 @@ function launchedTask(
 		...(tokens ? { tokens } : {}),
 		...(toolCalls ? { toolCalls } : {}),
 		...(childSessionId ? { childSessionId } : {}),
+		...(prompt ? { prompt } : {}),
 		stepRef: partId === undefined ? { messageId } : { messageId, partId },
 		nested: tasksUnder(lists.live, id),
 	};

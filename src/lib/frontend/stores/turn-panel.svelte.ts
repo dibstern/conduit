@@ -131,6 +131,8 @@ const choices = new SvelteMap<
 		} | null;
 		/** Whether the Tasks tab shows its Finished tasks. */
 		finished: boolean;
+		/** The Tasks tab's open row: one task id, or none. */
+		opened: string | null;
 	}
 >();
 const messageStops = [...SURFACE_LEVELS, "log"] as const;
@@ -156,6 +158,8 @@ export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	readonly hasTasks: boolean;
 	/** Whether the Tasks tab shows its Finished tasks. */
 	readonly finished: boolean;
+	/** The Tasks tab's open row, kept with the pick like Finished. */
+	readonly opened: string | null;
 	readonly stops: [Stop] extends ["log"]
 		? typeof logStops
 		: typeof messageStops | typeof logStops;
@@ -173,6 +177,8 @@ export interface TurnPanelState<Stop extends ShowStop = ShowStop> {
 	/** Open the Tasks tab; "finished" also expands Finished. */
 	tasks(at?: "finished"): void;
 	showFinished(open: boolean): void;
+	/** Open one Tasks row in place, closing any other; null closes it. */
+	openRow(id: string | null): void;
 	hold(): void;
 	makeDefault(): Promise<void>;
 	resetLevel(): void;
@@ -284,7 +290,14 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		}
 	});
 	function stored() {
-		return choices.get(key) ?? { settled: null, live: null, finished: false };
+		return (
+			choices.get(key) ?? {
+				settled: null,
+				live: null,
+				finished: false,
+				opened: null,
+			}
+		);
 	}
 	function pick(choice: TurnChoice) {
 		const previous = stored();
@@ -326,6 +339,9 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		},
 		get finished() {
 			return choices.get(key)?.finished ?? false;
+		},
+		get opened() {
+			return choices.get(key)?.opened ?? null;
 		},
 		get stops() {
 			return stops;
@@ -392,6 +408,9 @@ export function createTurnPanel(input: PanelInput): TurnPanelState {
 		},
 		showFinished(finished) {
 			choices.set(key, { ...stored(), finished });
+		},
+		openRow(opened) {
+			choices.set(key, { ...stored(), opened });
 		},
 		hold() {
 			// Answering changes what Auto sees, so the Turn keeps the view it was answered in.
