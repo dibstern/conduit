@@ -10,7 +10,8 @@
 // 5. The sheet follows the finger past where it is put away, or above its rest.
 // 6. Two fingers, a disabled sheet, or a second pull during the put-away glide drags it.
 // 7. A cancelled touch, or disabling mid-drag, leaves the sheet hanging part way.
-// 8. Destroying the sheet leaves the dialog's scrim variables or a pending dismissal.
+// 8. Destroying the sheet leaves the dialog's scrim variables, a pending
+//    dismissal, or a finger still able to move it.
 
 import type { ActionReturn } from "svelte/action";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -342,7 +343,7 @@ describe("a drag interrupted", () => {
 		expect(ondismiss).not.toHaveBeenCalled();
 	});
 
-	it("leaves nothing behind once destroyed", () => {
+	it("calls off a pending put-away and clears the scrim once destroyed", () => {
 		const action = attach();
 		pull([300, 1000]);
 		action.destroy?.();
@@ -350,11 +351,25 @@ describe("a drag interrupted", () => {
 		expect(dialog.style.getPropertyValue("--sheet-transition")).toBe("");
 		vi.runAllTimers();
 		expect(ondismiss).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["at rest", () => {}],
+		["mid-drag", () => [start(100), move(150, 100)]],
+	])("ignores every finger once destroyed %s", (_, arrange) => {
+		const action = attach();
+		arrange();
+		action.destroy?.();
+		const transform = sheet.style.transform;
 		const calls = onprogress.mock.calls.length;
+		touch("touchcancel", [], 0);
 		start(100);
 		expect(move(300, 1000).defaultPrevented).toBe(false);
 		end();
-		touch("touchcancel", [], 0);
+		vi.runAllTimers();
+		expect(sheet.style.transform).toBe(transform);
+		expect(raised()).toBe("");
 		expect(onprogress).toHaveBeenCalledTimes(calls);
+		expect(ondismiss).not.toHaveBeenCalled();
 	});
 });
