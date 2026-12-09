@@ -651,6 +651,10 @@ export const sessionsHandlers = {
 					return yield* new WsRpcError({
 						message: "worktreeBase requires newWorktree: true.",
 					});
+				if (request.worktreeFromOrigin !== undefined && !request.newWorktree)
+					return yield* new WsRpcError({
+						message: "worktreeFromOrigin requires newWorktree: true.",
+					});
 				if (
 					request.permissionMode == null ||
 					!request.model?.modelId.trim() ||
@@ -823,6 +827,7 @@ export const sessionsHandlers = {
 														step,
 														update,
 													)),
+											request.worktreeFromOrigin,
 										),
 									);
 									const session = yield* restore(

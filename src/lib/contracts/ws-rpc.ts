@@ -2870,6 +2870,8 @@ const draftSessionPayload = {
 	providerId: Schema.optional(Schema.String),
 	worktreePath: Schema.optional(NonEmptyString),
 	worktreeBase: Schema.optional(NonEmptyString),
+	/** With newWorktree, fetch the base branch's upstream and start from its commit. */
+	worktreeFromOrigin: Schema.optional(Schema.Boolean),
 	permissionMode: SessionPermissionModeSchema,
 	model: Schema.optional(
 		Schema.Struct({

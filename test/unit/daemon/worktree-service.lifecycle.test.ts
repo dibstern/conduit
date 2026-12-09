@@ -32,6 +32,7 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 		gitWrapper,
 		runRealGit,
 		assertUnchanged,
+		withSubmodule,
 	} = context;
 
 	const recreateEffect = (
@@ -186,6 +187,46 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 			"",
 		);
 		expect(git("rev-parse", "main")).toBe(tip);
+	});
+
+	// Forcing past Git's refusal would delete each submodule's own repository,
+	// stashes and local branches included, so both paths keep even a clean one.
+	it.each([
+		"remove",
+		"removeCheckout",
+	] as const)("%s keeps a clean worktree with an initialized submodule", async (path) => {
+		withSubmodule();
+		const created = await Effect.runPromise(createEffect("owned"));
+		const owned = created.ownership[0];
+		if (!owned) throw new Error("Missing ownership");
+		git(
+			"-C",
+			owned.path,
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"update",
+			"--init",
+			"-q",
+		);
+		const kept = await Effect.runPromise(
+			Effect.flatMap(WorktreeServiceTag, (service) =>
+				path === "remove"
+					? service.remove(context.folder, owned).pipe(
+							Effect.as(undefined),
+							Effect.catch((error) => Effect.succeed(error.message)),
+						)
+					: service.removeCheckout(
+							context.folder,
+							owned,
+							"any-local-files",
+							owned.head,
+							Effect.succeed(false),
+						),
+			).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+		);
+		expect(kept).toContain("initialized submodules");
+		expect(existsSync(join(owned.path, "lib", "lib.txt"))).toBe(true);
 	});
 
 	// An absent checkout must not bypass unmerged/default, ownership, use or path

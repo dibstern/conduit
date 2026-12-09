@@ -15,6 +15,7 @@ export interface SubprocessOptions {
 	readonly maxBuffer?: number;
 	readonly input?: string;
 	readonly onStdout?: (chunk: Buffer) => void;
+	readonly onStderr?: ((chunk: Buffer) => void) | undefined;
 	readonly captureOutput?: boolean;
 	readonly keepStdinOpen?: boolean;
 	readonly killProcessGroup?: boolean;
@@ -359,7 +360,9 @@ export const makeSubprocess = (
 		};
 		const collect = (pipe: "stdout" | "stderr", chunk: Buffer) => {
 			if (finished) return;
-			if (pipe === "stdout") job.options.onStdout?.(chunk);
+			(pipe === "stdout" ? job.options.onStdout : job.options.onStderr)?.(
+				chunk,
+			);
 			if (job.options.captureOutput === false) return;
 			const limit = job.options.maxBuffer ?? 1_048_576;
 			const size = pipe === "stdout" ? stdoutBytes : stderrBytes;

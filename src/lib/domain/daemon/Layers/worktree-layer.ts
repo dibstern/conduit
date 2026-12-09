@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
+	access,
 	lstat,
 	mkdir,
 	readdir,
@@ -20,7 +21,9 @@ import {
 } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
+	type Cause,
 	Effect,
+	Fiber,
 	Layer,
 	Option,
 	Queue,
@@ -33,13 +36,15 @@ import type { SessionWorktreeOwnership } from "../../../contracts/session-worksp
 import {
 	type WorkspaceMissing,
 	WorktreeBranchRenameError,
+	type WorktreeCleanup,
 	WorktreeCreationError,
 	WorktreeRecoveryError,
 } from "../../../contracts/worktree.js";
 import * as Failure from "../../../effect/failure-classification.js";
-import { Subprocess } from "../Services/subprocess.js";
+import { Subprocess, type SubprocessError } from "../Services/subprocess.js";
 import {
 	type CreatedWorktrees,
+	type LaunchStepReport,
 	type WorktreeFolder,
 	type WorktreeService,
 	WorktreeServiceTag,
@@ -107,6 +112,244 @@ const generatedBranchName = (label: string, branches: ReadonlySet<string>) => {
 	return name;
 };
 
+type Git = (
+	folder: string,
+	args: readonly string[],
+	input?: string,
+	onStderr?: (chunk: Buffer) => void,
+) => Effect.Effect<string, WorktreeCreationError>;
+
+// Git redraws progress in place after a bare CR; a terminal shows only the last frame.
+const redrawnProgress = /[^\r\n]*\r(?!\n)/g;
+
+const gitFailure =
+	(folder: string, args: readonly string[], timeoutMs: number) =>
+	(cause: SubprocessError) =>
+		new WorktreeCreationError({
+			path: folder,
+			reason: "git-failed",
+			message:
+				cause.code === "ENOENT"
+					? "Git executable was not found. Install Git to create a worktree."
+					: cause.reason === "timeout"
+						? `Git ${args[0]} timed out after ${Math.round(timeoutMs / 1_000)}s`
+						: `Git ${args[0]} failed: ${(cause.stderr.replace(redrawnProgress, "").trim() || cause.message).slice(0, 2_000)}`,
+		});
+
+const gitExitFailure = (
+	folder: string,
+	args: readonly string[],
+	result: { readonly stderr: string; readonly exitCode: number },
+) =>
+	new WorktreeCreationError({
+		path: folder,
+		reason: "git-failed",
+		message: `Git ${args[0]} failed: ${(result.stderr.replace(redrawnProgress, "").trim() || `Command exited with code ${result.exitCode}`).slice(0, 2_000)}`,
+	});
+
+/**
+ * `branch`'s commit on its upstream (its configured remote, else origin), fetched
+ * into the remote-tracking ref alone so no local branch moves.
+ */
+const fetchUpstream = (git: Git, source: string, branch: string) =>
+	Effect.gen(function* () {
+		const [remote, remoteRef] = (yield* git(source, [
+			"for-each-ref",
+			"--format=%(upstream:remotename)%09%(upstream:remoteref)",
+			`refs/heads/${branch}`,
+		])).split("\t");
+		const name = remote || "origin";
+		const ref = remoteRef || `refs/heads/${branch}`;
+		const tracking = `refs/remotes/${name}/${ref.replace(/^refs\/heads\//, "")}`;
+		yield* git(source, [
+			"fetch",
+			"--quiet",
+			"--no-tags",
+			"--no-write-fetch-head",
+			// An empty refmap stops remote.<name>.fetch from also updating, say, local branches.
+			"--refmap=",
+			"--",
+			name,
+			`+${ref}:${tracking}`,
+		]);
+		return yield* git(source, [
+			"rev-parse",
+			"--verify",
+			`${tracking}^{commit}`,
+		]);
+	});
+
+/**
+ * With `fromOrigin`, starts each target from its base branch's fetched upstream
+ * commit. A failed fetch keeps the local commit and warns; the launch goes on.
+ */
+const startFromOrigin = <
+	T extends { commonDir: string; source: string; branch: string; head: string },
+>(
+	git: Git,
+	targets: readonly T[],
+	fromOrigin: boolean,
+	report: LaunchStepReport,
+) =>
+	Effect.gen(function* () {
+		if (!fromOrigin) return targets;
+		const failures: string[] = [];
+		// Folders sharing a repository fetch once, so they cannot start apart.
+		const fetched = new Map<string, string>();
+		const started: T[] = [];
+		for (const target of targets) {
+			const key = `${target.commonDir}\0${target.branch}`;
+			const head =
+				fetched.get(key) ??
+				(yield* fetchUpstream(git, target.source, target.branch).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							failures.push(error.message);
+							return target.head;
+						}),
+					),
+				));
+			fetched.set(key, head);
+			started.push({ ...target, head });
+		}
+		yield* report(
+			"fetch",
+			failures.length === 0
+				? { status: "done" }
+				: { status: "warning", detail: `Started from local: ${failures[0]}` },
+		);
+		return started;
+	});
+
+/** Calls `onPercent` with each percent of Git's "Updating files" progress, across chunk boundaries. */
+const checkoutPercents = (onPercent: (percent: number) => void) => {
+	const decoder = new StringDecoder("utf8");
+	let pending = "";
+	return (chunk: Buffer) => {
+		const lines = (pending + decoder.write(chunk)).split(/[\r\n]/);
+		pending = lines.pop() ?? "";
+		for (const line of lines) {
+			const match = /Updating files:\s+(\d+)%/.exec(line);
+			if (match) onPercent(Number(match[1]));
+		}
+	};
+};
+
+/**
+ * Checks out each repository's worktree in turn. The percent is the mean across
+ * checkouts, reported once per change of its integer.
+ */
+const checkOut = (
+	git: Git,
+	checkouts: readonly SessionWorktreeOwnership[],
+	report: LaunchStepReport,
+) =>
+	Effect.gen(function* () {
+		yield* report("checkout", { status: "running" });
+		const percents = yield* Queue.unbounded<number, Cause.Done>();
+		const reporting = yield* Stream.fromQueue(percents).pipe(
+			Stream.changes,
+			Stream.runForEach((percent) =>
+				report("checkout", { status: "running", percent }),
+			),
+			Effect.forkChild,
+		);
+		yield* Effect.forEach(
+			checkouts,
+			(checkout, index) =>
+				git(
+					checkout.folder,
+					["worktree", "add", "--", checkout.path, checkout.branchName],
+					undefined,
+					checkoutPercents((percent) =>
+						Queue.offerUnsafe(
+							percents,
+							Math.floor((index * 100 + percent) / checkouts.length),
+						),
+					),
+				),
+			{ discard: true },
+		).pipe(
+			// Every percent lands before the step's outcome does.
+			Effect.ensuring(
+				Queue.end(percents).pipe(Effect.andThen(Fiber.join(reporting))),
+			),
+		);
+		yield* report("checkout", { status: "done" });
+	});
+
+/** Initializes the submodules of each checkout that declares any. A failure warns; the launch goes on. */
+const updateSubmodules = (
+	git: Git,
+	checkouts: readonly SessionWorktreeOwnership[],
+	report: LaunchStepReport,
+) =>
+	Effect.gen(function* () {
+		const declared = yield* Effect.filter(checkouts, (checkout) =>
+			Effect.promise(() =>
+				access(join(checkout.path, ".gitmodules")).then(
+					() => true,
+					() => false,
+				),
+			),
+		);
+		if (declared.length === 0)
+			return yield* report("submodules", { status: "skipped", detail: "none" });
+		yield* report("submodules", { status: "running" });
+		const failures: string[] = [];
+		yield* Effect.forEach(
+			declared,
+			(checkout) =>
+				git(checkout.path, ["submodule", "update", "--init"]).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => failures.push(error.message)),
+					),
+				),
+			{ discard: true },
+		);
+		yield* report(
+			"submodules",
+			failures.length === 0
+				? { status: "done" }
+				: { status: "warning", detail: failures[0] },
+		);
+	});
+
+/** Initialized submodules beneath a checkout, nested ones included, relative to it. */
+const initializedSubmodules = (git: Git, path: string) =>
+	git(path, [
+		"submodule",
+		"foreach",
+		"--quiet",
+		"--recursive",
+		'printf "%s\\0" "$displaypath"',
+	]).pipe(Effect.map((listed) => listed.split("\0").filter(Boolean)));
+
+/** The first ignored file outside dependency trees that this cleanup would delete. */
+const ignoredFile = (
+	git: Git,
+	path: string,
+	keepWhen: WorktreeCleanup["keepWhen"],
+) =>
+	keepWhen === "any-local-files"
+		? git(path, [
+				"ls-files",
+				"--others",
+				"--ignored",
+				"--exclude-standard",
+				"--directory",
+				"-z",
+			]).pipe(
+				Effect.map((ignored) =>
+					ignored
+						.split("\0")
+						.find(
+							(entry) => entry !== "" && !/(^|\/)node_modules\/$/.test(entry),
+						),
+				),
+			)
+		: Effect.succeed(undefined);
+
 export const ownedWorktreePath = (
 	configDir: string,
 	folder: WorktreeFolder,
@@ -132,7 +375,7 @@ export const makeWorktreeLive = (
 	options: {
 		readonly gitExecutable?: string;
 		readonly gitTimeoutMs?: number;
-		/** `worktree add` checks out the whole tree, which takes far longer in a large repo. */
+		/** `worktree add` and `submodule update` write a whole tree, which takes far longer in a large repo. */
 		readonly checkoutTimeoutMs?: number;
 		readonly setupTimeoutMs?: number;
 	} = {},
@@ -222,17 +465,20 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						Queue.endUnsafe(emit);
 					}),
 				);
-			const git = (folder: string, args: readonly string[], input?: string) => {
-				const timeoutMs =
-					args[0] === "worktree" && args[1] === "add"
-						? (options.checkoutTimeoutMs ?? 10 * 60_000)
-						: (options.gitTimeoutMs ?? 30_000);
+			const git: Git = (folder, args, input, onStderr) => {
+				const timeoutMs = ["worktree add", "submodule update"].includes(
+					args.slice(0, 2).join(" "),
+				)
+					? (options.checkoutTimeoutMs ?? 10 * 60_000)
+					: (options.gitTimeoutMs ?? 30_000);
 				const env: NodeJS.ProcessEnv = { ...process.env };
 				for (const name of Object.keys(env))
 					if (name.startsWith("GIT_")) delete env[name];
 				env["GIT_TERMINAL_PROMPT"] = "0";
 				env["GIT_OPTIONAL_LOCKS"] = "0";
 				env["LC_ALL"] = "C";
+				// Without a delay, even a short checkout writes its percent for the launch to read.
+				env["GIT_PROGRESS_DELAY"] = "0";
 				return subprocess
 					.run(
 						options.gitExecutable ?? "git",
@@ -243,32 +489,15 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							timeoutMs,
 							maxBuffer: 1_048_576,
 							...(input !== undefined && { input }),
+							onStderr,
 						},
 					)
 					.pipe(
-						Effect.mapError(
-							(cause) =>
-								new WorktreeCreationError({
-									path: folder,
-									reason: "git-failed",
-									message:
-										cause.code === "ENOENT"
-											? "Git executable was not found. Install Git to create a worktree."
-											: cause.reason === "timeout"
-												? `Git ${args[0]} timed out after ${Math.round(timeoutMs / 1_000)}s`
-												: `Git ${args[0]} failed: ${(cause.stderr.trim() || cause.message).slice(0, 2_000)}`,
-								}),
-						),
+						Effect.mapError(gitFailure(folder, args, timeoutMs)),
 						Effect.flatMap((result) =>
 							result.exitCode === 0
 								? Effect.succeed(result.stdout.trim())
-								: Effect.fail(
-										new WorktreeCreationError({
-											path: folder,
-											reason: "git-failed",
-											message: `Git ${args[0]} failed: ${(result.stderr.trim() || `Command exited with code ${result.exitCode}`).slice(0, 2_000)}`,
-										}),
-									),
+								: Effect.fail(gitExitFailure(folder, args, result)),
 						),
 					);
 			};
@@ -987,6 +1216,14 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								reason: "git-failed",
 								message: "Worktree kept because it has uncommitted changes.",
 							});
+						// Git refuses them without --force, which would also delete each submodule's history.
+						if ((yield* initializedSubmodules(git, owned.path)).length > 0)
+							return yield* new WorktreeRecoveryError({
+								path: owned.path,
+								reason: "git-failed",
+								message:
+									"Worktree kept because it has initialized submodules; remove it with git worktree remove --force after checking them.",
+							});
 						if (!(yield* git(owned.path, ["branch", "--show-current"]))) {
 							const defaults = yield* defaultBranches(state.source);
 							if (!(yield* mergedDefault(owned.path, "HEAD", defaults)))
@@ -1080,6 +1317,12 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							return {
 								keepReason: "Has files Git is told to ignore changes in",
 							};
+						// Git refuses them without --force, which would also delete each submodule's history.
+						if ((yield* initializedSubmodules(git, owned.path)).length > 0)
+							return {
+								keepReason:
+									"Has initialized submodules; remove it with git worktree remove --force after checking them",
+							};
 						const nestedRepository = yield* filesystem(owned.path, async () => {
 							const directories = [owned.path];
 							while (directories.length > 0) {
@@ -1120,24 +1363,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							return {
 								keepReason: `Has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`,
 							};
-						if (keepWhen === "any-local-files") {
-							const ignored = yield* git(owned.path, [
-								"ls-files",
-								"--others",
-								"--ignored",
-								"--exclude-standard",
-								"--directory",
-								"-z",
-							]);
-							const file = ignored
-								.split("\0")
-								.find(
-									(entry) =>
-										entry !== "" && !/(^|\/)node_modules\/$/.test(entry),
-								);
-							if (file !== undefined)
-								return { keepReason: `Has ignored files (${file})` };
-						}
+						const file = yield* ignoredFile(git, owned.path, keepWhen);
+						if (file !== undefined)
+							return { keepReason: `Has ignored files (${file})` };
 						return {
 							head: yield* git(owned.path, ["rev-parse", "--verify", "HEAD"]),
 						};
@@ -1219,13 +1447,15 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				baseBranches,
 				requestedBranch,
 				report = () => Effect.void,
+				fromOrigin = false,
 			) =>
 				Effect.uninterruptibleMask((restore) => {
 					let owned: CreatedWorktrees | undefined;
 					let reservedPath: string | undefined;
 					return Effect.gen(function* () {
-						yield* report("fetch", { status: "skipped" });
-						yield* report("branch", { status: "running" });
+						yield* report("fetch", {
+							status: fromOrigin ? "running" : "skipped",
+						});
 						const discovered = yield* restore(
 							Effect.forEach(folders, (folder) =>
 								Effect.gen(function* () {
@@ -1355,6 +1585,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 										source,
 										root,
 										commonDir,
+										branch: baseBranch ?? currentBranch,
 										head,
 										branches,
 										path,
@@ -1362,7 +1593,15 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								}),
 							),
 						);
-						const targets = discovered.filter((target) => target !== undefined);
+						// No ownership is held yet, so a slow fetch stays interruptible.
+						const targets = yield* restore(
+							startFromOrigin(
+								git,
+								discovered.filter((target) => target !== undefined),
+								fromOrigin,
+								report,
+							),
+						);
 						const first = targets[0];
 						if (!first)
 							return yield* new WorktreeCreationError({
@@ -1370,6 +1609,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 								reason: "unsupported-project",
 								message: "New worktree requires at least one Git folder.",
 							});
+						yield* report("branch", { status: "running" });
 						const label =
 							first.folder.sessionId
 								.replace(/[^a-zA-Z0-9-]/g, "-")
@@ -1506,21 +1746,8 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						yield* report("branch", { status: "done" });
 						// Every branch exists before any checkout, so each step reports once across folders.
 						// Rollback removes a branch whose checkout was never added.
-						yield* report("checkout", { status: "running" });
-						yield* Effect.forEach(
-							owned.ownership,
-							(checkout) =>
-								git(checkout.folder, [
-									"worktree",
-									"add",
-									"--",
-									checkout.path,
-									checkout.branchName,
-								]),
-							{ discard: true },
-						);
-						yield* report("checkout", { status: "done" });
-						yield* report("submodules", { status: "skipped" });
+						yield* checkOut(git, owned.ownership, report);
+						yield* updateSubmodules(git, owned.ownership, report);
 						// Observe pending interruption before transferring all ownership to the caller.
 						return yield* restore(Effect.succeed(owned));
 					}).pipe(

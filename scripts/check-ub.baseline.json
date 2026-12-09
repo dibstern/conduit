@@ -274,7 +274,7 @@
 			"lib.domain.daemon.Layers.worktree-cleanup-layer.WorktreeCleanupLive": 29
 		},
 		"src/lib/domain/daemon/Layers/worktree-layer.ts": {
-			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 221
+			"lib.domain.daemon.Layers.worktree-layer.makeWorktreeLive": 218
 		},
 		"src/lib/domain/daemon/Services/account-directory.ts": {
 			"lib.domain.daemon.Services.account-directory.makeAccountDirectory": 11

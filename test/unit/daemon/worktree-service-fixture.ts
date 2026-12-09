@@ -58,6 +58,9 @@
  * - Setup uses its effective directory and project environment through the
  *   user's login shell; an unset or missing shell falls back to /bin/sh -c.
  * - Setup cannot spawn in its directory: return a failed update, never a defect.
+ * - A worktree has initialized submodules: forcing past Git's refusal deletes each
+ *   submodule's repository, local branches and stashes included, which no status
+ *   check sees. Both removal paths keep it with a reason that says what to do.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -120,6 +123,35 @@ export const worktreeFixture = () => {
 		git("-C", path, "add", ".");
 		git("-C", path, "commit", "-qm", "Second base");
 		return { ...context.folder, path };
+	};
+	/** Commits a submodule cloned from a sibling repository; returns that repository. */
+	const withSubmodule = () => {
+		const library = join(context.fixture, "library");
+		git("init", "-q", "--initial-branch=main", library);
+		writeFileSync(join(library, "lib.txt"), "library\n");
+		git("-C", library, "add", ".");
+		git(
+			"-C",
+			library,
+			"-c",
+			"user.name=Library",
+			"-c",
+			"user.email=library@example.test",
+			"commit",
+			"-qm",
+			"Library",
+		);
+		git(
+			"-c",
+			"protocol.file.allow=always",
+			"submodule",
+			"add",
+			"-q",
+			library,
+			"lib",
+		);
+		git("commit", "-qm", "Add library");
+		return library;
 	};
 	const createEffect = (
 		branchName?: string,
@@ -204,6 +236,7 @@ export const worktreeFixture = () => {
 		git,
 		repositoryState,
 		secondGitFolder,
+		withSubmodule,
 		createEffect,
 		creationError,
 		gitWrapper,

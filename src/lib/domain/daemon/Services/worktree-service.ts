@@ -128,6 +128,8 @@ export interface WorktreeService {
 		branchName?: string,
 		/** Each step's progress, aggregated across folders, for a launch the browser watches. */
 		report?: LaunchStepReport,
+		/** Start from each base branch's fetched upstream commit instead of the local one. */
+		fromOrigin?: boolean,
 	) => Effect.Effect<CreatedWorktrees, WorktreeCreationError>;
 	/** Undo an uncommitted launch; this is not the session deletion policy. */
 	readonly rollback: (

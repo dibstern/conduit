@@ -117,6 +117,7 @@
 	let draftWorktree = $state<WorktreeInfo | null>(null);
 	let draftNewWorktree = $state(false);
 	let draftWorktreeBase = $state<string | null>(null);
+	let draftWorktreeFromOrigin = $state(false);
 	let draftModeChosen = $state(false);
 	let draftSessionMode = $state<Awaited<ReturnType<typeof rpc<"ResolveSessionMode">>> | undefined>();
 	let pendingDraftSessionMode: Promise<void> | undefined;
@@ -129,6 +130,7 @@
 		draftWorktree = null;
 		draftNewWorktree = false;
 		draftWorktreeBase = null;
+		draftWorktreeFromOrigin = false;
 		draftModeChosen = false;
 	});
 	$effect(() => {
@@ -245,6 +247,7 @@
 			instanceId: AccountIdSchema.make(displayed.instanceId),
 			...(draftWorktree ? { worktreePath: draftWorktree.path } : {}),
 			...(draftNewWorktree && draftWorktreeBase ? { worktreeBase: draftWorktreeBase } : {}),
+			...(draftNewWorktree && draftWorktreeFromOrigin ? { worktreeFromOrigin: true } : {}),
 		};
 	}
 	$effect(() => {
@@ -1305,7 +1308,7 @@
 		{:else}
 
 		{#if !sessionState.currentId && routeSessionId === null && sessionViewState.compact}
-			<div class="pb-1.5"><NewSessionContext bind:worktree={draftWorktree} bind:newWorktree={draftNewWorktree} bind:worktreeBase={draftWorktreeBase} bind:modeChosen={draftModeChosen} sessionModeDefault={draftSessionMode} focusComposer={() => textareaEl?.focus()} /></div>
+			<div class="pb-1.5"><NewSessionContext bind:worktree={draftWorktree} bind:newWorktree={draftNewWorktree} bind:worktreeBase={draftWorktreeBase} bind:worktreeFromOrigin={draftWorktreeFromOrigin} bind:modeChosen={draftModeChosen} sessionModeDefault={draftSessionMode} focusComposer={() => textareaEl?.focus()} /></div>
 		{/if}
 
 		{#if isGoalCommand}
@@ -1700,7 +1703,7 @@
 			<p data-testid="composer-provider-notice" class="px-[6px] pt-2 text-[11px] text-text-muted">{composerNotice}</p>
 		{/if}
 		{#if !sessionState.currentId && routeSessionId === null && !sessionViewState.compact}
-			<div class="pt-2"><NewSessionContext bind:worktree={draftWorktree} bind:newWorktree={draftNewWorktree} bind:worktreeBase={draftWorktreeBase} bind:modeChosen={draftModeChosen} sessionModeDefault={draftSessionMode} focusComposer={() => textareaEl?.focus()} /></div>
+			<div class="pt-2"><NewSessionContext bind:worktree={draftWorktree} bind:newWorktree={draftNewWorktree} bind:worktreeBase={draftWorktreeBase} bind:worktreeFromOrigin={draftWorktreeFromOrigin} bind:modeChosen={draftModeChosen} sessionModeDefault={draftSessionMode} focusComposer={() => textareaEl?.focus()} /></div>
 		{/if}
 		{/if}
 	</div>

@@ -327,6 +327,15 @@ export const BaseBranchList: Story = {
 		await expect(
 			canvas.getByRole("menuitemradio", { name: "release" }),
 		).toBeVisible();
+		const fromOrigin = canvas.getByRole("menuitemcheckbox", {
+			name: "Start from origin",
+		});
+		await expect(fromOrigin).toHaveAttribute("aria-checked", "false");
+		await userEvent.click(fromOrigin);
+		await expect(fromOrigin).toHaveAttribute("aria-checked", "true");
+		await expect(
+			canvas.getByRole("menuitemradio", { name: "release" }),
+		).toBeVisible();
 	},
 };
 

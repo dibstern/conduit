@@ -19,15 +19,17 @@
 	import Icon from "../ui/Icon.svelte";
 	import Menu from "../ui/Menu.svelte";
 	import MenuGroup from "../ui/MenuGroup.svelte";
+	import MenuCheckboxItem from "../ui/MenuCheckboxItem.svelte";
 	import MenuItem from "../ui/MenuItem.svelte";
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
 
-	let { worktree = $bindable<WorktreeInfo | null>(null), newWorktree = $bindable(false), worktreeBase = $bindable<string | null>(null), modeChosen = $bindable(false), sessionModeDefault, focusComposer, loadWorktrees = (projectSlug: string) => rpc("ListWorktrees", { projectSlug }), loadBranches = (projectSlug: string) => rpc("ListBranches", { projectSlug }) }: {
+	let { worktree = $bindable<WorktreeInfo | null>(null), newWorktree = $bindable(false), worktreeBase = $bindable<string | null>(null), worktreeFromOrigin = $bindable(false), modeChosen = $bindable(false), sessionModeDefault, focusComposer, loadWorktrees = (projectSlug: string) => rpc("ListWorktrees", { projectSlug }), loadBranches = (projectSlug: string) => rpc("ListBranches", { projectSlug }) }: {
 		worktree?: WorktreeInfo | null;
 		newWorktree?: boolean;
 		worktreeBase?: string | null;
+		worktreeFromOrigin?: boolean;
 		modeChosen?: boolean;
 		sessionModeDefault?: Awaited<ReturnType<typeof rpc<"ResolveSessionMode">>> | undefined;
 		focusComposer?: (() => void) | undefined;
@@ -274,6 +276,8 @@
 					</MenuRadioGroup>
 				{/if}
 			</MenuGroup>
+			<MenuSeparator />
+			<MenuCheckboxItem bind:checked={worktreeFromOrigin} closeOnSelect={false} class={rowClass} data-testid="draft-from-origin" title="Fetch the base branch's upstream first and start from its commit">Start from origin</MenuCheckboxItem>
 		</Menu>
 	{:else if worktree || branch}
 		<span class="truncate font-sans text-[11.5px] md:text-[11px] text-text-muted">{worktree ? "existing worktree" : "current checkout"}</span>
