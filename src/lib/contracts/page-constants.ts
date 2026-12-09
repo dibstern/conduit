@@ -1,5 +1,6 @@
 /**
- * Every shared number and header for the page tools (html_preview, html_render).
+ * Every shared number and header for the page tools (html_preview, html_render)
+ * and the Browser Tools.
  * The daemon, runner, frontend and tool descriptions read them from here only.
  * Sizes are bytes, times milliseconds, lengths CSS pixels.
  */
@@ -229,3 +230,35 @@ export const PAGE_ROUTE_HEADERS = {
 	"Referrer-Policy": "no-referrer",
 	"Cache-Control": "private, max-age=31536000, immutable",
 } as const;
+
+// Browser Tabs. Tabs take no job slots; the Page Browser stays up while a tab
+// lives and its idle shutdown starts when the last tab closes.
+/** Tabs one session may hold at once. */
+export const BROWSER_TABS_PER_SESSION_MAX = 4;
+/** Tabs the daemon holds at once, across every session. */
+export const BROWSER_TABS_MAX = 20;
+/** A tab with no viewer, no Browser Tool call and no input closes after this long. */
+export const BROWSER_TAB_IDLE_CLOSE_MS = 30 * 60_000;
+/** One Browser Tool action's default deadline; it sits inside the provider timeouts. */
+export const BROWSER_ACTION_TIMEOUT_MS = 15_000;
+/** The longest browser_wait_for waits. */
+export const BROWSER_WAIT_MAX_MS = 60_000;
+/** browser_evaluate's JSON result, encoded. */
+export const BROWSER_EVALUATE_MAX_RESULT_BYTES = 64 * KiB;
+/** browser_snapshot's accessibility snapshot. Provisional until measured on real pages. */
+export const BROWSER_SNAPSHOT_MAX_CHARS = 40_000;
+/** The screencast's frame rate for a full or mini viewer. */
+export const BROWSER_STREAM_MAX_FPS = 30;
+/** The frame rate for a thumbnail viewer. */
+export const BROWSER_THUMBNAIL_FPS = 2;
+/** Frames queued for one viewer; past this a slow viewer skips to the newest frame. */
+export const BROWSER_STREAM_MAX_BUFFERED_BYTES = 8 * MiB;
+/** The viewport presets, in CSS pixels. */
+export const BROWSER_VIEWPORT_PRESETS = {
+	phone: { width: 390, height: 844 },
+	tablet: { width: 834, height: 1194 },
+	desktop: { width: 1280, height: 800 },
+} as const;
+/** An explicit viewport's bounds on each side. */
+export const BROWSER_VIEWPORT_MIN_PX = 240;
+export const BROWSER_VIEWPORT_MAX_PX = 2560;

@@ -1,0 +1,606 @@
+/**
+ * The shared shapes for Browser Tabs and the Browser Tools: typed ids, the
+ * tagged refs on a conduit tool's completed event, the tab stream socket's
+ * messages, the tab list entry and each Browser Tool's declaration. Numbers
+ * come from page-constants.
+ */
+
+import { Schema } from "effect";
+import { PageId, PreviewId } from "./page.js";
+import {
+	BROWSER_ACTION_TIMEOUT_MS,
+	BROWSER_EVALUATE_MAX_RESULT_BYTES,
+	BROWSER_SNAPSHOT_MAX_CHARS,
+	BROWSER_TAB_IDLE_CLOSE_MS,
+	BROWSER_TABS_PER_SESSION_MAX,
+	BROWSER_VIEWPORT_MAX_PX,
+	BROWSER_VIEWPORT_MIN_PX,
+	BROWSER_VIEWPORT_PRESETS,
+	BROWSER_WAIT_MAX_MS,
+} from "./page-constants.js";
+
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const BrowserTabId = Schema.NonEmptyString.pipe(
+	Schema.brand("BrowserTabId"),
+);
+export type BrowserTabId = typeof BrowserTabId.Type;
+
+export const PageVisitId = Schema.NonEmptyString.pipe(
+	Schema.brand("PageVisitId"),
+);
+export type PageVisitId = typeof PageVisitId.Type;
+
+/**
+ * The ids a conduit tool's result carries, parsed once at entry onto its
+ * completed event. Readers switch on the tag, never on the tool name.
+ */
+export const ToolRefs = Schema.Union([
+	Schema.TaggedStruct("page", { pageId: PageId }),
+	Schema.TaggedStruct("preview", { previewId: PreviewId }),
+	Schema.TaggedStruct("browserTab", {
+		tabId: BrowserTabId,
+		visitId: PageVisitId,
+	}),
+]);
+export type ToolRefs = typeof ToolRefs.Type;
+
+export const BrowserToolName = Schema.Literals([
+	"browser_status",
+	"browser_open",
+	"browser_navigate",
+	"browser_snapshot",
+	"browser_act",
+	"browser_evaluate",
+	"browser_wait_for",
+	"browser_dialog",
+	"browser_resize",
+	"browser_set_appearance",
+	"browser_list",
+	"browser_close",
+]);
+export type BrowserToolName = typeof BrowserToolName.Type;
+
+/** Who controls a tab. Only opening a tab and the toggle set it. */
+export const BrowserDriver = Schema.Literals(["agent", "user"]);
+export type BrowserDriver = typeof BrowserDriver.Type;
+
+/** A tab's one appearance setting: the page's own default, conduit's theme, or fixed. */
+export const BrowserTabAppearance = Schema.Literals([
+	"page",
+	"follow",
+	"light",
+	"dark",
+]);
+export type BrowserTabAppearance = typeof BrowserTabAppearance.Type;
+
+export const BrowserViewportPreset = Schema.Literals([
+	"phone",
+	"tablet",
+	"desktop",
+]);
+export type BrowserViewportPreset = typeof BrowserViewportPreset.Type;
+
+const ViewportSide = Schema.Int.check(
+	Schema.isBetween({
+		minimum: BROWSER_VIEWPORT_MIN_PX,
+		maximum: BROWSER_VIEWPORT_MAX_PX,
+	}),
+);
+
+const FillViewport = Schema.TaggedStruct("fill", {});
+const PresetViewport = Schema.TaggedStruct("preset", {
+	preset: BrowserViewportPreset,
+});
+
+/**
+ * Fill takes the size of the full viewer that last attached or resized; an
+ * explicit size or preset holds until Fill is chosen again.
+ */
+export const BrowserViewport = Schema.Union([
+	FillViewport,
+	PresetViewport,
+	Schema.TaggedStruct("size", { width: ViewportSide, height: ViewportSide }),
+]);
+export type BrowserViewport = typeof BrowserViewport.Type;
+
+/** The viewports you can pick in a tab's viewer; only the agent sets a size. */
+export const BrowserViewportChoice = Schema.Union([
+	FillViewport,
+	PresetViewport,
+]);
+
+const UrlTarget = Schema.TaggedStruct("url", { url: Schema.NonEmptyString });
+/** One of the session's Servers, by its loopback port. */
+const ServerTarget = Schema.TaggedStruct("server", {
+	port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+});
+
+/** Where a new tab opens. */
+export const BrowserOpenTarget = Schema.Union([UrlTarget, ServerTarget]);
+export type BrowserOpenTarget = typeof BrowserOpenTarget.Type;
+
+export const BrowserNavigation = Schema.Union([
+	UrlTarget,
+	ServerTarget,
+	Schema.TaggedStruct("back", {}),
+	Schema.TaggedStruct("forward", {}),
+	Schema.TaggedStruct("reload", {}),
+]);
+export type BrowserNavigation = typeof BrowserNavigation.Type;
+
+/** One tab in the tab list stream, which every project's clients receive. */
+export const BrowserTabEntry = Schema.Struct({
+	tabId: BrowserTabId,
+	projectSlug: Schema.String,
+	sessionId: Schema.String,
+	/** The tab's latest Page Visit; null until the agent opens or navigates it. */
+	visitId: Schema.NullOr(PageVisitId),
+	url: Schema.String,
+	title: Schema.String,
+	loading: Schema.Boolean,
+	driver: BrowserDriver,
+	driverEpoch: NonNegativeInt,
+	appearance: BrowserTabAppearance,
+	viewport: BrowserViewport,
+});
+export type BrowserTabEntry = typeof BrowserTabEntry.Type;
+
+// The tab stream socket: one tab's frames down and your input up, beside the
+// RPC socket. Coordinates are CSS pixels in the tab's viewport.
+
+/** A full viewer may resize the tab; mini-players and thumbnails only scale its frames. */
+export const BrowserViewerKind = Schema.Literals(["full", "mini", "thumbnail"]);
+export type BrowserViewerKind = typeof BrowserViewerKind.Type;
+
+/** The stream route's query parameters. */
+export const BrowserStreamAttach = Schema.Struct({
+	tabId: BrowserTabId,
+	viewer: BrowserViewerKind,
+});
+export type BrowserStreamAttach = typeof BrowserStreamAttach.Type;
+
+const Point = { x: Schema.Finite, y: Schema.Finite };
+
+const SelectMenu = Schema.Struct({
+	selectId: Schema.String,
+	multiple: Schema.Boolean,
+	/** The select element's box, to draw the stand-in beside. */
+	anchor: Schema.Struct({
+		...Point,
+		width: Schema.Finite,
+		height: Schema.Finite,
+	}),
+	options: Schema.Array(
+		Schema.Struct({
+			value: Schema.String,
+			label: Schema.String,
+			selected: Schema.Boolean,
+			disabled: Schema.Boolean,
+		}),
+	),
+});
+
+/** HTTP sign-in can only be dismissed: credentials are the user's. */
+const PageDialog = Schema.Struct({
+	dialogId: Schema.String,
+	kind: Schema.Literals([
+		"alert",
+		"confirm",
+		"prompt",
+		"beforeunload",
+		"httpAuth",
+	]),
+	message: Schema.String,
+	defaultValue: Schema.optionalKey(Schema.String),
+});
+
+/**
+ * What the socket sends a viewer. Each member owns one slot, keyed by its
+ * `_tag`: the newest of a tag replaces the last, and null clears it.
+ */
+export const BrowserStreamDown = Schema.Union([
+	/** A screencast JPEG, base64, and the viewport size it was taken at. */
+	Schema.TaggedStruct("frame", {
+		data: Schema.String,
+		width: NonNegativeInt,
+		height: NonNegativeInt,
+	}),
+	Schema.TaggedStruct("agentPointer", Point),
+	Schema.TaggedStruct("driver", {
+		driver: BrowserDriver,
+		epoch: NonNegativeInt,
+	}),
+	/** Whether the page has focused an editable field, so a phone raises its keyboard. */
+	Schema.TaggedStruct("editableFocus", { focused: Schema.Boolean }),
+	Schema.TaggedStruct("selectMenu", { menu: Schema.NullOr(SelectMenu) }),
+	Schema.TaggedStruct("dialog", { dialog: Schema.NullOr(PageDialog) }),
+	/** The page's selection, in answer to a copy request. */
+	Schema.TaggedStruct("copied", { text: Schema.String }),
+	Schema.TaggedStruct("navigation", {
+		url: Schema.String,
+		title: Schema.String,
+		loading: Schema.Boolean,
+		canGoBack: Schema.Boolean,
+		canGoForward: Schema.Boolean,
+	}),
+]);
+export type BrowserStreamDown = typeof BrowserStreamDown.Type;
+
+const Modifiers = Schema.Struct({
+	alt: Schema.Boolean,
+	ctrl: Schema.Boolean,
+	meta: Schema.Boolean,
+	shift: Schema.Boolean,
+});
+
+/** What a viewer sends. The daemon drops input unless you drive. */
+export const BrowserStreamUp = Schema.Union([
+	Schema.TaggedStruct("pointer", {
+		kind: Schema.Literals(["move", "down", "up"]),
+		...Point,
+		button: Schema.Literals(["none", "left", "middle", "right"]),
+		clickCount: NonNegativeInt,
+		modifiers: Modifiers,
+	}),
+	Schema.TaggedStruct("wheel", {
+		...Point,
+		deltaX: Schema.Finite,
+		deltaY: Schema.Finite,
+		modifiers: Modifiers,
+	}),
+	/** `key` and `code` as in a KeyboardEvent. */
+	Schema.TaggedStruct("key", {
+		kind: Schema.Literals(["down", "up"]),
+		key: Schema.String,
+		code: Schema.String,
+		modifiers: Modifiers,
+	}),
+	Schema.TaggedStruct("text", { text: Schema.String }),
+	Schema.TaggedStruct("composition", {
+		kind: Schema.Literals(["start", "update", "end"]),
+		text: Schema.String,
+	}),
+	Schema.TaggedStruct("paste", { text: Schema.String }),
+	Schema.TaggedStruct("copy", {}),
+	/** null dismisses the menu unchanged. */
+	Schema.TaggedStruct("selectChoice", {
+		selectId: Schema.String,
+		values: Schema.NullOr(Schema.Array(Schema.String)),
+	}),
+	Schema.TaggedStruct("dialogAnswer", {
+		dialogId: Schema.String,
+		accept: Schema.Boolean,
+		promptText: Schema.optionalKey(Schema.String),
+	}),
+	/** The viewer's theme, which a tab set to follow takes. */
+	Schema.TaggedStruct("viewerTheme", {
+		theme: Schema.Literals(["light", "dark"]),
+	}),
+	/** A full viewer's size, which a tab in Fill takes. */
+	Schema.TaggedStruct("viewerSize", {
+		width: ViewportSide,
+		height: ViewportSide,
+	}),
+]);
+export type BrowserStreamUp = typeof BrowserStreamUp.Type;
+
+// The Browser Tools' declarations. Each joins the conduit tool list when its
+// ticket ships it.
+
+const seconds = (ms: number) => `${ms / 1000} s`;
+
+const TAB_ID = {
+	type: "string",
+	minLength: 1,
+	description: "The tab's id, from browser_open or browser_list.",
+} as const;
+
+/** Every tool but browser_open, browser_list and browser_status names its tab. */
+const tabInput = <P extends Record<string, object>>(
+	properties: P,
+	required: ReadonlyArray<keyof P & string> = [],
+) =>
+	({
+		type: "object",
+		properties: { tabId: TAB_ID, ...properties },
+		required: ["tabId", ...required],
+		additionalProperties: false,
+	}) as const;
+
+const NAMED_TAB =
+	"Name the tab by its id: there is no current tab, and an unknown id gets the session's tabs back.";
+const REFUSED_WHILE_USER_DRIVES =
+	"Refused while the user drives the tab; browser_status says who drives.";
+
+const presetSizes = Object.entries(BROWSER_VIEWPORT_PRESETS)
+	.map(([name, size]) => `${name} ${size.width}x${size.height}`)
+	.join(", ");
+
+export const BROWSER_TOOLS = {
+	browser_status: {
+		description:
+			"A tab's Driver (the agent or the user), pending dialog, URL, title, loading state and viewport. With no tab id, the session's tabs.",
+		inputSchema: {
+			type: "object",
+			properties: { tabId: TAB_ID },
+			required: [],
+			additionalProperties: false,
+		},
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+	},
+	browser_open: {
+		description: [
+			"Open a URL, or one of this session's dev servers by port, in a new tab the agent drives, and show it to the user beside the chat. Every call opens a new tab and starts a Page Visit; the result carries the tab id the other browser tools need.",
+			`A session holds at most ${BROWSER_TABS_PER_SESSION_MAX} tabs; close one you no longer need. A tab nobody uses for ${BROWSER_TAB_IDLE_CLOSE_MS / 60_000} minutes closes itself.`,
+			"Reachable: the public internet and this session's own running servers on localhost. Other local ports, private networks and conduit itself are refused.",
+		].join("\n"),
+		inputSchema: {
+			type: "object",
+			properties: {
+				url: { type: "string", minLength: 1, description: "The URL to open." },
+				port: {
+					type: "integer",
+					minimum: 1,
+					maximum: 65_535,
+					description:
+						"One of this session's servers, by port, instead of a URL.",
+				},
+			},
+			required: [],
+			additionalProperties: false,
+		},
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+	},
+	browser_navigate: {
+		description: [
+			"Load a URL or one of this session's servers by port in a tab, or go back, forward or reload. Starts a new Page Visit.",
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput({
+			url: { type: "string", minLength: 1, description: "The URL to load." },
+			port: {
+				type: "integer",
+				minimum: 1,
+				maximum: 65_535,
+				description: "One of this session's servers, by port.",
+			},
+			history: {
+				type: "string",
+				enum: ["back", "forward", "reload"],
+				description: "Go back, forward or reload, instead of a URL or port.",
+			},
+		}),
+		refusedWhileYouDrive: true,
+		needsApproval: false,
+	},
+	browser_snapshot: {
+		description: [
+			`The page's accessibility tree with a ref for each element you can act on, up to ${BROWSER_SNAPSHOT_MAX_CHARS} characters, plus console errors and failed or refused requests since the last snapshot. Refs go stale when the page navigates; take a new snapshot then.`,
+			"Ask for a screenshot to see the page as well; it is not kept.",
+			NAMED_TAB,
+		].join("\n"),
+		inputSchema: tabInput({
+			screenshot: {
+				type: "boolean",
+				description: "Also return a screenshot of the viewport.",
+			},
+		}),
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+	},
+	browser_act: {
+		description: [
+			"Click, type, press a key, hover, select options, drag or scroll, on an element by its snapshot ref or at viewport coordinates. The user sees the agent's pointer move.",
+			`Each action gives up after ${seconds(BROWSER_ACTION_TIMEOUT_MS)}.`,
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput(
+			{
+				action: {
+					type: "string",
+					enum: ["click", "type", "press", "hover", "select", "drag", "scroll"],
+				},
+				ref: {
+					type: "string",
+					description: "An element ref from the latest browser_snapshot.",
+				},
+				x: {
+					type: "number",
+					description:
+						"A viewport x coordinate in CSS pixels, instead of a ref.",
+				},
+				y: {
+					type: "number",
+					description:
+						"A viewport y coordinate in CSS pixels, instead of a ref.",
+				},
+				text: { type: "string", description: "For type: the text to type." },
+				key: {
+					type: "string",
+					description: "For press: a key or chord, such as Enter or Control+A.",
+				},
+				values: {
+					type: "array",
+					items: { type: "string" },
+					description: "For select: the option values to choose.",
+				},
+				toRef: {
+					type: "string",
+					description: "For drag: the element ref to drop on.",
+				},
+				toX: {
+					type: "number",
+					description: "For drag: the drop x, instead of toRef.",
+				},
+				toY: {
+					type: "number",
+					description: "For drag: the drop y, instead of toRef.",
+				},
+				deltaX: {
+					type: "number",
+					description: "For scroll: how far right, in CSS pixels.",
+				},
+				deltaY: {
+					type: "number",
+					description: "For scroll: how far down, in CSS pixels.",
+				},
+			},
+			["action"],
+		),
+		refusedWhileYouDrive: true,
+		needsApproval: true,
+	},
+	browser_evaluate: {
+		description: [
+			`Run a JavaScript expression in the page and return its value as JSON, at most ${BROWSER_EVALUATE_MAX_RESULT_BYTES / 1024} KiB encoded. A promise is awaited, within ${seconds(BROWSER_ACTION_TIMEOUT_MS)}.`,
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput(
+			{
+				expression: {
+					type: "string",
+					minLength: 1,
+					description: "The JavaScript expression to evaluate.",
+				},
+			},
+			["expression"],
+		),
+		refusedWhileYouDrive: true,
+		needsApproval: true,
+	},
+	browser_wait_for: {
+		description: [
+			`Wait until text appears, an element by ref or CSS selector appears, or the URL matches. Waits ${seconds(BROWSER_ACTION_TIMEOUT_MS)} unless told otherwise, and at most ${seconds(BROWSER_WAIT_MAX_MS)}.`,
+			NAMED_TAB,
+		].join("\n"),
+		inputSchema: tabInput({
+			text: { type: "string", minLength: 1, description: "Text to wait for." },
+			ref: {
+				type: "string",
+				description: "An element ref from the latest browser_snapshot.",
+			},
+			selector: {
+				type: "string",
+				minLength: 1,
+				description: "A CSS selector to wait for.",
+			},
+			url: {
+				type: "string",
+				minLength: 1,
+				description: "A URL, or a glob such as **/done, to wait for.",
+			},
+			timeoutMs: {
+				type: "integer",
+				minimum: 0,
+				maximum: BROWSER_WAIT_MAX_MS,
+				description: `How long to wait, in milliseconds. Defaults to ${BROWSER_ACTION_TIMEOUT_MS}.`,
+			},
+		}),
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+	},
+	browser_dialog: {
+		description: [
+			"Accept or dismiss the page's pending alert, confirm, prompt or leave-page dialog, with text for a prompt. An HTTP sign-in can only be dismissed: credentials are the user's.",
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput(
+			{
+				accept: { type: "boolean", description: "Accept, or dismiss." },
+				promptText: {
+					type: "string",
+					description: "For a prompt: the text to answer with.",
+				},
+			},
+			["accept"],
+		),
+		refusedWhileYouDrive: true,
+		needsApproval: true,
+	},
+	browser_resize: {
+		description: [
+			`Set the tab's viewport: fill (the size of the user's view, the default), a preset (${presetSizes}), or a width and height between ${BROWSER_VIEWPORT_MIN_PX} and ${BROWSER_VIEWPORT_MAX_PX} px. A size holds until fill is chosen again.`,
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput({
+			viewport: {
+				type: "string",
+				enum: ["fill", "phone", "tablet", "desktop"],
+				description: "Fill or a preset, instead of a width and height.",
+			},
+			width: {
+				type: "integer",
+				minimum: BROWSER_VIEWPORT_MIN_PX,
+				maximum: BROWSER_VIEWPORT_MAX_PX,
+			},
+			height: {
+				type: "integer",
+				minimum: BROWSER_VIEWPORT_MIN_PX,
+				maximum: BROWSER_VIEWPORT_MAX_PX,
+			},
+		}),
+		refusedWhileYouDrive: true,
+		needsApproval: false,
+	},
+	browser_set_appearance: {
+		description: [
+			"Set the tab's appearance: page (the page's own default, the default), follow (conduit's light or dark theme), light or dark. The user's menu sets the same setting; the last one set wins.",
+			NAMED_TAB,
+			REFUSED_WHILE_USER_DRIVES,
+		].join("\n"),
+		inputSchema: tabInput(
+			{
+				appearance: {
+					type: "string",
+					enum: ["page", "follow", "light", "dark"],
+				},
+			},
+			["appearance"],
+		),
+		refusedWhileYouDrive: true,
+		needsApproval: false,
+	},
+	browser_list: {
+		description:
+			"This session's tabs, with each one's id, URL, title and Driver.",
+		inputSchema: {
+			type: "object",
+			properties: {},
+			required: [],
+			additionalProperties: false,
+		},
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+	},
+	browser_close: {
+		description: ["Close a tab.", NAMED_TAB, REFUSED_WHILE_USER_DRIVES].join(
+			"\n",
+		),
+		inputSchema: tabInput({}),
+		refusedWhileYouDrive: true,
+		needsApproval: false,
+	},
+} as const satisfies Record<
+	BrowserToolName,
+	{
+		readonly description: string;
+		readonly inputSchema: {
+			readonly type: "object";
+			readonly properties: Readonly<Record<string, object>>;
+			readonly required: ReadonlyArray<string>;
+			readonly additionalProperties: false;
+		};
+		/** Refused while the user drives the tab, by the daemon. */
+		readonly refusedWhileYouDrive: boolean;
+		/** Conduit asks before running it, on every provider. */
+		readonly needsApproval: boolean;
+	}
+>;
