@@ -248,10 +248,17 @@ describe("OpenCode declared worktree moves", () => {
 		expect(config).toMatchObject({
 			instructions: ["existing-instructions.md"],
 		});
+		expect(spawnEnv["CONDUIT_PAGE_TOOLS"]).toBe("true");
+		expect(spawnEnv["CONDUIT_BROWSER_TOOLS"]).toBe("true");
 		evidence["spawnEnv"] = spawnEnv;
 
-		vi.stubEnv("CONDUIT_DAEMON_SOCKET", socket);
-		vi.stubEnv("CONDUIT_OPENCODE_INSTANCE_ID", "managed-test");
+		for (const key of [
+			"CONDUIT_DAEMON_SOCKET",
+			"CONDUIT_OPENCODE_INSTANCE_ID",
+			"CONDUIT_PAGE_TOOLS",
+			"CONDUIT_BROWSER_TOOLS",
+		])
+			vi.stubEnv(key, spawnEnv[key]);
 		const plugin = await worktreePlugin();
 		expect(Object.keys(plugin.tool)).toEqual([
 			"html_render",

@@ -27,6 +27,8 @@ writeFileSync(
 		OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT,
 		CONDUIT_DAEMON_SOCKET: process.env.CONDUIT_DAEMON_SOCKET,
 		CONDUIT_OPENCODE_INSTANCE_ID: process.env.CONDUIT_OPENCODE_INSTANCE_ID,
+		CONDUIT_PAGE_TOOLS: process.env.CONDUIT_PAGE_TOOLS,
+		CONDUIT_BROWSER_TOOLS: process.env.CONDUIT_BROWSER_TOOLS,
 	}),
 );
 const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;

@@ -58,6 +58,8 @@ vi.mock(
 				typeof import("../../../src/lib/provider/conduit-tools.js")
 			>()),
 			CONDUIT_TOOLS: [echo],
+			// OpenCode's plugin declares through it, which reads the module's own list.
+			declaredConduitTools: () => [echo],
 		};
 	},
 );

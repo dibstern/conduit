@@ -4,7 +4,7 @@ import { PAGE_PROVIDER_TIMEOUT_MS } from "../contracts/page-constants.js";
 import { WorkspaceMoveError } from "../contracts/session-workspace.js";
 import { WsRpcError } from "../contracts/ws-rpc.js";
 import { sendRpcRequest } from "../daemon/daemon-rpc-client.js";
-import { CONDUIT_TOOLS, type ConduitTool } from "./conduit-tools.js";
+import { type ConduitTool, declaredConduitTools } from "./conduit-tools.js";
 
 /** A tool's arguments as zod, from the JSON Schema every provider declares. */
 const zodArgs = (schema: ConduitTool["inputSchema"]) =>
@@ -88,8 +88,12 @@ export default async function ConduitWorktreePlugin() {
 			output.env["CONDUIT_OPENCODE_SESSION_ID"] = input.sessionID;
 		},
 		tool: {
+			// Under the Daemon Settings switches Conduit spawned this server with.
 			...Object.fromEntries(
-				CONDUIT_TOOLS.map((tool) => [tool.name, conduitTool(tool)]),
+				declaredConduitTools({
+					pageTools: process.env["CONDUIT_PAGE_TOOLS"] === "true",
+					browserTools: process.env["CONDUIT_BROWSER_TOOLS"] === "true",
+				}).map((tool) => [tool.name, conduitTool(tool)]),
 			),
 			conduit_use_worktree: {
 				description:

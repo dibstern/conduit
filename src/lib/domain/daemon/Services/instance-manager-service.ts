@@ -78,7 +78,10 @@ import { AccountResourceScopesTag } from "./account-resource-scopes.js";
 export { InstanceNotFound } from "../../../instance/instance-errors.js";
 
 import { ConfigWriteError, DaemonConfigFile } from "./daemon-config-file.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
+import {
+	DaemonConfigRefTag,
+	type DaemonRuntimeConfig,
+} from "./daemon-config-ref.js";
 import {
 	DaemonEvent,
 	DaemonEventBusTag,
@@ -1202,6 +1205,10 @@ const managedOpenCodeSpawnEnv = (
 					"../../../provider/opencode-worktree-plugin.ts",
 					import.meta.url,
 				);
+		const daemonConfig = yield* Effect.serviceOption(DaemonConfigRefTag);
+		const settings: Partial<DaemonRuntimeConfig> = Option.isSome(daemonConfig)
+			? yield* Ref.get(daemonConfig.value)
+			: {};
 		const content =
 			env["OPENCODE_CONFIG_CONTENT"] ?? process.env["OPENCODE_CONFIG_CONTENT"];
 		const config = yield* Effect.try({
@@ -1229,6 +1236,10 @@ const managedOpenCodeSpawnEnv = (
 			CONDUIT_DAEMON_SOCKET: socketPath,
 			CONDUIT_OPENCODE_INSTANCE_ID: instanceId,
 			CONDUIT_OPENCODE_WORKTREE_PLUGIN: plugin.href,
+			// The plugin declares the switched-on conduit tools as OpenCode starts; the daemon
+			// reads the switches again for every call.
+			CONDUIT_PAGE_TOOLS: String(settings.pageTools !== false),
+			CONDUIT_BROWSER_TOOLS: String(settings.browserTools !== false),
 		};
 	});
 
