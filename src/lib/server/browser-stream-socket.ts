@@ -13,6 +13,7 @@ import {
 import {
 	BrowserTabs,
 	type BrowserTabsShape,
+	type BrowserTabViewer,
 } from "../domain/daemon/Services/browser-tabs.js";
 
 // Pasted text is the largest thing a viewer sends.
@@ -63,6 +64,18 @@ const attachQuery = (url: string) =>
 		),
 	);
 
+/** Hands what a viewer sent to its tab; each copy gets its own answer, in order, not a slot a newer one replaces. */
+const receive = (
+	ws: WebSocket,
+	watching: BrowserTabViewer,
+	message: BrowserStreamUp,
+) =>
+	message._tag === "copy"
+		? Effect.flatMap(watching.copy, (text) =>
+				send(ws, { _tag: "copied", text }),
+			)
+		: watching.send(message);
+
 const serve = (
 	tabs: Option.Option<BrowserTabsShape>,
 	ws: WebSocket,
@@ -98,13 +111,8 @@ const serve = (
 			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(
 				Stream.runForEach(watching.down, (message) => send(ws, message)),
-				// Each copy gets its own answer, in order, not a slot a newer one replaces.
 				Stream.runForEach(Stream.fromQueue(inbox), (message) =>
-					message._tag === "copy"
-						? Effect.flatMap(watching.copy, (text) =>
-								send(ws, { _tag: "copied", text }),
-							)
-						: watching.send(message),
+					receive(ws, watching, message),
 				),
 			).pipe(Effect.ignore),
 		);

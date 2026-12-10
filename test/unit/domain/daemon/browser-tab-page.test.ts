@@ -15,7 +15,8 @@
 // navigation to the same host;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
 // aborted or subframe navigation as refused; failing on a service worker's
-// frameless request; and showing chrome-error: URLs.
+// frameless request; showing chrome-error: URLs; and a crashed tab that
+// doesn't say so.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -23,6 +24,7 @@ import {
 	failedPageNavigation,
 	focusReport,
 	modifierMask,
+	navigationReport,
 	pageNavigation,
 	pressKey,
 	type RecentRefusals,
@@ -339,5 +341,23 @@ describe("shownUrl", () => {
 	it("keeps the failed URL in place of a Chromium error page", () => {
 		expect(shownUrl("chrome-error://chromewebdata/")).toEqual({});
 		expect(shownUrl("https://x.test/")).toEqual({ url: "https://x.test/" });
+	});
+});
+
+describe("navigationReport", () => {
+	const at = { url: "https://a.test/", title: "A", loading: false };
+	const moves = { canGoBack: true, canGoForward: false };
+
+	it("says where the tab is, and why its last navigation was refused", () => {
+		const refused = { host: "b.test", port: 443, reason: "private network" };
+		expect(navigationReport({ ...at, crashed: false }, moves, refused)).toEqual(
+			{ _tag: "navigation", ...at, ...moves, refused },
+		);
+	});
+
+	it("says a crashed tab crashed", () => {
+		expect(
+			navigationReport({ ...at, crashed: true }, moves, undefined),
+		).toEqual({ _tag: "navigation", ...at, ...moves, crashed: true });
 	});
 });

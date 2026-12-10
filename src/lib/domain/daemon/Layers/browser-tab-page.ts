@@ -259,6 +259,21 @@ export const history = async (cdp: CDPSession) => {
 	};
 };
 
+/** Where a tab is, for its viewers: whether it crashed, and why its last navigation was refused. */
+export const navigationReport = (
+	entry: { url: string; title: string; loading: boolean; crashed: boolean },
+	moves: { canGoBack: boolean; canGoForward: boolean },
+	refused: { host: string; port: number; reason: string } | undefined,
+): BrowserStreamDown => ({
+	_tag: "navigation",
+	url: entry.url,
+	title: entry.title,
+	loading: entry.loading,
+	...moves,
+	...(entry.crashed ? { crashed: true } : {}),
+	...(refused === undefined ? {} : { refused }),
+});
+
 /** The color scheme the page emulates; null leaves it to the page. */
 export const colorSchemeFor = (
 	appearance: BrowserTabAppearance,

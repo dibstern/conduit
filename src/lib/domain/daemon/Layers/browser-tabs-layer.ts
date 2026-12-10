@@ -73,6 +73,7 @@ import {
 	FOCUS_BINDING,
 	failedPageNavigation,
 	history,
+	navigationReport,
 	onFrames,
 	type PageInput,
 	pageNavigation,
@@ -198,15 +199,7 @@ const announce = (r: Registry, tabId: BrowserTabId) =>
 				: withCdp(tab, history)
 			).pipe(
 				Effect.map((moves) =>
-					broadcast(tab, {
-						_tag: "navigation",
-						url: tab.entry.url,
-						title: tab.entry.title,
-						loading: tab.entry.loading,
-						...moves,
-						...(tab.entry.crashed ? { crashed: true } : {}),
-						...(tab.refused === undefined ? {} : { refused: tab.refused }),
-					}),
+					broadcast(tab, navigationReport(tab.entry, moves, tab.refused)),
 				),
 			),
 		),
