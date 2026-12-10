@@ -141,6 +141,7 @@ const switchFixture = async (
 				instanceId,
 				expectedInstanceId: from,
 			}),
+		cursorCapture,
 		/** 82tn.52: what the next send will do, as the composer shows it. */
 		plan: async () =>
 			(
@@ -266,6 +267,84 @@ it("round trips Claude, Cursor, Claude: Cursor gets a full handoff, Claude resum
 			Number(handoff["afterSequence"]),
 		);
 	}
+});
+
+it("offers Cursor conduit_thread_read with its handoff, and a read returns the omitted history (6zn97.3)", async () => {
+	// The basic trace, with Cursor calling conduit_thread_read once its run is running.
+	const trace = resolve("test-results", "ad4c-thread-read-trace.jsonl");
+	const basic = readFileSync(
+		resolve("test/fixtures/cursor-sdk-traces/basic.jsonl"),
+		"utf8",
+	)
+		.trim()
+		.split("\n");
+	const running = basic.findIndex((line) => line.includes('"RUNNING"'));
+	mkdirSync("test-results", { recursive: true });
+	writeFileSync(
+		trace,
+		`${[
+			...basic.slice(0, running + 1),
+			JSON.stringify({
+				kind: "custom.start",
+				data: {
+					toolName: "conduit_thread_read",
+					args: {},
+					context: { toolCallId: "call-thread-read" },
+				},
+			}),
+			...basic.slice(running + 1),
+		].join("\n")}\n`,
+	);
+	const s = await switchFixture("thread-read", {
+		CONDUIT_CURSOR_SDK_TRACE: trace,
+		CONDUIT_CONTEXT_HANDOFF_TOKEN_CAP: "1024",
+	});
+	await s.browser.send(
+		s.sessionId,
+		`ad4c-claude-one MARK-OMITTED ${"old ".repeat(400)}`,
+		90_000,
+	);
+	await s.switchTo(s.cursor, s.claude);
+	await s.browser.send(s.sessionId, "ad4c-cursor-two", 90_000);
+
+	const captured = readFileSync(s.cursorCapture, "utf8")
+		.trim()
+		.split("\n")
+		.map(
+			(line) =>
+				JSON.parse(line) as { kind?: string; data?: Record<string, unknown> },
+		);
+	expect(
+		captured.find(({ kind }) => kind === "create.options")?.data?.["local"],
+	).toMatchObject({
+		customTools: expect.arrayContaining(["conduit_thread_read"]),
+	});
+	const prompt = s.cursorPrompts().at(-1) ?? "";
+	evidence["cursorPrompt"] = prompt;
+	expect(prompt).toContain(
+		`Read omitted history with conduit_thread_read for session ${JSON.stringify(s.sessionId)}.`,
+	);
+	expect(prompt).not.toContain("MARK-OMITTED");
+	const read = captured.find(
+		({ kind, data }) =>
+			kind === "custom.result" && data?.["toolName"] === "conduit_thread_read",
+	)?.data?.["result"] as
+		| { content: { text: string }[]; isError?: boolean }
+		| undefined;
+	evidence["threadRead"] = read;
+	expect(read?.isError).toBeUndefined();
+	expect(
+		(
+			JSON.parse(read?.content[0]?.text ?? "{}") as {
+				items?: { role: string; text: string }[];
+			}
+		).items,
+	).toContainEqual(
+		expect.objectContaining({
+			role: "user",
+			text: expect.stringContaining("MARK-OMITTED"),
+		}),
+	);
 });
 
 it("starts Claude fresh with a full handoff when it rejects the resume (entry 3)", async () => {
