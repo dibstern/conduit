@@ -192,6 +192,23 @@ describe("OpenCode status reads fenced by streamed status", () => {
 		expect(reconciler.active()).toBe(true);
 	});
 
+	it("a poll settles idle sampled before an assistant message", async () => {
+		const statuses = deferred<Record<string, SessionStatus>>();
+		const client = pollClient(statuses.promise);
+		await reconciler.reconcile(client, [directory]);
+		reconciler.observe(directory, status("s", "busy"));
+		await vi.advanceTimersByTimeAsync(10);
+		reconciler.observe(directory, {
+			id: "assistant",
+			type: "message.updated",
+			properties: { info: { id: "a", sessionID: "s", role: "assistant" } },
+		});
+		statuses.resolve({});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(emitted()).toEqual([["s", "idle"]]);
+		expect(reconciler.active()).toBe(false);
+	});
+
 	it.each([
 		{
 			name: "a stale idle after busy -> idle -> busy",
@@ -508,19 +525,20 @@ describe("OpenCode reconcile demand", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
-	it("forget drops a directory's demand and its poll", async () => {
-		await reconciler.reconcile(
+	it("forget drops a directory's demand and its poll, called as bare callbacks", async () => {
+		const { reconcile, observe, forget, active } = reconciler;
+		await reconcile(
 			statusClient(async () => ({})),
 			[directory],
 		);
-		reconciler.observe(directory, status("s", "busy"));
-		reconciler.observe("/other", prompt("question.asked", { id: "q" }));
+		observe(directory, status("s", "busy"));
+		observe("/other", prompt("question.asked", { id: "q" }));
 		expect(vi.getTimerCount()).toBe(1);
-		reconciler.forget(directory);
+		forget(directory);
 		expect(vi.getTimerCount()).toBe(0);
-		expect(reconciler.active()).toBe(true);
-		reconciler.forget("/other");
-		expect(reconciler.active()).toBe(false);
+		expect(active()).toBe(true);
+		forget("/other");
+		expect(active()).toBe(false);
 		expect(onChange).toHaveBeenCalledTimes(2);
 	});
 

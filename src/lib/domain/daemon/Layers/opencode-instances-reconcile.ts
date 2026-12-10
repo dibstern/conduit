@@ -111,15 +111,14 @@ class OpenCodeReconciler {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private wasActive = false;
 
+	// Public methods are arrow fields so callers may pass them as bare callbacks.
 	constructor(private readonly options: ReconcilerOptions) {}
 
 	/** Busy or retrying sessions, or pending prompts, in any directory. */
-	active(): boolean {
-		return this.busy.size > 0 || this.pending.size > 0;
-	}
+	readonly active = (): boolean => this.busy.size > 0 || this.pending.size > 0;
 
 	/** Feed every routed stream payload so polling follows streamed status. */
-	observe(directory: string, event: OpenCodePayload): void {
+	readonly observe = (directory: string, event: OpenCodePayload): void => {
 		this.generations.set(
 			directory,
 			this.generations.get(directory) ?? Symbol(),
@@ -131,7 +130,7 @@ class OpenCodeReconciler {
 			if (sessionID !== undefined) this.noteStatusChange(directory, sessionID);
 		} else if (event.type === "session.status")
 			this.observeStatus(directory, event.properties);
-	}
+	};
 
 	/**
 	 * List busy sessions and pending prompts once per directory. `emit`
@@ -139,11 +138,11 @@ class OpenCodeReconciler {
 	 * its own so others never see the replay. Resolves false when any
 	 * directory could not be read.
 	 */
-	async reconcile(
+	readonly reconcile = async (
 		next: OpenCodeReconcileClient,
 		directories: Iterable<string>,
 		emit: EmitToDirectory = this.options.emit,
-	): Promise<boolean> {
+	): Promise<boolean> => {
 		this.client = next;
 		const read = await Promise.all(
 			[...new Set(directories)].map((directory) =>
@@ -152,10 +151,10 @@ class OpenCodeReconciler {
 		);
 		this.schedule();
 		return read.every(Boolean);
-	}
+	};
 
 	/** Release all demand when a directory loses its last subscriber. */
-	forget(directory: string): void {
+	readonly forget = (directory: string): void => {
 		this.generations.delete(directory);
 		this.statusChanged.delete(directory);
 		this.busy.delete(directory);
@@ -165,9 +164,9 @@ class OpenCodeReconciler {
 			this.timer = undefined;
 		}
 		this.settle();
-	}
+	};
 
-	reset(): void {
+	readonly reset = (): void => {
 		if (this.timer) clearTimeout(this.timer);
 		this.timer = undefined;
 		this.client = undefined;
@@ -176,7 +175,7 @@ class OpenCodeReconciler {
 		this.generations.clear();
 		this.statusChanged.clear();
 		this.wasActive = false;
-	}
+	};
 
 	private settle(): void {
 		if (this.active() === this.wasActive) return;
