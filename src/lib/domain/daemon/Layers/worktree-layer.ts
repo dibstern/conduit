@@ -355,6 +355,182 @@ const ignoredFile = (
 			)
 		: Effect.succeed(undefined);
 
+/** A submodule repository under a worktree's git dir, labelled like its path. */
+type ModuleRepository = { readonly name: string; readonly gitDir: string };
+
+/**
+ * Whether removal would delete a repository the submodule checks do not cover. The
+ * checkout and each initialized submodule link to theirs with a .git file; a .git
+ * directory anywhere is a repository of its own.
+ */
+const containsNestedRepository = async (
+	root: string,
+	submodules: readonly string[],
+) => {
+	const checkouts = new Set([
+		root,
+		...submodules.map((submodule) => join(root, submodule)),
+	]);
+	const directories = [root];
+	for (
+		let directory = directories.pop();
+		directory !== undefined;
+		directory = directories.pop()
+	)
+		for (const entry of await readdir(directory, { withFileTypes: true })) {
+			if (entry.name === ".git") {
+				if (entry.isDirectory() || !checkouts.has(directory)) return true;
+			}
+			// Do not traverse symlinks or dependency trees.
+			else if (entry.isDirectory() && entry.name !== "node_modules")
+				directories.push(join(directory, entry.name));
+		}
+	return false;
+};
+
+/** Every repository under a worktree's modules dir, nested ones included. */
+const findModuleRepositories = async (modules: string) => {
+	const repositories: ModuleRepository[] = [];
+	const directories = [modules];
+	for (
+		let directory = directories.pop();
+		directory !== undefined;
+		directory = directories.pop()
+	) {
+		const entries = await readdir(directory, { withFileTypes: true }).catch(
+			(cause: unknown) => {
+				if (hasCode(cause, "ENOENT")) return [];
+				throw cause;
+			},
+		);
+		// Submodule names may hold slashes, so a repository can sit several levels down.
+		if (entries.some((entry) => entry.name === "HEAD" && entry.isFile())) {
+			repositories.push({
+				name: relative(modules, directory).split("/modules/").join("/"),
+				gitDir: directory,
+			});
+			directories.push(join(directory, "modules"));
+		} else
+			for (const entry of entries)
+				if (entry.isDirectory()) directories.push(join(directory, entry.name));
+	}
+	return repositories;
+};
+
+/** Whether the index tells Git to ignore changes to some file (assume-unchanged or skip-worktree). */
+const hidesChanges = (git: Git, path: string) =>
+	git(path, ["ls-files", "-v", "-z"]).pipe(
+		Effect.map((index) =>
+			index.split("\0").some((entry) => /^[Sa-z] /.test(entry)),
+		),
+	);
+
+/** Untracked files inside submodules are local files too, so only tracked-changes cleanup ignores them. */
+const statusArgs = (keepWhen: WorktreeCleanup["keepWhen"]) =>
+	keepWhen === "tracked-changes"
+		? ["--untracked-files=no", "--ignore-submodules=untracked"]
+		: ["--untracked-files=all", "--ignore-submodules=none"];
+
+/**
+ * Why removing a linked worktree would lose work in one of its submodules. Forced
+ * removal deletes every repository under the worktree's git dir, including ones
+ * no longer checked out, so history is checked per repository.
+ */
+const submoduleKeepReason = (
+	git: Git,
+	path: string,
+	submodules: readonly string[],
+	repositories: readonly ModuleRepository[],
+	keepWhen: WorktreeCleanup["keepWhen"],
+) =>
+	Effect.gen(function* () {
+		for (const submodule of submodules) {
+			const directory = join(path, submodule);
+			if (yield* hidesChanges(git, directory))
+				return `Submodule ${submodule} has files Git is told to ignore changes in`;
+			if (
+				yield* git(directory, [
+					"status",
+					"--porcelain",
+					...statusArgs(keepWhen),
+				])
+			)
+				return `Submodule ${submodule} has uncommitted changes`;
+			const file = yield* ignoredFile(git, directory, keepWhen);
+			if (file !== undefined)
+				return `Submodule ${submodule} has ignored files (${file})`;
+		}
+		for (const repository of repositories)
+			if (
+				// Local branches, stashes, detached and reflog-only commits; with no remote, every commit.
+				// The work tree override lets Git open a repository whose checkout is gone.
+				yield* git(repository.gitDir, [
+					"--work-tree=.",
+					"rev-list",
+					"-n",
+					"1",
+					"--all",
+					"--reflog",
+					"--not",
+					"--remotes",
+				])
+			)
+				return `Submodule ${repository.name} has commits not on a remote`;
+		return undefined;
+	});
+
+/** Why `remove` keeps a checkout. Run right before removal: forcing past submodules skips Git's own recheck. */
+const removalKeepReason = (
+	git: Git,
+	path: string,
+	submodules: readonly string[],
+	repositories: readonly ModuleRepository[],
+	nestedRepository: Effect.Effect<boolean, WorktreeCreationError>,
+) =>
+	Effect.gen(function* () {
+		if (repositories.length > 0) {
+			if (yield* hidesChanges(git, path))
+				return "Worktree kept because it has files Git is told to ignore changes in.";
+			if (yield* nestedRepository)
+				return "Worktree kept because it contains a nested Git repository.";
+			const submodule = yield* submoduleKeepReason(
+				git,
+				path,
+				submodules,
+				repositories,
+				"uncommitted-changes",
+			);
+			if (submodule) return `Worktree kept: ${submodule}.`;
+		}
+		if (
+			yield* git(path, [
+				"status",
+				"--porcelain",
+				...statusArgs("uncommitted-changes"),
+			])
+		)
+			return "Worktree kept because it has uncommitted changes.";
+		return undefined;
+	});
+
+/** Forces only past Git's refusal of submodule repositories, which callers must check first. */
+const removeWorktree = (
+	git: Git,
+	folder: string,
+	path: string,
+	force: boolean,
+) =>
+	git(folder, [
+		// Pin untracked protection even if the repository disables it in Git config.
+		"-c",
+		"status.showUntrackedFiles=normal",
+		"worktree",
+		"remove",
+		...(force ? ["--force"] : []),
+		"--",
+		path,
+	]);
+
 export const ownedWorktreePath = (
 	configDir: string,
 	folder: WorktreeFolder,
@@ -535,6 +711,17 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							return undefined;
 						throw cause;
 					}
+				});
+			// Git refuses removal while the worktree's git dir holds any of these.
+			const moduleRepositories = (path: string) =>
+				Effect.gen(function* () {
+					const modules = join(
+						yield* git(path, ["rev-parse", "--absolute-git-dir"]),
+						"modules",
+					);
+					return yield* filesystem(modules, () =>
+						findModuleRepositories(modules),
+					);
 				});
 			const renameBranch: WorktreeService["renameBranch"] = (
 				ownership,
@@ -1207,38 +1394,18 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				Effect.gen(function* () {
 					const state = yield* readOwned(folder, owned);
 					// Automatic cleanup can remove the checkout while retaining its owned branch.
-					if (!state.missing) {
-						// Git also rechecks dirtiness while removing, so a write racing this read is protected.
-						if (
-							yield* git(owned.path, [
-								"status",
-								"--porcelain",
-								"--untracked-files=all",
-							])
-						)
-							return yield* new WorktreeRecoveryError({
-								path: owned.path,
-								reason: "git-failed",
-								message: "Worktree kept because it has uncommitted changes.",
-							});
-						// Git refuses them without --force, which would also delete each submodule's history.
-						if ((yield* initializedSubmodules(git, owned.path)).length > 0)
+					if (
+						!state.missing &&
+						!(yield* git(owned.path, ["branch", "--show-current"]))
+					) {
+						const defaults = yield* defaultBranches(state.source);
+						if (!(yield* mergedDefault(owned.path, "HEAD", defaults)))
 							return yield* new WorktreeRecoveryError({
 								path: owned.path,
 								reason: "git-failed",
 								message:
-									"Worktree kept because it has initialized submodules; remove it with git worktree remove --force after checking them.",
+									"Worktree kept because detached commits are not known to be merged into the default branch.",
 							});
-						if (!(yield* git(owned.path, ["branch", "--show-current"]))) {
-							const defaults = yield* defaultBranches(state.source);
-							if (!(yield* mergedDefault(owned.path, "HEAD", defaults)))
-								return yield* new WorktreeRecoveryError({
-									path: owned.path,
-									reason: "git-failed",
-									message:
-										"Worktree kept because detached commits are not known to be merged into the default branch.",
-								});
-						}
 					}
 					if (inUse && (yield* inUse))
 						return yield* new WorktreeRecoveryError({
@@ -1246,8 +1413,31 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							reason: "branch-in-use",
 							message: "Worktree kept because another session uses it.",
 						});
-					if (!state.missing)
-						yield* git(state.source, ["worktree", "remove", "--", owned.path]);
+					if (!state.missing) {
+						const submodules = yield* initializedSubmodules(git, owned.path);
+						const repositories = yield* moduleRepositories(owned.path);
+						const kept = yield* removalKeepReason(
+							git,
+							owned.path,
+							submodules,
+							repositories,
+							filesystem(owned.path, () =>
+								containsNestedRepository(owned.path, submodules),
+							),
+						);
+						if (kept)
+							return yield* new WorktreeRecoveryError({
+								path: owned.path,
+								reason: "git-failed",
+								message: kept,
+							});
+						yield* removeWorktree(
+							git,
+							state.source,
+							owned.path,
+							repositories.length > 0,
+						);
+					}
 					// Never infer ref ownership from whichever user branch happens to be checked out.
 					if (
 						(yield* creationBase(state.source, owned.branchName)) !== owned.head
@@ -1289,92 +1479,81 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						`start\nverify ${main.ref} ${main.head}\ndelete refs/heads/${owned.branchName} ${tip}\nprepare\ncommit\n`,
 					);
 				}).pipe(Effect.mapError(recoveryError));
-			const inspectCheckoutCleanup: WorktreeService["inspectCheckoutCleanup"] =
-				(folder, owned, keepWhen) =>
-					Effect.gen(function* () {
-						const stat = yield* pathStat(owned.path);
-						if (!stat) return { keepReason: "Checkout is missing" };
-						if (stat.isSymbolicLink())
-							return { keepReason: "Checkout is a symlink" };
-						if (
-							!stat.isDirectory() ||
-							!(yield* pathStat(join(owned.path, ".git")))?.isFile()
-						)
-							return { keepReason: "Not a linked worktree" };
-						const state = yield* readOwned(folder, owned).pipe(
-							Effect.catchIf(
-								(error) => error.reason === "not-owned",
-								() => Effect.succeed(undefined),
-							),
-						);
-						if (!state)
-							return { keepReason: "Not the recorded Conduit-owned checkout" };
-						if (state.missing) return { keepReason: "Checkout is missing" };
-						if (
-							(yield* git(owned.path, ["branch", "--show-current"])) !==
-							owned.branchName
-						)
-							return {
-								keepReason: "Branch differs from the recorded owned branch",
-							};
-						const index = yield* git(owned.path, ["ls-files", "-v", "-z"]);
-						if (index.split("\0").some((entry) => /^[Sa-z] /.test(entry)))
-							return {
-								keepReason: "Has files Git is told to ignore changes in",
-							};
-						// Git refuses them without --force, which would also delete each submodule's history.
-						if ((yield* initializedSubmodules(git, owned.path)).length > 0)
-							return {
-								keepReason:
-									"Has initialized submodules; remove it with git worktree remove --force after checking them",
-							};
-						const nestedRepository = yield* filesystem(owned.path, async () => {
-							const directories = [owned.path];
-							while (directories.length > 0) {
-								const directory = directories.pop();
-								if (directory === undefined) break;
-								for (const entry of await readdir(directory, {
-									withFileTypes: true,
-								})) {
-									if (entry.name === ".git") {
-										if (directory !== owned.path) return true;
-										continue;
-									}
-									// Do not traverse symlinks or dependency trees.
-									if (entry.isDirectory() && entry.name !== "node_modules")
-										directories.push(join(directory, entry.name));
-								}
-							}
-							return false;
-						});
-						if (nestedRepository)
-							return { keepReason: "Contains a nested Git repository" };
-						const status = yield* git(owned.path, [
-							"status",
-							"--porcelain=v1",
-							"-z",
-							"--ignore-submodules=none",
-							keepWhen === "tracked-changes"
-								? "--untracked-files=no"
-								: "--untracked-files=all",
-						]);
-						const records = status.split("\0").filter(Boolean);
-						let count = 0;
-						for (let i = 0; i < records.length; i++) {
-							count++;
-							if (/^[RC]|^.[RC]/.test(records[i] ?? "")) i++;
-						}
-						if (count > 0)
-							return {
-								keepReason: `Has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`,
-							};
-						const file = yield* ignoredFile(git, owned.path, keepWhen);
-						if (file !== undefined)
-							return { keepReason: `Has ignored files (${file})` };
+			// Also reports whether removal must force past Git's refusal of initialized submodules.
+			const inspectCheckout = (
+				...[folder, owned, keepWhen]: Parameters<
+					WorktreeService["inspectCheckoutCleanup"]
+				>
+			) =>
+				Effect.gen(function* () {
+					const stat = yield* pathStat(owned.path);
+					if (!stat) return { keepReason: "Checkout is missing" };
+					if (stat.isSymbolicLink())
+						return { keepReason: "Checkout is a symlink" };
+					if (
+						!stat.isDirectory() ||
+						!(yield* pathStat(join(owned.path, ".git")))?.isFile()
+					)
+						return { keepReason: "Not a linked worktree" };
+					const state = yield* readOwned(folder, owned).pipe(
+						Effect.catchIf(
+							(error) => error.reason === "not-owned",
+							() => Effect.succeed(undefined),
+						),
+					);
+					if (!state)
+						return { keepReason: "Not the recorded Conduit-owned checkout" };
+					if (state.missing) return { keepReason: "Checkout is missing" };
+					if (
+						(yield* git(owned.path, ["branch", "--show-current"])) !==
+						owned.branchName
+					)
 						return {
-							head: yield* git(owned.path, ["rev-parse", "--verify", "HEAD"]),
+							keepReason: "Branch differs from the recorded owned branch",
 						};
-					}).pipe(Effect.mapError(recoveryError));
+					if (yield* hidesChanges(git, owned.path))
+						return {
+							keepReason: "Has files Git is told to ignore changes in",
+						};
+					const submodules = yield* initializedSubmodules(git, owned.path);
+					const repositories = yield* moduleRepositories(owned.path);
+					const nestedRepository = yield* filesystem(owned.path, () =>
+						containsNestedRepository(owned.path, submodules),
+					);
+					if (nestedRepository)
+						return { keepReason: "Contains a nested Git repository" };
+					const submoduleReason = yield* submoduleKeepReason(
+						git,
+						owned.path,
+						submodules,
+						repositories,
+						keepWhen,
+					);
+					if (submoduleReason) return { keepReason: submoduleReason };
+					const status = yield* git(owned.path, [
+						"status",
+						"--porcelain=v1",
+						"-z",
+						...statusArgs(keepWhen),
+					]);
+					const records = status.split("\0").filter(Boolean);
+					let count = 0;
+					for (let i = 0; i < records.length; i++) {
+						count++;
+						if (/^[RC]|^.[RC]/.test(records[i] ?? "")) i++;
+					}
+					if (count > 0)
+						return {
+							keepReason: `Has uncommitted changes (${count} ${count === 1 ? "file" : "files"})`,
+						};
+					const file = yield* ignoredFile(git, owned.path, keepWhen);
+					if (file !== undefined)
+						return { keepReason: `Has ignored files (${file})` };
+					return {
+						head: yield* git(owned.path, ["rev-parse", "--verify", "HEAD"]),
+						forceRemoval: repositories.length > 0,
+					};
+				}).pipe(Effect.mapError(recoveryError));
 			const removeCheckout: WorktreeService["removeCheckout"] = (
 				folder,
 				owned,
@@ -1383,21 +1562,26 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				changed,
 			) =>
 				Effect.gen(function* () {
-					const latest = yield* inspectCheckoutCleanup(folder, owned, keepWhen);
+					const latest = yield* inspectCheckout(folder, owned, keepWhen);
 					if (latest.keepReason) return latest.keepReason;
 					if (latest.head !== head || (yield* changed))
 						return "Changed during check";
-					if (keepWhen === "tracked-changes")
+					if (latest.forceRemoval) {
+						// --force skips Git's own recheck, so recheck after the slow changed guard.
+						const final = yield* inspectCheckout(folder, owned, keepWhen);
+						if (final.keepReason) return final.keepReason;
+						if (final.head !== head) return "Changed during check";
+					}
+					// Nothing slow may sit between inspection and a forced removal, which
+					// deletes the files clean would anyway.
+					if (keepWhen === "tracked-changes" && !latest.forceRemoval)
 						yield* git(owned.path, ["clean", "-ffdx"]);
-					// Pin untracked protection even if the repository disables it in Git config.
-					yield* git(owned.folder, [
-						"-c",
-						"status.showUntrackedFiles=normal",
-						"worktree",
-						"remove",
-						"--",
+					yield* removeWorktree(
+						git,
+						owned.folder,
 						owned.path,
-					]);
+						latest.forceRemoval,
+					);
 					return undefined;
 				}).pipe(
 					Effect.mapError((error) =>
@@ -1838,7 +2022,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				withCheckoutUse: checkoutUse.withPermits(1),
 				renameBranch,
 				runSetup,
-				inspectCheckoutCleanup,
+				inspectCheckoutCleanup: inspectCheckout,
 				removeCheckout,
 				create,
 				rollback,

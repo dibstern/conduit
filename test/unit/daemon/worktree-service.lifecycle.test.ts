@@ -2,6 +2,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -9,6 +10,7 @@ import {
 import { join } from "node:path";
 import { Effect, Result as Either } from "effect";
 import { describe, expect, it, vi } from "vitest";
+import type { SessionWorktreeOwnership } from "../../../src/lib/contracts/session-workspace.js";
 import {
 	isConduitWorktreePath,
 	makeWorktreeLive,
@@ -189,44 +191,183 @@ describe("daemon Worktree service", { timeout: 30_000 }, () => {
 		expect(git("rev-parse", "main")).toBe(tip);
 	});
 
-	// Forcing past Git's refusal would delete each submodule's own repository,
-	// stashes and local branches included, so both paths keep even a clean one.
-	it.each([
+	// Forcing past Git's refusal deletes each submodule's repository with the worktree,
+	// so both paths force only when no submodule, nested ones included, holds work.
+	describe.each([
 		"remove",
 		"removeCheckout",
-	] as const)("%s keeps a clean worktree with an initialized submodule", async (path) => {
-		withSubmodule();
-		const created = await Effect.runPromise(createEffect("owned"));
-		const owned = created.ownership[0];
-		if (!owned) throw new Error("Missing ownership");
-		git(
-			"-C",
-			owned.path,
-			"-c",
-			"protocol.file.allow=always",
-			"submodule",
-			"update",
-			"--init",
-			"-q",
+	] as const)("%s with initialized submodules", (path) => {
+		const submoduleWorktree = async () => {
+			withSubmodule(true);
+			const created = await Effect.runPromise(createEffect("owned"));
+			const owned = created.ownership[0];
+			if (!owned) throw new Error("Missing ownership");
+			git(
+				"-C",
+				owned.path,
+				"-c",
+				"protocol.file.allow=always",
+				"submodule",
+				"update",
+				"--init",
+				"--recursive",
+				"-q",
+			);
+			const modules = join(
+				git("-C", owned.path, "rev-parse", "--absolute-git-dir"),
+				"modules",
+			);
+			expect(existsSync(join(modules, "lib", "modules", "inner"))).toBe(true);
+			return { owned, modules };
+		};
+		const removal = (
+			owned: SessionWorktreeOwnership,
+			keepWhen: "any-local-files" | "tracked-changes" = "any-local-files",
+			changed = Effect.succeed(false),
+		) =>
+			Effect.runPromise(
+				Effect.flatMap(WorktreeServiceTag, (service) =>
+					path === "remove"
+						? service.remove(context.folder, owned).pipe(
+								Effect.as(undefined),
+								Effect.catch((error) => Effect.succeed(error.message)),
+							)
+						: service.removeCheckout(
+								context.folder,
+								owned,
+								keepWhen,
+								owned.head,
+								changed,
+							),
+				).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+			);
+		const commit = (directory: string, ...args: string[]) =>
+			git(
+				"-C",
+				directory,
+				"-c",
+				"user.name=Library",
+				"-c",
+				"user.email=library@example.test",
+				...args,
+			);
+		// Commits on a new branch, then returns to the recorded commit so nothing else differs.
+		const branchCommit = (directory: string) => {
+			commit(directory, "checkout", "-q", "-b", "local");
+			writeFileSync(join(directory, "local.txt"), "local\n");
+			commit(directory, "add", ".");
+			commit(directory, "commit", "-qm", "Local");
+			commit(directory, "checkout", "-q", "--detach", "HEAD~1");
+		};
+
+		it("removes a clean worktree and each submodule's repository", async () => {
+			const { owned, modules } = await submoduleWorktree();
+			const config = readFileSync(join(context.repository, ".git", "config"));
+			expect(await removal(owned)).toBeUndefined();
+			expect(existsSync(owned.path)).toBe(false);
+			expect(existsSync(modules)).toBe(false);
+			// Never deinit: that edits the shared config the main checkout uses.
+			expect(readFileSync(join(context.repository, ".git", "config"))).toEqual(
+				config,
+			);
+		});
+
+		it.each([
+			[
+				"a modified tracked file",
+				"lib has uncommitted changes",
+				(lib: string) => writeFileSync(join(lib, "lib.txt"), "edited\n"),
+			],
+			[
+				"an untracked file",
+				"lib has uncommitted changes",
+				(lib: string) => writeFileSync(join(lib, "notes.txt"), "notes\n"),
+			],
+			["a local commit", "lib has commits not on a remote", branchCommit],
+			[
+				"a stash",
+				"lib has commits not on a remote",
+				(lib: string) => {
+					writeFileSync(join(lib, "lib.txt"), "stashed\n");
+					commit(lib, "stash", "-q");
+				},
+			],
+			[
+				"a skip-worktree file",
+				"lib has files Git is told to ignore changes in",
+				(lib: string) => {
+					git("-C", lib, "update-index", "--skip-worktree", "lib.txt");
+					writeFileSync(join(lib, "lib.txt"), "hidden\n");
+				},
+			],
+			[
+				"a nested local commit",
+				"lib/inner has commits not on a remote",
+				(lib: string) => branchCommit(join(lib, "inner")),
+			],
+			[
+				"a deinitialized nested submodule with a local commit",
+				"lib/inner has commits not on a remote",
+				(lib: string) => {
+					branchCommit(join(lib, "inner"));
+					git("-C", lib, "submodule", "deinit", "-f", "inner");
+				},
+			],
+		] as const)("keeps it when a submodule has %s", async (_, reason, change) => {
+			const { owned, modules } = await submoduleWorktree();
+			change(join(owned.path, "lib"));
+			expect(await removal(owned)).toContain(`Submodule ${reason}`);
+			expect(existsSync(join(owned.path, "lib", "lib.txt"))).toBe(true);
+			expect(existsSync(modules)).toBe(true);
+		});
+
+		it("keeps it when a nested submodule holds its repository in its checkout", async () => {
+			const { owned } = await submoduleWorktree();
+			const inner = join(owned.path, "lib", "inner");
+			branchCommit(inner);
+			// The old submodule layout: the repository sits in the checkout, outside modules.
+			const gitDir = git("-C", inner, "rev-parse", "--absolute-git-dir");
+			rmSync(join(inner, ".git"));
+			renameSync(gitDir, join(inner, ".git"));
+			git("-C", inner, "config", "--unset", "core.worktree");
+			expect(await removal(owned)).toMatch(/nested Git repository/i);
+			expect(existsSync(join(inner, ".git"))).toBe(true);
+		});
+
+		it("keeps it when the checkout hides a change from Git", async () => {
+			const { owned, modules } = await submoduleWorktree();
+			git("-C", owned.path, "update-index", "--skip-worktree", "tracked.txt");
+			writeFileSync(join(owned.path, "tracked.txt"), "hidden\n");
+			expect(await removal(owned)).toContain(
+				"files Git is told to ignore changes in",
+			);
+			expect(existsSync(modules)).toBe(true);
+		});
+
+		it.runIf(path === "removeCheckout")(
+			"rechecks a submodule changed while the slow guard runs",
+			async () => {
+				const { owned, modules } = await submoduleWorktree();
+				const changed = Effect.sync(() => {
+					writeFileSync(join(owned.path, "lib", "lib.txt"), "late\n");
+					return false;
+				});
+				expect(await removal(owned, "any-local-files", changed)).toContain(
+					"Submodule lib has uncommitted changes",
+				);
+				expect(existsSync(modules)).toBe(true);
+			},
 		);
-		const kept = await Effect.runPromise(
-			Effect.flatMap(WorktreeServiceTag, (service) =>
-				path === "remove"
-					? service.remove(context.folder, owned).pipe(
-							Effect.as(undefined),
-							Effect.catch((error) => Effect.succeed(error.message)),
-						)
-					: service.removeCheckout(
-							context.folder,
-							owned,
-							"any-local-files",
-							owned.head,
-							Effect.succeed(false),
-						),
-			).pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+
+		it.runIf(path === "removeCheckout")(
+			"removes it under tracked-changes despite an untracked submodule file",
+			async () => {
+				const { owned } = await submoduleWorktree();
+				writeFileSync(join(owned.path, "lib", "notes.txt"), "notes\n");
+				expect(await removal(owned, "tracked-changes")).toBeUndefined();
+				expect(existsSync(owned.path)).toBe(false);
+			},
 		);
-		expect(kept).toContain("initialized submodules");
-		expect(existsSync(join(owned.path, "lib", "lib.txt"))).toBe(true);
 	});
 
 	// An absent checkout must not bypass unmerged/default, ownership, use or path

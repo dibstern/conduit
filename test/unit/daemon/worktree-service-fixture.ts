@@ -58,9 +58,17 @@
  * - Setup uses its effective directory and project environment through the
  *   user's login shell; an unset or missing shell falls back to /bin/sh -c.
  * - Setup cannot spawn in its directory: return a failed update, never a defect.
- * - A worktree has initialized submodules: forcing past Git's refusal deletes each
- *   submodule's repository, local branches and stashes included, which no status
- *   check sees. Both removal paths keep it with a reason that says what to do.
+ * - A worktree has initialized submodules, nested ones included. Git refuses to remove
+ *   it, and --force deletes each submodule's repository under the worktree's git dir:
+ *   - modified or untracked files in a submodule are lost;
+ *   - assume-unchanged or skip-worktree entries hide changes from status;
+ *   - local branches, stashes, detached and reflog-only commits that are on no remote
+ *     are lost, and no status check sees them;
+ *   - --force skips Git's own dirtiness recheck, so a write after the checks is lost;
+ *   - git submodule deinit would edit the shared config and deactivate the main
+ *     checkout's submodules.
+ *   Both removal paths remove it only when every submodule passes, and otherwise keep
+ *   it with a reason naming the submodule.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -125,31 +133,42 @@ export const worktreeFixture = () => {
 		return { ...context.folder, path };
 	};
 	/** Commits a submodule cloned from a sibling repository; returns that repository. */
-	const withSubmodule = () => {
-		const library = join(context.fixture, "library");
-		git("init", "-q", "--initial-branch=main", library);
-		writeFileSync(join(library, "lib.txt"), "library\n");
-		git("-C", library, "add", ".");
-		git(
-			"-C",
-			library,
-			"-c",
-			"user.name=Library",
-			"-c",
-			"user.email=library@example.test",
-			"commit",
-			"-qm",
-			"Library",
-		);
-		git(
-			"-c",
-			"protocol.file.allow=always",
-			"submodule",
-			"add",
-			"-q",
-			library,
-			"lib",
-		);
+	const withSubmodule = (nested = false) => {
+		const commitRepository = (name: string, setup?: (path: string) => void) => {
+			const path = join(context.fixture, name);
+			git("init", "-q", "--initial-branch=main", path);
+			writeFileSync(join(path, "lib.txt"), `${name}\n`);
+			setup?.(path);
+			git("-C", path, "add", ".");
+			git(
+				"-C",
+				path,
+				"-c",
+				"user.name=Library",
+				"-c",
+				"user.email=library@example.test",
+				"commit",
+				"-qm",
+				name,
+			);
+			return path;
+		};
+		const addSubmodule = (path: string, url: string, name: string) =>
+			git(
+				"-C",
+				path,
+				"-c",
+				"protocol.file.allow=always",
+				"submodule",
+				"add",
+				"-q",
+				url,
+				name,
+			);
+		const library = commitRepository("library", (path) => {
+			if (nested) addSubmodule(path, commitRepository("inner"), "inner");
+		});
+		addSubmodule(context.repository, library, "lib");
 		git("commit", "-qm", "Add library");
 		return library;
 	};
