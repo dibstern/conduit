@@ -54,6 +54,15 @@ Examples:
   | press Escape                  |
   | tap the transcript            |
 
+Scenario: Closing the keyboard folds the open composer back to one row
+  When I tap the composer's Expand control
+  And the handoff settles
+  And I focus the composer
+  Then the keyboard is open
+  When I close the keyboard
+  And the handoff settles
+  Then the composer shows Expand, field, Send on one row, none more than 18 pixels apart
+
 Scenario: Typing hands off to the full two-row composer, and closing the keyboard folds it back
   When I focus the composer
   Then the keyboard is open

@@ -161,7 +161,12 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			if (match[1] === "press Escape")
 				await world.page.keyboard.press("Escape");
-			else await world.page.locator("#messages").click();
+			// iOS fires no click for a tap on plain content, so a phone's tap is a bare press.
+			else {
+				const transcript = world.page.locator("#messages");
+				await transcript.dispatchEvent("pointerdown");
+				await transcript.dispatchEvent("pointerup");
+			}
 		},
 	},
 	{

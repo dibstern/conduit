@@ -20,6 +20,9 @@ export interface DismissOptions {
 	escape?: boolean;
 	/** Outside-click dismiss. Default true. */
 	outsideClick?: boolean;
+	/** Dismiss on the outside press itself: iOS fires no click for a tap on
+	 * plain content such as the transcript. Default false. */
+	outsidePress?: boolean;
 	/** Extra nodes counted as "inside" (portaled menu, trigger button). */
 	ignore?: Array<HTMLElement | (() => HTMLElement | null) | null>;
 	/** The dismissing click goes no further, so a tap outside only closes the
@@ -46,6 +49,8 @@ class Dismisser {
 
 	pointerdown(event: PointerEvent): void {
 		this.pointerDownTarget = event.target;
+		if (this.options.outsidePress && this.clickDismisses(event, false))
+			this.options.onDismiss();
 	}
 
 	click(event: MouseEvent): void {

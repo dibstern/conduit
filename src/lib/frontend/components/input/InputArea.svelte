@@ -578,12 +578,17 @@
 		controlsOpen = open;
 		void tick().then(play);
 	}
-	// A control's own sheet finishing folds the open composer too.
-	let pickerWasOpen = false;
+	// A control's own sheet or menu finishing folds the open composer too.
+	let attachMenuOpen = $state(false);
+	const controlMenuOpen = $derived(composerPickerState.request !== null || attachMenuOpen);
+	let menuWasOpen = false;
 	$effect(() => {
-		const pickerOpen = composerPickerState.request !== null;
-		if (pickerWasOpen && !pickerOpen) untrack(() => openControls(false));
-		pickerWasOpen = pickerOpen;
+		if (menuWasOpen && !controlMenuOpen) untrack(() => openControls(false));
+		menuWasOpen = controlMenuOpen;
+	});
+	// The keyboard takes over the open composer, so closing it folds back to one row.
+	$effect(() => {
+		if (sessionViewState.keyboardOpen) untrack(() => (controlsOpen = false));
 	});
 	let contextDismissed = $state(false);
 	let clearedGoalDismissed = $state(false);
@@ -1298,7 +1303,7 @@
 <div
 	id="input-area"
 	bind:this={inputAreaEl}
-	use:dismiss={{ onDismiss: () => openControls(false), enabled: controlsOpen && !composerPickerState.request }}
+	use:dismiss={{ onDismiss: () => openControls(false), outsidePress: true, enabled: controlsOpen && !controlMenuOpen }}
 	data-compact={sessionViewState.compact}
 	class="shrink-0 px-[32px] pt-[8px] transition-[padding-bottom] duration-0 delay-250 has-[textarea:focus]:delay-0 pb-[22px] max-md:px-[12px] max-md:pt-[6px] max-md:pb-[calc(env(safe-area-inset-bottom,0px)+8px)] max-md:has-[textarea:focus]:pb-[8px]"
 >
@@ -1564,7 +1569,7 @@
 							</Button>
 						{/if}
 						<!-- Attach button + menu -->
-						<AttachMenu onCamera={handleAttachCamera} onPhotos={handleAttachPhotos} onFiles={handleAttachFiles} onSetGoal={() => handleAttachSetGoal()} />
+						<AttachMenu bind:open={attachMenuOpen} onCamera={handleAttachCamera} onPhotos={handleAttachPhotos} onFiles={handleAttachFiles} onSetGoal={() => handleAttachSetGoal()} />
 					</div>
 				{/snippet}
 				{#snippet controls()}
