@@ -187,7 +187,7 @@
 
 	// Touching the page never takes control: while the agent drives it sends nothing and says where the switch is.
 	function pointerDown(event: PointerEvent) {
-		if (statePage) return;
+		if (statePage || pageDialog) return;
 		// A press off an open select menu closes it, as a native one does, and goes no further.
 		if (selectMenu) closeSelectMenu(event);
 		else if (agentDrives) hintAt = Date.now();
@@ -229,6 +229,8 @@
 
 	// The mouse clicks, drags and hovers the page, and a press moves the keys to it.
 	function mouseInput(event: MouseEvent) {
+		// The page waits on its dialog, and a press beside it leaves your answer focused.
+		if (pageDialog) return event.preventDefault();
 		if (agentDrives || statePage || selectMenu || !viewer) return;
 		const kind = event.type === "mousedown" ? "down" : event.type === "mouseup" ? "up" : "move";
 		const held = event.buttons & 1 ? "left" : event.buttons & 4 ? "middle" : event.buttons & 2 ? "right" : "none";
@@ -244,7 +246,7 @@
 	}
 
 	function wheel(event: WheelEvent) {
-		const point = agentDrives || statePage || selectMenu ? undefined : pagePoint(event);
+		const point = agentDrives || statePage || selectMenu || pageDialog ? undefined : pagePoint(event);
 		if (!point || !viewer) return;
 		event.preventDefault();
 		const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surfaceHeight : 1;
@@ -317,6 +319,12 @@
 	function leaveSelectMenu(values: string[] | null) {
 		if (selectMenu) viewer?.chooseOption({ selectId: selectMenu.selectId, values });
 		keyboardInput?.focus({ preventScroll: true });
+	}
+
+	// Answering hands your keys back to the page; a phone raises its keyboard only for a field.
+	function answerDialog(answer: Parameters<BrowserViewer["answerDialog"]>[0]) {
+		viewer?.answerDialog(answer);
+		if (!compact || wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
 	}
 
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
@@ -448,7 +456,7 @@
 			{#if pageDialog}
 				{#key pageDialog.dialogId}
 					{@const dialog = pageDialog}
-					<BrowserPageDialog {dialog} host={address.host} {agentDrives} {agentLabel} agentLogo={agent?.logo ?? "bot"} onanswer={(answer) => viewer?.answerDialog({ dialogId: dialog.dialogId, ...answer })} ontakecontrol={() => switchBrowserDriver(tab.tabId, driver)} />
+					<BrowserPageDialog {dialog} host={address.host} {agentDrives} {agentLabel} agentLogo={agent?.logo ?? "bot"} onanswer={(answer) => answerDialog({ dialogId: dialog.dialogId, ...answer })} ontakecontrol={() => switchBrowserDriver(tab.tabId, driver)} />
 				{/key}
 			{/if}
 			{#if hintAt && agentDrives}
