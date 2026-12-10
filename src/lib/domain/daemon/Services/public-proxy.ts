@@ -38,6 +38,7 @@ import {
 	connect,
 	createServer,
 	isIP,
+	type LookupFunction,
 	type Server,
 	type Socket,
 	SocketAddress,
@@ -186,6 +187,17 @@ const readRequest = (data: Buffer): SocksRequest | "short" | undefined => {
 	};
 };
 
+/** Answers `connect`'s lookup with the checked addresses alone. */
+const checkedLookup =
+	(
+		first: LookupAddress,
+		addresses: ReadonlyArray<LookupAddress>,
+	): LookupFunction =>
+	(_host, options, callback) =>
+		options.all
+			? callback(null, [...addresses])
+			: callback(null, first.address, first.family);
+
 /** Joins the browser to the first of `addresses` that answers, then answers the SOCKS request. */
 const forward = (
 	client: Socket,
@@ -204,10 +216,7 @@ const forward = (
 			host: target.host,
 			port: target.port,
 			autoSelectFamily: true,
-			lookup: (_host, options, callback) =>
-				options.all
-					? callback(null, [...addresses])
-					: callback(null, first.address, first.family),
+			lookup: checkedLookup(first, addresses),
 		}),
 	);
 	upstream.once("connect", () => {
