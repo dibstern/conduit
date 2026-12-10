@@ -22,13 +22,15 @@ import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { Clock, Config, Effect, Layer, Ref, Schedule } from "effect";
 import { formatErrorDetail } from "../../../errors.js";
-import { listenerOn } from "../../persistence/Services/port-watcher.js";
 import {
 	AuthManagerTag,
 	parseCookies,
 } from "../../server/Layers/auth-middleware.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
-import { SessionActivityTag } from "../Services/session-activity.js";
+import {
+	liveServerOn,
+	SessionActivityTag,
+} from "../Services/session-activity.js";
 import { Subprocess } from "../Services/subprocess.js";
 import { serveRoots, TailscaleCliTag } from "./tailscale-serve-layer.js";
 
@@ -83,14 +85,6 @@ export const makePreviewGateLive = (configDir: string) =>
 					]),
 				);
 
-			const entryOf = (port: number) => {
-				const sessionId = activity.background.ports().get(port);
-				return sessionId === undefined
-					? undefined
-					: activity.background
-							.serversOf(sessionId, activity.gateUrls)
-							.find((server) => server.port === port);
-			};
 			/**
 			 * The address of the listed listener the request may reach on `port`, or the page to show
 			 * if none. Node's request callbacks are the boundary, so this is the gate's one run into Effect.
@@ -104,18 +98,16 @@ export const makePreviewGateLive = (configDir: string) =>
 							(cookie === undefined || !(yield* auth.validateCookie(cookie)))
 						)
 							return { status: 401, page: UNAUTHENTICATED } as const;
-						const entry = entryOf(port);
+						const sessionId = activity.background.ports().get(port);
 						const live =
-							entry &&
-							(yield* listenerOn(port).pipe(
-								Effect.provideService(Subprocess, subprocess),
-								Effect.orElseSucceed(() => undefined),
-							));
-						return live !== undefined &&
-							live.server.pid === entry?.pid &&
-							live.server.startedAt === entry.startedAt
-							? { host: live.host }
-							: ({ status: 503, page: STOPPED } as const);
+							sessionId === undefined
+								? undefined
+								: yield* liveServerOn(activity, sessionId, port).pipe(
+										Effect.provideService(Subprocess, subprocess),
+									);
+						return live === undefined
+							? ({ status: 503, page: STOPPED } as const)
+							: { host: live.host };
 					}),
 				);
 			// What the server sees: its own localhost host, and none of conduit's credentials.

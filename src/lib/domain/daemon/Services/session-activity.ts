@@ -29,6 +29,7 @@ import type {
 	SessionActivityView,
 	SessionServer,
 } from "../../../shared-types.js";
+import { listenerOn } from "../../persistence/Services/port-watcher.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import { DaemonEvent, DaemonEventBusTag } from "./daemon-pubsub.js";
 
@@ -382,6 +383,30 @@ export class SessionActivityTag extends Context.Service<
 	SessionActivityTag,
 	SessionActivity
 >()("SessionActivity") {}
+
+/**
+ * The listener on `port` while the Run Ledger lists it as one of `sessionId`'s Servers and its
+ * ServerKey still matches, so a port another process took after the Server exited reads as none.
+ * The one live-Server read the Preview Gate and the session network policy share.
+ */
+export const liveServerOn = (
+	activity: SessionActivity,
+	sessionId: string,
+	port: number,
+) =>
+	Effect.gen(function* () {
+		const entry = activity.background
+			.serversOf(sessionId, activity.gateUrls)
+			.find((server) => server.port === port);
+		if (entry === undefined) return undefined;
+		const live = yield* listenerOn(port).pipe(
+			Effect.orElseSucceed(() => undefined),
+		);
+		return live?.server.pid === entry.pid &&
+			live.server.startedAt === entry.startedAt
+			? live
+			: undefined;
+	});
 
 /** Daemon-owned transient state; project services only borrow its readers and writers. */
 export const makeSessionActivity: Effect.Effect<SessionActivity> = Effect.gen(
