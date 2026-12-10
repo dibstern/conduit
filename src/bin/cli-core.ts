@@ -2,47 +2,23 @@
 // run() with process.argv. Command handlers and utilities live in sibling modules.
 
 import { BUILD_ID } from "../lib/build-id.js";
-import { getTailscaleIP } from "../lib/cli/tls.js";
 import type { WsRpcRequest } from "../lib/contracts/ws-rpc.js";
-import {
-	type SendRPC,
-	sendRpcRequest,
-} from "../lib/daemon/daemon-rpc-client.js";
+import type { SendRPC } from "../lib/daemon/daemon-rpc-client.js";
 import type { DaemonOptions } from "../lib/daemon/daemon-types.js";
-import {
-	isDaemonRunning,
-	readDaemonBuild,
-} from "../lib/daemon/daemon-utils.js";
-import {
-	type ForegroundDaemonHandle,
-	startForegroundDaemon,
-} from "../lib/domain/daemon/Layers/daemon-foreground.js";
-import { formatErrorDetail } from "../lib/errors.js";
-import { isProcessAlive } from "../lib/instance/managed-opencode-process.js";
+import type { ForegroundDaemonHandle } from "../lib/domain/daemon/Layers/daemon-foreground.js";
+import { formatErrorDetail } from "../lib/errors-utils.js";
 import { isRecord } from "../lib/utils.js";
-import {
-	type CommandContext,
-	handleAdd,
-	handleHelp,
-	handleList,
-	handlePin,
-	handleRemove,
-	handleServe,
-	handleServer,
-	handleStatus,
-	handleStop,
-	handleTitle,
-} from "./cli-command-handlers.js";
-import { handleDefault } from "./cli-default-command.js";
-import { handleDoctor } from "./cli-doctor.js";
-import { handleInstance } from "./cli-instance-command.js";
-import { handleService } from "./cli-service.js";
+import type { CommandContext } from "./cli-command-handlers.js";
 import {
 	DEFAULT_SOCKET_PATH,
 	generateQR,
 	getNetworkAddress,
+	HELP_TEXT,
 	parseArgs,
 } from "./cli-utils.js";
+
+// Each command imports its handler on demand: a static import of every
+// handler loads the daemon graph (~1000 modules) just to print help.
 
 // Re-exports (preserve public API)
 
@@ -83,20 +59,40 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 		);
 	}
 
+	if (args.command === "help") {
+		stdout.write(HELP_TEXT);
+		return;
+	}
+
 	const rpcSend: SendRPC =
 		options?.sendRPC ??
-		(<R extends WsRpcRequest>(request: R) =>
-			sendRpcRequest(DEFAULT_SOCKET_PATH, request));
+		(async <R extends WsRpcRequest>(request: R) =>
+			(await import("../lib/daemon/daemon-rpc-client.js")).sendRpcRequest(
+				DEFAULT_SOCKET_PATH,
+				request,
+			));
 
 	const checkDaemon =
-		options?.isDaemonRunning ?? (() => isDaemonRunning(DEFAULT_SOCKET_PATH));
+		options?.isDaemonRunning ??
+		(async () =>
+			(await import("../lib/daemon/daemon-utils.js")).isDaemonRunning(
+				DEFAULT_SOCKET_PATH,
+			));
 
 	const startForegroundDaemonFn =
-		options?.startForegroundDaemon ?? startForegroundDaemon;
+		options?.startForegroundDaemon ??
+		(async (opts: DaemonOptions) =>
+			(
+				await import("../lib/domain/daemon/Layers/daemon-foreground.js")
+			).startForegroundDaemon(opts));
 
 	const qr = options?.generateQR ?? generateQR;
 	const getAddr = options?.getNetworkAddress ?? getNetworkAddress;
-	const getTsIP = options?.getTailscaleIP ?? getTailscaleIP;
+	const getTsIP = async () =>
+		(
+			options?.getTailscaleIP ??
+			(await import("../lib/cli/tls.js")).getTailscaleIP
+		)();
 
 	const context: CommandContext = {
 		args,
@@ -117,13 +113,15 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 	// so no command sends RPC to a mismatched daemon. The build comes from the
 	// plain file beside the socket. On a mismatch, stop sends SIGTERM to the
 	// recorded pid and waits for it to exit; every other command, --status
-	// included, exits 1. Exempt: serve and doctor (own startup checks), help,
-	// and service (install/uninstall replace the daemon). "dev" builds and
-	// daemons that predate the file never mismatch.
+	// included, exits 1. Exempt: serve and doctor (own startup checks), help
+	// (answered above), and service (install/uninstall replace the daemon).
+	// "dev" builds and daemons that predate the file never mismatch.
 	const daemonBuild =
 		options?.sendRPC === undefined &&
-		!["serve", "doctor", "help", "service"].includes(args.command)
-			? readDaemonBuild(DEFAULT_SOCKET_PATH)
+		!["serve", "doctor", "service"].includes(args.command)
+			? (await import("../lib/daemon/daemon-utils.js")).readDaemonBuild(
+					DEFAULT_SOCKET_PATH,
+				)
 			: undefined;
 	if (
 		daemonBuild !== undefined &&
@@ -132,7 +130,8 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 		daemonBuild.buildId !== BUILD_ID
 	) {
 		if (args.command === "stop") {
-			if (!(await checkDaemon())) return handleStop(context);
+			if (!(await checkDaemon()))
+				return (await import("./cli-command-handlers.js")).handleStop(context);
 			try {
 				process.kill(daemonBuild.pid, "SIGTERM");
 			} catch (err) {
@@ -142,6 +141,9 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 					return;
 				}
 			}
+			const { isProcessAlive } = await import(
+				"../lib/instance/managed-opencode-process.js"
+			);
 			const deadline = Date.now() + 30_000;
 			while (isProcessAlive(daemonBuild.pid)) {
 				if (Date.now() > deadline) {
@@ -168,35 +170,35 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 
 	switch (args.command) {
 		case "service":
-			return handleService(context);
+			return (await import("./cli-service.js")).handleService(context);
 		case "doctor":
-			return handleDoctor({
+			return (await import("./cli-doctor.js")).handleDoctor({
 				stdout,
 				...(options?.configDir && { configDir: options.configDir }),
 			});
 		case "serve":
-			return handleServe(context);
-		case "help":
-			return handleHelp(context);
+			return (await import("./cli-command-handlers.js")).handleServe(context);
 		case "status":
-			return handleStatus(context);
+			return (await import("./cli-command-handlers.js")).handleStatus(context);
 		case "stop":
-			return handleStop(context);
+			return (await import("./cli-command-handlers.js")).handleStop(context);
 		case "pin":
-			return handlePin(context);
+			return (await import("./cli-command-handlers.js")).handlePin(context);
 		case "add":
-			return handleAdd(context);
+			return (await import("./cli-command-handlers.js")).handleAdd(context);
 		case "remove":
-			return handleRemove(context);
+			return (await import("./cli-command-handlers.js")).handleRemove(context);
 		case "list":
-			return handleList(context);
+			return (await import("./cli-command-handlers.js")).handleList(context);
 		case "title":
-			return handleTitle(context);
+			return (await import("./cli-command-handlers.js")).handleTitle(context);
 		case "server":
-			return handleServer(context);
+			return (await import("./cli-command-handlers.js")).handleServer(context);
 		case "instance":
-			return handleInstance(context);
+			return (await import("./cli-instance-command.js")).handleInstance(
+				context,
+			);
 		default:
-			return handleDefault(context);
+			return (await import("./cli-default-command.js")).handleDefault(context);
 	}
 }

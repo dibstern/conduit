@@ -12,17 +12,11 @@ import {
 	Shutdown,
 } from "../lib/contracts/ws-rpc.js";
 import type { SendRPC } from "../lib/daemon/daemon-rpc-client.js";
-import { normalizeProjectDirectory } from "../lib/domain/daemon/Services/project-registry-service.js";
 import { ENV } from "../lib/env.js";
 import { formatErrorDetail } from "../lib/errors.js";
 import { serverExitCode } from "../lib/server/build-update.js";
 import type { CLIOptions } from "./cli-core.js";
-import {
-	DEFAULT_PORT,
-	formatUptime,
-	HELP_TEXT,
-	type ParsedArgs,
-} from "./cli-utils.js";
+import { DEFAULT_PORT, formatUptime, type ParsedArgs } from "./cli-utils.js";
 
 export interface CommandContext {
 	args: ParsedArgs;
@@ -36,7 +30,7 @@ export interface CommandContext {
 	startForegroundDaemonFn: NonNullable<CLIOptions["startForegroundDaemon"]>;
 	qr: NonNullable<CLIOptions["generateQR"]>;
 	getAddr: NonNullable<CLIOptions["getNetworkAddress"]>;
-	getTsIP: NonNullable<CLIOptions["getTailscaleIP"]>;
+	getTsIP: () => Promise<string | null>;
 }
 
 export async function handleServe(
@@ -77,7 +71,7 @@ export async function handleServe(
 		const host = status.host ?? "localhost";
 		// TLS binds every interface unless --host was given.
 		const wildcard = host === "0.0.0.0" || host === "::";
-		const tsIP = ctx.getTsIP();
+		const tsIP = await ctx.getTsIP();
 		const tailscaleUrl =
 			tailscale && "url" in tailscale
 				? tailscale.url
@@ -107,13 +101,6 @@ export async function handleServe(
 		stderr.write(`Server failed: ${formatErrorDetail(err)}\n`);
 		exit(1);
 	}
-}
-
-export async function handleHelp(ctx: CommandContext): Promise<void> {
-	const { stdout } = ctx;
-
-	stdout.write(HELP_TEXT);
-	return;
 }
 
 export async function handleStatus(ctx: CommandContext): Promise<void> {
@@ -233,8 +220,39 @@ export async function handleAdd(ctx: CommandContext): Promise<void> {
 	return;
 }
 
+/** The registered project whose main folder is cwd; reports and exits 1 when there is none. */
+async function findCwdProject(
+	ctx: CommandContext,
+): Promise<Rpc.Success<typeof GetProjects>["projects"][number] | undefined> {
+	const { cwd, stderr, exit, rpcSend } = ctx;
+	let listResponse: Rpc.Success<typeof GetProjects>;
+	try {
+		listResponse = await rpcSend(
+			GetProjects.payloadSchema.make({ _tag: "GetProjects" }),
+		);
+	} catch {
+		stderr.write("Failed to list projects.\n");
+		exit(1);
+		return undefined;
+	}
+	// Loaded here, not at the top: the registry module pulls in the whole
+	// persistence graph, which every other command would pay for.
+	const { normalizeProjectDirectory } = await import(
+		"../lib/domain/daemon/Services/project-registry-service.js"
+	);
+	const directory = normalizeProjectDirectory(cwd);
+	const match = listResponse.projects.find(
+		(project) => project.folders[0] === directory,
+	);
+	if (!match) {
+		stderr.write(`Current directory is not registered: ${cwd}\n`);
+		exit(1);
+	}
+	return match;
+}
+
 export async function handleRemove(ctx: CommandContext): Promise<void> {
-	const { cwd, stdout, stderr, exit, checkDaemon, rpcSend } = ctx;
+	const { stdout, stderr, exit, checkDaemon, rpcSend } = ctx;
 
 	const running = await checkDaemon();
 	if (!running) {
@@ -244,27 +262,8 @@ export async function handleRemove(ctx: CommandContext): Promise<void> {
 		return;
 	}
 
-	// First, list projects to find the slug for cwd
-	let listResponse: Rpc.Success<typeof GetProjects>;
-	try {
-		listResponse = await rpcSend(
-			GetProjects.payloadSchema.make({ _tag: "GetProjects" }),
-		);
-	} catch {
-		stderr.write("Failed to list projects.\n");
-		exit(1);
-		return;
-	}
-	const directory = normalizeProjectDirectory(cwd);
-	const match = listResponse.projects.find(
-		(project) => project.folders[0] === directory,
-	);
-
-	if (!match) {
-		stderr.write(`Current directory is not registered: ${cwd}\n`);
-		exit(1);
-		return;
-	}
+	const match = await findCwdProject(ctx);
+	if (!match) return;
 
 	try {
 		await rpcSend(
@@ -348,7 +347,7 @@ export async function handleServer(ctx: CommandContext): Promise<void> {
 }
 
 export async function handleTitle(ctx: CommandContext): Promise<void> {
-	const { args, cwd, stdout, stderr, exit, checkDaemon, rpcSend } = ctx;
+	const { args, stdout, stderr, exit, checkDaemon, rpcSend } = ctx;
 
 	if (!args.title) {
 		stderr.write("Title is required. Usage: --title <name>\n");
@@ -364,27 +363,8 @@ export async function handleTitle(ctx: CommandContext): Promise<void> {
 		return;
 	}
 
-	// Find slug for cwd
-	let listResponse: Rpc.Success<typeof GetProjects>;
-	try {
-		listResponse = await rpcSend(
-			GetProjects.payloadSchema.make({ _tag: "GetProjects" }),
-		);
-	} catch {
-		stderr.write("Failed to list projects.\n");
-		exit(1);
-		return;
-	}
-	const directory = normalizeProjectDirectory(cwd);
-	const match = listResponse.projects.find(
-		(project) => project.folders[0] === directory,
-	);
-
-	if (!match) {
-		stderr.write(`Current directory is not registered: ${cwd}\n`);
-		exit(1);
-		return;
-	}
+	const match = await findCwdProject(ctx);
+	if (!match) return;
 
 	try {
 		await rpcSend(

@@ -31,7 +31,7 @@ async function showServerUrl(ctx: CommandContext): Promise<void> {
 		typeof statusResponse.port === "number" ? statusResponse.port : args.port;
 	const scheme = statusResponse["tlsEnabled"] === true ? "https" : "http";
 	// Prefer Tailscale for share URLs, then LAN, then localhost.
-	const tsIP = getTsIP();
+	const tsIP = await getTsIP();
 	const lanIP = getAddr();
 	const primaryIP = tsIP ?? lanIP ?? "localhost";
 	const tailscale = statusResponse.tailscaleServe;
