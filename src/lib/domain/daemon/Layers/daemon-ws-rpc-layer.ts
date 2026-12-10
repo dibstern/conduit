@@ -724,7 +724,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				),
 			CloseBrowserTab: ({ tabId }) =>
 				withBrowserTabs((tabs) =>
-					tabs.close(tabId).pipe(Effect.as({ ok: true as const })),
+					tabs.close(tabId, "user").pipe(Effect.as({ ok: true as const })),
 				),
 			SetBrowserDriver: ({ tabId, driver, epoch }) =>
 				withBrowserTabs((tabs) =>

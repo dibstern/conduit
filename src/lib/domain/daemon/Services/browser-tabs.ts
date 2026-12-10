@@ -65,6 +65,15 @@ export class BrowserTabCrashed extends Data.TaggedError("BrowserTabCrashed")<{
 	}
 }
 
+/** An agent asked to close a tab the user drives. */
+export class BrowserTabUserDriving extends Data.TaggedError(
+	"BrowserTabUserDriving",
+)<{ readonly tabId: string }> {
+	get message(): string {
+		return "The user is driving this tab, so it was not closed. browser_status says who drives.";
+	}
+}
+
 /** Someone switched the Driver first: the epoch sent is no longer the tab's. */
 export class BrowserDriverStale extends Data.TaggedError("BrowserDriverStale")<{
 	readonly tabId: string;
@@ -131,8 +140,14 @@ export interface BrowserTabsShape {
 		BrowserTabEntry,
 		BrowserTabSessionFull | BrowserTabDaemonFull | BrowserTabUnavailable
 	>;
-	/** Closing a session's last tab discards its context. */
-	readonly close: (tabId: BrowserTabId) => Effect.Effect<void, BrowserTabGone>;
+	/**
+	 * Closing a session's last tab discards its context. An agent may not close
+	 * a tab the user drives; the Driver is read under the same lock as removal.
+	 */
+	readonly close: (
+		tabId: BrowserTabId,
+		by: BrowserDriver,
+	) => Effect.Effect<void, BrowserTabGone | BrowserTabUserDriving>;
 	/** Refused unless `epoch` is the tab's current Driver epoch; an accepted switch bumps it. */
 	readonly setDriver: (
 		tabId: BrowserTabId,

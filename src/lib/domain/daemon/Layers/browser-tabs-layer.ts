@@ -51,6 +51,7 @@ import {
 	BrowserTabSessionFull,
 	BrowserTabs,
 	BrowserTabUnavailable,
+	BrowserTabUserDriving,
 } from "../Services/browser-tabs.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
@@ -434,7 +435,7 @@ const addTab = (
 // crashed context's tabs stay as they are.
 const dropSelfClosed = (r: Registry, tabId: BrowserTabId, page: Page) =>
 	Effect.tryPromise(() => page.context().cookies()).pipe(
-		Effect.andThen(closeTab(r, tabId)),
+		Effect.andThen(r.lock.withPermits(1)(removeTab(r, tabId))),
 		Effect.ignore,
 	);
 
@@ -667,8 +668,16 @@ const removeTab = (r: Registry, tabId: BrowserTabId) =>
 		}),
 	);
 
-const closeTab = (r: Registry, tabId: BrowserTabId) =>
-	r.lock.withPermits(1)(removeTab(r, tabId));
+const closeTab = (r: Registry, tabId: BrowserTabId, by: BrowserDriver) =>
+	r.lock.withPermits(1)(
+		Effect.flatMap(
+			tabOf(r, tabId),
+			(tab): Effect.Effect<void, BrowserTabGone | BrowserTabUserDriving> =>
+				by === "agent" && tab.entry.driver === "user"
+					? Effect.fail(new BrowserTabUserDriving({ tabId }))
+					: removeTab(r, tabId),
+		),
+	);
 
 const markUsed = (r: Registry, tabId: BrowserTabId) =>
 	Effect.flatMap(tabOf(r, tabId), (tab) =>
@@ -938,7 +947,7 @@ export const makeBrowserTabsLive = (
 			return BrowserTabs.of({
 				open: ({ sessionId, target, by }) =>
 					openTab(r, directory, sessionId, target, by),
-				close: (tabId) => closeTab(r, tabId),
+				close: (tabId, by) => closeTab(r, tabId, by),
 				setDriver: (tabId, driver, epoch) => setDriver(r, tabId, driver, epoch),
 				markUsed: (tabId) => markUsed(r, tabId),
 				page: (tabId) => Effect.map(liveTab(r, tabId), (tab) => tab.page),

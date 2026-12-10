@@ -215,12 +215,8 @@ export const makeBrowserToolCalls = (deps: {
 	const close = (sessionId: string, tabId: string | undefined) =>
 		Effect.gen(function* () {
 			const entry = yield* tabOf(sessionId, "browser_close", tabId);
-			if (entry.driver === "user")
-				return yield* Effect.fail(
-					"The user is driving this tab, so it was not closed. browser_status says who drives.",
-				);
 			yield* tabs
-				.close(entry.tabId)
+				.close(entry.tabId, "agent")
 				.pipe(Effect.mapError((error) => error.message));
 			return text({ tabId: entry.tabId, visitId: entry.visitId, closed: true });
 		});
