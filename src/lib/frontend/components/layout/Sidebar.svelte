@@ -6,6 +6,7 @@
 	import { clickOnLift } from "../../actions/click-on-lift.js";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 	import SessionList from "../session/SessionList.svelte";
+	import BrowserPlace from "../browser/BrowserPlace.svelte";
 	import ThemeMenu from "./ThemeMenu.svelte";
 	import {
 		uiState,
@@ -147,6 +148,7 @@
 	</div>
 
 	{#if listScreen}<Banners />{/if}
+	<BrowserPlace />
 
 	<!-- Sidebar nav -->
 	<nav id="sidebar-nav" class:clears-home-indicator={listScreen && phoneUsageHeight === 0} class="flex-1 flex flex-col overflow-hidden">

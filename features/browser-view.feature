@@ -244,3 +244,53 @@ Scenario: V1 while Claude drives, the page takes no clicks, wheel, keys or navig
   And the Driver toggle reads Claude is driving · Take control
   And the page says Claude is driving. Use Take control to use the page.
   And the right-pane region visually matches browser-view-claude-driving-hint at 98 percent
+
+Scenario: V14 the sidebar's Browser place lists every project's tabs by session, whatever the Scope
+  Given the sidebar has the project tree fixture
+  And opening a session attaches the session's own project
+  And Browser Tabs are open in Atlas session 1 and Beacon session 1
+  Then the Browser place reads 3 tabs
+  And the Browser place lists Atlas session 1 (2), Beacon session 1 (1)
+  When I choose Beacon session 1 in the Browser place
+  Then Beacon session 1 is the current session in the Browser place
+  And the address reads localhost:4000/status
+  When I choose Atlas session 1 in the Browser place
+  Then Atlas session 1 is the current session in the Browser place
+  And the address reads localhost:5173/checkout
+  And the sidebar region visually matches browser-place at 98 percent
+
+Scenario: V15 the phone pins a Browser row above its sessions
+  Given the viewport is a phone
+  And the sidebar has the project tree fixture
+  And opening a session attaches the session's own project
+  And Browser Tabs are open in Atlas session 1 and Beacon session 1
+  And Atlas session 1's Run is in progress
+  Then the pinned Browser row reads Claude is driving · 3 tabs
+  And the sidebar region visually matches phone-browser-pinned-row at 98 percent
+  When I tap the pinned Browser row
+  Then the Browser place lists Atlas session 1 (2), Beacon session 1 (1)
+  When I choose Beacon session 1 in the Browser place
+  Then Beacon session 1 shows its Browser full screen
+  And the address reads localhost:4000/status
+  When I close the phone Browser
+  And I tap back to the session list
+  And I tap the pinned Browser row
+  And I choose Beacon session 1 in the Browser place
+  Then Beacon session 1 shows its Browser full screen
+
+Scenario: The phone's pinned Browser row opens the only session with tabs straight away
+  Given the viewport is a phone
+  And the sidebar has the project tree fixture
+  And opening a session attaches the session's own project
+  And Browser Tabs are open in Beacon session 1
+  Then the pinned Browser row reads You're driving · 1 tab
+  When I tap the pinned Browser row
+  Then Beacon session 1 shows its Browser full screen
+
+Scenario: The pinned Browser row goes when the last tab closes
+  Given the viewport is a phone
+  And the sidebar has the project tree fixture
+  And Browser Tabs are open in Atlas session 1
+  Then the pinned Browser row reads Claude has control · 2 tabs
+  When every Browser Tab closes
+  Then the pinned Browser row is gone
