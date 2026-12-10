@@ -341,8 +341,9 @@ const stillOpening = (
 	menu: SelectMenu | undefined,
 ): menu is SelectMenu => menu !== undefined && tab.selectOpenings === opening;
 
-/** Closes the menu of a select whose document `frame` just left. */
+/** Closes the menu of a select whose document `frame` just left. An opening under way may be in that document, so it is dropped. */
 const frameLeft = (tab: Tab, frame: Frame) => {
+	tab.selectOpenings += 1;
 	if (Option.isSome(openMenu(tab, (select) => select.frame === frame)))
 		closeSelect(tab);
 };
