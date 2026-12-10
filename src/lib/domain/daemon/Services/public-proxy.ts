@@ -47,7 +47,6 @@ import {
 import { networkInterfaces } from "node:os";
 import {
 	createSecureContext,
-	type SecureContext,
 	TLSSocket,
 	connect as tlsConnect,
 } from "node:tls";
@@ -328,7 +327,7 @@ const relay = (
 /**
  * A vouched connection whose requests `check` reads, each answered by the
  * Server over its own upstream connection, or 403 with its reason reported.
- * It answers the SOCKS request at once. TLS is opened with `secureContext`,
+ * It answers the SOCKS request at once. TLS is opened with `certificate`,
  * so its requests are read the same way, or closed without one.
  */
 const inspect = <Reason>(
@@ -339,14 +338,16 @@ const inspect = <Reason>(
 		check,
 		report,
 		track,
-		secureContext,
+		certificate,
 	}: {
 		readonly check: (
 			headers: IncomingHttpHeaders,
 		) => Promise<Reason | undefined>;
 		readonly report: (reason: Reason) => void;
 		readonly track: (socket: Socket) => Socket;
-		readonly secureContext: SecureContext | undefined;
+		readonly certificate:
+			| { readonly key: string; readonly cert: string }
+			| undefined;
 	},
 ) => {
 	client.write(reply(REPLY.succeeded));
@@ -394,12 +395,17 @@ const inspect = <Reason>(
 		if (head[0] !== TLS_HANDSHAKE) {
 			http.emit("connection", client);
 			client.resume();
-		} else if (secureContext === undefined) client.destroy();
+		} else if (certificate === undefined) client.destroy();
 		// The TLS socket reads the handshake unshifted above.
 		else
 			http.emit(
 				"connection",
-				track(new TLSSocket(client, { isServer: true, secureContext })),
+				track(
+					new TLSSocket(client, {
+						isServer: true,
+						secureContext: createSecureContext(certificate),
+					}),
+				),
 			);
 	};
 	const held = Buffer.concat(early);
@@ -465,7 +471,6 @@ export const publicProxy = <Reason extends string = never>({
 			PubSub.shutdown,
 		);
 		const decide = yield* FiberSet.makeRuntimePromise();
-		const secureContext = certificate && createSecureContext(certificate);
 		const pins = new Map<string, Promise<ReadonlyArray<LookupAddress>>>();
 
 		const resolve = (host: string): Promise<ReadonlyArray<LookupAddress>> => {
@@ -573,7 +578,7 @@ export const publicProxy = <Reason extends string = never>({
 							check: (headers) => decide(requests(headers)),
 							report: (reason) => report({ reason }),
 							track,
-							secureContext,
+							certificate,
 						});
 				},
 				// The policy was interrupted: the proxy is closing.
