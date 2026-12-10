@@ -13,9 +13,7 @@ const sheetNow = Date.UTC(2026, 9, 16, 12);
 async function phoneMenu() {
 	const menu = await within(document.body).findByTestId("session-action-sheet");
 	await waitFor(() =>
-		expect(
-			menu.querySelector("[data-switch-status]"),
-		).not.toBeEmptyDOMElement(),
+		expect(menu.querySelector("[data-switch-status]")).toHaveTextContent("·"),
 	);
 	return menu;
 }

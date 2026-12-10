@@ -11,7 +11,6 @@
 		icon = "zap",
 		saving = false,
 		controlled = false,
-		showState = true,
 		disabled = false,
 		oncheckedchange,
 		class: className = "",
@@ -22,7 +21,6 @@
 		icon?: string;
 		saving?: boolean;
 		controlled?: boolean;
-		showState?: boolean;
 		oncheckedchange?: (checked: boolean) => void;
 	} & Omit<DropdownMenuCheckboxItemProps, "child" | "children" | "onCheckedChange" | "onSelect" | "closeOnSelect" | "textValue"> = $props();
 </script>
@@ -40,7 +38,7 @@
 	<span aria-hidden="true" class={checked ? "text-success" : "text-text-dimmer"}><Icon name={icon} size={16} /></span>
 	<span class="min-w-0 flex-1 text-[14.5px] font-medium leading-[1.5]">
 		{label}
-		<span data-switch-status class="mt-[2px] block min-h-[18.75px] text-[12.5px] font-normal text-text-muted">{#if showState}<b class="font-semibold {checked ? 'text-success' : 'text-text-secondary'}">{checked ? "On" : "Off"}</b>{/if}{#if description}{showState ? ` · ${description}` : description}{/if}</span>
+		<span data-switch-status class="mt-[2px] block min-h-[18.75px] text-[12.5px] font-normal text-text-muted"><b class="font-semibold {checked ? 'text-success' : 'text-text-secondary'}">{checked ? "On" : "Off"}</b>{#if description}{` · ${description}`}{/if}</span>
 	</span>
 	{#if saving}<ConduitMark size={16} variant="running" />{/if}
 	<Switch {checked} size="lg" pending={saving} />

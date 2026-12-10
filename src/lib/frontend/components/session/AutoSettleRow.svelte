@@ -11,7 +11,8 @@
 	let saving = $state(false);
 	let request = 0;
 	const sessionId = $derived(session.id);
-	const checked = $derived(outlook ? outlook.kind !== "off" : session.autoSettleDisabled !== true);
+	// Until the outlook lands, mirror the server's "off" rule: children never auto-settle.
+	const checked = $derived(outlook ? outlook.kind !== "off" : session.parentID === undefined && session.autoSettleDisabled !== true);
 	$effect(() => {
 		// Unrelated shell updates must not invalidate an in-flight save.
 		const id = sessionId;
@@ -35,4 +36,4 @@
 	}
 </script>
 
-<SwitchRow data-testid={testId} aria-label="Auto-settle when idle" label="Auto-settle" {checked} {saving} controlled showState={outlook !== undefined} description={outlook && describeAutoSettle(outlook, now)} oncheckedchange={() => void toggle()} />
+<SwitchRow data-testid={testId} aria-label="Auto-settle when idle" label="Auto-settle" {checked} {saving} controlled description={outlook && describeAutoSettle(outlook, now)} oncheckedchange={() => void toggle()} />

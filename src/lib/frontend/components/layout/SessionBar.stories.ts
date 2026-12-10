@@ -112,9 +112,7 @@ async function desktopMenu() {
 		"session-bar-overflow-menu",
 	);
 	await waitFor(() =>
-		expect(
-			menu.querySelector("[data-switch-status]"),
-		).not.toBeEmptyDOMElement(),
+		expect(menu.querySelector("[data-switch-status]")).toHaveTextContent("·"),
 	);
 	return menu;
 }

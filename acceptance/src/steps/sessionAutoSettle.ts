@@ -111,19 +111,16 @@ export const sessionAutoSettleHandlers: StepHandler[] = [
 		name: "assert exact auto-settle status",
 		match: /^the auto-settle status line is (.+)$/,
 		run: async ({ world, match }) => {
+			// A bare "On"/"Off" is also what renders before any read, so prove the held read was sent.
 			const read = held.get(world.page)?.get("read");
-			if (match[1] === "blank" && read)
-				await expect.poll(read.started).toBe(true);
+			if (read) await expect.poll(read.started).toBe(true);
 			const status = world.page
 				.getByTestId("session-ctx-auto-settle")
 				.locator("[data-switch-status]");
-			await expect(status).toHaveText(
-				match[1] === "blank" ? "" : (match[1] ?? ""),
+			await expect(status).toHaveText(match[1] ?? "");
+			await expect(status.locator("b")).toHaveText(
+				match[1]?.startsWith("Off") ? "Off" : "On",
 			);
-			if (match[1] !== "blank")
-				await expect(status.locator("b")).toHaveText(
-					match[1]?.startsWith("Off") ? "Off" : "On",
-				);
 		},
 	},
 	{

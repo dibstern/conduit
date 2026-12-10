@@ -58,14 +58,14 @@ Scenario Outline: Loading preserves the stored flag without guessed copy
   And the phone session sheet state is <state>
   And the auto-settle read is held as scheduled
   When I open the overflow session sheet
-  Then the auto-settle status line is blank
+  Then the auto-settle status line is <flag>
   And the session sheet stays open with Auto-settle <enabled>
   And no auto-settle error toast is shown
 
 Examples:
-  | state    | enabled |
-  | idle     | on      |
-  | auto_off | off     |
+  | state    | enabled | flag |
+  | idle     | on      | On   |
+  | auto_off | off     | Off  |
 
 Scenario Outline: A failed read quietly preserves the stored flag
   Given the conduit app is served with the long-transcript mockup
@@ -73,14 +73,14 @@ Scenario Outline: A failed read quietly preserves the stored flag
   And the auto-settle read is held as failure
   When I open the overflow session sheet
   And the held auto-settle read is released
-  Then the auto-settle status line is blank
+  Then the auto-settle status line is <flag>
   And the session sheet stays open with Auto-settle <enabled>
   And no auto-settle error toast is shown
 
 Examples:
-  | state    | enabled |
-  | idle     | on      |
-  | auto_off | off     |
+  | state    | enabled | flag |
+  | idle     | on      | On   |
+  | auto_off | off     | Off  |
 
 Scenario Outline: Saving is busy and renders the write reply without closing
   Given the conduit app is served with the long-transcript mockup
@@ -111,7 +111,7 @@ Scenario: A read that lands while saving is dropped
   And I toggle Auto-settle in the session sheet
   Then auto-settle is saving with disabled true
   When the held auto-settle read is released
-  Then the auto-settle status line is blank
+  Then the auto-settle status line is On
   And auto-settle is saving with disabled true
   When the held auto-settle write is released
   Then the auto-settle status line is Off · stays until you settle it
@@ -151,7 +151,7 @@ Scenario: A read for the previous list sheet cannot replace the new session's ou
   And the phone session sheet state is idle
   And the auto-settle read is held as off
   When I open the list session sheet
-  Then the auto-settle status line is blank
+  Then the auto-settle status line is On
   When I close the session sheet with its close button
   And I open the list sheet for another session with a pinned outlook
   Then the auto-settle status line is On · paused while pinned
@@ -168,7 +168,7 @@ Scenario: A failed write during loading still invalidates the old read
   Then auto-settle is saving with disabled true
   When the held auto-settle write is released
   And the held auto-settle read is released
-  Then the auto-settle status line is blank
+  Then the auto-settle status line is On
   And the session sheet stays open with Auto-settle on
   And auto-settle is interactive
   And the session sheet stays open under the reason toast Couldn't change auto-settle Relay unavailable
