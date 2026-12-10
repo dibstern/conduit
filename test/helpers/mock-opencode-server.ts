@@ -1,6 +1,7 @@
 // Replays a recorded OpenCodeRecording as an HTTP + WebSocket server.
 // Complement to RecordingProxy: one captures, the other replays.
 
+import { randomBytes } from "node:crypto";
 import {
 	createServer,
 	type IncomingMessage,
@@ -156,6 +157,12 @@ export class MockOpenCodeServer {
 
 	/** Counter for generating unique session IDs. */
 	private sessionCounter = 0;
+	/**
+	 * Keeps session IDs apart across mocks: a daemon's port watcher stops the
+	 * Servers of a session it deleted on the whole machine, so a shared ID lets
+	 * one test file kill another's Servers.
+	 */
+	private readonly sessionTag = randomBytes(4).toString("hex");
 
 	/**
 	 * SSE events grouped by prompt boundary. Segment 0 holds events before the
@@ -972,7 +979,7 @@ export class MockOpenCodeServer {
 			// Generate dynamic session and inject into GET /session fallback
 			const id =
 				requestedId ??
-				`ses_mock${String(++this.sessionCounter).padStart(3, "0")}`;
+				`ses_mock${this.sessionTag}${String(++this.sessionCounter).padStart(3, "0")}`;
 			const now = Date.now();
 			const session: Session = {
 				id,
@@ -1311,7 +1318,7 @@ export class MockOpenCodeServer {
 			};
 			const source = [...(this.sseMessages.get(forked)?.values() ?? [])];
 			const end = source.findIndex(({ info }) => info["id"] === messageID);
-			const id = `ses_mock${String(++this.sessionCounter).padStart(3, "0")}`;
+			const id = `ses_mock${this.sessionTag}${String(++this.sessionCounter).padStart(3, "0")}`;
 			const ids = new Map(
 				source.map(({ info }, index) => [
 					info["id"],
