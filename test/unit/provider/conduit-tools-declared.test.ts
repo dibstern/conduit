@@ -9,7 +9,8 @@
 // the agent as a success; a reply's image is dropped; a stopped turn still
 // forwards the call, or a lost daemon is not answered with the tool's lost text;
 // Codex claims a dynamic tool that is not listed; the daemon answers a name that
-// is not listed, or a page tool without a Run.
+// is not listed, a page tool without a Run, or a gated tool its runner declared
+// before its switch was turned off.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Effect } from "effect";
@@ -308,6 +309,7 @@ describe("a tool in the conduit tool list", () => {
 describe("the daemon's answer to a conduit tool call", () => {
 	const pageCalls: unknown[] = [];
 	const pageTools = {
+		enabled: Effect.succeed(true),
 		call: (sessionId: string, call: ConduitToolCall) => {
 			pageCalls.push([sessionId, call]);
 			return Effect.succeed(replied);
@@ -335,10 +337,18 @@ describe("the daemon's answer to a conduit tool call", () => {
 			ok: false,
 			error: "Pages can only be previewed during a Run the user started.",
 		});
-		expect(await answer({ ...call, runId: "run-1" }, {})).toEqual({
+		const off = {
 			ok: false,
-			error: "Page tools are turned off in conduit's Daemon Settings.",
-		});
+			error:
+				"Page tools are turned off in conduit's Daemon Settings, so the page was not previewed.",
+		};
+		expect(
+			await answer(
+				{ ...call, runId: "run-1" },
+				{ pageTools: { ...pageTools, enabled: Effect.succeed(false) } },
+			),
+		).toEqual(off);
+		expect(await answer({ ...call, runId: "run-1" }, {})).toEqual(off);
 		expect(pageCalls).toHaveLength(1);
 	});
 });

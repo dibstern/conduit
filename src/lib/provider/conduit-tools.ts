@@ -49,7 +49,8 @@ export type ThreadReadResult =
 
 /** What the daemon answers conduit tool calls with; a tool whose service is absent says so. */
 export interface ConduitToolServices {
-	readonly pageTools?: Pick<PageToolCalls, "call"> | undefined;
+	/** Also the live read of the pageTools switch. */
+	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call"> | undefined;
 	readonly readThread?:
 		| ((
 				sessionId: string,
@@ -73,8 +74,12 @@ export interface ConduitTool {
 		readonly required: readonly string[];
 		readonly additionalProperties: false;
 	};
-	/** The Daemon Settings switch a runner reads at its start; an ungated tool is always declared. */
-	readonly setting?: "pageTools";
+	/**
+	 * The Daemon Settings switch that gates it, and the answer while it is off. A
+	 * runner declares under the switch it started with; the daemon reads it again
+	 * for every call. An ungated tool is always on.
+	 */
+	readonly setting?: { readonly name: "pageTools"; readonly off: string };
 	/** Refused while the user drives the browser; enforced by the Browser Tools. */
 	readonly refusedWhileYouDrive: boolean;
 	/** Asks the user before it runs; enforced by the approval ticket. */
@@ -103,30 +108,31 @@ const pageTool = (
 		readonly done: string;
 		readonly prompt?: ConduitTool["prompt"];
 	},
-): ConduitTool => ({
-	name,
-	description: tool.description,
-	inputSchema: tool.inputSchema,
-	setting: "pageTools",
-	refusedWhileYouDrive: false,
-	needsApproval: false,
-	stopped: `The Run was stopped, so the page was not ${tool.done}.`,
-	lost: tool.lost,
-	...(tool.prompt && { prompt: tool.prompt }),
-	answer: ({ pageTools }, sessionId, { runId, ...call }) => {
-		if (!pageTools)
-			return Effect.succeed(
-				failed("Page tools are turned off in conduit's Daemon Settings."),
-			);
-		// A wake turn has no Run to own the page.
-		if (runId === undefined)
-			return Effect.succeed(
-				failed(`Pages can only be ${tool.done} during a Run the user started.`),
-			);
-		return pageTools.call(sessionId, { ...call, runId, toolName: name });
-	},
-	...(tool.refs && { refs: tool.refs }),
-});
+): ConduitTool => {
+	const off = `Page tools are turned off in conduit's Daemon Settings, so the page was not ${tool.done}.`;
+	return {
+		name,
+		description: tool.description,
+		inputSchema: tool.inputSchema,
+		setting: { name: "pageTools", off },
+		refusedWhileYouDrive: false,
+		needsApproval: false,
+		stopped: `The Run was stopped, so the page was not ${tool.done}.`,
+		lost: tool.lost,
+		...(tool.prompt && { prompt: tool.prompt }),
+		answer: ({ pageTools }, sessionId, { runId, ...call }) =>
+			// A wake turn has no Run to own the page.
+			runId === undefined
+				? Effect.succeed(
+						failed(
+							`Pages can only be ${tool.done} during a Run the user started.`,
+						),
+					)
+				: (pageTools?.call(sessionId, { ...call, runId, toolName: name }) ??
+					Effect.succeed(failed(off))),
+		...(tool.refs && { refs: tool.refs }),
+	};
+};
 
 export const THREAD_READ_TOOL_NAME = "conduit_thread_read";
 
@@ -244,7 +250,8 @@ export const declaredConduitTools = (settings: {
 	readonly pageTools?: boolean | undefined;
 }): readonly ConduitTool[] =>
 	CONDUIT_TOOLS.filter(
-		(tool) => tool.setting === undefined || settings[tool.setting] === true,
+		(tool) =>
+			tool.setting === undefined || settings[tool.setting.name] === true,
 	);
 
 /** The listed tool by its canonical name. */
@@ -253,17 +260,30 @@ export const conduitTool = (
 	name: unknown,
 ): ConduitTool | undefined => tools.find((tool) => tool.name === name);
 
-/** The daemon's answer to any listed tool's call; an unlisted name is refused. */
+/**
+ * The daemon's answer to any listed tool's call; an unlisted name is refused, and
+ * so is a gated tool while its switch is off, whatever its runner declared.
+ */
 export const answerConduitTool = (
 	services: ConduitToolServices,
 	sessionId: string,
 	call: ConduitToolCall,
-): Effect.Effect<PageToolReply> =>
-	conduitTool(CONDUIT_TOOLS, call.toolName)?.answer(
-		services,
-		sessionId,
-		call,
-	) ?? Effect.succeed(failed(`Conduit has no tool named ${call.toolName}.`));
+): Effect.Effect<PageToolReply> => {
+	const tool = conduitTool(CONDUIT_TOOLS, call.toolName);
+	if (!tool)
+		return Effect.succeed(
+			failed(`Conduit has no tool named ${call.toolName}.`),
+		);
+	const { setting } = tool;
+	if (!setting) return tool.answer(services, sessionId, call);
+	return (services[setting.name]?.enabled ?? Effect.succeed(false)).pipe(
+		Effect.flatMap((on) =>
+			on
+				? tool.answer(services, sessionId, call)
+				: Effect.succeed(failed(setting.off)),
+		),
+	);
+};
 
 /**
  * The ids a successful conduit tool's result names, parsed once, at entry, onto
