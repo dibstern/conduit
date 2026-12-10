@@ -33,7 +33,8 @@
 // 14. A Server's default port is misread (http 80, https 443, [::1]).
 // 15. A public host reads the ledger or the listener, or is not Public.
 // 16. The listener is read although a live Server answered, or not read
-//     when none did, so conduit's own listener is not refused.
+//     when none did, so conduit's own listener is not refused; or the owner
+//     is read before the slow listener scan, so a refusal names a stale owner.
 // 17. A Connect lacks the request check, so its plain HTTP goes unread.
 // 18. A request on a connection whose Server stopped, or now answers on
 //     another address, still goes (a reused port behind a keep-alive tunnel).
@@ -334,6 +335,25 @@ describe("sessionPolicy", () => {
 				decision.requests({ "sec-fetch-site": "cross-site", ...initiator }),
 			),
 		).toBe(reason);
+	});
+
+	it("reads the owner after the listener scan (16)", () => {
+		const owners = new Map<number, string>();
+		const { policy } = sessionPolicy("ses_a", {
+			live: () => Effect.succeed(undefined),
+			listenerPid: (port) =>
+				Effect.sync(() => {
+					owners.set(port, "ses_b");
+					return 77;
+				}),
+			owner: (port) => owners.get(port),
+			daemonPort: Effect.succeed(2633),
+			daemonPid: DAEMON_PID,
+		});
+		expect(Effect.runSync(policy({ host: "localhost", port: 3000 }))).toEqual({
+			_tag: "Refuse",
+			reason: "other-session-server",
+		});
 	});
 
 	it("passes a refusal through without a request check", () => {

@@ -172,16 +172,16 @@ export const sessionPolicy = (sessionId: string, reads: SessionReads) => {
 		Effect.gen(function* () {
 			if (!namesLoopback(target.host)) return { _tag: "Public" } as const;
 			const live = yield* reads.live(target.port);
+			// The listener scan is slow, so the owner is read after it.
+			const listenerPid =
+				live === undefined ? yield* reads.listenerPid(target.port) : undefined;
 			const decision = decideConnection(target, {
 				sessionId,
 				daemonPort: yield* reads.daemonPort,
 				daemonPid: reads.daemonPid,
 				owner: reads.owner(target.port),
 				live,
-				listenerPid:
-					live === undefined
-						? yield* reads.listenerPid(target.port)
-						: undefined,
+				listenerPid,
 			});
 			return decision._tag === "Connect"
 				? { ...decision, requests: requests(target.port, decision.address) }
