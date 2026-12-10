@@ -33,6 +33,91 @@ interface ScanState {
 	failureCounts: Map<number, number>;
 }
 
+/** One scan: the state it started from, the state it builds, and what it reports. */
+interface ScanPass {
+	readonly config: PortScannerConfig;
+	readonly before: ScanState;
+	readonly after: ScanState;
+	readonly result: PortScanResult;
+}
+
+/** The configured range minus the static and the current dynamic exclusions. */
+const portsToProbe = (config: PortScannerConfig) =>
+	Effect.gen(function* () {
+		const [start, end] = config.portRange;
+		const excluded = new Set(config.excludedPorts ?? []);
+		if (config.getExcludedPorts != null) {
+			for (const port of yield* config.getExcludedPorts()) excluded.add(port);
+		}
+		return Array.from({ length: end - start + 1 }, (_, i) => start + i).filter(
+			(p) => !excluded.has(p),
+		);
+	});
+
+const probe = (config: PortScannerConfig, port: number) =>
+	config.probeFn(port).pipe(
+		Effect.map((alive) => ({ port, alive })),
+		Effect.catch(() => Effect.succeed({ port, alive: false })),
+	);
+
+const recordAlive = (pass: ScanPass, port: number): Effect.Effect<void> => {
+	pass.result.active.push(port);
+	pass.after.failureCounts.delete(port);
+	if (pass.before.knownPorts.has(port)) return Effect.void;
+	pass.result.discovered.push(port);
+	pass.after.knownPorts.add(port);
+	return pass.config
+		.onDiscovered(port)
+		.pipe(Effect.catch((e) => Effect.logWarning("onDiscovered error", e)));
+};
+
+/** A known port is lost only after `removalThreshold` consecutive failed probes. */
+const recordDead = (pass: ScanPass, port: number): Effect.Effect<void> => {
+	if (!pass.before.knownPorts.has(port)) return Effect.void;
+	const failures = (pass.after.failureCounts.get(port) ?? 0) + 1;
+	if (failures < pass.config.removalThreshold) {
+		pass.after.failureCounts.set(port, failures);
+		return Effect.void;
+	}
+	pass.result.lost.push(port);
+	pass.after.knownPorts.delete(port);
+	pass.after.failureCounts.delete(port);
+	return pass.config
+		.onLost(port)
+		.pipe(Effect.catch((e) => Effect.logWarning("onLost error", e)));
+};
+
+const runScan = (
+	config: PortScannerConfig,
+	state: Ref.Ref<ScanState>,
+): Effect.Effect<PortScanResult> =>
+	Effect.gen(function* () {
+		const results = yield* Effect.forEach(
+			yield* portsToProbe(config),
+			(port) => probe(config, port),
+			{ concurrency: 10 },
+		);
+		const before = yield* Ref.get(state);
+		const pass: ScanPass = {
+			config,
+			before,
+			after: {
+				knownPorts: new Set(before.knownPorts),
+				failureCounts: new Map(before.failureCounts),
+			},
+			result: { discovered: [], lost: [], active: [] },
+		};
+		for (const { port, alive } of results)
+			yield* alive ? recordAlive(pass, port) : recordDead(pass, port);
+		yield* Ref.set(state, pass.after);
+		if (config.onScan != null) {
+			yield* config
+				.onScan(pass.result)
+				.pipe(Effect.catch((e) => Effect.logWarning("onScan error", e)));
+		}
+		return pass.result;
+	});
+
 export const PortScannerLive = (config: PortScannerConfig) =>
 	Layer.effect(
 		PortScannerTag,
@@ -42,83 +127,8 @@ export const PortScannerLive = (config: PortScannerConfig) =>
 				failureCounts: new Map(),
 			});
 
-			const runScan: Effect.Effect<PortScanResult> = Effect.gen(function* () {
-				const [start, end] = config.portRange;
-				const excluded = new Set(config.excludedPorts ?? []);
-				if (config.getExcludedPorts != null) {
-					const dynamicExcluded = yield* config.getExcludedPorts();
-					for (const port of dynamicExcluded) excluded.add(port);
-				}
-				const ports = Array.from(
-					{ length: end - start + 1 },
-					(_, i) => start + i,
-				).filter((p) => !excluded.has(p));
-
-				const results = yield* Effect.forEach(
-					ports,
-					(port) =>
-						config.probeFn(port).pipe(
-							Effect.map((alive) => ({ port, alive })),
-							Effect.catch(() => Effect.succeed({ port, alive: false })),
-						),
-					{ concurrency: 10 },
-				);
-
-				const current = yield* Ref.get(state);
-				const newKnown = new Set(current.knownPorts);
-				const newFailures = new Map(current.failureCounts);
-				const discovered: number[] = [];
-				const lost: number[] = [];
-				const active: number[] = [];
-
-				for (const { port, alive } of results) {
-					if (alive) {
-						active.push(port);
-						newFailures.delete(port);
-						if (!current.knownPorts.has(port)) {
-							discovered.push(port);
-							newKnown.add(port);
-							yield* config
-								.onDiscovered(port)
-								.pipe(
-									Effect.catch((e) =>
-										Effect.logWarning("onDiscovered error", e),
-									),
-								);
-						}
-					} else if (current.knownPorts.has(port)) {
-						const failures = (newFailures.get(port) ?? 0) + 1;
-						if (failures >= config.removalThreshold) {
-							lost.push(port);
-							newKnown.delete(port);
-							newFailures.delete(port);
-							yield* config
-								.onLost(port)
-								.pipe(
-									Effect.catch((e) => Effect.logWarning("onLost error", e)),
-								);
-						} else {
-							newFailures.set(port, failures);
-						}
-					}
-				}
-
-				yield* Ref.set(state, {
-					knownPorts: newKnown,
-					failureCounts: newFailures,
-				});
-
-				const result: PortScanResult = { discovered, lost, active };
-				if (config.onScan != null) {
-					yield* config
-						.onScan(result)
-						.pipe(Effect.catch((e) => Effect.logWarning("onScan error", e)));
-				}
-				return result;
-			});
-
 			// Background fiber — retries on unexpected errors
-			yield* runScan.pipe(
+			yield* runScan(config, state).pipe(
 				Effect.repeat(Schedule.spaced(config.scanInterval)),
 				Effect.retry(
 					Schedule.max([Schedule.exponential("5 seconds"), Schedule.recurs(3)]),
@@ -132,7 +142,7 @@ export const PortScannerLive = (config: PortScannerConfig) =>
 			return {
 				getKnownPorts: () =>
 					Ref.get(state).pipe(Effect.map((s) => new Set(s.knownPorts))),
-				scanNow: () => runScan,
+				scanNow: () => runScan(config, state),
 			};
 		}),
 	);

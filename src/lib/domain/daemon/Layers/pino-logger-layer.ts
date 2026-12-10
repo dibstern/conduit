@@ -4,9 +4,62 @@
 // so entity IDs (sessionId, cmd, component, etc.) appear in structured output.
 // Effect log spans are forwarded as a "span" binding.
 
-import { type Layer, Logger, References } from "effect";
+import { type Layer, Logger, type LogLevel, References } from "effect";
 import type { Logger as PinoLogger } from "pino";
 import * as Failure from "../../../effect/failure-classification.js";
+
+const formatPart = (part: unknown): string => {
+	if (typeof part === "string") return part;
+	if (part instanceof Error) return part.message;
+	try {
+		return JSON.stringify(part);
+	} catch {
+		return String(part);
+	}
+};
+
+const PINO_METHOD: Record<
+	LogLevel.LogLevel,
+	"debug" | "info" | "warn" | "error"
+> = {
+	All: "info",
+	Fatal: "error",
+	Error: "error",
+	Warn: "warn",
+	Info: "info",
+	Debug: "debug",
+	Trace: "debug",
+	None: "info",
+};
+
+/** Annotations plus the most recent span label, as Pino child bindings. */
+const bindingsOf = (
+	fiber: Logger.Options<unknown>["fiber"],
+): Record<string, unknown> => {
+	const bindings: Record<string, unknown> = {
+		...fiber.getRef(References.CurrentLogAnnotations),
+	};
+	const spans = fiber.getRef(References.CurrentLogSpans);
+	const lastSpan = spans[spans.length - 1];
+	if (lastSpan !== undefined) bindings["span"] = lastSpan[0];
+	return bindings;
+};
+
+function logToPino(
+	pino: PinoLogger,
+	{ logLevel, message, fiber, cause }: Logger.Options<unknown>,
+): void {
+	// message is an array of parts — join them into a single string
+	const text = Array.isArray(message)
+		? message.map(formatPart).join(" ")
+		: formatPart(message);
+	const bindings = bindingsOf(fiber);
+	const target = Object.keys(bindings).length > 0 ? pino.child(bindings) : pino;
+	const method = PINO_METHOD[logLevel];
+	if (method === "error" && !Failure.isEmpty(cause))
+		target.error({ err: Failure.renderCause(cause) }, text);
+	else target[method](text);
+}
 
 /**
  * Create a Layer that replaces Effect's default logger with one that routes
@@ -20,64 +73,12 @@ import * as Failure from "../../../effect/failure-classification.js";
  * Annotations from Effect.annotateLogs are forwarded as Pino child bindings.
  * The most recent span label (from Effect.withLogSpan) is included as "span".
  */
-const formatPart = (part: unknown): string => {
-	if (typeof part === "string") return part;
-	if (part instanceof Error) return part.message;
-	try {
-		return JSON.stringify(part);
-	} catch {
-		return String(part);
-	}
-};
-
 export const makePinoLoggerLive = (
 	getPino: () => PinoLogger,
 ): Layer.Layer<never> =>
 	Logger.layer([
 		Logger.tracerLogger,
-		Logger.make(({ logLevel, message, fiber, cause }) => {
-			// message is an array of parts — join them into a single string
-			const text = Array.isArray(message)
-				? message.map(formatPart).join(" ")
-				: formatPart(message);
-
-			const bindings: Record<string, unknown> = {
-				...fiber.getRef(References.CurrentLogAnnotations),
-			};
-
-			// Add the most recent span label if present
-			const spans = fiber.getRef(References.CurrentLogSpans);
-			const lastSpan = spans[spans.length - 1];
-			if (lastSpan !== undefined) bindings["span"] = lastSpan[0];
-
-			// Create child logger with bindings, or use root if no bindings
-			const hasBindings = Object.keys(bindings).length > 0;
-			const pino = getPino();
-			const target = hasBindings ? pino.child(bindings) : pino;
-
-			switch (logLevel) {
-				case "Debug":
-				case "Trace":
-					target.debug(text);
-					break;
-				case "Info":
-					target.info(text);
-					break;
-				case "Warn":
-					target.warn(text);
-					break;
-				case "Error":
-				case "Fatal":
-					if (!Failure.isEmpty(cause)) {
-						target.error({ err: Failure.renderCause(cause) }, text);
-					} else {
-						target.error(text);
-					}
-					break;
-				default:
-					target.info(text);
-			}
-		}),
+		Logger.make((options) => logToPino(getPino(), options)),
 	]);
 
 // Uses the existing Pino logger infrastructure with an "effect" tag.

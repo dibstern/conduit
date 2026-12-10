@@ -83,6 +83,37 @@ describe("PinoLoggerLive", () => {
 		}),
 	);
 
+	it.effect("routes Effect.logTrace to pino.debug", () =>
+		Effect.gen(function* () {
+			const mock = mockPino();
+			yield* Effect.logTrace("trace msg").pipe(
+				Effect.provideService(References.MinimumLogLevel, "Trace"),
+				Effect.provide(layer(mock), { local: true }),
+			);
+			expect(mock.root.debug).toHaveBeenCalledWith("trace msg");
+		}),
+	);
+
+	it.effect("routes Effect.logFatal to pino.error", () =>
+		Effect.gen(function* () {
+			const mock = mockPino();
+			yield* Effect.logFatal("fatal msg").pipe(
+				Effect.provide(layer(mock), { local: true }),
+			);
+			expect(mock.root.error).toHaveBeenCalledWith("fatal msg");
+		}),
+	);
+
+	it.effect("logs a cause on a warning without the err binding", () =>
+		Effect.gen(function* () {
+			const mock = mockPino();
+			yield* Effect.logWarning("warned", Cause.fail(new Error("ignored"))).pipe(
+				Effect.provide(layer(mock), { local: true }),
+			);
+			expect(mock.root.warn).toHaveBeenCalledWith("warned");
+		}),
+	);
+
 	it.effect("forwards annotations as pino child bindings", () =>
 		Effect.gen(function* () {
 			const mock = mockPino();

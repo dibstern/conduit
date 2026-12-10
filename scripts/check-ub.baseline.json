@@ -144,9 +144,6 @@
 		"src/lib/domain/daemon/Layers/opencode-instances-layer.ts": {
 			"lib.domain.daemon.Layers.opencode-instances-layer.makeOpenCodeInstancesLive": 222
 		},
-		"src/lib/domain/daemon/Layers/opencode-instances-reconcile.ts": {
-			"lib.domain.daemon.Layers.opencode-instances-reconcile.createOpenCodeReconciler": 70
-		},
 		"src/lib/domain/daemon/Layers/page-browser-install-layer.ts": {
 			"lib.domain.daemon.Layers.page-browser-install-layer.clearLeftovers": 7,
 			"lib.domain.daemon.Layers.page-browser-install-layer.errorCode": 3,
@@ -161,20 +158,8 @@
 			"lib.domain.daemon.Layers.page-browser-layer.serve": 6,
 			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
 		},
-		"src/lib/domain/daemon/Layers/permission-timeout-layer.ts": {
-			"lib.domain.daemon.Layers.permission-timeout-layer.check": 3
-		},
-		"src/lib/domain/daemon/Layers/pino-logger-layer.ts": {
-			"lib.domain.daemon.Layers.pino-logger-layer.makePinoLoggerLive": 12
-		},
-		"src/lib/domain/daemon/Layers/port-scanner-layer.ts": {
-			"lib.domain.daemon.Layers.port-scanner-layer.PortScannerLive": 11
-		},
 		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
 			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 52
-		},
-		"src/lib/domain/daemon/Layers/project-context-layer.ts": {
-			"lib.domain.daemon.Layers.project-context-layer.forProject": 6
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 30

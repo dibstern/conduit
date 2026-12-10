@@ -29,10 +29,54 @@ export type EmitToDirectory = (
 	payload: OpenCodePayload,
 ) => void;
 
+interface ReconcilerOptions {
+	readonly emit: EmitToDirectory;
+	readonly log: Logger;
+	readonly pollIntervalMs?: number;
+	readonly onChange?: () => void;
+}
+
 const STATUS_POLL_INTERVAL_MS = 3_000;
+
+const defaultPollIntervalMs = () =>
+	process.env["NODE_ENV"] === "test"
+		? Number(
+				process.env["CONDUIT_TEST_OPENCODE_STATUS_POLL_INTERVAL_MS"] ??
+					STATUS_POLL_INTERVAL_MS,
+			)
+		: STATUS_POLL_INTERVAL_MS;
 
 const isBusy = (status: SessionStatus) =>
 	status.type === "busy" || status.type === "retry";
+
+const isSessionStatus = (status: unknown): status is SessionStatus =>
+	typeof status === "object" &&
+	status !== null &&
+	"type" in status &&
+	(status.type === "busy" || status.type === "idle" || status.type === "retry");
+
+const PROMPT_ACTIONS = new Set(["asked", "replied", "rejected"]);
+
+/** The pending-prompt key a prompt's ask, reply or rejection names; undefined for any other event. */
+const promptChange = (event: OpenCodePayload) => {
+	const [kind, action = ""] = event.type.split(".");
+	if (kind !== "permission" && kind !== "question") return undefined;
+	if (!PROMPT_ACTIONS.has(action)) return undefined;
+	const id = event.properties?.[action === "asked" ? "id" : "requestID"];
+	if (typeof id !== "string") return undefined;
+	return { key: `${kind}:${id}`, asked: action === "asked" };
+};
+
+/** The session a user message names; undefined for any other message. */
+const userInputSession = (info: unknown) =>
+	typeof info === "object" &&
+	info !== null &&
+	"role" in info &&
+	info.role === "user" &&
+	"sessionID" in info &&
+	typeof info.sessionID === "string"
+		? info.sessionID
+		: undefined;
 
 let sequence = 0;
 const payload = (
@@ -52,253 +96,277 @@ const statusPayload = (sessionID: string, status: SessionStatus) =>
  * events, polls `/session/status` while any are busy, and lists pending prompts
  * on demand. `onChange` fires when `active()` flips.
  */
-export const createOpenCodeReconciler = (options: {
-	readonly emit: EmitToDirectory;
-	readonly log: Logger;
-	readonly pollIntervalMs?: number;
-	readonly onChange?: () => void;
-}) => {
-	const busy = new Map<string, Map<string, SessionStatus>>();
+class OpenCodeReconciler {
+	private readonly busy = new Map<string, Map<string, SessionStatus>>();
 	// Pending prompt keys ("permission:<id>", "question:<id>") per directory.
-	const pending = new Map<string, Set<string>>();
+	private readonly pending = new Map<string, Set<string>>();
 	// A removed and re-added directory must not accept its previous reads.
-	const generations = new Map<string, symbol>();
+	private readonly generations = new Map<string, symbol>();
 	// Order of each session's latest status or input intake. A status read answers
 	// with the state when it was sent, so it must not overwrite a session whose
 	// status streamed in after that.
-	let statusOrder = 0;
-	const statusChanged = new Map<string, Map<string, number>>();
-	const changedSince = (directory: string, sessionID: string, sent: number) =>
-		(statusChanged.get(directory)?.get(sessionID) ?? 0) > sent;
-	let client: OpenCodeReconcileClient | undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	let wasActive = false;
+	private statusOrder = 0;
+	private readonly statusChanged = new Map<string, Map<string, number>>();
+	private client: OpenCodeReconcileClient | undefined;
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private wasActive = false;
 
-	const active = () => busy.size > 0 || pending.size > 0;
-	const settle = () => {
-		if (active() === wasActive) return;
-		wasActive = !wasActive;
-		options.onChange?.();
-	};
+	constructor(private readonly options: ReconcilerOptions) {}
 
-	const setPending = (directory: string, keys: Iterable<string>) => {
+	/** Busy or retrying sessions, or pending prompts, in any directory. */
+	active(): boolean {
+		return this.busy.size > 0 || this.pending.size > 0;
+	}
+
+	/** Feed every routed stream payload so polling follows streamed status. */
+	observe(directory: string, event: OpenCodePayload): void {
+		this.generations.set(
+			directory,
+			this.generations.get(directory) ?? Symbol(),
+		);
+		const prompt = promptChange(event);
+		if (prompt) this.observePrompt(directory, prompt);
+		else if (event.type === "message.updated") {
+			const sessionID = userInputSession(event.properties?.["info"]);
+			if (sessionID !== undefined) this.noteStatusChange(directory, sessionID);
+		} else if (event.type === "session.status")
+			this.observeStatus(directory, event.properties);
+	}
+
+	/**
+	 * List busy sessions and pending prompts once per directory. `emit`
+	 * defaults to every subscriber of the directory; a late subscriber passes
+	 * its own so others never see the replay. Resolves false when any
+	 * directory could not be read.
+	 */
+	async reconcile(
+		next: OpenCodeReconcileClient,
+		directories: Iterable<string>,
+		emit: EmitToDirectory = this.options.emit,
+	): Promise<boolean> {
+		this.client = next;
+		const read = await Promise.all(
+			[...new Set(directories)].map((directory) =>
+				this.reconcileDirectory(next, directory, emit),
+			),
+		);
+		this.schedule();
+		return read.every(Boolean);
+	}
+
+	/** Release all demand when a directory loses its last subscriber. */
+	forget(directory: string): void {
+		this.generations.delete(directory);
+		this.statusChanged.delete(directory);
+		this.busy.delete(directory);
+		this.pending.delete(directory);
+		if (this.busy.size === 0 && this.timer) {
+			clearTimeout(this.timer);
+			this.timer = undefined;
+		}
+		this.settle();
+	}
+
+	reset(): void {
+		if (this.timer) clearTimeout(this.timer);
+		this.timer = undefined;
+		this.client = undefined;
+		this.busy.clear();
+		this.pending.clear();
+		this.generations.clear();
+		this.statusChanged.clear();
+		this.wasActive = false;
+	}
+
+	private settle(): void {
+		if (this.active() === this.wasActive) return;
+		this.wasActive = !this.wasActive;
+		this.options.onChange?.();
+	}
+
+	private changedSince(directory: string, sessionID: string, sent: number) {
+		return (this.statusChanged.get(directory)?.get(sessionID) ?? 0) > sent;
+	}
+
+	private noteStatusChange(directory: string, sessionID: string): void {
+		const changed =
+			this.statusChanged.get(directory) ?? new Map<string, number>();
+		this.statusChanged.set(
+			directory,
+			changed.set(sessionID, ++this.statusOrder),
+		);
+	}
+
+	private observePrompt(
+		directory: string,
+		prompt: { readonly key: string; readonly asked: boolean },
+	): void {
+		const keys = new Set(this.pending.get(directory));
+		if (prompt.asked) keys.add(prompt.key);
+		else keys.delete(prompt.key);
+		this.setPending(directory, keys);
+		this.settle();
+	}
+
+	private observeStatus(
+		directory: string,
+		properties: OpenCodePayload["properties"],
+	): void {
+		const sessionID = properties?.["sessionID"];
+		const status = properties?.["status"];
+		if (typeof sessionID !== "string" || !isSessionStatus(status)) return;
+		this.noteStatusChange(directory, sessionID);
+		this.track(directory, sessionID, status);
+		this.settle();
+		this.schedule();
+	}
+
+	private setPending(directory: string, keys: Iterable<string>): void {
 		const next = new Set(keys);
-		if (next.size > 0) pending.set(directory, next);
-		else pending.delete(directory);
-	};
+		if (next.size > 0) this.pending.set(directory, next);
+		else this.pending.delete(directory);
+	}
 
-	const track = (
+	private track(
 		directory: string,
 		sessionID: string,
 		status: SessionStatus,
-	) => {
-		const sessions = busy.get(directory) ?? new Map<string, SessionStatus>();
+	): void {
+		const sessions =
+			this.busy.get(directory) ?? new Map<string, SessionStatus>();
 		if (isBusy(status)) sessions.set(sessionID, status);
 		else sessions.delete(sessionID);
-		if (sessions.size > 0) busy.set(directory, sessions);
-		else busy.delete(directory);
-	};
+		if (sessions.size > 0) this.busy.set(directory, sessions);
+		else this.busy.delete(directory);
+	}
 
 	/**
 	 * Settle tracked sessions that are no longer busy for every subscriber of
 	 * the directory. Busy sessions go to `snapshot` when given (a reconcile),
 	 * otherwise only changed ones are emitted (a poll).
 	 */
-	const correct = (
+	private correct(
 		directory: string,
 		statuses: Record<string, SessionStatus>,
 		sent: number,
 		snapshot?: EmitToDirectory,
-	) => {
-		const tracked = new Map(busy.get(directory));
+	): void {
+		const tracked = new Map(this.busy.get(directory));
+		this.settleMissedIdle(directory, tracked, statuses, sent);
+		this.adoptBusy(directory, tracked, statuses, sent, snapshot);
+		this.settle();
+	}
+
+	private settleMissedIdle(
+		directory: string,
+		tracked: ReadonlyMap<string, SessionStatus>,
+		statuses: Record<string, SessionStatus>,
+		sent: number,
+	): void {
 		for (const sessionID of tracked.keys()) {
 			// OpenCode omits idle sessions from the status map.
 			const status = statuses[sessionID] ?? { type: "idle" };
-			if (isBusy(status) || changedSince(directory, sessionID, sent)) continue;
-			track(directory, sessionID, status);
-			options.emit(directory, statusPayload(sessionID, status));
+			if (isBusy(status) || this.changedSince(directory, sessionID, sent))
+				continue;
+			this.track(directory, sessionID, status);
+			this.options.emit(directory, statusPayload(sessionID, status));
 		}
+	}
+
+	private adoptBusy(
+		directory: string,
+		tracked: ReadonlyMap<string, SessionStatus>,
+		statuses: Record<string, SessionStatus>,
+		sent: number,
+		snapshot: EmitToDirectory | undefined,
+	): void {
 		for (const [sessionID, status] of Object.entries(statuses)) {
-			if (!isBusy(status) || changedSince(directory, sessionID, sent)) continue;
+			if (!isBusy(status) || this.changedSince(directory, sessionID, sent))
+				continue;
 			const changed = tracked.get(sessionID)?.type !== status.type;
-			track(directory, sessionID, status);
+			this.track(directory, sessionID, status);
 			if (snapshot) snapshot(directory, statusPayload(sessionID, status));
 			else if (changed)
-				options.emit(directory, statusPayload(sessionID, status));
+				this.options.emit(directory, statusPayload(sessionID, status));
 		}
-		settle();
-	};
+	}
 
-	const schedule = () => {
-		if (timer || !client || busy.size === 0) return;
-		timer = setTimeout(
-			() => {
-				timer = undefined;
-				const current = client;
-				if (!current) return;
-				const sent = statusOrder;
-				void Promise.all(
-					[...busy.keys()].map((directory) => {
-						const generation = generations.get(directory);
-						return current.session.statuses(directory).then(
-							(statuses) => {
-								if (
-									client === current &&
-									generations.get(directory) === generation
-								)
-									correct(directory, statuses, sent);
-							},
-							(error: unknown) =>
-								options.log.debug("OpenCode status poll failed", {
-									directory,
-									error,
-								}),
-						);
-					}),
-				).finally(schedule);
-			},
-			options.pollIntervalMs ??
-				(process.env["NODE_ENV"] === "test"
-					? Number(
-							process.env["CONDUIT_TEST_OPENCODE_STATUS_POLL_INTERVAL_MS"] ??
-								STATUS_POLL_INTERVAL_MS,
-						)
-					: STATUS_POLL_INTERVAL_MS),
+	private schedule(): void {
+		if (this.timer || !this.client || this.busy.size === 0) return;
+		this.timer = setTimeout(
+			() => this.poll(),
+			this.options.pollIntervalMs ?? defaultPollIntervalMs(),
 		);
-		timer.unref?.();
-	};
+		this.timer.unref?.();
+	}
 
-	return {
-		/** Busy or retrying sessions, or pending prompts, in any directory. */
-		active,
+	private poll(): void {
+		this.timer = undefined;
+		const current = this.client;
+		if (!current) return;
+		const sent = this.statusOrder;
+		void Promise.all(
+			[...this.busy.keys()].map((directory) =>
+				this.pollDirectory(current, directory, sent),
+			),
+		).finally(() => this.schedule());
+	}
 
-		/** Feed every routed stream payload so polling follows streamed status. */
-		observe(directory: string, event: OpenCodePayload) {
-			generations.set(directory, generations.get(directory) ?? Symbol());
-			const [kind, action] = event.type.split(".");
-			const id =
-				action === "asked"
-					? event.properties?.["id"]
-					: event.properties?.["requestID"];
-			if (
-				(kind === "permission" || kind === "question") &&
-				(action === "asked" || action === "replied" || action === "rejected") &&
-				typeof id === "string"
-			) {
-				const keys = new Set(pending.get(directory));
-				if (action === "asked") keys.add(`${kind}:${id}`);
-				else keys.delete(`${kind}:${id}`);
-				setPending(directory, keys);
-				settle();
-				return;
-			}
-			if (event.type === "message.updated") {
-				const info = event.properties?.["info"];
+	private pollDirectory(
+		current: OpenCodeReconcileClient,
+		directory: string,
+		sent: number,
+	): Promise<void> {
+		const generation = this.generations.get(directory);
+		return current.session.statuses(directory).then(
+			(statuses) => {
 				if (
-					typeof info === "object" &&
-					info !== null &&
-					"role" in info &&
-					info.role === "user" &&
-					"sessionID" in info &&
-					typeof info.sessionID === "string"
-				) {
-					const changed =
-						statusChanged.get(directory) ?? new Map<string, number>();
-					statusChanged.set(
-						directory,
-						changed.set(info.sessionID, ++statusOrder),
-					);
-				}
-				return;
-			}
-			if (event.type !== "session.status") return;
-			const sessionID = event.properties?.["sessionID"];
-			const status = event.properties?.["status"];
-			if (
-				typeof sessionID !== "string" ||
-				typeof status !== "object" ||
-				status === null ||
-				!("type" in status) ||
-				(status.type !== "busy" &&
-					status.type !== "idle" &&
-					status.type !== "retry")
-			)
-				return;
-			const changed = statusChanged.get(directory) ?? new Map<string, number>();
-			statusChanged.set(directory, changed.set(sessionID, ++statusOrder));
-			track(directory, sessionID, status as SessionStatus);
-			settle();
-			schedule();
-		},
-
-		/**
-		 * List busy sessions and pending prompts once per directory. `emit`
-		 * defaults to every subscriber of the directory; a late subscriber passes
-		 * its own so others never see the replay. Resolves false when any
-		 * directory could not be read.
-		 */
-		async reconcile(
-			next: OpenCodeReconcileClient,
-			directories: Iterable<string>,
-			emit: EmitToDirectory = options.emit,
-		) {
-			client = next;
-			const read = await Promise.all(
-				[...new Set(directories)].map(async (directory) => {
-					const generation = generations.get(directory) ?? Symbol();
-					generations.set(directory, generation);
-					const sent = statusOrder;
-					const lists = await Promise.all([
-						next.session.statuses(directory),
-						next.permission.list(directory),
-						next.question.list(directory),
-					]).catch((error: unknown) => {
-						options.log.warn("OpenCode reconcile failed", { directory, error });
-						return undefined;
-					});
-					if (client !== next || generations.get(directory) !== generation)
-						return true;
-					if (!lists) return false;
-					const [statuses, permissions, questions] = lists;
-					correct(directory, statuses, sent, emit);
-					setPending(directory, [
-						...permissions.map(({ id }) => `permission:${id}`),
-						...questions.map(({ id }) => `question:${id}`),
-					]);
-					settle();
-					for (const item of permissions)
-						emit(directory, payload("permission.asked", item));
-					for (const item of questions)
-						emit(directory, payload("question.asked", item));
-					return true;
+					this.client === current &&
+					this.generations.get(directory) === generation
+				)
+					this.correct(directory, statuses, sent);
+			},
+			(error: unknown) =>
+				this.options.log.debug("OpenCode status poll failed", {
+					directory,
+					error,
 				}),
-			);
-			schedule();
-			return read.every(Boolean);
-		},
+		);
+	}
 
-		/** Release all demand when a directory loses its last subscriber. */
-		forget(directory: string) {
-			generations.delete(directory);
-			statusChanged.delete(directory);
-			busy.delete(directory);
-			pending.delete(directory);
-			if (busy.size === 0 && timer) {
-				clearTimeout(timer);
-				timer = undefined;
-			}
-			settle();
-		},
+	private async reconcileDirectory(
+		next: OpenCodeReconcileClient,
+		directory: string,
+		emit: EmitToDirectory,
+	): Promise<boolean> {
+		const generation = this.generations.get(directory) ?? Symbol();
+		this.generations.set(directory, generation);
+		const sent = this.statusOrder;
+		const lists = await Promise.all([
+			next.session.statuses(directory),
+			next.permission.list(directory),
+			next.question.list(directory),
+		]).catch((error: unknown) => {
+			this.options.log.warn("OpenCode reconcile failed", { directory, error });
+			return undefined;
+		});
+		if (this.client !== next || this.generations.get(directory) !== generation)
+			return true;
+		if (!lists) return false;
+		const [statuses, permissions, questions] = lists;
+		this.correct(directory, statuses, sent, emit);
+		this.setPending(directory, [
+			...permissions.map(({ id }) => `permission:${id}`),
+			...questions.map(({ id }) => `question:${id}`),
+		]);
+		this.settle();
+		for (const item of permissions)
+			emit(directory, payload("permission.asked", item));
+		for (const item of questions)
+			emit(directory, payload("question.asked", item));
+		return true;
+	}
+}
 
-		reset() {
-			if (timer) clearTimeout(timer);
-			timer = undefined;
-			client = undefined;
-			busy.clear();
-			pending.clear();
-			generations.clear();
-			statusChanged.clear();
-			wasActive = false;
-		},
-	};
-};
+export const createOpenCodeReconciler = (options: ReconcilerOptions) =>
+	new OpenCodeReconciler(options);
