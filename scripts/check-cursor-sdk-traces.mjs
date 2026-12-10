@@ -3,7 +3,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const SUPPORTED_TRACE_VERSIONS = ["1.0.37", "1.0.40", "1.3.1"];
+const SUPPORTED_TRACE_VERSIONS = ["1.0.37", "1.0.40", "1.3.1", "1.5.5"];
 
 const directory = "test/fixtures/cursor-sdk-traces";
 const files = readdirSync(directory)

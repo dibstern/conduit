@@ -28,6 +28,7 @@ export const SUPPORTED_TRACE_VERSIONS: readonly string[] = [
 	"1.0.37",
 	"1.0.40",
 	"1.3.1",
+	"1.5.5",
 ];
 
 interface TraceRow {
@@ -44,6 +45,45 @@ interface TraceAgentState {
 
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Browser Tabs mint fresh tab and visit ids per run, so replay follows the live ones. */
+const BROWSER_ID =
+	/\b(?:tab|visit)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/g;
+
+/** The custom tool result recorded for this call. */
+function recordedResult(turn: readonly TraceRow[], callId: unknown): unknown {
+	return turn.find(
+		(row) =>
+			row.kind === "custom.result" &&
+			object(row.data) &&
+			object(row.data["context"]) &&
+			row.data["context"]["toolCallId"] === callId,
+	)?.data;
+}
+
+/** Pairs the ids in a custom tool's recorded result with those its live callback returned. */
+function learnBrowserIds(
+	ids: Map<string, string>,
+	recorded: unknown,
+	live: unknown,
+): void {
+	const liveIds = `${JSON.stringify(live)}`.match(BROWSER_ID) ?? [];
+	for (const [index, id] of (
+		`${JSON.stringify(recorded)}`.match(BROWSER_ID) ?? []
+	).entries())
+		ids.set(id, liveIds[index] ?? id);
+}
+
+function withLiveBrowserIds(
+	ids: ReadonlyMap<string, string>,
+	row: TraceRow,
+): TraceRow {
+	return ids.size === 0
+		? row
+		: (JSON.parse(
+				JSON.stringify(row).replace(BROWSER_ID, (id) => ids.get(id) ?? id),
+			) as TraceRow);
 }
 
 function runStatus(value: unknown): value is CursorPersistedRun["status"] {
@@ -521,8 +561,10 @@ export function createTraceCursorSdkPort(
 					id: runId,
 					stream: (async function* () {
 						let held = false;
+						const browserIds = new Map<string, string>();
 						try {
-							for (const row of turn) {
+							for (const recorded of turn) {
+								const row = withLiveBrowserIds(browserIds, recorded);
 								if (
 									row.kind === "steer.call" &&
 									handle["steer"] === "function"
@@ -578,7 +620,12 @@ export function createTraceCursorSdkPort(
 											});
 											// Captured cancel becomes terminal independently of a host callback.
 											if (needsCancel) void callback.catch(() => {});
-											else await callback;
+											else
+												learnBrowserIds(
+													browserIds,
+													recordedResult(turn, callId),
+													await callback,
+												);
 										}
 									}
 								}
