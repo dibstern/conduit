@@ -27,9 +27,11 @@
 
 	// A thumbnail viewer scales the frame and never reports a size, so the tab keeps its own.
 	let viewer = $state<BrowserViewer>();
+	// A scalar, so the live turn rebuilding its entry keeps the socket.
+	const tabId = $derived(visit.tabId);
 	$effect(() => {
 		if (!expanded || !current) return;
-		const attached = new BrowserViewer(visit.tabId, "thumbnail");
+		const attached = new BrowserViewer(tabId, "thumbnail");
 		viewer = attached;
 		return () => {
 			attached.close();

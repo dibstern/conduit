@@ -110,6 +110,38 @@ export function turnPhase(
 		: "settled";
 }
 
+/**
+ * Adds one activity part to a turn log, folding Browser Tool steps into one entry
+ * per Page Visit. The visit comes from the completed event's refs, never its result text.
+ */
+function logPart(
+	entries: TurnLogEntry[],
+	visits: Map<PageVisitId, BrowserVisitEntry>,
+	part: ActivityPart,
+	index: number,
+): void {
+	const refs = part.type === "tool" ? toolRefs(part) : undefined;
+	if (part.type !== "tool" || refs?._tag !== "browserTab") {
+		entries.push({ kind: "step", uuid: part.uuid, index, part });
+		return;
+	}
+	const visit = visits.get(refs.visitId);
+	if (visit) {
+		visit.steps.push({ index, tool: part });
+		return;
+	}
+	const entry: BrowserVisitEntry = {
+		kind: "visit",
+		uuid: part.uuid,
+		index,
+		tabId: refs.tabId,
+		visitId: refs.visitId,
+		steps: [{ index, tool: part }],
+	};
+	visits.set(refs.visitId, entry);
+	entries.push(entry);
+}
+
 /** Earlier replies become steps once more work follows; only the last reply
  * stays outside the panel. Segment boundaries still own phase and timing. */
 export function turnLog(
@@ -159,27 +191,7 @@ export function turnLog(
 	const visits = new Map<PageVisitId, BrowserVisitEntry>();
 	for (const [index, part] of activity.entries()) {
 		addResumes(part.uuid, index);
-		// The visit comes from the completed event's refs, never its result text.
-		const refs = part.type === "tool" ? toolRefs(part) : undefined;
-		if (part.type !== "tool" || refs?._tag !== "browserTab") {
-			entries.push({ kind: "step", uuid: part.uuid, index, part });
-			continue;
-		}
-		const visit = visits.get(refs.visitId);
-		if (visit) {
-			visit.steps.push({ index, tool: part });
-			continue;
-		}
-		const entry: BrowserVisitEntry = {
-			kind: "visit",
-			uuid: part.uuid,
-			index,
-			tabId: refs.tabId,
-			visitId: refs.visitId,
-			steps: [{ index, tool: part }],
-		};
-		visits.set(refs.visitId, entry);
-		entries.push(entry);
+		logPart(entries, visits, part, index);
 	}
 	// A wake may produce only a reply, with no new activity step to carry its
 	// divider. It still belongs to this turn's log, before that trailing reply.

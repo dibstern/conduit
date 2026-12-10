@@ -21,13 +21,15 @@
 	const rowMode = $derived(phase === "settled" ? "all" : choice ?? "ticker");
 	const steps = $derived(entries.filter((entry) => entry.kind === "visit" || (entry.kind === "step" && entry.part.type !== "system")));
 	const earlierCount = $derived(Math.max(0, steps.length - 3));
-	const earlierIndex = $derived(steps[earlierCount]?.index ?? 0);
+	// A visit row is as recent as its latest step, so the ticker keeps the three latest rows.
+	const recency = (entry: TurnLogEntry) => entry.kind === "visit" ? entry.steps.at(-1)?.index ?? entry.index : entry.index;
+	const earlierIndex = $derived(steps.map(recency).sort((a, b) => b - a)[2] ?? 0);
 	let logEl: HTMLDivElement | undefined = $state();
 	$effect(() => { if (pending?.target.kind === "step") choice = "all"; });
 	// Keep shown rows mounted when the log is hidden or the turn collapses, so row details survive.
 	let logMounted = $state(false);
 	$effect(() => { if (mode === "shown" && rowMode === "all") logMounted = true; });
-	const visibleEntries = $derived(logMounted || rowMode === "all" ? entries : entries.filter((entry) => entry.index >= earlierIndex));
+	const visibleEntries = $derived(logMounted || rowMode === "all" ? entries : entries.filter((entry) => recency(entry) >= earlierIndex));
 	async function toggleEarlier() {
 		const row = rowMode === "ticker"
 			? [...(logEl?.querySelectorAll("[data-log-part]") ?? [])].at(-1)
@@ -52,7 +54,7 @@
 				class="px-[6px] py-[7px] text-[12px]" aria-expanded={rowMode === "all"} onclick={toggleEarlier}>{rowMode === "ticker" ? `+ ${plural(earlierCount, "earlier step")}` : "Hide earlier steps"}</Button>
 		{/if}
 		{#each visibleEntries as entry (entry.uuid)}
-			<div hidden={rowMode === "ticker" && entry.index < earlierIndex}>{@render row(entry)}</div>
+			<div hidden={rowMode === "ticker" && recency(entry) < earlierIndex}>{@render row(entry)}</div>
 		{/each}
 	</div>
 {/if}
