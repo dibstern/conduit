@@ -74,6 +74,15 @@ export class BrowserTabUserDriving extends Data.TaggedError(
 	}
 }
 
+/** The agent's navigation failed or ran out of time; the tab shows where it got to. */
+export class BrowserTabNavigationFailed extends Data.TaggedError(
+	"BrowserTabNavigationFailed",
+)<{ readonly reason: string }> {
+	get message(): string {
+		return `The navigation failed: ${this.reason}`;
+	}
+}
+
 /** Someone switched the Driver first: the epoch sent is no longer the tab's. */
 export class BrowserDriverStale extends Data.TaggedError("BrowserDriverStale")<{
 	readonly tabId: string;
@@ -178,6 +187,36 @@ export interface BrowserTabsShape {
 		BrowserTabGone | BrowserTabCrashed,
 		Scope.Scope
 	>;
+	/**
+	 * Runs an agent action on the tab, one at a time per tab. The Driver is read
+	 * once the action's turn comes, and the action is refused while you drive.
+	 */
+	readonly act: <A, E>(
+		tabId: BrowserTabId,
+		run: (page: Page) => Effect.Effect<A, E>,
+	) => Effect.Effect<
+		A,
+		E | BrowserTabGone | BrowserTabCrashed | BrowserTabUserDriving
+	>;
+	/**
+	 * The agent's navigation, as one action: starts a Page Visit and returns the
+	 * tab once the page loads.
+	 */
+	readonly visit: (
+		tabId: BrowserTabId,
+		navigation: BrowserNavigation,
+	) => Effect.Effect<
+		BrowserTabEntry,
+		| BrowserTabGone
+		| BrowserTabCrashed
+		| BrowserTabUserDriving
+		| BrowserTabNavigationFailed
+	>;
+	/** Shows the tab's viewers where the agent's last action landed. */
+	readonly pointAt: (
+		tabId: BrowserTabId,
+		point: { readonly x: number; readonly y: number },
+	) => Effect.Effect<void, BrowserTabGone>;
 	/** Starts your navigation; the stream and the tab list report how it goes. */
 	readonly navigate: (
 		tabId: BrowserTabId,

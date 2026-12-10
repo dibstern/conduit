@@ -36,6 +36,7 @@ import {
 	PageVisitId,
 } from "../../../contracts/browser.js";
 import {
+	BROWSER_ACTION_TIMEOUT_MS,
 	BROWSER_TAB_IDLE_CLOSE_MS,
 	BROWSER_TABS_MAX,
 	BROWSER_TABS_PER_SESSION_MAX,
@@ -48,6 +49,7 @@ import {
 	type BrowserTabDiagnostics,
 	BrowserTabGone,
 	type BrowserTabInput,
+	BrowserTabNavigationFailed,
 	BrowserTabSessionFull,
 	BrowserTabs,
 	BrowserTabUnavailable,
@@ -116,6 +118,8 @@ interface Tab {
 	readonly latest: Map<BrowserStreamDown["_tag"], BrowserStreamDown>;
 	// Serializes screencast restarts as viewers come and go.
 	readonly screen: Semaphore.Semaphore;
+	// Runs one agent action at a time.
+	readonly agent: Semaphore.Semaphore;
 	// Ends every viewer's stream when the tab leaves the list.
 	readonly gone: Deferred.Deferred<void>;
 	screencast: ScreencastMode | undefined;
@@ -368,6 +372,7 @@ const addTab = (
 			viewers: new Set(),
 			latest: new Map(),
 			screen: yield* Semaphore.make(1),
+			agent: yield* Semaphore.make(1),
 			gone: yield* Deferred.make<void>(),
 			screencast: undefined,
 			theme: undefined,
@@ -803,16 +808,75 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 		};
 	});
 
-const go = (page: Page, navigation: BrowserNavigation) => {
-	const goTo = (target: BrowserOpenTarget) => page.goto(urlOf(target));
+const go = (
+	page: Page,
+	navigation: BrowserNavigation,
+	options: { readonly timeout?: number } = {},
+) => {
+	const goTo = (target: BrowserOpenTarget) => page.goto(urlOf(target), options);
 	return Match.valueTags(navigation, {
 		url: goTo,
 		server: goTo,
-		back: () => page.goBack(),
-		forward: () => page.goForward(),
-		reload: () => page.reload(),
+		back: () => page.goBack(options),
+		forward: () => page.goForward(options),
+		reload: () => page.reload(options),
 	});
 };
+
+// The Driver is read once the action holds the tab, so an action queued
+// behind another sees a switch made while it waited.
+const act = <A, E>(
+	r: Registry,
+	tabId: BrowserTabId,
+	run: (page: Page) => Effect.Effect<A, E>,
+) =>
+	Effect.flatMap(tabOf(r, tabId), (tab) =>
+		tab.agent.withPermits(1)(
+			liveTab(r, tabId).pipe(
+				Effect.filterOrFail(
+					(live) => live.entry.driver === "agent",
+					() => new BrowserTabUserDriving({ tabId }),
+				),
+				Effect.tap(() => markUsed(r, tabId)),
+				Effect.flatMap((live) => run(live.page)),
+			),
+		),
+	);
+
+// The visit starts before the page loads, so a failed load still ends the
+// last one; the tab shows wherever the page got to.
+const visit = (
+	r: Registry,
+	tabId: BrowserTabId,
+	navigation: BrowserNavigation,
+) =>
+	act(r, tabId, (page) =>
+		Effect.gen(function* () {
+			yield* update(r, tabId, { visitId: visitFor("agent"), loading: true });
+			const loaded = yield* Effect.exit(
+				Effect.tryPromise({
+					try: () =>
+						go(page, navigation, { timeout: BROWSER_ACTION_TIMEOUT_MS }),
+					catch: (cause) =>
+						new BrowserTabNavigationFailed({
+							reason: cause instanceof Error ? cause.message : String(cause),
+						}),
+				}),
+			);
+			yield* refresh(r, tabId, page);
+			yield* loaded;
+			return (yield* tabOf(r, tabId)).entry;
+		}),
+	);
+
+const pointAt = (
+	r: Registry,
+	tabId: BrowserTabId,
+	point: { readonly x: number; readonly y: number },
+) =>
+	Effect.map(tabOf(r, tabId), (tab) =>
+		broadcast(tab, { _tag: "agentPointer", ...point }),
+	);
 
 // Runs on after the call returns; the stream and the tab list report how it goes.
 const navigate = (
@@ -922,6 +986,9 @@ export const makeBrowserTabsLive = (
 				markUsed: (tabId) => markUsed(r, tabId),
 				page: (tabId) => Effect.map(liveTab(r, tabId), (tab) => tab.page),
 				attach: (tabId, viewer) => attach(r, tabId, viewer),
+				act: (tabId, run) => act(r, tabId, run),
+				visit: (tabId, navigation) => visit(r, tabId, navigation),
+				pointAt: (tabId, point) => pointAt(r, tabId, point),
 				navigate: (tabId, navigation) => navigate(r, tabId, navigation),
 				setViewport: (tabId, viewport) => setViewport(r, tabId, viewport),
 				setAppearance: (tabId, appearance) =>

@@ -10,8 +10,12 @@
 // - a close is not made as the agent, or its refusal is swallowed
 // - bad arguments crash instead of naming the tool's arguments
 // - with the switch off or no Browser Tabs, the call runs
+// - navigate or wait_for takes none or several of their targets, or navigate a non-web URL
+// - act, navigate or evaluate on a tab the user drives runs, or says the tab was not closed
+// - an evaluate value over the cap comes back whole
+// - a Run's stop leaves its call waiting, misses a call that arrives after it, or stops another Run's call
 
-import { Effect, Stream } from "effect";
+import { Effect, Fiber, Stream } from "effect";
 import type { Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import {
@@ -22,7 +26,10 @@ import {
 	PageVisitId,
 } from "../../../src/lib/contracts/browser.js";
 import type { PageToolReply } from "../../../src/lib/contracts/page.js";
-import { BROWSER_SNAPSHOT_MAX_CHARS } from "../../../src/lib/contracts/page-constants.js";
+import {
+	BROWSER_EVALUATE_MAX_RESULT_BYTES,
+	BROWSER_SNAPSHOT_MAX_CHARS,
+} from "../../../src/lib/contracts/page-constants.js";
 import {
 	type BrowserTabs,
 	BrowserTabUserDriving,
@@ -71,11 +78,34 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 	];
 	const opened: BrowserOpenTarget[] = [];
 	const closed: [string, BrowserDriver][] = [];
+	let waiting = 0;
+	let bothWait = () => {};
+	const bothWaiting = new Promise<void>((resolve) => {
+		bothWait = resolve;
+	});
 	const page = {
 		ariaSnapshot: () =>
 			tree instanceof Error ? Promise.reject(tree) : Promise.resolve(tree),
 		screenshot: () => Promise.resolve(Buffer.from("png")),
+		evaluate: (expression: string) =>
+			Promise.resolve(
+				expression === "big"
+					? "x".repeat(BROWSER_EVALUATE_MAX_RESULT_BYTES)
+					: { answer: 42 },
+			),
+		getByText: () => ({
+			first: () => ({
+				waitFor: () => {
+					waiting += 1;
+					if (waiting === 2) bothWait();
+					return new Promise(() => {});
+				},
+			}),
+		}),
 	} as unknown as Page;
+	const visited: unknown[] = [];
+	const drives = (tabId: string) =>
+		entries.find((tab) => tab.tabId === tabId)?.driver === "agent";
 	const tabs: BrowserTabs["Service"] = {
 		open: ({ sessionId, target, by }) =>
 			Effect.sync(() => {
@@ -91,6 +121,21 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 					? Effect.fail(new BrowserTabUserDriving({ tabId }))
 					: Effect.void;
 			}),
+		act: (tabId, run) =>
+			drives(tabId)
+				? run(page)
+				: Effect.fail(new BrowserTabUserDriving({ tabId })),
+		visit: (tabId, navigation) =>
+			drives(tabId)
+				? Effect.sync(() => {
+						visited.push(navigation);
+						return {
+							...entry("mine", SESSION, "agent"),
+							visitId: PageVisitId.make("visit-next"),
+						};
+					})
+				: Effect.fail(new BrowserTabUserDriving({ tabId })),
+		pointAt: () => Effect.die("unused"),
 		setDriver: () => Effect.die("unused"),
 		markUsed: () => Effect.void,
 		page: () => Effect.succeed(page),
@@ -101,14 +146,34 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		setAppearance: () => Effect.die("unused"),
 		list: Stream.suspend(() => Stream.make([...entries])),
 	};
+	const browserTools = makeBrowserToolCalls({
+		tabs,
+		enabled: Effect.succeed(true),
+	});
 	const services: ConduitToolServices = {
-		browserTools: makeBrowserToolCalls({ tabs, enabled: Effect.succeed(true) }),
+		browserTools,
+		approvals: {
+			mode: () => Effect.succeed("full"),
+			ask: () => Effect.die("a full session never asks"),
+		},
 	};
-	const ask = (toolName: string, args: unknown, using = services) =>
+	const ask = (
+		toolName: string,
+		args: unknown,
+		using = services,
+		runId?: string,
+	) =>
 		Effect.runPromise(
-			answerConduitTool(using, SESSION, { toolName, arguments: args }),
+			answerConduitTool(using, SESSION, { toolName, arguments: args, runId }),
 		);
-	return { ask, opened, closed };
+	return {
+		ask,
+		opened,
+		closed,
+		visited,
+		browserTools,
+		bothWaiting,
+	};
 };
 
 const textOf = (reply: PageToolReply) => {
@@ -263,9 +328,113 @@ describe("browser tool calls", () => {
 			browserTools: {
 				enabled: Effect.succeed(false),
 				call: () => Effect.die("ran while off"),
+				cancel: () => Effect.void,
 			},
 		};
 		expect(await ask("browser_list", undefined, disabled)).toEqual(off);
 		expect(opened).toEqual([]);
+	});
+
+	it("navigates to one web target and starts a Page Visit", async () => {
+		const { ask, visited } = harness();
+		const reply = await ask("browser_navigate", {
+			tabId: "tab-mine",
+			port: 5173,
+		});
+		expect(conduitToolRefs("browser_navigate", textOf(reply))).toEqual({
+			refs: { _tag: "browserTab", tabId: "tab-mine", visitId: "visit-next" },
+		});
+		await ask("browser_navigate", { tabId: "tab-mine", history: "back" });
+		expect(visited).toEqual([{ _tag: "server", port: 5173 }, { _tag: "back" }]);
+		const usage = {
+			ok: false,
+			error:
+				"browser_navigate takes a string tabId and one of a url, a port, or a history of back, forward or reload.",
+		};
+		expect(await ask("browser_navigate", { tabId: "tab-mine" })).toEqual(usage);
+		expect(
+			await ask("browser_navigate", {
+				tabId: "tab-mine",
+				port: 1,
+				history: "reload",
+			}),
+		).toEqual(usage);
+		expect(
+			await ask("browser_navigate", { tabId: "tab-mine", url: "chrome://gpu" }),
+		).toEqual({
+			ok: false,
+			error:
+				"browser_navigate opens http and https URLs only, not chrome://gpu.",
+		});
+		expect(
+			await ask("browser_wait_for", { tabId: "tab-mine", text: "a", url: "b" }),
+		).toMatchObject({
+			ok: false,
+			error: expect.stringMatching(/^browser_wait_for takes/),
+		});
+	});
+
+	it("refuses an agent action on a tab the user drives, naming the tool", async () => {
+		const { ask } = harness();
+		for (const [toolName, args] of [
+			["browser_act", { action: "click", x: 1, y: 2 }],
+			["browser_navigate", { history: "reload" }],
+			["browser_evaluate", { expression: "1" }],
+		] as const)
+			expect(await ask(toolName, { tabId: "tab-yours", ...args })).toEqual({
+				ok: false,
+				error: `The user is driving this tab, so ${toolName} did not run. browser_status says who drives.`,
+			});
+	});
+
+	it("returns an evaluate value as JSON up to the cap", async () => {
+		const { ask } = harness();
+		expect(
+			json(
+				await ask("browser_evaluate", { tabId: "tab-mine", expression: "x" }),
+			),
+		).toMatchObject({ tabId: "tab-mine", value: { answer: 42 } });
+		expect(
+			await ask("browser_evaluate", { tabId: "tab-mine", expression: "big" }),
+		).toEqual({
+			ok: false,
+			error: `The value is ${BROWSER_EVALUATE_MAX_RESULT_BYTES + 2} bytes as JSON, over the 64 KiB limit; return less, such as a slice or a count.`,
+		});
+	});
+
+	it("answers a stopped Run's calls at once, and its late calls too", async () => {
+		const { ask, browserTools, bothWaiting } = harness();
+		const waitIn = (runId: string) =>
+			Effect.runFork(
+				Effect.promise(() =>
+					ask(
+						"browser_wait_for",
+						{ tabId: "tab-mine", text: "Never" },
+						undefined,
+						runId,
+					),
+				),
+			);
+		const waiting = waitIn("run-1");
+		const other = waitIn("run-2");
+		await bothWaiting;
+		await Effect.runPromise(browserTools.cancel(SESSION, ["run-1"]));
+		const stopped = {
+			ok: false,
+			error:
+				"The Run was stopped before browser_wait_for finished; the tab is still open.",
+		};
+		expect(await Effect.runPromise(Fiber.join(waiting))).toEqual(stopped);
+		expect(
+			await ask(
+				"browser_wait_for",
+				{ tabId: "tab-mine", text: "x" },
+				undefined,
+				"run-1",
+			),
+		).toEqual(stopped);
+		expect(other.pollUnsafe()).toBeUndefined();
+		await Effect.runPromise(browserTools.cancel(SESSION));
+		expect(await Effect.runPromise(Fiber.join(other))).toEqual(stopped);
 	});
 });

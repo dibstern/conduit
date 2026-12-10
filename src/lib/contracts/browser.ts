@@ -430,6 +430,8 @@ export const BROWSER_TOOLS = {
 				action: {
 					type: "string",
 					enum: ["click", "type", "press", "hover", "select", "drag", "scroll"],
+					description:
+						"What to do. type and press go to the focused element when given no ref or point; select needs a ref.",
 				},
 				ref: {
 					type: "string",

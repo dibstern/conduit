@@ -100,10 +100,11 @@ export interface ConduitToolServices {
 	readonly approvals?: Pick<ConduitApprovals, "mode" | "ask"> | undefined;
 }
 
-/** Cancels a session's conduit tool calls, those of the named Runs or every one: page calls and waiting asks. */
+/** Cancels a session's conduit tool calls, those of the named Runs or every one: page and browser calls and waiting asks. */
 export const cancelConduitToolCalls =
 	(services: {
 		readonly pageTools?: Pick<PageToolCalls, "cancel"> | undefined;
+		readonly browserTools?: Pick<BrowserToolCalls, "cancel"> | undefined;
 		readonly approvals?: Pick<ConduitApprovals, "cancel"> | undefined;
 	}) =>
 	(sessionId: string, runIds?: readonly string[]): Effect.Effect<void> =>
@@ -111,6 +112,7 @@ export const cancelConduitToolCalls =
 			[
 				services.approvals?.cancel(sessionId, runIds) ?? Effect.void,
 				services.pageTools?.cancel(sessionId, runIds) ?? Effect.void,
+				services.browserTools?.cancel(sessionId, runIds) ?? Effect.void,
 			],
 			{ discard: true, concurrency: "unbounded" },
 		);
@@ -223,6 +225,7 @@ const browserTool = (
 		browserTools?.call(sessionId, {
 			toolName: name,
 			arguments: call.arguments,
+			runId: call.runId,
 		}) ?? Effect.succeed(failed(BROWSER_TOOLS_OFF)),
 	refs: browserTabRefs,
 });
@@ -282,6 +285,22 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 	browserTool("browser_snapshot", {
 		done: "no snapshot was taken",
 		lost: "Conduit lost its connection while taking the snapshot. Call browser_snapshot again.",
+	}),
+	browserTool("browser_navigate", {
+		done: "the tab did not navigate",
+		lost: "Conduit lost its connection while navigating the tab. Call browser_status to see where it is.",
+	}),
+	browserTool("browser_act", {
+		done: "the action did not run",
+		lost: "Conduit lost its connection during the action. Call browser_snapshot to see what happened before acting again.",
+	}),
+	browserTool("browser_evaluate", {
+		done: "the expression did not run",
+		lost: "Conduit lost its connection while evaluating the expression. Call browser_evaluate again if running it twice is safe.",
+	}),
+	browserTool("browser_wait_for", {
+		done: "the wait ended",
+		lost: "Conduit lost its connection during the wait. Call browser_wait_for again.",
 	}),
 	browserTool("browser_close", {
 		done: "the tab was not closed",

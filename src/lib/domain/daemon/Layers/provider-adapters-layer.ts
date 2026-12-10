@@ -599,7 +599,11 @@ export const makeProviderAdaptersLive = (
 							),
 						),
 					pageToolsEnabled: pageTools.enabled,
-					cancelToolCalls: cancelConduitToolCalls({ pageTools, approvals }),
+					cancelToolCalls: cancelConduitToolCalls({
+						pageTools,
+						...browserTools,
+						approvals,
+					}),
 				}),
 			);
 			registry.registerInstance(
