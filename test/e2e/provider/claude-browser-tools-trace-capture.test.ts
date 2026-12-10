@@ -5,10 +5,12 @@
  * call in the pinned browser. Costs model usage.
  * pnpm build
  * RUN_EXPENSIVE_E2E=1 npx --no-install vitest run --config vitest.e2e.config.ts \
- *   test/e2e/provider/claude-browser-tools-trace-capture.test.ts
+ *   --testTimeout=900000 test/e2e/provider/claude-browser-tools-trace-capture.test.ts
+ * (The lint gate forbids a local timeout, and a cold browser install or two slow turns outrun the
+ * configured 60 s.)
  * Failure cases: Claude's own permission callback asks for, or denies, any Browser Tool; conduit
  * asks for a tool that runs unprompted, or lets browser_act or browser_dialog run without asking
- * first in plan mode; a call fails. Copies the captured session to browser-tools-turn.jsonl only
+ * first in plan mode; a call fails, other than the click that raises the confirm, which names it. Copies the captured session to browser-tools-turn.jsonl only
  * once all of that holds. Review before committing.
  */
 import { spawn } from "node:child_process";
