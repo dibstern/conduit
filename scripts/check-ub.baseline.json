@@ -141,19 +141,6 @@
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.cursorAuth": 10,
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.forBoundOpenCodeSession": 6
 		},
-		"src/lib/domain/daemon/Layers/folder-timeline-layer.ts": {
-			"lib.domain.daemon.Layers.folder-timeline-layer.captureFolder": 5,
-			"lib.domain.daemon.Layers.folder-timeline-layer.commitCapture": 5,
-			"lib.domain.daemon.Layers.folder-timeline-layer.makeFolderTimeline": 93,
-			"lib.domain.daemon.Layers.folder-timeline-layer.markShared": 6,
-			"lib.domain.daemon.Layers.folder-timeline-layer.openSessionStore": 3,
-			"lib.domain.daemon.Layers.folder-timeline-layer.parseRaw": 8,
-			"lib.domain.daemon.Layers.folder-timeline-layer.pause": 3,
-			"lib.domain.daemon.Layers.folder-timeline-layer.remove": 4
-		},
-		"src/lib/domain/daemon/Layers/keep-awake-layer.ts": {
-			"lib.domain.daemon.Layers.keep-awake-layer.KeepAwakeLive": 14
-		},
 		"src/lib/domain/daemon/Layers/opencode-instances-layer.ts": {
 			"lib.domain.daemon.Layers.opencode-instances-layer.makeOpenCodeInstancesLive": 222
 		},
