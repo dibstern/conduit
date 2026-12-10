@@ -55,6 +55,7 @@ import { launchingRowsHandlers } from "./steps/launchingRows.js";
 import { launchRailHandlers } from "./steps/launchRail.js";
 import { mockAppHandlers } from "./steps/mockApp.js";
 import { modelDriftHandlers } from "./steps/modelDrift.js";
+import { openAsksWhereHandlers } from "./steps/openAsksWhere.js";
 import { opencodeConnectionBannerHandlers } from "./steps/opencodeConnectionBanner.js";
 import { pendingInputTrayHandlers } from "./steps/pendingInputTray.js";
 import { phoneToastsHandlers } from "./steps/phoneToasts.js";
@@ -203,6 +204,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...cursorSubagentsHandlers,
 	...cursorUsageErrorsHandlers,
 	...cursorUsageHandlers,
+	...openAsksWhereHandlers,
 	...opencodeConnectionBannerHandlers,
 	// Before composer: its "the transcript shows (.*)" would swallow the
 	// feed's more specific "the transcript shows a loading skeleton".
