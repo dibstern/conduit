@@ -40,6 +40,33 @@ Scenario: The select menu shows only while you drive
   When the tab's stream echoes the Driver user at epoch 6
   Then the select menu reads Standard · 3–5 days (chosen), Express · 1–2 days, Pick up in store
 
+Scenario Outline: Your keys move through the page's select menu and pick from it, and none reach the page while it is open
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And the tab's stream opens the Shipping select menu
+  Then the select option Standard · 3–5 days has focus
+  When I press <keys> in the select menu
+  Then the page has received the select choices <choices>
+
+  Examples:
+    | keys                                 | choices |
+    | ArrowDown, Enter                     | express |
+    | ArrowDown, ArrowDown, ArrowUp, Enter | express |
+    | End, Space                           | pickup  |
+    | Escape                               | none    |
+    | Tab                                  | none    |
+
+Scenario: Space presses the page's select or button, and types a space only into a field that takes typing
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And I click the page at 156, 300
+  And I press Space in the page
+  And the tab's stream reports the page's field focused
+  And I press Space in the page
+  Then the page has received Space as a key press, then as text
+
 Scenario: V25 the page's confirm is pinned to the top of the page while you drive, and your answer goes to the page
   Given a session already exists on the Claude harness
   And the viewport is a phone

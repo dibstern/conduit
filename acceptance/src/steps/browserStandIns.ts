@@ -113,6 +113,41 @@ export const browserStandInsHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert which select option has focus",
+		match: /^the select option (.+) has focus$/,
+		run: async ({ world, match }) => {
+			await expect(
+				menu(world.page)
+					.getByTestId("browser-select-option")
+					.filter({ hasText: match[1] ?? "" }),
+			).toBeFocused();
+		},
+	},
+	{
+		name: "press keys in the select menu",
+		match: /^I press (.+) in the select menu$/,
+		run: async ({ world, match }) => {
+			for (const key of (match[1] ?? "").split(", "))
+				await world.page.keyboard.press(key);
+		},
+	},
+	{
+		name: "assert how Space reached the page",
+		match: /^the page has received Space as (.+)$/,
+		run: async ({ world, match }) => {
+			const spaces = () =>
+				sentInput(world.page).flatMap((message) => {
+					if (message._tag === "text" && message.text === " ") return ["text"];
+					return message._tag === "key" &&
+						message.kind === "down" &&
+						message.key === " "
+						? ["a key press"]
+						: [];
+				});
+			await expect.poll(spaces).toEqual((match[1] ?? "").split(", then as "));
+		},
+	},
+	{
 		name: "assert no select menu shows",
 		match: /^no select menu shows$/,
 		run: async ({ world }) => {

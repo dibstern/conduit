@@ -255,14 +255,15 @@
 	// Every key stops here, so conduit's shortcuts don't fire while you type into the page.
 	function keyDown(event: KeyboardEvent) {
 		event.stopPropagation();
-		if (selectMenu && event.key === "Escape") return closeSelectMenu(event);
+		if (selectMenu) return closeSelectMenu(event);
 		if (agentDrives || !viewer || event.isComposing || COMPOSING_KEYS.has(event.key)) return;
 		const command = (event.metaKey || event.ctrlKey) && !event.altKey;
 		// The paste event carries the clipboard.
 		if (command && event.key.toLowerCase() === "v") return;
 		// A character goes as text unless a chord carries it; AltGr only picks the character.
 		const chord = (event.metaKey || event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph");
-		if (!chord && [...event.key].length === 1) return;
+		// Space presses a select, button or checkbox, so it goes as text only into a field that takes typing.
+		if (!chord && [...event.key].length === 1 && (event.key !== " " || slots.editableFocus?.focused)) return;
 		event.preventDefault();
 		if (command && event.key.toLowerCase() === "c") {
 			copySelection(viewer);
@@ -309,7 +310,13 @@
 
 	function closeSelectMenu(event: Event) {
 		event.preventDefault();
-		if (selectMenu) viewer?.chooseOption({ selectId: selectMenu.selectId, values: null });
+		leaveSelectMenu(null);
+	}
+
+	// Choosing or closing hands your keys back to the page.
+	function leaveSelectMenu(values: string[] | null) {
+		if (selectMenu) viewer?.chooseOption({ selectId: selectMenu.selectId, values });
+		keyboardInput?.focus({ preventScroll: true });
 	}
 
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
@@ -424,7 +431,7 @@
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
 					{#if selectMenu}
 						{@const menu = selectMenu}
-						<BrowserSelectMenu {menu} {scale} onchoose={(values) => viewer?.chooseOption({ selectId: menu.selectId, values: [...values] })} />
+						<BrowserSelectMenu {menu} {scale} onchoose={(values) => leaveSelectMenu([...values])} oncancel={() => leaveSelectMenu(null)} />
 					{/if}
 					{#if agentDrives && slots.agentPointer}
 						<span data-testid="browser-agent-pointer" aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * scale}px`} style:top={`${slots.agentPointer.y * scale}px`}><Icon name="mouse-pointer-2" size={22} /></span>
