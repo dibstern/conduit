@@ -5,7 +5,7 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 import { Effect, FiberSet, PubSub, Ref, type Scope } from "effect";
-import type { Page, Request, Route, WebSocketRoute } from "playwright-core";
+import type { Route } from "playwright-core";
 import { PAGE_PROXY_MAX_QUEUED_REFUSALS } from "../../../contracts/page-constants.js";
 import type { ServerKey } from "../../../provider/run-ledger/run-ledger-model.js";
 import { listenerOn } from "../../persistence/Services/port-watcher.js";
@@ -108,89 +108,191 @@ export const decideRequest = <E, R>(
 const header = (value: string | ReadonlyArray<string> | undefined) =>
 	typeof value === "string" ? value : undefined;
 
+/** The port of a page URL a session Server could have served: http or https on a loopback name. */
+export const sessionServerPort = (url: string | undefined) => {
+	const page =
+		url !== undefined && URL.canParse(url) ? new URL(url) : undefined;
+	if (
+		page === undefined ||
+		!["http:", "https:"].includes(page.protocol) ||
+		!namesLoopback(hostOf(page))
+	)
+		return undefined;
+	return Number(page.port || (page.protocol === "https:" ? 443 : 80));
+};
+
+/** What the session policy reads about a loopback port. */
+export type SessionReads = {
+	/** This session's Server on the port while its listener matches the ledger's ServerKey. */
+	readonly live: (
+		port: number,
+	) => Effect.Effect<
+		{ readonly server: ServerKey; readonly host: string } | undefined
+	>;
+	readonly listenerPid: (port: number) => Effect.Effect<number | undefined>;
+	readonly owner: (port: number) => string | undefined;
+	readonly daemonPort: Effect.Effect<number>;
+	readonly daemonPid: number;
+};
+
 /**
- * The proxy adapter: reads the Run Ledger and the port's listener for a
- * loopback connection, the only kind whose decision reads them, and asks the
- * decision. A connection to a Server asks the request rule of each request.
+ * The session's connection policy over its reads, which it makes only for a
+ * loopback connection, the only kind whose decision reads them. A connection
+ * to a Server asks the request rule of each request.
  */
+export const sessionPolicy = (sessionId: string, reads: SessionReads) => {
+	/** The URL's origin is one of this session's live Servers. */
+	const servedBySession = (url: string | undefined) => {
+		const port = sessionServerPort(url);
+		return port === undefined
+			? Effect.succeed(false)
+			: reads.live(port).pipe(Effect.map((live) => live !== undefined));
+	};
+	// Each request makes its own upstream connection, so each one checks the
+	// Server still holds the port, as the connection did.
+	const requests =
+		(port: number, address: string) => (headers: IncomingHttpHeaders) =>
+			reads.live(port).pipe(
+				Effect.flatMap((still) =>
+					still?.host === address
+						? decideRequest(
+								{
+									dest: header(headers["sec-fetch-dest"]),
+									site: header(headers["sec-fetch-site"]),
+								},
+								// A navigation carries no Origin; its Referer names the page.
+								servedBySession(
+									header(headers.origin) ?? header(headers.referer),
+								),
+							)
+						: Effect.succeed("server-stopped" as const),
+				),
+			);
+	const policy: ProxyPolicy<SessionNetworkRefusalReason> = (target) =>
+		Effect.gen(function* () {
+			if (!namesLoopback(target.host)) return { _tag: "Public" } as const;
+			const live = yield* reads.live(target.port);
+			const decision = decideConnection(target, {
+				sessionId,
+				daemonPort: yield* reads.daemonPort,
+				daemonPid: reads.daemonPid,
+				owner: reads.owner(target.port),
+				live,
+				listenerPid:
+					live === undefined
+						? yield* reads.listenerPid(target.port)
+						: undefined,
+			});
+			return decision._tag === "Connect"
+				? { ...decision, requests: requests(target.port, decision.address) }
+				: decision;
+		});
+	return { policy, servedBySession };
+};
+
+/** The proxy adapter: the session policy over the Run Ledger, the port's listener and the daemon's config. */
 const sessionProxyPolicy = (sessionId: string) =>
 	Effect.gen(function* () {
 		const activity = yield* SessionActivityTag;
 		const subprocess = yield* Subprocess;
 		const config = yield* DaemonConfigRefTag;
-		/** The URL's origin is one of this session's live Servers. */
-		const servedBySession = (url: string | undefined) => {
-			const page =
-				url !== undefined && URL.canParse(url) ? new URL(url) : undefined;
-			if (
-				page === undefined ||
-				!["http:", "https:"].includes(page.protocol) ||
-				!namesLoopback(hostOf(page))
-			)
-				return Effect.succeed(false);
-			const port = Number(page.port || (page.protocol === "https:" ? 443 : 80));
-			return liveServerOn(activity, sessionId, port).pipe(
-				Effect.map((live) => live !== undefined),
-				Effect.provideService(Subprocess, subprocess),
-			);
-		};
-		const policy: ProxyPolicy<SessionNetworkRefusalReason> = (target) =>
-			Effect.gen(function* () {
-				const loopback = namesLoopback(target.host);
-				const live = loopback
-					? yield* liveServerOn(activity, sessionId, target.port)
-					: undefined;
-				const listener =
-					loopback && live === undefined
-						? yield* listenerOn(target.port).pipe(
-								Effect.orElseSucceed(() => undefined),
-							)
-						: undefined;
-				const decision = decideConnection(target, {
-					sessionId,
-					daemonPort: (yield* Ref.get(config)).port,
-					daemonPid: process.pid,
-					owner: activity.background.ports().get(target.port),
-					live,
-					listenerPid: listener?.server.pid,
-				});
-				return decision._tag === "Connect"
-					? {
-							...decision,
-							// Each request makes its own upstream connection, so each one
-							// checks the Server still holds the port, as the connection did.
-							requests: (headers: IncomingHttpHeaders) =>
-								liveServerOn(activity, sessionId, target.port).pipe(
-									Effect.flatMap((still) =>
-										still?.host === decision.address
-											? decideRequest(
-													{
-														dest: header(headers["sec-fetch-dest"]),
-														site: header(headers["sec-fetch-site"]),
-													},
-													// A navigation carries no Origin; its Referer names the page.
-													servedBySession(
-														header(headers.origin) ?? header(headers.referer),
-													),
-												)
-											: Effect.succeed("server-stopped" as const),
-									),
-									Effect.provideService(Subprocess, subprocess),
-								),
-						}
-					: decision;
-			}).pipe(Effect.provideService(Subprocess, subprocess));
-		return { policy, servedBySession };
+		return sessionPolicy(sessionId, {
+			live: (port) =>
+				liveServerOn(activity, sessionId, port).pipe(
+					Effect.provideService(Subprocess, subprocess),
+				),
+			listenerPid: (port) =>
+				listenerOn(port).pipe(
+					Effect.map((listener) => listener?.server.pid),
+					Effect.orElseSucceed(() => undefined),
+					Effect.provideService(Subprocess, subprocess),
+				),
+			owner: (port) => activity.background.ports().get(port),
+			daemonPort: Ref.get(config).pipe(Effect.map(({ port }) => port)),
+			daemonPid: process.pid,
+		});
 	});
 
 /** HTTPS and WSS to a loopback name: what the proxy cannot read. */
-const secureLoopback = (url: URL) =>
+export const secureLoopback = (url: URL) =>
 	(url.protocol === "https:" || url.protocol === "wss:") &&
 	namesLoopback(hostOf(url));
 
 const targetOf = (url: string) => {
 	const parsed = new URL(url);
 	return { host: hostOf(parsed), port: Number(parsed.port || 443) };
+};
+
+/**
+ * The HTTPS request hook, where the page asking is known: `check` applies the
+ * request rule, and each refusal is reported with its host and reason. Each
+ * hook settles or fails only as the tab or its lease closes.
+ */
+export const secureRequestHooks = (
+	check: (request: {
+		readonly dest: "document" | undefined;
+		readonly pageUrl: string | undefined;
+	}) => Promise<SessionNetworkRefusalReason | undefined>,
+	report: (refusal: {
+		readonly host: string;
+		readonly port: number;
+		readonly reason: SessionNetworkRefusalReason;
+	}) => void,
+) => {
+	const refused = (
+		url: string,
+		pageUrl: string | undefined,
+		document: boolean,
+	) =>
+		check({ dest: document ? "document" : undefined, pageUrl }).then(
+			(reason) => {
+				if (reason !== undefined) report({ ...targetOf(url), reason });
+				return reason;
+			},
+		);
+	const ignoreClosed = () => undefined;
+	type MainFrameOf = { mainFrame(): { url(): string } };
+	return {
+		request: (
+			route: Pick<Route, "fallback" | "abort">,
+			request: {
+				url(): string;
+				isNavigationRequest(): boolean;
+				frame(): { parentFrame(): unknown; page(): MainFrameOf };
+			},
+		) => {
+			const frame = (() => {
+				try {
+					return request.frame();
+				} catch {
+					// A service worker's request, or a frame not made yet.
+					return undefined;
+				}
+			})();
+			const document =
+				request.isNavigationRequest() && frame?.parentFrame() === null;
+			return refused(request.url(), frame?.page().mainFrame().url(), document)
+				.then((reason) =>
+					reason === undefined
+						? route.fallback()
+						: route.abort("blockedbyclient"),
+				)
+				.catch(ignoreClosed);
+		},
+		webSocket:
+			(page: MainFrameOf) =>
+			(socket: {
+				url(): string;
+				connectToServer(): unknown;
+				close(): Promise<void>;
+			}) =>
+				refused(socket.url(), page.mainFrame().url(), false)
+					.then(async (reason) => {
+						if (reason === undefined) socket.connectToServer();
+						else await socket.close();
+					})
+					.catch(ignoreClosed),
+	};
 };
 
 /**
@@ -226,56 +328,19 @@ export const leaseSessionBrowserContext = (
 		// The request hook: the proxy reads plain HTTP itself, so this sees
 		// only HTTPS and WSS to a Server, where the page asking is known.
 		const run = yield* FiberSet.makeRuntimePromise();
-		const refused = (url: string, page: Page | undefined, document: boolean) =>
-			run(
-				decideRequest(
-					{ dest: document ? "document" : undefined, site: undefined },
-					servedBySession(page?.mainFrame().url()),
-				).pipe(
-					Effect.tap((reason) =>
-						reason === undefined
-							? Effect.void
-							: PubSub.publish(refusals, { ...targetOf(url), reason }),
-					),
-				),
-			);
-		const frameOf = (request: Request) => {
-			try {
-				return request.frame();
-			} catch {
-				// A service worker's request, or a frame not made yet.
-				return undefined;
-			}
-		};
-		// Each settles or fails only as the tab or its lease closes.
-		const ignoreClosed = () => undefined;
-		const hookRequest = (route: Route, request: Request) => {
-			const frame = frameOf(request);
-			const document =
-				request.isNavigationRequest() && frame?.parentFrame() === null;
-			return refused(request.url(), frame?.page(), document)
-				.then((reason) =>
-					reason === undefined
-						? route.fallback()
-						: route.abort("blockedbyclient"),
-				)
-				.catch(ignoreClosed);
-		};
-		const hookWebSocket = (page: Page) => (socket: WebSocketRoute) =>
-			refused(socket.url(), page, false)
-				.then(async (reason) => {
-					if (reason === undefined) socket.connectToServer();
-					else await socket.close();
-				})
-				.catch(ignoreClosed);
+		const hooks = secureRequestHooks(
+			({ dest, pageUrl }) =>
+				run(decideRequest({ dest, site: undefined }, servedBySession(pageUrl))),
+			(refusal) => PubSub.publishUnsafe(refusals, refusal),
+		);
 		yield* Effect.tryPromise({
-			try: () => lease.context.route(secureLoopback, hookRequest),
+			try: () => lease.context.route(secureLoopback, hooks.request),
 			catch: () => new PageBrowserCrashed(),
 		});
 		lease.context.on("page", (page) => {
 			page
-				.routeWebSocket(secureLoopback, hookWebSocket(page))
-				.catch(ignoreClosed);
+				.routeWebSocket(secureLoopback, hooks.webSocket(page))
+				.catch(() => undefined);
 		});
 		return { ...lease, refusals: PubSub.subscribe(refusals) };
 	});
