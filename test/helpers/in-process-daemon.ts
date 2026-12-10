@@ -196,6 +196,8 @@ export async function createDaemonProject(
 		readonly pageBrowserPath?: string;
 		/** Daemon Settings' page tools switch; on by default. */
 		readonly pageTools?: boolean;
+		/** How long a Browser Tab may sit unused before it closes. */
+		readonly browserTabIdleCloseMs?: number;
 	} = {},
 ) {
 	const slug = options.slug ?? "integration-test";
@@ -255,6 +257,9 @@ export async function createDaemonProject(
 		}),
 		...(options.shellEnv && { shellEnv: options.shellEnv }),
 		...(options.pollerTimings && { pollerTimings: options.pollerTimings }),
+		...(options.browserTabIdleCloseMs !== undefined && {
+			browserTabIdleCloseMs: options.browserTabIdleCloseMs,
+		}),
 	});
 	const clients: TestWsClient[] = [];
 	const stop = async () => {

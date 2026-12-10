@@ -118,6 +118,10 @@ const daemonOnlyStreamHandlers = {
 				message: "SubscribeLaunchProgress requires daemon mode",
 			}),
 		),
+	SubscribeBrowserTabs: () =>
+		Stream.fail(
+			new WsRpcError({ message: "SubscribeBrowserTabs requires daemon mode" }),
+		),
 };
 
 const streamHandlers = {
@@ -374,6 +378,10 @@ export type DaemonRpcHandlers = {
 	readonly SubscribeLaunchProgress: (
 		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeLaunchProgress">>,
 	) => Stream.Stream<LaunchProgress, WsRpcError>;
+	readonly SubscribeBrowserTabs: () => Stream.Stream<
+		Rpc.SuccessChunk<Rpc.ExtractTag<WsRpcs, "SubscribeBrowserTabs">>,
+		WsRpcError
+	>;
 	/** Every project's asks, for every tab (82tn.13). */
 	readonly SubscribeApprovals: (
 		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeApprovals">>,

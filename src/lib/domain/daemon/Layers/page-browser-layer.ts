@@ -352,11 +352,12 @@ export const makePageBrowserLive = (
 									handleSIGTERM: false,
 									handleSIGHUP: false,
 									proxy: { server: `socks5://127.0.0.1:${proxy.port}` },
+									// Popups need a user gesture. A tab's popups become tabs of its
+									// session; a job closes its own.
 									ignoreDefaultArgs: ["--disable-popup-blocking"],
 									args: [
 										"--proxy-bypass-list=<-loopback>",
 										"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-										"--block-new-web-contents",
 									],
 								}),
 							catch: (error) =>

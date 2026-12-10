@@ -468,6 +468,7 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/persistence/page-attachment-uses.test.ts \
   test/integration/daemon/page-browser.test.ts \
   test/integration/daemon/page-browser-leases.test.ts \
+  test/integration/daemon/browser-tabs.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
@@ -476,8 +477,9 @@ ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
 ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
 ```
 
-`page-browser.test.ts` and `page-browser-leases.test.ts` launch the real pinned
-browser; the install tests serve it from a local mirror, and the leases test
+`page-browser.test.ts`, `page-browser-leases.test.ts` and `browser-tabs.test.ts`
+launch the real pinned browser (`browser-tabs.test.ts` writes
+`test-results/6zn97-5-browser-tabs/report.json`); the install tests serve it from a local mirror, and the leases test
 serves the real pinned archive from one, cached in
 `node_modules/.cache/conduit-page-browser-archive`. `harness-page-route-security.spec.ts` checks what the
 route's headers alone stop a page from doing; `harness-page-history.spec.ts`

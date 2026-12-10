@@ -408,6 +408,18 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   proxy of its own, whose caller-supplied policy decides each connection,
   loopback included. Leases take no job slots, keep the browser from idling
   out, and see `crashed` when it dies; the next lease relaunches it.
+- **Browser Tabs** (`Services/browser-tabs.ts`, `Layers/browser-tabs-layer.ts`).
+  One registry for the daemon's tabs. Each session's tabs share one lease,
+  acquired in the session's Owner Scope and released with its last tab, its
+  removal or its detach. One lock covers open, close and popup adoption; every
+  other change is synchronous, so Owner Scope finalizers never wait on it. Caps:
+  `BROWSER_TABS_PER_SESSION_MAX` per session, `BROWSER_TABS_MAX` in the daemon,
+  popups included. A Driver switch names the epoch it saw, and only one switch
+  per epoch lands. Tabs unused for `BROWSER_TAB_IDLE_CLOSE_MS` close. When the
+  browser dies the tabs stay listed as `crashed` until closed. The lease's
+  network policy is a permissive loopback placeholder (`sessionNetworkPolicy`)
+  until the session network policy lands. `SubscribeBrowserTabs` streams the
+  list to every connection.
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

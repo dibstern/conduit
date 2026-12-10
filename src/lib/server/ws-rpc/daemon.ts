@@ -59,6 +59,9 @@ export const daemonOnlyHandlers = {
 	ScoreCategorySet: (_request) => daemonRequired("ScoreCategorySet"),
 	ProposeCategoryTuning: (_request) => daemonRequired("ProposeCategoryTuning"),
 	ReplaceCategorySet: (_request) => daemonRequired("ReplaceCategorySet"),
+	OpenBrowserTab: (_request) => daemonRequired("OpenBrowserTab"),
+	CloseBrowserTab: (_request) => daemonRequired("CloseBrowserTab"),
+	SetBrowserDriver: (_request) => daemonRequired("SetBrowserDriver"),
 } satisfies Pick<
 	WsRpcHandlerMap,
 	| "SetAutoSettleSetting"
@@ -104,4 +107,7 @@ export const daemonOnlyHandlers = {
 	| "ScoreCategorySet"
 	| "ProposeCategoryTuning"
 	| "ReplaceCategorySet"
+	| "OpenBrowserTab"
+	| "CloseBrowserTab"
+	| "SetBrowserDriver"
 >;

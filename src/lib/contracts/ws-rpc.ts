@@ -3606,6 +3606,35 @@ export const GenerateGoalSummary = Rpc.make("GenerateGoalSummary", {
 	error: WsRpcError,
 });
 
+// Browser Tabs the daemon serves; the rest are declared with SubscribeBrowserTabs.
+
+/** You open a tab in a session's Session Browser Context, on a URL or one of its Servers. */
+export const OpenBrowserTab = Rpc.make("OpenBrowserTab", {
+	payload: Schema.TaggedStruct("OpenBrowserTab", {
+		sessionId: NonEmptyString,
+		target: BrowserOpenTarget,
+	}),
+	success: Schema.Struct({ tabId: BrowserTabId }),
+	error: WsRpcError,
+});
+
+export const CloseBrowserTab = Rpc.make("CloseBrowserTab", {
+	payload: Schema.TaggedStruct("CloseBrowserTab", { tabId: BrowserTabId }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** Takes or hands back the tab; refused unless `epoch` is the tab's current Driver epoch. */
+export const SetBrowserDriver = Rpc.make("SetBrowserDriver", {
+	payload: Schema.TaggedStruct("SetBrowserDriver", {
+		tabId: BrowserTabId,
+		driver: BrowserDriver,
+		epoch: BrowserTabEntry.fields.driverEpoch,
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 // Paired forms let callers omit the tag, but the wire always carries it so
 // every encoded request still decodes as WsRpcRequest.
 const wireTag = <Tag extends string>(tag: Tag) =>
@@ -4093,6 +4122,9 @@ const wsRpcRequests = [
 	StopServer,
 	MarkServer,
 	SetLogLevel,
+	OpenBrowserTab,
+	CloseBrowserTab,
+	SetBrowserDriver,
 ] as const;
 
 type WsRpcRequestEntry = (typeof wsRpcRequests)[number];
@@ -4393,8 +4425,9 @@ export const SubscribeLaunchProgress = Rpc.make("SubscribeLaunchProgress", {
 	stream: true,
 });
 
-// Browser Tabs. Declared here for every browser ticket to build against; none
-// is served yet, so they stay out of WsRpcGroup until their ticket ships them.
+// Browser Tabs. Declared here for every browser ticket to build against; each
+// joins WsRpcGroup once the daemon serves it, and a served request joins
+// wsRpcRequests (Open, Close and SetBrowserDriver, above).
 
 /** Every project's Browser Tabs (global Audience): the whole list on subscribe, then again on each change. */
 export const SubscribeBrowserTabs = Rpc.make("SubscribeBrowserTabs", {
@@ -4404,37 +4437,10 @@ export const SubscribeBrowserTabs = Rpc.make("SubscribeBrowserTabs", {
 	stream: true,
 });
 
-/** You open a tab in a session's Session Browser Context, on a URL or one of its Servers. */
-export const OpenBrowserTab = Rpc.make("OpenBrowserTab", {
-	payload: Schema.TaggedStruct("OpenBrowserTab", {
-		sessionId: NonEmptyString,
-		target: BrowserOpenTarget,
-	}),
-	success: Schema.Struct({ tabId: BrowserTabId }),
-	error: WsRpcError,
-});
-
-export const CloseBrowserTab = Rpc.make("CloseBrowserTab", {
-	payload: Schema.TaggedStruct("CloseBrowserTab", { tabId: BrowserTabId }),
-	success: OkResponseSchema,
-	error: WsRpcError,
-});
-
 export const NavigateBrowserTab = Rpc.make("NavigateBrowserTab", {
 	payload: Schema.TaggedStruct("NavigateBrowserTab", {
 		tabId: BrowserTabId,
 		navigation: BrowserNavigation,
-	}),
-	success: OkResponseSchema,
-	error: WsRpcError,
-});
-
-/** Takes or hands back the tab; refused unless `epoch` is the tab's current Driver epoch. */
-export const SetBrowserDriver = Rpc.make("SetBrowserDriver", {
-	payload: Schema.TaggedStruct("SetBrowserDriver", {
-		tabId: BrowserTabId,
-		driver: BrowserDriver,
-		epoch: BrowserTabEntry.fields.driverEpoch,
 	}),
 	success: OkResponseSchema,
 	error: WsRpcError,
@@ -4666,6 +4672,7 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribePageTools,
 	SubscribeDaemonSettings,
 	SubscribeLaunchProgress,
+	SubscribeBrowserTabs,
 	...wsRpcRequests.map((entry) => ("rpc" in entry ? entry.rpc : entry)),
 );
 

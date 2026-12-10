@@ -2,7 +2,6 @@
 
 import { Effect, Fiber, Schedule, Stream } from "effect";
 import type { ShellEnvelope } from "../../contracts/ws-rpc.js";
-import * as Failure from "../../effect/failure-classification.js";
 import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
@@ -134,17 +133,6 @@ function refreshUsageOnFocus(): void {
 	).catch(() => undefined);
 }
 
-/** A daemon that does not serve a feed yet answers with an unknown-tag defect;
- *  retrying it would never succeed, so the feed waits for the next daemon. */
-const untilServed = <A, E>(feed: Stream.Stream<A, E>) =>
-	feed.pipe(
-		Stream.catchCause((cause) =>
-			Failure.renderCause(cause).includes("Unknown request tag")
-				? Stream.never
-				: Stream.failCause(cause),
-		),
-	);
-
 /**
  * Follow the daemon-global instance, usage, status, page tools and Browser Tab
  * feeds over the tab's one socket pair. None is project-scoped, so showing
@@ -205,12 +193,9 @@ export function followDaemonLists(on: boolean): void {
 								follow(subscriptions.pageTools, (settings) => {
 									pageTools.settings = settings;
 								}),
-								follow(
-									() => untilServed(subscriptions.browserTabs()),
-									({ tabs }) => {
-										browserTabs.tabs = tabs;
-									},
-								),
+								follow(subscriptions.browserTabs, ({ tabs }) => {
+									browserTabs.tabs = tabs;
+								}),
 							],
 							{ concurrency: "unbounded", discard: true },
 						),

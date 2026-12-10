@@ -38,7 +38,8 @@ operation using `acquireRelease`. Closing unwinds sequential scopes in reverse
 registration order. Finalizers read `detach` or `remove` from the close Exit:
 detach releases server attachments while detached runners, the PTY host and
 OpenCode keep running; remove stops the owner's runners, while managed OpenCode
-keeps running until the daemon stops. Once removal finishes, the project's
+keeps running until the daemon stops. Both close the session's Browser Tabs and
+discard their context (decided 2026-12-09). Once removal finishes, the project's
 unsent sends and controls are refused for good; a send already transmitted ends
 by its runner's loss. Browser reconnects do not create or close these lifetimes.
 Project lookups verify current registration. After close completes, a registered

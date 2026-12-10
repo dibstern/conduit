@@ -88,6 +88,10 @@ import {
 } from "../../project-services/Services/surfacing-feedback.js";
 import { AuthManagerTag } from "../../server/Layers/auth-middleware.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import {
+	BrowserTabs,
+	type BrowserTabsShape,
+} from "../Services/browser-tabs.js";
 import { CategorySet } from "../Services/category-set.js";
 import {
 	type ConfigPersistenceTag,
@@ -237,6 +241,20 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
+		// ...and without the Page Browser, so without Browser Tabs.
+		const browserTabs = yield* Effect.serviceOption(BrowserTabs);
+		const withBrowserTabs = <A, E extends { readonly message: string }>(
+			use: (tabs: BrowserTabsShape) => Effect.Effect<A, E>,
+		) =>
+			Option.isSome(browserTabs)
+				? use(browserTabs.value).pipe(
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					)
+				: Effect.fail(
+						new WsRpcError({ message: "Browser tabs are unavailable" }),
+					);
 		/**
 		 * Runs a managed OpenCode plugin's request in the project of the Conduit session bound to
 		 * the OpenCode session its tool context names, rechecking the binding there.
@@ -694,6 +712,26 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					: Stream.never,
 			SubscribeDaemonSettings: () =>
 				publicDaemonSettingsChanges(settings.changes),
+			SubscribeBrowserTabs: () =>
+				Option.isSome(browserTabs)
+					? browserTabs.value.list.pipe(Stream.map((tabs) => ({ tabs })))
+					: Stream.never,
+			OpenBrowserTab: ({ sessionId, target }) =>
+				withBrowserTabs((tabs) =>
+					tabs
+						.open({ sessionId, target, by: "user" })
+						.pipe(Effect.map(({ tabId }) => ({ tabId }))),
+				),
+			CloseBrowserTab: ({ tabId }) =>
+				withBrowserTabs((tabs) =>
+					tabs.close(tabId).pipe(Effect.as({ ok: true as const })),
+				),
+			SetBrowserDriver: ({ tabId, driver, epoch }) =>
+				withBrowserTabs((tabs) =>
+					tabs
+						.setDriver(tabId, driver, epoch)
+						.pipe(Effect.as({ ok: true as const })),
+				),
 			SubscribePageTools: () =>
 				pageBrowser.changes.pipe(
 					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),

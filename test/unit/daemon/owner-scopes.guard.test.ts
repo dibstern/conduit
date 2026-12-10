@@ -186,6 +186,9 @@ const scopeOpenerSites = new Map([
 	// failed start closes alone (lane 16q). Unsafe, so the decision to start and
 	// its record are one step that `close` cannot split (h0x3p).
 	[`${root}/Layers/project-services-layer.ts:Scope.forkUnsafe`, 1],
+	// A session's browser context, a child of its session scope acquired through
+	// Owner Scopes, so closing its last tab discards it before the session ends.
+	[`${root}/Layers/browser-tabs-layer.ts:Scope.fork`, 1],
 	// The daemon's own runtime.
 	[`${root}/Layers/daemon-foreground.ts:ManagedRuntime.make`, 1],
 ]);

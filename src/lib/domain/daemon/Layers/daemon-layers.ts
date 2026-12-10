@@ -149,6 +149,7 @@ import { AccountPictureLive } from "./account-picture-layer.js";
 import { makeAccountResourceScopesLive } from "./account-resource-scopes-layer.js";
 import { AskAlertsLive } from "./ask-alerts-layer.js";
 import { AutoSettleLive } from "./auto-settle-layer.js";
+import { makeBrowserTabsLive } from "./browser-tabs-layer.js";
 import { CategorySetLive } from "./category-set-layer.js";
 import {
 	ConfigPersistenceLive,
@@ -588,6 +589,8 @@ export interface DaemonLiveOptions {
 	shellEnv?: ProjectShellEnvResolver;
 	/** Test seam: shortened poll intervals and SSE grace/staleness, so gating runs in test time. */
 	pollerTimings?: PollerTimings;
+	/** Test seam: how long a Browser Tab may sit unused before it closes. */
+	browserTabIdleCloseMs?: number;
 }
 
 /**
@@ -897,6 +900,9 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		// html_preview loads pages in the Page Browser, which launches the pinned
 		// browser on its first job (1h0n3.7). Daemon Settings shows and steers its
 		// install (1h0n3.22); tests download at start only from a mirror they serve.
+		Layer.provideMerge(
+			makeBrowserTabsLive({ idleCloseMs: options.browserTabIdleCloseMs }),
+		),
 		Layer.provideMerge(makePageBrowserLive(configDir)),
 		Layer.provideMerge(
 			makePageBrowserInstallLive(
