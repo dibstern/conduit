@@ -128,6 +128,7 @@ const scenarios = [
 	"codex-html-preview-render",
 	"codex-browser-tabs",
 	"codex-browser-acts",
+	"codex-browser-dialogs",
 	"turn-mcp-tool",
 	"turn-web-search",
 	"turn-image-view",
@@ -283,7 +284,8 @@ function scenarioMode(scenario: Scenario): SessionPermissionMode {
 		scenario === "mode-plan" ||
 		scenario === "question-blocking" ||
 		scenario === "codex-browser-tabs" ||
-		scenario === "codex-browser-acts"
+		scenario === "codex-browser-acts" ||
+		scenario === "codex-browser-dialogs"
 	)
 		return "plan";
 	return "ask";
@@ -538,6 +540,117 @@ const browserActsReply = (params: unknown, index: number) => {
 		],
 		success: !("error" in call.reply),
 	};
+};
+
+/** The dialogs scenario's tabs: its server's page, which asks on load, and a sign-in page. */
+const DIALOG_TAB = {
+	...BROWSER_TAB,
+	tabId: "tab-00000000-0000-4000-8000-0000000d1a10",
+	visitId: "visit-00000000-0000-4000-8000-0000000d1a10",
+	title: "",
+	loading: true,
+	viewport: { _tag: "fill" },
+	appearance: "page",
+	dialog: {
+		dialogId: "dialog-00000000-0000-4000-8000-0000000d1a10",
+		kind: "confirm",
+		message: "Save your changes?",
+	},
+};
+const SIGN_IN_TAB = {
+	...DIALOG_TAB,
+	tabId: "tab-00000000-0000-4000-8000-0000000d1a11",
+	visitId: "visit-00000000-0000-4000-8000-0000000d1a11",
+	url: `http://localhost:${BROWSER_PORT}/private`,
+	dialog: {
+		dialogId: "dialog-00000000-0000-4000-8000-0000000d1a11",
+		kind: "httpAuth",
+		message: "localhost:4173 asks you to sign in.",
+	},
+};
+const ids = (tab: typeof DIALOG_TAB) => ({
+	tabId: tab.tabId,
+	visitId: tab.visitId,
+});
+/** Each call Codex makes, with the daemon's reply as its handler shapes it. */
+const DIALOG_CALLS: readonly (readonly [
+	string,
+	Record<string, unknown>,
+	object | string,
+])[] = [
+	["browser_open", { port: BROWSER_PORT }, DIALOG_TAB],
+	[
+		"browser_dialog",
+		{ tabId: DIALOG_TAB.tabId, accept: true },
+		{
+			...ids(DIALOG_TAB),
+			answered: {
+				kind: "confirm",
+				message: "Save your changes?",
+				accepted: true,
+			},
+		},
+	],
+	[
+		"browser_set_appearance",
+		{ tabId: DIALOG_TAB.tabId, appearance: "dark" },
+		{ ...ids(DIALOG_TAB), appearance: "dark" },
+	],
+	[
+		"browser_resize",
+		{ tabId: DIALOG_TAB.tabId, width: 500, height: 700 },
+		{ ...ids(DIALOG_TAB), viewport: { _tag: "size", width: 500, height: 700 } },
+	],
+	[
+		"browser_snapshot",
+		{ tabId: DIALOG_TAB.tabId },
+		{
+			...DIALOG_TAB,
+			dialog: null,
+			appearance: "dark",
+			snapshot:
+				"- paragraph [ref=e2]: confirmed true\n- paragraph [ref=e3]: dark page\n- paragraph [ref=e4]: sized 500x700",
+		},
+	],
+	[
+		"browser_open",
+		{ url: `http://localhost:${BROWSER_PORT}/private` },
+		SIGN_IN_TAB,
+	],
+	[
+		"browser_dialog",
+		{ tabId: SIGN_IN_TAB.tabId, accept: true },
+		"An HTTP sign-in can only be dismissed: credentials are the user's.",
+	],
+	[
+		"browser_dialog",
+		{ tabId: SIGN_IN_TAB.tabId, accept: false },
+		{
+			...ids(SIGN_IN_TAB),
+			answered: {
+				kind: "httpAuth",
+				message: "localhost:4173 asks you to sign in.",
+				accepted: false,
+			},
+		},
+	],
+];
+
+/** The canned reply to the dialogs scenario's call with this call id. */
+const browserDialogsReply = (params: unknown) => {
+	assert(object(params));
+	const call =
+		DIALOG_CALLS[Number(String(params["callId"]).slice("call_dialogs".length))];
+	assert(call, `no dialogs call ${String(params["callId"])}`);
+	const [tool, args, result] = call;
+	assert.equal(params["tool"], tool);
+	assert.deepEqual(params["arguments"], args);
+	return typeof result === "string"
+		? { contentItems: [{ type: "inputText", text: result }], success: false }
+		: {
+				contentItems: [{ type: "inputText", text: JSON.stringify(result) }],
+				success: true,
+			};
 };
 
 /** A page with no images or viewport sizing, so conduit publishes it as given. */
@@ -960,6 +1073,13 @@ function mockResponses(scenario: Scenario) {
 			),
 			mockEvents(),
 		];
+	if (scenario === "codex-browser-dialogs")
+		return [
+			...DIALOG_CALLS.map(([tool, args], index) =>
+				mockToolEvents(tool, args, `dialogs${index}`),
+			),
+			mockEvents(),
+		];
 	if (scenario === "codex-html-preview-render")
 		return [
 			mockToolEvents(HTML_PREVIEW_TOOL.name, htmlPreviewArgs, "preview"),
@@ -1163,6 +1283,7 @@ async function startMockResponsesServer() {
 					"codex-html-preview-render",
 					"codex-browser-tabs",
 					"codex-browser-acts",
+					"codex-browser-dialogs",
 					"mode-full",
 				].includes(scenario) || scenario.startsWith("approval-");
 		},
@@ -1279,6 +1400,11 @@ function driveScenario(
 									yield* Deferred.succeed(browserStopped, undefined);
 								return reply;
 							}
+							if (
+								scenario === "codex-browser-dialogs" &&
+								method === "item/tool/call"
+							)
+								return browserDialogsReply(params);
 							return approvalResponse(scenario, method, params);
 						}),
 				}),
@@ -1897,7 +2023,8 @@ function driveScenario(
 													],
 												}
 											: scenario === "codex-browser-tabs" ||
-													scenario === "codex-browser-acts"
+													scenario === "codex-browser-acts" ||
+													scenario === "codex-browser-dialogs"
 												? {
 														dynamicTools: [
 															SERVER_MARK_TOOL,
@@ -4846,6 +4973,7 @@ async function record(root: string, selected: readonly Scenario[]) {
 			"codex-html-preview-render",
 			"codex-browser-tabs",
 			"codex-browser-acts",
+			"codex-browser-dialogs",
 			"approval-command-once",
 			"approval-command-always",
 			"approval-command-reject",
