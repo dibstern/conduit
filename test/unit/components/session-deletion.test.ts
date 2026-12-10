@@ -130,19 +130,28 @@ describe("confirmSessionDeletion", () => {
 		]);
 	});
 
-	it("removes asked worktrees when the user keeps the default", async () => {
+	it("removes only asked worktrees when the user keeps removal checked", async () => {
 		inspect({
 			ask: {
 				worktrees: [worktree("/w/ask")],
 				removeWorktrees: true,
 				onDelete: "ask",
 			},
+			auto: {
+				worktrees: [worktree("/w/auto")],
+				removeWorktrees: true,
+				onDelete: "remove",
+			},
 		});
-		const deleting = confirmSessionDeletion([{ sessionId: "ask" }], "Delete?");
-		await dialogOpened();
+		const deleting = confirmSessionDeletion(
+			[{ sessionId: "ask" }, { sessionId: "auto" }],
+			"Delete?",
+		);
+		expect((await dialogOpened())?.worktreeChoice?.removeWorktrees).toBe(true);
 		resolveConfirm(true);
 		await expect(deleting).resolves.toStrictEqual([
 			{ sessionId: "ask", removeWorktrees: true },
+			{ sessionId: "auto", removeWorktrees: false },
 		]);
 	});
 

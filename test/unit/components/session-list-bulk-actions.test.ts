@@ -250,6 +250,46 @@ describe("runBulkChange writes and toasts", () => {
 		expect(lastToast()?.title).toBe("Marked 1 of 2 sessions unread");
 	});
 
+	it.each([
+		[
+			"change",
+			(picked: ReturnType<typeof selection>) =>
+				runBulkChange("pin", picked, true),
+		],
+		[
+			"snooze",
+			(picked: ReturnType<typeof selection>) =>
+				runBulkSnooze(picked, null, now),
+		],
+	])("%s refreshes and completes only once every write settles, as does its undo", async (_, start) => {
+		const pending: (() => void)[] = [];
+		transport.rpc.mockImplementation(
+			() => new Promise<void>((resolve) => pending.push(resolve)),
+		);
+		const picked = selection([a, b]);
+		const run = start(picked);
+		await until(() => pending.length === 2);
+		pending[0]?.();
+		await until(() => false);
+		expect(transport.refresh).not.toHaveBeenCalled();
+		expect(picked.oncomplete).not.toHaveBeenCalled();
+		pending[1]?.();
+		await run;
+		expect(transport.refresh).toHaveBeenCalledOnce();
+		expect(picked.oncomplete).toHaveBeenCalledOnce();
+
+		pending.length = 0;
+		transport.refresh.mockClear();
+		lastToast()?.actions[0]?.run?.();
+		await until(() => pending.length === 2);
+		pending[0]?.();
+		await until(() => false);
+		expect(transport.refresh).not.toHaveBeenCalled();
+		pending[1]?.();
+		await until(() => transport.refresh.mock.calls.length > 0);
+		expect(transport.refresh).toHaveBeenCalledOnce();
+	});
+
 	it("toasts when the undo fails", async () => {
 		answer();
 		await runBulkChange("pin", selection([a, b]), true);
