@@ -107,7 +107,8 @@ export const browserVisitHandlers: StepHandler[] = [
 									callID: `call-visits-${index}`,
 									state: {
 										status: "completed",
-										input,
+										// Stored events carry a browser tool's arguments as an Unknown tool's raw input.
+										input: { tool: "Unknown", name: tool, raw: input },
 										// Every result names the docs visit: a row read from text would be wrong.
 										output: `Tab ${CHECKOUT} · Page Visit visit-docs`,
 										metadata: {

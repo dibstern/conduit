@@ -6,6 +6,7 @@
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import type { ToolMessage } from "../../types.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
+	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import { type BrowserVisitEntry, fmtDuration, plural } from "../../utils/turns.js";
 	import { sessionViews } from "../layout/session-views.js";
 	import Badge from "../ui/Badge.svelte";
@@ -23,7 +24,7 @@
 	const failed = $derived(visit.steps.some(({ tool }) => tool.outcome === "failed"));
 	const sessionDriver = $derived(getSessionDriver(sessionId ?? ""));
 	const agent = $derived(getProviderPresentation(sessionDriver)?.label ?? "The agent");
-	const page = $derived(current && tab ? bare(tab.url) : visit.steps.map(({ tool }) => target(tool.input)).find(Boolean) ?? "the page");
+	const page = $derived(current && tab ? bare(tab.url) : visit.steps.map(({ tool }) => target(args(tool))).find(Boolean) ?? "the page");
 
 	// A thumbnail viewer scales the frame and never reports a size, so the tab keeps its own.
 	let viewer = $state<BrowserViewer>();
@@ -41,14 +42,16 @@
 	const frame = $derived(viewer?.slots.frame);
 	const driver = $derived(tab && (viewer?.slots.driver && viewer.slots.driver.epoch >= tab.driverEpoch ? viewer.slots.driver.driver : tab.driver));
 
-	function field(input: unknown, key: string): unknown {
-		return typeof input === "object" && input !== null ? (input as Record<string, unknown>)[key] : undefined;
+	/** A browser tool's own arguments: stored events carry them as an Unknown tool's raw input. */
+	function args(tool: ToolMessage): Record<string, unknown> {
+		const input = ensureCanonical(tool.name, tool.input);
+		return input.tool === "Unknown" ? input.raw : {};
 	}
 
 	/** Where an open or navigate went, without its scheme. */
-	function target(input: unknown): string | undefined {
-		const url = field(input, "url");
-		const port = field(input, "port");
+	function target(input: Record<string, unknown>): string | undefined {
+		const url = input["url"];
+		const port = input["port"];
 		if (typeof url === "string") return bare(url);
 		return typeof port === "number" ? `localhost:${port}` : undefined;
 	}
@@ -70,9 +73,9 @@
 
 	/** A step's line, from its input alone: the visit never reads result text. */
 	function step(tool: ToolMessage): { icon: string; label: string; detail?: string | undefined } {
-		const input = tool.input;
+		const input = args(tool);
 		const text = (key: string) => {
-			const value = field(input, key);
+			const value = input[key];
 			return Array.isArray(value) ? value.join(", ") : typeof value === "string" ? value : undefined;
 		};
 		switch (tool.name) {
@@ -83,7 +86,7 @@
 				return { icon, label, detail: target(input) };
 			}
 			case "browser_snapshot":
-				return field(input, "screenshot") === true ? { icon: "image", label: "Read the page and took a screenshot" } : { icon: "eye", label: "Read the page" };
+				return input["screenshot"] === true ? { icon: "image", label: "Read the page and took a screenshot" } : { icon: "eye", label: "Read the page" };
 			case "browser_act": {
 				const [icon, label, detail] = ACTS[text("action") ?? ""] ?? ["mouse-pointer-2", "Acted", "ref"];
 				return { icon, label, detail: text(detail) };
@@ -93,7 +96,7 @@
 			case "browser_wait_for":
 				return { icon: "timer", label: "Waited for", detail: text("text") ?? text("selector") ?? text("url") ?? text("ref") };
 			case "browser_dialog":
-				return { icon: "message-square", label: field(input, "accept") === true ? "Accepted the dialog" : "Dismissed the dialog" };
+				return { icon: "message-square", label: input["accept"] === true ? "Accepted the dialog" : "Dismissed the dialog" };
 			case "browser_resize":
 				return { icon: "maximize-2", label: "Resized the viewport" };
 			default:
