@@ -123,6 +123,8 @@
 	// While you drive, a tap clicks the page and a pan scrolls it; the mouse and keys are the desktop's.
 	function touchDown(event: PointerEvent) {
 		if (event.pointerType !== "touch" || agentDrives || touch) return;
+		// No compatibility mouse events, whose focus change would drop the keyboard.
+		event.preventDefault();
 		touch = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, panned: false };
 		surface?.setPointerCapture(event.pointerId);
 	}
@@ -145,6 +147,8 @@
 		if (!point || !viewer) return;
 		focusY = point.y;
 		viewer.tap(point.x, point.y);
+		// iOS raises the keyboard only for focus inside a gesture, so a tap retries what the stream's focus couldn't.
+		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
 	}
 
 	function switchDriver() {
