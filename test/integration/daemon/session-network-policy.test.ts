@@ -6,7 +6,12 @@
 //   conduit's own listeners, a private or link-local address, or a public
 //   name that resolves to loopback;
 // - a port taken by another process after its Server exited is still reached;
-// - a refused top-level navigation goes unreported, or without host and reason.
+// - a refused top-level navigation goes unreported, or without host and reason;
+// - a public page reaches a session Server by fetch, WebSocket, iframe,
+//   worker, shared worker, service worker or a redirect hop over plain HTTP,
+//   or over HTTPS by fetch;
+// - a page a session Server served, or a top-level navigation, cannot reach it;
+// - an HTTPS session Server cannot be reached at all.
 // Writes test-results/6zn97-4-network-policy/report.json.
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -15,7 +20,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Effect, PubSub, Stream } from "effect";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { leaseSessionBrowserContext } from "../../../src/lib/domain/daemon/Services/session-network-policy.js";
@@ -24,12 +29,29 @@ import {
 	installPageBrowser,
 	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
 } from "../../helpers/page-browser.js";
+import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 
 const REPORTS = join(process.cwd(), "test-results", "6zn97-4-network-policy");
-const SERVER = `const http = require("node:http");
-const server = http.createServer((req, res) => {
+/** Records each path it serves, which GET /seen returns; speaks HTTPS given TLS_KEY. */
+const SERVER = `const seen = [];
+const handler = (req, res) => {
+	if (req.url === "/seen") return res.end(JSON.stringify(seen));
+	seen.push(req.url);
+	res.setHeader("access-control-allow-origin", "*");
 	res.setHeader("content-type", "text/html");
-	res.end("<p>" + process.env.NAME + "</p>");
+	res.end(req.url === "/" ? "<p>" + process.env.NAME + "</p>" : process.env.NAME + ":" + req.url);
+};
+const server = process.env.TLS_KEY
+	? require("node:https").createServer({ key: process.env.TLS_KEY, cert: process.env.TLS_CERT }, handler)
+	: require("node:http").createServer(handler);
+server.on("upgrade", (req, socket) => {
+	seen.push(req.url);
+	socket.on("error", () => {});
+	const accept = require("node:crypto").createHash("sha1")
+		.update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+	const payload = Buffer.from(process.env.NAME + ":" + req.url);
+	socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + "\\r\\n\\r\\n");
+	socket.write(Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
 });
 server.listen(Number(process.env.PORT), "127.0.0.1", () =>
 	console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
@@ -52,11 +74,13 @@ const startServer = async (
 	name: string,
 	sessionId: string | undefined,
 	port = 0,
+	tls?: { readonly key: Buffer; readonly cert: Buffer },
 ) => {
 	const env: NodeJS.ProcessEnv = {
 		...process.env,
 		NAME: name,
 		PORT: String(port),
+		...(tls && { TLS_KEY: String(tls.key), TLS_CERT: String(tls.cert) }),
 	};
 	delete env["CONDUIT_SESSION_ID"];
 	delete env["CODEX_THREAD_ID"];
@@ -117,9 +141,13 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 				const unowned = yield* Effect.promise(() =>
 					startServer("UNOWNED", undefined),
 				);
+				const secure = yield* Effect.promise(() =>
+					startServer("SECURE", mine, 0, makeTestTlsCerts()),
+				);
 				const ports = () => activity.background.ports();
 				const listed = () =>
 					ports().get(app.port) === mine &&
+					ports().get(secure.port) === mine &&
 					ports().get(doomed.port) === mine &&
 					ports().get(other.port) === theirs;
 				if (!listed())
@@ -165,6 +193,111 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 						([name, url]) => probe(name, url),
 					)),
 				];
+				// Who asks: a public page, the Server's own page, and a page another
+				// of the session's origins served (cross-site, so Origin decides).
+				const appBase = `http://localhost:${app.port}`;
+				yield* Effect.promise(() =>
+					lease.context.route("https://public.example/**", (route) =>
+						route.request().url().endsWith("/bounce")
+							? route.fulfill({
+									status: 302,
+									headers: { location: `${appBase}/p-redirect` },
+								})
+							: route.request().url().endsWith("/sw.js")
+								? route.fulfill({
+										contentType: "text/javascript",
+										body: `oninstall = () => fetch("${appBase}/p-service-worker");`,
+									})
+								: route.fulfill({
+										contentType: "text/html",
+										body: "<p>PUBLIC</p>",
+									}),
+					),
+				);
+				const initiator = (name: string, from: string, tag: string) =>
+					Effect.gen(function* () {
+						const outcome = yield* fromPage(lease.context, from, (page) =>
+							page.evaluate(requestKinds, {
+								base: appBase,
+								tag,
+								bounce: from.startsWith("https://public.example"),
+							}),
+						);
+						return {
+							probe: name,
+							from,
+							...outcome,
+							refusals: yield* drain(refusals),
+						};
+					});
+				const initiators = [
+					yield* initiator("a public page", "https://public.example/", "p"),
+					yield* initiator("the Server's own page", `${appBase}/`, "s"),
+					yield* initiator(
+						"the Server's page by another origin",
+						`http://127.0.0.1:${app.port}/`,
+						"x",
+					),
+				];
+				const publicTopLevel = {
+					...(yield* fromPage(
+						lease.context,
+						"https://public.example/",
+						async (page) => {
+							await Promise.all([
+								page.waitForURL(`${appBase}/p-top`),
+								page.evaluate((url) => {
+									location.href = url;
+								}, `${appBase}/p-top`),
+							]);
+							return page.textContent("body");
+						},
+					)),
+					refusals: yield* drain(refusals),
+				};
+				const seen = yield* Effect.promise(
+					async () =>
+						JSON.parse(
+							await (await fetch(`http://127.0.0.1:${app.port}/seen`)).text(),
+						) as string[],
+				);
+				const secureBase = `https://localhost:${secure.port}`;
+				const https = {
+					topLevel: {
+						...(yield* fromPage(
+							lease.context,
+							`${secureBase}/`,
+							async (page) => ({
+								text: await page.textContent("body"),
+								fetch: await page.evaluate(
+									(url) =>
+										fetch(url).then(
+											(answer) => answer.text(),
+											() => "error",
+										),
+									`${secureBase}/s-tls-fetch`,
+								),
+							}),
+						)),
+						refusals: yield* drain(refusals),
+					},
+					fromPublic: {
+						...(yield* fromPage(
+							lease.context,
+							"https://public.example/",
+							(page) =>
+								page.evaluate(
+									(url) =>
+										fetch(url).then(
+											(answer) => answer.text(),
+											() => "error",
+										),
+									`${secureBase}/p-tls-fetch`,
+								),
+						)),
+						refusals: yield* drain(refusals),
+					},
+				};
 				// The Server exits and another process takes its port.
 				doomed.child.kill("SIGKILL");
 				yield* Effect.promise(() => once(doomed.child, "exit"));
@@ -186,10 +319,15 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 						doomed: doomed.port,
 						other: other.port,
 						unowned: unowned.port,
+						secure: secure.port,
 						conduit: conduitPort,
 						daemon: project.port,
 					},
 					probes,
+					initiators,
+					publicTopLevel,
+					seen,
+					https,
 					portReuse: { ...reused, listedBefore, listedAfter },
 				};
 			}).pipe(Effect.scoped),
@@ -267,6 +405,57 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 				: reused.listedBefore === mine
 					? ["server-stopped", "not-session-server"]
 					: ["not-session-server"];
+		// Criteria 4 and 7: only a top-level navigation or a session Server's
+		// page reaches the Server, whichever way the page asks.
+		const [fromPublic, ownPage, otherOrigin] = report.initiators;
+		const refusedFromPublic = {
+			host: "localhost",
+			port: report.ports.app,
+			reason: "public-initiator",
+		};
+		expect(fromPublic?.result).toEqual({
+			fetch: "error",
+			webSocket: "error",
+			iframe: "loaded",
+			workerFetch: "error",
+			workerWebSocket: "error",
+			sharedWorkerFetch: "error",
+			redirect: "error",
+			serviceWorker: "blocked",
+		});
+		// fetch, WebSocket, iframe, worker fetch and WebSocket, shared worker, redirect hop
+		expect(fromPublic?.refusals).toEqual(Array(7).fill(refusedFromPublic));
+		expect(report.seen.filter((path) => path.startsWith("/p-"))).toEqual([
+			"/p-top",
+		]);
+		expect(report.publicTopLevel).toEqual({
+			result: "APP:/p-top",
+			refusals: [],
+		});
+		for (const [page, tag] of [
+			[ownPage, "s"],
+			[otherOrigin, "x"],
+		] as const) {
+			expect(page?.result).toEqual({
+				fetch: `APP:/${tag}-fetch`,
+				webSocket: `APP:/${tag}-ws`,
+				iframe: "loaded",
+				workerFetch: `APP:/${tag}-worker-fetch`,
+				workerWebSocket: `APP:/${tag}-worker-ws`,
+				sharedWorkerFetch: `APP:/${tag}-shared-worker-fetch`,
+			});
+			expect(page?.refusals).toEqual([]);
+			expect(report.seen).toContain(`/${tag}-iframe`);
+		}
+		// HTTPS passes the proxy unread; the request hook asks the same rule.
+		expect(report.https.topLevel).toEqual({
+			result: { text: "SECURE", fetch: "SECURE:/s-tls-fetch" },
+			refusals: [],
+		});
+		expect(report.https.fromPublic).toEqual({
+			result: "error",
+			refusals: [{ ...refusedFromPublic, port: report.ports.secure }],
+		});
 		expect(reused.text).toBeUndefined();
 		expect(reused.refusals).toHaveLength(1);
 		expect(expected).toContain(reused.refusals[0]?.reason);
@@ -295,3 +484,126 @@ const visit = (context: BrowserContext, url: string) =>
 			}
 		},
 	);
+
+/**
+ * Opens `url` in a new page of the lease, which takes the test's self-signed
+ * certificate, and runs `work` there: its result, or why it failed.
+ */
+const fromPage = <A>(
+	context: BrowserContext,
+	url: string,
+	work: (page: Page) => Promise<A>,
+) =>
+	Effect.promise(
+		async (): Promise<{ result?: A; error?: string | undefined }> => {
+			const page = await context.newPage();
+			try {
+				const cdp = await context.newCDPSession(page);
+				await cdp.send("Security.setIgnoreCertificateErrors", { ignore: true });
+				await page.goto(url, { timeout: 10_000 });
+				return { result: await work(page) };
+			} catch (error) {
+				return {
+					error: (error instanceof Error ? error.message : String(error)).split(
+						"\n",
+					)[0],
+				};
+			} finally {
+				await page.close();
+			}
+		},
+	);
+
+/**
+ * Runs in a tab's page: every way a page can send a request to `base`, each
+ * path tagged, and what each got back. An iframe loads either way, so only
+ * the Server's /seen tells.
+ */
+const requestKinds = async ({
+	base,
+	tag,
+	bounce,
+}: {
+	readonly base: string;
+	readonly tag: string;
+	readonly bounce: boolean;
+}) => {
+	const fetchText = (url: string) =>
+		fetch(url).then(
+			(answer) => (answer.ok ? answer.text() : `status ${answer.status}`),
+			() => "error",
+		);
+	const socketMessage = (url: string) =>
+		new Promise<string>((done) => {
+			const socket = new WebSocket(url);
+			socket.onmessage = (message) => {
+				done(String(message.data));
+				socket.close();
+			};
+			socket.onerror = () => done("error");
+		});
+	const script = (code: string) =>
+		URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+	const inWorker = (how: (url: string) => Promise<string>, url: string) =>
+		new Promise<string>((done) => {
+			const worker = new Worker(
+				script(
+					`const how = ${how}; onmessage = ({ data }) => how(data).then(postMessage);`,
+				),
+			);
+			worker.onmessage = ({ data }) => done(String(data));
+			worker.postMessage(url);
+		});
+	const inSharedWorker = (url: string) =>
+		new Promise<string>((done) => {
+			const worker = new SharedWorker(
+				script(
+					`const how = ${fetchText}; onconnect = ({ ports: [port] }) => { port.onmessage = ({ data }) => how(data).then((text) => port.postMessage(text)); };`,
+				),
+			);
+			worker.port.onmessage = ({ data }) => done(String(data));
+			worker.port.postMessage(url);
+		});
+	const framed = (url: string) =>
+		new Promise<string>((done) => {
+			const frame = document.createElement("iframe");
+			frame.onload = () => done("loaded");
+			frame.src = url;
+			document.body.append(frame);
+		});
+	const ws = base.replace(/^http/, "ws");
+	const [
+		fetched,
+		webSocket,
+		iframe,
+		workerFetch,
+		workerWebSocket,
+		sharedWorkerFetch,
+	] = await Promise.all([
+		fetchText(`${base}/${tag}-fetch`),
+		socketMessage(`${ws}/${tag}-ws`),
+		framed(`${base}/${tag}-iframe`),
+		inWorker(fetchText, `${base}/${tag}-worker-fetch`),
+		inWorker(socketMessage, `${ws}/${tag}-worker-ws`),
+		inSharedWorker(`${base}/${tag}-shared-worker-fetch`),
+	]);
+	return {
+		fetch: fetched,
+		webSocket,
+		iframe,
+		workerFetch,
+		workerWebSocket,
+		sharedWorkerFetch,
+		// A public hop that redirects to the Server, and a service worker that
+		// would fetch it once installed.
+		...(bounce && {
+			redirect: await fetchText("/bounce"),
+			serviceWorker: await navigator.serviceWorker.register("/sw.js").then(
+				// The lease blocks service workers: register resolves to nothing.
+				(registration) =>
+					registration === undefined ? "blocked" : "registered",
+				() => "error",
+			),
+		}),
+	};
+};

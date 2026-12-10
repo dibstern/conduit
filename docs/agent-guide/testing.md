@@ -455,8 +455,8 @@ pnpm test:storybook-visual
 
 ### Page tools
 
-Run these when changing `html_render`, the pages route, the Page Browser or its
-install (see Page tools in `architecture.md`).
+Run these when changing `html_render`, the pages route, the Page Browser, its
+install or the session network policy (see Page tools in `architecture.md`).
 
 ```bash
 export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false
@@ -469,6 +469,8 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/page-browser.test.ts \
   test/integration/daemon/page-browser-leases.test.ts \
   test/integration/daemon/browser-tabs.test.ts \
+  test/integration/daemon/session-network-policy.test.ts \
+  test/integration/daemon/preview-gate.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
@@ -477,9 +479,13 @@ ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
 ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
 ```
 
-`page-browser.test.ts`, `page-browser-leases.test.ts` and `browser-tabs.test.ts`
-launch the real pinned browser (`browser-tabs.test.ts` writes
-`test-results/6zn97-5-browser-tabs/report.json`); the install tests serve it from a local mirror, and the leases test
+`page-browser.test.ts`, `page-browser-leases.test.ts`, `browser-tabs.test.ts`
+and `session-network-policy.test.ts` launch the real pinned browser
+(`browser-tabs.test.ts` writes `test-results/6zn97-5-browser-tabs/report.json`).
+The policy test starts node Servers for two sessions, plus an HTTPS one, and
+probes them from a tab: by address, by each way a public page can ask, and from
+the Server's own page. It writes every probe and its outcome to
+`test-results/6zn97-4-network-policy/report.json`. The install tests serve it from a local mirror, and the leases test
 serves the real pinned archive from one, cached in
 `node_modules/.cache/conduit-page-browser-archive`. `harness-page-route-security.spec.ts` checks what the
 route's headers alone stop a page from doing; `harness-page-history.spec.ts`

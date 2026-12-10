@@ -420,6 +420,30 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   network policy is a permissive loopback placeholder (`sessionNetworkPolicy`)
   until the session network policy lands. `SubscribeBrowserTabs` streams the
   list to every connection.
+- **Session network policy** (`Services/session-network-policy.ts`).
+  `leaseSessionBrowserContext(sessionId)` leases a Browser Tab context that
+  reaches the public internet and only this session's live Servers.
+  `decideConnection` takes each proxy connection: only the literal hosts
+  `localhost`, `127.0.0.1` and `::1` reach a Server, and only while the Run
+  Ledger lists it for the session and the port's listener still matches its
+  ServerKey. The proxy then connects to the address that listener holds.
+  `liveServerOn` in `session-activity.ts` does that check, and the Preview Gate
+  uses it too. Every other loopback port is refused, and so are the daemon's
+  HTTP port and any listener in the daemon's own process. A name resolving to
+  loopback, a private address or a link-local address falls to the public
+  rules, which refuse it. `decideRequest` takes each request to a Server: it
+  allows a top-level navigation (`Sec-Fetch-Dest: document`), a request with a
+  `Sec-Fetch-Site` of `same-origin`, `same-site` or `none`, or a request whose
+  Origin (or, without one, Referer) is a live Server of the session. Anything
+  else is refused as `public-initiator`. Over plain HTTP the proxy parses each
+  HTTP/1.1 request and WebSocket upgrade and asks the rule. TLS passes through
+  the proxy unread, so for HTTPS and WSS a request hook asks the same rule
+  instead. It allows main-frame navigations, and requests from a tab whose top
+  page is a session Server. Refusals from the proxy and from the hook reach the
+  lease's `refusals` with host, port and reason. Known limitation, HTTPS only:
+  the hook does not see a WebSocket opened in a dedicated worker, a fetch from
+  a SharedWorker, or the hop after a redirect. A public page can still reach
+  an HTTPS session Server those three ways.
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

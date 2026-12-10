@@ -18,11 +18,21 @@
 //  7. Another session's Server is connected to, or refused with the wrong reason.
 //  8. The decision connects to the host the tab named rather than the address
 //     the live-Server read found.
+//
+// Ways the request rule could fail, each covered below:
+//  9. A public page's subresource, iframe or WebSocket (dest other than
+//     document, site cross-site) goes through.
+// 10. A missing Sec-Fetch-Site or Sec-Fetch-Dest is read as allowed.
+// 11. A top-level navigation or a session Server's own request is refused.
+// 12. The initiator read runs when the headers already settle it, costing a
+//     listener lookup per request, or its answer is ignored when they don't.
 
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import {
 	type ConnectionFacts,
 	decideConnection,
+	decideRequest,
 } from "../../../src/lib/domain/daemon/Services/session-network-policy.js";
 
 const DAEMON_PID = 4242;
@@ -123,6 +133,61 @@ describe("decideConnection", () => {
 		expect(decideConnection(target, given)).toEqual({
 			_tag: "Refuse",
 			reason: "conduit-port",
+		});
+	});
+});
+
+describe("decideRequest", () => {
+	/** The rule's answer, and whether it read the initiator. */
+	const decide = (
+		request: { dest?: string; site?: string },
+		initiatorIsSessionServer: boolean,
+	) => {
+		let read = false;
+		const reason = Effect.runSync(
+			decideRequest(
+				{ dest: request.dest, site: request.site },
+				Effect.sync(() => {
+					read = true;
+					return initiatorIsSessionServer;
+				}),
+			),
+		);
+		return { reason, read };
+	};
+
+	it.each([
+		[
+			"a top-level navigation from a public page",
+			{ dest: "document", site: "cross-site" },
+		],
+		["a navigation the Driver typed", { dest: "document", site: "none" }],
+		["the Server's own fetch", { dest: "empty", site: "same-origin" }],
+		[
+			"another session-Server port's WebSocket",
+			{ dest: "websocket", site: "same-site" },
+		],
+	] as const)("allows %s without reading the initiator (11, 12)", (_, request) => {
+		expect(decide(request, false)).toEqual({ reason: undefined, read: false });
+	});
+
+	it.each([
+		["a public page's fetch", { dest: "empty", site: "cross-site" }],
+		["a public page's iframe", { dest: "iframe", site: "cross-site" }],
+		["a public page's WebSocket", { dest: "websocket", site: "cross-site" }],
+		["a request without Sec-Fetch headers", {}],
+		["a request with only Sec-Fetch-Dest: iframe", { dest: "iframe" }],
+	] as const)("refuses %s from a public initiator (9, 10)", (_, request) => {
+		expect(decide(request, false)).toEqual({
+			reason: "public-initiator",
+			read: true,
+		});
+	});
+
+	it("allows a cross-site request whose initiator is a session Server (12)", () => {
+		expect(decide({ dest: "empty", site: "cross-site" }, true)).toEqual({
+			reason: undefined,
+			read: true,
 		});
 	});
 });
