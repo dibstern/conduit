@@ -40,6 +40,19 @@ import { ClaudeRuntimeError } from "../../../../src/lib/provider/event-sink-erro
 import type { EventSink } from "../../../../src/lib/provider/types.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
 
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock("../../../../src/lib/logger.js", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("../../../../src/lib/logger.js")>();
+	return {
+		...actual,
+		createLogger: (...args: Parameters<typeof actual.createLogger>) =>
+			args[0] === "claude-provider-runtime"
+				? { ...actual.createLogger(...args), warn }
+				: actual.createLogger(...args),
+	};
+});
+
 type Event = Parameters<EventSink["push"]>[0];
 type Decision = ClaudeOwnershipDecision;
 type Ensure = NonNullable<
@@ -897,8 +910,14 @@ describe("applyClaudeOwnershipDecisionEffect opens children", () => {
 			}),
 		);
 		expect(link).toBeUndefined();
+		warn.mockClear();
 		const parentLink = await apply(ctx, openChild());
 		await expect(run(parentLink ?? Effect.void)).resolves.toBeUndefined();
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringMatching(
+				/^Failed to push Claude subagent metadata .*: down$/,
+			),
+		);
 	});
 
 	it("opens a child with no sink", async () => {
@@ -1113,6 +1132,7 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 			subagentPollers: new Map([["task-1", poller()]]),
 			subagentRunIds: new Map([["child", "run-1"]]),
 		});
+		warn.mockClear();
 		await expect(
 			read(ctx, {
 				subagentSdk: subagentSdk(async () => {
@@ -1124,6 +1144,9 @@ describe("finalReadClaudeSubagentFeedEffect", () => {
 			["session.status", "child", undefined],
 			["turn.interrupted", "child", "run-1"],
 		]);
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringMatching(/^Final Claude subagent poll failed .*: gone$/),
+		);
 	});
 
 	it.each([

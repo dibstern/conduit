@@ -418,7 +418,7 @@ describe("ClaudeGoalTracker.observe", () => {
 				}),
 				0,
 			),
-		).toEqual({ sessionId: "s", goal: { ...goal, iterations: 4 } });
+		).toStrictEqual({ sessionId: "s", goal: { ...goal, iterations: 4 } });
 	});
 
 	it("keeps the previous judge only for the same goal", () => {
