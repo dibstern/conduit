@@ -524,7 +524,7 @@
 			"lib.domain.server.Layers.http-router-layer.makeHttpRouterLayer": 10
 		},
 		"src/lib/domain/server/Layers/ws-routing-layer.ts": {
-			"lib.domain.server.Layers.ws-routing-layer.routeUpgrade": 12,
+			"lib.domain.server.Layers.ws-routing-layer.routeUpgrade": 10,
 			"lib.domain.server.Layers.ws-routing-layer.WebSocketUpgradeError.message": 3
 		},
 		"src/lib/domain/server/Services/push-service.ts": {
