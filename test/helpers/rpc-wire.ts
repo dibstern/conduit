@@ -17,7 +17,7 @@ import {
 import { RpcClientError } from "effect/rpc/RpcClientError";
 import { SocketCloseError } from "effect/socket/Socket";
 import type { WsRpcConnect } from "../../src/lib/frontend/transport/shared-client.js";
-import { ClientRpcGroup } from "../../src/lib/frontend/transport/ws-rpc.js";
+import { WsRpcGroup } from "../../src/lib/frontend/transport/ws-rpc.js";
 import { type StubTable, stubWsRpc } from "./stub-ws-rpc.js";
 
 /** Real schema-aware server engine, with JSON bytes at its transport boundary. */
@@ -54,7 +54,7 @@ export const serveRpc = (
 			supportsNotifications: false,
 			codecFor: RpcSerialization.json.codecFor,
 		});
-		yield* RpcServer.make(ClientRpcGroup).pipe(
+		yield* RpcServer.make(WsRpcGroup).pipe(
 			Effect.provide(stubWsRpc(table)),
 			Effect.provideService(RpcServer.Protocol, protocol),
 			Effect.forkScoped,
@@ -156,7 +156,7 @@ export function makeRpcWire(
 			const context = yield* Layer.build(
 				Layer.effect(RpcClient.Protocol, protocol),
 			);
-			return yield* RpcClient.make(ClientRpcGroup, { flatten: true }).pipe(
+			return yield* RpcClient.make(WsRpcGroup, { flatten: true }).pipe(
 				Effect.provide(context),
 			);
 		});

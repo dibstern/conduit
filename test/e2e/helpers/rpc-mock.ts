@@ -40,7 +40,7 @@ import {
 	SessionDetailWindowRequestSchema,
 	WsRpcError,
 } from "../../../src/lib/contracts/ws-rpc.js";
-import { ClientRpcGroup } from "../../../src/lib/frontend/transport/ws-rpc.js";
+import { WsRpcGroup } from "../../../src/lib/frontend/transport/ws-rpc.js";
 import { REVIEW_MIME } from "../../../src/lib/persistence/attachment-store.js";
 import { isRecord } from "../../../src/lib/utils.js";
 import { makeRpcStream, serveRpc } from "../../helpers/rpc-wire.js";
@@ -1188,7 +1188,7 @@ function socketTable(
 		Record<string, ((payload: Record<string, unknown>) => unknown) | undefined>
 	>;
 	const table: Record<string, (payload: never) => unknown> = {};
-	for (const rpc of ClientRpcGroup.requests.values()) {
+	for (const rpc of WsRpcGroup.requests.values()) {
 		const streamSchema = RpcSchema.isStreamSchema(rpc.successSchema)
 			? rpc.successSchema
 			: undefined;

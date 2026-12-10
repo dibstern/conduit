@@ -3606,7 +3606,7 @@ export const GenerateGoalSummary = Rpc.make("GenerateGoalSummary", {
 	error: WsRpcError,
 });
 
-// Browser Tabs the daemon serves; the rest are declared with SubscribeBrowserTabs.
+// Browser Tabs. SubscribeBrowserTabs is declared with the other subscriptions.
 
 /** You open a tab in a session's Session Browser Context, on a URL or one of its Servers. */
 export const OpenBrowserTab = Rpc.make("OpenBrowserTab", {
@@ -3630,6 +3630,34 @@ export const SetBrowserDriver = Rpc.make("SetBrowserDriver", {
 		tabId: BrowserTabId,
 		driver: BrowserDriver,
 		epoch: BrowserTabEntry.fields.driverEpoch,
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+/** Refused unless you drive, as is SetBrowserViewport. */
+export const NavigateBrowserTab = Rpc.make("NavigateBrowserTab", {
+	payload: Schema.TaggedStruct("NavigateBrowserTab", {
+		tabId: BrowserTabId,
+		navigation: BrowserNavigation,
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+export const SetBrowserTabAppearance = Rpc.make("SetBrowserTabAppearance", {
+	payload: Schema.TaggedStruct("SetBrowserTabAppearance", {
+		tabId: BrowserTabId,
+		appearance: BrowserTabAppearance,
+	}),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
+export const SetBrowserViewport = Rpc.make("SetBrowserViewport", {
+	payload: Schema.TaggedStruct("SetBrowserViewport", {
+		tabId: BrowserTabId,
+		viewport: BrowserViewportChoice,
 	}),
 	success: OkResponseSchema,
 	error: WsRpcError,
@@ -4125,6 +4153,9 @@ const wsRpcRequests = [
 	OpenBrowserTab,
 	CloseBrowserTab,
 	SetBrowserDriver,
+	NavigateBrowserTab,
+	SetBrowserTabAppearance,
+	SetBrowserViewport,
 ] as const;
 
 type WsRpcRequestEntry = (typeof wsRpcRequests)[number];
@@ -4425,9 +4456,7 @@ export const SubscribeLaunchProgress = Rpc.make("SubscribeLaunchProgress", {
 	stream: true,
 });
 
-// Browser Tabs. Declared here for every browser ticket to build against; each
-// joins WsRpcGroup once the daemon serves it, and a served request joins
-// wsRpcRequests (Open, Close and SetBrowserDriver, above).
+// Browser Tabs. The requests are above, in wsRpcRequests.
 
 /** Every project's Browser Tabs (global Audience): the whole list on subscribe, then again on each change. */
 export const SubscribeBrowserTabs = Rpc.make("SubscribeBrowserTabs", {
@@ -4435,33 +4464,6 @@ export const SubscribeBrowserTabs = Rpc.make("SubscribeBrowserTabs", {
 	success: Schema.Struct({ tabs: Schema.Array(BrowserTabEntry) }),
 	error: WsRpcError,
 	stream: true,
-});
-
-export const NavigateBrowserTab = Rpc.make("NavigateBrowserTab", {
-	payload: Schema.TaggedStruct("NavigateBrowserTab", {
-		tabId: BrowserTabId,
-		navigation: BrowserNavigation,
-	}),
-	success: OkResponseSchema,
-	error: WsRpcError,
-});
-
-export const SetBrowserTabAppearance = Rpc.make("SetBrowserTabAppearance", {
-	payload: Schema.TaggedStruct("SetBrowserTabAppearance", {
-		tabId: BrowserTabId,
-		appearance: BrowserTabAppearance,
-	}),
-	success: OkResponseSchema,
-	error: WsRpcError,
-});
-
-export const SetBrowserViewport = Rpc.make("SetBrowserViewport", {
-	payload: Schema.TaggedStruct("SetBrowserViewport", {
-		tabId: BrowserTabId,
-		viewport: BrowserViewportChoice,
-	}),
-	success: OkResponseSchema,
-	error: WsRpcError,
 });
 
 export const OpenCodeConnectionStatusSchema = Schema.Literals([

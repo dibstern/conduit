@@ -49,7 +49,7 @@ import {
 } from "./connection-status.svelte.js";
 import { makeResumeLedger, type ResumeLedger, resumeStream } from "./resume.js";
 import { decodeSessionDetail } from "./session-detail-wire.js";
-import { ClientRpcGroup } from "./ws-rpc.js";
+import { WsRpcGroup } from "./ws-rpc.js";
 
 export interface WsRpcLocation {
 	readonly protocol: string;
@@ -68,7 +68,7 @@ export type TrafficClass = "control" | "stream";
 
 // The client description, reused by every transport below: an Effect is a
 // description, so providing it twice yields two independent clients.
-const wsRpcClient = RpcClient.make(ClientRpcGroup, { flatten: true });
+const wsRpcClient = RpcClient.make(WsRpcGroup, { flatten: true });
 
 export type WsRpcClient = Effect.Success<typeof wsRpcClient>;
 

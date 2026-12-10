@@ -166,16 +166,17 @@ export const BrowserStreamAttach = Schema.Struct({
 export type BrowserStreamAttach = typeof BrowserStreamAttach.Type;
 
 const Point = { x: Schema.Finite, y: Schema.Finite };
+const Rect = Schema.Struct({
+	...Point,
+	width: Schema.Finite,
+	height: Schema.Finite,
+});
 
 const SelectMenu = Schema.Struct({
 	selectId: Schema.String,
 	multiple: Schema.Boolean,
 	/** The select element's box, to draw the stand-in beside. */
-	anchor: Schema.Struct({
-		...Point,
-		width: Schema.Finite,
-		height: Schema.Finite,
-	}),
+	anchor: Rect,
 	options: Schema.Array(
 		Schema.Struct({
 			value: Schema.String,
@@ -216,8 +217,16 @@ export const BrowserStreamDown = Schema.Union([
 		driver: BrowserDriver,
 		epoch: NonNegativeInt,
 	}),
-	/** Whether the page has focused an editable field, so a phone raises its keyboard. */
-	Schema.TaggedStruct("editableFocus", { focused: Schema.Boolean }),
+	/**
+	 * Whether the page has focused an editable field, so a phone raises its
+	 * keyboard, and the field's box. Sent when focus changes and after every
+	 * pointer up, so a viewer that focused its own input during a tap (as iOS
+	 * needs to raise the keyboard) can blur it when the tap focused nothing.
+	 */
+	Schema.TaggedStruct("editableFocus", {
+		focused: Schema.Boolean,
+		rect: Schema.optionalKey(Rect),
+	}),
 	Schema.TaggedStruct("selectMenu", { menu: Schema.NullOr(SelectMenu) }),
 	Schema.TaggedStruct("dialog", { dialog: Schema.NullOr(PageDialog) }),
 	/** The page's selection, in answer to a copy request. */

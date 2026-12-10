@@ -62,6 +62,10 @@ export const daemonOnlyHandlers = {
 	OpenBrowserTab: (_request) => daemonRequired("OpenBrowserTab"),
 	CloseBrowserTab: (_request) => daemonRequired("CloseBrowserTab"),
 	SetBrowserDriver: (_request) => daemonRequired("SetBrowserDriver"),
+	NavigateBrowserTab: (_request) => daemonRequired("NavigateBrowserTab"),
+	SetBrowserTabAppearance: (_request) =>
+		daemonRequired("SetBrowserTabAppearance"),
+	SetBrowserViewport: (_request) => daemonRequired("SetBrowserViewport"),
 } satisfies Pick<
 	WsRpcHandlerMap,
 	| "SetAutoSettleSetting"
@@ -110,4 +114,7 @@ export const daemonOnlyHandlers = {
 	| "OpenBrowserTab"
 	| "CloseBrowserTab"
 	| "SetBrowserDriver"
+	| "NavigateBrowserTab"
+	| "SetBrowserTabAppearance"
+	| "SetBrowserViewport"
 >;
