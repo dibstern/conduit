@@ -1245,24 +1245,6 @@
 			"lib.persistence.effect.projectors-effect.runTerminalStatus": 11,
 			"lib.persistence.effect.projectors-effect.settleRunCommands": 13
 		},
-		"src/lib/persistence/effect/read-query-effect.ts": {
-			"lib.persistence.effect.read-query-effect.getGoalDetails": 21,
-			"lib.persistence.effect.read-query-effect.getSessionStatus": 3,
-			"lib.persistence.effect.read-query-effect.groupMessagesWithPartsAndTurnModels": 15,
-			"lib.persistence.effect.read-query-effect.listSessionGitRefreshTargets": 3,
-			"lib.persistence.effect.read-query-effect.listSessionInfos": 13,
-			"lib.persistence.effect.read-query-effect.readPendingInputs": 6,
-			"lib.persistence.effect.read-query-effect.readSessionList": 66,
-			"lib.persistence.effect.read-query-effect.readSessionTodos": 14,
-			"lib.persistence.effect.read-query-effect.readSessionTranscript": 23,
-			"lib.persistence.effect.read-query-effect.readSessionTranscriptPage": 56,
-			"lib.persistence.effect.read-query-effect.sessionRowsToSessionInfoList": 103,
-			"lib.persistence.effect.read-query-effect.sidebarItem": 31,
-			"lib.persistence.effect.read-query-effect.todoWriteItems": 13
-		},
-		"src/lib/persistence/effect/retire-pending-prompts.ts": {
-			"lib.persistence.effect.retire-pending-prompts.retireAsksOnProjectRemoval": 6
-		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
 			"lib.persistence.effect.run-ledger-arm.commandFor": 105,
 			"lib.persistence.effect.run-ledger-arm.ledgerRow": 11,
@@ -2199,7 +2181,6 @@
 		"src/lib/handlers/model.ts <-> src/lib/handlers/session.ts": 1,
 		"src/lib/logger.ts <-> src/lib/logger.ts": 1,
 		"src/lib/page-tool/prepare-page.ts <-> src/lib/session/workspace-directories.ts": 1,
-		"src/lib/persistence/effect/read-query-effect.ts <-> src/lib/persistence/effect/read-query-effect.ts": 1,
 		"src/lib/persistence/inbox-run-status-query.ts <-> src/lib/provider/codex/codex-native-history.ts": 1,
 		"src/lib/provider/claude/assistant-text-ledger.ts <-> src/lib/provider/claude/assistant-text-ledger.ts": 1,
 		"src/lib/provider/claude/claude-runtime-state.ts <-> src/lib/provider/claude/claude-runtime-state.ts": 2,

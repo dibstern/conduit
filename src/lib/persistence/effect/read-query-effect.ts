@@ -47,6 +47,7 @@ import {
 import type { SessionSkillMessage } from "../../session/session-skills.js";
 import {
 	GoalStuckSchema,
+	type HistoryMessage,
 	type SessionActivityView,
 	type SessionAttention,
 	type SessionInfo,
@@ -107,6 +108,35 @@ export const sessionGoalState = (
 		? decodeGoalState(row.goal_state)
 		: { sessionId: row.id, goal: null };
 
+type Goal = NonNullable<SessionGoalChangedPayload["goal"]>;
+
+/** Every token a message spent: input, output and both cache directions. */
+const spentTokens = ({ tokens }: HistoryMessage) => {
+	const cache = tokens?.cache;
+	return [
+		tokens?.input,
+		tokens?.output,
+		cache?.read,
+		cache?.write,
+	].reduce<number>((total, count) => total + (count ?? 0), 0);
+};
+
+const goalDetails = (
+	facts: SessionGoalChangedPayload,
+	goal: Goal,
+	checks: GoalDetails["checks"],
+	history: readonly HistoryMessage[],
+) => ({
+	checks,
+	judgeModel: goal.judgeModel ?? null,
+	setAt: goal.setAt,
+	metAt: facts.ended === "met" ? (facts.endedAt ?? null) : null,
+	turnCount: goal.turnCount ?? null,
+	tokensSinceStart:
+		history.reduce((total, message) => total + spentTokens(message), 0) -
+		goal.tokensAtStart,
+});
+
 /**
  * What `sessionColumns` selects: the single session type with SQLite's NULLs
  * still in place for the two nullable columns.
@@ -153,241 +183,398 @@ export const pendingApprovalCountsByType = (
 /** Prompts roll up as counts, so a member's activity is read without them. */
 const noPrompts = { approvals: 0, questions: 0 } as const;
 
-export const sessionRowsToSessionInfoList = (
+const decodeWorkspace = Schema.decodeUnknownSync(
+	Schema.fromJsonString(SessionWorkspaceSchema),
+);
+const decodeGoalStuck = Schema.decodeUnknownSync(
+	Schema.fromJsonString(GoalStuckSchema),
+);
+const decodeLimitRecovery = Schema.decodeUnknownSync(
+	Schema.fromJsonString(LimitRecoverySchema),
+);
+const decodeResumes = Schema.decodeUnknownSync(
+	Schema.fromJsonString(Schema.Array(SessionResumeSchema)),
+);
+
+type BackgroundOf = (sessionId: string) => SessionBackground | undefined;
+type Running = ReturnType<typeof rollUpActivity>;
+type Member = { activity: SessionActivityView; backgroundChild: boolean };
+type Pending = {
+	readonly questions?: number | undefined;
+	readonly permissions?: number | undefined;
+};
+
+interface SessionListOptions {
+	readonly now?: number;
+	readonly parentMap?: ReadonlyMap<string, string>;
+	/** Contribution owners; the parent map still includes the whole family. */
+	readonly contributingSessionIds?: ReadonlySet<string> | undefined;
+	readonly sideThreadIds?: ReadonlySet<string>;
+	/** Unread descendants, stopping at each Side Thread's edge to its parent. */
+	readonly unreadSessionIds?: ReadonlySet<string>;
+	readonly pendingQuestionCounts?: ReadonlyMap<string, number>;
+	readonly pendingPermissionCounts?: ReadonlyMap<string, number>;
+	readonly hintDismissals?: ReadonlyMap<string, number> | undefined;
+	readonly backgroundOf?: BackgroundOf | undefined;
+	/** 8.1: absent where only stored state is read (the sidebar projector), so nothing runs. */
+	readonly activityOf?: ActivityOf | undefined;
+}
+
+/** What a root collects from its family: members' activity, unread state and prompt counts. */
+interface Subtree {
+	readonly members: Member[];
+	unread: boolean;
+	questions: number;
+	permissions: number;
+}
+
+/** Sessions that run as another session's background task, so their activity reads as background. */
+const taskChildIds = (
+	ids: Iterable<string>,
+	backgroundOf: BackgroundOf | undefined,
+) =>
+	new Set(
+		[...ids].flatMap(
+			(id) =>
+				backgroundOf?.(id)?.tasks.flatMap((task) =>
+					task.childSessionId ? [task.childSessionId] : [],
+				) ?? [],
+		),
+	);
+
+/**
+ * Where a member rolls up: its prompts reach each Side Thread ancestor and the family root, and its
+ * activity reaches the nearest Side Thread ancestor, else the root.
+ */
+const rollUpRoots = (
+	id: string,
+	parentMap: ReadonlyMap<string, string>,
+	sideThreadIds: ReadonlySet<string>,
+) => {
+	const sideThreads: string[] = [];
+	const seen = new Set<string>();
+	let root = id;
+	for (
+		let parent = parentMap.get(root);
+		parent !== undefined && !seen.has(root);
+		parent = parentMap.get(root)
+	) {
+		seen.add(root);
+		if (sideThreadIds.has(root)) sideThreads.push(root);
+		root = parent;
+	}
+	return {
+		activityRoot: sideThreads[0] ?? root,
+		promptRoots: new Set([...sideThreads, root]),
+	};
+};
+
+const subtreeOf = (subtrees: Map<string, Subtree>, id: string): Subtree => {
+	const subtree = subtrees.get(id) ?? {
+		members: [],
+		unread: false,
+		questions: 0,
+		permissions: 0,
+	};
+	subtrees.set(id, subtree);
+	return subtree;
+};
+
+const addPrompts = (
+	subtrees: Map<string, Subtree>,
+	id: string,
+	promptRoots: ReadonlySet<string>,
+	opts: SessionListOptions,
+) => {
+	const questions = opts.pendingQuestionCounts?.get(id) ?? 0;
+	const permissions = opts.pendingPermissionCounts?.get(id) ?? 0;
+	for (const promptRoot of promptRoots) {
+		const subtree = subtreeOf(subtrees, promptRoot);
+		subtree.questions += questions;
+		subtree.permissions += permissions;
+	}
+};
+
+const addActivity = (
+	subtree: Subtree,
+	id: string,
+	backgroundChild: boolean,
+	opts: SessionListOptions,
+) => {
+	const activity = opts.activityOf?.(id, noPrompts);
+	if (activity) subtree.members.push({ activity, backgroundChild });
+	subtree.unread ||= opts.unreadSessionIds?.has(id) === true;
+};
+
+const rollUpSubtrees = (
 	rows: readonly SessionRow[],
-	opts: {
-		readonly now?: number;
-		readonly parentMap?: ReadonlyMap<string, string>;
-		/** Contribution owners; the parent map still includes the whole family. */
-		readonly contributingSessionIds?: ReadonlySet<string> | undefined;
-		readonly sideThreadIds?: ReadonlySet<string>;
-		/** Unread descendants, stopping at each Side Thread's edge to its parent. */
-		readonly unreadSessionIds?: ReadonlySet<string>;
-		readonly pendingQuestionCounts?: ReadonlyMap<string, number>;
-		readonly pendingPermissionCounts?: ReadonlyMap<string, number>;
-		readonly hintDismissals?: ReadonlyMap<string, number> | undefined;
-		readonly backgroundOf?: (
-			sessionId: string,
-		) => SessionBackground | undefined;
-		/** 8.1: absent where only stored state is read (the sidebar projector), so nothing runs. */
-		readonly activityOf?: ActivityOf;
-	} = {},
-): Array<SessionProjection & { readonly updatedAt: number }> => {
-	const subtree = new Map<
-		string,
-		{
-			members: {
-				activity: SessionActivityView;
-				backgroundChild: boolean;
-			}[];
-			unread: boolean;
-			questions: number;
-			permissions: number;
-		}
-	>();
+	parentMap: ReadonlyMap<string, string>,
+	opts: SessionListOptions,
+): ReadonlyMap<string, Subtree> => {
 	const sideThreadIds = new Set([
 		...(opts.sideThreadIds ?? []),
 		...rows.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
 	]);
-	const stateFor = (id: string) => {
-		const state = subtree.get(id) ?? {
-			members: [],
-			unread: false,
-			questions: 0,
-			permissions: 0,
-		};
-		subtree.set(id, state);
-		return state;
-	};
-	if (opts.parentMap) {
-		const members = new Set([
-			...rows.map((row) => row.id),
-			...opts.parentMap.keys(),
-		]);
-		const backgroundChildren = new Set(
-			[...new Set([...members, ...opts.parentMap.values()])]
-				.filter((id) => opts.contributingSessionIds?.has(id) ?? true)
-				.flatMap(
-					(id) =>
-						opts
-							.backgroundOf?.(id)
-							?.tasks.flatMap((task) =>
-								task.childSessionId ? [task.childSessionId] : [],
-							) ?? [],
-				),
+	const contributes = (id: string) =>
+		opts.contributingSessionIds?.has(id) ?? true;
+	const familyIds = new Set([
+		...rows.map((row) => row.id),
+		...parentMap.keys(),
+	]);
+	const backgroundChildren = taskChildIds(
+		[...new Set([...familyIds, ...parentMap.values()])].filter(contributes),
+		opts.backgroundOf,
+	);
+	const subtrees = new Map<string, Subtree>();
+	for (const id of [...familyIds].filter(contributes)) {
+		const { activityRoot, promptRoots } = rollUpRoots(
+			id,
+			parentMap,
+			sideThreadIds,
 		);
-		for (const id of members) {
-			if (opts.contributingSessionIds && !opts.contributingSessionIds.has(id))
-				continue;
-			let root = id;
-			let activityRoot: string | undefined;
-			const seen = new Set<string>();
-			const promptRoots = new Set<string>();
-			while (opts.parentMap.has(root) && !seen.has(root)) {
-				seen.add(root);
-				if (sideThreadIds.has(root)) {
-					activityRoot ??= root;
-					promptRoots.add(root);
-				}
-				root = opts.parentMap.get(root) ?? root;
-			}
-			// Prompts reach each Side Thread ancestor and the family root.
-			promptRoots.add(root);
-			for (const promptRoot of promptRoots) {
-				const state = stateFor(promptRoot);
-				state.questions += opts.pendingQuestionCounts?.get(id) ?? 0;
-				state.permissions += opts.pendingPermissionCounts?.get(id) ?? 0;
-			}
-			const rolled = stateFor(activityRoot ?? root);
-			const activity = opts.activityOf?.(id, noPrompts);
-			if (activity)
-				rolled.members.push({
-					activity,
-					backgroundChild: backgroundChildren.has(id),
-				});
-			rolled.unread ||= opts.unreadSessionIds?.has(id) === true;
-		}
+		addPrompts(subtrees, id, promptRoots, opts);
+		const rolled = subtreeOf(subtrees, activityRoot);
+		addActivity(rolled, id, backgroundChildren.has(id), opts);
 	}
-	return rows.map((row) => {
-		const parentID = row.parent_id ?? undefined;
-		const state =
-			parentID && row.side_thread !== 1 ? undefined : subtree.get(row.id);
-		const pendingQuestionCount =
-			state?.questions ?? opts.pendingQuestionCounts?.get(row.id);
-		const pendingPermissionCount =
-			state?.permissions ?? opts.pendingPermissionCounts?.get(row.id);
-		const unread = row.unread === 1;
-		const background = opts.backgroundOf?.(row.id);
-		const backgroundWork = background?.work;
-		const activity = opts.activityOf?.(row.id, {
-			approvals: pendingPermissionCount ?? 0,
-			questions: pendingQuestionCount ?? 0,
-		});
-		const running = activity
-			? rollUpActivity(activity, state?.members ?? [])
-			: "idle";
-		const processing = running === "working";
-		const monitoring = running === "background";
-		let attention: SessionAttention = "idle";
-		if ((pendingPermissionCount ?? 0) > 0) attention = "needs-approval";
-		else if ((pendingQuestionCount ?? 0) > 0) attention = "needs-reply";
-		else if (row.last_turn_error_at !== null) attention = "error";
-		else if (processing) attention = "working";
-		else if (monitoring) attention = "monitoring";
-		else if (state?.unread || unread) attention = "done-unread";
-		return {
-			id: row.id,
-			title: row.title,
-			// 8.1 (2734): busy while the view holds the session's own active Run, not its row's busy.
-			status:
-				activity?.foreground === "working"
-					? "busy"
-					: row.status === "error"
-						? "error"
-						: "idle",
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-			...(row.last_user_message_at == null
-				? {}
-				: { lastUserMessageAt: row.last_user_message_at }),
-			messageCount: 0,
-			...(row.workspace_hint == null ||
-			opts.hintDismissals?.get(row.id) === row.workspace_hint_sequence
-				? {}
-				: { workspaceHint: row.workspace_hint }),
-			...(row.workspace == null
-				? {}
-				: {
-						workspace: Schema.decodeUnknownSync(
-							Schema.fromJsonString(SessionWorkspaceSchema),
-						)(row.workspace),
-					}),
-			workspaceMismatch: row.claude_worktree_state
-				? claudeWorkspaceMismatch(
-						decodeClaudeWorktreeState(row.claude_worktree_state),
-					)
-				: undefined,
-			...(row.goal_state ? { goalState: sessionGoalState(row) } : {}),
-			...(row.goal_stuck
-				? {
-						goalStuck: Schema.decodeUnknownSync(
-							Schema.fromJsonString(GoalStuckSchema),
-						)(row.goal_stuck),
-					}
-				: {}),
-			...(isSessionPermissionMode(row.permission_mode)
-				? { permissionMode: row.permission_mode }
-				: {}),
-			...(row.model_id != null && row.model_provider != null
-				? { model: { model: row.model_id, provider: row.model_provider } }
-				: {}),
-			...(row.variant != null ? { variant: row.variant } : {}),
-			...(row.context_window != null
-				? { contextWindow: row.context_window }
-				: {}),
-			...(parentID ? { parentID } : {}),
-			...(row.forked_from != null ? { forkedFrom: row.forked_from } : {}),
-			...(row.side_thread === 1 ? { sideThread: true } : {}),
-			...(row.fork_point_event ? { forkMessageId: row.fork_point_event } : {}),
-			...(row.fork_point_timestamp != null
-				? { forkPointTimestamp: row.fork_point_timestamp }
-				: {}),
-			...(row.fork_point_message_id != null
-				? { forkPointMessageId: row.fork_point_message_id }
-				: {}),
-			...(processing ? { processing: true } : {}),
-			...(activity ? { activity } : {}),
-			...(backgroundWork ? { backgroundWork } : {}),
-			...(background?.tasks.length
-				? { backgroundTasks: background.tasks }
-				: {}),
-			...(background?.checking ? { tasksChecking: true } : {}),
-			...(background?.stale ? { staleTasks: background.stale } : {}),
-			...(background?.wakeRun ? { wakeRun: background.wakeRun } : {}),
-			...(background?.stopConfirm
-				? { stopConfirm: background.stopConfirm }
-				: {}),
-			...(pendingQuestionCount ? { pendingQuestionCount } : {}),
-			...(pendingPermissionCount ? { pendingPermissionCount } : {}),
-			...(unread ? { unread: true } : {}),
-			...(row.last_turn_end_version != null
-				? { lastTurnEndVersion: row.last_turn_end_version }
-				: {}),
-			...(row.last_turn_end_input_id != null
-				? { lastTurnEndInputId: row.last_turn_end_input_id }
-				: {}),
-			...(row.settled_at !== null ? { settledAt: row.settled_at } : {}),
-			...(row.archived_at != null ? { archivedAt: row.archived_at } : {}),
-			limitRecovery:
-				row.limit_recovery == null
-					? null
-					: Schema.decodeUnknownSync(
-							Schema.fromJsonString(LimitRecoverySchema),
-						)(row.limit_recovery),
-			resumes:
-				row.resumes == null
-					? []
-					: Schema.decodeUnknownSync(
-							Schema.fromJsonString(Schema.Array(SessionResumeSchema)),
-						)(row.resumes),
-			...(row.settled_automatically === 1
-				? { settledAutomatically: true }
-				: {}),
-			...(row.auto_settle_disabled_at != null
-				? { autoSettleDisabled: true }
-				: {}),
-			...(row.jev != null ? { jev: row.jev } : {}),
-			...(row.diff_base != null ? { diffBase: row.diff_base } : {}),
-			...(row.pinned_at !== null ? { pinnedAt: row.pinned_at } : {}),
-			...deriveSessionSnooze(row, opts.now),
-			attention,
-		};
+	return subtrees;
+};
+
+/** A row's prompts, members and unread state: its subtree's when it heads one, else its own. */
+const rowRollup = (
+	row: SessionRow,
+	subtree: Subtree | undefined,
+	opts: SessionListOptions,
+) =>
+	subtree
+		? {
+				questions: subtree.questions,
+				permissions: subtree.permissions,
+				members: subtree.members,
+				unread: subtree.unread || row.unread === 1,
+			}
+		: {
+				questions: opts.pendingQuestionCounts?.get(row.id),
+				permissions: opts.pendingPermissionCounts?.get(row.id),
+				members: [],
+				unread: row.unread === 1,
+			};
+
+/** The session's own view activity and what it rolls up to with its members. */
+const viewActivity = (
+	activityOf: ActivityOf | undefined,
+	id: string,
+	pending: Pending,
+	members: readonly Member[],
+): { activity: SessionActivityView | undefined; running: Running } => {
+	const activity = activityOf?.(id, {
+		approvals: pending.permissions ?? 0,
+		questions: pending.questions ?? 0,
 	});
+	return {
+		activity,
+		running: activity ? rollUpActivity(activity, members) : "idle",
+	};
+};
+
+// 8.1 (2734): busy while the view holds the session's own active Run, not its row's busy.
+const viewStatus = (
+	activity: SessionActivityView | undefined,
+	status: string,
+): SessionInfo["status"] =>
+	activity?.foreground === "working"
+		? "busy"
+		: status === "error"
+			? "error"
+			: "idle";
+
+const runningAttention = (
+	running: Running,
+	unread: boolean,
+): SessionAttention =>
+	running === "working"
+		? "working"
+		: running === "background"
+			? "monitoring"
+			: unread
+				? "done-unread"
+				: "idle";
+
+const rowAttention = (
+	pending: Pending,
+	lastTurnErrorAt: number | null,
+	running: Running,
+	unread: boolean,
+): SessionAttention => {
+	if ((pending.permissions ?? 0) > 0) return "needs-approval";
+	if ((pending.questions ?? 0) > 0) return "needs-reply";
+	if (lastTurnErrorAt !== null) return "error";
+	return runningAttention(running, unread);
+};
+
+const activityFields = (
+	activity: SessionActivityView | undefined,
+	running: Running,
+) => ({
+	...(running === "working" ? { processing: true as const } : {}),
+	...(activity ? { activity } : {}),
+});
+
+const backgroundFields = (background: SessionBackground | undefined) => {
+	if (!background) return {};
+	return {
+		...(background.work ? { backgroundWork: background.work } : {}),
+		...(background.tasks.length ? { backgroundTasks: background.tasks } : {}),
+		...(background.checking ? { tasksChecking: true as const } : {}),
+		...(background.wakeRun ? { wakeRun: background.wakeRun } : {}),
+		...(background.stopConfirm ? { stopConfirm: background.stopConfirm } : {}),
+	};
+};
+
+const workspaceFields = (
+	row: SessionRow,
+	hintDismissals: ReadonlyMap<string, number> | undefined,
+) => ({
+	...(row.workspace_hint == null ||
+	hintDismissals?.get(row.id) === row.workspace_hint_sequence
+		? {}
+		: { workspaceHint: row.workspace_hint }),
+	...(row.workspace == null
+		? {}
+		: { workspace: decodeWorkspace(row.workspace) }),
+	workspaceMismatch: row.claude_worktree_state
+		? claudeWorkspaceMismatch(
+				decodeClaudeWorktreeState(row.claude_worktree_state),
+			)
+		: undefined,
+});
+
+const goalFields = (row: SessionRow) => ({
+	...(row.goal_state ? { goalState: sessionGoalState(row) } : {}),
+	...(row.goal_stuck ? { goalStuck: decodeGoalStuck(row.goal_stuck) } : {}),
+});
+
+const settingsFields = (row: SessionRow) => ({
+	...(isSessionPermissionMode(row.permission_mode)
+		? { permissionMode: row.permission_mode }
+		: {}),
+	...(row.model_id != null && row.model_provider != null
+		? { model: { model: row.model_id, provider: row.model_provider } }
+		: {}),
+	...(row.variant != null ? { variant: row.variant } : {}),
+	...(row.context_window != null ? { contextWindow: row.context_window } : {}),
+});
+
+const forkFields = (row: SessionRow) => ({
+	...(row.parent_id ? { parentID: row.parent_id } : {}),
+	...(row.forked_from != null ? { forkedFrom: row.forked_from } : {}),
+	...(row.side_thread === 1 ? { sideThread: true as const } : {}),
+	...(row.fork_point_event ? { forkMessageId: row.fork_point_event } : {}),
+	...(row.fork_point_timestamp != null
+		? { forkPointTimestamp: row.fork_point_timestamp }
+		: {}),
+	...(row.fork_point_message_id != null
+		? { forkPointMessageId: row.fork_point_message_id }
+		: {}),
+});
+
+const lifecycleFields = (row: SessionRow) => ({
+	...(row.unread === 1 ? { unread: true as const } : {}),
+	...(row.last_turn_end_version != null
+		? { lastTurnEndVersion: row.last_turn_end_version }
+		: {}),
+	...(row.last_turn_end_input_id != null
+		? { lastTurnEndInputId: row.last_turn_end_input_id }
+		: {}),
+	...(row.settled_at !== null ? { settledAt: row.settled_at } : {}),
+	...(row.archived_at != null ? { archivedAt: row.archived_at } : {}),
+	limitRecovery:
+		row.limit_recovery == null ? null : decodeLimitRecovery(row.limit_recovery),
+	resumes: row.resumes == null ? [] : decodeResumes(row.resumes),
+});
+
+const keepFields = (row: SessionRow) => ({
+	...(row.settled_automatically === 1
+		? { settledAutomatically: true as const }
+		: {}),
+	...(row.auto_settle_disabled_at != null
+		? { autoSettleDisabled: true as const }
+		: {}),
+	...(row.jev != null ? { jev: row.jev } : {}),
+	...(row.diff_base != null ? { diffBase: row.diff_base } : {}),
+	...(row.pinned_at !== null ? { pinnedAt: row.pinned_at } : {}),
+});
+
+const sessionInfo = (
+	row: SessionRow,
+	subtree: Subtree | undefined,
+	opts: SessionListOptions,
+): SessionProjection & { readonly updatedAt: number } => {
+	const rollup = rowRollup(row, subtree, opts);
+	const background = opts.backgroundOf?.(row.id);
+	const { activity, running } = viewActivity(
+		opts.activityOf,
+		row.id,
+		rollup,
+		rollup.members,
+	);
+	return {
+		id: row.id,
+		title: row.title,
+		status: viewStatus(activity, row.status),
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+		...(row.last_user_message_at == null
+			? {}
+			: { lastUserMessageAt: row.last_user_message_at }),
+		messageCount: 0,
+		...workspaceFields(row, opts.hintDismissals),
+		...goalFields(row),
+		...settingsFields(row),
+		...forkFields(row),
+		...activityFields(activity, running),
+		...backgroundFields(background),
+		...(background?.stale ? { staleTasks: background.stale } : {}),
+		...(rollup.questions && { pendingQuestionCount: rollup.questions }),
+		...(rollup.permissions && { pendingPermissionCount: rollup.permissions }),
+		...lifecycleFields(row),
+		...keepFields(row),
+		...deriveSessionSnooze(row, opts.now),
+		attention: rowAttention(
+			rollup,
+			row.last_turn_error_at,
+			running,
+			rollup.unread,
+		),
+	};
+};
+
+export const sessionRowsToSessionInfoList = (
+	rows: readonly SessionRow[],
+	opts: SessionListOptions = {},
+): Array<SessionProjection & { readonly updatedAt: number }> => {
+	const subtrees = opts.parentMap
+		? rollUpSubtrees(rows, opts.parentMap, opts)
+		: new Map<string, Subtree>();
+	return rows.map((row) =>
+		sessionInfo(
+			row,
+			row.parent_id && row.side_thread !== 1 ? undefined : subtrees.get(row.id),
+			opts,
+		),
+	);
 };
 
 const decodeSidebarRow = Schema.decodeUnknownSync(
 	Schema.fromJsonString(SidebarRowSchema),
 );
+
+/** A row stored before 82tn.32.30 may still say working or monitoring; only the view says so now. */
+const viewDecidedAttention = new Set<SessionAttention>([
+	"idle",
+	"done-unread",
+	"working",
+	"monitoring",
+]);
 
 /**
  * A stored sidebar row as the sidebar shows it now. Background work and snooze
@@ -396,65 +583,37 @@ const decodeSidebarRow = Schema.decodeUnknownSync(
  */
 const sidebarItem = (
 	row: SidebarRow,
-	backgroundOf?: (sessionId: string) => SessionBackground | undefined,
+	backgroundOf?: BackgroundOf,
 	activityOf?: ActivityOf,
 ): SessionProjection => {
-	const background = backgroundOf?.(row.session.id);
-	const backgroundChildren = new Set(
-		row.members.flatMap(
-			(id) =>
-				backgroundOf?.(id)?.tasks.flatMap((task) =>
-					task.childSessionId ? [task.childSessionId] : [],
-				) ?? [],
-		),
+	const backgroundChildren = taskChildIds(row.members, backgroundOf);
+	const { activity, running } = viewActivity(
+		activityOf,
+		row.session.id,
+		{
+			questions: row.session.pendingQuestionCount,
+			permissions: row.session.pendingPermissionCount,
+		},
+		activityOf
+			? row.members.map((id) => ({
+					activity: activityOf(id, noPrompts),
+					backgroundChild: backgroundChildren.has(id),
+				}))
+			: [],
 	);
-	const activity = activityOf?.(row.session.id, {
-		approvals: row.session.pendingPermissionCount ?? 0,
-		questions: row.session.pendingQuestionCount ?? 0,
-	});
-	const running =
-		activity && activityOf
-			? rollUpActivity(
-					activity,
-					row.members.map((id) => ({
-						activity: activityOf(id, noPrompts),
-						backgroundChild: backgroundChildren.has(id),
-					})),
-				)
-			: "idle";
 	const { processing: _stored, ...session } = row.session;
-	// A row stored before 82tn.32.30 may still say working or monitoring; only the view says so now.
 	const stored = row.session.attention ?? "idle";
-	const quiet = ["idle", "done-unread", "working", "monitoring"].includes(
-		stored,
-	);
 	return {
 		...session,
 		// 8.1 (2734): stored rows hold no busy (the projector reads no view); the view says it now.
-		status:
-			activity?.foreground === "working"
-				? "busy"
-				: session.status === "error"
-					? "error"
-					: "idle",
+		status: viewStatus(activity, session.status),
 		updatedAt: row.lastActivity,
-		...(running === "working" ? { processing: true } : {}),
-		...(activity ? { activity } : {}),
-		...(background?.work ? { backgroundWork: background.work } : {}),
-		...(background?.tasks.length ? { backgroundTasks: background.tasks } : {}),
-		...(background?.wakeRun ? { wakeRun: background.wakeRun } : {}),
-		...(background?.stopConfirm ? { stopConfirm: background.stopConfirm } : {}),
-		...(background?.checking ? { tasksChecking: true } : {}),
+		...activityFields(activity, running),
+		...backgroundFields(backgroundOf?.(row.session.id)),
 		...deriveSessionSnooze(row.snooze),
-		attention: !quiet
-			? stored
-			: running === "working"
-				? "working"
-				: running === "background"
-					? "monitoring"
-					: stored === "done-unread"
-						? "done-unread"
-						: "idle",
+		attention: viewDecidedAttention.has(stored)
+			? runningAttention(running, stored === "done-unread")
+			: stored,
 	};
 };
 
@@ -929,6 +1088,19 @@ export interface PendingInputRow {
 const decodeInputRequest = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(InputRequestSchema),
 );
+
+interface StoredPendingInput {
+	readonly input_id: string;
+	readonly state: PendingInputRow["state"] | "removed";
+	readonly request: string;
+	readonly admitted_at: number;
+	readonly version: number;
+}
+
+const isLiveInput = (
+	row: StoredPendingInput,
+): row is StoredPendingInput & { readonly state: PendingInputRow["state"] } =>
+	row.state !== "removed";
 const decodePublishedPage = Schema.decodeUnknownEffect(PublishedPageSchema);
 const decodePageHeights = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(PageHeightsSchema),
@@ -977,6 +1149,29 @@ const parseStoredJson = (text: string | null): unknown => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
+const todoListOf = (value: unknown): unknown[] | undefined =>
+	Array.isArray(value)
+		? value
+		: !isRecord(value)
+			? undefined
+			: Array.isArray(value["todos"])
+				? value["todos"]
+				: todoListOf(value["raw"]);
+
+const todoId = (id: unknown, index: number) =>
+	typeof id === "string" && id ? id : `todo-${index}`;
+
+const todoItem = (todo: Record<string, unknown>, index: number): TodoItem => {
+	const description = todo["description"];
+	return {
+		id: todoId(todo["id"], index),
+		subject: String(todo["subject"] ?? todo["content"] ?? ""),
+		...(typeof description === "string" && description ? { description } : {}),
+		status:
+			TODO_STATUSES.find((known) => known === todo["status"]) ?? "pending",
+	};
+};
+
 /**
  * The todo list a TodoWrite carried: its input's `todos` (stored canonically
  * as `{ tool: "Unknown", raw }`), else the list OpenCode echoes as its output.
@@ -986,33 +1181,50 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const todoWriteItems = (
 	input: string | null,
 	result: string | null,
-): TodoItem[] | undefined => {
-	const listOf = (value: unknown): unknown[] | undefined =>
-		Array.isArray(value)
-			? value
-			: !isRecord(value)
-				? undefined
-				: Array.isArray(value["todos"])
-					? value["todos"]
-					: listOf(value["raw"]);
-	const list =
-		listOf(parseStoredJson(input)) ?? listOf(parseStoredJson(result));
-	return list?.filter(isRecord).map((todo, index) => {
-		const status = TODO_STATUSES.find((known) => known === todo["status"]);
-		const description = todo["description"];
-		return {
-			id:
-				typeof todo["id"] === "string" && todo["id"]
-					? todo["id"]
-					: `todo-${index}`,
-			subject: String(todo["subject"] ?? todo["content"] ?? ""),
-			...(typeof description === "string" && description
-				? { description }
-				: {}),
-			status: status ?? "pending",
-		};
-	});
-};
+): TodoItem[] | undefined =>
+	(todoListOf(parseStoredJson(input)) ?? todoListOf(parseStoredJson(result)))
+		?.filter(isRecord)
+		.map(todoItem);
+
+const turnTiming = (message: MessageWithTurnModelRow) =>
+	message.role === "user" && message.turn_started_at !== null
+		? {
+				turnTiming: {
+					startedAt: message.turn_started_at,
+					...(message.turn_completed_at === null
+						? {}
+						: { endedAt: message.turn_completed_at }),
+					waits: decodeTurnWaits(message.turn_waits).map(
+						({ id, from, to }) => ({
+							id,
+							from,
+							...(to === null ? {} : { to }),
+						}),
+					),
+				},
+			}
+		: {};
+
+const modelExecution = (message: MessageWithTurnModelRow) =>
+	message.turn_actual_model === null
+		? {}
+		: {
+				modelExecution: {
+					...(message.turn_requested_model === null
+						? {}
+						: { requestedModel: message.turn_requested_model }),
+					...(message.turn_expected_model === null
+						? {}
+						: { expectedModel: message.turn_expected_model }),
+					actualModel: message.turn_actual_model,
+					...(message.turn_effort === null
+						? {}
+						: { effort: message.turn_effort }),
+					...(message.turn_context_window === null
+						? {}
+						: { contextWindow: message.turn_context_window }),
+				},
+			};
 
 function groupMessagesWithPartsAndTurnModels(
 	messages: readonly MessageWithTurnModelRow[],
@@ -1045,41 +1257,209 @@ function groupMessagesWithPartsAndTurnModels(
 				? {}
 				: { providerDriver: turn_provider_driver }),
 			...(turn_cost === null ? {} : { turnCost: turn_cost }),
-			...(message.role === "user" && turn_started_at !== null
-				? {
-						turnTiming: {
-							startedAt: turn_started_at,
-							...(turn_completed_at === null
-								? {}
-								: { endedAt: turn_completed_at }),
-							waits: decodeTurnWaits(turn_waits).map(({ id, from, to }) => ({
-								id,
-								from,
-								...(to === null ? {} : { to }),
-							})),
-						},
-					}
-				: {}),
-			...(turn_actual_model === null
-				? {}
-				: {
-						modelExecution: {
-							...(turn_requested_model === null
-								? {}
-								: { requestedModel: turn_requested_model }),
-							...(turn_expected_model === null
-								? {}
-								: { expectedModel: turn_expected_model }),
-							actualModel: turn_actual_model,
-							...(turn_effort === null ? {} : { effort: turn_effort }),
-							...(turn_context_window === null
-								? {}
-								: { contextWindow: turn_context_window }),
-						},
-					}),
+			...turnTiming(message),
+			...modelExecution(message),
 		};
 	});
 }
+
+type SessionListRange = NonNullable<
+	Parameters<ReadQueryEffect["readSessionList"]>[1]
+>;
+/** What a reader adds to stored rows: its hint dismissals and in-memory liveness. */
+type ListView = {
+	readonly hintDismissals?: ReadonlyMap<string, number> | undefined;
+	readonly backgroundOf?: BackgroundOf | undefined;
+	readonly activityOf?: ActivityOf | undefined;
+};
+type FamilyRow = {
+	id: string;
+	parent_id: string | null;
+	unread: number;
+	side_thread: number;
+};
+type FamilyMember = FamilyRow & { status: string; version: number };
+type PendingCounts = ReturnType<typeof pendingApprovalCountsByType>;
+type StoredSidebarRow = {
+	session_id: string;
+	project_id: string;
+	version: number;
+	row: string | null;
+	workspace_hint_sequence: number | null;
+	deleted: number;
+};
+
+/** What a family's rows roll up beyond themselves: Side Threads, parent edges, unread members and prompts. */
+const familyListOptions = (
+	family: readonly FamilyRow[],
+	pending: PendingCounts,
+	view: ListView | undefined,
+	hintDismissals: ReadonlyMap<string, number> | undefined,
+) => ({
+	sideThreadIds: new Set(
+		family.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
+	),
+	parentMap: new Map(
+		family.flatMap((row) =>
+			row.parent_id === null ? [] : [[row.id, row.parent_id] as const],
+		),
+	),
+	unreadSessionIds: new Set(
+		family.flatMap((row) => (row.unread === 1 ? [row.id] : [])),
+	),
+	pendingQuestionCounts: pending.questions,
+	pendingPermissionCounts: pending.permissions,
+	hintDismissals,
+	backgroundOf: view?.backgroundOf,
+	activityOf: view?.activityOf,
+});
+
+/** The member a family base is bounded to; a window reads every member that moved. */
+const boundedView = (range: SessionListRange) =>
+	range.after === undefined && range.through === undefined
+		? range.viewed
+		: undefined;
+
+/** A bounded family keeps the viewed member's Side Threads and every member working or waiting on a prompt. */
+const keepsMember = (
+	member: FamilyMember,
+	viewed: string,
+	pending: PendingCounts,
+	activityOf: ActivityOf | undefined,
+) =>
+	(member.side_thread === 1 && member.parent_id === viewed) ||
+	activityOf?.(member.id, noPrompts).foreground === "working" ||
+	pending.questions.has(member.id) ||
+	pending.permissions.has(member.id);
+
+/** The members a bounded family read returns, each with its ancestors. */
+const selectBoundedMembers = (
+	family: readonly FamilyMember[],
+	pending: PendingCounts,
+	view: ListView,
+	familyOf: string,
+	viewed: string,
+) => {
+	const members = new Map(family.map((row) => [row.id, row]));
+	const selected = new Set<string>();
+	const include = (id: string) => {
+		for (
+			let member = members.get(id);
+			member !== undefined && !selected.has(member.id);
+			member = members.get(member.parent_id ?? "")
+		) {
+			selected.add(member.id);
+		}
+	};
+	// Keep the anchor even if the viewed member was deleted.
+	include(familyOf);
+	include(viewed);
+	for (const member of family) {
+		if (keepsMember(member, viewed, pending, view.activityOf))
+			include(member.id);
+		// A live task can open an idle child in the task drawer.
+		for (const child of taskChildIds([member.id], view.backgroundOf))
+			include(child);
+	}
+	return selected;
+};
+
+/** Each member's subtree MAX(version), stopping once an ancestor already carries this version or a newer one. */
+const effectiveVersions = (family: readonly FamilyMember[]) => {
+	const parents = new Map(family.map((row) => [row.id, row.parent_id]));
+	const versions = new Map<string, number>();
+	for (const member of family) {
+		for (
+			let id: string | null | undefined = member.id;
+			id != null &&
+			(versions.get(id) ?? Number.NEGATIVE_INFINITY) < member.version;
+			id = parents.get(id)
+		) {
+			versions.set(id, member.version);
+		}
+	}
+	return versions;
+};
+
+const versionedItems = (
+	rows: readonly { readonly effective_version: number }[],
+	items: readonly SessionProjection[],
+) =>
+	rows.flatMap((row, index) => {
+		const item = items[index];
+		if (item === undefined) return [];
+		return [{ item, version: row.effective_version }];
+	});
+
+const sidebarEntries = (
+	stored: readonly StoredSidebarRow[],
+	view: ListView | undefined,
+	hintDismissals: ReadonlyMap<string, number> | undefined,
+) =>
+	stored.flatMap(({ row, workspace_hint_sequence }) => {
+		if (row === null) return [];
+		const sidebar = decodeSidebarRow(row);
+		return [
+			{
+				item: {
+					...sidebarItem(sidebar, view?.backgroundOf, view?.activityOf),
+					workspaceHint:
+						hintDismissals?.get(sidebar.session.id) === workspace_hint_sequence
+							? undefined
+							: sidebar.session.workspaceHint,
+				},
+				version: sidebar.version,
+			},
+		];
+	});
+
+/** A row with no content is a family's tombstone, and a deletion while its session is gone. */
+const sidebarTombstones = (stored: readonly StoredSidebarRow[]) =>
+	stored.flatMap((stamp) =>
+		stamp.row === null
+			? [
+					{
+						id: stamp.session_id,
+						version: stamp.version,
+						deleted: stamp.deleted === 1,
+						projectSlug: stamp.project_id,
+					},
+				]
+			: [],
+	);
+
+// A cursor the tombstones cannot cover, or one past the store, is answered
+// with a snapshot, so it is not listed.
+const isListable = (
+	range: SessionListRange | undefined,
+	floor: number,
+	version: number,
+	removedSince: number | undefined,
+) =>
+	range?.listing === true &&
+	floor <= version &&
+	floor >= (removedSince ?? floor);
+
+type MessageKey = { ordinal: number; created_at: number; id: string };
+type PageRow = { id: string; created_at: number };
+
+/** A message's sort key, or nulls that SQL compares as no key. */
+const keyOrNull = (key: MessageKey | undefined) =>
+	key ?? { ordinal: null, created_at: null, id: null };
+
+/** Both browser representations must fit: detail rows and the history reply, which also carries the joined message text. */
+const previewWeight = (group: MessageWithParts[]) => {
+	const projected = messageRowsToHistory(group, { pageSize: 1 }).messages;
+	return (
+		Math.max(
+			Buffer.byteLength(
+				JSON.stringify(messageRowGroups(group, () => true, projected)[0]),
+				"utf8",
+			),
+			Buffer.byteLength(JSON.stringify(projected[0]), "utf8"),
+		) + 1
+	);
+};
 
 export const makeReadQueryEffect = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
@@ -1107,6 +1487,8 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 	const hintDismissals = Option.getOrUndefined(
 		yield* Effect.serviceOption(SessionWorkspaceHintStateTag),
 	);
+	const hintsFor = (view: ListView | undefined) =>
+		view?.hintDismissals ?? hintDismissals;
 	// A prompt queued behind a running turn starts working when that turn
 	// ends, not when it was sent: waiting in the queue is not work. A steer
 	// joins the running turn and settles with it, so it starts when sent.
@@ -1270,41 +1652,36 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			),
 		);
 
+	/** A session read's first row, its SQL failure named for the read. */
+	const firstRow =
+		<A>(
+			operation: string,
+			query: (sessionId: string) => Effect.Effect<ReadonlyArray<A>, SqlError>,
+		) =>
+		(sessionId: string) =>
+			query(sessionId).pipe(
+				Effect.map((found) => found[0]),
+				Effect.mapError(
+					(cause) => new ReadQueryEffectError({ operation, cause }),
+				),
+			);
+
+	const readStatusRow = firstRow(
+		"getSessionStatus",
+		(sessionId) => sql<{ status: string }>`
+			SELECT status FROM sessions WHERE id = ${sessionId}`,
+	);
+
 	const getSessionStatus = (
 		sessionId: string,
 	): Effect.Effect<string | undefined, ReadQueryEffectError | SqlError> =>
-		Effect.gen(function* () {
-			const rows = yield* sql<{ status: string }>`
-				SELECT status FROM sessions WHERE id = ${sessionId}`;
-			return rows[0]?.status;
-		}).pipe(
-			Effect.mapError((e) =>
-				e instanceof ReadQueryEffectError
-					? e
-					: new ReadQueryEffectError({
-							operation: "getSessionStatus",
-							cause: e,
-						}),
-			),
-		);
+		readStatusRow(sessionId).pipe(Effect.map((row) => row?.status));
 
-	const getSession = (
-		sessionId: string,
-	): Effect.Effect<SessionRow | undefined, ReadQueryEffectError | SqlError> =>
-		Effect.gen(function* () {
-			const rows = yield* sql<SessionRow>`
-				SELECT * FROM sessions WHERE id = ${sessionId}`;
-			return rows[0];
-		}).pipe(
-			Effect.mapError((e) =>
-				e instanceof ReadQueryEffectError
-					? e
-					: new ReadQueryEffectError({
-							operation: "getSession",
-							cause: e,
-						}),
-			),
-		);
+	const getSession: ReadQueryEffect["getSession"] = firstRow(
+		"getSession",
+		(sessionId) => sql<SessionRow>`
+			SELECT * FROM sessions WHERE id = ${sessionId}`,
+	);
 
 	const getSessionFamilyRoot = (sessionId: string) =>
 		sql.unsafe<{ id: string }>(sessionFamilyRootQuery, [sessionId]).pipe(
@@ -1503,11 +1880,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 					id: row.id,
 					...(row.workspace == null
 						? {}
-						: {
-								workspace: Schema.decodeUnknownSync(
-									Schema.fromJsonString(SessionWorkspaceSchema),
-								)(row.workspace),
-							}),
+						: { workspace: decodeWorkspace(row.workspace) }),
 				}));
 			}).pipe(
 				Effect.mapError(
@@ -1589,24 +1962,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 						)
 						.map(({ id }) => id),
 				),
-				sideThreadIds: new Set(
-					family.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
-				),
-				parentMap: new Map(
-					family.flatMap((row) =>
-						row.parent_id === null ? [] : [[row.id, row.parent_id] as const],
-					),
-				),
-				unreadSessionIds: new Set(
-					family.flatMap((row) => (row.unread === 1 ? [row.id] : [])),
-				),
-				pendingQuestionCounts: pending.questions,
-				pendingPermissionCounts: pending.permissions,
-				hintDismissals: opts?.hintDismissals ?? hintDismissals,
-				...(opts?.backgroundOf && {
-					backgroundOf: opts.backgroundOf,
-				}),
-				...(opts?.activityOf && { activityOf: opts.activityOf }),
+				...familyListOptions(family, pending, opts, hintsFor(opts)),
 			});
 		});
 
@@ -1770,16 +2126,22 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			),
 		);
 
+	// The goal set now, or else the one that last ended.
+	const readGoal = (sessionId: string) =>
+		Effect.gen(function* () {
+			const row = yield* getSession(sessionId);
+			if (!row) return undefined;
+			const facts = yield* Effect.try(() => sessionGoalState(row));
+			const goal = facts.goal ?? facts.endedGoal;
+			return goal ? { facts, goal } : undefined;
+		});
+
 	const getGoalDetails = (sessionId: string) =>
 		sql
 			.withTransaction(
 				Effect.gen(function* () {
-					const row = yield* getSession(sessionId);
-					const facts = row
-						? yield* Effect.try(() => sessionGoalState(row))
-						: undefined;
-					const goal = facts?.goal ?? facts?.endedGoal;
-					if (!goal)
+					const found = yield* readGoal(sessionId);
+					if (!found)
 						return {
 							checks: [],
 							tokensSinceStart: null,
@@ -1788,7 +2150,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 							metAt: null,
 							turnCount: null,
 						};
-
+					const { facts, goal } = found;
 					const checks = yield* sql<GoalDetails["checks"][number]>`
 					SELECT iterations AS iteration, created_at AS at, reason,
 						turn_index AS turnIndex, judge_model AS judgeModel
@@ -1802,23 +2164,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 							messageRowsToHistory(rows, { pageSize: Number.MAX_SAFE_INTEGER })
 								.messages,
 					);
-					return {
-						checks,
-						judgeModel: goal.judgeModel ?? null,
-						setAt: goal.setAt,
-						metAt: facts?.ended === "met" ? (facts.endedAt ?? null) : null,
-						turnCount: goal.turnCount ?? null,
-						tokensSinceStart:
-							history.reduce(
-								(total, message) =>
-									total +
-									(message.tokens?.input ?? 0) +
-									(message.tokens?.output ?? 0) +
-									(message.tokens?.cache?.read ?? 0) +
-									(message.tokens?.cache?.write ?? 0),
-								0,
-							) - goal.tokensAtStart,
-					};
+					return goalDetails(facts, goal, checks, history);
 				}),
 			)
 			.pipe(
@@ -1840,6 +2186,12 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 	// An unbounded read is bounded by a number the counter cannot reach, which
 	// keeps one query shape for both the base and a windowed live read.
 	const AFTER_LAST_VERSION = Number.MAX_SAFE_INTEGER;
+	const versionWindow = (
+		range: { readonly after?: number; readonly through?: number } | undefined,
+	) => ({
+		floor: range?.after ?? BEFORE_FIRST_VERSION,
+		ceiling: range?.through ?? AFTER_LAST_VERSION,
+	});
 
 	const readModelVersion = Effect.gen(function* () {
 		const rows = yield* sql<{ value: number }>`
@@ -1925,6 +2277,268 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			};
 		});
 
+	const transcriptBounds = (bounds: TranscriptBounds | undefined) =>
+		bounds === undefined
+			? sql.literal("1")
+			: sql`(messages.ordinal, messages.created_at, messages.id) >= (${bounds.first.ordinal}, ${bounds.first.createdAt}, ${bounds.first.id}) AND (messages.ordinal, messages.created_at, messages.id) <= (${bounds.last.ordinal}, ${bounds.last.createdAt}, ${bounds.last.id})`;
+
+	/** The message a page reads from, failing when the transcript holds no such message. */
+	const readPageCursor = (
+		sessionId: string,
+		cursorId: string | undefined,
+		inBounds: Fragment,
+	) =>
+		Effect.gen(function* () {
+			if (cursorId === undefined) return undefined;
+			const [cursor] = yield* sql<MessageKey>`
+				SELECT ordinal, created_at, id FROM messages
+				WHERE session_id = ${sessionId} AND id = ${cursorId} AND ${inBounds}`;
+			if (!cursor) {
+				return yield* new TranscriptPageCursorNotFoundError({
+					sessionId,
+					before: cursorId,
+				});
+			}
+			return cursor;
+		});
+
+	// The newest prompt at or before the cursor, as turns are drawn, with the
+	// page length it takes to reach the cursor.
+	const readTurnStart = (
+		sessionId: string,
+		cursor: MessageKey,
+		inBounds: Fragment,
+	) =>
+		sql<MessageKey & { reach: number }>`
+			SELECT ordinal, created_at, id, (
+				SELECT COUNT(*) FROM messages m
+				WHERE m.session_id = ${sessionId}
+					AND (m.ordinal, m.created_at, m.id) >= (messages.ordinal, messages.created_at, messages.id)
+					AND (m.ordinal, m.created_at, m.id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
+			) AS reach
+			FROM messages
+			WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
+				AND (ordinal, created_at, id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
+			ORDER BY ordinal DESC, created_at DESC, id DESC
+			LIMIT 1`.pipe(Effect.map((rows) => rows[0]));
+
+	const readForwardRows = (
+		sessionId: string,
+		forward: NonNullable<SessionTranscriptPageOptions["forward"]>,
+		limit: number,
+		inBounds: Fragment,
+	) =>
+		Effect.gen(function* () {
+			const cursor = yield* readPageCursor(sessionId, forward.from, inBounds);
+			const turnStart =
+				forward.turn && cursor
+					? yield* readTurnStart(sessionId, cursor, inBounds)
+					: undefined;
+			const start = keyOrNull(turnStart ?? cursor);
+			const pageLimit = Math.max(limit, turnStart?.reach ?? 0);
+			const rows = yield* sql<PageRow>`
+				SELECT messages.id, messages.created_at
+				FROM messages
+				WHERE messages.session_id = ${sessionId}
+					AND ${inBounds}
+					AND (${start.id} IS NULL
+						OR (messages.ordinal, messages.created_at, messages.id) ${sql.literal(forward.exclusive ? ">" : ">=")}
+							(${start.ordinal}, ${start.created_at}, ${start.id}))
+				ORDER BY messages.ordinal, messages.created_at, messages.id
+				LIMIT ${pageLimit + 1}`;
+			return {
+				rows,
+				pageLimit,
+				turnCursor: turnStart === undefined ? undefined : forward.from,
+			};
+		});
+
+	const readEarlierRows = (
+		sessionId: string,
+		cursor: MessageKey,
+		limit: number,
+		inBounds: Fragment,
+	) =>
+		sql<PageRow>`
+			SELECT messages.id, messages.created_at
+			FROM messages
+			WHERE messages.session_id = ${sessionId}
+				AND ${inBounds}
+				AND (messages.ordinal, messages.created_at, messages.id)
+					< (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
+			ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC
+			LIMIT ${limit + 1}`.pipe(
+			Effect.map((rows) => ({ rows, pageLimit: limit, turnCursor: undefined })),
+		);
+
+	// The first page reaches back to the newest prompt, or further to the
+	// prompt still running, which a prompt queued behind it would otherwise
+	// push off the page. A turn left running before a later one settled is a
+	// crash leftover and is ignored.
+	const readLatestRows = (
+		sessionId: string,
+		limit: number,
+		inBounds: Fragment,
+	) =>
+		Effect.gen(function* () {
+			const [found] = yield* sql<MessageKey>`
+				SELECT ordinal, created_at, id FROM messages
+				WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
+				ORDER BY id IS (
+					SELECT id FROM turns
+					WHERE session_id = ${sessionId} AND state = 'running'
+					AND requested_at >= (SELECT COALESCE(MAX(requested_at), 0) FROM turns
+						WHERE session_id = ${sessionId}
+						AND state NOT IN ('pending', 'running'))
+					ORDER BY requested_at ASC, rowid ASC LIMIT 1
+				) DESC, ordinal DESC, created_at DESC, id DESC
+				LIMIT 1`;
+			const anchor = keyOrNull(found);
+			const rows = yield* sql<PageRow>`
+				SELECT messages.id, messages.created_at
+				FROM messages
+				WHERE messages.session_id = ${sessionId}
+					AND ${inBounds}
+				ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC
+				LIMIT (
+					SELECT MAX(${limit}, COUNT(*)) + 1
+					FROM messages m
+					WHERE m.session_id = ${sessionId}
+						AND (m.ordinal, m.created_at, m.id)
+							>= (${anchor.ordinal}, ${anchor.created_at}, ${anchor.id})
+				)`;
+			return {
+				rows,
+				pageLimit: Math.max(
+					limit,
+					rows.findIndex((message) => message.id === anchor.id) + 1,
+				),
+				turnCursor: undefined,
+			};
+		});
+
+	const readPageRows = (
+		sessionId: string,
+		options: SessionTranscriptPageOptions,
+		inBounds: Fragment,
+	) =>
+		Effect.gen(function* () {
+			if (options.forward !== undefined)
+				return yield* readForwardRows(
+					sessionId,
+					options.forward,
+					options.limit,
+					inBounds,
+				);
+			const cursor = yield* readPageCursor(sessionId, options.before, inBounds);
+			return cursor
+				? yield* readEarlierRows(sessionId, cursor, options.limit, inBounds)
+				: yield* readLatestRows(sessionId, options.limit, inBounds);
+		});
+
+	const readPreviewMessage = (id: string) =>
+		Effect.gen(function* () {
+			const [row] = yield* sql<MessageWithTurnModelRow>`
+				SELECT messages.*,
+					turns.requested_model AS turn_requested_model,
+						turns.expected_model AS turn_expected_model,
+						turns.actual_model AS turn_actual_model,
+						turns.effort AS turn_effort,
+						turns.context_window AS turn_context_window,
+						${turnMetadataColumns}
+					FROM messages
+					LEFT JOIN turns ON turns.id = messages.turn_id
+					LEFT JOIN turns t ON t.id = messages.id AND messages.role = 'user'
+					WHERE messages.id = ${id}`;
+			if (row === undefined) return undefined;
+			const parts = yield* previewParts(
+				sql`FROM message_parts mp WHERE mp.message_id = ${row.id}`,
+			);
+			const group = groupMessagesWithPartsAndTurnModels([row], parts);
+			return { group, weight: previewWeight(group) };
+		});
+
+	/**
+	 * Fills a preview page from `from` up to the frame budget, keeping the newest whole message even
+	 * when it outgrows the frame. `restart` says a turn too long for one frame opens at the cursor.
+	 */
+	const fillPreviewPage = (
+		page: readonly PageRow[],
+		from: number,
+		target: number,
+	) =>
+		Effect.gen(function* () {
+			const messages: MessageWithParts[] = [];
+			let bytes = FRAME_ENVELOPE_BYTES;
+			for (const [offset, candidate] of page.slice(from).entries()) {
+				const index = from + offset;
+				const preview = yield* readPreviewMessage(candidate.id);
+				if (preview === undefined) continue;
+				// Part paging is a separate protocol change.
+				if (messages.length > 0 && bytes + preview.weight > PAGE_FRAME_BUDGET)
+					return { messages, restart: index <= target };
+				messages.push(...preview.group);
+				bytes += preview.weight;
+				if (bytes >= PAGE_FRAME_BUDGET && index >= target) break;
+			}
+			return { messages, restart: false };
+		});
+
+	const readPreviewPage = (
+		page: readonly PageRow[],
+		turnCursor: string | undefined,
+	) =>
+		Effect.gen(function* () {
+			const target = page.findIndex((message) => message.id === turnCursor);
+			const filled = yield* fillPreviewPage(page, 0, target);
+			return filled.restart
+				? (yield* fillPreviewPage(page, target, target)).messages
+				: filled.messages;
+		});
+
+	// Provider replay needs full history, without the browser budget.
+	const readFullPage = (page: readonly PageRow[], forward: boolean) =>
+		Effect.gen(function* () {
+			if (page.length === 0) return [];
+			const ids = page.map((message) => message.id);
+			const order = sql.literal(forward ? "ASC" : "DESC");
+			const fullPage = yield* sql<MessageWithTurnModelRow>`
+				SELECT messages.*,
+					turns.requested_model AS turn_requested_model,
+					turns.expected_model AS turn_expected_model,
+					turns.actual_model AS turn_actual_model,
+					turns.effort AS turn_effort,
+					turns.context_window AS turn_context_window,
+					${turnMetadataColumns}
+				FROM messages
+				LEFT JOIN turns ON turns.id = messages.turn_id
+				LEFT JOIN turns t ON t.id = messages.id AND messages.role = 'user'
+				WHERE messages.id IN ${sql.in(ids)}
+				ORDER BY messages.ordinal ${order},
+					messages.created_at ${order},
+					messages.id ${order}`;
+			const parts = yield* sql<MessagePartRow>`
+				SELECT mp.*, ${surfacingMark}, ${fullToolResult} AS result, NULL AS result_bytes
+				FROM message_parts mp
+				WHERE mp.message_id IN ${sql.in(ids)}
+				ORDER BY mp.message_id, mp.sort_order`;
+			return groupMessagesWithPartsAndTurnModels(
+				fullPage,
+				yield* withPartReadState(parts),
+			);
+		});
+
+	const pageWindow = (
+		sessionId: string,
+		messages: readonly MessageWithParts[],
+		windowKind: SessionTranscriptPageOptions["windowKind"],
+	): Effect.Effect<{ readonly window?: SessionDetailWindow }, SqlError> =>
+		windowKind === undefined
+			? Effect.succeed({})
+			: readSessionWindowMetadata(sessionId, messages, windowKind).pipe(
+					Effect.map((window) => ({ window })),
+				);
+
 	const readSessionTranscriptPage = (
 		sessionId: string,
 		options: SessionTranscriptPageOptions,
@@ -1942,217 +2556,19 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			.withTransaction(
 				Effect.gen(function* () {
 					const version = yield* readModelVersion;
-					const bounds = options.bounds;
-					const inBounds =
-						bounds === undefined
-							? sql.literal("1")
-							: sql`(messages.ordinal, messages.created_at, messages.id) >= (${bounds.first.ordinal}, ${bounds.first.createdAt}, ${bounds.first.id}) AND (messages.ordinal, messages.created_at, messages.id) <= (${bounds.last.ordinal}, ${bounds.last.createdAt}, ${bounds.last.id})`;
-					const forward = options.forward !== undefined;
-					const cursorId = forward ? options.forward?.from : options.before;
-					const cursor =
-						cursorId !== undefined
-							? (yield* sql<{
-									ordinal: number;
-									created_at: number;
-									id: string;
-								}>`
-									SELECT ordinal, created_at, id FROM messages
-									WHERE session_id = ${sessionId} AND id = ${cursorId} AND ${inBounds}`)[0]
-							: undefined;
-					if (cursorId !== undefined && !cursor) {
-						return yield* new TranscriptPageCursorNotFoundError({
-							sessionId,
-							before: cursorId,
-						});
-					}
-					// The newest prompt at or before the cursor, as turns are drawn,
-					// with the page length it takes to reach the cursor.
-					const [turnStart] =
-						options.forward?.turn && cursor
-							? yield* sql<{
-									ordinal: number;
-									created_at: number;
-									id: string;
-									reach: number;
-								}>`
-								SELECT ordinal, created_at, id, (
-									SELECT COUNT(*) FROM messages m
-									WHERE m.session_id = ${sessionId}
-										AND (m.ordinal, m.created_at, m.id) >= (messages.ordinal, messages.created_at, messages.id)
-										AND (m.ordinal, m.created_at, m.id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
-								) AS reach
-								FROM messages
-								WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
-									AND (ordinal, created_at, id) <= (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
-								ORDER BY ordinal DESC, created_at DESC, id DESC
-								LIMIT 1`
-							: [];
-					const start = turnStart ?? cursor;
-					const forwardLimit = Math.max(options.limit, turnStart?.reach ?? 0);
-					// The first page reaches back to the newest prompt, or further to
-					// the prompt still running, which a prompt queued behind it would
-					// otherwise push off the page. A turn left running before a later
-					// one settled is a crash leftover and is ignored.
-					const [anchor] =
-						forward || cursor
-							? []
-							: yield* sql<{ ordinal: number; created_at: number; id: string }>`
-								SELECT ordinal, created_at, id FROM messages
-								WHERE session_id = ${sessionId} AND role = 'user' AND ${inBounds}
-								ORDER BY id IS (
-									SELECT id FROM turns
-									WHERE session_id = ${sessionId} AND state = 'running'
-									AND requested_at >= (SELECT COALESCE(MAX(requested_at), 0) FROM turns
-										WHERE session_id = ${sessionId}
-										AND state NOT IN ('pending', 'running'))
-									ORDER BY requested_at ASC, rowid ASC LIMIT 1
-								) DESC, ordinal DESC, created_at DESC, id DESC
-								LIMIT 1`;
-					const rows = forward
-						? yield* sql<{ id: string; created_at: number }>`
-								SELECT messages.id, messages.created_at
-								FROM messages
-								WHERE messages.session_id = ${sessionId}
-									AND ${inBounds}
-									AND (${start?.id ?? null} IS NULL
-										OR (messages.ordinal, messages.created_at, messages.id) ${sql.literal(options.forward?.exclusive ? ">" : ">=")}
-											(${start?.ordinal ?? null}, ${start?.created_at ?? null}, ${start?.id ?? null}))
-								ORDER BY messages.ordinal, messages.created_at, messages.id
-								LIMIT ${forwardLimit + 1}`
-						: cursor
-							? yield* sql<{ id: string; created_at: number }>`
-								SELECT messages.id, messages.created_at
-								FROM messages
-								WHERE messages.session_id = ${sessionId}
-									AND ${inBounds}
-									AND (messages.ordinal, messages.created_at, messages.id)
-										< (${cursor.ordinal}, ${cursor.created_at}, ${cursor.id})
-								ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC
-								LIMIT ${options.limit + 1}`
-							: yield* sql<{ id: string; created_at: number }>`
-								SELECT messages.id, messages.created_at
-								FROM messages
-								WHERE messages.session_id = ${sessionId}
-									AND ${inBounds}
-								ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC
-								LIMIT (
-									SELECT MAX(${options.limit}, COUNT(*)) + 1
-									FROM messages m
-									WHERE m.session_id = ${sessionId}
-										AND (m.ordinal, m.created_at, m.id)
-											>= (${anchor?.ordinal ?? null}, ${anchor?.created_at ?? null}, ${anchor?.id ?? null})
-								)`;
-					const pageLimit = forward
-						? forwardLimit
-						: cursor
-							? options.limit
-							: Math.max(
-									options.limit,
-									rows.findIndex((message) => message.id === anchor?.id) + 1,
-								);
+					const { rows, pageLimit, turnCursor } = yield* readPageRows(
+						sessionId,
+						options,
+						transcriptBounds(options.bounds),
+					);
 					const page = rows.slice(0, pageLimit);
-					const messages: MessageWithParts[] = [];
-					if (options.previewTools) {
-						let bytes = FRAME_ENVELOPE_BYTES;
-						const target = turnStart
-							? page.findIndex((message) => message.id === cursorId)
-							: -1;
-						for (let index = 0; index < page.length; index++) {
-							const candidate = page[index];
-							if (candidate === undefined) break;
-							const row = (yield* sql<MessageWithTurnModelRow>`
-								SELECT messages.*,
-									turns.requested_model AS turn_requested_model,
-										turns.expected_model AS turn_expected_model,
-										turns.actual_model AS turn_actual_model,
-										turns.effort AS turn_effort,
-										turns.context_window AS turn_context_window,
-										${turnMetadataColumns}
-									FROM messages
-									LEFT JOIN turns ON turns.id = messages.turn_id
-									LEFT JOIN turns t ON t.id = messages.id AND messages.role = 'user'
-									WHERE messages.id = ${candidate.id}`)[0];
-							if (row === undefined) continue;
-							const parts = yield* previewParts(
-								sql`FROM message_parts mp WHERE mp.message_id = ${row.id}`,
-							);
-							const group = groupMessagesWithPartsAndTurnModels([row], parts);
-							const projected = messageRowsToHistory(group, {
-								pageSize: 1,
-							}).messages;
-							// Both browser representations must fit: detail rows and the
-							// history reply, which also carries the joined message text.
-							const weight =
-								Math.max(
-									Buffer.byteLength(
-										JSON.stringify(
-											messageRowGroups(group, () => true, projected)[0],
-										),
-										"utf8",
-									),
-									Buffer.byteLength(JSON.stringify(projected[0]), "utf8"),
-								) + 1;
-							// Preserve the newest whole message even when it exceeds the
-							// frame. Part paging is a separate protocol change.
-							if (messages.length > 0 && bytes + weight > PAGE_FRAME_BUDGET) {
-								if (index > target) break;
-								// A turn too long for one frame opens at the cursor instead.
-								messages.length = 0;
-								bytes = FRAME_ENVELOPE_BYTES;
-								index = target - 1;
-								continue;
-							}
-							messages.push(...group);
-							bytes += weight;
-							if (bytes >= PAGE_FRAME_BUDGET && index >= target) break;
-						}
-					} else {
-						// Provider replay needs full history, without the browser budget.
-						const fullPage =
-							page.length === 0
-								? []
-								: yield* sql<MessageWithTurnModelRow>`
-							SELECT messages.*,
-								turns.requested_model AS turn_requested_model,
-								turns.expected_model AS turn_expected_model,
-								turns.actual_model AS turn_actual_model,
-								turns.effort AS turn_effort,
-								turns.context_window AS turn_context_window,
-								${turnMetadataColumns}
-							FROM messages
-							LEFT JOIN turns ON turns.id = messages.turn_id
-							LEFT JOIN turns t ON t.id = messages.id AND messages.role = 'user'
-							WHERE messages.id IN ${sql.in(page.map((message) => message.id))}
-							ORDER BY messages.ordinal ${sql.literal(forward ? "ASC" : "DESC")},
-								messages.created_at ${sql.literal(forward ? "ASC" : "DESC")},
-								messages.id ${sql.literal(forward ? "ASC" : "DESC")}`;
-						const parts =
-							page.length === 0
-								? []
-								: yield* sql<MessagePartRow>`
-							SELECT mp.*, ${surfacingMark}, ${fullToolResult} AS result, NULL AS result_bytes
-							FROM message_parts mp
-							WHERE mp.message_id IN ${sql.in(page.map((message) => message.id))}
-							ORDER BY mp.message_id, mp.sort_order`;
-						messages.push(
-							...groupMessagesWithPartsAndTurnModels(
-								fullPage,
-								yield* withPartReadState(parts),
-							),
-						);
-					}
-					if (!forward) messages.reverse();
-					const window =
-						options.windowKind === undefined
-							? undefined
-							: yield* readSessionWindowMetadata(
-									sessionId,
-									messages,
-									options.windowKind,
-								);
+					const messages = options.previewTools
+						? yield* readPreviewPage(page, turnCursor)
+						: yield* readFullPage(page, options.forward !== undefined);
+					if (options.forward === undefined) messages.reverse();
 					return {
 						messages,
-						...(window === undefined ? {} : { window }),
+						...(yield* pageWindow(sessionId, messages, options.windowKind)),
 						hasMore: rows.length > messages.length,
 						version,
 						...(messages[0] === undefined ? {} : { cursor: messages[0].id }),
@@ -2170,258 +2586,142 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				),
 			);
 
-	const readSessionList = (
+	const readSidebarHorizon = sql<{ version: number }>`
+		SELECT version FROM session_sidebar_horizon WHERE id = 1`.pipe(
+		Effect.map((rows) => rows[0]?.version ?? 0),
+	);
+
+	const readSidebarListing = (scope: SessionScope) =>
+		sql<{ session_id: string; version: number }>`
+			SELECT session_id, version FROM session_sidebar
+				WHERE row IS NOT NULL AND project_id IN ${sql.in(scope.projectIds)}`.pipe(
+			Effect.map((rows) =>
+				rows.map(({ session_id, version }) => [session_id, version] as const),
+			),
+		);
+
+	// The sidebar table holds each family rolled up already, so this reads the
+	// rows that moved and nothing else.
+	const readSidebarList = (
 		scope: SessionScope,
-		range?: {
-			readonly after?: number;
-			readonly through?: number;
-			readonly familyOf?: string;
-			readonly viewed?: string;
-			readonly hintDismissals?: ReadonlyMap<string, number>;
-			readonly backgroundOf?: (
-				sessionId: string,
-			) => SessionBackground | undefined;
-			readonly activityOf?: ActivityOf;
-			readonly listing?: boolean;
-		},
-	): Effect.Effect<
-		{
-			readonly rows: readonly {
-				readonly item: SessionProjection;
-				readonly version: number;
-			}[];
-			readonly version: number;
-			readonly removed?: readonly {
-				readonly id: string;
-				readonly version: number;
-				readonly deleted: boolean;
-				readonly projectSlug?: string;
-			}[];
-			readonly removedSince?: number;
-			readonly listing?: readonly (readonly [id: string, version: number])[];
-		},
-		ReadQueryEffectError | SqlError
-	> =>
+		range: SessionListRange | undefined,
+		version: number,
+	) =>
+		Effect.gen(function* () {
+			const { floor, ceiling } = versionWindow(range);
+			const ranged = range?.after !== undefined;
+			const stored = yield* sql<StoredSidebarRow>`
+				SELECT session_sidebar.session_id, session_sidebar.project_id, session_sidebar.version, row,
+					workspace_hint_sequence, sessions.id IS NULL AS deleted
+				FROM session_sidebar LEFT JOIN sessions
+					ON sessions.id = session_sidebar.session_id
+				WHERE session_sidebar.version > ${floor} AND session_sidebar.version <= ${ceiling}
+				AND session_sidebar.project_id IN ${sql.in(scope.projectIds)}
+				AND (row IS NOT NULL OR ${Number(ranged)})
+				ORDER BY last_activity DESC, session_id DESC`;
+			const removedSince = ranged ? yield* readSidebarHorizon : undefined;
+			return {
+				rows: sidebarEntries(stored, range, hintsFor(range)),
+				version,
+				...(removedSince === undefined
+					? {}
+					: { removed: sidebarTombstones(stored), removedSince }),
+				...(isListable(range, floor, version, removedSince) && {
+					listing: yield* readSidebarListing(scope),
+				}),
+			};
+		});
+
+	const readFamilyWindow = (
+		scope: SessionScope,
+		familyOf: string,
+		range: SessionListRange,
+	) => {
+		const { floor, ceiling } = versionWindow(range);
+		return sql.unsafe<SessionRow & { effective_version: number }>(
+			`SELECT * FROM (${sessionFamilyWindowQuery}) WHERE project_id IN (SELECT value FROM json_each(?))`,
+			[familyOf, floor, ceiling, JSON.stringify(scope.projectIds)],
+		);
+	};
+
+	const readFamilyApprovals = (family: readonly FamilyRow[]) =>
+		sql<PendingApprovalCountRow>`
+			SELECT session_id, type, COUNT(*) AS pending_count
+			FROM pending_approvals
+			WHERE status = 'pending'
+				AND (type <> 'question' OR COALESCE(json_extract(details, '$.delivery'), '') <> 'async')
+				AND session_id IN (SELECT value FROM json_each(${JSON.stringify(family.map((row) => row.id))}))
+			GROUP BY session_id, type`;
+
+	const readBoundedFamily = (
+		family: readonly FamilyMember[],
+		selected: ReadonlySet<string>,
+	) => {
+		const versions = effectiveVersions(family);
+		return sql<SessionRow>`SELECT * FROM sessions
+			WHERE id IN (SELECT value FROM json_each(${JSON.stringify([...selected])}))
+			ORDER BY updated_at DESC, id DESC`.pipe(
+			Effect.map((rows) =>
+				rows.map((row) => ({
+					...row,
+					effective_version: versions.get(row.id) ?? row.version,
+				})),
+			),
+		);
+	};
+
+	const readFamilyList = (
+		scope: SessionScope,
+		range: SessionListRange,
+		familyOf: string,
+		version: number,
+	) =>
+		Effect.gen(function* () {
+			const viewed = boundedView(range);
+			const windowRows =
+				viewed === undefined
+					? yield* readFamilyWindow(scope, familyOf, range)
+					: [];
+			// A window no member moved in costs the window query alone. The
+			// roll-ups (busy, unread, pending counts) read only the family: a
+			// member's ancestors and descendants are all in it.
+			if (viewed === undefined && windowRows.length === 0)
+				return { rows: [], version };
+			const family = yield* sql.unsafe<FamilyMember>(
+				`${sessionFamilyMembersQuery} WHERE project_id IN (SELECT value FROM json_each(?))`,
+				[familyOf, JSON.stringify(scope.projectIds)],
+			);
+			const pending = pendingApprovalCountsByType(
+				yield* readFamilyApprovals(family),
+			);
+			const rows =
+				viewed === undefined
+					? windowRows
+					: yield* readBoundedFamily(
+							family,
+							selectBoundedMembers(family, pending, range, familyOf, viewed),
+						);
+			const items = sessionRowsToSessionInfoList(
+				rows,
+				familyListOptions(family, pending, range, hintsFor(range)),
+			);
+			return { rows: versionedItems(rows, items), version };
+		});
+
+	const readSessionList: ReadQueryEffect["readSessionList"] = (scope, range) =>
 		sql
 			.withTransaction(
 				Effect.gen(function* () {
 					const version = yield* readModelVersion;
-					const floor = range?.after ?? BEFORE_FIRST_VERSION;
-					const ceiling = range?.through ?? AFTER_LAST_VERSION;
-					if (range?.familyOf === undefined) {
-						// The sidebar table holds each family rolled up already, so
-						// this reads the rows that moved and nothing else. A row with
-						// no content is a family's tombstone, and a deletion while its
-						// session is gone.
-						const ranged = range?.after !== undefined;
-						const stored = yield* sql<{
-							session_id: string;
-							project_id: string;
-							version: number;
-							row: string | null;
-							workspace_hint_sequence: number | null;
-							deleted: number;
-						}>`
-							SELECT session_sidebar.session_id, session_sidebar.project_id, session_sidebar.version, row,
-								workspace_hint_sequence, sessions.id IS NULL AS deleted
-							FROM session_sidebar LEFT JOIN sessions
-								ON sessions.id = session_sidebar.session_id
-							WHERE session_sidebar.version > ${floor} AND session_sidebar.version <= ${ceiling}
-							AND session_sidebar.project_id IN ${sql.in(scope.projectIds)}
-							AND (row IS NOT NULL OR ${ranged ? 1 : 0})
-							ORDER BY last_activity DESC, session_id DESC`;
-						const removedSince = ranged
-							? ((yield* sql<{ version: number }>`
-									SELECT version FROM session_sidebar_horizon WHERE id = 1`)[0]
-									?.version ?? 0)
-							: undefined;
-						// A cursor the tombstones cannot cover, or one past the store,
-						// is answered with a snapshot, so it is not listed.
-						const listable =
-							range?.listing === true &&
-							floor <= version &&
-							floor >= (removedSince ?? floor);
-						return {
-							rows: stored.flatMap(({ row, workspace_hint_sequence }) => {
-								if (row === null) return [];
-								const sidebar = decodeSidebarRow(row);
-								return [
-									{
-										item: {
-											...sidebarItem(
-												sidebar,
-												range?.backgroundOf,
-												range?.activityOf,
-											),
-											workspaceHint:
-												(range?.hintDismissals ?? hintDismissals)?.get(
-													sidebar.session.id,
-												) === workspace_hint_sequence
-													? undefined
-													: sidebar.session.workspaceHint,
-										},
-										version: sidebar.version,
-									},
-								];
-							}),
-							version,
-							...(ranged && {
-								removed: stored.flatMap((stamp) =>
-									stamp.row === null
-										? [
-												{
-													id: stamp.session_id,
-													version: stamp.version,
-													deleted: stamp.deleted === 1,
-													projectSlug: stamp.project_id,
-												},
-											]
-										: [],
-								),
-							}),
-							...(removedSince === undefined ? {} : { removedSince }),
-							...(listable && {
-								listing: (yield* sql<{ session_id: string; version: number }>`
-									SELECT session_id, version FROM session_sidebar
-										WHERE row IS NOT NULL AND project_id IN ${sql.in(scope.projectIds)}`).map(
-									({ session_id, version }) => [session_id, version] as const,
-								),
-							}),
-						};
-					}
-					const viewed = range.viewed;
-					const bounded =
-						viewed !== undefined &&
-						range.after === undefined &&
-						range.through === undefined;
-					let rows = bounded
-						? []
-						: yield* sql.unsafe<SessionRow & { effective_version: number }>(
-								`SELECT * FROM (${sessionFamilyWindowQuery}) WHERE project_id IN (SELECT value FROM json_each(?))`,
-								[
-									range.familyOf,
-									floor,
-									ceiling,
-									JSON.stringify(scope.projectIds),
-								],
-							);
-					// A window no member moved in costs the window query alone. The
-					// roll-ups (busy, unread, pending counts) read only the family: a
-					// member's ancestors and descendants are all in it.
-					if (!bounded && rows.length === 0) return { rows: [], version };
-					const family = yield* sql.unsafe<{
-						id: string;
-						parent_id: string | null;
-						status: string;
-						unread: number;
-						side_thread: number;
-						version: number;
-					}>(
-						`${sessionFamilyMembersQuery} WHERE project_id IN (SELECT value FROM json_each(?))`,
-						[range.familyOf, JSON.stringify(scope.projectIds)],
-					);
-					const approvals = yield* sql<PendingApprovalCountRow>`
-						SELECT session_id, type, COUNT(*) AS pending_count
-						FROM pending_approvals
-						WHERE status = 'pending'
-							AND (type <> 'question' OR COALESCE(json_extract(details, '$.delivery'), '') <> 'async')
-							AND session_id IN (SELECT value FROM json_each(${JSON.stringify(family.map((row) => row.id))}))
-						GROUP BY session_id, type`;
-					const pending = pendingApprovalCountsByType(approvals);
-					if (bounded) {
-						const members = new Map(family.map((row) => [row.id, row]));
-						const selected = new Set<string>();
-						const include = (id: string) => {
-							for (
-								let member = members.get(id);
-								member !== undefined && !selected.has(member.id);
-								member = members.get(member.parent_id ?? "")
-							) {
-								selected.add(member.id);
-							}
-						};
-						// Keep the anchor even if the viewed member was deleted.
-						include(range.familyOf);
-						include(viewed);
-						for (const member of family) {
-							if (
-								(member.side_thread === 1 && member.parent_id === viewed) ||
-								range.activityOf?.(member.id, noPrompts).foreground ===
-									"working" ||
-								pending.questions.has(member.id) ||
-								pending.permissions.has(member.id)
-							) {
-								include(member.id);
-							}
-							// A live task can open an idle child in the task drawer.
-							for (const task of range.backgroundOf?.(member.id)?.tasks ?? []) {
-								if (task.childSessionId) include(task.childSessionId);
-							}
-						}
-						// Preserve subtree MAX(version), stopping once an ancestor
-						// already carries this version or a newer one.
-						const effectiveVersions = new Map<string, number>();
-						for (const member of family) {
-							let id: string | null = member.id;
-							while (id !== null) {
-								const previous = effectiveVersions.get(id);
-								if (previous !== undefined && previous >= member.version) break;
-								effectiveVersions.set(id, member.version);
-								id = members.get(id)?.parent_id ?? null;
-							}
-						}
-						rows = (yield* sql<SessionRow>`SELECT * FROM sessions
-								WHERE id IN (SELECT value FROM json_each(${JSON.stringify([...selected])}))
-								ORDER BY updated_at DESC, id DESC`).map((row) => ({
-							...row,
-							effective_version: effectiveVersions.get(row.id) ?? row.version,
-						}));
-					}
-					const items = sessionRowsToSessionInfoList(rows, {
-						sideThreadIds: new Set(
-							family.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
-						),
-						parentMap: new Map(
-							family.flatMap((row) =>
-								row.parent_id === null
-									? []
-									: [[row.id, row.parent_id] as const],
-							),
-						),
-						unreadSessionIds: new Set(
-							family.flatMap((row) => (row.unread === 1 ? [row.id] : [])),
-						),
-						pendingQuestionCounts: pending.questions,
-						pendingPermissionCounts: pending.permissions,
-						hintDismissals: range?.hintDismissals ?? hintDismissals,
-						...(range?.backgroundOf && {
-							backgroundOf: range.backgroundOf,
-						}),
-						...(range?.activityOf && { activityOf: range.activityOf }),
-					});
-					return {
-						rows: rows.flatMap((row, index) => {
-							const item = items[index];
-							if (item === undefined) return [];
-							return [
-								{
-									item,
-									version: row.effective_version,
-								},
-							];
-						}),
-						version,
-					};
+					return range?.familyOf === undefined
+						? yield* readSidebarList(scope, range, version)
+						: yield* readFamilyList(scope, range, range.familyOf, version);
 				}),
 			)
 			.pipe(
-				Effect.mapError((e) =>
-					e instanceof ReadQueryEffectError
-						? e
-						: new ReadQueryEffectError({
-								operation: "readSessionList",
-								cause: e,
-							}),
+				Effect.mapError(
+					(cause) =>
+						new ReadQueryEffectError({ operation: "readSessionList", cause }),
 				),
 			);
 
@@ -2433,8 +2733,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			.withTransaction(
 				Effect.gen(function* () {
 					const version = yield* readModelVersion;
-					const floor = range?.after ?? BEFORE_FIRST_VERSION;
-					const ceiling = range?.through ?? AFTER_LAST_VERSION;
+					const { floor, ceiling } = versionWindow(range);
 					const rows =
 						range === undefined
 							? yield* sql<PendingApprovalRow>`
@@ -2462,6 +2761,101 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				),
 			);
 
+	// Ids and versions only: the page, from its first message on (the whole
+	// session without one), then whatever moved past the page's version before
+	// it. Each half is one index range within the session; a part write stamps
+	// its message, so a moved part's message has moved too.
+	const readListedVersions = (
+		sessionId: string,
+		from: MessageKey | undefined,
+		since: number,
+	) => {
+		const inPage =
+			from === undefined
+				? sql.literal("1")
+				: sql`(m.ordinal, m.created_at, m.id) >= (${from.ordinal}, ${from.created_at}, ${from.id})`;
+		const movedBefore = (moved: Fragment) =>
+			from === undefined ? sql.literal("") : moved;
+		return Effect.all({
+			messages: sql<{ id: string; version: number }>`
+				SELECT m.id, m.version FROM messages m
+				WHERE m.session_id = ${sessionId} AND ${inPage}
+				${movedBefore(sql`UNION ALL
+				SELECT m.id, m.version FROM messages m
+				WHERE m.session_id = ${sessionId}
+					AND m.version > ${since} AND NOT (${inPage})`)}`,
+			parts: sql<{ messageId: string; partId: string; version: number }>`
+				SELECT mp.message_id AS messageId, mp.id AS partId, mp.version
+				FROM messages m JOIN message_parts mp ON mp.message_id = m.id
+				WHERE m.session_id = ${sessionId} AND ${inPage}
+				${movedBefore(sql`UNION ALL
+				SELECT mp.message_id, mp.id, mp.version
+				FROM messages m CROSS JOIN message_parts mp ON mp.message_id = m.id
+				WHERE m.session_id = ${sessionId} AND m.version > ${since}
+					AND mp.version > ${since} AND NOT (${inPage})`)}`,
+		});
+	};
+
+	// A cursor past the store, or a page start no longer in the transcript, is
+	// answered with a snapshot, so it is not listed.
+	const readTranscriptListing = (
+		sessionId: string,
+		listing: TranscriptListingOptions | undefined,
+		floor: number,
+		version: number,
+	) =>
+		Effect.gen(function* () {
+			if (listing === undefined || floor > version) return undefined;
+			const [from] =
+				listing.from === undefined
+					? []
+					: yield* sql<MessageKey>`
+						SELECT ordinal, created_at, id FROM messages
+						WHERE session_id = ${sessionId} AND id = ${listing.from}`;
+			if (listing.from !== undefined && !from) return undefined;
+			return yield* readListedVersions(sessionId, from, listing.since);
+		});
+
+	// The parts that moved, by their own version. A live window is a narrow
+	// range, so it starts from idx_message_parts_version (CROSS JOIN fixes the
+	// join order; unanalyzed, SQLite would start from the session's messages).
+	// A resume has no ceiling and may reach back past every session's writes,
+	// so it starts from this session's moved messages instead.
+	const readMovedParts = (
+		sessionId: string,
+		through: number | undefined,
+		floor: number,
+		ceiling: number,
+	) =>
+		previewParts(
+			through === undefined
+				? sql`FROM messages m CROSS JOIN message_parts mp ON mp.message_id = m.id
+					WHERE m.session_id = ${sessionId} AND m.version > ${floor}
+						AND mp.version > ${floor}`
+				: sql`FROM message_parts mp CROSS JOIN messages m ON m.id = mp.message_id
+					WHERE m.session_id = ${sessionId}
+						AND mp.version > ${floor} AND mp.version <= ${ceiling}`,
+		);
+
+	const readTranscriptTombstones = (
+		sessionId: string,
+		floor: number,
+		ceiling: number,
+	) =>
+		Effect.all({
+			removed: sql<{ id: string; version: number }>`
+				SELECT message_id AS id, version FROM message_tombstones
+				WHERE session_id = ${sessionId}
+				AND version > ${floor} AND version <= ${ceiling}
+				ORDER BY version, id`,
+			removedParts: sql<{ messageId: string; partId: string; version: number }>`
+				SELECT message_id AS messageId, part_id AS partId, version
+				FROM message_part_tombstones
+				WHERE session_id = ${sessionId}
+				AND version > ${floor} AND version <= ${ceiling}
+				ORDER BY version, part_id`,
+		});
+
 	const readSessionTranscript = (
 		sessionId: string,
 		range?: { readonly after?: number; readonly through?: number },
@@ -2471,63 +2865,13 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			.withTransaction(
 				Effect.gen(function* () {
 					const version = yield* readModelVersion;
-					const floor = range?.after ?? BEFORE_FIRST_VERSION;
-					const ceiling = range?.through ?? AFTER_LAST_VERSION;
-					const from =
-						listing?.from === undefined
-							? undefined
-							: (yield* sql<{
-									ordinal: number;
-									created_at: number;
-									id: string;
-								}>`
-									SELECT ordinal, created_at, id FROM messages
-									WHERE session_id = ${sessionId} AND id = ${listing.from}`)[0];
-					// Ids and versions only: the page, from its first message on (the
-					// whole session without one), then whatever moved past the page's
-					// version before it. Each half is one index range within the
-					// session; a part write stamps its message, so a moved part's
-					// message has moved too. A cursor past the store is answered with
-					// a snapshot, so it is not listed.
-					const inPage =
-						from === undefined
-							? sql.literal("1")
-							: sql`(m.ordinal, m.created_at, m.id) >= (${from.ordinal}, ${from.created_at}, ${from.id})`;
-					const listed =
-						listing === undefined ||
-						(listing.from !== undefined && !from) ||
-						floor > version
-							? undefined
-							: {
-									messages: yield* sql<{ id: string; version: number }>`
-										SELECT m.id, m.version FROM messages m
-										WHERE m.session_id = ${sessionId} AND ${inPage}
-										${
-											from === undefined
-												? sql.literal("")
-												: sql`UNION ALL
-										SELECT m.id, m.version FROM messages m
-										WHERE m.session_id = ${sessionId}
-											AND m.version > ${listing.since} AND NOT (${inPage})`
-										}`,
-									parts: yield* sql<{
-										messageId: string;
-										partId: string;
-										version: number;
-									}>`
-										SELECT mp.message_id AS messageId, mp.id AS partId, mp.version
-										FROM messages m JOIN message_parts mp ON mp.message_id = m.id
-										WHERE m.session_id = ${sessionId} AND ${inPage}
-										${
-											from === undefined
-												? sql.literal("")
-												: sql`UNION ALL
-										SELECT mp.message_id, mp.id, mp.version
-										FROM messages m CROSS JOIN message_parts mp ON mp.message_id = m.id
-										WHERE m.session_id = ${sessionId} AND m.version > ${listing.since}
-											AND mp.version > ${listing.since} AND NOT (${inPage})`
-										}`,
-								};
+					const { floor, ceiling } = versionWindow(range);
+					const listed = yield* readTranscriptListing(
+						sessionId,
+						listing,
+						floor,
+						version,
+					);
 					// A part write stamps its message too, so a message is never older
 					// than its parts: every message with a part in the window is past
 					// the floor. Its own version may be past the ceiling; it then
@@ -2546,65 +2890,29 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 						WHERE messages.session_id = ${sessionId}
 							AND messages.version > ${floor}
 						ORDER BY messages.ordinal, messages.created_at, messages.id`;
-
-					let parts: readonly MessagePartRow[] = [];
-					if (messages.length > 0) {
-						// The parts that moved, by their own version. A live window is a
-						// narrow range, so it starts from idx_message_parts_version
-						// (CROSS JOIN fixes the join order; unanalyzed, SQLite would
-						// start from the session's messages). A resume has no ceiling
-						// and may reach back past every session's writes, so it starts
-						// from this session's moved messages instead.
-						parts = yield* previewParts(
-							range?.through === undefined
-								? sql`FROM messages m CROSS JOIN message_parts mp ON mp.message_id = m.id
-									WHERE m.session_id = ${sessionId} AND m.version > ${floor}
-										AND mp.version > ${floor}`
-								: sql`FROM message_parts mp CROSS JOIN messages m ON m.id = mp.message_id
-									WHERE m.session_id = ${sessionId}
-										AND mp.version > ${floor} AND mp.version <= ${ceiling}`,
-						);
-					}
-					const removed =
+					const parts =
+						messages.length > 0
+							? yield* readMovedParts(sessionId, range?.through, floor, ceiling)
+							: [];
+					const tombstones =
 						range === undefined
-							? undefined
-							: yield* sql<{
-									id: string;
-									version: number;
-								}>`SELECT message_id AS id, version FROM message_tombstones
-						WHERE session_id = ${sessionId}
-						AND version > ${floor} AND version <= ${ceiling}
-						ORDER BY version, id`;
-					const removedParts =
-						range === undefined
-							? undefined
-							: yield* sql<{
-									messageId: string;
-									partId: string;
-									version: number;
-								}>`SELECT message_id AS messageId, part_id AS partId, version
-						FROM message_part_tombstones
-						WHERE session_id = ${sessionId}
-						AND version > ${floor} AND version <= ${ceiling}
-						ORDER BY version, part_id`;
-
+							? {}
+							: yield* readTranscriptTombstones(sessionId, floor, ceiling);
 					return {
 						messages: groupMessagesWithPartsAndTurnModels(messages, parts),
 						version,
-						...(removed === undefined ? {} : { removed }),
-						...(removedParts === undefined ? {} : { removedParts }),
+						...tombstones,
 						...(listed === undefined ? {} : { listing: listed }),
 					};
 				}),
 			)
 			.pipe(
-				Effect.mapError((e) =>
-					e instanceof ReadQueryEffectError
-						? e
-						: new ReadQueryEffectError({
-								operation: "readSessionTranscript",
-								cause: e,
-							}),
+				Effect.mapError(
+					(cause) =>
+						new ReadQueryEffectError({
+							operation: "readSessionTranscript",
+							cause,
+						}),
 				),
 			);
 
@@ -2705,40 +3013,39 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		range: { readonly after?: number; readonly through: number },
 	) =>
 		Effect.gen(function* () {
-			const floor = range.after ?? BEFORE_FIRST_VERSION;
-			const rows = yield* sql<{
-				input_id: string;
-				state: "queued" | "steering" | "removed";
-				request: string;
-				admitted_at: number;
-				version: number;
-			}>`
+			const { floor } = versionWindow(range);
+			const rows = yield* sql<StoredPendingInput>`
 				SELECT input_id, state, request, admitted_at, version FROM pending_inputs
 				WHERE session_id = ${sessionId}
 					AND version > ${floor} AND version <= ${range.through}
 				ORDER BY admitted_at, rowid`;
-			const live: PendingInputRow[] = [];
-			const removed: { id: string; version: number }[] = [];
-			for (const row of rows) {
-				if (row.state === "removed") {
-					if (range.after !== undefined)
-						removed.push({ id: `input:${row.input_id}`, version: row.version });
-					continue;
-				}
-				live.push({
-					inputId: row.input_id,
-					state: row.state,
-					request: yield* decodeInputRequest(row.request),
-					admittedAt: row.admitted_at,
-					version: row.version,
-				});
-			}
+			const live = yield* Effect.forEach(rows.filter(isLiveInput), (row) =>
+				decodeInputRequest(row.request).pipe(
+					Effect.map(
+						(request): PendingInputRow => ({
+							inputId: row.input_id,
+							state: row.state,
+							request,
+							admittedAt: row.admitted_at,
+							version: row.version,
+						}),
+					),
+				),
+			);
+			const removed: { id: string; version: number }[] =
+				range.after === undefined
+					? []
+					: rows
+							.filter((row) => row.state === "removed")
+							.map((row) => ({
+								id: `input:${row.input_id}`,
+								version: row.version,
+							}));
 			return { rows: live, removed };
 		}).pipe(
-			Effect.mapError((cause) =>
-				cause instanceof ReadQueryEffectError
-					? cause
-					: new ReadQueryEffectError({ operation: "readPendingInputs", cause }),
+			Effect.mapError(
+				(cause) =>
+					new ReadQueryEffectError({ operation: "readPendingInputs", cause }),
 			),
 		);
 	const readPages = (
@@ -2803,56 +3110,50 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 					: new ReadQueryEffectError({ operation: "readPreviews", cause }),
 			),
 		);
-	const readSessionTodos = (
-		sessionId: string,
-		range?: { readonly after?: number; readonly through?: number },
-	): Effect.Effect<
-		{
-			readonly rows: readonly {
-				readonly item: SessionTodos;
-				readonly version: number;
-			}[];
-			readonly version: number;
-		},
-		ReadQueryEffectError | SqlError
-	> =>
+	// The newest version in the window that could change the list: a TodoWrite
+	// or a removed message, null when neither moved.
+	const readTodosMoved = (sessionId: string, floor: number, ceiling: number) =>
+		sql<{ moved: number | null }>`
+			SELECT MAX(v) AS moved FROM (
+				SELECT messages.version AS v FROM messages
+				JOIN message_parts mp ON mp.message_id = messages.id
+				WHERE messages.session_id = ${sessionId}
+					AND messages.version > ${floor} AND messages.version <= ${ceiling}
+					AND mp.tool_name = 'TodoWrite'
+				UNION ALL
+				SELECT version AS v FROM message_tombstones
+				WHERE session_id = ${sessionId}
+					AND version > ${floor} AND version <= ${ceiling}
+			)`.pipe(Effect.map((rows) => rows[0]?.moved ?? null));
+
+	// The newest few writes are plenty: the first one that still parses is the
+	// list, and older ones are history.
+	const readTodoWrites = (sessionId: string, ceiling: number) =>
+		sql<{ input: string | null; result: string | null; version: number }>`
+			SELECT mp.input, ${fullToolResult} AS result, messages.version
+			FROM message_parts mp
+			JOIN messages ON messages.id = mp.message_id
+			WHERE messages.session_id = ${sessionId}
+				AND messages.version <= ${ceiling}
+				AND mp.tool_name = 'TodoWrite' AND mp.status = 'completed'
+			ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC, mp.sort_order DESC
+			LIMIT 10`;
+
+	const readSessionTodos: ReadQueryEffect["readSessionTodos"] = (
+		sessionId,
+		range,
+	) =>
 		sql
 			.withTransaction(
 				Effect.gen(function* () {
 					const version = yield* readModelVersion;
-					const floor = range?.after ?? BEFORE_FIRST_VERSION;
-					const ceiling = range?.through ?? AFTER_LAST_VERSION;
+					const { floor, ceiling } = versionWindow(range);
 					const moved =
 						range === undefined
 							? undefined
-							: ((yield* sql<{ moved: number | null }>`
-						SELECT MAX(v) AS moved FROM (
-							SELECT messages.version AS v FROM messages
-							JOIN message_parts mp ON mp.message_id = messages.id
-							WHERE messages.session_id = ${sessionId}
-								AND messages.version > ${floor} AND messages.version <= ${ceiling}
-								AND mp.tool_name = 'TodoWrite'
-							UNION ALL
-							SELECT version AS v FROM message_tombstones
-							WHERE session_id = ${sessionId}
-								AND version > ${floor} AND version <= ${ceiling}
-						)`)[0]?.moved ?? null);
+							: yield* readTodosMoved(sessionId, floor, ceiling);
 					if (moved === null) return { rows: [], version };
-					// The newest few writes are plenty: the first one that still
-					// parses is the list, and older ones are history.
-					const writes = yield* sql<{
-						input: string | null;
-						result: string | null;
-						version: number;
-					}>`
-						SELECT mp.input, ${fullToolResult} AS result, messages.version
-						FROM message_parts mp
-						JOIN messages ON messages.id = mp.message_id
-						WHERE messages.session_id = ${sessionId}
-							AND messages.version <= ${ceiling}
-							AND mp.tool_name = 'TodoWrite' AND mp.status = 'completed'
-						ORDER BY messages.ordinal DESC, messages.created_at DESC, messages.id DESC, mp.sort_order DESC
-						LIMIT 10`;
+					const writes = yield* readTodoWrites(sessionId, ceiling);
 					const items =
 						writes
 							.map((write) => todoWriteItems(write.input, write.result))
@@ -2869,40 +3170,22 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				}),
 			)
 			.pipe(
-				Effect.mapError((e) =>
-					e instanceof ReadQueryEffectError
-						? e
-						: new ReadQueryEffectError({
-								operation: "readSessionTodos",
-								cause: e,
-							}),
+				Effect.mapError(
+					(cause) =>
+						new ReadQueryEffectError({ operation: "readSessionTodos", cause }),
 				),
 			);
 
-	const getLatestTurnModelExecution = (
-		sessionId: string,
-	): Effect.Effect<
-		TurnModelExecutionRow | undefined,
-		ReadQueryEffectError | SqlError
-	> =>
-		Effect.gen(function* () {
-			const rows = yield* sql<TurnModelExecutionRow>`
+	const getLatestTurnModelExecution: ReadQueryEffect["getLatestTurnModelExecution"] =
+		firstRow(
+			"getLatestTurnModelExecution",
+			(sessionId) => sql<TurnModelExecutionRow>`
 				SELECT requested_model, expected_model, actual_model, effort, context_window
 				FROM turns
 				WHERE session_id = ${sessionId}
 					AND actual_model IS NOT NULL
 				ORDER BY requested_at DESC
-				LIMIT 1`;
-			return rows[0];
-		}).pipe(
-			Effect.mapError((e) =>
-				e instanceof ReadQueryEffectError
-					? e
-					: new ReadQueryEffectError({
-							operation: "getLatestTurnModelExecution",
-							cause: e,
-						}),
-			),
+				LIMIT 1`,
 		);
 
 	return {

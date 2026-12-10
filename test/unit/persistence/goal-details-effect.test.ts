@@ -243,4 +243,63 @@ describe("persisted goal details", () => {
 			expect((yield* read.getGoalDetails("selected")).tokensSinceStart).toBe(0);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
+
+	it.effect("counts a snapshot that stored no cache usage", () =>
+		Effect.gen(function* () {
+			yield* createSession("selected");
+			yield* changeGoal({ sessionId: "selected", goal }, 100);
+			const snapshot = JSON.stringify({
+				id: "snapshot",
+				role: "assistant",
+				parts: [],
+				tokens: { input: 5, output: 7, cache: null },
+			});
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`INSERT INTO messages
+				(id, session_id, role, text, rest_payload, created_at, updated_at)
+				VALUES ('snapshot', 'selected', 'assistant', '', ${snapshot}, 1, 1)`;
+			const read = yield* ReadQueryEffectTag;
+			expect((yield* read.getGoalDetails("selected")).tokensSinceStart).toBe(
+				12,
+			);
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect("answers an unknown session with empty details", () =>
+		Effect.gen(function* () {
+			const read = yield* ReadQueryEffectTag;
+			expect(yield* read.getGoalDetails("missing")).toEqual({
+				checks: [],
+				tokensSinceStart: null,
+				judgeModel: null,
+				setAt: null,
+				metAt: null,
+				turnCount: null,
+			});
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect("dates only a met end, and keeps the goal's judge", () =>
+		Effect.gen(function* () {
+			const endedGoal = { ...goal, judgeModel: "haiku" };
+			for (const ended of ["met", "cleared"] as const) {
+				yield* createSession(ended);
+				yield* changeGoal({ sessionId: ended, goal: endedGoal }, 200);
+				yield* changeGoal(
+					{ sessionId: ended, goal: null, ended, endedGoal, endedAt: 300 },
+					300,
+				);
+			}
+			const read = yield* ReadQueryEffectTag;
+			const ended = { judgeModel: "haiku", setAt: 100, turnCount: 0 };
+			expect(yield* read.getGoalDetails("met")).toMatchObject({
+				...ended,
+				metAt: 300,
+			});
+			expect(yield* read.getGoalDetails("cleared")).toMatchObject({
+				...ended,
+				metAt: null,
+			});
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
 });
