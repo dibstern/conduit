@@ -56,6 +56,7 @@ export type ClaudeTraceName =
 	| "background-shell-during-next-turn-metadata-only"
 	| "background-shell-ends-between-turns"
 	| "background-shell-turn"
+	| "browser-tools-turn"
 	| "concurrent-background-work-after-restart-turn"
 	| "concurrent-background-work-turn"
 	| "enter-worktree-turn"
