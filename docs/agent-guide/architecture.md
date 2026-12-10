@@ -435,16 +435,20 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   allows a top-level navigation (`Sec-Fetch-Dest: document`), a request with a
   `Sec-Fetch-Site` of `same-origin`, `same-site` or `none`, or a request whose
   Origin (or, without one, Referer) is a live Server of the session. Anything
-  else is refused as `public-initiator`. Over plain HTTP the proxy parses each
-  HTTP/1.1 request and WebSocket upgrade, checks the Server still holds the
-  port (each request opens its own upstream connection), and asks the rule.
-  TLS passes through the proxy unread, so for HTTPS and WSS a request hook asks the same rule
-  instead. It allows main-frame navigations, and requests from a tab whose top
-  page is a session Server. Refusals from the proxy and from the hook reach the
-  lease's `refusals` with host, port and reason. Known limitation, HTTPS only:
-  the hook does not see a WebSocket opened in a dedicated worker, a fetch from
-  a SharedWorker, or the hop after a redirect. A public page can still reach
-  an HTTPS session Server those three ways.
+  else is refused as `public-initiator`. The proxy parses each HTTP/1.1
+  request and WebSocket upgrade, checks the Server still holds the port (each
+  request opens its own upstream connection), and asks the rule. For HTTPS and
+  WSS it first opens the browser's TLS with a certificate made for each browser
+  launch (`proxy-certificate.ts`). The browser trusts that one key through
+  `--ignore-certificate-errors-spki-list`, and only the daemon holds it. The
+  proxy then speaks TLS to the Server without checking the Server's
+  certificate, since the ServerKey check already named who holds the port.
+  Public HTTPS is never opened. Every path a page can take, workers,
+  SharedWorkers and redirect hops included, crosses the proxy, so one check
+  covers HTTP and HTTPS alike (conduit-test-6zn97.25). Refusals reach the
+  lease's `refusals` with host, port and reason. Two costs: the browser's leg
+  to an HTTPS Server is HTTP/1.1, so a Server that only speaks HTTP/2 fails,
+  and the tab accepts a Server's self-signed certificate.
 - **Tab stream** (`server/browser-stream-socket.ts`,
   `Layers/browser-tab-viewer.ts`, `Layers/browser-tab-page.ts`). The upgrade
   router serves `BROWSER_STREAM_PATH` beside `/rpc` with the same origin and

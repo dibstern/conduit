@@ -79,6 +79,10 @@ import {
 	PageBrowserUnavailable,
 } from "../Services/page-browser-install.js";
 import {
+	makeProxyCertificate,
+	type ProxyCertificate,
+} from "../Services/proxy-certificate.js";
+import {
 	type ProxyPolicy,
 	type PublicProxy,
 	publicProxy,
@@ -109,6 +113,8 @@ interface LiveBrowser {
 	readonly browser: Browser;
 	readonly record: LaunchRecord;
 	readonly proxy: PublicProxy;
+	/** What a tab's proxy opens TLS to a session Server with. */
+	readonly certificate: ProxyCertificate;
 }
 
 export interface PageBrowserOptions {
@@ -338,6 +344,8 @@ export const makePageBrowserLive = (
 						),
 					),
 				);
+				// The browser trusts this one key, for this launch only.
+				const certificate = yield* Effect.sync(() => makeProxyCertificate());
 				// Daemon Settings show why the browser could not start, until it does.
 				const { browser, record } = yield* Effect.gen(function* () {
 					const browser = yield* Effect.acquireRelease(
@@ -358,6 +366,7 @@ export const makePageBrowserLive = (
 									args: [
 										"--proxy-bypass-list=<-loopback>",
 										"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+										`--ignore-certificate-errors-spki-list=${certificate.spkiPin}`,
 									],
 								}),
 							catch: (error) =>
@@ -397,7 +406,7 @@ export const makePageBrowserLive = (
 							),
 						),
 				);
-				return { browser, record, proxy } satisfies LiveBrowser;
+				return { browser, record, proxy, certificate } satisfies LiveBrowser;
 			});
 
 			const browsers = yield* RcRef.make({
@@ -527,7 +536,10 @@ export const makePageBrowserLive = (
 					const live = yield* RcRef.get(browsers).pipe(
 						Effect.flatMap(relaunchIfCrashed),
 					);
-					const proxy = yield* publicProxy({ policy }).pipe(
+					const proxy = yield* publicProxy({
+						policy,
+						certificate: live.certificate,
+					}).pipe(
 						Effect.mapError((error) =>
 							unavailable(`The tab's proxy could not start: ${error.message}`),
 						),

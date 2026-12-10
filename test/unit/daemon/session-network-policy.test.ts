@@ -35,21 +35,11 @@
 // 16. The listener is read although a live Server answered, or not read
 //     when none did, so conduit's own listener is not refused; or the owner
 //     is read before the slow listener scan, so a refusal names a stale owner.
-// 17. A Connect lacks the request check, so its plain HTTP goes unread.
+// 17. A Connect lacks the request check, so its HTTP goes unread.
 // 18. A request on a connection whose Server stopped, or now answers on
 //     another address, still goes (a reused port behind a keep-alive tunnel).
 // 19. A navigation's Referer is ignored when it has no Origin, or the
 //     Referer wins over the Origin.
-//
-// Ways the HTTPS request hook could fail, each covered below:
-// 20. HTTP, WS or a public HTTPS URL is hooked, or HTTPS/WSS to a loopback
-//     name is not.
-// 21. A sub-frame navigation or a fetch counts as a top-level navigation.
-// 22. A request with no frame (a service worker's) throws instead of being
-//     checked with no page.
-// 23. A refused request goes on, or goes unreported or without its host and
-//     port; an allowed one is aborted.
-// 24. A route or socket closed under the check rejects unhandled.
 
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
@@ -58,8 +48,6 @@ import {
 	decideConnection,
 	decideRequest,
 	type SessionReads,
-	secureLoopback,
-	secureRequestHooks,
 	sessionPolicy,
 	sessionServerPort,
 } from "../../../src/lib/domain/daemon/Services/session-network-policy.js";
@@ -266,7 +254,7 @@ describe("sessionPolicy", () => {
 			daemonPort: Effect.succeed(2633),
 			daemonPid: DAEMON_PID,
 		};
-		return { read, ...sessionPolicy("ses_a", reads) };
+		return { read, policy: sessionPolicy("ses_a", reads) };
 	};
 
 	it("leaves a public host to the public rules without reading anything (15)", () => {
@@ -339,7 +327,7 @@ describe("sessionPolicy", () => {
 
 	it("reads the owner after the listener scan (16)", () => {
 		const owners = new Map<number, string>();
-		const { policy } = sessionPolicy("ses_a", {
+		const policy = sessionPolicy("ses_a", {
 			live: () => Effect.succeed(undefined),
 			listenerPid: (port) =>
 				Effect.sync(() => {
@@ -362,141 +350,5 @@ describe("sessionPolicy", () => {
 			_tag: "Refuse",
 			reason: "not-session-server",
 		});
-	});
-});
-
-describe("secureLoopback", () => {
-	it.each([
-		["https://localhost:5173/", true],
-		["wss://[::1]:5173/", true],
-		["http://localhost:5173/", false],
-		["ws://127.0.0.1:5173/", false],
-		["https://example.com/", false],
-	])("hooks %s: %s (20)", (url, hooked) => {
-		expect(secureLoopback(new URL(url))).toBe(hooked);
-	});
-});
-
-describe("secureRequestHooks", () => {
-	type Check = Parameters<typeof secureRequestHooks>[0];
-	/** Hooks whose check refuses a request unless `allow` passes it; records checks, reports and outcomes. */
-	const hooksOver = (allow: (request: Parameters<Check>[0]) => boolean) => {
-		const checked: Parameters<Check>[0][] = [];
-		const reported: unknown[] = [];
-		const outcomes: string[] = [];
-		const hooks = secureRequestHooks(
-			async (request) => {
-				checked.push(request);
-				return allow(request) ? undefined : "public-initiator";
-			},
-			(refusal) => reported.push(refusal),
-		);
-		const route = (closed = false) => ({
-			fallback: async () => {
-				if (closed) throw new Error("route closed");
-				outcomes.push("fallback");
-			},
-			abort: async (code?: string) => {
-				if (closed) throw new Error("route closed");
-				outcomes.push(`abort ${code}`);
-			},
-		});
-		return { hooks, checked, reported, outcomes, route };
-	};
-	const page = { mainFrame: () => ({ url: () => "https://example.com/" }) };
-	const request = (
-		over: {
-			url?: string;
-			navigation?: boolean;
-			parent?: unknown;
-			frameless?: boolean;
-		} = {},
-	) => ({
-		url: () => over.url ?? "https://localhost/api",
-		isNavigationRequest: () => over.navigation ?? false,
-		frame: () => {
-			if (over.frameless) throw new Error("service worker");
-			return { parentFrame: () => over.parent ?? null, page: () => page };
-		},
-	});
-
-	it("passes a top-level navigation and refuses a sub-frame's (21, 23)", async () => {
-		const { hooks, checked, reported, outcomes, route } = hooksOver(
-			(request) => request.dest === "document",
-		);
-		await hooks.request(route(), request({ navigation: true }));
-		await hooks.request(
-			route(),
-			request({
-				url: "https://127.0.0.1:8443/f",
-				navigation: true,
-				parent: page,
-			}),
-		);
-		expect(checked).toEqual([
-			{ dest: "document", pageUrl: "https://example.com/" },
-			{ dest: undefined, pageUrl: "https://example.com/" },
-		]);
-		expect(outcomes).toEqual(["fallback", "abort blockedbyclient"]);
-		expect(reported).toEqual([
-			{ host: "127.0.0.1", port: 8443, reason: "public-initiator" },
-		]);
-	});
-
-	it("checks a request with no frame with no page, and reports its default port (22, 23)", async () => {
-		const { hooks, checked, reported, outcomes, route } = hooksOver(
-			() => false,
-		);
-		await hooks.request(route(), request({ frameless: true }));
-		expect(checked).toEqual([{ dest: undefined, pageUrl: undefined }]);
-		expect(outcomes).toEqual(["abort blockedbyclient"]);
-		expect(reported).toEqual([
-			{ host: "localhost", port: 443, reason: "public-initiator" },
-		]);
-	});
-
-	it("settles when the route closed under the check (24)", async () => {
-		const { hooks, route } = hooksOver(() => true);
-		await expect(
-			hooks.request(route(true), request()),
-		).resolves.toBeUndefined();
-	});
-
-	it("connects an allowed WebSocket and closes a refused one (23, 24)", async () => {
-		const outcomes: string[] = [];
-		const socket = (url: string, closed = false) => ({
-			url: () => url,
-			connectToServer: () => {
-				outcomes.push(`connect ${url}`);
-			},
-			close: async () => {
-				if (closed) throw new Error("socket closed");
-				outcomes.push(`close ${url}`);
-			},
-		});
-		const { hooks, checked, reported } = hooksOver(
-			(request) => request.pageUrl === "https://localhost:5173/",
-		);
-		const served = {
-			mainFrame: () => ({ url: () => "https://localhost:5173/" }),
-		};
-		await hooks.webSocket(served)(socket("wss://localhost:5173/ws"));
-		await hooks.webSocket(page)(socket("wss://[::1]:5173/ws"));
-		await expect(
-			hooks.webSocket(page)(socket("wss://localhost:5173/x", true)),
-		).resolves.toBeUndefined();
-		expect(checked.map(({ dest }) => dest)).toEqual([
-			undefined,
-			undefined,
-			undefined,
-		]);
-		expect(outcomes).toEqual([
-			"connect wss://localhost:5173/ws",
-			"close wss://[::1]:5173/ws",
-		]);
-		expect(reported).toEqual([
-			{ host: "::1", port: 5173, reason: "public-initiator" },
-			{ host: "localhost", port: 5173, reason: "public-initiator" },
-		]);
 	});
 });

@@ -1,28 +1,22 @@
 // What a Browser Tab may reach (conduit-test-6zn97.4): the public internet,
 // and this session's own live Servers by a literal loopback host, asked by a
 // top-level navigation or by a page a session Server served. Two pure rules;
-// the tab's proxy listener and, for HTTPS, its request hook feed them facts.
+// the tab's proxy feeds them facts, opening HTTPS to a Server to read it
+// (conduit-test-6zn97.25).
 
 import type { IncomingHttpHeaders } from "node:http";
-import { Effect, FiberSet, PubSub, Ref, type Scope } from "effect";
-import type { Route } from "playwright-core";
-import { PAGE_PROXY_MAX_QUEUED_REFUSALS } from "../../../contracts/page-constants.js";
+import { Effect, Ref, type Scope } from "effect";
 import type { ServerKey } from "../../../provider/run-ledger/run-ledger-model.js";
 import { listenerOn } from "../../persistence/Services/port-watcher.js";
 import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import {
 	PageBrowser,
-	PageBrowserCrashed,
+	type PageBrowserCrashed,
 	type PageBrowserInstalling,
 	type PageBrowserLease,
 } from "./page-browser.js";
 import type { PageBrowserUnavailable } from "./page-browser-install.js";
-import type {
-	ProxyDecision,
-	ProxyPolicy,
-	PublicProxyRefusal,
-	PublicProxyRefusalReason,
-} from "./public-proxy.js";
+import type { ProxyDecision, ProxyPolicy } from "./public-proxy.js";
 import { liveServerOn, SessionActivityTag } from "./session-activity.js";
 import { Subprocess } from "./subprocess.js";
 
@@ -187,7 +181,7 @@ export const sessionPolicy = (sessionId: string, reads: SessionReads) => {
 				? { ...decision, requests: requests(target.port, decision.address) }
 				: decision;
 		});
-	return { policy, servedBySession };
+	return policy;
 };
 
 /** The proxy adapter: the session policy over the Run Ledger, the port's listener and the daemon's config. */
@@ -213,88 +207,6 @@ const sessionProxyPolicy = (sessionId: string) =>
 		});
 	});
 
-/** HTTPS and WSS to a loopback name: what the proxy cannot read. */
-export const secureLoopback = (url: URL) =>
-	(url.protocol === "https:" || url.protocol === "wss:") &&
-	namesLoopback(hostOf(url));
-
-const targetOf = (url: string) => {
-	const parsed = new URL(url);
-	return { host: hostOf(parsed), port: Number(parsed.port || 443) };
-};
-
-/**
- * The HTTPS request hook, where the page asking is known: `check` applies the
- * request rule, and each refusal is reported with its host and reason. Each
- * hook settles or fails only as the tab or its lease closes.
- */
-export const secureRequestHooks = (
-	check: (request: {
-		readonly dest: "document" | undefined;
-		readonly pageUrl: string | undefined;
-	}) => Promise<SessionNetworkRefusalReason | undefined>,
-	report: (refusal: {
-		readonly host: string;
-		readonly port: number;
-		readonly reason: SessionNetworkRefusalReason;
-	}) => void,
-) => {
-	const refused = (
-		url: string,
-		pageUrl: string | undefined,
-		document: boolean,
-	) =>
-		check({ dest: document ? "document" : undefined, pageUrl }).then(
-			(reason) => {
-				if (reason !== undefined) report({ ...targetOf(url), reason });
-				return reason;
-			},
-		);
-	const ignoreClosed = () => undefined;
-	type MainFrameOf = { mainFrame(): { url(): string } };
-	return {
-		request: (
-			route: Pick<Route, "fallback" | "abort">,
-			request: {
-				url(): string;
-				isNavigationRequest(): boolean;
-				frame(): { parentFrame(): unknown; page(): MainFrameOf };
-			},
-		) => {
-			const frame = (() => {
-				try {
-					return request.frame();
-				} catch {
-					// A service worker's request, or a frame not made yet.
-					return undefined;
-				}
-			})();
-			const document =
-				request.isNavigationRequest() && frame?.parentFrame() === null;
-			return refused(request.url(), frame?.page().mainFrame().url(), document)
-				.then((reason) =>
-					reason === undefined
-						? route.fallback()
-						: route.abort("blockedbyclient"),
-				)
-				.catch(ignoreClosed);
-		},
-		webSocket:
-			(page: MainFrameOf) =>
-			(socket: {
-				url(): string;
-				connectToServer(): unknown;
-				close(): Promise<void>;
-			}) =>
-				refused(socket.url(), page.mainFrame().url(), false)
-					.then(async (reason) => {
-						if (reason === undefined) socket.connectToServer();
-						else await socket.close();
-					})
-					.catch(ignoreClosed),
-	};
-};
-
 /**
  * Leases a Session Browser Context: a tab context behind its own proxy, which
  * reaches the public internet and this session's live Servers, and reports
@@ -309,38 +221,5 @@ export const leaseSessionBrowserContext = (
 > =>
 	Effect.gen(function* () {
 		const browser = yield* PageBrowser;
-		const { policy, servedBySession } = yield* sessionProxyPolicy(sessionId);
-		const lease = yield* browser.lease(policy);
-		type Refusal = PublicProxyRefusal<
-			PublicProxyRefusalReason | SessionNetworkRefusalReason
-		>;
-		const refusals = yield* Effect.acquireRelease(
-			PubSub.dropping<Refusal>(PAGE_PROXY_MAX_QUEUED_REFUSALS),
-			PubSub.shutdown,
-		);
-		const fromProxy = yield* lease.refusals;
-		yield* Effect.forkScoped(
-			PubSub.take(fromProxy).pipe(
-				Effect.flatMap((refusal) => PubSub.publish(refusals, refusal)),
-				Effect.forever,
-			),
-		);
-		// The request hook: the proxy reads plain HTTP itself, so this sees
-		// only HTTPS and WSS to a Server, where the page asking is known.
-		const run = yield* FiberSet.makeRuntimePromise();
-		const hooks = secureRequestHooks(
-			({ dest, pageUrl }) =>
-				run(decideRequest({ dest, site: undefined }, servedBySession(pageUrl))),
-			(refusal) => PubSub.publishUnsafe(refusals, refusal),
-		);
-		yield* Effect.tryPromise({
-			try: () => lease.context.route(secureLoopback, hooks.request),
-			catch: () => new PageBrowserCrashed(),
-		});
-		lease.context.on("page", (page) => {
-			page
-				.routeWebSocket(secureLoopback, hooks.webSocket(page))
-				.catch(() => undefined);
-		});
-		return { ...lease, refusals: PubSub.subscribe(refusals) };
+		return yield* browser.lease(yield* sessionProxyPolicy(sessionId));
 	});
