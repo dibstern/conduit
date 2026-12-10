@@ -47,6 +47,16 @@ const HARNESS_INK = new Map<string | undefined, string>([
 export const agentColor = (driver: string | undefined) =>
 	HARNESS_INK.get(driver) ?? "var(--color-text-muted)";
 
+/** Who drives, as the toggle says it: the agent is only "driving" during a Run. */
+export const driverStatusLabel = (
+	agentDrives: boolean,
+	agentLabel: string,
+	running: boolean,
+) =>
+	agentDrives
+		? `${agentLabel} ${running ? "is driving" : "has control"}`
+		: "You're driving";
+
 /** The viewport menu's pick: Fill, a preset, or none for a size the agent set. */
 export const viewportPick = (viewport: BrowserViewport) =>
 	viewport._tag === "preset" ? viewport.preset : viewport._tag;

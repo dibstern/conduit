@@ -3,7 +3,7 @@
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, goBackInBrowserTab, navigateBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
@@ -98,7 +98,7 @@
 	const driver = $derived(tab && (slots.driver && slots.driver.epoch >= tab.driverEpoch ? slots.driver : { driver: tab.driver, epoch: tab.driverEpoch }));
 	const agentDrives = $derived(driver?.driver === "agent");
 	const agentLabel = $derived(agent?.label ?? "The agent");
-	const driverStatus = $derived(agentDrives ? `${agentLabel} ${isProcessing() ? "is driving" : "has control"}` : "You're driving");
+	const driverStatus = $derived(driverStatusLabel(agentDrives, agentLabel, isProcessing()));
 	const driverAction = $derived(agentDrives ? "Take control" : `Hand back to ${agent?.label ?? "the agent"}`);
 	const frame = $derived(slots.frame);
 	const scale = $derived(frame && frame.width > 0 && frame.height > 0 ? Math.min(surfaceWidth / frame.width, surfaceHeight / frame.height) : 0);
