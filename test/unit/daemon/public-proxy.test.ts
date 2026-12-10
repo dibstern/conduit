@@ -8,7 +8,10 @@
 //  3. A later request on a kept-alive connection skips the check.
 //  4. A WebSocket upgrade skips the check, or an allowed one is not joined
 //     to the Server both ways, the bytes sent with it included.
-//  5. TLS is read as HTTP and broken instead of piped both ways.
+//  5. TLS passes unread, so its requests and upgrades skip the check; or
+//     the proxy opens it with a certificate other than the one it was given,
+//     speaks plain HTTP to the Server, or rejects the Server's self-signed
+//     certificate; or, given no certificate, pipes TLS on instead of closing.
 //  6. A Server that drops mid-body leaves the browser's response open.
 //  7. An unreachable Server leaves the browser waiting instead of a 502.
 //  8. A check that fails leaves the request or upgrade hanging.
@@ -16,10 +19,19 @@
 // 10. A Connect without a check does not join the sockets, or a closed port
 //     is not answered connection refused.
 import { once } from "node:events";
-import { createServer as createHttpServer } from "node:http";
+import {
+	createServer as createHttpServer,
+	type RequestListener,
+} from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 import { Effect, PubSub } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	makeProxyCertificate,
+	type ProxyCertificate,
+} from "../../../src/lib/domain/daemon/Services/proxy-certificate.js";
 import {
 	type ProxyDecision,
 	type PublicProxyRefusal,
@@ -59,15 +71,18 @@ const closedPort = async () => {
 	return address.port;
 };
 
-/** Each request's method, path, headers and body; answers `seen:<path>`, or a body cut short at /drop. */
-const httpServer = async () => {
+/**
+ * Each request's method, path, headers and body; answers `seen:<path>`, or a
+ * body cut short at /drop. Speaks HTTPS with `tls`.
+ */
+const httpServer = async (tls?: ProxyCertificate) => {
 	const seen: {
 		method?: string | undefined;
 		url?: string | undefined;
 		headers: object;
 		body: string;
 	}[] = [];
-	const server = createHttpServer((request, response) => {
+	const handler: RequestListener = (request, response) => {
 		let body = "";
 		request.on("data", (chunk) => {
 			body += chunk;
@@ -84,7 +99,10 @@ const httpServer = async () => {
 				response.write("part", () => response.socket?.destroy());
 			else response.end(`seen:${request.url}`);
 		});
-	});
+	};
+	const server = tls
+		? createHttpsServer(tls, handler)
+		: createHttpServer(handler);
 	// An upgrade echoes what follows it, the bytes sent with it included.
 	server.on("upgrade", (request, socket: Socket, head: Buffer) => {
 		seen.push({ url: request.url, headers: request.headers, body: "" });
@@ -152,11 +170,13 @@ const withProxy = (
 		proxy: number,
 		refusals: PublicProxyRefusal<string>[],
 	) => Promise<void>,
+	certificate?: ProxyCertificate,
 ) =>
 	Effect.runPromise(
 		Effect.scoped(
 			Effect.gen(function* () {
 				const proxy = yield* publicProxy<Reason>({
+					certificate,
 					policy: ({ port }) =>
 						Effect.succeed(
 							decisions.get(port) ?? { _tag: "Refuse", reason: "nope" },
@@ -242,20 +262,58 @@ describe("publicProxy vouched connections", () => {
 		});
 	});
 
-	it("pipes TLS to the Server unread (5)", async () => {
+	it("opens TLS with its certificate and checks each request and upgrade, over TLS to the Server (5)", async () => {
+		// The Server's own certificate is self-signed, as a dev server's often is.
+		const server = await httpServer(makeProxyCertificate());
+		const certificate = makeProxyCertificate();
+		await withProxy(
+			new Map([[server.port, checked()]]),
+			async (proxy, refusals) => {
+				/** A tunnel to the Server that trusts nothing but the proxy's certificate. */
+				const secure = async () => {
+					const socket = tlsConnect({
+						socket: (await socks(proxy, server.port)).socket,
+						servername: "localhost",
+						ca: certificate.cert,
+					});
+					await once(socket, "secureConnect");
+					return socket;
+				};
+				const requests = await secure();
+				requests.write(get("/a", "x-allow: yes\r\n"));
+				expect(
+					(
+						await readUntil(requests, (read) =>
+							read.toString().includes("seen:/a"),
+						)
+					).toString(),
+				).toMatch(/^HTTP\/1\.1 200/);
+				requests.write(get("/b", "connection: close\r\n"));
+				expect((await readAll(requests)).toString()).toMatch(/^HTTP\/1\.1 403/);
+				const upgrade = await secure();
+				upgrade.write(
+					`${get("/ws", "connection: upgrade\r\nupgrade: websocket\r\nx-allow: yes\r\n")}first`,
+				);
+				const joined = await readUntil(upgrade, (read) =>
+					read.toString().endsWith("first"),
+				);
+				expect(joined.toString()).toMatch(/^HTTP\/1\.1 101/);
+				upgrade.destroy();
+				expect(server.seen.map(({ url }) => url)).toEqual(["/a", "/ws"]);
+				expect(refusals).toEqual([
+					{ host: "127.0.0.1", port: server.port, reason: "nope" },
+				]);
+			},
+			certificate,
+		);
+	});
+
+	it("closes TLS it has no certificate to open (5)", async () => {
 		const echo = await echoServer();
 		await withProxy(new Map([[echo, checked()]]), async (proxy) => {
 			const { socket } = await socks(proxy, echo);
-			const hello = Buffer.from([0x16, 3, 1, 0, 1, 9]);
-			socket.write(hello);
-			expect(
-				await readUntil(socket, (read) => read.length >= hello.length),
-			).toEqual(hello);
-			socket.write("later");
-			expect(
-				(await readUntil(socket, (read) => read.length >= 5)).toString(),
-			).toBe("later");
-			socket.destroy();
+			socket.write(Buffer.from([0x16, 3, 1, 0, 1, 9]));
+			expect(await readAll(socket)).toEqual(Buffer.alloc(0));
 		});
 	});
 

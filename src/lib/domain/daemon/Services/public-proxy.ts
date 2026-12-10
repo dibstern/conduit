@@ -34,6 +34,7 @@ import {
 	type IncomingMessage,
 	type ServerResponse,
 } from "node:http";
+import { request as httpsRequest } from "node:https";
 import {
 	connect,
 	createServer,
@@ -44,6 +45,12 @@ import {
 	SocketAddress,
 } from "node:net";
 import { networkInterfaces } from "node:os";
+import {
+	createSecureContext,
+	type SecureContext,
+	TLSSocket,
+	connect as tlsConnect,
+} from "node:tls";
 import { Effect, FiberSet, Match, PubSub, type Scope } from "effect";
 import {
 	PAGE_PROXY_MAX_EARLY_BYTES,
@@ -96,9 +103,9 @@ export type ProxyDecision<Reason extends string> =
 			readonly _tag: "Connect";
 			readonly address: string;
 			/**
-			 * When set, every plain HTTP/1.1 request and WebSocket upgrade on the
+			 * When set, every HTTP/1.1 request and WebSocket upgrade on the
 			 * connection is asked first, and a reason refuses that request alone.
-			 * TLS cannot be read, so it passes as is.
+			 * TLS is opened with the proxy's certificate and read the same way.
 			 */
 			readonly requests?: RequestCheck<Reason> | undefined;
 	  }
@@ -237,7 +244,14 @@ const forward = (
 	client.on("close", () => upstream.destroy());
 };
 
-/** Connects to `target`, sends `first`, and joins the two sockets until either closes. */
+// The Server's own certificate goes unchecked: the policy already named who
+// holds the port, by its ServerKey, and a dev server's is often self-signed.
+const VOUCHED_TLS = { rejectUnauthorized: false } as const;
+
+/**
+ * Connects to `target`, sends `first`, and joins the two sockets until either
+ * closes. Over TLS when the browser's side is.
+ */
 const splice = (
 	socket: Socket,
 	target: { readonly host: string; readonly port: number },
@@ -245,8 +259,13 @@ const splice = (
 	track: (socket: Socket) => Socket,
 ) => {
 	socket.pause();
-	const upstream = track(connect({ host: target.host, port: target.port }));
-	upstream.once("connect", () => {
+	const secure = socket instanceof TLSSocket;
+	const upstream = track(
+		secure
+			? tlsConnect({ host: target.host, port: target.port, ...VOUCHED_TLS })
+			: connect({ host: target.host, port: target.port }),
+	);
+	upstream.once(secure ? "secureConnect" : "connect", () => {
 		for (const chunk of first) upstream.write(chunk);
 		upstream.pipe(socket);
 		socket.pipe(upstream);
@@ -265,33 +284,38 @@ const upgradeHead = (request: IncomingMessage) => {
 	return `${lines.join("\r\n")}\r\n\r\n`;
 };
 
-/** One checked request on its own upstream connection, and its answer back. */
+/**
+ * One checked request on its own upstream connection, and its answer back.
+ * Over TLS when the browser's side is.
+ */
 const relay = (
 	target: { readonly host: string; readonly port: number },
 	request: IncomingMessage,
 	response: ServerResponse,
 	track: (socket: Socket) => Socket,
 ) => {
-	const upstream = httpRequest(
-		{
-			host: target.host,
-			port: target.port,
-			method: request.method,
-			path: request.url,
-			headers: endToEnd(request.rawHeaders),
-			agent: false,
-		},
-		(answer) => {
-			response.writeHead(
-				answer.statusCode ?? 502,
-				answer.statusMessage,
-				endToEnd(answer.rawHeaders),
-			);
-			// A Server that stops mid-body ends the browser's response too.
-			answer.on("error", () => response.destroy());
-			answer.pipe(response);
-		},
-	);
+	const options = {
+		host: target.host,
+		port: target.port,
+		method: request.method,
+		path: request.url,
+		headers: endToEnd(request.rawHeaders),
+		agent: false,
+	} as const;
+	const back = (answer: IncomingMessage) => {
+		response.writeHead(
+			answer.statusCode ?? 502,
+			answer.statusMessage,
+			endToEnd(answer.rawHeaders),
+		);
+		// A Server that stops mid-body ends the browser's response too.
+		answer.on("error", () => response.destroy());
+		answer.pipe(response);
+	};
+	const upstream =
+		request.socket instanceof TLSSocket
+			? httpsRequest({ ...options, ...VOUCHED_TLS }, back)
+			: httpRequest(options, back);
 	upstream.on("socket", track);
 	response.on("close", () => upstream.destroy());
 	upstream.on("error", () => {
@@ -304,7 +328,8 @@ const relay = (
 /**
  * A vouched connection whose requests `check` reads, each answered by the
  * Server over its own upstream connection, or 403 with its reason reported.
- * It answers the SOCKS request at once; TLS is piped unread to the target.
+ * It answers the SOCKS request at once. TLS is opened with `secureContext`,
+ * so its requests are read the same way, or closed without one.
  */
 const inspect = <Reason>(
 	client: Socket,
@@ -314,12 +339,14 @@ const inspect = <Reason>(
 		check,
 		report,
 		track,
+		secureContext,
 	}: {
 		readonly check: (
 			headers: IncomingHttpHeaders,
 		) => Promise<Reason | undefined>;
 		readonly report: (reason: Reason) => void;
 		readonly track: (socket: Socket) => Socket;
+		readonly secureContext: SecureContext | undefined;
 	},
 ) => {
 	client.write(reply(REPLY.succeeded));
@@ -362,11 +389,18 @@ const inspect = <Reason>(
 	);
 	http.on("clientError", (_error, socket) => socket.destroy());
 	const begin = (head: Buffer) => {
-		if (head[0] === TLS_HANDSHAKE) return splice(client, target, [head], track);
 		client.pause();
 		client.unshift(head);
-		http.emit("connection", client);
-		client.resume();
+		if (head[0] !== TLS_HANDSHAKE) {
+			http.emit("connection", client);
+			client.resume();
+		} else if (secureContext === undefined) client.destroy();
+		// The TLS socket reads the handshake unshifted above.
+		else
+			http.emit(
+				"connection",
+				track(new TLSSocket(client, { isServer: true, secureContext })),
+			);
 	};
 	const held = Buffer.concat(early);
 	if (held.length > 0) begin(held);
@@ -387,16 +421,22 @@ const hostAddresses = () =>
  * proxy connects only to the addresses it checked, so a name cannot answer
  * public for the check and private for the connection. A `policy` decides
  * each connection first; without one, every connection takes the public
- * rules. Closing the scope closes every connection.
+ * rules. A vouched connection whose requests the policy reads opens TLS
+ * with `certificate`, or closes without one. Closing the scope closes every
+ * connection.
  */
 export const publicProxy = <Reason extends string = never>({
 	lookup = systemLookup,
 	ownAddresses = hostAddresses,
 	policy = () => Effect.succeed({ _tag: "Public" }),
+	certificate,
 }: {
 	readonly lookup?: HostLookup;
 	readonly ownAddresses?: () => ReadonlyArray<string>;
 	readonly policy?: ProxyPolicy<Reason>;
+	readonly certificate?:
+		| { readonly key: string; readonly cert: string }
+		| undefined;
 } = {}): Effect.Effect<
 	PublicProxy<PublicProxyRefusalReason | Reason>,
 	Error,
@@ -425,6 +465,7 @@ export const publicProxy = <Reason extends string = never>({
 			PubSub.shutdown,
 		);
 		const decide = yield* FiberSet.makeRuntimePromise();
+		const secureContext = certificate && createSecureContext(certificate);
 		const pins = new Map<string, Promise<ReadonlyArray<LookupAddress>>>();
 
 		const resolve = (host: string): Promise<ReadonlyArray<LookupAddress>> => {
@@ -532,6 +573,7 @@ export const publicProxy = <Reason extends string = never>({
 							check: (headers) => decide(requests(headers)),
 							report: (reason) => report({ reason }),
 							track,
+							secureContext,
 						});
 				},
 				// The policy was interrupted: the proxy is closing.
