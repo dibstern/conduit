@@ -53,6 +53,8 @@ export default defineConfig({
 			// migration and render-count checks), so a mobile run only repeats
 			// desktop. Ignoring them here also skips their harness fixtures.
 			testIgnore: [
+				// This one opens its own phone beside the desktop page.
+				"**/harness-browser-handback.spec.ts",
 				"**/harness-create-latency.spec.ts",
 				"**/harness-daemon-services.spec.ts",
 				// The desktop sidebar and terminal panel carry these checks.

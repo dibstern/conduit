@@ -138,12 +138,16 @@ function browserRpcRuntime(
 	port: number,
 	onDisconnect?: (error: Error) => void,
 	diagnostics?: RpcDecodeDiagnostics,
+	pin?: string,
 ) {
 	const protocol = RpcClient.layerProtocolSocket().pipe(
 		Layer.provide(Socket.layerWebSocket(`ws://127.0.0.1:${port}/rpc`)),
 		Layer.provide(
 			Layer.succeed(Socket.WebSocketConstructor)((url) => {
-				const socket = new WebSocket(url);
+				const socket = new WebSocket(
+					url,
+					pin ? { headers: { "x-relay-pin": pin } } : undefined,
+				);
 				socket.once("error", (error) => onDisconnect?.(error));
 				socket.once("close", () =>
 					onDisconnect?.(new Error("Browser RPC socket closed")),
@@ -200,6 +204,8 @@ export class ProcessHarness {
 	readonly cliPids: number[] = [];
 	readonly rpcDiagnostics: RpcDecodeDiagnostics;
 	private cachedLegacyStoreWitness?: string;
+	/** The PIN requestRpc set, which later browsers sign in with. */
+	private pin: string | undefined;
 	private child: ChildProcess | undefined;
 	private exit: Promise<void> | undefined;
 	private logs = "";
@@ -1919,6 +1925,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 			followRows,
 			this.rpcDiagnostics,
 			this.deadline,
+			this.pin,
 		);
 		this.browsers.push(browser);
 		return browser;
@@ -2163,6 +2170,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 	requestRpc<R extends WsRpcRequest>(
 		request: R,
 	): ReturnType<typeof sendRpcRequest<R>> {
+		if (request._tag === "SetPin") this.pin = request.pin ?? undefined;
 		const endpoint = join(this.configDir, "relay.sock");
 		return sendRpcRequest(
 			endpoint,
@@ -2624,6 +2632,7 @@ export class ProcessBrowser {
 		followRows = true,
 		diagnostics?: RpcDecodeDiagnostics,
 		deadline?: number,
+		pin?: string,
 	): Promise<ProcessBrowser> {
 		let browser: ProcessBrowser | undefined;
 		let connectionFailure: Error | undefined;
@@ -2634,6 +2643,7 @@ export class ProcessBrowser {
 				browser?.fail(error);
 			},
 			diagnostics,
+			pin,
 		);
 		const rpc = await runtime
 			.runPromise(BrowserRpc.pipe(Effect.timeout(remainingTimeout(deadline))))
