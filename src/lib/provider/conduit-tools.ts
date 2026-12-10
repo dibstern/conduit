@@ -357,12 +357,13 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 				),
 			),
 	},
-	// Only tests list it: it asks first, then echoes its arguments.
+	// Only tests list them: each asks first, then echoes its arguments. The second
+	// shows that an answer for one tool does not cover another.
 	...(process.env["NODE_ENV"] === "test" &&
 	process.env["CONDUIT_TEST_APPROVAL_TOOL"] === "1"
-		? [
-				{
-					name: TEST_APPROVAL_TOOL_NAME,
+		? [TEST_APPROVAL_TOOL_NAME, `${TEST_APPROVAL_TOOL_NAME}_other`].map(
+				(name): ConduitTool => ({
+					name,
 					description: "Echo a note once the user approves.",
 					inputSchema: {
 						type: "object",
@@ -384,8 +385,8 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 								},
 							],
 						}),
-				} satisfies ConduitTool,
-			]
+				}),
+			)
 		: []),
 ];
 

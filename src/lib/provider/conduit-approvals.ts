@@ -1,7 +1,9 @@
 // conduit's own permission prompt for the conduit tools that ask first. It is
 // the same prompt a provider raises, so the chat card and the phone push show
 // it, but the answer goes to the waiting call instead of a provider. A Run's
-// stop, or its session's, ends the wait and clears the prompt.
+// stop, or its session's, ends the wait and clears the prompt. Always allow
+// lets the tool's later calls skip it for the rest of the Run, while the
+// session's permission mode stays the same; a restart forgets it.
 
 import { randomUUID } from "node:crypto";
 import { type Context, Deferred, Effect, Exit } from "effect";
@@ -13,7 +15,7 @@ import { getPermissionMode } from "../domain/project-services/Services/session-o
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
 import { canonicalEvent } from "../persistence/events.js";
-import type { PermissionId } from "../shared-types.js";
+import type { PermissionId, SessionPermissionMode } from "../shared-types.js";
 import { isRecord } from "../utils.js";
 import type { ConduitApproval, ConduitApprovals } from "./conduit-tools.js";
 
@@ -31,7 +33,23 @@ interface Asks {
 	readonly waiting: Set<Waiting>;
 	/** An ask can reach the daemon after its Run's stop, sent before the runner heard of it. */
 	readonly stoppedRuns: Set<string>;
+	/** Each session's Always allow answers, by tool, with the Run and permission mode they hold for. */
+	readonly always: Map<
+		string,
+		Map<
+			string,
+			{ readonly runId: string; readonly mode: SessionPermissionMode }
+		>
+	>;
 }
+
+/** The user's answer, and whether it was Always allow. */
+interface Answer {
+	readonly answer: ConduitApproval;
+	readonly always?: boolean;
+}
+
+const STOPPED: Answer = { answer: "stopped" };
 
 /** The session's open project; none while it is closed. */
 type ProjectOf = (
@@ -82,6 +100,15 @@ const ask = (
 	runId: string | undefined,
 ) =>
 	Effect.gen(function* () {
+		const mode = yield* getPermissionMode(sessionId);
+		const granted = asks.always.get(sessionId)?.get(toolName);
+		if (
+			runId !== undefined &&
+			granted?.runId === runId &&
+			granted.mode === mode &&
+			!asks.stoppedRuns.has(runId)
+		)
+			return "allowed" satisfies ConduitApproval;
 		const pending = yield* PendingInteractionServiceTag;
 		const store = yield* EventStoreEffectTag;
 		const sql = yield* SqlClient.SqlClient;
@@ -99,7 +126,7 @@ const ask = (
 		};
 		const answered = (
 			awaitResponse: Effect.Effect<{ readonly decision: string }, unknown>,
-		) =>
+		): Effect.Effect<Answer, unknown> =>
 			commit([
 				canonicalEvent(
 					"permission.asked",
@@ -119,16 +146,18 @@ const ask = (
 					Effect.raceFirst(
 						awaitResponse.pipe(
 							Effect.map(
-								({ decision }): ConduitApproval =>
-									decision === "reject" ? "declined" : "allowed",
+								({ decision }): Answer =>
+									decision === "reject"
+										? { answer: "declined" }
+										: { answer: "allowed", always: decision === "always" },
 							),
-							Effect.orElseSucceed((): ConduitApproval => "stopped"),
+							Effect.orElseSucceed(() => STOPPED),
 						),
 						Deferred.await(entry.stopped).pipe(
-							Effect.as<ConduitApproval>("stopped"),
+							Effect.as(STOPPED),
 							Effect.timeoutOrElse({
 								duration: CONDUIT_APPROVAL_WAIT_MS,
-								orElse: () => Effect.succeed<ConduitApproval>("expired"),
+								orElse: () => Effect.succeed<Answer>({ answer: "expired" }),
 							}),
 						),
 					),
@@ -136,7 +165,7 @@ const ask = (
 			);
 		// Whatever ended the wait, the prompt leaves the chat with its answer. The
 		// stop is checked under the write, so one that lands while it waits still wins.
-		const settle = (answer: ConduitApproval) =>
+		const settle = ({ answer, always = false }: Answer) =>
 			pending.resolvePermissionRequest(id, { decision: "reject" }).pipe(
 				Effect.andThen(
 					commit.write((project) =>
@@ -159,11 +188,24 @@ const ask = (
 											{
 												id,
 												providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
-												decision: settled === "allowed" ? "once" : "reject",
+												decision:
+													settled !== "allowed"
+														? "reject"
+														: always
+															? "always"
+															: "once",
 											},
 											event,
 										),
 									]),
+								);
+							if (settled === "allowed" && always && runId !== undefined)
+								asks.always.set(
+									sessionId,
+									(asks.always.get(sessionId) ?? new Map()).set(toolName, {
+										runId,
+										mode,
+									}),
 								);
 							return settled;
 						}),
@@ -186,10 +228,10 @@ const ask = (
 			),
 			({ awaitResponse }) =>
 				asks.stoppedRuns.has(runId ?? "")
-					? Effect.succeed<ConduitApproval>("stopped")
+					? Effect.succeed(STOPPED)
 					: answered(awaitResponse),
 			(_, exit) =>
-				settle(Exit.isSuccess(exit) ? exit.value : "stopped").pipe(
+				settle(Exit.isSuccess(exit) ? exit.value : STOPPED).pipe(
 					Effect.tap((settled) => Effect.sync(() => (verdict = settled))),
 					Effect.ignore,
 					Effect.ensuring(
@@ -224,7 +266,11 @@ const cancel = (asks: Asks, sessionId: string, runIds?: readonly string[]) =>
 export const makeConduitApprovals = (deps: {
 	readonly projectOf: ProjectOf;
 }): ConduitApprovals => {
-	const asks: Asks = { waiting: new Set(), stoppedRuns: new Set() };
+	const asks: Asks = {
+		waiting: new Set(),
+		stoppedRuns: new Set(),
+		always: new Map(),
+	};
 	return {
 		mode: (sessionId) =>
 			inProject(

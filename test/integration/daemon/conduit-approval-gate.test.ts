@@ -5,7 +5,9 @@
 // raised more than once, or is answered through a provider instead of the waiting call; the
 // answered or stopped prompt stays pending; Stop leaves the call waiting out its budget; the reply
 // names something other than the tool's own refusal; a prompt a killed daemon left stays pending
-// after restart, with no call waiting on it.
+// after restart, with no call waiting on it; Always allow is recorded as once, still asks for the
+// same tool in the same Run, or carries over to a new Run, a changed permission mode, another
+// session, or another tool.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -318,6 +320,87 @@ it("Claude in dontAsk mode: the tool is refused without a prompt", async () => {
 		isError: true,
 	});
 	expect(prompts(fixture, sessionId, root)).toEqual({ events: [], rows: [] });
+});
+
+it("Claude: Always allow covers the tool's later calls in the same Run, session and permission mode only", async () => {
+	const OTHER = `${TOOL}_other`;
+	const { fixture, browser, sessionId, root } = await claude("always", "ask");
+	const calls = (session: string, ...tools: string[]) =>
+		browser.send(session, `conduit-approval-call ${tools.join(" ")}`, TIMEOUT);
+	/** Answers the next prompt, which must be for `tool`, and returns the cursor after it. */
+	const answer = async (
+		cursor: number,
+		tool: string,
+		decision: "allow" | "allow_always",
+		meanwhile?: () => Promise<unknown>,
+	) => {
+		const card = await browser.waitFor(
+			(message) => message["type"] === "permission_pending",
+			cursor,
+			TIMEOUT,
+		);
+		expect(card["toolName"]).toBe(tool);
+		await meanwhile?.();
+		await browser.answerApproval(card, decision);
+		return browser.frames.length;
+	};
+
+	// One Run: the second call of the allowed tool skips the prompt; the other tool still asks.
+	let cursor = browser.frames.length;
+	let ended = calls(sessionId, TOOL, TOOL, OTHER);
+	cursor = await answer(cursor, TOOL, "allow_always");
+	cursor = await answer(cursor, OTHER, "allow");
+	await ended;
+	// A new Run asks again; so does the same Run once its permission mode changed.
+	ended = calls(sessionId, TOOL, OTHER, TOOL);
+	cursor = await answer(cursor, TOOL, "allow_always");
+	cursor = await answer(cursor, OTHER, "allow", () =>
+		Effect.runPromise(
+			browser.rpc.SwitchPermissionMode({ sessionId, mode: "plan" }),
+		),
+	);
+	cursor = await answer(cursor, TOOL, "allow");
+	await ended;
+	// Another session's call asks.
+	const elsewhere = await browser.createSession(
+		"Approval elsewhere",
+		undefined,
+		"claude",
+		{ permissionMode: "ask" },
+	);
+	ended = calls(elsewhere, TOOL);
+	await answer(cursor, TOOL, "allow");
+	await ended;
+
+	expect(
+		fixture.marks.flatMap((mark) =>
+			mark.kind === "mcp-tool-call" ? [mark.result] : [],
+		),
+	).toEqual(
+		Array.from({ length: 7 }, () =>
+			expect.objectContaining({
+				content: [{ type: "text", text: ran("claude") }],
+			}),
+		),
+	);
+	const asked = (tool: string, decision: "once" | "always") => [
+		expect.objectContaining({
+			type: "permission.asked",
+			data: expect.objectContaining({ toolName: tool }),
+		}),
+		expect.objectContaining({
+			type: "permission.resolved",
+			data: expect.objectContaining({ decision }),
+		}),
+	];
+	expect(prompts(fixture, sessionId, root).events).toEqual([
+		...asked(TOOL, "always"),
+		...asked(OTHER, "once"),
+		...asked(TOOL, "always"),
+		...asked(OTHER, "once"),
+		...asked(TOOL, "once"),
+	]);
+	expect(prompts(fixture, elsewhere, root).events).toEqual(asked(TOOL, "once"));
 });
 
 // --- Codex: the recorded html_render call, renamed to the test tool. ---

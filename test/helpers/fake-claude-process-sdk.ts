@@ -1483,8 +1483,9 @@ function query(params: {
 						tokens_at_start: 0,
 					},
 				};
-			// Calls conduit's test tool that asks first; the call waits for the user's answer.
-			if (request === "conduit-approval-call") {
+			// Calls conduit's test tools that ask first, one after another, each waiting for the
+			// user's answer: `conduit-approval-call [tool...]`, the first test tool by default.
+			if (request.startsWith("conduit-approval-call")) {
 				const [{ Client }, { InMemoryTransport }, { CallToolResultSchema }] =
 					await Promise.all([
 						import("@modelcontextprotocol/sdk/client/index.js"),
@@ -1504,20 +1505,23 @@ function query(params: {
 				try {
 					await client.connect(clientTransport);
 					const args = { note: "claude" };
-					const result = CallToolResultSchema.parse(
-						await client.callTool(
-							{ name: "conduit_test_approval", arguments: args },
-							undefined,
-							{ timeout: 150_000 },
-						),
-					);
-					mark({
-						kind: "mcp-tool-call",
-						prompt,
-						toolName: "mcp__conduit__conduit_test_approval",
-						arguments: args,
-						result,
-					});
+					const [, ...named] = request.split(" ");
+					for (const name of named.length > 0
+						? named
+						: ["conduit_test_approval"]) {
+						const result = CallToolResultSchema.parse(
+							await client.callTool({ name, arguments: args }, undefined, {
+								timeout: 150_000,
+							}),
+						);
+						mark({
+							kind: "mcp-tool-call",
+							prompt,
+							toolName: `mcp__conduit__${name}`,
+							arguments: args,
+							result,
+						});
+					}
 				} finally {
 					await client.close();
 				}
