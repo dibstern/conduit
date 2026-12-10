@@ -170,7 +170,14 @@ export const pressKey = async (
 /** Your input that goes straight to the page; copy answers, and the rest is the registry's. */
 export type PageInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "viewerTheme" | "viewerSize" | "dialogAnswer" }
+	{
+		_tag:
+			| "copy"
+			| "viewerTheme"
+			| "viewerSize"
+			| "dialogAnswer"
+			| "selectChoice";
+	}
 >;
 
 /** Applies your input to the page; `held` is the modifier keys it holds. */
@@ -182,7 +189,6 @@ export const applyInput = (
 ): Promise<unknown> => {
 	const insertText = ({ text }: { text: string }) =>
 		page.keyboard.insertText(text);
-	const nothing = () => Promise.resolve();
 	return Match.valueTags(input, {
 		pointer: ({ kind, x, y, button, clickCount, modifiers }) =>
 			cdp.send("Input.dispatchMouseEvent", {
@@ -213,8 +219,6 @@ export const applyInput = (
 						selectionStart: text.length,
 						selectionEnd: text.length,
 					}),
-		// Select menus arrive with their stand-ins.
-		selectChoice: nothing,
 	});
 };
 
@@ -292,6 +296,69 @@ export const selectedText = async (page: Page) =>
 /** Called from every frame of every tab page whenever focus moves. */
 export const FOCUS_BINDING = "__conduitFocusChanged";
 export const WATCH_FOCUS = `for (const type of ["focusin", "focusout"]) addEventListener(type, () => globalThis.${FOCUS_BINDING}?.(), true);`;
+
+/**
+ * Called from every frame of every tab page once a select whose menu would
+ * open takes focus. Chromium draws no menu headless, so the hook keeps the
+ * page from trying and the viewer draws one instead. A list box shows its own
+ * options.
+ */
+export const SELECT_BINDING = "__conduitSelectOpened";
+export const WATCH_SELECTS = `(() => {
+	const open = (event, select) => {
+		if (select.multiple || select.size > 1 || select.disabled) return;
+		event.preventDefault();
+		select.focus();
+		globalThis.${SELECT_BINDING}?.();
+	};
+	addEventListener("mousedown", (event) => {
+		const select = event.button === 0 && event.target instanceof Element ? event.target.closest("select") : null;
+		if (select !== null) open(event, select);
+	}, true);
+	addEventListener("keydown", (event) => {
+		const opens = event.key === " " || event.key === "F4" || (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp"));
+		if (opens && event.target instanceof HTMLSelectElement) open(event, event.target);
+	}, true);
+})();`;
+
+/** The select focused in `frame`, whose menu just opened. */
+export const focusedSelect = async (frame: Frame) => {
+	const focused = await frame.evaluateHandle(() =>
+		document.activeElement instanceof HTMLSelectElement
+			? document.activeElement
+			: null,
+	);
+	const select = focused.asElement();
+	if (select === null) await focused.dispose();
+	return select;
+};
+
+export function selectOptions(select: HTMLSelectElement) {
+	return {
+		multiple: select.multiple,
+		options: [...select.options].map((option) => ({
+			value: option.value,
+			label: option.label,
+			selected: option.selected,
+			disabled: option.disabled,
+		})),
+	};
+}
+
+/** Picks `values` in the select, firing input and change as a choice from its menu would. */
+export function chooseOptions(
+	select: HTMLSelectElement,
+	values: readonly string[],
+) {
+	const chosen = () =>
+		[...select.selectedOptions].map((option) => option.value).join("\n");
+	const before = chosen();
+	for (const option of select.options)
+		option.selected = values.includes(option.value);
+	if (chosen() === before) return;
+	select.dispatchEvent(new Event("input", { bubbles: true }));
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+}
 
 export const history = async (cdp: CDPSession) => {
 	const { currentIndex, entries } = await cdp.send("Page.getNavigationHistory");

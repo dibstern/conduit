@@ -129,7 +129,7 @@ export const BrowserNavigation = Schema.Union([
 ]);
 export type BrowserNavigation = typeof BrowserNavigation.Type;
 
-/** A page dialog waiting for an answer. HTTP sign-in can only be dismissed: credentials are the user's. */
+/** A page dialog waiting for an answer. Only you can accept an HTTP sign-in: credentials are yours. */
 export const PageDialog = Schema.Struct({
 	dialogId: Schema.String,
 	kind: Schema.Literals([
@@ -298,10 +298,14 @@ export const BrowserStreamUp = Schema.Union([
 		selectId: Schema.String,
 		values: Schema.NullOr(Schema.Array(Schema.String)),
 	}),
+	/** Only you can accept an HTTP sign-in, with your credentials. */
 	Schema.TaggedStruct("dialogAnswer", {
 		dialogId: Schema.String,
 		accept: Schema.Boolean,
 		promptText: Schema.optionalKey(Schema.String),
+		signIn: Schema.optionalKey(
+			Schema.Struct({ username: Schema.String, password: Schema.String }),
+		),
 	}),
 	/** The viewer's theme, which a tab set to follow takes. */
 	Schema.TaggedStruct("viewerTheme", {

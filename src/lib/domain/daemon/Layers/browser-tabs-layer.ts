@@ -23,6 +23,8 @@ import type {
 	BrowserContext,
 	CDPSession,
 	Dialog,
+	ElementHandle,
+	Frame,
 	Page,
 	Request,
 	Response,
@@ -83,10 +85,12 @@ import {
 	applyInput,
 	BEST_QUALITY,
 	type CastQuality,
+	chooseOptions,
 	colorSchemeFor,
 	editableFocus,
 	FOCUS_BINDING,
 	failedPageNavigation,
+	focusedSelect,
 	history,
 	navigationReport,
 	onFrames,
@@ -97,11 +101,14 @@ import {
 	refusalOf,
 	rememberRefusals,
 	type Screencast,
+	SELECT_BINDING,
 	screencastFor,
 	selectedText,
+	selectOptions,
 	shownUrl,
 	viewportSize,
 	WATCH_FOCUS,
+	WATCH_SELECTS,
 } from "./browser-tab-page.js";
 import { makeViewerSlots, type ViewerSlots } from "./browser-tab-viewer.js";
 
@@ -116,9 +123,23 @@ interface SessionContext {
 	readonly recent: RecentRefusals;
 	/** How many refusals had been seen when each top-level navigation started. */
 	readonly started: WeakMap<Request, number>;
+	// The credentials you signed in with, by origin, for every tab in the context.
+	readonly signIns: Map<string, SignIn>;
 	closed: boolean;
 	crashed: boolean;
 }
+
+type SignIn = { readonly username: string; readonly password: string };
+
+interface DialogAnswer {
+	readonly accept: boolean;
+	readonly promptText?: string;
+	readonly signIn?: SignIn;
+}
+
+type SelectMenu = NonNullable<
+	Extract<BrowserStreamDown, { _tag: "selectMenu" }>["menu"]
+>;
 
 interface Tab {
 	entry: BrowserTabEntry;
@@ -152,10 +173,14 @@ interface Tab {
 	dialog:
 		| {
 				readonly shown: PageDialog;
-				readonly answer: (
-					accept: boolean,
-					promptText: string | undefined,
-				) => Promise<void>;
+				readonly answer: (answer: DialogAnswer) => Promise<unknown>;
+		  }
+		| undefined;
+	// The select whose menu your viewers draw, until you choose or leave the page.
+	select:
+		| {
+				readonly menu: SelectMenu;
+				readonly element: ElementHandle<HTMLSelectElement>;
 		  }
 		| undefined;
 }
@@ -256,6 +281,66 @@ const focusMoved = (r: Registry, page: Page) =>
 		Effect.ignore,
 	);
 
+/** Forgets the open menu, and stops your viewers drawing it. */
+const closeSelect = (tab: Tab) => {
+	if (tab.select === undefined) return;
+	void tab.select.element.dispose().catch(() => {});
+	tab.select = undefined;
+	broadcast(tab, { _tag: "selectMenu", menu: null });
+};
+
+// Only your clicks and keys open a menu: the agent picks options by value.
+const selectOpened = (r: Registry, page: Page, frame: Frame) =>
+	tabShowing(r, page).pipe(
+		Effect.filterOrFail((tab) => tab.entry.driver === "user"),
+		Effect.flatMap((tab) =>
+			Effect.tryPromise(async () => {
+				const element = await focusedSelect(frame);
+				if (element === null) return;
+				const [{ multiple, options }, anchor] = await Promise.all([
+					element.evaluate(selectOptions),
+					element.boundingBox(),
+				]);
+				if (anchor === null) {
+					await element.dispose();
+					return;
+				}
+				closeSelect(tab);
+				const menu = {
+					selectId: `select-${randomUUID()}`,
+					multiple,
+					anchor,
+					options,
+				};
+				tab.select = { menu, element };
+				broadcast(tab, { _tag: "selectMenu", menu });
+			}),
+		),
+		Effect.ignore,
+	);
+
+// A choice for a menu no longer open is dropped; null closes it unchanged.
+const chooseFromMenu = (
+	tab: Tab,
+	{ selectId, values }: Extract<BrowserTabInput, { _tag: "selectChoice" }>,
+) =>
+	Effect.suspend(() => {
+		const select = tab.select;
+		if (select?.menu.selectId !== selectId) return Effect.void;
+		return Effect.ignore(
+			Effect.tryPromise(async () => {
+				if (values !== null)
+					await select.element.evaluate(chooseOptions, values);
+			}),
+		).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (tab.select === select) closeSelect(tab);
+				}),
+			),
+		);
+	});
+
 const takeRefusals = (home: SessionContext) =>
 	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
 		Effect.map((refusals) => rememberRefusals(home.recent, refusals)),
@@ -346,7 +431,8 @@ const pageDialog = (dialog: Dialog, kind: PageDialog["kind"]): OpenDialog => {
 };
 
 const answerPage =
-	(dialog: Dialog) => (accept: boolean, promptText: string | undefined) =>
+	(dialog: Dialog) =>
+	({ accept, promptText }: DialogAnswer) =>
 		accept ? dialog.accept(promptText) : dialog.dismiss();
 
 const mainFrameNavigation = (page: Page, request: Request) =>
@@ -357,19 +443,29 @@ const challenged = (response: Response) =>
 	response.headers()["www-authenticate"] !== undefined;
 
 // Chromium shows a sign-in page's 401 body rather than ask; conduit holds it as
-// a dialog that can only be dismissed, which just clears it.
+// a dialog. Dismissing it just clears it; signing in hands the context your
+// credentials for that origin, and loads the page again with them.
 const signInAsked = (r: Registry, tab: Tab, response: Response) =>
 	Effect.when(
-		Effect.suspend(() =>
-			showDialog(r, tab, {
+		Effect.suspend(() => {
+			const { host, origin } = new URL(response.url());
+			return showDialog(r, tab, {
 				shown: {
 					dialogId: `dialog-${randomUUID()}`,
 					kind: "httpAuth",
-					message: `${new URL(response.url()).host} asks you to sign in.`,
+					message: `${host} asks you to sign in.`,
 				},
-				answer: () => Promise.resolve(),
-			}),
-		),
+				answer: async ({ accept, signIn }) => {
+					if (!accept || signIn === undefined) return;
+					const { signIns, context } = tab.home;
+					signIns.set(origin, signIn);
+					await context.setHTTPCredentials(
+						[...signIns].map(([origin, signIn]) => ({ ...signIn, origin })),
+					);
+					await tab.page.reload({ waitUntil: "commit" });
+				},
+			});
+		}),
 		Effect.sync(
 			() =>
 				challenged(response) &&
@@ -496,6 +592,7 @@ const addTab = (
 			diagnostics: noDiagnostics(),
 			held: new Set(),
 			dialog: undefined,
+			select: undefined,
 		};
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
@@ -505,7 +602,9 @@ const addTab = (
 		);
 		page.on("popup", (popup) => r.run(adopt(r, tabId, popup)));
 		page.on("framenavigated", (frame) => {
-			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
+			if (frame !== page.mainFrame()) return;
+			closeSelect(tab);
+			r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
@@ -616,6 +715,7 @@ const openContext = (r: Registry, sessionId: string) =>
 				refusals: yield* lease.refusals,
 				recent: { seen: 0, byEndpoint: new Map() },
 				started: new WeakMap(),
+				signIns: new Map(),
 				closed: false,
 				crashed: false,
 			};
@@ -625,13 +725,18 @@ const openContext = (r: Registry, sessionId: string) =>
 			lease.context.on("requestfailed", (request) =>
 				r.run(navigationFailed(r, home, request)),
 			);
-			// Every frame of every page, popups included, reports focus moving.
+			// Every frame of every page, popups included, reports focus moving
+			// and select menus opening.
 			yield* Effect.tryPromise(() =>
 				Promise.all([
 					lease.context.exposeBinding(FOCUS_BINDING, ({ page }) =>
 						r.run(focusMoved(r, page)),
 					),
 					lease.context.addInitScript(WATCH_FOCUS),
+					lease.context.exposeBinding(SELECT_BINDING, ({ page, frame }) =>
+						r.run(selectOpened(r, page, frame)),
+					),
+					lease.context.addInitScript(WATCH_SELECTS),
 				]),
 			).pipe(Effect.catch(() => unavailable(CLOSED_WHILE_OPENING)));
 			// Runs before the lease closes the context: its tabs leave the list first.
@@ -960,7 +1065,8 @@ const receive = (
 		text: apply,
 		composition: apply,
 		paste: apply,
-		selectChoice: apply,
+		selectChoice: (choice) =>
+			onPage(r, tab, whenUserDrives(tab, chooseFromMenu(tab, choice))),
 		// Refused unless you drive, like the agent's answer.
 		dialogAnswer: ({ _tag, ...answer }) =>
 			Effect.ignore(answerDialog(r, tab.entry.tabId, answer, "user")),
@@ -1177,9 +1283,11 @@ const dialogNamed = (tab: Tab, dialogId: string | undefined) =>
 		() => new BrowserDialogAnswered({ tabId: tab.entry.tabId }),
 	);
 
-/** A sign-in can only be dismissed. */
-const answerFits = (dialog: OpenDialog, accept: boolean) =>
-	!accept || dialog.shown.kind !== "httpAuth";
+/** A sign-in is accepted only with credentials. */
+const answerFits = (dialog: OpenDialog, answer: DialogAnswer) =>
+	!answer.accept ||
+	dialog.shown.kind !== "httpAuth" ||
+	answer.signIn !== undefined;
 
 // Checking the dialog is still open and clearing it are one synchronous step,
 // so of two answers only the first reaches the page; the later one is told so.
@@ -1194,11 +1302,7 @@ const takeDialog = (r: Registry, tab: Tab, dialog: OpenDialog) =>
 const answerDialog = (
 	r: Registry,
 	tabId: BrowserTabId,
-	answer: {
-		readonly dialogId?: string;
-		readonly accept: boolean;
-		readonly promptText?: string;
-	},
+	answer: DialogAnswer & { readonly dialogId?: string },
 	by: BrowserDriver,
 ) =>
 	Effect.gen(function* () {
@@ -1209,15 +1313,13 @@ const answerDialog = (
 				() => notDriving(tab, by, "the dialog was not answered"),
 			),
 			Effect.filterOrFail(
-				(dialog) => answerFits(dialog, answer.accept),
+				(dialog) => answerFits(dialog, answer),
 				() => new BrowserSignInDismissOnly({ tabId }),
 			),
 		);
 		yield* takeDialog(r, tab, dialog);
 		// A page that navigated or closed meanwhile took its dialog with it.
-		yield* Effect.ignore(
-			Effect.tryPromise(() => dialog.answer(answer.accept, answer.promptText)),
-		);
+		yield* Effect.ignore(Effect.tryPromise(() => dialog.answer(answer)));
 		return dialog.shown;
 	});
 

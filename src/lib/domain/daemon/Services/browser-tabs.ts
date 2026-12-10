@@ -114,7 +114,7 @@ export class BrowserDialogAnswered extends Data.TaggedError(
 	}
 }
 
-/** Conduit never sends credentials, so an HTTP sign-in can only be dismissed. */
+/** An HTTP sign-in is accepted only with your credentials; the agent can only dismiss it. */
 export class BrowserSignInDismissOnly extends Data.TaggedError(
 	"BrowserSignInDismissOnly",
 )<{ readonly tabId: string }> {
@@ -287,7 +287,8 @@ export interface BrowserTabsShape {
 	/**
 	 * The one way a page dialog is answered, by whoever drives. The first answer
 	 * wins: a later one, or one naming a dialog no longer open, is refused as
-	 * already answered, whoever sent it. Resolves to the dialog it answered.
+	 * already answered, whoever sent it. An HTTP sign-in is accepted only with
+	 * `signIn`, which only your stream carries. Resolves to the dialog it answered.
 	 */
 	readonly answerDialog: (
 		tabId: BrowserTabId,
@@ -295,6 +296,10 @@ export interface BrowserTabsShape {
 			readonly dialogId?: string;
 			readonly accept: boolean;
 			readonly promptText?: string;
+			readonly signIn?: {
+				readonly username: string;
+				readonly password: string;
+			};
 		},
 		by: BrowserDriver,
 	) => Effect.Effect<
