@@ -181,3 +181,66 @@ Scenario: The phone's close button returns to chat and the tab stays live
   And I choose the Browser view card
   And I close the phone Browser
   Then the chat shows again and the Browser view card is still offered
+
+Scenario: While you drive, a click on the scaled page and the wheel reach the page at its own coordinates
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  Then the page is drawn smaller than its own 726 pixel width
+  When I click the page at 352, 341
+  And I scroll the page down by 120 pixels with the wheel
+  Then the page has received one click within a screen pixel of 352, 341, then wheel scrolling down by 120 pixels
+
+Scenario: While you drive, typed text, an IME composition and a paste each reach the page whole, and conduit's shortcuts stay quiet
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And I click the page at 156, 300
+  Then the keyboard input has focus
+  When I type hi into the page
+  And I press Enter in the page
+  And I compose 日本 with an IME
+  And I paste SAVE10 into the page
+  And I press Alt+Digit3 in the page
+  Then the page's fields have received text h, text i, key Enter, composition 日本, paste SAVE10
+  And the Browser view still shows
+  And the keyboard input has focus
+
+Scenario: Copying while you drive puts the page's selection on your clipboard
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And I click the page at 156, 300
+  And I copy from the page
+  Then the page's fields have received copy
+  When the tab's stream answers the copy with SAVE10
+  Then the clipboard holds SAVE10
+
+Scenario: The address field and the history buttons send your navigation
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And I enter the address localhost:5173/cart
+  Then the view has sent the navigations http://localhost:5173/cart
+  When the tab's stream reports the page can go back and forward
+  And I click Back
+  And I click Forward
+  And I click Reload
+  Then the view has sent the navigations http://localhost:5173/cart, back, forward, reload
+
+Scenario: V1 while Claude drives, the page takes no clicks, wheel, keys or navigation, and says how to take control
+  Given a session already exists on the Claude harness
+  And the session's agent drives its checkout Browser Tab at epoch 3 beside an API docs tab
+  And the session's Run is in progress
+  When I open the Browser view
+  And I widen the Browser pane as far as it goes
+  And I click the page at 352, 341
+  And I scroll the page down by 120 pixels with the wheel
+  And I type hi into the page
+  And I click Reload
+  Then the page has received no input
+  And the view has sent no navigation and no Driver switch
+  And the keyboard input does not have focus
+  And the Driver toggle reads Claude is driving · Take control
+  And the page says Claude is driving. Use Take control to use the page.
+  And the right-pane region visually matches browser-view-claude-driving-hint at 98 percent

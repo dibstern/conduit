@@ -65,17 +65,22 @@ const sentUp = (page: Page) =>
 		.browserUp.filter(({ tabId }) => tabId === CHECKOUT)
 		.map(({ message }) => Schema.decodeUnknownSync(BrowserStreamUp)(message));
 
-/** A finger on the page, through CDP touch events the page also sees as pointer events. */
-async function touchPage(page: Page, x: number, y: number, rise = 0) {
+/** Where a point on a frame `width` page pixels wide shows on screen, and the frame's scale. */
+async function onScreen(page: Page, width: number, x: number, y: number) {
 	const frameBox = await page.getByTestId("browser-frame").boundingBox();
 	if (!frameBox) throw new Error("The page's frame is not showing");
-	const scale = frameBox.width / PHONE_FRAME.width;
-	const at = { x: frameBox.x + x * scale, y: frameBox.y + y * scale };
+	const scale = frameBox.width / width;
+	return { x: frameBox.x + x * scale, y: frameBox.y + y * scale, scale };
+}
+
+/** A finger on the page, through CDP touch events the page also sees as pointer events. */
+async function touchPage(page: Page, x: number, y: number, rise = 0) {
+	const at = await onScreen(page, PHONE_FRAME.width, x, y);
 	const cdp = await page.context().newCDPSession(page);
 	try {
 		await cdp.send("Input.dispatchTouchEvent", {
 			type: "touchStart",
-			touchPoints: [at],
+			touchPoints: [{ x: at.x, y: at.y }],
 		});
 		for (let step = 1; step <= 12 && rise > 0; step++)
 			await cdp.send("Input.dispatchTouchEvent", {
@@ -92,6 +97,12 @@ async function touchPage(page: Page, x: number, y: number, rise = 0) {
 }
 
 const toggle = (page: Page) => page.getByTestId("browser-driver-toggle");
+
+/** The input the page has received besides the view's theme and size reports. */
+const sentInput = (page: Page) =>
+	sentUp(page).filter(
+		({ _tag }) => _tag !== "viewerTheme" && _tag !== "viewerSize",
+	);
 
 async function openMenu(page: Page, testId: string, label: string) {
 	await page.getByTestId(testId).click();
@@ -279,30 +290,42 @@ export const browserViewHandlers: StepHandler[] = [
 	{
 		name: "assert the input sent to the page",
 		match:
-			/^the page has received one click at (\d+), (\d+), then wheel scrolling down by (\d+) pixels$/,
+			/^the page has received one click (at|within a screen pixel of) (\d+), (\d+), then wheel scrolling down by (\d+) pixels$/,
 		run: async ({ world, match }) => {
+			const [clickX, clickY] = [Number(match[2]), Number(match[3])];
+			// A mouse lands on whole screen pixels, each 1 / scale page pixels wide.
+			const slack =
+				match[1] === "at"
+					? 0.5
+					: 1 / (await onScreen(world.page, FRAME.width, 0, 0)).scale;
+			const near = (value: number, target: number) =>
+				Math.abs(value - target) <= slack ? target : value;
 			// Consecutive wheel messages add up to one scroll.
-			const summary = () =>
-				sentUp(world.page).reduce<string[]>((lines, message) => {
+			const summary = () => {
+				const lines: string[] = [];
+				for (const message of sentUp(world.page)) {
 					if (message._tag === "pointer")
-						return [
-							...lines,
-							`${message.kind} ${message.button} ${Math.round(message.x)}, ${Math.round(message.y)}`,
-						];
-					if (message._tag !== "wheel") return lines;
+						lines.push(
+							`${message.kind} ${message.button} ${near(message.x, clickX)}, ${near(message.y, clickY)}`,
+						);
+					if (message._tag !== "wheel") continue;
 					const last = lines.at(-1)?.match(/^wheel (-?\d+), (-?\d+)$/);
 					const [x, y] = last ? [Number(last[1]), Number(last[2])] : [0, 0];
-					const wheel = `wheel ${Math.round(x + message.deltaX)}, ${Math.round(y + message.deltaY)}`;
-					return last ? [...lines.slice(0, -1), wheel] : [...lines, wheel];
-				}, []);
-			const at = `${match[1]}, ${match[2]}`;
+					if (last) lines.pop();
+					lines.push(
+						`wheel ${Math.round(x + message.deltaX)}, ${Math.round(y + message.deltaY)}`,
+					);
+				}
+				return lines;
+			};
+			const at = `${clickX}, ${clickY}`;
 			await expect
 				.poll(summary)
 				.toEqual([
 					`move none ${at}`,
 					`down left ${at}`,
 					`up left ${at}`,
-					`wheel 0, ${match[3]}`,
+					`wheel 0, ${match[4]}`,
 				]);
 		},
 	},
@@ -586,6 +609,225 @@ export const browserViewHandlers: StepHandler[] = [
 					),
 				)
 				.toEqual([{ _tag: "preset", preset: match[1] }]);
+		},
+	},
+	{
+		name: "assert the page is drawn smaller than its own size",
+		match: /^the page is drawn smaller than its own (\d+) pixel width$/,
+		run: async ({ world, match }) => {
+			const { scale } = await onScreen(world.page, Number(match[1]), 0, 0);
+			expect(scale).toBeLessThan(1);
+		},
+	},
+	{
+		name: "click the page",
+		match: /^I click the page at (\d+), (\d+)$/,
+		run: async ({ world, match }) => {
+			const at = await onScreen(
+				world.page,
+				FRAME.width,
+				Number(match[1]),
+				Number(match[2]),
+			);
+			await world.page.mouse.click(at.x, at.y);
+		},
+	},
+	{
+		name: "scroll the page with the wheel",
+		match: /^I scroll the page down by (\d+) pixels with the wheel$/,
+		run: async ({ world, match }) => {
+			// The wheel turns by screen pixels; the page scrolls by its own.
+			const { scale } = await onScreen(world.page, FRAME.width, 0, 0);
+			await world.page.mouse.wheel(0, Number(match[1]) * scale);
+		},
+	},
+	{
+		name: "type into the page",
+		match: /^I type (\S+) into the page$/,
+		run: async ({ world, match }) => {
+			await world.page.keyboard.type(match[1] ?? "");
+		},
+	},
+	{
+		name: "press a key",
+		match: /^I press (\S+) in the page$/,
+		run: async ({ world, match }) => {
+			await world.page.keyboard.press(match[1] ?? "");
+		},
+	},
+	{
+		name: "compose text with an IME",
+		match: /^I compose (\S+) with an IME$/,
+		run: async ({ world, match }) => {
+			const text = match[1] ?? "";
+			const cdp = await world.page.context().newCDPSession(world.page);
+			try {
+				await cdp.send("Input.imeSetComposition", {
+					text,
+					selectionStart: text.length,
+					selectionEnd: text.length,
+				});
+				await cdp.send("Input.insertText", { text });
+			} finally {
+				await cdp.detach();
+			}
+		},
+	},
+	{
+		name: "paste into the page",
+		match: /^I paste (\S+) into the page$/,
+		run: async ({ world, match }) => {
+			await world.page
+				.context()
+				.grantPermissions(["clipboard-read", "clipboard-write"]);
+			await world.page.evaluate(
+				(text) => navigator.clipboard.writeText(text),
+				match[1] ?? "",
+			);
+			await world.page.keyboard.press("ControlOrMeta+V");
+		},
+	},
+	{
+		name: "copy from the page",
+		match: /^I copy from the page$/,
+		run: async ({ world }) => {
+			await world.page
+				.context()
+				.grantPermissions(["clipboard-read", "clipboard-write"]);
+			await world.page.keyboard.press("ControlOrMeta+C");
+		},
+	},
+	{
+		name: "answer the copy on the stream",
+		match: /^the tab's stream answers the copy with (\S+)$/,
+		run: async ({ world, match }) => {
+			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
+				_tag: "copied",
+				text: match[1] ?? "",
+			});
+		},
+	},
+	{
+		name: "assert the clipboard",
+		match: /^the clipboard holds (\S+)$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() => world.page.evaluate(() => navigator.clipboard.readText()))
+				.toBe(match[1]);
+		},
+	},
+	{
+		name: "assert the keys and text sent to the page",
+		match: /^the page's fields have received (.+)$/,
+		run: async ({ world, match }) => {
+			// What reaches the page's fields: a composition's start and updates only preview it, a key's
+			// release follows its press, and a modifier's own press differs by platform (Control or Meta)
+			// while the keys it modifies carry it.
+			const received = () =>
+				sentInput(world.page).flatMap((message) => {
+					switch (message._tag) {
+						case "text":
+						case "paste":
+							return [`${message._tag} ${message.text}`];
+						case "key":
+							return message.kind === "down" &&
+								!["Alt", "Control", "Meta", "Shift"].includes(message.key)
+								? [`key ${message.key}`]
+								: [];
+						case "composition":
+							return message.kind === "end"
+								? [`composition ${message.text}`]
+								: [];
+						case "copy":
+							return ["copy"];
+						default:
+							return [];
+					}
+				});
+			await expect.poll(received).toEqual((match[1] ?? "").split(", "));
+		},
+	},
+	{
+		name: "assert nothing reached the page",
+		match: /^the page has received no input$/,
+		run: async ({ world }) => {
+			// A socket frame the page already sent reaches the mock before the
+			// answer to a later evaluate, so one round trip flushes any stray one.
+			await world.page.evaluate(() => undefined);
+			expect(sentInput(world.page)).toEqual([]);
+		},
+	},
+	{
+		name: "assert the keys stayed with the page",
+		match: /^the Browser view still shows$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("browser-surface")).toBeVisible();
+		},
+	},
+	{
+		name: "assert the hint on the page",
+		match: /^the page says (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.getByTestId("browser-hint")).toHaveText(
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "enter an address",
+		match: /^I enter the address (\S+)$/,
+		run: async ({ world, match }) => {
+			await world.page.getByRole("button", { name: "Address" }).click();
+			const field = world.page.getByRole("textbox", { name: "Address" });
+			await field.fill(match[1] ?? "");
+			await field.press("Enter");
+		},
+	},
+	{
+		name: "click a navigation button",
+		match: /^I click (Back|Forward|Reload)$/,
+		run: async ({ world, match }) => {
+			await world.page
+				.getByRole("button", { name: match[1] ?? "", exact: true })
+				.click();
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "report the page's history on the stream",
+		match: /^the tab's stream reports the page can go back and forward$/,
+		run: async ({ world }) => {
+			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
+				_tag: "navigation",
+				url: "http://localhost:5173/checkout",
+				title: "Checkout · harbor",
+				loading: false,
+				canGoBack: true,
+				canGoForward: true,
+			});
+		},
+	},
+	{
+		name: "assert the navigations sent",
+		match: /^the view has sent the navigations (.+)$/,
+		run: async ({ world, match }) => {
+			await expect
+				.poll(() =>
+					sent(world.page, "NavigateBrowserTab").map(({ navigation }) => {
+						const target = navigation as { _tag: string; url?: string };
+						return target.url ?? target._tag;
+					}),
+				)
+				.toEqual((match[1] ?? "").split(", "));
+		},
+	},
+	{
+		name: "assert no navigation or Driver switch was sent",
+		match: /^the view has sent no navigation and no Driver switch$/,
+		run: async ({ world }) => {
+			await world.page.evaluate(() => undefined);
+			expect(sent(world.page, "NavigateBrowserTab")).toEqual([]);
+			expect(sent(world.page, "SetBrowserDriver")).toEqual([]);
 		},
 	},
 ];
