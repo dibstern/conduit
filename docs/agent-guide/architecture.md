@@ -436,8 +436,9 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   `Sec-Fetch-Site` of `same-origin`, `same-site` or `none`, or a request whose
   Origin (or, without one, Referer) is a live Server of the session. Anything
   else is refused as `public-initiator`. Over plain HTTP the proxy parses each
-  HTTP/1.1 request and WebSocket upgrade and asks the rule. TLS passes through
-  the proxy unread, so for HTTPS and WSS a request hook asks the same rule
+  HTTP/1.1 request and WebSocket upgrade, checks the Server still holds the
+  port (each request opens its own upstream connection), and asks the rule.
+  TLS passes through the proxy unread, so for HTTPS and WSS a request hook asks the same rule
   instead. It allows main-frame navigations, and requests from a tab whose top
   page is a session Server. Refusals from the proxy and from the hook reach the
   lease's `refusals` with host, port and reason. Known limitation, HTTPS only:

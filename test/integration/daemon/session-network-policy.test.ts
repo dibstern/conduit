@@ -298,6 +298,12 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 						refusals: yield* drain(refusals),
 					},
 				};
+				// The tab leaves an idle keep-alive tunnel to the Server, which the
+				// probe after the port changes hands may reuse.
+				const beforeReuse = yield* probe(
+					"own Server before another process takes its port",
+					`http://localhost:${doomed.port}/`,
+				);
 				// The Server exits and another process takes its port.
 				doomed.child.kill("SIGKILL");
 				yield* Effect.promise(() => once(doomed.child, "exit"));
@@ -328,7 +334,7 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 					publicTopLevel,
 					seen,
 					https,
-					portReuse: { ...reused, listedBefore, listedAfter },
+					portReuse: { ...reused, beforeReuse, listedBefore, listedAfter },
 				};
 			}).pipe(Effect.scoped),
 		);
@@ -456,7 +462,9 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 			result: "error",
 			refusals: [{ ...refusedFromPublic, port: report.ports.secure }],
 		});
-		expect(reused.text).toBeUndefined();
+		expect(reused.beforeReuse.text).toBe("DOOMED");
+		// A new tunnel is refused at connect; a reused one, per request.
+		expect(reused.text ?? "").not.toContain("SQUATTER");
 		expect(reused.refusals).toHaveLength(1);
 		expect(expected).toContain(reused.refusals[0]?.reason);
 	} finally {

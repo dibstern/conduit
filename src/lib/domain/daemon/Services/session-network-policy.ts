@@ -157,16 +157,25 @@ const sessionProxyPolicy = (sessionId: string) =>
 				return decision._tag === "Connect"
 					? {
 							...decision,
+							// Each request makes its own upstream connection, so each one
+							// checks the Server still holds the port, as the connection did.
 							requests: (headers: IncomingHttpHeaders) =>
-								decideRequest(
-									{
-										dest: header(headers["sec-fetch-dest"]),
-										site: header(headers["sec-fetch-site"]),
-									},
-									// A navigation carries no Origin; its Referer names the page.
-									servedBySession(
-										header(headers.origin) ?? header(headers.referer),
+								liveServerOn(activity, sessionId, target.port).pipe(
+									Effect.flatMap((still) =>
+										still?.host === decision.address
+											? decideRequest(
+													{
+														dest: header(headers["sec-fetch-dest"]),
+														site: header(headers["sec-fetch-site"]),
+													},
+													// A navigation carries no Origin; its Referer names the page.
+													servedBySession(
+														header(headers.origin) ?? header(headers.referer),
+													),
+												)
+											: Effect.succeed("server-stopped" as const),
 									),
+									Effect.provideService(Subprocess, subprocess),
 								),
 						}
 					: decision;

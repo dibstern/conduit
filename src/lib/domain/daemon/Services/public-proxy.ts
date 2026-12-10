@@ -340,6 +340,7 @@ export const publicProxy = <Reason extends string = never>({
 			const http = createHttpServer((request, response) => {
 				allowed(request.headers).then(
 					(pass) => {
+						if (client.destroyed) return;
 						if (!pass) {
 							response.writeHead(403, { "content-type": "text/plain" });
 							response.end("conduit refused this request\n");
@@ -360,6 +361,8 @@ export const publicProxy = <Reason extends string = never>({
 									answer.statusMessage,
 									endToEnd(answer.rawHeaders),
 								);
+								// A Server that stops mid-body ends the browser's response too.
+								answer.on("error", () => response.destroy());
 								answer.pipe(response);
 							},
 						);
@@ -378,6 +381,7 @@ export const publicProxy = <Reason extends string = never>({
 				socket.pause();
 				allowed(request.headers).then(
 					(pass) => {
+						if (socket.destroyed) return;
 						if (!pass) {
 							socket.end(
 								"HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
