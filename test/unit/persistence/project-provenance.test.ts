@@ -154,6 +154,7 @@ describe("Bound project provenance", () => {
 			"0101_page_previews",
 			"0102_tool_row_end_backfill",
 			"0103_run_ledger_decided_records",
+			"0104_run_ledger_drop_seen",
 		]);
 	});
 

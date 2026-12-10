@@ -1811,8 +1811,6 @@ function unsolicited(
 	>,
 ): Outcome {
 	const { label, kind } = observation;
-	const key = `${label}\u0000${observation.eventId}`;
-	if (book.seen.has(key)) return noop("repeated unsolicited observation");
 	const { capabilities } = nativePolicies[book.provider];
 	if (
 		(kind === "tasks_snapshot" || kind === "task_event") &&
@@ -1833,7 +1831,6 @@ function unsolicited(
 	const runner = book.runners.get(runnerId);
 	if (runner === undefined || runner.latest === null)
 		return noop("a runner not started has no authority (L1)");
-	book.seen.add(key);
 	// L1 item 4: a retired runner's labels are older, as is one below its latest querySeq.
 	const older = runner.retired || querySeq < splitLabel(runner.latest).querySeq;
 	// 8.4, L5, D44: a label newer than its live runner's latest raises it, ending the old label's
@@ -2049,19 +2046,11 @@ function observe(
 	observation: Extract<LedgerCommand, { verb: "observe" }>["observation"],
 ): Outcome {
 	switch (observation.tag) {
-		case "Unsolicited": {
-			// 3.1, 3.4 (CONTRACT.md 290-291, 496-497): the (label, event id) pair is the identity, so its
-			// first arrival records even when it changes nothing else; a later repeat is then a repeat.
-			const known = book.seen.size;
-			const outcome = unsolicited(book, fact, step, observation);
-			return outcome.tag === "Noop" && book.seen.size !== known
-				? changed
-				: outcome;
-		}
+		// AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE: each observation arrives once, so none is checked
+		// for a repeat here.
+		case "Unsolicited":
+			return unsolicited(book, fact, step, observation);
 		case "Main": {
-			const key = `main\u0000${observation.eventId}`;
-			if (book.seen.has(key)) return noop("repeated main observation (D60)");
-			book.seen.add(key);
 			switch (observation.kind) {
 				case "run_requested": {
 					const input = book.inputs.get(observation.inputId);
@@ -3014,7 +3003,6 @@ export function initialSessionLedgerState(
 		sends: [],
 		tokens: new Map(),
 		mainRuns: new Map(),
-		seen: new Set(),
 		freshSince: -1,
 		coveredBefore: -1,
 		runners: new Map(),

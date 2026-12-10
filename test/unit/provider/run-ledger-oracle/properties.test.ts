@@ -192,25 +192,15 @@ class GenerationCommand implements fc.Command<{ now: number }, GenerationRun> {
 		}
 		if (command.verb === "observe") {
 			const e = command.observation;
-			// D60: main's events, a steer's start joined to its open parent, and repeats by event id.
-			if (e.tag === "Main") {
-				const main = real.packets
-					.slice(0, -1)
-					.flatMap((p) =>
-						p.verb === "observe" && p.observation.tag === "Main"
-							? [p.observation]
-							: [],
-					);
+			// D60: main's events, and a steer's start joined to its open parent.
+			if (e.tag === "Main")
 				hit(
-					main.some((m) => m.eventId === e.eventId)
-						? "main:repeat"
-						: e.kind === "run_requested"
-							? `main:run_requested:${e.direct ? "direct" : "held"}`
-							: e.kind === "run_terminal"
-								? `main:run_terminal:${e.outcome}`
-								: `main:run_started:${e.runId === e.requestedRunId ? "own" : "joined"}`,
+					e.kind === "run_requested"
+						? `main:run_requested:${e.direct ? "direct" : "held"}`
+						: e.kind === "run_terminal"
+							? `main:run_terminal:${e.outcome}`
+							: `main:run_started:${e.runId === e.requestedRunId ? "own" : "joined"}`,
 				);
-			}
 			// 3.4: OpenCode's turn.error pair folds back to back, in either order.
 			const previous = real.packets.at(-2);
 			const prior =
@@ -582,7 +572,6 @@ describe.each(providers)("%s fixed-seed alphabet generation", (provider) => {
 			"main:run_terminal:completed",
 			"main:run_terminal:error",
 			"main:run_terminal:interrupted",
-			"main:repeat",
 			"outcome:not_sent",
 			...[
 				"succeeded",

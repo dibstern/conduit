@@ -257,7 +257,6 @@ interface World {
 		string,
 		{ runId: string; open: boolean; readonly steer?: true }
 	>;
-	readonly seen: Set<string>;
 	/** The seq of the last session end or rejected resume (3.4). */
 	freshSince: number;
 	/** 3.4: the latest session end covers the sends issued before this seq. */
@@ -1310,8 +1309,6 @@ function unsolicited(
 		{ tag: "Unsolicited" }
 	>,
 ): Outcome {
-	const key = `${observation.label}\u0000${observation.eventId}`;
-	if (world.seen.has(key)) return noop("repeated unsolicited observation");
 	if (
 		(observation.kind === "tasks_snapshot" ||
 			observation.kind === "task_event") &&
@@ -1335,7 +1332,6 @@ function unsolicited(
 	// and changes nothing.
 	if (!world.runners.has(splitLabel(observation.label).runnerId))
 		return noop("a runner not started has no authority (L1)");
-	world.seen.add(key);
 	const label = observation.label;
 	const place = noteLabel(world, label);
 	const wake = wakeOn(world, label);
@@ -2241,9 +2237,6 @@ function mainEvent(
 		{ tag: "Main" }
 	>,
 ): Outcome {
-	if (world.seen.has(`main\u0000${observation.eventId}`))
-		return noop("repeated main observation (D60)");
-	world.seen.add(`main\u0000${observation.eventId}`);
 	switch (observation.kind) {
 		case "run_requested": {
 			const input = world.inputs.get(observation.inputId);
@@ -2956,13 +2949,9 @@ function apply(world: World, command: LedgerCommand, step: Step): Outcome {
 					return mainEvent(world, step, observation);
 				case "Unsolicited": {
 					const raisedAt = world.snapshotEntry;
-					const known = world.seen.size;
 					const outcome = unsolicited(world, step, observation);
 					// L1, D44: accepted evidence on a newer querySeq raises its runner's label, so it records.
-					// 3.1, 3.4 (CONTRACT.md 290-291, 496-497): so does a pair's first arrival, so a later
-					// repeat of it is a repeat.
-					return outcome.tag === "Noop" &&
-						(world.snapshotEntry !== raisedAt || world.seen.size !== known)
+					return outcome.tag === "Noop" && world.snapshotEntry !== raisedAt
 						? { tag: "Changed", diagnostic: outcome.diagnostic }
 						: outcome;
 				}
@@ -2992,7 +2981,6 @@ function emptyWorld(
 		sends: [],
 		tokens: new Map(),
 		mainRuns: new Map(),
-		seen: new Set(),
 		freshSince: -1,
 		coveredBefore: -1,
 		runners: new Map(),

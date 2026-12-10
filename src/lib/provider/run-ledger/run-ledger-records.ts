@@ -351,7 +351,6 @@ export const recordSchemas = {
 	input: Input,
 	send: SendRecord,
 	mainRun: MainRun,
-	seen: Member,
 	runner: Runner,
 	retirement: Member,
 	interaction: Interaction,
@@ -372,7 +371,6 @@ export type Book = typeof SessionRecord.Type & {
 	/** Derived from the sends' tokens by evolve; decide's rules keep it current on their draft. */
 	readonly tokens: Map<string, { readonly send: number; readonly tx: number }>;
 	readonly mainRuns: Map<string, typeof MainRun.Type>;
-	readonly seen: Set<string>;
 	readonly runners: Map<string, typeof Runner.Type>;
 	readonly retirements: Set<string>;
 	readonly interactions: Interaction[];
@@ -410,7 +408,6 @@ const maps = {
 	server: "servers",
 } as const satisfies Partial<Record<RecordKind, keyof Book>>;
 const sets = {
-	seen: "seen",
 	retirement: "retirements",
 	lostDecided: "lostDecided",
 } as const satisfies Partial<Record<RecordKind, keyof Book>>;

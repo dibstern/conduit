@@ -220,7 +220,7 @@ describe("Run Ledger arm", () => {
 					expect(session?.version).toBeGreaterThan(0);
 
 					// F18: a wake's turn.completed under the ended Run is main's non-terminal one; the
-					// decider counts its fact, marks it seen (D60) and changes no other record.
+					// decider counts its fact and changes no other record.
 					yield* projectOnline([
 						canonicalEvent(
 							"turn.completed",
@@ -240,7 +240,7 @@ describe("Run Ledger arm", () => {
 									(change) => change.kind,
 								),
 							),
-					).toEqual([["session", "seen"]]);
+					).toEqual([["session"]]);
 				}),
 			),
 	);

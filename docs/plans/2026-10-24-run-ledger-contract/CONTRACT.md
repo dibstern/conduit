@@ -49,6 +49,7 @@ Source names used in the comments:
 | CONT | `AMENDMENT-2026-10-28-SEND-CONTINUATION.md` |
 | SETTLE | `AMENDMENT-2026-10-28-SEND-SETTLEMENT.md` |
 | DECIDED | `AMENDMENT-2026-12-09-DECIDED-RECORDS.md` |
+| ONCE | `AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE.md` |
 
 <!-- src: README (precedence, renamed files); task brief 2026-10-28 -->
 
@@ -505,11 +506,11 @@ Only evidence and conduit's decisions, each once:
   answer's interaction and a native command's receipts name that interaction or command,
   never a transmission, so they read the same before or after that outcome, which alone shows a
   claim (above). No fictitious send is minted. An
-  unsolicited observation's identity is its (label, event id) pair; a repeat of the same pair
-  is Accepted with no events. Event ids are unique only within a label. Main's run events the arm
-  folds, `run.requested` (above), `run.started` (3.9) and main's terminals (3.9, L6), are **main**
-  observations, named by main's event id, a repeat Accepted with no events (D60): decide reads
-  them and issues no start or steer (3.12).
+  unsolicited observation comes from one stored event and reaches decide once (LI11), so decide
+  does not test it for a repeat (D63). Event ids are unique only within a label. Main's run events
+  the arm folds, `run.requested` (above), `run.started` (3.9) and main's terminals (3.9, L6), are
+  **main** observations, named by main's event id, each also decided once (D60, D63): decide
+  reads them and issues no start or steer (3.12).
 - Which token an answer names: `started`, `activity`, `query_ended` name the latest start or steer
   transmission delivered on that native query. A `result` naming an input (Claude) names that
   input's send; one naming none is its label's outstanding wake execution's, unsolicited (8.3),
@@ -1136,8 +1137,8 @@ For a runner-held send these chains are never stored: they are a view over the h
   `confirm`, `snapshotEntry`, `retireConfirmed`, `lastNotified`) under one key. Each collection
   is one kind. `run`, `send`, `interaction`, `wake`, `nativeCommand` and `lostWork` are keyed by
   their place in the list, because order matters and `runs` loses members on a join. `input`,
-  `mainRun`, `runner` and `server` (by port) are keyed by their id. `seen`, `retirement` and
-  `lostDecided` are set members. The provider and the session id live only on the per-session
+  `mainRun`, `runner` and `server` (by port) are keyed by their id. `retirement` and `lostDecided`
+  are set members (D63 removed `seen`). The provider and the session id live only on the per-session
   row; no record repeats them.
   - One Effect Schema per record kind is the persisted shape (`run-ledger-records.ts`), and the
     Book's types derive from it. The store encodes every record with it and decodes every row
@@ -3504,7 +3505,8 @@ Behavioural statements the rebuilt decider must make impossible to violate:
   - LI10: a zero-turn result never ends or starts a Run.
   - LI11: each main event is decided at most once: the arm skips an event at or below the
     session's `event_sequence` (3.12).
-  - LI12: no code path writes ledger records except `commitLedger` (3.12).
+  - LI12: no code path writes ledger records except `commitLedger` (3.12), and a migration that
+    changes the stored shape (D63).
 - **Spec properties**, checked against both the pure decider and the real ledger on SQLite: every Run
   ends exactly once; every deadline 3.7 lists is data on its owner, and Starting,
   Running and label work have none; at most one active Run per
@@ -6747,6 +6749,32 @@ corrections added; LI4; and section 2's per-session row, with rows added for the
 records.
 
 <!-- src: DECIDED (all sections); bead conduit-test-4dgrf (diagnosis); store, decider and records at the conduit-test-pzg6w.3 build (run-ledger-store.ts, run-ledger-decider.ts, run-ledger-records.ts, migrations.ts 0103) -->
+
+### A.23 Once by sequence (2026-12-11): A
+
+Accepted by the user on 2026-12-11 (bead `conduit-test-hj31s`).
+
+Why: decide kept every unsolicited and main observation's key in `seen`, one stored record each,
+never pruned. The arm reloads all of a session's records per event, so a session with 300k
+`evidence.tasks_snapshot` keys blocked the event loop for seconds per event and startup for
+minutes. The set guarded nothing: the arm decides each stored event once (LI11), and each such
+observation comes from one stored event.
+
+- D63 (3.4, 3.12, D60): each unsolicited and main observation reaches decide once, so decide keeps
+  no record of the ones it has read and does not test them for a repeat. Answers and settlements
+  still dedupe by transmission or claim. The `seen` record kind is removed; migration
+  `0104_run_ledger_drop_seen` deletes its records and strips its changes from the log. LI12
+  names such a shape-change migration as the one writer besides `commitLedger`, since a rewrite
+  cannot go through an append.
+
+| Option | Verdict |
+|---|---|
+| **A. Drop `seen`** | **chosen**: LI11 already prevents the repeat it guarded |
+| B. Keep it in memory only | rejected: still copied per decision, and its dedupe silently stops after a reload |
+| C. Bound or prune it | rejected: a pruning rule to guard a repeat that cannot arrive |
+| D. Cache the loaded ledger | rejected: DECIDED removed the caches on purpose; the set still grows without bound |
+
+<!-- src: ONCE (all sections); bead conduit-test-hj31s (live store counts and CPU profile) -->
 
 ## Appendix B. Old-id mapping
 

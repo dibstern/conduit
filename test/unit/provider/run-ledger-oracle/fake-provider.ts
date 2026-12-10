@@ -272,8 +272,6 @@ export class FakeProvider {
 		readonly inputId: string;
 		readonly parent: string;
 	}[] = [];
-	/** Main's run events (D60), for a repeat by event id. */
-	private readonly mainEvents: Observation[] = [];
 	/** Main's starts and steers the driver has not read (D60): decide issues none of them. */
 	private readonly mainIssues: { issue: IssuedEffect; token: SendToken }[] = [];
 	/**
@@ -352,8 +350,6 @@ export class FakeProvider {
 	private readonly wakeLabels = new Set<string>();
 	/** 3.9 (CONTRACT.md 978-982): steers' own Runs that main's run.started started after their Run ended. */
 	private readonly hostStarted = new Set<string>();
-	/** Main event ids already read: a repeat is Accepted with no events (D60, CONTRACT.md 497-500). */
-	private readonly readMainEvents = new Set<string>();
 	private readonly executions: WakeExecution[] = [];
 	/** Sends the provider refused at delivery, with the refusal code (D34). */
 	private readonly refusedCommands = new Map<string, string>();
@@ -1872,8 +1868,6 @@ export class FakeProvider {
 		const observation = command.observation;
 		// D60: main's run events are this host's own acts, already applied when main wrote them.
 		if (observation.tag === "Main") {
-			if (this.readMainEvents.has(observation.eventId)) return;
-			this.readMainEvents.add(observation.eventId);
 			// J1: a host that bound main's steer before reading its run.requested names that Run now.
 			if (observation.kind === "run_requested") {
 				this.steerRuns.set(observation.inputId, observation.runId);
@@ -4102,10 +4096,7 @@ export class FakeProvider {
 		const direct = this.provider === "opencode";
 		const emit = (
 			event: Extract<Observation, { tag: "Main" }>,
-		): LedgerCommand => {
-			this.mainEvents.push(event);
-			return { verb: "observe", observation: event };
-		};
+		): LedgerCommand => ({ verb: "observe", observation: event });
 		const dispatch = (
 			runId: string,
 			effect: Extract<RunEffect, { kind: "start" | "steer" }>,
@@ -4572,13 +4563,10 @@ export class FakeProvider {
 						? { verb: "observe", observation: dispatched }
 						: alarm;
 				}
-				default: {
-					// D60: a repeated main event id is Accepted with no events.
-					const repeat = at(this.mainEvents, action.index);
-					// A repeat is drawn, never a fallback for a move main could not make.
-					if (!repeat || offset > 0) continue;
-					return { verb: "observe", observation: repeat };
-				}
+				default:
+					// Once a repeat of a main event; none arrives now (AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE).
+					// The slot stays so recorded traces keep their meaning.
+					continue;
 			}
 		return alarm;
 	}
@@ -5238,7 +5226,17 @@ export class FakeProvider {
 				break;
 			}
 			case 10:
-				command = at(this.delivered, action.index) ?? this.stop(now + 1_000);
+				// Main and unsolicited evidence arrive once, by their stored event
+				// (AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE), so only answers and settlements repeat.
+				command =
+					at(
+						this.delivered.filter(
+							(item) =>
+								item.verb === "settle" ||
+								(item.verb === "observe" && item.observation.tag === "Answer"),
+						),
+						action.index,
+					) ?? this.stop(now + 1_000);
 				break;
 			case 11:
 				command = {
@@ -5476,22 +5474,28 @@ export class FakeProvider {
 				command = this.main(action);
 				break;
 			case 26: {
+				// Reuse only an id this label has not had: a same-label repeat never arrives
+				// (AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE).
+				const unsolicited = this.delivered.flatMap((item) =>
+					item.verb === "observe" && item.observation.tag === "Unsolicited"
+						? [item.observation]
+						: [],
+				);
 				const previous = at(
-					this.delivered.filter(
-						(item) =>
-							item.verb === "observe" && item.observation.tag === "Unsolicited",
+					unsolicited.filter(
+						({ eventId }) =>
+							!unsolicited.some(
+								(other) =>
+									other.label === this.label && other.eventId === eventId,
+							),
 					),
 					action.index,
 				);
 				command =
-					previous?.verb === "observe" &&
-					previous.observation.tag === "Unsolicited"
+					previous !== undefined
 						? {
 								verb: "observe",
-								observation: {
-									...previous.observation,
-									label: this.label,
-								},
+								observation: { ...previous, label: this.label },
 							}
 						: {
 								verb: "observe",

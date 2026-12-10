@@ -235,6 +235,11 @@ describe("run ledger decided records", () => {
 			.filter((file) => file.endsWith(".ts"))
 			.filter((file) => writes.test(readFileSync(join("src", file), "utf8")))
 			.sort();
-		expect(writers).toEqual(["lib/persistence/effect/run-ledger-store.ts"]);
+		// A stored-shape change rewrites records in a migration (DECIDED "Changing the stored
+		// shape"; 0104 removed the `seen` kind).
+		expect(writers).toEqual([
+			"lib/persistence/effect/migrations.ts",
+			"lib/persistence/effect/run-ledger-store.ts",
+		]);
 	});
 });

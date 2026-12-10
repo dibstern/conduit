@@ -1753,8 +1753,7 @@ export const scenarios: readonly OracleScenario[] = [
 	},
 	{
 		id: "D60-2",
-		title:
-			"[D60] a direct run.requested is the transmission under the runId; a repeat folds nothing",
+		title: "[D60] a direct run.requested is the transmission under the runId",
 		provider: "opencode",
 		run(d) {
 			admit(d, "A");
@@ -1773,9 +1772,6 @@ export const scenarios: readonly OracleScenario[] = [
 					effect: { kind: "start", inputId: "A" },
 				},
 			]);
-			const repeat = main(d, requested, "requested-A");
-			expect(repeat.events).toEqual([]);
-			expect(repeat.effects).toEqual([]);
 			expect(transmissions(d, "A")).toHaveLength(1);
 		},
 	},

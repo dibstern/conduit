@@ -57,9 +57,10 @@ describe("Run state", () => {
 		);
 		expect(writes).toEqual(
 			new Map([
-				// Schema history: the session-delete cascade trigger, one backfill and the
-				// upgrade's mark on an older build's unstarted claims (0097).
-				["src/lib/persistence/effect/migrations.ts", 3],
+				// Schema history: the session-delete cascade trigger, one backfill, the
+				// upgrade's mark on an older build's unstarted claims (0097) and 0104's
+				// removal of the `seen` records and their log changes.
+				["src/lib/persistence/effect/migrations.ts", 5],
 				["src/lib/persistence/effect/projectors-effect.ts", 8],
 				["src/lib/persistence/effect/run-ledger-store.ts", 5],
 			]),

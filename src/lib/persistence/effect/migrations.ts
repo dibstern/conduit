@@ -2078,6 +2078,19 @@ export const effectMigrationEntries = {
 			yield* sql`DROP TABLE run_ledger_commands_legacy`;
 		}
 	}),
+	// AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE: the ledger keeps no `seen` record kind. A long session
+	// held hundreds of thousands, reloaded on every event. The log rows drop theirs in the same pass.
+	"0104_run_ledger_drop_seen": executeSqlStatements(`
+		DELETE FROM run_ledger_records WHERE kind = 'seen';
+		UPDATE run_ledger_entries
+		SET changes_json = (
+			SELECT json_group_array(json(value)) FROM json_each(changes_json)
+			WHERE json_extract(value, '$.kind') IS NOT 'seen'
+		)
+		WHERE EXISTS (
+			SELECT 1 FROM json_each(changes_json) WHERE json_extract(value, '$.kind') = 'seen'
+		);
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

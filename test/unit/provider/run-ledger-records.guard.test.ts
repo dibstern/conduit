@@ -34,7 +34,6 @@ describe("run ledger stored shape", () => {
 			  "retirement": "4750f8843494dc78ab34e333f7a9f52e005d514a94652d7ea6deb5c032a98c6e",
 			  "run": "548573d59dc70a9d1cfc68cbe6f41ce7488d61b7fb626349872d9477b4b2ebd2",
 			  "runner": "bf59c9723ae3ef75265f41246fa8d7a7dc91793cefcaa34556f7594a54d6b043",
-			  "seen": "4750f8843494dc78ab34e333f7a9f52e005d514a94652d7ea6deb5c032a98c6e",
 			  "send": "e654dbfbbb987e4bfd3daee867ea3a6af86f7b77445525a7e49482e10a452602",
 			  "server": "b78ef899ad9f37a567b61eedc8bf5415b7f78a44352d8bb58dc59af2c05fa826",
 			  "session": "5557e88a5363dc6a9d504764334a13c68c011d038d974f6994de363f4864e2c3",
