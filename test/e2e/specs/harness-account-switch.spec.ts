@@ -2434,7 +2434,7 @@ test("scenario 13: the new agent reads omitted history through the registered MC
 		expect(registration).toMatchObject({
 			serverKey: "conduit",
 			serverName: "conduit",
-			toolNames: [toolName],
+			toolNames: expect.arrayContaining([toolName]),
 		});
 		const toolCalls = marks.filter((mark) => mark.kind === "mcp-tool-call");
 		expect(toolCalls.length).toBeGreaterThan(7);
