@@ -150,6 +150,8 @@ export type ProcessMark =
 			serverKey: string;
 			serverName: string;
 			toolNames: string[];
+			allowedTools?: string[];
+			systemPrompt?: string;
 	  }
 	| {
 			kind: "mcp-tool-call";
@@ -1522,6 +1524,40 @@ function query(params: {
 							result,
 						});
 					}
+				} finally {
+					await client.close();
+				}
+			}
+			// What the agent is offered of conduit's tools: the MCP server's list, the
+			// allow-list and the system prompt.
+			if (request === "conduit-tools-offered") {
+				const [{ Client }, { InMemoryTransport }] = await Promise.all([
+					import("@modelcontextprotocol/sdk/client/index.js"),
+					import("@modelcontextprotocol/sdk/inMemory.js"),
+				]);
+				const server = params.options?.mcpServers?.["conduit"];
+				if (server?.type !== "sdk")
+					throw new Error("The conduit MCP server was not registered");
+				const client = new Client({
+					name: "fake-claude-sdk",
+					version: "1.0.0",
+				});
+				const [clientTransport, serverTransport] =
+					InMemoryTransport.createLinkedPair();
+				await server.instance.connect(serverTransport);
+				try {
+					await client.connect(clientTransport);
+					const { tools } = await client.listTools();
+					const systemPrompt = params.options?.systemPrompt;
+					mark({
+						kind: "mcp-tools",
+						prompt,
+						serverKey: "conduit",
+						serverName: server.name,
+						toolNames: tools.map(({ name }) => `mcp__conduit__${name}`),
+						allowedTools: [...(params.options?.allowedTools ?? [])],
+						...(typeof systemPrompt === "string" ? { systemPrompt } : {}),
+					});
 				} finally {
 					await client.close();
 				}

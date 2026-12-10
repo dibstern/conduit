@@ -214,13 +214,18 @@ const browserTabRefs = (output: unknown): Option.Option<ToolRefs> =>
 
 const browserTool = (
 	name: BrowserToolCallName,
-	tool: { readonly done: string; readonly lost: string },
+	tool: {
+		readonly done: string;
+		readonly lost: string;
+		readonly prompt?: ConduitTool["prompt"];
+	},
 ): ConduitTool => ({
 	name,
 	...BROWSER_TOOLS[name],
 	setting: { name: "browserTools", off: BROWSER_TOOLS_OFF },
 	stopped: `The Run was stopped, so ${tool.done}.`,
 	lost: tool.lost,
+	...(tool.prompt && { prompt: tool.prompt }),
 	answer: ({ browserTools }, sessionId, call) =>
 		browserTools?.call(sessionId, {
 			toolName: name,
@@ -273,6 +278,8 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 	browserTool("browser_open", {
 		done: "no tab was opened",
 		lost: "Conduit lost its connection while opening the tab. Call browser_list to see whether it opened before opening another.",
+		prompt: (name) =>
+			`To see a web page or one of this session's dev servers, open it in a browser tab with ${name("browser_open")}, read it with ${name("browser_snapshot")} and use it with ${name("browser_act")}.`,
 	}),
 	browserTool("browser_status", {
 		done: "the tab was not read",
