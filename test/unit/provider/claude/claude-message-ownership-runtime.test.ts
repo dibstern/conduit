@@ -7,7 +7,7 @@
 // status, or under a failed issuer; a feed stops on one bad poll or keeps
 // polling after it stops; ownership end leaves pollers, runs or idle status
 // behind, or hangs on a slow final read.
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Semaphore } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import {
 	claudeTaskNotificationMetadata,
@@ -1220,6 +1220,22 @@ describe("endClaudeMessageOwnershipEffect", () => {
 				),
 			),
 		).resolves.toBeUndefined();
+		expect(ctx.subagentRunsClosed).toBe(true);
+		expect(ctx.subagentPollers?.size).toBe(0);
+		expect(events.filter((event) => event.runId === "run-1")).toHaveLength(1);
+	});
+
+	it("gives up on ownership admission after the shared budget, closing every run", async () => {
+		const { ctx, events } = session({
+			subagentPollers: new Map([["task-1", poller()]]),
+			subagentRunIds: new Map([["child", "run-1"]]),
+			messageOwnershipPermit: Semaphore.makeUnsafe(0),
+		});
+		const inputs = owning(ctx, () => []);
+		await expect(
+			run(endClaudeMessageOwnershipEffect({ subagentPollTimeoutMs: 5 }, ctx)),
+		).resolves.toBeUndefined();
+		expect(inputs).toEqual([]);
 		expect(ctx.subagentRunsClosed).toBe(true);
 		expect(ctx.subagentPollers?.size).toBe(0);
 		expect(events.filter((event) => event.runId === "run-1")).toHaveLength(1);
