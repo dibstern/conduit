@@ -2,6 +2,7 @@
 // Page Browser, driven over the RPC socket. What this must catch:
 // - a tab opened on a session's Server never loads, or a client on another
 //   project never sees it in the tab list;
+// - a tab reaches a loopback port none of its session's Servers hold;
 // - the fifth tab in a session, or one past the daemon's cap, is let through,
 //   or refused without saying why;
 // - two Driver switches carrying the same epoch both land;
@@ -15,6 +16,9 @@
 // - killing Chromium leaves tabs listed as healthy, or stops new tabs opening;
 // - an unwatched tab outlives the idle time, or a used one doesn't.
 // Writes test-results/6zn97-5-browser-tabs/report.json.
+
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -23,9 +27,9 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { Effect, Option, Schema, Stream } from "effect";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -44,6 +48,7 @@ import {
 	addWithoutOpening,
 	openRegisteredProject,
 } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
+import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import {
 	installPageBrowser,
@@ -59,30 +64,43 @@ const report: Record<string, unknown> = {
 	caps: { perSession: BROWSER_TABS_PER_SESSION_MAX, daemon: BROWSER_TABS_MAX },
 };
 let executable = "";
-let server: Server;
-let serverPort = 0;
+/** A page with a popup link, and the popup; GET /hits counts the rest. */
+const SERVER = `let hits = 0;
+require("node:http").createServer((req, res) => {
+	if (req.url === "/hits") return res.end(String(hits));
+	hits++;
+	res.setHeader("content-type", "text/html");
+	res.end(req.url === "/popup"
+		? "<title>Popup</title>popup"
+		: \`<title>\${process.env.TITLE}</title><a id="pop" href="/popup" target="_blank">pop</a>\`);
+}).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`;
+const children: ReturnType<typeof spawn>[] = [];
+
+/** A node server on 127.0.0.1, inside `sessionId` when given; resolves to its port once it listens. */
+const startServer = async (title: string, sessionId: string | undefined) => {
+	const env: NodeJS.ProcessEnv = { ...process.env, TITLE: title };
+	delete env["CONDUIT_SESSION_ID"];
+	if (sessionId !== undefined) env["CONDUIT_SESSION_ID"] = sessionId;
+	const child = spawn(process.execPath, ["-e", SERVER], {
+		env,
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	children.push(child);
+	const [line] = (await once(
+		createInterface({ input: child.stdout ?? process.stdin }),
+		"line",
+	)) as [string];
+	return Number(line);
+};
 
 // test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 beforeAll(async () => {
 	executable = await installPageBrowser();
-	// One of a session's Servers: a page with a popup link, and the popup.
-	server = createServer((request, response) => {
-		response.setHeader("content-type", "text/html");
-		response.end(
-			request.url === "/popup"
-				? "<title>Popup</title>popup"
-				: '<title>Tabs fixture</title><a id="pop" href="/popup" target="_blank">pop</a>',
-		);
-	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	serverPort =
-		typeof address === "object" && address !== null ? address.port : 0;
 }, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
-afterAll(async () => {
-	server.closeAllConnections();
-	await new Promise((resolve) => server.close(resolve));
+afterAll(() => {
+	for (const child of children.splice(0))
+		if (child.exitCode === null) child.kill("SIGKILL");
 	mkdirSync(REPORTS, { recursive: true });
 	writeFileSync(
 		join(REPORTS, "report.json"),
@@ -134,8 +152,13 @@ const LaunchRecord = Schema.fromJsonString(
 describe("Browser Tabs", () => {
 	// test-waits-allow timeout-override: one walk opens 23 real tabs across six sessions and runs a turn.
 	it("opens, lists, caps, switches, adopts popups and closes tabs with their sessions", async () => {
+		process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"] = "1000";
+		process.env["CONDUIT_PORT_WATCH_HOLD_MS"] = "0";
 		const project = await createDaemonProject("chat-simple", {
 			pageBrowserPath: executable,
+		}).finally(() => {
+			delete process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"];
+			delete process.env["CONDUIT_PORT_WATCH_HOLD_MS"];
 		});
 		const otherRoot = mkdtempSync(join(tmpdir(), "browser-tabs-other-"));
 		try {
@@ -163,6 +186,21 @@ describe("Browser Tabs", () => {
 			const contextCount = (page: Page) =>
 				page.context().browser()?.contexts().length;
 
+			// One of the session's Servers, once the port watcher lists it.
+			const serverPort = await startServer("Tabs fixture", first);
+			await run(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const activity = yield* SessionActivityTag;
+						const changes = yield* activity.subscribe;
+						const listed = () =>
+							activity.background.ports().get(serverPort) === first;
+						if (!listed())
+							yield* Stream.runDrain(changes.pipe(Stream.takeUntil(listed)));
+					}),
+				),
+			);
+
 			// You open a tab on the session's Server; another project's client sees it load.
 			const served = await openTab(user, first, {
 				_tag: "server",
@@ -183,6 +221,25 @@ describe("Browser Tabs", () => {
 				visitId: null,
 				crashed: false,
 			});
+
+			// A tab on a loopback port no session's Server holds never reaches it.
+			const unownedPort = await startServer("Unowned", undefined);
+			const refusedTab = await openTab(user, first, {
+				_tag: "server",
+				port: unownedPort,
+			});
+			const refusedEntry = (
+				await listWhere(other, (tabs) =>
+					tabs.some((tab) => tab.tabId === refusedTab && !tab.loading),
+				)
+			).find((tab) => tab.tabId === refusedTab);
+			const unownedHits = await fetch(
+				`http://127.0.0.1:${unownedPort}/hits`,
+			).then((response) => response.text());
+			report["unownedPort"] = { entry: refusedEntry, hits: unownedHits };
+			expect(refusedEntry?.title).not.toBe("Unowned");
+			expect(unownedHits).toBe("0");
+			await user.rpcCall((rpc) => rpc.CloseBrowserTab({ tabId: refusedTab }));
 
 			// The agent's open starts a Page Visit, which the list entry carries.
 			const agentEntry = await run(

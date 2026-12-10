@@ -416,9 +416,9 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   `BROWSER_TABS_PER_SESSION_MAX` per session, `BROWSER_TABS_MAX` in the daemon,
   popups included. A Driver switch names the epoch it saw, and only one switch
   per epoch lands. Tabs unused for `BROWSER_TAB_IDLE_CLOSE_MS` close. When the
-  browser dies the tabs stay listed as `crashed` until closed. The lease's
-  network policy is a permissive loopback placeholder (`sessionNetworkPolicy`)
-  until the session network policy lands. `SubscribeBrowserTabs` streams the
+  browser dies the tabs stay listed as `crashed` until closed. The lease comes
+  from `leaseSessionBrowserContext`, so tabs follow the session network policy.
+  `SubscribeBrowserTabs` streams the
   list to every connection.
 - **Session network policy** (`Services/session-network-policy.ts`).
   `leaseSessionBrowserContext(sessionId)` leases a Browser Tab context that

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
 	Array as Arr,
 	Clock,
+	Context,
 	Effect,
 	Exit,
 	FiberSet,
@@ -34,32 +35,12 @@ import {
 	BrowserTabs,
 	BrowserTabUnavailable,
 } from "../Services/browser-tabs.js";
+import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
 import { PageBrowser } from "../Services/page-browser.js";
-import type { ProxyPolicy } from "../Services/public-proxy.js";
+import { SessionActivityTag } from "../Services/session-activity.js";
 import { SessionDirectory } from "../Services/session-directory.js";
-
-// Where loopback names reach on this machine.
-const LOOPBACK = new Map([
-	["localhost", "127.0.0.1"],
-	["127.0.0.1", "127.0.0.1"],
-	["::1", "::1"],
-	["[::1]", "::1"],
-]);
-
-/**
- * Where a session's tabs may connect. A stand-in until the session network
- * policy lands: loopback on any port reaches this machine, the rest follows
- * the public rules.
- */
-const sessionNetworkPolicy =
-	(_sessionId: string): ProxyPolicy<never> =>
-	({ host }) => {
-		const address = LOOPBACK.get(host);
-		return Effect.succeed(
-			address === undefined ? { _tag: "Public" } : { _tag: "Connect", address },
-		);
-	};
+import { leaseSessionBrowserContext } from "../Services/session-network-policy.js";
 
 /** One Session Browser Context. A crash leaves it listed under its tabs but no longer reused. */
 interface SessionContext {
@@ -90,7 +71,10 @@ interface Registry {
 	readonly list: SubscriptionRef.SubscriptionRef<readonly BrowserTabEntry[]>;
 	// Runs Playwright's event callbacks until the layer closes.
 	readonly run: (effect: Effect.Effect<void>) => unknown;
-	readonly browser: PageBrowser["Service"];
+	// What leasing a context under the session network policy reads.
+	readonly leasing: Context.Context<
+		PageBrowser | SessionActivityTag | DaemonConfigRefTag
+	>;
 	readonly owners: OwnerScopes["Service"];
 }
 
@@ -282,7 +266,9 @@ const openContext = (r: Registry, sessionId: string) =>
 			Effect.flatMap(Effect.scope, (parent) => Scope.fork(parent)),
 		);
 		const home = yield* Effect.gen(function* () {
-			const lease = yield* r.browser.lease(sessionNetworkPolicy(sessionId));
+			const lease = yield* leaseSessionBrowserContext(sessionId).pipe(
+				Effect.provideContext(r.leasing),
+			);
 			const home: SessionContext = {
 				sessionId,
 				scope,
@@ -472,7 +458,12 @@ export const makeBrowserTabsLive = (
 				lock: yield* Semaphore.make(1),
 				list: yield* SubscriptionRef.make<readonly BrowserTabEntry[]>([]),
 				run: yield* FiberSet.makeRuntime<never>(),
-				browser: yield* PageBrowser,
+				// Only these: the layer's whole context would carry its Scope, and
+				// leases would outlive their session.
+				leasing: Context.make(PageBrowser, yield* PageBrowser).pipe(
+					Context.add(SessionActivityTag, yield* SessionActivityTag),
+					Context.add(DaemonConfigRefTag, yield* DaemonConfigRefTag),
+				),
 				owners: yield* OwnerScopes,
 			};
 			yield* Effect.forkScoped(
