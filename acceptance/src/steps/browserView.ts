@@ -1,23 +1,28 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
+import { Schema } from "effect";
+import { BrowserStreamUp } from "../../../src/lib/contracts/browser.js";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl, setSessionRowStatus } from "./shared.js";
 
 const CHECKOUT = "tab-checkout";
 // The harbor checkout from the V1 mockup, as the tab's screencast sends it.
-const FRAME = {
-	_tag: "frame",
-	data: readFileSync(
-		new URL(
-			"../../../test/fixtures/browser/checkout-frame.jpg",
-			import.meta.url,
-		),
-	).toString("base64"),
-	width: 726,
-	height: 784,
-} as const;
+const frame = (file: string, width: number, height: number) =>
+	({
+		_tag: "frame",
+		data: readFileSync(
+			new URL(`../../../test/fixtures/browser/${file}`, import.meta.url),
+		).toString("base64"),
+		width,
+		height,
+	}) as const;
+const FRAME = frame("checkout-frame.jpg", 726, 784);
 // On the Apply button, where the agent's pointer rests in V1.
 const POINTER = { _tag: "agentPointer", x: 352, y: 341 } as const;
+// The same checkout at the phone's full-view size, from the V9 mockup.
+const PHONE_FRAME = frame("checkout-phone-frame.jpg", 393, 754);
+// Beside the coupon field, where the agent's pointer rests in V8.
+const PHONE_POINTER = { _tag: "agentPointer", x: 124, y: 498 } as const;
 
 /** The tab list the mock last served, so an echo replaces one field of it. */
 const listedTabs = new WeakMap<Page, readonly Record<string, unknown>[]>();
@@ -48,6 +53,38 @@ const sent = (page: Page, tag: string) =>
 		)
 		.map((request) => request.payload);
 
+/** What the view has sent up the checkout tab's stream, oldest first. */
+const sentUp = (page: Page) =>
+	requireRpcControl(page)
+		.browserUp.filter(({ tabId }) => tabId === CHECKOUT)
+		.map(({ message }) => Schema.decodeUnknownSync(BrowserStreamUp)(message));
+
+/** A finger on the page, through CDP touch events the page also sees as pointer events. */
+async function touchPage(page: Page, x: number, y: number, rise = 0) {
+	const frameBox = await page.getByTestId("browser-frame").boundingBox();
+	if (!frameBox) throw new Error("The page's frame is not showing");
+	const scale = frameBox.width / PHONE_FRAME.width;
+	const at = { x: frameBox.x + x * scale, y: frameBox.y + y * scale };
+	const cdp = await page.context().newCDPSession(page);
+	try {
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchStart",
+			touchPoints: [at],
+		});
+		for (let step = 1; step <= 12 && rise > 0; step++)
+			await cdp.send("Input.dispatchTouchEvent", {
+				type: "touchMove",
+				touchPoints: [{ x: at.x, y: at.y - (rise * step) / 12 }],
+			});
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchEnd",
+			touchPoints: [],
+		});
+	} finally {
+		await cdp.detach();
+	}
+}
+
 const toggle = (page: Page) => page.getByTestId("browser-driver-toggle");
 
 async function openMenu(page: Page, testId: string, label: string) {
@@ -61,7 +98,7 @@ export const browserViewHandlers: StepHandler[] = [
 	{
 		name: "seed the session's checkout Browser Tab",
 		match:
-			/^the session's (agent|user) drives its checkout Browser Tab at epoch (\d+)( beside an API docs tab)?$/,
+			/^the session's (agent|user) drives its (phone )?checkout Browser Tab at epoch (\d+)( beside an API docs tab)?$/,
 		run: async ({ world, match }) => {
 			const sessionId = currentSessionId(world.page);
 			expect(sessionId, "A Browser Tab needs an open session").toBeTruthy();
@@ -80,9 +117,9 @@ export const browserViewHandlers: StepHandler[] = [
 					url: "http://localhost:5173/checkout",
 					title: "Checkout · harbor",
 					driver: match[1],
-					driverEpoch: Number(match[2]),
+					driverEpoch: Number(match[3]),
 				},
-				...(match[3]
+				...(match[4]
 					? [
 							{
 								...tab,
@@ -96,9 +133,10 @@ export const browserViewHandlers: StepHandler[] = [
 						]
 					: []),
 			]);
+			const phone = match[2] !== undefined;
 			const rpc = requireRpcControl(world.page);
-			rpc.sendBrowserStream(CHECKOUT, FRAME);
-			rpc.sendBrowserStream(CHECKOUT, POINTER);
+			rpc.sendBrowserStream(CHECKOUT, phone ? PHONE_FRAME : FRAME);
+			rpc.sendBrowserStream(CHECKOUT, phone ? PHONE_POINTER : POINTER);
 			rpc.sendBrowserStream(CHECKOUT, {
 				_tag: "navigation",
 				url: "http://localhost:5173/checkout",
@@ -107,7 +145,223 @@ export const browserViewHandlers: StepHandler[] = [
 				canGoBack: true,
 				canGoForward: false,
 			});
-			await expect(world.page.getByTestId("views-rail-browser")).toBeVisible();
+			// The phone has no rail; its views sheet shows Browser once the tab lands.
+			if (!phone)
+				await expect(
+					world.page.getByTestId("views-rail-browser"),
+				).toBeVisible();
+		},
+	},
+	{
+		name: "choose the Browser view card",
+		match: /^I choose the Browser view card$/,
+		run: async ({ world }) => {
+			await world.page.getByTestId("overflow-view-browser").click();
+			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
+				"complete",
+				true,
+			);
+			// The view grows in; measure and tap only once it has come to rest.
+			await expect
+				.poll(
+					async () =>
+						(await world.page.getByTestId("browser-frame").boundingBox())
+							?.width,
+				)
+				.toBe(world.page.viewportSize()?.width);
+			// The tap leaves the pointer over the page; park it on the title.
+			await world.page.mouse.move(8, 8);
+		},
+	},
+	{
+		name: "assert the phone Browser header",
+		match:
+			/^the phone header reads Browser, then the 44px Driver toggle, then the tab count (\d+), then close$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const count = page.getByTestId("browser-tab-count");
+			await expect(count).toHaveText(match[1] ?? "");
+			const boxes = [];
+			for (const part of [
+				page.getByRole("heading", { name: "Browser", exact: true }),
+				toggle(page),
+				count,
+				page.getByTestId("browser-close"),
+			]) {
+				const box = await part.boundingBox();
+				if (!box) throw new Error("A header part is not showing");
+				boxes.push(box);
+			}
+			expect(boxes[1]?.height).toBe(44);
+			const width = page.viewportSize()?.width ?? 0;
+			for (const [i, box] of boxes.entries()) {
+				expect(
+					box.x + box.width,
+					"Each part fits on the phone",
+				).toBeLessThanOrEqual(width);
+				const next = boxes[i + 1];
+				if (next)
+					expect(
+						box.x + box.width,
+						"The parts run left to right",
+					).toBeLessThanOrEqual(next.x);
+			}
+		},
+	},
+	{
+		name: "assert the tab count",
+		match: /^the tab count reads (\d+)$/,
+		run: async ({ world, match }) => {
+			// The strip it stands in for has no room.
+			await expect(
+				world.page.getByRole("tablist", { name: "Browser tabs" }),
+			).toBeHidden();
+			await expect(world.page.getByTestId("browser-tab-count")).toHaveText(
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "choose a tab from the tab count",
+		match: /^I choose the tab (.+) from the tab count$/,
+		run: async ({ world, match }) => {
+			await openMenu(world.page, "browser-tab-count", "Browser tabs");
+			await world.page
+				.getByRole("menuitemradio", { name: match[1] ?? "", exact: true })
+				.click();
+		},
+	},
+	{
+		name: "close the phone Browser",
+		match: /^I close the phone Browser$/,
+		run: async ({ world }) => {
+			await world.page.getByTestId("browser-close").click();
+		},
+	},
+	{
+		name: "assert chat is back with Browser still offered",
+		match: /^the chat shows again and the Browser view card is still offered$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator("#right-pane")).toHaveCount(0);
+			await expect(world.page.locator("#input")).toBeFocused();
+			await world.page.getByTestId("session-bar-island-overflow").click();
+			await expect(
+				world.page.getByTestId("overflow-view-browser"),
+			).toBeVisible();
+			await expect(
+				requireRpcControl(world.page)
+					.getRequests()
+					.filter((request) => request.tag === "CloseBrowserTab"),
+			).toEqual([]);
+		},
+	},
+	{
+		name: "tap the page",
+		match: /^I tap the page at (\d+), (\d+)$/,
+		run: async ({ world, match }) => {
+			await touchPage(world.page, Number(match[1]), Number(match[2]));
+		},
+	},
+	{
+		name: "pan the page",
+		match: /^I pan the page up by (\d+) pixels$/,
+		run: async ({ world, match }) => {
+			await touchPage(world.page, 196, 300, Number(match[1]));
+		},
+	},
+	{
+		name: "assert the input sent to the page",
+		match:
+			/^the page has received one click at (\d+), (\d+), then wheel scrolling down by (\d+) pixels$/,
+		run: async ({ world, match }) => {
+			// Consecutive wheel messages add up to one scroll.
+			const summary = () =>
+				sentUp(world.page).reduce<string[]>((lines, message) => {
+					if (message._tag === "pointer")
+						return [
+							...lines,
+							`${message.kind} ${message.button} ${Math.round(message.x)}, ${Math.round(message.y)}`,
+						];
+					if (message._tag !== "wheel") return lines;
+					const last = lines.at(-1)?.match(/^wheel (-?\d+), (-?\d+)$/);
+					const [x, y] = last ? [Number(last[1]), Number(last[2])] : [0, 0];
+					const wheel = `wheel ${Math.round(x + message.deltaX)}, ${Math.round(y + message.deltaY)}`;
+					return last ? [...lines.slice(0, -1), wheel] : [...lines, wheel];
+				}, []);
+			const at = `${match[1]}, ${match[2]}`;
+			await expect
+				.poll(summary)
+				.toEqual([
+					`move none ${at}`,
+					`down left ${at}`,
+					`up left ${at}`,
+					`wheel 0, ${match[3]}`,
+				]);
+		},
+	},
+	{
+		name: "report the page's field focus on the stream",
+		match: /^the tab's stream reports the page's field (focused|blurred)$/,
+		run: async ({ world, match }) => {
+			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
+				_tag: "editableFocus",
+				focused: match[1] === "focused",
+			});
+		},
+	},
+	{
+		name: "assert the keyboard input's focus",
+		match: /^the keyboard input (has|does not have) focus$/,
+		run: async ({ world, match }) => {
+			const input = world.page.getByTestId("browser-keyboard");
+			if (match[1] === "has") await expect(input).toBeFocused();
+			else await expect(input).not.toBeFocused();
+		},
+	},
+	{
+		name: "assert the page area above the keyboard",
+		match:
+			/^the page area ends at the top of the keyboard, with the field at (\d+) above it$/,
+		run: async ({ world, match }) => {
+			const fieldY = Number(match[1]);
+			const read = () =>
+				world.page.evaluate((y) => {
+					const ring = document.querySelector('[data-testid="browser-ring"]');
+					const frame = document.querySelector('[data-testid="browser-frame"]');
+					const surface = document.querySelector(
+						'[data-testid="browser-surface"]',
+					);
+					const viewport = window.visualViewport;
+					if (!ring || !frame || !surface || !viewport) return undefined;
+					const keyboardTop = viewport.offsetTop + viewport.height;
+					const box = frame.getBoundingClientRect();
+					const field =
+						box.top +
+						(y * box.height) / (frame as HTMLImageElement).naturalHeight;
+					return {
+						pageAreaEndsAtKeyboard:
+							Math.abs(ring.getBoundingClientRect().bottom - keyboardTop) <= 1,
+						fieldAboveKeyboard: field < keyboardTop,
+						fieldBelowTop: field > surface.getBoundingClientRect().top,
+					};
+				}, fieldY);
+			await expect.poll(read).toEqual({
+				pageAreaEndsAtKeyboard: true,
+				fieldAboveKeyboard: true,
+				fieldBelowTop: true,
+			});
+		},
+	},
+	{
+		name: "assert the reported viewer sizes",
+		match: /^the view has only ever reported the size (\d+) × (\d+)$/,
+		run: async ({ world, match }) => {
+			const sizes = sentUp(world.page).flatMap((message) =>
+				message._tag === "viewerSize"
+					? [`${message.width} × ${message.height}`]
+					: [],
+			);
+			expect(new Set(sizes)).toEqual(new Set([`${match[1]} × ${match[2]}`]));
 		},
 	},
 	{

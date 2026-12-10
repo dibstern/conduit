@@ -110,12 +110,11 @@ export const sessionViews: readonly SessionView[] = [
 		label: "Browser",
 		icon: "compass",
 		shortcut: 6,
-		// The phone's Browser is the mini-player, not a pane.
-		hidden: () =>
-			sessionViewState.compact ||
-			sessionBrowserTabs(sessionState.currentId).length === 0,
+		hidden: () => sessionBrowserTabs(sessionState.currentId).length === 0,
 		loadPane: () => import("../browser/BrowserView.svelte"),
-		isOn: () => sessionViewState.rightPaneView === "browser",
+		isOn: () =>
+			sessionViewState.rightPaneView === "browser" &&
+			(!sessionViewState.compact || !terminalState.panelOpen),
 		select: () => selectPane("browser"),
 	},
 ];

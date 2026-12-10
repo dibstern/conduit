@@ -25,6 +25,8 @@
 	const label = $derived(sessionViews.find((entry) => entry.id === view)?.label ?? "Files");
 	const expandLabel = $derived(forcedExpanded ? `Not enough room to show chat beside ${label}` : `${expanded ? "Restore" : "Expand"} ${label} pane`);
 	const preview = $derived(view === "files" && sessionViewState.filePreview !== null);
+	// The phone's Browser is full screen over the session bar, with its own header (V8).
+	const phoneBrowser = $derived(sessionViewState.compact && view === "browser");
 
 	$effect(() => {
 		if (view !== "closed" && !opened.has(view)) opened = new Set([...opened, view]);
@@ -113,27 +115,29 @@
 				<span aria-hidden="true" class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 {drag ? 'bg-accent' : 'bg-border group-hover:bg-accent/50 group-focus-visible:bg-accent'}"></span>
 			</Button>
 		{/if}
-		<div id="right-pane" data-testid="side-pane-files" aria-label={`${label} pane`} class="flex min-h-0 min-w-0 flex-col bg-bg-surface" class:fixed={sessionViewState.compact} class:inset-0={sessionViewState.compact} class:z-50={sessionViewState.compact} class:relative={!sessionViewState.compact} style:flex={expanded ? "1 1 0%" : "0 0 auto"} style:width={sessionViewState.compact || expanded ? undefined : `${width}px`} style:padding-top={sessionViewState.compact ? "max(env(safe-area-inset-top, 0px), var(--phone-chrome-clearance, 0px))" : undefined} style:padding-bottom={sessionViewState.compact ? "env(safe-area-inset-bottom, 0px)" : undefined}>
-			<div class="flex min-h-[44px] md:min-h-9 shrink-0 items-center gap-1 border-b border-border-subtle px-2">
-				<div id="files-pane-title" class="shrink-0">
-					{#if view === "servers" || view === "browser"}
-						<h2 class="m-0 px-1 text-sm font-medium text-text">{label}</h2>
-					{:else}
-						<Tabs value={view} options={[{ value: "files", label: "Files" }, { value: "diff", label: "Diff" }]} label="Right pane" variant="pill" onValueChange={setRightPaneView} />
+		<div id="right-pane" data-testid="side-pane-files" aria-label={`${label} pane`} class="flex min-h-0 min-w-0 flex-col bg-bg-surface" class:fixed={sessionViewState.compact} class:inset-0={sessionViewState.compact} class:z-50={sessionViewState.compact} class:relative={!sessionViewState.compact} style:z-index={phoneBrowser ? "var(--z-sheet)" : undefined} style:flex={expanded ? "1 1 0%" : "0 0 auto"} style:width={sessionViewState.compact || expanded ? undefined : `${width}px`} style:padding-top={phoneBrowser ? "env(safe-area-inset-top, 0px)" : sessionViewState.compact ? "max(env(safe-area-inset-top, 0px), var(--phone-chrome-clearance, 0px))" : undefined} style:padding-bottom={sessionViewState.compact ? "env(safe-area-inset-bottom, 0px)" : undefined}>
+			{#if !phoneBrowser}
+				<div class="@container flex min-h-[44px] md:min-h-9 shrink-0 items-center gap-1 border-b border-border-subtle px-2">
+					<div id="files-pane-title" class="shrink-0">
+						{#if view === "servers" || view === "browser"}
+							<h2 class="m-0 px-1 text-sm font-medium text-text">{label}</h2>
+						{:else}
+							<Tabs value={view} options={[{ value: "files", label: "Files" }, { value: "diff", label: "Diff" }]} label="Right pane" variant="pill" onValueChange={setRightPaneView} />
+						{/if}
+					</div>
+					{#if view === "browser"}
+						<BrowserTabStrip />
 					{/if}
+					{#if preview}
+						<span class="min-w-0 truncate rounded-full border border-border-subtle bg-bg-alt px-2 py-0.5 font-mono text-xs text-text-muted" dir="rtl" title={sessionViewState.filePreview?.path}>{sessionViewState.filePreview?.path}</span>
+					{/if}
+					<span class="flex-1"></span>
+					{#if !sessionViewState.compact}
+						<Button id="files-pane-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="h-6 w-6 shrink-0 rounded-md" iconOnly icon={expanded ? "minimize" : "maximize"} iconSize={14} ariaLabel={expandLabel} title={expandLabel} aria-pressed={expanded} disabled={forcedExpanded} onclick={toggleExpanded} />
+					{/if}
+					<Button data-testid="right-pane-close" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="h-6 w-6 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 shrink-0 rounded-md" iconOnly icon="x" iconSize={14} ariaLabel={`Close ${label} pane`} title={`Close ${label} pane`} onclick={closePane} />
 				</div>
-				{#if view === "browser"}
-					<BrowserTabStrip />
-				{/if}
-				{#if preview}
-					<span class="min-w-0 truncate rounded-full border border-border-subtle bg-bg-alt px-2 py-0.5 font-mono text-xs text-text-muted" dir="rtl" title={sessionViewState.filePreview?.path}>{sessionViewState.filePreview?.path}</span>
-				{/if}
-				<span class="flex-1"></span>
-				{#if !sessionViewState.compact}
-					<Button id="files-pane-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="h-6 w-6 shrink-0 rounded-md" iconOnly icon={expanded ? "minimize" : "maximize"} iconSize={14} ariaLabel={expandLabel} title={expandLabel} aria-pressed={expanded} disabled={forcedExpanded} onclick={toggleExpanded} />
-				{/if}
-				<Button data-testid="right-pane-close" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="h-6 w-6 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 shrink-0 rounded-md" iconOnly icon="x" iconSize={14} ariaLabel={`Close ${label} pane`} title={`Close ${label} pane`} onclick={closePane} />
-			</div>
+			{/if}
 			{#each paneViews as entry (entry.id)}
 				{#if opened.has(entry.id) && entry.loadPane}
 					<div id={`right-pane-panel-${entry.id}`} role="tabpanel" aria-label={entry.label} class="relative flex flex-1 min-h-0 min-w-0" class:hidden={view !== entry.id} inert={view !== entry.id}>

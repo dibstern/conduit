@@ -318,11 +318,11 @@
 	const viewBadgeCount = $derived(
 		sessionViews.reduce((total, view) => total + (view.hidden?.() || view.id === "servers" ? 0 : (view.badge?.() ?? 0)), 0),
 	);
-	// Live servers are what a phone most often switches to after chat, so Servers comes second.
+	// A phone most often leaves chat for the agent's browser or its live servers, so those lead the sheet.
 	const viewCardOrder = $derived.by(() => {
-		const visible = sessionViews.filter((view) => !view.hidden?.());
-		const lead = (view: (typeof visible)[number]) => view.id === "chat" || view.id === "servers";
-		return [...visible.filter(lead), ...visible.filter((view) => !lead(view))];
+		const lead = ["chat", "browser", "servers"];
+		const rank = (view: (typeof sessionViews)[number]) => (lead.includes(view.id) ? lead.indexOf(view.id) : lead.length);
+		return sessionViews.filter((view) => !view.hidden?.()).sort((a, b) => rank(a) - rank(b));
 	});
 	// The island is phone-only, so its commands and the keyboard share one list.
 	const commands = $derived(session

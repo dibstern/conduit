@@ -1,10 +1,12 @@
-<!-- One Browser Tab as a full viewer: its URL row, the Driver toggle and the live page (V1, V3, V5). -->
+<!-- One Browser Tab as a full viewer: its URL row, the Driver toggle and the live page (V1, V3, V5).
+     A phone gets its own header and drives the page by touch (V8, V9). -->
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
 	import { agentColor, BrowserViewer, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
+	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
@@ -13,6 +15,7 @@
 	import { copyToClipboard } from "../../utils/clipboard.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import Button from "../ui/Button.svelte";
+	import TextInput from "../ui/TextInput.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import Menu from "../ui/Menu.svelte";
 	import MenuGroup from "../ui/MenuGroup.svelte";
@@ -20,8 +23,9 @@
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
+	import BrowserTabCount from "./BrowserTabCount.svelte";
 
-	const { visible = true }: { pane?: boolean; onClose?: () => void; visible?: boolean } = $props();
+	const { visible = true, onClose }: { pane?: boolean; onClose?: () => void; visible?: boolean } = $props();
 
 	const PRESETS = [["phone", "Phone"], ["tablet", "Tablet"], ["desktop", "Desktop"]] as const;
 	const APPEARANCES: readonly (readonly [BrowserTabAppearance, string])[] = [
@@ -30,14 +34,26 @@
 		["light", "Light"],
 		["dark", "Dark"],
 	];
+	/** How far a finger moves before a tap becomes a pan. */
+	const TAP_SLOP_PX = 8;
+	/** Room kept below the tapped field when the keyboard covers the page. */
+	const FIELD_CLEARANCE_PX = 48;
 
 	const tab = $derived(selectedBrowserTab(sessionState.currentId));
 	const tabId = $derived(tab?.tabId);
 	const sessionDriver = $derived(getSessionDriver(tab?.sessionId ?? ""));
 	const agent = $derived(getProviderPresentation(sessionDriver));
 	let viewer = $state<BrowserViewer>();
+	let surface = $state<HTMLDivElement>();
 	let surfaceWidth = $state(0);
 	let surfaceHeight = $state(0);
+	let frameBox = $state<HTMLDivElement>();
+	let keyboardInput = $state<HTMLInputElement>();
+	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean } | undefined;
+	/** Where the last tap landed on the page, standing in for the field it focused. */
+	let focusY = $state<number>();
+	let keyboardInset = $state(0);
+	const compact = $derived(sessionViewState.compact);
 
 	$effect(() => {
 		if (!visible || !tabId) return;
@@ -57,6 +73,9 @@
 	// The tab list and the stream both echo a switch; the higher epoch is the newer.
 	const driver = $derived(tab && (slots.driver && slots.driver.epoch >= tab.driverEpoch ? slots.driver : { driver: tab.driver, epoch: tab.driverEpoch }));
 	const agentDrives = $derived(driver?.driver === "agent");
+	const agentLabel = $derived(agent?.label ?? "The agent");
+	const driverStatus = $derived(agentDrives ? `${agentLabel} ${isProcessing() ? "is driving" : "has control"}` : "You're driving");
+	const driverAction = $derived(agentDrives ? "Take control" : `Hand back to ${agent?.label ?? "the agent"}`);
 	const frame = $derived(slots.frame);
 	const scale = $derived(frame && frame.width > 0 && frame.height > 0 ? Math.min(surfaceWidth / frame.width, surfaceHeight / frame.height) : 0);
 	const address = $derived.by(() => {
@@ -65,6 +84,68 @@
 		const { host, pathname, search, hash } = new URL(url);
 		return { url, host, rest: `${pathname === "/" ? "" : pathname}${search}${hash}` };
 	});
+
+	// The page's focused field raises the phone keyboard through a stand-in input.
+	const wantsKeyboard = $derived(compact && !agentDrives && slots.editableFocus?.focused === true);
+	$effect(() => {
+		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
+		else if (keyboardInput && document.activeElement === keyboardInput) keyboardInput.blur();
+	});
+	// The keyboard shrinks only the visual viewport, so the tab keeps its size and the page pans instead.
+	$effect(() => {
+		const viewport = window.visualViewport;
+		if (!wantsKeyboard || !viewport || !surface) return;
+		const box = surface;
+		const measure = () => (keyboardInset = Math.max(0, box.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height)));
+		measure();
+		viewport.addEventListener("resize", measure);
+		viewport.addEventListener("scroll", measure);
+		return () => {
+			viewport.removeEventListener("resize", measure);
+			viewport.removeEventListener("scroll", measure);
+			keyboardInset = 0;
+		};
+	});
+	const pan = $derived.by(() => {
+		if (!frame || keyboardInset === 0 || focusY === undefined) return 0;
+		const visibleHeight = surfaceHeight - keyboardInset;
+		const frameTop = (surfaceHeight - frame.height * scale) / 2;
+		return Math.max(0, Math.min(frameTop + frame.height * scale - visibleHeight, frameTop + focusY * scale + FIELD_CLEARANCE_PX - visibleHeight));
+	});
+
+	function pagePoint(event: PointerEvent) {
+		const box = frameBox?.getBoundingClientRect();
+		if (!frame || !box || scale <= 0) return undefined;
+		const point = { x: (event.clientX - box.left) / scale, y: (event.clientY - box.top) / scale };
+		return point.x >= 0 && point.y >= 0 && point.x <= frame.width && point.y <= frame.height ? point : undefined;
+	}
+
+	// While you drive, a tap clicks the page and a pan scrolls it; the mouse and keys are the desktop's.
+	function touchDown(event: PointerEvent) {
+		if (event.pointerType !== "touch" || agentDrives || touch) return;
+		touch = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, panned: false };
+		surface?.setPointerCapture(event.pointerId);
+	}
+
+	function touchMove(event: PointerEvent) {
+		if (event.pointerId !== touch?.pointerId) return;
+		if (!touch.panned && Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) < TAP_SLOP_PX) return;
+		touch.panned = true;
+		const point = pagePoint(event);
+		if (point) viewer?.scroll(point.x, point.y, (touch.lastX - event.clientX) / scale, (touch.lastY - event.clientY) / scale);
+		touch.lastX = event.clientX;
+		touch.lastY = event.clientY;
+	}
+
+	function touchUp(event: PointerEvent) {
+		if (event.pointerId !== touch?.pointerId) return;
+		const tapped = !touch.panned;
+		touch = undefined;
+		const point = tapped ? pagePoint(event) : undefined;
+		if (!point || !viewer) return;
+		focusY = point.y;
+		viewer.tap(point.x, point.y);
+	}
 
 	function switchDriver() {
 		if (tab && driver) void rpc("SetBrowserDriver", { tabId: tab.tabId, driver: agentDrives ? "user" : "agent", epoch: driver.epoch }).catch(toastFailure("Could not switch who drives the tab"));
@@ -83,69 +164,98 @@
 	}
 </script>
 
-{#if tab && driver}
-	<div class="flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
-		<div class="@container flex h-10 shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5">
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="arrow-left" iconSize={15} ariaLabel="Back" title="Back" disabled={!slots.navigation?.canGoBack} />
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="arrow-right" iconSize={15} ariaLabel="Forward" title="Forward" disabled={!slots.navigation?.canGoForward} />
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="rotate-cw" iconSize={15} ariaLabel="Reload" title="Reload" />
-			<div data-testid="browser-address" title={address.url} class="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg bg-chip px-2.5 font-mono text-[11.5px] text-text-dimmer">
-				<Icon name="globe" size={13} />
+{#snippet navButton(icon: string, label: string, disabled = false)}
+	<Button variant="toolbar" size="content" class="shrink-0 {compact ? 'size-[40px] rounded-[10px]' : 'size-7 rounded-md @max-[380px]:hidden'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel={label} title={label} {disabled} />
+{/snippet}
+
+{#snippet driverToggle()}
+	{@const icon = agentDrives ? (agent?.logo ?? "bot") : "hand"}
+	{@const iconTone = agentDrives ? "text-(--agent)" : "text-accent"}
+	{@const actionTone = agentDrives ? "text-accent" : "text-[color-mix(in_srgb,var(--agent)_80%,var(--color-text))]"}
+	<Button variant="toolbar" size="content" tone="inherit" hoverFill="none" data-testid="browser-driver-toggle" data-driver={driver?.driver} class="shrink-0 whitespace-nowrap inset-ring {compact ? 'h-[44px] gap-[8px] rounded-[12px] pr-[12px] pl-[10px] text-left' : 'mx-[3px] h-[26px] gap-[5px] rounded-lg pr-[9px] pl-[7px] text-xs font-medium text-text-secondary'} {agentDrives ? 'bg-(--agent)/10 inset-ring-(--agent)/40' : 'bg-accent/10 inset-ring-accent/45'}" onclick={switchDriver}>
+		{#if compact}
+			<span class="flex {iconTone}"><Icon name={icon} size={18} /></span>
+			<span class="flex flex-col leading-[1.2]"><span class="text-[11px] text-text-muted">{driverStatus}</span> <b class="text-[13.5px] font-semibold {actionTone}">{driverAction}</b></span>
+		{:else}
+			<span class="flex {iconTone}"><Icon name={icon} size={12} /></span>
+			<span class="flex gap-[5px] @max-[520px]:sr-only">{driverStatus} <span class="text-text-dimmer">·</span></span> <b class="font-semibold {actionTone}">{driverAction}</b>
+		{/if}
+	</Button>
+{/snippet}
+
+<div class="flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
+	{#if compact}
+		<div class="relative flex h-[48px] shrink-0 items-center gap-[6px] border-b border-border-subtle bg-bg-surface pr-[4px] pl-[10px]">
+			<h2 class="m-0 min-w-0 flex-1 truncate text-[15px] font-semibold text-text">Browser</h2>
+			{#if driver}{@render driverToggle()}{/if}
+			<BrowserTabCount class="size-[40px] rounded-[10px]" />
+			<Button data-testid="browser-close" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="x" iconSize={20} ariaLabel="Close Browser" title="Close Browser" onclick={() => onClose?.()} />
+			<!-- Focused while the page's field is, so the phone raises its keyboard; 16px keeps iOS from zooming. -->
+			<TextInput bind:element={keyboardInput} chrome="bare" size="content" data-testid="browser-keyboard" aria-label="Type into the page" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none absolute top-0 left-0 size-px text-[16px] opacity-0" />
+		</div>
+	{/if}
+	{#if tab && driver}
+		<div class="@container flex shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5 {compact ? 'h-[50px]' : 'h-10'}">
+			{@render navButton("arrow-left", "Back", !slots.navigation?.canGoBack)}
+			{#if !compact}
+				{@render navButton("arrow-right", "Forward", !slots.navigation?.canGoForward)}
+				{@render navButton("rotate-cw", "Reload")}
+			{/if}
+			<div data-testid="browser-address" title={address.url} class="mx-1 flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap bg-chip font-mono text-text-dimmer {compact ? 'h-[36px] gap-[8px] rounded-[10px] px-[12px] text-[13px]' : 'h-7 gap-1.5 rounded-lg px-2.5 text-[11.5px]'}">
+				<Icon name="globe" size={compact ? 15 : 13} />
 				<span class="truncate"><span class="text-text">{address.host}</span>{address.rest}</span>
 			</div>
-			<Button variant="toolbar" size="content" tone="inherit" hoverFill="none" data-testid="browser-driver-toggle" data-driver={driver.driver} class="mx-[3px] h-[26px] shrink-0 gap-[5px] whitespace-nowrap rounded-lg pr-[9px] pl-[7px] text-xs font-medium text-text-secondary inset-ring {agentDrives ? 'bg-(--agent)/10 inset-ring-(--agent)/40' : 'bg-accent/10 inset-ring-accent/45'}" onclick={switchDriver}>
-				{#if agentDrives}
-					<span class="flex text-(--agent)"><Icon name={agent?.logo ?? "bot"} size={12} /></span>
-					<span class="flex gap-[5px] @max-[520px]:sr-only">{agent?.label ?? "The agent"} {isProcessing() ? "is driving" : "has control"} <span class="text-text-dimmer">·</span></span> <b class="font-semibold text-accent">Take control</b>
-				{:else}
-					<span class="flex text-accent"><Icon name="hand" size={12} /></span>
-					<span class="flex gap-[5px] @max-[520px]:sr-only">You're driving <span class="text-text-dimmer">·</span></span> <b class="font-semibold text-[color-mix(in_srgb,var(--agent)_80%,var(--color-text))]">Hand back to {agent?.label ?? "the agent"}</b>
-				{/if}
-			</Button>
-			<Menu ariaLabel="Viewport" align="end">
-				{#snippet trigger({ props })}
-					<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="monitor-smartphone" iconSize={15} ariaLabel="Viewport" title="Viewport" data-testid="browser-viewport" />
-				{/snippet}
-				<MenuGroup label="Viewport">
-					<MenuRadioGroup value={viewportPick(tab.viewport)}>
-						<MenuRadioItem value="fill" indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, "fill")}>Fill the pane</MenuRadioItem>
-						{#each PRESETS as [preset, label] (preset)}
-							{@const size = BROWSER_VIEWPORT_PRESETS[preset]}
-							<MenuRadioItem value={preset} indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, preset)}>{label}<small class="ml-3 font-mono text-[11px] text-text-dimmer">{size.width} × {size.height}</small></MenuRadioItem>
-						{/each}
-					</MenuRadioGroup>
-				</MenuGroup>
-			</Menu>
-			<Menu ariaLabel="Tab actions" align="end">
-				{#snippet trigger({ props })}
-					<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="ellipsis-vertical" iconSize={15} ariaLabel="Tab actions" title="Tab actions" data-testid="browser-more" />
-				{/snippet}
-				<MenuItem href={address.url} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={13} />Open in new tab</MenuItem>
-				<MenuItem onselect={copyLink}><Icon name="copy" size={13} />Copy link</MenuItem>
-				<MenuSeparator />
-				<MenuGroup label="Appearance">
-					<MenuRadioGroup value={tab.appearance}>
-						{#each APPEARANCES as [appearance, label] (appearance)}
-							<MenuRadioItem value={appearance} indicatorPosition="leading" onselect={() => setAppearance(appearance)}>{label}</MenuRadioItem>
-						{/each}
-					</MenuRadioGroup>
-				</MenuGroup>
-				<MenuSeparator />
-				<MenuItem onselect={closeTab}><Icon name="x" size={13} />Close tab</MenuItem>
-			</Menu>
+			{#if compact}
+				{@render navButton("rotate-cw", "Reload")}
+			{:else}
+				{@render driverToggle()}
+				<Menu ariaLabel="Viewport" align="end">
+					{#snippet trigger({ props })}
+						<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="monitor-smartphone" iconSize={15} ariaLabel="Viewport" title="Viewport" data-testid="browser-viewport" />
+					{/snippet}
+					<MenuGroup label="Viewport">
+						<MenuRadioGroup value={viewportPick(tab.viewport)}>
+							<MenuRadioItem value="fill" indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, "fill")}>Fill the pane</MenuRadioItem>
+							{#each PRESETS as [preset, label] (preset)}
+								{@const size = BROWSER_VIEWPORT_PRESETS[preset]}
+								<MenuRadioItem value={preset} indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, preset)}>{label}<small class="ml-3 font-mono text-[11px] text-text-dimmer">{size.width} × {size.height}</small></MenuRadioItem>
+							{/each}
+						</MenuRadioGroup>
+					</MenuGroup>
+				</Menu>
+				<Menu ariaLabel="Tab actions" align="end">
+					{#snippet trigger({ props })}
+						<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="ellipsis-vertical" iconSize={15} ariaLabel="Tab actions" title="Tab actions" data-testid="browser-more" />
+					{/snippet}
+					<MenuItem href={address.url} target="_blank" rel="noopener noreferrer"><Icon name="external-link" size={13} />Open in new tab</MenuItem>
+					<MenuItem onselect={copyLink}><Icon name="copy" size={13} />Copy link</MenuItem>
+					<MenuSeparator />
+					<MenuGroup label="Appearance">
+						<MenuRadioGroup value={tab.appearance}>
+							{#each APPEARANCES as [appearance, label] (appearance)}
+								<MenuRadioItem value={appearance} indicatorPosition="leading" onselect={() => setAppearance(appearance)}>{label}</MenuRadioItem>
+							{/each}
+						</MenuRadioGroup>
+					</MenuGroup>
+					<MenuSeparator />
+					<MenuItem onselect={closeTab}><Icon name="x" size={13} />Close tab</MenuItem>
+				</Menu>
+			{/if}
 		</div>
-		<div data-testid="browser-surface" class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight}>
+		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)}>
 			{#if frame && scale > 0}
-				<div class="relative shrink-0" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`}>
+				<div bind:this={frameBox} class="relative shrink-0" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
 					{#if agentDrives && slots.agentPointer}
 						<span data-testid="browser-agent-pointer" aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * scale}px`} style:top={`${slots.agentPointer.y * scale}px`}><Icon name="mouse-pointer-2" size={22} /></span>
 					{/if}
 				</div>
 			{/if}
-			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></div>
+			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}" style:bottom={`${keyboardInset}px`}></div>
 		</div>
-	</div>
-{:else}
-	<p class="m-auto text-sm text-text-muted">No browser tabs are open.</p>
-{/if}
+	{:else}
+		<p class="m-auto text-sm text-text-muted">No browser tabs are open.</p>
+	{/if}
+</div>

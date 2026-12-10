@@ -77,6 +77,8 @@ const decodeDown = Schema.decodeUnknownOption(
  * A full viewer on one tab's stream socket. Each message fills its tag's slot,
  * and the viewer's theme and size are sent again on every redial.
  */
+const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
+
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
 	readonly #tabId: string;
@@ -125,6 +127,32 @@ export class BrowserViewer {
 	#report(message: ViewerReport): void {
 		this.#reports.set(message._tag, message);
 		this.#send(message);
+	}
+
+	/** Click the page at a point, as a tap does. Input is dropped while the socket is down. */
+	tap(x: number, y: number): void {
+		for (const kind of ["move", "down", "up"] as const)
+			this.#send({
+				_tag: "pointer",
+				kind,
+				x,
+				y,
+				button: kind === "move" ? "none" : "left",
+				clickCount: kind === "move" ? 0 : 1,
+				modifiers: NO_MODIFIERS,
+			});
+	}
+
+	/** Scroll the page under a point by page pixels, as a pan does. */
+	scroll(x: number, y: number, deltaX: number, deltaY: number): void {
+		this.#send({
+			_tag: "wheel",
+			x,
+			y,
+			deltaX,
+			deltaY,
+			modifiers: NO_MODIFIERS,
+		});
 	}
 
 	reportTheme(theme: "light" | "dark"): void {
