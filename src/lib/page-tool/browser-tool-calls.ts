@@ -4,6 +4,7 @@
 // tab and its Page Visit, which the completed event's refs are parsed from.
 // A Run's stop answers its calls in flight at once and leaves their tabs open.
 
+import { setTimeout as sleep } from "node:timers/promises";
 import { Deferred, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Locator, Page } from "playwright-core";
 import type {
@@ -437,14 +438,26 @@ const land = (
 	target: Target,
 	onElement: (locator: Locator) => Promise<unknown>,
 	atPoint: (at: Point) => Promise<unknown>,
-	onFocus?: () => Promise<unknown>,
+	onFocus?: () => Promise<Point | undefined>,
 ) =>
 	read(action, async () => {
 		if (target.locator !== undefined) await onElement(target.locator);
 		else if (target.at !== undefined) await atPoint(target.at);
-		else await onFocus?.();
+		else return onFocus?.();
 		return target.at;
 	});
+
+/** Sends keys where the page has focus; resolves to that element's centre. */
+const atFocus = async (page: Page, keys: () => Promise<void>) => {
+	const at = await page.evaluate(() => {
+		const focused = document.activeElement;
+		if (focused === null || focused === document.body) return undefined;
+		const box = focused.getBoundingClientRect();
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	});
+	await keys();
+	return at;
+};
 
 const unaimed: Target = { at: undefined };
 
@@ -495,7 +508,7 @@ const ACTIONS: Record<
 						await page.mouse.click(at.x, at.y);
 						await page.keyboard.type(text);
 					},
-					() => page.keyboard.type(text),
+					() => atFocus(page, () => page.keyboard.type(text)),
 				),
 	press: (page, { key }, target = unaimed) =>
 		key === undefined
@@ -508,7 +521,7 @@ const ACTIONS: Record<
 						await page.mouse.click(at.x, at.y);
 						await page.keyboard.press(key);
 					},
-					() => page.keyboard.press(key),
+					() => atFocus(page, () => page.keyboard.press(key)),
 				),
 	select: (page, { values }, target) =>
 		target?.locator === undefined || values === undefined
@@ -580,8 +593,20 @@ const evaluate = (
 		const value = yield* bounded(
 			"browser_evaluate",
 			tabs.act(entry.tabId, (page) =>
-				read("evaluate the expression", () =>
-					page.evaluate<unknown>(args.expression),
+				Effect.flatMap(
+					read("evaluate the expression", () =>
+						Promise.race([
+							page
+								.evaluate<unknown>(args.expression)
+								.then((value) => ({ value })),
+							// A promise the page never settles would hold the tab.
+							sleep(BROWSER_ACTION_TIMEOUT_MS, undefined, { ref: false }),
+						]),
+					),
+					(settled) =>
+						settled === undefined
+							? Effect.fail("The expression did not settle in time.")
+							: Effect.succeed(settled.value),
 				),
 			),
 		);

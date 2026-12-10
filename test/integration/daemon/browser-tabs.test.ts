@@ -30,7 +30,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Option, Schema, Stream } from "effect";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {
@@ -475,6 +475,52 @@ describe("Browser Tabs", () => {
 			rmSync(otherRoot, { recursive: true, force: true });
 		}
 	}, 120_000);
+
+	it("keeps a stopped agent action on the tab until it settles, so the next waits for it", async () => {
+		const project = await createDaemonProject("chat-simple", {
+			pageBrowserPath: executable,
+		});
+		try {
+			const user = await project.connectWsClient();
+			await user.waitForInitialState();
+			const sessionId = user.getActiveSessionId() ?? "";
+			const order = await project.run(
+				Effect.gen(function* () {
+					const tabs = yield* BrowserTabs;
+					const { tabId } = yield* tabs.open({
+						sessionId,
+						target: BLANK,
+						by: "agent",
+					});
+					const began = yield* Deferred.make<void>();
+					const settle = yield* Deferred.make<void>();
+					const order: string[] = [];
+					const stopped = yield* Effect.forkChild(
+						tabs.act(tabId, () =>
+							Deferred.succeed(began, undefined).pipe(
+								Effect.andThen(Deferred.await(settle)),
+								Effect.andThen(
+									Effect.sync(() => order.push("stopped settled")),
+								),
+							),
+						),
+					);
+					yield* Deferred.await(began);
+					yield* Fiber.interrupt(stopped);
+					const next = yield* Effect.forkChild(
+						tabs.act(tabId, () => Effect.sync(() => order.push("next ran"))),
+					);
+					yield* Deferred.succeed(settle, undefined);
+					yield* Fiber.join(next);
+					return order;
+				}),
+			);
+			report["stoppedAction"] = order;
+			expect(order).toEqual(["stopped settled", "next ran"]);
+		} finally {
+			await project.stop();
+		}
+	});
 
 	it("reaps a tab nobody uses after the idle time, and keeps one in use", async () => {
 		const project = await createDaemonProject("chat-simple", {

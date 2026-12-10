@@ -13,6 +13,7 @@
 // - navigate or wait_for takes none or several of their targets, or navigate a non-web URL
 // - act, navigate or evaluate on a tab the user drives runs, or says the tab was not closed
 // - an evaluate value over the cap comes back whole
+// - typing or pressing where the page has focus moves no agent pointer
 // - a Run's stop leaves its call waiting, misses a call that arrives after it, or stops another Run's call
 
 import { Effect, Fiber, Stream } from "effect";
@@ -87,12 +88,16 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		ariaSnapshot: () =>
 			tree instanceof Error ? Promise.reject(tree) : Promise.resolve(tree),
 		screenshot: () => Promise.resolve(Buffer.from("png")),
-		evaluate: (expression: string) =>
+		// A function reads where the page has focus.
+		evaluate: (expression: string | (() => unknown)) =>
 			Promise.resolve(
-				expression === "big"
-					? "x".repeat(BROWSER_EVALUATE_MAX_RESULT_BYTES)
-					: { answer: 42 },
+				typeof expression === "function"
+					? { x: 3, y: 4 }
+					: expression === "big"
+						? "x".repeat(BROWSER_EVALUATE_MAX_RESULT_BYTES)
+						: { answer: 42 },
 			),
+		keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
 		getByText: () => ({
 			first: () => ({
 				waitFor: () => {
@@ -104,6 +109,7 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		}),
 	} as unknown as Page;
 	const visited: unknown[] = [];
+	const pointers: unknown[] = [];
 	const drives = (tabId: string) =>
 		entries.find((tab) => tab.tabId === tabId)?.driver === "agent";
 	const tabs: BrowserTabs["Service"] = {
@@ -135,7 +141,7 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 						};
 					})
 				: Effect.fail(new BrowserTabUserDriving({ tabId })),
-		pointAt: () => Effect.die("unused"),
+		pointAt: (_tabId, point) => Effect.sync(() => void pointers.push(point)),
 		setDriver: () => Effect.die("unused"),
 		markUsed: () => Effect.void,
 		page: () => Effect.succeed(page),
@@ -171,6 +177,7 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		opened,
 		closed,
 		visited,
+		pointers,
 		browserTools,
 		bothWaiting,
 	};
@@ -385,6 +392,21 @@ describe("browser tool calls", () => {
 				ok: false,
 				error: `The user is driving this tab, so ${toolName} did not run. browser_status says who drives.`,
 			});
+	});
+
+	it("points at the focused element when typing or pressing without a target", async () => {
+		const { ask, pointers } = harness();
+		for (const args of [
+			{ action: "type", text: "Ada" },
+			{ action: "press", key: "Enter" },
+		])
+			expect(
+				await ask("browser_act", { tabId: "tab-mine", ...args }),
+			).toMatchObject({ ok: true });
+		expect(pointers).toEqual([
+			{ x: 3, y: 4 },
+			{ x: 3, y: 4 },
+		]);
 	});
 
 	it("returns an evaluate value as JSON up to the cap", async () => {

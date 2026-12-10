@@ -6,6 +6,7 @@ import {
 	Deferred,
 	Effect,
 	Exit,
+	Fiber,
 	FiberSet,
 	Layer,
 	Match,
@@ -143,8 +144,8 @@ interface Registry {
 	// close while an open waits on that session's Owner Scope.
 	readonly lock: Semaphore.Semaphore;
 	readonly list: SubscriptionRef.SubscriptionRef<readonly BrowserTabEntry[]>;
-	// Runs Playwright's event callbacks until the layer closes.
-	readonly run: (effect: Effect.Effect<void>) => unknown;
+	// Runs Playwright's event callbacks, and agent actions, until the layer closes.
+	readonly run: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>;
 	// What leasing a context under the session network policy reads.
 	readonly leasing: Context.Context<
 		PageBrowser | SessionActivityTag | DaemonConfigRefTag
@@ -824,22 +825,39 @@ const go = (
 };
 
 // The Driver is read once the action holds the tab, so an action queued
-// behind another sees a switch made while it waited.
+// behind another sees a switch made while it waited. Playwright can't take
+// back an action it has begun, so one whose caller stops or gives up still
+// holds the tab until it settles, and the next waits for it; one still
+// queued is dropped.
 const act = <A, E>(
 	r: Registry,
 	tabId: BrowserTabId,
 	run: (page: Page) => Effect.Effect<A, E>,
 ) =>
 	Effect.flatMap(tabOf(r, tabId), (tab) =>
-		tab.agent.withPermits(1)(
-			liveTab(r, tabId).pipe(
-				Effect.filterOrFail(
-					(live) => live.entry.driver === "agent",
-					() => new BrowserTabUserDriving({ tabId }),
+		Effect.flatMap(
+			Effect.sync(() =>
+				r.run(
+					tab.agent.withPermits(1)(
+						Effect.uninterruptible(
+							liveTab(r, tabId).pipe(
+								Effect.filterOrFail(
+									(live) => live.entry.driver === "agent",
+									() => new BrowserTabUserDriving({ tabId }),
+								),
+								Effect.tap(() => markUsed(r, tabId)),
+								Effect.flatMap((live) => run(live.page)),
+							),
+						),
+					),
 				),
-				Effect.tap(() => markUsed(r, tabId)),
-				Effect.flatMap((live) => run(live.page)),
 			),
+			(held) =>
+				Fiber.join(held).pipe(
+					Effect.onInterrupt(() =>
+						Effect.sync(() => r.run(Fiber.interrupt(held))),
+					),
+				),
 		),
 	);
 
