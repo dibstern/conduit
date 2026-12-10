@@ -5,7 +5,7 @@ import { BrowserStreamUp } from "../../../src/lib/contracts/browser.js";
 import type { StepHandler } from "../runtime.js";
 import { requireRpcControl, setSessionRowStatus } from "./shared.js";
 
-const CHECKOUT = "tab-checkout";
+export const CHECKOUT = "tab-checkout";
 // The harbor checkout from the V1 mockup, as the tab's screencast sends it.
 const frame = (file: string, width: number, height: number) =>
 	({
@@ -16,7 +16,7 @@ const frame = (file: string, width: number, height: number) =>
 		width,
 		height,
 	}) as const;
-const FRAME = frame("checkout-frame.jpg", 726, 784);
+export const FRAME = frame("checkout-frame.jpg", 726, 784);
 // On the Apply button, where the agent's pointer rests in V1.
 const POINTER = { _tag: "agentPointer", x: 352, y: 341 } as const;
 // The same checkout at the phone's full-view size, from the V9 mockup.
@@ -27,10 +27,13 @@ const PHONE_POINTER = { _tag: "agentPointer", x: 124, y: 498 } as const;
 /** The tab list the mock last served, so an echo replaces one field of it. */
 const listedTabs = new WeakMap<Page, readonly Record<string, unknown>[]>();
 
-const currentSessionId = (page: Page) =>
+export const currentSessionId = (page: Page) =>
 	new URL(page.url()).pathname.split("/")[2] ?? "";
 
-function listTabs(page: Page, tabs: readonly Record<string, unknown>[]): void {
+export function listTabs(
+	page: Page,
+	tabs: readonly Record<string, unknown>[],
+): void {
 	listedTabs.set(page, tabs);
 	requireRpcControl(page).setDaemonList("SubscribeBrowserTabs", { tabs });
 }

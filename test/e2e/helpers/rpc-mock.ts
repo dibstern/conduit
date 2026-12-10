@@ -820,9 +820,17 @@ export class RpcMockControl {
 	readonly browserSlots = new Map<string, Map<string, BrowserStreamDown>>();
 	/** The open stream sockets and the tab each one views. */
 	readonly browserViewers = new Map<WebSocketRoute, string>();
+	/** Each stream socket's tab and viewer kind, in the order they attached. */
+	readonly browserAttaches: {
+		readonly tabId: string;
+		readonly viewer: string;
+	}[] = [];
 	/** What viewers sent up their stream sockets, oldest first. */
-	readonly browserUp: { readonly tabId: string; readonly message: unknown }[] =
-		[];
+	readonly browserUp: {
+		readonly tabId: string;
+		readonly viewer: string;
+		readonly message: unknown;
+	}[] = [];
 
 	/** Fill a tab's slot and send it to every viewer attached to the tab. */
 	sendBrowserStream(tabId: string, message: BrowserStreamDown): void {
@@ -1514,13 +1522,16 @@ export async function mockWsRpc(
 		(route) => route.fulfill({ json: {} }),
 	);
 	await page.routeWebSocket(/\/browser-stream/, (ws: WebSocketRoute) => {
-		const tabId = new URL(ws.url()).searchParams.get("tabId") ?? "";
+		const params = new URL(ws.url()).searchParams;
+		const tabId = params.get("tabId") ?? "";
+		const viewer = params.get("viewer") ?? "";
+		control.browserAttaches.push({ tabId, viewer });
 		control.browserViewers.set(ws, tabId);
 		for (const message of control.browserSlots.get(tabId)?.values() ?? [])
 			ws.send(JSON.stringify(message));
 		ws.onMessage((data) => {
 			if (typeof data === "string")
-				control.browserUp.push({ tabId, message: JSON.parse(data) });
+				control.browserUp.push({ tabId, viewer, message: JSON.parse(data) });
 		});
 		ws.onClose(() => {
 			control.browserViewers.delete(ws);

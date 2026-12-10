@@ -5,6 +5,7 @@ import { askContextHandlers } from "./steps/askContext.js";
 import { assistantDiagramsHandlers } from "./steps/assistantDiagrams.js";
 import { backgroundTasksHandlers } from "./steps/backgroundTasks.js";
 import { browserViewHandlers } from "./steps/browserView.js";
+import { browserVisitHandlers } from "./steps/browserVisits.js";
 import { claudeSettingsHandlers } from "./steps/claudeSettings.js";
 import { codexAsyncQuestionHandlers } from "./steps/codexAsyncQuestion.js";
 import { composerHandlers } from "./steps/composer.js";
@@ -142,6 +143,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...rightPaneHandlers,
 	...serversHandlers,
 	...browserViewHandlers,
+	...browserVisitHandlers,
 	...sessionDiffHandlers,
 	...toolDiffHandlers,
 	...reviewCommentHandlers,
