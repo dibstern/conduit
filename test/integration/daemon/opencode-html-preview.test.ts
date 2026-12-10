@@ -11,7 +11,7 @@
 // test/integration/flows/opencode-html-pages-replay.integration.ts replays. Review it first.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import Database from "better-sqlite3";
@@ -20,10 +20,13 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { PagePreviewedPayloadSchema } from "../../../src/lib/contracts/page.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../../src/lib/contracts/page-constants.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
-import type {
-	OpenCodeInteraction,
-	OpenCodeRecording,
-} from "../../e2e/fixtures/recorded/types.js";
+import {
+	type ChatRequest,
+	recordTurn,
+	serveLoopbackModel,
+	tapOpenCode,
+	toolCall,
+} from "../../helpers/opencode-loopback.js";
 import {
 	installPageBrowser,
 	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
@@ -46,13 +49,6 @@ const SYSTEM_LINE =
 const TINY_PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-interface ChatRequest {
-	readonly model: string;
-	readonly stream?: boolean;
-	readonly messages: readonly { role: string; content: unknown }[];
-	readonly tools?: readonly { function: { name: string } }[];
-}
-
 /** Every image URL a chat request carries, in message order. */
 const imageUrls = (request: ChatRequest) =>
 	request.messages.flatMap(({ content }) =>
@@ -65,162 +61,27 @@ const imageUrls = (request: ChatRequest) =>
 
 /**
  * Calls html_preview, then html_render only if the request after the preview carries its
- * screenshots, then answers. The title model only ever names the session.
+ * screenshots, then answers.
  */
-const serveModel = async (requests: ChatRequest[]) => {
-	const model = createServer(async (request, response) => {
-		let body = "";
-		for await (const chunk of request) body += String(chunk);
-		const input = JSON.parse(body) as ChatRequest;
-		requests.push(input);
+const serveModel = (requests: ChatRequest[]) =>
+	serveLoopbackModel(requests, TITLE, (input) => {
 		const answered = input.messages.filter(
 			({ role }) => role === "tool",
 		).length;
-		const call = (name: string) => ({
-			role: "assistant",
-			content: null,
-			tool_calls: [
-				{
-					index: 0,
-					id: `call_${name}`,
-					type: "function",
-					function: {
-						name,
-						arguments: JSON.stringify({ html: HTML, title: TITLE }),
-					},
-				},
-			],
-		});
-		const delta =
-			input.model !== "main"
-				? { role: "assistant", content: TITLE }
-				: answered === 0
-					? call("html_preview")
-					: answered === 1 &&
-							imageUrls(input).some((url) =>
-								url.startsWith("data:image/png;base64,"),
-							)
-						? call("html_render")
-						: {
-								role: "assistant",
-								content:
-									answered === 1 ? "No screenshot reached me." : "Published.",
-							};
-		const finish = "tool_calls" in delta ? "tool_calls" : "stop";
-		const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
-		const meta = {
-			id: `pages-${requests.length}`,
-			created: 1,
-			model: input.model,
-		};
-		if (!input.stream) {
-			response.writeHead(200, { "Content-Type": "application/json" });
-			response.end(
-				JSON.stringify({
-					...meta,
-					object: "chat.completion",
-					choices: [{ index: 0, message: delta, finish_reason: finish }],
-					usage,
-				}),
-			);
-			return;
-		}
-		const chunk = (choice: object, extra: object = {}) =>
-			`data: ${JSON.stringify({ ...meta, object: "chat.completion.chunk", choices: [{ index: 0, ...choice }], ...extra })}\n\n`;
-		response.writeHead(200, { "Content-Type": "text/event-stream" });
-		response.end(
-			`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: finish }, { usage })}data: [DONE]\n\n`,
-		);
+		const call = (name: string) => toolCall(name, { html: HTML, title: TITLE });
+		return answered === 0
+			? call("html_preview")
+			: answered === 1 &&
+					imageUrls(input).some((url) =>
+						url.startsWith("data:image/png;base64,"),
+					)
+				? call("html_render")
+				: {
+						role: "assistant",
+						content:
+							answered === 1 ? "No screenshot reached me." : "Published.",
+					};
 	});
-	await new Promise<void>((done) => model.listen(0, "127.0.0.1", done));
-	const address = model.address();
-	if (!address || typeof address === "string") throw new Error("No model port");
-	const image = {
-		tool_call: true,
-		attachment: true,
-		modalities: { input: ["text", "image"], output: ["text"] },
-		limit: { context: 128_000, output: 4096 },
-	};
-	return {
-		model,
-		config: {
-			enabled_providers: ["pages"],
-			model: "pages/main",
-			small_model: "pages/title",
-			provider: {
-				pages: {
-					npm: "@ai-sdk/openai-compatible",
-					options: {
-						baseURL: `http://127.0.0.1:${address.port}/v1`,
-						apiKey: "loopback",
-					},
-					models: {
-						main: { name: "Pages loopback", ...image },
-						title: { name: "Title", limit: { context: 16384, output: 64 } },
-					},
-				},
-			},
-		},
-	};
-};
-
-/** The real OpenCode's own event stream and REST reads, for the replay recording. */
-const tapOpenCode = async (port: number, auth: string, directory: string) => {
-	const controller = new AbortController();
-	const headers = {
-		Authorization: auth,
-		"accept-encoding": "identity",
-		"x-opencode-directory": directory,
-	};
-	const events: { type: string; properties: Record<string, unknown> }[] = [];
-	const reader = (
-		await fetch(`http://127.0.0.1:${port}/global/event`, {
-			headers,
-			signal: controller.signal,
-		})
-	).body?.getReader();
-	if (!reader) throw new Error("No OpenCode event stream");
-	const pump = (async () => {
-		const decoder = new TextDecoder();
-		let buffer = "";
-		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) return;
-				buffer += decoder.decode(value, { stream: true });
-				const blocks = buffer.split("\n\n");
-				buffer = blocks.pop() ?? "";
-				for (const line of blocks.flatMap((block) => block.split("\n"))) {
-					if (!line.startsWith("data: ")) continue;
-					const data = JSON.parse(line.slice(6)) as {
-						payload?: (typeof events)[number];
-					} & (typeof events)[number];
-					const event = data.payload ?? data;
-					// The global stream also carries `sync` events, which have no properties.
-					if (event.type !== "server.heartbeat" && event.properties)
-						events.push(event);
-				}
-			}
-		} catch {
-			// Aborted at the end.
-		}
-	})();
-	return {
-		events,
-		read: async (path: string): Promise<unknown> => {
-			const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-				headers,
-				signal: AbortSignal.timeout(30_000),
-			});
-			expect(response.ok).toBe(true);
-			return response.json();
-		},
-		stop: async () => {
-			controller.abort();
-			await pump;
-		},
-	};
-};
 
 let executable = "";
 let harness: ProcessHarness | undefined;
@@ -413,73 +274,20 @@ it("a real OpenCode agent's html_preview shows the model its screenshots, the ht
 		const wire = JSON.stringify(messages);
 		expect(wire).toContain('"attachments":[{');
 		expect(wire).toContain("data:image/png;base64,");
-		const query = `?directory=${encodeURIComponent(fixture.projectDir)}`;
-		const rest = (
-			method: string,
-			path: string,
-			responseBody: unknown,
-			requestBody?: unknown,
-			status = 200,
-		): OpenCodeInteraction => ({
-			kind: "rest",
-			method,
-			path: `${path}${query}`,
-			...(requestBody !== undefined && { requestBody }),
-			status,
-			responseBody,
-		});
-		const recording: OpenCodeRecording = {
+		const { recording, text } = await recordTurn({
 			name: "opencode-html-pages",
-			recordedAt: new Date().toISOString(),
-			opencodeVersion: (
-				(await tap.read("/global/health")) as { version: string }
-			).version,
-			interactions: [
-				{ kind: "sse", type: "server.connected", properties: {}, delayMs: 0 },
-				rest("GET", "/path", await tap.read("/path")),
-				rest("GET", "/session", []),
-				rest("GET", "/session/status", {}),
-				rest("GET", "/permission", []),
-				rest("GET", "/question", []),
-				rest("GET", "/provider", await tap.read("/provider")),
-				rest("GET", "/agent", await tap.read("/agent")),
-				rest("POST", "/session", session, { title: TITLE }),
-				rest("GET", `/session/${session.id}`, session),
-				rest(
-					"POST",
-					`/session/${session.id}/prompt_async`,
-					"",
-					{
-						parts: [{ type: "text", text: PROMPT }],
-						model: { providerID: "pages", modelID: "main" },
-					},
-					204,
-				),
-				...tap.events
-					.filter(({ type }) => type !== "server.connected")
-					.map(
-						(event): OpenCodeInteraction => ({
-							kind: "sse",
-							...event,
-							delayMs: 0,
-						}),
-					),
-				rest("GET", `/session/${session.id}/message`, messages),
-				rest("GET", "/session", [session]),
-				rest("GET", "/session/status", {}),
-			],
-		};
-		const recorded = JSON.stringify(recording, null, 1)
-			.replaceAll(fixture.root, "/tmp/opencode-pages")
-			.replaceAll(fixture.root.slice(1), "tmp/opencode-pages")
-			.replaceAll(
-				encodeURIComponent(fixture.root),
-				encodeURIComponent("/tmp/opencode-pages"),
-			)
-			.replace(
-				/data:image\/png;base64,[A-Za-z0-9+/=]+/g,
-				`data:image/png;base64,${TINY_PNG}`,
-			);
+			tap,
+			root: fixture.root,
+			directory: fixture.projectDir,
+			session,
+			title: TITLE,
+			prompt: PROMPT,
+			messages,
+		});
+		const recorded = text.replace(
+			/data:image\/png;base64,[A-Za-z0-9+/=]+/g,
+			`data:image/png;base64,${TINY_PNG}`,
+		);
 		writeFileSync(join(RESULTS, "wire.opencode.json.gz"), gzipSync(recorded));
 		if (process.env["UPDATE_OPENCODE_PAGES_RECORDING"] === "1")
 			writeFileSync(RECORDING, gzipSync(recorded));
