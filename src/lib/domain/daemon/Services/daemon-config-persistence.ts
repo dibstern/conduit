@@ -24,13 +24,6 @@ function serializeState(state: DaemonState) {
 		...(state.tlsCertPath !== undefined && { tlsCertPath: state.tlsCertPath }),
 		...(state.tlsKeyPath !== undefined && { tlsKeyPath: state.tlsKeyPath }),
 		debug: state.debug,
-		keepAwake: state.keepAwake,
-		...(state.keepAwakeCommand !== undefined && {
-			keepAwakeCommand: state.keepAwakeCommand,
-		}),
-		...(state.keepAwakeArgs !== undefined && {
-			keepAwakeArgs: state.keepAwakeArgs,
-		}),
 		projects: state.projects.map(migrateProjectFolders),
 		instances: state.instances,
 	};

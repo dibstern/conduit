@@ -6,6 +6,7 @@ import {
 	Exit,
 	Layer,
 	Option,
+	type PlatformError,
 	Ref,
 	Result,
 	Scope,
@@ -14,15 +15,25 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
+	formatKeepAwakeCommand,
 	type KeepAwakeOptions,
 	resolveKeepAwakeCommand,
 } from "../../../daemon/keep-awake.js";
 import * as Failure from "../../../effect/failure-classification.js";
+import { formatErrorDetail } from "../../../errors.js";
+import {
+	DaemonSettings,
+	type Prepare,
+	SettingsRejected,
+} from "../Services/daemon-settings.js";
 
 interface KeepAwakeService {
-	activate: () => Effect.Effect<void>;
+	activate: () => Effect.Effect<void, PlatformError.PlatformError>;
 	deactivate: () => Effect.Effect<void>;
-	setCommand: (command: string, args: readonly string[]) => Effect.Effect<void>;
+	setCommand: (
+		command: string,
+		args: readonly string[],
+	) => Effect.Effect<void, PlatformError.PlatformError>;
 	getCommand: () => Effect.Effect<string | null>;
 	isActive: () => Effect.Effect<boolean>;
 	isSupported: () => Effect.Effect<boolean>;
@@ -110,9 +121,11 @@ const watchExit = (
 		Effect.forkIn(state.scope),
 	);
 
-const start = (state: KeepAwakeState) =>
+const start = (
+	state: KeepAwakeState,
+	command: ReturnType<typeof resolvedCommand>,
+) =>
 	Effect.gen(function* () {
-		const command = yield* Ref.get(state.resolved);
 		if (Option.isNone(command)) {
 			yield* Effect.logWarning("No keep-awake command available");
 			return;
@@ -131,11 +144,7 @@ const start = (state: KeepAwakeState) =>
 			.pipe(Scope.provide(childScope), Effect.result);
 		if (Result.isFailure(result)) {
 			yield* Scope.close(childScope, Exit.void);
-			yield* Effect.logWarning(
-				`Could not start keep-awake command: ${commandLine}`,
-				result.failure,
-			);
-			return;
+			return yield* Effect.fail(result.failure);
 		}
 		const child = result.success;
 		// Kill the group even if its leader exited or ignores SIGTERM.
@@ -157,7 +166,7 @@ const activate = (state: KeepAwakeState) =>
 		yield* Ref.set(state.enabled, true);
 		if (yield* isActive(state)) return;
 		yield* stop(state);
-		yield* start(state);
+		yield* start(state, yield* Ref.get(state.resolved));
 	}).pipe(Effect.uninterruptible, state.lock.withPermits(1));
 
 const deactivate = (state: KeepAwakeState) =>
@@ -172,12 +181,15 @@ const setCommand = (
 	args: readonly string[],
 ) =>
 	Effect.gen(function* () {
-		yield* Ref.set(
-			state.resolved,
-			resolvedCommand({ command, args: [...args] }),
-		);
-		yield* stop(state);
-		if (yield* Ref.get(state.enabled)) yield* start(state);
+		const next = resolvedCommand({ command, args });
+		if (yield* Ref.get(state.enabled)) {
+			const previous = yield* Ref.get(state.current);
+			// Keep the previous command and child until the candidate starts.
+			yield* start(state, next);
+			if (Option.isSome(previous))
+				yield* Scope.close(previous.value.scope, Exit.void);
+		}
+		yield* Ref.set(state.resolved, next);
 	}).pipe(Effect.uninterruptible, state.lock.withPermits(1));
 
 /** Quotes parts with spaces so the browser can split the string back into the same argv. */
@@ -187,16 +199,12 @@ const getCommand = ({ resolved }: KeepAwakeState) =>
 			Option.match({
 				onNone: () => null,
 				onSome: ({ command, args }) =>
-					[command, ...args]
-						.map((part) => (/\s/.test(part) ? `'${part}'` : part))
-						.join(" "),
+					formatKeepAwakeCommand([command, ...args]),
 			}),
 		),
 	);
 
-export const KeepAwakeLive = (
-	config?: KeepAwakeOptions & { enabled?: boolean },
-) =>
+export const KeepAwakeLive = (config?: KeepAwakeOptions) =>
 	Layer.effect(
 		KeepAwakeTag,
 		Effect.gen(function* () {
@@ -209,7 +217,6 @@ export const KeepAwakeLive = (
 				current: yield* Ref.make(Option.none<Child>()),
 			};
 			yield* Effect.addFinalizer(() => deactivate(state));
-			if (config?.enabled) yield* activate(state);
 
 			return {
 				activate: () => activate(state),
@@ -222,3 +229,53 @@ export const KeepAwakeLive = (
 			} satisfies KeepAwakeService;
 		}),
 	);
+
+export const keepAwakeCommandPrepare = Effect.gen(function* () {
+	const keepAwake = yield* KeepAwakeTag;
+	return {
+		name: "keep-awake-command",
+		fields: ["keepAwakeCommand", "keepAwakeArgs"],
+		run: (next) =>
+			Effect.gen(function* () {
+				const previous = yield* keepAwake.getCommand();
+				const command = next.keepAwakeCommand ?? "";
+				yield* keepAwake.setCommand(command, next.keepAwakeArgs ?? []).pipe(
+					Effect.mapError(
+						(cause) =>
+							new SettingsRejected({
+								fields: ["keepAwakeCommand", "keepAwakeArgs"],
+								message: `Keep-awake command \`${command}\` could not start: ${formatErrorDetail(cause)}. ${previous === null ? "Keep-awake has no working command." : `Keep-awake still uses \`${previous}\`.`} Check that the command is installed and on PATH, or enter a different command.`,
+							}),
+					),
+				);
+				return next;
+			}),
+		applied: (next) =>
+			`Keep-awake now runs \`${formatKeepAwakeCommand([next.keepAwakeCommand ?? "", ...(next.keepAwakeArgs ?? [])])}\``,
+	} satisfies Prepare;
+});
+
+/** Startup and subsequent on/off changes use the same settings feed. */
+export const KeepAwakeFollowerLive = Layer.effectDiscard(
+	Effect.gen(function* () {
+		const settings = yield* DaemonSettings;
+		const keepAwake = yield* KeepAwakeTag;
+		yield* settings.changes.pipe(
+			Stream.map((settings) => settings.keepAwake),
+			Stream.changes,
+			Stream.runForEach((enabled) =>
+				(enabled ? keepAwake.activate() : keepAwake.deactivate()).pipe(
+					Effect.catchCause((cause) =>
+						Failure.isInterruptedOnly(cause)
+							? Effect.failCause(cause)
+							: Effect.logWarning(
+									"Could not follow keep-awake settings",
+									cause,
+								),
+					),
+				),
+			),
+			Effect.forkScoped,
+		);
+	}),
+);

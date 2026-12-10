@@ -1,7 +1,8 @@
-// Failure modes of the keep-awake layer: a configured-enabled layer does not
-// start its command; a command with spaces reads back as a different argv; a
+// Failure modes of the keep-awake layer: a command left running after
+// deactivate, or started by a command change while off; a command with spaces reads back as a different argv; a
 // new command leaves the old one running, or starts while keep-awake is off; a
-// missing platform command or an unspawnable one throws instead of logging; a
+// missing platform command throws instead of logging; an unspawnable one is
+// swallowed instead of failing the change; a
 // command that exits on its own is reported active or goes unlogged.
 
 import { NodeChildProcessSpawner, NodeFileSystem } from "@effect/platform-node";
@@ -82,9 +83,10 @@ const withKeepAwake = (
 };
 
 describe("KeepAwake layer", () => {
-	it.live("starts at build when the config enables it", () =>
-		withKeepAwake({ ...SLEEP, enabled: true }, (service) =>
+	it.live("stops on deactivate and stays off when the command changes", () =>
+		withKeepAwake(SLEEP, (service) =>
 			Effect.gen(function* () {
+				yield* service.activate();
 				expect(yield* service.isActive()).toBe(true);
 				yield* service.deactivate();
 				expect(yield* service.isActive()).toBe(false);
@@ -145,15 +147,13 @@ describe("KeepAwake layer", () => {
 		),
 	);
 
-	it.live("logs and stays inactive when the command cannot spawn", () =>
+	it.live("fails and stays inactive when the command cannot spawn", () =>
 		withKeepAwake(
 			{ command: "/nonexistent/keep-awake", args: ["-x"] },
-			(service, logged) =>
+			(service) =>
 				Effect.gen(function* () {
-					yield* service.activate();
-					yield* logged(
-						"Could not start keep-awake command: /nonexistent/keep-awake -x",
-					);
+					const failure = yield* Effect.flip(service.activate());
+					expect(failure._tag).toBe("PlatformError");
 					expect(yield* service.isActive()).toBe(false);
 				}),
 		),

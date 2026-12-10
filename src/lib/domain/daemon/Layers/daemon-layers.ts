@@ -165,7 +165,11 @@ import {
 } from "./daemon-ws-rpc-layer.js";
 import { FolderTimelineEvictionLive } from "./folder-timeline-eviction-layer.js";
 import { makeHostedTerminalsLive } from "./hosted-terminals-layer.js";
-import { KeepAwakeLive } from "./keep-awake-layer.js";
+import {
+	KeepAwakeFollowerLive,
+	KeepAwakeLive,
+	keepAwakeCommandPrepare,
+} from "./keep-awake-layer.js";
 import { MessageSurfacingSettingsLive } from "./message-surfacing-settings-layer.js";
 import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
 import { OwnerScopesLive } from "./owner-scopes-layer.js";
@@ -195,6 +199,7 @@ import { SubprocessLive } from "./subprocess-layer.js";
 import {
 	TailscaleCliLive,
 	TailscaleServeLive,
+	tailscaleServePrepare,
 } from "./tailscale-serve-layer.js";
 import { EnsureCertsLive, TlsCertLive, TlsCertTag } from "./tls-cert-layer.js";
 import { makeDaemonTracingLive } from "./tracing.js";
@@ -328,21 +333,15 @@ export const ProcessErrorHandlerLayer = Layer.effectDiscard(
  * KeepAwake layer — uses the pure Effect KeepAwakeLive layer.
  * Background fiber is fork-scoped; interrupted automatically on scope close.
  */
-export const makeKeepAwakeLive = (options?: {
-	command?: string;
-	args?: string[];
-}) =>
-	Layer.unwrap(
-		Effect.gen(function* () {
-			const settings = yield* (yield* DaemonSettings).get;
-			const command = options?.command ?? settings.keepAwakeCommand;
-			const args = options?.args ?? settings.keepAwakeArgs;
-			return KeepAwakeLive({
-				enabled: settings.keepAwake,
-				...(command !== undefined && { command }),
-				...(args !== undefined && { args }),
-			});
-		}),
+export const makeKeepAwakeLive = (
+	settings: Pick<DaemonRuntimeConfig, "keepAwakeCommand" | "keepAwakeArgs">,
+	override?: Parameters<typeof KeepAwakeLive>[0],
+) =>
+	KeepAwakeLive(
+		override ?? {
+			command: settings.keepAwakeCommand,
+			args: settings.keepAwakeArgs,
+		},
 	).pipe(
 		Layer.provide(NodeCommandExecutor.layer),
 		Layer.provide(NodeFileSystem.layer),
@@ -634,6 +633,17 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// These Layers have zero dependencies on other Tags. They form the base
 	// of the Layer stack that all subsequent tiers build on.
 	const configFile = DaemonConfigFileLive(configDir);
+	const keepAwake = makeKeepAwakeLive(options.initialConfig, options.keepAwake);
+	const settings = Layer.unwrap(
+		Effect.gen(function* () {
+			return DaemonSettingsLive(options.initialConfig, [
+				yield* tailscaleServePrepare,
+				yield* keepAwakeCommandPrepare,
+			]);
+		}),
+	).pipe(
+		Layer.provideMerge(Layer.mergeAll(configFile, TailscaleCliLive, keepAwake)),
+	);
 	const foundation = Layer.mergeAll(
 		EventLoopBlockMonitorLive.pipe(Layer.provide(PinoLoggerLive)),
 		SubprocessLive,
@@ -654,7 +664,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		BrowserRpcConnectionsLive,
 		PinoLoggerLive,
 		makeDaemonTracingLive(resolveTraceConfig(configDir)),
-		DaemonSettingsLive(options.initialConfig).pipe(Layer.provide(configFile)),
+		settings,
 		DaemonLifecycleContextLive(socketPath),
 		InstanceHealthCheckLive,
 		SignalHandlerLayer,
@@ -1016,7 +1026,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		claudeSdk: options.claudeSdk,
 		pollerTimings: options.pollerTimings,
 	}).pipe(Layer.provideMerge(withOrchestration));
-	const withKeepAwake = makeKeepAwakeLive(options.keepAwake).pipe(
+	const withKeepAwake = KeepAwakeFollowerLive.pipe(
 		Layer.provideMerge(withProjectServices),
 	);
 	const withDaemonControl = DaemonHandleLive.pipe(
@@ -1033,7 +1043,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	);
 
 	const tailscale = TailscaleServeLive.pipe(
-		Layer.provideMerge(TailscaleCliLive),
 		Layer.provideMerge(http),
 		Layer.provideMerge(withDaemonControl),
 	);

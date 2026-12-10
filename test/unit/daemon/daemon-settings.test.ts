@@ -97,6 +97,7 @@ describe("DaemonSettings", () => {
 			}),
 			[
 				{
+					name: "page-tools",
 					fields: ["pageTools"],
 					run: () =>
 						Effect.fail(
@@ -150,6 +151,7 @@ describe("DaemonSettings", () => {
 					result.failure instanceof SettingsAppliedNotSaved
 				) {
 					expect(result.failure.applied).toEqual(["page tools stopped"]);
+					expect(result.failure.prepares).toEqual(["page-tools"]);
 					expect(result.failure.cause).toBeInstanceOf(ConfigWriteError);
 				}
 				yield* Effect.yieldNow;
@@ -158,6 +160,7 @@ describe("DaemonSettings", () => {
 			}),
 			[
 				{
+					name: "page-tools",
 					fields: ["pageTools"],
 					run: Effect.succeed,
 					applied: () => "page tools stopped",
@@ -189,6 +192,7 @@ describe("DaemonSettings", () => {
 			}),
 			[
 				{
+					name: "first",
 					fields: ["pageTools"],
 					run: (s) =>
 						Effect.sync(() => {
@@ -198,6 +202,7 @@ describe("DaemonSettings", () => {
 					applied: () => "first",
 				},
 				{
+					name: "second",
 					fields: ["pageBrowserPath"],
 					run: (s) =>
 						Effect.sync(() => {
@@ -272,6 +277,7 @@ describe("DaemonSettings", () => {
 			}),
 			[
 				{
+					name: "page-tools",
 					fields: ["pageTools"],
 					run: (s) =>
 						Deferred.succeed(entered, undefined).pipe(

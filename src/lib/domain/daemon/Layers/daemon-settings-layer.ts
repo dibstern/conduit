@@ -7,7 +7,11 @@ import {
 	Semaphore,
 	SubscriptionRef,
 } from "effect";
-import { DaemonConfigFile } from "../Services/daemon-config-file.js";
+import { formatErrorDetail } from "../../../errors.js";
+import {
+	type ConfigWriteError,
+	DaemonConfigFile,
+} from "../Services/daemon-config-file.js";
 import {
 	DaemonConfigRefTag,
 	type DaemonRuntimeConfig,
@@ -17,7 +21,23 @@ import {
 	daemonSettingsSection,
 	type Prepare,
 	SettingsAppliedNotSaved,
+	type SettingsRejected,
 } from "../Services/daemon-settings.js";
+
+/** Log annotations for a failed update; the write error names the file. */
+const failureLog = (
+	error: SettingsRejected | ConfigWriteError | SettingsAppliedNotSaved,
+) => {
+	if (error._tag === "SettingsRejected") return { cause: error.message };
+	const write = error._tag === "SettingsAppliedNotSaved" ? error.cause : error;
+	return {
+		path: write.path,
+		cause: formatErrorDetail(write.cause),
+		...(error._tag === "SettingsAppliedNotSaved" && {
+			prepares: error.prepares,
+		}),
+	};
+};
 
 export const DaemonSettingsLive = (
 	initial: DaemonRuntimeConfig,
@@ -50,31 +70,54 @@ export const DaemonSettingsLive = (
 							Effect.gen(function* () {
 								const prev = yield* SubscriptionRef.get(storage);
 								let next = f(prev);
+								const fields = (
+									Object.keys({
+										...prev,
+										...next,
+									}) as (keyof DaemonRuntimeConfig)[]
+								).filter((field) => prev[field] !== next[field]);
 								const applied: string[] = [];
-								for (const prepare of prepares) {
-									if (
-										!prepare.fields.some((field) => prev[field] !== next[field])
-									)
-										continue;
-									next = yield* prepare.run(next, prev);
-									applied.push(prepare.applied(next));
-								}
-								const section = daemonSettingsSection(next);
-								const serialized = JSON.stringify(section);
-								if (serialized !== saved) {
-									yield* file
-										.save(section)
-										.pipe(
+								const ran: string[] = [];
+								return yield* Effect.gen(function* () {
+									for (const prepare of prepares) {
+										if (
+											!prepare.fields.some(
+												(field) => prev[field] !== next[field],
+											)
+										)
+											continue;
+										next = yield* prepare.run(next, prev);
+										applied.push(prepare.applied(next));
+										ran.push(prepare.name);
+									}
+									const section = daemonSettingsSection(next);
+									const serialized = JSON.stringify(section);
+									if (serialized !== saved) {
+										yield* file.save(section).pipe(
 											Effect.mapError((cause) =>
 												applied.length > 0
-													? new SettingsAppliedNotSaved({ applied, cause })
+													? new SettingsAppliedNotSaved({
+															applied,
+															prepares: ran,
+															cause,
+														})
 													: cause,
 											),
 										);
-									saved = serialized;
-								}
-								yield* SubscriptionRef.set(storage, next);
-								return next;
+										saved = serialized;
+									}
+									yield* SubscriptionRef.set(storage, next);
+									return next;
+								}).pipe(
+									Effect.tapError((error) =>
+										(error._tag === "SettingsRejected"
+											? Effect.logWarning(error.message)
+											: Effect.logError(error.message)
+										).pipe(
+											Effect.annotateLogs({ fields, ...failureLog(error) }),
+										),
+									),
+								);
 							}),
 						)
 						.pipe(Effect.uninterruptible),

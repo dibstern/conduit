@@ -159,7 +159,6 @@ import type { UserAvatar } from "../Services/user-avatar.js";
 import { KeepAwakeTag } from "./keep-awake-layer.js";
 import { PortScannerTag } from "./port-scanner-layer.js";
 import {
-	applyTailscaleServe,
 	isTailscaleServeAvailable,
 	type TailscaleCliTag,
 } from "./tailscale-serve-layer.js";
@@ -235,10 +234,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			configDir,
 			cwd: configDir,
 		}).pipe(Effect.provide(yield* PersistenceStore));
-		// Serialize process changes together with their config/persistence updates.
-		const keepAwakeLock = yield* Semaphore.make(1);
-		const tailscaleServeLock = yield* Semaphore.make(1);
 		const settings = yield* DaemonSettings;
+		const keepAwake = yield* KeepAwakeTag;
 		const pageBrowser = yield* PageBrowserInstall;
 		// Handler-only fixtures run without provider adapters, so without page tool calls.
 		const adapters = yield* Effect.serviceOption(ProviderAdapters);
@@ -777,35 +774,31 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 					).pipe(Effect.uninterruptible);
 				}),
 			SetKeepAwake: (request) =>
-				run(
-					Effect.gen(function* () {
-						const state = yield* DaemonStateTag;
-						const keepAwake = yield* KeepAwakeTag;
-						yield* request.enabled
-							? keepAwake.activate()
-							: keepAwake.deactivate();
-						const supported = yield* keepAwake.isSupported();
-						const active = yield* keepAwake.isActive();
-						yield* Ref.update(state, (current) => ({
-							...current,
-							keepAwake: request.enabled,
-						}));
-						yield* commitDaemonRuntimeConfig((config) => ({
-							...config,
-							keepAwake: request.enabled,
-						}));
-						yield* saveConfig;
-						return { ok: true as const, supported, active };
-					}).pipe(Effect.uninterruptible, keepAwakeLock.withPermits(1)),
-				),
+				settings
+					.update((config) => ({ ...config, keepAwake: request.enabled }))
+					.pipe(
+						Effect.andThen(
+							Effect.gen(function* () {
+								const supported = yield* keepAwake.isSupported();
+								return { ok: true as const, supported };
+							}),
+						),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					),
 			SetTailscaleServe: (request) =>
-				run(
-					Effect.gen(function* () {
-						yield* applyTailscaleServe(request.enabled);
-						yield* saveConfig;
-						return { ok: true as const };
-					}).pipe(Effect.uninterruptible, tailscaleServeLock.withPermits(1)),
-				),
+				settings
+					.update((config) => ({
+						...config,
+						tailscaleServeEnabled: request.enabled,
+					}))
+					.pipe(
+						Effect.as({ ok: true as const }),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					),
 			SetPageTools: (request) =>
 				settings
 					.update((config) => ({ ...config, pageTools: request.enabled }))
@@ -837,24 +830,18 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			RetryPageBrowserInstall: () =>
 				pageBrowser.retry.pipe(Effect.as({ ok: true as const })),
 			SetKeepAwakeCommand: (request) =>
-				run(
-					Effect.gen(function* () {
-						const state = yield* DaemonStateTag;
-						const keepAwake = yield* KeepAwakeTag;
-						yield* keepAwake.setCommand(request.command, request.args);
-						const updates = {
-							keepAwakeCommand: request.command,
-							keepAwakeArgs: [...request.args],
-						};
-						yield* Ref.update(state, (current) => ({ ...current, ...updates }));
-						yield* commitDaemonRuntimeConfig((config) => ({
-							...config,
-							...updates,
-						}));
-						yield* saveConfig;
-						return { ok: true as const };
-					}).pipe(Effect.uninterruptible, keepAwakeLock.withPermits(1)),
-				),
+				settings
+					.update((config) => ({
+						...config,
+						keepAwakeCommand: request.command,
+						keepAwakeArgs: [...request.args],
+					}))
+					.pipe(
+						Effect.as({ ok: true as const }),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					),
 			Shutdown: () =>
 				run(
 					Effect.gen(function* () {

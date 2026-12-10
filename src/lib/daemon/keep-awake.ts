@@ -3,8 +3,8 @@
 import { execFileSync } from "node:child_process";
 
 export interface KeepAwakeOptions {
-	command?: string;
-	args?: string[];
+	command?: string | undefined;
+	args?: readonly string[] | undefined;
 	/** Injectable platform for testing. */
 	_platform?: string;
 	/** Injectable command discovery for testing. */
@@ -26,6 +26,10 @@ function defaultWhichSync(cmd: string): string | null {
 
 /** @internal Exported for testing only. */
 export { defaultWhichSync as _defaultWhichSync };
+
+/** Preserve whitespace-containing argv parts in the displayed command. */
+export const formatKeepAwakeCommand = (parts: readonly string[]): string =>
+	parts.map((part) => (/\s/.test(part) ? `'${part}'` : part)).join(" ");
 
 export function resolveKeepAwakeCommand(
 	options?: KeepAwakeOptions,

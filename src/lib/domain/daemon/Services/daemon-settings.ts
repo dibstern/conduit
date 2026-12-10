@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { Context, Data, type Effect, Stream } from "effect";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import type { PublicDaemonSettings } from "../../../contracts/ws-rpc.js";
@@ -6,6 +7,7 @@ import {
 	DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS,
 	DEFAULT_AUTO_SETTLE_AFTER_DAYS,
 } from "../../../daemon/config-persistence.js";
+import { formatErrorDetail } from "../../../errors.js";
 import type {
 	ConfigWriteError,
 	DaemonConfigSection,
@@ -23,14 +25,17 @@ export class SettingsAppliedNotSaved extends Data.TaggedError(
 	"SettingsAppliedNotSaved",
 )<{
 	applied: string[];
+	prepares: string[];
 	cause: ConfigWriteError;
 }> {
 	override get message(): string {
-		return `${this.applied.join("; ")}. ${this.cause.message}`;
+		const { path, cause } = this.cause;
+		return `${this.applied.join(". ")}, but conduit couldn't save the change to ${path}: ${formatErrorDetail(cause)}. Settings still shows the previous value, and conduit goes back to it when it restarts. Check that ${dirname(path)} is writable and that the file is valid daemon settings, then make the change again.`;
 	}
 }
 
 export interface Prepare {
+	readonly name: string;
 	readonly fields: readonly (keyof DaemonSettings)[];
 	readonly run: (
 		next: DaemonSettings,

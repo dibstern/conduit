@@ -1,9 +1,10 @@
-import { Context, Data, Effect, Layer, Ref, Result, Schema } from "effect";
+import { Context, Data, Effect, Layer, Result, Schema } from "effect";
 import { formatErrorDetail } from "../../../errors.js";
 import {
-	commitDaemonRuntimeConfig,
-	DaemonConfigRefTag,
-} from "../Services/daemon-config-ref.js";
+	DaemonSettings,
+	type Prepare,
+	SettingsRejected,
+} from "../Services/daemon-settings.js";
 import {
 	makeSubprocessRunner,
 	SubprocessError,
@@ -206,36 +207,80 @@ const reconcile = (port: number, enabled: boolean, tlsEnabled: boolean) =>
 		return { url: `https://${dnsName}:${port}` };
 	});
 
-/** Apply first so a rejected browser change leaves the stored choice intact. */
-export const applyTailscaleServe = (enabled: boolean) =>
-	Effect.gen(function* () {
-		const config = yield* Ref.get(yield* DaemonConfigRefTag);
-		const result = yield* reconcile(config.port, enabled, config.tlsEnabled);
-		yield* commitDaemonRuntimeConfig((current) => ({
-			...current,
-			tailscaleServeEnabled: enabled,
-			tailscaleServeCleanupPending: false,
-			tailscaleServe: result,
-		}));
-	});
+/** Registered at composition, never supplied by a settings caller. */
+export const tailscaleServePrepare = Effect.gen(function* () {
+	const cli = yield* TailscaleCliTag;
+	return {
+		name: "tailscale-serve",
+		fields: ["tailscaleServeEnabled"],
+		run: (next) =>
+			Effect.gen(function* () {
+				const enabled = next.tailscaleServeEnabled === true;
+				const result = yield* Effect.result(
+					reconcile(next.port, enabled, next.tlsEnabled).pipe(
+						Effect.provideService(TailscaleCliTag, cli),
+					),
+				);
+				if (Result.isSuccess(result))
+					return {
+						...next,
+						tailscaleServe: result.success,
+						tailscaleServeCleanupPending: false,
+					};
+				if (enabled)
+					return yield* new SettingsRejected({
+						fields: ["tailscaleServeEnabled"],
+						message: `${result.failure.message} Tailscale Serve stays off.`,
+					});
+				yield* Effect.logDebug(
+					"Could not clean up Tailscale Serve",
+					result.failure,
+				);
+				return {
+					...next,
+					tailscaleServe: undefined,
+					tailscaleServeCleanupPending: true,
+				};
+			}),
+		applied: (next) =>
+			next.tailscaleServe && "url" in next.tailscaleServe
+				? `Tailscale Serve is now on at ${next.tailscaleServe.url} and stays on in Tailscale until conduit turns it off`
+				: "Tailscale Serve is now off",
+	} satisfies Prepare;
+});
 
 /** Runs after HTTP binds; shutdown deliberately leaves tailscaled's mapping alone. */
-export const TailscaleServeLive = Layer.effectDiscard(
+export const TailscaleServeLive: Layer.Layer<
+	never,
+	never,
+	DaemonSettings | TailscaleCliTag
+> = Layer.effectDiscard(
 	Effect.gen(function* () {
-		const configRef = yield* DaemonConfigRefTag;
-		const config = yield* Ref.get(configRef);
+		const settings = yield* DaemonSettings;
+		const config = yield* settings.get;
 		const enabled = config.tailscaleServeEnabled === true;
 		if (!enabled && !config.tailscaleServeCleanupPending) return;
-		const result = yield* Effect.result(applyTailscaleServe(enabled));
+		const result = yield* Effect.result(
+			reconcile(config.port, enabled, config.tlsEnabled),
+		);
 		if (Result.isFailure(result)) {
 			const error = `${result.failure.message} Restart conduit with ${enabled ? "--tailscale-serve" : "--no-tailscale-serve"} to retry.`;
-			yield* Effect.logWarning(error);
-			yield* commitDaemonRuntimeConfig((current) => ({
-				...current,
-				tailscaleServeCleanupPending: !enabled,
-				...(enabled && { tailscaleServe: { error } }),
-			}));
+			yield* enabled ? Effect.logWarning(error) : Effect.logDebug(error);
+			yield* settings
+				.update((current) => ({
+					...current,
+					tailscaleServeCleanupPending: !enabled,
+					tailscaleServe: enabled ? { error } : undefined,
+				}))
+				.pipe(Effect.ignore);
 			return;
 		}
+		yield* settings
+			.update((current) => ({
+				...current,
+				tailscaleServe: result.success,
+				tailscaleServeCleanupPending: false,
+			}))
+			.pipe(Effect.ignore);
 	}),
 );

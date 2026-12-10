@@ -1040,7 +1040,6 @@ export const GetStatusResponseSchema = Schema.Struct({
 export const SetKeepAwakeResponseSchema = Schema.Struct({
 	ok: Schema.Literal(true),
 	supported: Schema.Boolean,
-	active: Schema.Boolean,
 });
 
 export const ScanNowResponseSchema = Schema.Struct({

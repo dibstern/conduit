@@ -13,7 +13,6 @@ describe("DaemonState", () => {
 			const state = yield* Ref.get(ref);
 
 			expect(state.pinHash).toBeNull();
-			expect(state.keepAwake).toBe(false);
 			expect(state.clientCount).toBe(0);
 			expect(state.shuttingDown).toBe(false);
 			expect(state.projects).toEqual([]);
@@ -28,12 +27,12 @@ describe("DaemonState", () => {
 			const result = yield* Ref.get(ref);
 
 			expect(result.pinHash).toBe("abc123");
-			expect(result.keepAwake).toBe(true);
+			expect(result.tls).toBe(true);
 		}).pipe(
 			Effect.provide(
 				makeDaemonStateLive({
 					pinHash: "abc123",
-					keepAwake: true,
+					tls: true,
 				}),
 			),
 		),
@@ -45,12 +44,12 @@ describe("DaemonState", () => {
 			yield* Ref.update(ref, (s) => ({
 				...s,
 				clientCount: s.clientCount + 1,
-				keepAwake: true,
+				tls: true,
 			}));
 			const result = yield* Ref.get(ref);
 
 			expect(result.clientCount).toBe(1);
-			expect(result.keepAwake).toBe(true);
+			expect(result.tls).toBe(true);
 		}).pipe(Effect.provide(makeDaemonStateLive())),
 	);
 });

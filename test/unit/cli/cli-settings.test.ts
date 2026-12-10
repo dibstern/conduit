@@ -95,9 +95,7 @@ function createMockIO() {
 				getSettingsInfo: () => defaultSettingsInfo(),
 				setPin: vi.fn().mockResolvedValue({ ok: true }),
 				removePin: vi.fn().mockResolvedValue({ ok: true }),
-				setKeepAwake: vi
-					.fn()
-					.mockResolvedValue({ ok: true, supported: true, active: true }),
+				setKeepAwake: vi.fn().mockResolvedValue({ ok: true, supported: true }),
 				onBack: vi.fn(),
 				isMacOS: false,
 				...overrides,
@@ -470,7 +468,7 @@ describe("keep awake toggle", () => {
 	it("calls setKeepAwake with toggled value", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: true, active: true });
+			.mockResolvedValue({ ok: true, supported: true });
 		const io = createMockIO();
 		let renderCount = 0;
 
@@ -522,7 +520,7 @@ describe("keep awake toggle", () => {
 	it("prompts for custom command when supported is false", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -584,7 +582,7 @@ describe("keep awake toggle", () => {
 	it("parses command with multiple arguments", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -627,7 +625,7 @@ describe("keep awake toggle", () => {
 	it("parses command with no arguments", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -666,7 +664,7 @@ describe("keep awake toggle", () => {
 	it("handles extra whitespace between arguments", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -709,7 +707,7 @@ describe("keep awake toggle", () => {
 	it("handles command with equals-sign arguments", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -751,7 +749,7 @@ describe("keep awake toggle", () => {
 	it("handles paths as commands", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;
@@ -792,7 +790,7 @@ describe("keep awake toggle", () => {
 	it("disables keep-awake when custom command prompt is skipped", async () => {
 		const setKeepAwake = vi
 			.fn()
-			.mockResolvedValue({ ok: true, supported: false, active: false });
+			.mockResolvedValue({ ok: true, supported: false });
 		const setKeepAwakeCommand = vi.fn().mockResolvedValue({ ok: true });
 		const io = createMockIO();
 		let renderCount = 0;

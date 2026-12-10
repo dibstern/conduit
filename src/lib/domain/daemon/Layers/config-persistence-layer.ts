@@ -94,7 +94,15 @@ export const ConfigPersistenceLive = Layer.effect(
 
 				yield* Effect.gen(function* () {
 					const config = yield* snapshot.build;
-					yield* file.save({ pid: config.pid });
+					yield* file
+						.save({ pid: config.pid })
+						.pipe(
+							Effect.tapError((error) =>
+								Effect.logWarning("Config persistence failed").pipe(
+									Effect.annotateLogs("error", String(error)),
+								),
+							),
+						);
 					// Read current settings under their lock, never from this snapshot.
 					yield* settings.update((current) => current);
 				}).pipe(Effect.onError(() => Ref.set(dirty, true)));
@@ -112,12 +120,8 @@ export const ConfigPersistenceLive = Layer.effect(
 
 		const logFlush = (options?: { retry?: boolean }) =>
 			flush.pipe(
-				Effect.catch((e) =>
-					Effect.logWarning("Config persistence failed").pipe(
-						Effect.annotateLogs("error", String(e)),
-						Effect.andThen(options?.retry ? scheduleRetry : Effect.void),
-					),
-				),
+				// Settings logs its own failures; other section writes log above.
+				Effect.catch(() => (options?.retry ? scheduleRetry : Effect.void)),
 			);
 
 		const backgroundFlush = logFlush({ retry: true });

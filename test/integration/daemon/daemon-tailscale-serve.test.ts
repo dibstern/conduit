@@ -2,7 +2,9 @@
 // DNS name, malformed JSON, foreign root handlers, and failed Serve commands.
 // Every daemon uses an isolated config directory and a fake Tailscale binary.
 
+import { EventEmitter, once } from "node:events";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -10,6 +12,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Result as Either } from "effect";
@@ -31,8 +34,13 @@ import {
 	type ForegroundDaemonHandle,
 	startForegroundDaemon,
 } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
+import {
+	createKeepAwakeProbe,
+	isProcessAlive,
+} from "../../helpers/keep-awake-probe.js";
 
 const dnsName = "conduit-test.example.ts.net";
+
 const fakeScript = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -73,6 +81,7 @@ describe("daemon Tailscale Serve", () => {
 	let staticDir: string;
 	let binary: string;
 	let daemons: ForegroundDaemonHandle[];
+	let probe: Awaited<ReturnType<typeof createKeepAwakeProbe>> | undefined;
 
 	const writeJson = (name: string, value: unknown) =>
 		writeFileSync(join(root, name), JSON.stringify(value));
@@ -148,6 +157,8 @@ describe("daemon Tailscale Serve", () => {
 
 	afterEach(async () => {
 		for (const daemon of daemons) await daemon.stop();
+		await probe?.close();
+		probe = undefined;
 		vi.unstubAllEnvs();
 		rmSync(root, { recursive: true, force: true });
 	});
@@ -467,5 +478,295 @@ describe("daemon Tailscale Serve", () => {
 		await expectHttp(daemon);
 		expect(daemon.getStatus().tailscaleServe).toBeUndefined();
 		expect(invocations()).toEqual([]);
+	});
+
+	it("reports Serve applied but not saved once, with memory and disk unchanged", async () => {
+		const daemon = await start({ port: 0, tailscaleServe: false });
+		const file = join(configDir, "daemon.json");
+		const before = readFileSync(file, "utf8");
+		chmodSync(configDir, 0o555);
+		try {
+			const error = await sendRpcRequest(join(configDir, "relay.sock"), {
+				_tag: "SetTailscaleServe",
+				enabled: true,
+			}).catch((error: unknown) => error);
+			expect(error).toMatchObject({ message: expect.any(String) });
+			if (!(error instanceof Error)) throw new Error("Expected RPC failure");
+			const logs: Array<{
+				level: number;
+				msg: string;
+				prepares?: string[];
+				fields?: string[];
+				path?: string;
+				cause?: unknown;
+			}> = readFileSync(join(configDir, "daemon.log"), "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			const failures = logs.filter(
+				(line) => line.level === 50 && line.msg === error.message,
+			);
+			expect(failures).toHaveLength(1);
+			const failure = failures[0];
+			expect(failure).toMatchObject({
+				prepares: ["tailscale-serve"],
+				fields: ["tailscaleServeEnabled"],
+				path: file,
+				cause: expect.anything(),
+			});
+			const detail = error.message
+				.split(`${file}: `)[1]
+				?.split(". Settings still")[0];
+			expect(detail).toMatch(/EACCES/);
+			expect(error.message).toBe(
+				`Tailscale Serve is now on at https://${dnsName}:${daemon.port} and stays on in Tailscale until conduit turns it off, but conduit couldn't save the change to ${file}: ${detail}. Settings still shows the previous value, and conduit goes back to it when it restarts. Check that ${configDir} is writable and that the file is valid daemon settings, then make the change again.`,
+			);
+			expect(readFileSync(file, "utf8")).toBe(before);
+			expect(
+				(
+					await sendRpcRequest(join(configDir, "relay.sock"), {
+						_tag: "GetStatus",
+					})
+				).tailscaleServe,
+			).toBeUndefined();
+			expect(
+				JSON.parse(readFileSync(join(root, "serve.json"), "utf8")).Web[
+					`${dnsName}:${daemon.port}`
+				].Handlers["/"],
+			).toEqual({ Proxy: `http://127.0.0.1:${daemon.port}` });
+		} finally {
+			chmodSync(configDir, 0o755);
+		}
+	});
+
+	it("keeps absent Tailscale quiet while off, including pending cleanup", async () => {
+		vi.stubEnv("CONDUIT_TAILSCALE_BIN", join(root, "missing-tailscale"));
+		const daemon = await start({ port: 0, tailscaleServe: false });
+		const socket = join(configDir, "relay.sock");
+		await sendRpcRequest(socket, { _tag: "SetPageTools", enabled: false });
+		const warnings = () =>
+			existsSync(join(configDir, "daemon.log"))
+				? readFileSync(join(configDir, "daemon.log"), "utf8")
+						.split("\n")
+						.filter((line) => /tailscale/i.test(line))
+				: [];
+		expect(warnings()).toEqual([]);
+		await daemon.stop();
+		const file = join(configDir, "daemon.json");
+		writeFileSync(
+			file,
+			JSON.stringify({
+				...JSON.parse(readFileSync(file, "utf8")),
+				tailscaleServe: true,
+				tailscaleServeCleanupPending: true,
+			}),
+		);
+		const pending = await start({ tailscaleServe: false });
+		await sendRpcRequest(socket, { _tag: "SetTailscaleServe", enabled: false });
+		expect(pending.getStatus().tailscaleServe).toBeUndefined();
+		expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+			tailscaleServe: false,
+			tailscaleServeCleanupPending: true,
+		});
+		expect(warnings()).toEqual([]);
+	});
+
+	it("rejects a logged-out Serve enable with the reason and fix without changing stored settings", async () => {
+		await start({ port: 0, tailscaleServe: false });
+		const file = join(configDir, "daemon.json");
+		const before = readFileSync(file, "utf8");
+		writeJson("status.json", { BackendState: "Stopped" });
+		await expect(
+			sendRpcRequest(join(configDir, "relay.sock"), {
+				_tag: "SetTailscaleServe",
+				enabled: true,
+			}),
+		).rejects.toMatchObject({
+			message:
+				"Tailscale is not Running (Stopped). Open Tailscale and sign in, or run tailscale up. Tailscale Serve stays off.",
+		});
+		expect(readFileSync(file, "utf8")).toBe(before);
+		expect(
+			(
+				await sendRpcRequest(join(configDir, "relay.sock"), {
+					_tag: "GetStatus",
+				})
+			).tailscaleServe,
+		).toBeUndefined();
+		const warnings = readFileSync(join(configDir, "daemon.log"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line))
+			.filter(
+				(line) =>
+					line.level === 40 && /Tailscale is not Running/.test(line.msg),
+			);
+		expect(warnings).toHaveLength(1);
+	});
+
+	it("a failed RPC save leaves settings, feed, file and keep-awake child unchanged", async () => {
+		const marker = join(root, "child-started");
+		await start({
+			port: 0,
+			keepAwake: false,
+			keepAwakeCommand: process.execPath,
+			keepAwakeArgs: [
+				"-e",
+				`require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started'); setInterval(() => {}, 1000)`,
+			],
+		});
+		const socketPath = join(configDir, "relay.sock");
+		const connection = createConnection(socketPath);
+		const frames: unknown[] = [];
+		const received = new EventEmitter();
+		let buffer = "";
+		connection.on("data", (chunk) => {
+			buffer += chunk.toString();
+			for (
+				let end = buffer.indexOf("\n");
+				end >= 0;
+				end = buffer.indexOf("\n")
+			) {
+				const frame = JSON.parse(buffer.slice(0, end));
+				buffer = buffer.slice(end + 1);
+				if (frame._tag === "Chunk") {
+					frames.push(...frame.values);
+					received.emit("frame");
+					connection.write(
+						`${JSON.stringify({ _tag: "Ack", requestId: "settings" })}\n`,
+					);
+				}
+			}
+		});
+		const initialFrame = once(received, "frame", {
+			signal: AbortSignal.timeout(5_000),
+		});
+		connection.write(
+			`${JSON.stringify({ _tag: "Request", id: "settings", tag: "SubscribeDaemonSettings", payload: {}, headers: [] })}\n`,
+		);
+		try {
+			await initialFrame;
+			expect(frames).toHaveLength(1);
+			const file = join(configDir, "daemon.json");
+			const before = readFileSync(file, "utf8");
+			chmodSync(configDir, 0o555);
+			try {
+				const error = await sendRpcRequest(socketPath, {
+					_tag: "SetKeepAwake",
+					enabled: true,
+				}).catch((error: unknown) => error);
+				expect(error).toMatchObject({
+					message: expect.stringMatching(
+						/^Couldn't save daemon settings to .*EACCES.*The save did not complete and the file was left as it was\. Check that .* is writable and that the file is valid daemon settings\.$/,
+					),
+				});
+				expect(
+					(await sendRpcRequest(socketPath, { _tag: "GetStatus" })).keepAwake,
+				).toBe(false);
+				expect(readFileSync(file, "utf8")).toBe(before);
+				expect(existsSync(marker)).toBe(false);
+				expect(frames).toHaveLength(1);
+			} finally {
+				chmodSync(configDir, 0o755);
+			}
+			// A successful public change is a barrier proving the feed is still live.
+			const changedFrame = once(received, "frame", {
+				signal: AbortSignal.timeout(5_000),
+			});
+			await sendRpcRequest(socketPath, {
+				_tag: "SetPageTools",
+				enabled: false,
+			});
+			await changedFrame;
+			expect(frames).toHaveLength(2);
+		} finally {
+			connection.destroy();
+		}
+	});
+
+	it("a rejected command keeps the old keep-awake command and child", async () => {
+		probe = await createKeepAwakeProbe();
+		await start({
+			port: 0,
+			keepAwake: true,
+			keepAwakeCommand: probe.command,
+			keepAwakeArgs: probe.args("old"),
+		});
+		const { pid } = await probe.nextChild();
+		const socket = join(configDir, "relay.sock");
+		const beforeStatus = await sendRpcRequest(socket, { _tag: "GetStatus" });
+		const file = join(configDir, "daemon.json");
+		const before = readFileSync(file, "utf8");
+		const command = join(root, "missing-keep-awake");
+		const error = await sendRpcRequest(socket, {
+			_tag: "SetKeepAwakeCommand",
+			command,
+			args: [],
+		}).catch((error: unknown) => error);
+		expect(error).toMatchObject({
+			message: expect.stringContaining(
+				`Keep-awake command \`${command}\` could not start:`,
+			),
+		});
+		expect(error).toMatchObject({
+			message: expect.stringContaining(
+				`Keep-awake still uses \`${beforeStatus.keepAwakeCommand}\`. Check that the command is installed and on PATH, or enter a different command.`,
+			),
+		});
+		expect(() => process.kill(pid, 0)).not.toThrow();
+		expect(readFileSync(file, "utf8")).toBe(before);
+		expect(
+			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
+		).toBe(beforeStatus.keepAwakeCommand);
+		const logs = readFileSync(join(configDir, "daemon.log"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(
+			logs.filter(
+				(line) =>
+					line.level === 40 &&
+					line.msg === (error instanceof Error ? error.message : ""),
+			),
+		).toHaveLength(1);
+	});
+
+	it("an applied command that cannot be saved leaves Settings showing the previous command", async () => {
+		probe = await createKeepAwakeProbe();
+		await start({
+			port: 0,
+			keepAwake: true,
+			keepAwakeCommand: probe.command,
+			keepAwakeArgs: probe.args("old"),
+		});
+		const original = await probe.nextChild();
+		const socket = join(configDir, "relay.sock");
+		const before = await sendRpcRequest(socket, { _tag: "GetStatus" });
+		const file = join(configDir, "daemon.json");
+		const bytes = readFileSync(file, "utf8");
+		chmodSync(configDir, 0o555);
+		try {
+			await expect(
+				sendRpcRequest(socket, {
+					_tag: "SetKeepAwakeCommand",
+					command: probe.command,
+					args: probe.args("new"),
+				}),
+			).rejects.toMatchObject({
+				message: expect.stringMatching(
+					/^Keep-awake now runs `.*Settings still shows the previous value, and conduit goes back to it when it restarts\./,
+				),
+			});
+			const child = await probe.nextChild();
+			await original.closed;
+			expect(isProcessAlive(original.pid)).toBe(false);
+			expect(() => process.kill(child.pid, 0)).not.toThrow();
+			expect(
+				(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
+			).toBe(before.keepAwakeCommand);
+			expect(readFileSync(file, "utf8")).toBe(bytes);
+		} finally {
+			chmodSync(configDir, 0o755);
+		}
 	});
 });

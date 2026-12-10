@@ -19,6 +19,7 @@ import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/da
 import {
 	TailscaleCliTag,
 	TailscaleServeError,
+	TailscaleServeLive,
 } from "../../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import { DaemonConfigRefTag } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
@@ -220,29 +221,20 @@ describe("daemon control through the shared RPC group", () => {
 	it.effect("toggles keep-awake and persists command arguments", () =>
 		Effect.gen(function* () {
 			const client = yield* makeClient;
-			const state = yield* DaemonStateTag;
 			const config = yield* DaemonConfigRefTag;
 			expect(yield* client.SetKeepAwake({ enabled: true })).toEqual({
 				ok: true,
 				supported: true,
-				active: true,
 			});
-			expect((yield* Ref.get(state)).keepAwake).toBe(true);
 			expect((yield* Ref.get(config)).keepAwake).toBe(true);
 			expect(yield* client.SetKeepAwake({ enabled: false })).toEqual({
 				ok: true,
 				supported: true,
-				active: false,
 			});
-			expect((yield* Ref.get(state)).keepAwake).toBe(false);
 			expect((yield* Ref.get(config)).keepAwake).toBe(false);
 			yield* client.SetKeepAwakeCommand({
 				command: "caffeinate",
 				args: ["-di"],
-			});
-			expect(yield* Ref.get(state)).toMatchObject({
-				keepAwakeCommand: "caffeinate",
-				keepAwakeArgs: ["-di"],
 			});
 			expect(yield* Ref.get(config)).toMatchObject({
 				keepAwakeCommand: "caffeinate",
@@ -335,7 +327,8 @@ describe("daemon control through the shared RPC group", () => {
 					expect(disabled.tailscaleServeEnabled).toBe(false);
 					expect(disabled.tailscaleServe).toBeUndefined();
 					expect((yield* Ref.get(config)).tlsEnabled).toBe(tlsEnabled);
-					expect(snapshots).toEqual([true, false]);
+					// These setters save through DaemonSettings, not the legacy batcher.
+					expect(snapshots).toEqual([]);
 				}).pipe(
 					Effect.provide(
 						makeDaemonRpcTestLayer([], undefined, {
@@ -350,69 +343,75 @@ describe("daemon control through the shared RPC group", () => {
 	}
 
 	for (const enabled of [true, false]) {
-		it.effect(
-			`keeps the previous Tailscale state when setting ${enabled} fails`,
-			() => {
-				const requestSave = vi.fn(() => {});
-				const previous = {
-					tailscaleServeEnabled: !enabled,
-					...(!enabled && {
-						tailscaleServe: { url: "https://computer.tailnet.ts.net:2633" },
-					}),
-				};
-				const tailscaleCli = Layer.succeed(TailscaleCliTag)({
-					exec: (args) =>
-						args[0] === "status"
+		it.effect(`handles a Tailscale failure while setting ${enabled}`, () => {
+			const requestSave = vi.fn(() => {});
+			const previous = {
+				tailscaleServeEnabled: !enabled,
+				...(!enabled && {
+					tailscaleServe: { url: "https://computer.tailnet.ts.net:2633" },
+				}),
+			};
+			const tailscaleCli = Layer.succeed(TailscaleCliTag)({
+				exec: (args) =>
+					args[0] === "status"
+						? Effect.succeed(
+								JSON.stringify({
+									BackendState: "Running",
+									Self: { DNSName: "computer.tailnet.ts.net" },
+									CertDomains: ["computer.tailnet.ts.net"],
+								}),
+							)
+						: args[1] === "status"
 							? Effect.succeed(
 									JSON.stringify({
-										BackendState: "Running",
-										Self: { DNSName: "computer.tailnet.ts.net" },
-										CertDomains: ["computer.tailnet.ts.net"],
+										Web: {
+											"computer.tailnet.ts.net:2633": {
+												Handlers: enabled
+													? {}
+													: { "/": { Proxy: "http://127.0.0.1:2633" } },
+											},
+										},
 									}),
 								)
-							: args[1] === "status"
-								? Effect.succeed(
-										JSON.stringify({
-											Web: {
-												"computer.tailnet.ts.net:2633": {
-													Handlers: enabled
-														? {}
-														: { "/": { Proxy: "http://127.0.0.1:2633" } },
-												},
-											},
-										}),
-									)
-								: Effect.fail(
-										new TailscaleServeError({ message: "Permission denied" }),
-									),
-				});
-				return Effect.gen(function* () {
-					const client = yield* makeClient;
-					const config = yield* DaemonConfigRefTag;
-					const before = yield* Ref.get(config);
-					const result = yield* Effect.result(
-						client.SetTailscaleServe({ enabled }),
-					);
+							: Effect.fail(
+									new TailscaleServeError({ message: "Permission denied" }),
+								),
+			});
+			return Effect.gen(function* () {
+				const client = yield* makeClient;
+				const config = yield* DaemonConfigRefTag;
+				const before = yield* Ref.get(config);
+				const result = yield* Effect.result(
+					client.SetTailscaleServe({ enabled }),
+				);
+				if (enabled) {
 					expect(Either.isFailure(result)).toBe(true);
 					if (Either.isFailure(result))
 						expect(result.failure).toBeInstanceOf(WsRpcError);
 					expect(yield* Ref.get(config)).toEqual(before);
 					expect(yield* client.GetStatus({})).toMatchObject(previous);
-					expect(requestSave).not.toHaveBeenCalled();
-				}).pipe(
-					Effect.provide(
-						makeDaemonRpcTestLayer([], undefined, {
-							config: { port: 2633, ...previous },
-							tailscaleCli,
-							persistence: Layer.succeed(ConfigPersistenceTag)({
-								requestSave: Effect.sync(requestSave),
-								flush: Effect.void,
-							}),
+				} else {
+					expect(Either.isSuccess(result)).toBe(true);
+					expect(yield* Ref.get(config)).toMatchObject({
+						tailscaleServeEnabled: false,
+						tailscaleServeCleanupPending: true,
+					});
+					expect((yield* client.GetStatus({})).tailscaleServe).toBeUndefined();
+				}
+				expect(requestSave).not.toHaveBeenCalled();
+			}).pipe(
+				Effect.provide(
+					makeDaemonRpcTestLayer([], undefined, {
+						config: { port: 2633, ...previous },
+						tailscaleCli,
+						persistence: Layer.succeed(ConfigPersistenceTag)({
+							requestSave: Effect.sync(requestSave),
+							flush: Effect.void,
 						}),
-					),
-				);
-			},
-		);
+					}),
+				),
+			);
+		});
 	}
 
 	it.effect(
@@ -504,6 +503,7 @@ describe("daemon control through the shared RPC group", () => {
 			const calls: string[][] = [];
 			return Effect.gen(function* () {
 				const client = yield* makeClient;
+				yield* Layer.build(TailscaleServeLive);
 				yield* client.SetTailscaleServe({ enabled: true });
 				expect(calls).toContainEqual([
 					"serve",
@@ -621,7 +621,6 @@ describe("daemon control through the shared RPC group", () => {
 							port: 0,
 							tlsEnabled: false,
 							pinHash: null,
-							keepAwake: false,
 						});
 						expect(config).toMatchObject({
 							port: 0,

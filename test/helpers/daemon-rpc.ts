@@ -8,11 +8,18 @@ import { DaemonConfigFileLive } from "../../src/lib/domain/daemon/Layers/daemon-
 import { ShutdownSignalTag } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonWsRpcHandlersLive } from "../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
-import { KeepAwakeTag } from "../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
+import {
+	KeepAwakeFollowerLive,
+	KeepAwakeTag,
+	keepAwakeCommandPrepare,
+} from "../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { OpenCodeInstancesLive } from "../../src/lib/domain/daemon/Layers/opencode-instances-layer.js";
 import { makePageBrowserInstallLive } from "../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import { PortScannerTag } from "../../src/lib/domain/daemon/Layers/port-scanner-layer.js";
-import { TailscaleCliTag } from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
+import {
+	TailscaleCliTag,
+	tailscaleServePrepare,
+} from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { UserAvatarLive } from "../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
 import type { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
 import {
@@ -125,6 +132,28 @@ export const makeDaemonRpcTestLayer = (
 	const store = makeDaemonStoreTestLayer(
 		options.configDir ? join(options.configDir, "events.db") : ":memory:",
 	);
+	const prepareOwners = Layer.merge(
+		options.tailscaleCli ??
+			Layer.succeed(TailscaleCliTag)({
+				exec: () => Effect.succeed('{"BackendState":"Stopped"}'),
+			}),
+		Layer.effect(
+			KeepAwakeTag,
+			Effect.gen(function* () {
+				const active = yield* Ref.make(false);
+				const command = yield* Ref.make<string | null>(null);
+				return {
+					activate: () => Ref.set(active, true),
+					deactivate: () => Ref.set(active, false),
+					setCommand: (executable, args) =>
+						Ref.set(command, [executable, ...args].join(" ")),
+					getCommand: () => Ref.get(command),
+					isActive: () => Ref.get(active),
+					isSupported: () => Effect.succeed(true),
+				};
+			}),
+		),
+	);
 	const base = Layer.mergeAll(
 		options.configFile ??
 			(options.configDir
@@ -163,16 +192,17 @@ export const makeDaemonRpcTestLayer = (
 		DaemonEventBusLive,
 		makeAccountResourceScopesLive(),
 		BrowserRpcConnectionsLive,
-		options.tailscaleCli ??
-			Layer.succeed(TailscaleCliTag)({
-				exec: () => Effect.succeed('{"BackendState":"Stopped"}'),
-			}),
 		Layer.succeed(RpcCaller)({ kind: "cli" }),
 		InstanceHealthCheckLive,
-		DaemonSettingsLive({
-			...makeDaemonConfigFromOptions({ port: 0 }),
-			...options.config,
-		}).pipe(
+		Layer.unwrap(
+			Effect.gen(function* () {
+				return DaemonSettingsLive(
+					{ ...makeDaemonConfigFromOptions({ port: 0 }), ...options.config },
+					[yield* tailscaleServePrepare, yield* keepAwakeCommandPrepare],
+				);
+			}),
+		).pipe(
+			Layer.provideMerge(prepareOwners),
 			Layer.provide(
 				DaemonConfigFileLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
 			),
@@ -184,22 +214,6 @@ export const makeDaemonRpcTestLayer = (
 		} satisfies Partial<DaemonState>),
 		DaemonLifecycleContextLive("/tmp/daemon-rpc-fixture/relay.sock"),
 		Layer.effect(ShutdownSignalTag, Deferred.make<"restart" | "stop">()),
-		Layer.effect(
-			KeepAwakeTag,
-			Effect.gen(function* () {
-				const active = yield* Ref.make(false);
-				const command = yield* Ref.make<string | null>(null);
-				return {
-					activate: () => Ref.set(active, true),
-					deactivate: () => Ref.set(active, false),
-					setCommand: (executable, args) =>
-						Ref.set(command, [executable, ...args].join(" ")),
-					getCommand: () => Ref.get(command),
-					isActive: () => Ref.get(active),
-					isSupported: () => Effect.succeed(true),
-				};
-			}),
-		),
 		makeInstanceManagerStateLive(undefined, options.instances ?? [], {
 			...(options.accountsState !== undefined && {
 				accountsState: options.accountsState,
@@ -232,6 +246,7 @@ export const makeDaemonRpcTestLayer = (
 		options.sessionDirectory ?? makeSharedSessionDirectoryLive
 	).pipe(Layer.provideMerge(base));
 	const dependencies = Layer.mergeAll(
+		KeepAwakeFollowerLive,
 		OpenCodeInstancesLive,
 		CodexAccountResourcesLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
 		CursorAccountResourcesLive(

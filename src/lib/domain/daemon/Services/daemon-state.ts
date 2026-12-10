@@ -35,9 +35,6 @@ export interface DaemonState {
 	tlsCertPath?: string;
 	tlsKeyPath?: string;
 	debug: boolean;
-	keepAwake: boolean;
-	keepAwakeCommand?: string;
-	keepAwakeArgs?: string[];
 	projects: DaemonProject[];
 	instances: DaemonInstanceConfig[];
 
@@ -63,7 +60,6 @@ export function emptyDaemonState(): DaemonState {
 		pinHash: null,
 		tls: false,
 		debug: false,
-		keepAwake: false,
 		projects: [],
 		instances: [],
 

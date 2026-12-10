@@ -32,7 +32,6 @@ export interface SettingsMenuOptions extends PromptOptions {
 	setKeepAwake: (enabled: boolean) => Promise<{
 		ok: boolean;
 		supported?: boolean;
-		active?: boolean;
 		error?: string;
 	}>;
 	/** RPC: set custom keep-awake command and args. */

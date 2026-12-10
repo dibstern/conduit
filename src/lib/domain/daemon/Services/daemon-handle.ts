@@ -8,16 +8,22 @@ import {
 } from "../../../contracts/ws-rpc.js";
 import type { DaemonLifecycleContext } from "../../../daemon/daemon-lifecycle.js";
 import type { DaemonStatus } from "../../../daemon/daemon-types.js";
+import {
+	formatKeepAwakeCommand,
+	resolveKeepAwakeCommand,
+} from "../../../daemon/keep-awake.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
 import { getProjectSessionCounts } from "../../../persistence/effect/project-session-counts.js";
 import type { FolderIssue } from "../../../project-folders.js";
 import type { RunnerProcessError } from "../../../provider/runner/runner-retirement.js";
 import type { OpenCodeInstance, StoredProject } from "../../../types.js";
 import { SSEStreamTag } from "../../project-services/Services/sse-stream-service.js";
-import { KeepAwakeTag } from "../Layers/keep-awake-layer.js";
 import { AccountDirectory } from "./account-directory.js";
 import { DaemonConfigFile } from "./daemon-config-file.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
+import {
+	DaemonConfigRefTag,
+	type DaemonRuntimeConfig,
+} from "./daemon-config-ref.js";
 import { DaemonLifecycleContextTag } from "./daemon-lifecycle-context.js";
 import { DaemonEventBusTag } from "./daemon-pubsub.js";
 import { DaemonStateTag } from "./daemon-state.js";
@@ -94,7 +100,6 @@ export const DaemonHandleLive: Layer.Layer<
 	| InstanceManagerStateTag
 	| AccountDirectory
 	| DaemonStateTag
-	| KeepAwakeTag
 	| PersistenceStore
 > = Layer.effect(
 	DaemonHandleTag,
@@ -110,7 +115,20 @@ export const DaemonHandleLive: Layer.Layer<
 		const instanceState = yield* InstanceManagerStateTag;
 		const accounts = yield* AccountDirectory;
 		const daemonState = yield* DaemonStateTag;
-		const keepAwake = yield* KeepAwakeTag;
+		// A prepare can apply a command without saving it, so Settings shows the
+		// stored one. Resolve the platform default once: on Linux it runs `which`.
+		const platformDefault = resolveKeepAwakeCommand();
+		const keepAwakeCommand = (config: DaemonRuntimeConfig) => {
+			const resolved = config.keepAwakeCommand?.trim()
+				? resolveKeepAwakeCommand({
+						command: config.keepAwakeCommand,
+						args: config.keepAwakeArgs,
+					})
+				: platformDefault;
+			return (
+				resolved && formatKeepAwakeCommand([resolved.command, ...resolved.args])
+			);
+		};
 		const store = yield* PersistenceStore;
 		const unavailable = yield* DaemonStoreAvailability;
 
@@ -245,7 +263,7 @@ export const DaemonHandleLive: Layer.Layer<
 						tailscaleServe: config.tailscaleServe,
 					}),
 					keepAwake: config.keepAwake,
-					keepAwakeCommand: yield* keepAwake.getCommand(),
+					keepAwakeCommand: keepAwakeCommand(config),
 					projects: sortedStatusProjects(projects),
 				} satisfies DaemonStatus;
 			}).pipe(Effect.withSpan("daemonHandle.getStatus"));
