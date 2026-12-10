@@ -247,29 +247,19 @@ describe.skipIf(PLATFORM === undefined)("page browser install at boot", () => {
 			async ({ harness, browser, feed }) => {
 				await held.served;
 				expect(requests).toEqual([archivePath]);
-				expect(feed.seen.every(({ state }) => state === "off")).toBe(true);
-
-				// On: the download boot started, still running.
-				const onFrom = feed.seen.length;
-				await setPageTools(browser, true);
-				expect(savedConfig(harness).pageTools).toBe(true);
+				// The status shows the install whatever the switch says.
 				const downloading = await feed.until(
 					(status) =>
 						status.state === "downloading" && status.receivedBytes > 0,
-					onFrom,
 				);
 
-				// Off again: the status shows off, and the download carries on.
-				const offFrom = feed.seen.length;
+				await setPageTools(browser, true);
+				expect(savedConfig(harness).pageTools).toBe(true);
 				await setPageTools(browser, false);
 				expect(savedConfig(harness).pageTools).toBe(false);
-				// Progress already on the wire may land first.
-				await feed.until(({ state }) => state === "off", offFrom);
 				held.release();
 
-				const againFrom = feed.seen.length;
-				await setPageTools(browser, true);
-				const ready = await feed.until(isReady, againFrom);
+				const ready = await feed.until(isReady);
 				expectInstalled(harness, ready);
 				expect(requests).toEqual([archivePath]);
 				return { downloading, ready };
@@ -323,15 +313,29 @@ describe.skipIf(PLATFORM === undefined)("page browser install at boot", () => {
 			{ mirror: false, pageTools: true },
 			async ({ browser, feed }) => {
 				expect(await feed.at(0)).toEqual({ state: "not-installed" });
-				// Settings are followed as at boot; the frame it republishes is
-				// still the state boot left, and what Retry left.
+				// The browser path is followed as at boot; clearing one republishes
+				// the state boot left, and what Retry left.
 				await Effect.runPromise(browser.rpc.RetryPageBrowserInstall({}));
 				const from = feed.seen.length;
-				await setPageTools(browser, true);
-				expect(await feed.at(from)).toEqual({ state: "not-installed" });
-				expect(feed.seen.every(({ state }) => state === "not-installed")).toBe(
-					true,
+				await Effect.runPromise(
+					browser.rpc.SetPageBrowserPath({ path: process.execPath }),
 				);
+				await Effect.runPromise(browser.rpc.SetPageBrowserPath({ path: "" }));
+				const custom = await feed.until(
+					({ state }) => state === "custom",
+					from,
+				);
+				expect(
+					await feed.until(
+						({ state }) => state === "not-installed",
+						feed.seen.indexOf(custom, from) + 1,
+					),
+				).toEqual({ state: "not-installed" });
+				expect(
+					feed.seen.every(({ state }) =>
+						["not-installed", "custom"].includes(state),
+					),
+				).toBe(true);
 				return {};
 			},
 		);

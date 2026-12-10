@@ -93,7 +93,6 @@ export interface PageBrowserInstallOptions {
 	readonly retryDelaysMs?: ReadonlyArray<number>;
 }
 
-const OFF: PageBrowserStatus = { state: "off" };
 const NOT_INSTALLED: PageBrowserStatus = { state: "not-installed" };
 /**
  * A browser path in place of the download. Page tools off still downloads, since
@@ -103,7 +102,6 @@ const downloadRuledOut = (config: DaemonSettings) =>
 	config.pageBrowserPath !== undefined;
 /** The follower reacts only to the settings the page browser reads. */
 const samePageBrowserSettings = (left: DaemonSettings, right: DaemonSettings) =>
-	left.pageTools === right.pageTools &&
 	left.pageBrowserPath === right.pageBrowserPath;
 /** A follower failure is logged; the follower keeps running. */
 const logFollowFailure = (cause: Cause.Cause<unknown>) =>
@@ -543,7 +541,6 @@ export const makePageBrowserInstallLive = (
 			const view = (current: PageBrowserStatus) =>
 				Effect.gen(function* () {
 					const settings = yield* daemonSettings.get;
-					if (settings.pageTools === false) return OFF;
 					const custom = settings.pageBrowserPath;
 					const failure = yield* Ref.get(startFailure);
 					const inUse =

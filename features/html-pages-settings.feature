@@ -1,4 +1,4 @@
-Feature: Daemon Settings show page tools and the bundled browser's install status
+Feature: Daemon Settings show the page and browser tools switches and the bundled browser's install status
 
 Scenario Outline: The Browser row reads each install state in both themes
   Given the theme starts as <theme> with the OS in <theme> mode
@@ -51,10 +51,6 @@ Examples:
   | bad-path      | desktop  | dark  | 98        |
   | bad-path      | phone    | light | 98        |
   | bad-path      | phone    | dark  | 98        |
-  | off           | desktop  | light | 98        |
-  | off           | desktop  | dark  | 98        |
-  | off           | phone    | light | 98        |
-  | off           | phone    | dark  | 98        |
 
 Scenario Outline: Retry restarts a download that ran out of attempts
   Given the conduit app is served with the connected mockup
@@ -71,20 +67,26 @@ Examples:
   | desktop  |
   | phone    |
 
-Scenario Outline: The page tools switch turns them off and on
-  Given the conduit app is served with the connected mockup
+Scenario Outline: The page and browser tools switches turn off and on without hiding the install
+  Given the theme starts as light with the OS in light mode
+  And the conduit app is served with the connected mockup
   And the viewport is a desktop
-  And page tools report the <from> browser state
-  And switching page tools reports the <to> browser state
+  And page tools report the downloading browser state
+  And the <tools> tools switch is <from>
   When I open settings to the Server section
-  And I switch page tools <switch>
-  Then the page tools RPC switches page tools <switch>
-  And the browser row shows the <to> browser state
+  And I switch <tools> tools <switch>
+  Then the page tools RPC switches <tools> tools <switch>
+  And the <tools> tools switch shows <switch>
+  And the <other> tools switch shows on
+  And the browser row shows the downloading browser state
+  And the server-page-tools region visually matches tools-switch-<tools>-<switch>-desktop-light at 98 percent
 
 Examples:
-  | from  | switch | to          |
-  | ready | off    | off         |
-  | off   | on     | downloading |
+  | tools   | other   | from | switch |
+  | page    | browser | on   | off    |
+  | page    | browser | off  | on     |
+  | browser | page    | on   | off    |
+  | browser | page    | off  | on     |
 
 Scenario: A custom browser path replaces the bundled browser
   Given the conduit app is served with the connected mockup

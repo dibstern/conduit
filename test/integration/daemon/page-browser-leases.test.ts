@@ -602,11 +602,12 @@ describe.skipIf(PLATFORM === undefined)("page browser at daemon start", () => {
 				const evidence = await project.run(
 					Effect.gen(function* () {
 						const config = yield* (yield* DaemonSettings).get;
-						const status = yield* (yield* PageBrowserInstall).status;
 						const lease = yield* (yield* PageBrowser).lease(refuseAll);
 						const page = yield* readHeld(
 							yield* heldPage(lease.context, "leased"),
 						);
+						// The status shows the install, not the page tools switch.
+						const { state: status } = yield* (yield* PageBrowserInstall).status;
 						return { pageTools: config.pageTools, status, page };
 					}).pipe(Effect.scoped),
 				);
@@ -616,7 +617,7 @@ describe.skipIf(PLATFORM === undefined)("page browser at daemon start", () => {
 				report["pageToolsOff"] = { ...evidence, requests, installed };
 				expect(evidence).toEqual({
 					pageTools: false,
-					status: { state: "off" },
+					status: "ready",
 					page: "leased",
 				});
 				expect(requests).toEqual([path]);

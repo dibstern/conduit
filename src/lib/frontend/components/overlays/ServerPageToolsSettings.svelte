@@ -17,6 +17,7 @@
 
 	const settings = $derived(pageTools.settings);
 	const on = $derived(daemonSettings.settings?.pageTools ?? false);
+	const browserToolsOn = $derived(daemonSettings.settings?.browserTools ?? false);
 	const megabytes = (bytes: number) => Math.round(bytes / 1e6);
 	const startsIn = (at: number) => {
 		const seconds = Math.max(0, Math.round((at - clock.now) / 1000));
@@ -25,8 +26,6 @@
 	const describe = ({ browser, bundled: { version, bytes } }: NonNullable<typeof pageTools.settings>): Browser => {
 		const shell = `chrome-headless-shell ${version}`;
 		switch (browser.state) {
-			case "off":
-				return { badges: [], description: "Not used while page tools are off." };
 			case "not-installed":
 				return { badges: [["chip", "Not installed"]], description: `Downloads chrome-headless-shell${bytes === null ? "" : ` (about ${megabytes(bytes)} MB)`} in the background when the server starts.` };
 			case "waiting":
@@ -43,7 +42,7 @@
 				if (browser.failures === 0) return { badges: [["error", "Failed"]], description: browser.reason, error: true };
 				if (browser.nextAttemptAt !== null)
 					return { badges: [["warning", "Retrying"]], description: `Download failed: ${browser.reason}. Attempt ${browser.failures + 1} of ${PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS.length + 1} starts in ${startsIn(browser.nextAttemptAt)}.` };
-				return { badges: [["error", "Failed"]], description: `Download failed ${browser.failures === 1 ? "once" : `${browser.failures} times`}: ${browser.reason}. Page tools are unavailable until it installs.`, error: true };
+				return { badges: [["error", "Failed"]], description: `Download failed ${browser.failures === 1 ? "once" : `${browser.failures} times`}: ${browser.reason}. Page and browser tools are unavailable until it installs.`, error: true };
 			case "custom":
 				return browser.runnable
 					? { badges: [["success", "Ready"], ["chip", "Custom"]], description: "Uses the browser at your path." }
@@ -96,7 +95,17 @@
 		disabled={daemonSettings.settings === null || saving}
 		onchange={() => void save(() => rpc("SetPageTools", { enabled: !on }), "Could not change page tools. Try again.")}
 	/>
-	<div class={on ? "" : "opacity-50"} data-testid="server-page-browser">
+	<SettingsRow
+		label="Browser tools"
+		icon="mouse-pointer-2"
+		ariaLabel="Toggle browser tools"
+		description="Agents can open, read and close tabs on their session's dev servers."
+		checked={browserToolsOn}
+		disabled={daemonSettings.settings === null || saving}
+		onchange={() => void save(() => rpc("SetBrowserTools", { enabled: !browserToolsOn }), "Could not change browser tools. Try again.")}
+	/>
+	<!-- The browser installs whatever the switches say, so its row always shows the install. -->
+	<div data-testid="server-page-browser">
 		<SettingsRow label="Browser" icon="globe" description={browser?.description ?? "Loading browser status…"} descriptionTone={browser?.error ? "error" : "neutral"}>
 			{#snippet labelSuffix()}
 				<span class="inline-flex gap-1">
@@ -119,15 +128,12 @@
 			{/snippet}
 		</SettingsRow>
 	</div>
-	<!-- Editable while off, so a path can be set before page tools start a download. -->
-	<div class={on ? "" : "opacity-50"}>
-		{#if sessionViewState.compact}
-			<SettingsRow label="Custom browser path" icon="folder" labelFor="server-page-browser-path">
-				{#snippet detail()}<span class="mt-2 flex">{@render pathField()}</span>{/snippet}
-			</SettingsRow>
-		{:else}
-			<SettingsRow label="Custom browser path" icon="folder" labelFor="server-page-browser-path" description="Leave empty to use the bundled browser." control={pathField} />
-		{/if}
-	</div>
+	{#if sessionViewState.compact}
+		<SettingsRow label="Custom browser path" icon="folder" labelFor="server-page-browser-path">
+			{#snippet detail()}<span class="mt-2 flex">{@render pathField()}</span>{/snippet}
+		</SettingsRow>
+	{:else}
+		<SettingsRow label="Custom browser path" icon="folder" labelFor="server-page-browser-path" description="Leave empty to use the bundled browser." control={pathField} />
+	{/if}
 	{#if error}<p data-testid="server-page-tools-error" role="alert" class="px-3 py-2 text-[12px] text-error">{error}</p>{/if}
 </SettingsGroup>

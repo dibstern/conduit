@@ -53,7 +53,6 @@ const browsers = {
 		executable: "/opt/chrome/chrome",
 		runnable: false,
 	},
-	off: { state: "off" },
 } satisfies Record<string, PageToolsSettings["browser"]>;
 type BrowserState = keyof typeof browsers;
 
@@ -98,7 +97,7 @@ const rows: Record<
 	failed: {
 		badges: ["Failed"],
 		description:
-			"Download failed 4 times: the download does not match the pinned SHA-256. Page tools are unavailable until it installs.",
+			"Download failed 4 times: the download does not match the pinned SHA-256. Page and browser tools are unavailable until it installs.",
 		end: "Retry",
 	},
 	nostart: { badges: ["Failed"], description: NO_START, end: "Retry" },
@@ -113,11 +112,6 @@ const rows: Record<
 			"Nothing runnable at /opt/chrome/chrome. Fix the path, or clear it to use the bundled browser.",
 		end: null,
 	},
-	off: {
-		badges: [],
-		description: "Not used while page tools are off.",
-		end: null,
-	},
 };
 
 const browserState = (value: string | undefined): BrowserState => {
@@ -125,11 +119,34 @@ const browserState = (value: string | undefined): BrowserState => {
 	throw new Error(`Unknown page browser state: ${value}`);
 };
 
-const report = (page: Page, state: BrowserState): void => {
-	const browser = browsers[state];
+const switches = {
+	page: { setting: "pageTools", rpc: "SetPageTools" },
+	browser: { setting: "browserTools", rpc: "SetBrowserTools" },
+} as const;
+type Tools = keyof typeof switches;
+const tools = (value: string | undefined): Tools => {
+	if (value === "page" || value === "browser") return value;
+	throw new Error(`Unknown tools switch: ${value}`);
+};
+
+type Shown = { state: BrowserState; pageTools: boolean; browserTools: boolean };
+const shown = new WeakMap<Page, Shown>();
+
+/** Reports the install state and both switches; a change keeps what it does not name. */
+const report = (page: Page, change: Partial<Shown>): void => {
+	const next: Shown = {
+		state: "ready",
+		pageTools: true,
+		browserTools: true,
+		...shown.get(page),
+		...change,
+	};
+	shown.set(page, next);
+	const browser = browsers[next.state];
 	requireRpcControl(page).setDaemonList("SubscribeDaemonSettings", {
 		...MOCK_DAEMON_SETTINGS,
-		pageTools: browser.state !== "off",
+		pageTools: next.pageTools,
+		browserTools: next.browserTools,
 		pageBrowserPath: browser.state === "custom" ? browser.executable : null,
 	} satisfies PublicDaemonSettings);
 	requireRpcControl(page).setDaemonList("SubscribePageTools", {
@@ -142,7 +159,8 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 	{
 		name: "seed page browser state",
 		match: /^page tools report the ([a-z-]+) browser state$/,
-		run: ({ world, match }) => report(world.page, browserState(match[1])),
+		run: ({ world, match }) =>
+			report(world.page, { state: browserState(match[1]) }),
 	},
 	{
 		name: "stub retrying the page browser install",
@@ -150,20 +168,25 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 		run: ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				RetryPageBrowserInstall: () => {
-					report(world.page, "downloading");
+					report(world.page, { state: "downloading" });
 					return { ok: true };
 				},
 			});
 		},
 	},
 	{
-		name: "stub switching page tools",
-		match: /^switching page tools reports the ([a-z-]+) browser state$/,
+		name: "seed a tools switch",
+		match: /^the (page|browser) tools switch is (on|off)$/,
 		run: ({ world, match }) => {
-			const state = browserState(match[1]);
-			requireRpcControl(world.page).setStubs({
-				SetPageTools: () => {
-					report(world.page, state);
+			const page = world.page;
+			report(page, { [switches[tools(match[1])].setting]: match[2] === "on" });
+			requireRpcControl(page).setStubs({
+				SetPageTools: ({ enabled }) => {
+					report(page, { pageTools: enabled });
+					return { ok: true };
+				},
+				SetBrowserTools: ({ enabled }) => {
+					report(page, { browserTools: enabled });
 					return { ok: true };
 				},
 			});
@@ -176,7 +199,7 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 			const state = browserState(match[1]);
 			requireRpcControl(world.page).setStubs({
 				SetPageBrowserPath: () => {
-					report(world.page, state);
+					report(world.page, { state });
 					return { ok: true };
 				},
 			});
@@ -203,14 +226,25 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "switch page tools",
-		match: /^I switch page tools (on|off)$/,
+		name: "switch a tools switch",
+		match: /^I switch (page|browser) tools (on|off)$/,
 		run: async ({ world, match }) => {
 			const toggle = world.page.getByRole("switch", {
-				name: "Toggle page tools",
+				name: `Toggle ${tools(match[1])} tools`,
 			});
-			await expect(toggle).toBeChecked({ checked: match[1] === "off" });
+			await expect(toggle).toBeChecked({ checked: match[2] === "off" });
 			await toggle.click();
+		},
+	},
+	{
+		name: "assert a tools switch",
+		match: /^the (page|browser) tools switch shows (on|off)$/,
+		run: async ({ world, match }) => {
+			await expect(
+				world.page.getByRole("switch", {
+					name: `Toggle ${tools(match[1])} tools`,
+				}),
+			).toBeChecked({ checked: match[2] === "on" });
 		},
 	},
 	{
@@ -225,12 +259,13 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 	{
 		name: "assert page tools RPC",
 		match:
-			/^the page tools RPC (retries the install|switches page tools (on|off)|saves the browser path (.+))$/,
+			/^the page tools RPC (retries the install|switches (page|browser) tools (on|off)|saves the browser path (.+))$/,
 		run: async ({ world, match }) => {
-			const [, , enabled, path] = match;
+			const [, , which, enabled, path] = match;
 			await requireRpcControl(world.page).waitForRequest(({ tag, payload }) =>
 				enabled !== undefined
-					? tag === "SetPageTools" && payload["enabled"] === (enabled === "on")
+					? tag === switches[tools(which)].rpc &&
+						payload["enabled"] === (enabled === "on")
 					: path !== undefined
 						? tag === "SetPageBrowserPath" && payload["path"] === path
 						: tag === "RetryPageBrowserInstall",
@@ -256,9 +291,6 @@ export const htmlPagesSettingsHandlers: StepHandler[] = [
 			await expect(page.getByTestId("server-page-browser-retry")).toHaveCount(
 				end === "Retry" ? 1 : 0,
 			);
-			await expect(
-				page.getByRole("switch", { name: "Toggle page tools" }),
-			).toBeChecked({ checked: state !== "off" });
 			const browser = browsers[state];
 			await expect(page.getByTestId("server-page-browser-path")).toHaveValue(
 				browser.state === "custom" ? browser.executable : "",
