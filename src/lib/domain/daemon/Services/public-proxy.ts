@@ -31,6 +31,8 @@ import {
 	createServer as createHttpServer,
 	request as httpRequest,
 	type IncomingHttpHeaders,
+	type IncomingMessage,
+	type ServerResponse,
 } from "node:http";
 import {
 	connect,
@@ -184,6 +186,184 @@ const readRequest = (data: Buffer): SocksRequest | "short" | undefined => {
 	};
 };
 
+/** Joins the browser to the first of `addresses` that answers, then answers the SOCKS request. */
+const forward = (
+	client: Socket,
+	target: { readonly host: string; readonly port: number },
+	addresses: ReadonlyArray<LookupAddress>,
+	early: ReadonlyArray<Buffer>,
+	track: (socket: Socket) => Socket,
+) => {
+	const [first] = addresses;
+	if (first === undefined) return;
+	client.pause();
+	let connected = false;
+	// Every checked address is tried, so a broken IPv6 route cannot block IPv4.
+	const upstream = track(
+		connect({
+			host: target.host,
+			port: target.port,
+			autoSelectFamily: true,
+			lookup: (_host, options, callback) =>
+				options.all
+					? callback(null, [...addresses])
+					: callback(null, first.address, first.family),
+		}),
+	);
+	upstream.once("connect", () => {
+		connected = true;
+		client.write(reply(REPLY.succeeded));
+		for (const chunk of early) upstream.write(chunk);
+		upstream.pipe(client);
+		client.pipe(upstream);
+	});
+	upstream.once("error", (error) => {
+		if (connected) return;
+		const refused = "code" in error && error.code === "ECONNREFUSED";
+		answer(client, refused ? REPLY.connectionRefused : REPLY.hostUnreachable);
+	});
+	upstream.on("close", () => {
+		if (connected) client.destroy();
+	});
+	client.on("close", () => upstream.destroy());
+};
+
+/** Connects to `target`, sends `first`, and joins the two sockets until either closes. */
+const splice = (
+	socket: Socket,
+	target: { readonly host: string; readonly port: number },
+	first: ReadonlyArray<string | Buffer>,
+	track: (socket: Socket) => Socket,
+) => {
+	socket.pause();
+	const upstream = track(connect({ host: target.host, port: target.port }));
+	upstream.once("connect", () => {
+		for (const chunk of first) upstream.write(chunk);
+		upstream.pipe(socket);
+		socket.pipe(upstream);
+	});
+	upstream.on("close", () => socket.destroy());
+	socket.on("close", () => upstream.destroy());
+};
+
+/** An upgrade request's head as the browser sent it, for the Server to answer. */
+const upgradeHead = (request: IncomingMessage) => {
+	const lines = [`${request.method} ${request.url} HTTP/1.1`];
+	for (let index = 0; index < request.rawHeaders.length; index += 2)
+		lines.push(
+			`${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}`,
+		);
+	return `${lines.join("\r\n")}\r\n\r\n`;
+};
+
+/** One checked request on its own upstream connection, and its answer back. */
+const relay = (
+	target: { readonly host: string; readonly port: number },
+	request: IncomingMessage,
+	response: ServerResponse,
+	track: (socket: Socket) => Socket,
+) => {
+	const upstream = httpRequest(
+		{
+			host: target.host,
+			port: target.port,
+			method: request.method,
+			path: request.url,
+			headers: endToEnd(request.rawHeaders),
+			agent: false,
+		},
+		(answer) => {
+			response.writeHead(
+				answer.statusCode ?? 502,
+				answer.statusMessage,
+				endToEnd(answer.rawHeaders),
+			);
+			// A Server that stops mid-body ends the browser's response too.
+			answer.on("error", () => response.destroy());
+			answer.pipe(response);
+		},
+	);
+	upstream.on("socket", track);
+	response.on("close", () => upstream.destroy());
+	upstream.on("error", () => {
+		if (response.headersSent) response.destroy();
+		else response.writeHead(502).end();
+	});
+	request.pipe(upstream);
+};
+
+/**
+ * A vouched connection whose requests `check` reads, each answered by the
+ * Server over its own upstream connection, or 403 with its reason reported.
+ * It answers the SOCKS request at once; TLS is piped unread to the target.
+ */
+const inspect = <Reason>(
+	client: Socket,
+	target: { readonly host: string; readonly port: number },
+	early: ReadonlyArray<Buffer>,
+	{
+		check,
+		report,
+		track,
+	}: {
+		readonly check: (
+			headers: IncomingHttpHeaders,
+		) => Promise<Reason | undefined>;
+		readonly report: (reason: Reason) => void;
+		readonly track: (socket: Socket) => Socket;
+	},
+) => {
+	client.write(reply(REPLY.succeeded));
+	const allowed = (headers: IncomingHttpHeaders) =>
+		check(headers).then((reason) => {
+			if (reason === undefined) return true;
+			report(reason);
+			return false;
+		});
+	const http = createHttpServer((request, response) => {
+		allowed(request.headers).then(
+			(pass) => {
+				// The browser left during the check: nothing to answer.
+				if (client.destroyed) return;
+				if (pass) relay(target, request, response, track);
+				else
+					response
+						.writeHead(403, { "content-type": "text/plain" })
+						.end("conduit refused this request\n");
+			},
+			() => response.destroy(),
+		);
+	});
+	http.on(
+		"upgrade",
+		(request: IncomingMessage, socket: Socket, head: Buffer) => {
+			socket.pause();
+			allowed(request.headers).then(
+				(pass) => {
+					if (socket.destroyed) return;
+					if (pass) splice(socket, target, [upgradeHead(request), head], track);
+					else
+						socket.end(
+							"HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+						);
+				},
+				() => socket.destroy(),
+			);
+		},
+	);
+	http.on("clientError", (_error, socket) => socket.destroy());
+	const begin = (head: Buffer) => {
+		if (head[0] === TLS_HANDSHAKE) return splice(client, target, [head], track);
+		client.pause();
+		client.unshift(head);
+		http.emit("connection", client);
+		client.resume();
+	};
+	const held = Buffer.concat(early);
+	if (held.length > 0) begin(held);
+	else client.once("data", begin);
+};
+
 const systemLookup: HostLookup = (host) =>
 	dns.lookup(host, { all: true, order: "verbatim" });
 
@@ -270,160 +450,6 @@ export const publicProxy = <Reason extends string = never>({
 			return socket;
 		};
 
-		const forward = (
-			client: Socket,
-			target: { readonly host: string; readonly port: number },
-			addresses: ReadonlyArray<LookupAddress>,
-			early: ReadonlyArray<Buffer>,
-			replied = false,
-		) => {
-			const [first] = addresses;
-			if (first === undefined) return;
-			client.pause();
-			let connected = false;
-			// Every checked address is tried, so a broken IPv6 route cannot block IPv4.
-			const upstream = track(
-				connect({
-					host: target.host,
-					port: target.port,
-					autoSelectFamily: true,
-					lookup: (_host, options, callback) =>
-						options.all
-							? callback(null, [...addresses])
-							: callback(null, first.address, first.family),
-				}),
-			);
-			upstream.once("connect", () => {
-				connected = true;
-				if (!replied) client.write(reply(REPLY.succeeded));
-				for (const chunk of early) upstream.write(chunk);
-				upstream.pipe(client);
-				client.pipe(upstream);
-			});
-			upstream.once("error", (error) => {
-				if (connected) return;
-				if (replied) {
-					client.destroy();
-					return;
-				}
-				const refused = "code" in error && error.code === "ECONNREFUSED";
-				answer(
-					client,
-					refused ? REPLY.connectionRefused : REPLY.hostUnreachable,
-				);
-			});
-			upstream.on("close", () => {
-				if (connected) client.destroy();
-			});
-			client.on("close", () => upstream.destroy());
-		};
-
-		/**
-		 * A vouched connection whose requests the policy reads. It answers at
-		 * once, since each request makes its own upstream connection; TLS is
-		 * piped unread to the vouched address.
-		 */
-		const inspect = (
-			client: Socket,
-			target: { readonly host: string; readonly port: number },
-			early: ReadonlyArray<Buffer>,
-			check: RequestCheck<Reason>,
-			report: (reason: Reason) => void,
-		) => {
-			client.write(reply(REPLY.succeeded));
-			const allowed = (headers: IncomingHttpHeaders) =>
-				decide(check(headers)).then((reason) => {
-					if (reason === undefined) return true;
-					report(reason);
-					return false;
-				});
-			const http = createHttpServer((request, response) => {
-				allowed(request.headers).then(
-					(pass) => {
-						if (client.destroyed) return;
-						if (!pass) {
-							response.writeHead(403, { "content-type": "text/plain" });
-							response.end("conduit refused this request\n");
-							return;
-						}
-						const upstream = httpRequest(
-							{
-								host: target.host,
-								port: target.port,
-								method: request.method,
-								path: request.url,
-								headers: endToEnd(request.rawHeaders),
-								agent: false,
-							},
-							(answer) => {
-								response.writeHead(
-									answer.statusCode ?? 502,
-									answer.statusMessage,
-									endToEnd(answer.rawHeaders),
-								);
-								// A Server that stops mid-body ends the browser's response too.
-								answer.on("error", () => response.destroy());
-								answer.pipe(response);
-							},
-						);
-						upstream.on("socket", track);
-						response.on("close", () => upstream.destroy());
-						upstream.on("error", () => {
-							if (response.headersSent) response.destroy();
-							else response.writeHead(502).end();
-						});
-						request.pipe(upstream);
-					},
-					() => response.destroy(),
-				);
-			});
-			http.on("upgrade", (request, socket: Socket, head: Buffer) => {
-				socket.pause();
-				allowed(request.headers).then(
-					(pass) => {
-						if (socket.destroyed) return;
-						if (!pass) {
-							socket.end(
-								"HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
-							);
-							return;
-						}
-						const upstream = track(
-							connect({ host: target.host, port: target.port }),
-						);
-						upstream.once("connect", () => {
-							const lines = [`${request.method} ${request.url} HTTP/1.1`];
-							for (let index = 0; index < request.rawHeaders.length; index += 2)
-								lines.push(
-									`${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}`,
-								);
-							upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
-							upstream.write(head);
-							upstream.pipe(socket);
-							socket.pipe(upstream);
-						});
-						upstream.on("close", () => socket.destroy());
-						socket.on("close", () => upstream.destroy());
-					},
-					() => socket.destroy(),
-				);
-			});
-			http.on("clientError", (_error, socket) => socket.destroy());
-			const begin = (head: Buffer) => {
-				if (head[0] === TLS_HANDSHAKE) {
-					const address = { address: target.host, family: isIP(target.host) };
-					return forward(client, target, [address], [head], true);
-				}
-				client.pause();
-				client.unshift(head);
-				http.emit("connection", client);
-				client.resume();
-			};
-			const held = Buffer.concat(early);
-			if (held.length > 0) begin(held);
-			else client.once("data", begin);
-		};
-
 		/** The public rules: every address the host resolves to must be public. */
 		const publicRoute = (host: string): Promise<Route> =>
 			resolve(host).then(
@@ -489,12 +515,15 @@ export const publicProxy = <Reason extends string = never>({
 					if ("refusal" in next) return refuse(next.code, next.refusal);
 					if (client.destroyed) return;
 					const target = { host: next.host, port };
-					if (next.requests === undefined)
-						forward(client, target, next.addresses, early);
+					const { requests } = next;
+					if (requests === undefined)
+						forward(client, target, next.addresses, early, track);
 					else
-						inspect(client, target, early, next.requests, (reason) =>
-							report({ reason }),
-						);
+						inspect(client, target, early, {
+							check: (headers) => decide(requests(headers)),
+							report: (reason) => report({ reason }),
+							track,
+						});
 				},
 				// The policy was interrupted: the proxy is closing.
 				() => client.destroy(),

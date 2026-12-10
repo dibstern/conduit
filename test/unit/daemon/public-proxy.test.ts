@@ -1,0 +1,330 @@
+// The proxy's vouched connections (conduit-test-6zn97.4): a raw SOCKS5 client
+// through a real proxy to in-process servers on 127.0.0.1. Ways it could fail,
+// each covered below:
+//  1. A refused request reaches the Server, is answered other than 403, or
+//     goes unreported.
+//  2. An allowed request loses its method, path or body, or carries
+//     hop-by-hop headers to the Server.
+//  3. A later request on a kept-alive connection skips the check.
+//  4. A WebSocket upgrade skips the check, or an allowed one is not joined
+//     to the Server.
+//  5. TLS is read as HTTP and broken instead of piped to the Server.
+//  6. A Server that drops mid-body leaves the browser's response open.
+//  7. An unreachable Server leaves the browser waiting instead of a 502.
+//  8. A check that fails leaves the request or upgrade hanging.
+//  9. Bytes sent with the CONNECT are lost.
+// 10. A Connect without a check does not join the sockets, or a closed port
+//     is not answered connection refused.
+import { once } from "node:events";
+import { createServer as createHttpServer } from "node:http";
+import { connect, createServer, type Server, type Socket } from "node:net";
+import { Effect, PubSub } from "effect";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	type ProxyDecision,
+	type PublicProxyRefusal,
+	publicProxy,
+} from "../../../src/lib/domain/daemon/Services/public-proxy.js";
+
+const servers: Server[] = [];
+afterEach(async () => {
+	await Promise.all(
+		servers.splice(0).map((server) => {
+			server.close();
+			return once(server, "close");
+		}),
+	);
+});
+
+const listen = async (server: Server) => {
+	servers.push(server);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (address === null || typeof address === "string")
+		throw new Error("no port");
+	return address.port;
+};
+
+/** A port nothing listens on. */
+const closedPort = async () => {
+	const server = createServer();
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	server.close();
+	await once(server, "close");
+	if (address === null || typeof address === "string")
+		throw new Error("no port");
+	return address.port;
+};
+
+/** Each request's method, path, headers and body; answers `seen:<path>`, or a body cut short at /drop. */
+const httpServer = async () => {
+	const seen: {
+		method?: string | undefined;
+		url?: string | undefined;
+		headers: object;
+		body: string;
+	}[] = [];
+	const server = createHttpServer((request, response) => {
+		let body = "";
+		request.on("data", (chunk) => {
+			body += chunk;
+		});
+		request.on("end", () => {
+			seen.push({
+				method: request.method,
+				url: request.url,
+				headers: request.headers,
+				body,
+			});
+			if (request.url === "/drop")
+				// Once the head and part of the body are out, the Server dies.
+				response.write("part", () => response.socket?.destroy());
+			else response.end(`seen:${request.url}`);
+		});
+	});
+	server.on("upgrade", (request, socket: Socket) => {
+		seen.push({ url: request.url, headers: request.headers, body: "" });
+		socket.end("HTTP/1.1 101 Switching Protocols\r\n\r\nhello");
+	});
+	return { port: await listen(server), seen };
+};
+
+const echoServer = () => listen(createServer((socket) => socket.pipe(socket)));
+
+/** Reads until `enough` holds of everything read, or the socket ends. */
+const readUntil = (socket: Socket, enough: (read: Buffer) => boolean) =>
+	new Promise<Buffer>((resolve) => {
+		let read = Buffer.alloc(0);
+		const done = () => {
+			socket.off("data", onData);
+			socket.off("close", done);
+			resolve(read);
+		};
+		const onData = (chunk: Buffer) => {
+			read = Buffer.concat([read, chunk]);
+			if (enough(read)) done();
+		};
+		socket.on("data", onData);
+		socket.once("close", done);
+	});
+const readAll = (socket: Socket) => readUntil(socket, () => false);
+
+/** A SOCKS5 CONNECT to 127.0.0.1:`port`, sending `early` with it; the reply code and the socket. */
+const socks = async (proxy: number, port: number, early = "") => {
+	const socket = connect({ host: "127.0.0.1", port: proxy });
+	await once(socket, "connect");
+	socket.write(Buffer.from([5, 1, 0]));
+	await readUntil(socket, (read) => read.length >= 2);
+	socket.write(
+		Buffer.concat([
+			Buffer.from([5, 1, 0, 1, 127, 0, 0, 1, port >> 8, port & 255]),
+			Buffer.from(early),
+		]),
+	);
+	if (early !== "") return { socket, code: undefined };
+	const reply = await readUntil(socket, (read) => read.length >= 10);
+	return { socket, code: reply[1] };
+};
+
+type Reason = "nope";
+/** Requests pass with `x-allow: yes`, fail the check with `x-allow: die`, and are refused otherwise. */
+const checked = (address = "127.0.0.1"): ProxyDecision<Reason> => ({
+	_tag: "Connect",
+	address,
+	requests: (headers) =>
+		headers["x-allow"] === "yes"
+			? Effect.succeed(undefined)
+			: headers["x-allow"] === "die"
+				? Effect.die("check failed")
+				: Effect.succeed("nope" as const),
+});
+
+/** Runs `body` against a proxy whose policy answers each port from `decisions`; collects refusals. */
+const withProxy = (
+	decisions: ReadonlyMap<number, ProxyDecision<Reason>>,
+	body: (
+		proxy: number,
+		refusals: PublicProxyRefusal<string>[],
+	) => Promise<void>,
+) =>
+	Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const proxy = yield* publicProxy<Reason>({
+					policy: ({ port }) =>
+						Effect.succeed(
+							decisions.get(port) ?? { _tag: "Refuse", reason: "nope" },
+						),
+				});
+				const subscription = yield* proxy.refusals;
+				const refusals: PublicProxyRefusal<string>[] = [];
+				yield* Effect.forkScoped(
+					PubSub.take(subscription).pipe(
+						Effect.map((refusal) => refusals.push(refusal)),
+						Effect.forever,
+					),
+				);
+				yield* Effect.promise(() => body(proxy.port, refusals));
+			}),
+		),
+	);
+
+const get = (path: string, headers: string) =>
+	`GET ${path} HTTP/1.1\r\nhost: localhost\r\n${headers}\r\n`;
+
+describe("publicProxy vouched connections", () => {
+	it("relays an allowed request without hop-by-hop headers, and refuses one the check refuses (1, 2, 3)", async () => {
+		const server = await httpServer();
+		await withProxy(
+			new Map([[server.port, checked()]]),
+			async (proxy, refusals) => {
+				const { socket, code } = await socks(proxy, server.port);
+				expect(code).toBe(0);
+				socket.write(
+					"POST /a HTTP/1.1\r\nhost: localhost\r\nx-allow: yes\r\nproxy-connection: keep-alive\r\nkeep-alive: timeout=5\r\nx-kept: 1\r\ncontent-length: 4\r\n\r\nbody",
+				);
+				const first = await readUntil(socket, (read) =>
+					read.toString().includes("seen:/a"),
+				);
+				expect(first.toString()).toMatch(/^HTTP\/1\.1 200/);
+				socket.write(get("/b", "connection: close\r\n"));
+				const second = (await readAll(socket)).toString();
+				expect(second).toMatch(/^HTTP\/1\.1 403/);
+				expect(second).toContain("conduit refused this request");
+				expect(server.seen).toHaveLength(1);
+				expect(server.seen[0]).toMatchObject({
+					method: "POST",
+					url: "/a",
+					body: "body",
+					headers: { "x-allow": "yes", "x-kept": "1" },
+				});
+				expect(server.seen[0]?.headers).not.toHaveProperty("proxy-connection");
+				expect(server.seen[0]?.headers).not.toHaveProperty("keep-alive");
+				expect(refusals).toEqual([
+					{ host: "127.0.0.1", port: server.port, reason: "nope" },
+				]);
+			},
+		);
+	});
+
+	it("joins an allowed upgrade to the Server and refuses another (4)", async () => {
+		const server = await httpServer();
+		await withProxy(new Map([[server.port, checked()]]), async (proxy) => {
+			const upgrade = (allow: string) =>
+				get("/ws", `connection: upgrade\r\nupgrade: websocket\r\n${allow}`);
+			const allowed = await socks(proxy, server.port);
+			allowed.socket.write(upgrade("x-allow: yes\r\n"));
+			const joined = (await readAll(allowed.socket)).toString();
+			expect(joined).toMatch(/^HTTP\/1\.1 101/);
+			expect(joined).toContain("hello");
+			const refused = await socks(proxy, server.port);
+			refused.socket.write(upgrade(""));
+			expect((await readAll(refused.socket)).toString()).toMatch(
+				/^HTTP\/1\.1 403/,
+			);
+			expect(server.seen.map(({ url }) => url)).toEqual(["/ws"]);
+		});
+	});
+
+	it("pipes TLS to the Server unread (5)", async () => {
+		const echo = await echoServer();
+		await withProxy(new Map([[echo, checked()]]), async (proxy) => {
+			const { socket } = await socks(proxy, echo);
+			const hello = Buffer.from([0x16, 3, 1, 0, 1, 9]);
+			socket.write(hello);
+			expect(
+				await readUntil(socket, (read) => read.length >= hello.length),
+			).toEqual(hello);
+			socket.destroy();
+		});
+	});
+
+	it("ends the response when the Server drops mid-body, and answers 502 for an unreachable one (6, 7)", async () => {
+		const server = await httpServer();
+		const gone = await closedPort();
+		await withProxy(
+			new Map([
+				[server.port, checked()],
+				[gone, checked()],
+			]),
+			async (proxy) => {
+				const dropped = await socks(proxy, server.port);
+				dropped.socket.write(get("/drop", "x-allow: yes\r\n"));
+				const cut = (await readAll(dropped.socket)).toString();
+				expect(cut).toMatch(/^HTTP\/1\.1 200/);
+				expect(cut).toContain("part");
+				expect(cut).not.toContain("0\r\n\r\n");
+				const unreachable = await socks(proxy, gone);
+				expect(unreachable.code).toBe(0);
+				unreachable.socket.write(
+					get("/", "x-allow: yes\r\nconnection: close\r\n"),
+				);
+				expect((await readAll(unreachable.socket)).toString()).toMatch(
+					/^HTTP\/1\.1 502/,
+				);
+			},
+		);
+	});
+
+	it("closes a request or upgrade whose check fails (8)", async () => {
+		const server = await httpServer();
+		await withProxy(new Map([[server.port, checked()]]), async (proxy) => {
+			const request = await socks(proxy, server.port);
+			request.socket.write(get("/", "x-allow: die\r\n"));
+			expect((await readAll(request.socket)).toString()).toBe("");
+			const upgrade = await socks(proxy, server.port);
+			upgrade.socket.write(
+				get(
+					"/ws",
+					"connection: upgrade\r\nupgrade: websocket\r\nx-allow: die\r\n",
+				),
+			);
+			expect((await readAll(upgrade.socket)).toString()).toBe("");
+			expect(server.seen).toEqual([]);
+		});
+	});
+
+	it("checks a request sent with the CONNECT (9)", async () => {
+		const server = await httpServer();
+		await withProxy(new Map([[server.port, checked()]]), async (proxy) => {
+			const { socket } = await socks(
+				proxy,
+				server.port,
+				get("/early", "x-allow: yes\r\nconnection: close\r\n"),
+			);
+			const read = await readAll(socket);
+			expect(read[1]).toBe(0);
+			expect(read.subarray(10).toString()).toContain("seen:/early");
+		});
+	});
+
+	it("joins an unchecked Connect, and answers a closed port connection refused (10)", async () => {
+		const echo = await echoServer();
+		const gone = await closedPort();
+		const plain: ProxyDecision<Reason> = {
+			_tag: "Connect",
+			address: "127.0.0.1",
+		};
+		await withProxy(
+			new Map([
+				[echo, plain],
+				[gone, plain],
+			]),
+			async (proxy) => {
+				const joined = await socks(proxy, echo);
+				expect(joined.code).toBe(0);
+				joined.socket.write("ping");
+				expect(
+					(
+						await readUntil(joined.socket, (read) => read.length >= 4)
+					).toString(),
+				).toBe("ping");
+				joined.socket.destroy();
+				expect((await socks(proxy, gone)).code).toBe(5);
+			},
+		);
+	});
+});
