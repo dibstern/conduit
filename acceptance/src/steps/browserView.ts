@@ -38,7 +38,10 @@ export function listTabs(
 	requireRpcControl(page).setDaemonList("SubscribeBrowserTabs", { tabs });
 }
 
-function echoOnCheckout(page: Page, fields: Record<string, unknown>): void {
+export function echoOnCheckout(
+	page: Page,
+	fields: Record<string, unknown>,
+): void {
 	listTabs(
 		page,
 		(listedTabs.get(page) ?? []).map((tab) =>
@@ -48,7 +51,7 @@ function echoOnCheckout(page: Page, fields: Record<string, unknown>): void {
 }
 
 /** Every payload of one RPC the view has sent for the checkout tab. */
-const sent = (page: Page, tag: string) =>
+export const sent = (page: Page, tag: string) =>
 	requireRpcControl(page)
 		.getRequests()
 		.filter(

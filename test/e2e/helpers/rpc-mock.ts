@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { Cause, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { RpcSchema } from "effect/rpc";
-import type { BrowserStreamDown } from "../../../src/lib/contracts/browser.js";
+import {
+	type BrowserStreamDown,
+	BrowserTabId,
+} from "../../../src/lib/contracts/browser.js";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
 import {
 	DEFAULT_USAGE_LIMITS,
@@ -832,6 +835,17 @@ export class RpcMockControl {
 		readonly message: unknown;
 	}[] = [];
 
+	/** While set, stream sockets are refused as they dial, as if the daemon were unreachable. */
+	browserStreamDown = false;
+
+	/** Drop every stream socket and refuse redials until the stream reopens. */
+	dropBrowserStream(): void {
+		this.browserStreamDown = true;
+		for (const ws of this.browserViewers.keys())
+			ws.close().catch(() => undefined);
+		this.browserViewers.clear();
+	}
+
 	/** Fill a tab's slot and send it to every viewer attached to the tab. */
 	sendBrowserStream(tabId: string, message: BrowserStreamDown): void {
 		const slots = this.browserSlots.get(tabId) ?? new Map();
@@ -1375,6 +1389,8 @@ export async function mockWsRpc(
 		SetBrowserTabAppearance: () => ({ ok: true }),
 		SetBrowserViewport: () => ({ ok: true }),
 		CloseBrowserTab: () => ({ ok: true }),
+		OpenBrowserTab: () => ({ tabId: BrowserTabId.make("tab-reopened") }),
+		NavigateBrowserTab: () => ({ ok: true }),
 		ListRecaps: () => [],
 		// A session with no unstaged changes, until a step seeds some.
 		SessionDiffList: () => ({ revision: "clean", folders: [] }),
@@ -1522,6 +1538,10 @@ export async function mockWsRpc(
 		(route) => route.fulfill({ json: {} }),
 	);
 	await page.routeWebSocket(/\/browser-stream/, (ws: WebSocketRoute) => {
+		if (control.browserStreamDown) {
+			ws.close().catch(() => undefined);
+			return;
+		}
 		const params = new URL(ws.url()).searchParams;
 		const tabId = params.get("tabId") ?? "";
 		const viewer = params.get("viewer") ?? "";
