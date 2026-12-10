@@ -36,7 +36,6 @@ import {
 	PageVisitId,
 } from "../../../contracts/browser.js";
 import {
-	BROWSER_DIAGNOSTICS_MAX,
 	BROWSER_TAB_IDLE_CLOSE_MS,
 	BROWSER_TABS_MAX,
 	BROWSER_TABS_PER_SESSION_MAX,
@@ -60,6 +59,12 @@ import type { PublicProxyRefusal } from "../Services/public-proxy.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import { SessionDirectory } from "../Services/session-directory.js";
 import { leaseSessionBrowserContext } from "../Services/session-network-policy.js";
+import {
+	type Diagnostics,
+	noDiagnostics,
+	note,
+	watchDiagnostics,
+} from "./browser-tab-diagnostics.js";
 import {
 	applyInput,
 	colorSchemeFor,
@@ -97,20 +102,6 @@ interface SessionContext {
 	closed: boolean;
 	crashed: boolean;
 }
-
-interface Diagnostics extends BrowserTabDiagnostics {
-	readonly consoleErrors: string[];
-	readonly failedRequests: BrowserTabDiagnostics["failedRequests"][number][];
-	readonly refusedRequests: BrowserTabDiagnostics["refusedRequests"][number][];
-	dropped: number;
-}
-
-const noDiagnostics = (): Diagnostics => ({
-	consoleErrors: [],
-	failedRequests: [],
-	refusedRequests: [],
-	dropped: 0,
-});
 
 interface Tab {
 	entry: BrowserTabEntry;
@@ -294,21 +285,8 @@ const liveTab = (r: Registry, tabId: BrowserTabId) =>
 			: Effect.succeed(tab),
 	);
 
-/** Keeps a tab's report until its cap, then only counts. */
-const note = (
-	r: Registry,
-	tabId: BrowserTabId,
-	add: (diagnostics: Diagnostics) => void,
-) => {
-	const diagnostics = r.tabs.get(tabId)?.diagnostics;
-	if (diagnostics === undefined) return;
-	const kept =
-		diagnostics.consoleErrors.length +
-		diagnostics.failedRequests.length +
-		diagnostics.refusedRequests.length;
-	if (kept < BROWSER_DIAGNOSTICS_MAX) add(diagnostics);
-	else diagnostics.dropped += 1;
-};
+const diagnosticsOf = (r: Registry, tabId: BrowserTabId) =>
+	r.tabs.get(tabId)?.diagnostics;
 
 const takeDiagnostics = (r: Registry, tabId: BrowserTabId) =>
 	Effect.map(tabOf(r, tabId), (tab): BrowserTabDiagnostics => {
@@ -396,30 +374,7 @@ const addTab = (
 			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
-		page.on("console", (message) => {
-			if (message.type() === "error")
-				note(r, tabId, (d) => d.consoleErrors.push(message.text()));
-		});
-		page.on("pageerror", (error) =>
-			note(r, tabId, (d) => d.consoleErrors.push(error.message)),
-		);
-		page.on("requestfailed", (request) =>
-			note(r, tabId, (d) =>
-				d.failedRequests.push({
-					url: request.url(),
-					failure: request.failure()?.errorText ?? "failed",
-				}),
-			),
-		);
-		page.on("response", (response) => {
-			if (response.status() >= 400)
-				note(r, tabId, (d) =>
-					d.failedRequests.push({
-						url: response.url(),
-						failure: `HTTP ${response.status()}`,
-					}),
-				);
-		});
+		watchDiagnostics(page, () => diagnosticsOf(r, tabId));
 		page.on("close", () => r.run(dropSelfClosed(r, tabId, page)));
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
@@ -554,7 +509,7 @@ const openContext = (r: Registry, sessionId: string) =>
 					Effect.flatMap(({ host, port, reason }) =>
 						Effect.sync(() => {
 							for (const tabId of home.tabIds)
-								note(r, tabId, (d) =>
+								note(diagnosticsOf(r, tabId), (d) =>
 									d.refusedRequests.push({ host, port, reason }),
 								);
 						}),
@@ -668,12 +623,15 @@ const removeTab = (r: Registry, tabId: BrowserTabId) =>
 		}),
 	);
 
+const agentClosesUserTab = (by: BrowserDriver, tab: Tab) =>
+	by === "agent" && tab.entry.driver === "user";
+
 const closeTab = (r: Registry, tabId: BrowserTabId, by: BrowserDriver) =>
 	r.lock.withPermits(1)(
 		Effect.flatMap(
 			tabOf(r, tabId),
 			(tab): Effect.Effect<void, BrowserTabGone | BrowserTabUserDriving> =>
-				by === "agent" && tab.entry.driver === "user"
+				agentClosesUserTab(by, tab)
 					? Effect.fail(new BrowserTabUserDriving({ tabId }))
 					: removeTab(r, tabId),
 		),

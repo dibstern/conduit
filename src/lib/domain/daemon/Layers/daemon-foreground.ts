@@ -171,12 +171,8 @@ const buildInitialRuntimeConfig = (
 		...(persisted?.pageBrowserPath !== undefined && {
 			pageBrowserPath: persisted.pageBrowserPath,
 		}),
-		...(persisted?.pageTools !== undefined && {
-			pageTools: persisted.pageTools,
-		}),
-		...(persisted?.browserTools !== undefined && {
-			browserTools: persisted.browserTools,
-		}),
+		pageTools: persisted?.pageTools,
+		browserTools: persisted?.browserTools,
 		startTime: Date.now(),
 	});
 };

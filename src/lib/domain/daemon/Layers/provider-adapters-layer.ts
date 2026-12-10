@@ -19,7 +19,10 @@ import { GoalActionSchema } from "../../../contracts/stored-event.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { createLogger } from "../../../logger.js";
-import { makeBrowserToolCalls } from "../../../page-tool/browser-tool-calls.js";
+import {
+	type BrowserToolCalls,
+	makeBrowserToolCalls,
+} from "../../../page-tool/browser-tool-calls.js";
 import { makePageToolCalls } from "../../../page-tool/page-tool-calls.js";
 import {
 	type ClaudeEventPersistEffect,
@@ -84,6 +87,23 @@ import {
 import { SessionActivityTag } from "../Services/session-activity.js";
 
 /** Adapter lifetime belongs to the daemon; project services are scoped borrows. */
+// Daemons built without Browser Tabs (some tests) offer no browser tools.
+const browserToolsOf = (
+	tabs: Option.Option<BrowserTabs["Service"]>,
+	configRef: DaemonConfigRefTag["Service"],
+): { readonly browserTools?: BrowserToolCalls } =>
+	Option.match(tabs, {
+		onNone: () => ({}),
+		onSome: (tabs) => ({
+			browserTools: makeBrowserToolCalls({
+				tabs,
+				enabled: Ref.get(configRef).pipe(
+					Effect.map((config) => config.browserTools !== false),
+				),
+			}),
+		}),
+	});
+
 export const makeProviderAdaptersLive = (
 	configDir: string,
 	options: {
@@ -115,17 +135,10 @@ export const makeProviderAdaptersLive = (
 				),
 				scope,
 			});
-			// Daemons built without Browser Tabs (some tests) offer no browser tools.
-			const browserTools = Option.map(
+			const browserTools = browserToolsOf(
 				yield* Effect.serviceOption(BrowserTabs),
-				(tabs) =>
-					makeBrowserToolCalls({
-						tabs,
-						enabled: Ref.get(configRef).pipe(
-							Effect.map((config) => config.browserTools !== false),
-						),
-					}),
-			).pipe(Option.getOrUndefined);
+				configRef,
+			);
 			const registry = new ProviderRegistry();
 			const processTable = makeProductionProcessTable((message) =>
 				createLogger("provider-adapters").warn(message),
@@ -500,7 +513,7 @@ export const makeProviderAdaptersLive = (
 					persistUserMessage,
 					readThread,
 					pageTools,
-					...(browserTools && { browserTools }),
+					...browserTools,
 					approvals,
 					claudeSettingsOverrides: () =>
 						loadGlobalSettings(configDir).claudeSettings,
@@ -605,7 +618,7 @@ export const makeProviderAdaptersLive = (
 					{ read, state },
 					{
 						pageTools,
-						...(browserTools && { browserTools }),
+						...browserTools,
 						readThread,
 						approvals,
 					},
@@ -641,7 +654,7 @@ export const makeProviderAdaptersLive = (
 						),
 					{
 						pageTools,
-						...(browserTools && { browserTools }),
+						...browserTools,
 						readThread,
 						approvals,
 					},
@@ -723,7 +736,7 @@ export const makeProviderAdaptersLive = (
 				registry,
 				processTable,
 				pageTools,
-				...(browserTools && { browserTools }),
+				...browserTools,
 				readThread,
 				approvals,
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),

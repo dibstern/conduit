@@ -250,22 +250,12 @@ const withLiveClientId = (player: Player, message: unknown): unknown => {
 			};
 };
 
+// A reply's text is JSON inside JSON, so its quotes arrive escaped.
+const BROWSER_ID = /(?<=\\"(?:tabId|visitId)\\":\\")[^"\\]+/g;
+
 /** The tab and Page Visit ids a conduit tool reply's text names, in order. */
-const browserIdsNamed = (message: Record<string, unknown>) => {
-	const result = message["result"];
-	const items =
-		object(result) && Array.isArray(result["contentItems"])
-			? result["contentItems"]
-			: [];
-	return items.flatMap((item) =>
-		object(item) && typeof item["text"] === "string"
-			? Array.from(
-					item["text"].matchAll(/"(?:tabId|visitId)":"([^"\\]+)"/g),
-					([, value]) => value ?? "",
-				)
-			: [],
-	);
-};
+const browserIdsNamed = (message: Record<string, unknown>) =>
+	String(JSON.stringify(message["result"])).match(BROWSER_ID) ?? [];
 
 /** Swap recorded tab and Page Visit ids for the live ones a tool reply named, wherever they appear. */
 const withLiveBrowserIds = (player: Player, message: unknown): unknown =>

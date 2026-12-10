@@ -45,9 +45,9 @@ export interface DaemonRuntimeConfig {
 	readonly newSessionProject?: string;
 	readonly pageBrowserPath?: string;
 	/** Page tools are on unless this is false. */
-	readonly pageTools?: boolean;
+	readonly pageTools?: boolean | undefined;
 	/** Browser Tools are on unless this is false. */
-	readonly browserTools?: boolean;
+	readonly browserTools?: boolean | undefined;
 	readonly shuttingDown: boolean;
 	readonly startTime: number;
 	readonly hostExplicit: boolean;
@@ -92,8 +92,8 @@ export const makeDaemonConfigFromOptions = (options: {
 	keepAwakeArgs?: string[];
 	newSessionProject?: string;
 	pageBrowserPath?: string;
-	pageTools?: boolean;
-	browserTools?: boolean;
+	pageTools?: boolean | undefined;
+	browserTools?: boolean | undefined;
 	startTime?: number;
 }): DaemonRuntimeConfig => ({
 	port: options.port ?? 2633,
@@ -137,10 +137,8 @@ export const makeDaemonConfigFromOptions = (options: {
 	...(options.pageBrowserPath !== undefined && {
 		pageBrowserPath: options.pageBrowserPath,
 	}),
-	...(options.pageTools !== undefined && { pageTools: options.pageTools }),
-	...(options.browserTools !== undefined && {
-		browserTools: options.browserTools,
-	}),
+	pageTools: options.pageTools,
+	browserTools: options.browserTools,
 	shuttingDown: false,
 	startTime: options.startTime ?? Date.now(),
 	hostExplicit: options.hostExplicit ?? false,

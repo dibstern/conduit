@@ -40,6 +40,11 @@ type ReceiptStore = Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>;
 const REPLAY_INACTIVITY_TIMEOUT_MS = 30_000;
 
 /** Verify a discovered runner's identity and protocol before attaching. */
+/** Whether a runner starting now declares a switched set of conduit tools. */
+const declares = (
+	tools: { readonly enabled: Effect.Effect<boolean> } | undefined,
+) => tools?.enabled ?? Effect.succeed(false);
+
 export const connectRunner = (options: {
 	readonly socketPath: string;
 	readonly sessionId: string;
@@ -110,10 +115,8 @@ export const connectRunner = (options: {
 					),
 				)
 			: undefined;
-		const pageToolsOn =
-			(yield* options.pageTools?.enabled ?? Effect.succeed(false)) === true;
-		const browserToolsOn =
-			(yield* options.browserTools?.enabled ?? Effect.succeed(false)) === true;
+		const pageToolsOn = yield* declares(options.pageTools);
+		const browserToolsOn = yield* declares(options.browserTools);
 		const outputLock = yield* Semaphore.make(1);
 		const helloRestored = yield* Deferred.make<void, SessionFailure>();
 		const closed = yield* Deferred.make<void>();

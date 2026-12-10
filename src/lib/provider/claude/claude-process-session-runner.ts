@@ -27,7 +27,7 @@ export const makeProcessClaudeSessionRunner = (
 					...options,
 					...(deps.readThread ? { readThread: deps.readThread } : {}),
 					...(deps.pageTools && { pageTools: deps.pageTools }),
-					...(deps.browserTools && { browserTools: deps.browserTools }),
+					browserTools: deps.browserTools,
 					approvals: deps.approvals,
 				}),
 			settingsDeferredCode: CLAUDE_SETTINGS_REPLAY_DEFERRED,
