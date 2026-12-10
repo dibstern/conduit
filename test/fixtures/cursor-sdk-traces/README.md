@@ -3,7 +3,7 @@
 - SDK 1.0.37 live capture: `basic.jsonl`.
 - SDK 1.0.40 live capture: unavailable because the corpus predates this SDK upgrade and C4 excludes live recapture; follow-up ie7l.
 - SDK 1.3.1 live capture: `html-preview-render.jsonl`. The rest of the corpus predates this SDK upgrade, which imsso bumped without a live recapture; follow-up ie7l.
-- SDK 1.5.5 live capture: unavailable because ugdmb bumped the SDK without a live recapture; follow-up ie7l.
+- SDK 1.5.5 live capture: `browser-open-act.jsonl`. The rest of the corpus predates this SDK upgrade, which ugdmb bumped without a live recapture; follow-up ie7l.
 
 `title-generation.jsonl` is a real SDK 1.0.37 capture for conduit-test-9mbo.7.
 It uses the machine's environment credential, Composer 2.5 with `fast:false`,
@@ -601,3 +601,26 @@ projection and card, that the reply's screenshots equal the stored blobs, and
 that no image bytes reach any event. With `pageTools: false`, Cursor is not
 offered the tools and nothing is stored. Artifacts go to
 `test-results/page-tools/cursor/`.
+
+## Browser Tools replay (conduit-test-6zn97.19)
+
+`browser-open-act.jsonl` is a real SDK 1.5.5 capture from
+`cursor-browser-tabs-live.test.ts`: grok-4.7 (256K, low effort) in plan mode
+calls `browser_open` on its session's dev server (port 56334), then
+`browser_snapshot`, `browser_act` to click Add one, and `browser_snapshot`
+again, answered by conduit's Browser Tools in the pinned browser. Only the act
+raised conduit's prompt.
+
+Derivations follow `html-preview-render.jsonl`: the header names the scenario
+and model, a `[REDACTED]` `credential.store` row follows it, `models.list`
+keeps only grok-4.7, and the `create.options` credential fingerprint is the
+replay credential's. No other row or value changed.
+
+Browser Tabs mint new tab and Page Visit ids each run, so the player maps each
+id in a custom tool's recorded result to the one its live callback returned,
+and rewrites later rows with the live ids. `cursor-browser-tabs.test.ts`
+replaces the recorded port with its own server's, checks that only the act
+asks and runs once allowed, that tool rows carry the canonical names and the
+live ids, and that the last snapshot shows the click. With Browser tools off,
+Cursor is not offered them and no tab opens. Artifacts go to
+`test-results/page-tools/cursor-browser/`.

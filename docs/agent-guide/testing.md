@@ -473,6 +473,7 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/preview-gate.test.ts \
   test/integration/daemon/browser-tab-stream.test.ts \
   test/integration/daemon/codex-browser-tabs.test.ts \
+  test/integration/daemon/cursor-browser-tabs.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
@@ -491,6 +492,8 @@ report and captured frames).
 against a node dev server, answering conduit's approval asks, and writes each
 case's capture, replies, events and agent pointers under
 `test-results/page-tools/codex-browser/`.
+`cursor-browser-tabs.test.ts` does the same for Cursor's recorded
+`browser-open-act` trace and writes under `test-results/page-tools/cursor-browser/`.
 The policy test starts node Servers for two sessions, plus an HTTPS one, and
 probes them from a tab: by address, by each way a public page can ask, and from
 the Server's own page. It writes every probe and its outcome to
