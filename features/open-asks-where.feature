@@ -71,6 +71,7 @@ Scenario Outline: Open tab on a Page Visit asks where, and conduit's browser sho
   And a session already exists on the Claude harness
   And the session's checkout Browser Tab is on its checkout visit
   And the transcript has a turn that browsed the docs and then the checkout
+  And I minimise the player
   When I open the turn's steps
   And I open the localhost:5173/checkout visit
   And I choose Open tab on the localhost:5173/checkout visit

@@ -1,6 +1,7 @@
 import { type Component, tick } from "svelte";
 import type { BrowserOpenTarget } from "../../../contracts/browser.js";
 import {
+	minimisedPlayers,
 	selectBrowserTab,
 	sessionBrowserTabs,
 } from "../../stores/browser-tabs.svelte.js";
@@ -47,7 +48,10 @@ const browserView: SessionView = {
 	isOn: () =>
 		sessionViewState.rightPaneView === "browser" &&
 		(!sessionViewState.compact || !terminalState.panelOpen),
-	select: () => selectPane("browser"),
+	select: () => {
+		minimisedPlayers.delete(sessionState.currentId ?? "");
+		selectPane("browser");
+	},
 };
 
 /** Phones show one view at a time. Desktop keeps chat visible and toggles
@@ -80,8 +84,12 @@ export const sessionViews: readonly SessionView[] = [
 		shortcut: 2,
 		badge: () => terminalState.unreadPtyIds.size || undefined,
 		isOn: () => terminalState.panelOpen,
+		// A desktop Browser steps aside for the Terminal and floats in the player.
 		select: () => {
-			if (sessionViewState.compact) {
+			if (
+				sessionViewState.compact ||
+				sessionViewState.rightPaneView === "browser"
+			) {
 				setRightPaneView("closed");
 				if (terminalState.panelOpen) return;
 			}

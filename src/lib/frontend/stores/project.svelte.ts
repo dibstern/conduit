@@ -12,7 +12,7 @@ import type {
 import { rpc, rpcEffect } from "../transport/ws-rpc-client.js";
 import type { ProjectInfo } from "../types.js";
 import { applyAvatarChoice } from "./avatar.svelte.js";
-import { browserTabs } from "./browser-tabs.svelte.js";
+import { receiveBrowserTabs } from "./browser-tabs.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
 import { daemonSettings } from "./daemon-settings.svelte.js";
 import { draftList } from "./draft-list.svelte.js";
@@ -193,9 +193,9 @@ export function followDaemonLists(on: boolean): void {
 								follow(subscriptions.pageTools, (settings) => {
 									pageTools.settings = settings;
 								}),
-								follow(subscriptions.browserTabs, ({ tabs }) => {
-									browserTabs.tabs = tabs;
-								}),
+								follow(subscriptions.browserTabs, ({ tabs }) =>
+									receiveBrowserTabs(tabs),
+								),
 							],
 							{ concurrency: "unbounded", discard: true },
 						),

@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
 	BROWSER_STREAM_PATH,
 	BrowserStreamDown,
@@ -16,6 +16,8 @@ import {
 } from "../../contracts/page-constants.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
+import { sessionState } from "./session.svelte.js";
+import { sessionViewState } from "./session-view.svelte.js";
 
 /** Every project's Browser Tabs, replaced whole by each tab list frame. */
 export const browserTabs = $state({ tabs: [] as readonly BrowserTabEntry[] });
@@ -35,6 +37,29 @@ export const selectedBrowserTab = (sessionId: string | null) => {
 
 export function selectBrowserTab(sessionId: string, tabId: string): void {
 	selectedTabs.set(sessionId, tabId);
+}
+
+/** Sessions whose floating player you minimised on this device. Memory only. */
+export const minimisedPlayers = new SvelteSet<string>();
+
+/** The corner the floating player sits in on this device. Memory only. */
+export const browserPlayer = $state({
+	corner: "bottom-right" as `${"top" | "bottom"}-${"left" | "right"}`,
+});
+
+/** Takes a tab list frame. A tab the agent opens shows in its session's
+ *  player, never in place of a Browser view you are looking at. */
+export function receiveBrowserTabs(tabs: readonly BrowserTabEntry[]): void {
+	const listed = new Set(browserTabs.tabs.map(({ tabId }) => tabId));
+	for (const tab of tabs) {
+		if (listed.has(tab.tabId) || tab.driver !== "agent") continue;
+		minimisedPlayers.delete(tab.sessionId);
+		const viewing =
+			sessionState.currentId === tab.sessionId &&
+			sessionViewState.rightPaneView === "browser";
+		if (!viewing) selectBrowserTab(tab.sessionId, tab.tabId);
+	}
+	browserTabs.tabs = tabs;
 }
 
 const HARNESS_INK = new Map<string | undefined, string>([

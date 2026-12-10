@@ -38,6 +38,14 @@ export function listTabs(
 	requireRpcControl(page).setDaemonList("SubscribeBrowserTabs", { tabs });
 }
 
+/** Lists one more tab beside the ones the mock already serves. */
+export function listTabBeside(
+	page: Page,
+	tab: Readonly<Record<string, unknown>>,
+): void {
+	listTabs(page, [...(listedTabs.get(page) ?? []), tab]);
+}
+
 export function echoOnCheckout(
 	page: Page,
 	fields: Record<string, unknown>,

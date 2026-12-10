@@ -21,6 +21,7 @@
 	import FirstRunProjects from "../project/FirstRunProjects.svelte";
 	import { projectAccent, projectDisplayName } from "../session/session-list-project.js";
 	import MessageList from "../chat/MessageList.svelte";
+	import BrowserPlayer from "../browser/BrowserPlayer.svelte";
 	import ConnectOverlay from "../overlays/ConnectOverlay.svelte";
 	import Banners from "../overlays/Banners.svelte";
 	import NotificationStack from "../overlays/NotificationStack.svelte";
@@ -557,7 +558,11 @@
 			<RightPane>
 					<!-- Touches here clear the unread dot (conduit-test-hk9m.4). -->
 					<div class="flex flex-col flex-1 min-h-0" class:invisible={mobileMaximized} inert={mobileMaximized} {@attach trackSeen(sessionState.currentId)}>
-						<MessageList {topClearance} />
+						<!-- The Browser player floats over the transcript, clear of the composer. -->
+						<div class="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
+							<MessageList {topClearance} />
+							<BrowserPlayer />
+						</div>
 						{#if !sessionState.currentId && localSendsIn(null).length === 0}
 							<div class="pointer-events-none absolute inset-x-0 top-[28%] flex flex-col items-center gap-2.5 px-6 text-center font-sans" data-testid="draft-empty">
 								{#if draftSlug}<ProjectSquare size="lg" label={projectDisplayName(draftSlug)} accent={projectAccent(draftSlug)} />{/if}

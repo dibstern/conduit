@@ -1,0 +1,241 @@
+import { expect, type Page } from "@playwright/test";
+import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
+import type { StepHandler } from "../runtime.js";
+import {
+	CHECKOUT,
+	currentSessionId,
+	FRAME,
+	listTabBeside,
+} from "./browserView.js";
+import { requireRpcControl } from "./shared.js";
+
+const player = (page: Page) => page.getByTestId("browser-player");
+
+/** Waits for the player's frame to decode, so a shot never catches an empty viewport. */
+async function playerShows(page: Page, title: string) {
+	await expect(player(page)).toBeVisible();
+	await expect(
+		player(page).getByTestId("browser-player-frame"),
+	).toHaveJSProperty("complete", true);
+	await expect(
+		player(page).getByTestId("browser-player-frame"),
+	).toHaveAttribute("alt", title);
+}
+
+export const browserPlayerHandlers: StepHandler[] = [
+	{
+		name: "choose a view from the desktop rail",
+		match: /^I choose (Terminal|Files) from the views rail$/,
+		run: async ({ world, match }) => {
+			await world.page
+				.getByTestId(`views-rail-${(match[1] ?? "").toLowerCase()}`)
+				.click();
+		},
+	},
+	{
+		name: "assert the Terminal and the mini-player",
+		match:
+			/^the Terminal shows and the mini-player floats the checkout over chat$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator("#terminal-panel")).toBeVisible();
+			await expect(world.page.getByTestId("side-pane-files")).toHaveCount(0);
+			await playerShows(world.page, "Checkout · harbor");
+			await expect(player(world.page)).toContainText("Checkout · harbor");
+			await expect(
+				player(world.page).getByTestId("browser-driver-toggle"),
+			).toHaveText(/Claude is driving\s*·\s*Take control/);
+			// Park the pointer off the player, so the shot shows no hover.
+			await world.page.mouse.move(8, 8);
+		},
+	},
+	{
+		name: "choose the player's panel button",
+		match: /^I choose the player's panel button$/,
+		run: async ({ world }) => {
+			await player(world.page).getByTestId("browser-player-open").click();
+		},
+	},
+	{
+		name: "assert the Browser is back in the pane",
+		match: /^the Browser shows in the pane and no player floats$/,
+		run: async ({ world }) => {
+			await expect(
+				world.page.getByTestId("views-rail-browser"),
+			).toHaveAttribute("data-state", "on");
+			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
+				"complete",
+				true,
+			);
+			await expect(player(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert the player's viewer kind",
+		match:
+			/^the player attached to the checkout as a mini viewer and never reported a size$/,
+		run: async ({ world }) => {
+			const rpc = requireRpcControl(world.page);
+			await expect
+				.poll(
+					() =>
+						rpc.browserAttaches.filter(
+							({ tabId, viewer }) => tabId === CHECKOUT && viewer === "mini",
+						).length,
+				)
+				.toBe(1);
+			expect(
+				rpc.browserAttaches.filter(({ viewer }) => viewer === "full"),
+			).toEqual([]);
+			const sizes = rpc.browserUp.filter(
+				({ message }) =>
+					typeof message === "object" &&
+					message !== null &&
+					"_tag" in message &&
+					message._tag === "viewerSize",
+			);
+			expect(sizes).toEqual([]);
+		},
+	},
+	{
+		name: "the agent opens another tab",
+		match: /^the session's agent opens a search results tab$/,
+		run: async ({ world }) => {
+			listTabBeside(world.page, {
+				tabId: "tab-search",
+				projectSlug: "myapp",
+				sessionId: currentSessionId(world.page),
+				visitId: "visit-search",
+				url: "http://localhost:5173/search?q=mug",
+				title: "Search · harbor",
+				loading: false,
+				crashed: false,
+				appearance: "page",
+				viewport: { _tag: "fill" },
+				driver: "agent",
+				driverEpoch: 0,
+			});
+			requireRpcControl(world.page).sendBrowserStream("tab-search", FRAME);
+		},
+	},
+	{
+		name: "assert the player shows a tab",
+		match: /^the player shows (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(
+				player(world.page).getByTestId("browser-player-frame"),
+			).toHaveAttribute("alt", match[1] ?? "");
+		},
+	},
+	{
+		name: "assert the pane kept its view",
+		match: /^the pane still shows Files$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("views-rail-files")).toHaveAttribute(
+				"data-state",
+				"on",
+			);
+			await expect(
+				world.page.getByTestId("views-rail-browser"),
+			).not.toHaveAttribute("data-state", "on");
+		},
+	},
+	{
+		name: "drag the player to a corner",
+		match: /^I drag the player toward the (top|bottom) (left|right)$/,
+		run: async ({ world, match }) => {
+			const { page } = world;
+			const box = await player(page).boundingBox();
+			const area = await page.locator("#messages").boundingBox();
+			expect(
+				box && area,
+				"The player and the transcript are on screen",
+			).toBeTruthy();
+			if (!box || !area) return;
+			// The desktop player drags by its header; the phone's by any part of it.
+			const from = { x: box.x + box.width / 2, y: box.y + 10 };
+			const to = {
+				x: match[2] === "left" ? area.x + 40 : area.x + area.width - 40,
+				y: match[1] === "top" ? area.y + 40 : area.y + area.height - 40,
+			};
+			await page.mouse.move(from.x, from.y);
+			await page.mouse.down();
+			await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, {
+				steps: 4,
+			});
+			await page.mouse.move(to.x, to.y, { steps: 4 });
+			await page.mouse.up();
+		},
+	},
+	{
+		name: "assert the player's corner",
+		match: /^the player sits in the (top|bottom) (left|right) corner$/,
+		run: async ({ world, match }) => {
+			await expect(player(world.page)).toHaveAttribute(
+				"data-corner",
+				`${match[1]}-${match[2]}`,
+			);
+		},
+	},
+	{
+		name: "assert the phone's floating player",
+		match: /^the floating player shows the checkout over chat$/,
+		run: async ({ world }) => {
+			await playerShows(world.page, "Checkout · harbor");
+			await expect(
+				player(world.page).getByTestId("browser-player-driver"),
+			).toHaveText("Claude");
+			await expect(world.page.locator("#input")).toBeVisible();
+		},
+	},
+	{
+		name: "minimise the player",
+		match: /^I minimise the player$/,
+		run: async ({ world }) => {
+			await player(world.page).getByTestId("browser-player-minimise").click();
+		},
+	},
+	{
+		name: "assert no player floats",
+		match: /^no player floats$/,
+		run: async ({ world }) => {
+			await expect(player(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "tap the phone player",
+		match: /^I tap the player$/,
+		run: async ({ world }) => {
+			await player(world.page).getByTestId("browser-player-open").click();
+		},
+	},
+	{
+		name: "assert the phone full view",
+		match: /^the phone Browser shows the checkout full screen$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("browser-close")).toBeVisible();
+			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
+				"complete",
+				true,
+			);
+			await expect(player(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "list another session in the sidebar",
+		match: /^another session "([^"]+)" is listed in the sidebar$/,
+		run: async ({ world, match }) => {
+			requireRpcControl(world.page).upsertShellRow({
+				id: "sess-other",
+				title: match[1] ?? "",
+				accountId: "claude",
+				status: "idle",
+				updatedAt: PINNED_CLOCK_MS,
+			});
+			await expect(
+				world.page.locator("#session-list .session-item-title", {
+					hasText: match[1] ?? "",
+				}),
+			).toBeVisible();
+		},
+	},
+];
