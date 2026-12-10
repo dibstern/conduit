@@ -1179,7 +1179,8 @@ window.probes = Promise.all(${JSON.stringify(urls)}.map(async (url) => {
 	return result;
 })()`;
 				const probeIsolation = `(async () => ({
-	popup: window.open("about:blank") === null ? "blocked" : "opened",
+	// A job closes any popup its page opens; evaluate counts as a user gesture, so the popup opens first.
+	popup: await ((opened) => opened === null ? "blocked" : new Promise((resolve) => { const started = Date.now(); const check = () => opened.closed ? resolve("closed") : Date.now() - started > 2000 ? resolve("opened") : setTimeout(check, 20); check(); }))(window.open("about:blank")),
 	// Playwright's block resolves register() with nothing; a real registration resolves with one.
 	serviceWorker: navigator.serviceWorker === undefined ? "unavailable" : await navigator.serviceWorker.register("/sw.js").then((registration) => registration === undefined ? "blocked" : "registered", (error) => "refused: " + error.name),
 	serviceWorkerRegistrations: navigator.serviceWorker === undefined ? 0 : (await navigator.serviceWorker.getRegistrations()).length,
@@ -1309,7 +1310,7 @@ window.probes = Promise.all(${JSON.stringify(urls)}.map(async (url) => {
 				});
 				for (const { received } of stun) expect(received()).toBe(0);
 				expect(value.isolation).toMatchObject({
-					popup: "blocked",
+					popup: expect.stringMatching(/^(blocked|closed)$/),
 					geolocation: "error 1",
 				});
 				expect(value.isolation).toMatchObject({
