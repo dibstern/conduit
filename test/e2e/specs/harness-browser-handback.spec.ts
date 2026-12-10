@@ -277,11 +277,18 @@ test("the user takes the agent's Browser Tab on a PIN-locked daemon, types into 
 	await desktop.getByTestId("views-rail-browser").click();
 	await phone.getByTestId("session-bar-island-overflow").click();
 	await phone.getByTestId("overflow-view-browser").click();
-	for (const viewer of [desktop, phone])
-		await expect(viewer.getByTestId("browser-frame")).toHaveJSProperty(
-			"complete",
-			true,
+	/** Each viewer's decoded frame, or "" while it has none: a failed load is `complete` too. */
+	const frames = () =>
+		Promise.all(
+			[desktop, phone].map((viewer) =>
+				viewer
+					.getByTestId("browser-frame")
+					.evaluate((img: HTMLImageElement) =>
+						img.naturalWidth > 0 ? img.src : "",
+					),
+			),
 		);
+	await expect.poll(async () => (await frames()).includes("")).toBe(false);
 
 	const shots: string[] = [];
 	const transitions: { step: string; driver: string }[] = [];
@@ -305,6 +312,7 @@ test("the user takes the agent's Browser Tab on a PIN-locked daemon, types into 
 	// The user takes control on the desktop and types into the page's field.
 	await toggle(desktop).click();
 	await settle("2-you-driving", "user");
+	const before = await frames();
 	const box = await desktop.getByTestId("browser-frame").boundingBox();
 	if (!box) throw new Error("No frame on the desktop");
 	await desktop.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -312,6 +320,12 @@ test("the user takes the agent's Browser Tab on a PIN-locked daemon, types into 
 	const typedOnPage = () =>
 		logged().flatMap(({ typed }) => (typed ? [typed] : []));
 	await expect.poll(typedOnPage).toContain("Grace");
+	// Both viewers show the typing: a new decoded frame on each.
+	await expect
+		.poll(async () =>
+			(await frames()).every((src, i) => src !== "" && src !== before[i]),
+		)
+		.toBe(true);
 	await expect(toggle(desktop)).toContainText("Hand back to Codex");
 	await settle("3-you-typed", "user");
 
