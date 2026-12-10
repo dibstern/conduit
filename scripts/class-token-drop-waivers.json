@@ -1367,5 +1367,10 @@
 		"reason": "conduit-test-rm1bn.3 makes a finished row's title, detail and launch time one button that opens the row in place, so the time column moved inside it."
 	},
 	"src/lib/frontend/components/chat/LaunchRail.svelte :: caption,launch-steps,node,px-3,py-2,title": "conduit-test-wvjow.3 replaces the live and failed rail's boxed timeline with the agent's reply slot: one shimmering line, step dots and a compact step list, so the box padding and the timeline's node, title and caption classes have no counterpart.",
-	"src/lib/frontend/components/browser/BrowserView.svelte :: m-auto,text-sm": "conduit-test-6zn97.15 replaces the one-line \"No browser tabs are open.\" note with the full-pane Empty state page, which sizes and sets its own type."
+	"src/lib/frontend/components/browser/BrowserView.svelte :: m-auto,text-sm": "conduit-test-6zn97.15 replaces the one-line \"No browser tabs are open.\" note with the full-pane Empty state page, which sizes and sets its own type.",
+	"src/lib/frontend/components/browser/BrowserView.svelte :: actionTone,bg-(--agent)/10,bg-accent/10,font-medium,gap-[5px],h-[26px],h-[44px],iconTone,inset-ring-(--agent)/40,inset-ring-accent/45,leading-[1.2],max-[520px]:sr-only,mx-[3px],pl-[7px],pr-[12px],pr-[9px],rounded-[12px],text-[13.5px],text-text-secondary": {
+		"movedTo": "src/lib/frontend/components/browser/BrowserDriverToggle.svelte",
+		"requires": "<BrowserDriverToggle",
+		"reason": "conduit-test-6zn97.14 shares the driver toggle between the Browser view and the floating player. Its appearance tokens move with the markup unchanged."
+	}
 }

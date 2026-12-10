@@ -26,6 +26,7 @@
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
 	import { toggleTerminal } from "../layout/chrome-actions.js";
 	import { currentServers, sessionViews } from "../layout/session-views.js";
+	import BrowserDriverToggle from "./BrowserDriverToggle.svelte";
 	import BrowserStatePage, { type BrowserState } from "./BrowserStatePage.svelte";
 	import BrowserTabCount from "./BrowserTabCount.svelte";
 
@@ -318,10 +319,6 @@
 		navigate({ url: /^[a-z][a-z\d+.-]*:\/\//i.test(typedUrl) ? typedUrl : `${scheme}://${typedUrl}` });
 	}
 
-	function switchDriver() {
-		if (tab && driver) void rpc("SetBrowserDriver", { tabId: tab.tabId, driver: agentDrives ? "user" : "agent", epoch: driver.epoch }).catch(toastFailure("Could not switch who drives the tab"));
-	}
-
 	function setAppearance(appearance: BrowserTabAppearance) {
 		if (tab) void rpc("SetBrowserTabAppearance", { tabId: tab.tabId, appearance }).catch(toastFailure("Could not change the tab's appearance"));
 	}
@@ -339,21 +336,6 @@
 	<Button variant="toolbar" size="content" class="shrink-0 {compact ? 'size-[40px] rounded-[10px]' : 'size-7 rounded-md @max-[380px]:hidden'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel={label} title={label} {disabled} onclick={() => navigate(to)} />
 {/snippet}
 
-{#snippet driverToggle()}
-	{@const icon = agentDrives ? (agent?.logo ?? "bot") : "hand"}
-	{@const iconTone = agentDrives ? "text-(--agent)" : "text-accent"}
-	{@const actionTone = agentDrives ? "text-accent" : "text-[color-mix(in_srgb,var(--agent)_80%,var(--color-text))]"}
-	<Button variant="toolbar" size="content" tone="inherit" hoverFill="none" data-testid="browser-driver-toggle" data-driver={driver?.driver} class="shrink-0 whitespace-nowrap inset-ring {compact ? 'h-[44px] gap-[8px] rounded-[12px] pr-[12px] pl-[10px] text-left' : 'mx-[3px] h-[26px] gap-[5px] rounded-lg pr-[9px] pl-[7px] text-xs font-medium text-text-secondary'} {agentDrives ? 'bg-(--agent)/10 inset-ring-(--agent)/40' : 'bg-accent/10 inset-ring-accent/45'}" onclick={switchDriver}>
-		{#if compact}
-			<span class="flex {iconTone}"><Icon name={icon} size={18} /></span>
-			<span class="flex flex-col leading-[1.2]"><span class="text-[11px] text-text-muted">{driverStatus}</span> <b class="text-[13.5px] font-semibold {actionTone}">{driverAction}</b></span>
-		{:else}
-			<span class="flex {iconTone}"><Icon name={icon} size={12} /></span>
-			<span class="flex gap-[5px] @max-[520px]:sr-only">{driverStatus} <span class="text-text-dimmer">·</span></span> <b class="font-semibold {actionTone}">{driverAction}</b>
-		{/if}
-	</Button>
-{/snippet}
-
 <div class="relative flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
 	<!-- Holds the keys while you type into the page. On the phone it's focused while the page's field is, so the
 	     keyboard comes up; 16px keeps iOS from zooming. -->
@@ -361,7 +343,7 @@
 	{#if compact}
 		<div class="relative flex h-[48px] shrink-0 items-center gap-[6px] border-b border-border-subtle bg-bg-surface pr-[4px] pl-[10px]">
 			<h2 class="m-0 min-w-0 flex-1 truncate text-[15px] font-semibold text-text">Browser</h2>
-			{#if driver}{@render driverToggle()}{/if}
+			{#if tab && driver}<BrowserDriverToggle tabId={tab.tabId} {driver} compact />{/if}
 			<BrowserTabCount class="size-[40px] rounded-[10px]" />
 			<Button data-testid="browser-close" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="x" iconSize={20} ariaLabel="Close Browser" title="Close Browser" onclick={() => onClose?.()} />
 		</div>
@@ -385,7 +367,7 @@
 			{#if compact}
 				{@render navButton("rotate-cw", "Reload", "reload")}
 			{:else}
-				{@render driverToggle()}
+				<BrowserDriverToggle tabId={tab.tabId} {driver} />
 				<Menu ariaLabel="Viewport" align="end">
 					{#snippet trigger({ props })}
 						<Button {...props} variant="toolbar" size="content" class="size-7 shrink-0 rounded-md data-[state=open]:bg-accent/16 data-[state=open]:text-accent" iconOnly icon="monitor-smartphone" iconSize={15} ariaLabel="Viewport" title="Viewport" data-testid="browser-viewport" />
