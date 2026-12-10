@@ -305,6 +305,20 @@ export const PhonePinnedLight: Story = {
 	...PhonePinned,
 	globals: { theme: "light" },
 };
+// Settle and Archive put the server count on their sub-line, so it must still fit the tile.
+export const PhoneWithServer: Story = phoneSheet({
+	servers: [
+		{
+			port: 5173,
+			pid: 4242,
+			startedAt: sheetNow,
+			command: "vite",
+			cwd: "/repo",
+			source: "detected",
+			role: "serving",
+		},
+	],
+});
 export const PhoneSettled: Story = phoneSheet(
 	{ settledAt: sheetNow - 60_000 },
 	{ state: "settled", mark: "svg.lucide-check" },

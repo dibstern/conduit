@@ -164,10 +164,14 @@ function stoppedServers(session: SessionInfo) {
 	return count === 0 ? undefined : `${count} server${count === 1 ? "" : "s"}`;
 }
 
-/** "Settle · stops 2 servers" while the session has servers. */
-function stoppingLabel(verb: string, session: SessionInfo) {
+/** Menu rows read "Settle · stops 2 servers"; a tile is too narrow, so it says "Settle" over a "Stops 2 servers" sub-line. */
+function stoppingCopy(verb: string, session: SessionInfo, shortLabel = verb) {
 	const servers = stoppedServers(session);
-	return servers ? `${verb} · stops ${servers}` : verb;
+	return {
+		label: servers ? `${verb} · stops ${servers}` : verb,
+		shortLabel,
+		detail: servers ? `Stops ${servers}` : null,
+	};
 }
 
 async function settle(
@@ -473,18 +477,19 @@ export function getSettleCommand(
 	now: number,
 ): SessionCommand {
 	const actions = getSessionActionState(session, now);
+	const copy =
+		session.settledAt != null
+			? { label: "Un-settle", detail: null }
+			: stoppingCopy("Settle", session);
 	return {
 		testId:
 			session.settledAt != null ? "session-ctx-unsettle" : "session-ctx-settle",
-		label:
-			session.settledAt != null
-				? "Un-settle"
-				: stoppingLabel("Settle", session),
+		...copy,
 		section: "triage",
 		icon: session.settledAt != null ? "undo" : "check",
 		keys: sessionCommandKeys.settle,
 		disabledReason: actions.settleDisabledReason,
-		detail: actions.settleDisabledReason,
+		detail: actions.settleDisabledReason ?? copy.detail,
 		emphasis: !actions.pinned && !actions.settled ? "primary" : undefined,
 		run: (returnFocus) => {
 			void settle(session, !actions.settled, returnFocus);
@@ -633,10 +638,9 @@ export function getSessionCommands(
 		});
 	items.push({
 		testId: "session-ctx-archive",
-		label:
-			session.archivedAt != null
-				? "Unarchive"
-				: stoppingLabel("Archive", session),
+		...(session.archivedAt != null
+			? { label: "Unarchive" }
+			: stoppingCopy("Archive", session)),
 		section: "triage",
 		icon: "archive",
 		run: () => {
@@ -724,8 +728,7 @@ export function getSessionCommands(
 		},
 		{
 			testId: "session-ctx-delete",
-			label: stoppingLabel("Delete", session),
-			shortLabel: "Delete…",
+			...stoppingCopy("Delete", session, "Delete…"),
 			section: "danger",
 			icon: "trash",
 			danger: true,

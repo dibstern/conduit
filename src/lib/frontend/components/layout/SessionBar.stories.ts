@@ -2906,6 +2906,49 @@ export const DesktopMenuPinned: Story = {
 	},
 };
 
+// A running server once put "Settle · stops 1 server" in a 72px tile, which
+// wrapped to three lines and spilled out. The count belongs on the sub-line.
+export const DesktopMenuWithServer: Story = {
+	...DesktopMenu,
+	tags: ["viewport-capture"],
+	beforeEach: [
+		answerDesktopAutoSettle,
+		() => {
+			sessionViewState.compact = false;
+			showState({
+				servers: [
+					{
+						port: 5173,
+						pid: 4242,
+						startedAt: desktopNow,
+						command: "vite",
+						cwd: "/repo",
+						source: "detected",
+						role: "serving",
+					},
+				],
+			});
+		},
+	],
+	play: async ({ canvasElement }) => {
+		await userEvent.click(
+			within(canvasElement).getByTestId("session-bar-overflow"),
+		);
+		const menu = await desktopMenu();
+		for (const [testId, verb] of [
+			["session-ctx-settle", "Settle"],
+			["session-ctx-archive", "Archive"],
+		] as const) {
+			const tile = within(menu).getByTestId(testId);
+			await expect(tile).toHaveAccessibleName(`${verb} · stops 1 server`);
+			await expect(tile).toHaveTextContent(
+				new RegExp(`^${verb}\\s*Stops 1 server`),
+			);
+			await expect(tile.scrollHeight).toBeLessThanOrEqual(tile.clientHeight);
+		}
+	},
+};
+
 export const DesktopMenuSnoozed: Story = {
 	...DesktopMenu,
 	parameters: quietTierA11y,
