@@ -142,8 +142,8 @@ export const browserStandInsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "press keys in the select menu",
-		match: /^I press (.+) in the select menu$/,
+		name: "press keys in a stand-in",
+		match: /^I press (.+) in the (?:select menu|page dialog)$/,
 		run: async ({ world, match }) => {
 			for (const key of (match[1] ?? "").split(", "))
 				await world.page.keyboard.press(key);

@@ -95,6 +95,21 @@ Scenario Outline: You answer each kind of page dialog, and only you give a sign-
     | httpAuth  | localhost:5173 asks you to sign in. | ada secret | Sign in | sign in as ada:secret  |
     | httpAuth  | localhost:5173 asks you to sign in. | ada secret | Cancel  | cancel                 |
 
+Scenario Outline: Enter and Escape answer the page's <kind> after you clicked the page, rather than reaching the page
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  And I click the page at 100, 100
+  And the tab's stream opens the page's <kind> <message>
+  And I press <key> in the page dialog
+  Then the page has received the dialog answers <answer>
+
+  Examples:
+    | kind    | message                           | key    | answer |
+    | alert   | Your cart was saved.              | Enter  | accept |
+    | confirm | Remove Enamel mug from your cart? | Enter  | accept |
+    | confirm | Remove Enamel mug from your cart? | Escape | cancel |
+
 Scenario: V26 while Claude drives, its stand-in says Claude is answering, and Take control makes the dialog yours
   Given a session already exists on the Claude harness
   And the viewport is a phone
