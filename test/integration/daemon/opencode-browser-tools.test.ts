@@ -158,6 +158,12 @@ const start = async (
 const offered = (request: ChatRequest | undefined) =>
 	request?.tools?.map((tool) => tool.function.name) ?? [];
 
+const systemPrompt = (request: ChatRequest | undefined) =>
+	JSON.stringify(
+		request?.messages.filter(({ role }) => role === "system") ?? [],
+	);
+const BROWSER_PROMPT = "open it in a browser tab with browser_open";
+
 // test-waits-allow timeout-override: a real OpenCode starts, fetching its model provider package on a cold cache, then the browser loads the page.
 it("a real OpenCode agent in plan mode opens, evaluates and snapshots its dev server, asking conduit only before the evaluate", async () => {
 	mkdirSync(RESULTS, { recursive: true });
@@ -232,6 +238,7 @@ it("a real OpenCode agent in plan mode opens, evaluates and snapshots its dev se
 
 	const main = requests.filter((request) => request.model === "main");
 	expect(main).toHaveLength(4);
+	expect(systemPrompt(main[0])).toContain(BROWSER_PROMPT);
 	for (const request of main)
 		expect(offered(request)).toEqual(
 			expect.arrayContaining([
@@ -354,6 +361,7 @@ it("a real OpenCode started with Browser tools off offers its model none of them
 	expect(
 		offered(main[0]).filter((name) => name.startsWith("browser_")),
 	).toEqual([]);
+	expect(systemPrompt(main[0])).not.toContain("browser_");
 }, 240_000);
 
 // test-waits-allow timeout-override: managed OpenCode starts before the calls.

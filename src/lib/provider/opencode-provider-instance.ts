@@ -98,6 +98,8 @@ export interface OpenCodeProviderInstanceOptions {
 	) => Effect.Effect<boolean>;
 	/** Daemon Settings has page tools on, so the managed plugin's html tools answer. */
 	readonly pageToolsEnabled?: Effect.Effect<boolean>;
+	/** Daemon Settings has Browser Tools on, so the managed plugin's browser tools answer. */
+	readonly browserToolsEnabled?: Effect.Effect<boolean>;
 	/** Cancels a session's page tool calls in flight: the named Runs', or every one. */
 	readonly cancelToolCalls?: (
 		sessionId: string,
@@ -119,6 +121,7 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	private readonly hasWorktreeToolForSession: OpenCodeProviderInstanceOptions["hasWorktreeToolForSession"];
 	private readonly isManagedStoppedForSession: OpenCodeProviderInstanceOptions["isManagedStoppedForSession"];
 	private readonly pageToolsEnabled: OpenCodeProviderInstanceOptions["pageToolsEnabled"];
+	private readonly browserToolsEnabled: Effect.Effect<boolean>;
 	private readonly cancelToolCalls: OpenCodeProviderInstanceOptions["cancelToolCalls"];
 	private readonly compactions = new Map<
 		string,
@@ -132,6 +135,8 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 		this.hasWorktreeToolForSession = options.hasWorktreeToolForSession;
 		this.isManagedStoppedForSession = options.isManagedStoppedForSession;
 		this.pageToolsEnabled = options.pageToolsEnabled;
+		this.browserToolsEnabled =
+			options.browserToolsEnabled ?? Effect.succeed(false);
 		this.cancelToolCalls = options.cancelToolCalls;
 	}
 
@@ -568,6 +573,7 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 					"To work in another git worktree, call conduit_use_worktree with its path instead of using cd.",
 					...declaredConduitTools({
 						pageTools: yield* this.pageToolsEnabled ?? Effect.succeed(false),
+						browserTools: yield* this.browserToolsEnabled,
 					}).flatMap((tool) =>
 						tool.prompt ? [tool.prompt((name) => name)] : [],
 					),

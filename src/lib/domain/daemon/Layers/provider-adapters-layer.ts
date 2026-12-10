@@ -90,17 +90,12 @@ import { SessionActivityTag } from "../Services/session-activity.js";
 // Daemons built without Browser Tabs (some tests) offer no browser tools.
 const browserToolsOf = (
 	tabs: Option.Option<BrowserTabs["Service"]>,
-	configRef: DaemonConfigRefTag["Service"],
+	enabled: Effect.Effect<boolean>,
 ): { readonly browserTools?: BrowserToolCalls } =>
 	Option.match(tabs, {
 		onNone: () => ({}),
 		onSome: (tabs) => ({
-			browserTools: makeBrowserToolCalls({
-				tabs,
-				enabled: Ref.get(configRef).pipe(
-					Effect.map((config) => config.browserTools !== false),
-				),
-			}),
+			browserTools: makeBrowserToolCalls({ tabs, enabled }),
 		}),
 	});
 
@@ -135,9 +130,12 @@ export const makeProviderAdaptersLive = (
 				),
 				scope,
 			});
+			const browserToolsEnabled = Ref.get(configRef).pipe(
+				Effect.map((config) => config.browserTools !== false),
+			);
 			const browserTools = browserToolsOf(
 				yield* Effect.serviceOption(BrowserTabs),
-				configRef,
+				browserToolsEnabled,
 			);
 			const registry = new ProviderRegistry();
 			const processTable = makeProductionProcessTable((message) =>
@@ -599,6 +597,7 @@ export const makeProviderAdaptersLive = (
 							),
 						),
 					pageToolsEnabled: pageTools.enabled,
+					browserToolsEnabled,
 					cancelToolCalls: cancelConduitToolCalls({
 						pageTools,
 						...browserTools,
