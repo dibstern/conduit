@@ -129,6 +129,22 @@ export const BrowserNavigation = Schema.Union([
 ]);
 export type BrowserNavigation = typeof BrowserNavigation.Type;
 
+/** A page dialog waiting for an answer. HTTP sign-in can only be dismissed: credentials are the user's. */
+export const PageDialog = Schema.Struct({
+	dialogId: Schema.String,
+	kind: Schema.Literals([
+		"alert",
+		"confirm",
+		"prompt",
+		"beforeunload",
+		"httpAuth",
+	]),
+	message: Schema.String,
+	defaultValue: Schema.optionalKey(Schema.String),
+});
+
+export type PageDialog = typeof PageDialog.Type;
+
 /** One tab in the tab list stream, which every project's clients receive. */
 export const BrowserTabEntry = Schema.Struct({
 	tabId: BrowserTabId,
@@ -145,6 +161,8 @@ export const BrowserTabEntry = Schema.Struct({
 	driverEpoch: NonNegativeInt,
 	appearance: BrowserTabAppearance,
 	viewport: BrowserViewport,
+	/** Holds the page until it is answered; actions wait for it. */
+	dialog: Schema.optionalKey(PageDialog),
 });
 export type BrowserTabEntry = typeof BrowserTabEntry.Type;
 
@@ -185,20 +203,6 @@ const SelectMenu = Schema.Struct({
 			disabled: Schema.Boolean,
 		}),
 	),
-});
-
-/** HTTP sign-in can only be dismissed: credentials are the user's. */
-const PageDialog = Schema.Struct({
-	dialogId: Schema.String,
-	kind: Schema.Literals([
-		"alert",
-		"confirm",
-		"prompt",
-		"beforeunload",
-		"httpAuth",
-	]),
-	message: Schema.String,
-	defaultValue: Schema.optionalKey(Schema.String),
 });
 
 /**
@@ -568,11 +572,13 @@ export const BROWSER_TOOLS = {
 				type: "integer",
 				minimum: BROWSER_VIEWPORT_MIN_PX,
 				maximum: BROWSER_VIEWPORT_MAX_PX,
+				description: "Width in px, with height.",
 			},
 			height: {
 				type: "integer",
 				minimum: BROWSER_VIEWPORT_MIN_PX,
 				maximum: BROWSER_VIEWPORT_MAX_PX,
+				description: "Height in px, with width.",
 			},
 		}),
 		refusedWhileYouDrive: true,
@@ -589,6 +595,7 @@ export const BROWSER_TOOLS = {
 				appearance: {
 					type: "string",
 					enum: ["page", "follow", "light", "dark"],
+					description: "The appearance the page sees.",
 				},
 			},
 			["appearance"],

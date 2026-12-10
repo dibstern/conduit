@@ -6,10 +6,12 @@
 
 import { Deferred, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Locator, Page } from "playwright-core";
-import type {
-	BrowserNavigation,
-	BrowserTabEntry,
-	BrowserToolName,
+import {
+	BrowserTabAppearance,
+	type BrowserNavigation,
+	type BrowserTabEntry,
+	type BrowserToolName,
+	BrowserViewport,
 } from "../contracts/browser.js";
 import type { PageToolContent, PageToolReply } from "../contracts/page.js";
 import {
@@ -17,6 +19,8 @@ import {
 	BROWSER_EVALUATE_MAX_RESULT_BYTES,
 	BROWSER_SNAPSHOT_MAX_CHARS,
 	BROWSER_WAIT_MAX_MS,
+	BROWSER_VIEWPORT_MAX_PX,
+	BROWSER_VIEWPORT_MIN_PX,
 } from "../contracts/page-constants.js";
 import {
 	type BrowserTabCrashed,
@@ -38,6 +42,9 @@ export type BrowserToolCallName = Extract<
 	| "browser_act"
 	| "browser_evaluate"
 	| "browser_wait_for"
+	| "browser_dialog"
+	| "browser_resize"
+	| "browser_set_appearance"
 >;
 
 export interface BrowserToolCalls {
@@ -123,8 +130,29 @@ const WaitArgs = Schema.Struct({
 		),
 	),
 });
+const DialogArgs = Schema.Struct({
+	tabId: Schema.optionalKey(Schema.String),
+	accept: Schema.Boolean,
+	promptText: Schema.optionalKey(Schema.String),
+});
+const ResizeArgs = Schema.Struct({
+	tabId: Schema.optionalKey(Schema.String),
+	viewport: Schema.optionalKey(
+		Schema.Literals(["fill", "phone", "tablet", "desktop"]),
+	),
+	width: Schema.optionalKey(Schema.Int),
+	height: Schema.optionalKey(Schema.Int),
+});
+const AppearanceArgs = Schema.Struct({
+	tabId: Schema.optionalKey(Schema.String),
+	appearance: BrowserTabAppearance,
+});
 
 const decodeTabArgs = Schema.decodeUnknownEffect(TabArgs);
+const decodeDialogArgs = Schema.decodeUnknownEffect(DialogArgs);
+const decodeResizeArgs = Schema.decodeUnknownEffect(ResizeArgs);
+const decodeAppearanceArgs = Schema.decodeUnknownEffect(AppearanceArgs);
+const decodeViewport = Schema.decodeUnknownEffect(BrowserViewport);
 const decodeSnapshotArgs = Schema.decodeUnknownEffect(SnapshotArgs);
 const decodeOpenArgs = Schema.decodeUnknownEffect(OpenArgs);
 const decodeNavigateArgs = Schema.decodeUnknownEffect(NavigateArgs);
@@ -146,6 +174,11 @@ const ARGUMENTS: Record<BrowserToolCallName, string> = {
 	browser_evaluate:
 		"browser_evaluate takes a string tabId and a non-empty string expression.",
 	browser_wait_for: `browser_wait_for takes a string tabId, one of text, ref, selector or url, and an optional timeoutMs up to ${BROWSER_WAIT_MAX_MS}.`,
+	browser_dialog:
+		"browser_dialog takes a string tabId, a boolean accept and, for a prompt, a string promptText. It never sends credentials: an HTTP sign-in can only be dismissed.",
+	browser_resize: `browser_resize takes a string tabId and either a viewport (fill, phone, tablet or desktop) or a whole-number width and height between ${BROWSER_VIEWPORT_MIN_PX} and ${BROWSER_VIEWPORT_MAX_PX}.`,
+	browser_set_appearance:
+		"browser_set_appearance takes a string tabId and an appearance: page, follow, light or dark.",
 };
 
 const text = (
@@ -172,6 +205,8 @@ const status = (entry: BrowserTabEntry) => ({
 	crashed: entry.crashed,
 	driver: entry.driver,
 	viewport: entry.viewport,
+	appearance: entry.appearance,
+	dialog: entry.dialog ?? null,
 });
 
 const listing = (entries: readonly BrowserTabEntry[]) =>
@@ -217,11 +252,13 @@ const tabOf = (
 		);
 	});
 
-/** The tab once its open settles, or as it is when the wait runs out. */
+/** The tab once its open settles or a dialog holds it, or as it is when the wait runs out. */
 const settled = (tabs: Tabs, entry: BrowserTabEntry) =>
 	tabs.list.pipe(
 		Stream.map((list) => list.find((tab) => tab.tabId === entry.tabId)),
-		Stream.filter((tab) => tab === undefined || !tab.loading),
+		Stream.filter(
+			(tab) => tab === undefined || !tab.loading || tab.dialog !== undefined,
+		),
 		Stream.runHead,
 		Effect.timeoutOption(Duration.millis(BROWSER_ACTION_TIMEOUT_MS)),
 		Effect.map((tab) => Option.getOrUndefined(Option.flatten(tab)) ?? entry),
@@ -299,6 +336,11 @@ const snapshot = (
 			tabs,
 			yield* tabOf(tabs, sessionId, "browser_snapshot", args.tabId),
 		);
+		// The page cannot be read while a dialog holds it.
+		if (entry.dialog !== undefined)
+			return yield* Effect.fail(
+				`The page has a pending ${entry.dialog.kind} dialog: answer it with browser_dialog first.`,
+			);
 		const page = yield* tabs
 			.page(entry.tabId)
 			.pipe(Effect.mapError((error) => error.message));
@@ -648,6 +690,64 @@ const waitFor = (tabs: Tabs, sessionId: string, args: typeof WaitArgs.Type) =>
 		return text(status(yield* current(tabs, entry)));
 	});
 
+const dialog = (tabs: Tabs, sessionId: string, args: typeof DialogArgs.Type) =>
+	Effect.gen(function* () {
+		const entry = yield* tabOf(tabs, sessionId, "browser_dialog", args.tabId);
+		const shown = yield* tabs
+			.answerDialog(entry.tabId, args, "agent")
+			.pipe(Effect.mapError((error) => error.message));
+		return text({
+			tabId: entry.tabId,
+			visitId: entry.visitId,
+			answered: {
+				kind: shown.kind,
+				message: shown.message,
+				accepted: args.accept,
+			},
+		});
+	});
+
+/** Fill or a preset, or a width and height: exactly one. */
+const resize = (tabs: Tabs, sessionId: string, args: typeof ResizeArgs.Type) =>
+	Effect.gen(function* () {
+		const viewport = yield* decodeViewport(
+			args.viewport === undefined
+				? { _tag: "size", width: args.width, height: args.height }
+				: args.width !== undefined || args.height !== undefined
+					? undefined
+					: args.viewport === "fill"
+						? { _tag: "fill" }
+						: { _tag: "preset", preset: args.viewport },
+		).pipe(Effect.mapError(() => ARGUMENTS.browser_resize));
+		const entry = yield* tabOf(tabs, sessionId, "browser_resize", args.tabId);
+		yield* tabs
+			.setViewport(entry.tabId, viewport, "agent")
+			.pipe(Effect.mapError((error) => error.message));
+		return text({ tabId: entry.tabId, visitId: entry.visitId, viewport });
+	});
+
+const setAppearance = (
+	tabs: Tabs,
+	sessionId: string,
+	args: typeof AppearanceArgs.Type,
+) =>
+	Effect.gen(function* () {
+		const entry = yield* tabOf(
+			tabs,
+			sessionId,
+			"browser_set_appearance",
+			args.tabId,
+		);
+		yield* tabs
+			.setAppearance(entry.tabId, args.appearance, "agent")
+			.pipe(Effect.mapError((error) => error.message));
+		return text({
+			tabId: entry.tabId,
+			visitId: entry.visitId,
+			appearance: args.appearance,
+		});
+	});
+
 const tabStatus = (tabs: Tabs, sessionId: string, tabId: string | undefined) =>
 	tabId === undefined
 		? listTabs(tabs, sessionId)
@@ -684,6 +784,24 @@ const answer = (
 		case "browser_close":
 			return Effect.flatMap(tabArgs, ({ tabId }) =>
 				close(tabs, sessionId, tabId),
+			);
+		case "browser_dialog":
+			// Extra keys are refused, so credentials never reach a sign-in.
+			return Effect.flatMap(
+				decodeDialogArgs(input, { onExcessProperty: "error" }).pipe(
+					Effect.mapError(invalid),
+				),
+				(input) => dialog(tabs, sessionId, input),
+			);
+		case "browser_resize":
+			return Effect.flatMap(
+				decodeResizeArgs(input).pipe(Effect.mapError(invalid)),
+				(input) => resize(tabs, sessionId, input),
+			);
+		case "browser_set_appearance":
+			return Effect.flatMap(
+				decodeAppearanceArgs(input).pipe(Effect.mapError(invalid)),
+				(input) => setAppearance(tabs, sessionId, input),
 			);
 		default:
 			return agentAction(tabs, sessionId, toolName, input, invalid);

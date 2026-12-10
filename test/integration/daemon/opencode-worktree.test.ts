@@ -261,6 +261,9 @@ describe("OpenCode declared worktree moves", () => {
 			"browser_list",
 			"browser_snapshot",
 			"browser_close",
+			"browser_dialog",
+			"browser_resize",
+			"browser_set_appearance",
 			"conduit_thread_read",
 			"conduit_use_worktree",
 		]);

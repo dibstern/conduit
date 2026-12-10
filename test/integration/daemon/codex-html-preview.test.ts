@@ -322,6 +322,9 @@ it("a Codex agent's html_preview call loads the page in conduit's browser, store
 		expect.objectContaining({ name: "browser_list" }),
 		expect.objectContaining({ name: "browser_snapshot" }),
 		expect.objectContaining({ name: "browser_close" }),
+		expect.objectContaining({ name: "browser_dialog" }),
+		expect.objectContaining({ name: "browser_resize" }),
+		expect.objectContaining({ name: "browser_set_appearance" }),
 		expect.objectContaining({ name: "conduit_thread_read" }),
 	]);
 	const {

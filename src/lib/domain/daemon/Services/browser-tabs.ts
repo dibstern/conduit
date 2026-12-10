@@ -16,7 +16,8 @@ import type {
 	BrowserTabEntry,
 	BrowserTabId,
 	BrowserViewerKind,
-	BrowserViewportChoice,
+	BrowserViewport,
+	PageDialog,
 } from "../../../contracts/browser.js";
 import {
 	BROWSER_TABS_MAX,
@@ -65,12 +66,12 @@ export class BrowserTabCrashed extends Data.TaggedError("BrowserTabCrashed")<{
 	}
 }
 
-/** An agent asked to close a tab the user drives. */
+/** An agent asked to change a tab the user drives; `outcome` says what did not happen. */
 export class BrowserTabUserDriving extends Data.TaggedError(
 	"BrowserTabUserDriving",
-)<{ readonly tabId: string }> {
+)<{ readonly tabId: string; readonly outcome: string }> {
 	get message(): string {
-		return "The user is driving this tab, so it was not closed. browser_status says who drives.";
+		return `The user is driving this tab, so ${this.outcome}. browser_status says who drives.`;
 	}
 }
 
@@ -103,6 +104,24 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 
 /** What a viewer sends, but a copy, which its own call answers. */
 export type BrowserTabInput = Exclude<BrowserStreamUp, { _tag: "copy" }>;
+
+/** The first answer to a dialog wins; a later one, or one with no dialog open, gets this. */
+export class BrowserDialogAnswered extends Data.TaggedError(
+	"BrowserDialogAnswered",
+)<{ readonly tabId: string }> {
+	get message(): string {
+		return "This dialog was already answered, or none is open.";
+	}
+}
+
+/** Conduit never sends credentials, so an HTTP sign-in can only be dismissed. */
+export class BrowserSignInDismissOnly extends Data.TaggedError(
+	"BrowserSignInDismissOnly",
+)<{ readonly tabId: string }> {
+	get message(): string {
+		return "An HTTP sign-in can only be dismissed: credentials are the user's.";
+	}
+}
 
 /** One viewer on a tab's stream socket. */
 export interface BrowserTabViewer {
@@ -225,18 +244,52 @@ export interface BrowserTabsShape {
 		void,
 		BrowserTabGone | BrowserTabCrashed | BrowserTabAgentDrives
 	>;
+	/** Only whoever drives sets it; the last one set holds until Fill is chosen again. */
 	readonly setViewport: (
 		tabId: BrowserTabId,
-		viewport: typeof BrowserViewportChoice.Type,
+		viewport: BrowserViewport,
+		by: BrowserDriver,
 	) => Effect.Effect<
 		void,
-		BrowserTabGone | BrowserTabCrashed | BrowserTabAgentDrives
+		| BrowserTabGone
+		| BrowserTabCrashed
+		| BrowserTabAgentDrives
+		| BrowserTabUserDriving
 	>;
-	/** Anyone may change it; follow takes the theme of the viewer that last reported one. */
+	/**
+	 * You may change it whoever drives, the agent only while it drives; the last
+	 * one set wins. Follow takes the theme of the viewer that last reported one.
+	 */
 	readonly setAppearance: (
 		tabId: BrowserTabId,
 		appearance: BrowserTabAppearance,
-	) => Effect.Effect<void, BrowserTabGone | BrowserTabCrashed>;
+		by: BrowserDriver,
+	) => Effect.Effect<
+		void,
+		BrowserTabGone | BrowserTabCrashed | BrowserTabUserDriving
+	>;
+	/**
+	 * The one way a page dialog is answered, by whoever drives. The first answer
+	 * wins: a later one, or one naming a dialog no longer open, is refused as
+	 * already answered, whoever sent it. Resolves to the dialog it answered.
+	 */
+	readonly answerDialog: (
+		tabId: BrowserTabId,
+		answer: {
+			readonly dialogId?: string;
+			readonly accept: boolean;
+			readonly promptText?: string;
+		},
+		by: BrowserDriver,
+	) => Effect.Effect<
+		PageDialog,
+		| BrowserTabGone
+		| BrowserTabCrashed
+		| BrowserDialogAnswered
+		| BrowserTabUserDriving
+		| BrowserTabAgentDrives
+		| BrowserSignInDismissOnly
+	>;
 	/** The tab's diagnostics since the last call, which this call clears. */
 	readonly diagnostics: (
 		tabId: BrowserTabId,

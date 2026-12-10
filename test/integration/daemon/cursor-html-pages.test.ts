@@ -228,6 +228,9 @@ it("a Cursor agent's html_preview and html_render calls reach conduit's Page Too
 		"browser_list",
 		"browser_snapshot",
 		"browser_close",
+		"browser_dialog",
+		"browser_resize",
+		"browser_set_appearance",
 		"conduit_thread_read",
 	]);
 	const {
@@ -328,6 +331,9 @@ it("with page tools off, Cursor is not offered them and nothing is previewed or 
 		"browser_list",
 		"browser_snapshot",
 		"browser_close",
+		"browser_dialog",
+		"browser_resize",
+		"browser_set_appearance",
 		"conduit_thread_read",
 	]);
 	expect(reply("html_preview")).toBeUndefined();

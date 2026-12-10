@@ -170,7 +170,7 @@ export const pressKey = async (
 /** Your input that goes straight to the page; copy answers, and the rest is the registry's. */
 export type PageInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "viewerTheme" | "viewerSize" }
+	{ _tag: "copy" | "viewerTheme" | "viewerSize" | "dialogAnswer" }
 >;
 
 /** Applies your input to the page; `held` is the modifier keys it holds. */
@@ -213,9 +213,8 @@ export const applyInput = (
 						selectionStart: text.length,
 						selectionEnd: text.length,
 					}),
-		// Select menus and dialogs arrive with their stand-ins.
+		// Select menus arrive with their stand-ins.
 		selectChoice: nothing,
-		dialogAnswer: nothing,
 	});
 };
 

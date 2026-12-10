@@ -282,6 +282,12 @@ it("a Codex agent's html_render call is answered by conduit's Page Tool, which p
 		expect.objectContaining({ type: "function", name: "browser_list" }),
 		expect.objectContaining({ type: "function", name: "browser_snapshot" }),
 		expect.objectContaining({ type: "function", name: "browser_close" }),
+		expect.objectContaining({ type: "function", name: "browser_dialog" }),
+		expect.objectContaining({ type: "function", name: "browser_resize" }),
+		expect.objectContaining({
+			type: "function",
+			name: "browser_set_appearance",
+		}),
 		expect.objectContaining({ type: "function", name: "conduit_thread_read" }),
 	]);
 	const { tool, published, pages } = stored(fixture, sessionId, root);
@@ -367,6 +373,12 @@ it("with page tools off in Daemon Settings, Codex is not offered html_render and
 		expect.objectContaining({ type: "function", name: "browser_list" }),
 		expect.objectContaining({ type: "function", name: "browser_snapshot" }),
 		expect.objectContaining({ type: "function", name: "browser_close" }),
+		expect.objectContaining({ type: "function", name: "browser_dialog" }),
+		expect.objectContaining({ type: "function", name: "browser_resize" }),
+		expect.objectContaining({
+			type: "function",
+			name: "browser_set_appearance",
+		}),
 		expect.objectContaining({ type: "function", name: "conduit_thread_read" }),
 	]);
 	// The daemon reads the setting at call time too: a thread keeps the tools it started with.

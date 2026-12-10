@@ -225,6 +225,12 @@ it("a Codex agent marks its server through the conduit_server_mark tool, refused
 		expect.objectContaining({ type: "function", name: "browser_list" }),
 		expect.objectContaining({ type: "function", name: "browser_snapshot" }),
 		expect.objectContaining({ type: "function", name: "browser_close" }),
+		expect.objectContaining({ type: "function", name: "browser_dialog" }),
+		expect.objectContaining({ type: "function", name: "browser_resize" }),
+		expect.objectContaining({
+			type: "function",
+			name: "browser_set_appearance",
+		}),
 		expect.objectContaining({ type: "function", name: "conduit_thread_read" }),
 	]);
 

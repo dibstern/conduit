@@ -13,6 +13,7 @@ import {
 	Option,
 	PubSub,
 	Schedule,
+	Schema,
 	Scope,
 	Semaphore,
 	SubscriptionRef,
@@ -20,8 +21,10 @@ import {
 import type {
 	BrowserContext,
 	CDPSession,
+	Dialog,
 	Page,
 	Request,
+	Response,
 } from "playwright-core";
 import {
 	type BrowserDriver,
@@ -33,7 +36,8 @@ import {
 	type BrowserTabEntry,
 	BrowserTabId,
 	type BrowserViewerKind,
-	type BrowserViewportChoice,
+	type BrowserViewport,
+	PageDialog,
 	PageVisitId,
 } from "../../../contracts/browser.js";
 import {
@@ -43,7 +47,9 @@ import {
 	BROWSER_TABS_PER_SESSION_MAX,
 } from "../../../contracts/page-constants.js";
 import {
+	BrowserDialogAnswered,
 	BrowserDriverStale,
+	BrowserSignInDismissOnly,
 	BrowserTabAgentDrives,
 	BrowserTabCrashed,
 	BrowserTabDaemonFull,
@@ -138,6 +144,16 @@ interface Tab {
 	diagnostics: Diagnostics;
 	// The modifier keys your input holds down in the page.
 	readonly held: Set<string>;
+	// The page's open dialog, cleared the moment it is answered.
+	dialog:
+		| {
+				readonly shown: PageDialog;
+				readonly answer: (
+					accept: boolean,
+					promptText: string | undefined,
+				) => Promise<void>;
+		  }
+		| undefined;
 }
 
 /** The daemon's tabs. Every change is synchronous, then published. */
@@ -281,6 +297,55 @@ const navigated = (r: Registry, tab: Tab, url: string) =>
 		return update(r, tab.entry.tabId, shown);
 	});
 
+/** Shows the tab's dialog in its entry and on its stream, or clears it. */
+const showDialog = (r: Registry, tab: Tab, dialog: Tab["dialog"]) =>
+	Effect.suspend(() => {
+		tab.dialog = dialog;
+		const { dialog: _shown, ...entry } = tab.entry;
+		tab.entry =
+			dialog === undefined ? entry : { ...entry, dialog: dialog.shown };
+		broadcast(tab, { _tag: "dialog", dialog: dialog?.shown ?? null });
+		return publish(r);
+	});
+
+const isDialogKind = Schema.is(PageDialog.fields.kind);
+
+// Playwright leaves a dialog open while the page has a listener, until it is answered.
+const dialogOpened = (r: Registry, tab: Tab, dialog: Dialog) => {
+	const kind = dialog.type();
+	if (!isDialogKind(kind)) return Effect.promise(() => dialog.dismiss());
+	const defaultValue = dialog.defaultValue();
+	return showDialog(r, tab, {
+		shown: {
+			dialogId: `dialog-${randomUUID()}`,
+			kind,
+			message: dialog.message(),
+			...(defaultValue === "" ? {} : { defaultValue }),
+		},
+		answer: (accept, promptText) =>
+			accept ? dialog.accept(promptText) : dialog.dismiss(),
+	});
+};
+
+const mainFrameNavigation = (page: Page, request: Request) =>
+	request.isNavigationRequest() && request.frame() === page.mainFrame();
+
+// Chromium shows a sign-in page's 401 body rather than ask; conduit holds it as
+// a dialog that can only be dismissed, which just clears it.
+const signInAsked = (r: Registry, tab: Tab, response: Response) =>
+	response.status() === 401 &&
+	response.headers()["www-authenticate"] !== undefined &&
+	mainFrameNavigation(tab.page, response.request())
+		? showDialog(r, tab, {
+				shown: {
+					dialogId: `dialog-${randomUUID()}`,
+					kind: "httpAuth",
+					message: `${new URL(response.url()).host} asks you to sign in.`,
+				},
+				answer: () => Promise.resolve(),
+			})
+		: Effect.void;
+
 const tabOf = (r: Registry, tabId: BrowserTabId) =>
 	Effect.suspend(() => {
 		const tab = r.tabs.get(tabId);
@@ -384,10 +449,12 @@ const addTab = (
 			screencast: undefined,
 			quality: BEST_QUALITY,
 			theme: undefined,
-			fill: undefined,
+			// Until a full viewer reports its size, Fill is the size the tab opened at.
+			fill: page.viewportSize() ?? undefined,
 			refused: undefined,
 			diagnostics: noDiagnostics(),
 			held: new Set(),
+			dialog: undefined,
 		};
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
@@ -400,6 +467,13 @@ const addTab = (
 			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
+		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
+		// A new top-level navigation leaves any dialog behind.
+		page.on("request", (request) => {
+			if (tab.dialog !== undefined && mainFrameNavigation(page, request))
+				r.run(showDialog(r, tab, undefined));
+		});
+		page.on("response", (response) => r.run(signInAsked(r, tab, response)));
 		watchDiagnostics(page, () => diagnosticsOf(r, tabId));
 		page.on("crash", () =>
 			r.run(update(r, tabId, { crashed: true, loading: false })),
@@ -657,7 +731,12 @@ const closeTab = (r: Registry, tabId: BrowserTabId, by: BrowserDriver) =>
 			tabOf(r, tabId),
 			(tab): Effect.Effect<void, BrowserTabGone | BrowserTabUserDriving> =>
 				agentClosesUserTab(by, tab)
-					? Effect.fail(new BrowserTabUserDriving({ tabId }))
+					? Effect.fail(
+							new BrowserTabUserDriving({
+								tabId,
+								outcome: "it was not closed",
+							}),
+						)
 					: removeTab(r, tabId),
 		),
 	);
@@ -741,6 +820,12 @@ const applyViewport = (tab: Tab) =>
 		Effect.ignore,
 	);
 
+/** Why `by`, who does not drive the tab, was refused; `outcome` says what the agent's call did not do. */
+const notDriving = (tab: Tab, by: BrowserDriver, outcome: string) =>
+	by === "agent"
+		? new BrowserTabUserDriving({ tabId: tab.entry.tabId, outcome })
+		: new BrowserTabAgentDrives({ tabId: tab.entry.tabId });
+
 const userTab = (r: Registry, tabId: BrowserTabId) =>
 	Effect.filterOrFail(
 		liveTab(r, tabId),
@@ -788,7 +873,9 @@ const receive = (
 		composition: apply,
 		paste: apply,
 		selectChoice: apply,
-		dialogAnswer: apply,
+		// Refused unless you drive, like the agent's answer.
+		dialogAnswer: ({ _tag, ...answer }) =>
+			Effect.ignore(answerDialog(r, tab.entry.tabId, answer, "user")),
 		viewerTheme: ({ theme }) =>
 			Effect.suspend(() => {
 				tab.theme = theme;
@@ -867,7 +954,11 @@ const act = <A, E>(
 							liveTab(r, tabId).pipe(
 								Effect.filterOrFail(
 									(live) => live.entry.driver === "agent",
-									() => new BrowserTabUserDriving({ tabId }),
+									() =>
+										new BrowserTabUserDriving({
+											tabId,
+											outcome: "the action did not run",
+										}),
 								),
 								Effect.tap(() => markUsed(r, tabId)),
 								Effect.flatMap((live) => run(live.page)),
@@ -943,10 +1034,15 @@ const navigate = (
 const setViewport = (
 	r: Registry,
 	tabId: BrowserTabId,
-	viewport: typeof BrowserViewportChoice.Type,
+	viewport: BrowserViewport,
+	by: BrowserDriver,
 ) =>
 	Effect.gen(function* () {
-		const tab = yield* userTab(r, tabId);
+		const tab = yield* Effect.filterOrFail(
+			liveTab(r, tabId),
+			(tab) => tab.entry.driver === by,
+			(tab) => notDriving(tab, by, "the viewport did not change"),
+		);
 		yield* markUsed(r, tabId);
 		yield* update(r, tabId, { viewport });
 		yield* applyViewport(tab);
@@ -956,12 +1052,71 @@ const setAppearance = (
 	r: Registry,
 	tabId: BrowserTabId,
 	appearance: BrowserTabAppearance,
+	by: BrowserDriver,
 ) =>
 	Effect.gen(function* () {
-		const tab = yield* liveTab(r, tabId);
+		// You set it from the menu whoever drives; the agent only while it drives.
+		const tab = yield* Effect.filterOrFail(
+			liveTab(r, tabId),
+			(tab) => by === "user" || tab.entry.driver === "agent",
+			() =>
+				new BrowserTabUserDriving({
+					tabId,
+					outcome: "the appearance did not change",
+				}),
+		);
 		yield* update(r, tabId, { appearance });
 		yield* applyAppearance(tab);
 	});
+
+// Finding the dialog and clearing it are one synchronous step, so of two
+// answers only the first reaches the page; the later one is told so.
+const answerDialog = (
+	r: Registry,
+	tabId: BrowserTabId,
+	answer: {
+		readonly dialogId?: string;
+		readonly accept: boolean;
+		readonly promptText?: string;
+	},
+	by: BrowserDriver,
+) =>
+	Effect.flatMap(liveTab(r, tabId), (tab) =>
+		Effect.suspend(
+			(): Effect.Effect<
+				PageDialog,
+				| BrowserDialogAnswered
+				| BrowserTabUserDriving
+				| BrowserTabAgentDrives
+				| BrowserSignInDismissOnly
+			> => {
+				const dialog = tab.dialog;
+				if (
+					dialog === undefined ||
+					(answer.dialogId ?? dialog.shown.dialogId) !== dialog.shown.dialogId
+				)
+					return Effect.fail(new BrowserDialogAnswered({ tabId }));
+				if (tab.entry.driver !== by)
+					return Effect.fail(
+						notDriving(tab, by, "the dialog was not answered"),
+					);
+				if (dialog.shown.kind === "httpAuth" && answer.accept)
+					return Effect.fail(new BrowserSignInDismissOnly({ tabId }));
+				tab.dialog = undefined;
+				return showDialog(r, tab, undefined).pipe(
+					// A page that navigated or closed meanwhile took its dialog with it.
+					Effect.andThen(
+						Effect.ignore(
+							Effect.tryPromise(() =>
+								dialog.answer(answer.accept, answer.promptText),
+							),
+						),
+					),
+					Effect.as(dialog.shown),
+				);
+			},
+		),
+	);
 
 // Each tab's idle time is read just before it closes, so a tab used while the
 // reaper waited for the lock stays. A watched tab is never idle.
@@ -1035,9 +1190,11 @@ export const makeBrowserTabsLive = (
 				visit: (tabId, navigation) => visit(r, tabId, navigation),
 				pointAt: (tabId, point) => pointAt(r, tabId, point),
 				navigate: (tabId, navigation) => navigate(r, tabId, navigation),
-				setViewport: (tabId, viewport) => setViewport(r, tabId, viewport),
-				setAppearance: (tabId, appearance) =>
-					setAppearance(r, tabId, appearance),
+				setViewport: (tabId, viewport, by) =>
+					setViewport(r, tabId, viewport, by),
+				setAppearance: (tabId, appearance, by) =>
+					setAppearance(r, tabId, appearance, by),
+				answerDialog: (tabId, answer, by) => answerDialog(r, tabId, answer, by),
 				diagnostics: (tabId) => takeDiagnostics(r, tabId),
 				list: SubscriptionRef.changes(r.list),
 			});

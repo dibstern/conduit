@@ -741,13 +741,13 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			SetBrowserViewport: ({ tabId, viewport }) =>
 				withBrowserTabs((tabs) =>
 					tabs
-						.setViewport(tabId, viewport)
+						.setViewport(tabId, viewport, "user")
 						.pipe(Effect.as({ ok: true as const })),
 				),
 			SetBrowserTabAppearance: ({ tabId, appearance }) =>
 				withBrowserTabs((tabs) =>
 					tabs
-						.setAppearance(tabId, appearance)
+						.setAppearance(tabId, appearance, "user")
 						.pipe(Effect.as({ ok: true as const })),
 				),
 			SubscribePageTools: () =>

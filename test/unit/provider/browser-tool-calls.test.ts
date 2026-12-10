@@ -15,6 +15,12 @@
 // - an evaluate value over the cap comes back whole
 // - typing or pressing where the page has focus moves no agent pointer
 // - a Run's stop leaves its call waiting, misses a call that arrives after it, or stops another Run's call
+// - a dialog answer is not made as the agent, carries extra keys such as
+//   credentials, or a page held by a dialog is read anyway
+// - status hides the pending dialog or the appearance
+// - resize takes both or neither of a viewport and a size, or maps one wrongly
+// - a resize or appearance refusal is swallowed
+// - a dialog answer runs without asking in plan mode, or resize or appearance asks
 
 import { Effect, Fiber, Stream } from "effect";
 import type { Page } from "playwright-core";
@@ -24,6 +30,7 @@ import {
 	type BrowserOpenTarget,
 	type BrowserTabEntry,
 	BrowserTabId,
+	type PageDialog,
 	PageVisitId,
 } from "../../../src/lib/contracts/browser.js";
 import type { PageToolReply } from "../../../src/lib/contracts/page.js";
@@ -32,6 +39,7 @@ import {
 	BROWSER_SNAPSHOT_MAX_CHARS,
 } from "../../../src/lib/contracts/page-constants.js";
 import {
+	BrowserDialogAnswered,
 	type BrowserTabs,
 	BrowserTabUserDriving,
 } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
@@ -71,9 +79,18 @@ const entry = (
 	viewport: { _tag: "fill" },
 });
 
-const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
+const CONFIRM: PageDialog = {
+	dialogId: "dialog-1",
+	kind: "confirm",
+	message: "Sure?",
+};
+
+const harness = (
+	tree: string | Error = '- heading "Hi" [level=1]',
+	dialog?: PageDialog,
+) => {
 	const entries = [
-		entry("mine", SESSION, "agent"),
+		{ ...entry("mine", SESSION, "agent"), ...(dialog && { dialog }) },
 		entry("yours", SESSION, "user"),
 		entry("theirs", "session-2", "agent"),
 	];
@@ -84,6 +101,12 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 	const bothWaiting = new Promise<void>((resolve) => {
 		bothWait = resolve;
 	});
+	const set: unknown[][] = [];
+	const asked: string[] = [];
+	const refusedIfYours = (tabId: string) =>
+		entries.find((tab) => tab.tabId === tabId)?.driver === "user"
+			? Effect.fail(new BrowserTabUserDriving({ tabId, outcome: "it did not" }))
+			: Effect.void;
 	const page = {
 		ariaSnapshot: () =>
 			tree instanceof Error ? Promise.reject(tree) : Promise.resolve(tree),
@@ -130,13 +153,23 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 			Effect.suspend(() => {
 				closed.push([tabId, by]);
 				return entries.find((tab) => tab.tabId === tabId)?.driver === "user"
-					? Effect.fail(new BrowserTabUserDriving({ tabId }))
+					? Effect.fail(
+							new BrowserTabUserDriving({
+								tabId,
+								outcome: "it was not closed",
+							}),
+						)
 					: Effect.void;
 			}),
 		act: (tabId, run) =>
 			drives(tabId)
 				? run(page)
-				: Effect.fail(new BrowserTabUserDriving({ tabId })),
+				: Effect.fail(
+						new BrowserTabUserDriving({
+							tabId,
+							outcome: "the action did not run",
+						}),
+					),
 		visit: (tabId, navigation) =>
 			drives(tabId)
 				? Effect.sync(() => {
@@ -146,7 +179,12 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 							visitId: PageVisitId.make("visit-next"),
 						};
 					})
-				: Effect.fail(new BrowserTabUserDriving({ tabId })),
+				: Effect.fail(
+						new BrowserTabUserDriving({
+							tabId,
+							outcome: "the action did not run",
+						}),
+					),
 		pointAt: (_tabId, point) => Effect.sync(() => void pointers.push(point)),
 		setDriver: () => Effect.die("unused"),
 		markUsed: () => Effect.void,
@@ -154,8 +192,24 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		diagnostics: () => Effect.succeed(DIAGNOSTICS),
 		attach: () => Effect.die("unused"),
 		navigate: () => Effect.die("unused"),
-		setViewport: () => Effect.die("unused"),
-		setAppearance: () => Effect.die("unused"),
+		setViewport: (tabId, viewport, by) =>
+			Effect.suspend(() => {
+				set.push(["viewport", tabId, viewport, by]);
+				return refusedIfYours(tabId);
+			}),
+		setAppearance: (tabId, appearance, by) =>
+			Effect.suspend(() => {
+				set.push(["appearance", tabId, appearance, by]);
+				return refusedIfYours(tabId);
+			}),
+		answerDialog: (tabId, answer, by) =>
+			Effect.suspend(() => {
+				set.push(["dialog", tabId, answer, by]);
+				const shown = entries.find((tab) => tab.tabId === tabId)?.dialog;
+				return shown
+					? Effect.succeed(shown)
+					: Effect.fail(new BrowserDialogAnswered({ tabId }));
+			}),
 		list: Stream.suspend(() => Stream.make([...entries])),
 	};
 	const browserTools = makeBrowserToolCalls({
@@ -167,6 +221,18 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		approvals: {
 			mode: () => Effect.succeed("full"),
 			ask: () => Effect.die("a full session never asks"),
+		},
+	};
+	// A plan session, which asks before an answer that changes the page.
+	const planned: ConduitToolServices = {
+		browserTools,
+		approvals: {
+			mode: () => Effect.succeed("plan"),
+			ask: (_sessionId, tool) =>
+				Effect.sync(() => {
+					asked.push(tool.name);
+					return "allowed";
+				}),
 		},
 	};
 	const ask = (
@@ -186,6 +252,10 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		pointers,
 		browserTools,
 		bothWaiting,
+		set,
+		asked,
+		askPlanned: (toolName: string, args: unknown) =>
+			ask(toolName, args, planned),
 	};
 };
 
@@ -307,12 +377,121 @@ describe("browser tool calls", () => {
 		});
 		expect(await ask("browser_close", { tabId: "tab-yours" })).toEqual({
 			ok: false,
-			error: new BrowserTabUserDriving({ tabId: "tab-yours" }).message,
+			error:
+				"The user is driving this tab, so it was not closed. browser_status says who drives.",
 		});
 		expect(closed).toEqual([
 			["tab-mine", "agent"],
 			["tab-yours", "agent"],
 		]);
+	});
+
+	it("answers a pending dialog as the agent, never with credentials", async () => {
+		const { askPlanned: ask, set, asked } = harness(undefined, CONFIRM);
+		expect(
+			json(await ask("browser_status", { tabId: "tab-mine" })),
+		).toMatchObject({ appearance: "page", dialog: CONFIRM });
+		expect(await ask("browser_snapshot", { tabId: "tab-mine" })).toEqual({
+			ok: false,
+			error:
+				"The page has a pending confirm dialog: answer it with browser_dialog first.",
+		});
+		expect(
+			await ask("browser_dialog", {
+				tabId: "tab-mine",
+				accept: true,
+				username: "ada",
+				password: "secret",
+			}),
+		).toEqual({
+			ok: false,
+			error:
+				"browser_dialog takes a string tabId, a boolean accept and, for a prompt, a string promptText. It never sends credentials: an HTTP sign-in can only be dismissed.",
+		});
+		expect(set).toEqual([]);
+		const answer = { tabId: "tab-mine", accept: true, promptText: "Ada" };
+		expect(json(await ask("browser_dialog", answer))).toEqual({
+			tabId: "tab-mine",
+			visitId: "visit-mine",
+			answered: { kind: "confirm", message: "Sure?", accepted: true },
+		});
+		expect(set).toEqual([["dialog", "tab-mine", answer, "agent"]]);
+		// Plan mode asks before each answer, even a malformed one.
+		expect(asked).toEqual(["browser_dialog", "browser_dialog"]);
+
+		expect(
+			await harness().ask("browser_dialog", {
+				tabId: "tab-mine",
+				accept: false,
+			}),
+		).toEqual({
+			ok: false,
+			error: new BrowserDialogAnswered({ tabId: "tab-mine" }).message,
+		});
+	});
+
+	it("resizes and sets the appearance as the agent, without asking", async () => {
+		const { askPlanned: ask, set, asked } = harness();
+		const resized = await ask("browser_resize", {
+			tabId: "tab-mine",
+			viewport: "phone",
+		});
+		expect(json(resized)).toEqual({
+			tabId: "tab-mine",
+			visitId: "visit-mine",
+			viewport: { _tag: "preset", preset: "phone" },
+		});
+		await ask("browser_resize", { tabId: "tab-mine", viewport: "fill" });
+		await ask("browser_resize", { tabId: "tab-mine", width: 300, height: 600 });
+		expect(
+			json(
+				await ask("browser_set_appearance", {
+					tabId: "tab-mine",
+					appearance: "dark",
+				}),
+			),
+		).toEqual({ tabId: "tab-mine", visitId: "visit-mine", appearance: "dark" });
+		expect(set).toEqual([
+			["viewport", "tab-mine", { _tag: "preset", preset: "phone" }, "agent"],
+			["viewport", "tab-mine", { _tag: "fill" }, "agent"],
+			[
+				"viewport",
+				"tab-mine",
+				{ _tag: "size", width: 300, height: 600 },
+				"agent",
+			],
+			["appearance", "tab-mine", "dark", "agent"],
+		]);
+		for (const args of [
+			{ tabId: "tab-mine" },
+			{ tabId: "tab-mine", width: 300 },
+			{ tabId: "tab-mine", viewport: "phone", width: 300, height: 600 },
+			{ tabId: "tab-mine", width: 100, height: 600 },
+		])
+			expect(await ask("browser_resize", args)).toMatchObject({
+				ok: false,
+				error: expect.stringMatching(
+					/^browser_resize takes a string tabId and either a viewport/,
+				),
+			});
+		expect(
+			await ask("browser_set_appearance", {
+				tabId: "tab-mine",
+				appearance: "sepia",
+			}),
+		).toEqual({
+			ok: false,
+			error:
+				"browser_set_appearance takes a string tabId and an appearance: page, follow, light or dark.",
+		});
+		expect(
+			await ask("browser_resize", { tabId: "tab-yours", viewport: "fill" }),
+		).toEqual({
+			ok: false,
+			error:
+				"The user is driving this tab, so it did not. browser_status says who drives.",
+		});
+		expect(asked).toEqual([]);
 	});
 
 	it("names the arguments a malformed call should have had", async () => {

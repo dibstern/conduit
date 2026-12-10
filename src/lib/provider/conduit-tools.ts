@@ -306,6 +306,18 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 		done: "the tab was not closed",
 		lost: "Conduit lost its connection while closing the tab. Call browser_list to see whether it closed.",
 	}),
+	browserTool("browser_dialog", {
+		done: "the dialog was not answered",
+		lost: "Conduit lost its connection while answering the dialog. Call browser_status to see whether it is still pending.",
+	}),
+	browserTool("browser_resize", {
+		done: "the viewport did not change",
+		lost: "Conduit lost its connection while resizing the tab. Call browser_status to see its viewport.",
+	}),
+	browserTool("browser_set_appearance", {
+		done: "the appearance did not change",
+		lost: "Conduit lost its connection while setting the tab's appearance. Call browser_status to see it.",
+	}),
 	{
 		name: THREAD_READ_TOOL_NAME,
 		description:
