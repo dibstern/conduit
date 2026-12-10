@@ -1,4 +1,5 @@
 import {
+	NavigateBrowserTab,
 	SetBrowserTabAppearance,
 	SetBrowserViewport,
 	WsRpcGroup,
@@ -168,4 +169,5 @@ export {
 export const ClientRpcGroup = WsRpcGroup.add(
 	SetBrowserTabAppearance,
 	SetBrowserViewport,
+	NavigateBrowserTab,
 );

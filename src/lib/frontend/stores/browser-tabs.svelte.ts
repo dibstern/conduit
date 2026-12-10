@@ -62,6 +62,20 @@ export function setBrowserViewport(
 	}).catch(toastFailure("Could not change the viewport"));
 }
 
+/** Open a fresh tab at a crashed tab's URL and show it in the crashed tab's place. */
+export function reopenBrowserTab({ sessionId, url }: BrowserTabEntry): void {
+	void rpc("OpenBrowserTab", { sessionId, target: { _tag: "url", url } }).then(
+		({ tabId }) => selectBrowserTab(sessionId, tabId),
+		toastFailure("Could not reload the tab"),
+	);
+}
+
+export function goBackInBrowserTab(tabId: BrowserTabId): void {
+	void rpc("NavigateBrowserTab", { tabId, navigation: { _tag: "back" } }).catch(
+		toastFailure("Could not go back"),
+	);
+}
+
 type StreamSlots = {
 	[T in BrowserStreamDown["_tag"]]?: Extract<BrowserStreamDown, { _tag: T }>;
 };
@@ -79,13 +93,18 @@ const decodeDown = Schema.decodeUnknownOption(
  * and the viewer's theme and size are sent again on every redial.
  */
 const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
+/** The pause before a dropped stream socket redials. */
+export const REDIAL_MS = 1000;
 
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
+	/** Reconnecting once the socket has dropped, until a redial opens. */
+	connection = $state<"connecting" | "open" | "reconnecting">("connecting");
 	readonly #tabId: string;
 	readonly #viewer: BrowserViewerKind;
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
 	#socket: WebSocket | null = null;
+	#redial: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
 
 	constructor(tabId: string, viewer: BrowserViewerKind = "full") {
@@ -103,6 +122,7 @@ export class BrowserViewer {
 		}).toString();
 		const socket = new WebSocket(url);
 		socket.onopen = () => {
+			this.connection = "open";
 			for (const report of this.#reports.values()) this.#send(report);
 		};
 		socket.onmessage = ({ data }) => {
@@ -113,12 +133,18 @@ export class BrowserViewer {
 					message.value;
 		};
 		socket.onclose = () => {
-			if (!this.#closed)
-				setTimeout(() => {
-					if (!this.#closed) this.#dial();
-				}, 1000);
+			if (this.#closed) return;
+			this.connection = "reconnecting";
+			this.#redial = setTimeout(() => this.#dial(), REDIAL_MS);
 		};
 		this.#socket = socket;
+	}
+
+	/** Redial at once instead of waiting out the pause, unless a dial is under way. */
+	redialNow(): void {
+		if (this.#closed || this.#socket?.readyState !== WebSocket.CLOSED) return;
+		clearTimeout(this.#redial);
+		this.#dial();
 	}
 
 	#send(message: BrowserStreamUp): void {
@@ -172,6 +198,7 @@ export class BrowserViewer {
 
 	close(): void {
 		this.#closed = true;
+		clearTimeout(this.#redial);
 		this.#socket?.close();
 	}
 }

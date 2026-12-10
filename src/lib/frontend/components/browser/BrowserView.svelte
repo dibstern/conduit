@@ -3,7 +3,7 @@
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, goBackInBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
@@ -23,6 +23,8 @@
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
+	import { currentServers, sessionViews } from "../layout/session-views.js";
+	import BrowserStatePage, { type BrowserState } from "./BrowserStatePage.svelte";
 	import BrowserTabCount from "./BrowserTabCount.svelte";
 
 	const { visible = true, onClose }: { pane?: boolean; onClose?: () => void; visible?: boolean } = $props();
@@ -38,10 +40,18 @@
 	const TAP_SLOP_PX = 8;
 	/** Room kept below the tapped field when the keyboard covers the page. */
 	const FIELD_CLEARANCE_PX = 48;
+	/** Why the session network policy refused a navigation, by its reason code. */
+	const REFUSALS: Readonly<Record<string, string>> = {
+		"other-session-server": "It belongs to another session. This browser only opens the dev servers this session started.",
+		"not-session-server": "This session didn't start it. This browser only opens the dev servers this session started.",
+		"server-stopped": "The dev server that was here has stopped. Start it again, then go back to it.",
+		"conduit-port": "That's conduit itself, which a session's browser never opens.",
+		"dns-failed": "The host name didn't resolve, so there was nothing to check it against.",
+	};
 
 	const tab = $derived(selectedBrowserTab(sessionState.currentId));
 	const tabId = $derived(tab?.tabId);
-	const sessionDriver = $derived(getSessionDriver(tab?.sessionId ?? ""));
+	const sessionDriver = $derived(getSessionDriver(sessionState.currentId ?? ""));
 	const agent = $derived(getProviderPresentation(sessionDriver));
 	let viewer = $state<BrowserViewer>();
 	let surface = $state<HTMLDivElement>();
@@ -85,6 +95,24 @@
 		return { url, host, rest: `${pathname === "/" ? "" : pathname}${search}${hash}` };
 	});
 
+	/** What stands in for the page when there is none to show (V22, V23). */
+	const statePage = $derived.by((): BrowserState | undefined => {
+		if (!tab) {
+			const view = (id: string) => sessionViews.find((candidate) => candidate.id === id);
+			return currentServers().length === 0
+				? { state: "empty", icon: "compass", title: "Nothing to browse yet", detail: `This session has no dev servers running. Ask ${agent?.label ?? "the agent"} to start one, or start it in the Terminal.`, action: { icon: "terminal", label: "Open Terminal", run: () => view("terminal")?.select() } }
+				: { state: "empty", icon: "compass", title: "No tabs open", detail: "Open one of this session's dev servers from Servers.", action: { icon: "globe", label: "Open Servers", run: () => view("servers")?.select() } };
+		}
+		if (tab.crashed) return { state: "crashed", icon: "bug", tone: "error", title: "This tab crashed", detail: "The browser under this page stopped. Reload the tab to open the page again.", action: { icon: "rotate-cw", label: "Reload tab", run: () => reopenBrowserTab(tab) } };
+		const refused = slots.navigation?.refused;
+		if (refused) {
+			const back = slots.navigation?.canGoBack;
+			return { state: "refused", icon: "shield-x", tone: "error", title: `${refused.host}:${refused.port} isn't this session's`, detail: REFUSALS[refused.reason] ?? "This browser only opens the dev servers this session started.", code: `Blocked by session network policy · ${refused.reason}`, action: back ? { icon: "arrow-left", label: "Go back", run: () => goBackInBrowserTab(tab.tabId) } : { icon: "x", label: "Close tab", run: closeTab } };
+		}
+		if (viewer?.connection === "reconnecting") return { state: "reconnecting", icon: "wifi-off", tone: "warning", title: "Reconnecting…", detail: `The stream dropped. ${agentLabel} keeps working; the page comes back when the stream does.`, code: "Retrying every second", action: { icon: "rotate-cw", label: "Try now", run: () => viewer?.redialNow() }, overlay: true };
+		return undefined;
+	});
+
 	// The page's focused field raises the phone keyboard through a stand-in input.
 	const wantsKeyboard = $derived(compact && !agentDrives && slots.editableFocus?.focused === true);
 	$effect(() => {
@@ -122,7 +150,7 @@
 
 	// While you drive, a tap clicks the page and a pan scrolls it; the mouse and keys are the desktop's.
 	function touchDown(event: PointerEvent) {
-		if (event.pointerType !== "touch" || agentDrives || touch) return;
+		if (event.pointerType !== "touch" || agentDrives || statePage || touch) return;
 		// No compatibility mouse events, whose focus change would drop the keyboard.
 		event.preventDefault();
 		touch = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, panned: false };
@@ -248,18 +276,25 @@
 		</div>
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)}>
+		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)}>
 			{#if frame && scale > 0}
-				<div bind:this={frameBox} class="relative shrink-0" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
+				<div bind:this={frameBox} class="relative shrink-0 {statePage?.overlay ? 'opacity-45 [filter:saturate(.4)_blur(1.5px)]' : ''}" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
 					{#if agentDrives && slots.agentPointer}
 						<span data-testid="browser-agent-pointer" aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * scale}px`} style:top={`${slots.agentPointer.y * scale}px`}><Icon name="mouse-pointer-2" size={22} /></span>
 					{/if}
 				</div>
 			{/if}
+			{#if statePage}
+				<BrowserStatePage {...statePage} />
+			{:else if !frame}
+				<div data-testid="browser-loading" class="absolute inset-0 bg-bg-alt">
+					<span class="absolute bottom-0 left-0 rounded-tr-[7px] bg-bg-alt px-[9px] py-[3px] text-[11.5px] text-text-muted inset-ring inset-ring-border-subtle">Waiting for {address.host}…</span>
+				</div>
+			{/if}
 			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}" style:bottom={`${keyboardInset}px`}></div>
 		</div>
 	{:else}
-		<p class="m-auto text-sm text-text-muted">No browser tabs are open.</p>
+		<div class="relative min-h-0 flex-1">{#if statePage}<BrowserStatePage {...statePage} />{/if}</div>
 	{/if}
 </div>

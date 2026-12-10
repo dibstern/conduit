@@ -228,6 +228,15 @@ export const BrowserStreamDown = Schema.Union([
 		loading: Schema.Boolean,
 		canGoBack: Schema.Boolean,
 		canGoForward: Schema.Boolean,
+		/** The session network policy refused this top-level navigation, so the page shows why instead. */
+		refused: Schema.optionalKey(
+			Schema.Struct({
+				host: Schema.String,
+				port: Schema.Int,
+				/** The policy's reason code, such as other-session-server. */
+				reason: Schema.NonEmptyString,
+			}),
+		),
 	}),
 ]);
 export type BrowserStreamDown = typeof BrowserStreamDown.Type;
