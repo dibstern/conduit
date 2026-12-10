@@ -469,6 +469,30 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   top-level navigation the lease's proxy refused carries `refused` on the
   `navigation` message. `NavigateBrowserTab`, `SetBrowserViewport` and
   `SetBrowserTabAppearance` are the tab's RPCs.
+- **Browser Tools** (`BROWSER_TOOLS` in `contracts/browser.ts`,
+  `provider/conduit-tools.ts`, `page-tool/browser-tool-calls.ts`). Twelve
+  `browser_*` tools, declared by Codex, Claude, Cursor and OpenCode the same
+  way as the page tools and gated by the `browserTools` Daemon Settings switch
+  (on by default), which the daemon re-reads per call. Each tool's entry
+  carries two rules. `refusedWhileYouDrive` (act, evaluate, navigate, dialog,
+  resize, set_appearance, close) answers with who drives instead of running.
+  `needsApproval` (act, evaluate, dialog) goes through conduit's own permission
+  prompt on every provider: plan and ask modes ask, dontAsk refuses, the rest
+  run. Each result names its tab and Page Visit, which the completed event
+  stores as refs. An act publishes the agent pointer to the tab's full viewers.
+- **Browser frontend** (`frontend/components/browser/`,
+  `stores/browser-tabs.svelte.ts`). `BrowserViewer` holds one tab stream
+  socket. `BrowserView` is the full viewer (the Browser view, `Alt+6` on
+  desktop, a views card on the phone). It carries the URL row and the Driver
+  toggle, and while you drive it sends the mouse, wheel and keys, or the
+  phone's touch, to the page. `BrowserPlayer` floats a mini viewer over the
+  chat while no Browser view shows the tab. `BrowserPlace` lists every
+  project's tabs, and `OpenWhereMenu` asks whether a Server opens in conduit's
+  browser or a new browser tab. `BrowserStatePage` stands in for the frame
+  when there is no tab, the tab crashed, the page was refused, or the stream
+  is reconnecting.
+- **Select menus and page dialogs** (6zn97.22). _To fill in when 6zn97.22
+  lands: the native select-menu and page-dialog stand-ins (V24 to V26)._
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

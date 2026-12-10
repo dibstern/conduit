@@ -6,54 +6,52 @@ What [t3code](https://github.com/pingdotgg/t3code) has that conduit does not, mo
 
 ## Closed since July 2026
 
-The July list's three HIGH gaps, and its provider gap, are closed:
+The July list's three HIGH gaps, and its provider gap, are closed, and so is the in-app browser the December check put first:
 
 - **Rewind restores files.** `RewindSession` works on every provider. With files, it restores each folder from per-turn snapshots kept in a private git object store (`src/lib/domain/daemon/Services/folder-timeline.ts`, `src/lib/domain/project-services/Services/session-rewind.ts`). The rewind dialog lists the files that will change (`RewindBanner.svelte`), and moves can be undone (`UndoRewind`, `GetHeadLog`). On Codex and OpenCode, whose own revert drops the later turns, moving back onto those turns can be refused once a new turn has been sent (`branch_unsupported`, `src/lib/persistence/effect/head-realignment.ts`).
 - **Worktree sessions.** A session can start in its own worktree on a `conduit/session-<id>` branch under `<configDir>/worktrees/` (`src/lib/domain/daemon/Layers/worktree-layer.ts`), with branch rename, move, recreate and automatic cleanup (`src/lib/contracts/worktree.ts`). `ForkSession` with `files: true` forks into a new worktree holding the files as they were at the fork point.
 - **Git-backed diff.** The Diff pane (`src/lib/frontend/components/diff/SessionDiff.svelte`) shows the branch against a chosen base, each turn, and each tool call, with syntax highlighting. Line comments go to the agent through the composer (`AddDraftReview`).
+- **In-app browser.** Shipped 2026-12 (epic `conduit-test-6zn97`). See [In-app browser](#in-app-browser) below for what it covers and what it leaves out.
 - **Codex and Cursor.** Codex runs over `codex app-server` (`src/lib/provider/codex/`), Cursor over `@cursor/sdk` (`src/lib/provider/cursor/`). t3code now ships its Cursor SDK integration under the name "Grok Build" (`docs/user/cursor.md`).
 
 ---
 
 ## Gaps, most useful first
 
-### 1. In-app browser — **HIGH**
-Agents and the user share a live browser on the host. See [In-app browser](#in-app-browser) below.
-
-### 2. Commit, push and pull request — **HIGH**
+### 1. Commit, push and pull request — **HIGH**
 t3code's thread Git actions commit, push and open a PR, with generated commit messages (in the repo's own style by default) and PR descriptions. It supports GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps and more; agents can read, comment on and merge PRs; a watched PR is polled every 2 minutes and wakes the agent on failed checks, reviews or conflicts; GitHub stacks can be merged or rebased; Linear and Jira issues can be linked (`docs/user/source-control.md`). Conduit has no commit, push or PR RPC or UI (`src/lib/contracts/ws-rpc.ts`). Now that sessions get their own worktrees, this is the missing last step.
 
-### 3. Diff pane: split view, uncommitted changes, commits, editing — **MEDIUM**
+### 2. Diff pane: split view, uncommitted changes, commits, editing — **MEDIUM**
 t3code's Diff pane adds a split layout, an Uncommitted source, a Commits source (newest 100), find in diff, and a workspace file editor (`docs/user/diffs.md`). Conduit's diff is unified only (`DiffFile.svelte` hard-codes `diffStyle: "unified"`). Stage and Discard exist (`DiffEditActions.svelte`), but only in the unstaged scope, which nothing in the UI opens: only the URL `?diff=unstaged` reaches it (`src/lib/frontend/stores/diff-selection.ts`). There is no commits view, and files are read-only (`FileViewer.svelte`).
 
-### 4. Remote access beyond Tailscale — **MEDIUM**
+### 3. Remote access beyond Tailscale — **MEDIUM**
 t3code has one-time pairing links, a managed `cloudflared` tunnel (T3 Connect), desktop-managed SSH, several routes per host with failover, and one client attached to several hosts (`docs/user/remote-access.md`). Conduit has Tailscale Serve, mkcert HTTPS, a PIN and a QR code of its URL. Reaching it is still the user's job, and each client talks to one daemon.
 
-### 5. Outside agents and scripting — **MEDIUM**
+### 4. Outside agents and scripting — **MEDIUM**
 t3code serves an OAuth MCP endpoint (`/mcp`) through which Claude Code, Codex, ChatGPT or a bot can read, start and message threads, and `t3 thread start|send|show` scripts threads on the host (`docs/user/outside-agents.md`). Conduit's MCP tools are in-process, for agents conduit launches, and its CLI (`src/bin/cli-core.ts`) cannot create or message sessions.
 
-### 6. Scheduled tasks, webhooks and workflows — **MEDIUM / LOW**
+### 5. Scheduled tasks, webhooks and workflows — **MEDIUM / LOW**
 t3code runs single prompts on a schedule or a webhook, and durable multi-step TypeScript workflows with approvals, a Labs feature (`docs/user/project-settings.md`, `docs/user/workflows.md`). Conduit's only timed action resumes a session after a usage limit (`ContinueSession` with `at`).
 
-### 7. More providers, and worktrees on every provider — **MEDIUM / LOW**
+### 6. More providers, and worktrees on every provider — **MEDIUM / LOW**
 t3code also drives Antigravity, Kiro, Pi, Muse Code, fx and any ACP agent (`apps/server/src/provider/builtInDrivers.ts`, `docs/user/providers-acp.md`); one generic ACP adapter would cover most of them. In conduit, new worktrees and forks with files work on Claude and OpenCode only; Codex and Cursor set `supportsNewWorktree: false` (`src/lib/contracts/provider-instance.ts`). t3code creates the worktree itself (`apps/server/src/workspace/TaskFolders.ts`), independent of the provider.
 
-### 8. Cross-provider delegation — **LOW**
+### 7. Cross-provider delegation — **LOW**
 A t3code agent can call `delegate_task` to hand work to another provider or model, optionally in its own worktree, and the child thread gets its own composer (`docs/user/subagents.md`). Conduit shows native subagents (`claude-subagent-materializer.ts`, `codex-subagents.ts`), but they always run on the parent's provider.
 
-### 9. Configurable keybindings and project actions — **LOW**
+### 8. Configurable keybindings and project actions — **LOW**
 t3code's shortcuts are user-editable (`~/.t3/userdata/keybindings.json`, with `when` conditions), and `t3.json` actions run when a worktree is created, when a thread settles, or from a key (`script.<id>.run`) (`docs/user/keybindings.md`, `docs/user/t3-json.md`). Conduit now has global shortcuts and a `?` cheat sheet (`ShortcutSheet.svelte`), but none can be rebound, and `conduit.json` holds one setup script (`src/lib/contracts/project-file.ts`).
 
-### 10. Open in external editor — **LOW**
+### 9. Open in external editor — **LOW**
 `mod+o` opens the thread's folder in the preferred editor: VS Code, Cursor, Zed, the JetBrains IDEs and others (`packages/contracts/src/editor.ts`). Conduit's file paths open only inside the app.
 
-### 11. Native desktop and mobile apps — **LOW**
+### 10. Native desktop and mobile apps — **LOW**
 Desktop builds install through Homebrew, winget, scoop, AUR and `.deb`; iOS and Android apps are in the stores, with Live Activities, widgets and Android Live Updates (`docs/user/install.md`, `docs/user/mobile-notifications.md`). Conduit is a PWA with Web Push.
 
-### 12. Importing existing sessions — **LOW**
+### 11. Importing existing sessions — **LOW**
 t3code's Welcome page imports Claude Code, Codex and Pi conversations from the last 30 days (`docs/user/welcome-page.md`). Conduit cannot import sessions started outside it.
 
-### 13. Smaller gaps — **LOW**
+### 12. Smaller gaps — **LOW**
 - Voice dictation (`docs/user/voice-input.md`).
 - Guest links share one live thread with one browser for 24 hours; the host approves each guest message (Labs, `docs/user/guest-links.md`). Conduit's Share Session shows a QR code of the URL, and the viewer still needs the PIN.
 - Composer: `@` other threads or models, `#` pull requests, prefilled prompt links, a prompt stash (`docs/user/composer.md`, `docs/user/prompt-links.md`), and files in question answers (`docs/user/question-attachments.md`).
@@ -84,10 +82,14 @@ t3code's Welcome page imports Claude Code, Codex and Pi conversations from the l
 - **Page Browser** (`src/lib/domain/daemon/Layers/page-browser-layer.ts`, ported from t3code's HTML-render browser): one lazily launched chrome-headless-shell under Playwright, installed on demand, refused unless Chromium's sandbox is on, and replaced when it crashes. Each job gets a fresh context, a document served at a made-up origin, and a 20 s budget (`PAGE_LOAD_BUDGET_MS`), two jobs at a time. Its per-launch SOCKS5 proxy reaches public addresses only (`src/lib/domain/daemon/Services/public-proxy.ts`). It backs `html_render` and `html_preview`, which render HTML the agent wrote; it never opens a URL.
 - **Dev-server discovery.** The port watcher (`src/lib/domain/persistence/Services/port-watcher.ts`) attributes each listening port to the session whose agent started it, `conduit server mark` declares one at once, and `SessionServers.svelte` lists them.
 - **Dev servers on a phone.** The Preview Gate (`src/lib/domain/daemon/Layers/preview-gate-layer.ts`) puts each live server behind its own loopback proxy and `tailscale serve --https=<port>`, requires conduit's login cookie when a PIN is set, and fails closed once the server stops. It opens the app in the device's own browser, not inside conduit.
+- **Browser Tabs** (`src/lib/domain/daemon/Layers/browser-tabs-layer.ts`): long-lived pages in the same Page Browser, 4 per session and 20 per daemon (`src/lib/contracts/page-constants.ts`), closed after 30 idle unwatched minutes, and gone when the daemon stops. A session's tabs share one ephemeral Session Browser Context. Each tab reaches the session's own live Servers and the public internet and nothing else, re-checked on every connection, with a DNS rebinding guard.
+- **Stream and input.** Every client watches a tab as CDP screencast frames over `/browser-stream` (`BROWSER_STREAM_PATH`, behind the PIN like every other socket). Whoever drives sends mouse, wheel, keys and text back; the phone's taps and pans become mouse and wheel input.
+- **Human side** (`src/lib/frontend/components/browser/`): a Browser view in the right pane on desktop and a views card on the phone, with URL row, tab strip and one Driver toggle ("Codex is driving · Take control" / "You're driving · Hand back to Codex"); the agent's pointer; a floating mini-player for agent-opened tabs; a Browser place listing every project's tabs; a choice of where a Server opens; state pages for refused, crashed and reconnecting tabs; and a chat row per Page Visit. _To fill in when 6zn97.22 lands: the native select-menu and page-dialog stand-ins._
+- **Agent tools.** Twelve `browser_*` Browser Tools on Codex, Claude, Cursor and OpenCode (`BROWSER_TOOLS` in `src/lib/contracts/browser.ts`): t3code's set minus recording. The ones that act on the page refuse while you drive, and act, evaluate and dialog go through conduit's own approval in plan and ask modes. A Daemon Settings switch takes them all away while you keep the browser.
 
-### What conduit lacks
+### What conduit leaves out
 
-Long-lived tabs, a network policy that can reach the session's own dev servers, the live stream and input, the browser panel and its controls, and all of the agent tools. Its public-only proxy blocks exactly the localhost servers an agent most needs to look at.
+Decided out of scope: recording, the element picker and annotations, DevTools, find in page, PDF stand-ins, file choosers, uploads and downloads, cookie import, passkeys, persistent or shared profiles, pinch zoom, tabs that survive a restart, and anything that needs Electron. A tab can't reach the LAN, other loopback ports or another session's servers, even when you type the URL yourself.
 
 ### Decided scope
 
@@ -101,4 +103,4 @@ Image upload (paste, drag, camera), slash commands, `@` file mentions, model, va
 
 ## Bottom line
 
-The git-native gaps that led the July list are closed, except getting the work out: commit, push and PR. t3code's edge now is the in-app browser, the source-control workflow around PRs, and reach: remote pairing and tunnels, outside agents over MCP, native apps, and more providers. Conduit leads on rewind: any provider, moves undoable with a head log and branch switcher (`HeadLogDialog.svelte`, `BranchSwitcher.svelte`) within the Codex and OpenCode limit above, and files restored in any folder, refused only if another session has run there since, whereas t3code's "Edit from here" deletes the later messages and restores files only in a worktree no other thread uses (`docs/user/composer.md`). Conduit's recaps and message surfacing (`ListRecaps`, `GetMessageSurfacing`) have no counterpart in t3code's docs.
+The git-native gaps that led the July list are closed, except getting the work out: commit, push and PR. t3code's edge now is the source-control workflow around PRs, and reach: remote pairing and tunnels, outside agents over MCP, native apps, and more providers. Conduit leads on rewind: any provider, moves undoable with a head log and branch switcher (`HeadLogDialog.svelte`, `BranchSwitcher.svelte`) within the Codex and OpenCode limit above, and files restored in any folder, refused only if another session has run there since, whereas t3code's "Edit from here" deletes the later messages and restores files only in a worktree no other thread uses (`docs/user/composer.md`). Conduit's recaps and message surfacing (`ListRecaps`, `GetMessageSurfacing`) have no counterpart in t3code's docs.

@@ -456,7 +456,8 @@ pnpm test:storybook-visual
 ### Page tools
 
 Run these when changing `html_render`, the pages route, the Page Browser, its
-install or the session network policy (see Page tools in `architecture.md`).
+install, the session network policy, Browser Tabs, the Browser Tools or the
+browser frontend (see Page tools in `architecture.md`).
 
 ```bash
 export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false
@@ -477,9 +478,12 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
-  harness-page-route-security.spec.ts harness-page-history.spec.ts
+  harness-page-route-security.spec.ts harness-page-history.spec.ts harness-browser-handback.spec.ts
 ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
 ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
+for feature in browser-view browser-player browser-state-pages browser-visit-row open-asks-where; do
+  ACCEPTANCE_FEATURE=$feature pnpm acceptance:visual
+done
 ```
 
 `page-browser.test.ts`, `page-browser-leases.test.ts`, `browser-tabs.test.ts`,
@@ -502,6 +506,18 @@ serves the real pinned archive from one, cached in
 `node_modules/.cache/conduit-page-browser-archive`. `harness-page-route-security.spec.ts` checks what the
 route's headers alone stop a page from doing; `harness-page-history.spec.ts`
 follows a replayed Codex `html_render` call through forks and retention.
+`harness-browser-handback.spec.ts` is the browser end to end: with a PIN set,
+a replayed Codex plan-mode run opens a tab on the session's dev server while a
+desktop page and a phone page both watch it in the Browser view. You take
+control, type into the page, hand back, and the agent's next act and evaluate
+run; you take control again and its last three calls come back refused. It
+also checks that a socket without the PIN can't open the tab stream. It writes
+both viewports' screenshot at each Driver change and `evidence.json` to
+`test-results/browser-handback/`. The harness passes the PIN that `requestRpc`
+set (`SetPin`) on every later `connect()`, since setting a PIN closes
+unauthenticated sockets. The browser acceptance features run against the mocked
+socket, so they need no browser install. _To fill in when 6zn97.22 lands: the
+select-menu and page-dialog stand-ins' features and tests._
 Publishing measures the page, so every test that calls `html_render` installs
 the pinned browser once into `node_modules/.cache/conduit-page-browser`
 (`test/helpers/page-browser.ts`) and points the daemon's `pageBrowserPath` at it.
