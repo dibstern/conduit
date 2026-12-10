@@ -95,13 +95,14 @@ Scenario Outline: You answer each kind of page dialog, and only you give a sign-
     | httpAuth  | localhost:5173 asks you to sign in. | ada secret | Sign in | sign in as ada:secret  |
     | httpAuth  | localhost:5173 asks you to sign in. | ada secret | Cancel  | cancel                 |
 
-Scenario Outline: Enter and Escape answer the page's <kind>, even after you click the page, and then your keys go back to the page
+Scenario Outline: Enter and Escape answer the page's <kind>, even after you click the page or the dialog's message, and then your keys go back to the page
   Given a session already exists on the Claude harness
   And the session's user drives its checkout Browser Tab at epoch 4
   When I open the Browser view
   And I click the page at 100, 100
   And the tab's stream opens the page's <kind> <message>
   And I click the page at 360, 600
+  And I click the page dialog's message
   And I press <key> in the page dialog
   Then the page has received the dialog answers <answer>
   And the keyboard input has focus

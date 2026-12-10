@@ -287,6 +287,13 @@ export const browserStandInsHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "click a page dialog's message",
+		match: /^I click the page dialog's message$/,
+		run: async ({ world }) => {
+			await dialog(world.page).getByRole("paragraph").click();
+		},
+	},
+	{
 		name: "assert the dialog answers the page received",
 		match: /^the page has received the dialog answers (.+)$/,
 		run: async ({ world, match }) => {

@@ -44,6 +44,12 @@
 
 	const stop = (event: Event) => event.stopPropagation();
 
+	// A press on the dialog's text leaves your answer focused, so Enter still answers.
+	function pressed(event: MouseEvent) {
+		event.stopPropagation();
+		if (!(event.target instanceof Element && event.target.closest("input, button"))) event.preventDefault();
+	}
+
 	// Your answer takes focus from the page's keyboard input, so Enter and Escape answer here rather than reaching the page.
 	// Svelte's autofocus won't take focus another element holds.
 	function takeFocus(node: HTMLElement) {
@@ -53,7 +59,7 @@
 
 <!-- Presses here answer the dialog rather than reaching the page under it. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div {@attach takeFocus} role="alertdialog" aria-label="{host} says" tabindex="-1" data-testid="browser-dialog" data-kind={dialog.kind} class="absolute inset-x-[8px] top-[8px] z-[var(--z-popover)] mx-auto max-w-[560px] rounded-[10px] bg-popover-bg p-[12px] shadow-[0_0_0_1px_var(--color-border),0_10px_28px_rgb(0_0_0/0.14)]" onpointerdown={stop} onmousedown={stop} onmousemove={stop} onmouseup={stop} onwheel={stop} oncontextmenu={stop} onkeydown={(event) => {
+<div {@attach takeFocus} role="alertdialog" aria-label="{host} says" tabindex="-1" data-testid="browser-dialog" data-kind={dialog.kind} class="absolute inset-x-[8px] top-[8px] z-[var(--z-popover)] mx-auto max-w-[560px] rounded-[10px] bg-popover-bg p-[12px] shadow-[0_0_0_1px_var(--color-border),0_10px_28px_rgb(0_0_0/0.14)]" onpointerdown={stop} onmousedown={pressed} onmousemove={stop} onmouseup={stop} onwheel={stop} oncontextmenu={stop} onkeydown={(event) => {
 		event.stopPropagation();
 		if (event.key === "Escape") cancel();
 	}}>
