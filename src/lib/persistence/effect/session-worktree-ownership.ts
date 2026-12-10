@@ -12,6 +12,126 @@ const decodeJson = Schema.decodeUnknownResult(
 	Schema.fromJsonString(Schema.Unknown),
 );
 const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSnapshot = Schema.decodeUnknownResult(
+	SessionWorktreeOwnershipSnapshotSchema,
+);
+const decodeWorkspaceChanged = Schema.decodeUnknownResult(
+	SessionWorkspaceChangedPayloadSchema,
+);
+
+type Conflict = Extract<
+	SessionWorktreeOwnershipSnapshot,
+	{ _tag: "Conflict" }
+>["reason"];
+
+const parseJson = (data: string) => {
+	const parsed = decodeJson(data);
+	return Result.isSuccess(parsed) ? parsed.success : undefined;
+};
+
+/** A deletion marker's snapshot; a malformed one refuses ownership but keeps its string paths. */
+const markerSnapshot = (data: string): SessionWorktreeOwnershipSnapshot => {
+	const parsed = parseJson(data);
+	const raw = isRecord(parsed) ? parsed["worktreeOwnership"] : undefined;
+	const decoded = decodeSnapshot(raw);
+	if (Result.isSuccess(decoded)) return decoded.success;
+	const paths =
+		isRecord(raw) && Array.isArray(raw["discoveryPaths"])
+			? raw["discoveryPaths"]
+			: [];
+	return {
+		_tag: "Conflict",
+		reason: "malformed",
+		discoveryPaths: [
+			...new Set(
+				paths.filter((path): path is string => typeof path === "string"),
+			),
+		],
+	};
+};
+
+/** A Conduit launch's mapped checkouts, even when the rest of its payload is malformed. */
+const launchedPaths = (raw: unknown): string[] =>
+	isRecord(raw) &&
+	raw["cause"] === "launch" &&
+	raw["origin"] === "conduit" &&
+	isRecord(raw["worktrees"])
+		? Object.values(raw["worktrees"]).filter(
+				(path): path is string => typeof path === "string",
+			)
+		: [];
+
+const sameCheckout = (
+	previous: SessionWorktreeOwnership,
+	owned: SessionWorktreeOwnership,
+) => previous.folder === owned.folder && previous.head === owned.head;
+
+/** A rename must follow a known checkout; a relaunch may not move one. */
+const ownershipConflict = (
+	cause: string,
+	previous: SessionWorktreeOwnership | undefined,
+	owned: SessionWorktreeOwnership,
+): Conflict | undefined => {
+	if (cause === "branch-rename")
+		return previous && sameCheckout(previous, owned)
+			? undefined
+			: "branch-rename";
+	return previous &&
+		!(sameCheckout(previous, owned) && previous.branchName === owned.branchName)
+		? "launch"
+		: undefined;
+};
+
+/** Ownership folded from a session's launches and branch renames, in order. */
+class OwnershipFold {
+	readonly discoveryPaths = new Set<string>();
+	readonly ownership = new Map<string, SessionWorktreeOwnership>();
+	readonly legacy = new Map<string, string>();
+	modern = false;
+	conflict: Conflict | undefined;
+
+	apply(data: string): void {
+		const raw = parseJson(data);
+		for (const path of launchedPaths(raw)) this.discoveryPaths.add(path);
+		const decoded = decodeWorkspaceChanged(raw);
+		if (Result.isFailure(decoded)) {
+			this.conflict = "malformed";
+			return;
+		}
+		const { cause, ownership, worktrees } = decoded.success;
+		if (ownership === undefined) {
+			for (const [folder, path] of Object.entries(worktrees))
+				this.legacy.set(folder, path);
+			return;
+		}
+		this.modern = true;
+		for (const owned of ownership) {
+			this.conflict ??= ownershipConflict(
+				cause,
+				this.ownership.get(owned.path),
+				owned,
+			);
+			this.ownership.set(owned.path, owned);
+		}
+	}
+
+	snapshot(): SessionWorktreeOwnershipSnapshot {
+		const discoveryPaths = [...this.discoveryPaths];
+		if (this.conflict)
+			return { _tag: "Conflict", reason: this.conflict, discoveryPaths };
+		return this.modern
+			? {
+					_tag: "Owned",
+					ownership: [...this.ownership.values()],
+					discoveryPaths,
+				}
+			: {
+					_tag: "Legacy",
+					worktrees: Object.fromEntries(this.legacy),
+					discoveryPaths,
+				};
+	}
+}
 
 /** The latest own snapshot is authoritative, including empty ownership and refusal. */
 export const readSessionWorktreeOwnershipSnapshot = (
@@ -25,31 +145,7 @@ export const readSessionWorktreeOwnershipSnapshot = (
 				AND CASE WHEN json_valid(data) THEN json_extract(data, '$.sessionId') = session_id ELSE 0 END
 				AND json_type(data, '$.worktreeOwnership') IS NOT NULL
 			ORDER BY sequence DESC LIMIT 1`;
-		if (marker) {
-			const parsed = decodeJson(marker.data);
-			const raw =
-				Result.isSuccess(parsed) && isRecord(parsed.success)
-					? parsed.success["worktreeOwnership"]
-					: undefined;
-			const decoded = Schema.decodeUnknownResult(
-				SessionWorktreeOwnershipSnapshotSchema,
-			)(raw);
-			if (Result.isSuccess(decoded)) return decoded.success;
-			return {
-				_tag: "Conflict",
-				reason: "malformed",
-				discoveryPaths:
-					isRecord(raw) && Array.isArray(raw["discoveryPaths"])
-						? [
-								...new Set(
-									raw["discoveryPaths"].filter(
-										(path): path is string => typeof path === "string",
-									),
-								),
-							]
-						: [],
-			} satisfies SessionWorktreeOwnershipSnapshot;
-		}
+		if (marker) return markerSnapshot(marker.data);
 		const events = yield* sql<{ data: string }>`SELECT data FROM events
 			WHERE project_id = ${projectId} AND session_id = ${sessionId} AND type = 'session.workspace_changed'
 				AND (CASE WHEN json_valid(data) THEN
@@ -57,71 +153,9 @@ export const readSessionWorktreeOwnershipSnapshot = (
 					OR json_extract(data, '$.cause') = 'branch-rename' ELSE 1 END)
 			ORDER BY sequence`;
 		if (events.length === 0) return undefined;
-		const discoveryPaths = new Set<string>();
-		const ownership = new Map<string, SessionWorktreeOwnership>();
-		const legacy = new Map<string, string>();
-		let modern = false;
-		let conflict: "launch" | "branch-rename" | "malformed" | undefined;
-		for (const { data } of events) {
-			const parsed = decodeJson(data);
-			const raw = Result.isSuccess(parsed) ? parsed.success : undefined;
-			if (
-				isRecord(raw) &&
-				raw["cause"] === "launch" &&
-				raw["origin"] === "conduit" &&
-				isRecord(raw["worktrees"])
-			)
-				for (const path of Object.values(raw["worktrees"]))
-					if (typeof path === "string") discoveryPaths.add(path);
-			const decoded = Schema.decodeUnknownResult(
-				SessionWorkspaceChangedPayloadSchema,
-			)(raw);
-			if (Result.isFailure(decoded)) {
-				conflict = "malformed";
-				continue;
-			}
-			const launch = decoded.success;
-			modern ||= launch.ownership !== undefined;
-			for (const owned of launch.ownership ?? []) {
-				const previous = ownership.get(owned.path);
-				if (launch.cause === "branch-rename") {
-					if (
-						!previous ||
-						previous.folder !== owned.folder ||
-						previous.head !== owned.head
-					)
-						conflict ??= "branch-rename";
-				} else if (
-					previous &&
-					(previous.folder !== owned.folder ||
-						previous.branchName !== owned.branchName ||
-						previous.head !== owned.head)
-				)
-					conflict ??= "launch";
-				ownership.set(owned.path, owned);
-			}
-			if (launch.ownership === undefined)
-				for (const [folder, path] of Object.entries(launch.worktrees))
-					legacy.set(folder, path);
-		}
-		const paths = [...discoveryPaths];
-		if (conflict)
-			return {
-				_tag: "Conflict",
-				reason: conflict,
-				discoveryPaths: paths,
-			} satisfies SessionWorktreeOwnershipSnapshot;
-		return modern
-			? ({
-					_tag: "Owned",
-					ownership: [...ownership.values()],
-					discoveryPaths: paths,
-				} satisfies SessionWorktreeOwnershipSnapshot)
-			: ({
-					_tag: "Legacy",
-					worktrees: Object.fromEntries(legacy),
-					discoveryPaths: paths,
-				} satisfies SessionWorktreeOwnershipSnapshot);
+		const fold = new OwnershipFold();
+		for (const { data } of events) fold.apply(data);
+		return fold.snapshot();
 	});
 
 /** Shared discovery relation; paths never authorize removal. Bind the project id once. */

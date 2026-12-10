@@ -67,42 +67,19 @@ export const refreshSidebar = (
 			AND root_id IS NOT NULL
 			UNION SELECT value FROM json_each(${ids})`;
 		const roots = JSON.stringify(candidates.map((row) => row.root_id));
-		// Whole rows for the roots alone; the rest of the family only rolls up.
-		const [top, family, approvals, stored] = yield* Effect.all([
-			sql<SessionRow>`
-				SELECT * FROM sessions
-				WHERE id IN (SELECT value FROM json_each(${roots}))
-				AND parent_id IS NULL`,
-			// Early migrations run this before sessions.project_id exists.
-			sql<FamilyMember>`
-				SELECT id, parent_id, side_thread, unread, status
-				${projectIds === undefined ? sql.literal("") : sql`, project_id`} FROM sessions
-				WHERE root_id IN (SELECT value FROM json_each(${roots}))`,
-			sql<PendingApprovalCountRow>`
-				SELECT a.session_id, a.type, COUNT(*) AS pending_count
-				FROM pending_approvals a JOIN sessions s ON s.id = a.session_id
-				WHERE a.status = 'pending'
-				AND (a.type <> 'question' OR COALESCE(json_extract(a.details, '$.delivery'), '') <> 'async')
-				AND s.root_id IN (SELECT value FROM json_each(${roots}))
-				${projectIds === undefined ? sql.literal("") : sql`AND s.project_id IN ${sql.in(projectIds)}`}
-				GROUP BY a.session_id, a.type`,
-			sql<{ session_id: string; row: string }>`
-				SELECT session_id, row FROM session_sidebar
-				WHERE session_id IN (SELECT value FROM json_each(${roots}))
-				AND row IS NOT NULL`,
-		]);
+		const [top, family, approvals, stored] = yield* readFamilies(
+			sql,
+			roots,
+			projectIds,
+		);
 		const next = sidebarRows(top, family, approvals, version, projectIds);
-		// Migration backfills also refresh rows before run ownership exists.
-		const hasRunOwnership =
-			top.some((root) => root.status !== "idle") &&
-			(yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'provider_runs'`)
-				.length > 0;
+		const hasRunOwnership = yield* runOwnershipExists(sql, top);
 		const storedRows = new Map(
 			stored.map((row) => [row.session_id, decodeRow(row.row)]),
 		);
 		for (const { root_id: rootId } of candidates) {
-			let row = next.get(rootId);
-			if (row === undefined) {
+			const projected = next.get(rootId);
+			if (projected === undefined) {
 				if (storedRows.has(rootId)) {
 					const cleared = yield* sql`
 						UPDATE session_sidebar SET row = NULL, version = ${version}
@@ -111,46 +88,105 @@ export const refreshSidebar = (
 				}
 				continue;
 			}
-			// The stored row's session status holds no busy (8.1, 2734: the view says it at read
-			// time), so the projected row's own status gates the retained-steer read.
-			if (
-				hasRunOwnership &&
-				top.find((root) => root.id === rootId)?.status !== "idle"
-			) {
-				const stop = yield* sessionRunOwnersQuery(sql, rootId, {
-					confirmedStop: true,
-					excludeRetainedSteers: true,
-				});
-				if (stop.owners.length === 0 && stop.retainedSteers)
-					row = { ...row, onlyRetainedSteers: true };
-			}
-			const { changed } = changeSidebarRow(storedRows.get(rootId), row);
-			if (!changed) continue;
-			// Migration 0039 also uses this upkeep before project_id exists.
-			const projectId = top.find((root) => root.id === rootId)?.project_id;
-			const project =
-				projectId === undefined
-					? {
-							column: sql.literal(""),
-							value: sql.literal(""),
-							update: sql.literal(""),
-						}
-					: {
-							column: sql`, project_id`,
-							value: sql`, ${projectId}`,
-							update: sql`, project_id = excluded.project_id`,
-						};
-			const written = yield* sql`
-				INSERT INTO session_sidebar (session_id, version, last_activity, row ${project.column})
-				VALUES (${rootId}, ${row.version}, ${row.lastActivity}, ${encodeRow(row)} ${project.value})
-				ON CONFLICT (session_id) DO UPDATE SET
-					version = excluded.version,
-					last_activity = excluded.last_activity,
-					row = excluded.row ${project.update} RETURNING session_id`;
-			writtenRows += written.length;
+			const root = top.find(({ id }) => id === rootId);
+			const row = hasRunOwnership
+				? yield* withRetainedSteers(sql, root, projected)
+				: projected;
+			if (changeSidebarRow(storedRows.get(rootId), row).changed)
+				writtenRows += (yield* storeRow(sql, rootId, row, root?.project_id))
+					.length;
 		}
 		return writtenRows > 0;
 	});
+
+/** Whole rows for the roots alone; the rest of the family only rolls up. */
+const readFamilies = (
+	sql: SqlClient.SqlClient,
+	roots: string,
+	projectIds: readonly string[] | undefined,
+) =>
+	Effect.all([
+		sql<SessionRow>`
+			SELECT * FROM sessions
+			WHERE id IN (SELECT value FROM json_each(${roots}))
+			AND parent_id IS NULL`,
+		// Early migrations run this before sessions.project_id exists.
+		sql<FamilyMember>`
+			SELECT id, parent_id, side_thread, unread, status
+			${projectIds === undefined ? sql.literal("") : sql`, project_id`} FROM sessions
+			WHERE root_id IN (SELECT value FROM json_each(${roots}))`,
+		sql<PendingApprovalCountRow>`
+			SELECT a.session_id, a.type, COUNT(*) AS pending_count
+			FROM pending_approvals a JOIN sessions s ON s.id = a.session_id
+			WHERE a.status = 'pending'
+			AND (a.type <> 'question' OR COALESCE(json_extract(a.details, '$.delivery'), '') <> 'async')
+			AND s.root_id IN (SELECT value FROM json_each(${roots}))
+			${projectIds === undefined ? sql.literal("") : sql`AND s.project_id IN ${sql.in(projectIds)}`}
+			GROUP BY a.session_id, a.type`,
+		sql<{ session_id: string; row: string }>`
+			SELECT session_id, row FROM session_sidebar
+			WHERE session_id IN (SELECT value FROM json_each(${roots}))
+			AND row IS NOT NULL`,
+	]);
+
+/** Migration backfills also refresh rows before run ownership exists. */
+const runOwnershipExists = (
+	sql: SqlClient.SqlClient,
+	top: readonly SessionRow[],
+) =>
+	top.some((root) => root.status !== "idle")
+		? sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'provider_runs'`.pipe(
+				Effect.map((rows) => rows.length > 0),
+			)
+		: Effect.succeed(false);
+
+/**
+ * The stored row's session status holds no busy (8.1, 2734: the view says it at read time), so
+ * the projected row's own status gates the retained-steer read.
+ */
+const withRetainedSteers = (
+	sql: SqlClient.SqlClient,
+	root: SessionRow | undefined,
+	row: SidebarRow,
+) =>
+	Effect.gen(function* () {
+		if (root === undefined || root.status === "idle") return row;
+		const stop = yield* sessionRunOwnersQuery(sql, root.id, {
+			confirmedStop: true,
+			excludeRetainedSteers: true,
+		});
+		return stop.owners.length === 0 && stop.retainedSteers
+			? { ...row, onlyRetainedSteers: true }
+			: row;
+	});
+
+/** Migration 0039 also uses this upkeep before project_id exists. */
+const storeRow = (
+	sql: SqlClient.SqlClient,
+	rootId: string,
+	row: SidebarRow,
+	projectId: string | null | undefined,
+) => {
+	const project =
+		projectId === undefined
+			? {
+					column: sql.literal(""),
+					value: sql.literal(""),
+					update: sql.literal(""),
+				}
+			: {
+					column: sql`, project_id`,
+					value: sql`, ${projectId}`,
+					update: sql`, project_id = excluded.project_id`,
+				};
+	return sql`
+		INSERT INTO session_sidebar (session_id, version, last_activity, row ${project.column})
+		VALUES (${rootId}, ${row.version}, ${row.lastActivity}, ${encodeRow(row)} ${project.value})
+		ON CONFLICT (session_id) DO UPDATE SET
+			version = excluded.version,
+			last_activity = excluded.last_activity,
+			row = excluded.row ${project.update} RETURNING session_id`;
+};
 
 /** Reapply registration filtering after imports may have rebuilt whole families. */
 export const refreshCrossProjectSidebar = (projectIds: readonly string[]) =>
@@ -252,16 +288,7 @@ export const sidebarRows = (
 	version: number,
 	projectIds?: readonly string[],
 ): ReadonlyMap<string, SidebarRow> => {
-	const registered = projectIds && new Set(projectIds);
-	const contributingSessionIds =
-		registered &&
-		new Set(
-			family
-				.filter(
-					(row) => row.project_id != null && registered.has(row.project_id),
-				)
-				.map(({ id }) => id),
-		);
+	const contributingSessionIds = contributingIds(family, projectIds);
 	const parentMap = new Map(
 		family.flatMap((row) =>
 			row.parent_id === null ? [] : [[row.id, row.parent_id] as const],
@@ -281,58 +308,97 @@ export const sidebarRows = (
 		pendingQuestionCounts: pending.questions,
 		pendingPermissionCounts: pending.permissions,
 	});
-	// A session's activity stops at the first side thread above it.
-	const activityRoot = (id: string): string => {
-		const seen = new Set<string>();
-		let at = id;
-		while (!sideThreadIds.has(at) && !seen.has(at)) {
-			seen.add(at);
-			const parent = parentMap.get(at);
-			if (parent === undefined) return at;
-			at = parent;
-		}
-		return at;
-	};
+	const members = membersByActivityRoot(
+		family,
+		contributingSessionIds,
+		sideThreadIds,
+		parentMap,
+	);
+	return new Map(
+		roots.flatMap((root, index) => {
+			const row = rootRow(root, items[index], version, members.get(root.id));
+			return row === undefined ? [] : [[root.id, row] as const];
+		}),
+	);
+};
+
+/** Members from a registered project alone, when the refresh names the registered ones. */
+const contributingIds = (
+	family: readonly FamilyMember[],
+	projectIds: readonly string[] | undefined,
+) => {
+	if (projectIds === undefined) return undefined;
+	const registered = new Set(projectIds);
+	return new Set(
+		family
+			.filter((row) => row.project_id != null && registered.has(row.project_id))
+			.map(({ id }) => id),
+	);
+};
+
+/** A session's activity stops at the first side thread above it. */
+const activityRoot = (
+	id: string,
+	sideThreadIds: ReadonlySet<string>,
+	parentMap: ReadonlyMap<string, string>,
+): string => {
+	const seen = new Set<string>();
+	let at = id;
+	while (!sideThreadIds.has(at) && !seen.has(at)) {
+		seen.add(at);
+		const parent = parentMap.get(at);
+		if (parent === undefined) return at;
+		at = parent;
+	}
+	return at;
+};
+
+const membersByActivityRoot = (
+	family: readonly FamilyMember[],
+	contributing: ReadonlySet<string> | undefined,
+	sideThreadIds: ReadonlySet<string>,
+	parentMap: ReadonlyMap<string, string>,
+) => {
 	const members = new Map<string, string[]>();
 	for (const row of family) {
-		if (contributingSessionIds && !contributingSessionIds.has(row.id)) continue;
-		const root = activityRoot(row.id);
+		if (contributing && !contributing.has(row.id)) continue;
+		const root = activityRoot(row.id, sideThreadIds, parentMap);
 		const group = members.get(root);
 		if (group === undefined) members.set(root, [row.id]);
 		else group.push(row.id);
 	}
-	return new Map(
-		roots.flatMap((root, index) => {
-			// Older migrations build this projection before archive columns exist.
-			// An archived root leaves a tombstone while its session still exists.
-			if (root.archived_at != null) return [];
-			const item = items[index];
-			if (item === undefined) return [];
-			const {
-				updatedAt: _updatedAt,
-				snoozedAt: _snoozedAt,
-				snoozedUntil: _snoozedUntil,
-				wokenAt: _wokenAt,
-				wokeBecause: _wokeBecause,
-				...session
-			} = item;
-			return [
-				[
-					root.id,
-					{
-						version,
-						lastActivity: root.updated_at,
-						members: (members.get(root.id) ?? []).sort(),
-						snooze: {
-							snoozed_at: root.snoozed_at,
-							snoozed_until: root.snoozed_until,
-							woken_at: root.woken_at,
-							woken_reason: root.woken_reason,
-						},
-						session,
-					},
-				],
-			];
-		}),
-	);
+	return members;
+};
+
+/**
+ * Older migrations build this projection before archive columns exist. An archived root leaves
+ * a tombstone while its session still exists.
+ */
+const rootRow = (
+	root: SessionRow,
+	item: ReturnType<typeof sessionRowsToSessionInfoList>[number] | undefined,
+	version: number,
+	members: string[] | undefined,
+): SidebarRow | undefined => {
+	if (root.archived_at != null || item === undefined) return undefined;
+	const {
+		updatedAt: _updatedAt,
+		snoozedAt: _snoozedAt,
+		snoozedUntil: _snoozedUntil,
+		wokenAt: _wokenAt,
+		wokeBecause: _wokeBecause,
+		...session
+	} = item;
+	return {
+		version,
+		lastActivity: root.updated_at,
+		members: (members ?? []).sort(),
+		snooze: {
+			snoozed_at: root.snoozed_at,
+			snoozed_until: root.snoozed_until,
+			woken_at: root.woken_at,
+			woken_reason: root.woken_reason,
+		},
+		session,
+	};
 };

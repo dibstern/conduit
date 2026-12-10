@@ -10,6 +10,7 @@ import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migra
 import {
 	EffectSessionSeeder,
 	isSessionDeleted,
+	SessionSeederEffectError,
 } from "../../../src/lib/persistence/effect/session-seeder-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 
@@ -185,6 +186,36 @@ describe("EffectSessionSeeder", () => {
 			expect(rows).toEqual([
 				{ parent_id: "parent-session", provider_sid: "sdk-subagent-1" },
 			]);
+		}).pipe(Effect.provide(testLayer, { local: true })),
+	);
+
+	it.effect("does not seed a live child under a deleted parent", () =>
+		Effect.gen(function* () {
+			const commit = yield* makeCommitAndSignal;
+			yield* commit([
+				canonicalEvent("session.deleted", "gone", { sessionId: "gone" }),
+			]);
+			const seeder = new EffectSessionSeeder();
+			expect(
+				yield* seeder.ensureSession("orphan", "claude", { parentId: "gone" }),
+			).toBe(false);
+			const sql = yield* SqlClient.SqlClient;
+			expect(yield* sql`SELECT id FROM sessions WHERE id = 'orphan'`).toEqual(
+				[],
+			);
+		}).pipe(
+			Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+		),
+	);
+
+	it.effect("wraps a SQL failure in a SessionSeederEffectError", () =>
+		Effect.gen(function* () {
+			const error = yield* new EffectSessionSeeder()
+				.ensureSession("sess-1", "opencode")
+				.pipe(Effect.flip);
+			expect(error).toBeInstanceOf(SessionSeederEffectError);
+			expect(error).toMatchObject({ operation: "ensureSession" });
+			expect(error.cause).not.toBeInstanceOf(SessionSeederEffectError);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 

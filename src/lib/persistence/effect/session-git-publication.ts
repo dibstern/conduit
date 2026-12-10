@@ -91,95 +91,126 @@ const readPublications = (
 		);
 	});
 
+const decodeWorkspace = Schema.decodeUnknownOption(
+	Schema.fromJsonString(SessionWorkspaceSchema),
+);
+
+type Publication = {
+	git: SessionGit | undefined;
+	workspaceMissing: WorkspaceMissing | undefined;
+};
+type SessionFolder = ReturnType<
+	typeof sessionFolders
+>["effectiveFolders"][number];
+
+/** The folders of the session's project, when the daemon's registry holds it. */
+const registeredFolders = (projectId: string) =>
+	Effect.gen(function* () {
+		const registry = yield* Effect.serviceOption(ProjectRegistryTag);
+		if (Option.isNone(registry)) return undefined;
+		const project = HashMap.get(yield* Ref.get(registry.value), projectId);
+		return Option.isSome(project) ? project.value.project.folders : undefined;
+	});
+
+/** A Conduit launch's recorded ownership keeps its checkouts' own publication identities. */
+const rememberOwnedCheckouts = (
+	projectId: string,
+	sessionId: string,
+	workspace: SessionWorkspace | undefined,
+	identities: WorkspaceDirectories["Service"],
+) =>
+	Effect.gen(function* () {
+		if (workspace?.origin !== "conduit") return;
+		const ownership = yield* readSessionWorktreeOwnershipSnapshot(
+			projectId,
+			sessionId,
+		);
+		if (ownership?._tag === "Owned")
+			identities.rememberWorkspaceDirectories(workspace, ownership.ownership);
+	});
+
+/** Each folder's published git, and every shared folder even without one. */
+const folderStatuses = (
+	entries: readonly SessionFolder[],
+	roots: readonly string[],
+	publicationOf: (directory: string) => Publication | undefined,
+) => {
+	const labels = labelProjectFolders(roots);
+	return entries.flatMap(({ root, directory, shared }, index) => {
+		const git = publicationOf(directory)?.git;
+		return git || shared
+			? [
+					{
+						...git,
+						root,
+						label: labels[index]?.label ?? root,
+						...(shared ? { shared } : {}),
+					},
+				]
+			: [];
+	});
+};
+
+/** The first missing folder's checkout, refused if any missing folder cannot be recreated. */
+const workspaceMissingOf = (
+	entries: readonly SessionFolder[],
+	publicationOf: (directory: string) => Publication | undefined,
+): WorkspaceMissing | undefined => {
+	const missing = entries.flatMap(({ root, directory }) => {
+		const state = publicationOf(directory)?.workspaceMissing;
+		return state ? [{ folder: root, ...state }] : [];
+	});
+	const [first] = missing;
+	if (!first) return undefined;
+	const reason =
+		missing.find((entry) => !entry.canRecreate)?.reason ?? first.reason;
+	return {
+		path: first.path,
+		...(first.branch ? { branch: first.branch } : {}),
+		canRecreate: missing.every((entry) => entry.canRecreate),
+		...(reason ? { reason } : {}),
+		...(entries.length > 1 ? { folders: missing } : {}),
+	};
+};
+
 const sessionPublication = (
 	sessionId: string,
 	folders?: readonly [string, ...string[]],
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const rows = yield* sql<{ project_id: string; workspace: string | null }>`
+		const [row] = yield* sql<{ project_id: string; workspace: string | null }>`
 			SELECT project_id, workspace FROM sessions WHERE id = ${sessionId}`;
-		const row = rows[0];
 		if (!row) return undefined;
-		let roots = folders;
-		if (!roots) {
-			const registry = yield* Effect.serviceOption(ProjectRegistryTag);
-			if (Option.isSome(registry)) {
-				const project = HashMap.get(
-					yield* Ref.get(registry.value),
-					row.project_id,
-				);
-				if (Option.isSome(project)) roots = project.value.project.folders;
-			}
-		}
+		const roots = folders ?? (yield* registeredFolders(row.project_id));
 		if (!roots) return undefined;
 		const workspace =
 			row.workspace === null
 				? undefined
-				: Option.getOrUndefined(
-						Schema.decodeUnknownOption(
-							Schema.fromJsonString(SessionWorkspaceSchema),
-						)(row.workspace),
-					);
+				: Option.getOrUndefined(decodeWorkspace(row.workspace));
 		const identities = yield* workspaceDirectories;
-		if (workspace?.origin === "conduit") {
-			const ownership = yield* readSessionWorktreeOwnershipSnapshot(
-				row.project_id,
-				sessionId,
-			);
-			if (ownership?._tag === "Owned")
-				identities.rememberWorkspaceDirectories(workspace, ownership.ownership);
-		}
-		const {
-			workspaceRoot: primary,
-			effectiveFolders: entries,
-			directories,
-		} = sessionFolders(roots, workspace);
+		yield* rememberOwnedCheckouts(
+			row.project_id,
+			sessionId,
+			workspace,
+			identities,
+		);
+		const { workspaceRoot, effectiveFolders, directories } = sessionFolders(
+			roots,
+			workspace,
+		);
 		const publications = yield* readPublications(
 			directories,
 			workspace,
 			identities,
 		);
-		const labels = labelProjectFolders(roots);
-		const statuses = entries.flatMap(({ root, directory, shared }, index) => {
-			const git = publications.get(
-				identities.workspaceDirectory(directory, workspace),
-			)?.git;
-			return git || shared
-				? [
-						{
-							...git,
-							root,
-							label: labels[index]?.label ?? root,
-							...(shared ? { shared } : {}),
-						},
-					]
-				: [];
-		});
-		const git = publications.get(
-			identities.workspaceDirectory(primary, workspace),
-		)?.git;
-		const missing = entries.flatMap(({ root, directory }) => {
-			const state = publications.get(
-				identities.workspaceDirectory(directory, workspace),
-			)?.workspaceMissing;
-			return state ? [{ folder: root, ...state }] : [];
-		});
-		const firstMissing = missing[0];
-		const workspaceMissing: WorkspaceMissing | undefined = firstMissing && {
-			path: firstMissing.path,
-			...(firstMissing.branch ? { branch: firstMissing.branch } : {}),
-			canRecreate: missing.every((entry) => entry.canRecreate),
-			...(missing.find((entry) => !entry.canRecreate)?.reason
-				? { reason: missing.find((entry) => !entry.canRecreate)?.reason }
-				: firstMissing.reason
-					? { reason: firstMissing.reason }
-					: {}),
-			...(entries.length > 1 ? { folders: missing } : {}),
-		};
+		const publicationOf = (directory: string) =>
+			publications.get(identities.workspaceDirectory(directory, workspace));
+		const statuses = folderStatuses(effectiveFolders, roots, publicationOf);
+		const git = publicationOf(workspaceRoot)?.git;
 		return {
 			git: git || statuses.length ? { ...git, folders: statuses } : undefined,
-			workspaceMissing,
+			workspaceMissing: workspaceMissingOf(effectiveFolders, publicationOf),
 		};
 	});
 
@@ -213,13 +244,7 @@ export const withPublishedProjectGit = <T extends ProjectInfo>(
 					undefined,
 					identities,
 				).pipe(Effect.provideService(SqlClient.SqlClient, sql.value))
-			: new Map<
-					CanonicalDirectory,
-					{
-						git: SessionGit | undefined;
-						workspaceMissing: WorkspaceMissing | undefined;
-					}
-				>();
+			: new Map<CanonicalDirectory, Publication>();
 		return projects.map((project) => {
 			const labels = labelProjectFolders(project.folders);
 			const folders = project.folders.flatMap((root, index) => {

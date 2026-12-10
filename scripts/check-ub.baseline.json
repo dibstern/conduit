@@ -1202,23 +1202,6 @@
 			"lib.persistence.effect.run-ledger-arm.loadLedger": 30,
 			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 91
 		},
-		"src/lib/persistence/effect/session-git-publication.ts": {
-			"lib.persistence.effect.session-git-publication.sessionPublication": 29
-		},
-		"src/lib/persistence/effect/session-seeder-effect.ts": {
-			"lib.persistence.effect.session-seeder-effect.EffectSessionSeeder.ensureSession": 12
-		},
-		"src/lib/persistence/effect/session-worktree-ownership.ts": {
-			"lib.persistence.effect.session-worktree-ownership.readSessionWorktreeOwnershipSnapshot": 31
-		},
-		"src/lib/persistence/effect/sidebar-projection.ts": {
-			"lib.persistence.effect.sidebar-projection.refreshCrossProjectSidebar": 4,
-			"lib.persistence.effect.sidebar-projection.refreshSidebar": 16,
-			"lib.persistence.effect.sidebar-projection.sidebarRows": 17
-		},
-		"src/lib/persistence/effect/tool-row-run.ts": {
-			"lib.persistence.effect.tool-row-run.stampToolRow": 13
-		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
 			"lib.persistence.migrations.daemon-store-import.backupSource": 14,

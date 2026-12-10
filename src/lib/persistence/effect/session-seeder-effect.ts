@@ -28,54 +28,56 @@ export class SessionSeederEffectError extends Data.TaggedError(
 
 const MAX_SEEN = 10_000;
 
+type SeedOptions = { parentId?: string; providerSessionId?: string };
+
+/** Inserts an idle row unless the session or its parent is durably deleted. */
+const seedSession = (
+	sessionId: string,
+	provider: string,
+	{ parentId, providerSessionId }: SeedOptions = {},
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const { projectId } = yield* PersistenceProjectTag;
+		return yield* sql.withTransaction(
+			Effect.gen(function* () {
+				if (yield* isSessionDeleted(sessionId)) return false;
+				if (parentId && (yield* isSessionDeleted(parentId))) return false;
+				const now = Date.now();
+				yield* sql`
+				INSERT OR IGNORE INTO sessions
+				(id, project_id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
+				VALUES (${sessionId}, ${projectId}, ${provider}, ${providerSessionId ?? null}, 'Untitled', 'idle', ${parentId ?? null}, ${now}, ${now})`;
+				return true;
+			}),
+		);
+	});
+
 export class EffectSessionSeeder {
 	private readonly seenSessions = new Set<string>();
 
 	ensureSession(
 		sessionId: string,
 		provider: string,
-		opts?: { parentId?: string; providerSessionId?: string },
+		opts?: SeedOptions,
 	): Effect.Effect<
 		boolean,
 		SessionSeederEffectError | SqlError,
 		SqlClient.SqlClient | PersistenceProjectTag
 	> {
 		if (this.seenSessions.has(sessionId)) return Effect.succeed(false);
-
-		return Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
-			const { projectId } = yield* PersistenceProjectTag;
-			return yield* sql.withTransaction(
-				Effect.gen(function* () {
-					if (yield* isSessionDeleted(sessionId)) return false;
-					if (opts?.parentId && (yield* isSessionDeleted(opts.parentId)))
-						return false;
-					const now = Date.now();
-					yield* sql`
-					INSERT OR IGNORE INTO sessions
-					(id, project_id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
-					VALUES (${sessionId}, ${projectId}, ${provider}, ${opts?.providerSessionId ?? null}, 'Untitled', 'idle', ${opts?.parentId ?? null}, ${now}, ${now})`;
-					return true;
-				}),
-			);
-		}).pipe(
-			Effect.tap(() =>
-				Effect.sync(() => {
-					this.seenSessions.add(sessionId);
-					if (this.seenSessions.size > MAX_SEEN) {
-						this.seenSessions.clear();
-					}
-				}),
-			),
-			Effect.mapError((e) =>
-				e instanceof SessionSeederEffectError
-					? e
-					: new SessionSeederEffectError({
-							operation: "ensureSession",
-							cause: e,
-						}),
+		return seedSession(sessionId, provider, opts).pipe(
+			Effect.tap(() => Effect.sync(() => this.remember(sessionId))),
+			Effect.mapError(
+				(cause) =>
+					new SessionSeederEffectError({ operation: "ensureSession", cause }),
 			),
 		);
+	}
+
+	private remember(sessionId: string): void {
+		this.seenSessions.add(sessionId);
+		if (this.seenSessions.size > MAX_SEEN) this.seenSessions.clear();
 	}
 
 	reset(): void {
