@@ -255,6 +255,9 @@ export function headerTargetMisses(
 export async function openModelPicker(page: Page): Promise<void> {
 	const picker = page.locator("#model-picker");
 	if ((await picker.count()) === 0) {
+		// The folded Duo's one-row composer opens its controls first.
+		const expand = page.locator("#composer-expand");
+		if (await expand.isVisible()) await expand.click();
 		// One locator, not a count-then-pick: a tier change can swap the triggers mid-step.
 		await page
 			.getByTestId(

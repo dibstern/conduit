@@ -10,6 +10,7 @@
 	import { tick, untrack } from "svelte";
 	import { failureLine, toastFailure } from "../../transport/rpc-errors.js";
 	import { refreshInputDraftAttachments } from "../../stores/input-draft.js";
+	import { dismiss } from "../../actions/use-dismiss.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
@@ -88,6 +89,7 @@
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { composerPreferences, isContextWarning } from "../../stores/composer-preferences.svelte.js";
 	import { composerPickerState } from "../../stores/composer-picker.svelte.js";
+	import { composerModelSelectionTarget as modelTarget } from "../model/composer-model-selection-target.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
 	import { buildAttachedMessage, parseAtReferences } from "../../utils/file-attach.js";
@@ -539,8 +541,11 @@
 	const duoComposer = $derived(foldedDuo || oneRow);
 	/** Every control on the field's row, keyboard or not, with no handoff. */
 	const inlineComposer = $derived(hasInlineComposer(sessionViewState.pose));
-	/** Field and controls on one row, however long the draft: the one-row composer until typing starts, the inline one always. */
-	const singleIconRow = $derived((oneRow && !sessionViewState.keyboardOpen) || inlineComposer);
+	/** The one-row composer's expand button opens the keyboard's two-row composer without the keyboard; send, Escape or a tap outside folds it back. */
+	let controlsOpen = $state(false);
+	const collapsedRow = $derived(oneRow && !sessionViewState.keyboardOpen && !controlsOpen);
+	/** Field and controls on one row, however long the draft: the one-row composer until it opens, the inline one always. */
+	const singleIconRow = $derived(collapsedRow || inlineComposer);
 	// The Duo composers, and unfolded landscape's one-row composer while the
 	// keyboard is up, hold the icon controls whatever the saved preference. An
 	// open picker's search moves the keyboard, so while one is open the controls
@@ -565,6 +570,20 @@
 			root.removeEventListener("mousedown", keepKeyboardOpen);
 			endHandoff?.();
 		};
+	});
+	function openControls(open: boolean) {
+		if (open === controlsOpen) return;
+		// The controls glide between the closed and open rows as on the keyboard's flip.
+		const play = oneRow && !sessionViewState.keyboardOpen && inputAreaEl ? prepareHandoff(inputAreaEl, open) : undefined;
+		controlsOpen = open;
+		void tick().then(play);
+	}
+	// A control's own sheet finishing folds the open composer too.
+	let pickerWasOpen = false;
+	$effect(() => {
+		const pickerOpen = composerPickerState.request !== null;
+		if (pickerWasOpen && !pickerOpen) untrack(() => openControls(false));
+		pickerWasOpen = pickerOpen;
 	});
 	let contextDismissed = $state(false);
 	let clearedGoalDismissed = $state(false);
@@ -763,6 +782,7 @@
 	}
 
 	function sendComposer(delivery: InputDelivery = "queue"): Promise<boolean> {
+		openControls(false);
 		if (switchingAccount) return Promise.resolve(false);
 		return sendMode === "switch" && switchTarget ? sendOnAccount(switchTarget.id, delivery) : sendMessage(undefined, delivery);
 	}
@@ -1278,6 +1298,7 @@
 <div
 	id="input-area"
 	bind:this={inputAreaEl}
+	use:dismiss={{ onDismiss: () => openControls(false), enabled: controlsOpen && !composerPickerState.request }}
 	data-compact={sessionViewState.compact}
 	class="shrink-0 px-[32px] pt-[8px] transition-[padding-bottom] duration-0 delay-250 has-[textarea:focus]:delay-0 pb-[22px] max-md:px-[12px] max-md:pt-[6px] max-md:pb-[calc(env(safe-area-inset-bottom,0px)+8px)] max-md:has-[textarea:focus]:pb-[8px]"
 >
@@ -1425,7 +1446,10 @@
 			{#if draftAttachments.length > 0}
 				<PastePreview images={draftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}
-			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons" && !singleIconRow} singleRow={composerControls === "words" || singleIconRow}>
+			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-collapsed={collapsedRow ? "" : undefined} onfocusin={(e) => {
+				// A closing sheet hands focus back to its opener, which the fold has hidden, so Expand takes it.
+				if (collapsedRow && e.target instanceof Element && e.target.closest('[data-slot="controls"], #attach-btn') && !e.target.closest("dialog")) inputAreaEl?.querySelector<HTMLElement>("#composer-expand")?.focus({ preventScroll: true });
+			}} data-phone-icons={composerControls === "icons" && sessionViewState.composerTier === "phone" ? "" : undefined} splitFooter={composerControls === "icons" && !singleIconRow} singleRow={composerControls === "words" || singleIconRow}>
 				{#snippet field()}
 					<!-- Textarea row.
 					     The composer grows with its text and then scrolls, and both of those
@@ -1531,6 +1555,14 @@
 						id="input-bottom-left"
 						class="flex items-center gap-1 min-w-0"
 					>
+						{#if collapsedRow}
+							<Button variant="ghost" size="composer-icon" tone="secondary" hoverFill="surface" touchTarget id="composer-expand" type="button" ariaLabel="Show controls" onclick={() => openControls(true)}>
+								{#if modelTarget.pick.driver}
+									<HarnessLogo driver={modelTarget.pick.driver} instanceId={modelTarget.pick.account} size={26} />
+									<span class="expand-badge" aria-hidden="true"><Icon name="plus" size={9} /></span>
+								{:else}<Icon name="plus" size={16} />{/if}
+							</Button>
+						{/if}
 						<!-- Attach button + menu -->
 						<AttachMenu onCamera={handleAttachCamera} onPhotos={handleAttachPhotos} onFiles={handleAttachFiles} onSetGoal={() => handleAttachSetGoal()} />
 					</div>
@@ -1720,5 +1752,6 @@
 	.context-hairline[data-warning] { color: var(--color-status-amber); }
 	.context-hairline > span { position: relative; flex: 1; height: 2px; border-radius: 2px; overflow: hidden; background: var(--color-border); }
 	.context-hairline i { position: absolute; inset-block: 0; left: 0; border-radius: 2px; background: currentColor; }
+	.expand-badge { position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; border-radius: 50%; display: grid; place-items: center; background: var(--color-text); color: var(--color-bg-surface); box-shadow: 0 0 0 2px var(--color-bg-surface); }
 	.context-hairline b { font-size: 11px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

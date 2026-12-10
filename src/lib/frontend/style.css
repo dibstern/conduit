@@ -1584,32 +1584,28 @@ body:has(dialog:modal) {
 	padding-bottom: 18px;
 }
 
-/* The one-row composer (conduit-test-tw49i.14) shows Model as its logo. Effort,
-   Permissions and Directory live in the Model sheet: they wait folded into
-   Model, hidden but laid out, so the keyboard handoff can bud them from it. */
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom-right {
+/* The one-row composer (conduit-test-1ogq9) is the field, Send and one expand
+   button. Its controls are the open composer's own row, hidden but laid out at
+   the expand button, so opening it or the keyboard buds them from there. */
+#input-bottom[data-collapsed] {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+/* A one-line field centres on them; a draft that wraps grows above them. */
+#input-bottom[data-collapsed] > :is([data-slot="leading"], [data-slot="send"]) {
+	align-self: end;
+}
+#input-bottom[data-collapsed] > [data-slot="controls"] {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	visibility: hidden;
+}
+#input-bottom[data-collapsed] :is(#input-bottom-left, #input-bottom-right) {
 	position: relative;
 }
-/* Model sits beside Attach and the field fills the rest (conduit-test-tw49i.18).
-   The footer fit reserves a named chip's width beside Effort; the logo alone
-   needs none of it. */
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom {
-	grid-template-columns: auto auto minmax(0, 1fr) auto;
-}
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom
-	> :is([data-slot="field"], [data-slot="send"]) {
-	order: 1;
-}
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#model-display {
-	min-width: 0;
-}
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom-right
+#input-bottom[data-collapsed]
 	:is(
+		#attach-btn,
 		[data-testid="variant-badge"],
 		[data-testid="permission-mode-badge"],
 		.git-pill
@@ -1618,16 +1614,6 @@ body:has(dialog:modal) {
 	top: 0;
 	left: 0;
 	visibility: hidden;
-}
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom-right
-	.model-btn {
-	width: 44px;
-}
-#layout[data-pose="duo27-folded-portrait"]:not([data-keyboard="open"])
-	#input-bottom-right
-	:is(.model-label, [data-testid="model-chip-chevron"]) {
-	display: none;
 }
 /* The context hairline is centred in the composer's 18px gap, and the
    keyboard covers it. */

@@ -79,7 +79,8 @@ export const composerEffortHandlers: StepHandler[] = [
 						/^(variant-badge|composer-word-effort|model-picker-trigger|composer-words-sheet-trigger)$/,
 					)
 					.first(),
-			).toBeVisible();
+				// The folded Duo's one-row composer keeps its controls laid out but hidden.
+			).toBeAttached();
 		},
 	},
 	{

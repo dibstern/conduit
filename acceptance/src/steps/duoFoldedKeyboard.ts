@@ -12,6 +12,7 @@ import {
 /** The full composer's one row of targets (mockup card 7). */
 const ROW_TOP = 254;
 const COMPOSER_CONTROLS = [
+	"Expand",
 	"Attach",
 	"Model",
 	"Effort",
@@ -152,6 +153,24 @@ export const duoFoldedKeyboardHandlers: StepHandler[] = [
 				if (document.activeElement instanceof HTMLElement)
 					document.activeElement.blur();
 			});
+		},
+	},
+	{
+		name: "fold the open composer",
+		match: /^I (press Escape|tap the transcript)$/,
+		run: async ({ world, match }) => {
+			if (match[1] === "press Escape")
+				await world.page.keyboard.press("Escape");
+			else await world.page.locator("#messages").click();
+		},
+	},
+	{
+		name: "composer control focused",
+		match: /^the composer's (\w+) control is focused$/,
+		run: async ({ world, match }) => {
+			await expect(
+				world.page.locator(`#input-area ${railControls[match[1] ?? ""]}`),
+			).toBeFocused();
 		},
 	},
 	{

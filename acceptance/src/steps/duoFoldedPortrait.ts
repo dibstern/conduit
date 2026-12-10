@@ -11,6 +11,7 @@ export const railControls: Record<string, string> = {
 	Permissions: "[data-testid='permission-mode-badge']",
 	Model: "[data-testid='model-picker-trigger']",
 	Attach: "#attach-btn",
+	Expand: "#composer-expand",
 	Effort: "[data-testid='variant-badge']",
 	Directory: "[data-testid='composer-checkout']",
 	New: "#new-session-btn",
