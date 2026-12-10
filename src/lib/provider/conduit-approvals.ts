@@ -14,6 +14,7 @@ import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js"
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
 import { canonicalEvent } from "../persistence/events.js";
 import type { PermissionId } from "../shared-types.js";
+import { isRecord } from "../utils.js";
 import type { ConduitApproval, ConduitApprovals } from "./conduit-tools.js";
 
 /** The provider process a conduit-raised prompt names, so its answer comes back to conduit. */
@@ -26,119 +27,130 @@ interface Waiting {
 	readonly settled: Deferred.Deferred<void>;
 }
 
-export const makeConduitApprovals = (deps: {
-	/** The session's open project; none while it is closed. */
-	readonly projectContext: (
-		sessionId: string,
-	) => Effect.Effect<
-		Context.Context<ProviderAdapterProjectContext> | undefined
-	>;
-}): ConduitApprovals => {
-	const waiting = new Set<Waiting>();
-	// An ask can reach the daemon after its Run's stop, sent before the runner heard of it.
-	const stoppedRuns = new Set<string>();
+interface Asks {
+	readonly waiting: Set<Waiting>;
+	/** An ask can reach the daemon after its Run's stop, sent before the runner heard of it. */
+	readonly stoppedRuns: Set<string>;
+}
 
-	const ask = (
-		sessionId: string,
-		toolName: string,
-		input: unknown,
-		runId: string | undefined,
-	) =>
-		Effect.gen(function* () {
-			const pending = yield* PendingInteractionServiceTag;
-			const store = yield* EventStoreEffectTag;
-			const sql = yield* SqlClient.SqlClient;
-			const commit = yield* makeCommitAndSignal;
-			const id = `per_${randomUUID()}` as PermissionId;
-			const metadata = runId ? { runId } : {};
-			const entry: Waiting = {
-				sessionId,
-				runId,
-				stopped: yield* Deferred.make<void>(),
-				settled: yield* Deferred.make<void>(),
-			};
-			// The release settles the answer: the durable row has the last word.
-			let verdict: ConduitApproval = "unavailable";
-			yield* Effect.acquireUseRelease(
-				Effect.gen(function* () {
-					waiting.add(entry);
-					const toolInput =
-						typeof input === "object" && input !== null && !Array.isArray(input)
-							? (input as Record<string, unknown>)
-							: {};
-					return yield* pending.beginPermissionRequest({
-						requestId: id,
+/** The session's open project; none while it is closed. */
+type ProjectOf = (
+	sessionId: string,
+) => Effect.Effect<
+	| { readonly context: Context.Context<ProviderAdapterProjectContext> }
+	| undefined,
+	unknown
+>;
+
+const inProject = <A>(
+	projectOf: ProjectOf,
+	sessionId: string,
+	effect: Effect.Effect<A, unknown, ProviderAdapterProjectContext>,
+	closed: A,
+): Effect.Effect<A> =>
+	projectOf(sessionId).pipe(
+		Effect.flatMap((project) =>
+			project
+				? effect.pipe(Effect.provide(project.context))
+				: Effect.succeed(closed),
+		),
+		Effect.orElseSucceed(() => closed),
+	);
+
+const ALLOWING = new Set(["once", "always"]);
+
+/** A stop wins over an approval, and so does a resolution someone else recorded first. */
+const settledAnswer = (
+	answer: ConduitApproval,
+	stopped: boolean,
+	row:
+		| { readonly status: string; readonly decision: string | null }
+		| undefined,
+): ConduitApproval => {
+	if (answer !== "allowed") return answer;
+	if (stopped) return "stopped";
+	return row?.status !== "resolved" || ALLOWING.has(row.decision ?? "")
+		? "allowed"
+		: "declined";
+};
+
+const ask = (
+	asks: Asks,
+	sessionId: string,
+	toolName: string,
+	input: Record<string, unknown>,
+	runId: string | undefined,
+) =>
+	Effect.gen(function* () {
+		const pending = yield* PendingInteractionServiceTag;
+		const store = yield* EventStoreEffectTag;
+		const sql = yield* SqlClient.SqlClient;
+		const commit = yield* makeCommitAndSignal;
+		const id = `per_${randomUUID()}` as PermissionId;
+		const event = {
+			metadata: runId ? { runId } : {},
+			provider: CONDUIT_APPROVAL_PROCESS_ID,
+		};
+		const entry: Waiting = {
+			sessionId,
+			runId,
+			stopped: yield* Deferred.make<void>(),
+			settled: yield* Deferred.make<void>(),
+		};
+		const answered = (
+			awaitResponse: Effect.Effect<{ readonly decision: string }, unknown>,
+		) =>
+			commit([
+				canonicalEvent(
+					"permission.asked",
+					sessionId,
+					{
+						id,
+						providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
 						sessionId,
 						toolName,
-						toolInput,
+						input,
 						always: [],
-					});
-				}),
-				({ awaitResponse }) =>
-					Effect.gen(function* () {
-						if (runId && stoppedRuns.has(runId))
-							return "stopped" satisfies ConduitApproval;
-						yield* commit([
-							canonicalEvent(
-								"permission.asked",
-								sessionId,
-								{
-									id,
-									providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
-									sessionId,
-									toolName,
-									input,
-									always: [],
-								},
-								{ metadata, provider: CONDUIT_APPROVAL_PROCESS_ID },
+					},
+					event,
+				),
+			]).pipe(
+				Effect.andThen(
+					Effect.raceFirst(
+						awaitResponse.pipe(
+							Effect.map(
+								({ decision }): ConduitApproval =>
+									decision === "reject" ? "declined" : "allowed",
 							),
-						]);
-						return yield* Effect.raceFirst(
-							awaitResponse.pipe(
-								Effect.map(
-									({ decision }): ConduitApproval =>
-										decision === "reject" ? "declined" : "allowed",
-								),
-								Effect.orElseSucceed((): ConduitApproval => "stopped"),
-							),
-							Deferred.await(entry.stopped).pipe(
-								Effect.as<ConduitApproval>("stopped"),
-								Effect.timeoutOrElse({
-									duration: CONDUIT_APPROVAL_WAIT_MS,
-									orElse: () => Effect.succeed<ConduitApproval>("expired"),
-								}),
-							),
-						);
-					}),
-				// Whatever ended the wait, the prompt leaves the chat with its answer.
-				(_, exit) =>
-					Effect.gen(function* () {
-						yield* pending.resolvePermissionRequest(id, {
-							decision: "reject",
-						});
-						const answer: ConduitApproval = Exit.isSuccess(exit)
-							? exit.value
-							: "stopped";
-						verdict = yield* commit.write((project) =>
-							Effect.gen(function* () {
-								// Checked under the write so a stop that lands while it waits still wins.
-								const proposed: ConduitApproval =
-									answer === "allowed" &&
-									(yield* Deferred.isDone(entry.stopped))
-										? "stopped"
-										: answer;
-								const [row] = yield* sql<{
-									readonly status: string;
-									readonly decision: string | null;
-								}>`SELECT status, decision FROM pending_approvals WHERE id = ${id}`;
-								if (row === undefined) return proposed;
-								// Someone else resolved it first, such as a second browser's expiry.
-								if (row.status !== "pending")
-									return proposed === "allowed" &&
-										row.decision !== "once" &&
-										row.decision !== "always"
-										? "declined"
-										: proposed;
+							Effect.orElseSucceed((): ConduitApproval => "stopped"),
+						),
+						Deferred.await(entry.stopped).pipe(
+							Effect.as<ConduitApproval>("stopped"),
+							Effect.timeoutOrElse({
+								duration: CONDUIT_APPROVAL_WAIT_MS,
+								orElse: () => Effect.succeed<ConduitApproval>("expired"),
+							}),
+						),
+					),
+				),
+			);
+		// Whatever ended the wait, the prompt leaves the chat with its answer. The
+		// stop is checked under the write, so one that lands while it waits still wins.
+		const settle = (answer: ConduitApproval) =>
+			pending.resolvePermissionRequest(id, { decision: "reject" }).pipe(
+				Effect.andThen(
+					commit.write((project) =>
+						Effect.gen(function* () {
+							const [row] = yield* sql<{
+								readonly status: string;
+								readonly decision: string | null;
+							}>`SELECT status, decision FROM pending_approvals WHERE id = ${id}`;
+							const settled = settledAnswer(
+								answer,
+								yield* Deferred.isDone(entry.stopped),
+								row,
+							);
+							if (row?.status === "pending")
 								yield* project(
 									yield* store.appendBatch([
 										canonicalEvent(
@@ -147,67 +159,93 @@ export const makeConduitApprovals = (deps: {
 											{
 												id,
 												providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
-												decision: proposed === "allowed" ? "once" : "reject",
+												decision: settled === "allowed" ? "once" : "reject",
 											},
-											{ metadata, provider: CONDUIT_APPROVAL_PROCESS_ID },
+											event,
 										),
 									]),
 								);
-								return proposed;
-							}),
-						);
-					}).pipe(
-						Effect.ignore,
-						Effect.ensuring(
-							Effect.sync(() => waiting.delete(entry)).pipe(
-								Effect.andThen(Deferred.succeed(entry.settled, undefined)),
-							),
-						),
-					),
-			);
-			return verdict;
-		});
-
-	return {
-		mode: (sessionId) =>
-			deps
-				.projectContext(sessionId)
-				.pipe(
-					Effect.flatMap((context) =>
-						context
-							? getPermissionMode(sessionId).pipe(Effect.provide(context))
-							: Effect.succeed(undefined),
+							return settled;
+						}),
 					),
 				),
-		ask: (sessionId, tool, call) =>
-			deps.projectContext(sessionId).pipe(
-				Effect.flatMap((context) =>
-					context
-						? ask(sessionId, tool.name, call.arguments ?? {}, call.runId).pipe(
-								Effect.provide(context),
-								Effect.orElseSucceed((): ConduitApproval => "unavailable"),
-							)
-						: Effect.succeed<ConduitApproval>("unavailable"),
+			);
+		// The durable row has the last word; a failed settle never allows.
+		let verdict: ConduitApproval = "unavailable";
+		yield* Effect.acquireUseRelease(
+			Effect.sync(() => asks.waiting.add(entry)).pipe(
+				Effect.andThen(
+					pending.beginPermissionRequest({
+						requestId: id,
+						sessionId,
+						toolName,
+						toolInput: input,
+						always: [],
+					}),
 				),
 			),
-		// Fences the Runs and takes the waiting asks in one step, so an ask
-		// registering in between cannot miss both.
-		cancel: (sessionId, runIds) =>
-			Effect.suspend(() => {
-				for (const runId of runIds ?? []) stoppedRuns.add(runId);
-				return Effect.forEach(
-					[...waiting].filter(
-						(entry) =>
-							entry.sessionId === sessionId &&
-							(runIds === undefined ||
-								(entry.runId !== undefined && runIds.includes(entry.runId))),
-					),
-					(entry) =>
-						Deferred.succeed(entry.stopped, undefined).pipe(
-							Effect.andThen(Deferred.await(entry.settled)),
+			({ awaitResponse }) =>
+				asks.stoppedRuns.has(runId ?? "")
+					? Effect.succeed<ConduitApproval>("stopped")
+					: answered(awaitResponse),
+			(_, exit) =>
+				settle(Exit.isSuccess(exit) ? exit.value : "stopped").pipe(
+					Effect.tap((settled) => Effect.sync(() => (verdict = settled))),
+					Effect.ignore,
+					Effect.ensuring(
+						Effect.sync(() => asks.waiting.delete(entry)).pipe(
+							Effect.andThen(Deferred.succeed(entry.settled, undefined)),
 						),
-					{ discard: true, concurrency: "unbounded" },
-				);
-			}),
+					),
+				),
+		);
+		return verdict;
+	});
+
+/** Fences the Runs and takes the waiting asks in one step, so an ask registering in between cannot miss both. */
+const cancel = (asks: Asks, sessionId: string, runIds?: readonly string[]) =>
+	Effect.suspend(() => {
+		for (const runId of runIds ?? []) asks.stoppedRuns.add(runId);
+		return Effect.forEach(
+			[...asks.waiting].filter(
+				(entry) =>
+					entry.sessionId === sessionId &&
+					(runIds === undefined ||
+						runIds.some((runId) => runId === entry.runId)),
+			),
+			(entry) =>
+				Deferred.succeed(entry.stopped, undefined).pipe(
+					Effect.andThen(Deferred.await(entry.settled)),
+				),
+			{ discard: true, concurrency: "unbounded" },
+		);
+	});
+
+export const makeConduitApprovals = (deps: {
+	readonly projectOf: ProjectOf;
+}): ConduitApprovals => {
+	const asks: Asks = { waiting: new Set(), stoppedRuns: new Set() };
+	return {
+		mode: (sessionId) =>
+			inProject(
+				deps.projectOf,
+				sessionId,
+				getPermissionMode(sessionId),
+				undefined,
+			),
+		ask: (sessionId, tool, call) =>
+			inProject(
+				deps.projectOf,
+				sessionId,
+				ask(
+					asks,
+					sessionId,
+					tool.name,
+					isRecord(call.arguments) ? call.arguments : {},
+					call.runId,
+				),
+				"unavailable",
+			),
+		cancel: (sessionId, runIds) => cancel(asks, sessionId, runIds),
 	};
 };

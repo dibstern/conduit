@@ -339,6 +339,19 @@ export const conduitTool = (
 	name: unknown,
 ): ConduitTool | undefined => tools.find((tool) => tool.name === name);
 
+/** What each permission mode does with a tool that needs approval. */
+const APPROVAL_POLICY: Record<
+	SessionPermissionMode,
+	"ask" | "allowed" | "neverAsks"
+> = {
+	ask: "ask",
+	plan: "ask",
+	acceptEdits: "allowed",
+	auto: "allowed",
+	full: "allowed",
+	dontAsk: "neverAsks",
+};
+
 /** Asks the user first when the tool needs it and the session's permission mode says so; a refusal is the call's reply. */
 const approved = (
 	services: ConduitToolServices,
@@ -347,36 +360,27 @@ const approved = (
 	call: ConduitToolCall,
 ): Effect.Effect<string | undefined> => {
 	const { approvals } = services;
-	const unavailable = `Conduit could not ask the user to approve ${tool.name}, so it did not run.`;
-	if (!tool.needsApproval) return Effect.succeed(undefined);
-	if (!approvals) return Effect.succeed(unavailable);
-	const refusals: Record<Exclude<ConduitApproval, "allowed">, string> = {
+	const refusals: Record<ConduitApproval | "neverAsks", string | undefined> = {
+		allowed: undefined,
 		declined: `The user declined ${tool.name}, so it did not run.`,
 		expired: `The user did not answer the approval for ${tool.name} in time, so it did not run.`,
 		stopped: tool.stopped,
-		unavailable,
+		unavailable: `Conduit could not ask the user to approve ${tool.name}, so it did not run.`,
+		neverAsks: `${tool.name} needs the user's approval, and this session's permission mode never asks, so it did not run.`,
 	};
-	return approvals
-		.mode(sessionId)
-		.pipe(
-			Effect.flatMap((mode) =>
-				mode === "ask" || mode === "plan"
-					? approvals
-							.ask(sessionId, tool, call)
-							.pipe(
-								Effect.map((answer) =>
-									answer === "allowed" ? undefined : refusals[answer],
-								),
-							)
-					: Effect.succeed(
-							mode === "acceptEdits" || mode === "auto" || mode === "full"
-								? undefined
-								: mode === "dontAsk"
-									? `${tool.name} needs the user's approval, and this session's permission mode never asks, so it did not run.`
-									: unavailable,
-						),
-			),
-		);
+	if (!tool.needsApproval) return Effect.succeed(undefined);
+	if (!approvals) return Effect.succeed(refusals.unavailable);
+	return approvals.mode(sessionId).pipe(
+		Effect.flatMap((mode) => {
+			// A closed project, or a mode this table does not know, cannot approve.
+			const policy = (mode && APPROVAL_POLICY[mode]) ?? "unavailable";
+			return policy === "ask"
+				? approvals
+						.ask(sessionId, tool, call)
+						.pipe(Effect.map((answer) => refusals[answer]))
+				: Effect.succeed(refusals[policy]);
+		}),
+	);
 };
 
 /**

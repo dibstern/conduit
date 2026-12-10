@@ -45,6 +45,7 @@ import {
 } from "../persistence/events.js";
 import { CONDUIT_APPROVAL_PROCESS_ID } from "../provider/conduit-approvals.js";
 import { StaleCommandRejected } from "../provider/errors.js";
+import type { OrchestrationEngine } from "../provider/orchestration-engine.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import { RunnerProviderInstance } from "../provider/runner/runner-provider-instance.js";
 import {
@@ -581,6 +582,15 @@ const persistPermissionRule = (
 		}
 	});
 
+/**
+ * The engine that carries an answer to the prompt's provider. conduit raised its
+ * own prompts, so their answer goes straight to the waiting call instead.
+ */
+const providerEngine = (stored: StoredPromptReference | undefined) =>
+	stored?.provider_process_id === CONDUIT_APPROVAL_PROCESS_ID
+		? Effect.succeed(Option.none<OrchestrationEngine>())
+		: Effect.serviceOption(OrchestrationEngineTag);
+
 export const handlePermissionResponse = (
 	clientId: string,
 	payload: PermissionResponsePayload,
@@ -606,18 +616,9 @@ export const handlePermissionResponse = (
 			payload.commandId,
 		);
 		if (stored?.status === "resolved") return;
-		// conduit raised this prompt for one of its own tools: the waiting call takes the answer.
-		if (stored?.provider_process_id === CONDUIT_APPROVAL_PROCESS_ID) {
-			const answered = yield* pendingInteractions.resolvePermissionFromBrowser(
-				requestId,
-				decision,
-			);
-			if (Option.isNone(answered)) return yield* expirePrompt(stored);
-			return;
-		}
 		if (stored?.provider_process_id?.startsWith("opencode:"))
 			yield* resolveOpenCodePromptTarget(stored.session_id, stored);
-		const engineOption = yield* Effect.serviceOption(OrchestrationEngineTag);
+		const engineOption = yield* providerEngine(stored);
 		if (Option.isSome(engineOption)) {
 			const pending =
 				(yield* pendingInteractions.listPendingPermissions()).find(

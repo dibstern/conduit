@@ -328,13 +328,7 @@ export const makeProviderAdaptersLive = (
 						}),
 					),
 				);
-			const approvals = makeConduitApprovals({
-				projectContext: (sessionId) =>
-					projectContext(sessionId).pipe(
-						Effect.map((project) => project?.context),
-						Effect.orElseSucceed(() => undefined),
-					),
-			});
+			const approvals = makeConduitApprovals({ projectOf: projectContext });
 			const runBackground = Effect.runForkWith(Context.empty());
 			// 8.1, 8.3: SessionActivity reads the Run Ledger's tasks view, active Run and Servers, which
 			// the arm hands over after each commit that moves them.
