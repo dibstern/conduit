@@ -45,6 +45,7 @@ export const browserVisitHandlers: StepHandler[] = [
 					projectSlug: "myapp",
 					sessionId,
 					loading: false,
+					crashed: false,
 					appearance: "page",
 					viewport: { _tag: "fill" },
 					tabId: CHECKOUT,
