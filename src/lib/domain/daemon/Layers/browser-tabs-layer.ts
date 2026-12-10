@@ -3,22 +3,37 @@ import {
 	Array as Arr,
 	Clock,
 	Context,
+	Deferred,
 	Effect,
 	Exit,
 	FiberSet,
 	Layer,
+	Match,
 	Option,
+	PubSub,
 	Schedule,
 	Scope,
 	Semaphore,
+	Stream,
 	SubscriptionRef,
 } from "effect";
-import type { BrowserContext, Page } from "playwright-core";
+import type {
+	BrowserContext,
+	CDPSession,
+	Page,
+	Request,
+} from "playwright-core";
 import {
 	type BrowserDriver,
+	type BrowserNavigation,
 	type BrowserOpenTarget,
+	type BrowserStreamDown,
+	type BrowserStreamUp,
+	type BrowserTabAppearance,
 	type BrowserTabEntry,
 	BrowserTabId,
+	type BrowserViewerKind,
+	type BrowserViewportChoice,
 	PageVisitId,
 } from "../../../contracts/browser.js";
 import {
@@ -28,6 +43,7 @@ import {
 } from "../../../contracts/page-constants.js";
 import {
 	BrowserDriverStale,
+	BrowserTabAgentDrives,
 	BrowserTabCrashed,
 	BrowserTabDaemonFull,
 	BrowserTabGone,
@@ -38,9 +54,31 @@ import {
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
 import { PageBrowser } from "../Services/page-browser.js";
+import type { PublicProxyRefusal } from "../Services/public-proxy.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
 import { SessionDirectory } from "../Services/session-directory.js";
 import { leaseSessionBrowserContext } from "../Services/session-network-policy.js";
+import {
+	applyInput,
+	colorSchemeFor,
+	editableFocus,
+	FOCUS_BINDING,
+	failedPageNavigation,
+	history,
+	onFrames,
+	type PageInput,
+	type RecentRefusals,
+	recast,
+	refusalOf,
+	rememberRefusals,
+	type ScreencastMode,
+	screencastMode,
+	selectedText,
+	shownUrl,
+	viewportSize,
+	WATCH_FOCUS,
+} from "./browser-tab-page.js";
+import { makeViewerSlots, type ViewerSlots } from "./browser-tab-viewer.js";
 
 /** One Session Browser Context. A crash leaves it listed under its tabs but no longer reused. */
 interface SessionContext {
@@ -48,6 +86,9 @@ interface SessionContext {
 	readonly scope: Scope.Closeable;
 	readonly context: BrowserContext;
 	readonly tabIds: Set<BrowserTabId>;
+	// What the context's proxy refused, read when a navigation fails.
+	readonly refusals: PubSub.Subscription<PublicProxyRefusal<string>>;
+	readonly recent: RecentRefusals;
 	closed: boolean;
 	crashed: boolean;
 }
@@ -55,8 +96,22 @@ interface SessionContext {
 interface Tab {
 	entry: BrowserTabEntry;
 	readonly page: Page;
+	readonly cdp: Promise<CDPSession>;
 	readonly home: SessionContext;
 	lastUsed: number;
+	readonly viewers: Set<ViewerSlots>;
+	// Each tag's last broadcast, so a viewer that attaches sees the tab at once.
+	readonly latest: Map<BrowserStreamDown["_tag"], BrowserStreamDown>;
+	// Serializes screencast restarts as viewers come and go.
+	readonly screen: Semaphore.Semaphore;
+	// Ends every viewer's stream when the tab leaves the list.
+	readonly gone: Deferred.Deferred<void>;
+	screencast: ScreencastMode | undefined;
+	// The theme of the viewer that last attached or switched.
+	theme: "light" | "dark" | undefined;
+	// The size of the full viewer that last attached or resized.
+	fill: { readonly width: number; readonly height: number } | undefined;
+	refused: { host: string; port: number; reason: string } | undefined;
 }
 
 /** The daemon's tabs. Every change is synchronous, then published. */
@@ -105,7 +160,89 @@ const update = (
 ) =>
 	Effect.suspend(() => {
 		patch(r, tabId, change);
+		r.run(announce(r, tabId));
 		return publish(r);
+	});
+
+const broadcast = (tab: Tab, message: BrowserStreamDown) => {
+	tab.latest.set(message._tag, message);
+	for (const viewer of tab.viewers) viewer.deliver(message);
+};
+
+const watched = (r: Registry, tabId: BrowserTabId) =>
+	Effect.filterOrFail(tabOf(r, tabId), (tab) => tab.viewers.size > 0);
+
+const withCdp = <A>(tab: Tab, use: (cdp: CDPSession) => Promise<A>) =>
+	Effect.tryPromise(async () => use(await tab.cdp));
+
+/** Tells the tab's viewers where it is. */
+const announce = (r: Registry, tabId: BrowserTabId) =>
+	watched(r, tabId).pipe(
+		Effect.flatMap((tab) =>
+			withCdp(tab, history).pipe(
+				Effect.map((moves) =>
+					broadcast(tab, {
+						_tag: "navigation",
+						url: tab.entry.url,
+						title: tab.entry.title,
+						loading: tab.entry.loading,
+						...moves,
+						...(tab.refused === undefined ? {} : { refused: tab.refused }),
+					}),
+				),
+			),
+		),
+		Effect.ignore,
+	);
+
+const reportFocus = (r: Registry, tabId: BrowserTabId) =>
+	watched(r, tabId).pipe(
+		Effect.flatMap((tab) =>
+			Effect.tryPromise(() => editableFocus(tab.page)).pipe(
+				Effect.map((focus) => broadcast(tab, focus)),
+			),
+		),
+		Effect.ignore,
+	);
+
+const tabShowing = (r: Registry, page: Page) =>
+	Effect.fromNullishOr([...r.tabs.values()].find((tab) => tab.page === page));
+
+const focusMoved = (r: Registry, page: Page) =>
+	tabShowing(r, page).pipe(
+		Effect.flatMap((tab) => reportFocus(r, tab.entry.tabId)),
+		Effect.ignore,
+	);
+
+// A top-level navigation that failed shows the URL it tried, and the policy's
+// refusal if that is why. The proxy reports a refusal before Chromium hears of
+// it, so the refusal is already waiting when the failure arrives.
+const navigationFailed = (
+	r: Registry,
+	home: SessionContext,
+	request: Request,
+) =>
+	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
+		Effect.map((refusals) => rememberRefusals(home.recent, refusals)),
+		Effect.andThen(Effect.try(() => failedPageNavigation(request))),
+		Effect.filterOrFail((failed) => failed),
+		Effect.andThen(() => tabShowing(r, request.frame().page())),
+		Effect.flatMap((tab) => {
+			tab.refused = refusalOf(request.url(), home.recent);
+			return update(r, tab.entry.tabId, {
+				url: request.url(),
+				title: "",
+				loading: false,
+			});
+		}),
+		Effect.ignore,
+	);
+
+const navigated = (r: Registry, tab: Tab, url: string) =>
+	Effect.suspend(() => {
+		const shown = shownUrl(url);
+		tab.refused = shown.url === undefined ? tab.refused : undefined;
+		return update(r, tab.entry.tabId, shown);
 	});
 
 const tabOf = (r: Registry, tabId: BrowserTabId) =>
@@ -125,6 +262,9 @@ const liveTab = (r: Registry, tabId: BrowserTabId) =>
 
 const unavailable = (reason: string) =>
 	Effect.fail(new BrowserTabUnavailable({ reason }));
+
+const CLOSED_WHILE_OPENING =
+	"The session's browser closed while the tab opened; try again.";
 
 const ensureSessionRoom = (r: Registry, sessionId: string) =>
 	Effect.suspend(() =>
@@ -147,7 +287,7 @@ const ensureRoom = (r: Registry, sessionId: string) =>
 const refresh = (r: Registry, tabId: BrowserTabId, page: Page) =>
 	Effect.tryPromise(() => page.title()).pipe(
 		Effect.flatMap((title) =>
-			update(r, tabId, { title, url: page.url(), loading: false }),
+			update(r, tabId, { title, ...shownUrl(page.url()), loading: false }),
 		),
 		Effect.catch(() => update(r, tabId, { loading: false })),
 	);
@@ -172,17 +312,30 @@ const addTab = (
 			appearance: "page",
 			viewport: { _tag: "fill" },
 		};
-		r.tabs.set(tabId, {
+		const tab: Tab = {
 			entry: opened,
 			page,
+			cdp: page.context().newCDPSession(page),
 			home,
 			lastUsed: yield* Clock.currentTimeMillis,
-		});
+			viewers: new Set(),
+			latest: new Map(),
+			screen: yield* Semaphore.make(1),
+			gone: yield* Deferred.make<void>(),
+			screencast: undefined,
+			theme: undefined,
+			fill: undefined,
+			refused: undefined,
+		};
+		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
+		tab.cdp.then(
+			(cdp) => onFrames(cdp, (frame) => broadcast(tab, frame)),
+			() => {},
+		);
 		page.on("popup", (popup) => r.run(adopt(r, tabId, popup)));
 		page.on("framenavigated", (frame) => {
-			if (frame === page.mainFrame())
-				r.run(update(r, tabId, { url: frame.url() }));
+			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
 		page.on("close", () => r.run(dropSelfClosed(r, tabId, page)));
@@ -241,9 +394,16 @@ const forget = (r: Registry, home: SessionContext) => {
 		r.contexts.delete(home.sessionId);
 };
 
+/** Takes the tab off the list and ends its viewers' streams. */
+const unlist = (r: Registry, tabId: BrowserTabId) => {
+	const tab = r.tabs.get(tabId);
+	r.tabs.delete(tabId);
+	if (tab !== undefined) Deferred.doneUnsafe(tab.gone, Effect.void);
+};
+
 const discard = (r: Registry, home: SessionContext) => {
 	home.closed = true;
-	for (const tabId of home.tabIds) r.tabs.delete(tabId);
+	for (const tabId of home.tabIds) unlist(r, tabId);
 	home.tabIds.clear();
 	forget(r, home);
 };
@@ -274,9 +434,23 @@ const openContext = (r: Registry, sessionId: string) =>
 				scope,
 				context: lease.context,
 				tabIds: new Set(),
+				refusals: yield* lease.refusals,
+				recent: new Map(),
 				closed: false,
 				crashed: false,
 			};
+			lease.context.on("requestfailed", (request) =>
+				r.run(navigationFailed(r, home, request)),
+			);
+			// Every frame of every page, popups included, reports focus moving.
+			yield* Effect.tryPromise(() =>
+				Promise.all([
+					lease.context.exposeBinding(FOCUS_BINDING, ({ page }) =>
+						r.run(focusMoved(r, page)),
+					),
+					lease.context.addInitScript(WATCH_FOCUS),
+				]),
+			).pipe(Effect.catch(() => unavailable(CLOSED_WHILE_OPENING)));
 			// Runs before the lease closes the context: its tabs leave the list first.
 			yield* Effect.addFinalizer(() =>
 				Effect.suspend(() => {
@@ -327,12 +501,7 @@ const newPage = (home: SessionContext) =>
 	Effect.tryPromise(() => home.context.newPage()).pipe(
 		Effect.filterOrFail(() => !(home.closed || home.crashed)),
 		Effect.catch(() =>
-			Effect.andThen(
-				closeIfEmpty(home),
-				unavailable(
-					"The session's browser closed while the tab opened; try again.",
-				),
-			),
+			Effect.andThen(closeIfEmpty(home), unavailable(CLOSED_WHILE_OPENING)),
 		),
 	);
 
@@ -387,7 +556,7 @@ const openTab = (
 const removeTab = (r: Registry, tabId: BrowserTabId) =>
 	Effect.flatMap(tabOf(r, tabId), (tab) =>
 		Effect.suspend(() => {
-			r.tabs.delete(tabId);
+			unlist(r, tabId);
 			tab.home.tabIds.delete(tabId);
 			return Effect.andThen(
 				publish(r),
@@ -422,12 +591,194 @@ const setDriver = (
 			if (epoch !== tab.entry.driverEpoch)
 				return Effect.fail(new BrowserDriverStale({ tabId }));
 			tab.entry = { ...tab.entry, driver, driverEpoch: epoch + 1 };
+			broadcast(tab, driverOf(tab.entry));
 			return Effect.andThen(markUsed(r, tabId), publish(r));
 		},
 	);
 
+const driverOf = (entry: BrowserTabEntry): BrowserStreamDown => ({
+	_tag: "driver",
+	driver: entry.driver,
+	epoch: entry.driverEpoch,
+});
+
+/** Runs one screencast while the tab has viewers, sized for who watches. */
+const recastFor = (tab: Tab) =>
+	tab.screen.withPermits(1)(
+		Effect.suspend(() => {
+			const mode = screencastMode(
+				[...tab.viewers].map((viewer) => viewer.kind),
+			);
+			if (mode === tab.screencast) return Effect.void;
+			tab.screencast = mode;
+			return Effect.ignore(withCdp(tab, (cdp) => recast(cdp, mode)));
+		}),
+	);
+
+const applyAppearance = (tab: Tab) =>
+	Effect.ignore(
+		Effect.tryPromise(() =>
+			tab.page.emulateMedia({
+				colorScheme: colorSchemeFor(tab.entry.appearance, tab.theme),
+			}),
+		),
+	);
+
+const applyViewport = (tab: Tab) =>
+	Effect.fromNullishOr(viewportSize(tab.entry.viewport, tab.fill)).pipe(
+		Effect.flatMap((size) =>
+			Effect.tryPromise(() => tab.page.setViewportSize(size)),
+		),
+		Effect.ignore,
+	);
+
+const userTab = (r: Registry, tabId: BrowserTabId) =>
+	Effect.filterOrFail(
+		liveTab(r, tabId),
+		(tab) => tab.entry.driver === "user",
+		() => new BrowserTabAgentDrives({ tabId }),
+	);
+
+/** Input counts only while you drive. */
+const whenUserDrives = (tab: Tab, effect: Effect.Effect<void>) =>
+	Effect.suspend(() => (tab.entry.driver === "user" ? effect : Effect.void));
+
+// A pointer up may have focused a field, or focused none.
+const focusAfter = (
+	r: Registry,
+	tab: Tab,
+	input: Extract<BrowserStreamUp, { _tag: "pointer" }>,
+) => (input.kind === "up" ? reportFocus(r, tab.entry.tabId) : Effect.void);
+
+const fillTo = (tab: Tab, size: { width: number; height: number }) =>
+	Effect.suspend(() => {
+		tab.fill = size;
+		return tab.entry.viewport._tag === "fill"
+			? applyViewport(tab)
+			: Effect.void;
+	});
+
+const receive = (
+	r: Registry,
+	tab: Tab,
+	viewer: ViewerSlots,
+	message: BrowserStreamUp,
+): Effect.Effect<void> => {
+	const apply = (input: PageInput) =>
+		whenUserDrives(
+			tab,
+			Effect.ignore(withCdp(tab, (cdp) => applyInput(tab.page, cdp, input))),
+		);
+	return Match.valueTags(message, {
+		pointer: (input) => Effect.andThen(apply(input), focusAfter(r, tab, input)),
+		wheel: apply,
+		key: apply,
+		text: apply,
+		composition: apply,
+		paste: apply,
+		selectChoice: apply,
+		dialogAnswer: apply,
+		// Every copy gets an answer, whoever drives: reading the selection changes nothing.
+		copy: () =>
+			Effect.tryPromise(() => selectedText(tab.page)).pipe(
+				Effect.orElseSucceed(() => ""),
+				Effect.map((text) => viewer.deliver({ _tag: "copied", text })),
+			),
+		viewerTheme: ({ theme }) =>
+			Effect.suspend(() => {
+				tab.theme = theme;
+				return applyAppearance(tab);
+			}),
+		viewerSize: ({ width, height }) =>
+			viewer.kind === "full" ? fillTo(tab, { width, height }) : Effect.void,
+	});
+};
+
+const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
+	Effect.gen(function* () {
+		const tab = yield* liveTab(r, tabId);
+		const viewer = yield* makeViewerSlots(kind);
+		yield* Effect.acquireRelease(
+			Effect.sync(() => {
+				tab.viewers.add(viewer);
+				for (const message of tab.latest.values()) viewer.deliver(message);
+				viewer.deliver(driverOf(tab.entry));
+			}),
+			// Leaving counts as use, so the idle clock starts from here.
+			() =>
+				Effect.suspend(() => {
+					tab.viewers.delete(viewer);
+					return Effect.andThen(
+						Effect.ignore(markUsed(r, tabId)),
+						recastFor(tab),
+					);
+				}),
+		);
+		yield* Effect.ignore(markUsed(r, tabId));
+		yield* recastFor(tab);
+		r.run(Effect.andThen(announce(r, tabId), reportFocus(r, tabId)));
+		return {
+			down: viewer.down.pipe(Stream.interruptWhen(Deferred.await(tab.gone))),
+			send: (message: BrowserStreamUp) => receive(r, tab, viewer, message),
+		};
+	});
+
+const go = (page: Page, navigation: BrowserNavigation) => {
+	const goTo = (target: BrowserOpenTarget) => page.goto(urlOf(target));
+	return Match.valueTags(navigation, {
+		url: goTo,
+		server: goTo,
+		back: () => page.goBack(),
+		forward: () => page.goForward(),
+		reload: () => page.reload(),
+	});
+};
+
+// Runs on after the call returns; the stream and the tab list report how it goes.
+const navigate = (
+	r: Registry,
+	tabId: BrowserTabId,
+	navigation: BrowserNavigation,
+) =>
+	Effect.gen(function* () {
+		const tab = yield* userTab(r, tabId);
+		yield* markUsed(r, tabId);
+		yield* update(r, tabId, { loading: true });
+		// A failed navigation reports itself, and the page may still show the
+		// URL it failed to leave.
+		r.run(
+			Effect.tryPromise(() => go(tab.page, navigation)).pipe(
+				Effect.andThen(refresh(r, tabId, tab.page)),
+				Effect.catch(() => update(r, tabId, { loading: false })),
+			),
+		);
+	});
+
+const setViewport = (
+	r: Registry,
+	tabId: BrowserTabId,
+	viewport: typeof BrowserViewportChoice.Type,
+) =>
+	Effect.gen(function* () {
+		const tab = yield* userTab(r, tabId);
+		yield* markUsed(r, tabId);
+		yield* update(r, tabId, { viewport });
+		yield* applyViewport(tab);
+	});
+
+const setAppearance = (
+	r: Registry,
+	tabId: BrowserTabId,
+	appearance: BrowserTabAppearance,
+) =>
+	Effect.gen(function* () {
+		const tab = yield* liveTab(r, tabId);
+		yield* update(r, tabId, { appearance });
+		yield* applyAppearance(tab);
+	});
+
 // Each tab's idle time is read just before it closes, so a tab used while the
-// reaper waited for the lock stays.
+// reaper waited for the lock stays. A watched tab is never idle.
 const reapIdle = (r: Registry, idleCloseMs: number) =>
 	r.lock.withPermits(1)(
 		Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -435,7 +786,10 @@ const reapIdle = (r: Registry, idleCloseMs: number) =>
 				[...r.tabs.keys()],
 				(tabId) =>
 					tabOf(r, tabId).pipe(
-						Effect.filterOrFail((tab) => now - tab.lastUsed >= idleCloseMs),
+						Effect.filterOrFail(
+							(tab) =>
+								tab.viewers.size === 0 && now - tab.lastUsed >= idleCloseMs,
+						),
 						Effect.andThen(removeTab(r, tabId)),
 						Effect.ignore,
 					),
@@ -487,6 +841,11 @@ export const makeBrowserTabsLive = (
 				setDriver: (tabId, driver, epoch) => setDriver(r, tabId, driver, epoch),
 				markUsed: (tabId) => markUsed(r, tabId),
 				page: (tabId) => Effect.map(liveTab(r, tabId), (tab) => tab.page),
+				attach: (tabId, viewer) => attach(r, tabId, viewer),
+				navigate: (tabId, navigation) => navigate(r, tabId, navigation),
+				setViewport: (tabId, viewport) => setViewport(r, tabId, viewport),
+				setAppearance: (tabId, appearance) =>
+					setAppearance(r, tabId, appearance),
 				list: SubscriptionRef.changes(r.list),
 			});
 		}),

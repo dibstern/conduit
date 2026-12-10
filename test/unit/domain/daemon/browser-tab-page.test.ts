@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+// The page helpers can fail by: dropping a character the viewer's layout
+// composed (Option+3's "£") or a non-US key, or typing text for a shortcut or
+// on key up; casting while nobody watches, or casting
+// thumbnails at full quality beside a full viewer; packing modifiers into the
+// wrong CDP bits; raising a phone keyboard for a button, checkbox or read-only
+// field, or not raising it for a text field; reporting a box for a field that
+// takes no typing; reading the document selection instead of a field's, or
+// failing when nothing is selected; ignoring a dark viewer under "follow", or
+// overriding the page under "page"; sizing Fill before a full viewer reports;
+// letting remembered refusals grow without bound, or keeping a stale reason;
+// matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
+// aborted or subframe navigation as refused; and showing chrome-error: URLs.
+
+import { describe, expect, it } from "vitest";
+import {
+	colorSchemeFor,
+	failedPageNavigation,
+	focusReport,
+	modifierMask,
+	pressKey,
+	type RecentRefusals,
+	refusalOf,
+	rememberRefusals,
+	screencastMode,
+	selectionIn,
+	shownUrl,
+	takesTyping,
+	viewportSize,
+} from "../../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
+
+describe("screencastMode", () => {
+	it("casts only while someone watches, at full quality if anyone watches in full", () => {
+		expect(screencastMode([])).toBeUndefined();
+		expect(screencastMode(["thumbnail", "thumbnail"])).toBe("thumbnail");
+		expect(screencastMode(["thumbnail", "full"])).toBe("full");
+	});
+});
+
+describe("modifierMask", () => {
+	it("packs alt, ctrl, meta and shift into CDP's bits", () => {
+		const none = { alt: false, ctrl: false, meta: false, shift: false };
+		expect(modifierMask(none)).toBe(0);
+		expect(modifierMask({ ...none, alt: true })).toBe(1);
+		expect(modifierMask({ ...none, ctrl: true })).toBe(2);
+		expect(modifierMask({ ...none, meta: true })).toBe(4);
+		expect(modifierMask({ ...none, shift: true })).toBe(8);
+		expect(
+			modifierMask({ alt: true, ctrl: true, meta: true, shift: true }),
+		).toBe(15);
+	});
+});
+
+describe("pressKey", () => {
+	const none = { alt: false, ctrl: false, meta: false, shift: false };
+	const record = () => {
+		const calls: string[] = [];
+		const keyboard = {
+			down: async (key: string) => void calls.push(`down ${key}`),
+			up: async (key: string) => void calls.push(`up ${key}`),
+			insertText: async (text: string) => void calls.push(`type ${text}`),
+		};
+		return { calls, keyboard };
+	};
+	const press = (
+		key: string,
+		modifiers: Partial<typeof none>,
+		kinds: readonly ("down" | "up")[] = ["down", "up"],
+	) => {
+		const { calls, keyboard } = record();
+		for (const kind of kinds)
+			void pressKey(keyboard, {
+				_tag: "key",
+				kind,
+				key,
+				code: "",
+				modifiers: { ...none, ...modifiers },
+			});
+		return calls;
+	};
+
+	it("types a character the viewer's layout composed, once", () => {
+		expect(press("£", { alt: true })).toEqual(["type £"]);
+		expect(press("é", {})).toEqual(["type é"]);
+		expect(press("å", { alt: true, shift: true })).toEqual(["type å"]);
+	});
+
+	it("presses keys Playwright knows, and shortcuts", () => {
+		expect(press("a", {})).toEqual(["down a", "up a"]);
+		expect(press("Enter", { alt: true })).toEqual(["down Enter", "up Enter"]);
+		expect(press("c", { meta: true })).toEqual(["down c", "up c"]);
+		expect(press("ç", { ctrl: true, alt: true })).toEqual(["down ç", "up ç"]);
+	});
+});
+
+describe("takesTyping", () => {
+	it.each([
+		[{ tagName: "INPUT", type: "text" }, true],
+		[{ tagName: "INPUT", type: "" }, true],
+		[{ tagName: "INPUT", type: "email" }, true],
+		[{ tagName: "TEXTAREA" }, true],
+		[{ tagName: "DIV", isContentEditable: true }, true],
+		[{ tagName: "INPUT", type: "checkbox" }, false],
+		[{ tagName: "INPUT", type: "submit" }, false],
+		[{ tagName: "INPUT", type: "text", readOnly: true }, false],
+		[{ tagName: "TEXTAREA", disabled: true }, false],
+		[{ tagName: "BUTTON" }, false],
+		[{ tagName: "BODY", isContentEditable: false }, false],
+	])("%o takes typing: %s", (element, expected) => {
+		expect(takesTyping(element)).toBe(expected);
+	});
+});
+
+describe("focusReport", () => {
+	const box = { x: 1, y: 2, width: 30, height: 40 };
+	it("carries the field's box only when it takes typing", () => {
+		expect(focusReport(true, box)).toEqual({
+			_tag: "editableFocus",
+			focused: true,
+			rect: box,
+		});
+		expect(focusReport(false, box)).toEqual({
+			_tag: "editableFocus",
+			focused: false,
+		});
+		expect(focusReport(true, null)).toEqual({
+			_tag: "editableFocus",
+			focused: true,
+		});
+	});
+});
+
+describe("selectionIn", () => {
+	it("reads a field's own selection", () => {
+		const input = document.createElement("input");
+		input.value = "hello world";
+		document.body.append(input);
+		input.setSelectionRange(6, 11);
+		expect(selectionIn(input)).toBe("world");
+		input.remove();
+	});
+
+	it("reads the document's selection outside a field", () => {
+		const paragraph = document.createElement("p");
+		paragraph.textContent = "pick me";
+		document.body.append(paragraph);
+		expect(selectionIn(document.body)).toBe("");
+		document.getSelection()?.selectAllChildren(paragraph);
+		expect(selectionIn(document.body)).toBe("pick me");
+		paragraph.remove();
+	});
+});
+
+describe("colorSchemeFor", () => {
+	it("follows the viewer, leaves the page alone, or forces a scheme", () => {
+		expect(colorSchemeFor("follow", "dark")).toBe("dark");
+		expect(colorSchemeFor("follow", undefined)).toBeNull();
+		expect(colorSchemeFor("page", "dark")).toBeNull();
+		expect(colorSchemeFor("light", "dark")).toBe("light");
+	});
+});
+
+describe("viewportSize", () => {
+	it("waits for a full viewer in Fill and resolves presets and sizes", () => {
+		expect(viewportSize({ _tag: "fill" }, undefined)).toBeUndefined();
+		expect(viewportSize({ _tag: "fill" }, { width: 390, height: 700 })).toEqual(
+			{ width: 390, height: 700 },
+		);
+		expect(
+			viewportSize({ _tag: "preset", preset: "phone" }, undefined),
+		).toEqual({ width: 390, height: 844 });
+		expect(
+			viewportSize({ _tag: "size", width: 500, height: 600 }, undefined),
+		).toEqual({ width: 500, height: 600 });
+	});
+});
+
+describe("refusals", () => {
+	it("keeps each host's newest reason and forgets the oldest past the cap", () => {
+		const recent: RecentRefusals = new Map();
+		rememberRefusals(recent, [
+			{ host: "a.test", port: 80, reason: "old" },
+			{ host: "a.test", port: 80, reason: "new" },
+		]);
+		expect(recent.get("a.test:80")).toBe("new");
+		rememberRefusals(
+			recent,
+			Array.from({ length: 64 }, (_, i) => ({
+				host: `h${i}.test`,
+				port: 443,
+				reason: "r",
+			})),
+		);
+		expect(recent.size).toBe(64);
+		expect(recent.has("a.test:80")).toBe(false);
+	});
+
+	it("matches a failed URL on host and effective port", () => {
+		const recent: RecentRefusals = new Map([
+			["169.254.169.254:80", "link-local"],
+			["::1:8080", "loopback"],
+			["x.test:443", "blocked"],
+		]);
+		expect(refusalOf("http://169.254.169.254/latest", recent)).toEqual({
+			host: "169.254.169.254",
+			port: 80,
+			reason: "link-local",
+		});
+		expect(refusalOf("http://[::1]:8080/", recent)?.reason).toBe("loopback");
+		expect(refusalOf("https://x.test/", recent)?.port).toBe(443);
+		expect(refusalOf("http://x.test/", recent)).toBeUndefined();
+		expect(refusalOf("not a url", recent)).toBeUndefined();
+		expect(refusalOf("about:blank", recent)).toBeUndefined();
+	});
+});
+
+describe("failedPageNavigation", () => {
+	const request = (
+		navigation: boolean,
+		parent: unknown,
+		errorText: string | undefined,
+	) => ({
+		isNavigationRequest: () => navigation,
+		frame: () => ({ parentFrame: () => parent }),
+		failure: () => (errorText === undefined ? null : { errorText }),
+	});
+
+	it("counts only top-level navigations that were not cut short", () => {
+		expect(failedPageNavigation(request(true, null, "net::ERR_FAILED"))).toBe(
+			true,
+		);
+		expect(failedPageNavigation(request(true, null, undefined))).toBe(true);
+		expect(failedPageNavigation(request(true, null, "net::ERR_ABORTED"))).toBe(
+			false,
+		);
+		expect(failedPageNavigation(request(true, {}, "net::ERR_FAILED"))).toBe(
+			false,
+		);
+		expect(failedPageNavigation(request(false, null, "net::ERR_FAILED"))).toBe(
+			false,
+		);
+	});
+});
+
+describe("shownUrl", () => {
+	it("keeps the failed URL in place of a Chromium error page", () => {
+		expect(shownUrl("chrome-error://chromewebdata/")).toEqual({});
+		expect(shownUrl("https://x.test/")).toEqual({ url: "https://x.test/" });
+	});
+});

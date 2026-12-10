@@ -471,6 +471,7 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/browser-tabs.test.ts \
   test/integration/daemon/session-network-policy.test.ts \
   test/integration/daemon/preview-gate.test.ts \
+  test/integration/daemon/browser-tab-stream.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
@@ -479,9 +480,11 @@ ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
 ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
 ```
 
-`page-browser.test.ts`, `page-browser-leases.test.ts`, `browser-tabs.test.ts`
-and `session-network-policy.test.ts` launch the real pinned browser
-(`browser-tabs.test.ts` writes `test-results/6zn97-5-browser-tabs/report.json`).
+`page-browser.test.ts`, `page-browser-leases.test.ts`, `browser-tabs.test.ts`,
+`session-network-policy.test.ts` and `browser-tab-stream.test.ts` launch the real pinned browser
+(`browser-tabs.test.ts` writes `test-results/6zn97-5-browser-tabs/report.json`;
+`browser-tab-stream.test.ts` writes `test-results/6zn97-7-tab-stream/` with its
+report and captured frames).
 The policy test starts node Servers for two sessions, plus an HTTPS one, and
 probes them from a tab: by address, by each way a public page can ask, and from
 the Server's own page. It writes every probe and its outcome to

@@ -732,6 +732,24 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						.setDriver(tabId, driver, epoch)
 						.pipe(Effect.as({ ok: true as const })),
 				),
+			NavigateBrowserTab: ({ tabId, navigation }) =>
+				withBrowserTabs((tabs) =>
+					tabs
+						.navigate(tabId, navigation)
+						.pipe(Effect.as({ ok: true as const })),
+				),
+			SetBrowserViewport: ({ tabId, viewport }) =>
+				withBrowserTabs((tabs) =>
+					tabs
+						.setViewport(tabId, viewport)
+						.pipe(Effect.as({ ok: true as const })),
+				),
+			SetBrowserTabAppearance: ({ tabId, appearance }) =>
+				withBrowserTabs((tabs) =>
+					tabs
+						.setAppearance(tabId, appearance)
+						.pipe(Effect.as({ ok: true as const })),
+				),
 			SubscribePageTools: () =>
 				pageBrowser.changes.pipe(
 					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),

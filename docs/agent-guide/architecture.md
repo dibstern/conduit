@@ -445,6 +445,20 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   the hook does not see a WebSocket opened in a dedicated worker, a fetch from
   a SharedWorker, or the hop after a redirect. A public page can still reach
   an HTTPS session Server those three ways.
+- **Tab stream** (`server/browser-stream-socket.ts`,
+  `Layers/browser-tab-viewer.ts`, `Layers/browser-tab-page.ts`). The upgrade
+  router serves `BROWSER_STREAM_PATH` beside `/rpc` with the same origin and
+  PIN checks; each connection is one viewer (`full`, `mini` or `thumbnail`) of
+  one tab. A tab screencasts only while someone watches, and thumbnails alone
+  get a smaller cast. Each viewer has one slot per message tag, so a viewer
+  that stops reading holds one frame and never slows the others; the socket
+  awaits each send before taking the next. Input applies only while you drive
+  (`copy` is always answered). A pointer up and every focus change report
+  `editableFocus` with the field's box. A full viewer's size sizes a Fill tab,
+  `viewerTheme` drives appearance `follow`, a watched tab is never idle, and a
+  top-level navigation the lease's proxy refused carries `refused` on the
+  `navigation` message. `NavigateBrowserTab`, `SetBrowserViewport` and
+  `SetBrowserTabAppearance` are the tab's RPCs.
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

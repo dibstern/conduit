@@ -4,13 +4,19 @@
 // discarded with its last tab, so removing or detaching the session closes
 // them. Tabs live in memory only: a daemon restart loses every one.
 
-import { Context, Data, type Effect, type Stream } from "effect";
+import { Context, Data, type Effect, type Scope, type Stream } from "effect";
 import type { Page } from "playwright-core";
 import type {
 	BrowserDriver,
+	BrowserNavigation,
 	BrowserOpenTarget,
+	BrowserStreamDown,
+	BrowserStreamUp,
+	BrowserTabAppearance,
 	BrowserTabEntry,
 	BrowserTabId,
+	BrowserViewerKind,
+	BrowserViewportChoice,
 } from "../../../contracts/browser.js";
 import {
 	BROWSER_TABS_MAX,
@@ -68,6 +74,28 @@ export class BrowserDriverStale extends Data.TaggedError("BrowserDriverStale")<{
 	}
 }
 
+/** Your navigation and viewport choice wait for the toggle. */
+export class BrowserTabAgentDrives extends Data.TaggedError(
+	"BrowserTabAgentDrives",
+)<{ readonly tabId: string }> {
+	get message(): string {
+		return "The agent drives this tab; take control first.";
+	}
+}
+
+/** One viewer on a tab's stream socket. */
+export interface BrowserTabViewer {
+	/**
+	 * What the socket sends: the tab's current state, then each change. Each
+	 * tag's newest message replaces one the viewer has not taken yet, so a slow
+	 * viewer skips to the newest frame, and frames come no faster than the
+	 * viewer's kind allows.
+	 */
+	readonly down: Stream.Stream<BrowserStreamDown>;
+	/** Input is dropped unless you drive; theme and size reports always count. */
+	readonly send: (message: BrowserStreamUp) => Effect.Effect<void>;
+}
+
 export interface BrowserTabsShape {
 	/**
 	 * Opens a tab in the session's context. Whoever opens it drives it, and an
@@ -96,6 +124,38 @@ export interface BrowserTabsShape {
 	readonly page: (
 		tabId: BrowserTabId,
 	) => Effect.Effect<Page, BrowserTabGone | BrowserTabCrashed>;
+	/**
+	 * Watches the tab until the scope closes. The tab's screencast runs while
+	 * it has viewers, and a watched tab is never idle.
+	 */
+	readonly attach: (
+		tabId: BrowserTabId,
+		viewer: BrowserViewerKind,
+	) => Effect.Effect<
+		BrowserTabViewer,
+		BrowserTabGone | BrowserTabCrashed,
+		Scope.Scope
+	>;
+	/** Starts your navigation; the stream and the tab list report how it goes. */
+	readonly navigate: (
+		tabId: BrowserTabId,
+		navigation: BrowserNavigation,
+	) => Effect.Effect<
+		void,
+		BrowserTabGone | BrowserTabCrashed | BrowserTabAgentDrives
+	>;
+	readonly setViewport: (
+		tabId: BrowserTabId,
+		viewport: typeof BrowserViewportChoice.Type,
+	) => Effect.Effect<
+		void,
+		BrowserTabGone | BrowserTabCrashed | BrowserTabAgentDrives
+	>;
+	/** Anyone may change it; follow takes the theme of the viewer that last reported one. */
+	readonly setAppearance: (
+		tabId: BrowserTabId,
+		appearance: BrowserTabAppearance,
+	) => Effect.Effect<void, BrowserTabGone | BrowserTabCrashed>;
 	/** Every tab, grouped by session: the current list, then the list after each change. */
 	readonly list: Stream.Stream<readonly BrowserTabEntry[]>;
 }

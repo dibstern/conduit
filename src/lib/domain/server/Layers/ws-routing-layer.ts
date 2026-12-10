@@ -3,8 +3,10 @@
 import type http from "node:http";
 import type net from "node:net";
 import { Context, Data, Deferred, Effect, Exit, Layer, Ref } from "effect";
+import { BROWSER_STREAM_PATH } from "../../../contracts/browser.js";
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
+import { makeBrowserStreamSocket } from "../../../server/browser-stream-socket.js";
 import {
 	getClientIp,
 	isOwnOrigin,
@@ -259,6 +261,8 @@ const destroySocket = (socket: net.Socket) =>
 		if (!socket.destroyed) socket.destroy();
 	});
 
+const pathOf = (url: string | undefined) => url?.split("?", 1)[0] ?? "";
+
 const formatCause = (cause: unknown): string =>
 	cause instanceof Error ? cause.message : String(cause);
 
@@ -311,7 +315,8 @@ const handleFailure = (
  * Scoped Layer that attaches the WebSocket upgrade handler to the HTTP server.
  *
  * The handler authenticates requests and hands each accepted socket to the
- * shared /rpc handler; projects open on the first RPC that names them.
+ * shared /rpc handler, or to the Browser Tab stream; projects open on the
+ * first RPC that names them.
  *
  * Finalizer removes the upgrade listener to prevent leaks in tests.
  */
@@ -354,14 +359,26 @@ export const WebSocketRoutingLive: Layer.Layer<
 				).pipe(Effect.asVoid),
 		);
 
+		// The RPC socket, and each Browser Tab viewer's stream socket.
+		const sockets = new Map<
+			string,
+			(req: http.IncomingMessage, socket: net.Socket, head: Buffer) => void
+		>([
+			[
+				"/rpc",
+				(req, socket, head) => rpcHandler.handleUpgrade(req, socket, head),
+			],
+			[BROWSER_STREAM_PATH, yield* makeBrowserStreamSocket],
+		]);
+
 		const routeUpgrade = (
 			req: http.IncomingMessage,
 			socket: net.Socket,
 			head: Buffer,
 		) =>
 			Effect.gen(function* () {
-				const isSharedRpc = req.url === "/rpc" || req.url?.startsWith("/rpc?");
-				if (!isSharedRpc) {
+				const upgrade = sockets.get(pathOf(req.url));
+				if (upgrade === undefined) {
 					return yield* new WebSocketUpgradeError({
 						reason: "invalid_path",
 						url: req.url ?? "",
@@ -390,7 +407,7 @@ export const WebSocketRoutingLive: Layer.Layer<
 					});
 				}
 
-				yield* Effect.sync(() => rpcHandler.handleUpgrade(req, socket, head));
+				yield* Effect.sync(() => upgrade(req, socket, head));
 			}).pipe(
 				Effect.catch((error) => handleFailure(error, req, socket)),
 				Effect.annotateLogs("component", "ws-routing"),
