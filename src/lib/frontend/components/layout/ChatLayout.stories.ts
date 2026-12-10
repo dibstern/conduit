@@ -64,25 +64,28 @@ const STUB_VERSION = "0.0.0-storybook";
  */
 function stubProjectFetches(): () => void {
 	const realFetch = globalThis.fetch;
-	globalThis.fetch = (input: RequestInfo | URL, _init?: RequestInit) => {
-		const url = input instanceof Request ? input.url : String(input);
-		const body = url.endsWith("/info")
-			? { version: STUB_VERSION }
-			: url.endsWith("/api/status")
-				? { status: "ready" }
-				: null;
-		return body
-			? Promise.resolve(
-					new Response(JSON.stringify(body), {
-						status: 200,
-						headers: { "content-type": "application/json" },
-					}),
-				)
-			: Promise.reject(new TypeError("Failed to fetch"));
-	};
+	globalThis.fetch = (input: RequestInfo | URL, _init?: RequestInit) =>
+		stubProjectResponse(input instanceof Request ? input.url : String(input));
 	return () => {
 		globalThis.fetch = realFetch;
 	};
+}
+
+const STUB_BODIES = [
+	["/info", { version: STUB_VERSION }],
+	["/api/status", { status: "ready" }],
+] as const;
+
+function stubProjectResponse(url: string): Promise<Response> {
+	const stub = STUB_BODIES.find(([suffix]) => url.endsWith(suffix));
+	return stub
+		? Promise.resolve(
+				new Response(JSON.stringify(stub[1]), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			)
+		: Promise.reject(new TypeError("Failed to fetch"));
 }
 
 const meta = {

@@ -78,16 +78,14 @@ function resize(width: number) {
 async function assertMeter(node: HTMLElement, levels: number, filled: number) {
 	const meter = node.querySelector<HTMLElement>(".effort-meter");
 	if (!meter) throw new Error("The effort meter is missing");
-	const bars = Array.from(meter.children);
-	await expect(bars).toHaveLength(levels);
 	const color = getComputedStyle(meter).color;
-	for (const [index, bar] of bars.entries()) {
-		if (index < filled) {
-			await expect(getComputedStyle(bar).backgroundColor).toBe(color);
-		} else {
-			await expect(getComputedStyle(bar).backgroundColor).not.toBe(color);
-		}
-	}
+	// Each bar reads as filled when it takes the meter's colour.
+	await expect(
+		Array.from(
+			meter.children,
+			(bar) => getComputedStyle(bar).backgroundColor === color,
+		),
+	).toEqual(Array.from({ length: levels }, (_, index) => index < filled));
 }
 
 async function holdMenu(canvasElement: HTMLElement) {

@@ -563,45 +563,8 @@
 			"lib.domain.server.Services.static-file-handler.serveFileContent": 11,
 			"lib.domain.server.Services.static-file-handler.serveStaticFile": 9
 		},
-		"src/lib/frontend/components/layout/ChatLayout.stories.ts": {
-			"lib.frontend.components.layout.ChatLayout.stories.stubProjectFetches": 5
-		},
-		"src/lib/frontend/components/layout/chrome-actions.ts": {
-			"lib.frontend.components.layout.chrome-actions.openSettings": 3,
-			"lib.frontend.components.layout.chrome-actions.terminalAccountId": 4,
-			"lib.frontend.components.layout.chrome-actions.toggleTerminal": 8
-		},
 		"src/lib/frontend/components/layout/SessionBar.stories.ts": {
-			"lib.frontend.components.layout.SessionBar.stories.answerDesktopAutoSettle": 7,
-			"lib.frontend.components.layout.SessionBar.stories.assertGoalDetails": 9,
-			"lib.frontend.components.layout.SessionBar.stories.assertSideThreadRows": 5,
-			"lib.frontend.components.layout.SessionBar.stories.goalSummaryStory": 89,
-			"lib.frontend.components.layout.SessionBar.stories.setupGoal": 6,
-			"lib.frontend.components.layout.SessionBar.stories.setupGoalDetails": 13
-		},
-		"src/lib/frontend/components/layout/Sidebar.stories.ts": {
-			"lib.frontend.components.layout.Sidebar.stories.expectSessionTitle": 10,
-			"lib.frontend.components.layout.Sidebar.stories.fitSidebarToViewport": 3,
-			"lib.frontend.components.layout.Sidebar.stories.seedFinalSidebar": 7
-		},
-		"src/lib/frontend/components/model/InstanceModelPicker.stories.ts": {
-			"lib.frontend.components.model.InstanceModelPicker.stories.bottomRightFrame": 3,
-			"lib.frontend.components.model.InstanceModelPicker.stories.drillModel": 4,
-			"lib.frontend.components.model.InstanceModelPicker.stories.seedClaude": 3
-		},
-		"src/lib/frontend/components/model/model-parameters.ts": {
-			"lib.frontend.components.model.model-parameters.resolveModelParameters": 26
-		},
-		"src/lib/frontend/components/model/model-selection.svelte.ts": {
-			"lib.frontend.components.model.model-selection.svelte.createModelSelectionState": 29,
-			"lib.frontend.components.model.model-selection.svelte.formatCost": 4,
-			"lib.frontend.components.model.model-selection.svelte.modelContextLabel": 8
-		},
-		"src/lib/frontend/components/model/ModelVariant.stories.ts": {
-			"lib.frontend.components.model.ModelVariant.stories.assertMeter": 4
-		},
-		"src/lib/frontend/components/model/title-model-selection-target.svelte.ts": {
-			"lib.frontend.components.model.title-model-selection-target.svelte.createTitleModelSelectionTarget": 52
+			"lib.frontend.components.layout.SessionBar.stories.goalSummaryStory": 89
 		},
 		"src/lib/frontend/components/overlays/account-form.svelte.ts": {
 			"lib.frontend.components.overlays.account-form.svelte.createAccountForm": 71
@@ -2231,7 +2194,6 @@
 		"src/lib/frontend/components/input/input-utils.ts <-> src/lib/frontend/utils/format.ts": 1,
 		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/overlays/NotificationStack.stories.ts": 1,
 		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/session/SessionContextMenu.stories.ts": 1,
-		"src/lib/frontend/components/layout/Sidebar.stories.ts <-> src/lib/frontend/components/model/InstanceModelPicker.stories.ts": 1,
 		"src/lib/frontend/stores/chat.svelte.ts <-> src/lib/frontend/stores/chat.svelte.ts": 1,
 		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/claude-settings.svelte.ts": 1,
 		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 1,

@@ -17,6 +17,7 @@ import {
 import { instanceState } from "../../stores/instance.svelte.js";
 import { clearSessionState } from "../../stores/session.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
+import { styleStoryRoot } from "../../stories/root-style.js";
 import { openSessionForSetup } from "../../stories/session-setup.js";
 import { applySessionChange } from "../../transport/session-subscription.svelte.js";
 import type { OpenCodeInstance, ProviderInfo } from "../../types.js";
@@ -90,12 +91,9 @@ const opencode: ProviderInfo = {
 
 /** Keep the desktop drop-up on screen and the phone sheet bottom-anchored. */
 function bottomRightFrame(): () => void {
-	const root = document.getElementById("storybook-root");
-	root?.setAttribute(
-		"style",
+	return styleStoryRoot(
 		"display:flex;align-items:flex-end;justify-content:flex-end;min-height:100vh;padding:16px;box-sizing:border-box",
 	);
-	return () => root?.removeAttribute("style");
 }
 
 /** Seed a single configured Anthropic provider with Sonnet selected. */
@@ -119,7 +117,10 @@ function seedClaude(
 	selectInstance("claude");
 	chooseModel({ modelId: "claude-sonnet-4-5", providerId: "claude" });
 	chooseVariant("high");
-	chooseContextWindow(options.find((option) => option.isDefault)?.value ?? "");
+	const [defaultWindow = ""] = options
+		.filter((option) => option.isDefault)
+		.map((option) => option.value);
+	chooseContextWindow(defaultWindow);
 	handleDefaultModelInfo({
 		model: "claude-sonnet-4-5",
 		provider: "claude",
@@ -151,7 +152,7 @@ async function openPicker(canvasElement: HTMLElement) {
 async function drillModel(picker: HTMLElement) {
 	await userEvent.click(within(picker).getByTestId("picker-row-model"));
 	// Phones focus Back instead, so the keyboard does not cover the list.
-	const phone = (picker.ownerDocument.defaultView?.innerWidth ?? 1024) < 768;
+	const phone = window.innerWidth < 768;
 	await expect(
 		await within(picker).findByTestId(
 			phone ? "picker-back" : "model-picker-search",

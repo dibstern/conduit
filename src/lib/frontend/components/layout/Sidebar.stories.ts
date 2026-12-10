@@ -10,6 +10,7 @@ import { uiState } from "../../stores/ui.svelte.js";
 import { applyUsageReadings } from "../../stores/usage.svelte.js";
 import { expectSessionGlyphAlignment } from "../../stories/glyph-alignment.js";
 import { mockClaudeAccount } from "../../stories/mocks.js";
+import { styleStoryRoot } from "../../stories/root-style.js";
 import { openSessionForSetup } from "../../stories/session-setup.js";
 import { applySessionChange } from "../../transport/session-subscription.svelte.js";
 import Sidebar from "./Sidebar.svelte";
@@ -62,36 +63,51 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** The session title's mark geometry, in the desktop and compact (phone) lists. */
+const TITLE_SIZES = {
+	desktop: { mark: "20px", radius: "5.4px", glyph: 12, gap: 8 },
+	compact: { mark: "26px", radius: "7.02px", glyph: 15.6, gap: 10 },
+};
+type TitleSize = (typeof TITLE_SIZES)["desktop"];
+
 async function expectSessionTitle(canvasElement: HTMLElement) {
 	const canvas = within(canvasElement);
 	const heading = canvas.getByTestId("list-bar-title");
 	const mark = canvas.getByTestId("list-bar-mark");
 	const label = canvas.getByText("Sessions", { exact: true });
 	const count = canvas.getByTestId("list-bar-count");
-	const compact = sessionViewState.compact;
+	const size = TITLE_SIZES[sessionViewState.compact ? "compact" : "desktop"];
 	await expect(heading).toHaveAccessibleName(`Sessions ${count.textContent}`);
+	await expectTitleMark(mark, size);
+	await expectTitleText(mark, label, count, size.gap);
+}
+
+async function expectTitleMark(mark: HTMLElement, size: TitleSize) {
 	await expect(mark).toBeVisible();
 	await expect(mark).toHaveAttribute("aria-hidden", "true");
 	await expect(mark).not.toHaveAttribute("tabindex");
 	await expect(mark.closest("a, button")).toBeNull();
 	await expect(mark).toHaveStyle({
-		width: compact ? "26px" : "20px",
-		height: compact ? "26px" : "20px",
-		borderRadius: compact ? "7.02px" : "5.4px",
+		width: size.mark,
+		height: size.mark,
+		borderRadius: size.radius,
 		color: "rgb(255, 255, 255)",
 	});
 	const glyph = mark.querySelector("svg");
-	await expect(glyph?.getBoundingClientRect().width).toBeCloseTo(
-		compact ? 15.6 : 12,
-		1,
-	);
-	await expect(glyph?.getBoundingClientRect().height).toBeCloseTo(
-		compact ? 15.6 : 12,
-		1,
-	);
+	if (!glyph) throw new TypeError("Session title glyph is missing");
+	await expect(glyph.getBoundingClientRect().width).toBeCloseTo(size.glyph, 1);
+	await expect(glyph.getBoundingClientRect().height).toBeCloseTo(size.glyph, 1);
 	const brand = new Option().style;
 	brand.color = getComputedStyle(mark).getPropertyValue("--color-brand");
 	await expect(getComputedStyle(mark).backgroundColor).toBe(brand.color);
+}
+
+async function expectTitleText(
+	mark: HTMLElement,
+	label: HTMLElement,
+	count: HTMLElement,
+	gap: number,
+) {
 	const markBox = mark.getBoundingClientRect();
 	const textRange = document.createRange();
 	textRange.selectNodeContents(label);
@@ -101,7 +117,7 @@ async function expectSessionTitle(canvasElement: HTMLElement) {
 			markBox.top + markBox.height / 2 - textBox.top - textBox.height / 2,
 		),
 	).toBeLessThanOrEqual(1);
-	await expect(textBox.left - markBox.right).toBe(compact ? 10 : 8);
+	await expect(textBox.left - markBox.right).toBe(gap);
 	await expect(label.parentElement).toBe(count.parentElement);
 	const textGroup = count.parentElement;
 	if (!textGroup) throw new TypeError("Session title text group is missing");
@@ -171,12 +187,43 @@ function seedFinalSidebar(phone = false, singleAccount = false) {
 	});
 	applySessionChange({ _tag: "synchronized" });
 	openSessionForSetup("typed", "conduit");
-	const accounts = [
-		{ id: "personal", colorSlot: 0 },
-		{ id: "work", colorSlot: 1 },
-		{ id: "lab", colorSlot: 2 },
-		{ id: "codex", colorSlot: 4 },
-	].filter(({ id }) => !singleAccount || id === "personal");
+	seedFinalAccounts(singleAccount, now);
+}
+
+/** The final sidebar's accounts and their usage, the first on its own. */
+const FINAL_ACCOUNTS = [
+	{
+		id: "personal",
+		colorSlot: 0,
+		harness: "claude",
+		status: "available",
+		used: [42, 18],
+	},
+	{
+		id: "work",
+		colorSlot: 1,
+		harness: "claude",
+		status: "available",
+		used: [91, 64],
+	},
+	{
+		id: "lab",
+		colorSlot: 2,
+		harness: "claude",
+		status: "limited",
+		used: [100, 71],
+	},
+	{
+		id: "codex",
+		colorSlot: 4,
+		harness: "codex",
+		status: "available",
+		used: [12, 30],
+	},
+] as const;
+
+function seedFinalAccounts(singleAccount: boolean, now: number) {
+	const accounts = singleAccount ? FINAL_ACCOUNTS.slice(0, 1) : FINAL_ACCOUNTS;
 	instanceState.instances = accounts.map(({ id, colorSlot }) => ({
 		...mockClaudeAccount,
 		id,
@@ -185,18 +232,17 @@ function seedFinalSidebar(phone = false, singleAccount = false) {
 		usageEligible: true,
 	}));
 	applyUsageReadings(
-		accounts.map(({ id: accountId }, i) => ({
-			accountId,
-			harness: accountId === "codex" ? ("codex" as const) : ("claude" as const),
-			status:
-				accountId === "lab" ? ("limited" as const) : ("available" as const),
+		accounts.map(({ id, harness, status, used: [fiveHour, sevenDay] }) => ({
+			accountId: id,
+			harness,
+			status,
 			windows: [
 				{
 					kind: "five_hour" as const,
-					utilization: [42, 91, 100, 12][i] ?? 0,
+					utilization: fiveHour,
 					resetsAt: new Date(now + 3_600_000).toISOString(),
 				},
-				{ kind: "seven_day" as const, utilization: [18, 64, 71, 30][i] ?? 0 },
+				{ kind: "seven_day" as const, utilization: sevenDay },
 			],
 			readAt: now,
 			stale: false,
@@ -205,9 +251,7 @@ function seedFinalSidebar(phone = false, singleAccount = false) {
 }
 
 function fitSidebarToViewport() {
-	const root = document.getElementById("storybook-root");
-	root?.setAttribute("style", "height:100vh");
-	return () => root?.removeAttribute("style");
+	return styleStoryRoot("height:100vh");
 }
 
 export const Final: Story = {

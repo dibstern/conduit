@@ -21,83 +21,24 @@ export function createModelSelectionState(
 		if (next !== undefined && !target.pending.effort) target.selectEffort(next);
 	}
 	const parameterRows = $derived(
-		parameterState.rows.map((row) => ({
-			...row,
-			options: row.options.map((option) => ({
-				...option,
-				disabled: target.pending.effort || option.disabled,
-			})),
-		})),
+		disableWhilePending(parameterState.rows, target.pending.effort),
 	);
-	const parameterEffort = $derived(
-		parameterRows.find((row) => row.kind === "effort"),
+	const parameterEffort = $derived(rowOfKind(parameterRows, "effort"));
+	const parameterContext = $derived(rowOfKind(parameterRows, "context"));
+	const parameterToggles = $derived(parameterRows.filter(isToggleRow));
+	const parameterEffortWord = $derived(
+		effortWord(target, parameterState.variantUnavailable, parameterRows),
 	);
-	const parameterContext = $derived(
-		parameterRows.find((row) => row.kind === "context"),
-	);
-	const parameterToggles = $derived(
-		parameterRows.filter(
-			(row) => row.kind === "thinking" || row.kind === "fast",
-		),
-	);
-	const parameterEffortWord = $derived.by(() => {
-		if (parameters && parameterState.variantUnavailable)
-			return target.pick.effort ?? "";
-		const thinking = parameterRows.find((row) => row.kind === "thinking");
-		const fast =
-			parameterRows.find((row) => row.kind === "fast")?.value === "true";
-		const label =
-			parameterEffort?.label ??
-			(thinking
-				? thinking.value === "true"
-					? "Thinking"
-					: "No thinking"
-				: "");
-		return label
-			? `${label}${fast ? " · Fast" : ""}`
-			: fast
-				? "Fast"
-				: "Standard";
-	});
 	const contextOptions = $derived(target.contextWindowOptions);
 	const selectedContext = $derived(target.pick.contextWindow);
 	const contextSegments = $derived(
-		parameterContext?.options ??
-			contextOptions.map((option) => ({
-				value: option.value,
-				label: option.label,
-				testId: `picker-context-option-${option.value}`,
-				disabled: target.pending.contextWindow,
-			})),
+		contextSegmentsFor(target, parameterContext),
 	);
-	const effortSegments = $derived(
-		parameterEffort?.options ??
-			(parameters
-				? []
-				: target.effortOptions.map((variant) => ({
-						value: variant,
-						label: variant || "Default",
-						testId: `picker-effort-option-${variant}`,
-						disabled: target.pending.effort,
-					}))),
-	);
+	const effortSegments = $derived(effortSegmentsFor(target, parameterEffort));
 
 	/** Display name for the trigger button, with date suffix stripped.
 	 *  Grouped models (Bedrock geo routing) append the active scope label. */
-	const displayName = $derived.by(() => {
-		if (target.inventory.loading) return "Loading…";
-		if (activeModel) {
-			const base = stripDateSuffix(formatModelName(activeModel));
-			const scope = activeModel.routingOptions?.find(
-				(option) => option.value === activeModelId,
-			);
-			return scope ? `${base} · ${scope.label}` : base;
-		}
-		if (activeModelId) {
-			return stripDateSuffix(activeModelId);
-		}
-		return target.loading ? "Loading…" : "Select model";
-	});
+	const displayName = $derived(triggerName(target));
 
 	return {
 		get activeModelId() {
@@ -150,6 +91,102 @@ export function createModelSelectionState(
 		},
 		selectParameter,
 	};
+}
+
+type ParameterRow = ReturnType<typeof resolveModelParameters>["rows"][number];
+
+function disableWhilePending(
+	rows: readonly ParameterRow[],
+	pending: boolean,
+): ParameterRow[] {
+	return rows.map((row) => ({
+		...row,
+		options: row.options.map((option) => ({
+			...option,
+			disabled: pending || option.disabled,
+		})),
+	}));
+}
+
+function rowOfKind(
+	rows: readonly ParameterRow[],
+	kind: ParameterRow["kind"],
+): ParameterRow | undefined {
+	return rows.find((row) => row.kind === kind);
+}
+
+function isToggleRow(row: ParameterRow): boolean {
+	return row.kind === "thinking" || row.kind === "fast";
+}
+
+function thinkingWord(row: ParameterRow | undefined): string {
+	if (!row) return "";
+	return row.value === "true" ? "Thinking" : "No thinking";
+}
+
+function rowsEffortWord(rows: readonly ParameterRow[]): string {
+	const fast = rowOfKind(rows, "fast")?.value === "true";
+	const label =
+		rowOfKind(rows, "effort")?.label ??
+		thinkingWord(rowOfKind(rows, "thinking"));
+	if (!label) return fast ? "Fast" : "Standard";
+	return fast ? `${label} · Fast` : label;
+}
+
+/** A stale parameter pick reads as the stored choice. */
+function effortWord(
+	target: ModelSelectionTarget,
+	variantUnavailable: boolean,
+	rows: readonly ParameterRow[],
+): string {
+	if (target.activeModel?.parameters && variantUnavailable)
+		return target.pick.effort ?? "";
+	return rowsEffortWord(rows);
+}
+
+function contextSegmentsFor(
+	target: ModelSelectionTarget,
+	row: ParameterRow | undefined,
+) {
+	return (
+		row?.options ??
+		target.contextWindowOptions.map((option) => ({
+			value: option.value,
+			label: option.label,
+			testId: `picker-context-option-${option.value}`,
+			disabled: target.pending.contextWindow,
+		}))
+	);
+}
+
+function effortSegmentsFor(
+	target: ModelSelectionTarget,
+	row: ParameterRow | undefined,
+) {
+	if (row) return row.options;
+	if (target.activeModel?.parameters) return [];
+	return target.effortOptions.map((variant) => ({
+		value: variant,
+		label: variant || "Default",
+		testId: `picker-effort-option-${variant}`,
+		disabled: target.pending.effort,
+	}));
+}
+
+function scopedModelName(model: Immutable<ModelInfo>, modelId: string): string {
+	const base = stripDateSuffix(formatModelName(model));
+	const scope = model.routingOptions?.find(
+		(option) => option.value === modelId,
+	);
+	return scope ? `${base} · ${scope.label}` : base;
+}
+
+function triggerName(target: ModelSelectionTarget): string {
+	if (target.inventory.loading) return "Loading…";
+	if (target.activeModel)
+		return scopedModelName(target.activeModel, target.pick.modelId);
+	if (target.pick.modelId) return stripDateSuffix(target.pick.modelId);
+	return target.loading ? "Loading…" : "Select model";
 }
 
 /** Strip date suffixes like -20250514 from model names. */

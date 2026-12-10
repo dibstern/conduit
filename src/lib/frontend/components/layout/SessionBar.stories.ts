@@ -83,19 +83,28 @@ function answerDesktopAutoSettle() {
 	sessionState.now = desktopNow;
 	setDesktopAutoSettle.mockClear();
 	const restoreSocket = connectedSocket();
-	const restoreRead = replyRpc("GetSessionAutoSettleOutlook", () => {
-		const row = sessionState.sessions.get(mockSession.id);
-		if (row?.pinnedAt != null) return { kind: "paused", reason: "pinned" };
-		if (row?.snoozedAt != null) return { kind: "paused", reason: "snoozed" };
-		if (row?.settledAt != null) return { kind: "settled" };
-		return { kind: "scheduled", at: desktopNow + 2 * 86_400_000 };
-	});
+	const restoreRead = replyRpc("GetSessionAutoSettleOutlook", desktopOutlook);
 	const restoreWrite = replyRpc("SetSessionAutoSettle", setDesktopAutoSettle);
 	return () => {
 		restoreWrite();
 		restoreRead();
 		restoreSocket();
 	};
+}
+
+/** A pinned, snoozed or settled session holds auto-settle, in that order. */
+const HELD_OUTLOOKS = [
+	["pinnedAt", { kind: "paused", reason: "pinned" }],
+	["snoozedAt", { kind: "paused", reason: "snoozed" }],
+	["settledAt", { kind: "settled" }],
+] as const;
+
+function desktopOutlook() {
+	const row = { ...sessionState.sessions.get(mockSession.id) };
+	const held = HELD_OUTLOOKS.find(([field]) => row[field] != null);
+	return held
+		? held[1]
+		: { kind: "scheduled", at: desktopNow + 2 * 86_400_000 };
 }
 
 async function desktopMenu() {
@@ -291,11 +300,73 @@ export const Default: Story = {
 // pinned visual clock that drift would otherwise floor the age to 40m.
 let goalStorySetAt = Date.now() - 41 * 60_000 - 30_000;
 
+type StoryGoal = {
+	condition: string;
+	iterations: number;
+	setAt: number;
+	tokensAtStart: number;
+};
+
+/** A fresh goal set 41 minutes ago, two checks in. */
+function nextStoryGoal(condition: string): StoryGoal {
+	goalStorySetAt = Math.max(
+		goalStorySetAt + 1,
+		Date.now() - 41 * 60_000 - 30_000,
+	);
+	return { condition, iterations: 2, setAt: goalStorySetAt, tokensAtStart: 0 };
+}
+
+function endedGoalFacts(
+	goal: StoryGoal,
+	ended: "met" | "cleared",
+	endedGoal: StoryGoal & { lastReason?: string },
+): SessionGoalChangedPayload {
+	return {
+		sessionId: mockSession.id,
+		goal: null,
+		ended,
+		endedGoal,
+		endedAt: goal.setAt + 41 * 60_000,
+	};
+}
+
+const GOAL_FACTS: Record<
+	"checking" | "not_yet" | "paused" | "met" | "cleared",
+	(goal: StoryGoal) => SessionGoalChangedPayload
+> = {
+	checking: (goal) => ({ sessionId: mockSession.id, goal }),
+	not_yet: (goal) => ({
+		sessionId: mockSession.id,
+		goal: { ...goal, lastReason: "35 of 38 scenarios pass" },
+	}),
+	paused: (goal) => ({
+		sessionId: mockSession.id,
+		goal,
+		pausedReason: "Goal check interrupted",
+	}),
+	met: (goal) => endedGoalFacts(goal, "met", { ...goal, iterations: 7 }),
+	cleared: (goal) =>
+		endedGoalFacts(goal, "cleared", { ...goal, iterations: 7 }),
+};
+
 function setupGoal(
-	state: "checking" | "not_yet" | "paused" | "met" | "cleared",
+	state: keyof typeof GOAL_FACTS,
 	unread = false,
 	condition = "All 38 scenarios pass",
 ) {
+	return seedGoal(GOAL_FACTS[state](nextStoryGoal(condition)), {
+		...mockSession,
+		status: "idle",
+		unread,
+	});
+}
+
+function restoreGoal(previous: SessionGoalChangedPayload | undefined) {
+	if (previous) handleGoalChanged(previous);
+	else sessionGoals.delete(mockSession.id);
+}
+
+function seedGoal(facts: SessionGoalChangedPayload, session: Row) {
 	const previous = sessionGoals.get(mockSession.id);
 	applyGetModelsResponse(
 		{
@@ -319,43 +390,9 @@ function setupGoal(
 		mockSession.id,
 	);
 	getOrCreateSessionActivity(mockSession.id);
-	goalStorySetAt = Math.max(
-		goalStorySetAt + 1,
-		Date.now() - 41 * 60_000 - 30_000,
-	);
-	const activeGoal = {
-		condition,
-		iterations: 2,
-		setAt: goalStorySetAt,
-		tokensAtStart: 0,
-	};
-	const facts: SessionGoalChangedPayload =
-		state === "met" || state === "cleared"
-			? {
-					sessionId: mockSession.id,
-					goal: null,
-					ended: state,
-					endedGoal: { ...activeGoal, iterations: 7 },
-					endedAt: activeGoal.setAt + 41 * 60_000,
-				}
-			: {
-					sessionId: mockSession.id,
-					goal: {
-						...activeGoal,
-						...(state === "not_yet"
-							? { lastReason: "35 of 38 scenarios pass" }
-							: {}),
-					},
-					...(state === "paused"
-						? { pausedReason: "Goal check interrupted" }
-						: {}),
-				};
-	seedSessions([{ ...mockSession, status: "idle", unread }]);
+	seedSessions([session]);
 	handleGoalChanged(facts);
-	return () => {
-		if (previous) handleGoalChanged(previous);
-		else sessionGoals.delete(mockSession.id);
-	};
+	return () => restoreGoal(previous);
 }
 
 async function assertGoalSubtitle(
@@ -434,34 +471,44 @@ export const GoalClearedLight: Story = {
 	globals: { theme: "light" },
 };
 
-function setupGoalDetails(
-	state: "not_yet" | "checking" | "paused" | "met" | "starting",
-) {
-	const cleanup = setupGoal(state === "starting" ? "checking" : state);
-	const facts = sessionGoals.get(mockSession.id);
-	const currentGoal = facts?.goal ?? facts?.endedGoal;
-	if (!facts || !currentGoal) {
-		expect(currentGoal).toBeDefined();
-		return cleanup;
-	}
-	const goal = {
-		...currentGoal,
-		iterations: state === "starting" ? 0 : state === "met" ? 5 : 3,
-		...(state === "not_yet"
-			? { lastReason: "35/38. jump-to-live fails." }
-			: state === "met"
-				? { lastReason: "38/38 on two runs in a row." }
-				: {}),
-	};
-	if (state === "starting") {
-		seedSessions([
-			{ ...mockSession, status: "busy", activity: WORKING_ACTIVITY },
-		]);
-	}
-	handleGoalChanged({
-		...facts,
-		...(state === "met" ? { endedGoal: goal } : { goal }),
-	});
+/** The goal details card's goals: three checks in, five when met, none yet
+ * while the first check is starting. */
+const GOAL_DETAIL_FACTS: Record<
+	"not_yet" | "checking" | "paused" | "met" | "starting",
+	(goal: StoryGoal) => SessionGoalChangedPayload
+> = {
+	not_yet: (goal) => ({
+		sessionId: mockSession.id,
+		goal: { ...goal, iterations: 3, lastReason: "35/38. jump-to-live fails." },
+	}),
+	checking: (goal) => ({
+		sessionId: mockSession.id,
+		goal: { ...goal, iterations: 3 },
+	}),
+	paused: (goal) => ({
+		...GOAL_FACTS.paused(goal),
+		goal: { ...goal, iterations: 3 },
+	}),
+	met: (goal) =>
+		endedGoalFacts(goal, "met", {
+			...goal,
+			iterations: 5,
+			lastReason: "38/38 on two runs in a row.",
+		}),
+	starting: (goal) => ({
+		sessionId: mockSession.id,
+		goal: { ...goal, iterations: 0 },
+	}),
+};
+
+function setupGoalDetails(state: keyof typeof GOAL_DETAIL_FACTS) {
+	const goal = nextStoryGoal("All 38 scenarios pass");
+	const cleanup = seedGoal(
+		GOAL_DETAIL_FACTS[state](goal),
+		state === "starting"
+			? { ...mockSession, status: "busy", activity: WORKING_ACTIVITY }
+			: { ...mockSession, status: "idle", unread: false },
+	);
 	sessionState.now = goal.setAt + 41 * 60_000;
 	goalDetails.open = true;
 	return cleanup;
@@ -499,22 +546,40 @@ async function assertGoalDetails(
 		),
 	);
 	const checks = history.queryAllByTestId("goal-details-check");
-	const historyCount = Math.min(checkCount, phase === "Goal met" ? 4 : 3);
-	const completed = phase === "Goal met" ? checks.slice(1) : checks;
-	for (const [index, fixture] of goalCheckFixtures
-		.slice(0, historyCount)
-		.reverse()
-		.entries()) {
-		await expect(completed[index]).toHaveTextContent(fixture.reason);
-		const facts = sessionGoals.get(mockSession.id);
-		const goal = facts?.goal ?? facts?.endedGoal;
-		expect(goal).toBeDefined();
-		if (goal)
-			await expect(completed[index]?.querySelector("time")).toHaveTextContent(
-				fixtureClock(goal.setAt + fixture.minutes * 60_000),
-			);
-	}
+	const { skip, shown } = GOAL_HISTORY[phase === "Goal met" ? "met" : "open"];
+	await assertGoalChecks(
+		checks.slice(skip),
+		goalCheckFixtures.slice(0, Math.min(checkCount, shown)).reverse(),
+	);
 	return { panel, checks };
+}
+
+/** A met goal's newest row is its verdict, and it shows one more check. */
+const GOAL_HISTORY = {
+	met: { skip: 1, shown: 4 },
+	open: { skip: 0, shown: 3 },
+};
+
+type GoalCheckFixture = (typeof goalCheckFixtures)[number];
+
+async function assertGoalChecks(
+	checks: readonly HTMLElement[],
+	fixtures: readonly GoalCheckFixture[],
+) {
+	for (const [index, fixture] of fixtures.entries()) {
+		await assertGoalCheck(checks[index], fixture);
+	}
+}
+
+/** Check times count from the goal setupGoalDetails seeded. */
+async function assertGoalCheck(
+	check: HTMLElement | undefined,
+	fixture: GoalCheckFixture,
+) {
+	await expect(check).toHaveTextContent(fixture.reason);
+	await expect(check?.querySelector("time")).toHaveTextContent(
+		fixtureClock(goalStorySetAt + fixture.minutes * 60_000),
+	);
 }
 
 // Timestamps, counts and the card's section labels sit in the quiet tier (text-dimmer),
@@ -2261,17 +2326,16 @@ async function assertSideThreadRows(canvasElement: HTMLElement) {
 	expect(
 		panel.getAllByTestId("side-thread-time").map((row) => row.textContent),
 	).toEqual(["2m ago", "14m ago", "3h ago"]);
-	const [reply, unread, idle] = panel.getAllByTestId("side-thread");
-	expect(
-		reply && within(reply).queryByTestId("side-thread-waiting"),
-	).not.toBeNull();
-	expect(
-		unread && within(unread).queryByTestId("side-thread-unread-dot"),
-	).not.toBeNull();
-	expect(idle && within(idle).queryByTestId("side-thread-waiting")).toBeNull();
-	expect(
-		idle && within(idle).queryByTestId("side-thread-unread-dot"),
-	).toBeNull();
+	const marks = panel.getAllByTestId("side-thread").map((row) => ({
+		waiting: within(row).queryByTestId("side-thread-waiting") !== null,
+		unread: within(row).queryByTestId("side-thread-unread-dot") !== null,
+	}));
+	// The rows are the waiting reply, the unread thread and the idle one.
+	expect(marks).toMatchObject([
+		{ waiting: true },
+		{ unread: true },
+		{ waiting: false, unread: false },
+	]);
 }
 
 export const SideThreadsOpen: Story = {
