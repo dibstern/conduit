@@ -2,7 +2,8 @@
 // losing another tag's message when frames replace each other, sending frames
 // faster than the viewer's kind allows, holding back the last frame of a burst,
 // losing what arrived before the viewer started reading, or miscounting the
-// frames it could have taken and took, which say whether it keeps up.
+// frames it could have taken and took, which say whether it keeps up, or
+// counting a burst it rightly coalesced as falling behind.
 
 import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Fiber, Stream } from "effect";
@@ -105,22 +106,34 @@ describe("viewer slots", () => {
 			}),
 	);
 
+	it.effect("tallies a burst as one frame it could have taken", () =>
+		Effect.gen(function* () {
+			const viewer = yield* makeViewerSlots("full");
+			for (let n = 1; n <= 10; n++) viewer.deliver(frame(n));
+			viewer.deliver(navigation("http://localhost:1/"));
+			expect(viewer.tally()).toEqual({ kind: "full", offered: 1, taken: 0 });
+			expect(viewer.tally()).toEqual({ kind: "full", offered: 0, taken: 0 });
+		}),
+	);
+
 	it.effect(
-		"tallies the frames it could have taken since the last tally, and took",
+		"tallies frames spaced at its rate as offered, and those it read as taken",
 		() =>
 			Effect.gen(function* () {
-				const viewer = yield* makeViewerSlots("full");
-				viewer.deliver(frame(1));
-				viewer.deliver(navigation("http://localhost:1/"));
-				viewer.deliver(frame(2));
-				// Two frames came, but no time passed for it to take any.
-				expect(viewer.tally()).toEqual({ kind: "full", offered: 0, taken: 0 });
-				yield* TestClock.adjust("1 second");
-				for (let n = 3; n < 63; n++) viewer.deliver(frame(n));
-				yield* viewer.down.pipe(Stream.take(1), Stream.runDrain);
-				// Sixty came in a second that allowed thirty, and it took one.
-				expect(viewer.tally()).toEqual({ kind: "full", offered: 30, taken: 1 });
-				expect(viewer.tally()).toEqual({ kind: "full", offered: 0, taken: 0 });
+				const { viewer, fiber } = yield* reading("full");
+				const idle = yield* makeViewerSlots("full");
+				for (let n = 1; n <= 10; n++) {
+					viewer.deliver(frame(n));
+					idle.deliver(frame(n));
+					yield* TestClock.adjust("40 millis");
+				}
+				expect(viewer.tally()).toEqual({
+					kind: "full",
+					offered: 10,
+					taken: 10,
+				});
+				expect(idle.tally()).toEqual({ kind: "full", offered: 10, taken: 0 });
+				yield* Fiber.interrupt(fiber);
 			}),
 	);
 

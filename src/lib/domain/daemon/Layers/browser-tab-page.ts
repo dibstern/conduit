@@ -51,14 +51,15 @@ export const BEST_QUALITY: CastQuality = { cast: FULL_CASTS[0], calm: 0 };
 const fallsBehind = ({ offered, taken }: ViewerTally) =>
 	offered >= MIN_OFFERED && taken < offered / 2;
 
-/** One tick of a tab's full-cast quality, from its full viewers' tallies. */
+/** One tick of a tab's full-cast quality, from its viewers' tallies. */
 export const adaptQuality = (
 	from: CastQuality,
 	tallies: readonly ViewerTally[],
 ): CastQuality => {
 	const step = FULL_CASTS.indexOf(from.cast);
-	const full = tallies.filter(({ kind }) => kind === "full");
-	if (full.length > 0 && full.every(fallsBehind))
+	// Thumbnails watch their own cast, never this one.
+	const watching = tallies.filter(({ kind }) => kind !== "thumbnail");
+	if (watching.length > 0 && watching.every(fallsBehind))
 		return {
 			cast: FULL_CASTS[step + 1] ?? from.cast,
 			calm: 0,

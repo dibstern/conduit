@@ -15,7 +15,7 @@ import {
 /** Since a viewer's last tally: the frames it could have taken, and took. */
 export interface ViewerTally {
 	readonly kind: BrowserViewerKind;
-	// Frames handed to it, at most as many as its frame rate allowed meanwhile.
+	// Frames handed to it at least a frame interval apart, so a burst is one.
 	readonly offered: number;
 	readonly taken: number;
 }
@@ -39,11 +39,8 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		const kicks = yield* Queue.sliding<void>(1);
 		let nextFrameAt = 0;
 		const clock = yield* Clock.Clock;
-		let tallied = {
-			since: clock.currentTimeMillisUnsafe(),
-			delivered: 0,
-			taken: 0,
-		};
+		let nextOfferAt = 0;
+		let tallied = { offered: 0, taken: 0 };
 		// A frame waits out the viewer's interval, and the newest one then goes;
 		// every other tag goes at once.
 		const take = Effect.gen(function* () {
@@ -69,8 +66,11 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		return {
 			kind,
 			deliver: (message) => {
-				if (message._tag === "frame")
-					tallied = { ...tallied, delivered: tallied.delivered + 1 };
+				const now = clock.currentTimeMillisUnsafe();
+				if (message._tag === "frame" && now >= nextOfferAt) {
+					nextOfferAt = now + 1000 / framesPerSecond(kind);
+					tallied = { ...tallied, offered: tallied.offered + 1 };
+				}
 				slots.set(message._tag, message);
 				Queue.offerUnsafe(kicks, undefined);
 			},
@@ -79,17 +79,9 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				Stream.flattenIterable,
 			),
 			tally: () => {
-				const { since, delivered, taken } = tallied;
-				const now = clock.currentTimeMillisUnsafe();
-				tallied = { since: now, delivered: 0, taken: 0 };
-				return {
-					kind,
-					offered: Math.min(
-						delivered,
-						Math.floor(((now - since) * framesPerSecond(kind)) / 1000),
-					),
-					taken,
-				};
+				const read = tallied;
+				tallied = { offered: 0, taken: 0 };
+				return { kind, ...read };
 			},
 		} satisfies ViewerSlots;
 	});

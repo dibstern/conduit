@@ -393,6 +393,15 @@ describe("adaptQuality", () => {
 		]);
 	});
 
+	it("counts mini viewers, which watch the full cast, but never thumbnails", () => {
+		const mini = { ...keepingUp, kind: "mini" } as const;
+		const thumbnail = { ...keepingUp, kind: "thumbnail" } as const;
+		expect(adaptQuality(BEST_QUALITY, [behind, mini]).cast.quality).toBe(80);
+		expect(adaptQuality(BEST_QUALITY, [behind, thumbnail]).cast.quality).toBe(
+			60,
+		);
+	});
+
 	it("holds while the best-served viewer keeps up, however far behind the rest", () => {
 		expect(qualities(ticks(BEST_QUALITY, [behind, keepingUp], 3))).toEqual([
 			80, 80, 80,

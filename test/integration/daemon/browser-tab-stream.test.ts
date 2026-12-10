@@ -839,10 +839,7 @@ describe("Browser tab stream", () => {
 			slow.ws.pause();
 			await screencastWhere(() => qualities().some((quality) => quality < 80));
 
-			// It reads again and the page settles, so the cast sharpens back.
-			await page.evaluate(() =>
-				(window as unknown as { stopNoise: () => void }).stopNoise(),
-			);
+			// It reads again while the page still animates, so the cast sharpens back.
 			slow.ws.resume();
 			await screencastWhere(() => qualities().at(-1) === 80);
 			report["adaptiveQuality"] = qualities();
