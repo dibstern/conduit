@@ -7,8 +7,8 @@
 //     hop-by-hop headers to the Server.
 //  3. A later request on a kept-alive connection skips the check.
 //  4. A WebSocket upgrade skips the check, or an allowed one is not joined
-//     to the Server.
-//  5. TLS is read as HTTP and broken instead of piped to the Server.
+//     to the Server both ways, the bytes sent with it included.
+//  5. TLS is read as HTTP and broken instead of piped both ways.
 //  6. A Server that drops mid-body leaves the browser's response open.
 //  7. An unreachable Server leaves the browser waiting instead of a 502.
 //  8. A check that fails leaves the request or upgrade hanging.
@@ -85,9 +85,12 @@ const httpServer = async () => {
 			else response.end(`seen:${request.url}`);
 		});
 	});
-	server.on("upgrade", (request, socket: Socket) => {
+	// An upgrade echoes what follows it, the bytes sent with it included.
+	server.on("upgrade", (request, socket: Socket, head: Buffer) => {
 		seen.push({ url: request.url, headers: request.headers, body: "" });
-		socket.end("HTTP/1.1 101 Switching Protocols\r\n\r\nhello");
+		socket.write("HTTP/1.1 101 Switching Protocols\r\n\r\n");
+		socket.write(head);
+		socket.pipe(socket);
 	});
 	return { port: await listen(server), seen };
 };
@@ -216,10 +219,20 @@ describe("publicProxy vouched connections", () => {
 			const upgrade = (allow: string) =>
 				get("/ws", `connection: upgrade\r\nupgrade: websocket\r\n${allow}`);
 			const allowed = await socks(proxy, server.port);
-			allowed.socket.write(upgrade("x-allow: yes\r\n"));
-			const joined = (await readAll(allowed.socket)).toString();
-			expect(joined).toMatch(/^HTTP\/1\.1 101/);
-			expect(joined).toContain("hello");
+			allowed.socket.write(`${upgrade("x-allow: yes\r\n")}first`);
+			const joined = await readUntil(allowed.socket, (read) =>
+				read.toString().endsWith("first"),
+			);
+			expect(joined.toString()).toMatch(/^HTTP\/1\.1 101/);
+			allowed.socket.write("second");
+			expect(
+				(
+					await readUntil(allowed.socket, (read) =>
+						read.toString().endsWith("second"),
+					)
+				).toString(),
+			).toBe("second");
+			allowed.socket.destroy();
 			const refused = await socks(proxy, server.port);
 			refused.socket.write(upgrade(""));
 			expect((await readAll(refused.socket)).toString()).toMatch(
@@ -238,6 +251,10 @@ describe("publicProxy vouched connections", () => {
 			expect(
 				await readUntil(socket, (read) => read.length >= hello.length),
 			).toEqual(hello);
+			socket.write("later");
+			expect(
+				(await readUntil(socket, (read) => read.length >= 5)).toString(),
+			).toBe("later");
 			socket.destroy();
 		});
 	});
