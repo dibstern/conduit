@@ -421,7 +421,8 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   `SubscribeBrowserTabs` streams the
   list to every connection. Agent actions (`act`, `visit`) take the tab's
   one-permit semaphore, so each tab runs one at a time, and are refused while
-  the user drives. The agent's tools (`page-tool/browser-tool-calls.ts`) bound
+  the user drives. An action whose caller stops or times out keeps the permit
+  until Playwright settles it, so a click can't land after the next action. The agent's tools (`page-tool/browser-tool-calls.ts`) bound
   each act to `BROWSER_ACTION_TIMEOUT_MS`, which keeps an approved call inside
   the approval bridge's budget, and a Stop answers a Run's calls in flight at
   once, leaving its tabs open.
