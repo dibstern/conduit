@@ -131,16 +131,10 @@ export class BrowserViewer {
 
 	/** Click the page at a point, as a tap does. Input is dropped while the socket is down. */
 	tap(x: number, y: number): void {
-		for (const kind of ["move", "down", "up"] as const)
-			this.#send({
-				_tag: "pointer",
-				kind,
-				x,
-				y,
-				button: kind === "move" ? "none" : "left",
-				clickCount: kind === "move" ? 0 : 1,
-				modifiers: NO_MODIFIERS,
-			});
+		const at = { _tag: "pointer", x, y, modifiers: NO_MODIFIERS } as const;
+		this.#send({ ...at, kind: "move", button: "none", clickCount: 0 });
+		this.#send({ ...at, kind: "down", button: "left", clickCount: 1 });
+		this.#send({ ...at, kind: "up", button: "left", clickCount: 1 });
 	}
 
 	/** Scroll the page under a point by page pixels, as a pan does. */
