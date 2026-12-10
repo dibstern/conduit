@@ -288,6 +288,18 @@ const liveTab = (r: Registry, tabId: BrowserTabId) =>
 const diagnosticsOf = (r: Registry, tabId: BrowserTabId) =>
 	r.tabs.get(tabId)?.diagnostics;
 
+// The proxy cannot tell which page asked, so each tab lists the refusal.
+const noteRefusal = (
+	r: Registry,
+	home: SessionContext,
+	{ host, port, reason }: Diagnostics["refusedRequests"][number],
+) => {
+	for (const tabId of home.tabIds)
+		note(diagnosticsOf(r, tabId), (d) =>
+			d.refusedRequests.push({ host, port, reason }),
+		);
+};
+
 const takeDiagnostics = (r: Registry, tabId: BrowserTabId) =>
 	Effect.map(tabOf(r, tabId), (tab): BrowserTabDiagnostics => {
 		const taken = tab.diagnostics;
@@ -502,17 +514,11 @@ const openContext = (r: Registry, sessionId: string) =>
 			yield* Effect.forkScoped(
 				lease.crashed.pipe(Effect.andThen(markCrashed(r, home))),
 			);
-			// The proxy cannot tell which page asked, so each tab lists the refusal.
 			const refusals = yield* lease.refusals;
 			yield* Effect.forkScoped(
 				PubSub.take(refusals).pipe(
-					Effect.flatMap(({ host, port, reason }) =>
-						Effect.sync(() => {
-							for (const tabId of home.tabIds)
-								note(diagnosticsOf(r, tabId), (d) =>
-									d.refusedRequests.push({ host, port, reason }),
-								);
-						}),
+					Effect.flatMap((refusal) =>
+						Effect.sync(() => noteRefusal(r, home, refusal)),
 					),
 					Effect.forever,
 				),
