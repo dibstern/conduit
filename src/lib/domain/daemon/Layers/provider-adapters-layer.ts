@@ -19,6 +19,7 @@ import { GoalActionSchema } from "../../../contracts/stored-event.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { createLogger } from "../../../logger.js";
+import { makeBrowserToolCalls } from "../../../page-tool/browser-tool-calls.js";
 import { makePageToolCalls } from "../../../page-tool/page-tool-calls.js";
 import {
 	type ClaudeEventPersistEffect,
@@ -65,6 +66,7 @@ import { OrchestrationEngineTag } from "../../project-services/Services/services
 import { makeProcessingTimeoutHooks } from "../../project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { AccountDirectory } from "../Services/account-directory.js";
+import { BrowserTabs } from "../Services/browser-tabs.js";
 import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { hasProviderRecoveryCandidate } from "../Services/daemon-session-reader.js";
 import {
@@ -113,6 +115,17 @@ export const makeProviderAdaptersLive = (
 				),
 				scope,
 			});
+			// Daemons built without Browser Tabs (some tests) offer no browser tools.
+			const browserTools = Option.map(
+				yield* Effect.serviceOption(BrowserTabs),
+				(tabs) =>
+					makeBrowserToolCalls({
+						tabs,
+						enabled: Ref.get(configRef).pipe(
+							Effect.map((config) => config.browserTools !== false),
+						),
+					}),
+			).pipe(Option.getOrUndefined);
 			const registry = new ProviderRegistry();
 			const processTable = makeProductionProcessTable((message) =>
 				createLogger("provider-adapters").warn(message),
@@ -487,6 +500,7 @@ export const makeProviderAdaptersLive = (
 					persistUserMessage,
 					readThread,
 					pageTools,
+					...(browserTools && { browserTools }),
 					approvals,
 					claudeSettingsOverrides: () =>
 						loadGlobalSettings(configDir).claudeSettings,
@@ -589,7 +603,12 @@ export const makeProviderAdaptersLive = (
 						persistUserMessage,
 					},
 					{ read, state },
-					{ pageTools, readThread, approvals },
+					{
+						pageTools,
+						...(browserTools && { browserTools }),
+						readThread,
+						approvals,
+					},
 				),
 			);
 			registry.registerInstance(
@@ -620,7 +639,12 @@ export const makeProviderAdaptersLive = (
 												: "This session is not in an open project",
 									} as const),
 						),
-					{ pageTools, readThread, approvals },
+					{
+						pageTools,
+						...(browserTools && { browserTools }),
+						readThread,
+						approvals,
+					},
 				),
 			);
 			const configuredAccounts = yield* accounts.snapshot;
@@ -699,6 +723,7 @@ export const makeProviderAdaptersLive = (
 				registry,
 				processTable,
 				pageTools,
+				...(browserTools && { browserTools }),
 				readThread,
 				approvals,
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),

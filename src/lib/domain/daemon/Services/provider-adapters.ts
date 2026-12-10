@@ -1,5 +1,6 @@
 import { Context, Data, type Effect, type Option, type Scope } from "effect";
 import type { SqlClient } from "effect/sql";
+import type { BrowserToolCalls } from "../../../page-tool/browser-tool-calls.js";
 import type { PageToolCalls } from "../../../page-tool/page-tool-calls.js";
 import type { ClaudeEventPersistEffectTag } from "../../../persistence/effect/claude-event-persist-effect.js";
 import type { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
@@ -50,6 +51,8 @@ export class ProviderAdapters extends Context.Service<
 		readonly processTable: ProcessTable;
 		/** Answers page tool calls for every driver that offers them; one ledger of calls in flight. */
 		readonly pageTools: PageToolCalls;
+		/** Answers browser tool calls on the session's Browser Tabs; absent when the daemon has none. */
+		readonly browserTools?: BrowserToolCalls;
 		/** Reads a session's history for conduit_thread_read, whichever driver calls it. */
 		readonly readThread: NonNullable<ConduitToolServices["readThread"]>;
 		/** conduit's own permission prompt for the tools that ask first, whichever driver calls them. */

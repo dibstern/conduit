@@ -95,6 +95,7 @@ export const daemonSettingsSection = (settings: DaemonSettings) =>
 		newSessionProject: settings.newSessionProject,
 		pageBrowserPath: settings.pageBrowserPath,
 		pageTools: settings.pageTools,
+		browserTools: settings.browserTools,
 	}) satisfies DaemonConfigSection;
 
 /** The browser feed: an allowlist, one frame per public change. */
@@ -105,6 +106,7 @@ export const publicDaemonSettingsChanges = (
 		Stream.map(
 			(settings): PublicDaemonSettings => ({
 				pageTools: settings.pageTools !== false,
+				browserTools: settings.browserTools !== false,
 				pageBrowserPath: settings.pageBrowserPath ?? null,
 				pinEnabled: settings.pinHash !== null,
 				avatar: settings.avatar ?? null,

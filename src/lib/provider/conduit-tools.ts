@@ -3,7 +3,12 @@
 // whole change for Claude, Codex, Cursor and OpenCode to offer it.
 
 import { Effect, Option, Schema } from "effect";
-import type { ToolRefs } from "../contracts/browser.js";
+import {
+	BROWSER_TOOLS,
+	BrowserTabId,
+	PageVisitId,
+	type ToolRefs,
+} from "../contracts/browser.js";
 import type { JsonValue } from "../contracts/claude-settings.js";
 import {
 	PageId,
@@ -11,6 +16,10 @@ import {
 	type PageToolReply,
 	PreviewId,
 } from "../contracts/page.js";
+import type {
+	BrowserToolCallName,
+	BrowserToolCalls,
+} from "../page-tool/browser-tool-calls.js";
 import type { PageToolCalls } from "../page-tool/page-tool-calls.js";
 import {
 	HTML_PREVIEW_DESCRIPTION,
@@ -79,6 +88,8 @@ export interface ConduitApprovals {
 export interface ConduitToolServices {
 	/** Also the live read of the pageTools switch. */
 	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call"> | undefined;
+	/** Also the live read of the browserTools switch. */
+	readonly browserTools?: BrowserToolCalls | undefined;
 	readonly readThread?:
 		| ((
 				sessionId: string,
@@ -124,7 +135,10 @@ export interface ConduitTool {
 	 * runner declares under the switch it started with; the daemon reads it again
 	 * for every call. An ungated tool is always on.
 	 */
-	readonly setting?: { readonly name: "pageTools"; readonly off: string };
+	readonly setting?: {
+		readonly name: "pageTools" | "browserTools";
+		readonly off: string;
+	};
 	/** Refused while the user drives the browser; enforced by the Browser Tools. */
 	readonly refusedWhileYouDrive: boolean;
 	/**
@@ -182,6 +196,37 @@ const pageTool = (
 	};
 };
 
+const BROWSER_TOOLS_OFF =
+	"Browser tools are turned off in conduit's Daemon Settings, so the call did not run.";
+
+/** Each result names its tab and Page Visit, the completed event's refs. */
+const browserTabRefs = (output: unknown): Option.Option<ToolRefs> =>
+	Option.map(
+		Schema.decodeUnknownOption(
+			Schema.fromJsonString(
+				Schema.Struct({ tabId: BrowserTabId, visitId: PageVisitId }),
+			),
+		)(output),
+		({ tabId, visitId }) => ({ _tag: "browserTab", tabId, visitId }),
+	);
+
+const browserTool = (
+	name: BrowserToolCallName,
+	tool: { readonly done: string; readonly lost: string },
+): ConduitTool => ({
+	name,
+	...BROWSER_TOOLS[name],
+	setting: { name: "browserTools", off: BROWSER_TOOLS_OFF },
+	stopped: `The Run was stopped, so ${tool.done}.`,
+	lost: tool.lost,
+	answer: ({ browserTools }, sessionId, call) =>
+		browserTools?.call(sessionId, {
+			toolName: name,
+			arguments: call.arguments,
+		}) ?? Effect.succeed(failed(BROWSER_TOOLS_OFF)),
+	refs: browserTabRefs,
+});
+
 export const THREAD_READ_TOOL_NAME = "conduit_thread_read";
 export const TEST_APPROVAL_TOOL_NAME = "conduit_test_approval";
 
@@ -221,6 +266,26 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 				)(output),
 				({ previewId }) => ({ _tag: "preview", previewId }),
 			),
+	}),
+	browserTool("browser_open", {
+		done: "no tab was opened",
+		lost: "Conduit lost its connection while opening the tab. Call browser_list to see whether it opened before opening another.",
+	}),
+	browserTool("browser_status", {
+		done: "the tab was not read",
+		lost: "Conduit lost its connection while reading the tab. Call browser_status again.",
+	}),
+	browserTool("browser_list", {
+		done: "the tabs were not listed",
+		lost: "Conduit lost its connection while listing the tabs. Call browser_list again.",
+	}),
+	browserTool("browser_snapshot", {
+		done: "no snapshot was taken",
+		lost: "Conduit lost its connection while taking the snapshot. Call browser_snapshot again.",
+	}),
+	browserTool("browser_close", {
+		done: "the tab was not closed",
+		lost: "Conduit lost its connection while closing the tab. Call browser_list to see whether it closed.",
 	}),
 	{
 		name: THREAD_READ_TOOL_NAME,
@@ -327,6 +392,7 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 /** The tools a runner declares under the Daemon Settings it started with. */
 export const declaredConduitTools = (settings: {
 	readonly pageTools?: boolean | undefined;
+	readonly browserTools?: boolean | undefined;
 }): readonly ConduitTool[] =>
 	CONDUIT_TOOLS.filter(
 		(tool) =>

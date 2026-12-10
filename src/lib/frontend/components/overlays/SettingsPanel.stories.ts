@@ -37,6 +37,7 @@ import SettingsPanel from "./SettingsPanel.svelte";
 function resetState() {
 	daemonSettings.settings = {
 		pageTools: true,
+		browserTools: true,
 		pageBrowserPath: null,
 		pinEnabled: false,
 		avatar: { kind: "initial" },

@@ -149,6 +149,8 @@ export interface RunnerHello {
 		readonly subagentPollTimeoutMs?: number;
 		/** Daemon Settings had page tools on when this runner started; read once, at its start. */
 		readonly pageTools?: true;
+		/** Daemon Settings had Browser tools on when this runner started; read once, at its start. */
+		readonly browserTools?: true;
 	};
 }
 

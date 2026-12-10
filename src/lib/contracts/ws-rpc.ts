@@ -1310,6 +1310,12 @@ export const SetPageTools = Rpc.make("SetPageTools", {
 	error: WsRpcError,
 });
 
+export const SetBrowserTools = Rpc.make("SetBrowserTools", {
+	payload: Schema.TaggedStruct("SetBrowserTools", { enabled: Schema.Boolean }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 /** An empty path clears it, so the bundled browser is used again. */
 export const SetPageBrowserPath = Rpc.make("SetPageBrowserPath", {
 	payload: Schema.TaggedStruct("SetPageBrowserPath", { path: Schema.String }),
@@ -3712,6 +3718,7 @@ const wsRpcRequests = [
 	SetKeepAwakeCommand,
 	SetTailscaleServe,
 	SetPageTools,
+	SetBrowserTools,
 	SetPageBrowserPath,
 	RetryPageBrowserInstall,
 	Shutdown,
@@ -4369,11 +4376,10 @@ export const SubscribeServerStatus = Rpc.make("SubscribeServerStatus", {
 });
 
 /**
- * The page browser as Daemon Settings shows it. `off` while page tools are
- * off; `custom` while a browser path replaces the download.
+ * The page browser as Daemon Settings shows it, whatever the tool switches say;
+ * `custom` while a browser path replaces the download.
  */
 export const PageBrowserStatusSchema = Schema.Union([
-	Schema.Struct({ state: Schema.Literal("off") }),
 	Schema.Struct({ state: Schema.Literal("not-installed") }),
 	/** Another conduit process on this config directory is installing. */
 	Schema.Struct({ state: Schema.Literal("waiting") }),
@@ -4430,6 +4436,7 @@ export const SubscribePageTools = Rpc.make("SubscribePageTools", {
 /** Public settings are an allowlist; runtime state and credentials stay private. */
 export const PublicDaemonSettingsSchema = Schema.Struct({
 	pageTools: Schema.Boolean,
+	browserTools: Schema.Boolean,
 	pageBrowserPath: Schema.NullOr(Schema.String),
 	pinEnabled: Schema.Boolean,
 	avatar: Schema.NullOr(AvatarChoiceSchema),

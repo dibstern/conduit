@@ -60,6 +60,8 @@ export const connectRunner = (options: {
 	) => Effect.Effect<ServerMarkResult, unknown>;
 	/** Whether a runner starting on this connection declares the page tools, and their calls' answers. */
 	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call">;
+	/** Whether a runner starting on this connection declares the Browser Tools, and their calls' answers. */
+	readonly browserTools?: ConduitToolServices["browserTools"];
 	readonly approvals?: ConduitToolServices["approvals"];
 	readonly deps: {
 		readonly workspaceRoot: string;
@@ -110,6 +112,8 @@ export const connectRunner = (options: {
 			: undefined;
 		const pageToolsOn =
 			(yield* options.pageTools?.enabled ?? Effect.succeed(false)) === true;
+		const browserToolsOn =
+			(yield* options.browserTools?.enabled ?? Effect.succeed(false)) === true;
 		const outputLock = yield* Semaphore.make(1);
 		const helloRestored = yield* Deferred.make<void, SessionFailure>();
 		const closed = yield* Deferred.make<void>();
@@ -659,6 +663,7 @@ export const connectRunner = (options: {
 						extraFolders: options.deps.extraFolders ?? [],
 						autoSettleAfterDays,
 						...(pageToolsOn ? { pageTools: true as const } : {}),
+						...(browserToolsOn ? { browserTools: true as const } : {}),
 						...(options.deps.claudeLaunchConfig !== undefined
 							? { claudeLaunchConfig: options.deps.claudeLaunchConfig }
 							: {}),

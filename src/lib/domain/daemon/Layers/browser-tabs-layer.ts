@@ -36,6 +36,7 @@ import {
 	PageVisitId,
 } from "../../../contracts/browser.js";
 import {
+	BROWSER_DIAGNOSTICS_MAX,
 	BROWSER_TAB_IDLE_CLOSE_MS,
 	BROWSER_TABS_MAX,
 	BROWSER_TABS_PER_SESSION_MAX,
@@ -45,6 +46,7 @@ import {
 	BrowserTabAgentDrives,
 	BrowserTabCrashed,
 	BrowserTabDaemonFull,
+	type BrowserTabDiagnostics,
 	BrowserTabGone,
 	BrowserTabSessionFull,
 	BrowserTabs,
@@ -95,6 +97,20 @@ interface SessionContext {
 	crashed: boolean;
 }
 
+interface Diagnostics extends BrowserTabDiagnostics {
+	readonly consoleErrors: string[];
+	readonly failedRequests: BrowserTabDiagnostics["failedRequests"][number][];
+	readonly refusedRequests: BrowserTabDiagnostics["refusedRequests"][number][];
+	dropped: number;
+}
+
+const noDiagnostics = (): Diagnostics => ({
+	consoleErrors: [],
+	failedRequests: [],
+	refusedRequests: [],
+	dropped: 0,
+});
+
 interface Tab {
 	entry: BrowserTabEntry;
 	readonly page: Page;
@@ -114,6 +130,7 @@ interface Tab {
 	// The size of the full viewer that last attached or resized.
 	fill: { readonly width: number; readonly height: number } | undefined;
 	refused: { host: string; port: number; reason: string } | undefined;
+	diagnostics: Diagnostics;
 }
 
 /** The daemon's tabs. Every change is synchronous, then published. */
@@ -276,6 +293,29 @@ const liveTab = (r: Registry, tabId: BrowserTabId) =>
 			: Effect.succeed(tab),
 	);
 
+/** Keeps a tab's report until its cap, then only counts. */
+const note = (
+	r: Registry,
+	tabId: BrowserTabId,
+	add: (diagnostics: Diagnostics) => void,
+) => {
+	const diagnostics = r.tabs.get(tabId)?.diagnostics;
+	if (diagnostics === undefined) return;
+	const kept =
+		diagnostics.consoleErrors.length +
+		diagnostics.failedRequests.length +
+		diagnostics.refusedRequests.length;
+	if (kept < BROWSER_DIAGNOSTICS_MAX) add(diagnostics);
+	else diagnostics.dropped += 1;
+};
+
+const takeDiagnostics = (r: Registry, tabId: BrowserTabId) =>
+	Effect.map(tabOf(r, tabId), (tab): BrowserTabDiagnostics => {
+		const taken = tab.diagnostics;
+		tab.diagnostics = noDiagnostics();
+		return taken;
+	});
+
 const unavailable = (reason: string) =>
 	Effect.fail(new BrowserTabUnavailable({ reason }));
 
@@ -342,6 +382,7 @@ const addTab = (
 			theme: undefined,
 			fill: undefined,
 			refused: undefined,
+			diagnostics: noDiagnostics(),
 		};
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
@@ -354,6 +395,30 @@ const addTab = (
 			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
+		page.on("console", (message) => {
+			if (message.type() === "error")
+				note(r, tabId, (d) => d.consoleErrors.push(message.text()));
+		});
+		page.on("pageerror", (error) =>
+			note(r, tabId, (d) => d.consoleErrors.push(error.message)),
+		);
+		page.on("requestfailed", (request) =>
+			note(r, tabId, (d) =>
+				d.failedRequests.push({
+					url: request.url(),
+					failure: request.failure()?.errorText ?? "failed",
+				}),
+			),
+		);
+		page.on("response", (response) => {
+			if (response.status() >= 400)
+				note(r, tabId, (d) =>
+					d.failedRequests.push({
+						url: response.url(),
+						failure: `HTTP ${response.status()}`,
+					}),
+				);
+		});
 		page.on("close", () => r.run(dropSelfClosed(r, tabId, page)));
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
@@ -480,6 +545,21 @@ const openContext = (r: Registry, sessionId: string) =>
 			);
 			yield* Effect.forkScoped(
 				lease.crashed.pipe(Effect.andThen(markCrashed(r, home))),
+			);
+			// The proxy cannot tell which page asked, so each tab lists the refusal.
+			const refusals = yield* lease.refusals;
+			yield* Effect.forkScoped(
+				PubSub.take(refusals).pipe(
+					Effect.flatMap(({ host, port, reason }) =>
+						Effect.sync(() => {
+							for (const tabId of home.tabIds)
+								note(r, tabId, (d) =>
+									d.refusedRequests.push({ host, port, reason }),
+								);
+						}),
+					),
+					Effect.forever,
+				),
 			);
 			return home;
 		}).pipe(
@@ -867,6 +947,7 @@ export const makeBrowserTabsLive = (
 				setViewport: (tabId, viewport) => setViewport(r, tabId, viewport),
 				setAppearance: (tabId, appearance) =>
 					setAppearance(r, tabId, appearance),
+				diagnostics: (tabId) => takeDiagnostics(r, tabId),
 				list: SubscriptionRef.changes(r.list),
 			});
 		}),

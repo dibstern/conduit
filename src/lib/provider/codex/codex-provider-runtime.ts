@@ -46,6 +46,7 @@ export const makeCodexProviderRuntime = (
 	/** What answers conduit tool calls; without page tool calls, no runner declares page tools. */
 	conduitTools: {
 		readonly pageTools?: PageToolCalls;
+		readonly browserTools?: ConduitToolServices["browserTools"];
 		readonly readThread?: ConduitToolServices["readThread"];
 		readonly approvals?: ConduitApprovals;
 	} = {},

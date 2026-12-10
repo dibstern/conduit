@@ -174,6 +174,9 @@ const buildInitialRuntimeConfig = (
 		...(persisted?.pageTools !== undefined && {
 			pageTools: persisted.pageTools,
 		}),
+		...(persisted?.browserTools !== undefined && {
+			browserTools: persisted.browserTools,
+		}),
 		startTime: Date.now(),
 	});
 };

@@ -237,6 +237,8 @@ const DaemonConfigFields = {
 	pageBrowserPath: Schema.optionalKey(Schema.String),
 	// Page tools (html_preview, html_render): on unless this is false.
 	pageTools: Schema.optionalKey(Schema.Boolean),
+	// Browser Tools (browser_open, browser_snapshot, ...): on unless this is false.
+	browserTools: Schema.optionalKey(Schema.Boolean),
 	projectOrder: Schema.optionalKey(Schema.Array(Schema.String)),
 	projects: Schema.mutable(Schema.Array(DaemonProjectSchema)),
 	instances: Schema.optionalKey(

@@ -119,6 +119,8 @@ interface Player {
 	readonly requestIds: Map<string | number, string | number>;
 	readonly serverIds: Map<string | number, string | number>;
 	readonly clientMessageIds: Map<string, string>;
+	/** Tab and Page Visit ids a conduit tool reply named, recorded to live. */
+	readonly browserIds: Map<string, string>;
 	readonly mismatches: AppServerTraceMismatch[];
 	// The runner re-reads background terminals whenever their state may change, so a list call
 	// has no fixed place in a trace. A recorded list (request and reply) marks the set from that
@@ -248,6 +250,34 @@ const withLiveClientId = (player: Player, message: unknown): unknown => {
 			};
 };
 
+/** The tab and Page Visit ids a conduit tool reply's text names, in order. */
+const browserIdsNamed = (message: Record<string, unknown>) => {
+	const result = message["result"];
+	const items =
+		object(result) && Array.isArray(result["contentItems"])
+			? result["contentItems"]
+			: [];
+	return items.flatMap((item) =>
+		object(item) && typeof item["text"] === "string"
+			? Array.from(
+					item["text"].matchAll(/"(?:tabId|visitId)":"([^"\\]+)"/g),
+					([, value]) => value ?? "",
+				)
+			: [],
+	);
+};
+
+/** Swap recorded tab and Page Visit ids for the live ones a tool reply named, wherever they appear. */
+const withLiveBrowserIds = (player: Player, message: unknown): unknown =>
+	player.browserIds.size === 0
+		? message
+		: JSON.parse(
+				[...player.browserIds].reduce(
+					(text, [recorded, live]) => text.replaceAll(recorded, live),
+					JSON.stringify(message),
+				),
+			);
+
 // The exit waits for the gate like any frame, so a test can keep the app-server up
 // past its last frame (lane 3245: it exits only after the runner has listed).
 const emitExit = (player: Player, exit: AppServerTraceExitRow) =>
@@ -279,9 +309,9 @@ const emitFollowing = (player: Player) =>
 				yield* emitExit(player, next);
 				return;
 			}
-			const message = withLiveClientId(
+			const message = withLiveBrowserIds(
 				player,
-				withLiveId(player, next.message),
+				withLiveClientId(player, withLiveId(player, next.message)),
 			);
 			yield* Queue.offer(player.queue, { message, at: next.at });
 		}
@@ -382,6 +412,13 @@ const accept = (
 	)
 		player.requestIds.set(expected["id"], actual["id"]);
 	rememberClientMessageId(player, expected, actual);
+	// conduit's browser tools mint tab and Page Visit ids, so the replay learns the live ones.
+	const live = browserIdsNamed(actual);
+	browserIdsNamed(expected).forEach((recorded, index) => {
+		const value = live[index];
+		if (value !== undefined && value !== recorded)
+			player.browserIds.set(recorded, value);
+	});
 	player.cursor += 1;
 	return emitFollowing(player);
 };
@@ -461,6 +498,7 @@ export function createTraceAppServerTransport(
 			requestIds: new Map(),
 			serverIds: new Map(),
 			clientMessageIds: new Map(),
+			browserIds: new Map(),
 			mismatches: [],
 			listed: [],
 			cursor: 0,

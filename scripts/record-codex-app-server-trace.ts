@@ -62,10 +62,7 @@ import type {
 	AppServerTraceHeader,
 	AppServerTraceRow,
 } from "../src/lib/provider/codex/app-server/trace.js";
-import {
-	HTML_PREVIEW_TOOL,
-	HTML_RENDER_TOOL,
-} from "../src/lib/provider/codex/codex-page-tools.js";
+import { codexConduitTools } from "../src/lib/provider/codex/codex-conduit-tools.js";
 import { makeCodexSessionRunner } from "../src/lib/provider/codex/codex-runner-payload.js";
 import { SERVER_MARK_TOOL } from "../src/lib/provider/codex/codex-server-mark.js";
 import { codexSessionConfig } from "../src/lib/provider/codex/codex-session-config.js";
@@ -77,6 +74,7 @@ import {
 	handleCodexTurnNotification,
 } from "../src/lib/provider/codex/codex-turn-lifecycle.js";
 import { codexUsageReading } from "../src/lib/provider/codex/codex-usage.js";
+import { CONDUIT_TOOLS } from "../src/lib/provider/conduit-tools.js";
 import type { SessionOutput } from "../src/lib/provider/runner/session-runner.js";
 import type { SessionPermissionMode } from "../src/lib/shared-types.js";
 
@@ -128,6 +126,7 @@ const scenarios = [
 	"turn-server-mark",
 	"codex-html-render",
 	"codex-html-preview-render",
+	"codex-browser-tabs",
 	"turn-mcp-tool",
 	"turn-web-search",
 	"turn-image-view",
@@ -279,7 +278,11 @@ function scenarioMode(scenario: Scenario): SessionPermissionMode {
 		return "full";
 	if (scenario === "mode-accept-edits") return "acceptEdits";
 	if (scenario === "mode-auto") return "auto";
-	if (scenario === "mode-plan" || scenario === "question-blocking")
+	if (
+		scenario === "mode-plan" ||
+		scenario === "question-blocking" ||
+		scenario === "codex-browser-tabs"
+	)
 		return "plan";
 	return "ask";
 }
@@ -328,6 +331,63 @@ const plan = [
 	{ step: "Run verification", status: "pending" },
 ];
 const formatIssue = SchemaIssue.makeFormatterDefault();
+
+/** conduit's tools as thread/start declares them to Codex. */
+const conduitToolSpec = (name: string) => {
+	const tool = codexConduitTools(CONDUIT_TOOLS).find(
+		(spec) => spec.name === name,
+	);
+	assert(tool, `conduit declares no ${name}`);
+	return tool;
+};
+const HTML_RENDER_TOOL = conduitToolSpec("html_render");
+const HTML_PREVIEW_TOOL = conduitToolSpec("html_preview");
+const BROWSER_OPEN_TOOL = conduitToolSpec("browser_open");
+const BROWSER_SNAPSHOT_TOOL = conduitToolSpec("browser_snapshot");
+
+/** The dev server port the agent opens; a replay swaps in its own server's. */
+const BROWSER_PORT = 4173;
+/** Ids the daemon mints; a replay swaps in the ones its daemon minted. */
+const BROWSER_TAB = {
+	tabId: "tab-00000000-0000-4000-8000-00000000c0de",
+	visitId: "visit-00000000-0000-4000-8000-00000000c0de",
+	url: `http://localhost:${BROWSER_PORT}/`,
+	title: "Browser tabs fixture",
+	loading: false,
+	crashed: false,
+	driver: "agent",
+	viewport: { width: 1280, height: 800 },
+};
+
+/** The daemon's replies to browser_open and then browser_snapshot, as its handler shapes them. */
+const browserTabsReply = (params: unknown) => {
+	assert(object(params));
+	const reply = (result: object) => ({
+		contentItems: [{ type: "inputText", text: JSON.stringify(result) }],
+		success: true,
+	});
+	if (params["tool"] === BROWSER_OPEN_TOOL.name) {
+		assert.deepEqual(params["arguments"], { port: BROWSER_PORT });
+		return reply(BROWSER_TAB);
+	}
+	assert.equal(params["tool"], BROWSER_SNAPSHOT_TOOL.name);
+	assert.deepEqual(params["arguments"], { tabId: BROWSER_TAB.tabId });
+	return reply({
+		...BROWSER_TAB,
+		snapshot: '- heading "Browser tabs fixture" [level=1] [ref=e2]',
+		consoleErrors: ["fixture console error"],
+		failedRequests: [
+			{
+				url: `http://localhost:${BROWSER_PORT}/missing.png`,
+				failure: "HTTP 404",
+			},
+		],
+		refusedRequests: [
+			{ host: "localhost", port: 9, reason: "not-session-server" },
+		],
+		dropped: 0,
+	});
+};
 
 /** A page with no images or viewport sizing, so conduit publishes it as given. */
 const htmlRenderArgs = {
@@ -732,6 +792,16 @@ function mockResponses(scenario: Scenario) {
 			mockToolEvents(HTML_RENDER_TOOL.name, htmlRenderArgs),
 			mockEvents(),
 		];
+	if (scenario === "codex-browser-tabs")
+		return [
+			mockToolEvents(BROWSER_OPEN_TOOL.name, { port: BROWSER_PORT }, "open"),
+			mockToolEvents(
+				BROWSER_SNAPSHOT_TOOL.name,
+				{ tabId: BROWSER_TAB.tabId },
+				"snapshot",
+			),
+			mockEvents(),
+		];
 	if (scenario === "codex-html-preview-render")
 		return [
 			mockToolEvents(HTML_PREVIEW_TOOL.name, htmlPreviewArgs, "preview"),
@@ -932,6 +1002,7 @@ async function startMockResponsesServer() {
 					"turn-server-mark",
 					"codex-html-render",
 					"codex-html-preview-render",
+					"codex-browser-tabs",
 					"mode-full",
 				].includes(scenario) || scenario.startsWith("approval-");
 		},
@@ -1031,6 +1102,11 @@ function driveScenario(
 								params["tool"] === HTML_PREVIEW_TOOL.name
 									? htmlPreviewReply(params, options.cwd)
 									: htmlRenderReply(params, options.cwd);
+							if (
+								scenario === "codex-browser-tabs" &&
+								method === "item/tool/call"
+							)
+								return browserTabsReply(params);
 							return approvalResponse(scenario, method, params);
 						}),
 				}),
@@ -1646,7 +1722,14 @@ function driveScenario(
 														HTML_PREVIEW_TOOL,
 													],
 												}
-											: {}),
+											: scenario === "codex-browser-tabs"
+												? {
+														dynamicTools: [
+															SERVER_MARK_TOOL,
+															...codexConduitTools(CONDUIT_TOOLS),
+														],
+													}
+												: {}),
 							},
 							ThreadStartResponseSchema,
 						);
@@ -4574,6 +4657,7 @@ async function record(root: string, selected: readonly Scenario[]) {
 			"turn-server-mark",
 			"codex-html-render",
 			"codex-html-preview-render",
+			"codex-browser-tabs",
 			"approval-command-once",
 			"approval-command-always",
 			"approval-command-reject",

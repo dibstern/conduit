@@ -338,6 +338,7 @@ describe("DaemonSettings", () => {
 				expect(frames).toEqual([
 					{
 						pageTools: true,
+						browserTools: true,
 						pageBrowserPath: null,
 						pinEnabled: true,
 						avatar: null,
@@ -363,6 +364,7 @@ describe("DaemonSettings", () => {
 					"autoDeleteArchivedAfterDays",
 					"autoSettleAfterDays",
 					"avatar",
+					"browserTools",
 					"pageBrowserPath",
 					"pageTools",
 					"pinEnabled",

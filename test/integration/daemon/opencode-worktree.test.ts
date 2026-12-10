@@ -256,6 +256,11 @@ describe("OpenCode declared worktree moves", () => {
 		expect(Object.keys(plugin.tool)).toEqual([
 			"html_render",
 			"html_preview",
+			"browser_open",
+			"browser_status",
+			"browser_list",
+			"browser_snapshot",
+			"browser_close",
 			"conduit_thread_read",
 			"conduit_use_worktree",
 		]);

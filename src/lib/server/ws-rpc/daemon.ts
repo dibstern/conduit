@@ -29,6 +29,7 @@ export const daemonOnlyHandlers = {
 	SetKeepAwakeCommand: (_request) => daemonRequired("SetKeepAwakeCommand"),
 	SetTailscaleServe: (_request) => daemonRequired("SetTailscaleServe"),
 	SetPageTools: (_request) => daemonRequired("SetPageTools"),
+	SetBrowserTools: (_request) => daemonRequired("SetBrowserTools"),
 	SetPageBrowserPath: (_request) => daemonRequired("SetPageBrowserPath"),
 	RetryPageBrowserInstall: (_request) =>
 		daemonRequired("RetryPageBrowserInstall"),
@@ -83,6 +84,7 @@ export const daemonOnlyHandlers = {
 	| "SetKeepAwakeCommand"
 	| "SetTailscaleServe"
 	| "SetPageTools"
+	| "SetBrowserTools"
 	| "SetPageBrowserPath"
 	| "RetryPageBrowserInstall"
 	| "Shutdown"

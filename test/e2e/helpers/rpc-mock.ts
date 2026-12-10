@@ -101,6 +101,7 @@ export const MOCK_PAGE_TOOLS: PageToolsSettings = {
 
 export const MOCK_DAEMON_SETTINGS: PublicDaemonSettings = {
 	pageTools: true,
+	browserTools: true,
 	pageBrowserPath: null,
 	pinEnabled: false,
 	avatar: { kind: "initial" },

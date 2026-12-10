@@ -98,6 +98,26 @@ export interface BrowserTabViewer {
 	readonly send: (message: BrowserStreamUp) => Effect.Effect<void>;
 }
 
+/**
+ * What a tab's page reported since the last read: console errors, requests that
+ * failed or answered 400 and up, and requests the session network policy
+ * refused. A refusal is the context's, so every tab of the session lists it.
+ */
+export interface BrowserTabDiagnostics {
+	readonly consoleErrors: readonly string[];
+	readonly failedRequests: readonly {
+		readonly url: string;
+		readonly failure: string;
+	}[];
+	readonly refusedRequests: readonly {
+		readonly host: string;
+		readonly port: number;
+		readonly reason: string;
+	}[];
+	/** Reports past BROWSER_DIAGNOSTICS_MAX, counted but not kept. */
+	readonly dropped: number;
+}
+
 export interface BrowserTabsShape {
 	/**
 	 * Opens a tab in the session's context. Whoever opens it drives it, and an
@@ -158,6 +178,10 @@ export interface BrowserTabsShape {
 		tabId: BrowserTabId,
 		appearance: BrowserTabAppearance,
 	) => Effect.Effect<void, BrowserTabGone | BrowserTabCrashed>;
+	/** The tab's diagnostics since the last call, which this call clears. */
+	readonly diagnostics: (
+		tabId: BrowserTabId,
+	) => Effect.Effect<BrowserTabDiagnostics, BrowserTabGone>;
 	/** Every tab, grouped by session: the current list, then the list after each change. */
 	readonly list: Stream.Stream<readonly BrowserTabEntry[]>;
 }

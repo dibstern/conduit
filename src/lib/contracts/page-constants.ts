@@ -252,6 +252,8 @@ export const BROWSER_WAIT_MAX_MS = 60_000;
 export const BROWSER_EVALUATE_MAX_RESULT_BYTES = 64 * KiB;
 /** browser_snapshot's accessibility snapshot. Provisional until measured on real pages. */
 export const BROWSER_SNAPSHOT_MAX_CHARS = 40_000;
+/** Console errors and failed or refused requests a tab keeps between snapshots; later ones are only counted. */
+export const BROWSER_DIAGNOSTICS_MAX = 50;
 /** The screencast's frame rate for a full or mini viewer. */
 export const BROWSER_STREAM_MAX_FPS = 30;
 /** The frame rate for a thumbnail viewer. */

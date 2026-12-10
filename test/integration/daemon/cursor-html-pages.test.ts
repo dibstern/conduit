@@ -223,6 +223,11 @@ it("a Cursor agent's html_preview and html_render calls reach conduit's Page Too
 		"ask_user",
 		"html_render",
 		"html_preview",
+		"browser_open",
+		"browser_status",
+		"browser_list",
+		"browser_snapshot",
+		"browser_close",
 		"conduit_thread_read",
 	]);
 	const {
@@ -316,7 +321,15 @@ it("with page tools off, Cursor is not offered them and nothing is previewed or 
 		"turned-off",
 		false,
 	);
-	expect(customTools()).toEqual(["ask_user", "conduit_thread_read"]);
+	expect(customTools()).toEqual([
+		"ask_user",
+		"browser_open",
+		"browser_status",
+		"browser_list",
+		"browser_snapshot",
+		"browser_close",
+		"conduit_thread_read",
+	]);
 	expect(reply("html_preview")).toBeUndefined();
 	expect(reply("html_render")).toBeUndefined();
 	const { previewed, previewRows, published, pages } = stored(
