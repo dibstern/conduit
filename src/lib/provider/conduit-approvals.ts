@@ -36,11 +36,8 @@ interface Asks {
 	readonly waiting: Set<Waiting>;
 	/** An ask can reach the daemon after its Run's stop, sent before the runner heard of it. */
 	readonly stoppedRuns: Set<string>;
-	/** Each session's Always allow answers, by tool, with the Run and permission mode key they hold for. */
-	readonly always: Map<
-		string,
-		Map<string, { readonly runId: string; readonly mode: string }>
-	>;
+	/** Each session's Always allow answers, by tool: the [Run, permission mode key] they hold for, as JSON. */
+	readonly always: Map<string, Map<string, string>>;
 }
 
 /** The user's answer, and whether it was Always allow. */
@@ -92,6 +89,41 @@ const settledAnswer = (
 		: "declined";
 };
 
+/** Whether an Always allow answer covers this call: its Run, not stopped, under the same permission mode key. */
+const covered = (
+	asks: Asks,
+	sessionId: string,
+	toolName: string,
+	runId: string | undefined,
+	mode: string,
+): boolean =>
+	runId !== undefined &&
+	!asks.stoppedRuns.has(runId) &&
+	asks.always.get(sessionId)?.get(toolName) === JSON.stringify([runId, mode]);
+
+/** Remembers Always allow for the rest of the Run; a call with no Run is not remembered. */
+const remember = (
+	asks: Asks,
+	sessionId: string,
+	toolName: string,
+	runId: string | undefined,
+	mode: string,
+	decision: string,
+) => {
+	if (decision !== "always" || runId === undefined) return;
+	asks.always.set(
+		sessionId,
+		(asks.always.get(sessionId) ?? new Map()).set(
+			toolName,
+			JSON.stringify([runId, mode]),
+		),
+	);
+};
+
+/** The decision history records for a settled answer. */
+const recordedDecision = (settled: ConduitApproval, always?: boolean) =>
+	settled !== "allowed" ? "reject" : always ? "always" : "once";
+
 const ask = (
 	asks: Asks,
 	sessionId: string,
@@ -101,13 +133,7 @@ const ask = (
 ) =>
 	Effect.gen(function* () {
 		const mode = yield* permissionModeKey(sessionId);
-		const granted = asks.always.get(sessionId)?.get(toolName);
-		if (
-			runId !== undefined &&
-			granted?.runId === runId &&
-			granted.mode === mode &&
-			!asks.stoppedRuns.has(runId)
-		)
+		if (covered(asks, sessionId, toolName, runId, mode))
 			return "allowed" satisfies ConduitApproval;
 		const pending = yield* PendingInteractionServiceTag;
 		const store = yield* EventStoreEffectTag;
@@ -165,7 +191,7 @@ const ask = (
 			);
 		// Whatever ended the wait, the prompt leaves the chat with its answer. The
 		// stop is checked under the write, so one that lands while it waits still wins.
-		const settle = ({ answer, always = false }: Answer) =>
+		const settle = ({ answer, always }: Answer) =>
 			pending.resolvePermissionRequest(id, { decision: "reject" }).pipe(
 				Effect.andThen(
 					commit.write((project) =>
@@ -179,6 +205,7 @@ const ask = (
 								yield* Deferred.isDone(entry.stopped),
 								row,
 							);
+							const decision = recordedDecision(settled, always);
 							if (row?.status === "pending")
 								yield* project(
 									yield* store.appendBatch([
@@ -188,25 +215,13 @@ const ask = (
 											{
 												id,
 												providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
-												decision:
-													settled !== "allowed"
-														? "reject"
-														: always
-															? "always"
-															: "once",
+												decision,
 											},
 											event,
 										),
 									]),
 								);
-							if (settled === "allowed" && always && runId !== undefined)
-								asks.always.set(
-									sessionId,
-									(asks.always.get(sessionId) ?? new Map()).set(toolName, {
-										runId,
-										mode,
-									}),
-								);
+							remember(asks, sessionId, toolName, runId, mode, decision);
 							return settled;
 						}),
 					),

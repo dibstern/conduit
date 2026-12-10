@@ -247,12 +247,13 @@ for (const stop of [
 	});
 }
 
-it("asks again in the same Run once its session's cancel forgot Always allow", async () => {
+it("skips the prompt for the rest of the Run after Always allow, until its session's cancel", async () => {
 	await withStore((harness) =>
 		Effect.gen(function* () {
 			expect(yield* answered(harness, browserAnswer("allow_always"))).toEqual(
 				ran,
 			);
+			expect(yield* harness.answer()).toEqual(ran);
 			yield* harness.approvals.cancel(SESSION);
 			expect(yield* answered(harness, browserAnswer("allow"))).toEqual(ran);
 			expect(yield* harness.rows).toEqual([
