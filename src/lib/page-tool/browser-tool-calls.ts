@@ -685,6 +685,24 @@ const answer = (
 			return Effect.flatMap(tabArgs, ({ tabId }) =>
 				close(tabs, sessionId, tabId),
 			);
+		default:
+			return agentAction(tabs, sessionId, toolName, input, invalid);
+	}
+};
+
+/** The tools that change or read the page as the agent. */
+const agentAction = (
+	tabs: Tabs,
+	sessionId: string,
+	toolName:
+		| "browser_navigate"
+		| "browser_act"
+		| "browser_evaluate"
+		| "browser_wait_for",
+	input: unknown,
+	invalid: () => string,
+): Effect.Effect<PageToolReply, string> => {
+	switch (toolName) {
 		case "browser_navigate":
 			return Effect.flatMap(
 				decodeNavigateArgs(input).pipe(Effect.mapError(invalid)),

@@ -18,7 +18,7 @@
 
 import { Effect, Fiber, Stream } from "effect";
 import type { Page } from "playwright-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	type BrowserDriver,
 	type BrowserOpenTarget,
@@ -88,17 +88,22 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 		ariaSnapshot: () =>
 			tree instanceof Error ? Promise.reject(tree) : Promise.resolve(tree),
 		screenshot: () => Promise.resolve(Buffer.from("png")),
-		// A function reads where the page has focus.
+		// A function runs against the document the test stubs.
 		evaluate: (expression: string | (() => unknown)) =>
 			Promise.resolve(
 				typeof expression === "function"
-					? { x: 3, y: 4 }
+					? expression()
 					: expression === "big"
 						? "x".repeat(BROWSER_EVALUATE_MAX_RESULT_BYTES)
 						: { answer: 42 },
 			),
 		keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
 		mouse: { move: () => Promise.resolve() },
+		locator: () => ({
+			count: () => Promise.resolve(1),
+			first: () => ({ waitFor: () => Promise.resolve() }),
+		}),
+		waitForURL: () => Promise.resolve(),
 		getByText: () => ({
 			first: () => ({
 				waitFor: () => {
@@ -397,17 +402,49 @@ describe("browser tool calls", () => {
 
 	it("points at the focused element when typing or pressing without a target", async () => {
 		const { ask, pointers } = harness();
-		for (const args of [
-			{ action: "type", text: "Ada" },
-			{ action: "press", key: "Enter" },
-		])
+		const body = {};
+		const field = {
+			getBoundingClientRect: () => ({ x: 1, y: 2, width: 4, height: 4 }),
+		};
+		const focus = (activeElement: object) =>
+			vi.stubGlobal("document", { body, activeElement });
+		try {
+			focus(field);
+			for (const args of [
+				{ action: "type", text: "Ada" },
+				{ action: "press", key: "Enter" },
+			])
+				expect(
+					await ask("browser_act", { tabId: "tab-mine", ...args }),
+				).toMatchObject({ ok: true });
+			// Nothing focused: the keys go to the page and the pointer stays put.
+			focus(body);
 			expect(
-				await ask("browser_act", { tabId: "tab-mine", ...args }),
+				await ask("browser_act", {
+					tabId: "tab-mine",
+					action: "press",
+					key: "Tab",
+				}),
 			).toMatchObject({ ok: true });
+		} finally {
+			vi.unstubAllGlobals();
+		}
 		expect(pointers).toEqual([
 			{ x: 3, y: 4 },
 			{ x: 3, y: 4 },
 		]);
+	});
+
+	it("waits for a selector, a ref or a URL", async () => {
+		const { ask } = harness();
+		for (const target of [
+			{ selector: "output" },
+			{ ref: "e1" },
+			{ url: "**/signed" },
+		])
+			expect(
+				json(await ask("browser_wait_for", { tabId: "tab-mine", ...target })),
+			).toMatchObject({ tabId: "tab-mine" });
 	});
 
 	it("returns an evaluate value as JSON up to the cap", async () => {
