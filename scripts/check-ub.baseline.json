@@ -1025,7 +1025,6 @@
 			"lib.handlers.permissions.handleQuestionReject": 70,
 			"lib.handlers.permissions.persistPermissionRule": 13,
 			"lib.handlers.permissions.readPromptReference": 18,
-			"lib.handlers.permissions.recordPermissionTimedOut": 3,
 			"lib.handlers.permissions.resolveAsyncQuestion": 16,
 			"lib.handlers.permissions.resolveOpenCodePromptTarget": 20
 		},
@@ -1228,7 +1227,7 @@
 			"lib.provider.claude.claude-process-session-runner.makeProcessClaudeSessionRunner": 12
 		},
 		"src/lib/provider/claude/claude-provider-runtime.ts": {
-			"lib.provider.claude.claude-provider-runtime.makeClaudeProviderRuntime": 17
+			"lib.provider.claude.claude-provider-runtime.makeClaudeProviderRuntime": 16
 		},
 		"src/lib/provider/claude/claude-query-options.ts": {
 			"lib.provider.claude.claude-query-options.buildClaudeQueryOptions": 18
@@ -1358,7 +1357,7 @@
 			"lib.provider.codex.codex-item-mapper.withoutImages": 4
 		},
 		"src/lib/provider/codex/codex-provider-runtime.ts": {
-			"lib.provider.codex.codex-provider-runtime.makeCodexProviderRuntime": 27
+			"lib.provider.codex.codex-provider-runtime.makeCodexProviderRuntime": 26
 		},
 		"src/lib/provider/codex/codex-runner-driver.ts": {
 			"lib.provider.codex.codex-runner-driver.makeCodexRunnerDriver": 61
@@ -1432,7 +1431,7 @@
 			"lib.provider.cursor.cursor-keychain.readFakeKeychain": 7
 		},
 		"src/lib/provider/cursor/cursor-provider-runtime.ts": {
-			"lib.provider.cursor.cursor-provider-runtime.makeCursorProviderRuntime": 7
+			"lib.provider.cursor.cursor-provider-runtime.makeCursorProviderRuntime": 6
 		},
 		"src/lib/provider/cursor/cursor-questions.ts": {
 			"lib.provider.cursor.cursor-questions.cursorAskUserTool": 12
