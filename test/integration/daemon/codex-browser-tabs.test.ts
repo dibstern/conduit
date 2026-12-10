@@ -5,14 +5,28 @@
 // session's server; the snapshot lacks the page's heading, the failed fetch, the console error or
 // the refused request and its reason; the completed events carry no tab and Page Visit ids or the
 // recorded ones; plan mode asks for approval; a call with the tools off runs.
+//
+// Codex then acts in the tab (6zn97.12): it fills and submits a form, waits for the result and
+// reads it back. Failure cases: the form does not submit or the evaluate misses the result; an
+// evaluate over 64 KiB returns; a ref from before a navigate still clicks; act, navigate or
+// evaluate runs while the user drives, or wait_for refuses; act or evaluate runs without
+// conduit's approval, or navigate or wait_for asks; an act publishes no agent pointer; Stop
+// leaves the wait running, or closes the tab.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import Database from "better-sqlite3";
-import { Schema } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { afterEach, beforeAll, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import {
+	BROWSER_STREAM_PATH,
+	type BrowserTabEntry,
+} from "../../../src/lib/contracts/browser.js";
 import type { AppServerTraceReport } from "../../../src/lib/provider/codex/app-server/trace-player.js";
+import type { HistoryMessagePart } from "../../../src/lib/shared-types.js";
 import {
 	codexModels,
 	fixtureRows,
@@ -29,6 +43,7 @@ import { ProcessHarness } from "../../helpers/process-harness.js";
 const TIMEOUT = 90_000;
 const RESULTS = "test-results/page-tools/codex-browser";
 const recorded = fixtureRows("codex-browser-tabs");
+const acts = fixtureRows("codex-browser-acts");
 const BROWSER_TOOLS = [
 	"browser_open",
 	"browser_status",
@@ -51,6 +66,18 @@ const server = require("node:http").createServer((req, res) => {
 	if (req.url !== "/") { res.statusCode = 404; return res.end(); }
 	res.setHeader("content-type", "text/html");
 	res.end(page);
+});
+server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
+// A guestbook: a form that posts a name to /signed, which thanks it, and a link.
+const GUESTBOOK = `const form = '<!doctype html><title>Guestbook</title><h1>Guestbook</h1><form method="post" action="/signed"><label>Name <input name="name"></label> <button>Sign</button></form><p><a href="/about">About</a></p>';
+const server = require("node:http").createServer((req, res) => {
+	res.setHeader("content-type", "text/html");
+	if (req.url === "/signed") {
+		let body = "";
+		req.on("data", (chunk) => { body += chunk; });
+		return req.on("end", () => res.end('<!doctype html><title>Signed</title><output>Thanks, ' + new URLSearchParams(body).get("name") + '</output>'));
+	}
+	res.end(req.url === "/about" ? '<!doctype html><title>About</title><p>About</p>' : form);
 });
 server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
 
@@ -76,8 +103,8 @@ afterEach(async () => {
 // A node server whose environment carries `env`'s markers as an agent's shell does, or none. Orphaned
 // through a shell that exits, so its ancestry carries no marker of the session this test may
 // itself run inside.
-const listen = async (env: NodeJS.ProcessEnv) => {
-	const clean: NodeJS.ProcessEnv = { ...process.env, SERVER };
+const listen = async (env: NodeJS.ProcessEnv, server = SERVER) => {
+	const clean: NodeJS.ProcessEnv = { ...process.env, SERVER: server };
 	for (const marker of [
 		"CONDUIT_SESSION_ID",
 		"CODEX_THREAD_ID",
@@ -98,13 +125,13 @@ const listen = async (env: NodeJS.ProcessEnv) => {
 	})
 		[Symbol.asyncIterator]()
 		.next();
-	const server: { pid: number; port: number } = JSON.parse(String(value));
-	servers.push(server.pid);
-	return server;
+	const listening: { pid: number; port: number } = JSON.parse(String(value));
+	servers.push(listening.pid);
+	return listening;
 };
 
 // A daemon replaying signed-in Codex with Browser tools `on`, and a plan-mode Codex session.
-const start = async (name: string, on: boolean) => {
+const start = async (name: string, on: boolean, trace = recorded) => {
 	const root = resolve(RESULTS, name);
 	mkdirSync(root, { recursive: true });
 	const reportPath = join(root, "trace-report.jsonl");
@@ -172,10 +199,10 @@ const start = async (name: string, on: boolean) => {
 		root,
 		reportPath,
 		/** Replays the recording, its port 4173 now `port`, and waits for the turn. */
-		send: async (port: number) => {
+		send: (port: number) => {
 			writeFileSync(
 				tracePath,
-				`${recorded
+				`${trace
 					.map((row) =>
 						JSON.stringify(row)
 							.replaceAll('"port":4173', `"port":${port}`)
@@ -183,7 +210,7 @@ const start = async (name: string, on: boolean) => {
 					)
 					.join("\n")}\n`,
 			);
-			await browser.send(sessionId, "Open my dev server and read it", TIMEOUT);
+			return browser.send(sessionId, "Open my dev server and read it", TIMEOUT);
 		},
 		/** Conduit's answer to the call with this request id, as Codex received it. */
 		reply: (id: string | number | undefined) =>
@@ -343,5 +370,169 @@ it("with Browser tools off in Daemon Settings, Codex is not offered them and its
 			],
 		});
 	stored(fixture, sessionId, root);
+	await finish(fixture, reportPath);
+});
+
+/** The session's tabs as soon as `accept` takes them. */
+const tabsWhen = (
+	browser: Awaited<ReturnType<ProcessHarness["connect"]>>,
+	sessionId: string,
+	accept: (tabs: readonly BrowserTabEntry[]) => boolean,
+) =>
+	Effect.runPromise(
+		browser.rpc.SubscribeBrowserTabs({}).pipe(
+			Stream.map(({ tabs }) =>
+				tabs.filter((tab) => tab.sessionId === sessionId),
+			),
+			Stream.filter(accept),
+			Stream.runHead,
+			Effect.map(Option.getOrThrow),
+		),
+	);
+
+/** The agent pointers a full viewer of the tab is sent, from now on. */
+const watchPointer = async (baseUrl: string, tabId: string) => {
+	const ws = new WebSocket(
+		`${baseUrl.replace("http", "ws")}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full`,
+	);
+	const pointers: { x: number; y: number }[] = [];
+	ws.on("message", (data: Buffer) => {
+		const message = JSON.parse(data.toString());
+		if (message._tag === "agentPointer")
+			pointers.push({ x: message.x, y: message.y });
+	});
+	await new Promise((resolve, reject) => {
+		ws.once("open", resolve);
+		ws.once("error", reject);
+	});
+	return { pointers, close: () => ws.close() };
+};
+
+it("Codex in plan mode fills and submits a form, reads the result back, is refused while the user drives, and Stop ends its wait with the tab still open", async () => {
+	const { fixture, browser, sessionId, root, reportPath, send, reply } =
+		await start("acts", true, acts);
+	const own = await listen({ CONDUIT_SESSION_ID: sessionId }, GUESTBOOK);
+	await browser.waitFor(
+		(frame) =>
+			frame["type"] === "session_row" &&
+			frame["id"] === sessionId &&
+			((frame["servers"] ?? []) as readonly { port: number }[]).some(
+				({ port }) => port === own.port,
+			),
+	);
+	const turn = send(own.port);
+	const [tab] = await tabsWhen(browser, sessionId, (tabs) => tabs.length > 0);
+	if (!tab) throw new Error("Codex opened no tab");
+	const viewer = await watchPointer(fixture.baseUrl, tab.tabId);
+
+	// Allow each of conduit's own asks in turn; the user takes the tab before the seventh.
+	const asked: string[] = [];
+	const answered = new Set<unknown>();
+	for (let ask = 1; ask <= 8; ask++) {
+		const request = await browser.waitFor(
+			(frame) =>
+				frame["type"] === "permission_pending" &&
+				frame["sessionId"] === sessionId &&
+				!answered.has(frame["requestId"]),
+		);
+		answered.add(request["requestId"]);
+		asked.push(String(request["toolName"]));
+		if (ask === 7) {
+			const [current] = await tabsWhen(browser, sessionId, () => true);
+			await Effect.runPromise(
+				browser.rpc.SetBrowserDriver({
+					tabId: tab.tabId,
+					driver: "user",
+					epoch: current?.driverEpoch ?? 0,
+				}),
+			);
+		}
+		await browser.answerApproval(request, "allow");
+	}
+	// The last wait is for text that never shows; Stop ends it.
+	await browser.waitFor(
+		(frame) =>
+			frame["type"] === "session_detail" &&
+			frame["sessionId"] === sessionId &&
+			(frame["item"] as { part?: HistoryMessagePart } | undefined)?.part
+				?.callID === "call_act_15",
+	);
+	await Effect.runPromise(
+		browser.rpc.CancelSession({ sessionId, commandId: randomUUID() }),
+	);
+	await turn;
+	viewer.close();
+
+	const calls = acts.flatMap((row) =>
+		row.dir === "in" && row.message?.method === "item/tool/call"
+			? [row.message.id]
+			: [],
+	);
+	const replies = calls.map((id) => reply(id));
+	writeFileSync(
+		join(root, "replies.json"),
+		`${JSON.stringify(replies, null, 2)}\n`,
+	);
+	const texts = replies.map(({ contentItems }) => contentItems[0]?.text ?? "");
+	const ok = (index: number) => {
+		expect(replies[index]?.success, texts[index]).toBe(true);
+		return JSON.parse(texts[index] ?? "{}");
+	};
+	const failed = (index: number) => {
+		expect(replies[index]?.success).toBe(false);
+		return texts[index];
+	};
+	const opened = ok(0);
+	expect(opened.tabId).toBe(tab.tabId);
+	ok(2);
+	expect(ok(3).url).toBe(`http://localhost:${own.port}/signed`);
+	ok(4);
+	expect(ok(5).value).toBe("Thanks, Ada");
+	expect(failed(6)).toBe(
+		"The value is 70002 bytes as JSON, over the 64 KiB limit; return less, such as a slice or a count.",
+	);
+	ok(7);
+	const navigated = ok(8);
+	expect(navigated.visitId).toEqual(expect.stringMatching(/^visit-/));
+	expect(navigated.visitId).not.toBe(opened.visitId);
+	expect(failed(9)).toBe("e8: stale ref, snapshot again.");
+	for (const [index, tool] of [
+		[10, "browser_act"],
+		[11, "browser_navigate"],
+		[12, "browser_evaluate"],
+	] as const)
+		expect(failed(index)).toBe(
+			`The user is driving this tab, so ${tool} did not run. browser_status says who drives.`,
+		);
+	expect(ok(13).driver).toBe("user");
+	expect(failed(14)).toBe(
+		"The Run was stopped before browser_wait_for finished; the tab is still open.",
+	);
+
+	expect(asked).toEqual([
+		"browser_act",
+		"browser_act",
+		"browser_evaluate",
+		"browser_evaluate",
+		"browser_act",
+		"browser_act",
+		"browser_act",
+		"browser_evaluate",
+	]);
+	expect(
+		stored(fixture, sessionId, root)
+			.filter(({ type }) => type === "permission.asked")
+			.map(({ data }) => data["toolName"]),
+	).toEqual(asked);
+	// One pointer per act that ran: the textbox, the Sign button, then the hover's point.
+	writeFileSync(
+		join(root, "pointers.json"),
+		`${JSON.stringify(viewer.pointers)}\n`,
+	);
+	expect(viewer.pointers).toHaveLength(3);
+	expect(viewer.pointers[2]).toEqual({ x: 5, y: 5 });
+	expect(
+		(await tabsWhen(browser, sessionId, () => true)).map(({ tabId }) => tabId),
+	).toEqual([tab.tabId]);
 	await finish(fixture, reportPath);
 });

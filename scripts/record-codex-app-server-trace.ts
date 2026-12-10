@@ -127,6 +127,7 @@ const scenarios = [
 	"codex-html-render",
 	"codex-html-preview-render",
 	"codex-browser-tabs",
+	"codex-browser-acts",
 	"turn-mcp-tool",
 	"turn-web-search",
 	"turn-image-view",
@@ -281,7 +282,8 @@ function scenarioMode(scenario: Scenario): SessionPermissionMode {
 	if (
 		scenario === "mode-plan" ||
 		scenario === "question-blocking" ||
-		scenario === "codex-browser-tabs"
+		scenario === "codex-browser-tabs" ||
+		scenario === "codex-browser-acts"
 	)
 		return "plan";
 	return "ask";
@@ -387,6 +389,155 @@ const browserTabsReply = (params: unknown) => {
 		],
 		dropped: 0,
 	});
+};
+
+/** The Page Visit a navigate starts; a replay swaps in the one its daemon minted. */
+const NEXT_VISIT = "visit-00000000-0000-4000-8000-00000000c0df";
+const SIGNED = {
+	...BROWSER_TAB,
+	url: `http://localhost:${BROWSER_PORT}/signed`,
+	title: "Signed",
+};
+const browserError = (error: string) => ({ error });
+
+/**
+ * The agent's calls in codex-browser-acts, in order, and the daemon's replies as its handler shapes
+ * them. The refs are the ones the replay's fixture page gets; the last wait is the one a Stop ends.
+ */
+const BROWSER_ACTS: readonly {
+	readonly tool: string;
+	readonly arguments: Record<string, unknown>;
+	readonly reply: object;
+}[] = [
+	{
+		tool: "browser_open",
+		arguments: { port: BROWSER_PORT },
+		reply: BROWSER_TAB,
+	},
+	{
+		tool: "browser_snapshot",
+		arguments: { tabId: BROWSER_TAB.tabId },
+		reply: {
+			...BROWSER_TAB,
+			snapshot:
+				'- generic [active] [ref=e1]:\n  - heading "Guestbook" [level=1] [ref=e2]\n  - generic [ref=e3]:\n    - generic [ref=e4]:\n      - text: Name\n      - textbox "Name" [ref=e5]\n    - button "Sign" [ref=e6]\n  - paragraph [ref=e7]:\n    - link "About" [ref=e8] [cursor=pointer]:\n      - /url: /about',
+			consoleErrors: [],
+			failedRequests: [],
+			refusedRequests: [],
+			dropped: 0,
+		},
+	},
+	{
+		tool: "browser_act",
+		arguments: {
+			tabId: BROWSER_TAB.tabId,
+			action: "type",
+			ref: "e5",
+			text: "Ada",
+		},
+		reply: BROWSER_TAB,
+	},
+	{
+		tool: "browser_act",
+		arguments: { tabId: BROWSER_TAB.tabId, action: "click", ref: "e6" },
+		reply: SIGNED,
+	},
+	{
+		tool: "browser_wait_for",
+		arguments: { tabId: BROWSER_TAB.tabId, text: "Thanks, Ada" },
+		reply: SIGNED,
+	},
+	{
+		tool: "browser_evaluate",
+		arguments: {
+			tabId: BROWSER_TAB.tabId,
+			expression: "document.querySelector('output').textContent",
+		},
+		reply: { ...SIGNED, value: "Thanks, Ada" },
+	},
+	{
+		tool: "browser_evaluate",
+		arguments: { tabId: BROWSER_TAB.tabId, expression: "'x'.repeat(70000)" },
+		reply: browserError(
+			"The value is 70002 bytes as JSON, over the 64 KiB limit; return less, such as a slice or a count.",
+		),
+	},
+	{
+		tool: "browser_act",
+		arguments: { tabId: BROWSER_TAB.tabId, action: "hover", x: 5, y: 5 },
+		reply: SIGNED,
+	},
+	{
+		tool: "browser_navigate",
+		arguments: { tabId: BROWSER_TAB.tabId, port: BROWSER_PORT },
+		reply: { ...BROWSER_TAB, visitId: NEXT_VISIT },
+	},
+	{
+		tool: "browser_act",
+		arguments: { tabId: BROWSER_TAB.tabId, action: "click", ref: "e8" },
+		reply: browserError("e8: stale ref, snapshot again."),
+	},
+	{
+		tool: "browser_act",
+		arguments: { tabId: BROWSER_TAB.tabId, action: "click", ref: "e8" },
+		reply: browserError(
+			"The user is driving this tab, so browser_act did not run. browser_status says who drives.",
+		),
+	},
+	{
+		tool: "browser_navigate",
+		arguments: { tabId: BROWSER_TAB.tabId, history: "reload" },
+		reply: browserError(
+			"The user is driving this tab, so browser_navigate did not run. browser_status says who drives.",
+		),
+	},
+	{
+		tool: "browser_evaluate",
+		arguments: { tabId: BROWSER_TAB.tabId, expression: "document.title" },
+		reply: browserError(
+			"The user is driving this tab, so browser_evaluate did not run. browser_status says who drives.",
+		),
+	},
+	{
+		tool: "browser_wait_for",
+		arguments: { tabId: BROWSER_TAB.tabId, text: "Guestbook" },
+		reply: { ...BROWSER_TAB, visitId: NEXT_VISIT, driver: "user" },
+	},
+	{
+		tool: "browser_wait_for",
+		arguments: {
+			tabId: BROWSER_TAB.tabId,
+			text: "Never shown",
+			timeoutMs: 60_000,
+		},
+		reply: browserError(
+			"The Run was stopped before browser_wait_for finished; the tab is still open.",
+		),
+	},
+];
+
+/** The daemon's reply to the next of codex-browser-acts' calls, which must be the one Codex made. */
+const browserActsReply = (params: unknown, index: number) => {
+	assert(object(params));
+	const call = BROWSER_ACTS[index];
+	assert(
+		call,
+		`Codex made browser call ${index + 1} of ${BROWSER_ACTS.length}`,
+	);
+	assert.equal(params["tool"], call.tool);
+	assert.deepEqual(params["arguments"], call.arguments);
+	return {
+		contentItems: [
+			{
+				type: "inputText",
+				text:
+					"error" in call.reply
+						? String(call.reply.error)
+						: JSON.stringify(call.reply),
+			},
+		],
+		success: !("error" in call.reply),
+	};
 };
 
 /** A page with no images or viewport sizing, so conduit publishes it as given. */
@@ -802,6 +953,13 @@ function mockResponses(scenario: Scenario) {
 			),
 			mockEvents(),
 		];
+	if (scenario === "codex-browser-acts")
+		return [
+			...BROWSER_ACTS.map((call, index) =>
+				mockToolEvents(call.tool, call.arguments, `act_${index + 1}`),
+			),
+			mockEvents(),
+		];
 	if (scenario === "codex-html-preview-render")
 		return [
 			mockToolEvents(HTML_PREVIEW_TOOL.name, htmlPreviewArgs, "preview"),
@@ -985,6 +1143,7 @@ async function startMockResponsesServer() {
 				scenario === "steer" ||
 				scenario === "steer-mismatch" ||
 				scenario === "fork-in-progress" ||
+				scenario === "codex-browser-acts" ||
 				scenario.startsWith("goal-");
 			failureScenario = [
 				"compact-failed",
@@ -1003,6 +1162,7 @@ async function startMockResponsesServer() {
 					"codex-html-render",
 					"codex-html-preview-render",
 					"codex-browser-tabs",
+					"codex-browser-acts",
 					"mode-full",
 				].includes(scenario) || scenario.startsWith("approval-");
 		},
@@ -1080,6 +1240,9 @@ function driveScenario(
 			const transport = yield* openAppServerTransport({ ...options, scenario });
 			const elicitationPending = yield* Deferred.make<void>();
 			const elicitationCancelled = yield* Deferred.make<void>();
+			// codex-browser-acts: the browser calls answered so far, and the last one's, which a Stop ends.
+			let browserCalls = 0;
+			const browserStopped = yield* Deferred.make<void>();
 			const connection = yield* Effect.result(
 				connectAppServer(transport, {
 					clientInfo: { name: "conduit-trace-recorder", version: "1.0.0" },
@@ -1107,6 +1270,15 @@ function driveScenario(
 								method === "item/tool/call"
 							)
 								return browserTabsReply(params);
+							if (
+								scenario === "codex-browser-acts" &&
+								method === "item/tool/call"
+							) {
+								const reply = browserActsReply(params, browserCalls++);
+								if (browserCalls === BROWSER_ACTS.length)
+									yield* Deferred.succeed(browserStopped, undefined);
+								return reply;
+							}
 							return approvalResponse(scenario, method, params);
 						}),
 				}),
@@ -1595,7 +1767,8 @@ function driveScenario(
 								!scenario.startsWith("error-") &&
 								scenario !== "stop-queued" &&
 								scenario !== "compact-failed" &&
-								scenario !== "elicitation-interrupt"
+								scenario !== "elicitation-interrupt" &&
+								scenario !== "codex-browser-acts"
 							) {
 								yield* Deferred.fail(
 									completed,
@@ -1621,7 +1794,8 @@ function driveScenario(
 								scenario.startsWith("error-") ||
 								scenario === "stop-queued" ||
 								scenario.startsWith("compact-") ||
-								scenario === "elicitation-interrupt")
+								scenario === "elicitation-interrupt" ||
+								scenario === "codex-browser-acts")
 						)
 							yield* Deferred.succeed(completed, undefined);
 					}),
@@ -1722,7 +1896,8 @@ function driveScenario(
 														HTML_PREVIEW_TOOL,
 													],
 												}
-											: scenario === "codex-browser-tabs"
+											: scenario === "codex-browser-tabs" ||
+													scenario === "codex-browser-acts"
 												? {
 														dynamicTools: [
 															SERVER_MARK_TOOL,
@@ -1801,6 +1976,17 @@ function driveScenario(
 								TurnInterruptResponseSchema,
 							);
 							yield* Deferred.succeed(elicitationCancelled, undefined);
+						}
+						// conduit's Stop answers the call in flight, then interrupts the turn; the final
+						// reply streams slowly, so the interrupt lands mid-reply once Codex has the answer.
+						if (scenario === "codex-browser-acts") {
+							yield* Deferred.await(browserStopped);
+							yield* Deferred.await(streaming);
+							yield* client.request(
+								"turn/interrupt",
+								{ threadId: started.thread.id, turnId: turn.turn.id },
+								TurnInterruptResponseSchema,
+							);
 						}
 						if (scenario === "steer" || scenario === "async-question-answer") {
 							yield* Deferred.await(
@@ -3215,7 +3401,8 @@ function assertTurnNotifications(
 			? [notification.params.delta]
 			: [],
 	);
-	if (scenario !== "turn-decode-failure")
+	// codex-browser-acts is stopped partway through its reply.
+	if (scenario !== "turn-decode-failure" && scenario !== "codex-browser-acts")
 		assert.equal(
 			deltas.join(""),
 			text.repeat(scenario === "two-turns" || scenario === "fork-seed" ? 2 : 1),
@@ -4658,6 +4845,7 @@ async function record(root: string, selected: readonly Scenario[]) {
 			"codex-html-render",
 			"codex-html-preview-render",
 			"codex-browser-tabs",
+			"codex-browser-acts",
 			"approval-command-once",
 			"approval-command-always",
 			"approval-command-reject",
