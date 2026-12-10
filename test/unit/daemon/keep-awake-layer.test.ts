@@ -124,6 +124,10 @@ describe("KeepAwake layer", () => {
 						ChildProcessSpawner.ChildProcessHandle,
 					];
 					expect(yield* old.isRunning).toBe(false);
+					// The old child's exit watcher waits on the lock; a locked call runs after it.
+					yield* Effect.yieldNow;
+					yield* service.activate();
+					expect(spawned).toHaveLength(2);
 					expect(yield* next.isRunning).toBe(true);
 				}),
 			),
