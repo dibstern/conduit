@@ -68,7 +68,11 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 			deliver: (message) => {
 				const now = clock.currentTimeMillisUnsafe();
 				if (message._tag === "frame" && now >= nextOfferAt) {
-					nextOfferAt = now + 1000 / framesPerSecond(kind);
+					// Chances keep their beat, so frames arriving off it still count
+					// at the viewer's rate; a gap starts a new beat and banks none.
+					const interval = 1000 / framesPerSecond(kind);
+					nextOfferAt =
+						(now < nextOfferAt + interval ? nextOfferAt : now) + interval;
 					tallied = { ...tallied, offered: tallied.offered + 1 };
 				}
 				slots.set(message._tag, message);

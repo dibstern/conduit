@@ -137,6 +137,19 @@ describe("viewer slots", () => {
 			}),
 	);
 
+	it.effect(
+		"tallies its full rate of chances from frames arriving faster, off its beat",
+		() =>
+			Effect.gen(function* () {
+				const viewer = yield* makeViewerSlots("full");
+				for (let n = 1; n <= 60; n++) {
+					yield* TestClock.setTime(Math.floor((n * 1000) / 60));
+					viewer.deliver(frame(n));
+				}
+				expect(viewer.tally()).toEqual({ kind: "full", offered: 30, taken: 0 });
+			}),
+	);
+
 	it.effect("lets a full viewer's frames through at its higher rate", () =>
 		Effect.gen(function* () {
 			const { viewer, seen, fiber } = yield* reading("full");
