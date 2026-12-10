@@ -201,6 +201,7 @@ const addTab = (
 				r.run(update(r, tabId, { url: frame.url() }));
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
+		page.on("close", () => r.run(dropSelfClosed(r, tabId, page)));
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
 				Effect.andThen(refresh(r, tabId, page)),
@@ -209,6 +210,15 @@ const addTab = (
 		yield* publish(r);
 		return opened;
 	});
+
+// A page that closed itself (window.close) leaves the list. Asking its context
+// for cookies fails once the context closed or Chromium died, so a closed or
+// crashed context's tabs stay as they are.
+const dropSelfClosed = (r: Registry, tabId: BrowserTabId, page: Page) =>
+	Effect.tryPromise(() => page.context().cookies()).pipe(
+		Effect.andThen(closeTab(r, tabId)),
+		Effect.ignore,
+	);
 
 // A popup joins its opener's session, driven by whoever drives the opener. A
 // closed or crashed opener, or a full session or daemon, closes it instead.
@@ -358,6 +368,8 @@ const urlOf = (target: BrowserOpenTarget) =>
 const visitFor = (by: BrowserDriver) =>
 	by === "agent" ? PageVisitId.make(`visit-${randomUUID()}`) : null;
 
+// Uninterruptible once it holds the lock, so a caller that goes away mid-open
+// leaves no page or context the registry doesn't track.
 const openTab = (
 	r: Registry,
 	directory: SessionDirectory["Service"],
@@ -366,37 +378,40 @@ const openTab = (
 	by: BrowserDriver,
 ) =>
 	r.lock.withPermits(1)(
-		Effect.gen(function* () {
-			const projectSlug = yield* projectOf(directory, sessionId);
-			yield* ensureRoom(r, sessionId);
-			const home = yield* contextFor(r, sessionId);
-			const page = yield* newPage(home);
-			const url = urlOf(target);
-			return yield* addTab(
-				r,
-				home,
-				page,
-				{ projectSlug, driver: by, visitId: visitFor(by), url },
-				() => page.goto(url),
+		Effect.uninterruptible(
+			Effect.gen(function* () {
+				const projectSlug = yield* projectOf(directory, sessionId);
+				yield* ensureRoom(r, sessionId);
+				const home = yield* contextFor(r, sessionId);
+				const page = yield* newPage(home);
+				const url = urlOf(target);
+				return yield* addTab(
+					r,
+					home,
+					page,
+					{ projectSlug, driver: by, visitId: visitFor(by), url },
+					() => page.goto(url),
+				);
+			}),
+		),
+	);
+
+const removeTab = (r: Registry, tabId: BrowserTabId) =>
+	Effect.flatMap(tabOf(r, tabId), (tab) =>
+		Effect.suspend(() => {
+			r.tabs.delete(tabId);
+			tab.home.tabIds.delete(tabId);
+			return Effect.andThen(
+				publish(r),
+				tab.home.tabIds.size === 0
+					? Scope.close(tab.home.scope, Exit.void)
+					: Effect.promise(() => tab.page.close().catch(() => {})),
 			);
 		}),
 	);
 
 const closeTab = (r: Registry, tabId: BrowserTabId) =>
-	r.lock.withPermits(1)(
-		Effect.flatMap(tabOf(r, tabId), (tab) =>
-			Effect.suspend(() => {
-				r.tabs.delete(tabId);
-				tab.home.tabIds.delete(tabId);
-				return Effect.andThen(
-					publish(r),
-					tab.home.tabIds.size === 0
-						? Scope.close(tab.home.scope, Exit.void)
-						: Effect.promise(() => tab.page.close().catch(() => {})),
-				);
-			}),
-		),
-	);
+	r.lock.withPermits(1)(removeTab(r, tabId));
 
 const markUsed = (r: Registry, tabId: BrowserTabId) =>
 	Effect.flatMap(tabOf(r, tabId), (tab) =>
@@ -423,12 +438,21 @@ const setDriver = (
 		},
 	);
 
+// Each tab's idle time is read just before it closes, so a tab used while the
+// reaper waited for the lock stays.
 const reapIdle = (r: Registry, idleCloseMs: number) =>
-	Effect.flatMap(Clock.currentTimeMillis, (now) =>
-		Effect.forEach(
-			[...r.tabs].filter(([, tab]) => now - tab.lastUsed >= idleCloseMs),
-			([tabId]) => Effect.ignore(closeTab(r, tabId)),
-			{ discard: true },
+	r.lock.withPermits(1)(
+		Effect.flatMap(Clock.currentTimeMillis, (now) =>
+			Effect.forEach(
+				[...r.tabs.keys()],
+				(tabId) =>
+					tabOf(r, tabId).pipe(
+						Effect.filterOrFail((tab) => now - tab.lastUsed >= idleCloseMs),
+						Effect.andThen(removeTab(r, tabId)),
+						Effect.ignore,
+					),
+				{ discard: true },
+			),
 		),
 	);
 

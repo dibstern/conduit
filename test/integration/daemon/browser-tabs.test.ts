@@ -7,7 +7,8 @@
 // - two Driver switches carrying the same epoch both land;
 // - a Run ending hands the tab back to the agent;
 // - an agent's tab lists no Page Visit id;
-// - a popup is lost, blocked, or slips past the cap;
+// - a popup is lost, blocked, slips past the cap, or stays listed after it
+//   closes itself;
 // - a session's last tab, its removal or its detach leaves the context open
 //   or its tabs listed;
 // - a fork inherits its source's tabs;
@@ -261,6 +262,17 @@ describe("Browser Tabs", () => {
 				driver: "agent",
 				visitId: null,
 			});
+
+			// A popup that closes itself leaves the list; the next one is adopted again.
+			if (popup === undefined) throw new Error("The popup is not listed.");
+			await (await pageOf(popup.tabId)).evaluate(() => window.close());
+			const afterSelfClose = tabsOf(
+				await listWhere(other, (tabs) => tabsOf(tabs, first).length === 2),
+				first,
+			);
+			report["popupSelfClosed"] = { sessionTabs: afterSelfClose.length };
+			await opener.click("#pop");
+			await listWhere(other, (tabs) => tabsOf(tabs, first).length === 3);
 
 			// The fourth fills the session; its next popup is closed, not listed.
 			await openTab(user, first, BLANK);
