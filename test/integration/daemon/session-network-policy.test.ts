@@ -404,13 +404,12 @@ it("a tab reaches only its session's live Servers by a loopback name, and report
 		);
 		// Before the port watcher's next scan the ledger still lists the old
 		// ServerKey, and only the key check refuses; after it, nothing lists the port.
+		// A reused tunnel's per-request check says server-stopped either way.
 		const reused = report.portReuse;
 		const expected =
 			reused.listedAfter === mine
 				? ["server-stopped"]
-				: reused.listedBefore === mine
-					? ["server-stopped", "not-session-server"]
-					: ["not-session-server"];
+				: ["server-stopped", "not-session-server"];
 		// Criteria 4 and 7: only a top-level navigation or a session Server's
 		// page reaches the Server, whichever way the page asks.
 		const [fromPublic, ownPage, otherOrigin] = report.initiators;
