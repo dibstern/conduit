@@ -119,13 +119,14 @@ export const makeConduitApprovals = (deps: {
 						const answer: ConduitApproval = Exit.isSuccess(exit)
 							? exit.value
 							: "stopped";
-						// A stop wins over an approval that landed in the same moment.
-						const proposed: ConduitApproval =
-							answer === "allowed" && (yield* Deferred.isDone(entry.stopped))
-								? "stopped"
-								: answer;
 						verdict = yield* commit.write((project) =>
 							Effect.gen(function* () {
+								// Checked under the write so a stop that lands while it waits still wins.
+								const proposed: ConduitApproval =
+									answer === "allowed" &&
+									(yield* Deferred.isDone(entry.stopped))
+										? "stopped"
+										: answer;
 								const [row] = yield* sql<{
 									readonly status: string;
 									readonly decision: string | null;
