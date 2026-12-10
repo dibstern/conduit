@@ -47,6 +47,7 @@ import {
 	BrowserTabDaemonFull,
 	type BrowserTabDiagnostics,
 	BrowserTabGone,
+	type BrowserTabInput,
 	BrowserTabSessionFull,
 	BrowserTabs,
 	BrowserTabUnavailable,
@@ -123,6 +124,8 @@ interface Tab {
 	fill: { readonly width: number; readonly height: number } | undefined;
 	refused: { host: string; port: number; reason: string } | undefined;
 	diagnostics: Diagnostics;
+	// The modifier keys your input holds down in the page.
+	readonly held: Set<string>;
 }
 
 /** The daemon's tabs. Every change is synchronous, then published. */
@@ -186,11 +189,14 @@ const watched = (r: Registry, tabId: BrowserTabId) =>
 const withCdp = <A>(tab: Tab, use: (cdp: CDPSession) => Promise<A>) =>
 	Effect.tryPromise(async () => use(await tab.cdp));
 
-/** Tells the tab's viewers where it is. */
+/** Tells the tab's viewers where it is. A crashed page has no history to ask. */
 const announce = (r: Registry, tabId: BrowserTabId) =>
 	watched(r, tabId).pipe(
 		Effect.flatMap((tab) =>
-			withCdp(tab, history).pipe(
+			(tab.entry.crashed
+				? Effect.succeed({ canGoBack: false, canGoForward: false })
+				: withCdp(tab, history)
+			).pipe(
 				Effect.map((moves) =>
 					broadcast(tab, {
 						_tag: "navigation",
@@ -198,6 +204,7 @@ const announce = (r: Registry, tabId: BrowserTabId) =>
 						title: tab.entry.title,
 						loading: tab.entry.loading,
 						...moves,
+						...(tab.entry.crashed ? { crashed: true } : {}),
 						...(tab.refused === undefined ? {} : { refused: tab.refused }),
 					}),
 				),
@@ -374,6 +381,7 @@ const addTab = (
 			fill: undefined,
 			refused: undefined,
 			diagnostics: noDiagnostics(),
+			held: new Set(),
 		};
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
@@ -387,6 +395,9 @@ const addTab = (
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
 		watchDiagnostics(page, () => diagnosticsOf(r, tabId));
+		page.on("crash", () =>
+			r.run(update(r, tabId, { crashed: true, loading: false })),
+		);
 		page.on("close", () => r.run(dropSelfClosed(r, tabId, page)));
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
@@ -461,8 +472,10 @@ const markCrashed = (r: Registry, home: SessionContext) =>
 	Effect.suspend(() => {
 		home.crashed = true;
 		forget(r, home);
-		for (const tabId of home.tabIds)
+		for (const tabId of home.tabIds) {
 			patch(r, tabId, { crashed: true, loading: false });
+			r.run(announce(r, tabId));
+		}
 		return publish(r);
 	});
 
@@ -735,12 +748,14 @@ const receive = (
 	r: Registry,
 	tab: Tab,
 	viewer: ViewerSlots,
-	message: BrowserStreamUp,
+	message: BrowserTabInput,
 ): Effect.Effect<void> => {
 	const apply = (input: PageInput) =>
 		whenUserDrives(
 			tab,
-			Effect.ignore(withCdp(tab, (cdp) => applyInput(tab.page, cdp, input))),
+			Effect.ignore(
+				withCdp(tab, (cdp) => applyInput(tab.page, cdp, tab.held, input)),
+			),
 		);
 	return Match.valueTags(message, {
 		pointer: (input) => Effect.andThen(apply(input), focusAfter(r, tab, input)),
@@ -751,12 +766,6 @@ const receive = (
 		paste: apply,
 		selectChoice: apply,
 		dialogAnswer: apply,
-		// Every copy gets an answer, whoever drives: reading the selection changes nothing.
-		copy: () =>
-			Effect.tryPromise(() => selectedText(tab.page)).pipe(
-				Effect.orElseSucceed(() => ""),
-				Effect.map((text) => viewer.deliver({ _tag: "copied", text })),
-			),
 		viewerTheme: ({ theme }) =>
 			Effect.suspend(() => {
 				tab.theme = theme;
@@ -793,7 +802,11 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 		return {
 			down: viewer.down,
 			gone: Deferred.await(tab.gone),
-			send: (message: BrowserStreamUp) => receive(r, tab, viewer, message),
+			send: (message: BrowserTabInput) => receive(r, tab, viewer, message),
+			// Reading the selection changes nothing, so it needs no driver.
+			copy: Effect.tryPromise(() => selectedText(tab.page)).pipe(
+				Effect.orElseSucceed(() => ""),
+			),
 		};
 	});
 

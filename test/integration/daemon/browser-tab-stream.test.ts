@@ -11,7 +11,10 @@
 // - a mini viewer resizes a Fill tab, or a full one doesn't;
 // - a watched tab is reaped as idle, or closing a tab leaves a viewer that
 //   stopped reading attached to it;
-// - a copy sent while input backs up behind a hung page is never answered;
+// - a copy sent while input backs up behind a hung page is never answered, or
+//   copies sent while a viewer's socket backs up collapse into one answer;
+// - a modifier held before the viewer took focus never reaches the page;
+// - a crashed page, or a Page Browser that dies, isn't reported as crashed;
 // - a refused top-level navigation doesn't say which host, or why;
 // - with a PIN set, the stream upgrades without the cookie or from a foreign
 //   origin.
@@ -658,6 +661,143 @@ describe("Browser tab stream", () => {
 			await project.stop();
 		}
 	}, 120_000);
+
+	// test-waits-allow timeout-override: frames stream throughout, and the page crashes at the end.
+	it("answers every copy, holds modifiers pressed before focus and reports a crash", async () => {
+		const project = await createDaemonProject("chat-simple", {
+			pageBrowserPath: executable,
+		});
+		try {
+			const user = await project.connectWsClient();
+			await user.waitForInitialState();
+			const sessionId = user.getActiveSessionId() ?? "";
+			const tabId = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId,
+						target: { _tag: "url", url: "about:blank" },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const page: Page = await project.run(
+				BrowserTabs.use((tabs) => tabs.page(tabId)),
+			);
+			await listWhere(user, (tabs) =>
+				tabs.some((tab) => tab.tabId === tabId && !tab.loading),
+			);
+			await page.setContent(FIXTURE);
+			const viewer = await watch(project.port, tabId, "full");
+			await viewer.seen(is("frame"));
+			const none = { alt: false, ctrl: false, meta: false, shift: false };
+
+			// Control went down before the viewer had focus, so only the flags carry it.
+			await page.evaluate(() => {
+				const seen: string[] = [];
+				(window as unknown as { keys: string[] }).keys = seen;
+				window.addEventListener("keydown", (event) =>
+					seen.push(`${event.key}:${event.ctrlKey}`),
+				);
+			});
+			for (const [key, ctrl] of [
+				["a", true],
+				["b", false],
+			] as const)
+				for (const kind of ["down", "up"] as const)
+					viewer.send({
+						_tag: "key",
+						kind,
+						key,
+						code: `Key${key.toUpperCase()}`,
+						modifiers: { ...none, ctrl },
+					});
+			await viewer.settled();
+			const keys = await page.evaluate(
+				() => (window as unknown as { keys: string[] }).keys,
+			);
+			report["heldModifiers"] = keys;
+			expect(keys.filter((key) => !key.startsWith("Control"))).toEqual([
+				"a:true",
+				"b:false",
+			]);
+
+			// Copies sent while the viewer's socket is backed up each get their own
+			// answer once it drains; the other viewer's frames time the stall.
+			const COPIES = 5;
+			const copier = await watch(project.port, tabId, "full");
+			await copier.seen(is("frame"));
+			const framesAfter = async (count: number) => {
+				const from = viewer.received.length;
+				await viewer.seen(
+					(message): message is BrowserStreamDown =>
+						message._tag === "frame" && viewer.frames(from).length >= count,
+					from,
+				);
+			};
+			copier.ws.pause();
+			await framesAfter(45);
+			const beforeCopies = copier.received.length;
+			for (let copy = 0; copy < COPIES; copy++) copier.send({ _tag: "copy" });
+			await framesAfter(10);
+			copier.ws.resume();
+			const answered = () =>
+				copier.received
+					.slice(beforeCopies)
+					.filter(({ message }) => message._tag === "copied").length;
+			await copier.seen(
+				(message): message is BrowserStreamDown =>
+					message._tag === "copied" && answered() === COPIES,
+				beforeCopies,
+			);
+			report["rapidCopies"] = { sent: COPIES, answered: answered() };
+			await copier.close();
+
+			// A page that crashes says so on its navigation state and in the tab list.
+			const beforeCrash = viewer.received.length;
+			const cdp = await page.context().newCDPSession(page);
+			void cdp.send("Page.crash").catch(() => {});
+			const crashed = await viewer.seen(
+				(
+					message,
+				): message is Extract<BrowserStreamDown, { _tag: "navigation" }> =>
+					message._tag === "navigation" && message.crashed === true,
+				beforeCrash,
+			);
+			const listed = await listWhere(user, (tabs) =>
+				tabs.some((tab) => tab.tabId === tabId && tab.crashed),
+			);
+			report["pageCrash"] = { crashed, listed: listed.length };
+			expect(crashed.loading).toBe(false);
+			await viewer.close();
+
+			// So does every tab of a Page Browser that dies.
+			const survivor = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId,
+						target: { _tag: "url", url: "about:blank" },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const survivorPage: Page = await project.run(
+				BrowserTabs.use((tabs) => tabs.page(survivor)),
+			);
+			const orphan = await watch(project.port, survivor, "full");
+			await orphan.seen(is("navigation"));
+			const beforeDeath = orphan.received.length;
+			await survivorPage.context().browser()?.close();
+			const died = await orphan.seen(
+				(
+					message,
+				): message is Extract<BrowserStreamDown, { _tag: "navigation" }> =>
+					message._tag === "navigation" && message.crashed === true,
+				beforeDeath,
+			);
+			report["browserCrash"] = died;
+			await orphan.close();
+		} finally {
+			await project.stop();
+		}
+	}, 60_000);
 
 	it("never reaps a tab while a full viewer watches it", async () => {
 		const project = await createDaemonProject("chat-simple", {

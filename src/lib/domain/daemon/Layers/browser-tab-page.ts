@@ -74,22 +74,54 @@ const MOUSE_EVENT = {
 	up: "mouseReleased",
 } as const;
 
+type KeyInput = Extract<BrowserStreamUp, { _tag: "key" }>;
+
+const MODIFIER_KEYS = [
+	["alt", "Alt"],
+	["ctrl", "Control"],
+	["meta", "Meta"],
+	["shift", "Shift"],
+] as const;
+
 /**
- * Presses a key. A character the viewer's layout composed, like Option+3's
- * "£", is typed instead: Playwright's US layout can't press it, and drops the
- * text of any key pressed with Alt.
+ * Brings the modifier keys `held` in the page in line with a key's flags, or
+ * with the press of a modifier key itself, so one pressed before the viewer
+ * took focus, or let go after it lost focus, still counts.
  */
-export const pressKey = (
+const holdModifiers = async (
+	keyboard: Pick<Keyboard, "down" | "up">,
+	held: Set<string>,
+	{ kind, key, modifiers }: KeyInput,
+) => {
+	for (const [flag, name] of MODIFIER_KEYS) {
+		const down = name === key ? kind === "down" : modifiers[flag];
+		if (down === held.has(name)) continue;
+		if (down) held.add(name);
+		else held.delete(name);
+		await keyboard[down ? "down" : "up"](name);
+	}
+};
+
+/**
+ * Presses a key, with the modifiers its flags hold. A character the viewer's
+ * layout composed, like Option+3's "£", is typed instead: Playwright's US
+ * layout can't press it, and drops the text of any key pressed with Alt.
+ */
+export const pressKey = async (
 	keyboard: Pick<Keyboard, "down" | "up" | "insertText">,
-	{ kind, key, modifiers }: Extract<BrowserStreamUp, { _tag: "key" }>,
+	held: Set<string>,
+	input: KeyInput,
 ): Promise<void> => {
+	await holdModifiers(keyboard, held, input);
+	const { kind, key, modifiers } = input;
+	if (MODIFIER_KEYS.some(([, name]) => name === key)) return;
 	const composed =
 		[...key].length === 1 &&
 		!modifiers.ctrl &&
 		!modifiers.meta &&
 		(modifiers.alt || key > "~");
 	if (!composed) return keyboard[kind](key);
-	return kind === "down" ? keyboard.insertText(key) : Promise.resolve();
+	if (kind === "down") await keyboard.insertText(key);
 };
 
 /** Your input that goes straight to the page; copy answers, and the rest is the registry's. */
@@ -98,10 +130,11 @@ export type PageInput = Exclude<
 	{ _tag: "copy" | "viewerTheme" | "viewerSize" }
 >;
 
-/** Applies your input to the page. Playwright tracks held modifier keys itself. */
+/** Applies your input to the page; `held` is the modifier keys it holds. */
 export const applyInput = (
 	page: Page,
 	cdp: CDPSession,
+	held: Set<string>,
 	input: PageInput,
 ): Promise<unknown> => {
 	const insertText = ({ text }: { text: string }) =>
@@ -126,7 +159,7 @@ export const applyInput = (
 				deltaY,
 				modifiers: modifierMask(modifiers),
 			}),
-		key: (input) => pressKey(page.keyboard, input),
+		key: (input) => pressKey(page.keyboard, held, input),
 		text: insertText,
 		paste: insertText,
 		composition: ({ kind, text }) =>

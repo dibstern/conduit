@@ -92,6 +92,9 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 	}
 }
 
+/** What a viewer sends, but a copy, which its own call answers. */
+export type BrowserTabInput = Exclude<BrowserStreamUp, { _tag: "copy" }>;
+
 /** One viewer on a tab's stream socket. */
 export interface BrowserTabViewer {
 	/**
@@ -104,7 +107,9 @@ export interface BrowserTabViewer {
 	/** Settles when the tab closes. */
 	readonly gone: Effect.Effect<void>;
 	/** Input is dropped unless you drive; theme and size reports always count. */
-	readonly send: (message: BrowserStreamUp) => Effect.Effect<void>;
+	readonly send: (message: BrowserTabInput) => Effect.Effect<void>;
+	/** The page's selected text, whoever drives; empty if it can't be read. */
+	readonly copy: Effect.Effect<string>;
 }
 
 /**

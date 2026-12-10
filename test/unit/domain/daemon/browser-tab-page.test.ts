@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The page helpers can fail by: dropping a character the viewer's layout
 // composed (Option+3's "£") or a non-US key, or typing text for a shortcut or
-// on key up; casting while nobody watches, or casting
+// on key up; missing a modifier held before the viewer took focus, or keeping
+// one let go after; casting while nobody watches, or casting
 // thumbnails at full quality beside a full viewer; packing modifiers into the
 // wrong CDP bits; raising a phone keyboard for a button, checkbox or read-only
 // field, or not raising it for a text field; reporting a box for a field that
@@ -67,14 +68,20 @@ describe("pressKey", () => {
 		};
 		return { calls, keyboard };
 	};
-	const press = (
+	type Modifier = keyof typeof none;
+	const NAMES = { alt: "Alt", ctrl: "Control", meta: "Meta", shift: "Shift" };
+	/** Presses `key` with the modifiers already held, as when the viewer sent them first. */
+	const press = async (
 		key: string,
 		modifiers: Partial<typeof none>,
 		kinds: readonly ("down" | "up")[] = ["down", "up"],
 	) => {
 		const { calls, keyboard } = record();
+		const held = new Set(
+			Object.keys(modifiers).map((flag) => NAMES[flag as Modifier]),
+		);
 		for (const kind of kinds)
-			void pressKey(keyboard, {
+			await pressKey(keyboard, held, {
 				_tag: "key",
 				kind,
 				key,
@@ -84,17 +91,55 @@ describe("pressKey", () => {
 		return calls;
 	};
 
-	it("types a character the viewer's layout composed, once", () => {
-		expect(press("£", { alt: true })).toEqual(["type £"]);
-		expect(press("é", {})).toEqual(["type é"]);
-		expect(press("å", { alt: true, shift: true })).toEqual(["type å"]);
+	it("types a character the viewer's layout composed, once", async () => {
+		expect(await press("£", { alt: true })).toEqual(["type £"]);
+		expect(await press("é", {})).toEqual(["type é"]);
+		expect(await press("å", { alt: true, shift: true })).toEqual(["type å"]);
 	});
 
-	it("presses keys Playwright knows, and shortcuts", () => {
-		expect(press("a", {})).toEqual(["down a", "up a"]);
-		expect(press("Enter", { alt: true })).toEqual(["down Enter", "up Enter"]);
-		expect(press("c", { meta: true })).toEqual(["down c", "up c"]);
-		expect(press("ç", { ctrl: true, alt: true })).toEqual(["down ç", "up ç"]);
+	it("holds a modifier pressed before the viewer took focus, and lets go of one released after", async () => {
+		const { calls, keyboard } = record();
+		const held = new Set<string>();
+		const steps: [string, "down" | "up", Partial<typeof none>][] = [
+			["a", "down", { ctrl: true }],
+			["a", "up", { ctrl: true }],
+			["Shift", "down", { shift: true }],
+			["b", "down", { shift: true }],
+			["b", "up", {}],
+			["Shift", "up", {}],
+		];
+		for (const [key, kind, modifiers] of steps)
+			await pressKey(keyboard, held, {
+				_tag: "key",
+				kind,
+				key,
+				code: "",
+				modifiers: { ...none, ...modifiers },
+			});
+		expect(calls).toEqual([
+			"down Control",
+			"down a",
+			"up a",
+			"up Control",
+			"down Shift",
+			"down b",
+			"up Shift",
+			"up b",
+		]);
+		expect([...held]).toEqual([]);
+	});
+
+	it("presses keys Playwright knows, and shortcuts", async () => {
+		expect(await press("a", {})).toEqual(["down a", "up a"]);
+		expect(await press("Enter", { alt: true })).toEqual([
+			"down Enter",
+			"up Enter",
+		]);
+		expect(await press("c", { meta: true })).toEqual(["down c", "up c"]);
+		expect(await press("ç", { ctrl: true, alt: true })).toEqual([
+			"down ç",
+			"up ç",
+		]);
 	});
 });
 

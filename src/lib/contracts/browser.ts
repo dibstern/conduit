@@ -203,7 +203,8 @@ const PageDialog = Schema.Struct({
 
 /**
  * What the socket sends a viewer. Each member owns one slot, keyed by its
- * `_tag`: the newest of a tag replaces the last, and null clears it.
+ * `_tag`: the newest of a tag replaces the last, and null clears it. Copied
+ * text is the exception: every copy gets its own answer, in order.
  */
 export const BrowserStreamDown = Schema.Union([
 	/** A screencast JPEG, base64, and the viewport size it was taken at. */
@@ -237,6 +238,8 @@ export const BrowserStreamDown = Schema.Union([
 		loading: Schema.Boolean,
 		canGoBack: Schema.Boolean,
 		canGoForward: Schema.Boolean,
+		/** The page, or the Page Browser under it, crashed; it stays so until the tab is reopened. */
+		crashed: Schema.optionalKey(Schema.Literal(true)),
 		/** The session network policy refused this top-level navigation, so the page shows why instead. */
 		refused: Schema.optionalKey(
 			Schema.Struct({

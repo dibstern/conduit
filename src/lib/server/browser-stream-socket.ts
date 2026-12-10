@@ -98,7 +98,14 @@ const serve = (
 			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(
 				Stream.runForEach(watching.down, (message) => send(ws, message)),
-				Stream.runForEach(Stream.fromQueue(inbox), watching.send),
+				// Each copy gets its own answer, in order, not a slot a newer one replaces.
+				Stream.runForEach(Stream.fromQueue(inbox), (message) =>
+					message._tag === "copy"
+						? Effect.flatMap(watching.copy, (text) =>
+								send(ws, { _tag: "copied", text }),
+							)
+						: watching.send(message),
+				),
 			).pipe(Effect.ignore),
 		);
 		// The tab closed.
