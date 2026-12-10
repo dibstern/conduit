@@ -237,7 +237,7 @@ describe("Tool SSE Transition Validation (live)", () => {
 				// OpenCode still executes this command, through its actual bash tool.
 				await sendPrompt(
 					testSession.id,
-					"Use the bash tool to run exactly: printf 'tool-transition-test\\n'. Tell me the output.",
+					"Use the bash tool to run exactly: printf 'tool-transition-test\\n'; sleep 1. Tell me the output.",
 				);
 				events = await collection.done;
 			} finally {

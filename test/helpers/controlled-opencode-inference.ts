@@ -62,10 +62,10 @@ function answer(request: ChatRequest): {
 		.at(-1);
 	const prompt = currentUser ? messageText(currentUser) : "";
 	const permission = user.includes(
-		"Use the bash tool exactly once to run: printf 'global-stream-contract\\n'. Do not use any other tool. After it completes, say DONE and stop.",
+		"Use the bash tool exactly once to run: printf 'global-stream-contract\\n'; sleep 1. Do not use any other tool. After it completes, say DONE and stop.",
 	);
 	const transition = user.includes(
-		"Use the bash tool to run exactly: printf 'tool-transition-test\\n'. Tell me the output.",
+		"Use the bash tool to run exactly: printf 'tool-transition-test\\n'; sleep 1. Tell me the output.",
 	);
 	const question = user.includes(
 		'Use the question tool exactly once, with one question: "Continue the contract test?", header "Contract", options [{"label":"Continue","description":"Finish this test"}], multiple false. You MUST invoke the question tool, do not ask in text. After I answer, say DONE and stop. Do not use any other tool.',
@@ -119,7 +119,10 @@ function answer(request: ChatRequest): {
 	);
 	if (!advertised) throw new Error(`OpenCode did not advertise ${name}`);
 	const properties = advertised.function.parameters.properties ?? {};
-	const command = `printf '${permission ? "global-stream-contract" : "tool-transition-test"}\\n'`;
+	// OpenCode 1.19's bash tool subscribes to stdout from a forked fiber. A
+	// child that exits first has its unread stdout resume()d away by the
+	// runtime, so a loaded host saw "(no output)". The sleep lets it subscribe.
+	const command = `printf '${permission ? "global-stream-contract" : "tool-transition-test"}\\n'; sleep 1`;
 	const args: Record<string, unknown> = question
 		? {
 				questions: [

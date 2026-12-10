@@ -304,7 +304,7 @@ it("pins global directory routing, session demand and pending-list scope from th
 							type: "text",
 							text:
 								ask === "permission"
-									? "Use the bash tool exactly once to run: printf 'global-stream-contract\\n'. Do not use any other tool. After it completes, say DONE and stop."
+									? "Use the bash tool exactly once to run: printf 'global-stream-contract\\n'; sleep 1. Do not use any other tool. After it completes, say DONE and stop."
 									: 'Use the question tool exactly once, with one question: "Continue the contract test?", header "Contract", options [{"label":"Continue","description":"Finish this test"}], multiple false. You MUST invoke the question tool, do not ask in text. After I answer, say DONE and stop. Do not use any other tool.',
 						},
 					],
