@@ -342,7 +342,8 @@ export function selectOptions(select: HTMLSelectElement) {
 			value: option.value,
 			label: option.label,
 			selected: option.selected,
-			disabled: option.disabled,
+			// An option in a disabled group is disabled too.
+			disabled: option.matches(":disabled"),
 		})),
 	};
 }

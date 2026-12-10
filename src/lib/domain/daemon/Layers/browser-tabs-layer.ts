@@ -951,6 +951,8 @@ const setDriver = (
 			if (epoch !== tab.entry.driverEpoch)
 				return Effect.fail(new BrowserDriverStale({ tabId }));
 			tab.entry = { ...tab.entry, driver, driverEpoch: epoch + 1 };
+			// The new Driver may change the select, so an open menu would go stale.
+			closeSelect(tab);
 			broadcast(tab, driverOf(tab.entry));
 			return Effect.andThen(markUsed(r, tabId), publish(r));
 		},

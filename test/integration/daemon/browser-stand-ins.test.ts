@@ -52,6 +52,7 @@ let server: ReturnType<typeof spawn> | undefined;
 // changes, and a page behind HTTP sign-in.
 const SERVER = `const select = (id) => \`<select id="\${id}" onchange="window.changes = (window.changes ?? 0) + 1" style="font-size:16px;width:220px">
 	<option value="standard">Standard</option><option value="express">Express</option><option value="pickup" disabled>Pickup</option>
+	<optgroup label="Later" disabled><option value="tomorrow">Tomorrow</option></optgroup>
 </select>\`;
 require("node:http").createServer((req, res) => {
 	res.setHeader("content-type", "text/html");
@@ -232,6 +233,7 @@ it("sends select menus and dialogs to your viewer, and applies your choices and 
 			{ value: "standard", label: "Standard", selected: true, disabled: false },
 			{ value: "express", label: "Express", selected: false, disabled: false },
 			{ value: "pickup", label: "Pickup", selected: false, disabled: true },
+			{ value: "tomorrow", label: "Tomorrow", selected: false, disabled: true },
 		]);
 		expect(topMenu?.anchor).toEqual(topBox);
 		if (topMenu === null || topMenu === undefined) return;
@@ -263,8 +265,12 @@ it("sends select menus and dialogs to your viewer, and applies your choices and 
 		expect(innerMenu?.anchor.y).toBeGreaterThanOrEqual(220);
 		if (innerMenu === null || innerMenu === undefined) return;
 
-		// While the agent drives, your choice is dropped; once you drive again it lands.
+		// Handing the agent control closes the menu, as the agent may change the
+		// select; your choice from it is dropped, and once you drive again a new
+		// menu's choice lands.
+		const handedOver = next("selectMenu", ({ menu }) => menu === null);
 		await drive("agent");
+		await handedOver;
 		send({
 			_tag: "selectChoice",
 			selectId: innerMenu.selectId,
@@ -272,10 +278,14 @@ it("sends select menus and dialogs to your viewer, and applies your choices and 
 		});
 		await drive("user");
 		expect(await inner.inputValue()).toBe("standard");
+		const innerReopened = next("selectMenu", ({ menu }) => menu !== null);
+		click(innerBox);
+		const reopenedMenu = (await innerReopened).menu;
+		if (reopenedMenu === null || reopenedMenu === undefined) return;
 		const innerClosed = next("selectMenu", ({ menu }) => menu === null);
 		send({
 			_tag: "selectChoice",
-			selectId: innerMenu.selectId,
+			selectId: reopenedMenu.selectId,
 			values: ["express"],
 		});
 		await innerClosed;
