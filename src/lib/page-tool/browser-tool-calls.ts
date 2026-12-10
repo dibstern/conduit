@@ -4,7 +4,6 @@
 // tab and its Page Visit, which the completed event's refs are parsed from.
 // A Run's stop answers its calls in flight at once and leaves their tabs open.
 
-import { setTimeout as sleep } from "node:timers/promises";
 import { Deferred, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Locator, Page } from "playwright-core";
 import type {
@@ -447,7 +446,10 @@ const land = (
 		return target.at;
 	});
 
-/** Sends keys where the page has focus; resolves to that element's centre. */
+/**
+ * Sends keys where the page has focus, moving the mouse to that element first
+ * so the pointer viewers see stays where a later unaimed scroll lands.
+ */
 const atFocus = async (page: Page, keys: () => Promise<void>) => {
 	const at = await page.evaluate(() => {
 		const focused = document.activeElement;
@@ -455,6 +457,7 @@ const atFocus = async (page: Page, keys: () => Promise<void>) => {
 		const box = focused.getBoundingClientRect();
 		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 	});
+	if (at !== undefined) await page.mouse.move(at.x, at.y);
 	await keys();
 	return at;
 };
@@ -593,20 +596,8 @@ const evaluate = (
 		const value = yield* bounded(
 			"browser_evaluate",
 			tabs.act(entry.tabId, (page) =>
-				Effect.flatMap(
-					read("evaluate the expression", () =>
-						Promise.race([
-							page
-								.evaluate<unknown>(args.expression)
-								.then((value) => ({ value })),
-							// A promise the page never settles would hold the tab.
-							sleep(BROWSER_ACTION_TIMEOUT_MS, undefined, { ref: false }),
-						]),
-					),
-					(settled) =>
-						settled === undefined
-							? Effect.fail("The expression did not settle in time.")
-							: Effect.succeed(settled.value),
+				read("evaluate the expression", () =>
+					page.evaluate<unknown>(args.expression),
 				),
 			),
 		);

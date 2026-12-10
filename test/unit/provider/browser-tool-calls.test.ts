@@ -98,6 +98,7 @@ const harness = (tree: string | Error = '- heading "Hi" [level=1]') => {
 						: { answer: 42 },
 			),
 		keyboard: { type: () => Promise.resolve(), press: () => Promise.resolve() },
+		mouse: { move: () => Promise.resolve() },
 		getByText: () => ({
 			first: () => ({
 				waitFor: () => {
