@@ -13,6 +13,7 @@ import { messageSurfacing } from "../../stores/message-surfacing.svelte.js";
 import { routerState } from "../../stores/router.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { applyUsageReadings } from "../../stores/usage.svelte.js";
+import { blurActive, required } from "../../stories/dom.js";
 import { connectedSocket, replyRpc } from "../../stories/sockets.js";
 import SettingsPanel from "./SettingsPanel.svelte";
 
@@ -84,20 +85,20 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+async function expectBadge(badge: HTMLElement): Promise<void> {
+	await expect(badge.getBoundingClientRect().height).toBe(22);
+	await expect(getComputedStyle(badge).fontSize).toBe("12px");
+	await expect(getComputedStyle(badge).fontWeight).toBe("500");
+	await expect(
+		parseFloat(getComputedStyle(badge).borderRadius),
+	).toBeGreaterThanOrEqual(11);
+}
+
 const general: NonNullable<Story["play"]> = async ({ canvasElement }) => {
 	const body = within(canvasElement.ownerDocument.body);
 	await expect(await body.findByTestId("surfacing-key-state")).toBeVisible();
-	for (const badge of [
-		body.getByText("Experimental"),
-		body.getByTestId("surfacing-key-state"),
-	]) {
-		await expect(badge.getBoundingClientRect().height).toBe(22);
-		await expect(getComputedStyle(badge).fontSize).toBe("12px");
-		await expect(getComputedStyle(badge).fontWeight).toBe("500");
-		await expect(
-			parseFloat(getComputedStyle(badge).borderRadius),
-		).toBeGreaterThanOrEqual(11);
-	}
+	await expectBadge(body.getByText("Experimental"));
+	await expectBadge(body.getByTestId("surfacing-key-state"));
 	await expect(
 		body.getByRole("switch", { name: "Jev categorisation & escalation" }),
 	).toHaveAttribute("aria-checked", "false");
@@ -160,9 +161,7 @@ export const Active: Story = {
 			body.getByRole("switch", { name: "Jev categorisation & escalation" }),
 		);
 		await expect(body.getByText("● Active")).toBeVisible();
-		(
-			context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-		)?.blur();
+		blurActive(context.canvasElement.ownerDocument);
 	},
 };
 export const ActiveLight: Story = { ...Active, globals: { theme: "light" } };
@@ -176,9 +175,7 @@ export const RejectedKey: Story = {
 		await expect(
 			body.getByText("Inactive until a valid key is set"),
 		).toBeVisible();
-		(
-			context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-		)?.blur();
+		blurActive(context.canvasElement.ownerDocument);
 	},
 };
 export const RejectedKeyLight: Story = {
@@ -191,21 +188,28 @@ export const EnvironmentKeyLight: Story = {
 	globals: { theme: "light" },
 };
 
-const categories: NonNullable<Story["play"]> = async (context) => {
-	await general(context);
-	const body = within(context.canvasElement.ownerDocument.body);
-	await userEvent.click(body.getByTestId("surfacing-tab-categories"));
-	await expect(
-		body.getByTestId("surfacing-category-row-finding"),
-	).toBeVisible();
-	const add = body.getByTestId("surfacing-category-add");
-	await context.canvasElement.ownerDocument.fonts.ready;
-	const fonts = await context.canvasElement.ownerDocument.fonts.load(
-		'500 12.5px "Geist"',
-		"Add category",
-	);
+async function expectGeistLoaded(document: Document): Promise<void> {
+	await document.fonts.ready;
+	const fonts = await document.fonts.load('500 12.5px "Geist"', "Add category");
 	await expect(fonts.length).toBeGreaterThan(0);
 	for (const font of fonts) await expect(font.status).toBe("loaded");
+}
+
+function addCategoryText(add: HTMLElement): Text {
+	return required(
+		Array.from(add.childNodes).find(
+			(node): node is Text =>
+				node instanceof Text && node.data.trim() === "Add category",
+		),
+		"Add category text",
+	);
+}
+
+async function expectAddCategoryButton(
+	document: Document,
+	add: HTMLElement,
+): Promise<void> {
+	await expectGeistLoaded(document);
 	const addStyle = getComputedStyle(add);
 	await expect(add.getBoundingClientRect().height).toBe(26);
 	await expect(getComputedStyle(add).borderTopWidth).toBe("0px");
@@ -216,19 +220,15 @@ const categories: NonNullable<Story["play"]> = async (context) => {
 	await expect(addStyle.paddingRight).toBe("12px");
 	await expect(addStyle.columnGap).toBe("5px");
 	await expect(addStyle.whiteSpace).toBe("nowrap");
-	const icon = add.querySelector("svg");
-	const text = Array.from(add.childNodes).find(
-		(node) =>
-			node.nodeType === Node.TEXT_NODE &&
-			node.textContent?.trim() === "Add category",
+	const icon = required(add.querySelector("svg"), "Add category icon");
+	const header = required(
+		add.parentElement?.parentElement,
+		"Add category heading",
 	);
-	const header = add.parentElement?.parentElement;
-	if (!icon || !text || !header)
-		throw new Error("Add category contents or heading is missing");
 	await expect(icon.getBoundingClientRect().width).toBe(13);
 	await expect(icon.getBoundingClientRect().height).toBe(13);
-	const range = context.canvasElement.ownerDocument.createRange();
-	range.selectNode(text);
+	const range = document.createRange();
+	range.selectNode(addCategoryText(add));
 	const textBox = range.getBoundingClientRect();
 	const addBox = add.getBoundingClientRect();
 	await expect(addBox.width).toBeCloseTo(textBox.width + 24 + 13 + 5, 1);
@@ -239,6 +239,19 @@ const categories: NonNullable<Story["play"]> = async (context) => {
 	);
 	await expect(addBox.right).toBeLessThanOrEqual(
 		header.getBoundingClientRect().right,
+	);
+}
+
+const categories: NonNullable<Story["play"]> = async (context) => {
+	await general(context);
+	const body = within(context.canvasElement.ownerDocument.body);
+	await userEvent.click(body.getByTestId("surfacing-tab-categories"));
+	await expect(
+		body.getByTestId("surfacing-category-row-finding"),
+	).toBeVisible();
+	await expectAddCategoryButton(
+		context.canvasElement.ownerDocument,
+		body.getByTestId("surfacing-category-add"),
 	);
 	await userEvent.click(
 		body.getByRole("button", { name: "Raise Finding weight" }),
@@ -253,9 +266,7 @@ const categories: NonNullable<Story["play"]> = async (context) => {
 		),
 	);
 	await expect(fixture.categories.version).toBe(1);
-	(
-		context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-	)?.blur();
+	blurActive(context.canvasElement.ownerDocument);
 };
 export const CategoriesDraft: Story = { play: categories };
 export const CategoriesDraftLight: Story = {
@@ -276,9 +287,7 @@ export const CategoryEditor: Story = {
 		);
 		await expect(body.getByText("Glyph must be one character.")).toBeVisible();
 		await expect(body.getByTestId("surfacing-category-apply")).toBeDisabled();
-		(
-			context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-		)?.blur();
+		blurActive(context.canvasElement.ownerDocument);
 	},
 };
 export const CategoryEditorLight: Story = {
@@ -307,9 +316,7 @@ export const StaleDraft: Story = {
 				"No judged messages yet",
 			),
 		);
-		(
-			context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-		)?.blur();
+		blurActive(context.canvasElement.ownerDocument);
 	},
 };
 export const StaleDraftLight: Story = {

@@ -27,6 +27,7 @@ import {
 	applyUsageReadings,
 	usageState,
 } from "../../stores/usage.svelte.js";
+import { required } from "../../stories/dom.js";
 import { connectedSocket, replyRpc } from "../../stories/sockets.js";
 import { usageResetTime } from "../../utils/continuation.js";
 import SettingsPanel from "./SettingsPanel.svelte";
@@ -171,20 +172,24 @@ async function scrollSettingsIntoView(
 	block: ScrollLogicalPosition,
 ): Promise<void> {
 	await element.ownerDocument.fonts.ready;
-	const scroller = element.closest<HTMLElement>(".settings-content");
-	await expect(scroller).not.toBeNull();
-	if (!scroller) return;
+	const scroller = required(
+		element.closest<HTMLElement>(".settings-content"),
+		"The settings scroller",
+	);
 	element.scrollIntoView({ block, behavior: "instant" });
-	let previousTop = scroller.scrollTop;
-	let stableFrames = 0;
-	while (stableFrames < 2) {
+	const tops = [scroller.scrollTop];
+	while (!heldStill(tops)) {
 		await new Promise<void>((resolve) =>
 			requestAnimationFrame(() => resolve()),
 		);
-		const top = scroller.scrollTop;
-		stableFrames = top === previousTop ? stableFrames + 1 : 0;
-		previousTop = top;
+		tops.push(scroller.scrollTop);
 	}
+}
+
+/** The scroll position held for the last two frames. */
+function heldStill(tops: readonly number[]): boolean {
+	const last = tops.slice(-3);
+	return last.length === 3 && new Set(last).size === 1;
 }
 
 /** A generic open: General on desktop, the section list on phone. */
@@ -1185,7 +1190,23 @@ export const ClaudeAccountExpanded: Story = {
 	},
 };
 
-function codexSignIn(login: CodexAuthState["login"]): Story {
+type CodexAccount = ReturnType<typeof within>;
+
+async function expectPendingLogin(
+	account: CodexAccount,
+	href: string,
+): Promise<void> {
+	await expect(account.getByTestId("codex-login-link")).toHaveAttribute(
+		"href",
+		href,
+	);
+	await expect(account.getByTestId("codex-login-cancel")).toBeVisible();
+}
+
+function codexSignIn(
+	login: CodexAuthState["login"],
+	expectLogin: (account: CodexAccount) => Promise<void>,
+): Story {
 	return {
 		args: { initialTab: "server" },
 		beforeEach: () => {
@@ -1225,30 +1246,7 @@ function codexSignIn(login: CodexAuthState["login"]): Story {
 			await expect(account.getByTestId("codex-auth-status")).toHaveTextContent(
 				"Not signed in",
 			);
-			if (login.state === "pending") {
-				await expect(account.getByTestId("codex-login-link")).toHaveAttribute(
-					"href",
-					login.verificationUrl ?? login.url,
-				);
-				await expect(account.getByTestId("codex-login-cancel")).toBeVisible();
-				if (login.userCode) {
-					await expect(
-						account.getByTestId("codex-login-code"),
-					).toHaveTextContent(login.userCode);
-					await expect(
-						account.getByTestId("codex-login-copy-code"),
-					).toBeVisible();
-				}
-			} else if (login.state === "error") {
-				await expect(
-					account.getByTestId("codex-login-result"),
-				).toHaveTextContent(login.error ?? "");
-			} else {
-				await expect(account.getByTestId("codex-login-browser")).toBeVisible();
-				await expect(
-					account.getByTestId("codex-login-device-code"),
-				).toBeVisible();
-			}
+			await expectLogin(account);
 			await scrollSettingsIntoView(
 				account.getByTestId("codex-auth-account"),
 				"center",
@@ -1257,25 +1255,50 @@ function codexSignIn(login: CodexAuthState["login"]): Story {
 	};
 }
 
-export const CodexSignInIdle: Story = codexSignIn({ state: "idle" });
-export const CodexSignInBrowserPending: Story = codexSignIn({
-	state: "pending",
-	method: "browser",
-	url: "https://auth.openai.com/authorize?state=storybook",
-	deadlineAtMs: 1_772_012_460_000,
-});
-export const CodexSignInDeviceCodePending: Story = codexSignIn({
-	state: "pending",
-	method: "device-code",
-	verificationUrl: "https://auth.openai.com/codex/device",
-	userCode: "ABCD-EFGH",
-	deadlineAtMs: 1_772_012_460_000,
-});
-export const CodexSignInError: Story = codexSignIn({
-	state: "error",
-	method: "device-code",
-	error: "Could not complete sign-in. Start again to get a new code.",
-});
+export const CodexSignInIdle: Story = codexSignIn(
+	{ state: "idle" },
+	async (account) => {
+		await expect(account.getByTestId("codex-login-browser")).toBeVisible();
+		await expect(account.getByTestId("codex-login-device-code")).toBeVisible();
+	},
+);
+const browserLoginUrl = "https://auth.openai.com/authorize?state=storybook";
+export const CodexSignInBrowserPending: Story = codexSignIn(
+	{
+		state: "pending",
+		method: "browser",
+		url: browserLoginUrl,
+		deadlineAtMs: 1_772_012_460_000,
+	},
+	(account) => expectPendingLogin(account, browserLoginUrl),
+);
+const deviceLoginUrl = "https://auth.openai.com/codex/device";
+const deviceLoginCode = "ABCD-EFGH";
+export const CodexSignInDeviceCodePending: Story = codexSignIn(
+	{
+		state: "pending",
+		method: "device-code",
+		verificationUrl: deviceLoginUrl,
+		userCode: deviceLoginCode,
+		deadlineAtMs: 1_772_012_460_000,
+	},
+	async (account) => {
+		await expectPendingLogin(account, deviceLoginUrl);
+		await expect(account.getByTestId("codex-login-code")).toHaveTextContent(
+			deviceLoginCode,
+		);
+		await expect(account.getByTestId("codex-login-copy-code")).toBeVisible();
+	},
+);
+const loginError = "Could not complete sign-in. Start again to get a new code.";
+export const CodexSignInError: Story = codexSignIn(
+	{ state: "error", method: "device-code", error: loginError },
+	async (account) => {
+		await expect(account.getByTestId("codex-login-result")).toHaveTextContent(
+			loginError,
+		);
+	},
+);
 
 export const DefaultClaudeAccountEdit: Story = {
 	args: { initialTab: "server" },

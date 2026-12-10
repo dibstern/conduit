@@ -16,6 +16,7 @@ import { applyInstanceListResponse } from "../../stores/instance.svelte.js";
 import { routerState } from "../../stores/router.svelte.js";
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { applyUsageReadings } from "../../stores/usage.svelte.js";
+import { blurActive, expectEach } from "../../stories/dom.js";
 import { connectedSocket, replyRpc } from "../../stories/sockets.js";
 import SettingsPanel from "./SettingsPanel.svelte";
 
@@ -123,37 +124,37 @@ const feedback: Play = async ({ canvasElement }) => {
 	await expect(
 		await body.findByTestId("surfacing-settings-feedback"),
 	).toBeVisible();
-	if (fixture.records.length)
-		await expect(
-			await body.findAllByTestId("surfacing-ledger-record"),
-		).toHaveLength(fixture.records.length);
+	if (fixture.records.length) await expectLedger(body);
 	else
 		await expect(body.queryAllByTestId("surfacing-ledger-record")).toHaveLength(
 			0,
 		);
-	if (fixture.records.length) {
-		for (const record of body.getAllByTestId("surfacing-ledger-record")) {
-			await expect(record).not.toHaveTextContent(/\batKey\b/);
-		}
-		const tiles = body.getByTestId("surfacing-feedback-tiles");
-		for (const value of tiles.querySelectorAll("b")) {
-			await expect(getComputedStyle(value).color).toBe(
-				getComputedStyle(body.getByRole("heading", { name: "Jev" })).color,
-			);
-		}
-		const groupLabel = body.getByRole("heading", {
-			name: "Jev said → you said",
-		});
-		for (const label of tiles.querySelectorAll(
-			":scope > div > small, :scope > div > span",
-		)) {
-			await expect(getComputedStyle(label).color).toBe(
-				getComputedStyle(groupLabel).color,
-			);
-		}
-	}
-	(canvasElement.ownerDocument.activeElement as HTMLElement | null)?.blur();
+	blurActive(canvasElement.ownerDocument);
 };
+async function expectLedger(body: ReturnType<typeof within>): Promise<void> {
+	await expect(
+		await body.findAllByTestId("surfacing-ledger-record"),
+	).toHaveLength(fixture.records.length);
+	await expectEach(body.getAllByTestId("surfacing-ledger-record"), (record) =>
+		expect(record).not.toHaveTextContent(/\batKey\b/),
+	);
+	const tiles = body.getByTestId("surfacing-feedback-tiles");
+	await expectEach(tiles.querySelectorAll("b"), (value: Element) =>
+		expect(getComputedStyle(value).color).toBe(
+			getComputedStyle(body.getByRole("heading", { name: "Jev" })).color,
+		),
+	);
+	const groupLabel = body.getByRole("heading", {
+		name: "Jev said → you said",
+	});
+	await expectEach(
+		tiles.querySelectorAll(":scope > div > small, :scope > div > span"),
+		(label: Element) =>
+			expect(getComputedStyle(label).color).toBe(
+				getComputedStyle(groupLabel).color,
+			),
+	);
+}
 const empty: Play = async (context) => {
 	await feedback(context);
 	const body = within(context.canvasElement.ownerDocument.body);
@@ -170,10 +171,18 @@ const propose: Play = async (context) => {
 	await feedback(context);
 	const body = within(context.canvasElement.ownerDocument.body);
 	await userEvent.click(body.getByRole("button", { name: "Propose changes" }));
-	(
-		context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-	)?.blur();
+	blurActive(context.canvasElement.ownerDocument);
 };
+function expectEnabledWhen(element: HTMLElement, enabled: boolean): void {
+	if (enabled) expect(element).toBeEnabled();
+	else expect(element).toBeDisabled();
+}
+/** The checked checkbox fill, by theme. */
+function checkedFill(document: Document): string {
+	return document.documentElement.classList.contains("light-theme")
+		? "rgb(67, 82, 210)"
+		: "rgb(142, 155, 255)";
+}
 const review: Play = async (context) => {
 	await propose(context);
 	const body = within(context.canvasElement.ownerDocument.body);
@@ -190,13 +199,12 @@ const review: Play = async (context) => {
 			"which costs 9 Jev calls",
 		),
 	);
-	await waitFor(() => {
-		const test = body.getByTestId(
-			"surfacing-proposal-test-milestone-definition",
-		);
-		if (fixture.settings.settings.active) expect(test).toBeEnabled();
-		else expect(test).toBeDisabled();
-	});
+	await waitFor(() =>
+		expectEnabledWhen(
+			body.getByTestId("surfacing-proposal-test-milestone-definition"),
+			fixture.settings.settings.active,
+		),
+	);
 	await expect(
 		body.getByRole("checkbox", { name: "Include Finding change" }),
 	).toBeChecked();
@@ -208,11 +216,7 @@ const review: Play = async (context) => {
 	await expect(getComputedStyle(checkbox).appearance).toBe("none");
 	await expect(getComputedStyle(checkbox).borderRadius).toBe("4px");
 	await expect(getComputedStyle(checkbox).backgroundColor).toBe(
-		context.canvasElement.ownerDocument.documentElement.classList.contains(
-			"light-theme",
-		)
-			? "rgb(67, 82, 210)"
-			: "rgb(142, 155, 255)",
+		checkedFill(context.canvasElement.ownerDocument),
 	);
 	await userEvent.click(checkbox);
 	await expect(checkbox).not.toBeChecked();
@@ -361,9 +365,7 @@ export const StaleProposal: Story = {
 		).toBeVisible();
 		await expect(body.getByTestId("surfacing-proposal-apply")).toBeDisabled();
 		await expect(body.getByTestId("surfacing-proposal-again")).toBeEnabled();
-		(
-			context.canvasElement.ownerDocument.activeElement as HTMLElement | null
-		)?.blur();
+		blurActive(context.canvasElement.ownerDocument);
 	},
 };
 export const StaleProposalLight: Story = {
@@ -396,14 +398,16 @@ const categoryPreview: Play = async ({ canvasElement }) => {
 /** Blur, and bring the readout at the top of Categories back into view. */
 function showPreview(canvasElement: HTMLElement): void {
 	const document = canvasElement.ownerDocument;
-	(document.activeElement as HTMLElement | null)?.blur();
-	for (
-		let element = document.querySelector<HTMLElement>(
+	blurActive(document);
+	scrollToTop(
+		document.querySelector<HTMLElement>(
 			'[data-testid="surfacing-category-preview"]',
-		);
-		element;
-		element = element.parentElement
-	)
+		),
+	);
+}
+/** Scroll the element and every ancestor back to the top. */
+function scrollToTop(from: HTMLElement | null): void {
+	for (let element = from; element; element = element.parentElement)
 		element.scrollTop = 0;
 }
 export const CategoriesWeightPreview: Story = { play: categoryPreview };

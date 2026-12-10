@@ -7,6 +7,33 @@ function normalize(path: string): string {
 	return `/${parts.join("/")}`;
 }
 
+/** An absolute path query as typed, or "~" queries resolved against home. */
+function expandHome(text: string, home: string): string | undefined {
+	if (!text.startsWith("~")) return text;
+	if (!home || (text !== "~" && !text.startsWith("~/"))) return undefined;
+	return home + text.slice(1);
+}
+
+/** Crumbs from "~" when the folder is under home, otherwise from "/". */
+function folderCrumbs(
+	folder: string,
+	home: string,
+): { label: string; query: string }[] {
+	const homePath = home ? normalize(home) : "";
+	const underHome =
+		homePath && (folder === homePath || folder.startsWith(`${homePath}/`));
+	const root = underHome
+		? { label: "~", query: "~/", path: folder.slice(homePath.length) }
+		: { label: "/", query: "/", path: folder };
+	const crumbs = [{ label: root.label, query: root.query }];
+	let crumbQuery = root.query;
+	for (const label of root.path.split("/").filter(Boolean)) {
+		crumbQuery = `${crumbQuery}${label}/`;
+		crumbs.push({ label, query: crumbQuery });
+	}
+	return crumbs;
+}
+
 export function parseFolderQuery(
 	query: string,
 	home: string,
@@ -18,33 +45,16 @@ export function parseFolderQuery(
 } {
 	const text = query.trim();
 	const isPath = /^[/~]/.test(text);
-	if (
-		!isPath ||
-		(text.startsWith("~") &&
-			(!home || (text !== "~" && !text.startsWith("~/"))))
-	) {
+	const expanded = isPath ? expandHome(text, home) : undefined;
+	if (expanded === undefined) {
 		return { isPath, folder: undefined, crumbs: [], upQuery: undefined };
 	}
-	const path = normalize(text.startsWith("~") ? home + text.slice(1) : text);
+	const path = normalize(expanded);
 	const folder =
 		text.endsWith("/") || text === "~"
 			? path
 			: path.slice(0, path.lastIndexOf("/")) || "/";
-	const homePath = home ? normalize(home) : "";
-	const underHome =
-		homePath && (folder === homePath || folder.startsWith(`${homePath}/`));
-	const crumbs = [
-		{ label: underHome ? "~" : "/", query: underHome ? "~/" : "/" },
-	];
-	const parts = (underHome ? folder.slice(homePath.length) : folder)
-		.split("/")
-		.filter(Boolean);
-	for (const label of parts) {
-		crumbs.push({
-			label,
-			query: `${crumbs[crumbs.length - 1]?.query}${label}/`,
-		});
-	}
+	const crumbs = folderCrumbs(folder, home);
 	return { isPath, folder, crumbs, upQuery: crumbs.at(-2)?.query };
 }
 

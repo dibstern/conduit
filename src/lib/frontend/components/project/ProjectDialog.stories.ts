@@ -30,55 +30,71 @@ const existing = [
 	`${root}/personal/notes`,
 ];
 
+type FolderEntry = FindFoldersResponse["entries"][number];
+
+const plainFolders = new Set([
+	home,
+	root,
+	`${app}/packages`,
+	`${root}/personal`,
+	`${root}/personal/conduit-competitors`,
+	`${root}/personal/notes`,
+]);
+
+const repoDetails: Record<string, Partial<FolderEntry>> = {
+	[app]: { branch: "main" },
+	[docs]: { branch: "main" },
+	[site]: { branch: "main" },
+	[`${root}/personal/conduit`]: { branch: "main" },
+	[`${root}/personal/conduit-competitors`]: { repoCount: 7 },
+};
+
+const existingEntry = (path: string): FolderEntry => ({
+	path,
+	isGitRepo: !plainFolders.has(path),
+	...repoDetails[path],
+	reason: "match",
+	exists: true,
+});
+
+/** The last path segment, lowercased; empty once the query ends in "/". */
+function typedName(query: string, expanded: string): string {
+	if (query.endsWith("/")) return "";
+	return expanded.slice(expanded.lastIndexOf("/") + 1).toLowerCase();
+}
+
+function inFolder(path: string, folder: string | undefined, prefix: string) {
+	const slash = path.lastIndexOf("/");
+	return (
+		path.slice(0, slash) === folder &&
+		path
+			.slice(slash + 1)
+			.toLowerCase()
+			.startsWith(prefix)
+	);
+}
+
+function missingEntry(path: string): FolderEntry[] {
+	if (existing.includes(path)) return [];
+	return [{ path, isGitRepo: false, reason: "match", exists: false }];
+}
+
+function folderEntries(query: string): FolderEntry[] {
+	const expanded = query.replace(/^~(?=\/|$)/, home).replace(/\/+$/, "");
+	const { folder } = parseFolderQuery(query, home);
+	const prefix = typedName(query, expanded);
+	return [
+		...existing
+			.filter((path) => path === expanded || inFolder(path, folder, prefix))
+			.map(existingEntry),
+		...missingEntry(expanded),
+	];
+}
+
 async function findFolders({
 	query,
 }: Rpc.PayloadConstructor<typeof FindFolders>): Promise<FindFoldersResponse> {
-	if (!/^[/~]/.test(query)) return { home, entries: [] };
-	const expanded = query.replace(/^~(?=\/|$)/, home).replace(/\/+$/, "");
-	const { folder } = parseFolderQuery(query, home);
-	const prefix = query.endsWith("/")
-		? ""
-		: (expanded.split("/").at(-1)?.toLowerCase() ?? "");
-	return {
-		home,
-		entries: [
-			...existing
-				.filter(
-					(path) =>
-						path === expanded ||
-						(path.slice(0, path.lastIndexOf("/")) === folder &&
-							path.split("/").at(-1)?.toLowerCase().startsWith(prefix)),
-				)
-				.map((path) => ({
-					path,
-					isGitRepo: ![
-						home,
-						root,
-						`${app}/packages`,
-						`${root}/personal`,
-						`${root}/personal/conduit-competitors`,
-						`${root}/personal/notes`,
-					].includes(path),
-					...(path.endsWith("/conduit-competitors")
-						? { repoCount: 7 }
-						: path.endsWith("/conduit") || path === docs || path === site
-							? { branch: "main" }
-							: {}),
-					reason: "match" as const,
-					exists: true,
-				})),
-			...(existing.includes(expanded)
-				? []
-				: [
-						{
-							path: expanded,
-							isGitRepo: false,
-							reason: "match" as const,
-							exists: false,
-						},
-					]),
-		],
-	};
+	return { home, entries: /^[/~]/.test(query) ? folderEntries(query) : [] };
 }
 
 const suggestions: FindFoldersResponse["entries"] = [

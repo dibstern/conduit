@@ -57,26 +57,26 @@ function setToasts(toasts: ToastType[]): void {
 }
 
 function setupAttention(opts: {
-	permissions?: Array<{ id: string; sessionId: string; toolName: string }>;
-	questionSessions?: string[];
-	sessionTitles?: Record<string, string>;
+	permissions: Array<{ id: string; sessionId: string; toolName: string }>;
+	questionSessions: string[];
+	sessionTitles: Record<string, string>;
 }) {
 	flushSync(() => {
 		openSessionForSetup("ses_current", "conduit");
 		seedSessions(
-			Object.entries(opts.sessionTitles ?? {}).map(([id, title]) => ({
+			Object.entries(opts.sessionTitles).map(([id, title]) => ({
 				id,
 				title,
 				status: "idle" as const,
 				createdAt: 1_735_689_600_000,
-				pendingQuestionCount: opts.questionSessions?.includes(id) ? 1 : 0,
+				pendingQuestionCount: Number(opts.questionSessions.includes(id)),
 			})),
 		);
 
 		applyApprovalEnvelope({
 			_tag: "snapshot",
 			sequence: ++sequence,
-			rows: (opts.permissions ?? []).map((p) => ({
+			rows: opts.permissions.map((p) => ({
 				_tag: "permission" as const,
 				requestId: p.id as PermissionId,
 				sessionId: p.sessionId,
@@ -132,7 +132,11 @@ const titles = {
 export const ArrivalToasts: Story = {
 	name: "Other sessions start needing you",
 	beforeEach: () => {
-		setupAttention({ questionSessions: ["ses_other3"], sessionTitles: titles });
+		setupAttention({
+			permissions: [],
+			questionSessions: ["ses_other3"],
+			sessionTitles: titles,
+		});
 	},
 	play: async () => {
 		await expect(

@@ -1,33 +1,32 @@
 import type { FolderIssue } from "../../../project-folders.js";
 
+type IssueOf<K extends FolderIssue["kind"]> = Extract<FolderIssue, { kind: K }>;
+
+const ISSUE_TEXT: {
+	readonly [K in FolderIssue["kind"]]: (issue: IssueOf<K>) => string;
+} = {
+	empty: () => "Add at least one folder.",
+	duplicate: (issue) => `${issue.path} is already added.`,
+	"main-taken": (issue) => `${issue.path} is already the main folder of`,
+	nested: (issue) =>
+		`${issue.path} is inside ${issue.parent}. Sessions can already edit it.`,
+	missing: (issue) => `${issue.path} no longer exists.`,
+	"permission-denied": (issue) =>
+		`Permission denied: ${issue.path}. Check the folder permissions and try again.`,
+	"not-a-folder": (issue) => `${issue.path} isn't a folder.`,
+	"conduit-worktree": (issue) =>
+		`${issue.path} belongs to a session worktree and cannot be added to a project.`,
+	"create-exists": (issue) =>
+		`${issue.path} already exists. Add it as an existing folder.`,
+	"mkdir-failed": (issue) => `Couldn't create ${issue.path}: ${issue.message}`,
+	"git-init-failed": (issue) =>
+		`Couldn't initialise git in ${issue.path}: ${issue.message}`,
+	"unknown-project": (issue) => `Project ${issue.slug} no longer exists.`,
+	"sessions-running": (issue) =>
+		`${issue.count} sessions are running. Save when they finish.`,
+};
+
 /** "main-taken" ends at "of": callers append the owning project. */
 export function issueText(issue: FolderIssue): string {
-	switch (issue.kind) {
-		case "empty":
-			return "Add at least one folder.";
-		case "duplicate":
-			return `${issue.path} is already added.`;
-		case "main-taken":
-			return `${issue.path} is already the main folder of`;
-		case "nested":
-			return `${issue.path} is inside ${issue.parent}. Sessions can already edit it.`;
-		case "missing":
-			return `${issue.path} no longer exists.`;
-		case "permission-denied":
-			return `Permission denied: ${issue.path}. Check the folder permissions and try again.`;
-		case "not-a-folder":
-			return `${issue.path} isn't a folder.`;
-		case "conduit-worktree":
-			return `${issue.path} belongs to a session worktree and cannot be added to a project.`;
-		case "create-exists":
-			return `${issue.path} already exists. Add it as an existing folder.`;
-		case "mkdir-failed":
-			return `Couldn't create ${issue.path}: ${issue.message}`;
-		case "git-init-failed":
-			return `Couldn't initialise git in ${issue.path}: ${issue.message}`;
-		case "unknown-project":
-			return `Project ${issue.slug} no longer exists.`;
-		case "sessions-running":
-			return `${issue.count} sessions are running. Save when they finish.`;
-	}
+	return (ISSUE_TEXT[issue.kind] as (issue: FolderIssue) => string)(issue);
 }

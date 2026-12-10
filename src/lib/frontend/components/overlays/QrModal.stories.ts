@@ -30,20 +30,29 @@ const SERVE_HEALTH = {
 };
 
 /** Answer `/health` with `health` and reject every other request. */
+function requestUrl(input: RequestInfo | URL): string {
+	return input instanceof Request ? input.url : String(input);
+}
+
+function healthResponse(
+	health: object,
+	input: RequestInfo | URL,
+): Promise<Response> {
+	return requestUrl(input).endsWith("/health")
+		? Promise.resolve(
+				new Response(JSON.stringify(health), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			)
+		: Promise.reject(new TypeError("Failed to fetch"));
+}
+
 function stubHealth(health: object) {
 	return () => {
 		const realFetch = globalThis.fetch;
-		globalThis.fetch = (input: RequestInfo | URL, _init?: RequestInit) => {
-			const url = input instanceof Request ? input.url : String(input);
-			return url.endsWith("/health")
-				? Promise.resolve(
-						new Response(JSON.stringify(health), {
-							status: 200,
-							headers: { "content-type": "application/json" },
-						}),
-					)
-				: Promise.reject(new TypeError("Failed to fetch"));
-		};
+		globalThis.fetch = (input: RequestInfo | URL) =>
+			healthResponse(health, input);
 		return () => {
 			globalThis.fetch = realFetch;
 		};

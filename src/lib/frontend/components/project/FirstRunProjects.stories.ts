@@ -50,13 +50,18 @@ async function findFolders({
 	};
 }
 
-async function saveProject(
-	input: Rpc.PayloadConstructor<typeof SaveProject>,
-): Promise<SaveProjectResponse> {
-	const path = input.folders[0];
-	if (typeof path !== "string") throw new Error("Expected an existing folder");
+type SaveInput = Rpc.PayloadConstructor<typeof SaveProject>;
+
+function existingFolder(folder: SaveInput["folders"][number] | undefined) {
+	if (typeof folder !== "string")
+		throw new Error("Expected an existing folder");
+	return folder;
+}
+
+async function saveProject(input: SaveInput): Promise<SaveProjectResponse> {
+	const path = existingFolder(input.folders[0]);
 	const project: ProjectInfo = {
-		slug: path.split("/").at(-1) ?? "project",
+		slug: path.slice(path.lastIndexOf("/") + 1),
 		title: input.title ?? "Project",
 		folders: [path],
 	};

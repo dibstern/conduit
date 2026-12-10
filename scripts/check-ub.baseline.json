@@ -553,40 +553,6 @@
 		"src/lib/frontend/components/layout/SessionBar.stories.ts": {
 			"lib.frontend.components.layout.SessionBar.stories.goalSummaryStory": 89
 		},
-		"src/lib/frontend/components/overlays/account-form.svelte.ts": {
-			"lib.frontend.components.overlays.account-form.svelte.createAccountForm": 71
-		},
-		"src/lib/frontend/components/overlays/NotificationStack.stories.ts": {
-			"lib.frontend.components.overlays.NotificationStack.stories.setupAttention": 5
-		},
-		"src/lib/frontend/components/overlays/QrModal.stories.ts": {
-			"lib.frontend.components.overlays.QrModal.stories.stubHealth": 3
-		},
-		"src/lib/frontend/components/overlays/SettingsPanel.stories.ts": {
-			"lib.frontend.components.overlays.SettingsPanel.stories.codexSignIn": 6,
-			"lib.frontend.components.overlays.SettingsPanel.stories.scrollSettingsIntoView": 4
-		},
-		"src/lib/frontend/components/overlays/SurfacingSettings.stories.ts": {
-			"lib.frontend.components.overlays.SurfacingSettings.stories.categories": 9,
-			"lib.frontend.components.overlays.SurfacingSettings.stories.general": 3
-		},
-		"src/lib/frontend/components/overlays/SurfacingTuning.stories.ts": {
-			"lib.frontend.components.overlays.SurfacingTuning.stories.feedback": 7,
-			"lib.frontend.components.overlays.SurfacingTuning.stories.review": 3,
-			"lib.frontend.components.overlays.SurfacingTuning.stories.showPreview": 3
-		},
-		"src/lib/frontend/components/project/FirstRunProjects.stories.ts": {
-			"lib.frontend.components.project.FirstRunProjects.stories.saveProject": 4
-		},
-		"src/lib/frontend/components/project/folder-issue-text.ts": {
-			"lib.frontend.components.project.folder-issue-text.issueText": 14
-		},
-		"src/lib/frontend/components/project/folder-query.ts": {
-			"lib.frontend.components.project.folder-query.parseFolderQuery": 19
-		},
-		"src/lib/frontend/components/project/ProjectDialog.stories.ts": {
-			"lib.frontend.components.project.ProjectDialog.stories.findFolders": 13
-		},
 		"src/lib/frontend/components/session/background-tasks.svelte.ts": {
 			"lib.frontend.components.session.background-tasks.svelte.askMoved": 4,
 			"lib.frontend.components.session.background-tasks.svelte.canStopTasks": 9,
