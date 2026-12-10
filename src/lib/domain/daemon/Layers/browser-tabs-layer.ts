@@ -42,6 +42,7 @@ import {
 	type BrowserViewport,
 	PageDialog,
 	PageVisitId,
+	type SelectMenu,
 } from "../../../contracts/browser.js";
 import {
 	BROWSER_ACTION_TIMEOUT_MS,
@@ -136,10 +137,6 @@ interface DialogAnswer {
 	readonly promptText?: string;
 	readonly signIn?: SignIn;
 }
-
-type SelectMenu = NonNullable<
-	Extract<BrowserStreamDown, { _tag: "selectMenu" }>["menu"]
->;
 
 interface Tab {
 	entry: BrowserTabEntry;

@@ -3,7 +3,7 @@
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
@@ -27,6 +27,8 @@
 	import { toggleTerminal } from "../layout/chrome-actions.js";
 	import { currentServers, sessionViews } from "../layout/session-views.js";
 	import BrowserDriverToggle from "./BrowserDriverToggle.svelte";
+	import BrowserPageDialog from "./BrowserPageDialog.svelte";
+	import BrowserSelectMenu from "./BrowserSelectMenu.svelte";
 	import BrowserStatePage, { type BrowserState } from "./BrowserStatePage.svelte";
 	import BrowserTabCount from "./BrowserTabCount.svelte";
 
@@ -102,6 +104,9 @@
 	const driverStatus = $derived(driverStatusLabel(agentDrives, agentLabel, isProcessing()));
 	const driverAction = $derived(agentDrives ? "Take control" : `Hand back to ${agent?.label ?? "the agent"}`);
 	const frame = $derived(slots.frame);
+	/** The page's open select menu, which only you choose from. */
+	const selectMenu = $derived(agentDrives ? undefined : (slots.selectMenu?.menu ?? undefined));
+	const pageDialog = $derived(slots.dialog?.dialog ?? undefined);
 	const scale = $derived(frame && frame.width > 0 && frame.height > 0 ? Math.min(surfaceWidth / frame.width, surfaceHeight / frame.height) : 0);
 	const address = $derived.by(() => {
 		const url = slots.navigation?.url ?? tab?.url ?? "";
@@ -183,7 +188,9 @@
 	// Touching the page never takes control: while the agent drives it sends nothing and says where the switch is.
 	function pointerDown(event: PointerEvent) {
 		if (statePage) return;
-		if (agentDrives) hintAt = Date.now();
+		// A press off an open select menu closes it, as a native one does, and goes no further.
+		if (selectMenu) closeSelectMenu(event);
+		else if (agentDrives) hintAt = Date.now();
 		else if (event.pointerType === "touch") touchDown(event);
 		// A drag keeps reaching the page after it leaves the surface.
 		else surface?.setPointerCapture(event.pointerId);
@@ -222,7 +229,7 @@
 
 	// The mouse clicks, drags and hovers the page, and a press moves the keys to it.
 	function mouseInput(event: MouseEvent) {
-		if (agentDrives || statePage || !viewer) return;
+		if (agentDrives || statePage || selectMenu || !viewer) return;
 		const kind = event.type === "mousedown" ? "down" : event.type === "mouseup" ? "up" : "move";
 		const held = event.buttons & 1 ? "left" : event.buttons & 4 ? "middle" : event.buttons & 2 ? "right" : "none";
 		const button = kind === "move" ? held : MOUSE_BUTTONS[event.button];
@@ -237,7 +244,7 @@
 	}
 
 	function wheel(event: WheelEvent) {
-		const point = agentDrives || statePage ? undefined : pagePoint(event);
+		const point = agentDrives || statePage || selectMenu ? undefined : pagePoint(event);
 		if (!point || !viewer) return;
 		event.preventDefault();
 		const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surfaceHeight : 1;
@@ -248,6 +255,7 @@
 	// Every key stops here, so conduit's shortcuts don't fire while you type into the page.
 	function keyDown(event: KeyboardEvent) {
 		event.stopPropagation();
+		if (selectMenu && event.key === "Escape") return closeSelectMenu(event);
 		if (agentDrives || !viewer || event.isComposing || COMPOSING_KEYS.has(event.key)) return;
 		const command = (event.metaKey || event.ctrlKey) && !event.altKey;
 		// The paste event carries the clipboard.
@@ -297,6 +305,11 @@
 	function copySelection(attached: BrowserViewer) {
 		const text = attached.copy().then((copied) => new Blob([copied], { type: "text/plain" }));
 		void navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]).catch(toastFailure("Could not copy from the page"));
+	}
+
+	function closeSelectMenu(event: Event) {
+		event.preventDefault();
+		if (selectMenu) viewer?.chooseOption({ selectId: selectMenu.selectId, values: null });
 	}
 
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
@@ -409,6 +422,10 @@
 			{#if frame && scale > 0}
 				<div bind:this={frameBox} class="relative shrink-0 {statePage?.overlay ? 'opacity-45 [filter:saturate(.4)_blur(1.5px)]' : ''}" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
+					{#if selectMenu}
+						{@const menu = selectMenu}
+						<BrowserSelectMenu {menu} {scale} onchoose={(values) => viewer?.chooseOption({ selectId: menu.selectId, values: [...values] })} />
+					{/if}
 					{#if agentDrives && slots.agentPointer}
 						<span data-testid="browser-agent-pointer" aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * scale}px`} style:top={`${slots.agentPointer.y * scale}px`}><Icon name="mouse-pointer-2" size={22} /></span>
 					{/if}
@@ -420,6 +437,12 @@
 				<div data-testid="browser-loading" class="absolute inset-0 bg-bg-alt">
 					<span class="absolute bottom-0 left-0 rounded-tr-[7px] bg-bg-alt px-[9px] py-[3px] text-[11.5px] text-text-muted inset-ring inset-ring-border-subtle">Waiting for {address.host}…</span>
 				</div>
+			{/if}
+			{#if pageDialog}
+				{#key pageDialog.dialogId}
+					{@const dialog = pageDialog}
+					<BrowserPageDialog {dialog} host={address.host} {agentDrives} {agentLabel} agentLogo={agent?.logo ?? "bot"} onanswer={(answer) => viewer?.answerDialog({ dialogId: dialog.dialogId, ...answer })} ontakecontrol={() => switchBrowserDriver(tab.tabId, driver)} />
+				{/key}
 			{/if}
 			{#if hintAt && agentDrives}
 				<div role="status" data-testid="browser-hint" class="pointer-events-none z-[var(--z-popover)] rounded-lg border border-border bg-popover-bg shadow-dropdown absolute top-1.5 px-2 py-1.5 text-xs text-text {compact ? 'right-2' : 'right-[60px]'}">{driverStatus}. Use <b class="font-semibold">{driverAction}</b> to use the page.</div>

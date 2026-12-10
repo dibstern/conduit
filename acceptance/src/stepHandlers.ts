@@ -6,6 +6,7 @@ import { assistantDiagramsHandlers } from "./steps/assistantDiagrams.js";
 import { backgroundTasksHandlers } from "./steps/backgroundTasks.js";
 import { browserPlaceHandlers } from "./steps/browserPlace.js";
 import { browserPlayerHandlers } from "./steps/browserPlayer.js";
+import { browserStandInsHandlers } from "./steps/browserStandIns.js";
 import { browserStatePagesHandlers } from "./steps/browserStatePages.js";
 import { browserViewHandlers } from "./steps/browserView.js";
 import { browserVisitHandlers } from "./steps/browserVisits.js";
@@ -150,6 +151,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...browserPlaceHandlers,
 	...browserVisitHandlers,
 	...browserStatePagesHandlers,
+	...browserStandInsHandlers,
 	...browserPlayerHandlers,
 	...sessionDiffHandlers,
 	...toolDiffHandlers,

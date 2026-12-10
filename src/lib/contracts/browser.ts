@@ -190,7 +190,7 @@ const Rect = Schema.Struct({
 	height: Schema.Finite,
 });
 
-const SelectMenu = Schema.Struct({
+export const SelectMenu = Schema.Struct({
 	selectId: Schema.String,
 	multiple: Schema.Boolean,
 	/** The select element's box, to draw the stand-in beside. */
@@ -204,6 +204,7 @@ const SelectMenu = Schema.Struct({
 		}),
 	),
 });
+export type SelectMenu = typeof SelectMenu.Type;
 
 /**
  * What the socket sends a viewer. Each member owns one slot, keyed by its

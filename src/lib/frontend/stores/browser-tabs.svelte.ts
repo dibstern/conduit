@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
 	BROWSER_STREAM_PATH,
+	type BrowserDriver,
 	BrowserStreamDown,
 	type BrowserStreamUp,
 	type BrowserTabEntry,
@@ -109,6 +110,18 @@ export function reopenBrowserTab({ sessionId, url }: BrowserTabEntry): void {
 		({ tabId }) => selectBrowserTab(sessionId, tabId),
 		toastFailure("Could not reload the tab"),
 	);
+}
+
+/** Hand the tab to the other side, as of the switch you saw; a stale epoch is refused. */
+export function switchBrowserDriver(
+	tabId: BrowserTabId,
+	{ driver, epoch }: { readonly driver: BrowserDriver; readonly epoch: number },
+): void {
+	void rpc("SetBrowserDriver", {
+		tabId,
+		driver: driver === "agent" ? "user" : "agent",
+		epoch,
+	}).catch(toastFailure("Could not switch who drives the tab"));
 }
 
 export function goBackInBrowserTab(tabId: BrowserTabId): void {
@@ -280,6 +293,16 @@ export class BrowserViewer {
 
 	paste(text: string): void {
 		this.#send({ _tag: "paste", text });
+	}
+
+	/** Pick options in the page's open select menu, or close it with none. */
+	chooseOption(input: PageInput<"selectChoice">): void {
+		this.#send({ _tag: "selectChoice", ...input });
+	}
+
+	/** Answer the page's open dialog. */
+	answerDialog(input: PageInput<"dialogAnswer">): void {
+		this.#send({ _tag: "dialogAnswer", ...input });
 	}
 
 	/** The page's selected text, from the reply to a copy; refused while the socket is down. */
