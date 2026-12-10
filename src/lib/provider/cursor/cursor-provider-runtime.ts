@@ -2,7 +2,11 @@ import { Effect, type Scope } from "effect";
 import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import type { ProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffect } from "../../persistence/effect/read-query-effect.js";
-import type { ConduitToolServices } from "../conduit-tools.js";
+import {
+	type ConduitApprovals,
+	type ConduitToolServices,
+	cancelConduitToolCalls,
+} from "../conduit-tools.js";
 import { makeProcessSessionRunner } from "../runner/process-session-runner.js";
 import { connectRunner } from "../runner/runner-connection.js";
 import { runnerFailure } from "../runner/runner-protocol.js";
@@ -25,6 +29,7 @@ export function makeCursorProviderRuntime(
 	conduitTools: {
 		readonly pageTools?: PageToolCalls;
 		readonly readThread?: ConduitToolServices["readThread"];
+		readonly approvals?: ConduitApprovals;
 	} = {},
 ): Effect.Effect<
 	RunnerProviderInstance,
@@ -42,9 +47,7 @@ export function makeCursorProviderRuntime(
 		return yield* makeRunnerProviderInstance(
 			{
 				...deps,
-				...(conduitTools.pageTools && {
-					cancelToolCalls: conduitTools.pageTools.cancel,
-				}),
+				cancelToolCalls: cancelConduitToolCalls(conduitTools),
 			},
 			driver,
 			(emit) =>

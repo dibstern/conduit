@@ -6,6 +6,7 @@ import { defaultDaemonConfig } from "../../daemon/config-persistence.js";
 import { makeAccountResourceScopesLive } from "../../domain/daemon/Layers/account-resource-scopes-layer.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
 import { AccountResourceScopesTag } from "../../domain/daemon/Services/account-resource-scopes.js";
+import { cancelConduitToolCalls } from "../conduit-tools.js";
 import { ProviderInstanceFailure } from "../errors.js";
 import { ClaudeBoundaryError } from "../event-sink-errors.js";
 import {
@@ -125,7 +126,7 @@ export const makeClaudeProviderRuntime = (
 				...deps,
 				accounts,
 				accountResources,
-				...(deps.pageTools && { cancelToolCalls: deps.pageTools.cancel }),
+				cancelToolCalls: cancelConduitToolCalls(deps),
 				...(deps.ensureClaudeSubagentSession
 					? { ensureChildSession: deps.ensureClaudeSubagentSession }
 					: {}),

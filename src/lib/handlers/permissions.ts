@@ -43,6 +43,7 @@ import {
 	canonicalEvent,
 	createCommandId,
 } from "../persistence/events.js";
+import { CONDUIT_APPROVAL_PROCESS_ID } from "../provider/conduit-approvals.js";
 import { StaleCommandRejected } from "../provider/errors.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import { RunnerProviderInstance } from "../provider/runner/runner-provider-instance.js";
@@ -605,6 +606,15 @@ export const handlePermissionResponse = (
 			payload.commandId,
 		);
 		if (stored?.status === "resolved") return;
+		// conduit raised this prompt for one of its own tools: the waiting call takes the answer.
+		if (stored?.provider_process_id === CONDUIT_APPROVAL_PROCESS_ID) {
+			const answered = yield* pendingInteractions.resolvePermissionFromBrowser(
+				requestId,
+				decision,
+			);
+			if (Option.isNone(answered)) return yield* expirePrompt(stored);
+			return;
+		}
 		if (stored?.provider_process_id?.startsWith("opencode:"))
 			yield* resolveOpenCodePromptTarget(stored.session_id, stored);
 		const engineOption = yield* Effect.serviceOption(OrchestrationEngineTag);

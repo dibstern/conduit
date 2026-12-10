@@ -101,6 +101,11 @@ export const PAGE_CALL_DEADLINE_MS = 120_000;
 export const PAGE_RUNNER_BRIDGE_TIMEOUT_MS = 130_000;
 /** Provider MCP and daemon RPC timeouts, wherever they can be set. */
 export const PAGE_PROVIDER_TIMEOUT_MS = 150_000;
+/**
+ * How long a conduit tool that needs approval waits for the user's answer. The
+ * tool's own work gets what is left of the runner bridge's wait.
+ */
+export const CONDUIT_APPROVAL_WAIT_MS = 90_000;
 
 // Screenshots, taken at 1x scale and tiled down the page.
 /** html_preview's viewport height, which viewport height units resolve against. */

@@ -1353,14 +1353,14 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							message:
 								"This daemon has no provider adapters to answer conduit tools",
 						});
-					const { pageTools, readThread } = adapters.value;
+					const { pageTools, readThread, approvals } = adapters.value;
 					return yield* forBoundOpenCodeSession(request, (sessionId) =>
 						Effect.gen(function* () {
 							const sql = yield* SqlClient.SqlClient;
 							const [ledger] = yield* sql<{ active_run_id: string | null }>`
 								SELECT active_run_id FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
 							return yield* answerConduitTool(
-								{ pageTools, readThread },
+								{ pageTools, readThread, approvals },
 								sessionId,
 								{
 									toolName: request.toolName,

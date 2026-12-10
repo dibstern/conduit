@@ -903,6 +903,7 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 				Pick<
 					NodeJS.ProcessEnv,
 					| "CONDUIT_SERVICE"
+					| "CONDUIT_TEST_APPROVAL_TOOL"
 					| "TYPESAFE_BASE_URL"
 					| "TYPESAFE_API_KEY"
 					| "CONDUIT_OUTBOX_DRAIN_INTERVAL_MS"

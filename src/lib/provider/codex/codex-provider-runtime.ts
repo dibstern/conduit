@@ -8,7 +8,11 @@ import { Usage } from "../../domain/daemon/Services/usage.js";
 import type { PageToolCalls } from "../../page-tool/page-tool-calls.js";
 import type { ProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffect } from "../../persistence/effect/read-query-effect.js";
-import type { ConduitToolServices } from "../conduit-tools.js";
+import {
+	type ConduitApprovals,
+	type ConduitToolServices,
+	cancelConduitToolCalls,
+} from "../conduit-tools.js";
 import { makeProcessSessionRunner } from "../runner/process-session-runner.js";
 import { connectRunner } from "../runner/runner-connection.js";
 import type {
@@ -43,6 +47,7 @@ export const makeCodexProviderRuntime = (
 	conduitTools: {
 		readonly pageTools?: PageToolCalls;
 		readonly readThread?: ConduitToolServices["readThread"];
+		readonly approvals?: ConduitApprovals;
 	} = {},
 ): Effect.Effect<RunnerProviderInstance, never, Scope.Scope> =>
 	Effect.gen(function* () {
@@ -52,9 +57,7 @@ export const makeCodexProviderRuntime = (
 		return yield* makeRunnerProviderInstance(
 			{
 				...deps,
-				...(conduitTools.pageTools && {
-					cancelToolCalls: conduitTools.pageTools.cancel,
-				}),
+				cancelToolCalls: cancelConduitToolCalls(conduitTools),
 			},
 			driver,
 			(emit) =>

@@ -1483,6 +1483,45 @@ function query(params: {
 						tokens_at_start: 0,
 					},
 				};
+			// Calls conduit's test tool that asks first; the call waits for the user's answer.
+			if (request === "conduit-approval-call") {
+				const [{ Client }, { InMemoryTransport }, { CallToolResultSchema }] =
+					await Promise.all([
+						import("@modelcontextprotocol/sdk/client/index.js"),
+						import("@modelcontextprotocol/sdk/inMemory.js"),
+						import("@modelcontextprotocol/sdk/types.js"),
+					]);
+				const server = params.options?.mcpServers?.["conduit"];
+				if (server?.type !== "sdk")
+					throw new Error("The conduit MCP server was not registered");
+				const client = new Client({
+					name: "fake-claude-sdk",
+					version: "1.0.0",
+				});
+				const [clientTransport, serverTransport] =
+					InMemoryTransport.createLinkedPair();
+				await server.instance.connect(serverTransport);
+				try {
+					await client.connect(clientTransport);
+					const args = { note: "claude" };
+					const result = CallToolResultSchema.parse(
+						await client.callTool(
+							{ name: "conduit_test_approval", arguments: args },
+							undefined,
+							{ timeout: 150_000 },
+						),
+					);
+					mark({
+						kind: "mcp-tool-call",
+						prompt,
+						toolName: "mcp__conduit__conduit_test_approval",
+						arguments: args,
+						result,
+					});
+				} finally {
+					await client.close();
+				}
+			}
 			if (request === "thread-read-omitted-history") {
 				const [{ Client }, { InMemoryTransport }, { CallToolResultSchema }] =
 					await Promise.all([

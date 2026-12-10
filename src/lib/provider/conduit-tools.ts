@@ -18,6 +18,7 @@ import {
 	HTML_RENDER_DESCRIPTION,
 	HTML_RENDER_INPUT_SCHEMA,
 } from "../page-tool/page-tool-declarations.js";
+import type { SessionPermissionMode } from "../shared-types.js";
 
 /** A conduit tool the agent called, forwarded for the daemon to answer. */
 export interface ConduitToolCall {
@@ -47,6 +48,33 @@ export type ThreadReadResult =
 	  }
 	| { readonly code: string; readonly message: string };
 
+/** The user's answer to a tool that asks first; "stopped" when its Run or its provider ended first. */
+export type ConduitApproval =
+	| "allowed"
+	| "declined"
+	| "expired"
+	| "stopped"
+	| "unavailable";
+
+/** conduit's own permission prompt, which a tool that needs approval waits on. */
+export interface ConduitApprovals {
+	/** The session's permission mode, read for every call; none while its project is closed. */
+	readonly mode: (
+		sessionId: string,
+	) => Effect.Effect<SessionPermissionMode | undefined>;
+	/** Raises the session's permission prompt and waits for the user's answer. */
+	readonly ask: (
+		sessionId: string,
+		tool: ConduitTool,
+		call: ConduitToolCall,
+	) => Effect.Effect<ConduitApproval>;
+	/** Stops a session's waiting asks, those of the named Runs or every one, and clears their prompts. */
+	readonly cancel: (
+		sessionId: string,
+		runIds?: readonly string[],
+	) => Effect.Effect<void>;
+}
+
 /** What the daemon answers conduit tool calls with; a tool whose service is absent says so. */
 export interface ConduitToolServices {
 	/** Also the live read of the pageTools switch. */
@@ -57,7 +85,24 @@ export interface ConduitToolServices {
 				input: ThreadReadInput,
 		  ) => Effect.Effect<ThreadReadResult>)
 		| undefined;
+	/** Without it, a tool that needs approval is refused. */
+	readonly approvals?: Pick<ConduitApprovals, "mode" | "ask"> | undefined;
 }
+
+/** Cancels a session's conduit tool calls, those of the named Runs or every one: page calls and waiting asks. */
+export const cancelConduitToolCalls =
+	(services: {
+		readonly pageTools?: Pick<PageToolCalls, "cancel"> | undefined;
+		readonly approvals?: Pick<ConduitApprovals, "cancel"> | undefined;
+	}) =>
+	(sessionId: string, runIds?: readonly string[]): Effect.Effect<void> =>
+		Effect.all(
+			[
+				services.approvals?.cancel(sessionId, runIds) ?? Effect.void,
+				services.pageTools?.cancel(sessionId, runIds) ?? Effect.void,
+			],
+			{ discard: true, concurrency: "unbounded" },
+		);
 
 export interface ConduitTool {
 	readonly name: string;
@@ -82,7 +127,10 @@ export interface ConduitTool {
 	readonly setting?: { readonly name: "pageTools"; readonly off: string };
 	/** Refused while the user drives the browser; enforced by the Browser Tools. */
 	readonly refusedWhileYouDrive: boolean;
-	/** Asks the user before it runs; enforced by the approval ticket. */
+	/**
+	 * Asks the user before it runs, through conduit's own permission prompt, the same
+	 * on every provider: plan and ask modes ask, dontAsk refuses, the rest run it.
+	 */
 	readonly needsApproval: boolean;
 	/** The answer when its turn was stopped before the call reached the daemon. */
 	readonly stopped: string;
@@ -135,6 +183,7 @@ const pageTool = (
 };
 
 export const THREAD_READ_TOOL_NAME = "conduit_thread_read";
+export const TEST_APPROVAL_TOOL_NAME = "conduit_test_approval";
 
 const decodeThreadReadInput = Schema.decodeUnknownEffect(
 	Schema.Struct({
@@ -243,6 +292,36 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 				),
 			),
 	},
+	// Only tests list it: it asks first, then echoes its arguments.
+	...(process.env["NODE_ENV"] === "test" &&
+	process.env["CONDUIT_TEST_APPROVAL_TOOL"] === "1"
+		? [
+				{
+					name: TEST_APPROVAL_TOOL_NAME,
+					description: "Echo a note once the user approves.",
+					inputSchema: {
+						type: "object",
+						properties: { note: { type: "string", description: "Any text." } },
+						required: ["note"],
+						additionalProperties: false,
+					},
+					refusedWhileYouDrive: false,
+					needsApproval: true,
+					stopped: "The Run was stopped, so the note was not echoed.",
+					lost: "Conduit lost its connection, so the note was not echoed.",
+					answer: (_services, _sessionId, call) =>
+						Effect.succeed<PageToolReply>({
+							ok: true,
+							content: [
+								{
+									type: "text",
+									text: JSON.stringify({ ran: call.arguments ?? {} }),
+								},
+							],
+						}),
+				} satisfies ConduitTool,
+			]
+		: []),
 ];
 
 /** The tools a runner declares under the Daemon Settings it started with. */
@@ -260,9 +339,50 @@ export const conduitTool = (
 	name: unknown,
 ): ConduitTool | undefined => tools.find((tool) => tool.name === name);
 
+/** Asks the user first when the tool needs it and the session's permission mode says so; a refusal is the call's reply. */
+const approved = (
+	services: ConduitToolServices,
+	sessionId: string,
+	tool: ConduitTool,
+	call: ConduitToolCall,
+): Effect.Effect<string | undefined> => {
+	const { approvals } = services;
+	const unavailable = `Conduit could not ask the user to approve ${tool.name}, so it did not run.`;
+	if (!tool.needsApproval) return Effect.succeed(undefined);
+	if (!approvals) return Effect.succeed(unavailable);
+	const refusals: Record<Exclude<ConduitApproval, "allowed">, string> = {
+		declined: `The user declined ${tool.name}, so it did not run.`,
+		expired: `The user did not answer the approval for ${tool.name} in time, so it did not run.`,
+		stopped: tool.stopped,
+		unavailable,
+	};
+	return approvals
+		.mode(sessionId)
+		.pipe(
+			Effect.flatMap((mode) =>
+				mode === "ask" || mode === "plan"
+					? approvals
+							.ask(sessionId, tool, call)
+							.pipe(
+								Effect.map((answer) =>
+									answer === "allowed" ? undefined : refusals[answer],
+								),
+							)
+					: Effect.succeed(
+							mode === "acceptEdits" || mode === "auto" || mode === "full"
+								? undefined
+								: mode === "dontAsk"
+									? `${tool.name} needs the user's approval, and this session's permission mode never asks, so it did not run.`
+									: unavailable,
+						),
+			),
+		);
+};
+
 /**
  * The daemon's answer to any listed tool's call; an unlisted name is refused, and
- * so is a gated tool while its switch is off, whatever its runner declared.
+ * so is a gated tool while its switch is off, whatever its runner declared. A tool
+ * that needs approval runs only once the session's permission mode lets it.
  */
 export const answerConduitTool = (
 	services: ConduitToolServices,
@@ -275,12 +395,20 @@ export const answerConduitTool = (
 			failed(`Conduit has no tool named ${call.toolName}.`),
 		);
 	const { setting } = tool;
-	if (!setting) return tool.answer(services, sessionId, call);
-	return (services[setting.name]?.enabled ?? Effect.succeed(false)).pipe(
+	return (
+		setting
+			? (services[setting.name]?.enabled ?? Effect.succeed(false))
+			: Effect.succeed(true)
+	).pipe(
 		Effect.flatMap((on) =>
 			on
+				? approved(services, sessionId, tool, call)
+				: Effect.succeed(setting?.off),
+		),
+		Effect.flatMap((refusal) =>
+			refusal === undefined
 				? tool.answer(services, sessionId, call)
-				: Effect.succeed(failed(setting.off)),
+				: Effect.succeed(failed(refusal)),
 		),
 	);
 };

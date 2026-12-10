@@ -210,6 +210,8 @@ export interface ClaudeProviderInstanceDeps {
 	readonly readGoalStatus?: ReadClaudeGoalStatus;
 	/** Answers the page tools; absent, the runner offers none. */
 	readonly pageTools?: import("../../page-tool/page-tool-calls.js").PageToolCalls;
+	/** conduit's own permission prompt for the conduit tools that ask first. */
+	readonly approvals?: import("../conduit-tools.js").ConduitApprovals;
 	readonly daemonConfigDir?: string;
 	readonly processTable?: import("../runner/process-table.js").ProcessTable;
 	readonly accounts?: Effect.Effect<AccountsState>;
@@ -255,6 +257,7 @@ export type ClaudeSessionRunnerDeps = Pick<
 	| "recoveryForSession"
 	| "readThread"
 	| "pageTools"
+	| "approvals"
 	| "claudeSettingsOverrides"
 	| "queryFactory"
 	| "subagentSdk"

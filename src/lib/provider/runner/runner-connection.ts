@@ -60,6 +60,7 @@ export const connectRunner = (options: {
 	) => Effect.Effect<ServerMarkResult, unknown>;
 	/** Whether a runner starting on this connection declares the page tools, and their calls' answers. */
 	readonly pageTools?: Pick<PageToolCalls, "enabled" | "call">;
+	readonly approvals?: ConduitToolServices["approvals"];
 	readonly deps: {
 		readonly workspaceRoot: string;
 		readonly daemonConfigDir?: string;

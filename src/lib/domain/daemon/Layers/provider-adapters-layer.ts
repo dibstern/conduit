@@ -43,6 +43,8 @@ import type { ClaudeProviderInstanceDeps } from "../../../provider/claude/claude
 import { makeClaudeThreadRead } from "../../../provider/claude/claude-thread-read.js";
 import type { ClaudeThreadReadResult } from "../../../provider/claude/types.js";
 import { makeCodexProviderRuntime } from "../../../provider/codex/codex-provider-runtime.js";
+import { makeConduitApprovals } from "../../../provider/conduit-approvals.js";
+import { cancelConduitToolCalls } from "../../../provider/conduit-tools.js";
 import { makeCursorProviderRuntime } from "../../../provider/cursor/cursor-provider-runtime.js";
 import { OpenCodeDriver } from "../../../provider/opencode-provider-instance.js";
 import type { ProviderCallRequest } from "../../../provider/orchestration-engine.js";
@@ -326,6 +328,13 @@ export const makeProviderAdaptersLive = (
 						}),
 					),
 				);
+			const approvals = makeConduitApprovals({
+				projectContext: (sessionId) =>
+					projectContext(sessionId).pipe(
+						Effect.map((project) => project?.context),
+						Effect.orElseSucceed(() => undefined),
+					),
+			});
 			const runBackground = Effect.runForkWith(Context.empty());
 			// 8.1, 8.3: SessionActivity reads the Run Ledger's tasks view, active Run and Servers, which
 			// the arm hands over after each commit that moves them.
@@ -484,6 +493,7 @@ export const makeProviderAdaptersLive = (
 					persistUserMessage,
 					readThread,
 					pageTools,
+					approvals,
 					claudeSettingsOverrides: () =>
 						loadGlobalSettings(configDir).claudeSettings,
 					...(options.claudeRunnerFactory
@@ -568,7 +578,7 @@ export const makeProviderAdaptersLive = (
 							),
 						),
 					pageToolsEnabled: pageTools.enabled,
-					cancelToolCalls: pageTools.cancel,
+					cancelToolCalls: cancelConduitToolCalls({ pageTools, approvals }),
 				}),
 			);
 			registry.registerInstance(
@@ -585,7 +595,7 @@ export const makeProviderAdaptersLive = (
 						persistUserMessage,
 					},
 					{ read, state },
-					{ pageTools, readThread },
+					{ pageTools, readThread, approvals },
 				),
 			);
 			registry.registerInstance(
@@ -616,7 +626,7 @@ export const makeProviderAdaptersLive = (
 												: "This session is not in an open project",
 									} as const),
 						),
-					{ pageTools, readThread },
+					{ pageTools, readThread, approvals },
 				),
 			);
 			const configuredAccounts = yield* accounts.snapshot;
@@ -696,6 +706,7 @@ export const makeProviderAdaptersLive = (
 				processTable,
 				pageTools,
 				readThread,
+				approvals,
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),
 				shutdown,
 				projectContext: (projectId) =>

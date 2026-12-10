@@ -7,7 +7,10 @@ import type { ProjectionRunnerEffectTag } from "../../../persistence/effect/proj
 import type { ProviderStateEffectTag } from "../../../persistence/effect/provider-state-effect.js";
 import type { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import type { ClaudeSessionForkSdk } from "../../../provider/claude/claude-session-fork.js";
-import type { ConduitToolServices } from "../../../provider/conduit-tools.js";
+import type {
+	ConduitApprovals,
+	ConduitToolServices,
+} from "../../../provider/conduit-tools.js";
 import type { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
 import type { ProviderRegistry } from "../../../provider/provider-registry.js";
 import type { ProcessTable } from "../../../provider/runner/process-table.js";
@@ -49,6 +52,8 @@ export class ProviderAdapters extends Context.Service<
 		readonly pageTools: PageToolCalls;
 		/** Reads a session's history for conduit_thread_read, whichever driver calls it. */
 		readonly readThread: NonNullable<ConduitToolServices["readThread"]>;
+		/** conduit's own permission prompt for the tools that ask first, whichever driver calls them. */
+		readonly approvals: ConduitApprovals;
 		/** A test seam's Claude fork SDK; launches use the real SDK without one. */
 		readonly claudeSessionForkSdk?: ClaudeSessionForkSdk;
 		/** Shared by early terminal drain and the owner's acquisition finalizer. */

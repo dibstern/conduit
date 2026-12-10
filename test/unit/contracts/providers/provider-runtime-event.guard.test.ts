@@ -69,6 +69,8 @@ describe("ProviderRuntimeEvent contracts", () => {
 			"src/lib/provider/runner/runner-retirement.ts",
 			// The write that first retires a runner records its process loss (CONTRACT 6.5).
 			"src/lib/provider/runner/runner-receipts.ts",
+			// Conduit raises and resolves its own prompt for conduit tools that ask first.
+			"src/lib/provider/conduit-approvals.ts",
 		]);
 		const unexpected = files.flatMap((file) => {
 			if (allowed.has(file)) return [];
