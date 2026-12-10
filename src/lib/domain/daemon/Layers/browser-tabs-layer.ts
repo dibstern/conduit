@@ -69,12 +69,12 @@ import {
 	type PageInput,
 	type RecentRefusals,
 	recast,
-	refusalOf,
 	rememberRefusals,
 	type ScreencastMode,
 	screencastMode,
 	selectedText,
 	shownUrl,
+	takeRefusal,
 	viewportSize,
 	WATCH_FOCUS,
 } from "./browser-tab-page.js";
@@ -228,7 +228,7 @@ const navigationFailed = (
 		Effect.filterOrFail((failed) => failed),
 		Effect.andThen(() => tabShowing(r, request.frame().page())),
 		Effect.flatMap((tab) => {
-			tab.refused = refusalOf(request.url(), home.recent);
+			tab.refused = takeRefusal(request.url(), home.recent);
 			return update(r, tab.entry.tabId, {
 				url: request.url(),
 				title: "",

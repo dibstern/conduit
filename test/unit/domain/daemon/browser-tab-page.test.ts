@@ -9,6 +9,8 @@
 // failing when nothing is selected; ignoring a dark viewer under "follow", or
 // overriding the page under "page"; sizing Fill before a full viewer reports;
 // letting remembered refusals grow without bound, or keeping a stale reason;
+// blaming a navigation on a refusal of a page's own request, or on one an
+// earlier navigation already reported;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
 // aborted or subframe navigation as refused; and showing chrome-error: URLs.
 
@@ -20,11 +22,11 @@ import {
 	modifierMask,
 	pressKey,
 	type RecentRefusals,
-	refusalOf,
 	rememberRefusals,
 	screencastMode,
 	selectionIn,
 	shownUrl,
+	takeRefusal,
 	takesTyping,
 	viewportSize,
 } from "../../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
@@ -195,22 +197,32 @@ describe("refusals", () => {
 		expect(recent.has("a.test:80")).toBe(false);
 	});
 
-	it("matches a failed URL on host and effective port", () => {
+	it("forgets refusals only a page's own requests get", () => {
+		const recent: RecentRefusals = new Map();
+		rememberRefusals(recent, [
+			{ host: "a.test", port: 80, reason: "public-initiator" },
+			{ host: "b.test", port: 80, reason: "unsupported-request" },
+		]);
+		expect(recent.size).toBe(0);
+	});
+
+	it("takes the refusal for a failed URL on host and effective port, once", () => {
 		const recent: RecentRefusals = new Map([
 			["169.254.169.254:80", "link-local"],
 			["::1:8080", "loopback"],
 			["x.test:443", "blocked"],
 		]);
-		expect(refusalOf("http://169.254.169.254/latest", recent)).toEqual({
+		expect(takeRefusal("http://169.254.169.254/latest", recent)).toEqual({
 			host: "169.254.169.254",
 			port: 80,
 			reason: "link-local",
 		});
-		expect(refusalOf("http://[::1]:8080/", recent)?.reason).toBe("loopback");
-		expect(refusalOf("https://x.test/", recent)?.port).toBe(443);
-		expect(refusalOf("http://x.test/", recent)).toBeUndefined();
-		expect(refusalOf("not a url", recent)).toBeUndefined();
-		expect(refusalOf("about:blank", recent)).toBeUndefined();
+		expect(takeRefusal("http://169.254.169.254/again", recent)).toBeUndefined();
+		expect(takeRefusal("http://[::1]:8080/", recent)?.reason).toBe("loopback");
+		expect(takeRefusal("https://x.test/", recent)?.port).toBe(443);
+		expect(takeRefusal("http://x.test/", recent)).toBeUndefined();
+		expect(takeRefusal("not a url", recent)).toBeUndefined();
+		expect(takeRefusal("about:blank", recent)).toBeUndefined();
 	});
 });
 

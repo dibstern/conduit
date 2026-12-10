@@ -14,9 +14,12 @@
 // - with a PIN set, the stream upgrades without the cookie or from a foreign
 //   origin.
 // Writes test-results/6zn97-7-tab-stream/report.json and captured frames.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer, request, type Server } from "node:http";
+import { request } from "node:http";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { Effect, Option, Schema, Stream } from "effect";
 import type { CDPSession, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -32,6 +35,7 @@ import {
 } from "../../../src/lib/contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../../../src/lib/contracts/page-constants.js";
 import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
+import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import {
 	installPageBrowser,
@@ -46,8 +50,7 @@ const report: Record<string, unknown> = {
 	platform: `${process.platform}-${process.arch}`,
 };
 let executable = "";
-let server: Server;
-let serverPort = 0;
+let server: ReturnType<typeof spawn> | undefined;
 
 // A field to type into, and a canvas of noise so every frame is new and large.
 const FIXTURE = `<!doctype html><title>Stream fixture</title>
@@ -68,22 +71,32 @@ const draw = () => {
 requestAnimationFrame(draw);
 </script>`;
 
+// The session's Server: the fixture, and a second page to navigate to.
+const SERVER = `require("node:http").createServer((req, res) => {
+	res.setHeader("content-type", "text/html");
+	res.end(req.url === "/two" ? "<title>Second</title>second" : process.env.FIXTURE);
+}).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`;
+
+/** Starts the fixture inside `sessionId`; resolves to its port once it listens. */
+const startServer = async (sessionId: string) => {
+	server = spawn(process.execPath, ["-e", SERVER], {
+		env: { ...process.env, FIXTURE, CONDUIT_SESSION_ID: sessionId },
+		stdio: ["ignore", "pipe", "inherit"],
+	});
+	const [line] = (await once(
+		createInterface({ input: server.stdout ?? process.stdin }),
+		"line",
+	)) as [string];
+	return Number(line);
+};
+
 // test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
 beforeAll(async () => {
 	executable = await installPageBrowser();
-	server = createServer((req, response) => {
-		response.setHeader("content-type", "text/html");
-		response.end(req.url === "/two" ? "<title>Second</title>second" : FIXTURE);
-	});
-	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-	const address = server.address();
-	serverPort =
-		typeof address === "object" && address !== null ? address.port : 0;
 }, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
-afterAll(async () => {
-	server.closeAllConnections();
-	await new Promise((resolve) => server.close(resolve));
+afterAll(() => {
+	if (server?.exitCode === null) server.kill("SIGKILL");
 	mkdirSync(REPORTS, { recursive: true });
 	writeFileSync(
 		join(REPORTS, "report.json"),
@@ -268,14 +281,33 @@ const upgrade = (port: number, path: string, headers: Record<string, string>) =>
 describe("Browser tab stream", () => {
 	// test-waits-allow timeout-override: one walk streams real frames through several viewers and navigations.
 	it("streams frames, gates input on the driver, follows the viewer and checks the upgrade", async () => {
+		// The port watcher lists the session's Server within a second.
+		process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"] = "1000";
+		process.env["CONDUIT_PORT_WATCH_HOLD_MS"] = "0";
 		const project = await createDaemonProject("chat-simple", {
 			pageBrowserPath: executable,
+		}).finally(() => {
+			delete process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"];
+			delete process.env["CONDUIT_PORT_WATCH_HOLD_MS"];
 		});
 		try {
 			const { run, port } = project;
 			const user = await project.connectWsClient();
 			await user.waitForInitialState();
 			const sessionId = user.getActiveSessionId() ?? "";
+			const serverPort = await startServer(sessionId);
+			await run(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const activity = yield* SessionActivityTag;
+						const changes = yield* activity.subscribe;
+						const ours = () =>
+							activity.background.ports().get(serverPort) === sessionId;
+						if (!ours())
+							yield* Stream.runDrain(changes.pipe(Stream.takeUntil(ours)));
+					}),
+				),
+			);
 			const tabId = await user
 				.rpcCall((rpc) =>
 					rpc.OpenBrowserTab({

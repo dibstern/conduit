@@ -260,12 +260,19 @@ export type RecentRefusals = Map<string, string>;
 
 const RECENT_REFUSALS_MAX = 64;
 
+// The policy refuses these only for a page's own requests, never a navigation.
+const REQUEST_ONLY_REASONS = new Set([
+	"public-initiator",
+	"unsupported-request",
+]);
+
 /** Keeps each refused host's newest reason, forgetting the oldest past the cap. */
 export const rememberRefusals = (
 	recent: RecentRefusals,
 	refusals: Iterable<{ host: string; port: number; reason: string }>,
 ) => {
 	for (const { host, port, reason } of refusals) {
+		if (REQUEST_ONLY_REASONS.has(reason)) continue;
 		const key = `${host}:${port}`;
 		recent.delete(key);
 		recent.set(key, reason);
@@ -277,13 +284,18 @@ export const rememberRefusals = (
 		recent.delete(key);
 };
 
-/** The refusal behind a failed navigation to `url`, if the policy refused its host. */
-export const refusalOf = (url: string, recent: RecentRefusals) => {
+/**
+ * The refusal behind a failed navigation to `url`, if the policy refused its
+ * host, taken so a later failure there is not blamed on it.
+ */
+export const takeRefusal = (url: string, recent: RecentRefusals) => {
 	const parsed = URL.parse(url);
 	if (parsed === null) return undefined;
 	const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
 	const port = Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0);
-	const reason = recent.get(`${host}:${port}`);
+	const key = `${host}:${port}`;
+	const reason = recent.get(key);
+	recent.delete(key);
 	return reason === undefined ? undefined : { host, port, reason };
 };
 
