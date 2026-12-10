@@ -491,8 +491,18 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   browser or a new browser tab. `BrowserStatePage` stands in for the frame
   when there is no tab, the tab crashed, the page was refused, or the stream
   is reconnecting.
-- **Select menus and page dialogs** (6zn97.22). _To fill in when 6zn97.22
-  lands: the native select-menu and page-dialog stand-ins (V24 to V26)._
+- **Select menus and page dialogs** (`browser-tab-page.ts`,
+  `BrowserSelectMenu.svelte`, `BrowserPageDialog.svelte`). The headless page
+  draws neither a native select menu nor a dialog, so the tab stream sends
+  them as `selectMenu` and `dialog` slots and the full viewer draws a
+  stand-in over the page. A select menu opens under its field, or over it when
+  the options don't fit below, takes your keys while open, and sends
+  `selectChoice` back, which counts only while you drive. A Driver change
+  closes it. A dialog (alert, confirm, prompt,
+  leave-page or HTTP sign-in) is pinned over the top of the page and answered
+  with `dialogAnswer`. While the agent drives, the stand-in says it is
+  answering (`browser_dialog`) and offers Take control. Only you can accept an
+  HTTP sign-in, since the credentials are yours.
 - **Page Browser install** (`Services/page-browser-install.ts`). Whether page
   tools are on or off, downloads the pinned Chrome for Testing build
   (`chrome-headless-shell-pin.ts`) at server start into

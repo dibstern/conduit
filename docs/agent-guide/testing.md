@@ -473,6 +473,7 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/session-network-policy.test.ts \
   test/integration/daemon/preview-gate.test.ts \
   test/integration/daemon/browser-tab-stream.test.ts \
+  test/integration/daemon/browser-stand-ins.test.ts \
   test/integration/daemon/codex-browser-tabs.test.ts \
   test/integration/daemon/cursor-browser-tabs.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
@@ -481,7 +482,7 @@ CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-ha
   harness-page-route-security.spec.ts harness-page-history.spec.ts harness-browser-handback.spec.ts
 ACCEPTANCE_FEATURE=html-pages pnpm acceptance:visual
 ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
-for feature in browser-view browser-player browser-state-pages browser-visit-row open-asks-where; do
+for feature in browser-view browser-player browser-state-pages browser-visit-row open-asks-where browser-stand-ins; do
   ACCEPTANCE_FEATURE=$feature pnpm acceptance:visual
 done
 ```
@@ -516,8 +517,9 @@ both viewports' screenshot at each Driver change and `evidence.json` to
 `test-results/browser-handback/`. The harness passes the PIN that `requestRpc`
 set (`SetPin`) on every later `connect()`, since setting a PIN closes
 unauthenticated sockets. The browser acceptance features run against the mocked
-socket, so they need no browser install. _To fill in when 6zn97.22 lands: the
-select-menu and page-dialog stand-ins' features and tests._
+socket, so they need no browser install. `browser-stand-ins.test.ts` opens
+real select menus and dialogs in the pinned browser, answers them over the tab
+stream, and writes `test-results/page-tools/browser-stand-ins/report.json`.
 Publishing measures the page, so every test that calls `html_render` installs
 the pinned browser once into `node_modules/.cache/conduit-page-browser`
 (`test/helpers/page-browser.ts`) and points the daemon's `pageBrowserPath` at it.
