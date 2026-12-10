@@ -156,8 +156,10 @@ export const REDIAL_MS = 1000;
 
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
-	/** Reconnecting once the socket has dropped, until a redial opens. */
-	connection = $state<"connecting" | "open" | "reconnecting">("connecting");
+	/** Reconnecting once the socket has dropped, until a redial opens; gone once the tab is. */
+	connection = $state<"connecting" | "open" | "reconnecting" | "gone">(
+		"connecting",
+	);
 	readonly #tabId: string;
 	readonly #viewer: BrowserViewerKind;
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
@@ -200,13 +202,18 @@ export class BrowserViewer {
 				// Each tag's slot holds that tag's message; the decode keeps them paired.
 				(this.slots as Record<string, BrowserStreamDown>)[message.value._tag] =
 					message.value;
-			// The page's selection now answers every copy still waiting.
-			else
-				for (const copy of this.#copies.splice(0))
-					copy.resolve(message.value.text);
+			// Every copy gets its own reply, in the order they were sent.
+			else this.#copies.shift()?.resolve(message.value.text);
 		};
-		socket.onclose = () => {
+		socket.onclose = ({ code }) => {
 			if (this.#closed) return;
+			// The server closes 4404 once the tab is gone; no redial brings it back.
+			if (code === 4404) {
+				this.connection = "gone";
+				for (const copy of this.#copies.splice(0))
+					copy.reject(new Error("The tab closed before it copied"));
+				return;
+			}
 			this.connection = "reconnecting";
 			this.#redial = setTimeout(() => this.#dial(), REDIAL_MS);
 		};
