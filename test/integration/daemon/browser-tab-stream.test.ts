@@ -112,8 +112,11 @@ afterAll(() => {
 // Every CDP screencast call, from every session in this process.
 const screencastCalls: { method: string; params: unknown }[] = [];
 const screencastWaiters = new Set<() => void>();
+let recordingScreencasts = false;
 /** Records screencast calls; Playwright exports CDPSession only as a type. */
 const recordScreencasts = async (page: Page) => {
+	if (recordingScreencasts) return;
+	recordingScreencasts = true;
 	const probe = await page.context().newCDPSession(page);
 	const prototype: Pick<CDPSession, "send"> = Object.getPrototypeOf(probe);
 	await probe.detach();
@@ -794,6 +797,58 @@ describe("Browser tab stream", () => {
 			);
 			report["browserCrash"] = died;
 			await orphan.close();
+		} finally {
+			await project.stop();
+		}
+	}, 60_000);
+
+	// test-waits-allow timeout-override: the cast steps down and back up on the daemon's one-second tick.
+	it("steps the cast's quality down while even its best viewer falls behind, and back up once it keeps up", async () => {
+		const project = await createDaemonProject("chat-simple", {
+			pageBrowserPath: executable,
+		});
+		try {
+			const user = await project.connectWsClient();
+			await user.waitForInitialState();
+			const tabId = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId: user.getActiveSessionId() ?? "",
+						target: { _tag: "url", url: "about:blank" },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const page: Page = await project.run(
+				BrowserTabs.use((tabs) => tabs.page(tabId)),
+			);
+			await recordScreencasts(page);
+			await listWhere(user, (tabs) =>
+				tabs.some((tab) => tab.tabId === tabId && !tab.loading),
+			);
+			await page.setContent(FIXTURE);
+			const from = screencastCalls.length;
+			const qualities = () =>
+				screencastCalls
+					.slice(from)
+					.filter(({ method }) => method === "Page.startScreencast")
+					.map(({ params }) => (params as { quality: number }).quality);
+
+			// The only viewer stops reading while the page animates, so the cast coarsens.
+			const slow = await watch(project.port, tabId, "full");
+			await slow.seen(is("frame"));
+			slow.ws.pause();
+			await screencastWhere(() => qualities().some((quality) => quality < 80));
+
+			// It reads again and the page settles, so the cast sharpens back.
+			await page.evaluate(() =>
+				(window as unknown as { stopNoise: () => void }).stopNoise(),
+			);
+			slow.ws.resume();
+			await screencastWhere(() => qualities().at(-1) === 80);
+			report["adaptiveQuality"] = qualities();
+			expect(qualities()[0]).toBe(80);
+			expect(Math.min(...qualities())).toBeLessThan(80);
+			await slow.close();
 		} finally {
 			await project.stop();
 		}

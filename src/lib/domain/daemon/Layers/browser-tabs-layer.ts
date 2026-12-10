@@ -70,7 +70,11 @@ import {
 	watchDiagnostics,
 } from "./browser-tab-diagnostics.js";
 import {
+	ADAPT_MS,
+	adaptQuality,
 	applyInput,
+	BEST_QUALITY,
+	type CastQuality,
 	colorSchemeFor,
 	editableFocus,
 	FOCUS_BINDING,
@@ -84,8 +88,8 @@ import {
 	recast,
 	refusalOf,
 	rememberRefusals,
-	type ScreencastMode,
-	screencastMode,
+	type Screencast,
+	screencastFor,
 	selectedText,
 	shownUrl,
 	viewportSize,
@@ -123,7 +127,9 @@ interface Tab {
 	readonly agent: Semaphore.Semaphore;
 	// Ends every viewer's stream when the tab leaves the list.
 	readonly gone: Deferred.Deferred<void>;
-	screencast: ScreencastMode | undefined;
+	screencast: Screencast | undefined;
+	// The full cast's quality, stepped by how well its viewers keep up.
+	quality: CastQuality;
 	// The theme of the viewer that last attached or switched.
 	theme: "light" | "dark" | undefined;
 	// The size of the full viewer that last attached or resized.
@@ -376,6 +382,7 @@ const addTab = (
 			agent: yield* Semaphore.make(1),
 			gone: yield* Deferred.make<void>(),
 			screencast: undefined,
+			quality: BEST_QUALITY,
 			theme: undefined,
 			fill: undefined,
 			refused: undefined,
@@ -691,13 +698,30 @@ const driverOf = (entry: BrowserTabEntry): BrowserStreamDown => ({
 const recastFor = (tab: Tab) =>
 	tab.screen.withPermits(1)(
 		Effect.suspend(() => {
-			const mode = screencastMode(
+			const cast = screencastFor(
 				[...tab.viewers].map((viewer) => viewer.kind),
+				tab.quality,
 			);
-			if (mode === tab.screencast) return Effect.void;
-			tab.screencast = mode;
-			return Effect.ignore(withCdp(tab, (cdp) => recast(cdp, mode)));
+			if (cast === tab.screencast) return Effect.void;
+			tab.screencast = cast;
+			return Effect.ignore(withCdp(tab, (cdp) => recast(cdp, cast)));
 		}),
+	);
+
+/** Steps each tab's quality by how its viewers kept up, recasting on a step. */
+const adaptAll = (r: Registry) =>
+	Effect.suspend(() =>
+		Effect.forEach(
+			[...r.tabs.values()],
+			(tab) => {
+				tab.quality = adaptQuality(
+					tab.quality,
+					[...tab.viewers].map((viewer) => viewer.tally()),
+				);
+				return recastFor(tab);
+			},
+			{ discard: true },
+		),
 	);
 
 const applyAppearance = (tab: Tab) =>
@@ -986,6 +1010,9 @@ export const makeBrowserTabsLive = (
 				reapIdle(r, idleCloseMs).pipe(
 					Effect.repeat(Schedule.spaced(Math.max(idleCloseMs / 10, 100))),
 				),
+			);
+			yield* Effect.forkScoped(
+				adaptAll(r).pipe(Effect.repeat(Schedule.spaced(ADAPT_MS))),
 			);
 			// Before the Page Browser stops, so each context closes while it still can.
 			yield* Effect.addFinalizer(() =>

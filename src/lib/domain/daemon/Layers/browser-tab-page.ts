@@ -18,30 +18,72 @@ import type {
 	BrowserViewport,
 } from "../../../contracts/browser.js";
 import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
+import type { ViewerTally } from "./browser-tab-viewer.js";
 
-export type ScreencastMode = "full" | "thumbnail";
+// A full cast's qualities, best first; it steps down one while even its
+// best-served viewer falls behind, and back up after CALM_TICKS without that.
+const FULL_CASTS = [
+	{ format: "jpeg", quality: 80 },
+	{ format: "jpeg", quality: 60 },
+	{ format: "jpeg", quality: 40 },
+] as const;
+const THUMBNAIL_CAST = {
+	format: "jpeg",
+	quality: 50,
+	maxWidth: 480,
+	maxHeight: 480,
+} as const;
+export type Screencast = (typeof FULL_CASTS)[number] | typeof THUMBNAIL_CAST;
 
-/** No screencast without viewers; thumbnails alone get a smaller, cheaper one. */
-export const screencastMode = (
-	kinds: readonly BrowserViewerKind[],
-): ScreencastMode | undefined => {
-	if (kinds.length === 0) return undefined;
-	return kinds.every((kind) => kind === "thumbnail") ? "thumbnail" : "full";
+/** How often a tab's quality is reconsidered. */
+export const ADAPT_MS = 1000;
+const CALM_TICKS = 3;
+// Fewer frames than this in a tick say nothing about a viewer.
+const MIN_OFFERED = 5;
+
+export interface CastQuality {
+	readonly cast: (typeof FULL_CASTS)[number];
+	readonly calm: number;
+}
+export const BEST_QUALITY: CastQuality = { cast: FULL_CASTS[0], calm: 0 };
+
+// Behind when it took under half of the frames it could have.
+const fallsBehind = ({ offered, taken }: ViewerTally) =>
+	offered >= MIN_OFFERED && taken < offered / 2;
+
+/** One tick of a tab's full-cast quality, from its full viewers' tallies. */
+export const adaptQuality = (
+	from: CastQuality,
+	tallies: readonly ViewerTally[],
+): CastQuality => {
+	const step = FULL_CASTS.indexOf(from.cast);
+	const full = tallies.filter(({ kind }) => kind === "full");
+	if (full.length > 0 && full.every(fallsBehind))
+		return {
+			cast: FULL_CASTS[step + 1] ?? from.cast,
+			calm: 0,
+		};
+	const calm = from.calm + 1;
+	return calm >= CALM_TICKS
+		? { cast: FULL_CASTS[step - 1] ?? from.cast, calm: 0 }
+		: { cast: from.cast, calm };
 };
 
-const SCREENCAST = {
-	full: { format: "jpeg", quality: 80 },
-	thumbnail: { format: "jpeg", quality: 50, maxWidth: 480, maxHeight: 480 },
-} as const;
+/** No screencast without viewers; thumbnails alone get a smaller, cheaper one. */
+export const screencastFor = (
+	kinds: readonly BrowserViewerKind[],
+	quality: CastQuality,
+): Screencast | undefined => {
+	if (kinds.length === 0) return undefined;
+	return kinds.every((kind) => kind === "thumbnail")
+		? THUMBNAIL_CAST
+		: quality.cast;
+};
 
-/** Restarts the page's screencast in `mode`, or stops it. */
-export const recast = async (
-	cdp: CDPSession,
-	mode: ScreencastMode | undefined,
-) => {
+/** Restarts the page's screencast with `cast`, or stops it. */
+export const recast = async (cdp: CDPSession, cast: Screencast | undefined) => {
 	await cdp.send("Page.stopScreencast");
-	if (mode !== undefined)
-		await cdp.send("Page.startScreencast", SCREENCAST[mode]);
+	if (cast !== undefined) await cdp.send("Page.startScreencast", cast);
 };
 
 /** Acknowledges each frame as it arrives, so Chromium keeps casting. */

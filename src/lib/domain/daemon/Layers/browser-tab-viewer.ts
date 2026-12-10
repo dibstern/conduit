@@ -12,23 +12,38 @@ import {
 	BROWSER_THUMBNAIL_FPS,
 } from "../../../contracts/page-constants.js";
 
+/** Since a viewer's last tally: the frames it could have taken, and took. */
+export interface ViewerTally {
+	readonly kind: BrowserViewerKind;
+	// Frames handed to it, at most as many as its frame rate allowed meanwhile.
+	readonly offered: number;
+	readonly taken: number;
+}
+
 export interface ViewerSlots {
 	readonly kind: BrowserViewerKind;
 	/** Replaces the viewer's untaken message of the same tag. */
 	readonly deliver: (message: BrowserStreamDown) => void;
 	/** The untaken messages in tag order, frames no faster than the kind allows. */
 	readonly down: Stream.Stream<BrowserStreamDown>;
+	/** Reads and resets the viewer's tally. */
+	readonly tally: () => ViewerTally;
 }
 
-const frameIntervalMs = (kind: BrowserViewerKind) =>
-	1000 /
-	(kind === "thumbnail" ? BROWSER_THUMBNAIL_FPS : BROWSER_STREAM_MAX_FPS);
+const framesPerSecond = (kind: BrowserViewerKind) =>
+	kind === "thumbnail" ? BROWSER_THUMBNAIL_FPS : BROWSER_STREAM_MAX_FPS;
 
 export const makeViewerSlots = (kind: BrowserViewerKind) =>
 	Effect.gen(function* () {
 		const slots = new Map<BrowserStreamDown["_tag"], BrowserStreamDown>();
 		const kicks = yield* Queue.sliding<void>(1);
 		let nextFrameAt = 0;
+		const clock = yield* Clock.Clock;
+		let tallied = {
+			since: clock.currentTimeMillisUnsafe(),
+			delivered: 0,
+			taken: 0,
+		};
 		// A frame waits out the viewer's interval, and the newest one then goes;
 		// every other tag goes at once.
 		const take = Effect.gen(function* () {
@@ -45,13 +60,17 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 					);
 				Queue.offerUnsafe(kicks, undefined);
 			}
-			if (batch.some((message) => message._tag === "frame"))
-				nextFrameAt = now + frameIntervalMs(kind);
+			if (batch.some((message) => message._tag === "frame")) {
+				nextFrameAt = now + 1000 / framesPerSecond(kind);
+				tallied = { ...tallied, taken: tallied.taken + 1 };
+			}
 			return batch;
 		});
 		return {
 			kind,
 			deliver: (message) => {
+				if (message._tag === "frame")
+					tallied = { ...tallied, delivered: tallied.delivered + 1 };
 				slots.set(message._tag, message);
 				Queue.offerUnsafe(kicks, undefined);
 			},
@@ -59,5 +78,18 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				Stream.mapEffect(() => take),
 				Stream.flattenIterable,
 			),
+			tally: () => {
+				const { since, delivered, taken } = tallied;
+				const now = clock.currentTimeMillisUnsafe();
+				tallied = { since: now, delivered: 0, taken: 0 };
+				return {
+					kind,
+					offered: Math.min(
+						delivered,
+						Math.floor(((now - since) * framesPerSecond(kind)) / 1000),
+					),
+					taken,
+				};
+			},
 		} satisfies ViewerSlots;
 	});

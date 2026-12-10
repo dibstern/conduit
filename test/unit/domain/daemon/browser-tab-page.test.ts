@@ -15,11 +15,15 @@
 // navigation to the same host;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
 // aborted or subframe navigation as refused; failing on a service worker's
-// frameless request; showing chrome-error: URLs; and a crashed tab that
-// doesn't say so.
+// frameless request; showing chrome-error: URLs; a crashed tab that doesn't
+// say so; and coarsening the cast for one slow viewer while another keeps up,
+// on a tick of too few frames to tell, or never sharpening it again.
 
 import { describe, expect, it } from "vitest";
 import {
+	adaptQuality,
+	BEST_QUALITY,
+	type CastQuality,
 	colorSchemeFor,
 	failedPageNavigation,
 	focusReport,
@@ -30,18 +34,24 @@ import {
 	type RecentRefusals,
 	refusalOf,
 	rememberRefusals,
-	screencastMode,
+	screencastFor,
 	selectionIn,
 	shownUrl,
 	takesTyping,
 	viewportSize,
 } from "../../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
 
-describe("screencastMode", () => {
-	it("casts only while someone watches, at full quality if anyone watches in full", () => {
-		expect(screencastMode([])).toBeUndefined();
-		expect(screencastMode(["thumbnail", "thumbnail"])).toBe("thumbnail");
-		expect(screencastMode(["thumbnail", "full"])).toBe("full");
+describe("screencastFor", () => {
+	it("casts only while someone watches, at the full cast's quality if anyone watches in full", () => {
+		const stepped = adaptQuality(BEST_QUALITY, [
+			{ kind: "full", offered: 30, taken: 0 },
+		]);
+		expect(screencastFor([], stepped)).toBeUndefined();
+		expect(screencastFor(["thumbnail", "thumbnail"], stepped)).toMatchObject({
+			quality: 50,
+			maxWidth: 480,
+		});
+		expect(screencastFor(["thumbnail", "full"], stepped)).toBe(stepped.cast);
 	});
 });
 
@@ -359,5 +369,52 @@ describe("navigationReport", () => {
 		expect(
 			navigationReport({ ...at, crashed: true }, moves, undefined),
 		).toEqual({ _tag: "navigation", ...at, ...moves, crashed: true });
+	});
+});
+
+describe("adaptQuality", () => {
+	const behind = { kind: "full", offered: 30, taken: 3 } as const;
+	const keepingUp = { kind: "full", offered: 30, taken: 28 } as const;
+	const ticks = (
+		from: CastQuality,
+		tallies: Parameters<typeof adaptQuality>[1],
+		count: number,
+	) =>
+		Array.from({ length: count }).reduce<CastQuality[]>(
+			(seen) => [...seen, adaptQuality(seen.at(-1) ?? from, tallies)],
+			[],
+		);
+	const qualities = (seen: CastQuality[]) =>
+		seen.map(({ cast }) => cast.quality);
+
+	it("steps down a tick at a time while every full viewer falls behind, to the floor", () => {
+		expect(qualities(ticks(BEST_QUALITY, [behind, behind], 3))).toEqual([
+			60, 40, 40,
+		]);
+	});
+
+	it("holds while the best-served viewer keeps up, however far behind the rest", () => {
+		expect(qualities(ticks(BEST_QUALITY, [behind, keepingUp], 3))).toEqual([
+			80, 80, 80,
+		]);
+	});
+
+	it("reads nothing into a tick of too few frames", () => {
+		expect(
+			qualities(
+				ticks(BEST_QUALITY, [{ kind: "full", offered: 4, taken: 0 }], 2),
+			),
+		).toEqual([80, 80]);
+	});
+
+	it("steps back up a step after three calm ticks, and a slow tick restarts the count", () => {
+		const floor = ticks(BEST_QUALITY, [behind], 2).at(-1) ?? BEST_QUALITY;
+		const calm = ticks(floor, [], 5);
+		expect(qualities(calm)).toEqual([40, 40, 60, 60, 60]);
+		const interrupted = adaptQuality(
+			adaptQuality(adaptQuality(floor, []), [behind]),
+			[],
+		);
+		expect(interrupted).toMatchObject({ cast: { quality: 40 }, calm: 1 });
 	});
 });
