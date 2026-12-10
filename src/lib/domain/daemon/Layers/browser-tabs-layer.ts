@@ -1056,15 +1056,14 @@ const act = <A, E>(
 					),
 				),
 			),
-			// The page waits on an open dialog, so its caller hears of it then.
+			// The page waits on an open dialog, so its caller hears of it then. An action
+			// still queued is dropped with it; one under way is uninterruptible and finishes.
 			(held) =>
 				Effect.raceFirst(
 					Fiber.join(held),
 					Effect.andThen(dialogShown(r, tab), Effect.never),
 				).pipe(
-					Effect.onInterrupt(() =>
-						Effect.sync(() => r.run(Fiber.interrupt(held))),
-					),
+					Effect.ensuring(Effect.sync(() => r.run(Fiber.interrupt(held)))),
 				),
 		),
 	);

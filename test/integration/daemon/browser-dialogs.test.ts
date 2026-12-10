@@ -2,8 +2,9 @@
 // stream socket, in an in-process daemon with the real Page Browser. What this must catch:
 // - a leave-page dialog is answered by Playwright before anyone sees it, or never shows in
 //   browser_status, or browser_snapshot reads past it;
-// - the agent's act, evaluate, navigate or wait_for runs while a dialog holds the page, or its
-//   click that opens one waits out its timeout;
+// - the agent's act, evaluate, navigate or wait_for runs while a dialog holds the page, or
+//   runs once it is answered after being refused, or its click that opens one waits out its
+//   timeout;
 // - the user's answer lands while the agent drives, or the agent's while the user does;
 // - two answers to one dialog both reach the page, or the second is told anything but
 //   "already answered", whoever sent it;
@@ -356,7 +357,7 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		const held = {
 			act: await call("browser_act", { action: "click", ...button }),
 			evaluate: await call("browser_evaluate", {
-				expression: "document.title",
+				expression: "document.body.dataset.ran = 'yes'",
 			}),
 			navigate: await call("browser_navigate", { history: "reload" }),
 			waitFor: await call("browser_wait_for", { text: "Delete" }),
@@ -376,6 +377,14 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 			(await call("browser_dialog", { accept: true }))["answered"],
 		).toEqual({ kind: "confirm", message: "Delete?", accepted: true });
 		await page.waitForFunction(() => document.title === "true");
+		// The agent's actions run in turn, so this one runs after any refused one that lingered.
+		await call("browser_evaluate", { expression: "1" });
+		const refusedLater = await page.evaluate(() => ({
+			title: document.title,
+			ran: document.body.dataset["ran"] ?? "no",
+		}));
+		report["refusedActionsStayRefused"] = refusedLater;
+		expect(refusedLater).toEqual({ title: "true", ran: "no" });
 		viewer.close();
 	} finally {
 		await project.stop();
