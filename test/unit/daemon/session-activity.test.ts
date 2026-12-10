@@ -1,5 +1,11 @@
 // Failure modes: sessions-only changes never refresh search; unrelated advances
 // refresh it; a dropped advance fails to recover a missed session change.
+// The shared live-Server read (6zn97.4): a port the session does not list, or
+// lists for another session, reads live; a listener whose pid or start time
+// differs from the ledger's ServerKey (a reused port) reads live; a listed
+// Server whose listener is gone reads live.
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Layer, PubSub, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -9,10 +15,12 @@ import {
 	DaemonEventBusTag,
 } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
+	liveServerOn,
 	makeSessionActivity,
 	SessionActivityDaemonLive,
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
+import { listenerOn } from "../../../src/lib/domain/persistence/Services/port-watcher.js";
 import {
 	SessionEventBusLive,
 	SessionEventBusTag,
@@ -366,5 +374,52 @@ describe("Session Activity", () => {
 					),
 				),
 			),
+	);
+
+	it.live(
+		"reads a listed Server live only while its listener matches the ledger's key",
+		() =>
+			Effect.gen(function* () {
+				const server = createServer();
+				server.listen(0, "127.0.0.1");
+				yield* Effect.promise(() => once(server, "listening"));
+				const address = server.address();
+				if (address === null || typeof address === "string")
+					return yield* Effect.die("no port");
+				const { port } = address;
+				const listener = yield* listenerOn(port);
+				if (listener === undefined)
+					return yield* Effect.die("no listener read");
+				const activity = yield* makeSessionActivity;
+				const list = (key: typeof listener.server) =>
+					activity.background.publish("s", { tag: "none" }, undefined, {
+						servers: new Map([
+							[
+								port,
+								{
+									key,
+									command: "node",
+									cwd: "/w",
+									source: "detected",
+									role: "serving",
+								},
+							],
+						]),
+					});
+				const read = (sessionId = "s", on = port) =>
+					liveServerOn(activity, sessionId, on);
+				list(listener.server);
+				expect(yield* read()).toEqual(listener);
+				expect(yield* read("other")).toBeUndefined();
+				expect(yield* read("s", port + 1)).toBeUndefined();
+				list({ ...listener.server, startedAt: listener.server.startedAt + 1 });
+				expect(yield* read()).toBeUndefined();
+				list({ ...listener.server, pid: listener.server.pid + 1 });
+				expect(yield* read()).toBeUndefined();
+				list(listener.server);
+				server.close();
+				yield* Effect.promise(() => once(server, "close"));
+				expect(yield* read()).toBeUndefined();
+			}),
 	);
 });
