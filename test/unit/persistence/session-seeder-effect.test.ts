@@ -2,6 +2,7 @@ import { SqliteClient as EffectSqliteClient } from "@effect/sql-sqlite-node";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
+import { SqlError } from "effect/sql/SqlError";
 import { expect } from "vitest";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
@@ -215,7 +216,7 @@ describe("EffectSessionSeeder", () => {
 				.pipe(Effect.flip);
 			expect(error).toBeInstanceOf(SessionSeederEffectError);
 			expect(error).toMatchObject({ operation: "ensureSession" });
-			expect(error.cause).not.toBeInstanceOf(SessionSeederEffectError);
+			expect(error.cause).toBeInstanceOf(SqlError);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 

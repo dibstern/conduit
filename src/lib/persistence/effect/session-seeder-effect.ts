@@ -34,7 +34,7 @@ type SeedOptions = { parentId?: string; providerSessionId?: string };
 const seedSession = (
 	sessionId: string,
 	provider: string,
-	{ parentId, providerSessionId }: SeedOptions = {},
+	opts: SeedOptions | undefined,
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
@@ -42,12 +42,13 @@ const seedSession = (
 		return yield* sql.withTransaction(
 			Effect.gen(function* () {
 				if (yield* isSessionDeleted(sessionId)) return false;
-				if (parentId && (yield* isSessionDeleted(parentId))) return false;
+				if (opts?.parentId && (yield* isSessionDeleted(opts.parentId)))
+					return false;
 				const now = Date.now();
 				yield* sql`
 				INSERT OR IGNORE INTO sessions
 				(id, project_id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
-				VALUES (${sessionId}, ${projectId}, ${provider}, ${providerSessionId ?? null}, 'Untitled', 'idle', ${parentId ?? null}, ${now}, ${now})`;
+				VALUES (${sessionId}, ${projectId}, ${provider}, ${opts?.providerSessionId ?? null}, 'Untitled', 'idle', ${opts?.parentId ?? null}, ${now}, ${now})`;
 				return true;
 			}),
 		);
