@@ -251,7 +251,9 @@
 		const command = (event.metaKey || event.ctrlKey) && !event.altKey;
 		// The paste event carries the clipboard.
 		if (command && event.key.toLowerCase() === "v") return;
-		if (!command && [...event.key].length === 1) return;
+		// A character goes as text unless a chord carries it; AltGr only picks the character.
+		const chord = (event.metaKey || event.ctrlKey || event.altKey) && !event.getModifierState("AltGraph");
+		if (!chord && [...event.key].length === 1) return;
 		event.preventDefault();
 		if (command && event.key.toLowerCase() === "c") {
 			copySelection(viewer);

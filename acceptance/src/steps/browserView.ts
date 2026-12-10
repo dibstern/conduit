@@ -732,7 +732,7 @@ export const browserViewHandlers: StepHandler[] = [
 						case "key":
 							return message.kind === "down" &&
 								!["Alt", "Control", "Meta", "Shift"].includes(message.key)
-								? [`key ${message.key}`]
+								? [`key ${message.modifiers.alt ? "Alt+" : ""}${message.key}`]
 								: [];
 						case "composition":
 							return message.kind === "end"

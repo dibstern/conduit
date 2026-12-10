@@ -191,7 +191,7 @@ Scenario: While you drive, a click on the scaled page and the wheel reach the pa
   And I scroll the page down by 120 pixels with the wheel
   Then the page has received one click within a screen pixel of 352, 341, then wheel scrolling down by 120 pixels
 
-Scenario: While you drive, typed text, an IME composition and a paste each reach the page whole, and conduit's shortcuts stay quiet
+Scenario: While you drive, typed text, an IME composition and a paste each reach the page whole, and a shortcut goes to the page instead of conduit
   Given a session already exists on the Claude harness
   And the session's user drives its checkout Browser Tab at epoch 4
   When I open the Browser view
@@ -202,7 +202,7 @@ Scenario: While you drive, typed text, an IME composition and a paste each reach
   And I compose 日本 with an IME
   And I paste SAVE10 into the page
   And I press Alt+Digit3 in the page
-  Then the page's fields have received text h, text i, key Enter, composition 日本, paste SAVE10
+  Then the page's fields have received text h, text i, key Enter, composition 日本, paste SAVE10, key Alt+3
   And the Browser view still shows
   And the keyboard input has focus
 
