@@ -814,14 +814,14 @@ export const remove = (slug: string) =>
 				const bus = yield* DaemonEventBusTag;
 				const projects = yield* ProjectServices;
 
+				// Save last, so a stalled config write cannot keep the runners alive.
 				const removed = yield* withRegistryWrite(
-					Effect.gen(function* () {
-						const entry = HashMap.get(yield* Ref.get(ref), slug);
-						if (Option.isSome(entry))
-							yield* saveRegistryUpdate(ref, (state) =>
-								HashMap.remove(state, slug),
-							);
-						return entry;
+					Ref.modify(ref, (state) => {
+						const entry = HashMap.get(state, slug);
+						return [
+							entry,
+							Option.isSome(entry) ? HashMap.remove(state, slug) : state,
+						] as const;
 					}),
 				);
 
@@ -855,19 +855,23 @@ export const remove = (slug: string) =>
 						state.configDir,
 						{ _tag: "ProjectRemoved" },
 					);
+					yield* withRegistryWrite(
+						saveRegistryUpdate(ref, (state) => HashMap.remove(state, slug)),
+					);
 					yield* refreshProjectRollups([slug]);
 				}).pipe(
 					Effect.catchCause((cause) =>
-						// Failed removal must remain reachable by retries and a full stop.
+						// Failed removal, its save included, must remain reachable by
+						// retries and a full stop, so memory is restored before saving.
 						withRegistryWrite(
-							saveRegistryUpdate(ref, (state) =>
+							Ref.update(ref, (state) =>
 								HashMap.has(state, slug)
 									? state
 									: HashMap.set(state, slug, {
 											_tag: "Registering",
 											project: removed.value.project,
 										}),
-							),
+							).pipe(Effect.andThen(saveRegistryUpdate(ref, (state) => state))),
 						).pipe(Effect.andThen(Effect.failCause(cause))),
 					),
 				);

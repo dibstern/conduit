@@ -335,7 +335,7 @@ describe("ProjectRegistry Effect - remove", () => {
 		}).pipe(Effect.provide(TestLayer)),
 	);
 
-	it.effect("saves removal and rollback when closing a project fails", () =>
+	it.effect("saves only the rollback when closing a project fails", () =>
 		Effect.gen(function* () {
 			yield* addWithoutOpening(makeProject("alpha"));
 			yield* reorderProjects(["alpha"]);
@@ -358,9 +358,8 @@ describe("ProjectRegistry Effect - remove", () => {
 			expect(Exit.isFailure(result)).toBe(true);
 			expect(
 				sections.map((section) => section.projects?.map(({ slug }) => slug)),
-			).toEqual([[], ["alpha"]]);
+			).toEqual([["alpha"]]);
 			expect(sections.map(({ projectOrder }) => projectOrder)).toEqual([
-				undefined,
 				["alpha"],
 			]);
 			expect(yield* has("alpha")).toBe(true);
