@@ -419,7 +419,12 @@ Settings turn page tools on or off (`pageTools`, on by default). Shared numbers 
   browser dies the tabs stay listed as `crashed` until closed. The lease comes
   from `leaseSessionBrowserContext`, so tabs follow the session network policy.
   `SubscribeBrowserTabs` streams the
-  list to every connection.
+  list to every connection. Agent actions (`act`, `visit`) take the tab's
+  one-permit semaphore, so each tab runs one at a time, and are refused while
+  the user drives. The agent's tools (`page-tool/browser-tool-calls.ts`) bound
+  each act to `BROWSER_ACTION_TIMEOUT_MS`, which keeps an approved call inside
+  the approval bridge's budget, and a Stop answers a Run's calls in flight at
+  once, leaving its tabs open.
 - **Session network policy** (`Services/session-network-policy.ts`).
   `leaseSessionBrowserContext(sessionId)` leases a Browser Tab context that
   reaches the public internet and only this session's live Servers.

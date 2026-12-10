@@ -460,7 +460,7 @@ install or the session network policy (see Page tools in `architecture.md`).
 
 ```bash
 export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false
-npx vitest run test/unit/page-browser
+npx vitest run test/unit/page-browser test/unit/provider/browser-tool-calls.test.ts
 pnpm build
 CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.config.ts \
   test/integration/daemon/page-publish.test.ts \
@@ -472,6 +472,7 @@ CONDUIT_TEST_DIST=dist npx --no-install vitest run --config vitest.integration.c
   test/integration/daemon/session-network-policy.test.ts \
   test/integration/daemon/preview-gate.test.ts \
   test/integration/daemon/browser-tab-stream.test.ts \
+  test/integration/daemon/codex-browser-tabs.test.ts \
   test/integration/daemon/page-browser-install.test.ts \
   test/integration/daemon/page-browser-boot-install.test.ts
 CONDUIT_TEST_DIST=dist pnpm exec playwright test --config test/e2e/playwright-harness.config.ts \
@@ -485,6 +486,11 @@ ACCEPTANCE_FEATURE=html-pages-settings pnpm acceptance:visual
 (`browser-tabs.test.ts` writes `test-results/6zn97-5-browser-tabs/report.json`;
 `browser-tab-stream.test.ts` writes `test-results/6zn97-7-tab-stream/` with its
 report and captured frames).
+`codex-browser-tabs.test.ts` replays recorded Codex browser tool calls
+(`codex-browser-tabs` and `codex-browser-acts`, from `pnpm codex:record-traces`)
+against a node dev server, answering conduit's approval asks, and writes each
+case's capture, replies, events and agent pointers under
+`test-results/page-tools/codex-browser/`.
 The policy test starts node Servers for two sessions, plus an HTTPS one, and
 probes them from a tab: by address, by each way a public page can ask, and from
 the Server's own page. It writes every probe and its outcome to
