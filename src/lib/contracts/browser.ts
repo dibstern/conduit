@@ -139,6 +139,8 @@ export const BrowserTabEntry = Schema.Struct({
 	url: Schema.String,
 	title: Schema.String,
 	loading: Schema.Boolean,
+	/** The Page Browser died under the tab; it stays listed until it is closed or reaped. */
+	crashed: Schema.Boolean,
 	driver: BrowserDriver,
 	driverEpoch: NonNegativeInt,
 	appearance: BrowserTabAppearance,

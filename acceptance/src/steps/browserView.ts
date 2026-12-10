@@ -106,6 +106,7 @@ export const browserViewHandlers: StepHandler[] = [
 				projectSlug: "myapp",
 				sessionId,
 				loading: false,
+				crashed: false,
 				appearance: "page",
 				viewport: { _tag: "fill" },
 			};
