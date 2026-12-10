@@ -255,8 +255,14 @@ const DEFAULT_PORT: Readonly<Record<string, number>> = {
 	"https:": 443,
 };
 
-/** host:port -> the reason the session network policy refused it. */
-export type RecentRefusals = Map<string, string>;
+/**
+ * host:port -> the reason the session network policy refused it, and when, as
+ * a count of refusals seen.
+ */
+export interface RecentRefusals {
+	seen: number;
+	readonly byEndpoint: Map<string, { reason: string; at: number }>;
+}
 
 const RECENT_REFUSALS_MAX = 64;
 
@@ -271,40 +277,38 @@ export const rememberRefusals = (
 	recent: RecentRefusals,
 	refusals: Iterable<{ host: string; port: number; reason: string }>,
 ) => {
+	const { byEndpoint } = recent;
 	for (const { host, port, reason } of refusals) {
 		if (REQUEST_ONLY_REASONS.has(reason)) continue;
 		const key = `${host}:${port}`;
-		recent.delete(key);
-		recent.set(key, reason);
+		recent.seen += 1;
+		byEndpoint.delete(key);
+		byEndpoint.set(key, { reason, at: recent.seen });
 	}
-	for (const key of [...recent.keys()].slice(
+	for (const key of [...byEndpoint.keys()].slice(
 		0,
-		Math.max(recent.size - RECENT_REFUSALS_MAX, 0),
+		Math.max(byEndpoint.size - RECENT_REFUSALS_MAX, 0),
 	))
-		recent.delete(key);
+		byEndpoint.delete(key);
 };
 
-const endpointOf = (url: string) => {
+/**
+ * The refusal behind a failed navigation to `url`: one of its host that came
+ * after the navigation started, when `recent.seen` stood at `since`.
+ */
+export const refusalOf = (
+	url: string,
+	recent: RecentRefusals,
+	since: number,
+) => {
 	const parsed = URL.parse(url);
 	if (parsed === null) return undefined;
 	const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
 	const port = Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0);
-	return { host, port, key: `${host}:${port}` };
-};
-
-/** The refusal behind a failed navigation to `url`, if the policy refused its host. */
-export const refusalOf = (url: string, recent: RecentRefusals) => {
-	const endpoint = endpointOf(url);
-	const reason = endpoint && recent.get(endpoint.key);
-	return endpoint === undefined || reason === undefined
+	const refusal = recent.byEndpoint.get(`${host}:${port}`);
+	return refusal === undefined || refusal.at <= since
 		? undefined
-		: { host: endpoint.host, port: endpoint.port, reason };
-};
-
-/** A new navigation to `url` can only be explained by a refusal that follows it. */
-export const forgetRefusal = (url: string, recent: RecentRefusals) => {
-	const endpoint = endpointOf(url);
-	if (endpoint !== undefined) recent.delete(endpoint.key);
+		: { host, port, reason: refusal.reason };
 };
 
 interface NavigationRequest {

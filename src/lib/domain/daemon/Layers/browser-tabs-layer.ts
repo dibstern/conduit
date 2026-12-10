@@ -63,7 +63,6 @@ import {
 	editableFocus,
 	FOCUS_BINDING,
 	failedPageNavigation,
-	forgetRefusal,
 	history,
 	onFrames,
 	type PageInput,
@@ -90,6 +89,8 @@ interface SessionContext {
 	// What the context's proxy refused, read when a navigation fails.
 	readonly refusals: PubSub.Subscription<PublicProxyRefusal<string>>;
 	readonly recent: RecentRefusals;
+	/** How many refusals had been seen when each top-level navigation started. */
+	readonly started: WeakMap<Request, number>;
 	closed: boolean;
 	crashed: boolean;
 }
@@ -223,7 +224,7 @@ const takeRefusals = (home: SessionContext) =>
 // Only a refusal that follows a navigation's start can explain its failure.
 const navigationStarted = (home: SessionContext, request: Request) =>
 	takeRefusals(home).pipe(
-		Effect.map(() => forgetRefusal(request.url(), home.recent)),
+		Effect.map(() => home.started.set(request, home.recent.seen)),
 	);
 
 // A top-level navigation that failed shows the URL it tried, and the policy's
@@ -239,7 +240,11 @@ const navigationFailed = (
 		Effect.filterOrFail((failed) => failed),
 		Effect.andThen(() => tabShowing(r, request.frame().page())),
 		Effect.flatMap((tab) => {
-			tab.refused = refusalOf(request.url(), home.recent);
+			tab.refused = refusalOf(
+				request.url(),
+				home.recent,
+				home.started.get(request) ?? 0,
+			);
 			return update(r, tab.entry.tabId, {
 				url: request.url(),
 				title: "",
@@ -446,7 +451,8 @@ const openContext = (r: Registry, sessionId: string) =>
 				context: lease.context,
 				tabIds: new Set(),
 				refusals: yield* lease.refusals,
-				recent: new Map(),
+				recent: { seen: 0, byEndpoint: new Map() },
+				started: new WeakMap(),
 				closed: false,
 				crashed: false,
 			};

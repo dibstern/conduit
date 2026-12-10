@@ -10,7 +10,8 @@
 // overriding the page under "page"; sizing Fill before a full viewer reports;
 // letting remembered refusals grow without bound, or keeping a stale reason;
 // blaming a navigation on a refusal of a page's own request, or on one that
-// came before it started;
+// came before it started, or missing one because another tab started a
+// navigation to the same host;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
 // aborted or subframe navigation as refused; failing on a service worker's
 // frameless request; and showing chrome-error: URLs.
@@ -20,7 +21,6 @@ import {
 	colorSchemeFor,
 	failedPageNavigation,
 	focusReport,
-	forgetRefusal,
 	modifierMask,
 	pageNavigation,
 	pressKey,
@@ -181,13 +181,15 @@ describe("viewportSize", () => {
 });
 
 describe("refusals", () => {
+	const fresh = (): RecentRefusals => ({ seen: 0, byEndpoint: new Map() });
+
 	it("keeps each host's newest reason and forgets the oldest past the cap", () => {
-		const recent: RecentRefusals = new Map();
+		const recent = fresh();
 		rememberRefusals(recent, [
 			{ host: "a.test", port: 80, reason: "old" },
 			{ host: "a.test", port: 80, reason: "new" },
 		]);
-		expect(recent.get("a.test:80")).toBe("new");
+		expect(recent.byEndpoint.get("a.test:80")?.reason).toBe("new");
 		rememberRefusals(
 			recent,
 			Array.from({ length: 64 }, (_, i) => ({
@@ -196,45 +198,56 @@ describe("refusals", () => {
 				reason: "r",
 			})),
 		);
-		expect(recent.size).toBe(64);
-		expect(recent.has("a.test:80")).toBe(false);
+		expect(recent.byEndpoint.size).toBe(64);
+		expect(recent.byEndpoint.has("a.test:80")).toBe(false);
 	});
 
 	it("forgets refusals only a page's own requests get", () => {
-		const recent: RecentRefusals = new Map();
+		const recent = fresh();
 		rememberRefusals(recent, [
 			{ host: "a.test", port: 80, reason: "public-initiator" },
 			{ host: "b.test", port: 80, reason: "unsupported-request" },
 		]);
-		expect(recent.size).toBe(0);
+		expect(recent.byEndpoint.size).toBe(0);
 	});
 
 	it("matches a failed URL on host and effective port", () => {
-		const recent: RecentRefusals = new Map([
-			["169.254.169.254:80", "link-local"],
-			["::1:8080", "loopback"],
-			["x.test:443", "blocked"],
+		const recent = fresh();
+		rememberRefusals(recent, [
+			{ host: "169.254.169.254", port: 80, reason: "link-local" },
+			{ host: "::1", port: 8080, reason: "loopback" },
+			{ host: "x.test", port: 443, reason: "blocked" },
 		]);
-		expect(refusalOf("http://169.254.169.254/latest", recent)).toEqual({
+		expect(refusalOf("http://169.254.169.254/latest", recent, 0)).toEqual({
 			host: "169.254.169.254",
 			port: 80,
 			reason: "link-local",
 		});
-		expect(refusalOf("http://[::1]:8080/", recent)?.reason).toBe("loopback");
-		expect(refusalOf("https://x.test/", recent)?.port).toBe(443);
-		expect(refusalOf("http://x.test/", recent)).toBeUndefined();
-		expect(refusalOf("not a url", recent)).toBeUndefined();
-		expect(refusalOf("about:blank", recent)).toBeUndefined();
+		expect(refusalOf("http://[::1]:8080/", recent, 0)?.reason).toBe("loopback");
+		expect(refusalOf("https://x.test/", recent, 0)?.port).toBe(443);
+		expect(refusalOf("http://x.test/", recent, 0)).toBeUndefined();
+		expect(refusalOf("not a url", recent, 0)).toBeUndefined();
+		expect(refusalOf("about:blank", recent, 0)).toBeUndefined();
 	});
 
-	it("forgets a host's refusal when a navigation to it starts", () => {
-		const recent: RecentRefusals = new Map([
-			["::1:8080", "not-session-server"],
-			["x.test:443", "dns-failed"],
+	it("matches only refusals that came after the navigation started", () => {
+		const recent = fresh();
+		rememberRefusals(recent, [
+			{ host: "::1", port: 8080, reason: "not-session-server" },
 		]);
-		forgetRefusal("http://[::1]:8080/later", recent);
-		forgetRefusal("not a url", recent);
-		expect([...recent.keys()]).toEqual(["x.test:443"]);
+		const laterStart = recent.seen;
+		expect(refusalOf("http://[::1]:8080/", recent, laterStart)).toBeUndefined();
+
+		// Tab A started before the refusal, tab B after it; A still matches.
+		const aStart = recent.seen;
+		rememberRefusals(recent, [
+			{ host: "a.test", port: 80, reason: "dns-failed" },
+		]);
+		const bStart = recent.seen;
+		expect(refusalOf("http://a.test/", recent, aStart)?.reason).toBe(
+			"dns-failed",
+		);
+		expect(refusalOf("http://a.test/", recent, bStart)).toBeUndefined();
 	});
 });
 
