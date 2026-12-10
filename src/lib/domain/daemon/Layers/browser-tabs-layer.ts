@@ -221,7 +221,8 @@ const dropSelfClosed = (r: Registry, tabId: BrowserTabId, page: Page) =>
 	);
 
 // A popup joins its opener's session, driven by whoever drives the opener. A
-// closed or crashed opener, or a full session or daemon, closes it instead.
+// closed or crashed opener, or a full session or daemon, closes it instead; one
+// that already closed itself is never listed.
 const adopt = (
 	r: Registry,
 	openerId: BrowserTabId,
@@ -229,6 +230,7 @@ const adopt = (
 ): Effect.Effect<void> =>
 	r.lock.withPermits(1)(
 		liveTab(r, openerId).pipe(
+			Effect.filterOrFail(() => !popup.isClosed()),
 			Effect.tap((opener) => ensureRoom(r, opener.entry.sessionId)),
 			Effect.flatMap((opener) =>
 				addTab(
