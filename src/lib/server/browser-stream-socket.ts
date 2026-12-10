@@ -22,6 +22,10 @@ const MAX_UP_BYTES = 1024 * 1024;
 const MAX_WAITING_INPUT = 256;
 const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
 
+const answerDropped = (ws: WebSocket, message: BrowserStreamUp) => {
+	if (message._tag === "copy") ws.send(NOTHING_COPIED);
+};
+
 const decodeAttach = Schema.decodeUnknownEffect(BrowserStreamAttach);
 const decodeUp = Schema.decodeUnknownOption(
 	Schema.fromJsonString(BrowserStreamUp),
@@ -69,8 +73,7 @@ const serve = (
 		const inbox = yield* Queue.dropping<BrowserStreamUp>(MAX_WAITING_INPUT);
 		ws.on("message", (data: RawData) =>
 			Option.map(decodeUp(data.toString()), (message) => {
-				if (!Queue.offerUnsafe(inbox, message) && message._tag === "copy")
-					ws.send(NOTHING_COPIED);
+				if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
 			}),
 		);
 		ws.resume();
