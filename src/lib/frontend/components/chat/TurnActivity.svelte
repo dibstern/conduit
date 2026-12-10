@@ -72,6 +72,7 @@
 	} from "../../utils/turns.js";
 	import type { TurnTasks } from "../../utils/turn-tasks.js";
 	import ActivityRow from "./ActivityRow.svelte";
+	import BrowserVisitRow from "./BrowserVisitRow.svelte";
 	import ActivityStrip from "./ActivityStrip.svelte";
 	import TurnLog from "./TurnLog.svelte";
 	import TurnShowBar from "./TurnShowBar.svelte";
@@ -747,6 +748,13 @@
 				{@const i = entry.index}
 				{#if entry.kind === "resumed"}
 					{@render renderResume?.(entry.resume)}
+				{:else if entry.kind === "visit"}
+				<!-- A jump to any of the visit's steps lands on its row. -->
+				{@const pendingId = panel.pending?.target.kind === "step" ? panel.pending.target.id : undefined}
+				{@const stepId = entry.steps.find(({ tool }) => tool.uuid === pendingId)?.tool.uuid ?? entry.uuid}
+				<div class="focus:bg-selection focus:outline-none" data-log-part={entry.uuid} use:landTurnTarget={{ pending: panel.pending, target: { kind: "step", id: stepId }, ack: panel.ack, scroll: repositionTarget }} tabindex="-1">
+					<BrowserVisitRow visit={entry} duration={durations && entry.steps.reduce((sum, step) => sum + (durations[step.index] ?? 0), 0)} {sessionId} />
+				</div>
 				{:else}
 				{@const part = entry.part}
 				{@const latestLiveStep = live && i === segment.activity.length - 1}

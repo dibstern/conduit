@@ -6,6 +6,7 @@ import {
 	type BrowserStreamUp,
 	type BrowserTabEntry,
 	type BrowserTabId,
+	type BrowserViewerKind,
 	type BrowserViewport,
 	type BrowserViewportPreset,
 } from "../../contracts/browser.js";
@@ -74,7 +75,7 @@ const decodeDown = Schema.decodeUnknownOption(
 );
 
 /**
- * A full viewer on one tab's stream socket. Each message fills its tag's slot,
+ * A viewer on one tab's stream socket, full unless it says otherwise. Each message fills its tag's slot,
  * and the viewer's theme and size are sent again on every redial.
  */
 const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
@@ -82,12 +83,14 @@ const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
 	readonly #tabId: string;
+	readonly #viewer: BrowserViewerKind;
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
 	#socket: WebSocket | null = null;
 	#closed = false;
 
-	constructor(tabId: string) {
+	constructor(tabId: string, viewer: BrowserViewerKind = "full") {
 		this.#tabId = tabId;
+		this.#viewer = viewer;
 		this.#dial();
 	}
 
@@ -96,7 +99,7 @@ export class BrowserViewer {
 		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
 		url.search = new URLSearchParams({
 			tabId: this.#tabId,
-			viewer: "full",
+			viewer: this.#viewer,
 		}).toString();
 		const socket = new WebSocket(url);
 		socket.onopen = () => {

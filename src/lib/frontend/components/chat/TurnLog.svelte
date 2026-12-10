@@ -19,7 +19,7 @@
 	// A Turn keeps its reader's choice through collapse and phase changes.
 	let choice = $state<"ticker" | "all" | null>(null);
 	const rowMode = $derived(phase === "settled" ? "all" : choice ?? "ticker");
-	const steps = $derived(entries.filter((entry) => entry.kind === "step" && entry.part.type !== "system"));
+	const steps = $derived(entries.filter((entry) => entry.kind === "visit" || (entry.kind === "step" && entry.part.type !== "system")));
 	const earlierCount = $derived(Math.max(0, steps.length - 3));
 	const earlierIndex = $derived(steps[earlierCount]?.index ?? 0);
 	let logEl: HTMLDivElement | undefined = $state();

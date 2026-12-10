@@ -2,7 +2,11 @@
 // reply segments. The transcript renders one activity panel for the whole turn.
 
 import { Schema } from "effect";
-import { ToolRefs } from "../../contracts/browser.js";
+import {
+	type BrowserTabId,
+	type PageVisitId,
+	ToolRefs,
+} from "../../contracts/browser.js";
 import type { SessionResume } from "../../contracts/limit-recovery.js";
 import { PAGE_DESKTOP_COLUMN_PX } from "../../contracts/page-constants.js";
 import { skillNameFromTool } from "../../skill-recognition.js";
@@ -56,7 +60,18 @@ export type Segment = OpenSegment | ClosedSegment;
 
 export type TurnLogEntry =
 	| { kind: "step"; uuid: string; index: number; part: ActivityPart }
-	| { kind: "resumed"; uuid: string; index: number; resume: SessionResume };
+	| { kind: "resumed"; uuid: string; index: number; resume: SessionResume }
+	| BrowserVisitEntry;
+
+/** One Page Visit's Browser Tool calls, shown as one row where the first one ran. */
+export interface BrowserVisitEntry {
+	kind: "visit";
+	uuid: string;
+	index: number;
+	tabId: BrowserTabId;
+	visitId: PageVisitId;
+	steps: { index: number; tool: ToolMessage }[];
+}
 
 export interface Turn {
 	id: string;
@@ -141,9 +156,30 @@ export function turnLog(
 			resumedParts.add(uuid);
 		}
 	};
+	const visits = new Map<PageVisitId, BrowserVisitEntry>();
 	for (const [index, part] of activity.entries()) {
 		addResumes(part.uuid, index);
-		entries.push({ kind: "step", uuid: part.uuid, index, part });
+		// The visit comes from the completed event's refs, never its result text.
+		const refs = part.type === "tool" ? toolRefs(part) : undefined;
+		if (part.type !== "tool" || refs?._tag !== "browserTab") {
+			entries.push({ kind: "step", uuid: part.uuid, index, part });
+			continue;
+		}
+		const visit = visits.get(refs.visitId);
+		if (visit) {
+			visit.steps.push({ index, tool: part });
+			continue;
+		}
+		const entry: BrowserVisitEntry = {
+			kind: "visit",
+			uuid: part.uuid,
+			index,
+			tabId: refs.tabId,
+			visitId: refs.visitId,
+			steps: [{ index, tool: part }],
+		};
+		visits.set(refs.visitId, entry);
+		entries.push(entry);
 	}
 	// A wake may produce only a reply, with no new activity step to carry its
 	// divider. It still belongs to this turn's log, before that trailing reply.
