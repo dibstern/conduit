@@ -68,6 +68,15 @@ Scenario: Choosing a viewport preset sends it to the tab
   And I choose the Tablet viewport
   Then the view has sent one viewport change to the tablet preset
 
+Scenario: The tab's controls stay inside the pane at its default and narrowest widths
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  Then the tab's controls fit inside the pane
+  When I narrow the Browser pane as far as it goes
+  Then the tab's controls fit inside the pane
+  And the right-pane region visually matches browser-view-narrowest at 98 percent
+
 Scenario: V5 Codex drives the checkout in neutral ink
   Given the configured Harness choices are Claude, OpenCode, Codex
   And a session is bound to the Codex instance codex-work

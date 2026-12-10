@@ -85,10 +85,10 @@
 
 {#if tab && driver}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
-		<div class="flex h-10 shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5">
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md" iconOnly icon="arrow-left" iconSize={15} ariaLabel="Back" title="Back" disabled={!slots.navigation?.canGoBack} />
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md" iconOnly icon="arrow-right" iconSize={15} ariaLabel="Forward" title="Forward" disabled={!slots.navigation?.canGoForward} />
-			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md" iconOnly icon="rotate-cw" iconSize={15} ariaLabel="Reload" title="Reload" />
+		<div class="@container flex h-10 shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5">
+			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="arrow-left" iconSize={15} ariaLabel="Back" title="Back" disabled={!slots.navigation?.canGoBack} />
+			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="arrow-right" iconSize={15} ariaLabel="Forward" title="Forward" disabled={!slots.navigation?.canGoForward} />
+			<Button variant="toolbar" size="content" class="size-7 shrink-0 rounded-md @max-[380px]:hidden" iconOnly icon="rotate-cw" iconSize={15} ariaLabel="Reload" title="Reload" />
 			<div data-testid="browser-address" title={address.url} class="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg bg-chip px-2.5 font-mono text-[11.5px] text-text-dimmer">
 				<Icon name="globe" size={13} />
 				<span class="truncate"><span class="text-text">{address.host}</span>{address.rest}</span>
@@ -96,10 +96,10 @@
 			<Button variant="toolbar" size="content" tone="inherit" hoverFill="none" data-testid="browser-driver-toggle" data-driver={driver.driver} class="mx-[3px] h-[26px] shrink-0 gap-[5px] whitespace-nowrap rounded-lg pr-[9px] pl-[7px] text-xs font-medium text-text-secondary inset-ring {agentDrives ? 'bg-(--agent)/10 inset-ring-(--agent)/40' : 'bg-accent/10 inset-ring-accent/45'}" onclick={switchDriver}>
 				{#if agentDrives}
 					<span class="flex text-(--agent)"><Icon name={agent?.logo ?? "bot"} size={12} /></span>
-					{agent?.label ?? "The agent"} {isProcessing() ? "is driving" : "has control"} <span class="text-text-dimmer">·</span> <b class="font-semibold text-accent">Take control</b>
+					<span class="flex gap-[5px] @max-[520px]:sr-only">{agent?.label ?? "The agent"} {isProcessing() ? "is driving" : "has control"} <span class="text-text-dimmer">·</span></span> <b class="font-semibold text-accent">Take control</b>
 				{:else}
 					<span class="flex text-accent"><Icon name="hand" size={12} /></span>
-					You're driving <span class="text-text-dimmer">·</span> <b class="font-semibold text-[color-mix(in_srgb,var(--agent)_80%,var(--color-text))]">Hand back to {agent?.label ?? "the agent"}</b>
+					<span class="flex gap-[5px] @max-[520px]:sr-only">You're driving <span class="text-text-dimmer">·</span></span> <b class="font-semibold text-[color-mix(in_srgb,var(--agent)_80%,var(--color-text))]">Hand back to {agent?.label ?? "the agent"}</b>
 				{/if}
 			</Button>
 			<Menu ariaLabel="Viewport" align="end">

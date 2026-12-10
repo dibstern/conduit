@@ -142,6 +142,40 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "narrow the Browser pane",
+		match: /^I narrow the Browser pane as far as it goes$/,
+		run: async ({ world }) => {
+			const handle = world.page.getByRole("separator", {
+				name: "Resize Browser pane",
+			});
+			await handle.press("Home");
+			await handle.blur();
+		},
+	},
+	{
+		name: "assert the tab's controls fit the pane",
+		match: /^the tab's controls fit inside the pane$/,
+		run: async ({ world }) => {
+			const pane = await world.page
+				.getByTestId("browser-surface")
+				.boundingBox();
+			for (const control of [
+				toggle(world.page),
+				world.page.getByTestId("browser-viewport"),
+				world.page.getByTestId("browser-more"),
+			]) {
+				const box = await control.boundingBox();
+				expect(
+					box &&
+						pane &&
+						box.x >= pane.x &&
+						box.x + box.width <= pane.x + pane.width,
+					`${await control.textContent()} sits inside the pane`,
+				).toBe(true);
+			}
+		},
+	},
+	{
 		name: "assert the Driver toggle",
 		match: /^the Driver toggle reads (.+)$/,
 		run: async ({ world, match }) => {
