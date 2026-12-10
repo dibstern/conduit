@@ -76,12 +76,29 @@ export function goBackInBrowserTab(tabId: BrowserTabId): void {
 	);
 }
 
+/** Open an address in the tab, or move through its history. */
+export function navigateBrowserTab(
+	tabId: BrowserTabId,
+	to: { readonly url: string } | "back" | "forward" | "reload",
+): void {
+	void rpc("NavigateBrowserTab", {
+		tabId,
+		navigation: typeof to === "string" ? { _tag: to } : { _tag: "url", ...to },
+	}).catch(toastFailure("Could not open the address"));
+}
+
 type StreamSlots = {
 	[T in BrowserStreamDown["_tag"]]?: Extract<BrowserStreamDown, { _tag: T }>;
 };
 type ViewerReport = Extract<
 	BrowserStreamUp,
 	{ _tag: "viewerTheme" | "viewerSize" }
+>;
+
+/** An up message's fields, the tag left to the viewer. */
+type PageInput<T extends BrowserStreamUp["_tag"]> = Omit<
+	Extract<BrowserStreamUp, { _tag: T }>,
+	"_tag"
 >;
 
 const decodeDown = Schema.decodeUnknownOption(
@@ -106,6 +123,11 @@ export class BrowserViewer {
 	#socket: WebSocket | null = null;
 	#redial: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
+	/** Copies waiting for the page's `copied` reply. */
+	#copies: {
+		resolve: (text: string) => void;
+		reject: (error: Error) => void;
+	}[] = [];
 
 	constructor(tabId: string, viewer: BrowserViewerKind = "full") {
 		this.#tabId = tabId;
@@ -115,6 +137,10 @@ export class BrowserViewer {
 
 	#dial(): void {
 		this.#redial = undefined;
+		// A copy sent on the last socket, or while none was open, has no reply coming.
+		for (const copy of this.#copies)
+			copy.reject(new Error("The page disconnected before it copied"));
+		this.#copies = [];
 		const url = new URL(BROWSER_STREAM_PATH, location.href);
 		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
 		url.search = new URLSearchParams({
@@ -128,10 +154,15 @@ export class BrowserViewer {
 		};
 		socket.onmessage = ({ data }) => {
 			const message = decodeDown(data);
-			// Each tag's slot holds that tag's message; the decode keeps them paired.
-			if (Option.isSome(message))
+			if (Option.isNone(message)) return;
+			if (message.value._tag !== "copied")
+				// Each tag's slot holds that tag's message; the decode keeps them paired.
 				(this.slots as Record<string, BrowserStreamDown>)[message.value._tag] =
 					message.value;
+			// The page's selection now answers every copy still waiting.
+			else
+				for (const copy of this.#copies.splice(0))
+					copy.resolve(message.value.text);
 		};
 		socket.onclose = () => {
 			if (this.#closed) return;
@@ -148,6 +179,7 @@ export class BrowserViewer {
 		this.#dial();
 	}
 
+	/** Input is dropped while the socket is down. */
 	#send(message: BrowserStreamUp): void {
 		if (this.#socket?.readyState === WebSocket.OPEN)
 			this.#socket.send(JSON.stringify(message));
@@ -159,23 +191,54 @@ export class BrowserViewer {
 		this.#send(message);
 	}
 
-	/** Click the page at a point, as a tap does. Input is dropped while the socket is down. */
-	tap(x: number, y: number): void {
-		const at = { _tag: "pointer", x, y, modifiers: NO_MODIFIERS } as const;
-		this.#send({ ...at, kind: "move", button: "none", clickCount: 0 });
-		this.#send({ ...at, kind: "down", button: "left", clickCount: 1 });
-		this.#send({ ...at, kind: "up", button: "left", clickCount: 1 });
+	/** Move, press or release the mouse at a page point. */
+	pointer(input: PageInput<"pointer">): void {
+		this.#send({ _tag: "pointer", ...input });
 	}
 
-	/** Scroll the page under a point by page pixels, as a pan does. */
-	scroll(x: number, y: number, deltaX: number, deltaY: number): void {
-		this.#send({
-			_tag: "wheel",
-			x,
-			y,
-			deltaX,
-			deltaY,
-			modifiers: NO_MODIFIERS,
+	/** Click the page at a point, as a tap does. */
+	tap(x: number, y: number): void {
+		const at = { x, y, modifiers: NO_MODIFIERS };
+		this.pointer({ ...at, kind: "move", button: "none", clickCount: 0 });
+		this.pointer({ ...at, kind: "down", button: "left", clickCount: 1 });
+		this.pointer({ ...at, kind: "up", button: "left", clickCount: 1 });
+	}
+
+	/** Scroll the page under a point by page pixels, as a pan or a wheel does. */
+	scroll(
+		x: number,
+		y: number,
+		deltaX: number,
+		deltaY: number,
+		modifiers = NO_MODIFIERS,
+	): void {
+		this.#send({ _tag: "wheel", x, y, deltaX, deltaY, modifiers });
+	}
+
+	/** Press or release a key the page takes as a key rather than as text. */
+	key(input: PageInput<"key">): void {
+		this.#send({ _tag: "key", ...input });
+	}
+
+	/** Type text into the page's focused field. */
+	type(text: string): void {
+		this.#send({ _tag: "text", text });
+	}
+
+	/** An IME composition's progress; its end commits the text. */
+	compose(input: PageInput<"composition">): void {
+		this.#send({ _tag: "composition", ...input });
+	}
+
+	paste(text: string): void {
+		this.#send({ _tag: "paste", text });
+	}
+
+	/** The page's selected text, from the reply to a copy. */
+	copy(): Promise<string> {
+		return new Promise((resolve, reject) => {
+			this.#copies.push({ resolve, reject });
+			this.#send({ _tag: "copy" });
 		});
 	}
 
