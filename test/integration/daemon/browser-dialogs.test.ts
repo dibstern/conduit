@@ -8,7 +8,10 @@
 // - a stale dialog id from the user answers the dialog now showing;
 // - browser_dialog runs in plan mode without asking, or resize or appearance ask;
 // - after the user picks follow and the agent sets dark, the page is not dark;
-// - a size or appearance set while a dialog holds the page never returns, or is lost;
+// - a size or appearance set while a dialog holds the page never returns, is lost, or
+//   lands out of order, so a resize then Fill leaves the resize;
+// - the user's click that opens a dialog holds up their answer to it;
+// - the user's navigation while a dialog is open wedges the page, or the dialog lingers;
 // - Fill does not give back the size the tab opened at;
 // - resize or appearance work while the user drives.
 // Writes test-results/page-tools/browser-dialogs/report.json.
@@ -189,12 +192,13 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		expect(userWhileAgent._tag).toBe("BrowserTabAgentDrives");
 		expect((await entryWhere(() => true)).dialog).toEqual(leave);
 
-		// The dialog holds the page, yet the user's follow and the agent's size return at once.
+		// The dialog holds the page, yet the user's follow and the agent's sizes return at once.
 		const opened = page.viewportSize();
 		await user.rpcCall((rpc) =>
 			rpc.SetBrowserTabAppearance({ tabId, appearance: "follow" }),
 		);
 		const sized = await call("browser_resize", { width: 500, height: 700 });
+		const filledWhileAsked = await call("browser_resize", { viewport: "fill" });
 
 		// Two answers at once: one leaves the page, the other was too late, as is the user's.
 		const answers = await Promise.all([
@@ -226,14 +230,28 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		]);
 		expect(asked).toEqual(["browser_dialog", "browser_dialog"]);
 
-		// After the user's follow, the agent's dark wins. The size held; Fill gives the first back.
+		// After the user's follow, the agent's dark wins, and Fill after the size. A size
+		// holds until Fill, which gives back the size the tab opened at.
 		const dark = await call("browser_set_appearance", { appearance: "dark" });
-		const darkPage = await page.evaluate(
-			() =>
-				`${matchMedia("(prefers-color-scheme: dark)").matches} ${innerWidth}x${innerHeight}`,
-		);
+		const pageLooks = () =>
+			page.evaluate(
+				() =>
+					`${matchMedia("(prefers-color-scheme: dark)").matches} ${innerWidth}x${innerHeight}`,
+			);
+		const afterAnswer = await pageLooks();
+		const resized = await call("browser_resize", { width: 500, height: 700 });
+		const darkPage = await pageLooks();
 		const filled = await call("browser_resize", { viewport: "fill" });
-		report["settings"] = { opened, dark, sized, darkPage, filled };
+		report["settings"] = {
+			opened,
+			sized,
+			filledWhileAsked,
+			dark,
+			afterAnswer,
+			resized,
+			darkPage,
+			filled,
+		};
 		expect(dark).toEqual({
 			tabId,
 			visitId: leaving.visitId,
@@ -244,14 +262,34 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 			width: 500,
 			height: 700,
 		});
+		expect(filledWhileAsked["viewport"]).toEqual({ _tag: "fill" });
+		expect(afterAnswer).toBe(`true ${opened?.width}x${opened?.height}`);
+		expect(resized["viewport"]).toEqual(sized["viewport"]);
 		expect(darkPage).toBe("true 500x700");
 		expect(filled["viewport"]).toEqual({ _tag: "fill" });
 		expect(page.viewportSize()).toEqual(opened);
 		expect(asked).toEqual(["browser_dialog", "browser_dialog"]);
 
-		// The user drives: the agent's dialog answer, resize and appearance are refused.
+		// The user drives and clicks a button that asks; the agent's dialog answer, resize
+		// and appearance are refused.
 		await drive("user");
-		const confirmed = page.evaluate('confirm("Sure?")');
+		await page.setContent(
+			`<button style="width: 200px; height: 100px" onclick="document.title = confirm('Sure?')">Save</button>`,
+		);
+		const button = await page.evaluate(() => {
+			const rect = document.querySelector("button")?.getBoundingClientRect();
+			return { x: (rect?.x ?? 0) + 100, y: (rect?.y ?? 0) + 50 };
+		});
+		const modifiers = { alt: false, ctrl: false, meta: false, shift: false };
+		for (const kind of ["down", "up"] as const)
+			send({
+				_tag: "pointer",
+				kind,
+				...button,
+				button: "left",
+				clickCount: 1,
+				modifiers,
+			});
 		const { dialog: confirm } = await entryWhere(
 			(entry) => entry.dialog !== undefined,
 		);
@@ -278,16 +316,34 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 			},
 		});
 
-		// The user's stale id answers nothing; the right one answers the confirm, once.
+		// After the click on the same socket, the user's stale id answers nothing and the
+		// right one answers the confirm, once.
 		send({ _tag: "dialogAnswer", dialogId: leave.dialogId, accept: false });
 		send({ _tag: "dialogAnswer", dialogId: confirm.dialogId, accept: true });
-		expect(await confirmed).toBe(true);
+		await page.waitForFunction(() => document.title === "true");
 		await drive("agent");
 		const late = await call("browser_dialog", { accept: false });
 		report["agentLateAnswer"] = late;
 		expect(late).toEqual({
 			error: "This dialog was already answered, or none is open.",
 		});
+
+		// The user leaves a page whose dialog is open: leaving dismisses it.
+		await drive("user");
+		await page.evaluate('setTimeout(() => confirm("Stay?"))');
+		await entryWhere((entry) => entry.dialog?.message === "Stay?");
+		await user.rpcCall((rpc) =>
+			rpc.NavigateBrowserTab({
+				tabId,
+				navigation: { _tag: "url", url: "about:blank" },
+			}),
+		);
+		const left = await entryWhere(
+			(entry) => entry.dialog === undefined && !entry.loading,
+		);
+		const leftPage = await page.evaluate(() => document.body.textContent);
+		report["leftWithDialogOpen"] = { url: left.url, leftPage };
+		expect(leftPage).toBe("");
 		viewer.close();
 	} finally {
 		await project.stop();

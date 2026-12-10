@@ -123,6 +123,8 @@ interface Tab {
 	entry: BrowserTabEntry;
 	readonly page: Page;
 	readonly cdp: Promise<CDPSession>;
+	// Changes to the page land one at a time, in the order they were asked for.
+	readonly changes: Semaphore.Semaphore;
 	readonly home: SessionContext;
 	lastUsed: number;
 	readonly viewers: Set<ViewerSlots>;
@@ -440,6 +442,7 @@ const addTab = (
 			entry: opened,
 			page,
 			cdp: page.context().newCDPSession(page),
+			changes: yield* Semaphore.make(1),
 			home,
 			lastUsed: yield* Clock.currentTimeMillis,
 			viewers: new Set(),
@@ -469,9 +472,12 @@ const addTab = (
 		});
 		page.on("load", () => r.run(refresh(r, tabId, page)));
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
-		// A new top-level navigation leaves any dialog behind.
+		// Leaving a sign-in page leaves its sign-in behind.
 		page.on("request", (request) => {
-			if (tab.dialog !== undefined && mainFrameNavigation(page, request))
+			if (
+				tab.dialog?.shown.kind === "httpAuth" &&
+				mainFrameNavigation(page, request)
+			)
 				r.run(showDialog(r, tab, undefined));
 		});
 		page.on("response", (response) => r.run(signInAsked(r, tab, response)));
@@ -804,16 +810,16 @@ const adaptAll = (r: Registry) =>
 		),
 	);
 
-// A dialog holds the page, and a size or colour scheme change waits behind it.
-// Its caller waits until it lands or a dialog shows; it lands once the dialog is
-// answered, which the caller may be the one to do.
-const onPage = (r: Registry, tab: Tab, change: () => Promise<void>) =>
+// A dialog holds the page, and input, size and colour scheme changes wait behind it.
+// The caller waits until its change lands or a dialog shows; it lands once the
+// dialog is answered, which the caller may be the one to do.
+const onPage = (r: Registry, tab: Tab, change: Effect.Effect<void>) =>
 	Effect.gen(function* () {
 		const landed = yield* Deferred.make<void>();
 		r.run(
-			Effect.ignore(Effect.tryPromise(change)).pipe(
-				Effect.ensuring(Deferred.done(landed, Exit.void)),
-			),
+			tab.changes
+				.withPermits(1)(change)
+				.pipe(Effect.ensuring(Deferred.done(landed, Exit.void))),
 		);
 		yield* Effect.raceFirst(
 			Deferred.await(landed),
@@ -825,10 +831,16 @@ const onPage = (r: Registry, tab: Tab, change: () => Promise<void>) =>
 	});
 
 const applyAppearance = (r: Registry, tab: Tab) =>
-	onPage(r, tab, () =>
-		tab.page.emulateMedia({
-			colorScheme: colorSchemeFor(tab.entry.appearance, tab.theme),
-		}),
+	onPage(
+		r,
+		tab,
+		Effect.ignore(
+			Effect.tryPromise(() =>
+				tab.page.emulateMedia({
+					colorScheme: colorSchemeFor(tab.entry.appearance, tab.theme),
+				}),
+			),
+		),
 	);
 
 const applyViewport = (r: Registry, tab: Tab) =>
@@ -836,7 +848,13 @@ const applyViewport = (r: Registry, tab: Tab) =>
 		const size = viewportSize(tab.entry.viewport, tab.fill);
 		return size === undefined
 			? Effect.void
-			: onPage(r, tab, () => tab.page.setViewportSize(size));
+			: onPage(
+					r,
+					tab,
+					Effect.ignore(
+						Effect.tryPromise(() => tab.page.setViewportSize(size)),
+					),
+				);
 	});
 
 /** Why `by`, who does not drive the tab, was refused; `outcome` says what the agent's call did not do. */
@@ -881,15 +899,18 @@ const receive = (
 	viewer: ViewerSlots,
 	message: BrowserTabInput,
 ): Effect.Effect<void> => {
-	const apply = (input: PageInput) =>
+	const input = (event: PageInput) =>
 		whenUserDrives(
 			tab,
 			Effect.ignore(
-				withCdp(tab, (cdp) => applyInput(tab.page, cdp, tab.held, input)),
+				withCdp(tab, (cdp) => applyInput(tab.page, cdp, tab.held, event)),
 			),
 		);
+	// A click that opens a dialog must not hold up your answer to it.
+	const apply = (event: PageInput) => onPage(r, tab, input(event));
 	return Match.valueTags(message, {
-		pointer: (input) => Effect.andThen(apply(input), focusAfter(r, tab, input)),
+		pointer: (event) =>
+			onPage(r, tab, Effect.andThen(input(event), focusAfter(r, tab, event))),
 		wheel: apply,
 		key: apply,
 		text: apply,
@@ -1043,6 +1064,9 @@ const navigate = (
 	Effect.gen(function* () {
 		const tab = yield* userTab(r, tabId);
 		yield* markUsed(r, tabId);
+		// Chromium cannot leave a page whose dialog is open, so leaving dismisses it.
+		if (tab.dialog !== undefined)
+			yield* Effect.ignore(answerDialog(r, tabId, { accept: false }, "user"));
 		yield* update(r, tabId, { loading: true });
 		// A failed navigation reports itself, and the page may still show the
 		// URL it failed to leave.
