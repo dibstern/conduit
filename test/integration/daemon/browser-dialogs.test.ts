@@ -8,6 +8,7 @@
 // - a stale dialog id from the user answers the dialog now showing;
 // - browser_dialog runs in plan mode without asking, or resize or appearance ask;
 // - after the user picks follow and the agent sets dark, the page is not dark;
+// - a size or appearance set while a dialog holds the page never returns, or is lost;
 // - Fill does not give back the size the tab opened at;
 // - resize or appearance work while the user drives.
 // Writes test-results/page-tools/browser-dialogs/report.json.
@@ -163,6 +164,7 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 			viewer.send(JSON.stringify(message));
 
 		// A page that asks before it is left, with the sticky activation the browser wants.
+		await entryWhere((entry) => !entry.loading);
 		await page.setContent(
 			`<p>Unsaved</p><script>addEventListener("beforeunload", (event) => event.preventDefault())</script>`,
 		);
@@ -186,6 +188,13 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		report["userWhileAgentDrives"] = userWhileAgent.message;
 		expect(userWhileAgent._tag).toBe("BrowserTabAgentDrives");
 		expect((await entryWhere(() => true)).dialog).toEqual(leave);
+
+		// The dialog holds the page, yet the user's follow and the agent's size return at once.
+		const opened = page.viewportSize();
+		await user.rpcCall((rpc) =>
+			rpc.SetBrowserTabAppearance({ tabId, appearance: "follow" }),
+		);
+		const sized = await call("browser_resize", { width: 500, height: 700 });
 
 		// Two answers at once: one leaves the page, the other was too late, as is the user's.
 		const answers = await Promise.all([
@@ -217,13 +226,8 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		]);
 		expect(asked).toEqual(["browser_dialog", "browser_dialog"]);
 
-		// The user picks follow, the agent dark: dark. A size holds until Fill gives the first back.
-		const opened = page.viewportSize();
-		await user.rpcCall((rpc) =>
-			rpc.SetBrowserTabAppearance({ tabId, appearance: "follow" }),
-		);
+		// After the user's follow, the agent's dark wins. The size held; Fill gives the first back.
 		const dark = await call("browser_set_appearance", { appearance: "dark" });
-		const sized = await call("browser_resize", { width: 500, height: 700 });
 		const darkPage = await page.evaluate(
 			() =>
 				`${matchMedia("(prefers-color-scheme: dark)").matches} ${innerWidth}x${innerHeight}`,

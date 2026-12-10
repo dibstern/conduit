@@ -16,6 +16,7 @@ import {
 	Schema,
 	Scope,
 	Semaphore,
+	Stream,
 	SubscriptionRef,
 } from "effect";
 import type {
@@ -803,22 +804,40 @@ const adaptAll = (r: Registry) =>
 		),
 	);
 
-const applyAppearance = (tab: Tab) =>
-	Effect.ignore(
-		Effect.tryPromise(() =>
-			tab.page.emulateMedia({
-				colorScheme: colorSchemeFor(tab.entry.appearance, tab.theme),
-			}),
-		),
+// A dialog holds the page, and a size or colour scheme change waits behind it.
+// Its caller waits until it lands or a dialog shows; it lands once the dialog is
+// answered, which the caller may be the one to do.
+const onPage = (r: Registry, tab: Tab, change: () => Promise<void>) =>
+	Effect.gen(function* () {
+		const landed = yield* Deferred.make<void>();
+		r.run(
+			Effect.ignore(Effect.tryPromise(change)).pipe(
+				Effect.ensuring(Deferred.done(landed, Exit.void)),
+			),
+		);
+		yield* Effect.raceFirst(
+			Deferred.await(landed),
+			SubscriptionRef.changes(r.list).pipe(
+				Stream.takeUntil(() => tab.dialog !== undefined),
+				Stream.runDrain,
+			),
+		);
+	});
+
+const applyAppearance = (r: Registry, tab: Tab) =>
+	onPage(r, tab, () =>
+		tab.page.emulateMedia({
+			colorScheme: colorSchemeFor(tab.entry.appearance, tab.theme),
+		}),
 	);
 
-const applyViewport = (tab: Tab) =>
-	Effect.fromNullishOr(viewportSize(tab.entry.viewport, tab.fill)).pipe(
-		Effect.flatMap((size) =>
-			Effect.tryPromise(() => tab.page.setViewportSize(size)),
-		),
-		Effect.ignore,
-	);
+const applyViewport = (r: Registry, tab: Tab) =>
+	Effect.suspend(() => {
+		const size = viewportSize(tab.entry.viewport, tab.fill);
+		return size === undefined
+			? Effect.void
+			: onPage(r, tab, () => tab.page.setViewportSize(size));
+	});
 
 /** Why `by`, who does not drive the tab, was refused; `outcome` says what the agent's call did not do. */
 const notDriving = (tab: Tab, by: BrowserDriver, outcome: string) =>
@@ -844,11 +863,15 @@ const focusAfter = (
 	input: Extract<BrowserStreamUp, { _tag: "pointer" }>,
 ) => (input.kind === "up" ? reportFocus(r, tab.entry.tabId) : Effect.void);
 
-const fillTo = (tab: Tab, size: { width: number; height: number }) =>
+const fillTo = (
+	r: Registry,
+	tab: Tab,
+	size: { width: number; height: number },
+) =>
 	Effect.suspend(() => {
 		tab.fill = size;
 		return tab.entry.viewport._tag === "fill"
-			? applyViewport(tab)
+			? applyViewport(r, tab)
 			: Effect.void;
 	});
 
@@ -879,10 +902,10 @@ const receive = (
 		viewerTheme: ({ theme }) =>
 			Effect.suspend(() => {
 				tab.theme = theme;
-				return applyAppearance(tab);
+				return applyAppearance(r, tab);
 			}),
 		viewerSize: ({ width, height }) =>
-			viewer.kind === "full" ? fillTo(tab, { width, height }) : Effect.void,
+			viewer.kind === "full" ? fillTo(r, tab, { width, height }) : Effect.void,
 	});
 };
 
@@ -1045,7 +1068,7 @@ const setViewport = (
 		);
 		yield* markUsed(r, tabId);
 		yield* update(r, tabId, { viewport });
-		yield* applyViewport(tab);
+		yield* applyViewport(r, tab);
 	});
 
 const setAppearance = (
@@ -1066,7 +1089,7 @@ const setAppearance = (
 				}),
 		);
 		yield* update(r, tabId, { appearance });
-		yield* applyAppearance(tab);
+		yield* applyAppearance(r, tab);
 	});
 
 // Finding the dialog and clearing it are one synchronous step, so of two
