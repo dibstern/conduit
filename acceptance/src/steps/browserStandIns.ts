@@ -4,9 +4,20 @@ import type { StepHandler } from "../runtime.js";
 import { CHECKOUT, sentInput } from "./browserView.js";
 import { requireRpcControl } from "./shared.js";
 
-// The checkout's Shipping select, in the phone frame's page pixels.
-const SHIPPING = { x: 16, y: 400, width: 361, height: 40 };
+// The checkout's selects, in the phone frame's page pixels: Gift note sits at the page's foot.
+const FIELDS: Record<
+	string,
+	{ x: number; y: number; width: number; height: number }
+> = {
+	Shipping: { x: 16, y: 400, width: 361, height: 40 },
+	"Gift note": { x: 16, y: 680, width: 361, height: 40 },
+};
 const PHONE_FRAME_WIDTH = 393;
+const fieldNamed = (name = "") => {
+	const field = FIELDS[name];
+	if (!field) throw new Error(`No select field ${name}`);
+	return field;
+};
 const DIALOG_ID = "dialog-1";
 
 const menu = (page: Page) => page.getByTestId("browser-select-menu");
@@ -22,15 +33,15 @@ async function received(page: Page, tag: "selectChoice" | "dialogAnswer") {
 
 export const browserStandInsHandlers: StepHandler[] = [
 	{
-		name: "open the Shipping select menu on the tab's stream",
-		match: /^the tab's stream opens the Shipping select menu$/,
-		run: async ({ world }) => {
+		name: "open a select menu on the tab's stream",
+		match: /^the tab's stream opens the (Shipping|Gift note) select menu$/,
+		run: async ({ world, match }) => {
 			requireRpcControl(world.page).sendBrowserStream(CHECKOUT, {
 				_tag: "selectMenu",
 				menu: {
 					selectId: "select-shipping",
 					multiple: false,
-					anchor: SHIPPING,
+					anchor: fieldNamed(match[1]),
 					options: [
 						{
 							value: "standard",
@@ -87,19 +98,26 @@ export const browserStandInsHandlers: StepHandler[] = [
 	{
 		name: "assert the select menu sits under its field",
 		match:
-			/^the select menu sits 6 pixels under the Shipping field, as wide as it$/,
-		run: async ({ world }) => {
+			/^the select menu sits 6 pixels (under|over) the (Shipping|Gift note) field, as wide as it$/,
+		run: async ({ world, match }) => {
+			const field = fieldNamed(match[2]);
 			const frame = await world.page.getByTestId("browser-frame").boundingBox();
 			const box = await menu(world.page).boundingBox();
 			if (!frame || !box)
 				throw new Error("The page or its select menu is not showing");
 			const scale = frame.width / PHONE_FRAME_WIDTH;
-			expect(box.x).toBeCloseTo(frame.x + SHIPPING.x * scale, 0);
-			expect(box.y).toBeCloseTo(
-				frame.y + (SHIPPING.y + SHIPPING.height) * scale + 6,
-				0,
-			);
-			expect(box.width).toBeCloseTo(SHIPPING.width * scale, 0);
+			expect(box.x).toBeCloseTo(frame.x + field.x * scale, 0);
+			if (match[1] === "under")
+				expect(box.y).toBeCloseTo(
+					frame.y + (field.y + field.height) * scale + 6,
+					0,
+				);
+			else
+				expect(box.y + box.height).toBeCloseTo(
+					frame.y + field.y * scale - 6,
+					0,
+				);
+			expect(box.width).toBeCloseTo(field.width * scale, 0);
 		},
 	},
 	{

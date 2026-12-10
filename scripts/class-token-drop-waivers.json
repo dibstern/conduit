@@ -1,4 +1,5 @@
 {
+	"src/lib/frontend/components/browser/BrowserSelectMenu.svelte :: max-h-[min(360px,60vh)]": "conduit-test-6zn97.22 caps the select menu at 360px or the room on its side of the field, whichever is less, through an inline max-height, so the menu never runs past the page frame.",
 	"src/lib/frontend/components/ui/ActivityTimeline.svelte :: size-[8px]": {
 		"renamedTo": "size-[12px]",
 		"reason": "conduit-test-lchsn restores a legible question button while leaving its own band exposed. Transparent 24px targets resolve overlapping taps to the nearest marker."

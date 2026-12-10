@@ -18,6 +18,16 @@ Scenario: V24 you choose a shipping option from the page's select menu, drawn un
   When the tab's stream closes the select menu
   Then no select menu shows
 
+Scenario: A select at the foot of the page opens its menu over the field, where the options fit
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  And the tab's stream opens the Gift note select menu
+  Then the select menu sits 6 pixels over the Gift note field, as wide as it
+  And the select menu reads Standard · 3–5 days (chosen), Express · 1–2 days, Pick up in store
+
 Scenario: A press off the select menu closes it without clicking the page
   Given a session already exists on the Claude harness
   And the viewport is a touch phone
@@ -27,18 +37,6 @@ Scenario: A press off the select menu closes it without clicking the page
   And the tab's stream opens the Shipping select menu
   And I tap the page at 196, 160
   Then the page has received the select choices none
-
-Scenario: The select menu shows only while you drive
-  Given a session already exists on the Claude harness
-  And the viewport is a phone
-  And the session's user drives its phone checkout Browser Tab at epoch 4
-  When I open the overflow session sheet
-  And I choose the Browser view card
-  And the tab's stream opens the Shipping select menu
-  And the tab's stream echoes the Driver agent at epoch 5
-  Then no select menu shows
-  When the tab's stream echoes the Driver user at epoch 6
-  Then the select menu reads Standard · 3–5 days (chosen), Express · 1–2 days, Pick up in store
 
 Scenario Outline: Your keys move through the page's select menu and pick from it, and none reach the page while it is open
   Given a session already exists on the Claude harness

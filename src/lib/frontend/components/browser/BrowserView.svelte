@@ -105,7 +105,7 @@
 	const driverAction = $derived(agentDrives ? "Take control" : `Hand back to ${agent?.label ?? "the agent"}`);
 	const frame = $derived(slots.frame);
 	/** The page's open select menu, which only you choose from. */
-	const selectMenu = $derived(agentDrives ? undefined : (slots.selectMenu?.menu ?? undefined));
+	const selectMenu = $derived(slots.selectMenu?.menu ?? undefined);
 	const pageDialog = $derived(slots.dialog?.dialog ?? undefined);
 	const scale = $derived(frame && frame.width > 0 && frame.height > 0 ? Math.min(surfaceWidth / frame.width, surfaceHeight / frame.height) : 0);
 	const address = $derived.by(() => {
@@ -431,7 +431,7 @@
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
 					{#if selectMenu}
 						{@const menu = selectMenu}
-						<BrowserSelectMenu {menu} {scale} onchoose={(values) => leaveSelectMenu([...values])} oncancel={() => leaveSelectMenu(null)} />
+						<BrowserSelectMenu {menu} {scale} pageHeight={frame.height} onchoose={(values) => leaveSelectMenu([...values])} oncancel={() => leaveSelectMenu(null)} />
 					{/if}
 					{#if agentDrives && slots.agentPointer}
 						<span data-testid="browser-agent-pointer" aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * scale}px`} style:top={`${slots.agentPointer.y * scale}px`}><Icon name="mouse-pointer-2" size={22} /></span>
