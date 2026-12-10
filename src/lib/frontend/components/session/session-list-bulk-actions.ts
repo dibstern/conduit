@@ -13,9 +13,11 @@ type BulkSelection = {
 	oncomplete: () => void;
 };
 
+type SessionWrite = { sessionId: string; originId: string };
+
 const writeBulkChange = (
 	kind: "settle" | "pin" | "unread",
-	session: { sessionId: string; originId: string },
+	session: SessionWrite,
 	on: boolean,
 ) => {
 	if (kind === "settle")
@@ -27,97 +29,87 @@ const writeBulkChange = (
 		: rpc("MarkSessionRead", session);
 };
 
-/** Sets `kind` to `on` for each eligible session, with an Undo that sets it back. */
-export async function runBulkChange(
-	kind: "settle" | "pin" | "unread",
-	{ eligible, selectedCount, oncomplete }: BulkSelection,
-	on: boolean,
-): Promise<void> {
-	if (kind === "settle" && on) {
-		const serverSessions = eligible.filter(
-			(session) => session.servers?.length,
-		);
-		const servers = serverSessions.reduce(
-			(count, session) => count + (session.servers?.length ?? 0),
-			0,
-		);
-		if (
-			!(await confirm(
-				{
-					title: `Settle ${eligible.length} sessions?`,
-					itemTitles: eligible.map((session) => session.title || "New Session"),
-					consequences: [
-						{ kind: "move", text: "They move to Settled." },
-						...(servers
-							? [
-									{
-										kind: "servers" as const,
-										text: `Stops ${servers} servers in ${serverSessions.length} sessions.`,
-									},
-								]
-							: []),
-						...(eligible.some(
-							(session) =>
-								session.git?.worktree ||
-								Object.keys(session.workspace?.worktrees ?? {}).length > 0,
-						)
-							? [
-									{
-										kind: "worktree" as const,
-										text: "Their worktrees can be removed once merged and clean. Branches are kept.",
-									},
-								]
-							: []),
-					],
-				},
-				`Settle ${eligible.length}`,
-			))
-		)
-			return;
-	}
-	const skipped = selectedCount - eligible.length;
-	const input = eligible.map((session) => ({
-		sessionId: session.id,
-		originId: getBrowserClientId(),
-	}));
-	const results = await Promise.allSettled(
-		input.map((session) => writeBulkChange(kind, session, on)),
+function hasWorktree(session: SessionInfo): boolean {
+	return Boolean(
+		session.git?.worktree ||
+			Object.keys(session.workspace?.worktrees ?? {}).length > 0,
 	);
-	const changed = input.filter(
-		(_, index) => results[index]?.status === "fulfilled",
+}
+
+function settleConsequences(eligible: SessionInfo[]) {
+	const serverSessions = eligible.filter((session) => session.servers?.length);
+	const servers = serverSessions.reduce(
+		(count, session) => count + (session.servers?.length ?? 0),
+		0,
 	);
+	return [
+		{ kind: "move" as const, text: "They move to Settled." },
+		...(servers
+			? [
+					{
+						kind: "servers" as const,
+						text: `Stops ${servers} servers in ${serverSessions.length} sessions.`,
+					},
+				]
+			: []),
+		...(eligible.some(hasWorktree)
+			? [
+					{
+						kind: "worktree" as const,
+						text: "Their worktrees can be removed once merged and clean. Branches are kept.",
+					},
+				]
+			: []),
+	];
+}
+
+function confirmSettle(eligible: SessionInfo[]): Promise<boolean> {
+	return confirm(
+		{
+			title: `Settle ${eligible.length} sessions?`,
+			itemTitles: eligible.map((session) => session.title || "New Session"),
+			consequences: settleConsequences(eligible),
+		},
+		`Settle ${eligible.length}`,
+	);
+}
+
+/** Writes every session, refreshes the list, and returns the writes that landed. */
+async function writeAll<T>(
+	input: T[],
+	write: (session: T) => Promise<unknown>,
+	oncomplete: () => void,
+): Promise<T[]> {
+	const results = await Promise.allSettled(input.map(write));
 	void refreshListedSessions();
 	oncomplete();
-	const count = changed.length;
-	const verb = {
-		settle: "Settled",
-		pin: on ? "Pinned" : "Unpinned",
-		unread: "Marked",
-	}[kind];
-	const completedSessionLabel = count === 1 ? "session" : "sessions";
-	const inputSessionLabel = input.length === 1 ? "session" : "sessions";
-	const message =
-		(count === input.length
-			? `${verb} ${count} ${completedSessionLabel}`
-			: `${verb} ${count} of ${input.length} ${inputSessionLabel}`) +
-		(kind === "unread" ? (on ? " unread" : " read") : "") +
-		(skipped ? `, ${skipped} skipped` : "");
+	return input.filter((_, index) => results[index]?.status === "fulfilled");
+}
+
+async function undoAll<T>(
+	changed: T[],
+	revert: (session: T) => Promise<unknown>,
+): Promise<void> {
+	const results = await Promise.allSettled(changed.map(revert));
+	void refreshListedSessions();
+	const failed = results.find((result) => result.status === "rejected");
+	if (failed) toastFailure("Couldn't undo")(failed.reason);
+}
+
+/** Toasts the outcome, with an Undo that reverts each changed session. */
+function toastWithUndo<T>(
+	message: string,
+	changed: T[],
+	revert: (session: T) => Promise<unknown>,
+): void {
 	showToast(message, {
 		duration: 5000,
-		...(count > 0
+		...(changed.length > 0
 			? {
 					action: {
 						label: "Undo",
 						run: () => {
-							void Promise.allSettled(
-								changed.map((session) => writeBulkChange(kind, session, !on)),
-							).then((undoResults) => {
-								void refreshListedSessions();
-								const failed = undoResults.find(
-									(result) => result.status === "rejected",
-								);
-								if (failed) toastFailure("Couldn't undo")(failed.reason);
-							});
+							void undoAll(changed, revert);
 						},
 					},
 				}
@@ -125,79 +117,105 @@ export async function runBulkChange(
 	});
 }
 
+const sessionCount = (count: number) =>
+	`${count} ${count === 1 ? "session" : "sessions"}`;
+
+/** "Verb N sessions", or "Verb N of M sessions" when some writes failed. */
+const countMessage = (verb: string, count: number, total: number) =>
+	count === total
+		? `${verb} ${sessionCount(count)}`
+		: `${verb} ${count} of ${sessionCount(total)}`;
+
+const skippedSuffix = (skipped: number) =>
+	skipped ? `, ${skipped} skipped` : "";
+
+function changeMessage(
+	kind: "settle" | "pin" | "unread",
+	on: boolean,
+	count: number,
+	total: number,
+): string {
+	const verb = {
+		settle: "Settled",
+		pin: on ? "Pinned" : "Unpinned",
+		unread: "Marked",
+	}[kind];
+	const unreadSuffix = kind === "unread" ? (on ? " unread" : " read") : "";
+	return countMessage(verb, count, total) + unreadSuffix;
+}
+
+/** Sets `kind` to `on` for each eligible session, with an Undo that sets it back. */
+export async function runBulkChange(
+	kind: "settle" | "pin" | "unread",
+	{ eligible, selectedCount, oncomplete }: BulkSelection,
+	on: boolean,
+): Promise<void> {
+	if (kind === "settle" && on && !(await confirmSettle(eligible))) return;
+	const input = eligible.map((session) => ({
+		sessionId: session.id,
+		originId: getBrowserClientId(),
+	}));
+	const changed = await writeAll(
+		input,
+		(session) => writeBulkChange(kind, session, on),
+		oncomplete,
+	);
+	toastWithUndo(
+		changeMessage(kind, on, changed.length, input.length) +
+			skippedSuffix(selectedCount - eligible.length),
+		changed,
+		(session) => writeBulkChange(kind, session, !on),
+	);
+}
+
+type SnoozeWrite = SessionWrite & {
+	wasSnoozed: boolean;
+	previousUntil: number | null;
+};
+
+const restoreSnooze = ({
+	sessionId,
+	originId,
+	wasSnoozed,
+	previousUntil,
+}: SnoozeWrite) =>
+	wasSnoozed
+		? rpc("SnoozeSession", { sessionId, originId, until: previousUntil })
+		: rpc("UnsnoozeSession", { sessionId, originId });
+
+function snoozeUntilSuffix(
+	count: number,
+	until: number | null,
+	now: number,
+): string {
+	if (count === 0) return "";
+	return until === null
+		? " until something happens"
+		: ` until ${formatSnoozeTime(until, now)}`;
+}
+
 export async function runBulkSnooze(
 	{ eligible, selectedCount, oncomplete }: BulkSelection,
 	until: number | null,
 	now: number,
 ): Promise<void> {
-	const skipped = selectedCount - eligible.length;
-	const input = eligible.map((session) => ({
-		projectSlug: session.projectSlug,
+	const input: SnoozeWrite[] = eligible.map((session) => ({
 		sessionId: session.id,
 		originId: getBrowserClientId(),
 		wasSnoozed: isSessionSnoozed(session, now),
 		previousUntil: session.snoozedUntil ?? null,
 	}));
-	const results = await Promise.allSettled(
-		input.map((session) =>
-			rpc("SnoozeSession", {
-				sessionId: session.sessionId,
-				originId: session.originId,
-				until,
-			}),
-		),
+	const changed = await writeAll(
+		input,
+		({ sessionId, originId }) =>
+			rpc("SnoozeSession", { sessionId, originId, until }),
+		oncomplete,
 	);
-	const changed = input.filter(
-		(_, index) => results[index]?.status === "fulfilled",
+	toastWithUndo(
+		countMessage("Snoozed", changed.length, input.length) +
+			snoozeUntilSuffix(changed.length, until, now) +
+			skippedSuffix(selectedCount - eligible.length),
+		changed,
+		restoreSnooze,
 	);
-	void refreshListedSessions();
-	oncomplete();
-	const count = changed.length;
-	const completedSessionLabel = count === 1 ? "session" : "sessions";
-	const inputSessionLabel = input.length === 1 ? "session" : "sessions";
-	let untilMessage = "";
-	if (count > 0) {
-		untilMessage =
-			until === null
-				? " until something happens"
-				: ` until ${formatSnoozeTime(until, now)}`;
-	}
-	const message =
-		(count === input.length
-			? `Snoozed ${count} ${completedSessionLabel}`
-			: `Snoozed ${count} of ${input.length} ${inputSessionLabel}`) +
-		untilMessage +
-		(skipped ? `, ${skipped} skipped` : "");
-	showToast(message, {
-		duration: 5000,
-		...(count > 0
-			? {
-					action: {
-						label: "Undo",
-						run: () => {
-							void Promise.allSettled(
-								changed.map((session) =>
-									session.wasSnoozed
-										? rpc("SnoozeSession", {
-												sessionId: session.sessionId,
-												originId: session.originId,
-												until: session.previousUntil,
-											})
-										: rpc("UnsnoozeSession", {
-												sessionId: session.sessionId,
-												originId: session.originId,
-											}),
-								),
-							).then((undoResults) => {
-								void refreshListedSessions();
-								const failed = undoResults.find(
-									(result) => result.status === "rejected",
-								);
-								if (failed) toastFailure("Couldn't undo")(failed.reason);
-							});
-						},
-					},
-				}
-			: {}),
-	});
 }

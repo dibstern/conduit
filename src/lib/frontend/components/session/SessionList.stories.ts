@@ -12,6 +12,7 @@ import {
 import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { uiState } from "../../stores/ui.svelte.js";
 import { mockSessionsAllGroups } from "../../stories/mocks.js";
+import { styleStoryRoot } from "../../stories/root-style.js";
 import { openSessionForSetup } from "../../stories/session-setup.js";
 import { applySessionChange } from "../../transport/session-subscription.svelte.js";
 import type { SessionInfo } from "../../types.js";
@@ -523,11 +524,17 @@ const pinnedSession = {
 	pinnedAt: Date.now() - 300_000,
 } as const;
 
+/** The first four sessions, aged now, 2h, 19h and a day. */
+function agedDraftSessions(now: number) {
+	const ages = [0, 2 * 3_600_000, 19 * 3_600_000, 86_400_000];
+	return mockSessionsAllGroups.slice(0, 4).map((session, index) => {
+		const at = now - (ages[index] ?? 0);
+		return { ...session, createdAt: at, updatedAt: at, unread: false };
+	});
+}
+
 function seedDrafts() {
-	const root = document.getElementById("storybook-root");
-	const previousStyle = root?.getAttribute("style") ?? null;
-	root?.setAttribute(
-		"style",
+	const restoreRoot = styleStoryRoot(
 		"width:340px;max-width:100%;padding:0;box-sizing:border-box;border:1px solid var(--color-border);border-radius:12px;background:var(--color-sidebar-bg)",
 	);
 	const now = Date.now();
@@ -563,14 +570,8 @@ function seedDrafts() {
 			updatedAt: now - 86_400_000,
 		},
 	];
-	const ages = [0, 2 * 3_600_000, 19 * 3_600_000, 86_400_000];
 	seedSessions([
-		...mockSessionsAllGroups.slice(0, 4).map((session, index) => ({
-			...session,
-			createdAt: now - (ages[index] ?? 0),
-			updatedAt: now - (ages[index] ?? 0),
-			unread: false,
-		})),
+		...agedDraftSessions(now),
 		pinnedSession,
 		{
 			projectSlug: "conduit",
@@ -581,10 +582,7 @@ function seedDrafts() {
 			updatedAt: now - 86_400_000,
 		},
 	]);
-	return () => {
-		if (previousStyle === null) root?.removeAttribute("style");
-		else root?.setAttribute("style", previousStyle);
-	};
+	return restoreRoot;
 }
 
 export const DraftsTrayOpen: Story = {

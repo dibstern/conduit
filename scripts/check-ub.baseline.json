@@ -538,17 +538,6 @@
 		"src/lib/frontend/components/layout/SessionBar.stories.ts": {
 			"lib.frontend.components.layout.SessionBar.stories.goalSummaryStory": 89
 		},
-		"src/lib/frontend/components/session/background-tasks.svelte.ts": {
-			"lib.frontend.components.session.background-tasks.svelte.askMoved": 4,
-			"lib.frontend.components.session.background-tasks.svelte.canStopTasks": 9,
-			"lib.frontend.components.session.background-tasks.svelte.confirmStuckStop": 9,
-			"lib.frontend.components.session.background-tasks.svelte.deleteAsking": 11,
-			"lib.frontend.components.session.background-tasks.svelte.nestTasks": 8,
-			"lib.frontend.components.session.background-tasks.svelte.stopBackgroundTasks": 11
-		},
-		"src/lib/frontend/components/session/GitIdentity.stories.ts": {
-			"lib.frontend.components.session.GitIdentity.stories.playAgentMove": 4
-		},
 		"src/lib/frontend/components/session/session-commands.ts": {
 			"lib.frontend.components.session.session-commands.archive": 6,
 			"lib.frontend.components.session.session-commands.autoSettle": 8,
@@ -559,39 +548,6 @@
 			"lib.frontend.components.session.session-commands.runSessionCommandShortcut": 4,
 			"lib.frontend.components.session.session-commands.settle": 18,
 			"lib.frontend.components.session.session-commands.snooze": 8
-		},
-		"src/lib/frontend/components/session/session-deletion.ts": {
-			"lib.frontend.components.session.session-deletion.confirmSessionDeletion": 9
-		},
-		"src/lib/frontend/components/session/session-list-bulk-actions.ts": {
-			"lib.frontend.components.session.session-list-bulk-actions.runBulkChange": 24,
-			"lib.frontend.components.session.session-list-bulk-actions.runBulkSnooze": 12,
-			"lib.frontend.components.session.session-list-bulk-actions.writeBulkChange": 4
-		},
-		"src/lib/frontend/components/session/SessionContextMenu.stories.ts": {
-			"lib.frontend.components.session.SessionContextMenu.stories.phoneSheet": 20
-		},
-		"src/lib/frontend/components/session/SessionItem.stories.ts": {
-			"lib.frontend.components.session.SessionItem.stories.dragStory": 4
-		},
-		"src/lib/frontend/components/session/SessionList.stories.ts": {
-			"lib.frontend.components.session.SessionList.stories.seedDrafts": 9
-		},
-		"src/lib/frontend/components/terminal/TerminalPanel.stories.ts": {
-			"lib.frontend.components.terminal.TerminalPanel.stories.setTabs": 7
-		},
-		"src/lib/frontend/components/ui/actions/use-background-inert.svelte.ts": {
-			"lib.frontend.components.ui.actions.use-background-inert.svelte.backgroundInert": 10,
-			"lib.frontend.components.ui.actions.use-background-inert.svelte.syncBackground": 19
-		},
-		"src/lib/frontend/components/ui/button-recipes.ts": {
-			"lib.frontend.components.ui.button-recipes.buttonClasses": 19
-		},
-		"src/lib/frontend/components/ui/HoldMenu.stories.ts": {
-			"lib.frontend.components.ui.HoldMenu.stories.pointer": 3
-		},
-		"src/lib/frontend/components/ui/TwoRowComposerLayout.stories.ts": {
-			"lib.frontend.components.ui.TwoRowComposerLayout.stories.assertFullWidth": 7
 		},
 		"src/lib/frontend/stores/alerts.ts": {
 			"lib.frontend.stores.alerts.applyAlert": 19,

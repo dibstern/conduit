@@ -8,40 +8,48 @@ import {
 	renameTab,
 	switchTab,
 } from "../../stores/terminal.svelte.js";
+import { required } from "../../stories/dom.js";
 import TerminalPanelHost from "./__fixtures__/TerminalPanelHost.svelte";
 
 function resetTerminal() {
 	destroyAll();
 }
 
+type TabEntry = {
+	ptyId: string;
+	title: string;
+	exited?: boolean;
+	cwd?: string;
+};
+
+function ptyStatus(exited: boolean | undefined) {
+	return exited ? ("exited" as const) : ("running" as const);
+}
+
+function ptySnapshot(e: TabEntry) {
+	return {
+		pty: {
+			id: e.ptyId,
+			title: e.title,
+			command: "bash",
+			cwd: e.cwd ?? "/repo",
+			status: ptyStatus(e.exited),
+			pid: 1000,
+		},
+		scrollback: "",
+	};
+}
+
 /** Inject fake tab entries (bypasses XTerm.js for visual testing).
  *  Rows go in the way the server sends them; the labels are set the way the
  *  user would set them. */
 function setTabs(
-	entries: Array<{
-		ptyId: string;
-		title: string;
-		exited?: boolean;
-		cwd?: string;
-	}>,
-	activeId?: string,
+	entries: TabEntry[],
+	activeId = required(entries[0], "First tab").ptyId,
 ) {
-	handlePtySnapshot(
-		entries.map((e) => ({
-			pty: {
-				id: e.ptyId,
-				title: e.title,
-				command: "bash",
-				cwd: e.cwd ?? "/repo",
-				status: e.exited ? ("exited" as const) : ("running" as const),
-				pid: 1000,
-			},
-			scrollback: "",
-		})),
-	);
+	handlePtySnapshot(entries.map(ptySnapshot));
 	for (const e of entries) renameTab(e.ptyId, e.title);
-	const active = activeId ?? entries[0]?.ptyId;
-	if (active) switchTab(active);
+	switchTab(activeId);
 	openPanel();
 }
 

@@ -10,8 +10,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function pointer(node: Element, type: string, x?: number, y?: number) {
+function centreOf(node: Element) {
 	const rect = node.getBoundingClientRect();
+	return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+function pointer(node: Element, type: string, at = centreOf(node)) {
 	node.dispatchEvent(
 		new PointerEvent(type, {
 			bubbles: true,
@@ -20,8 +24,8 @@ function pointer(node: Element, type: string, x?: number, y?: number) {
 			pointerId: 71,
 			pointerType: "touch",
 			button: 0,
-			clientX: x ?? rect.left + rect.width / 2,
-			clientY: y ?? rect.top + rect.height / 2,
+			clientX: at.x,
+			clientY: at.y,
 		}),
 	);
 }
@@ -37,7 +41,10 @@ async function follow(canvasElement: HTMLElement) {
 	const idleBackground = getComputedStyle(row).backgroundColor;
 	await waitFor(() => {
 		const rect = row.getBoundingClientRect();
-		pointer(trigger, "pointermove", rect.left + 20, rect.top + rect.height / 2);
+		pointer(trigger, "pointermove", {
+			x: rect.left + 20,
+			y: rect.top + rect.height / 2,
+		});
 		expect(getComputedStyle(row).backgroundColor).not.toBe(idleBackground);
 		expect(getComputedStyle(row).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 	});
@@ -81,7 +88,10 @@ export const PickOnRelease: Story = {
 	play: async ({ canvasElement }) => {
 		const { body, trigger, row } = await follow(canvasElement);
 		const rect = row.getBoundingClientRect();
-		pointer(trigger, "pointerup", rect.left + 20, rect.top + rect.height / 2);
+		pointer(trigger, "pointerup", {
+			x: rect.left + 20,
+			y: rect.top + rect.height / 2,
+		});
 		trigger.click();
 		await waitFor(() =>
 			expect(body.queryByRole("menu")).not.toBeInTheDocument(),

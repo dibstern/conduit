@@ -33,54 +33,80 @@ function restoreBackground(state: BackgroundState) {
 	}
 }
 
-function syncBackground() {
-	const background = new Set<Element>();
+/** Every boundary, plus the overlays registered after the latest one. */
+function liveRoots(): Set<HTMLElement> {
 	const latestBoundary = Math.max(0, ...activeBoundaryNodes.values());
-	const liveRoots = new Set(activeBoundaryNodes.keys());
+	const roots = new Set(activeBoundaryNodes.keys());
 	for (const [overlay, sequence] of activeOverlayNodes) {
-		if (sequence > latestBoundary) liveRoots.add(overlay);
+		if (sequence > latestBoundary) roots.add(overlay);
 	}
+	return roots;
+}
 
-	for (const root of liveRoots) {
-		if (activeBoundaryNodes.size === 0) break;
-		// Inline overlays must not hide other content within their live owner.
-		if (
-			activeBoundaryNodes.has(root) === false &&
-			Array.from(liveRoots).some(
-				(other) => other !== root && other.contains(root),
-			)
-		)
-			continue;
-		let current: Element = root;
-		while (current.parentElement) {
-			const parent = current.parentElement;
-			for (const sibling of parent.children) {
-				if (
-					sibling !== current &&
-					Array.from(liveRoots).every(
-						(liveRoot) => sibling.contains(liveRoot) === false,
-					)
-				) {
-					background.add(sibling);
-				}
-			}
-			if (parent === document.body) break;
-			current = parent;
+/** Inline overlays must not hide other content within their live owner. */
+function insideLiveOwner(root: HTMLElement, roots: Set<HTMLElement>) {
+	return (
+		activeBoundaryNodes.has(root) === false &&
+		Array.from(roots).some((other) => other !== root && other.contains(root))
+	);
+}
+
+function siblingsOffLivePaths(
+	current: Element,
+	parent: Element,
+	roots: Set<HTMLElement>,
+) {
+	return Array.from(parent.children).filter(
+		(sibling) =>
+			sibling !== current &&
+			Array.from(roots).every((root) => sibling.contains(root) === false),
+	);
+}
+
+/** Adds every sibling along root's path to body that holds no live root. */
+function collectBackground(
+	root: HTMLElement,
+	roots: Set<HTMLElement>,
+	background: Set<Element>,
+) {
+	let current: Element = root;
+	while (current.parentElement) {
+		const parent = current.parentElement;
+		for (const sibling of siblingsOffLivePaths(current, parent, roots)) {
+			background.add(sibling);
 		}
+		if (parent === document.body) break;
+		current = parent;
 	}
+}
 
-	for (const element of background) {
-		if (backgroundStates.has(element)) continue;
-		backgroundStates.set(element, {
-			element,
-			inert: element instanceof HTMLElement ? element.inert : undefined,
-			inertAttribute: element.getAttribute("inert"),
-			ariaHidden: element.getAttribute("aria-hidden"),
-		});
-		if (element instanceof HTMLElement) element.inert = true;
-		element.setAttribute("inert", "");
-		element.setAttribute("aria-hidden", "true");
+function computeBackground(): Set<Element> {
+	const background = new Set<Element>();
+	if (activeBoundaryNodes.size === 0) return background;
+	const roots = liveRoots();
+	for (const root of roots) {
+		if (!insideLiveOwner(root, roots))
+			collectBackground(root, roots, background);
 	}
+	return background;
+}
+
+function hideBackground(element: Element) {
+	if (backgroundStates.has(element)) return;
+	backgroundStates.set(element, {
+		element,
+		inert: element instanceof HTMLElement ? element.inert : undefined,
+		inertAttribute: element.getAttribute("inert"),
+		ariaHidden: element.getAttribute("aria-hidden"),
+	});
+	if (element instanceof HTMLElement) element.inert = true;
+	element.setAttribute("inert", "");
+	element.setAttribute("aria-hidden", "true");
+}
+
+function syncBackground() {
+	const background = computeBackground();
+	for (const element of background) hideBackground(element);
 
 	// Restore anything that dropped out of the freshly computed background.
 	// This covers live-overlay registration and shrinking nested-boundary sets.
@@ -121,6 +147,40 @@ export function exemptFromBackgroundInert(node: HTMLElement): {
 	};
 }
 
+function closeSurfacesOpenedBefore(sequence: number) {
+	for (const [close, openedAt] of Array.from(openSurfaces)) {
+		if (openedAt < sequence) close();
+	}
+}
+
+function observeBackground() {
+	if (backgroundObserver) return;
+	backgroundObserver = new MutationObserver(syncBackground);
+	backgroundObserver.observe(document.body, {
+		childList: true,
+		subtree: true,
+	});
+}
+
+function activateBoundary(node: HTMLElement) {
+	const sequence = ++registrationSequence;
+	activeBoundaryNodes.set(node, sequence);
+	closeSurfacesOpenedBefore(sequence);
+	observeBackground();
+	syncBackground();
+}
+
+function deactivateBoundary(node: HTMLElement) {
+	activeBoundaryNodes.delete(node);
+	if (activeBoundaryNodes.size > 0) {
+		syncBackground();
+		return;
+	}
+	backgroundObserver?.disconnect();
+	backgroundObserver = undefined;
+	restoreAllBackground();
+}
+
 export function backgroundInert(
 	node: HTMLElement,
 	initialEnabled = true,
@@ -129,47 +189,21 @@ export function backgroundInert(
 	destroy(): void;
 } {
 	let active = false;
+	const setActive = (enabled: boolean) => {
+		if (enabled === active) return;
+		active = enabled;
+		if (enabled) activateBoundary(node);
+		else deactivateBoundary(node);
+	};
 
-	function activate() {
-		if (active) return;
-		active = true;
-		const sequence = ++registrationSequence;
-		activeBoundaryNodes.set(node, sequence);
-		for (const [close, openedAt] of Array.from(openSurfaces)) {
-			if (openedAt < sequence) close();
-		}
-		if (!backgroundObserver) {
-			backgroundObserver = new MutationObserver(syncBackground);
-			backgroundObserver.observe(document.body, {
-				childList: true,
-				subtree: true,
-			});
-		}
-		syncBackground();
-	}
-
-	function deactivate() {
-		if (!active) return;
-		active = false;
-		activeBoundaryNodes.delete(node);
-		if (activeBoundaryNodes.size === 0) {
-			backgroundObserver?.disconnect();
-			backgroundObserver = undefined;
-			restoreAllBackground();
-		} else {
-			syncBackground();
-		}
-	}
-
-	if (initialEnabled) activate();
+	setActive(initialEnabled);
 
 	return {
 		update(enabled = true) {
-			if (enabled) activate();
-			else deactivate();
+			setActive(enabled);
 		},
 		destroy() {
-			deactivate();
+			setActive(false);
 		},
 	};
 }

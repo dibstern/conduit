@@ -20,6 +20,7 @@ import { sessionViewState } from "../../stores/session-view.svelte.js";
 import { confirm } from "../../stores/ui.svelte.js";
 import { toastFailure } from "../../transport/rpc-errors.js";
 import { rpc } from "../../transport/ws-rpc-client.js";
+import type { SessionInfo } from "../../types.js";
 import { taskKind } from "../../utils/task-kinds.js";
 import { taskStopIds } from "../../utils/task-tree.js";
 
@@ -130,6 +131,21 @@ export const stoppingTasks = new SvelteSet<string>();
 
 const STOP_PENDING_MS = 10_000;
 
+/** The tasks a Stop names: the task's live subtree, or "all" without a task. An id the list no
+ *  longer shows is still sent, so the server says it has finished. */
+function stopTarget(
+	listed: readonly BackgroundTask[],
+	taskId: string | undefined,
+): "all" | [string, ...string[]] {
+	if (taskId === undefined) return "all";
+	const [first = taskId, ...rest] = taskStopIds(listed, taskId);
+	return [first, ...rest];
+}
+
+function clearStopping(ids: readonly string[]): void {
+	for (const id of ids) stoppingTasks.delete(id);
+}
+
 /**
  * Stop tasks (CONTRACT.md 8.4): the selected task's live subtree, or "all", which the server reads
  * from its own latest snapshot. Rows leave only when the provider's next snapshot drops them; a
@@ -143,22 +159,15 @@ export async function stopBackgroundTasks(
 	if (!sessionId) return;
 	const root = runtimeRoot(sessionId);
 	const listed = root.row?.backgroundTasks ?? [];
-	// An id the list no longer shows is still sent, so the server says it has finished.
-	const [first = taskId, ...rest] =
-		taskId === undefined ? [] : taskStopIds(listed, taskId);
-	const tasks: "all" | [string, ...string[]] =
-		first === undefined ? "all" : [first, ...rest];
+	const tasks = stopTarget(listed, taskId);
 	const ids = tasks === "all" ? listed.map((task) => task.id) : tasks;
-	const settle = () => {
-		for (const id of ids) stoppingTasks.delete(id);
-	};
 	for (const id of ids) stoppingTasks.add(id);
 	try {
 		await rpc("StopTasks", { sessionId: root.id, tasks });
 		// A row that outlives the window offers Stop again; sending it twice is harmless.
-		setTimeout(settle, STOP_PENDING_MS);
+		setTimeout(() => clearStopping(ids), STOP_PENDING_MS);
 	} catch (error) {
-		settle();
+		clearStopping(ids);
 		toastFailure(
 			taskId
 				? "Failed to stop background task"
@@ -197,6 +206,24 @@ const endAsk = (
 /** One delete ask at a time: a second confirm() replaces the open dialog, which then never settles. */
 let deleteAsks: Promise<boolean> = Promise.resolve(true);
 
+/** Queue the delete ask behind any open one, naming the row's tasks as they are when it shows. */
+function askToDelete(sessionId: string): Promise<boolean> {
+	const ask = deleteAsks.then(() => {
+		const row = findSession(sessionId);
+		return confirm(
+			endAsk(
+				"Deleting",
+				row?.tasksChecking || !row?.backgroundTasks?.length
+					? undefined
+					: row.backgroundTasks,
+			),
+			"Delete",
+		);
+	});
+	deleteAsks = ask;
+	return ask;
+}
+
 /**
  * Delete a session (CONTRACT.md 8.4, 2870-2899). The row goes away, so the ask comes before the
  * step is sent: while tasks are live or unknown the server refuses with the latest snapshot entry,
@@ -215,23 +242,21 @@ export async function deleteAsking(
 			);
 		} catch (error) {
 			if (!Schema.is(DeleteNeedsConfirm)(error)) throw error;
-			const ask = deleteAsks.then(() => {
-				const row = findSession(target.sessionId);
-				return confirm(
-					endAsk(
-						"Deleting",
-						row?.tasksChecking || !row?.backgroundTasks?.length
-							? undefined
-							: row.backgroundTasks,
-					),
-					"Delete",
-				);
-			});
-			deleteAsks = ask;
-			if (!(await ask)) return undefined;
+			if (!(await askToDelete(target.sessionId))) return undefined;
 			entry = error.snapshotEntry;
 		}
 	}
+}
+
+/** A held close (a refresh, 2897) confirms through the same gate; cancelling leaves it held. */
+function confirmEscalation(
+	ask: NonNullable<SessionInfo["stopConfirm"]>,
+): Promise<boolean> {
+	const closing = ask.step === "end_session";
+	return confirm(
+		endAsk(closing ? "Closing" : "Stopping now", ask.tasks),
+		closing ? "Close now" : "Stop now",
+	);
 }
 
 /**
@@ -243,10 +268,7 @@ export async function confirmStuckStop(sessionId: string): Promise<void> {
 	for (;;) {
 		const ask = findSession(sessionId)?.stopConfirm;
 		if (!ask) return;
-		// A held close (a refresh, 2897) confirms through the same gate; cancelling leaves it held.
-		const closing = ask.step === "end_session";
-		const text = endAsk(closing ? "Closing" : "Stopping now", ask.tasks);
-		if (!(await confirm(text, closing ? "Close now" : "Stop now"))) return;
+		if (!(await confirmEscalation(ask))) return;
 		try {
 			await rpc("ConfirmEscalation", {
 				sessionId,

@@ -632,23 +632,8 @@ const ALIGN_CLASSES = {
 	between: "justify-between",
 } as const;
 
-/**
- * Button's class string for its resolved props. Button owns the prop defaults,
- * so every recipe axis is required here and the two can never disagree.
- */
-export function buttonClasses({
-	variant,
-	tone,
-	hoverFill,
-	disabledStyle,
-	layout,
-	align,
-	size,
-	iconOnly,
-	touchTarget,
-	inert,
-	className,
-}: Readonly<{
+/** Button's resolved props, one field per recipe axis. */
+type ButtonRecipe = Readonly<{
 	variant: ButtonVariant;
 	tone?: ButtonTone | undefined;
 	hoverFill?: ButtonHoverFill | undefined;
@@ -660,78 +645,112 @@ export function buttonClasses({
 	touchTarget: boolean | "always";
 	inert: boolean;
 	className?: string | undefined;
-}>): string {
-	const sizeClasses =
-		variant === "settings"
-			? size === "sm"
-				? "h-[26px] gap-[5px] text-[12.5px]"
-				: "h-[28px] gap-[6px] text-[13px]"
-			: size === "composer-action"
-				? `h-[34px] shrink-0 rounded-full gap-[6px] text-[13px] font-semibold ${iconOnly ? "w-[34px]" : "px-[12px]"}`
-				: size !== "sm" && size !== "md"
-					? SIZE_CLASSES[size]
-					: iconOnly
-						? `${size === "sm" ? "h-8 w-8" : "h-9 w-9"} ${SHARED_SIZE_CLASSES}`
-						: size === "sm"
-							? // Literal px from the mockup's `.btn`. `min-h`, not `h`, so a
-								// taller touch target composes without a collision.
-								"min-h-[25px] px-[10px] py-[4px] text-[11.5px] gap-[5px] rounded-[7px] font-normal"
-							: `h-9 px-4 text-sm gap-2 ${SHARED_SIZE_CLASSES}`;
+}>;
 
-	/**
-	 * Nearly every variant declares a `hover:bg-*`, and `:hover` keeps matching while a
-	 * button is disabled, so without a disabled hover guard a dead button still lit up
-	 * under the cursor -- in every variant, everywhere in the app. It read as
-	 * interactive at the exact moment it is not.
-	 *
-	 * Dropped in JS rather than fixed in CSS because the primitive already knows.
-	 * The two CSS routes both cost something: `disabled:pointer-events-none`
-	 * takes `cursor-not-allowed` with it (no pointer events, no cursor style),
-	 * and chaining `not-disabled:not-aria-disabled:hover:` across eleven variants
-	 * writes the inert condition a second time, in a second language, where it
-	 * can drift from the one `handleClick` already guards on. This reuses that
-	 * single flag.
-	 *
-	 * The recipe strings above stay literal, so Tailwind's scanner still emits
-	 * every hover class it always did; only whether they are APPLIED is dynamic.
-	 * That holds for the `tone` / `hoverFill` unions too -- the utilities live
-	 * as literals in TONE_CLASSES and HOVER_FILL_CLASSES, which the scanner
-	 * reads, so a wash keeps being emitted after the last hand-written call
-	 * site that spelled it out is migrated away.
-	 *
-	 * Scope is the variant. A consumer `class` that brings its own `hover:` is
-	 * left alone -- it is the call site's string, and silently editing a
-	 * prop we were handed is a worse surprise than the one being fixed.
-	 */
+function settingsSizeClasses(size: ButtonSize): string {
+	return size === "sm"
+		? "h-[26px] gap-[5px] text-[12.5px]"
+		: "h-[28px] gap-[6px] text-[13px]";
+}
+
+function composerActionClasses(iconOnly: boolean): string {
+	return `h-[34px] shrink-0 rounded-full gap-[6px] text-[13px] font-semibold ${iconOnly ? "w-[34px]" : "px-[12px]"}`;
+}
+
+function compactSizeClasses(size: "sm" | "md", iconOnly: boolean): string {
+	if (iconOnly)
+		return `${size === "sm" ? "h-8 w-8" : "h-9 w-9"} ${SHARED_SIZE_CLASSES}`;
+	return size === "sm"
+		? // Literal px from the mockup's `.btn`. `min-h`, not `h`, so a
+			// taller touch target composes without a collision.
+			"min-h-[25px] px-[10px] py-[4px] text-[11.5px] gap-[5px] rounded-[7px] font-normal"
+		: `h-9 px-4 text-sm gap-2 ${SHARED_SIZE_CLASSES}`;
+}
+
+function sizeClasses({
+	variant,
+	size,
+	iconOnly,
+}: Pick<ButtonRecipe, "variant" | "size" | "iconOnly">): string {
+	if (variant === "settings") return settingsSizeClasses(size);
+	if (size === "composer-action") return composerActionClasses(iconOnly);
+	if (size !== "sm" && size !== "md") return SIZE_CLASSES[size];
+	return compactSizeClasses(size, iconOnly);
+}
+
+function settingsFill(
+	variant: ButtonVariant,
+	tone: ButtonTone | undefined,
+): string {
+	if (variant !== "settings") return "";
+	return tone === "error"
+		? "bg-error/14"
+		: tone === "accent"
+			? "bg-accent/18"
+			: "bg-chip";
+}
+
+/**
+ * Nearly every variant declares a `hover:bg-*`, and `:hover` keeps matching while a
+ * button is disabled, so without a disabled hover guard a dead button still lit up
+ * under the cursor -- in every variant, everywhere in the app. It read as
+ * interactive at the exact moment it is not.
+ *
+ * Dropped in JS rather than fixed in CSS because the primitive already knows.
+ * The two CSS routes both cost something: `disabled:pointer-events-none`
+ * takes `cursor-not-allowed` with it (no pointer events, no cursor style),
+ * and chaining `not-disabled:not-aria-disabled:hover:` across eleven variants
+ * writes the inert condition a second time, in a second language, where it
+ * can drift from the one `handleClick` already guards on. This reuses that
+ * single flag.
+ *
+ * The recipe strings above stay literal, so Tailwind's scanner still emits
+ * every hover class it always did; only whether they are APPLIED is dynamic.
+ * That holds for the `tone` / `hoverFill` unions too -- the utilities live
+ * as literals in TONE_CLASSES and HOVER_FILL_CLASSES, which the scanner
+ * reads, so a wash keeps being emitted after the last hand-written call
+ * site that spelled it out is migrated away.
+ *
+ * Scope is the variant. A consumer `class` that brings its own `hover:` is
+ * left alone -- it is the call site's string, and silently editing a
+ * prop we were handed is a worse surprise than the one being fixed.
+ */
+function variantClasses({
+	variant,
+	tone,
+	hoverFill,
+	inert,
+}: Pick<ButtonRecipe, "variant" | "tone" | "hoverFill" | "inert">): string {
 	const recipe = VARIANT_RECIPES[variant];
 	const assembled = [
 		recipe.chrome,
-		variant === "settings"
-			? tone === "error"
-				? "bg-error/14"
-				: tone === "accent"
-					? "bg-accent/18"
-					: "bg-chip"
-			: "",
+		settingsFill(variant, tone),
 		tone === undefined ? recipe.tone : TONE_CLASSES[tone],
 		hoverFill === undefined ? recipe.hoverFill : HOVER_FILL_CLASSES[hoverFill],
 	]
 		.filter(Boolean)
 		.join(" ");
-	const variantClass = inert
+	return inert
 		? assembled
 				.split(" ")
 				.filter((cls) => !cls.startsWith("hover:"))
 				.join(" ")
 		: assembled;
+}
 
+/**
+ * Button's class string for its resolved props. Button owns the prop defaults,
+ * so every recipe axis is required here and the two can never disagree.
+ */
+export function buttonClasses(recipe: ButtonRecipe): string {
+	const { disabledStyle, layout, align, touchTarget, className } = recipe;
 	return [
 		BASE_CLASSES,
 		LAYOUT_CLASSES[layout],
 		DISABLED_CLASSES[disabledStyle],
 		layout === "flow" ? "" : ALIGN_CLASSES[align],
-		variantClass,
-		sizeClasses,
+		variantClasses(recipe),
+		sizeClasses(recipe),
 		touchTarget ? TOUCH_TARGET_CLASSES : "",
 		touchTarget === true ? "md:before:hidden" : "",
 		className,

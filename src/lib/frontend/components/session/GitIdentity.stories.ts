@@ -998,7 +998,7 @@ export const WordWorkspaceHint: Story = {
 	},
 };
 
-async function playAgentMove(canvasElement: HTMLElement, exit: boolean) {
+async function playAgentEnter(canvasElement: HTMLElement) {
 	const canvas = within(canvasElement);
 	const identity = canvas.getByTestId("composer-checkout");
 	await expect(identity).toHaveAttribute("title", "conduit / main");
@@ -1019,19 +1019,34 @@ async function playAgentMove(canvasElement: HTMLElement, exit: boolean) {
 	await expect(canvas.getByTestId("agent-worktree-status")).toHaveTextContent(
 		"Composer checkout · Running turn",
 	);
-	let panel = await openCheckoutDetails(canvasElement);
+	const panel = await openCheckoutDetails(canvasElement);
 	await expect(
 		within(panel).getByText("/src/conduit/.claude/worktrees/header-agent", {
 			exact: true,
 		}),
 	).toBeVisible();
 	await expect(within(panel).getByText(/· worktree/)).toBeVisible();
-	if (!exit) return;
+	return panel;
+}
+
+async function closeCheckoutDetails(
+	canvasElement: HTMLElement,
+	panel: HTMLElement,
+) {
 	// The phone panel is a native <dialog>: a synthetic Escape never reaches it.
 	const sheet = canvasElement.ownerDocument.querySelector("dialog[open]");
 	if (sheet) sheet.dispatchEvent(new Event("cancel", { cancelable: true }));
 	else await userEvent.keyboard("{Escape}");
 	await waitFor(() => expect(panel).not.toBeVisible());
+}
+
+async function playAgentExit(canvasElement: HTMLElement) {
+	await closeCheckoutDetails(
+		canvasElement,
+		await playAgentEnter(canvasElement),
+	);
+	const canvas = within(canvasElement);
+	const identity = canvas.getByTestId("composer-checkout");
 	await userEvent.click(canvas.getByRole("button", { name: "ExitWorktree" }));
 	await waitFor(() =>
 		expect(identity).toHaveAttribute("title", "conduit / main"),
@@ -1045,7 +1060,7 @@ async function playAgentMove(canvasElement: HTMLElement, exit: boolean) {
 	await expect(canvas.getByTestId("agent-worktree-status")).toHaveTextContent(
 		"Composer checkout · Running turn",
 	);
-	panel = await openCheckoutDetails(canvasElement);
+	const panel = await openCheckoutDetails(canvasElement);
 	await expect(
 		within(panel).getByText("/src/conduit", { exact: true }),
 	).toBeVisible();
@@ -1088,14 +1103,16 @@ export const AgentEntersWorktree: Story = {
 			props: { ...args, setWorktree },
 		};
 	},
-	play: async ({ canvasElement }) => playAgentMove(canvasElement, false),
+	play: async ({ canvasElement }) => {
+		await playAgentEnter(canvasElement);
+	},
 };
 
 export const AgentExitsWorktree: Story = {
 	...AgentEntersWorktree,
 	// Storybook indexes tags statically, so a spread one is not seen.
 	tags: ["viewport-capture"],
-	play: async ({ canvasElement }) => playAgentMove(canvasElement, true),
+	play: async ({ canvasElement }) => playAgentExit(canvasElement),
 };
 
 export const PhoneAgentEntersWorktree: Story = {

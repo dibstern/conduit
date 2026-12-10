@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { required } from "../../stories/dom.js";
 import TwoRowComposerDemo from "./__fixtures__/TwoRowComposerDemo.svelte";
 
 const meta = {
@@ -31,23 +32,25 @@ async function assertFullWidth(canvasElement: HTMLElement) {
 	await waitFor(() => {
 		const canvas = within(canvasElement);
 		const layout = canvas.getByTestId("two-row-composer");
-		const composer = layout.parentElement;
+		const composer = required(layout.parentElement, "Composer");
 		const field = canvas.getByRole("textbox");
-		expect(composer).not.toBeNull();
 		expect(field.getBoundingClientRect().width).toBeGreaterThanOrEqual(
-			(composer?.getBoundingClientRect().width ?? 0) - 20,
+			composer.getBoundingClientRect().width - 20,
 		);
-		const slots = ["leading", "controls", "send"].map((slot) =>
-			layout.querySelector<HTMLElement>(`[data-slot="${slot}"]`),
-		);
-		for (const slot of slots) {
-			expect(slot).not.toBeNull();
-			expect(slot?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+		const slot = (name: string) =>
+			required(
+				layout.querySelector<HTMLElement>(`[data-slot="${name}"]`),
+				`The ${name} slot`,
+			).getBoundingClientRect();
+		for (const name of ["leading", "controls", "send"]) {
+			expect(slot(name).top).toBeGreaterThanOrEqual(
 				field.getBoundingClientRect().bottom - 1,
 			);
 		}
-		const send = slots[2]?.getBoundingClientRect();
-		expect(send?.right).toBeCloseTo(layout.getBoundingClientRect().right, 0);
+		expect(slot("send").right).toBeCloseTo(
+			layout.getBoundingClientRect().right,
+			0,
+		);
 	});
 }
 

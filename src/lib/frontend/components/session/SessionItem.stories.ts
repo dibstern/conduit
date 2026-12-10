@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fireEvent, fn, within } from "storybook/test";
+import { required } from "../../stories/dom.js";
 import { expectSessionGlyphAlignment } from "../../stories/glyph-alignment.js";
 import {
 	mockForkSession,
@@ -427,15 +428,25 @@ export const SnoozedHoverActions: Story = {
 	},
 };
 
+function narrowRowParent(row: HTMLElement) {
+	if (row.parentElement) row.parentElement.style.width = "300px";
+}
+
+function swipeStage(fraction: number) {
+	return fraction >= 0.55 ? "commit" : "reveal";
+}
+
 function dragStory(
 	direction: 1 | -1,
 	fraction: number,
 	testId = "session-swipe-action",
 ): NonNullable<Story["play"]> {
 	return async ({ canvasElement }) => {
-		const row = canvasElement.querySelector<HTMLAnchorElement>(".session-item");
-		if (!row) throw new Error("Session row is missing");
-		if (row.parentElement) row.parentElement.style.width = "300px";
+		const row = required(
+			canvasElement.querySelector<HTMLAnchorElement>(".session-item"),
+			"Session row",
+		);
+		narrowRowParent(row);
 		const startX = row.getBoundingClientRect().left + 20;
 		const startY = row.getBoundingClientRect().top + 20;
 		row.dispatchEvent(
@@ -459,7 +470,7 @@ function dragStory(
 		);
 		await expect(
 			await within(canvasElement).findByTestId(testId),
-		).toHaveAttribute("data-stage", fraction >= 0.55 ? "commit" : "reveal");
+		).toHaveAttribute("data-stage", swipeStage(fraction));
 	};
 }
 

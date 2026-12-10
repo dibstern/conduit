@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { showToast } from "../../stores/ui.svelte.js";
 import { wsDebugState } from "../../stores/ws-debug.svelte.js";
+import { required } from "../../stories/dom.js";
 import { mockSession, mockSessionLongTitle } from "../../stories/mocks.js";
 import { connectedSocket, replyRpc } from "../../stories/sockets.js";
 import type { SessionInfo } from "../../types.js";
@@ -115,7 +116,114 @@ export const PhoneSheet: Story = {
 	parameters: { viewport: { defaultViewport: "mobile1" } },
 };
 
-function phoneSheet(state: Partial<SessionInfo> = {}): Story {
+/** The header glyph a sheet shows: its `data-state` and the mark drawn inside it. */
+type SheetGlyph = { state: string; mark: string };
+
+const idleGlyph: SheetGlyph = {
+	state: "idle",
+	mark: '[data-flow-glyph="idle"]',
+};
+
+function sheetThemeColor() {
+	return document.documentElement.classList.contains("light-theme")
+		? "#b0b1b3"
+		: "#0b0c0e";
+}
+
+async function expectSheetThemeColor() {
+	await waitFor(() =>
+		expect(
+			document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+				?.content,
+		).toBe(sheetThemeColor()),
+	);
+}
+
+function expectSingleLine(label: HTMLElement) {
+	expect(label.getBoundingClientRect().height).toBeLessThanOrEqual(
+		Number.parseFloat(getComputedStyle(label).lineHeight) ||
+			Number.parseFloat(getComputedStyle(label).fontSize) * 1.5,
+	);
+}
+
+function expectLabelInsideTile(
+	label: HTMLElement,
+	tileBox: DOMRect,
+	primary: HTMLElement,
+) {
+	const labelBox = label.getBoundingClientRect();
+	expect(labelBox.left).toBeGreaterThanOrEqual(tileBox.left);
+	expect(labelBox.right).toBeLessThanOrEqual(tileBox.right);
+	expect(labelBox.top).toBeGreaterThanOrEqual(tileBox.top);
+	expect(labelBox.bottom).toBeLessThanOrEqual(tileBox.bottom);
+	if (label !== primary) expectSingleLine(label);
+}
+
+function expectTileFits(tile: HTMLElement) {
+	const primary = required(
+		tile.querySelector<HTMLElement>(":scope > span:not([aria-hidden])"),
+		"Tile primary label",
+	);
+	// Wrapped labels must retain their full text without horizontal clipping.
+	expect(primary.scrollWidth).toBeLessThanOrEqual(primary.clientWidth);
+	expect(primary.scrollHeight).toBeLessThanOrEqual(primary.clientHeight);
+	expect(getComputedStyle(primary).textOverflow).not.toBe("ellipsis");
+	const tileBox = tile.getBoundingClientRect();
+	for (const label of tile.querySelectorAll<HTMLElement>(
+		"small, span:not([aria-hidden])",
+	)) {
+		expectLabelInsideTile(label, tileBox, primary);
+	}
+}
+
+async function expectSheetGlyph(menu: HTMLElement, expected: SheetGlyph) {
+	const selector = '[data-testid="session-sheet-header"] .session-status-glyph';
+	const glyph = menu.querySelector(selector);
+	await expect(glyph).toBeVisible();
+	await expect(glyph).toHaveAttribute("data-state", expected.state);
+	await expect(glyph).toHaveStyle({ width: "18px", height: "18px" });
+	await expect(
+		menu.querySelector(`${selector} ${expected.mark}`),
+	).toBeVisible();
+}
+
+async function playPhoneSheet(state: Partial<SessionInfo>, glyph: SheetGlyph) {
+	const menu = await phoneMenu();
+	await expectSheetThemeColor();
+	await expect(within(menu).getByTestId("session-sheet-header")).toBeVisible();
+	await expect(within(menu).getByTestId("session-sheet-close")).toBeVisible();
+	await expect(
+		within(menu).getByRole("group", { name: "Triage" }),
+	).toBeVisible();
+	const group = within(menu).getByRole("group", {
+		name: "Session",
+	});
+	const tiles = within(group).getAllByRole("menuitem");
+	await expect(tiles).toHaveLength(6);
+	await expect(within(group).getByTestId("session-ctx-archive")).toBeVisible();
+	expect(
+		new Set(tiles.map((tile) => tile.getBoundingClientRect().top)).size,
+	).toBe(2);
+	await expect(
+		within(within(menu).getByTestId("session-ctx-copy-resume")).getByText(
+			"Copy resume",
+			{ exact: true },
+		),
+	).toBeVisible();
+	for (const tile of menu.querySelectorAll<HTMLElement>("[data-menu-tile]")) {
+		expectTileFits(tile);
+	}
+	await expectSheetGlyph(menu, glyph);
+	await expect(
+		within(menu).getByTestId("session-ctx-auto-settle"),
+	).toHaveAttribute("aria-checked", String(!state.autoSettleDisabled));
+	expect(menu.querySelector("[data-sheet-footer]")).toBeNull();
+}
+
+function phoneSheet(
+	state: Partial<SessionInfo> = {},
+	glyph: SheetGlyph = idleGlyph,
+): Story {
 	return {
 		args: {
 			presentation: "sheet",
@@ -126,103 +234,7 @@ function phoneSheet(state: Partial<SessionInfo> = {}): Story {
 			session: { ...mockSession, updatedAt: sheetNow - 720_000, ...state },
 		},
 		parameters: { viewport: { defaultViewport: "mobile1" } },
-		play: async () => {
-			const menu = await phoneMenu();
-			await waitFor(() =>
-				expect(
-					document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-						?.content,
-				).toBe(
-					document.documentElement.classList.contains("light-theme")
-						? "#b0b1b3"
-						: "#0b0c0e",
-				),
-			);
-			await expect(
-				within(menu).getByTestId("session-sheet-header"),
-			).toBeVisible();
-			await expect(
-				within(menu).getByTestId("session-sheet-close"),
-			).toBeVisible();
-			await expect(
-				within(menu).getByRole("group", { name: "Triage" }),
-			).toBeVisible();
-			const group = within(menu).getByRole("group", {
-				name: "Session",
-			});
-			const tiles = within(group).getAllByRole("menuitem");
-			await expect(tiles).toHaveLength(6);
-			await expect(
-				within(group).getByTestId("session-ctx-archive"),
-			).toBeVisible();
-			expect(
-				new Set(tiles.map((tile) => tile.getBoundingClientRect().top)).size,
-			).toBe(2);
-			await expect(
-				within(within(menu).getByTestId("session-ctx-copy-resume")).getByText(
-					"Copy resume",
-					{ exact: true },
-				),
-			).toBeVisible();
-			for (const tile of menu.querySelectorAll<HTMLElement>(
-				"[data-menu-tile]",
-			)) {
-				const primary = tile.querySelector<HTMLElement>(
-					":scope > span:not([aria-hidden])",
-				);
-				if (!primary) throw new Error("Tile primary label is missing");
-				// Wrapped labels must retain their full text without horizontal clipping.
-				expect(primary.scrollWidth).toBeLessThanOrEqual(primary.clientWidth);
-				expect(primary.scrollHeight).toBeLessThanOrEqual(primary.clientHeight);
-				expect(getComputedStyle(primary).textOverflow).not.toBe("ellipsis");
-				const tileBox = tile.getBoundingClientRect();
-				for (const label of tile.querySelectorAll<HTMLElement>(
-					"small, span:not([aria-hidden])",
-				)) {
-					const labelBox = label.getBoundingClientRect();
-					expect(labelBox.left).toBeGreaterThanOrEqual(tileBox.left);
-					expect(labelBox.right).toBeLessThanOrEqual(tileBox.right);
-					expect(labelBox.top).toBeGreaterThanOrEqual(tileBox.top);
-					expect(labelBox.bottom).toBeLessThanOrEqual(tileBox.bottom);
-					if (label !== primary) {
-						expect(labelBox.height).toBeLessThanOrEqual(
-							Number.parseFloat(getComputedStyle(label).lineHeight) ||
-								Number.parseFloat(getComputedStyle(label).fontSize) * 1.5,
-						);
-					}
-				}
-			}
-			const glyph = menu.querySelector(
-				'[data-testid="session-sheet-header"] .session-status-glyph',
-			);
-			const expectedState =
-				state.pinnedAt == null && state.settledAt != null
-					? "settled"
-					: state.pinnedAt == null && state.snoozedAt != null
-						? "snoozed"
-						: (state.attention ?? "idle");
-			await expect(glyph).toBeVisible();
-			await expect(glyph).toHaveAttribute("data-state", expectedState);
-			await expect(glyph).toHaveStyle({ width: "18px", height: "18px" });
-			if (expectedState === "settled" || expectedState === "snoozed") {
-				await expect(glyph?.querySelector("svg")).toHaveClass(
-					`lucide-${expectedState === "settled" ? "check" : "moon"}`,
-				);
-			} else {
-				await expect(
-					glyph?.querySelector(
-						`[data-flow-glyph="${expectedState === "done-unread" ? "unread" : "idle"}"]`,
-					),
-				).toBeVisible();
-			}
-			await expect(
-				within(menu).getByTestId("session-ctx-auto-settle"),
-			).toHaveAttribute(
-				"aria-checked",
-				state.autoSettleDisabled ? "false" : "true",
-			);
-			expect(menu.querySelector("[data-sheet-footer]")).toBeNull();
-		},
+		play: async () => playPhoneSheet(state, glyph),
 	};
 }
 
@@ -263,25 +275,27 @@ export const PhoneCloseReturnsFocus: Story = {
 		);
 	},
 };
-export const PhoneUnread: Story = phoneSheet({
-	unread: true,
-	attention: "done-unread",
-});
+export const PhoneUnread: Story = phoneSheet(
+	{ unread: true, attention: "done-unread" },
+	{ state: "done-unread", mark: '[data-flow-glyph="unread"]' },
+);
 export const PhoneUnreadLight: Story = {
 	...PhoneUnread,
 	globals: { theme: "light" },
 };
-export const PhoneSnoozed: Story = phoneSheet({
-	snoozedAt: sheetNow - 60_000,
-	snoozedUntil: sheetNow + 21_600_000,
-});
+const snoozedGlyph: SheetGlyph = { state: "snoozed", mark: "svg.lucide-moon" };
+export const PhoneSnoozed: Story = phoneSheet(
+	{ snoozedAt: sheetNow - 60_000, snoozedUntil: sheetNow + 21_600_000 },
+	snoozedGlyph,
+);
 export const PhoneSnoozedLight: Story = {
 	...PhoneSnoozed,
 	globals: { theme: "light" },
 };
-export const PhoneSnoozedIndefinitely: Story = phoneSheet({
-	snoozedAt: sheetNow - 60_000,
-});
+export const PhoneSnoozedIndefinitely: Story = phoneSheet(
+	{ snoozedAt: sheetNow - 60_000 },
+	snoozedGlyph,
+);
 export const PhoneSnoozedIndefinitelyLight: Story = {
 	...PhoneSnoozedIndefinitely,
 	globals: { theme: "light" },
@@ -291,7 +305,10 @@ export const PhonePinnedLight: Story = {
 	...PhonePinned,
 	globals: { theme: "light" },
 };
-export const PhoneSettled: Story = phoneSheet({ settledAt: sheetNow - 60_000 });
+export const PhoneSettled: Story = phoneSheet(
+	{ settledAt: sheetNow - 60_000 },
+	{ state: "settled", mark: "svg.lucide-check" },
+);
 export const PhoneSettledLight: Story = {
 	...PhoneSettled,
 	globals: { theme: "light" },
