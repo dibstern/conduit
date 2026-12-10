@@ -55,6 +55,7 @@ import {
 	BrowserTabCrashed,
 	BrowserTabDaemonFull,
 	type BrowserTabDiagnostics,
+	BrowserTabDialogPending,
 	BrowserTabGone,
 	type BrowserTabInput,
 	BrowserTabNavigationFailed,
@@ -813,6 +814,23 @@ const adaptAll = (r: Registry) =>
 // A dialog holds the page, and input, size and colour scheme changes wait behind it.
 // The caller waits until its change lands or a dialog shows; it lands once the
 // dialog is answered, which the caller may be the one to do.
+/** Fails while a dialog holds the tab's page. */
+const unheld = (tab: Tab) =>
+	Effect.suspend(() =>
+		tab.entry.dialog === undefined
+			? Effect.void
+			: Effect.fail(
+					new BrowserTabDialogPending({
+						tabId: tab.entry.tabId,
+						kind: tab.entry.dialog.kind,
+					}),
+				),
+	);
+
+/** Fails once a dialog holds the tab's page. */
+const dialogShown = (r: Registry, tab: Tab) =>
+	SubscriptionRef.changes(r.list).pipe(Stream.runForEach(() => unheld(tab)));
+
 const onPage = (r: Registry, tab: Tab, change: Effect.Effect<void>) =>
 	Effect.gen(function* () {
 		const landed = yield* Deferred.make<void>();
@@ -823,10 +841,7 @@ const onPage = (r: Registry, tab: Tab, change: Effect.Effect<void>) =>
 		);
 		yield* Effect.raceFirst(
 			Deferred.await(landed),
-			SubscriptionRef.changes(r.list).pipe(
-				Stream.takeUntil(() => tab.dialog !== undefined),
-				Stream.runDrain,
-			),
+			Effect.ignore(dialogShown(r, tab)),
 		);
 	});
 
@@ -1004,6 +1019,7 @@ const act = <A, E>(
 											outcome: "the action did not run",
 										}),
 								),
+								Effect.tap(unheld),
 								Effect.tap(() => markUsed(r, tabId)),
 								Effect.flatMap((live) => run(live.page)),
 							),
@@ -1011,8 +1027,12 @@ const act = <A, E>(
 					),
 				),
 			),
+			// The page waits on an open dialog, so its caller hears of it then.
 			(held) =>
-				Fiber.join(held).pipe(
+				Effect.raceFirst(
+					Fiber.join(held),
+					Effect.andThen(dialogShown(r, tab), Effect.never),
+				).pipe(
 					Effect.onInterrupt(() =>
 						Effect.sync(() => r.run(Fiber.interrupt(held))),
 					),

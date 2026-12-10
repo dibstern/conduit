@@ -7,8 +7,8 @@
 import { Deferred, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Locator, Page } from "playwright-core";
 import {
-	BrowserTabAppearance,
 	type BrowserNavigation,
+	BrowserTabAppearance,
 	type BrowserTabEntry,
 	type BrowserToolName,
 	BrowserViewport,
@@ -18,12 +18,13 @@ import {
 	BROWSER_ACTION_TIMEOUT_MS,
 	BROWSER_EVALUATE_MAX_RESULT_BYTES,
 	BROWSER_SNAPSHOT_MAX_CHARS,
-	BROWSER_WAIT_MAX_MS,
 	BROWSER_VIEWPORT_MAX_PX,
 	BROWSER_VIEWPORT_MIN_PX,
+	BROWSER_WAIT_MAX_MS,
 } from "../contracts/page-constants.js";
 import {
 	type BrowserTabCrashed,
+	BrowserTabDialogPending,
 	BrowserTabGone,
 	type BrowserTabNavigationFailed,
 	type BrowserTabs,
@@ -252,6 +253,17 @@ const tabOf = (
 		);
 	});
 
+/** The page cannot be read or waited on while a dialog holds it. */
+const unheld = (entry: BrowserTabEntry) =>
+	entry.dialog === undefined
+		? Effect.void
+		: Effect.fail(
+				new BrowserTabDialogPending({
+					tabId: entry.tabId,
+					kind: entry.dialog.kind,
+				}).message,
+			);
+
 /** The tab once its open settles or a dialog holds it, or as it is when the wait runs out. */
 const settled = (tabs: Tabs, entry: BrowserTabEntry) =>
 	tabs.list.pipe(
@@ -336,11 +348,7 @@ const snapshot = (
 			tabs,
 			yield* tabOf(tabs, sessionId, "browser_snapshot", args.tabId),
 		);
-		// The page cannot be read while a dialog holds it.
-		if (entry.dialog !== undefined)
-			return yield* Effect.fail(
-				`The page has a pending ${entry.dialog.kind} dialog: answer it with browser_dialog first.`,
-			);
+		yield* unheld(entry);
 		const page = yield* tabs
 			.page(entry.tabId)
 			.pipe(Effect.mapError((error) => error.message));
@@ -370,6 +378,7 @@ type TabError =
 	| BrowserTabGone
 	| BrowserTabCrashed
 	| BrowserTabUserDriving
+	| BrowserTabDialogPending
 	| BrowserTabNavigationFailed;
 
 /** An agent action's errors, told as the tool that was refused. */
@@ -678,6 +687,7 @@ const waitFor = (tabs: Tabs, sessionId: string, args: typeof WaitArgs.Type) =>
 			args.url,
 		]);
 		const entry = yield* tabOf(tabs, sessionId, "browser_wait_for", args.tabId);
+		yield* unheld(entry);
 		const page = yield* tabs
 			.page(entry.tabId)
 			.pipe(Effect.mapError((error) => error.message));

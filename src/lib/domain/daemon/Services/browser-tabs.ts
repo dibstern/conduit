@@ -123,6 +123,15 @@ export class BrowserSignInDismissOnly extends Data.TaggedError(
 	}
 }
 
+/** A dialog holds the page, so the agent's action did not run, or did not finish. */
+export class BrowserTabDialogPending extends Data.TaggedError(
+	"BrowserTabDialogPending",
+)<{ readonly tabId: string; readonly kind: PageDialog["kind"] }> {
+	get message(): string {
+		return `The page has a pending ${this.kind} dialog: answer it with browser_dialog first.`;
+	}
+}
+
 /** One viewer on a tab's stream socket. */
 export interface BrowserTabViewer {
 	/**
@@ -208,14 +217,20 @@ export interface BrowserTabsShape {
 	>;
 	/**
 	 * Runs an agent action on the tab, one at a time per tab. The Driver is read
-	 * once the action's turn comes, and the action is refused while you drive.
+	 * once the action's turn comes, and the action is refused while you drive
+	 * or a dialog holds the page. One that opens a dialog returns once it shows,
+	 * and finishes once the dialog is answered.
 	 */
 	readonly act: <A, E>(
 		tabId: BrowserTabId,
 		run: (page: Page) => Effect.Effect<A, E>,
 	) => Effect.Effect<
 		A,
-		E | BrowserTabGone | BrowserTabCrashed | BrowserTabUserDriving
+		| E
+		| BrowserTabGone
+		| BrowserTabCrashed
+		| BrowserTabUserDriving
+		| BrowserTabDialogPending
 	>;
 	/**
 	 * The agent's navigation, as one action: starts a Page Visit and returns the
@@ -229,6 +244,7 @@ export interface BrowserTabsShape {
 		| BrowserTabGone
 		| BrowserTabCrashed
 		| BrowserTabUserDriving
+		| BrowserTabDialogPending
 		| BrowserTabNavigationFailed
 	>;
 	/** Shows the tab's viewers where the agent's last action landed. */

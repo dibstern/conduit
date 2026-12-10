@@ -2,6 +2,8 @@
 // stream socket, in an in-process daemon with the real Page Browser. What this must catch:
 // - a leave-page dialog is answered by Playwright before anyone sees it, or never shows in
 //   browser_status, or browser_snapshot reads past it;
+// - the agent's act, evaluate, navigate or wait_for runs while a dialog holds the page, or its
+//   click that opens one waits out its timeout;
 // - the user's answer lands while the agent drives, or the agent's while the user does;
 // - two answers to one dialog both reach the page, or the second is told anything but
 //   "already answered", whoever sent it;
@@ -344,6 +346,36 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 		const leftPage = await page.evaluate(() => document.body.textContent);
 		report["leftWithDialogOpen"] = { url: left.url, leftPage };
 		expect(leftPage).toBe("");
+
+		// The agent clicks a button that asks: the click returns once the dialog shows, and
+		// the agent's other actions are refused until it is answered.
+		await drive("agent");
+		await page.setContent(
+			`<button style="width: 200px; height: 100px" onclick="document.title = confirm('Delete?')">Delete</button>`,
+		);
+		const held = {
+			act: await call("browser_act", { action: "click", ...button }),
+			evaluate: await call("browser_evaluate", {
+				expression: "document.title",
+			}),
+			navigate: await call("browser_navigate", { history: "reload" }),
+			waitFor: await call("browser_wait_for", { text: "Delete" }),
+		};
+		report["agentHeldByDialog"] = held;
+		const pending = {
+			error:
+				"The page has a pending confirm dialog: answer it with browser_dialog first.",
+		};
+		expect(held).toEqual({
+			act: pending,
+			evaluate: pending,
+			navigate: pending,
+			waitFor: pending,
+		});
+		expect(
+			(await call("browser_dialog", { accept: true }))["answered"],
+		).toEqual({ kind: "confirm", message: "Delete?", accepted: true });
+		await page.waitForFunction(() => document.title === "true");
 		viewer.close();
 	} finally {
 		await project.stop();
