@@ -114,6 +114,7 @@ export class BrowserViewer {
 	}
 
 	#dial(): void {
+		this.#redial = undefined;
 		const url = new URL(BROWSER_STREAM_PATH, location.href);
 		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
 		url.search = new URLSearchParams({
@@ -140,9 +141,9 @@ export class BrowserViewer {
 		this.#socket = socket;
 	}
 
-	/** Redial at once instead of waiting out the pause, unless a dial is under way. */
+	/** Redial at once instead of waiting out the pause; a dial already under way has no pause to skip. */
 	redialNow(): void {
-		if (this.#closed || this.#socket?.readyState !== WebSocket.CLOSED) return;
+		if (this.#redial === undefined) return;
 		clearTimeout(this.#redial);
 		this.#dial();
 	}
@@ -199,6 +200,7 @@ export class BrowserViewer {
 	close(): void {
 		this.#closed = true;
 		clearTimeout(this.#redial);
+		this.#redial = undefined;
 		this.#socket?.close();
 	}
 }

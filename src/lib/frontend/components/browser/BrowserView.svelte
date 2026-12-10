@@ -6,8 +6,9 @@
 	import { agentColor, BrowserViewer, goBackInBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
-	import { sessionViewState } from "../../stores/session-view.svelte.js";
+	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
+	import { terminalState } from "../../stores/terminal.svelte.js";
 	import { themeState } from "../../stores/theme.svelte.js";
 	import { showToast } from "../../stores/ui.svelte.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
@@ -23,6 +24,7 @@
 	import MenuRadioGroup from "../ui/MenuRadioGroup.svelte";
 	import MenuRadioItem from "../ui/MenuRadioItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
+	import { toggleTerminal } from "../layout/chrome-actions.js";
 	import { currentServers, sessionViews } from "../layout/session-views.js";
 	import BrowserStatePage, { type BrowserState } from "./BrowserStatePage.svelte";
 	import BrowserTabCount from "./BrowserTabCount.svelte";
@@ -95,12 +97,18 @@
 		return { url, host, rest: `${pathname === "/" ? "" : pathname}${search}${hash}` };
 	});
 
+	/** The Terminal lives beside chat, which an expanded pane hides, so the empty Browser steps aside rather than toggling a panel nobody can see. */
+	function openTerminal() {
+		setRightPaneView("closed");
+		if (!terminalState.panelOpen) toggleTerminal();
+	}
+
 	/** What stands in for the page when there is none to show (V22, V23). */
 	const statePage = $derived.by((): BrowserState | undefined => {
 		if (!tab) {
 			const view = (id: string) => sessionViews.find((candidate) => candidate.id === id);
 			return currentServers().length === 0
-				? { state: "empty", icon: "compass", title: "Nothing to browse yet", detail: `This session has no dev servers running. Ask ${agent?.label ?? "the agent"} to start one, or start it in the Terminal.`, action: { icon: "terminal", label: "Open Terminal", run: () => view("terminal")?.select() } }
+				? { state: "empty", icon: "compass", title: "Nothing to browse yet", detail: `This session has no dev servers running. Ask ${agent?.label ?? "the agent"} to start one, or start it in the Terminal.`, action: { icon: "terminal", label: "Open Terminal", run: openTerminal } }
 				: { state: "empty", icon: "compass", title: "No tabs open", detail: "Open one of this session's dev servers from Servers.", action: { icon: "globe", label: "Open Servers", run: () => view("servers")?.select() } };
 		}
 		if (tab.crashed) return { state: "crashed", icon: "bug", tone: "error", title: "This tab crashed", detail: "The browser under this page stopped. Reload the tab to open the page again.", action: { icon: "rotate-cw", label: "Reload tab", run: () => reopenBrowserTab(tab) } };

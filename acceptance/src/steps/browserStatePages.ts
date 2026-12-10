@@ -125,6 +125,23 @@ export const browserStatePagesHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "expand the Browser pane",
+		match: /^I expand the Browser pane$/,
+		run: async ({ world }) => {
+			const expand = world.page.locator("#files-pane-expand");
+			await expand.click();
+			await expect(expand).toHaveAttribute("aria-pressed", "true");
+		},
+	},
+	{
+		name: "assert the Terminal took the Browser's place",
+		match: /^the Terminal shows in place of the Browser$/,
+		run: async ({ world }) => {
+			await expect(world.page.locator("#terminal-panel")).toBeVisible();
+			await expect(world.page.getByTestId("side-pane-files")).toHaveCount(0);
+		},
+	},
+	{
 		name: "assert the tab reopens sent",
 		match: /^the view has sent one tab reopen for (\S+)$/,
 		run: async ({ world, match }) => {

@@ -12,6 +12,15 @@ Scenario: V22 with no dev servers and no tabs, the Browser says there is nothing
   And the Browser's state page also says Ask Claude to start one, or start it in the Terminal.
   And the right-pane region visually matches browser-state-empty at 98 percent
 
+Scenario: V22 Open Terminal from an expanded Browser pane steps aside so the Terminal shows
+  Given a session already exists on the Claude harness
+  And the session's agent drives its checkout Browser Tab at epoch 3
+  When I open the Browser view
+  And I expand the Browser pane
+  And the session's Browser Tabs all close
+  And I choose Open Terminal on the Browser's state page
+  Then the Terminal shows in place of the Browser
+
 Scenario: V22 before its first frame the tab says what it is waiting for
   Given a session already exists on the Claude harness
   And the session's agent drives its checkout Browser Tab at epoch 3
