@@ -60,8 +60,8 @@ const fixedSeeds: readonly [number, ...number[]] =
 			]
 		: [seedBase, ...Array.from({ length: 7 }, (_, i) => seedBase + i + 1)];
 const runs = count("RUN_LEDGER_TRACE_RUNS", 100);
-// A seed takes about 2.5 s alone at 100 runs, so the 10 s default fails it under the pre-commit
-// hook's parallel build and typecheck; a long-seed run scales the bound with its run count.
+// A seed takes under a second at 100 runs even at load 200, so the bound is headroom for the
+// pre-commit hook's parallel build and typecheck; a long-seed run scales it with its run count.
 const seedTimeout = 30_000 * Math.max(1, runs / 100);
 const maxCommands = count("RUN_LEDGER_TRACE_COMMANDS", 80);
 const oracleCoverage = new Coverage();

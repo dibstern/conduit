@@ -3090,6 +3090,17 @@ export function evolve(
 	return next;
 }
 
+/**
+ * evolve over a stored log, folded into one world on first read: a copy of the world per entry
+ * made LI4's refold after every step quadratic in copies, most of a generated trace's time.
+ */
+export function replay(
+	state: ReferenceState,
+	entries: readonly ReferenceEntry[],
+): ReferenceState {
+	return { ...state, entries: [...state.entries, ...entries] };
+}
+
 function inputState(world: World, run: Run, inputId: string): InputState {
 	const input = world.inputs.get(inputId);
 	if (input?.failed !== undefined)

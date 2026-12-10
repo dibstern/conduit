@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { Data, Effect, Fiber, Layer, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { AccountIdSchema } from "../../../../src/lib/contracts/account.js";
 import { WsRpcGroup } from "../../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -512,7 +512,11 @@ export function replayTrace(
 		],
 		now: origin,
 	});
-	return Effect.runPromise(
+	// A test that times out leaves its replay running on the fake clock, file hook and probe override
+	// the next replay installs, and every later replay in the file then fails with it. Ending the
+	// test interrupts the replay and waits for its teardown.
+	const abort = new AbortController();
+	const replay = Effect.runPromise(
 		Effect.gen(function* () {
 			const adapters = yield* ProviderAdapters;
 			yield* adapters.registerProject(
@@ -539,13 +543,16 @@ export function replayTrace(
 			// Ready work: Effect's scheduler queues setImmediate, and the stack's fs calls finish on
 			// libuv's pool, so drained once neither is pending. fs/promises readFile and writeFile
 			// (FSReqCallback) are listed by no getActiveResourcesInfo, so fileCallbacks counts them.
-			const drain = Effect.promise(async () => {
+			// Interrupted, the loop stops too: another replay's drain left spinning keeps an Immediate
+			// pending, so each drain would wait on the other's for good.
+			const drain = Effect.promise(async (signal) => {
 				do await new Promise<void>((resolve) => setImmediate(resolve));
 				while (
-					fileCallbacks.size > 0 ||
-					process
-						.getActiveResourcesInfo()
-						.some((kind) => kind === "Immediate" || kind.startsWith("FSReq"))
+					!signal.aborted &&
+					(fileCallbacks.size > 0 ||
+						process
+							.getActiveResourcesInfo()
+							.some((kind) => kind === "Immediate" || kind.startsWith("FSReq")))
 				);
 			});
 			const settle = (until: number) =>
@@ -783,5 +790,14 @@ export function replayTrace(
 				}),
 			),
 		),
+		{ signal: abort.signal },
 	);
+	onTestFinished(() => {
+		abort.abort();
+		return replay.then(
+			() => undefined,
+			() => undefined,
+		);
+	});
+	return replay;
 }
