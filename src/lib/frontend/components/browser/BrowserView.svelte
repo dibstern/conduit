@@ -1,9 +1,9 @@
 <!-- One Browser Tab as a full viewer: its URL row, the Driver toggle and the live page (V1, V3, V5).
-     A phone gets its own header and drives the page by touch (V8, V9). -->
+     While you drive, the mouse, wheel and keys reach the page; a phone gets its own header and drives it by touch (V8, V9). -->
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, goBackInBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, goBackInBrowserTab, navigateBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
@@ -50,6 +50,12 @@
 		"conduit-port": "That's conduit itself, which a session's browser never opens.",
 		"dns-failed": "The host name didn't resolve, so there was nothing to check it against.",
 	};
+	/** How far one wheel line scrolls, for wheels that count lines rather than pixels. */
+	const WHEEL_LINE_PX = 40;
+	const HINT_MS = 3000;
+	const MOUSE_BUTTONS = ["left", "middle", "right"] as const;
+	/** Keys the page must not see as key presses: IME and dead keys compose into text first. */
+	const COMPOSING_KEYS = new Set(["Process", "Dead", "Unidentified"]);
 
 	const tab = $derived(selectedBrowserTab(sessionState.currentId));
 	const tabId = $derived(tab?.tabId);
@@ -65,6 +71,12 @@
 	/** Where the last tap landed on the page, standing in for the field it focused. */
 	let focusY = $state<number>();
 	let keyboardInset = $state(0);
+	/** Keys sent down and not yet up, by code, so a blur can release them. */
+	const heldKeys = new Map<string, string>();
+	/** What you're typing into the address field, while you are. */
+	let draft = $state<string>();
+	/** When you last tried to use the page while the agent drives. */
+	let hintAt = $state(0);
 	const compact = $derived(sessionViewState.compact);
 
 	$effect(() => {
@@ -121,11 +133,17 @@
 		return undefined;
 	});
 
-	// The page's focused field raises the phone keyboard through a stand-in input.
+	// Keys reach the page through a stand-in input. A click focuses it on the desktop; on the phone the page's
+	// focused field does, which raises the keyboard. Handing the page to the agent gives the keys back to conduit.
 	const wantsKeyboard = $derived(compact && !agentDrives && slots.editableFocus?.focused === true);
 	$effect(() => {
 		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
-		else if (keyboardInput && document.activeElement === keyboardInput) keyboardInput.blur();
+		else if ((compact || agentDrives) && keyboardInput && document.activeElement === keyboardInput) keyboardInput.blur();
+	});
+	$effect(() => {
+		if (!hintAt) return;
+		const timer = setTimeout(() => (hintAt = 0), HINT_MS);
+		return () => clearTimeout(timer);
 	});
 	// The keyboard shrinks only the visual viewport, so the tab keeps its size and the page pans instead.
 	$effect(() => {
@@ -149,16 +167,30 @@
 		return Math.max(0, Math.min(frameTop + frame.height * scale - visibleHeight, frameTop + focusY * scale + FIELD_CLEARANCE_PX - visibleHeight));
 	});
 
-	function pagePoint(event: PointerEvent) {
+	/** The event's point on the page, or none off the frame unless `clamp` pulls it to the frame's edge. */
+	function pagePoint(event: MouseEvent, clamp = false) {
 		const box = frameBox?.getBoundingClientRect();
 		if (!frame || !box || scale <= 0) return undefined;
-		const point = { x: (event.clientX - box.left) / scale, y: (event.clientY - box.top) / scale };
-		return point.x >= 0 && point.y >= 0 && point.x <= frame.width && point.y <= frame.height ? point : undefined;
+		const x = (event.clientX - box.left) / scale;
+		const y = (event.clientY - box.top) / scale;
+		if (clamp) return { x: Math.min(frame.width, Math.max(0, x)), y: Math.min(frame.height, Math.max(0, y)) };
+		return x >= 0 && y >= 0 && x <= frame.width && y <= frame.height ? { x, y } : undefined;
 	}
 
-	// While you drive, a tap clicks the page and a pan scrolls it; the mouse and keys are the desktop's.
+	const modifiers = (event: MouseEvent | KeyboardEvent) => ({ alt: event.altKey, ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey });
+
+	// Touching the page never takes control: while the agent drives it sends nothing and says where the switch is.
+	function pointerDown(event: PointerEvent) {
+		if (statePage) return;
+		if (agentDrives) hintAt = Date.now();
+		else if (event.pointerType === "touch") touchDown(event);
+		// A drag keeps reaching the page after it leaves the surface.
+		else surface?.setPointerCapture(event.pointerId);
+	}
+
+	// While you drive, a tap clicks the page and a pan scrolls it.
 	function touchDown(event: PointerEvent) {
-		if (event.pointerType !== "touch" || agentDrives || statePage || touch) return;
+		if (touch) return;
 		// No compatibility mouse events, whose focus change would drop the keyboard.
 		event.preventDefault();
 		touch = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, panned: false };
@@ -187,6 +219,103 @@
 		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
 	}
 
+	// The mouse clicks, drags and hovers the page, and a press moves the keys to it.
+	function mouseInput(event: MouseEvent) {
+		if (agentDrives || statePage || !viewer) return;
+		const kind = event.type === "mousedown" ? "down" : event.type === "mouseup" ? "up" : "move";
+		const held = event.buttons & 1 ? "left" : event.buttons & 4 ? "middle" : event.buttons & 2 ? "right" : "none";
+		const button = kind === "move" ? held : MOUSE_BUTTONS[event.button];
+		if (!button) return;
+		if (kind === "down") {
+			// Conduit keeps no selection or focus of its own from a press on the page.
+			event.preventDefault();
+			keyboardInput?.focus({ preventScroll: true });
+		}
+		const point = pagePoint(event, kind === "up" || (kind === "move" && held !== "none"));
+		if (point) viewer.pointer({ kind, ...point, button, clickCount: kind === "move" ? 0 : event.detail, modifiers: modifiers(event) });
+	}
+
+	function wheel(event: WheelEvent) {
+		const point = agentDrives || statePage ? undefined : pagePoint(event);
+		if (!point || !viewer) return;
+		event.preventDefault();
+		const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surfaceHeight : 1;
+		viewer.scroll(point.x, point.y, (event.deltaX * unit) / scale, (event.deltaY * unit) / scale, modifiers(event));
+	}
+
+	// Characters reach the page as text, so composed and pasted text arrive whole; other keys go as presses.
+	// Every key stops here, so conduit's shortcuts don't fire while you type into the page.
+	function keyDown(event: KeyboardEvent) {
+		event.stopPropagation();
+		if (agentDrives || !viewer || event.isComposing || COMPOSING_KEYS.has(event.key)) return;
+		const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+		// The paste event carries the clipboard.
+		if (command && event.key.toLowerCase() === "v") return;
+		if (!command && [...event.key].length === 1) return;
+		event.preventDefault();
+		if (command && event.key.toLowerCase() === "c") {
+			copySelection(viewer);
+			return;
+		}
+		heldKeys.set(event.code, event.key);
+		viewer.key({ kind: "down", key: event.key, code: event.code, modifiers: modifiers(event) });
+	}
+
+	function keyUp(event: KeyboardEvent) {
+		event.stopPropagation();
+		if (heldKeys.delete(event.code)) viewer?.key({ kind: "up", key: event.key, code: event.code, modifiers: modifiers(event) });
+	}
+
+	function releaseKeys() {
+		for (const [code, key] of heldKeys) viewer?.key({ kind: "up", key, code, modifiers: { alt: false, ctrl: false, meta: false, shift: false } });
+		heldKeys.clear();
+	}
+
+	function typed(event: Event & { currentTarget: HTMLInputElement }) {
+		if (event instanceof InputEvent && event.isComposing) return;
+		if (!agentDrives && event instanceof InputEvent && event.inputType === "insertText" && event.data) viewer?.type(event.data);
+		event.currentTarget.value = "";
+	}
+
+	function compose(event: CompositionEvent & { currentTarget: HTMLInputElement }) {
+		if (agentDrives) return;
+		const kind = event.type === "compositionstart" ? "start" : event.type === "compositionend" ? "end" : "update";
+		viewer?.compose({ kind, text: event.data });
+		if (kind === "end") event.currentTarget.value = "";
+	}
+
+	function paste(event: ClipboardEvent) {
+		event.preventDefault();
+		const text = event.clipboardData?.getData("text/plain");
+		if (text && !agentDrives) viewer?.paste(text);
+	}
+
+	// The clipboard write starts inside the key press, which Safari requires, and resolves with the page's reply.
+	function copySelection(attached: BrowserViewer) {
+		const text = attached.copy().then((copied) => new Blob([copied], { type: "text/plain" }));
+		void navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]).catch(toastFailure("Could not copy from the page"));
+	}
+
+	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
+		if (agentDrives) hintAt = Date.now();
+		else if (tab) navigateBrowserTab(tab.tabId, to);
+	}
+
+	function editAddress() {
+		if (agentDrives) hintAt = Date.now();
+		else draft = address.url;
+	}
+
+	function submitAddress(event: SubmitEvent) {
+		event.preventDefault();
+		const typedUrl = draft?.trim();
+		draft = undefined;
+		if (!typedUrl) return;
+		// A bare address opens like a browser's: plain http for this machine, https elsewhere.
+		const scheme = /^(localhost|127\.|\[::1\])/i.test(typedUrl) ? "http" : "https";
+		navigate({ url: /^[a-z][a-z\d+.-]*:\/\//i.test(typedUrl) ? typedUrl : `${scheme}://${typedUrl}` });
+	}
+
 	function switchDriver() {
 		if (tab && driver) void rpc("SetBrowserDriver", { tabId: tab.tabId, driver: agentDrives ? "user" : "agent", epoch: driver.epoch }).catch(toastFailure("Could not switch who drives the tab"));
 	}
@@ -204,8 +333,8 @@
 	}
 </script>
 
-{#snippet navButton(icon: string, label: string, disabled = false)}
-	<Button variant="toolbar" size="content" class="shrink-0 {compact ? 'size-[40px] rounded-[10px]' : 'size-7 rounded-md @max-[380px]:hidden'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel={label} title={label} {disabled} />
+{#snippet navButton(icon: string, label: string, to: "back" | "forward" | "reload", disabled = false)}
+	<Button variant="toolbar" size="content" class="shrink-0 {compact ? 'size-[40px] rounded-[10px]' : 'size-7 rounded-md @max-[380px]:hidden'}" iconOnly {icon} iconSize={compact ? 19 : 15} ariaLabel={label} title={label} {disabled} onclick={() => navigate(to)} />
 {/snippet}
 
 {#snippet driverToggle()}
@@ -223,30 +352,36 @@
 	</Button>
 {/snippet}
 
-<div class="flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
+<div class="relative flex min-h-0 min-w-0 flex-1 flex-col" style:--agent={agentColor(sessionDriver)}>
+	<!-- Holds the keys while you type into the page. On the phone it's focused while the page's field is, so the
+	     keyboard comes up; 16px keeps iOS from zooming. -->
+	<TextInput bind:element={keyboardInput} chrome="bare" size="content" data-testid="browser-keyboard" aria-label="Type into the page" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none absolute top-0 left-0 size-px text-[16px] opacity-0" onkeydown={keyDown} onkeyup={keyUp} onblur={releaseKeys} oninput={typed} oncompositionstart={compose} oncompositionupdate={compose} oncompositionend={compose} onpaste={paste} />
 	{#if compact}
 		<div class="relative flex h-[48px] shrink-0 items-center gap-[6px] border-b border-border-subtle bg-bg-surface pr-[4px] pl-[10px]">
 			<h2 class="m-0 min-w-0 flex-1 truncate text-[15px] font-semibold text-text">Browser</h2>
 			{#if driver}{@render driverToggle()}{/if}
 			<BrowserTabCount class="size-[40px] rounded-[10px]" />
 			<Button data-testid="browser-close" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="x" iconSize={20} ariaLabel="Close Browser" title="Close Browser" onclick={() => onClose?.()} />
-			<!-- Focused while the page's field is, so the phone raises its keyboard; 16px keeps iOS from zooming. -->
-			<TextInput bind:element={keyboardInput} chrome="bare" size="content" data-testid="browser-keyboard" aria-label="Type into the page" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none absolute top-0 left-0 size-px text-[16px] opacity-0" />
 		</div>
 	{/if}
 	{#if tab && driver}
 		<div class="@container flex shrink-0 items-center gap-[2px] border-b border-border-subtle bg-bg-surface px-1.5 {compact ? 'h-[50px]' : 'h-10'}">
-			{@render navButton("arrow-left", "Back", !slots.navigation?.canGoBack)}
+			{@render navButton("arrow-left", "Back", "back", !slots.navigation?.canGoBack)}
 			{#if !compact}
-				{@render navButton("arrow-right", "Forward", !slots.navigation?.canGoForward)}
-				{@render navButton("rotate-cw", "Reload")}
+				{@render navButton("arrow-right", "Forward", "forward", !slots.navigation?.canGoForward)}
+				{@render navButton("rotate-cw", "Reload", "reload")}
 			{/if}
-			<div data-testid="browser-address" title={address.url} class="mx-1 flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap bg-chip font-mono text-text-dimmer {compact ? 'h-[36px] gap-[8px] rounded-[10px] px-[12px] text-[13px]' : 'h-7 gap-1.5 rounded-lg px-2.5 text-[11.5px]'}">
+			<form data-testid="browser-address" title={address.url} class="mx-1 flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap bg-chip font-mono text-text-dimmer {compact ? 'h-[36px] gap-[8px] rounded-[10px] px-[12px] text-[13px]' : 'h-7 gap-1.5 rounded-lg px-2.5 text-[11.5px]'}" onsubmit={submitAddress}>
 				<Icon name="globe" size={compact ? 15 : 13} />
-				<span class="truncate"><span class="text-text">{address.host}</span>{address.rest}</span>
-			</div>
+				{#if draft === undefined}
+					<Button variant="ghost" size="content" layout="flow" tone="inherit" hoverFill="none" ariaLabel="Address" class="min-w-0 flex-1 truncate text-left" onclick={editAddress}><span class="text-text">{address.host}</span>{address.rest}</Button>
+				{:else}
+					<!-- Escape stops here, so it puts the address back without closing anything around it. -->
+					<TextInput bind:value={draft} chrome="bare" size="content" autofocus aria-label="Address" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" class="min-w-0 flex-1 text-text {compact ? 'text-[16px]' : ''}" onfocus={(event) => event.currentTarget.select()} onblur={() => (draft = undefined)} onkeydown={(event) => { if (event.key === "Escape") { event.stopPropagation(); draft = undefined; } }} />
+				{/if}
+			</form>
 			{#if compact}
-				{@render navButton("rotate-cw", "Reload")}
+				{@render navButton("rotate-cw", "Reload", "reload")}
 			{:else}
 				{@render driverToggle()}
 				<Menu ariaLabel="Viewport" align="end">
@@ -284,7 +419,9 @@
 		</div>
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)}>
+		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)} onmousedown={mouseInput} onmousemove={mouseInput} onmouseup={mouseInput} onwheel={wheel} oncontextmenu={(event) => {
+				if (!agentDrives && !statePage) event.preventDefault();
+			}}>
 			{#if frame && scale > 0}
 				<div bind:this={frameBox} class="relative shrink-0 {statePage?.overlay ? 'opacity-45 [filter:saturate(.4)_blur(1.5px)]' : ''}" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
 					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
@@ -299,6 +436,9 @@
 				<div data-testid="browser-loading" class="absolute inset-0 bg-bg-alt">
 					<span class="absolute bottom-0 left-0 rounded-tr-[7px] bg-bg-alt px-[9px] py-[3px] text-[11.5px] text-text-muted inset-ring inset-ring-border-subtle">Waiting for {address.host}…</span>
 				</div>
+			{/if}
+			{#if hintAt && agentDrives}
+				<div role="status" data-testid="browser-hint" class="pointer-events-none z-[var(--z-popover)] rounded-lg border border-border bg-popover-bg shadow-dropdown absolute top-1.5 px-2 py-1.5 text-xs text-text {compact ? 'right-2' : 'right-[60px]'}">{driverStatus}. Use <b class="font-semibold">{driverAction}</b> to use the page.</div>
 			{/if}
 			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}" style:bottom={`${keyboardInset}px`}></div>
 		</div>
