@@ -1,11 +1,16 @@
+import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeleteNeedsConfirm } from "../../../src/lib/contracts/ws-rpc.js";
 import type { InstanceOption } from "../../../src/lib/frontend/stores/discovery.svelte.js";
 import type { SessionInfo } from "../../../src/lib/frontend/types.js";
 import type { BackgroundTask } from "../../../src/lib/shared-types.js";
 
-const world = vi.hoisted(() => ({
-	rows: new Map<string, SessionInfo>(),
+const world = await vi.hoisted(async () => ({
+	/** Reactive, so askMoved's effect sees a row change after it starts waiting. */
+	rows: new (await import("svelte/reactivity")).SvelteMap<
+		string,
+		SessionInfo
+	>(),
 	/** Child session id to its runtime root's id. */
 	roots: new Map<string, string>(),
 	instances: [] as InstanceOption[],
@@ -337,17 +342,21 @@ describe("confirmStuckStop", () => {
 		expect(world.rpc).not.toHaveBeenCalled();
 	});
 
-	it("asks again when a newer snapshot refuses the entry", async () => {
+	it("asks again when a newer snapshot arrives after the refusal", async () => {
 		stuck(7);
 		world.rpc
-			.mockImplementationOnce(async () => {
-				stuck(8);
-				throw new Error("stale");
-			})
+			.mockRejectedValueOnce(new Error("stale"))
 			.mockResolvedValueOnce(undefined);
 		const confirmed = confirmStuckStop("stuck");
 		await dialogOpened();
 		resolveConfirm(true);
+		await until(() => world.rpc.mock.calls.length > 0);
+		await until(() => false);
+		// askMoved is now waiting on entry 7; only a reactive update can wake it.
+		flushSync();
+		expect(uiState.confirmDialog).toBeNull();
+		stuck(8);
+		flushSync();
 		await dialogOpened();
 		resolveConfirm(true);
 		await confirmed;

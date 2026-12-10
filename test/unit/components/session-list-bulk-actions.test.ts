@@ -305,9 +305,10 @@ describe("runBulkSnooze", () => {
 	});
 
 	it("undo restores each session's earlier snooze, or unsnoozes it", async () => {
+		const earlier = now + 60_000;
 		const snoozed = session("snoozed", {
 			snoozedAt: now - 1,
-			snoozedUntil: later,
+			snoozedUntil: earlier,
 		});
 		const forever = session("forever", { snoozedAt: now - 1 });
 		const woke = session("woke", { snoozedAt: now - 2, snoozedUntil: now - 1 });
@@ -318,7 +319,7 @@ describe("runBulkSnooze", () => {
 		expect(calls()).toEqual([
 			[
 				"SnoozeSession",
-				{ sessionId: "snoozed", originId: "client", until: later },
+				{ sessionId: "snoozed", originId: "client", until: earlier },
 			],
 			[
 				"SnoozeSession",
