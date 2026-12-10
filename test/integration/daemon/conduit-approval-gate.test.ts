@@ -4,7 +4,8 @@
 // prompt in a mode that asks; it asks in a mode that runs it, or runs in dontAsk; the prompt is
 // raised more than once, or is answered through a provider instead of the waiting call; the
 // answered or stopped prompt stays pending; Stop leaves the call waiting out its budget; the reply
-// names something other than the tool's own refusal.
+// names something other than the tool's own refusal; a prompt a killed daemon left stays pending
+// after restart, with no call waiting on it.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -439,69 +440,81 @@ it("Codex in plan mode: the tool raises one conduit prompt and runs only once it
 
 // --- OpenCode: the call conduit's plugin makes over the protected socket. ---
 
+const opencode = async (name: string) => {
+	const root = results(`opencode-${name}`);
+	harness = ProcessHarness.create({ managedOpenCode: true });
+	const fixture = harness;
+	await fixture.restart({
+		serviceEnvironment: { CONDUIT_TEST_APPROVAL_TOOL: "1" },
+	});
+	const socket = join(fixture.configDir, "relay.sock");
+	const browser = await fixture.connect();
+	const sessionId = await browser.createSession(
+		"Approval",
+		"managed-test",
+		"opencode",
+		{ permissionMode: "ask" },
+	);
+	await sendRpcRequest(socket, {
+		_tag: "input.submit",
+		sessionId,
+		inputId: "approval-prompt",
+		text: "Reply with pong.",
+		delivery: "queue",
+	});
+	// OpenCode's session id, as conduit's plugin names it once the prompt reached OpenCode.
+	// test-waits-allow polling: the fake OpenCode request log has no event.
+	await vi.waitFor(
+		() =>
+			expect(
+				fixture
+					.opencodeRequestBodies()
+					.some(({ path }) => path.endsWith("/prompt_async")),
+			).toBe(true),
+		{ timeout: TIMEOUT, interval: 100 },
+	);
+	const db = new Database(fixture.daemonStorePath(), { readonly: true });
+	const providerSessionId = (() => {
+		try {
+			return db
+				.prepare<[string], { sid: string }>(
+					"SELECT COALESCE(binding.provider_sid, session.provider_sid, session.id) AS sid FROM sessions session JOIN session_providers binding ON binding.session_id = session.id AND binding.status = 'active' WHERE session.id = ?",
+				)
+				.get(sessionId)?.sid;
+		} finally {
+			db.close();
+		}
+	})();
+	if (!providerSessionId)
+		throw new Error("The session is not bound to OpenCode");
+	return {
+		fixture,
+		browser,
+		sessionId,
+		root,
+		// The call conduit's OpenCode plugin makes for the tool.
+		call: () =>
+			sendRpcRequest(
+				socket,
+				{
+					_tag: "OpenCodePageTool",
+					instanceId: "managed-test",
+					providerSessionId,
+					toolName: TOOL,
+					arguments: { note: "opencode" },
+				},
+				{ requestTimeoutMs: TIMEOUT },
+			),
+	};
+};
+
 // test-waits-allow timeout-override: managed OpenCode's start and its first prompt exceed 30 s.
 it(
 	"OpenCode in ask mode: the call raises one conduit prompt and runs only once it is allowed",
 	async () => {
-		const root = results("opencode-ask");
-		harness = ProcessHarness.create({ managedOpenCode: true });
-		const fixture = harness;
-		await fixture.restart({
-			serviceEnvironment: { CONDUIT_TEST_APPROVAL_TOOL: "1" },
-		});
-		const socket = join(fixture.configDir, "relay.sock");
-		const browser = await fixture.connect();
-		const sessionId = await browser.createSession(
-			"Approval",
-			"managed-test",
-			"opencode",
-			{ permissionMode: "ask" },
-		);
-		await sendRpcRequest(socket, {
-			_tag: "input.submit",
-			sessionId,
-			inputId: "approval-prompt",
-			text: "Reply with pong.",
-			delivery: "queue",
-		});
-		// OpenCode's session id, as conduit's plugin names it once the prompt reached OpenCode.
-		// test-waits-allow polling: the fake OpenCode request log has no event.
-		await vi.waitFor(
-			() =>
-				expect(
-					fixture
-						.opencodeRequestBodies()
-						.some(({ path }) => path.endsWith("/prompt_async")),
-				).toBe(true),
-			{ timeout: TIMEOUT, interval: 100 },
-		);
-		const db = new Database(fixture.daemonStorePath(), { readonly: true });
-		const providerSessionId = (() => {
-			try {
-				return db
-					.prepare<[string], { sid: string }>(
-						"SELECT COALESCE(binding.provider_sid, session.provider_sid, session.id) AS sid FROM sessions session JOIN session_providers binding ON binding.session_id = session.id AND binding.status = 'active' WHERE session.id = ?",
-					)
-					.get(sessionId)?.sid;
-			} finally {
-				db.close();
-			}
-		})();
-		if (!providerSessionId)
-			throw new Error("The session is not bound to OpenCode");
-		// The call conduit's OpenCode plugin makes for the tool.
+		const { fixture, browser, sessionId, root, call } = await opencode("ask");
 		let result: unknown;
-		const called = sendRpcRequest(
-			socket,
-			{
-				_tag: "OpenCodePageTool",
-				instanceId: "managed-test",
-				providerSessionId,
-				toolName: TOOL,
-				arguments: { note: "opencode" },
-			},
-			{ requestTimeoutMs: TIMEOUT },
-		).then((reply) => {
+		const called = call().then((reply) => {
 			result = reply;
 		});
 		const card = await prompted(browser, sessionId);
@@ -515,4 +528,65 @@ it(
 		answeredOnce(prompts(fixture, sessionId, root), "once");
 	},
 	TIMEOUT,
+);
+
+// --- A daemon killed while the prompt waits: nothing in the new daemon waits on it. ---
+
+/**
+ * Kills the daemon under a waiting prompt and restarts it. The provider's first sight in the new
+ * daemon retires the prompt, unanswered, as it does a replaced provider process's own.
+ */
+const clearedAfterRestart = async (
+	fixture: ProcessHarness,
+	sessionId: string,
+	root: string,
+) => {
+	await fixture.kill();
+	await fixture.restart({
+		serviceEnvironment: { CONDUIT_TEST_APPROVAL_TOOL: "1" },
+	});
+	await fixture.connect(sessionId);
+	// test-waits-allow polling: the retirement is read back from the store.
+	await vi.waitFor(
+		() =>
+			expect(prompts(fixture, sessionId, root)).toEqual({
+				events: [
+					expect.objectContaining({ type: "permission.asked" }),
+					expect.objectContaining({
+						type: "permission.resolved",
+						data: expect.objectContaining({ decision: "reject" }),
+					}),
+				],
+				rows: [
+					expect.objectContaining({
+						status: "resolved",
+						provider_process_id: "conduit",
+					}),
+				],
+			}),
+		{ timeout: 20_000, interval: 250 },
+	);
+};
+
+it("Claude: a prompt a killed daemon left waiting is cleared once its runner reattaches", async () => {
+	const { fixture, browser, sessionId, root, turn } = await claude(
+		"restart",
+		"plan",
+	);
+	void turn().catch(() => undefined);
+	await prompted(browser, sessionId);
+	await clearedAfterRestart(fixture, sessionId, root);
+});
+
+// test-waits-allow timeout-override: managed OpenCode's start and its first prompt exceed 30 s.
+it(
+	"OpenCode: a prompt a killed daemon left waiting is cleared once OpenCode reconnects",
+	async () => {
+		const { fixture, browser, sessionId, root, call } =
+			await opencode("restart");
+		void call().catch(() => undefined);
+		await prompted(browser, sessionId);
+		await clearedAfterRestart(fixture, sessionId, root);
+	},
+	TIMEOUT * 2,
 );
