@@ -28,6 +28,11 @@
 // SOFTWARE.
 import { promises as dns, type LookupAddress } from "node:dns";
 import {
+	createServer as createHttpServer,
+	request as httpRequest,
+	type IncomingHttpHeaders,
+} from "node:http";
+import {
 	connect,
 	createServer,
 	isIP,
@@ -84,8 +89,21 @@ export type PublicProxy<Reason extends string = PublicProxyRefusalReason> = {
  */
 export type ProxyDecision<Reason extends string> =
 	| { readonly _tag: "Public" }
-	| { readonly _tag: "Connect"; readonly address: string }
+	| {
+			readonly _tag: "Connect";
+			readonly address: string;
+			/**
+			 * When set, every plain HTTP/1.1 request and WebSocket upgrade on the
+			 * connection is asked first, and a reason refuses that request alone.
+			 * TLS cannot be read, so it passes as is.
+			 */
+			readonly requests?: RequestCheck<Reason> | undefined;
+	  }
 	| { readonly _tag: "Refuse"; readonly reason: Reason };
+
+export type RequestCheck<Reason extends string> = (
+	headers: IncomingHttpHeaders,
+) => Effect.Effect<Reason | undefined>;
 
 /** Decides each connection from the host and port the page asked for. */
 export type ProxyPolicy<Reason extends string> = (target: {
@@ -101,6 +119,27 @@ const REPLY = {
 	connectionRefused: 5,
 	commandNotSupported: 7,
 } as const;
+
+/** A TLS record's first byte: a handshake. */
+const TLS_HANDSHAKE = 0x16;
+
+/** Per connection, so the proxy forwards them only by what it reads. */
+const HOP_BY_HOP = new Set([
+	"connection",
+	"keep-alive",
+	"proxy-connection",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+]);
+
+const endToEnd = (raw: ReadonlyArray<string>) =>
+	raw.flatMap((value, index) =>
+		index % 2 === 0 && !HOP_BY_HOP.has(value.toLowerCase())
+			? [value, raw[index + 1] ?? ""]
+			: [],
+	);
 
 const reply = (code: number) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
 
@@ -187,6 +226,7 @@ export const publicProxy = <Reason extends string = never>({
 			| {
 					readonly host: string;
 					readonly addresses: ReadonlyArray<LookupAddress>;
+					readonly requests?: RequestCheck<Reason> | undefined;
 			  }
 			| { readonly code: number; readonly refusal: Refusal };
 		const refusals = yield* Effect.acquireRelease(
@@ -235,6 +275,7 @@ export const publicProxy = <Reason extends string = never>({
 			target: { readonly host: string; readonly port: number },
 			addresses: ReadonlyArray<LookupAddress>,
 			early: ReadonlyArray<Buffer>,
+			replied = false,
 		) => {
 			const [first] = addresses;
 			if (first === undefined) return;
@@ -254,13 +295,17 @@ export const publicProxy = <Reason extends string = never>({
 			);
 			upstream.once("connect", () => {
 				connected = true;
-				client.write(reply(REPLY.succeeded));
+				if (!replied) client.write(reply(REPLY.succeeded));
 				for (const chunk of early) upstream.write(chunk);
 				upstream.pipe(client);
 				client.pipe(upstream);
 			});
 			upstream.once("error", (error) => {
 				if (connected) return;
+				if (replied) {
+					client.destroy();
+					return;
+				}
 				const refused = "code" in error && error.code === "ECONNREFUSED";
 				answer(
 					client,
@@ -271,6 +316,108 @@ export const publicProxy = <Reason extends string = never>({
 				if (connected) client.destroy();
 			});
 			client.on("close", () => upstream.destroy());
+		};
+
+		/**
+		 * A vouched connection whose requests the policy reads. It answers at
+		 * once, since each request makes its own upstream connection; TLS is
+		 * piped unread to the vouched address.
+		 */
+		const inspect = (
+			client: Socket,
+			target: { readonly host: string; readonly port: number },
+			early: ReadonlyArray<Buffer>,
+			check: RequestCheck<Reason>,
+			report: (reason: Reason) => void,
+		) => {
+			client.write(reply(REPLY.succeeded));
+			const allowed = (headers: IncomingHttpHeaders) =>
+				decide(check(headers)).then((reason) => {
+					if (reason === undefined) return true;
+					report(reason);
+					return false;
+				});
+			const http = createHttpServer((request, response) => {
+				allowed(request.headers).then(
+					(pass) => {
+						if (!pass) {
+							response.writeHead(403, { "content-type": "text/plain" });
+							response.end("conduit refused this request\n");
+							return;
+						}
+						const upstream = httpRequest(
+							{
+								host: target.host,
+								port: target.port,
+								method: request.method,
+								path: request.url,
+								headers: endToEnd(request.rawHeaders),
+								agent: false,
+							},
+							(answer) => {
+								response.writeHead(
+									answer.statusCode ?? 502,
+									answer.statusMessage,
+									endToEnd(answer.rawHeaders),
+								);
+								answer.pipe(response);
+							},
+						);
+						upstream.on("socket", track);
+						response.on("close", () => upstream.destroy());
+						upstream.on("error", () => {
+							if (response.headersSent) response.destroy();
+							else response.writeHead(502).end();
+						});
+						request.pipe(upstream);
+					},
+					() => response.destroy(),
+				);
+			});
+			http.on("upgrade", (request, socket: Socket, head: Buffer) => {
+				socket.pause();
+				allowed(request.headers).then(
+					(pass) => {
+						if (!pass) {
+							socket.end(
+								"HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+							);
+							return;
+						}
+						const upstream = track(
+							connect({ host: target.host, port: target.port }),
+						);
+						upstream.once("connect", () => {
+							const lines = [`${request.method} ${request.url} HTTP/1.1`];
+							for (let index = 0; index < request.rawHeaders.length; index += 2)
+								lines.push(
+									`${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}`,
+								);
+							upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+							upstream.write(head);
+							upstream.pipe(socket);
+							socket.pipe(upstream);
+						});
+						upstream.on("close", () => socket.destroy());
+						socket.on("close", () => upstream.destroy());
+					},
+					() => socket.destroy(),
+				);
+			});
+			http.on("clientError", (_error, socket) => socket.destroy());
+			const begin = (head: Buffer) => {
+				if (head[0] === TLS_HANDSHAKE) {
+					const address = { address: target.host, family: isIP(target.host) };
+					return forward(client, target, [address], [head], true);
+				}
+				client.pause();
+				client.unshift(head);
+				http.emit("connection", client);
+				client.resume();
+			};
+			const held = Buffer.concat(early);
+			if (held.length > 0) begin(held);
+			else client.once("data", begin);
 		};
 
 		/** The public rules: every address the host resolves to must be public. */
@@ -299,9 +446,10 @@ export const publicProxy = <Reason extends string = never>({
 			decide(policy({ host, port })).then((decision): Promise<Route> | Route =>
 				Match.valueTags(decision, {
 					Public: () => publicRoute(host),
-					Connect: ({ address }) => ({
+					Connect: ({ address, requests }) => ({
 						host: address,
 						addresses: [{ address, family: isIP(address) }],
+						requests,
 					}),
 					Refuse: ({ reason }) => ({
 						code: REPLY.notAllowedByRuleset,
@@ -312,8 +460,10 @@ export const publicProxy = <Reason extends string = never>({
 
 		const handle = (client: Socket, request: SocksRequest) => {
 			const { host, port } = request;
-			const refuse = (code: number, refusal: Refusal) => {
+			const report = (refusal: Refusal) =>
 				PubSub.publishUnsafe(refusals, { host, port, ...refusal });
+			const refuse = (code: number, refusal: Refusal) => {
+				report(refusal);
 				answer(client, code);
 			};
 			if (request.command !== 1 || port === 0) {
@@ -333,8 +483,14 @@ export const publicProxy = <Reason extends string = never>({
 				(next) => {
 					client.off("data", holdEarly);
 					if ("refusal" in next) return refuse(next.code, next.refusal);
-					if (!client.destroyed)
-						forward(client, { host: next.host, port }, next.addresses, early);
+					if (client.destroyed) return;
+					const target = { host: next.host, port };
+					if (next.requests === undefined)
+						forward(client, target, next.addresses, early);
+					else
+						inspect(client, target, early, next.requests, (reason) =>
+							report({ reason }),
+						);
 				},
 				// The policy was interrupted: the proxy is closing.
 				() => client.destroy(),
