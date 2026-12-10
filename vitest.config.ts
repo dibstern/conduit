@@ -8,6 +8,10 @@ const guardTests = ["test/unit/**/*.guard.test.ts"];
 // or stale (ENOTEMPTY); the pre-commit hook gives its guards run its own.
 const cacheDir = process.env.CONDUIT_VITEST_CACHE_DIR;
 
+// Project timeouts override the CLI's, so the coverage gate (about 4x slower)
+// raises them through the environment instead.
+const timeout = Number(process.env.CONDUIT_VITEST_TIMEOUT_MS) || 10_000;
+
 export default defineConfig({
 	plugins: [svelte()],
 	cacheDir,
@@ -66,8 +70,8 @@ export default defineConfig({
 					name: "guards",
 					include: guardTests,
 					environment: "node",
-					testTimeout: 10_000,
-					hookTimeout: 10_000,
+					testTimeout: timeout,
+					hookTimeout: timeout,
 				},
 			},
 			{
@@ -77,8 +81,8 @@ export default defineConfig({
 					exclude: guardTests,
 					include: ["test/unit/components/**/*.test.ts"],
 					environment: "jsdom",
-					testTimeout: 10_000,
-					hookTimeout: 10_000,
+					testTimeout: timeout,
+					hookTimeout: timeout,
 				},
 				resolve: {
 					conditions: ["browser"],
@@ -102,8 +106,8 @@ export default defineConfig({
 					isolate: false,
 					// Vitest requires a separate group for a different worker limit.
 					sequence: { groupOrder: 1 },
-					testTimeout: 10_000,
-					hookTimeout: 10_000,
+					testTimeout: timeout,
+					hookTimeout: timeout,
 				},
 			},
 			{
@@ -117,8 +121,8 @@ export default defineConfig({
 						"test/unit/persistence/**/*.test.ts",
 						"test/unit/pipeline/thinking-lifecycle-pipeline.test.ts",
 					],
-					testTimeout: 10_000,
-					hookTimeout: 10_000,
+					testTimeout: timeout,
+					hookTimeout: timeout,
 					// Some unit tests outside the explicit SQLite project still touch
 					// native SQLite bindings. Threads can segfault during teardown.
 					pool: "forks",

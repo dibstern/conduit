@@ -58,15 +58,15 @@ const env = {
 	NODE_OPTIONS: "--max-old-space-size=8192",
 	// Its own Vite cache, so running beside `pnpm test:unit` in verify cannot race it.
 	CONDUIT_VITEST_CACHE_DIR: "node_modules/.vite-ub",
+	// Coverage slows the suite about 4x; vitest.config.ts reads this, because its
+	// per-project timeouts would override --testTimeout and --hookTimeout.
+	CONDUIT_VITEST_TIMEOUT_MS: "60000",
 };
 const COVERAGE_FLAGS = [
 	"--coverage.enabled",
 	"--coverage.reporter=lcovonly",
 	"--coverage.thresholds.lines=0",
 	"--coverage.thresholds.branches=0",
-	// Coverage slows the suite about 4x; the source-scanning guards then pass 10 s.
-	"--testTimeout=60000",
-	"--hookTimeout=60000",
 ];
 
 const git = (...args) =>
