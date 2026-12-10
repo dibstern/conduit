@@ -1,7 +1,6 @@
 import { type Component, tick } from "svelte";
 import type { BrowserOpenTarget } from "../../../contracts/browser.js";
 import {
-	browserPlayer,
 	minimisedPlayers,
 	selectBrowserTab,
 	sessionBrowserTabs,
@@ -49,10 +48,8 @@ const browserView: SessionView = {
 	isOn: () =>
 		sessionViewState.rightPaneView === "browser" &&
 		(!sessionViewState.compact || !terminalState.panelOpen),
-	// Leaving the full view floats the tab again, even if it came from the dock.
 	select: () => {
 		minimisedPlayers.delete(sessionState.currentId ?? "");
-		browserPlayer.docked = false;
 		selectPane("browser");
 	},
 };

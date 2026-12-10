@@ -29,6 +29,10 @@
 	const shown = $derived(!!tabId && !!sessionId && !minimisedPlayers.has(sessionId) && (compact ? activeSessionView() === "chat" : sessionViewState.rightPaneView !== "browser"));
 	// The keyboard needs the room, so the dock floats at the top while it is up and docks again once it closes (V13).
 	const docked = $derived(compact && browserPlayer.docked && !sessionViewState.keyboardOpen);
+	// However the phone's full view opened, leaving it floats the tab again, even if it came from the dock.
+	$effect(() => {
+		if (compact && activeSessionView() === "browser") browserPlayer.docked = false;
+	});
 	const corner = $derived(compact && browserPlayer.docked && sessionViewState.keyboardOpen ? `top-${browserPlayer.corner.split("-")[1]}` : browserPlayer.corner);
 
 	let viewer = $state<BrowserViewer>();

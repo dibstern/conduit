@@ -76,7 +76,7 @@ Scenario: V11 the dock shows who drives; tapping its page while the agent drives
   When I tap the player
   Then the dock shows the checkout above the composer
   And the Driver toggle reads Claude is driving Take control
-  When I tap the docked page at 196, 343
+  When I tap the docked page at 196, 485
   Then the dock says Claude is driving. Use Take control to use the page.
   And the page has received no input
   And the screen region visually matches phone-browser-dock at 98 percent
@@ -99,13 +99,13 @@ Scenario: V12 tapping a page field in the dock while you drive opens the full vi
   And the viewport is a touch phone
   And the session's user drives its phone checkout Browser Tab at epoch 4
   When I tap the player
-  And I tap the docked page at 196, 343
-  Then the page has received one tap within a screen pixel of 196, 343
+  And I tap the docked page at 196, 485
+  Then the page has received one tap within a screen pixel of 196, 485
   When the tab's stream reports the page's field focused
   Then the phone Browser shows the checkout full screen
   And the keyboard input has focus
   When the keyboard opens, taking 336 pixels of the visual viewport
-  Then the page area ends at the top of the keyboard, with the field at 343 above it
+  Then the page area ends at the top of the keyboard, with the field at 485 above it
   And the view has only ever reported the size 393 × 754
   And the screen region visually matches phone-browser-dock-page-field at 98 percent
 
