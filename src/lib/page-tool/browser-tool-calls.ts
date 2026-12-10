@@ -795,6 +795,27 @@ const answer = (
 			return Effect.flatMap(tabArgs, ({ tabId }) =>
 				close(tabs, sessionId, tabId),
 			);
+		default:
+			return tabSetting(tabs, sessionId, toolName, input, invalid);
+	}
+};
+
+/** The tools that answer the page's dialog or set the tab's size or appearance as the agent. */
+const tabSetting = (
+	tabs: Tabs,
+	sessionId: string,
+	toolName: Exclude<
+		BrowserToolCallName,
+		| "browser_open"
+		| "browser_list"
+		| "browser_status"
+		| "browser_snapshot"
+		| "browser_close"
+	>,
+	input: unknown,
+	invalid: () => string,
+): Effect.Effect<PageToolReply, string> => {
+	switch (toolName) {
 		case "browser_dialog":
 			// Extra keys are refused, so credentials never reach a sign-in.
 			return Effect.flatMap(
