@@ -61,7 +61,7 @@ Scenario: Space presses the page's select or button, and types a space only into
   When I open the Browser view
   And I click the page at 156, 300
   And I press Space in the page
-  And the tab's stream reports the page's field focused
+  And the page reports its field focused, and the view has heard
   And I press Space in the page
   Then the page has received Space as a key press, then as text
 

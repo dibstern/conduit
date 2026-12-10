@@ -150,6 +150,28 @@ export const browserStandInsHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "report the page's field focused, once the view has it",
+		match: /^the page reports its field focused, and the view has heard$/,
+		run: async ({ world }) => {
+			// The stream keeps its order, so once a later message shows, the view has the focus too.
+			const heard = "Checkout · a field has focus";
+			const rpc = requireRpcControl(world.page);
+			rpc.sendBrowserStream(CHECKOUT, { _tag: "editableFocus", focused: true });
+			rpc.sendBrowserStream(CHECKOUT, {
+				_tag: "navigation",
+				url: "http://localhost:5173/checkout",
+				title: heard,
+				loading: false,
+				canGoBack: false,
+				canGoForward: false,
+			});
+			await expect(world.page.getByTestId("browser-frame")).toHaveAttribute(
+				"alt",
+				heard,
+			);
+		},
+	},
+	{
 		name: "assert how Space reached the page",
 		match: /^the page has received Space as (.+)$/,
 		run: async ({ world, match }) => {
