@@ -159,7 +159,7 @@
 			"lib.domain.daemon.Layers.page-browser-layer.switchRefusal": 5
 		},
 		"src/lib/domain/daemon/Layers/preview-gate-layer.ts": {
-			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 52
+			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 48
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 30
@@ -283,7 +283,7 @@
 			"lib.domain.daemon.Services.project-services.projectConfig": 4
 		},
 		"src/lib/domain/daemon/Services/public-proxy.ts": {
-			"lib.domain.daemon.Services.public-proxy.publicProxy": 32,
+			"lib.domain.daemon.Services.public-proxy.publicProxy": 26,
 			"lib.domain.daemon.Services.public-proxy.readRequest": 13
 		},
 		"src/lib/domain/daemon/Services/read-request.ts": {
