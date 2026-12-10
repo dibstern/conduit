@@ -1346,24 +1346,6 @@
 		"src/lib/project-folders.ts": {
 			"lib.project-folders.checkFolders": 11
 		},
-		"src/lib/provider/claude/claude-fork-query.ts": {
-			"lib.provider.claude.claude-fork-query.makeClaudeForkQuery": 32
-		},
-		"src/lib/provider/claude/claude-goal-tracker.ts": {
-			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.observe": 47,
-			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.settle": 12,
-			"lib.provider.claude.claude-goal-tracker.ClaudeGoalTracker.update": 16,
-			"lib.provider.claude.claude-goal-tracker.isGoalClearRecord": 17,
-			"lib.provider.claude.claude-goal-tracker.readClaudeGoalStatus": 25
-		},
-		"src/lib/provider/claude/claude-message-ownership-runtime.ts": {
-			"lib.provider.claude.claude-message-ownership-runtime.applyClaudeOwnershipDecisionEffect": 80,
-			"lib.provider.claude.claude-message-ownership-runtime.decideClaudeMessageOwnershipEffect": 34,
-			"lib.provider.claude.claude-message-ownership-runtime.endClaudeMessageOwnershipEffect": 18,
-			"lib.provider.claude.claude-message-ownership-runtime.finalReadClaudeSubagentFeedEffect": 9,
-			"lib.provider.claude.claude-message-ownership-runtime.settleClaudeSubagentRunEffect": 11,
-			"lib.provider.claude.claude-message-ownership-runtime.subagentTranscript": 17
-		},
 		"src/lib/provider/claude/claude-message-ownership.ts": {
 			"lib.provider.claude.claude-message-ownership.createClaudeMessageOwnership": 84,
 			"lib.provider.claude.claude-message-ownership.launcherInput": 11

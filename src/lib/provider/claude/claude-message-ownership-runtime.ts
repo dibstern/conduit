@@ -8,6 +8,7 @@ import {
 	ClaudeBoundaryError,
 	ClaudeRuntimeError,
 } from "../event-sink-errors.js";
+import type { EventSink } from "../types.js";
 import {
 	claudeTaskNotificationMetadata,
 	claudeTaskProgressMetadata,
@@ -33,7 +34,9 @@ import {
 import type {
 	ClaudeSessionContext,
 	ClaudeSubagentLivePoller,
+	ClaudeSubagentTaskContext,
 	ClaudeSubagentTranscriptSnapshot,
+	SDKMessage,
 	SessionMessage,
 } from "./types.js";
 
@@ -74,30 +77,51 @@ function subagentTranscript(
 		};
 		const read =
 			yield* resolveReadClaudeSubagentTranscriptEffect(readTranscript);
-		if (read) {
-			const snapshot = yield* read(childSessionId);
-			for (const message of snapshot.messages)
-				cursor.messageRoles.set(message.id, message.role);
-			for (const part of snapshot.parts) {
-				if (part.type === "tool") {
-					cursor.toolStarts.add(part.id);
-					if (part.status === "completed" || part.status === "error")
-						cursor.toolCompletions.add(part.id);
-					cursor.toolMessageIds?.set(part.id, part.messageId);
-				} else if (part.type === "text" || part.type === "thinking") {
-					const separator = part.id.lastIndexOf("-");
-					if (separator < 0 || part.id.slice(0, separator) !== part.messageId)
-						continue;
-					const offsetKey = `${part.messageId}:${part.id.slice(separator + 1)}`;
-					const offsets =
-						part.type === "text" ? cursor.textOffsets : cursor.thinkingOffsets;
-					offsets?.set(offsetKey, part.text?.length ?? 0);
-				}
-			}
-		}
+		if (read) seedTranscriptCursor(cursor, yield* read(childSessionId));
 		transcripts.set(childSessionId, cursor);
 		return cursor;
 	});
+}
+
+/** Mark a stored transcript as already sent, so routing resumes after it. */
+function seedTranscriptCursor(
+	cursor: ClaudeSubagentTranscriptCursor,
+	snapshot: ClaudeSubagentTranscriptSnapshot,
+): void {
+	for (const message of snapshot.messages)
+		cursor.messageRoles.set(message.id, message.role);
+	for (const part of snapshot.parts) {
+		if (part.type === "tool") seedToolPart(cursor, part);
+		else if (part.type === "text" || part.type === "thinking")
+			seedTextOffset(cursor, part);
+	}
+}
+
+type TranscriptPart = ClaudeSubagentTranscriptSnapshot["parts"][number];
+
+function seedToolPart(
+	cursor: ClaudeSubagentTranscriptCursor,
+	part: TranscriptPart,
+): void {
+	cursor.toolStarts.add(part.id);
+	if (part.status === "completed" || part.status === "error")
+		cursor.toolCompletions.add(part.id);
+	cursor.toolMessageIds?.set(part.id, part.messageId);
+}
+
+/** Text part ids are `<messageId>-<index>`; others are not offsets. */
+function seedTextOffset(
+	cursor: ClaudeSubagentTranscriptCursor,
+	part: TranscriptPart,
+): void {
+	const separator = part.id.lastIndexOf("-");
+	if (separator < 0 || part.id.slice(0, separator) !== part.messageId) return;
+	const offsets =
+		part.type === "text" ? cursor.textOffsets : cursor.thinkingOffsets;
+	offsets?.set(
+		`${part.messageId}:${part.id.slice(separator + 1)}`,
+		part.text?.length ?? 0,
+	);
 }
 
 /** Prefer the Task's human description ("Audit auth flow") — the raw
@@ -130,29 +154,8 @@ export function decideClaudeMessageOwnershipEffect(
 						receivedAt: input.receivedAt ?? (yield* Clock.currentTimeMillis),
 					}
 				: input;
-		// Sample at SDK ingress, before ownership can hold this start or wait
-		// for another delivery. Duplicate starts keep the earliest receipt.
-		if (
-			ctx.subagentTasks &&
-			timedInput.kind === "sdk" &&
-			timedInput.message.type === "system" &&
-			timedInput.message.subtype === "task_started"
-		) {
-			const message = timedInput.message;
-			const known = ctx.subagentTasks.get(message.task_id);
-			const toolUseId = message.tool_use_id ?? known?.toolUseId;
-			if (toolUseId !== undefined) {
-				const receivedAt = timedInput.receivedAt;
-				ctx.subagentTasks.set(message.task_id, {
-					...known,
-					toolUseId,
-					startedAt: Math.min(known?.startedAt ?? receivedAt, receivedAt),
-					...(message.workflow_name
-						? { workflowName: message.workflow_name }
-						: {}),
-				});
-			}
-		}
+		if (timedInput.kind === "sdk")
+			recordTaskStartReceipt(ctx, timedInput.message, timedInput.receivedAt);
 		yield* permit.withPermits(1)(
 			// Once an issuer is registered, deliver its tool before another input can
 			// use it. Finish reserved deliveries before a final read interrupts a poll.
@@ -161,43 +164,8 @@ export function decideClaudeMessageOwnershipEffect(
 					const decisions = ctx.messageOwnership?.decide(timedInput) ?? [];
 					// Record terminal reports before delivery can fork a final read.
 					// Replayed held reports take this path as well as live SDK input.
-					for (const decision of decisions) {
-						if (decision.kind !== "route" || !decision.tool) continue;
-						const message = decision.message;
-						if (message.type !== "system") continue;
-						const status =
-							message.subtype === "task_notification"
-								? message.status
-								: message.subtype === "task_updated"
-									? message.patch.status
-									: undefined;
-						if (
-							status !== "completed" &&
-							status !== "failed" &&
-							status !== "stopped" &&
-							status !== "killed"
-						)
-							continue;
-						if (!("task_id" in message)) continue;
-						ctx.subagentTasks?.set(message.task_id, {
-							...ctx.subagentTasks.get(message.task_id),
-							toolUseId: decision.tool.toolUseId,
-							outcome:
-								status === "completed"
-									? "completed"
-									: status === "failed"
-										? "error"
-										: "interrupted",
-							...(status === "failed" && message.subtype === "task_notification"
-								? { failureMessage: message.summary }
-								: {}),
-							...(status === "failed" &&
-							message.subtype === "task_updated" &&
-							message.patch.error
-								? { failureMessage: message.patch.error }
-								: {}),
-						});
-					}
+					for (const decision of decisions)
+						recordTerminalTaskReport(ctx, decision);
 					return applyDecisions(decisions);
 				}),
 			),
@@ -205,273 +173,555 @@ export function decideClaudeMessageOwnershipEffect(
 	});
 }
 
+/** Sample at SDK ingress, before ownership can hold this start or wait for
+ *  another delivery. Duplicate starts keep the earliest receipt. */
+function recordTaskStartReceipt(
+	ctx: ClaudeSessionContext,
+	message: SDKMessage,
+	receivedAt: number,
+): void {
+	if (message.type !== "system" || message.subtype !== "task_started") return;
+	const known = ctx.subagentTasks?.get(message.task_id);
+	const toolUseId = message.tool_use_id ?? known?.toolUseId;
+	if (toolUseId === undefined) return;
+	ctx.subagentTasks?.set(
+		message.task_id,
+		earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
+	);
+}
+
+function earliestTaskStart(
+	known: ClaudeSubagentTaskContext | undefined,
+	toolUseId: string,
+	receivedAt: number,
+	workflowName: string | undefined,
+): ClaudeSubagentTaskContext {
+	return {
+		...known,
+		toolUseId,
+		startedAt: Math.min(known?.startedAt ?? receivedAt, receivedAt),
+		...(workflowName ? { workflowName } : {}),
+	};
+}
+
+function recordTerminalTaskReport(
+	ctx: ClaudeSessionContext,
+	decision: ClaudeOwnershipDecision,
+): void {
+	if (decision.kind !== "route" || !decision.tool) return;
+	const report = terminalTaskReport(decision.message);
+	if (!report) return;
+	ctx.subagentTasks?.set(report.taskId, {
+		...ctx.subagentTasks.get(report.taskId),
+		toolUseId: decision.tool.toolUseId,
+		...report.outcome,
+	});
+}
+
+function terminalTaskReport(message: SDKMessage) {
+	if (message.type !== "system" || !("task_id" in message)) return undefined;
+	if (message.subtype === "task_notification")
+		return taskReport(message.task_id, message.status, {
+			failureMessage: message.summary,
+		});
+	if (message.subtype === "task_updated")
+		return taskReport(
+			message.task_id,
+			message.patch.status,
+			message.patch.error ? { failureMessage: message.patch.error } : {},
+		);
+	return undefined;
+}
+
+function taskReport(
+	taskId: string,
+	status: string | undefined,
+	failure: Pick<ClaudeSubagentTaskContext, "failureMessage">,
+) {
+	switch (status) {
+		case "completed":
+			return { taskId, outcome: { outcome: "completed" as const } };
+		case "failed":
+			return { taskId, outcome: { outcome: "error" as const, ...failure } };
+		case "stopped":
+		case "killed":
+			return { taskId, outcome: { outcome: "interrupted" as const } };
+		default:
+			return undefined;
+	}
+}
+
 export function applyClaudeOwnershipDecisionEffect(
 	ensureSession: EnsureSubagentSession | undefined,
 	ctx: ClaudeSessionContext,
 	decision: ClaudeOwnershipDecision,
 	parentClaudeSessionId?: string,
-	options: {
-		readonly allowStopped?: boolean;
-		readonly readTranscript?: ReadSubagentTranscript;
-	} = {},
+	options: RouteOptions = {},
 ): Effect.Effect<Effect.Effect<void> | undefined, ClaudeAdapterError> {
 	return Effect.gen(function* () {
-		if (decision.kind === "hold" || decision.kind === "drop") {
-			logClaudeOwnershipDecision(ctx, decision);
-			return;
-		}
-		if (decision.kind === "start-feed" || decision.kind === "final-read")
-			return;
-		const failed = (ctx.failedSubagentSessions ??= new Set());
-		if (decision.kind === "route" || decision.kind === "route-transcript") {
-			let childSessionId: string;
-			// The agent task owning this session, when known from a route.
-			let ownerTaskId: string | undefined;
-			if (decision.kind === "route-transcript")
-				childSessionId = decision.childSessionId;
-			else {
-				if (decision.owner.kind === "parent") return;
-				childSessionId = decision.owner.childSessionId;
-				ownerTaskId = decision.owner.taskId;
-			}
-			if (failed.has(childSessionId)) {
-				log.warn(`Dropping Claude messages for failed child ${childSessionId}`);
-				return;
-			}
-			const sink =
-				ctx.stopped && !options.allowStopped ? undefined : ctx.eventSink;
-			if (!sink) return;
-			let messages: readonly SessionMessage[] | undefined;
-			if (decision.kind === "route-transcript") messages = decision.messages;
-			else {
-				const message = decision.message;
-				if (message.type === "assistant" || message.type === "user")
-					messages = [
-						{
-							type: message.type,
-							uuid: message.uuid ?? "",
-							session_id: message.session_id ?? parentClaudeSessionId ?? "",
-							message: message.message,
-							parent_tool_use_id: message.parent_tool_use_id ?? null,
-							parent_agent_id: null,
-						},
-					];
-			}
-			if (messages) {
-				const cursor = yield* subagentTranscript(
+		switch (decision.kind) {
+			case "hold":
+			case "drop":
+				logClaudeOwnershipDecision(ctx, decision);
+				return undefined;
+			case "route":
+			case "route-transcript":
+				yield* routeChildMessagesEffect(
 					ctx,
-					childSessionId,
-					options.readTranscript,
+					decision,
+					parentClaudeSessionId,
+					options,
 				);
-				const stage = stageSessionMessagesToEvents({
-					childSessionId,
-					messages,
-					cursor,
-				});
-				// Ownership holds its permit through reservation and every event push.
-				commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
-				// As for Codex children, the child's prompt opens an observed run
-				// that owns its turn until child or ownership-end settlement. After
-				// ownership ends, late history still persists but opens no run.
-				const runs = (ctx.subagentRunIds ??= new Map());
-				for (const event of stage.events) {
-					const promptId =
-						!ctx.subagentRunsClosed &&
-						event.type === "message.created" &&
-						isRecord(event.data) &&
-						event.data["role"] === "user" &&
-						!runs.has(childSessionId)
-							? String(event.data["messageId"])
-							: undefined;
-					const runId = promptId ? createEventId() : runs.get(childSessionId);
-					yield* sink.push(runId ? { ...event, runId } : event);
-					if (promptId && runId) {
-						yield* sink.push(
-							claudeRuntimeEvent(
-								"run.started",
-								childSessionId,
-								{ inputId: promptId, requestedRunId: runId },
-								runId,
-							),
-						);
-						// A sweep can only claim runs whose start has committed. If it
-						// closed ownership during delivery, settle this late start here.
-						if (ctx.subagentRunsClosed)
-							yield* settleClaudeSubagentRunEffect(
-								ctx,
-								childSessionId,
-								runId,
-								SUBAGENT_POLL_TIMEOUT_MS,
-							);
-						else runs.set(childSessionId, runId);
-					}
-				}
-				return;
-			}
-			if (decision.kind !== "route" || !decision.tool) return;
-			const sdkMessage = decision.message;
-			let metadata: Record<string, unknown>;
-			if (sdkMessage.type === "tool_progress") {
-				metadata = claudeToolProgressMetadata(sdkMessage);
-			} else if (sdkMessage.type === "system") {
-				switch (sdkMessage.subtype) {
-					case "task_started": {
-						// A task started inside an agent: remember which task started it.
-						const known = ctx.subagentTasks?.get(sdkMessage.task_id);
-						const startedAt =
-							known?.startedAt ?? (yield* Clock.currentTimeMillis);
-						ctx.subagentTasks?.set(sdkMessage.task_id, {
-							...known,
-							toolUseId: decision.tool.toolUseId,
-							...(ownerTaskId ? { parentTaskId: ownerTaskId } : {}),
-							startedAt,
-						});
-						metadata = claudeTaskStartedMetadata(sdkMessage, startedAt);
-						break;
-					}
-					case "task_progress":
-						metadata = claudeTaskProgressMetadata(sdkMessage);
-						break;
-					case "task_notification":
-						metadata = claudeTaskNotificationMetadata(sdkMessage);
-						break;
-					case "task_updated": {
-						const task = ctx.subagentTasks?.get(sdkMessage.task_id);
-						const update = claudeTaskUpdatedMetadata(
-							sdkMessage,
-							decision.receivedAt ?? (yield* Clock.currentTimeMillis),
-							task,
-						);
-						ctx.subagentTasks?.set(sdkMessage.task_id, {
-							...task,
-							toolUseId: decision.tool.toolUseId,
-							pausedAt: update.pausedAt,
-							pausedMs: update.pausedMs,
-						});
-						metadata = update;
-						break;
-					}
-					default:
-						return;
-				}
-			} else return;
-			yield* sink.push(
-				claudeRuntimeEvent("tool.running", childSessionId, {
-					messageId: decision.tool.issuingMessageId ?? "",
-					partId: decision.tool.toolUseId,
-					metadata,
-				}),
+				return undefined;
+			case "open-child":
+				return yield* openClaudeChildSessionEffect(
+					ensureSession,
+					ctx,
+					decision,
+				);
+			default:
+				return undefined;
+		}
+	});
+}
+
+type RouteOptions = {
+	readonly allowStopped?: boolean;
+	readonly readTranscript?: ReadSubagentTranscript;
+};
+
+type RouteDecision = Extract<
+	ClaudeOwnershipDecision,
+	{ kind: "route" | "route-transcript" }
+>;
+
+type ToolRoute = Extract<ClaudeOwnershipDecision, { kind: "route" }> & {
+	readonly tool: NonNullable<
+		Extract<ClaudeOwnershipDecision, { kind: "route" }>["tool"]
+	>;
+};
+
+type OpenChild = Extract<ClaudeOwnershipDecision, { kind: "open-child" }>;
+
+type ChildTask = Pick<
+	ClaudeSubagentTaskContext,
+	"toolUseId" | "parentMessageId" | "description" | "subagentType"
+>;
+
+type RuntimeEvent = Parameters<EventSink["push"]>[0];
+
+function routeChildMessagesEffect(
+	ctx: ClaudeSessionContext,
+	decision: RouteDecision,
+	parentClaudeSessionId: string | undefined,
+	options: RouteOptions,
+): Effect.Effect<void, ClaudeAdapterError> {
+	return Effect.gen(function* () {
+		const failed = (ctx.failedSubagentSessions ??= new Set());
+		const target = routeTarget(decision);
+		if (!target) return;
+		if (failed.has(target.childSessionId)) {
+			log.warn(
+				`Dropping Claude messages for failed child ${target.childSessionId}`,
 			);
 			return;
 		}
+		const sink =
+			ctx.stopped && !options.allowStopped ? undefined : ctx.eventSink;
+		if (!sink) return;
+		const messages = routedSessionMessages(decision, parentClaudeSessionId);
+		if (messages)
+			return yield* deliverChildMessagesEffect(
+				ctx,
+				sink,
+				target.childSessionId,
+				messages,
+				options.readTranscript,
+			);
+		if (decision.kind === "route" && decision.tool)
+			yield* reportChildToolProgressEffect(
+				ctx,
+				sink,
+				{ ...decision, tool: decision.tool },
+				target,
+			);
+	});
+}
 
-		const { childSessionId, taskId, toolUseId, issuer } = decision;
+/** The child session a route delivers to, and the agent task owning it when
+ *  known from a route. The parent's own messages have no target. */
+function routeTarget(
+	decision: RouteDecision,
+):
+	| { readonly childSessionId: string; readonly ownerTaskId?: string }
+	| undefined {
+	if (decision.kind === "route-transcript")
+		return { childSessionId: decision.childSessionId };
+	if (decision.owner.kind === "parent") return undefined;
+	return {
+		childSessionId: decision.owner.childSessionId,
+		ownerTaskId: decision.owner.taskId,
+	};
+}
+
+function routedSessionMessages(
+	decision: RouteDecision,
+	parentClaudeSessionId: string | undefined,
+): readonly SessionMessage[] | undefined {
+	if (decision.kind === "route-transcript") return decision.messages;
+	const message = decision.message;
+	if (message.type !== "assistant" && message.type !== "user") return undefined;
+	return [
+		{
+			type: message.type,
+			uuid: message.uuid ?? "",
+			session_id: message.session_id ?? parentClaudeSessionId ?? "",
+			message: message.message,
+			parent_tool_use_id: message.parent_tool_use_id ?? null,
+			parent_agent_id: null,
+		},
+	];
+}
+
+function deliverChildMessagesEffect(
+	ctx: ClaudeSessionContext,
+	sink: EventSink,
+	childSessionId: string,
+	messages: readonly SessionMessage[],
+	readTranscript: ReadSubagentTranscript | undefined,
+): Effect.Effect<void, ClaudeAdapterError> {
+	return Effect.gen(function* () {
+		const cursor = yield* subagentTranscript(
+			ctx,
+			childSessionId,
+			readTranscript,
+		);
+		const stage = stageSessionMessagesToEvents({
+			childSessionId,
+			messages,
+			cursor,
+		});
+		// Ownership holds its permit through reservation and every event push.
+		commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
+		const runs = (ctx.subagentRunIds ??= new Map());
+		for (const event of stage.events)
+			yield* pushChildEventEffect(ctx, sink, runs, childSessionId, event);
+	});
+}
+
+/** As for Codex children, the child's prompt opens an observed run that owns
+ *  its turn until child or ownership-end settlement. After ownership ends,
+ *  late history still persists but opens no run. */
+function pushChildEventEffect(
+	ctx: ClaudeSessionContext,
+	sink: EventSink,
+	runs: Map<string, string>,
+	childSessionId: string,
+	event: RuntimeEvent,
+): Effect.Effect<void, ClaudeAdapterError> {
+	const promptId = childRunPromptId(ctx, runs, childSessionId, event);
+	if (!promptId) {
+		const runId = runs.get(childSessionId);
+		return sink.push(runId ? { ...event, runId } : event);
+	}
+	const runId = createEventId();
+	return Effect.gen(function* () {
+		yield* sink.push({ ...event, runId });
+		yield* sink.push(
+			claudeRuntimeEvent(
+				"run.started",
+				childSessionId,
+				{ inputId: promptId, requestedRunId: runId },
+				runId,
+			),
+		);
+		// A sweep can only claim runs whose start has committed. If it
+		// closed ownership during delivery, settle this late start here.
+		if (ctx.subagentRunsClosed)
+			yield* settleClaudeSubagentRunEffect(
+				ctx,
+				childSessionId,
+				runId,
+				SUBAGENT_POLL_TIMEOUT_MS,
+			);
+		else runs.set(childSessionId, runId);
+	});
+}
+
+function childRunPromptId(
+	ctx: ClaudeSessionContext,
+	runs: ReadonlyMap<string, string>,
+	childSessionId: string,
+	event: RuntimeEvent,
+): string | undefined {
+	return !ctx.subagentRunsClosed &&
+		event.type === "message.created" &&
+		isRecord(event.data) &&
+		event.data["role"] === "user" &&
+		!runs.has(childSessionId)
+		? String(event.data["messageId"])
+		: undefined;
+}
+
+function reportChildToolProgressEffect(
+	ctx: ClaudeSessionContext,
+	sink: EventSink,
+	decision: ToolRoute,
+	target: { readonly childSessionId: string; readonly ownerTaskId?: string },
+): Effect.Effect<void, ClaudeAdapterError> {
+	return Effect.gen(function* () {
+		const metadata = yield* childToolMetadataEffect(
+			ctx,
+			decision,
+			target.ownerTaskId,
+		);
+		if (!metadata) return;
+		yield* sink.push(
+			claudeRuntimeEvent("tool.running", target.childSessionId, {
+				messageId: decision.tool.issuingMessageId ?? "",
+				partId: decision.tool.toolUseId,
+				metadata,
+			}),
+		);
+	});
+}
+
+function childToolMetadataEffect(
+	ctx: ClaudeSessionContext,
+	decision: ToolRoute,
+	ownerTaskId: string | undefined,
+): Effect.Effect<Record<string, unknown> | undefined> {
+	const message = decision.message;
+	if (message.type === "tool_progress")
+		return Effect.succeed(claudeToolProgressMetadata(message));
+	if (message.type !== "system") return Effect.succeed(undefined);
+	switch (message.subtype) {
+		case "task_started":
+			return taskStartedMetadataEffect(
+				ctx,
+				message,
+				decision.tool.toolUseId,
+				ownerTaskId,
+			);
+		case "task_progress":
+			return Effect.succeed(claudeTaskProgressMetadata(message));
+		case "task_notification":
+			return Effect.succeed(claudeTaskNotificationMetadata(message));
+		case "task_updated":
+			return taskUpdatedMetadataEffect(
+				ctx,
+				message,
+				decision.tool.toolUseId,
+				decision.receivedAt,
+			);
+		default:
+			return Effect.succeed(undefined);
+	}
+}
+
+/** A task started inside an agent: remember which task started it. */
+function taskStartedMetadataEffect(
+	ctx: ClaudeSessionContext,
+	message: Parameters<typeof claudeTaskStartedMetadata>[0],
+	toolUseId: string,
+	ownerTaskId: string | undefined,
+): Effect.Effect<Record<string, unknown>> {
+	return Effect.gen(function* () {
+		const known = ctx.subagentTasks?.get(message.task_id);
+		const startedAt = known?.startedAt ?? (yield* Clock.currentTimeMillis);
+		ctx.subagentTasks?.set(message.task_id, {
+			...known,
+			toolUseId,
+			...(ownerTaskId ? { parentTaskId: ownerTaskId } : {}),
+			startedAt,
+		});
+		return claudeTaskStartedMetadata(message, startedAt);
+	});
+}
+
+function taskUpdatedMetadataEffect(
+	ctx: ClaudeSessionContext,
+	message: Parameters<typeof claudeTaskUpdatedMetadata>[0],
+	toolUseId: string,
+	receivedAt: number | undefined,
+): Effect.Effect<Record<string, unknown>> {
+	return Effect.gen(function* () {
+		const task = ctx.subagentTasks?.get(message.task_id);
+		const update = claudeTaskUpdatedMetadata(
+			message,
+			receivedAt ?? (yield* Clock.currentTimeMillis),
+			task,
+		);
+		ctx.subagentTasks?.set(message.task_id, {
+			...task,
+			toolUseId,
+			pausedAt: update.pausedAt,
+			pausedMs: update.pausedMs,
+		});
+		return update;
+	});
+}
+
+function openClaudeChildSessionEffect(
+	ensureSession: EnsureSubagentSession | undefined,
+	ctx: ClaudeSessionContext,
+	decision: OpenChild,
+): Effect.Effect<Effect.Effect<void> | undefined, ClaudeAdapterError> {
+	return Effect.gen(function* () {
+		const failed = (ctx.failedSubagentSessions ??= new Set());
+		const { childSessionId, taskId, issuer } = decision;
 		if (issuer.kind === "child" && failed.has(issuer.childSessionId)) {
 			failed.add(childSessionId);
 			log.warn(
 				`Dropping Claude child ${childSessionId}: issuer ${issuer.childSessionId} failed`,
 			);
-			return;
+			return undefined;
 		}
-		const task = {
-			toolUseId,
-			...(decision.issuingMessageId
-				? { parentMessageId: decision.issuingMessageId }
-				: {}),
-			...(decision.description ? { description: decision.description } : {}),
-			...(decision.taskType ? { subagentType: decision.taskType } : {}),
-		};
-		const ensureClaudeSubagentSession =
-			yield* resolveEnsureClaudeSubagentSessionEffect(ensureSession);
-		if (ensureClaudeSubagentSession) {
-			const ensured = yield* ensureClaudeSubagentSession({
-				childSessionId,
-				parentSessionId: ctx.sessionId,
-				providerSessionId: taskId,
-				title: claudeSubagentTitle(task),
-			}).pipe(
-				Effect.as(true),
-				Effect.catch((err) =>
-					Effect.sync(() => {
-						log.warn(
-							`Failed to ensure Claude subagent session for ${ctx.sessionId}/${taskId}: ${err instanceof Error ? err.message : err}`,
-						);
-						return false;
-					}),
-				),
-			);
-			if (!ensured) {
-				failed.add(childSessionId);
-				return;
-			}
+		const task = childTask(decision);
+		if (
+			!(yield* ensureChildSessionEffect(ensureSession, ctx, decision, task))
+		) {
+			failed.add(childSessionId);
+			return undefined;
 		}
 		// Ownership can discover a live child after its launching tool returned.
 		// Its status starts here regardless of that tool part's completion state.
-		yield* ctx.eventSink
-			?.push(
-				claudeRuntimeEvent("session.status", childSessionId, {
-					sessionId: childSessionId,
-					status: "busy",
-				}),
-			)
-			.pipe(Effect.ignore) ?? Effect.void;
+		yield* pushChildStatusEffect(ctx, childSessionId, "busy");
 		ctx.subagentTasks?.set(taskId, {
 			...ctx.subagentTasks.get(taskId),
 			...task,
 			childSessionId,
 			...(issuer.kind === "child" ? { parentTaskId: issuer.taskId } : {}),
 		});
-
-		const childLink = ctx.eventSink
-			? ctx.eventSink
-					.push(
-						claudeRuntimeEvent(
-							"tool.running",
-							issuer.kind === "parent" ? ctx.sessionId : issuer.childSessionId,
-							{
-								messageId:
-									decision.issuingMessageId ??
-									(issuer.kind === "parent"
-										? ctx.lastAssistantUuid
-										: undefined) ??
-									"",
-								partId: toolUseId,
-								metadata: {
-									...(task?.description
-										? { description: task.description }
-										: {}),
-									...(task?.subagentType
-										? { subagentType: task.subagentType }
-										: {}),
-									childSessionId,
-									sdkSubagentId: taskId,
-									providerTaskId: taskId,
-								},
-							},
-							issuer.kind === "parent"
-								? (ctx.toolRunIds?.get(toolUseId) ??
-										(decision.issuingMessageId
-											? ctx.messageRunIds?.get(decision.issuingMessageId)
-											: undefined))
-								: undefined,
-						),
-					)
-					.pipe(
-						Effect.catch((err) =>
-							Effect.sync(() => {
-								log.warn(
-									`Failed to push Claude subagent metadata for ${ctx.sessionId}/${taskId}: ${err instanceof Error ? err.message : err}`,
-								);
-							}),
-						),
-					)
-			: undefined;
+		const childLink = childLinkEffect(ctx, decision, task);
 		if (issuer.kind === "child" && childLink) yield* childLink;
-
 		// A parent task_started may create its tool part during translation.
 		// Publish its link after that route so the projector can merge it.
 		return issuer.kind === "parent" ? childLink : undefined;
 	});
+}
+
+function childTask(decision: OpenChild): ChildTask {
+	return {
+		toolUseId: decision.toolUseId,
+		...(decision.issuingMessageId
+			? { parentMessageId: decision.issuingMessageId }
+			: {}),
+		...(decision.description ? { description: decision.description } : {}),
+		...(decision.taskType ? { subagentType: decision.taskType } : {}),
+	};
+}
+
+function ensureChildSessionEffect(
+	ensureSession: EnsureSubagentSession | undefined,
+	ctx: ClaudeSessionContext,
+	decision: OpenChild,
+	task: ChildTask,
+): Effect.Effect<boolean> {
+	return Effect.gen(function* () {
+		const ensureClaudeSubagentSession =
+			yield* resolveEnsureClaudeSubagentSessionEffect(ensureSession);
+		if (!ensureClaudeSubagentSession) return true;
+		return yield* ensureClaudeSubagentSession({
+			childSessionId: decision.childSessionId,
+			parentSessionId: ctx.sessionId,
+			providerSessionId: decision.taskId,
+			title: claudeSubagentTitle(task),
+		}).pipe(
+			Effect.as(true),
+			Effect.catch((err) =>
+				Effect.sync(() => {
+					log.warn(
+						`Failed to ensure Claude subagent session for ${ctx.sessionId}/${decision.taskId}: ${errorText(err)}`,
+					);
+					return false;
+				}),
+			),
+		);
+	});
+}
+
+/** Set the child's id on the tool call that started its task, in the issuer's session. */
+function childLinkEffect(
+	ctx: ClaudeSessionContext,
+	decision: OpenChild,
+	task: ChildTask,
+): Effect.Effect<void> | undefined {
+	const { childSessionId, taskId, toolUseId, issuer } = decision;
+	return ctx.eventSink
+		?.push(
+			claudeRuntimeEvent(
+				"tool.running",
+				issuer.kind === "parent" ? ctx.sessionId : issuer.childSessionId,
+				{
+					messageId: childLinkMessageId(ctx, decision),
+					partId: toolUseId,
+					metadata: {
+						...(task.description ? { description: task.description } : {}),
+						...(task.subagentType ? { subagentType: task.subagentType } : {}),
+						childSessionId,
+						sdkSubagentId: taskId,
+						providerTaskId: taskId,
+					},
+				},
+				childLinkRunId(ctx, decision),
+			),
+		)
+		.pipe(
+			Effect.catch((err) =>
+				Effect.sync(() => {
+					log.warn(
+						`Failed to push Claude subagent metadata for ${ctx.sessionId}/${taskId}: ${errorText(err)}`,
+					);
+				}),
+			),
+		);
+}
+
+function childLinkMessageId(
+	ctx: ClaudeSessionContext,
+	decision: OpenChild,
+): string {
+	return (
+		decision.issuingMessageId ??
+		(decision.issuer.kind === "parent" ? ctx.lastAssistantUuid : undefined) ??
+		""
+	);
+}
+
+function childLinkRunId(
+	ctx: ClaudeSessionContext,
+	decision: OpenChild,
+): string | undefined {
+	if (decision.issuer.kind !== "parent") return undefined;
+	return (
+		ctx.toolRunIds?.get(decision.toolUseId) ??
+		(decision.issuingMessageId
+			? ctx.messageRunIds?.get(decision.issuingMessageId)
+			: undefined)
+	);
+}
+
+/** Session status is advisory: a failed push never fails its caller. */
+function pushChildStatusEffect(
+	ctx: ClaudeSessionContext,
+	childSessionId: string,
+	status: "busy" | "idle",
+): Effect.Effect<void> {
+	return (
+		ctx.eventSink
+			?.push(
+				claudeRuntimeEvent("session.status", childSessionId, {
+					sessionId: childSessionId,
+					status,
+				}),
+			)
+			.pipe(Effect.ignore) ?? Effect.void
+	);
+}
+
+function errorText(err: unknown): unknown {
+	return err instanceof Error ? err.message : err;
 }
 
 function logClaudeOwnershipDecision(
@@ -577,7 +827,7 @@ export function startClaudeSubagentFeedEffect(
 						Effect.catch((err) =>
 							Effect.sync(() =>
 								log.warn(
-									`Claude subagent poll failed for ${ctx.sessionId}/${poller.sdkSubagentId}: ${err instanceof Error ? err.message : err}`,
+									`Claude subagent poll failed for ${ctx.sessionId}/${poller.sdkSubagentId}: ${errorText(err)}`,
 								),
 							),
 						),
@@ -595,27 +845,7 @@ function settleClaudeSubagentRunEffect(
 	runId: string,
 	timeoutMs: number,
 ): Effect.Effect<void> {
-	const task = [...(ctx.subagentTasks?.values() ?? [])].find(
-		(task) => task.childSessionId === sessionId,
-	);
-	const outcome = task?.outcome ?? "interrupted";
-	const event =
-		outcome === "error"
-			? claudeRuntimeEvent(
-					"turn.error",
-					sessionId,
-					{
-						messageId: "",
-						error: task?.failureMessage || "Claude subagent failed",
-					},
-					runId,
-				)
-			: claudeRuntimeEvent(
-					outcome === "interrupted" ? "turn.interrupted" : "turn.completed",
-					sessionId,
-					{ messageId: "" },
-					runId,
-				);
+	const event = childRunSettlement(ctx, sessionId, runId);
 	return (ctx.eventSink?.push(event) ?? Effect.void).pipe(
 		Effect.interruptible,
 		Effect.timeoutOrElse({
@@ -634,6 +864,34 @@ function settleClaudeSubagentRunEffect(
 				),
 			),
 		),
+	);
+}
+
+/** The run's end, from its task's terminal report: no report interrupts it. */
+function childRunSettlement(
+	ctx: ClaudeSessionContext,
+	sessionId: string,
+	runId: string,
+) {
+	const task = [...(ctx.subagentTasks?.values() ?? [])].find(
+		(task) => task.childSessionId === sessionId,
+	);
+	const outcome = task?.outcome ?? "interrupted";
+	if (outcome === "error")
+		return claudeRuntimeEvent(
+			"turn.error",
+			sessionId,
+			{
+				messageId: "",
+				error: task?.failureMessage || "Claude subagent failed",
+			},
+			runId,
+		);
+	return claudeRuntimeEvent(
+		outcome === "interrupted" ? "turn.interrupted" : "turn.completed",
+		sessionId,
+		{ messageId: "" },
+		runId,
 	);
 }
 
@@ -675,14 +933,7 @@ export function finalReadClaudeSubagentFeedEffect(
 	return Effect.gen(function* () {
 		// A finish or ownership teardown ends the child's work, even if the
 		// final transcript is unavailable or the task never got a poller.
-		yield* ctx.eventSink
-			?.push(
-				claudeRuntimeEvent("session.status", decision.childSessionId, {
-					sessionId: decision.childSessionId,
-					status: "idle",
-				}),
-			)
-			.pipe(Effect.ignore) ?? Effect.void;
+		yield* pushChildStatusEffect(ctx, decision.childSessionId, "idle");
 		const poller = ctx.subagentPollers?.get(decision.taskId);
 		if (!poller) return;
 		poller.active = false;
@@ -705,7 +956,7 @@ export function finalReadClaudeSubagentFeedEffect(
 		Effect.catch((err) =>
 			Effect.sync(() =>
 				log.warn(
-					`Final Claude subagent poll failed for ${ctx.sessionId}/${decision.taskId}: ${err instanceof Error ? err.message : err}`,
+					`Final Claude subagent poll failed for ${ctx.sessionId}/${decision.taskId}: ${errorText(err)}`,
 				),
 			),
 		),
@@ -728,14 +979,7 @@ export function endClaudeMessageOwnershipEffect(
 			decisions,
 			(decision) =>
 				decision.kind === "final-read"
-					? (ctx.eventSink
-							?.push(
-								claudeRuntimeEvent("session.status", decision.childSessionId, {
-									sessionId: decision.childSessionId,
-									status: "idle",
-								}),
-							)
-							.pipe(Effect.ignore) ?? Effect.void)
+					? pushChildStatusEffect(ctx, decision.childSessionId, "idle")
 					: Effect.void,
 			{ concurrency: 2, discard: true },
 		);
@@ -743,72 +987,85 @@ export function endClaudeMessageOwnershipEffect(
 		// the permit; no SDK input can open another feed once the core has ended.
 		yield* Effect.forEach(
 			decisions,
-			(decision) =>
-				decision.kind === "final-read"
-					? finalReadClaudeSubagentFeedEffect(
-							deps,
-							ctx,
-							decision,
-							(decisions) =>
-								Effect.forEach(
-									decisions,
-									(route) =>
-										applyClaudeOwnershipDecisionEffect(
-											undefined,
-											ctx,
-											route,
-											ctx.resumeSessionId,
-											{ allowStopped: true },
-										),
-									{ discard: true },
-								),
-						)
-					: applyClaudeOwnershipDecisionEffect(undefined, ctx, decision).pipe(
-							Effect.asVoid,
-						),
+			(decision) => finishOwnershipDecisionEffect(deps, ctx, decision),
 			{ concurrency: 2, discard: true },
 		);
 	}).pipe(
 		Effect.interruptible,
 		// Sweep before cancelling reads: interruption may wait for an already
 		// reserved, uninterruptible transcript delivery to finish.
-		Effect.raceFirst(
-			Effect.sleep(Duration.millis(subagentPollTimeoutMs(deps))).pipe(
-				// A completed read or caller cancellation also sweeps before the
-				// race waits for its other fiber's uninterruptible delivery.
-				Effect.ensuring(settleClaudeSubagentRunsEffect(deps, ctx)),
-				Effect.andThen(
-					Effect.fail(
-						new ClaudeRuntimeError({
-							message: `Claude subagent finalization ${ctx.sessionId} timed out after ${subagentPollTimeoutMs(deps)}ms`,
-						}),
-					),
-				),
-			),
-		),
+		Effect.raceFirst(finalizationTimeoutEffect(deps, ctx)),
 		Effect.catch((err) =>
 			Effect.sync(() =>
 				log.warn(
-					`Claude subagent finalization failed for ${ctx.sessionId}: ${err instanceof Error ? err.message : err}`,
+					`Claude subagent finalization failed for ${ctx.sessionId}: ${errorText(err)}`,
 				),
 			),
 		),
-		Effect.ensuring(
-			Effect.gen(function* () {
-				// Timeout can leave decisions queued behind the concurrency limit.
-				const remaining = Array.from(ctx.subagentPollers?.values() ?? []);
-				for (const poller of remaining) poller.active = false;
-				ctx.subagentPollers?.clear();
-				for (const poller of remaining) {
-					if (poller.fiber)
-						yield* Effect.sync(() => poller.fiber?.interruptUnsafe());
-				}
-				// Final reads queued behind the shared budget never enter their own
-				// finalizers. Claim every remaining run here, including those children.
-				yield* settleClaudeSubagentRunsEffect(deps, ctx);
-			}),
+		Effect.ensuring(stopRemainingSubagentFeedsEffect(deps, ctx)),
+	);
+}
+
+function finishOwnershipDecisionEffect(
+	deps: SubagentDeps,
+	ctx: ClaudeSessionContext,
+	decision: ClaudeOwnershipDecision,
+): Effect.Effect<void, ClaudeAdapterError> {
+	if (decision.kind !== "final-read")
+		return applyClaudeOwnershipDecisionEffect(undefined, ctx, decision).pipe(
+			Effect.asVoid,
+		);
+	return finalReadClaudeSubagentFeedEffect(deps, ctx, decision, (decisions) =>
+		Effect.forEach(
+			decisions,
+			(route) =>
+				applyClaudeOwnershipDecisionEffect(
+					undefined,
+					ctx,
+					route,
+					ctx.resumeSessionId,
+					{ allowStopped: true },
+				),
+			{ discard: true },
 		),
 	);
+}
+
+function finalizationTimeoutEffect(
+	deps: SubagentDeps,
+	ctx: ClaudeSessionContext,
+): Effect.Effect<never, ClaudeRuntimeError> {
+	return Effect.sleep(Duration.millis(subagentPollTimeoutMs(deps))).pipe(
+		// A completed read or caller cancellation also sweeps before the
+		// race waits for its other fiber's uninterruptible delivery.
+		Effect.ensuring(settleClaudeSubagentRunsEffect(deps, ctx)),
+		Effect.andThen(
+			Effect.fail(
+				new ClaudeRuntimeError({
+					message: `Claude subagent finalization ${ctx.sessionId} timed out after ${subagentPollTimeoutMs(deps)}ms`,
+				}),
+			),
+		),
+	);
+}
+
+function stopRemainingSubagentFeedsEffect(
+	deps: SubagentDeps,
+	ctx: ClaudeSessionContext,
+): Effect.Effect<void> {
+	return Effect.gen(function* () {
+		// Timeout can leave decisions queued behind the concurrency limit.
+		const remaining = Array.from(ctx.subagentPollers?.values() ?? []);
+		for (const poller of remaining) poller.active = false;
+		ctx.subagentPollers?.clear();
+		for (const poller of remaining) {
+			if (poller.fiber)
+				yield* Effect.sync(() => poller.fiber?.interruptUnsafe());
+		}
+		// Final reads queued behind the shared budget never enter their own
+		// finalizers. Claim every remaining run here, including those children.
+		yield* settleClaudeSubagentRunsEffect(deps, ctx);
+	});
 }
 
 function pollClaudeSubagentOnceEffect(
