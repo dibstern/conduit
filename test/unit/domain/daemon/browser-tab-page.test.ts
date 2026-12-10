@@ -9,16 +9,20 @@
 // failing when nothing is selected; ignoring a dark viewer under "follow", or
 // overriding the page under "page"; sizing Fill before a full viewer reports;
 // letting remembered refusals grow without bound, or keeping a stale reason;
-// blaming a navigation on a refusal of a page's own request;
+// blaming a navigation on a refusal of a page's own request, or on one that
+// came before it started;
 // matching a refusal on the wrong port or a bracketed IPv6 host; reporting an
-// aborted or subframe navigation as refused; and showing chrome-error: URLs.
+// aborted or subframe navigation as refused; failing on a service worker's
+// frameless request; and showing chrome-error: URLs.
 
 import { describe, expect, it } from "vitest";
 import {
 	colorSchemeFor,
 	failedPageNavigation,
 	focusReport,
+	forgetRefusal,
 	modifierMask,
+	pageNavigation,
 	pressKey,
 	type RecentRefusals,
 	refusalOf,
@@ -222,6 +226,16 @@ describe("refusals", () => {
 		expect(refusalOf("not a url", recent)).toBeUndefined();
 		expect(refusalOf("about:blank", recent)).toBeUndefined();
 	});
+
+	it("forgets a host's refusal when a navigation to it starts", () => {
+		const recent: RecentRefusals = new Map([
+			["::1:8080", "not-session-server"],
+			["x.test:443", "dns-failed"],
+		]);
+		forgetRefusal("http://[::1]:8080/later", recent);
+		forgetRefusal("not a url", recent);
+		expect([...recent.keys()]).toEqual(["x.test:443"]);
+	});
 });
 
 describe("failedPageNavigation", () => {
@@ -249,6 +263,17 @@ describe("failedPageNavigation", () => {
 		expect(failedPageNavigation(request(false, null, "net::ERR_FAILED"))).toBe(
 			false,
 		);
+	});
+
+	it("passes over a service worker's request, which has no frame", () => {
+		const frameless = {
+			isNavigationRequest: () => true,
+			frame: () => {
+				throw new Error("Service Worker requests do not have a frame");
+			},
+		};
+		expect(pageNavigation(frameless)).toBe(false);
+		expect(pageNavigation(request(true, null, undefined))).toBe(true);
 	});
 });
 

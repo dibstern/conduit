@@ -63,9 +63,11 @@ import {
 	editableFocus,
 	FOCUS_BINDING,
 	failedPageNavigation,
+	forgetRefusal,
 	history,
 	onFrames,
 	type PageInput,
+	pageNavigation,
 	type RecentRefusals,
 	recast,
 	refusalOf,
@@ -213,6 +215,17 @@ const focusMoved = (r: Registry, page: Page) =>
 		Effect.ignore,
 	);
 
+const takeRefusals = (home: SessionContext) =>
+	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
+		Effect.map((refusals) => rememberRefusals(home.recent, refusals)),
+	);
+
+// Only a refusal that follows a navigation's start can explain its failure.
+const navigationStarted = (home: SessionContext, request: Request) =>
+	takeRefusals(home).pipe(
+		Effect.map(() => forgetRefusal(request.url(), home.recent)),
+	);
+
 // A top-level navigation that failed shows the URL it tried, and the policy's
 // refusal if that is why. The proxy reports a refusal before Chromium hears of
 // it, so the refusal is already waiting when the failure arrives.
@@ -221,9 +234,8 @@ const navigationFailed = (
 	home: SessionContext,
 	request: Request,
 ) =>
-	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
-		Effect.map((refusals) => rememberRefusals(home.recent, refusals)),
-		Effect.andThen(Effect.try(() => failedPageNavigation(request))),
+	takeRefusals(home).pipe(
+		Effect.map(() => failedPageNavigation(request)),
 		Effect.filterOrFail((failed) => failed),
 		Effect.andThen(() => tabShowing(r, request.frame().page())),
 		Effect.flatMap((tab) => {
@@ -438,6 +450,9 @@ const openContext = (r: Registry, sessionId: string) =>
 				closed: false,
 				crashed: false,
 			};
+			lease.context.on("request", (request) => {
+				if (pageNavigation(request)) r.run(navigationStarted(home, request));
+			});
 			lease.context.on("requestfailed", (request) =>
 				r.run(navigationFailed(r, home, request)),
 			);

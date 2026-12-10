@@ -284,26 +284,52 @@ export const rememberRefusals = (
 		recent.delete(key);
 };
 
-/** The refusal behind a failed navigation to `url`, if the policy refused its host. */
-export const refusalOf = (url: string, recent: RecentRefusals) => {
+const endpointOf = (url: string) => {
 	const parsed = URL.parse(url);
 	if (parsed === null) return undefined;
 	const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
 	const port = Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0);
-	const reason = recent.get(`${host}:${port}`);
-	return reason === undefined ? undefined : { host, port, reason };
+	return { host, port, key: `${host}:${port}` };
 };
 
-interface FailedRequest {
+/** The refusal behind a failed navigation to `url`, if the policy refused its host. */
+export const refusalOf = (url: string, recent: RecentRefusals) => {
+	const endpoint = endpointOf(url);
+	const reason = endpoint && recent.get(endpoint.key);
+	return endpoint === undefined || reason === undefined
+		? undefined
+		: { host: endpoint.host, port: endpoint.port, reason };
+};
+
+/** A new navigation to `url` can only be explained by a refusal that follows it. */
+export const forgetRefusal = (url: string, recent: RecentRefusals) => {
+	const endpoint = endpointOf(url);
+	if (endpoint !== undefined) recent.delete(endpoint.key);
+};
+
+interface NavigationRequest {
 	readonly isNavigationRequest: () => boolean;
 	readonly frame: () => { readonly parentFrame: () => unknown };
-	readonly failure: () => { readonly errorText: string } | null;
 }
 
+/** A top-level navigation; a service worker's request has no frame to ask. */
+export const pageNavigation = (request: NavigationRequest) => {
+	try {
+		return (
+			request.isNavigationRequest() && request.frame().parentFrame() === null
+		);
+	} catch {
+		return false;
+	}
+};
+
 /** A top-level navigation that failed, not one a newer navigation cut short. */
-export const failedPageNavigation = (request: FailedRequest) =>
-	request.isNavigationRequest() &&
-	request.frame().parentFrame() === null &&
+export const failedPageNavigation = (
+	request: NavigationRequest & {
+		readonly failure: () => { readonly errorText: string } | null;
+	},
+) =>
+	pageNavigation(request) &&
 	request.failure()?.errorText !== "net::ERR_ABORTED";
 
 /** A Chromium error page keeps the URL that failed in its place. */
