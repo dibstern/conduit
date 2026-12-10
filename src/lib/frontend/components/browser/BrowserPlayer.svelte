@@ -1,7 +1,9 @@
 <!-- The session's Browser Tab floating over its chat while no Browser view shows it (V2, V10). It drags to any
-     corner. A mini viewer scales the frame and never reports a size, so the tab keeps its own. -->
+     corner. On the phone a tap docks it above the composer (V11). A mini viewer scales the frame and never reports
+     a size, so the tab keeps its own. -->
 <script lang="ts">
-	import { agentColor, browserPlayer, BrowserViewer, minimisedPlayers, selectedBrowserTab } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, browserPlayer, BrowserViewer, driverStatusLabel, minimisedPlayers, pageTapY, selectedBrowserTab } from "../../stores/browser-tabs.svelte.js";
+	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
@@ -13,6 +15,9 @@
 
 	/** How far a finger moves before a tap becomes a drag. */
 	const TAP_SLOP_PX = 8;
+	/** How far down the dock is pulled before it floats again. */
+	const SWIPE_DOWN_PX = 48;
+	const HINT_MS = 3000;
 
 	const compact = $derived(sessionViewState.compact);
 	const sessionId = $derived(sessionState.currentId);
@@ -22,6 +27,9 @@
 	const agent = $derived(getProviderPresentation(sessionDriver));
 	// Phones float it over chat only; the desktop floats it whenever the pane shows something else.
 	const shown = $derived(!!tabId && !!sessionId && !minimisedPlayers.has(sessionId) && (compact ? activeSessionView() === "chat" : sessionViewState.rightPaneView !== "browser"));
+	// The keyboard needs the room, so the dock floats at the top while it is up and docks again once it closes (V13).
+	const docked = $derived(compact && browserPlayer.docked && !sessionViewState.keyboardOpen);
+	const corner = $derived(compact && browserPlayer.docked && sessionViewState.keyboardOpen ? `top-${browserPlayer.corner.split("-")[1]}` : browserPlayer.corner);
 
 	let viewer = $state<BrowserViewer>();
 	$effect(() => {
@@ -37,11 +45,37 @@
 	// The tab list and the stream both echo a switch; the higher epoch is the newer.
 	const driver = $derived(tab && (slots.driver && slots.driver.epoch >= tab.driverEpoch ? slots.driver : { driver: tab.driver, epoch: tab.driverEpoch }));
 	const agentDrives = $derived(driver?.driver === "agent");
+	const frame = $derived(slots.frame);
 
 	let player = $state<HTMLDivElement>();
 	let drag = $state<{ pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean }>();
-	/** Set when a drag ends, so the click that follows doesn't open the tab. */
+	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
+
+	// The dock's page area crops the frame to fill it, centred.
+	let pageWidth = $state(0);
+	let pageHeight = $state(0);
+	const fit = $derived.by(() => {
+		if (!frame || frame.width <= 0 || frame.height <= 0) return undefined;
+		const scale = Math.max(pageWidth / frame.width, pageHeight / frame.height);
+		return { scale, left: (pageWidth - frame.width * scale) / 2, top: (pageHeight - frame.height * scale) / 2 };
+	});
+	/** When you last tapped the dock's page while the agent drives. */
+	let hintAt = $state(0);
+	$effect(() => {
+		if (!hintAt) return;
+		const timer = setTimeout(() => (hintAt = 0), HINT_MS);
+		return () => clearTimeout(timer);
+	});
+	/** Set by your tap on the dock's page: the field focus the page had reported before it. */
+	let tapped = $state<{ focus: typeof slots.editableFocus }>();
+	// A tap that focuses a page field opens the full view, where the page has room above the keyboard (V12).
+	$effect(() => {
+		const focus = slots.editableFocus;
+		if (!tapped || focus === tapped.focus) return;
+		tapped = undefined;
+		if (focus?.focused && !agentDrives) showBrowserView();
+	});
 
 	function dragStart(event: PointerEvent) {
 		if (event.button !== 0 || (event.target as Element).closest("button:not([data-player-open])")) return;
@@ -57,36 +91,88 @@
 		drag = { ...drag, x, y, moved: true };
 	}
 
-	/** Snaps to the corner nearest where you let go. */
+	/** The floating player snaps to the corner nearest where you let go. A swipe down floats the dock again,
+	 *  and a tap on its page goes to the page. */
 	function dragEnd(event: PointerEvent) {
 		if (event.pointerId !== drag?.pointerId) return;
+		const { moved, y } = drag;
+		drag = undefined;
+		if (docked) {
+			if (!moved) tapPage(event);
+			else if (y >= SWIPE_DOWN_PX) browserPlayer.docked = false;
+			return;
+		}
 		const area = player?.parentElement?.getBoundingClientRect();
 		const box = player?.getBoundingClientRect();
-		if (drag.moved && area && box) {
+		if (moved && area && box) {
 			const vertical = box.top + box.height / 2 < area.top + area.height / 2 ? "top" : "bottom";
 			const horizontal = box.left + box.width / 2 < area.left + area.width / 2 ? "left" : "right";
 			browserPlayer.corner = `${vertical}-${horizontal}`;
 			dragged = true;
 		}
-		drag = undefined;
 	}
 
-	function open() {
-		if (!dragged) showBrowserView();
+	// Touching the page never takes control: while the agent drives it sends nothing and says where the switch is.
+	function tapPage(event: PointerEvent) {
+		const box = (event.target as Element).closest("[data-testid=browser-dock-page]")?.getBoundingClientRect();
+		if (!box || !fit || !frame || !viewer || !tabId) return;
+		if (agentDrives) {
+			hintAt = Date.now();
+			return;
+		}
+		const x = (event.clientX - box.left - fit.left) / fit.scale;
+		const y = (event.clientY - box.top - fit.top) / fit.scale;
+		if (x < 0 || y < 0 || x > frame.width || y > frame.height) return;
+		tapped = { focus: slots.editableFocus };
+		pageTapY.set(tabId, y);
+		viewer.tap(x, y);
+	}
+
+	function dock() {
+		if (!dragged) browserPlayer.docked = true;
 	}
 </script>
 
 <!-- A drag follows the pointer anywhere, since it leaves the player's header on the first move. -->
 <svelte:window onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} />
 
-{#if shown && tab && driver && sessionId}
-	{@const [vertical, horizontal] = browserPlayer.corner.split("-")}
-	{@const frame = slots.frame}
+{#if shown && tab && driver && sessionId && docked}
+	<!-- In the flow above the composer, so the transcript ends where the dock starts. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		bind:this={player}
+		data-testid="browser-dock"
+		data-driver={driver.driver}
+		class="relative mx-[8px] mb-[4px] flex shrink-0 touch-none flex-col overflow-hidden rounded-[14px] bg-bg-surface shadow-[0_0_0_1px_var(--color-border-chip),var(--shadow-island)] select-none"
+		style:--agent={agentColor(sessionDriver)}
+		style:translate={drag?.moved ? `0 ${Math.max(0, drag.y)}px` : undefined}
+		onpointerdown={dragStart}
+	>
+		<span aria-hidden="true" class="absolute top-[6px] left-1/2 h-[4px] w-[36px] -translate-x-1/2 rounded-full bg-border"></span>
+		<div class="flex h-[62px] shrink-0 items-center gap-[8px] pt-[8px] pr-[6px] pl-[14px]">
+			{#if agentDrives}<i aria-hidden="true" class="size-2 shrink-0 rounded-full bg-(--agent)"></i>{/if}
+			<span class="min-w-0 flex-1 truncate text-[15px] font-semibold text-text">{tab.title || tab.url}</span>
+			<BrowserDriverToggle tabId={tab.tabId} {driver} compact />
+			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
+		</div>
+		<div data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
+			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover" />{/if}
+			{#if agentDrives && slots.agentPointer && fit}
+				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${fit.left + slots.agentPointer.x * fit.scale}px`} style:top={`${fit.top + slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
+			{/if}
+			{#if hintAt && agentDrives}
+				<div role="status" data-testid="browser-dock-hint" class="pointer-events-none absolute top-[8px] right-[8px] left-[8px] rounded-lg border border-border bg-popover-bg px-2 py-1.5 text-xs text-text shadow-dropdown">{driverStatusLabel(true, agent?.label ?? "The agent", isProcessing())}. Use <b class="font-semibold">Take control</b> to use the page.</div>
+			{/if}
+			<span aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></span>
+		</div>
+	</div>
+{:else if shown && tab && driver && sessionId}
+	{@const [vertical, horizontal] = corner.split("-")}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={player}
 		data-testid="browser-player"
-		data-corner={browserPlayer.corner}
+		data-corner={corner}
 		data-driver={driver.driver}
 		class="absolute z-[var(--z-dropdown)] flex flex-col overflow-hidden rounded-[12px] bg-bg-surface shadow-[0_0_0_1px_var(--color-border-chip),var(--shadow-island)] {compact ? 'h-[118px] w-[168px] touch-none' : 'w-[320px]'} {vertical === 'top' ? 'top-[calc(var(--phone-chrome-clearance,0px)+12px)]' : 'bottom-[12px]'} {horizontal === 'left' ? 'left-[12px]' : 'right-[12px]'} {drag?.moved ? 'cursor-grabbing' : ''}"
 		style:--agent={agentColor(sessionDriver)}
@@ -107,7 +193,7 @@
 			<span aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></span>
 		</div>
 		{#if compact}
-			<Button data-player-open data-testid="browser-player-open" variant="toolbar" size="content" tone="inherit" hoverFill="none" class="absolute inset-0 rounded-none" ariaLabel="Open the Browser" onclick={open} />
+			<Button data-player-open data-testid="browser-player-open" variant="toolbar" size="content" tone="inherit" hoverFill="none" class="absolute inset-0 rounded-none" ariaLabel="Dock above the composer" onclick={dock} />
 			<span data-testid="browser-player-driver" class="pointer-events-none absolute bottom-[6px] left-[6px] flex h-[20px] items-center gap-[4px] rounded-[6px] px-[6px] text-[10.5px] leading-[20px] font-semibold text-white [&_g]:fill-current {agentDrives ? 'bg-(--agent)' : 'bg-accent'}">
 				<Icon name={agentDrives ? (agent?.logo ?? "bot") : "hand"} size={10} />{agentDrives ? (agent?.label ?? "Agent") : "You"}
 			</span>

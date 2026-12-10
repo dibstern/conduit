@@ -42,10 +42,16 @@ export function selectBrowserTab(sessionId: string, tabId: string): void {
 /** Sessions whose floating player you minimised on this device. Memory only. */
 export const minimisedPlayers = new SvelteSet<string>();
 
-/** The corner the floating player sits in on this device. Memory only. */
+/** The corner the floating player sits in on this device, and whether the
+ *  phone's player is docked above the composer instead. Memory only. */
 export const browserPlayer = $state({
 	corner: "bottom-right" as `${"top" | "bottom"}-${"left" | "right"}`,
+	docked: false,
 });
+
+/** Where you last tapped each tab's page, standing in for the field it
+ *  focused, so the full view can keep that field above the keyboard. */
+export const pageTapY = new SvelteMap<string, number>();
 
 /** Takes a tab list frame. A tab the agent opens shows in its session's
  *  player, never in place of a Browser view you are looking at. */

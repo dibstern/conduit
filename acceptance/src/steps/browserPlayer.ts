@@ -6,10 +6,34 @@ import {
 	currentSessionId,
 	FRAME,
 	listTabBeside,
+	sentInput,
+	touch,
 } from "./browserView.js";
 import { requireRpcControl } from "./shared.js";
 
 const player = (page: Page) => page.getByTestId("browser-player");
+const dock = (page: Page) => page.getByTestId("browser-dock");
+
+/** Where a page point shows in the dock, which crops the frame to fill its page area, centred. */
+async function onDock(page: Page, x: number, y: number) {
+	const area = await dock(page).getByTestId("browser-dock-page").boundingBox();
+	const natural = await dock(page)
+		.getByTestId("browser-player-frame")
+		.evaluate((img: HTMLImageElement) => ({
+			width: img.naturalWidth,
+			height: img.naturalHeight,
+		}));
+	if (!area) throw new Error("The dock's page is not showing");
+	const scale = Math.max(
+		area.width / natural.width,
+		area.height / natural.height,
+	);
+	return {
+		x: area.x + (area.width - natural.width * scale) / 2 + x * scale,
+		y: area.y + (area.height - natural.height * scale) / 2 + y * scale,
+		scale,
+	};
+}
 
 /** Waits for the player's frame to decode, so a shot never catches an empty viewport. */
 async function playerShows(page: Page, title: string) {
@@ -206,6 +230,89 @@ export const browserPlayerHandlers: StepHandler[] = [
 		match: /^I tap the player$/,
 		run: async ({ world }) => {
 			await player(world.page).getByTestId("browser-player-open").click();
+		},
+	},
+	{
+		name: "assert the dock",
+		match: /^the dock shows the checkout above the composer$/,
+		run: async ({ world }) => {
+			const { page } = world;
+			await expect(dock(page)).toBeVisible();
+			await expect(
+				dock(page).getByTestId("browser-player-frame"),
+			).toHaveJSProperty("complete", true);
+			await expect(player(page)).toHaveCount(0);
+			const [dockBox, composer] = await Promise.all([
+				dock(page).boundingBox(),
+				page.locator("#input-area").boundingBox(),
+			]);
+			expect(
+				dockBox && composer,
+				"The dock and the composer show",
+			).toBeTruthy();
+			if (!dockBox || !composer) return;
+			expect(dockBox.y + dockBox.height).toBeLessThanOrEqual(composer.y);
+			expect(composer.y - (dockBox.y + dockBox.height)).toBeLessThan(16);
+		},
+	},
+	{
+		name: "tap the docked page",
+		match: /^I tap the docked page at (\d+), (\d+)$/,
+		run: async ({ world, match }) => {
+			await touch(
+				world.page,
+				await onDock(world.page, Number(match[1]), Number(match[2])),
+			);
+		},
+	},
+	{
+		name: "assert the dock's hint",
+		match: /^the dock says (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(
+				dock(world.page).getByTestId("browser-dock-hint"),
+			).toHaveText(match[1] ?? "");
+		},
+	},
+	{
+		name: "assert the dock's tap reached the page",
+		match:
+			/^the page has received one tap within a screen pixel of (\d+), (\d+)$/,
+		run: async ({ world, match }) => {
+			const [x, y] = [Number(match[1]), Number(match[2])];
+			const { scale } = await onDock(world.page, 0, 0);
+			const near = (value: number, target: number) =>
+				Math.abs(value - target) <= 1 / scale ? target : value;
+			await expect
+				.poll(() =>
+					sentInput(world.page).map((message) =>
+						message._tag === "pointer"
+							? `${message.kind} ${message.button} ${near(message.x, x)}, ${near(message.y, y)}`
+							: message._tag,
+					),
+				)
+				.toEqual([
+					`move none ${x}, ${y}`,
+					`down left ${x}, ${y}`,
+					`up left ${x}, ${y}`,
+				]);
+		},
+	},
+	{
+		name: "expand the dock",
+		match: /^I expand the dock$/,
+		run: async ({ world }) => {
+			await dock(world.page).getByTestId("browser-dock-expand").click();
+		},
+	},
+	{
+		name: "swipe the dock down",
+		match: /^I swipe the dock down$/,
+		run: async ({ world }) => {
+			const box = await dock(world.page).boundingBox();
+			if (!box) throw new Error("The dock is not showing");
+			// From the title, clear of the header's buttons and above the page.
+			await touch(world.page, { x: box.x + 40, y: box.y + 34 }, 120);
 		},
 	},
 	{

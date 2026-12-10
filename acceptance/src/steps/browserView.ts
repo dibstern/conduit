@@ -83,17 +83,21 @@ async function onScreen(page: Page, width: number, x: number, y: number) {
 
 /** A finger on the page, through CDP touch events the page also sees as pointer events. */
 async function touchPage(page: Page, x: number, y: number, rise = 0) {
-	const at = await onScreen(page, PHONE_FRAME.width, x, y);
+	await touch(page, await onScreen(page, PHONE_FRAME.width, x, y), -rise);
+}
+
+/** A finger down at a screen point, moved `dy` pixels down in twelve steps, then lifted. */
+export async function touch(page: Page, at: { x: number; y: number }, dy = 0) {
 	const cdp = await page.context().newCDPSession(page);
 	try {
 		await cdp.send("Input.dispatchTouchEvent", {
 			type: "touchStart",
 			touchPoints: [{ x: at.x, y: at.y }],
 		});
-		for (let step = 1; step <= 12 && rise > 0; step++)
+		for (let step = 1; step <= 12 && dy !== 0; step++)
 			await cdp.send("Input.dispatchTouchEvent", {
 				type: "touchMove",
-				touchPoints: [{ x: at.x, y: at.y - (rise * step) / 12 }],
+				touchPoints: [{ x: at.x, y: at.y + (dy * step) / 12 }],
 			});
 		await cdp.send("Input.dispatchTouchEvent", {
 			type: "touchEnd",
@@ -107,7 +111,7 @@ async function touchPage(page: Page, x: number, y: number, rise = 0) {
 const toggle = (page: Page) => page.getByTestId("browser-driver-toggle");
 
 /** The input the page has received besides the view's theme and size reports. */
-const sentInput = (page: Page) =>
+export const sentInput = (page: Page) =>
 	sentUp(page).filter(
 		({ _tag }) => _tag !== "viewerTheme" && _tag !== "viewerSize",
 	);

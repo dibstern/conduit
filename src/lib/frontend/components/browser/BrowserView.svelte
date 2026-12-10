@@ -3,7 +3,7 @@
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
@@ -69,8 +69,6 @@
 	let frameBox = $state<HTMLDivElement>();
 	let keyboardInput = $state<HTMLInputElement>();
 	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean } | undefined;
-	/** Where the last tap landed on the page, standing in for the field it focused. */
-	let focusY = $state<number>();
 	let keyboardInset = $state(0);
 	/** Keys sent down and not yet up, by code, so a blur can release them. */
 	const heldKeys = new Map<string, string>();
@@ -79,6 +77,8 @@
 	/** When you last tried to use the page while the agent drives. */
 	let hintAt = $state(0);
 	const compact = $derived(sessionViewState.compact);
+	/** Where the last tap landed on the page, here or in the dock. */
+	const focusY = $derived(tabId ? pageTapY.get(tabId) : undefined);
 
 	$effect(() => {
 		if (!visible || !tabId) return;
@@ -214,7 +214,7 @@
 		touch = undefined;
 		const point = tapped ? pagePoint(event) : undefined;
 		if (!point || !viewer) return;
-		focusY = point.y;
+		if (tabId) pageTapY.set(tabId, point.y);
 		viewer.tap(point.x, point.y);
 		// iOS raises the keyboard only for focus inside a gesture, so a tap retries what the stream's focus couldn't.
 		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
