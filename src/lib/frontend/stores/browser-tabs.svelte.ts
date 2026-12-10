@@ -180,7 +180,7 @@ export class BrowserViewer {
 
 	#dial(): void {
 		this.#redial = undefined;
-		// A copy sent on the last socket, or while none was open, has no reply coming.
+		// A copy sent on the last socket has no reply coming.
 		for (const copy of this.#copies)
 			copy.reject(new Error("The page disconnected before it copied"));
 		this.#copies = [];
@@ -282,9 +282,12 @@ export class BrowserViewer {
 		this.#send({ _tag: "paste", text });
 	}
 
-	/** The page's selected text, from the reply to a copy. */
+	/** The page's selected text, from the reply to a copy; refused while the socket is down. */
 	copy(): Promise<string> {
 		return new Promise((resolve, reject) => {
+			// An unsent copy must not wait in line, or it takes the next copy's reply.
+			if (this.#socket?.readyState !== WebSocket.OPEN)
+				return reject(new Error("The page isn't connected"));
 			this.#copies.push({ resolve, reject });
 			this.#send({ _tag: "copy" });
 		});

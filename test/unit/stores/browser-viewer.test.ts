@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // How the stream client could fail its socket:
-// - two copies in flight both resolving with the first reply, so the second's text is lost;
+// - two copies in flight both resolving with the first reply, so the second's text is lost,
+//   or a copy never sent taking the reply of one that was;
 // - redialing a tab the server says is gone (4404), forever, once a second, or leaving a copy waiting on it;
 // - giving up on a socket that merely dropped, so the stream never comes back.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +59,18 @@ describe("a stream viewer", () => {
 		socket?.reply({ _tag: "copied", text: "one" });
 		socket?.reply({ _tag: "copied", text: "two" });
 		await expect(Promise.all([first, second])).resolves.toEqual(["one", "two"]);
+		viewer.close();
+	});
+
+	it("refuses a copy it can't send, so the next reply answers the copy that was", async () => {
+		const viewer = new BrowserViewer("tab");
+		const unsent = viewer.copy();
+		const socket = FakeSocket.dialed[0];
+		socket?.open();
+		const sent = viewer.copy();
+		socket?.reply({ _tag: "copied", text: "selected" });
+		await expect(unsent).rejects.toThrow();
+		await expect(sent).resolves.toBe("selected");
 		viewer.close();
 	});
 
