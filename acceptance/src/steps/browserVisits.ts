@@ -28,7 +28,7 @@ const CALLS = [
 	],
 ] as const;
 
-const visitRow = (page: Page, name: string) =>
+export const visitRow = (page: Page, name: string) =>
 	page
 		.getByTestId("browser-visit")
 		.filter({ has: page.locator(`button[aria-label^="Browsed ${name},"]`) });
@@ -222,6 +222,9 @@ export const browserVisitHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			await visitRow(world.page, match[1] ?? "")
 				.getByRole("button", { name: "Open tab" })
+				.click();
+			await world.page
+				.getByRole("menuitem", { name: "Open in conduit browser" })
 				.click();
 		},
 	},

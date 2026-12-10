@@ -1,8 +1,8 @@
 <!--
   The open session's live dev servers, as the daemon's PortWatcher last saw
-  them. Open goes through the Preview Gate's link while the gate serves the port,
-  else it is a plain localhost link, right only when the browser runs on the
-  daemon's host. Stop asks first,
+  them. Open asks where: a tab in conduit's browser, or a new tab on the Preview
+  Gate's link while the gate serves the port, else on a plain localhost link,
+  right only when the browser runs on the daemon's host. Stop asks first,
   then reads "Stopping…" until the next scan's server_gone removes the row.
 -->
 <script lang="ts">
@@ -14,7 +14,8 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import type { SessionServer } from "../../../shared-types.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
-	import { currentServers } from "../layout/session-views.js";
+	import OpenWhereMenu from "../browser/OpenWhereMenu.svelte";
+	import { currentServers, openServerTab } from "../layout/session-views.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import { taskAge } from "./background-tasks.svelte.js";
@@ -46,6 +47,9 @@
 		}
 	}
 
+	// The server whose Open asks where, and the button it asks from.
+	let opening = $state<{ server: SessionServer; name: string; link: string; anchor: HTMLElement }>();
+
 	async function copyLink(link: string) {
 		if (await copyToClipboard(link)) showToast("Link copied");
 		else showToast("Failed to copy", { variant: "error" });
@@ -71,7 +75,7 @@
 						<span data-testid="session-server-port" class="font-mono text-xs text-text-muted">:{server.port}</span>
 						<span class="flex-1"></span>
 						<div class="flex gap-2 {sessionViewState.compact ? 'order-last basis-full *:min-h-[44px] *:flex-1' : ''}">
-							<Button href={link} target="_blank" rel="noopener noreferrer" variant="secondary" size="sm" icon="external-link" ariaLabel={`Open ${name} at ${link}`}>Open</Button>
+							<Button variant="secondary" size="sm" icon="compass" aria-haspopup="menu" aria-expanded={opening?.server.port === server.port} ariaLabel={`Open ${name}`} onclick={(event) => (opening = { server, name, link, anchor: event.currentTarget as HTMLElement })}>Open<Icon name="chevron-down" size={12} /></Button>
 							<Button variant="secondary" size="sm" icon="copy" ariaLabel={`Copy link to ${name}`} onclick={() => copyLink(link)}>Copy link</Button>
 							<Button variant="secondary" size="sm" icon="square" iconSize={9} data-testid="session-server-stop" ariaLabel={`Stop ${name}`} loading={stopping} onclick={(event) => stop(server, name, event.currentTarget)}>{stopping ? "Stopping…" : "Stop"}</Button>
 						</div>
@@ -96,3 +100,9 @@
 		</ul>
 	{/if}
 </div>
+{#if opening}
+	{@const { server, name, link, anchor } = opening}
+	<OpenWhereMenu {anchor} title={`${name} :${server.port}`} detail={`localhost:${server.port}`} href={link}
+		onconduit={() => sessionState.currentId && openServerTab(sessionState.currentId, server.port)}
+		onclose={() => (opening = undefined)} />
+{/if}

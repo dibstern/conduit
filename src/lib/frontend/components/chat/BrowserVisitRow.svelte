@@ -4,11 +4,14 @@
 	import { agentColor, BrowserViewer, selectBrowserTab, sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
+	import { findSession } from "../../stores/session.svelte.js";
 	import type { ToolMessage } from "../../types.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
+	import { localLinkTarget } from "../../utils/links.js";
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import { type BrowserVisitEntry, fmtDuration, plural } from "../../utils/turns.js";
-	import { sessionViews } from "../layout/session-views.js";
+	import OpenWhereMenu from "../browser/OpenWhereMenu.svelte";
+	import { showBrowserView } from "../layout/session-views.js";
 	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
@@ -104,12 +107,12 @@
 		}
 	}
 
-	function openTab() {
-		if (!sessionId) return;
-		selectBrowserTab(sessionId, visit.tabId);
-		const view = sessionViews.find(({ id }) => id === "browser");
-		if (view && !view.isOn()) view.select();
-	}
+	// Open tab asks where from its button. A new tab opens the tab's page as a chat link would,
+	// so a session's server goes through the Preview Gate while the gate serves its port.
+	let openAnchor = $state<HTMLElement>();
+	const newTabHref = $derived(
+		tab && (localLinkTarget(tab.url, findSession(sessionId ?? "")?.servers ?? [])?.href ?? tab.url),
+	);
 </script>
 
 <div data-testid="browser-visit" data-visit-id={visit.visitId} data-current={current}>
@@ -160,12 +163,17 @@
 							<span class="flex text-accent"><Icon name="hand" size={11} /></span>You're driving this tab
 						{/if}
 					{/if}
-					<Button variant="ghost" size="content" tone="secondary" hoverFill="surface" class="ml-auto h-[24px] gap-[5px] rounded-[7px] border border-border px-[8px] text-[11.5px]" onclick={openTab}><Icon name="compass" size={12} />Open tab</Button>
+					<Button variant="ghost" size="content" tone="secondary" hoverFill="surface" class="ml-auto h-[24px] gap-[5px] rounded-[7px] border border-border px-[8px] text-[11.5px]" aria-haspopup="menu" aria-expanded={openAnchor !== undefined} onclick={(event) => (openAnchor = event.currentTarget as HTMLElement)}><Icon name="compass" size={12} />Open tab<Icon name="chevron-down" size={11} /></Button>
 				</div>
 			{/if}
 		</div>
 	{/if}
 </div>
+{#if openAnchor && tab}
+	<OpenWhereMenu anchor={openAnchor} title={tab.title || bare(tab.url)} detail={bare(tab.url)} href={newTabHref}
+		onconduit={() => { if (sessionId) { selectBrowserTab(sessionId, visit.tabId); showBrowserView(); } }}
+		onclose={() => (openAnchor = undefined)} />
+{/if}
 
 <style>
 	.visit-detail { border:1px solid var(--color-border); border-radius:10px; overflow:hidden; background:var(--color-code-bg); }

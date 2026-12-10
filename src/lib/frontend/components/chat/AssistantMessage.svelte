@@ -11,6 +11,8 @@
 	import { initTableScrollShadows } from "../../utils/table-scroll.js";
 	import { localLinkTarget } from "../../utils/links.js";
 	import { loadHighlighter } from "../../utils/load-highlighter.js";
+	import OpenWhereMenu from "../browser/OpenWhereMenu.svelte";
+	import { openLinkTab } from "../layout/session-views.js";
 	import CodeBlockHeader from "../ui/CodeBlockHeader.svelte";
 	import Diagram from "./Diagram.svelte";
 	import AssistantHeader from "./AssistantHeader.svelte";
@@ -93,9 +95,10 @@
 		return undefined;
 	});
 
-	// A localhost link to one of the session's live servers (8.7) reads as a live chip, opening
-	// through the Preview Gate while the gate serves the port; any other localhost link is plain
-	// text (CONTRACT.md 3013-3014). data-server-link keeps the link as written.
+	// A localhost link to one of the session's live servers (8.7) reads as a live chip. A click asks
+	// where it opens; its new tab, and a modified click, go through the Preview Gate while the gate
+	// serves the port. Any other localhost link is plain text (CONTRACT.md 3013-3014).
+	// data-server-link keeps the link as written.
 	$effect(() => {
 		void message.html;
 		const servers = findSession(sessionId ?? sessionState.currentId ?? "")?.servers ?? [];
@@ -188,7 +191,15 @@
 		}
 	}
 
+	let openingChip = $state<HTMLAnchorElement>();
+
 	function handleClick(e: MouseEvent) {
+		const chip = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-server-chip="live"]');
+		if (chip && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
+			e.preventDefault();
+			openingChip = chip;
+			return;
+		}
 		if (!message.finalized) return;
 
 		// Don't intercept clicks on interactive elements
@@ -259,3 +270,10 @@
 		<p role="status" class="mt-[4px] text-[12px] md:ml-[42px] {copyState === 'done' ? 'text-success' : 'text-text-muted'}">{copyState === "done" ? "Copied!" : "Click again to copy"}</p>
 	{/if}
 </div>
+{#if openingChip}
+	{@const written = openingChip.dataset["serverLink"] ?? openingChip.href}
+	{@const sessionOf = sessionId ?? sessionState.currentId}
+	<OpenWhereMenu anchor={openingChip} title={openingChip.textContent?.trim() || written} detail={written.replace(/^https?:\/\//, "")} href={openingChip.href}
+		onconduit={() => sessionOf && openLinkTab(sessionOf, written)}
+		onclose={() => (openingChip = undefined)} />
+{/if}

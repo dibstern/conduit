@@ -1,5 +1,9 @@
 import { type Component, tick } from "svelte";
-import { sessionBrowserTabs } from "../../stores/browser-tabs.svelte.js";
+import type { BrowserOpenTarget } from "../../../contracts/browser.js";
+import {
+	selectBrowserTab,
+	sessionBrowserTabs,
+} from "../../stores/browser-tabs.svelte.js";
 import { findSession, sessionState } from "../../stores/session.svelte.js";
 import {
 	type RightPaneView,
@@ -7,6 +11,8 @@ import {
 	setRightPaneView,
 } from "../../stores/session-view.svelte.js";
 import { closePanel, terminalState } from "../../stores/terminal.svelte.js";
+import { toastFailure } from "../../transport/rpc-errors.js";
+import { rpc } from "../../transport/ws-rpc-client.js";
 import { toggleTerminal } from "./chrome-actions.js";
 
 export type SessionView = {
@@ -29,6 +35,19 @@ export type SessionView = {
 	}>;
 	isOn: () => boolean;
 	select: () => void;
+};
+
+const browserView: SessionView = {
+	id: "browser",
+	label: "Browser",
+	icon: "compass",
+	shortcut: 6,
+	hidden: () => sessionBrowserTabs(sessionState.currentId).length === 0,
+	loadPane: () => import("../browser/BrowserView.svelte"),
+	isOn: () =>
+		sessionViewState.rightPaneView === "browser" &&
+		(!sessionViewState.compact || !terminalState.panelOpen),
+	select: () => selectPane("browser"),
 };
 
 /** Phones show one view at a time. Desktop keeps chat visible and toggles
@@ -105,19 +124,33 @@ export const sessionViews: readonly SessionView[] = [
 			(!sessionViewState.compact || !terminalState.panelOpen),
 		select: () => selectPane("servers"),
 	},
-	{
-		id: "browser",
-		label: "Browser",
-		icon: "compass",
-		shortcut: 6,
-		hidden: () => sessionBrowserTabs(sessionState.currentId).length === 0,
-		loadPane: () => import("../browser/BrowserView.svelte"),
-		isOn: () =>
-			sessionViewState.rightPaneView === "browser" &&
-			(!sessionViewState.compact || !terminalState.panelOpen),
-		select: () => selectPane("browser"),
-	},
+	browserView,
 ];
+
+/** Shows the Browser view: the right pane on desktop, the full view on the phone. */
+export function showBrowserView(): void {
+	if (!browserView.isOn()) browserView.select();
+}
+
+/** Opens a tab you drive in conduit's browser, then shows it if its session is still open. */
+function openBrowserTab(sessionId: string, target: BrowserOpenTarget): void {
+	rpc("OpenBrowserTab", { sessionId, target })
+		.then(({ tabId }) => {
+			selectBrowserTab(sessionId, tabId);
+			if (sessionState.currentId === sessionId) showBrowserView();
+		})
+		.catch(toastFailure("Could not open the tab"));
+}
+
+/** Opens one of the session's servers, by its port, in a tab you drive. */
+export function openServerTab(sessionId: string, port: number): void {
+	openBrowserTab(sessionId, { _tag: "server", port });
+}
+
+/** Opens a link, as written, in a tab you drive. */
+export function openLinkTab(sessionId: string, url: string): void {
+	openBrowserTab(sessionId, { _tag: "url", url });
+}
 
 /** The open session's live dev servers, as the daemon's PortWatcher last saw them. */
 export function currentServers() {

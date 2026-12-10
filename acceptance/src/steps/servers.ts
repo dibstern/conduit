@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
@@ -84,13 +84,32 @@ const viewCards = (page: Page) =>
 			'[data-testid="session-bar-island-menu"], [data-testid="session-action-sheet"]',
 		)
 		.locator("[data-view-card]");
-const serverRow = (page: Page, port: string | undefined) =>
+export const serverRow = (page: Page, port: string | undefined) =>
 	page.getByTestId("session-server").filter({ hasText: `:${port}` });
 // A chat link as written, chip or not: a chip keeps the written link in data-server-link.
-const chatLink = (page: Page, href: string | undefined) =>
+export const chatLink = (page: Page, href: string | undefined) =>
 	page
 		.locator("#messages .msg-assistant a")
 		.and(page.locator(`[href="${href}"], [data-server-link="${href}"]`));
+/** Open asks where; its new tab opens the link a browser tab would. */
+async function expectNewTab(
+	page: Page,
+	row: Locator,
+	href: string | undefined,
+) {
+	await row.getByRole("button", { name: /^Open / }).click();
+	const newTab = page.getByRole("menuitem", { name: "Open in new tab" });
+	await expect(newTab).toHaveAttribute("href", href ?? "");
+	await expect(newTab).toHaveAttribute("target", "_blank");
+	await expect(newTab).toHaveAttribute("rel", "noopener noreferrer");
+	await page.keyboard.press("Escape");
+	await expect(newTab).toBeHidden();
+	// Escape hands focus back to Open; drop it and park the pointer so neither leaks into a later shot.
+	await page.evaluate(() =>
+		(document.activeElement as HTMLElement | null)?.blur(),
+	);
+	await page.mouse.move(0, 0);
+}
 const menuItem = (page: Page, verb: string) =>
 	page.getByTestId(`session-ctx-${verb.toLowerCase()}`);
 
@@ -135,12 +154,7 @@ export const serversHandlers: StepHandler[] = [
 		name: "assert a server's Open link",
 		match: /^the server on port (\d+) opens (\S+) in a new tab$/,
 		run: async ({ world, match }) => {
-			const open = serverRow(world.page, match[1]).getByRole("link", {
-				name: /^Open /,
-			});
-			await expect(open).toHaveAttribute("href", match[2] ?? "");
-			await expect(open).toHaveAttribute("target", "_blank");
-			await expect(open).toHaveAttribute("rel", "noopener noreferrer");
+			await expectNewTab(world.page, serverRow(world.page, match[1]), match[2]);
 		},
 	},
 	{
@@ -397,10 +411,7 @@ export const serversHandlers: StepHandler[] = [
 				const port = (
 					await row.getByTestId("session-server-port").innerText()
 				).slice(1);
-				const open = row.getByRole("link", { name: /^Open / });
-				await expect(open).toHaveAttribute("href", `http://localhost:${port}`);
-				await expect(open).toHaveAttribute("target", "_blank");
-				await expect(open).toHaveAttribute("rel", "noopener noreferrer");
+				await expectNewTab(world.page, row, `http://localhost:${port}`);
 			}
 		},
 	},
@@ -573,7 +584,7 @@ export const serversHandlers: StepHandler[] = [
 				for (const name of [/^Open /, /^Copy link/, /^Stop /]) {
 					const box = await rows
 						.nth(i)
-						.getByRole(name.source === "^Open " ? "link" : "button", { name })
+						.getByRole("button", { name })
 						.boundingBox();
 					expect(box?.height).toBeGreaterThanOrEqual(44);
 					expect(box?.width).toBeGreaterThanOrEqual(44);
