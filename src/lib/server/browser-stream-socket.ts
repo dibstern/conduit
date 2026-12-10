@@ -17,8 +17,10 @@ import {
 
 // Pasted text is the largest thing a viewer sends.
 const MAX_UP_BYTES = 1024 * 1024;
-// Input waiting while the daemon applies earlier input; past this it is dropped.
+// Input waiting while the daemon applies earlier input; past this it is
+// dropped, and a dropped copy is answered empty so the viewer never waits on it.
 const MAX_WAITING_INPUT = 256;
+const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
 
 const decodeAttach = Schema.decodeUnknownEffect(BrowserStreamAttach);
 const decodeUp = Schema.decodeUnknownOption(
@@ -66,9 +68,10 @@ const serve = (
 		// Listening before attaching keeps what the viewer sends on open.
 		const inbox = yield* Queue.dropping<BrowserStreamUp>(MAX_WAITING_INPUT);
 		ws.on("message", (data: RawData) =>
-			Option.map(decodeUp(data.toString()), (message) =>
-				Queue.offerUnsafe(inbox, message),
-			),
+			Option.map(decodeUp(data.toString()), (message) => {
+				if (!Queue.offerUnsafe(inbox, message) && message._tag === "copy")
+					ws.send(NOTHING_COPIED);
+			}),
 		);
 		ws.resume();
 		const { tabId, viewer } = yield* attachQuery(url);
@@ -87,8 +90,9 @@ const serve = (
 					(error) => new StreamRefused({ code: 4404, reason: error.message }),
 				),
 			);
+		// A send a stalled viewer never takes must not outlive the tab.
 		yield* Effect.raceFirst(
-			closed(ws),
+			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(
 				Stream.runForEach(watching.down, (message) => send(ws, message)),
 				Stream.runForEach(Stream.fromQueue(inbox), watching.send),

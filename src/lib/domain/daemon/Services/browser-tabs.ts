@@ -92,6 +92,8 @@ export interface BrowserTabViewer {
 	 * viewer's kind allows.
 	 */
 	readonly down: Stream.Stream<BrowserStreamDown>;
+	/** Settles when the tab closes. */
+	readonly gone: Effect.Effect<void>;
 	/** Input is dropped unless you drive; theme and size reports always count. */
 	readonly send: (message: BrowserStreamUp) => Effect.Effect<void>;
 }

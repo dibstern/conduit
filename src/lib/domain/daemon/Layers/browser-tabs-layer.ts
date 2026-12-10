@@ -14,7 +14,6 @@ import {
 	Schedule,
 	Scope,
 	Semaphore,
-	Stream,
 	SubscriptionRef,
 } from "effect";
 import type {
@@ -69,12 +68,12 @@ import {
 	type PageInput,
 	type RecentRefusals,
 	recast,
+	refusalOf,
 	rememberRefusals,
 	type ScreencastMode,
 	screencastMode,
 	selectedText,
 	shownUrl,
-	takeRefusal,
 	viewportSize,
 	WATCH_FOCUS,
 } from "./browser-tab-page.js";
@@ -228,7 +227,7 @@ const navigationFailed = (
 		Effect.filterOrFail((failed) => failed),
 		Effect.andThen(() => tabShowing(r, request.frame().page())),
 		Effect.flatMap((tab) => {
-			tab.refused = takeRefusal(request.url(), home.recent);
+			tab.refused = refusalOf(request.url(), home.recent);
 			return update(r, tab.entry.tabId, {
 				url: request.url(),
 				title: "",
@@ -718,7 +717,8 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 		yield* recastFor(tab);
 		r.run(Effect.andThen(announce(r, tabId), reportFocus(r, tabId)));
 		return {
-			down: viewer.down.pipe(Stream.interruptWhen(Deferred.await(tab.gone))),
+			down: viewer.down,
+			gone: Deferred.await(tab.gone),
 			send: (message: BrowserStreamUp) => receive(r, tab, viewer, message),
 		};
 	});

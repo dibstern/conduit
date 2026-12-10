@@ -9,7 +9,9 @@
 // - the navigate RPC is refused while you drive, or works while the agent does;
 // - a dark viewer under appearance "follow" leaves the page light;
 // - a mini viewer resizes a Fill tab, or a full one doesn't;
-// - a watched tab is reaped as idle;
+// - a watched tab is reaped as idle, or closing a tab leaves a viewer that
+//   stopped reading attached to it;
+// - a copy sent while input backs up behind a hung page is never answered;
 // - a refused top-level navigation doesn't say which host, or why;
 // - with a PIN set, the stream upgrades without the cookie or from a foreign
 //   origin.
@@ -152,6 +154,36 @@ WebSocket.prototype.send = function (
 	if (this._isServer === true)
 		mostQueuedBytes = Math.max(mostQueuedBytes, this.bufferedAmount);
 } as WebSocket["send"];
+
+// Each close the daemon starts on a stream socket, by code.
+const serverCloses: number[] = [];
+const serverCloseWaiters = new Set<() => void>();
+const originalWsClose = WebSocket.prototype.close;
+WebSocket.prototype.close = function (
+	this: WebSocket & { readonly _isServer?: boolean },
+	...args: Parameters<WebSocket["close"]>
+) {
+	if (this._isServer === true) {
+		serverCloses.push(args[0] ?? 1005);
+		for (const wake of serverCloseWaiters) wake();
+	}
+	originalWsClose.apply(this, args);
+} as WebSocket["close"];
+
+/** Resolves once `count` more stream sockets than `from` closed as the tab went. */
+const goneClosesFrom = (from: number, count: number) =>
+	new Promise<void>((resolve) => {
+		const check = () => {
+			if (
+				serverCloses.slice(from).filter((code) => code === 4404).length < count
+			)
+				return;
+			serverCloseWaiters.delete(check);
+			resolve();
+		};
+		serverCloseWaiters.add(check);
+		check();
+	});
 
 const decodeDown = Schema.decodeUnknownSync(
 	Schema.fromJsonString(BrowserStreamDown),
@@ -407,6 +439,50 @@ describe("Browser tab stream", () => {
 					Buffer.from(frameData(lastFrame), "base64"),
 				);
 			await b.close();
+
+			// Closing a tab lets go of a viewer whose send is stuck behind a full socket.
+			const second = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId,
+						target: { _tag: "server", port: serverPort },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const fast = await watch(port, second, "full");
+			const stalled = await watch(port, second, "full");
+			await stalled.seen(is("frame"));
+			stalled.ws.pause();
+			const stalledFrom = fast.received.length;
+			await fast.seen(
+				(message): message is BrowserStreamDown =>
+					message._tag === "frame" && fast.frames(stalledFrom).length >= 45,
+				stalledFrom,
+			);
+			// A hung page backs input up past the inbox; the copy behind it is still answered.
+			const hung = await run(BrowserTabs.use((tabs) => tabs.page(second)));
+			await hung.evaluate(() => {
+				setTimeout(() => {
+					for (;;);
+				});
+			});
+			for (let x = 0; x < 300; x++)
+				fast.send({
+					_tag: "pointer",
+					kind: "move",
+					x,
+					y: 1,
+					button: "none",
+					clickCount: 0,
+					modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+				});
+			const copiedWhileHung = await fast.settled();
+			expect(copiedWhileHung.text).toBe("");
+			const closesBefore = serverCloses.length;
+			await user.rpcCall((rpc) => rpc.CloseBrowserTab({ tabId: second }));
+			await goneClosesFrom(closesBefore, 2);
+			report["closedUnderStalledViewer"] = serverCloses.slice(closesBefore);
+			stalled.ws.terminate();
 
 			// Clicking the field reports its box; your typing lands, the agent's turn drops it.
 			const box = await page.evaluate(() => {

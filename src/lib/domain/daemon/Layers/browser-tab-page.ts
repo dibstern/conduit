@@ -284,18 +284,13 @@ export const rememberRefusals = (
 		recent.delete(key);
 };
 
-/**
- * The refusal behind a failed navigation to `url`, if the policy refused its
- * host, taken so a later failure there is not blamed on it.
- */
-export const takeRefusal = (url: string, recent: RecentRefusals) => {
+/** The refusal behind a failed navigation to `url`, if the policy refused its host. */
+export const refusalOf = (url: string, recent: RecentRefusals) => {
 	const parsed = URL.parse(url);
 	if (parsed === null) return undefined;
 	const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
 	const port = Number(parsed.port) || (DEFAULT_PORT[parsed.protocol] ?? 0);
-	const key = `${host}:${port}`;
-	const reason = recent.get(key);
-	recent.delete(key);
+	const reason = recent.get(`${host}:${port}`);
 	return reason === undefined ? undefined : { host, port, reason };
 };
 
