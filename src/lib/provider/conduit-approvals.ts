@@ -57,7 +57,9 @@ export const makeConduitApprovals = (deps: {
 				stopped: yield* Deferred.make<void>(),
 				settled: yield* Deferred.make<void>(),
 			};
-			return yield* Effect.acquireUseRelease(
+			// The release settles the answer: the durable row has the last word.
+			let verdict: ConduitApproval = "unavailable";
+			yield* Effect.acquireUseRelease(
 				Effect.gen(function* () {
 					waiting.add(entry);
 					const toolInput =
@@ -114,15 +116,28 @@ export const makeConduitApprovals = (deps: {
 						yield* pending.resolvePermissionRequest(id, {
 							decision: "reject",
 						});
-						const decision =
-							Exit.isSuccess(exit) && exit.value === "allowed"
-								? "once"
-								: "reject";
-						yield* commit.write((project) =>
+						const answer: ConduitApproval = Exit.isSuccess(exit)
+							? exit.value
+							: "stopped";
+						// A stop wins over an approval that landed in the same moment.
+						const proposed: ConduitApproval =
+							answer === "allowed" && (yield* Deferred.isDone(entry.stopped))
+								? "stopped"
+								: answer;
+						verdict = yield* commit.write((project) =>
 							Effect.gen(function* () {
-								const open =
-									yield* sql`SELECT 1 FROM pending_approvals WHERE id = ${id} AND status = 'pending'`;
-								if (open.length === 0) return;
+								const [row] = yield* sql<{
+									readonly status: string;
+									readonly decision: string | null;
+								}>`SELECT status, decision FROM pending_approvals WHERE id = ${id}`;
+								if (row === undefined) return proposed;
+								// Someone else resolved it first, such as a second browser's expiry.
+								if (row.status !== "pending")
+									return proposed === "allowed" &&
+										row.decision !== "once" &&
+										row.decision !== "always"
+										? "declined"
+										: proposed;
 								yield* project(
 									yield* store.appendBatch([
 										canonicalEvent(
@@ -131,12 +146,13 @@ export const makeConduitApprovals = (deps: {
 											{
 												id,
 												providerProcessId: CONDUIT_APPROVAL_PROCESS_ID,
-												decision,
+												decision: proposed === "allowed" ? "once" : "reject",
 											},
 											{ metadata, provider: CONDUIT_APPROVAL_PROCESS_ID },
 										),
 									]),
 								);
+								return proposed;
 							}),
 						);
 					}).pipe(
@@ -148,6 +164,7 @@ export const makeConduitApprovals = (deps: {
 						),
 					),
 			);
+			return verdict;
 		});
 
 	return {
