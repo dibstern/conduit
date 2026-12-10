@@ -174,12 +174,15 @@ interface Tab {
 		  }
 		| undefined;
 	// The select whose menu your viewers draw, until you choose or leave the page.
-	select:
-		| {
-				readonly menu: SelectMenu;
-				readonly element: ElementHandle<HTMLSelectElement>;
-		  }
-		| undefined;
+	select: OpenSelect | undefined;
+	// Counts menu openings and closes, so an opening that something else overtook is dropped.
+	selectOpenings: number;
+}
+
+interface OpenSelect {
+	readonly menu: SelectMenu;
+	readonly element: ElementHandle<HTMLSelectElement>;
+	readonly frame: Frame;
 }
 
 /** The daemon's tabs. Every change is synchronous, then published. */
@@ -278,8 +281,9 @@ const focusMoved = (r: Registry, page: Page) =>
 		Effect.ignore,
 	);
 
-/** Forgets the open menu, and stops your viewers drawing it. */
+/** Forgets the open menu, and stops your viewers drawing it. Openings under way are dropped. */
 const closeSelect = (tab: Tab) => {
+	tab.selectOpenings += 1;
 	if (tab.select === undefined) return;
 	void tab.select.element.dispose().catch(() => {});
 	tab.select = undefined;
@@ -290,53 +294,93 @@ const closeSelect = (tab: Tab) => {
 const selectOpened = (r: Registry, page: Page, frame: Frame) =>
 	tabShowing(r, page).pipe(
 		Effect.filterOrFail((tab) => tab.entry.driver === "user"),
-		Effect.flatMap((tab) =>
-			Effect.tryPromise(async () => {
-				const element = await focusedSelect(frame);
-				if (element === null) return;
-				const [{ multiple, options }, anchor] = await Promise.all([
-					element.evaluate(selectOptions),
-					element.boundingBox(),
-				]);
-				if (anchor === null) {
-					await element.dispose();
-					return;
-				}
-				closeSelect(tab);
-				const menu = {
-					selectId: `select-${randomUUID()}`,
-					multiple,
-					anchor,
-					options,
-				};
-				tab.select = { menu, element };
-				broadcast(tab, { _tag: "selectMenu", menu });
-			}),
-		),
+		Effect.flatMap((tab) => {
+			tab.selectOpenings += 1;
+			const opening = tab.selectOpenings;
+			return Effect.tryPromise(() => openSelect(tab, frame, opening));
+		}),
 		Effect.ignore,
 	);
+
+const openSelect = async (tab: Tab, frame: Frame, opening: number) => {
+	const element = await focusedSelect(frame);
+	if (element !== null)
+		showSelect(tab, { frame, element, menu: await menuOf(element) }, opening);
+};
+
+/** The select's menu, unless it has no box to hang under. */
+const menuOf = async (element: ElementHandle<HTMLSelectElement>) => {
+	const [{ multiple, options }, anchor] = await Promise.all([
+		element.evaluate(selectOptions),
+		element.boundingBox(),
+	]);
+	return anchor === null
+		? undefined
+		: { selectId: `select-${randomUUID()}`, multiple, anchor, options };
+};
+
+// A later opening, or a close since this one began, wins.
+const showSelect = (
+	tab: Tab,
+	{
+		menu,
+		...select
+	}: Omit<OpenSelect, "menu"> & { menu: SelectMenu | undefined },
+	opening: number,
+) => {
+	if (!stillOpening(tab, opening, menu))
+		return void select.element.dispose().catch(() => {});
+	closeSelect(tab);
+	tab.select = { ...select, menu };
+	broadcast(tab, { _tag: "selectMenu", menu });
+};
+
+const stillOpening = (
+	tab: Tab,
+	opening: number,
+	menu: SelectMenu | undefined,
+): menu is SelectMenu => menu !== undefined && tab.selectOpenings === opening;
+
+/** Closes the menu of a select whose document `frame` just left. */
+const frameLeft = (tab: Tab, frame: Frame) => {
+	if (Option.isSome(openMenu(tab, (select) => select.frame === frame)))
+		closeSelect(tab);
+};
+
+/** The open menu, if `meant` picks it. */
+const openMenu = (tab: Tab, meant: (select: OpenSelect) => boolean) =>
+	Option.filter(Option.fromNullishOr(tab.select), meant);
+
+/** Closes `select`'s menu unless another has taken its place. */
+const closeMenu = (tab: Tab, select: OpenSelect) => {
+	if (tab.select === select) closeSelect(tab);
+};
 
 // A choice for a menu no longer open is dropped; null closes it unchanged.
 const chooseFromMenu = (
 	tab: Tab,
 	{ selectId, values }: Extract<BrowserTabInput, { _tag: "selectChoice" }>,
 ) =>
-	Effect.suspend(() => {
-		const select = tab.select;
-		if (select?.menu.selectId !== selectId) return Effect.void;
-		return Effect.ignore(
-			Effect.tryPromise(async () => {
-				if (values !== null)
-					await select.element.evaluate(chooseOptions, values);
-			}),
-		).pipe(
-			Effect.ensuring(
-				Effect.sync(() => {
-					if (tab.select === select) closeSelect(tab);
-				}),
-			),
-		);
-	});
+	Effect.suspend(() =>
+		Option.match(
+			openMenu(tab, (select) => select.menu.selectId === selectId),
+			{
+				onNone: () => Effect.void,
+				onSome: (select) =>
+					Effect.tryPromise(() => pickOptions(select, values)).pipe(
+						Effect.ignore,
+						Effect.ensuring(Effect.sync(() => closeMenu(tab, select))),
+					),
+			},
+		),
+	);
+
+const pickOptions = async (
+	{ element }: OpenSelect,
+	values: readonly string[] | null,
+) => {
+	if (values !== null) await element.evaluate(chooseOptions, values);
+};
 
 const takeRefusals = (home: SessionContext) =>
 	PubSub.takeUpTo(home.refusals, Number.POSITIVE_INFINITY).pipe(
@@ -444,31 +488,35 @@ const challenged = (response: Response) =>
 // credentials for that origin, and loads the page again with them.
 const signInAsked = (r: Registry, tab: Tab, response: Response) =>
 	Effect.when(
-		Effect.suspend(() => {
-			const { host, origin } = new URL(response.url());
-			return showDialog(r, tab, {
-				shown: {
-					dialogId: `dialog-${randomUUID()}`,
-					kind: "httpAuth",
-					message: `${host} asks you to sign in.`,
-				},
-				answer: async ({ accept, signIn }) => {
-					if (!accept || signIn === undefined) return;
-					const { signIns, context } = tab.home;
-					signIns.set(origin, signIn);
-					await context.setHTTPCredentials(
-						[...signIns].map(([origin, signIn]) => ({ ...signIn, origin })),
-					);
-					await tab.page.reload({ waitUntil: "commit" });
-				},
-			});
-		}),
+		Effect.suspend(() =>
+			showDialog(r, tab, signInDialog(tab, new URL(response.url()))),
+		),
 		Effect.sync(
 			() =>
 				challenged(response) &&
 				mainFrameNavigation(tab.page, response.request()),
 		),
 	);
+
+const signInDialog = (tab: Tab, { host, origin }: URL): OpenDialog => ({
+	shown: {
+		dialogId: `dialog-${randomUUID()}`,
+		kind: "httpAuth",
+		message: `${host} asks you to sign in.`,
+	},
+	answer: ({ accept, signIn }) =>
+		signInTo(tab, origin, accept ? signIn : undefined),
+});
+
+const signInTo = async (tab: Tab, origin: string, signIn?: SignIn) => {
+	if (signIn === undefined) return;
+	const { signIns, context } = tab.home;
+	signIns.set(origin, signIn);
+	await context.setHTTPCredentials(
+		[...signIns].map(([origin, signIn]) => ({ ...signIn, origin })),
+	);
+	await tab.page.reload({ waitUntil: "commit" });
+};
 
 const signingIn = (tab: Tab) => tab.dialog?.shown.kind === "httpAuth";
 
@@ -590,6 +638,7 @@ const addTab = (
 			held: new Set(),
 			dialog: undefined,
 			select: undefined,
+			selectOpenings: 0,
 		};
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
@@ -599,10 +648,10 @@ const addTab = (
 		);
 		page.on("popup", (popup) => r.run(adopt(r, tabId, popup)));
 		page.on("framenavigated", (frame) => {
-			if (frame !== page.mainFrame()) return;
-			closeSelect(tab);
-			r.run(navigated(r, tab, frame.url()));
+			frameLeft(tab, frame);
+			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
 		});
+		page.on("framedetached", (frame) => frameLeft(tab, frame));
 		page.on("load", () => r.run(refresh(r, tabId, page)));
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
 		page.on("request", (request) => r.run(signInLeft(r, tab, request)));
@@ -1283,9 +1332,10 @@ const dialogNamed = (tab: Tab, dialogId: string | undefined) =>
 
 /** A sign-in is accepted only with credentials. */
 const answerFits = (dialog: OpenDialog, answer: DialogAnswer) =>
-	!answer.accept ||
-	dialog.shown.kind !== "httpAuth" ||
-	answer.signIn !== undefined;
+	!signsIn(dialog, answer) || answer.signIn !== undefined;
+
+const signsIn = (dialog: OpenDialog, answer: DialogAnswer) =>
+	answer.accept && dialog.shown.kind === "httpAuth";
 
 // Checking the dialog is still open and clearing it are one synchronous step,
 // so of two answers only the first reaches the page; the later one is told so.

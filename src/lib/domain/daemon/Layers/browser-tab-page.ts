@@ -323,15 +323,17 @@ export const WATCH_SELECTS = `(() => {
 
 /** The select focused in `frame`, whose menu just opened. */
 export const focusedSelect = async (frame: Frame) => {
-	const focused = await frame.evaluateHandle(() =>
-		document.activeElement instanceof HTMLSelectElement
-			? document.activeElement
-			: null,
-	);
+	const focused = await frame.evaluateHandle(activeSelect);
 	const select = focused.asElement();
 	if (select === null) await focused.dispose();
 	return select;
 };
+
+export function activeSelect() {
+	return document.activeElement instanceof HTMLSelectElement
+		? document.activeElement
+		: null;
+}
 
 export function selectOptions(select: HTMLSelectElement) {
 	return {

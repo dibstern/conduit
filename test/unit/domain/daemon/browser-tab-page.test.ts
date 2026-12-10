@@ -17,13 +17,16 @@
 // aborted or subframe navigation as refused; failing on a service worker's
 // frameless request; showing chrome-error: URLs; a crashed tab that doesn't
 // say so; and coarsening the cast for one slow viewer while another keeps up,
-// on a tick of too few frames to tell, or never sharpening it again.
+// on a tick of too few frames to tell, or never sharpening it again; choosing
+// from a select's menu without firing input and change, or firing them for a
+// choice that changed nothing.
 
 import { describe, expect, it } from "vitest";
 import {
 	adaptQuality,
 	BEST_QUALITY,
 	type CastQuality,
+	chooseOptions,
 	colorSchemeFor,
 	failedPageNavigation,
 	focusReport,
@@ -210,6 +213,21 @@ describe("selectionIn", () => {
 		document.getSelection()?.selectAllChildren(paragraph);
 		expect(selectionIn(document.body)).toBe("pick me");
 		paragraph.remove();
+	});
+});
+
+describe("chooseOptions", () => {
+	it("picks the chosen option and fires input and change only when the choice changed", () => {
+		const select = document.createElement("select");
+		select.innerHTML = "<option>Standard</option><option>Express</option>";
+		const fired: string[] = [];
+		for (const type of ["input", "change"])
+			select.addEventListener(type, () => fired.push(type));
+		chooseOptions(select, ["Express"]);
+		expect(select.value).toBe("Express");
+		expect(fired).toEqual(["input", "change"]);
+		chooseOptions(select, ["Express"]);
+		expect(fired).toEqual(["input", "change"]);
 	});
 });
 

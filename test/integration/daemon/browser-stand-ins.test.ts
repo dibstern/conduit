@@ -284,6 +284,14 @@ it("sends select menus and dialogs to your viewer, and applies your choices and 
 		expect(await top.inputValue()).toBe("express");
 		expect(await page.evaluate("window.changes")).toBe(1);
 
+		// A menu closes when its iframe navigates away.
+		const reopened = next("selectMenu", ({ menu }) => menu !== null);
+		click(innerBox);
+		await reopened;
+		const leftClosed = next("selectMenu", ({ menu }) => menu === null);
+		await innerFrame.goto(innerFrame.url());
+		await leftClosed;
+
 		// Conduit's hooks in the page answer it nothing, so focus moving and menus
 		// opening log no errors there.
 		const { consoleErrors } = await project.run(
