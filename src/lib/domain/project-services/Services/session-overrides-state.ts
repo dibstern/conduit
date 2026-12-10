@@ -39,6 +39,7 @@ export interface SessionState {
 	variant?: string;
 	contextWindow?: string;
 	permissionMode?: SessionPermissionMode;
+	permissionModeChanges?: number;
 }
 
 export interface OverridesState {
@@ -297,7 +298,28 @@ export const getVariant = (sessionId: string) =>
 export const setPermissionMode = (
 	sessionId: string,
 	mode: SessionPermissionMode,
-) => updateSession(sessionId, (entry) => ({ ...entry, permissionMode: mode }));
+) =>
+	updateSession(sessionId, (entry) => ({
+		...entry,
+		permissionMode: mode,
+		permissionModeChanges:
+			(entry.permissionModeChanges ?? 0) +
+			(entry.permissionMode === mode ? 0 : 1),
+	}));
+
+/**
+ * The session's permission mode and how often it changed, as one key: an
+ * answer given under it holds only while the key stays the same, so a change
+ * and back still ends it.
+ */
+export const permissionModeKey = (
+	sessionId: string,
+): Effect.Effect<string, never, OverridesStateTag> =>
+	Effect.gen(function* () {
+		const state = yield* Ref.get(yield* OverridesStateTag);
+		const entry = state.sessions.get(sessionId);
+		return `${entry?.permissionMode ?? state.defaultPermissionMode}:${entry?.permissionModeChanges ?? 0}`;
+	});
 
 /**
  * Get the approval mode for a session. A session that has never chosen a mode

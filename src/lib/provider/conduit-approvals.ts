@@ -11,11 +11,14 @@ import { SqlClient } from "effect/sql";
 import { CONDUIT_APPROVAL_WAIT_MS } from "../contracts/page-constants.js";
 import type { ProviderAdapterProjectContext } from "../domain/daemon/Services/provider-adapters.js";
 import { PendingInteractionServiceTag } from "../domain/project-services/Services/pending-interaction-service.js";
-import { getPermissionMode } from "../domain/project-services/Services/session-overrides-state.js";
+import {
+	getPermissionMode,
+	permissionModeKey,
+} from "../domain/project-services/Services/session-overrides-state.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
 import { canonicalEvent } from "../persistence/events.js";
-import type { PermissionId, SessionPermissionMode } from "../shared-types.js";
+import type { PermissionId } from "../shared-types.js";
 import { isRecord } from "../utils.js";
 import type { ConduitApproval, ConduitApprovals } from "./conduit-tools.js";
 
@@ -33,13 +36,10 @@ interface Asks {
 	readonly waiting: Set<Waiting>;
 	/** An ask can reach the daemon after its Run's stop, sent before the runner heard of it. */
 	readonly stoppedRuns: Set<string>;
-	/** Each session's Always allow answers, by tool, with the Run and permission mode they hold for. */
+	/** Each session's Always allow answers, by tool, with the Run and permission mode key they hold for. */
 	readonly always: Map<
 		string,
-		Map<
-			string,
-			{ readonly runId: string; readonly mode: SessionPermissionMode }
-		>
+		Map<string, { readonly runId: string; readonly mode: string }>
 	>;
 }
 
@@ -100,7 +100,7 @@ const ask = (
 	runId: string | undefined,
 ) =>
 	Effect.gen(function* () {
-		const mode = yield* getPermissionMode(sessionId);
+		const mode = yield* permissionModeKey(sessionId);
 		const granted = asks.always.get(sessionId)?.get(toolName);
 		if (
 			runId !== undefined &&
@@ -244,7 +244,11 @@ const ask = (
 		return verdict;
 	});
 
-/** Fences the Runs and takes the waiting asks in one step, so an ask registering in between cannot miss both. */
+/**
+ * Fences the Runs and takes the waiting asks in one step, so an ask registering
+ * in between cannot miss both. The whole session's cancel, once its asks have
+ * settled, also forgets its Always allow answers.
+ */
 const cancel = (asks: Asks, sessionId: string, runIds?: readonly string[]) =>
 	Effect.suspend(() => {
 		for (const runId of runIds ?? []) asks.stoppedRuns.add(runId);
@@ -260,6 +264,12 @@ const cancel = (asks: Asks, sessionId: string, runIds?: readonly string[]) =>
 					Effect.andThen(Deferred.await(entry.settled)),
 				),
 			{ discard: true, concurrency: "unbounded" },
+		).pipe(
+			Effect.andThen(
+				Effect.sync(() => {
+					if (runIds === undefined) asks.always.delete(sessionId);
+				}),
+			),
 		);
 	});
 

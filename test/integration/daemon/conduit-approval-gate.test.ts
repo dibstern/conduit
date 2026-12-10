@@ -6,8 +6,8 @@
 // answered or stopped prompt stays pending; Stop leaves the call waiting out its budget; the reply
 // names something other than the tool's own refusal; a prompt a killed daemon left stays pending
 // after restart, with no call waiting on it; Always allow is recorded as once, still asks for the
-// same tool in the same Run, or carries over to a new Run, a changed permission mode, another
-// session, or another tool.
+// same tool in the same Run, or carries over to a new Run, a changed permission mode (even one
+// changed back), another session, or another tool.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -351,14 +351,15 @@ it("Claude: Always allow covers the tool's later calls in the same Run, session 
 	cursor = await answer(cursor, TOOL, "allow_always");
 	cursor = await answer(cursor, OTHER, "allow");
 	await ended;
-	// A new Run asks again; so does the same Run once its permission mode changed.
+	// A new Run asks again; so does the same Run once its permission mode changed, even back.
 	ended = calls(sessionId, TOOL, OTHER, TOOL);
 	cursor = await answer(cursor, TOOL, "allow_always");
-	cursor = await answer(cursor, OTHER, "allow", () =>
-		Effect.runPromise(
-			browser.rpc.SwitchPermissionMode({ sessionId, mode: "plan" }),
-		),
-	);
+	cursor = await answer(cursor, OTHER, "allow", async () => {
+		for (const mode of ["plan", "ask"] as const)
+			await Effect.runPromise(
+				browser.rpc.SwitchPermissionMode({ sessionId, mode }),
+			);
+	});
 	cursor = await answer(cursor, TOOL, "allow");
 	await ended;
 	// Another session's call asks.

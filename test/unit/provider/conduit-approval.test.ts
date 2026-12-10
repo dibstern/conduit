@@ -140,8 +140,10 @@ const withStore = async (
 					approvals,
 					answer: (services = { approvals }) =>
 						answerConduitTool(services, SESSION, call),
+					// An earlier prompt's resolution also advances the store.
 					asked: Queue.take(advances).pipe(
 						Effect.andThen(pendingIds),
+						Effect.repeat({ until: (rows) => rows.length > 0 }),
 						Effect.map((rows) => rows[0]?.id ?? "none"),
 					),
 					rows: Effect.gen(function* () {
@@ -244,6 +246,22 @@ for (const stop of [
 		);
 	});
 }
+
+it("asks again in the same Run once its session's cancel forgot Always allow", async () => {
+	await withStore((harness) =>
+		Effect.gen(function* () {
+			expect(yield* answered(harness, browserAnswer("allow_always"))).toEqual(
+				ran,
+			);
+			yield* harness.approvals.cancel(SESSION);
+			expect(yield* answered(harness, browserAnswer("allow"))).toEqual(ran);
+			expect(yield* harness.rows).toEqual([
+				{ status: "resolved", decision: "always" },
+				{ status: "resolved", decision: "once" },
+			]);
+		}),
+	);
+});
 
 it("refuses without a prompt when the call arrives after its Run stopped", async () => {
 	await withStore((harness) =>
