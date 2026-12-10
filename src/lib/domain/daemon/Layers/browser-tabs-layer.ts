@@ -723,16 +723,17 @@ const openContext = (r: Registry, sessionId: string) =>
 				r.run(navigationFailed(r, home, request)),
 			);
 			// Every frame of every page, popups included, reports focus moving
-			// and select menus opening.
+			// and select menus opening. The bindings return nothing: Playwright
+			// sends a binding's result back to the page, and a fiber can't cross.
 			yield* Effect.tryPromise(() =>
 				Promise.all([
-					lease.context.exposeBinding(FOCUS_BINDING, ({ page }) =>
-						r.run(focusMoved(r, page)),
-					),
+					lease.context.exposeBinding(FOCUS_BINDING, ({ page }) => {
+						r.run(focusMoved(r, page));
+					}),
 					lease.context.addInitScript(WATCH_FOCUS),
-					lease.context.exposeBinding(SELECT_BINDING, ({ page, frame }) =>
-						r.run(selectOpened(r, page, frame)),
-					),
+					lease.context.exposeBinding(SELECT_BINDING, ({ page, frame }) => {
+						r.run(selectOpened(r, page, frame));
+					}),
 					lease.context.addInitScript(WATCH_SELECTS),
 				]),
 			).pipe(Effect.catch(() => unavailable(CLOSED_WHILE_OPENING)));

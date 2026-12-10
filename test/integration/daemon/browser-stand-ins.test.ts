@@ -284,6 +284,13 @@ it("sends select menus and dialogs to your viewer, and applies your choices and 
 		expect(await top.inputValue()).toBe("express");
 		expect(await page.evaluate("window.changes")).toBe(1);
 
+		// Conduit's hooks in the page answer it nothing, so focus moving and menus
+		// opening log no errors there.
+		const { consoleErrors } = await project.run(
+			BrowserTabs.use((tabs) => tabs.diagnostics(tabId)),
+		);
+		expect(consoleErrors).toEqual([]);
+
 		// Each page dialog reaches the socket. Your answer reaches the page while you drive;
 		// while the agent drives it is dropped, and the agent's own answer lands instead.
 		const asked = async (open: () => Promise<unknown>) => {
