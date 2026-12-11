@@ -367,6 +367,9 @@ export const makePageBrowserLive = (
 										"--proxy-bypass-list=<-loopback>",
 										"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 										`--ignore-certificate-errors-spki-list=${certificate.spkiPin}`,
+										// A screencast has the browser's own pixel density, whatever a page's
+										// emulates, so a tab's frames are sharp on retina screens only with this.
+										"--force-device-scale-factor=2",
 									],
 								}),
 							catch: (error) =>
@@ -557,6 +560,8 @@ export const makePageBrowserLive = (
 									serviceWorkers: "block",
 									acceptDownloads: false,
 									permissions: [],
+									// Draws the page at the browser's density, for sharp frames.
+									deviceScaleFactor: 2,
 								}),
 							catch: pageFailure,
 						}).pipe(Effect.tapError(() => failIfCrashed(live))),

@@ -52,11 +52,13 @@
 	const frame = $derived(slots.frame);
 
 	let player = $state<HTMLDivElement>();
-	let drag = $state<{ pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean }>();
+	/** A press on the player; `onPage` when it began on the dock's page, which a pan scrolls rather than moves. */
+	let drag = $state<{ pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; onPage: boolean }>();
 	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
 
 	// The dock's page area crops the frame to fill it, centred.
+	let pageArea = $state<HTMLDivElement>();
 	let pageWidth = $state(0);
 	let pageHeight = $state(0);
 	const fit = $derived.by(() => {
@@ -84,7 +86,8 @@
 	function dragStart(event: PointerEvent) {
 		if (event.button !== 0 || (event.target as Element).closest("button:not([data-player-open])")) return;
 		dragged = false;
-		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: 0, y: 0, moved: false };
+		const onPage = docked && !!(event.target as Element).closest("[data-testid=browser-dock-page]");
+		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: 0, y: 0, moved: false, onPage };
 	}
 
 	function dragMove(event: PointerEvent) {
@@ -92,18 +95,20 @@
 		const x = event.clientX - drag.startX;
 		const y = event.clientY - drag.startY;
 		if (!drag.moved && Math.hypot(x, y) < TAP_SLOP_PX) return;
+		// Until the first move, `x` and `y` are 0, so the pan counts from where the finger went down.
+		if (drag.onPage) panPage(drag.x - x, drag.y - y, event);
 		drag = { ...drag, x, y, moved: true };
 	}
 
-	/** The floating player snaps to the corner nearest where you let go. A swipe down floats the dock again,
+	/** The floating player snaps to the corner nearest where you let go. A swipe down its header floats the dock again,
 	 *  and a tap on its page goes to the page. */
 	function dragEnd(event: PointerEvent) {
 		if (event.pointerId !== drag?.pointerId) return;
-		const { moved, y } = drag;
+		const { moved, y, onPage } = drag;
 		drag = undefined;
 		if (docked) {
-			if (!moved) tapPage(event);
-			else if (y >= SWIPE_DOWN_PX) browserPlayer.docked = false;
+			if (!moved && onPage) tapPage(event);
+			else if (!onPage && y >= SWIPE_DOWN_PX) browserPlayer.docked = false;
 			return;
 		}
 		const area = player?.parentElement?.getBoundingClientRect();
@@ -116,20 +121,38 @@
 		}
 	}
 
+	/** The event's point on the page, or none off the frame. */
+	function pagePoint(event: PointerEvent) {
+		const box = pageArea?.getBoundingClientRect();
+		if (!box || !fit || !frame) return undefined;
+		const x = (event.clientX - box.left - fit.left) / fit.scale;
+		const y = (event.clientY - box.top - fit.top) / fit.scale;
+		return x >= 0 && y >= 0 && x <= frame.width && y <= frame.height ? { x, y } : undefined;
+	}
+
 	// Touching the page never takes control: while the agent drives it sends nothing and says where the switch is.
 	function tapPage(event: PointerEvent) {
-		const box = (event.target as Element).closest("[data-testid=browser-dock-page]")?.getBoundingClientRect();
-		if (!box || !fit || !frame || !viewer || !tabId) return;
+		if (!viewer || !tabId) return;
 		if (agentDrives) {
 			hintAt = Date.now();
 			return;
 		}
-		const x = (event.clientX - box.left - fit.left) / fit.scale;
-		const y = (event.clientY - box.top - fit.top) / fit.scale;
-		if (x < 0 || y < 0 || x > frame.width || y > frame.height) return;
+		const point = pagePoint(event);
+		if (!point) return;
+		const { x, y } = point;
 		tapped = { focus: slots.editableFocus };
 		pageTapY.set(tabId, y);
 		viewer.tap(x, y);
+	}
+
+	/** A pan on the dock's page scrolls it by the finger's move since the last one, in page pixels. */
+	function panPage(dx: number, dy: number, event: PointerEvent) {
+		if (agentDrives) {
+			hintAt ||= Date.now();
+			return;
+		}
+		const point = pagePoint(event);
+		if (point && fit && (dx || dy)) viewer?.scroll(point.x, point.y, dx / fit.scale, dy / fit.scale);
 	}
 
 	function dock() {
@@ -149,7 +172,7 @@
 		data-driver={driver.driver}
 		class="relative mx-[8px] mb-[4px] flex shrink-0 touch-none flex-col overflow-hidden rounded-[14px] bg-bg-surface shadow-[0_0_0_1px_var(--color-border-chip),var(--shadow-island)] select-none"
 		style:--agent={agentColor(sessionDriver)}
-		style:translate={drag?.moved ? `0 ${Math.max(0, drag.y)}px` : undefined}
+		style:translate={drag?.moved && !drag.onPage ? `0 ${Math.max(0, drag.y)}px` : undefined}
 		onpointerdown={dragStart}
 	>
 		<span aria-hidden="true" class="absolute top-[6px] left-1/2 h-[4px] w-[36px] -translate-x-1/2 rounded-full bg-border"></span>
@@ -159,7 +182,7 @@
 			<BrowserDriverToggle tabId={tab.tabId} {driver} compact />
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
-		<div data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
+		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
 			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover" />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
 				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${fit.left + slots.agentPointer.x * fit.scale}px`} style:top={`${fit.top + slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>

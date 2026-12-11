@@ -266,6 +266,47 @@ export const browserPlayerHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "pan the docked page",
+		match: /^I pan the docked page (up|down) by (\d+) pixels$/,
+		run: async ({ world, match }) => {
+			const area = await dock(world.page)
+				.getByTestId("browser-dock-page")
+				.boundingBox();
+			if (!area) throw new Error("The dock's page is not showing");
+			const rise = Number(match[2]) * (match[1] === "up" ? -1 : 1);
+			// From the middle of the page area, so a pan either way stays on it.
+			await touch(
+				world.page,
+				{ x: area.x + area.width / 2, y: area.y + area.height / 2 },
+				rise,
+			);
+		},
+	},
+	{
+		name: "assert the dock's pans scrolled the page",
+		match:
+			/^the page has received wheel scrolling down by (\d+), then up by (\d+) screen pixels$/,
+		run: async ({ world, match }) => {
+			const { scale } = await onDock(world.page, 0, 0);
+			// Consecutive wheel messages one way add up to one scroll, in screen pixels.
+			const scrolls = () => {
+				const totals: number[] = [];
+				for (const message of sentInput(world.page)) {
+					if (message._tag !== "wheel") return [message._tag];
+					const last = totals.at(-1);
+					if (
+						last !== undefined &&
+						Math.sign(last) === Math.sign(message.deltaY)
+					)
+						totals[totals.length - 1] = last + message.deltaY;
+					else totals.push(message.deltaY);
+				}
+				return totals.map((total) => Math.round(total * scale));
+			};
+			await expect.poll(scrolls).toEqual([Number(match[1]), -Number(match[2])]);
+		},
+	},
+	{
 		name: "assert the dock's hint",
 		match: /^the dock says (.+)$/,
 		run: async ({ world, match }) => {

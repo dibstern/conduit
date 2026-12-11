@@ -94,6 +94,16 @@ Scenario: Swiping the dock down floats the player again
   Then the floating player shows the checkout over chat
   And the page has received no input
 
+Scenario: Panning the docked page scrolls it while you drive, and the dock stays
+  Given a session already exists on the Claude harness
+  And the viewport is a touch phone
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  When I tap the player
+  And I pan the docked page up by 120 pixels
+  And I pan the docked page down by 120 pixels
+  Then the dock shows the checkout above the composer
+  And the page has received wheel scrolling down by 120, then up by 120 screen pixels
+
 Scenario: V12 tapping a page field in the dock while you drive opens the full view, panned above the keyboard
   Given a session already exists on the Claude harness
   And the viewport is a touch phone

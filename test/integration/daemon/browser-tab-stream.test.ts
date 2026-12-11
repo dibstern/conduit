@@ -591,6 +591,8 @@ describe("Browser tab stream", () => {
 
 			// In Fill, a full viewer's size resizes the tab and a mini viewer's doesn't.
 			const innerWidth = () => page.evaluate(() => window.innerWidth);
+			// The noise has stopped, so the resize's own frame is the one to measure.
+			const sizedFrom = a.received.length;
 			a.send({ _tag: "viewerSize", width: 390, height: 700 });
 			await a.settled();
 			const afterFull = {
@@ -603,6 +605,28 @@ describe("Browser tab stream", () => {
 			report["fill"] = { afterFull, afterMini };
 			expect(afterFull).toEqual({ width: 390, height: 700 });
 			expect(afterMini).toBe(390);
+
+			// Frames carry twice the pixels of the page's CSS size, so retina screens show them sharp.
+			const sized = await a.seen(
+				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
+					message._tag === "frame" && message.width === 390,
+				sizedFrom,
+			);
+			const jpeg = Buffer.from(sized.data, "base64");
+			// The first baseline or progressive start-of-frame marker holds the pixel size.
+			const sof = jpeg.findIndex(
+				(byte, at) =>
+					byte === 0xff && (jpeg[at + 1] === 0xc0 || jpeg[at + 1] === 0xc2),
+			);
+			const pixels = {
+				width: jpeg.readUInt16BE(sof + 7),
+				height: jpeg.readUInt16BE(sof + 5),
+			};
+			report["framePixels"] = {
+				css: { width: sized.width, height: sized.height },
+				pixels,
+			};
+			expect(pixels).toEqual({ width: 780, height: 1400 });
 
 			// A refused top-level navigation names the host and the reason.
 			const beforeRefused = a.received.length;

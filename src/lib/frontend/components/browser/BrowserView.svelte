@@ -43,6 +43,8 @@
 	];
 	/** How far a finger moves before a tap becomes a pan. */
 	const TAP_SLOP_PX = 8;
+	/** How long after a touch the mouse events iOS adds to it are ignored. */
+	const COMPAT_MOUSE_MS = 800;
 	/** Room kept below the tapped field when the keyboard covers the page. */
 	const FIELD_CLEARANCE_PX = 48;
 	/** Why the session network policy refused a navigation, by its reason code. */
@@ -71,6 +73,8 @@
 	let frameBox = $state<HTMLDivElement>();
 	let keyboardInput = $state<HTMLInputElement>();
 	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean } | undefined;
+	/** When a touch last ended; iOS follows a tap with mouse events even after a prevented pointerdown. */
+	let touchEndedAt = -Infinity;
 	let keyboardInset = $state(0);
 	/** Keys sent down and not yet up, by code, so a blur can release them. */
 	const heldKeys = new Map<string, string>();
@@ -219,6 +223,7 @@
 		if (event.pointerId !== touch?.pointerId) return;
 		const tapped = !touch.panned;
 		touch = undefined;
+		touchEndedAt = event.timeStamp;
 		const point = tapped ? pagePoint(event) : undefined;
 		if (!point || !viewer) return;
 		if (tabId) pageTapY.set(tabId, point.y);
@@ -232,6 +237,8 @@
 		// The page waits on its dialog, and a press beside it leaves your answer focused.
 		if (pageDialog) return event.preventDefault();
 		if (agentDrives || statePage || selectMenu || !viewer) return;
+		// A tap already clicked the page, so its trailing mouse events would click it twice.
+		if (touch || event.timeStamp - touchEndedAt < COMPAT_MOUSE_MS) return;
 		const kind = event.type === "mousedown" ? "down" : event.type === "mouseup" ? "up" : "move";
 		const held = event.buttons & 1 ? "left" : event.buttons & 4 ? "middle" : event.buttons & 2 ? "right" : "none";
 		const button = kind === "move" ? held : MOUSE_BUTTONS[event.button];

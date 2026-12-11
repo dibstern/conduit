@@ -143,6 +143,15 @@ Scenario: On the phone, a tap clicks the page and a pan scrolls it only while yo
   And I pan the page up by 120 pixels
   Then the page has received one click at 341, 494, then wheel scrolling down by 120 pixels
 
+Scenario: On the phone, a tap clicks the page once, though iOS follows it with mouse events
+  Given a session already exists on the Claude harness
+  And the viewport is a touch phone
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  And I tap the page at 341, 494, and iOS follows the tap with mouse events
+  Then the page has received one click at 341, 494
+
 Scenario: The page's focused field opens the phone keyboard, and the page pans above it while the tab keeps its size
   Given a session already exists on the Claude harness
   And the viewport is a touch phone

@@ -293,6 +293,41 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "tap the page as iOS does",
+		match:
+			/^I tap the page at (\d+), (\d+), and iOS follows the tap with mouse events$/,
+		run: async ({ world, match }) => {
+			const at = await onScreen(
+				world.page,
+				PHONE_FRAME.width,
+				Number(match[1]),
+				Number(match[2]),
+			);
+			await touch(world.page, at);
+			// iOS sends these even after a prevented pointerdown; Chromium does not, so the test does.
+			await world.page
+				.getByTestId("browser-surface")
+				.evaluate((surface, { x, y }) => {
+					for (const [type, buttons] of [
+						["mousemove", 0],
+						["mousedown", 1],
+						["mouseup", 0],
+					] as const)
+						surface.dispatchEvent(
+							new MouseEvent(type, {
+								bubbles: true,
+								cancelable: true,
+								clientX: x,
+								clientY: y,
+								button: 0,
+								buttons,
+								detail: 1,
+							}),
+						);
+				}, at);
+		},
+	},
+	{
 		name: "pan the page",
 		match: /^I pan the page up by (\d+) pixels$/,
 		run: async ({ world, match }) => {
@@ -302,7 +337,7 @@ export const browserViewHandlers: StepHandler[] = [
 	{
 		name: "assert the input sent to the page",
 		match:
-			/^the page has received one click (at|within a screen pixel of) (\d+), (\d+), then wheel scrolling down by (\d+) pixels$/,
+			/^the page has received one click (at|within a screen pixel of) (\d+), (\d+)(?:, then wheel scrolling down by (\d+) pixels)?$/,
 		run: async ({ world, match }) => {
 			const [clickX, clickY] = [Number(match[2]), Number(match[3])];
 			// A mouse lands on whole screen pixels, each 1 / scale page pixels wide.
@@ -337,7 +372,7 @@ export const browserViewHandlers: StepHandler[] = [
 					`move none ${at}`,
 					`down left ${at}`,
 					`up left ${at}`,
-					`wheel 0, ${match[4]}`,
+					...(match[4] ? [`wheel 0, ${match[4]}`] : []),
 				]);
 		},
 	},
