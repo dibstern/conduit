@@ -384,12 +384,16 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 			await page
 				.getByRole("button", { name: "1 server running. Open Servers" })
 				.click();
-			const open = page.getByRole("link", {
-				name: `Open phone-app.cjs at ${gateUrl}`,
-			});
-			await expect(open).toBeVisible();
+			// Open asks where; the phone sheet's new tab goes through the gate.
+			const newTab = page.getByRole("menuitem", { name: "Open in new tab" });
+			await page
+				.getByRole("button", { name: "Open phone-app.cjs", exact: true })
+				.click();
+			await expect(newTab).toHaveAttribute("href", gateUrl);
 			await page.screenshot({ path: join(ARTIFACTS, "servers-pane.png") });
-			const fromPane = await openFrom("servers-pane-open", () => open.click());
+			const fromPane = await openFrom("servers-pane-open", () =>
+				newTab.click(),
+			);
 
 			// From the chat chip the agent's localhost link became.
 			await page.getByTestId("session-bar-island-overflow").click();
@@ -398,7 +402,9 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 				`#messages a[data-server-chip="live"][href="${gateUrl}/from-chat"]`,
 			);
 			await expect(chip).toBeVisible();
-			const fromChip = await openFrom("chat-chip", () => chip.click());
+			await chip.click();
+			await expect(newTab).toHaveAttribute("href", `${gateUrl}/from-chat`);
+			const fromChip = await openFrom("chat-chip", () => newTab.click());
 
 			// F2, F3, F4: served through the gate to the dev server's own localhost Host, the
 			// WebSocket echoed, and conduit's cookie stopped at the gate.
