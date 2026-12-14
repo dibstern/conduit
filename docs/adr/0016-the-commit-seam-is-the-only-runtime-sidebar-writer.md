@@ -23,8 +23,9 @@ The seam's private content refresh and overlay writes live in
 `sidebar-projection.ts`. Event projection and recovery replay use the
 projection runner. The session-removal projector retains each descendant's
 cleared sidebar row and project owner before deleting the session. These are
-parts of the same persistence path. Schema migrations and the one-time lineage
-import remain offline exceptions.
+parts of the same persistence path. Schema migrations, the store-open
+provenance stamp, the one-time lineage import and the per-project store import
+remain offline exceptions: each writes before its rows can be read.
 
 The seam refreshes stamped families and overlays rows at the write's highest
 version. An overlay moves the row's version and leaves its content and recency
@@ -64,9 +65,9 @@ and [ADR-0009](0009-one-daemon-wide-shell-feed.md) still hold.
 ## Consequences
 
 - `test/unit/persistence/sidebar-commit-seam.guard.test.ts` pins sidebar-row
-  writers, sidebar write callers, advance builders and
-  `DaemonSessionsChanged` publishers. Positive controls require every owner
-  and offline exception to keep matching.
+  writers, sidebar table names in runtime-built SQL, sidebar write callers,
+  advance builders and `DaemonSessionsChanged` publishers. Positive controls
+  require every owner and offline exception to keep matching.
 - Registration cannot write sidebar rows outside the seam, so it cannot run
   outside the commit permit.
 - Attention overlays and the startup announce no longer pull recency up.

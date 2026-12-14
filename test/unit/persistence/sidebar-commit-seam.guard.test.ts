@@ -27,6 +27,22 @@ const rules = [
 		],
 	},
 	{
+		// SQL built at runtime names its table in a string the writer pattern cannot see.
+		name: "sidebar table names in built SQL",
+		pattern: /["'`]session_sidebar["'`]/g,
+		owners: [],
+		allowlist: [
+			// Store-open provenance stamp, before any consumer can obtain the store.
+			"src/lib/domain/persistence/Services/persistence-service.ts",
+			// Schema migrations at store open.
+			"src/lib/persistence/effect/migrations.ts",
+			// Per-project store import, before its project is registered.
+			"src/lib/persistence/migrations/daemon-store-import.ts",
+			// Offline replay-parity check over a temporary copy.
+			"src/lib/persistence/replay-parity.ts",
+		],
+	},
+	{
 		name: "sidebar write callers",
 		pattern: /\b(?:refreshSidebar|overlaySidebar)\s*\(/g,
 		owners: [COMMIT_SEAM, PROJECTION_RUNNER],
