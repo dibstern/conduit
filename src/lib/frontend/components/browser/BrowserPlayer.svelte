@@ -39,8 +39,10 @@
 
 	/** Set by your tap on the dock's page: the field focus the page had reported before it. */
 	let tapped = $state<{ focus: BrowserViewer["slots"]["editableFocus"] }>();
-	// A tap that opened the full view keeps watching until the page says what it focused.
-	const watching = $derived(shown || !!tapped);
+	/** Whether the dock's stand-in input holds your keys, which go out on the dock's stream until the full view takes them. */
+	let holdsKeys = $state(false);
+	// A tap that opened the full view keeps watching until the page says what it focused and the full view has your keys.
+	const watching = $derived(shown || !!tapped || holdsKeys);
 	let viewer = $state<BrowserViewer>();
 	$effect(() => {
 		if (!watching || !tabId) return;
@@ -81,6 +83,11 @@
 	});
 	/** Holds the keys from a tap on a field until the full view's own input takes them. */
 	let keys = $state<HTMLInputElement>();
+	// The full view loads and attaches before its input takes the keys, so what you type meanwhile goes from here.
+	function typedEarly(event: Event & { currentTarget: HTMLInputElement }) {
+		if (!agentDrives && event instanceof InputEvent && event.inputType === "insertText" && event.data) viewer?.type(event.data);
+		event.currentTarget.value = "";
+	}
 	// A tap that focuses a page field opens the full view, where the page has room above the keyboard (V12).
 	$effect(() => {
 		const focus = slots.editableFocus;
@@ -187,7 +194,7 @@
 
 <!-- In the body: the full view a field tap opens makes the chat inert, and losing focus would drop iOS's keyboard. -->
 {#if compact}
-	<Portal><TextInput bind:element={keys} chrome="bare" size="content" data-testid="browser-dock-keys" aria-hidden="true" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none fixed top-0 left-0 size-px text-[16px] opacity-0" /></Portal>
+	<Portal><TextInput bind:element={keys} chrome="bare" size="content" data-testid="browser-dock-keys" aria-hidden="true" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none fixed top-0 left-0 size-px text-[16px] opacity-0" oninput={typedEarly} onfocus={() => (holdsKeys = true)} onblur={() => (holdsKeys = false)} /></Portal>
 {/if}
 
 {#if shown && tab && driver && sessionId && docked}

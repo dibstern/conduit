@@ -460,6 +460,15 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 	});
 	await phoneContext.addInitScript(modelIosKeyboard);
 	const phone = await phoneContext.newPage();
+	/** How long the full view's stream holds back each message, so a check can type before the full view has the keys. */
+	let fullViewLag = 0;
+	await phone.routeWebSocket(/viewer=full/, (socket) => {
+		socket
+			.connectToServer()
+			.onMessage((message) =>
+				setTimeout(() => socket.send(message), fullViewLag),
+			);
+	});
 	const cdp = await phoneContext.newCDPSession(phone);
 	const both = [
 		["desktop", desktop],
@@ -577,11 +586,26 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		img: Locator,
 		field: "top" | "bottom",
 		text: string,
+		early = false,
 	) => {
 		await forgetFocuses();
 		const before = latest().values[field];
+		const [atOnce, afterFocus] = early
+			? [text.slice(0, 2), text.slice(2)]
+			: ["", ""];
+		fullViewLag = early ? 1500 : 0;
 		await finger(await onScreen(img, latest().rects[field]));
+		// Typing at once lands before the dock's stream hears the page focus the field.
+		await phone.keyboard.type(atOnce);
 		await expect.poll(() => latest().focused).toBe(field);
+		if (early) {
+			// test-waits-allow real-wait: the dock's stream hears the page focus the field, while the full view's lags behind.
+			await phone.waitForTimeout(300);
+			expect((await keyboard()).active, "the dock still holds the keys").toBe(
+				"browser-dock-keys",
+			);
+			await phone.keyboard.type(afterFocus);
+		}
 		await expect(phone.getByTestId("browser-surface")).toBeVisible();
 		await expect
 			.poll(async () => (await keyboard()).active)
@@ -595,8 +619,9 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 			shown.up,
 			`the keyboard is up: ${JSON.stringify({ focuses: shown.focuses, drops: shown.drops })}`,
 		).toBe(true);
-		await phone.keyboard.type(text);
+		if (!early) await phone.keyboard.type(text);
 		await expect.poll(() => latest().values[field]).toBe(before + text);
+		fullViewLag = 0;
 		return shown;
 	};
 
@@ -652,9 +677,9 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		},
 	);
 	await check(
-		"dock: a tap on a field opens the full view with the keyboard up, and typing reaches it",
+		"dock: a tap on a field opens the full view with the keyboard up, and typing at once reaches it",
 		phoneOnly,
-		() => tapField(dockFrame, "top", "dock"),
+		() => tapField(dockFrame, "top", "dock", true),
 	);
 	await toDock();
 	await check(
