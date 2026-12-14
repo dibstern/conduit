@@ -31,6 +31,10 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { DaemonOptions } from "../../../src/lib/daemon/daemon-types.js";
 import {
+	formatKeepAwakeCommand,
+	resolveKeepAwakeCommand,
+} from "../../../src/lib/daemon/keep-awake.js";
+import {
 	type ForegroundDaemonHandle,
 	startForegroundDaemon,
 } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
@@ -768,5 +772,52 @@ describe("daemon Tailscale Serve", () => {
 		} finally {
 			chmodSync(configDir, 0o755);
 		}
+	});
+
+	it("an applied command that cannot be saved over no stored command leaves Settings showing the platform default", async () => {
+		// Off at start, so the platform default (caffeinate on macOS) never spawns.
+		probe = await createKeepAwakeProbe();
+		await start({ port: 0, keepAwake: false });
+		const socket = join(configDir, "relay.sock");
+		const platformDefault = resolveKeepAwakeCommand();
+		const shown =
+			platformDefault &&
+			formatKeepAwakeCommand([
+				platformDefault.command,
+				...platformDefault.args,
+			]);
+		expect(
+			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
+		).toBe(shown);
+		const file = join(configDir, "daemon.json");
+		const bytes = readFileSync(file, "utf8");
+		const args = probe.args("applied");
+		chmodSync(configDir, 0o555);
+		try {
+			await expect(
+				sendRpcRequest(socket, {
+					_tag: "SetKeepAwakeCommand",
+					command: probe.command,
+					args,
+				}),
+			).rejects.toMatchObject({
+				message: expect.stringMatching(
+					/^Keep-awake now runs `.*Settings still shows the previous value, and conduit goes back to it when it restarts\./,
+				),
+			});
+			expect(readFileSync(file, "utf8")).toBe(bytes);
+		} finally {
+			chmodSync(configDir, 0o755);
+		}
+		expect(
+			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
+		).toBe(shown);
+		// The applied command is the one that runs, while Settings shows the stored default.
+		await sendRpcRequest(socket, { _tag: "SetKeepAwake", enabled: true });
+		const child = await probe.nextChild();
+		expect(probe.active()).toEqual([child.pid]);
+		expect(
+			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
+		).toBe(shown);
 	});
 });
