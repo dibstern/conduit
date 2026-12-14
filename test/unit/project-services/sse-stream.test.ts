@@ -64,7 +64,7 @@ const disconnect = (stream: SSEStream) =>
 const drain = (stream: SSEStream) => Effect.runPromise(stream.drainEffect());
 
 describe("SSEStream", () => {
-	it("emits relay.connection.attempt around the actual jittered backoff wait", async () => {
+	it("emits opencode.sse.connection.attempt around the actual jittered backoff wait", async () => {
 		const exporter = new InMemorySpanExporter();
 		const processor = new SimpleSpanProcessor(exporter);
 		const runtime = ManagedRuntime.make(
@@ -101,7 +101,7 @@ describe("SSEStream", () => {
 			expect(
 				exporter
 					.getFinishedSpans()
-					.filter((span) => span.name === "relay.connection.attempt"),
+					.filter((span) => span.name === "opencode.sse.connection.attempt"),
 				"backoff span finished before the wait was interrupted",
 			).toHaveLength(0);
 
@@ -112,11 +112,11 @@ describe("SSEStream", () => {
 
 			const attemptSpans = exporter
 				.getFinishedSpans()
-				.filter((span) => span.name === "relay.connection.attempt");
+				.filter((span) => span.name === "opencode.sse.connection.attempt");
 			const attemptSpan = attemptSpans[0];
 			expect(
 				attemptSpan,
-				"expected relay.connection.attempt span after interrupting backoff wait",
+				"expected opencode.sse.connection.attempt span after interrupting backoff wait",
 			).toBeDefined();
 			expect(attemptSpans).toHaveLength(1);
 			expect(attemptSpan?.attributes["attempt"]).toBe(1);

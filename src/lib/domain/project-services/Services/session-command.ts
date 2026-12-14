@@ -578,7 +578,7 @@ export const applySessionCommand = (
 					provider: appendProvider,
 					createdAt: Date.now(),
 					metadata: {
-						source: options.source ?? "relay",
+						...(options.source === undefined ? {} : { source: options.source }),
 						...(options.nativeDirectory === undefined
 							? {}
 							: { nativeDirectory: options.nativeDirectory }),
@@ -1497,7 +1497,6 @@ const forkSessionInWorkspace = (
 							{
 								provider,
 								createdAt: Date.now(),
-								metadata: { source: "relay" },
 							},
 						),
 						...sessionPickEvents(id, pick),

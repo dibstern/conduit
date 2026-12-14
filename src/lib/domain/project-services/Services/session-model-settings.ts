@@ -42,7 +42,6 @@ const commitSessionSetting = <T extends LiveEventType>(
 		yield* commitAndSignal([
 			canonicalEvent(type, sessionId, data, {
 				createdAt: Date.now(),
-				metadata: { source: "relay" },
 			}),
 		]).pipe(
 			Effect.mapError(

@@ -141,7 +141,7 @@ export const makeRecoveredEventSink = (options: {
 							providerId: options.driverKind,
 							sessionId,
 							providerRefs: { providerToolUseId: request.toolUseId },
-							rawSource: { kind: "relay.recovered-question-failed" },
+							rawSource: { kind: "conduit.recovered-question-failed" },
 							createdAt: Date.now(),
 							data: {
 								partId: recovered.partId ?? request.toolUseId,

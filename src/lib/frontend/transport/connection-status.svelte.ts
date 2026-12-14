@@ -41,7 +41,7 @@ function fetchProjectStatus(slug: string): void {
 				connectionState.projectError = data.error;
 			}
 			wsDebugLog(
-				"relay:status",
+				"project:status",
 				connectionState.status,
 				`status=${data.status}`,
 			);

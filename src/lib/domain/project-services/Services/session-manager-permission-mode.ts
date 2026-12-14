@@ -28,7 +28,6 @@ export const persistSessionPermissionMode = (
 				{ sessionId, mode },
 				{
 					createdAt: Date.now(),
-					metadata: { source: "relay" },
 				},
 			),
 		]).pipe(

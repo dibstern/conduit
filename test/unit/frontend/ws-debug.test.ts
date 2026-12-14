@@ -67,7 +67,7 @@ describe("ws-debug", () => {
 			wsDebugLog("connect", "connecting");
 			const afterConnect = wsDebugState.lastTransitionTime;
 			// Small delay to ensure different timestamp
-			wsDebugLog("relay:status", "connecting", "status=ready");
+			wsDebugLog("project:status", "connecting", "status=ready");
 			expect(wsDebugState.lastTransitionTime).toBe(afterConnect);
 		});
 

@@ -151,7 +151,6 @@ export const PageToolLive = Layer.effect(
 							canonicalEvent("page.published", sessionId, published, {
 								provider,
 								createdAt: Date.now(),
-								metadata: { source: "relay" },
 							}),
 						]),
 					);
@@ -225,7 +224,6 @@ export const PageToolLive = Layer.effect(
 							canonicalEvent("page.previewed", sessionId, previewed, {
 								provider,
 								createdAt: Date.now(),
-								metadata: { source: "relay" },
 							}),
 						]),
 					);

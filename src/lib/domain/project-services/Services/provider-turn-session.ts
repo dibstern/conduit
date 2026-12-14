@@ -53,7 +53,7 @@ export const completeRecoveredQuestion = (
 					? { providerRequestId: question.providerRequestId }
 					: {}),
 			},
-			rawSource: { kind: "relay.recovered-question" },
+			rawSource: { kind: "conduit.recovered-question" },
 			createdAt: Date.now(),
 			data: { id: question.providerRequestId ?? question.requestId, answers },
 		};

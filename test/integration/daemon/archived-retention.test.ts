@@ -73,7 +73,7 @@ it("reclaims a root-only archived tree with unarchived side threads and subagent
 							"session.created",
 							sessionId,
 							{ sessionId, title, provider: "claude", permissionMode: "ask" },
-							{ provider: "claude", metadata: { source: "relay" } },
+							{ provider: "claude" },
 						),
 						...sessionPickEvents(sessionId, {
 							harness: "claude",

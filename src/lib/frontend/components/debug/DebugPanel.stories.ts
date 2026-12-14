@@ -49,7 +49,7 @@ export const LifecycleEvents: Story = {
 	beforeEach: () => {
 		wsDebugLog("connect", "connecting", "slug=conduit");
 		wsDebugLog("ws:open", "connected", "generation=3");
-		wsDebugLog("relay:status", "connected", "ready");
+		wsDebugLog("project:status", "connected", "ready");
 	},
 };
 

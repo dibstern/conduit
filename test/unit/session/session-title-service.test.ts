@@ -236,7 +236,6 @@ const makeManualRenameRaceLayer = (input: {
 									{
 										provider: "claude",
 										createdAt: 1500,
-										metadata: { source: "relay" },
 									},
 								),
 							)
@@ -1103,7 +1102,7 @@ describe("SessionTitleService", () => {
 								source: event.source,
 							})),
 						).toEqual([
-							{ title: "Manual OAuth Title", source: "relay" },
+							{ title: "Manual OAuth Title", source: null },
 							{
 								title: "pong",
 								source: "auto-title",
@@ -1158,7 +1157,7 @@ describe("SessionTitleService", () => {
 								source: event.source,
 							})),
 						).toEqual([
-							{ title: "Manual OAuth Title", source: "relay" },
+							{ title: "Manual OAuth Title", source: null },
 							{
 								title: "Session 2026-05-17 10:11",
 								source: "auto-title",
@@ -1201,7 +1200,6 @@ describe("SessionTitleService", () => {
 							{
 								provider: "claude",
 								createdAt: 1500,
-								metadata: { source: "relay" },
 							},
 						),
 					);

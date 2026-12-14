@@ -192,7 +192,6 @@ export const SessionWorkspaceLive = Layer.effect(
 					canonicalEvent("session.workspace_changed", data.sessionId, data, {
 						provider: row.provider,
 						createdAt: Date.now(),
-						metadata: { source: "relay" },
 					}),
 				];
 				yield* project

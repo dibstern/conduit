@@ -117,34 +117,19 @@ export const loadServerSessionPick = (
 
 /** These join session.created in the creator's transaction. */
 export const sessionPickEvents = (sessionId: string, pick: TurnSettings) => [
-	canonicalEvent(
-		"session.model_changed",
+	canonicalEvent("session.model_changed", sessionId, {
 		sessionId,
-		{
-			sessionId,
-			modelId: pick.model.modelId,
-			providerId: pick.model.providerId,
-		},
-		{ metadata: { source: "relay" } },
-	),
-	canonicalEvent(
-		"session.variant_changed",
+		modelId: pick.model.modelId,
+		providerId: pick.model.providerId,
+	}),
+	canonicalEvent("session.variant_changed", sessionId, {
 		sessionId,
-		{
-			sessionId,
-			variant: pick.effort,
-		},
-		{ metadata: { source: "relay" } },
-	),
-	canonicalEvent(
-		"session.context_window_changed",
+		variant: pick.effort,
+	}),
+	canonicalEvent("session.context_window_changed", sessionId, {
 		sessionId,
-		{
-			sessionId,
-			contextWindow: pick.contextWindow,
-		},
-		{ metadata: { source: "relay" } },
-	),
+		contextWindow: pick.contextWindow,
+	}),
 ];
 
 /** Consume the migration's legacy repairs; only recoverable rows remain queued. */

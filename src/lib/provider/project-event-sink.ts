@@ -252,7 +252,7 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 						...providerRefsFromRuntimeData(type, data),
 						providerProcessId: receipt?.runnerId ?? processId ?? localProcessId,
 					},
-					rawSource: { kind: "relay.event-sink" },
+					rawSource: { kind: "conduit.event-sink" },
 					...(receipt ? { [RunnerWriteOrigin]: receipt.runnerId } : {}),
 					createdAt: Date.now(),
 					data,

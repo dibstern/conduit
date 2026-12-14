@@ -502,7 +502,7 @@ export class SSEStream implements SSEStreamPort {
 				// failureReason may contain high-cardinality provider text.
 				// SSEStream has no project slug, so these root spans lack project identity.
 				yield* Effect.sleep(Duration.millis(delay)).pipe(
-					Effect.withSpan("relay.connection.attempt", {
+					Effect.withSpan("opencode.sse.connection.attempt", {
 						attributes: {
 							attempt,
 							delayMs: delay,

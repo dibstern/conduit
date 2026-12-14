@@ -141,7 +141,7 @@
 		if (event.startsWith("ws:open") || event === "self-heal") return "text-green-400";
 		if (event.startsWith("ws:close") || event === "timeout" || event === "ws:error") return "text-red-400";
 		if (event === "connect" || event === "reconnect:fire") return "text-yellow-400";
-		if (event === "relay:status") return "text-cyan-400";
+		if (event === "project:status") return "text-cyan-400";
 		return "text-gray-300";
 	}
 

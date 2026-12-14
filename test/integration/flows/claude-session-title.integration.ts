@@ -186,7 +186,6 @@ const appendProjectedManualRename = (input: {
 				{
 					provider: "claude-sdk",
 					createdAt: input.createdAt,
-					metadata: { source: "relay" },
 				},
 			),
 		);
@@ -502,7 +501,7 @@ describe("Integration: Claude Session Titles", () => {
 
 				expect(yield* getSessionTitle(SESSION_ID)).toBe("Manual Title");
 				expect(yield* getRenameEvents(SESSION_ID)).toEqual([
-					{ title: "Manual Title", source: "relay" },
+					{ title: "Manual Title", source: null },
 				]);
 			});
 		}).pipe(Effect.provide(layer), Effect.ensuring(removeTempDir(dir)));
