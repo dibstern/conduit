@@ -2,14 +2,17 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { StoredEvent } from "../events.js";
 import { refreshHistoryHead } from "./history-graph.js";
+import type { ProjectionContext } from "./projectors-effect.js";
+import { endToolCalls } from "./tool-call-end.js";
 
 /** Called by session.created while the append transaction still owns the cut. */
 export const inheritForkHistory = (
 	event: Extract<StoredEvent, { type: "session.created" }>,
-	version: number,
+	ctx: ProjectionContext,
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
+		const { version } = ctx;
 		const sourceId = event.data.forkedFrom ?? event.data.parentId;
 		const cutId = event.data.forkPointMessageId;
 		const cutTimestamp = event.data.forkPointTimestamp;
@@ -167,23 +170,34 @@ export const inheritForkHistory = (
 
 		// The retained result is only the preview. Keep its pointer into the
 		// Source event log so opening full tool output does not duplicate it.
+		// A tool copy's end, what ended it and its status are Tool Call End's, so Forked writes them.
 		yield* sql`WITH retained AS (${retained})
 			INSERT INTO message_parts
 			(id, message_id, type, text, tool_name, call_id, input, result,
 			 duration, status, sort_order, created_at, updated_at, metadata,
 			 rest_payload, version, result_event_seq, result_bytes, surfacing_ordinal,
 			 surfacing_probabilities, surfacing_set_version, surfacing_model,
-			 run_id, folder, started_at, ended_at, ended_by, parent_tool_id)
+			 run_id, folder, started_at, parent_tool_id)
 			SELECT p.id || ${suffix}, p.message_id || ${suffix}, p.type, p.text,
 				p.tool_name, p.call_id || ${suffix}, p.input, p.result,
-				p.duration, p.status, p.sort_order, p.created_at, p.updated_at,
+				p.duration, CASE WHEN p.type = 'tool' THEN NULL ELSE p.status END,
+				p.sort_order, p.created_at, p.updated_at,
 				p.metadata, p.rest_payload, ${version}, p.result_event_seq, p.result_bytes,
 				p.surfacing_ordinal, p.surfacing_probabilities, p.surfacing_set_version,
 				p.surfacing_model,
-				p.run_id, p.folder, p.started_at, p.ended_at, p.ended_by, p.parent_tool_id
+				p.run_id, p.folder, p.started_at, p.parent_tool_id
 			FROM message_parts p JOIN retained m ON m.id = p.message_id
 			ORDER BY m.created_at, m.id, p.sort_order, p.id
 			ON CONFLICT (id) DO NOTHING`;
+		yield* endToolCalls(
+			{
+				_tag: "Forked",
+				from: sourceId,
+				into: event.sessionId,
+				at: event.createdAt,
+			},
+			ctx,
+		);
 
 		// An inherited tool call keeps its page card. Forks copy no events: the
 		// Source's page events stay readable, and their blobs stored, because this

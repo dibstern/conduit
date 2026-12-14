@@ -69,6 +69,7 @@ describe("Schema Migration", () => {
 					[103, "run_ledger_decided_records"],
 					[104, "run_ledger_drop_seen"],
 					[105, "tool_row_status_outcome"],
+					[106, "fork_copy_tool_end"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -158,6 +159,7 @@ describe("Schema Migration", () => {
 					[103, "run_ledger_decided_records"],
 					[104, "run_ledger_drop_seen"],
 					[105, "tool_row_status_outcome"],
+					[106, "fork_copy_tool_end"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`

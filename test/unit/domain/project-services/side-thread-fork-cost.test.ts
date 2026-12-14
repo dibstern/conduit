@@ -120,7 +120,7 @@ const turn = (n: number): CanonicalEvent[] => {
 				heartbeat(),
 				heartbeat(),
 				// The last tool of the first turn never completes: its final
-				// heartbeat is the only thing saying it ran.
+				// heartbeat is the only thing saying it ran, and its copy is lost.
 				...(n === 0 && t === TOOLS - 1
 					? []
 					: [
@@ -270,6 +270,15 @@ it("copies a long Side Thread history in bounded statements with the same transc
 				expect(count(`INSERT INTO ${table} `)).toBe(1);
 			}
 			expect(count("INSERT INTO events")).toBeLessThanOrEqual(4);
+			// The tool still running in the parent has nothing left to end its copy,
+			// so the fork ends it as lost; everything else is the parent's.
+			const forkedAt = copied.find(
+				(event) => event.type === "session.created",
+			)?.createdAt;
+			const parent: { parts: { id: string }[] }[] = transcript(
+				yield* read.getSessionMessagesWithParts("parent"),
+				child.id,
+			);
 			expect
 				.soft(
 					transcript(
@@ -278,10 +287,19 @@ it("copies a long Side Thread history in bounded statements with the same transc
 					),
 				)
 				.toEqual(
-					transcript(
-						yield* read.getSessionMessagesWithParts("parent"),
-						child.id,
-					),
+					parent.map((message) => ({
+						...message,
+						parts: message.parts.map((part) =>
+							part.id === `reply-0:tool-${TOOLS - 1}`
+								? {
+										...part,
+										ended_at: forkedAt,
+										ended_by: "lost",
+										updated_at: forkedAt,
+									}
+								: part,
+						),
+					})),
 				);
 		}).pipe(
 			Effect.provide(SessionWorkspaceLive),

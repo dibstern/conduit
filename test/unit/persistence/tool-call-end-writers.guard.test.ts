@@ -7,12 +7,8 @@ import { describe, expect, it } from "vitest";
 
 const root = join(process.cwd(), "src/lib");
 const owner = "persistence/effect/tool-call-end.ts";
-// Known: a fork copies its parent's rows, ends included, until conduit-test-819ve.6. Migrations
-// backfill the end a replay would write (ADR-0004).
-const known = [
-	"persistence/effect/inherit-fork-history.ts",
-	"persistence/effect/migrations.ts",
-];
+// Known: migrations backfill the end a replay would write (ADR-0004).
+const known = ["persistence/effect/migrations.ts"];
 
 const writesEnd = [
 	/UPDATE\s+message_parts\b[^`]*?\bended_(?:at|by)\s*=(?!=)/,
@@ -30,7 +26,7 @@ const sourceFiles = (path: string): string[] =>
 	});
 
 describe("only Tool Call End writes a tool row's end", () => {
-	it("finds Tool Call End and the known fork copy, nothing else", () => {
+	it("finds Tool Call End and the migrations, nothing else", () => {
 		const writers = sourceFiles(root).filter((file) => {
 			const source = readFileSync(join(root, file), "utf8");
 			return writesEnd.some((pattern) => pattern.test(source));

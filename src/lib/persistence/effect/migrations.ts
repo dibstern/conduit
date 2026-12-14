@@ -2151,6 +2151,103 @@ export const effectMigrationEntries = {
 			AND json_extract(row_json, '$.status') IS NOT NULL
 			AND json_extract(row_json, '$.ended_at') IS NULL;
 	`),
+	// conduit-test-819ve.6: a fork's copy keeps the end its source decided, and a copy of a row
+	// still open at the fork was lost at the fork. Before Forked, a fork copied the end columns as
+	// they stood, so such a copy stayed open, or its source's Run later ended it through the copied
+	// run id. Read from stored facts: a fork is its first inheriting session.created in the log; a
+	// copy's id is its source's plus `_<fork>`, so a fork of a fork's copy names every fork it passed
+	// through and was lost at the first. A copy a Run ended keeps that end only if the ledger
+	// decided the Run Ended on an event before that fork; with no such decision, its end time decides.
+	"0106_fork_copy_tool_end": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		// Latest first, so each fork keeps its first inheriting session.created.
+		const forks = new Map(
+			(yield* sql<{
+				session_id: string;
+				source: string;
+				at: number;
+				sequence: number;
+			}>`
+				SELECT session_id, source, created_at AS at, sequence FROM (
+					SELECT session_id, created_at, sequence,
+						CASE WHEN json_valid(data) THEN CASE WHEN json_extract(data, '$.inheritsHistory') = 1
+							THEN COALESCE(json_extract(data, '$.forkedFrom'), json_extract(data, '$.parentId'))
+						END END AS source
+					FROM events WHERE type = 'session.created')
+				WHERE source IS NOT NULL ORDER BY sequence DESC`).map(
+				({ session_id, ...fork }) => [session_id, fork] as const,
+			),
+		);
+		// The event each Run Ended at, as its ledger decided it. A correction (the legacy conversion
+		// among them) is stamped with a later event than the one its Runs Ended at, so it is no order.
+		const runEnded = new Map(
+			(yield* sql<{ run_id: string; sequence: number }>`
+				SELECT json_extract(c.value, '$.value.runId') AS run_id, MIN(e.event_sequence) AS sequence
+				FROM run_ledger_entries e, json_each(CASE WHEN json_valid(e.changes_json)
+					THEN CASE WHEN json_type(e.changes_json) = 'array' THEN e.changes_json END END) c
+				WHERE CASE WHEN json_valid(e.cause_json)
+						THEN json_extract(e.cause_json, '$.event') IS NOT NULL ELSE 0 END
+					AND json_extract(c.value, '$.kind') = 'run'
+					AND json_extract(c.value, '$.value.phase') = 'Ended'
+				GROUP BY 1 HAVING run_id IS NOT NULL`).map(
+				({ run_id, sequence }) => [run_id, sequence] as const,
+			),
+		);
+		/** The first fork a copy passed through, peeling its id's fork suffixes. */
+		const firstFork = (id: string, session: string) => {
+			let first: { at: number; sequence: number } | undefined;
+			for (
+				let fork = forks.get(session);
+				fork !== undefined && id.endsWith(`_${session}`);
+				fork = forks.get(session)
+			) {
+				first = fork;
+				id = id.slice(0, -session.length - 1);
+				session = fork.source;
+			}
+			return first;
+		};
+		type Copy = {
+			id: string;
+			session_id: string;
+			run_id: string | null;
+			ended_at: number | null;
+			ended_by: string | null;
+		};
+		const lost = (rows: readonly Copy[]) =>
+			rows.flatMap((row) => {
+				const fork = firstFork(row.id, row.session_id);
+				if (fork === undefined) return [];
+				const ended =
+					row.run_id === null ? undefined : runEnded.get(row.run_id);
+				return row.ended_at === null ||
+					(row.ended_by === "run" &&
+						(ended === undefined
+							? row.ended_at > fork.at
+							: ended > fork.sequence))
+					? [{ id: row.id, at: fork.at }]
+					: [];
+			});
+		for (const { id, at } of lost(
+			yield* sql<Copy>`SELECT p.id, m.session_id, p.run_id, p.ended_at, p.ended_by
+				FROM message_parts p JOIN messages m ON m.id = p.message_id
+				WHERE p.type = 'tool' AND (p.ended_at IS NULL OR p.ended_by = 'run')`,
+		))
+			yield* sql`UPDATE message_parts
+				SET status = NULL, ended_at = ${at}, ended_by = 'lost', updated_at = ${at}
+				WHERE id = ${id}`;
+		for (const { id, at } of lost(
+			yield* sql<Copy>`SELECT row_key AS id, session_id,
+					json_extract(row_json, '$.run_id') AS run_id,
+					json_extract(row_json, '$.ended_at') AS ended_at,
+					json_extract(row_json, '$.ended_by') AS ended_by
+				FROM history_off_head WHERE source_table = 'message_parts'
+					AND CASE WHEN json_valid(row_json) THEN json_extract(row_json, '$.type') = 'tool' ELSE 0 END`,
+		))
+			yield* sql`UPDATE history_off_head SET row_json = json_set(row_json,
+					'$.status', NULL, '$.ended_at', ${at}, '$.ended_by', 'lost', '$.updated_at', ${at})
+				WHERE source_table = 'message_parts' AND row_key = ${id}`;
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

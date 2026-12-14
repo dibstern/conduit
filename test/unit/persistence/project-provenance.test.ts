@@ -156,6 +156,7 @@ describe("Bound project provenance", () => {
 			"0103_run_ledger_decided_records",
 			"0104_run_ledger_drop_seen",
 			"0105_tool_row_status_outcome",
+			"0106_fork_copy_tool_end",
 		]);
 	});
 

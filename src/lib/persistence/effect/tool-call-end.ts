@@ -33,6 +33,13 @@ export type ToolCallEnd =
 			readonly run: string;
 			readonly liveTasks: TasksView;
 			readonly at: number;
+	  }
+	/** Session `into` was forked from `from` at `at`, and holds copies of its rows. */
+	| {
+			readonly _tag: "Forked";
+			readonly from: string;
+			readonly into: string;
+			readonly at: number;
 	  };
 
 type Touched = Effect.Effect<readonly string[], SqlError, SqlClient.SqlClient>;
@@ -94,6 +101,27 @@ export const endToolCalls = (
 					WHERE id = ${end.part} AND type = 'tool'
 					RETURNING message_id`,
 			);
+		if (end._tag === "Forked") {
+			// A copy is its source row's id plus the fork's suffix. It keeps the end its source
+			// decided; one still open there has nothing left to end it, so it was lost at the fork,
+			// its last change, like any end a cause other than its own outcome writes.
+			const suffix = `_${end.into}`;
+			return touched(
+				yield* sql<{ message_id: string }>`
+					UPDATE message_parts AS copy SET status = source.status,
+						ended_at = COALESCE(source.ended_at, ${end.at}),
+						ended_by = CASE WHEN source.ended_at IS NULL THEN 'lost' ELSE source.ended_by END,
+						updated_at = CASE WHEN source.ended_at IS NULL THEN ${end.at} ELSE copy.updated_at END,
+						version = ${ctx.version}
+					FROM message_parts AS source
+					WHERE copy.type = 'tool' AND copy.ended_at IS NULL
+						AND copy.message_id IN (SELECT id FROM messages WHERE session_id = ${end.into})
+						AND substr(copy.id, -length(${suffix})) = ${suffix}
+						AND source.id = substr(copy.id, 1, length(copy.id) - length(${suffix}))
+						AND source.message_id IN (SELECT id FROM messages WHERE session_id = ${end.from})
+					RETURNING message_id`,
+			);
+		}
 		// A row is background while the ledger lists its task live, while the ledger cannot tell
 		// (8.3, CONTRACT.md 2812-2817), or while Claude marks its agent backgrounded; it and the
 		// rows under it then end only by their own outcome.

@@ -632,7 +632,7 @@ export const makeSessionProjector = defineProjector(() => {
 					event.type === "session.created" &&
 					event.data.inheritsHistory === true;
 				if (event.type === "session.created" && inheritsHistory)
-					yield* inheritForkHistory(event, ctx.version);
+					yield* inheritForkHistory(event, ctx);
 				if (event.type === "session.goal_changed") {
 					const goal = event.data.goal;
 					let goalStuck: string | null = null;

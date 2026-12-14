@@ -10,6 +10,9 @@
 // conduit-test-819ve.4: Delisted misses the task's row in a contained session, its open children
 // or a row under an ended one; ends another session's row with the same task id (Codex ids are
 // pids); rewrites an ended row's end or cause; writes a status; a later Outcome moves its end.
+// conduit-test-819ve.6: Forked pairs a copy with the wrong source, changes an ended copy's end,
+// leaves a copy of an open row (or its open child) open, writes the source, a non-tool part or
+// another session's rows, or moves an end when redelivered or forked again.
 import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
@@ -326,6 +329,92 @@ describe("reopenToolCall", () => {
 			ended_by: null,
 		});
 		expect(await run(reopenToolCall("missing", ctx))).toEqual([]);
+	});
+});
+
+describe("Forked", () => {
+	// Session `f` forked from s1; inheritance copied each row into m1_f with no end of its own.
+	const fork = Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
+			VALUES ('f', 'test-project', 'claude', 'f', 'idle', 1, 1)`;
+		yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
+			VALUES ('m1_f', 'f', 'assistant', '', 1, 1)`;
+	});
+	const forked = { _tag: "Forked", from: "s1", into: "f", at: 1030 } as const;
+
+	it("gives each copy its source's end, and a copy of an open row is lost at the fork", async () => {
+		await run(
+			Effect.gen(function* () {
+				yield* seed([
+					{ id: "done", status: "completed", endedAt: 1013 },
+					{ id: "err", status: "error", endedAt: 1014 },
+					{ id: "byRun", endedAt: 1020, endedBy: "run" },
+					{ id: "open" },
+					{ id: "child", parent: "open" },
+					{ id: "text", type: "text" },
+					// Another session's row that happens to carry the suffix.
+					{ id: "x_f" },
+				]);
+				yield* fork;
+				yield* seed(
+					["done", "err", "byRun", "open", "child", "text", "stray"].map(
+						(id) => ({
+							id: `${id}_f`,
+							message: "m1_f",
+							type: id === "text" ? ("text" as const) : ("tool" as const),
+							...(id === "child" ? { parent: "open" } : {}),
+						}),
+					),
+				);
+			}),
+		);
+		const sources = Object.fromEntries(
+			Object.entries(await run(rows)).filter(([id]) => !id.endsWith("_f")),
+		);
+		expect(await run(end(forked))).toEqual(["m1_f"]);
+		const after = await run(rows);
+		expect(after).toMatchObject(sources);
+		const lost = { status: null, ended_at: 1030, ended_by: "lost" };
+		const open = { status: null, ended_at: null, ended_by: null };
+		expect(after).toMatchObject({
+			done_f: { status: "completed", ended_at: 1013, ended_by: null },
+			err_f: { status: "error", ended_at: 1014, ended_by: null },
+			byRun_f: { status: null, ended_at: 1020, ended_by: "run" },
+			open_f: lost,
+			child_f: lost,
+			text_f: open,
+			stray_f: open,
+			x_f: open,
+		});
+		// A redelivered fork moves nothing.
+		expect(await run(end({ ...forked, at: 1090 }))).toEqual([]);
+		expect(await run(rows)).toEqual(after);
+	});
+
+	it("a fork of a fork keeps the end its source copied, lost included", async () => {
+		await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* seed([{ id: "open" }]);
+				yield* fork;
+				yield* seed([{ id: "open_f", message: "m1_f" }]);
+				yield* end(forked);
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
+					VALUES ('g', 'test-project', 'claude', 'g', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
+					VALUES ('m1_f_g', 'g', 'assistant', '', 1, 1)`;
+				yield* seed([{ id: "open_f_g", message: "m1_f_g" }]);
+			}),
+		);
+		expect(
+			await run(end({ _tag: "Forked", from: "f", into: "g", at: 1040 })),
+		).toEqual(["m1_f_g"]);
+		expect((await run(rows))["open_f_g"]).toEqual({
+			status: null,
+			ended_at: 1030,
+			ended_by: "lost",
+		});
 	});
 });
 
