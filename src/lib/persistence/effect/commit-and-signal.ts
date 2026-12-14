@@ -328,7 +328,8 @@ const makeStamp =
 					version,
 					projectIds: [],
 					sessionIds: [...sessionIds],
-					collections: [],
+					// The stamp contract returns the session rows it wrote.
+					collections: ["sessions"],
 				});
 			}
 			return sessionIds;
@@ -385,9 +386,11 @@ const classifyAdvance = (
 		const collections = new Set(
 			advances.flatMap((advance) => advance.collections),
 		);
-		collections.add("sessions");
 		if (sidebarMoved) collections.add("sidebar");
-		if (removedSessionIds.length > 0) collections.add("approvals");
+		if (removedSessionIds.length > 0) {
+			collections.add("sessions");
+			collections.add("approvals");
+		}
 		return {
 			version: Math.max(...advances.map((advance) => advance.version)),
 			projectIds: [...projectIds],

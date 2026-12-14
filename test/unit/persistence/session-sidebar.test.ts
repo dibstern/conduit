@@ -11,6 +11,7 @@
 // F5 split removal: classification uses a stale registered set, or publication precedes the new copy
 // F6 failed write: it publishes anything, changes the registered copy, or changes the shell feed
 // F8 registration changes session versions, or takes a read-model version without any affected ids
+// F9 dishonest sessions tag: an event commit tags unchanged session rows, or a move or removal is untagged
 //  1. A child moves between parents: both the old and the new family change,
 //     and a root that gains a parent leaves the sidebar.
 //  2. A family member is deleted (the root's roll-up drops it), or the root
@@ -238,6 +239,7 @@ const scenario = (store: Store) => {
 	const owners = new Map<string, string>();
 	let publishedVersion = 0;
 	let overlaid = false;
+	let eventCommit = false;
 	// This persistence-only layer has no live bus. Record the seam's publications.
 	const bus = (sql: SqlClient.SqlClient) => ({
 		publish: () => Effect.void,
@@ -273,7 +275,15 @@ const scenario = (store: Store) => {
 					),
 					"F5 disjoint ids",
 				).toBe(false);
-				expect(advance.collections).toContain("sessions");
+				const movedSessions = yield* sql`SELECT 1 FROM sessions
+					WHERE version > ${publishedVersion} AND version <= ${advance.version} LIMIT 1`;
+				const sessionsChanged =
+					movedSessions.length > 0 || advance.removedSessionIds.length > 0;
+				if (sessionsChanged || eventCommit)
+					expect(
+						advance.collections.includes("sessions"),
+						"F9 honest sessions tag",
+					).toBe(sessionsChanged);
 				if (advance.removedSessionIds.length > 0)
 					expect(advance.collections).toContain("approvals");
 				publishedVersion = advance.version;
@@ -328,12 +338,13 @@ const scenario = (store: Store) => {
 		Effect.gen(function* () {
 			const commitAndSignal = yield* makeUnboundCommitAndSignal;
 			const first = events[0];
+			eventCommit = true;
 			yield* commitAndSignal(
 				events,
 				first?.type === "session.created"
 					? { projectId: owners.get(first.sessionId) ?? "test-project" }
 					: {},
-			);
+			).pipe(Effect.ensuring(Effect.sync(() => (eventCommit = false))));
 		});
 
 	// No event can name a missing parent while foreign keys are on, and the

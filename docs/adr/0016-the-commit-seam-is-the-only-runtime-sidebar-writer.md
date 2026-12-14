@@ -34,7 +34,9 @@ root session's `updated_at`.
 Advance tags follow what moved:
 
 - "sidebar" only when a sidebar row moved.
-- "sessions" whenever session ids are announced.
+- "sessions" when a session row was written by a projection, stamp or overlay,
+  or an announced session was removed. A commit that wrote only messages,
+  inputs, pages or approvals is not tagged "sessions".
 - "approvals" when an announced session is removed.
 - Nothing announced publishes nothing.
 
