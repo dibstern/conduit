@@ -193,7 +193,18 @@ const scopeOpenerSites = new Map([
 	[`${root}/Layers/daemon-foreground.ts:ManagedRuntime.make`, 1],
 ]);
 
+// Every hit not spelled with Unicode escapes contains one of these. Parsing all
+// of src/lib takes about a second idle and timed out under pre-commit load, so
+// skip files without one.
+const constructionTokens = [
+	...ownerConstructors,
+	...scopeOpeners,
+	"OrchestrationEngine",
+	"WebSocketHandlerTag",
+];
+
 function constructions(text: string): string[] {
+	if (!constructionTokens.some((token) => text.includes(token))) return [];
 	const source = ts.createSourceFile(
 		"source.ts",
 		text,
