@@ -923,27 +923,34 @@ export const getManagedOpenCodeProcessIdentity = (instanceId: string) =>
  * record naming no process cannot tell (a restart drops damaged identity), and a failed health check
  * alone is not loss (CONTRACT.md 3046-3047), so its orphan waits (659-661).
  */
-export const isManagedOpenCodeStopped = (instanceId: string) =>
+const isManagedOpenCodeStopped = (
+	instance: Option.Option<OpenCodeInstance>,
+	record: ManagedOpenCodeRecord,
+) =>
+	Option.isSome(instance) &&
+	instance.value.managed &&
+	getProviderDriver(instance.value.driver ?? "opencode")?.runsOpenCodeServer ===
+		true &&
+	(record.pid !== undefined ||
+		record.processIdentity !== undefined ||
+		record.processStopped === true) &&
+	(!record.pid || !isProcessAlive(record.pid)) &&
+	(!record.processIdentity ||
+		!isProcessAlive(record.processIdentity.supervisorPid));
+
+/** The managed process record that proves none runs, read under the lifecycle lock so a fresh
+ *  spawn's record is never taken for the dead one. None when nothing proves it. */
+export const stoppedManagedOpenCode = (instanceId: string) =>
 	withManagedOpenCodeLock(
 		Effect.gen(function* () {
 			const state = yield* Ref.get(yield* InstanceManagerStateTag);
-			const instance = HashMap.get(state.instances, instanceId);
-			const record = HashMap.get(
-				state.managedProcesses ?? HashMap.empty(),
-				instanceId,
-			);
-			return (
-				Option.isSome(instance) &&
-				instance.value.managed &&
-				getProviderDriver(instance.value.driver ?? "opencode")
-					?.runsOpenCodeServer === true &&
-				Option.isSome(record) &&
-				(record.value.pid !== undefined ||
-					record.value.processIdentity !== undefined ||
-					record.value.processStopped === true) &&
-				(!record.value.pid || !isProcessAlive(record.value.pid)) &&
-				(!record.value.processIdentity ||
-					!isProcessAlive(record.value.processIdentity.supervisorPid))
+			return Option.filter(
+				HashMap.get(state.managedProcesses ?? HashMap.empty(), instanceId),
+				(record) =>
+					isManagedOpenCodeStopped(
+						HashMap.get(state.instances, instanceId),
+						record,
+					),
 			);
 		}),
 	);

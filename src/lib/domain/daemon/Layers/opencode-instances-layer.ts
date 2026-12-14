@@ -38,10 +38,10 @@ import {
 	getInstanceUrl,
 	getManagedOpenCodeProcessEnv,
 	getManagedOpenCodeProcessIdentity,
-	isManagedOpenCodeStopped,
 	scheduleRestart,
 	startInstance,
 	stopInstance,
+	stoppedManagedOpenCode,
 } from "../Services/instance-manager-service.js";
 import {
 	OpenCodeControlTarget,
@@ -91,10 +91,15 @@ export type OpenCodeEndpoint = {
 
 /** Process control for the instances behind the endpoints. */
 type OpenCodeProcessControl<Start, Stop> = {
-	/** Passive process proof, serialized with managed starts and stops. */
-	readonly isStopped?: (
+	/** Passive process proof, serialized with managed starts and stops: the record that shows no
+	 *  process runs, carrying the dead process's identity when one was recorded. */
+	readonly stopped?: (
 		instanceId: string,
-	) => Effect.Effect<boolean, never, Start>;
+	) => Effect.Effect<
+		Option.Option<{ readonly processIdentity?: { readonly token: string } }>,
+		never,
+		Start
+	>;
 	/** Spawns a managed instance; begins health checks of an external one. */
 	readonly start: (instanceId: string) => Effect.Effect<void, unknown, Start>;
 	/** True only when termination completed; cached manager status is not proof. */
@@ -259,6 +264,10 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					resolveIn(instanceId),
 					(endpoint) => endpoint?.instanceId ?? instanceId,
 				);
+			const recordedStop = (id: string) =>
+				control?.stopped
+					? control.stopped(id).pipe(Effect.provide(context))
+					: Effect.succeed(Option.none());
 			const setState = (
 				instanceId: string,
 				state: OpenCodeConnectionStatus,
@@ -1301,10 +1310,21 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 							if (stop) yield* Deferred.await(stop);
 							if (starts.has(id)) return false;
 							if (states.get(id)?.managedStopped) return true;
-							return control?.isStopped
-								? yield* control.isStopped(id).pipe(Effect.provide(context))
-								: false;
+							return Option.isSome(yield* recordedStop(id));
 						}),
+					),
+				lostProcessId: (instanceId) =>
+					Effect.flatMap(resolveId(instanceId), (id) =>
+						Effect.map(recordedStop(id), (record) =>
+							Option.getOrUndefined(
+								Option.map(
+									Option.flatMap(record, (stopped) =>
+										Option.fromUndefinedOr(stopped.processIdentity),
+									),
+									(identity) => openCodePromptProcessId(id, identity.token),
+								),
+							),
+						),
 					),
 				stop: (instanceId) => Effect.flatMap(resolveId(instanceId), stop),
 			};
@@ -1337,7 +1357,7 @@ export const OpenCodeInstancesLive = makeOpenCodeInstancesLive(
 		}),
 	{
 		control: {
-			isStopped: isManagedOpenCodeStopped,
+			stopped: stoppedManagedOpenCode,
 			start: startInstance,
 			removed: Stream.unwrap(
 				Effect.map(subscribeToDaemonEvents, (events) =>

@@ -113,6 +113,10 @@ export interface OpenCodeInstances {
 	) => Effect.Effect<Option.Option<OpenCodeClient>, never, Scope.Scope>;
 	/** Positive managed-process termination proof; false also covers unknown/unavailable. */
 	readonly isManagedStopped: (instanceId: string) => Effect.Effect<boolean>;
+	/** The runner id of a managed process recorded before and found dead (CONTRACT.md 9: lost). */
+	readonly lostProcessId: (
+		instanceId: string,
+	) => Effect.Effect<string | undefined>;
 	/**
 	 * Holds the instance like `use`, starting it when it is not running, but returns its
 	 * prompt process id once that process exists, not once it answers. None when it cannot start.

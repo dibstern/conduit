@@ -1069,6 +1069,46 @@ export class EffectOpenCodeRuntimeIngress
 			);
 	}
 
+	/**
+	 * CONTRACT.md 9: a managed process found dead after daemon downtime is lost, though conduit
+	 * stopped nothing. Recovery writes its process_lost once for each session bound to it, so its
+	 * label's open tool rows end Lost. It settles no Run: main's recovery still ends those (819ve.14).
+	 */
+	recordLostProcess(processId: string): Effect.Effect<void> {
+		return this.sql<{ session_id: string }>`
+			SELECT DISTINCT started.session_id FROM events started
+			JOIN sessions ON sessions.id = started.session_id AND sessions.project_id = ${this.projectId}
+			WHERE started.type = 'evidence.process_started'
+				AND json_extract(started.data, '$.runnerId') = ${processId}
+				AND NOT EXISTS (SELECT 1 FROM events lost WHERE lost.session_id = started.session_id
+					AND lost.type = 'evidence.process_lost'
+					AND json_extract(lost.data, '$.runnerId') = ${processId})`.pipe(
+			Effect.flatMap((bound) =>
+				Effect.forEach(
+					bound,
+					({ session_id: sessionId }) =>
+						this.sessionGate(sessionId).withPermits(1)(
+							this.withSql(
+								this.ingestion.ingestBatch([], {
+									publishToBrowser: false,
+									evidence: this.processLost(sessionId, processId),
+								}),
+							),
+						),
+					{ discard: true },
+				),
+			),
+			Effect.catchCause((cause) =>
+				Effect.sync(() =>
+					this.log.warn("OpenCode process loss recovery failed", {
+						processId,
+						error: Failure.renderCause(cause),
+					}),
+				),
+			),
+		);
+	}
+
 	/** Recover only startup claims, without executing their prompts again. The
 	 * existing status poller retries unavailable providers and stale REST reads. */
 	recoverCommands(
@@ -1525,6 +1565,31 @@ export class EffectOpenCodeRuntimeIngress
 		);
 	}
 
+	/** process_lost for a session the reporter bound to the process, once, read inside its write. */
+	private processLost(sessionId: string, processId: string) {
+		return this.sql`
+			SELECT 1 FROM events WHERE session_id = ${sessionId}
+			AND type = 'evidence.process_started'
+			AND json_extract(data, '$.runnerId') = ${processId}
+			AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = ${sessionId}
+				AND type = 'evidence.process_lost'
+				AND json_extract(data, '$.runnerId') = ${processId})
+			LIMIT 1`.pipe(
+			Effect.map((bound) =>
+				bound.length
+					? [
+							canonicalEvent(
+								"evidence.process_lost",
+								sessionId,
+								{ runnerId: processId, retiredAt: Date.now() },
+								{ provider: "opencode" },
+							),
+						]
+					: [],
+			),
+		);
+	}
+
 	private ingestSessionEvent(
 		event: SSEEvent,
 		sessionId: string,
@@ -1877,29 +1942,9 @@ export class EffectOpenCodeRuntimeIngress
 										// the reporter bound to it.
 										...(stoppedProcessId
 											? {
-													evidence: this.sql`
-														SELECT 1 FROM events WHERE session_id = ${sessionId}
-														AND type = 'evidence.process_started'
-														AND json_extract(data, '$.runnerId') = ${stoppedProcessId}
-														AND NOT EXISTS (SELECT 1 FROM events WHERE session_id = ${sessionId}
-															AND type = 'evidence.process_lost'
-															AND json_extract(data, '$.runnerId') = ${stoppedProcessId})
-														LIMIT 1`.pipe(
-														Effect.map((bound) =>
-															bound.length
-																? [
-																		canonicalEvent(
-																			"evidence.process_lost",
-																			sessionId,
-																			{
-																				runnerId: stoppedProcessId,
-																				retiredAt: Date.now(),
-																			},
-																			{ provider: "opencode" },
-																		),
-																	]
-																: [],
-														),
+													evidence: this.processLost(
+														sessionId,
+														stoppedProcessId,
 													),
 												}
 											: {}),

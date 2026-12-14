@@ -12,7 +12,8 @@
 //    its Run ends twice, or probing never ends because no probe records what it read, or its echo
 //    is never read as received, so it ends as a failure though it ran (82tn.32.35).
 // 8. a process that dies while the daemon is down leaves its held Run open after the daemon starts,
-//    ends it as completed though the work died, or ends it again when the next process starts.
+//    ends it as completed though the work died, or ends it again when the next process starts; or
+//    recovery records no loss for it, or one per recovery pass (819ve.14).
 // 9. a session OpenCode made itself on a named instance, with no model pick when the ledger first
 //    reads it, is stored as Claude's, so its send is no direct start and a crash ends nothing
 //    (82tn.32.41).
@@ -1219,16 +1220,17 @@ describe("OpenCode on the Run Ledger", () => {
 		await fixture.restart();
 		// Startup re-adopts only a live process, so main's recovery ends the orphaned run, and the
 		// ledger folds that one terminal (CONTRACT.md 2.1 D59: a Run with an open main run ends as
-		// main), with no new process yet to retire the old id.
-		await until(() =>
-			expect(read(fixture, sessionId).ends).toEqual([
+		// main). The recorded process is found dead, so recovery records its loss (819ve.14).
+		await until(() => {
+			const recovering = read(fixture, sessionId);
+			expect(recovering.ends).toEqual([
 				{ runId: heldRun, reason: "provider_error" },
-			]),
-		);
+			]);
+			expect(lost(recovering)).toHaveLength(1);
+		});
 		const recovered = read(fixture, sessionId);
-		// A fresh OpenCode sends nothing for a session until it is used, and a restarted daemon has no
-		// earlier process of its own to retire (gap, reported), so the test starts the new process and
-		// sends its first event, which reports its start and retires the old id with the Run ended.
+		// A fresh OpenCode sends nothing for a session until it is used, so the test starts the new
+		// process and sends its first event, which reports its start.
 		const next = await fixture.connect();
 		await next.startInstance(instanceId);
 		await streaming(fixture, 1);
@@ -1255,12 +1257,126 @@ describe("OpenCode on the Run Ledger", () => {
 		});
 		expect(second?.runnerId).not.toBe(first?.runnerId);
 		expect(started(after)).toHaveLength(2);
-		// Conduit stopped nothing, so no loss is written (CONTRACT.md 2.1 row 215, 9).
-		expect(lost(after)).toEqual([]);
+		// The dead process's loss is written once, before the next process starts, under the id its
+		// stream reported (CONTRACT.md 2.1 row 215, 9).
+		expect(lost(recovered)).toEqual([
+			{
+				type: "evidence.process_lost",
+				runnerId: first?.runnerId,
+				label: null,
+				reattached: null,
+			},
+		]);
+		expect(lost(after)).toEqual(lost(recovered));
+		expect(after.evidence.map(({ type }) => type)).toEqual([
+			"evidence.process_started",
+			"evidence.process_lost",
+			"evidence.process_started",
+		]);
 		expect(after.ends).toEqual([
 			{ runId: heldRun, reason: "provider_error" },
 			{ runId: nextRun, reason: "completed" },
 		]);
+	});
+
+	// 819ve.14: a pending question is its label's, so the Run's end leaves its row open (CONTRACT.md
+	// 1001-1004). Only the dead process's loss can end it, and only as Lost.
+	it("a question left pending by a process that dies while the daemon is down ends Lost once recovery records the loss", async () => {
+		const fixture = await start();
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Question pending as the process dies",
+			instanceId,
+			"opencode",
+		);
+		const heldRun = (await hold(fixture, browser, sessionId)).runs[0]?.id;
+		const messageID = "msg_pending_question";
+		const callID = "call_pending_question";
+		const emit = (type: string, properties: Record<string, unknown>) =>
+			fixture.emitOpenCodeEvent(
+				{
+					directory: realpathSync(fixture.projectDir),
+					payload: { id: randomUUID(), type, properties },
+				},
+				instanceId,
+			);
+		await emit("message.updated", {
+			sessionID: sessionId,
+			info: {
+				id: messageID,
+				sessionID: sessionId,
+				role: "assistant",
+				time: { created: Date.now() },
+			},
+		});
+		await emit("message.part.updated", {
+			sessionID: sessionId,
+			part: {
+				id: "prt_pending_question",
+				messageID,
+				sessionID: sessionId,
+				type: "tool",
+				tool: "question",
+				callID,
+				state: { status: "running", input: {}, time: { start: Date.now() } },
+			},
+		});
+		await emit("question.asked", {
+			id: "que_pending_question",
+			sessionID: sessionId,
+			questions: [
+				{
+					question: "Proceed?",
+					header: "Proceed",
+					options: [{ label: "Yes" }],
+				},
+			],
+			tool: { messageID, callID },
+		});
+		const question = () => {
+			const db = new Database(fixture.daemonStorePath(), { readonly: true });
+			try {
+				return {
+					row: db
+						.prepare(
+							"SELECT p.run_id AS runId, p.ended_by AS endedBy FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool' AND p.call_id = ?",
+						)
+						.get(sessionId, callID),
+					pending: db
+						.prepare(
+							"SELECT status FROM pending_approvals WHERE session_id = ? AND type = 'question' AND json_extract(details, '$.toolUseId') = ?",
+						)
+						.all(sessionId, callID),
+				};
+			} finally {
+				db.close();
+			}
+		};
+		await until(() =>
+			expect(question()).toEqual({
+				row: { runId: heldRun, endedBy: null },
+				pending: [{ status: "pending" }],
+			}),
+		);
+		const asked = question();
+
+		await fixture.terminate();
+		const [victim] = spawned(fixture);
+		if (!victim) throw new Error("No fake OpenCode");
+		process.kill(victim.pid, "SIGKILL");
+		await fixture.restart();
+		await until(() =>
+			expect(question().row).toEqual({ runId: heldRun, endedBy: "lost" }),
+		);
+		const recovered = read(fixture, sessionId);
+		proofs.push({
+			scenario: "question-lost-while-daemon-down",
+			asked,
+			recovered: { ...recovered, question: question() },
+		});
+		// The loss settles no Run: main's recovery ends the held one, once.
+		expect(recovered.ends.map(({ runId }) => runId)).toEqual([heldRun]);
+		expect(lost(recovered)).toHaveLength(1);
 	});
 
 	// The crash matrix's OpenCode Stop cells (82tn.32.14; CONTRACT.md 11.3). How they could fail:

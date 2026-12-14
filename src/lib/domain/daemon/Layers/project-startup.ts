@@ -261,6 +261,12 @@ export const startProject = (options: {
 					catch: (cause) => cause,
 				});
 			}).pipe(Effect.scoped);
+		const openCodeInstanceIds = [
+			MANAGED_OPENCODE_ACCOUNT_ID,
+			...accounts.accounts
+				.filter((account) => account.driver === "opencode")
+				.map((account) => account.id),
+		];
 		const recoverOpenCodeCommands = ingress
 			.recoverCommands(
 				recoveryCommands,
@@ -269,12 +275,10 @@ export const startProject = (options: {
 			)
 			.pipe(
 				Effect.andThen(
-					ingress.recoverObservedRuns(readOpenCodeStatuses, [
-						MANAGED_OPENCODE_ACCOUNT_ID,
-						...accounts.accounts
-							.filter((account) => account.driver === "opencode")
-							.map((account) => account.id),
-					]),
+					ingress.recoverObservedRuns(
+						readOpenCodeStatuses,
+						openCodeInstanceIds,
+					),
 				),
 			);
 
@@ -354,6 +358,20 @@ export const startProject = (options: {
 		// Events arriving while the project is closed wait in the daemon's stream.
 		yield* Scope.addFinalizer(scope, sseStream.disconnectEffect());
 		yield* recoverOpenCodeCommands;
+		// A process recorded before startup and found dead now died while the daemon was down
+		// (819ve.14). Once, after main's first recovery pass, which reads the same proof and ends its
+		// Runs, so they end as main ends them. Later deaths are live crashes: L1 retires their id.
+		yield* Effect.forEach(
+			openCodeInstanceIds,
+			(instanceId) =>
+				Effect.flatMap(instances.lostProcessId(instanceId), (processId) =>
+					Option.match(Option.fromUndefinedOr(processId), {
+						onNone: () => Effect.void,
+						onSome: (lost) => ingress.recordLostProcess(lost),
+					}),
+				),
+			{ discard: true },
+		);
 		// An unavailable provider may later be idle without ever producing a
 		// status transition. Retry only the frozen startup claims.
 		yield* Effect.forkIn(

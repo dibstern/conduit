@@ -307,6 +307,7 @@ export function makeOpenCodeInstancesStub(
 		borrow: use,
 		ifRunning: (instanceId) => Effect.option(use(instanceId)),
 		isManagedStopped: () => Effect.succeed(false),
+		lostProcessId: () => Effect.succeed(undefined),
 		holdProcess: (instanceId) =>
 			Effect.map(Effect.option(use(instanceId)), (client) =>
 				Option.flatMap(client, ({ promptProcessId }) =>
