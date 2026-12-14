@@ -655,6 +655,7 @@ then call the commit module's overlay operation so a reader woken by its advance
 reads the new fact. An overlay moves the row's version, never its recency;
 content changes move recency as today. No other code moves `session_sidebar`
 markers for an overlay.
+See [ADR-0016](docs/adr/0016-the-commit-seam-is-the-only-runtime-sidebar-writer.md).
 
 ## Turn log
 
