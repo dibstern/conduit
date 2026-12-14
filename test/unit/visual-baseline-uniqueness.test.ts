@@ -27,6 +27,8 @@ const ALLOWED_DUPLICATE_GROUPS: Record<string, string> = {
 		"876c6e84: Retry counts recovers, LiveRefresh finishes its refresh, and RetireRestore restores Ask; all finish by asserting SessionCounts, so their desktop terminal frame is identical",
 	"overlays-surfacingcategories--counts-unavailable | overlays-surfacingcategories--live-refresh | overlays-surfacingcategories--session-counts":
 		"876c6e84: successful retry and completed refresh finish at SessionCounts; RetireRestore differs on phone because its interaction scrolls to the restored category",
+	"ui-tooltip--default | ui-tooltip--passive":
+		"c14985cf: Passive only drops the tip's pointer events, which play() asserts; the frame is the same as Default",
 	"ui-sessionstatusglyph--running | ui-sessionstatusglyph--running-header":
 		"capture freezes the running packet to the same frame as the static header, while play() and flow.spec.ts assert their animation states",
 	// Verified legitimate: these interaction stories deliberately re-open the
