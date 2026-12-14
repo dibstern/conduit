@@ -1410,14 +1410,24 @@ export function isProviderConfigured(
 	return provider.configured;
 }
 
-/** Filter commands by query (case-insensitive prefix match on name). */
+/**
+ * Filter commands by query: a case-insensitive prefix of the name, or of a
+ * plugin skill's name after its `plugin:` namespace, so `/poteto` finds
+ * `pstack:poteto-mode` the way Claude Code's own menu does.
+ */
 export function filterCommands(
 	commands: readonly Immutable<CommandInfo>[],
 	query: string,
 ): readonly Immutable<CommandInfo>[] {
 	if (!query) return commands;
 	const lower = query.toLowerCase();
-	return commands.filter((c) => c.name.toLowerCase().startsWith(lower));
+	return commands.filter((c) => {
+		const name = c.name.toLowerCase();
+		return (
+			name.startsWith(lower) ||
+			name.slice(name.indexOf(":") + 1).startsWith(lower)
+		);
+	});
 }
 
 export interface CommandQuery {

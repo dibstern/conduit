@@ -142,6 +142,24 @@ describe("filterCommands", () => {
 		assert.exists(firstResult, "expected discovered command");
 		expect(firstResult.name).toBe("clear");
 	});
+
+	it("matches a plugin skill by its name without the plugin prefix", () => {
+		const skills: CommandInfo[] = [
+			{ name: "pstack:poteto-mode" },
+			{ name: "pstack:setup-pstack" },
+			{ name: "pos" },
+		];
+		expect(filterCommands(skills, "poteto").map((c) => c.name)).toEqual([
+			"pstack:poteto-mode",
+		]);
+		expect(filterCommands(skills, "pstack:").map((c) => c.name)).toEqual([
+			"pstack:poteto-mode",
+			"pstack:setup-pstack",
+		]);
+		expect(filterCommands(skills, "setup").map((c) => c.name)).toEqual([
+			"pstack:setup-pstack",
+		]);
+	});
 });
 
 describe("extractCommandQuery", () => {
