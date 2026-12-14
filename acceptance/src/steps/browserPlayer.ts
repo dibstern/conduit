@@ -14,25 +14,15 @@ import { requireRpcControl } from "./shared.js";
 const player = (page: Page) => page.getByTestId("browser-player");
 const dock = (page: Page) => page.getByTestId("browser-dock");
 
-/** Where a page point shows in the dock, which crops the frame to fill its page area, centred. */
+/** Where a page point shows in the dock, which fits the frame's width to its page area from the top. */
 async function onDock(page: Page, x: number, y: number) {
 	const area = await dock(page).getByTestId("browser-dock-page").boundingBox();
-	const natural = await dock(page)
+	const naturalWidth = await dock(page)
 		.getByTestId("browser-player-frame")
-		.evaluate((img: HTMLImageElement) => ({
-			width: img.naturalWidth,
-			height: img.naturalHeight,
-		}));
+		.evaluate((img: HTMLImageElement) => img.naturalWidth);
 	if (!area) throw new Error("The dock's page is not showing");
-	const scale = Math.max(
-		area.width / natural.width,
-		area.height / natural.height,
-	);
-	return {
-		x: area.x + (area.width - natural.width * scale) / 2 + x * scale,
-		y: area.y + y * scale,
-		scale,
-	};
+	const scale = area.width / naturalWidth;
+	return { x: area.x + x * scale, y: area.y + y * scale, scale };
 }
 
 /** Waits for the player's frame to decode, so a shot never catches an empty viewport. */

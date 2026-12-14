@@ -125,6 +125,15 @@ Scenario: V8 Claude drives the checkout on the phone, its toggle between the tit
   And the agent's ring shows on the page with the agent's pointer
   And the right-pane region visually matches phone-browser-claude-driving at 98 percent
 
+Scenario: On the phone, the tab count closes the shown tab, since the tab menu has no room
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the session's agent drives its phone checkout Browser Tab at epoch 3 beside an API docs tab
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  And I close the tab from the tab count
+  Then the checkout tab is closed
+
 Scenario: V9 you drive the checkout on the phone
   Given a session already exists on the Claude harness
   And the viewport is a phone

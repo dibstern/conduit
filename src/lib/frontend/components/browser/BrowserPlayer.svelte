@@ -57,15 +57,10 @@
 	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
 
-	// The dock's page area crops the frame to fill it from the top, where a page starts, as the player does.
+	// The dock's page area fits the frame's width, so the page's edges show, and crops it from the top down.
 	let pageArea = $state<HTMLDivElement>();
 	let pageWidth = $state(0);
-	let pageHeight = $state(0);
-	const fit = $derived.by(() => {
-		if (!frame || frame.width <= 0 || frame.height <= 0) return undefined;
-		const scale = Math.max(pageWidth / frame.width, pageHeight / frame.height);
-		return { scale, left: (pageWidth - frame.width * scale) / 2, top: 0 };
-	});
+	const fit = $derived(frame && frame.width > 0 ? { scale: pageWidth / frame.width } : undefined);
 	/** When you last tapped the dock's page while the agent drives. */
 	let hintAt = $state(0);
 	$effect(() => {
@@ -125,8 +120,8 @@
 	function pagePoint(event: PointerEvent, clamp = false) {
 		const box = pageArea?.getBoundingClientRect();
 		if (!box || !fit || !frame) return undefined;
-		const x = (event.clientX - box.left - fit.left) / fit.scale;
-		const y = (event.clientY - box.top - fit.top) / fit.scale;
+		const x = (event.clientX - box.left) / fit.scale;
+		const y = (event.clientY - box.top) / fit.scale;
 		if (clamp) return { x: Math.min(frame.width, Math.max(0, x)), y: Math.min(frame.height, Math.max(0, y)) };
 		return x >= 0 && y >= 0 && x <= frame.width && y <= frame.height ? { x, y } : undefined;
 	}
@@ -184,10 +179,10 @@
 			<BrowserDriverToggle tabId={tab.tabId} {driver} compact />
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
-		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
-			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover object-top" />{/if}
+		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth}>
+			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
-				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${fit.left + slots.agentPointer.x * fit.scale}px`} style:top={`${fit.top + slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
+				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * fit.scale}px`} style:top={`${slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
 			{/if}
 			{#if hintAt && agentDrives}
 				<div role="status" data-testid="browser-dock-hint" class="pointer-events-none absolute top-[8px] right-[8px] left-[8px] rounded-lg border border-border bg-popover-bg px-2 py-1.5 text-xs text-text shadow-dropdown">{driverStatusLabel(true, agent?.label ?? "The agent", isProcessing())}. Use <b class="font-semibold">Take control</b> to use the page.</div>

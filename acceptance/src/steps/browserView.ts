@@ -262,6 +262,23 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "close the tab from the tab count",
+		match: /^I close the tab from the tab count$/,
+		run: async ({ world }) => {
+			await openMenu(world.page, "browser-tab-count", "Browser tabs");
+			await world.page.getByRole("menuitem", { name: "Close tab" }).click();
+		},
+	},
+	{
+		name: "assert the checkout tab was closed",
+		match: /^the checkout tab is closed$/,
+		run: async ({ world }) => {
+			await expect
+				.poll(() => sent(world.page, "CloseBrowserTab"))
+				.toEqual([{ _tag: "CloseBrowserTab", tabId: CHECKOUT }]);
+		},
+	},
+	{
 		name: "close the phone Browser",
 		match: /^I close the phone Browser$/,
 		run: async ({ world }) => {
