@@ -273,10 +273,9 @@
 		},
 		"src/lib/domain/daemon/Services/project-registry-service.ts": {
 			"lib.domain.daemon.Services.project-registry-service.makeProjectGate": 8,
-			"lib.domain.daemon.Services.project-registry-service.refreshProjectRollups": 8,
 			"lib.domain.daemon.Services.project-registry-service.remove": 10,
 			"lib.domain.daemon.Services.project-registry-service.resolveSessionMode": 9,
-			"lib.domain.daemon.Services.project-registry-service.saveProject": 67,
+			"lib.domain.daemon.Services.project-registry-service.saveProject": 66,
 			"lib.domain.daemon.Services.project-registry-service.toStoredProject": 12
 		},
 		"src/lib/domain/daemon/Services/project-services.ts": {

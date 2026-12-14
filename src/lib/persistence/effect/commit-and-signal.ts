@@ -136,6 +136,8 @@ export interface CommitAndSignalOptions {
 	/** Runs after projection, inside the append transaction, before COMMIT. */
 	readonly beforeCommit?: Effect.Effect<void, SqlError>;
 	readonly afterCommit?: Effect.Effect<void>;
+	/** Read under the permit to avoid stale sets; only this seam writes the registered-project copy. */
+	readonly registeredProjects?: Effect.Effect<readonly string[]>;
 }
 
 /**
@@ -416,6 +418,15 @@ export const schedulePendingWriteFlush = (sql: SqlClient.SqlClient) =>
 		);
 	}).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true));
 
+const storeRegisteredProjects = (
+	projects: Ref.Ref<readonly string[]> | undefined,
+	registered: readonly string[] | undefined,
+	changed: boolean,
+) =>
+	changed && projects && registered
+		? Ref.set(projects, registered)
+		: Effect.void;
+
 const makeCommitAndSignalWithStore = Effect.fn(function* (
 	eventStore: UnboundEventStoreEffect & { readonly projectId?: string },
 ) {
@@ -479,8 +490,11 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 								.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 						}
 						let flushedWrites: ReadonlyMap<unknown, PendingWrite> = new Map();
+						let registeredProjects: readonly string[] | undefined;
 						const transaction = sql.withTransaction(
 							Effect.gen(function* () {
+								registeredProjects = yield* options.registeredProjects ??
+									(projects ? Ref.get(projects) : Effect.succeed(undefined));
 								const seam = Option.getOrUndefined(
 									yield* Effect.serviceOption(sql.transactionService),
 								);
@@ -636,7 +650,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 								const sidebarMoved = yield* refreshSidebar(
 									stampedSessions,
 									version,
-									projects ? yield* Ref.get(projects) : undefined,
+									registeredProjects,
 								).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 								const overlayMoved = yield* overlaySidebar(
 									overlaidSessions,
@@ -664,7 +678,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 									sql,
 									advances,
 									sidebarMoved || overlayMoved,
-									projects ? yield* Ref.get(projects) : undefined,
+									registeredProjects,
 									eventStore.projectId,
 								);
 								// Pending writes can suspend: authorize only after the last one.
@@ -678,6 +692,11 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 							// automatic yield can admit a revocation after the final flush.
 							// Explicit async body waits still suspend normally.
 							Effect.provideService(Scheduler.PreventSchedulerYield, true),
+						);
+						yield* storeRegisteredProjects(
+							projects,
+							registeredProjects,
+							options.registeredProjects !== undefined,
 						);
 						yield* signalCommitted(sql);
 						clearCommittedWrites(sql, flushedWrites);
@@ -756,4 +775,51 @@ export const makeUnboundCommitAndSignal = Effect.flatMap(
 export const makeCommitAndSignal = Effect.flatMap(
 	EventStoreEffectTag,
 	makeCommitAndSignalWithStore,
+);
+
+/** Carries a dry-run result out of the savepoint it rolls back. */
+class SidebarProbe extends Data.TaggedError("SidebarProbe")<{
+	readonly moved: boolean;
+}> {}
+
+/** Reapply registration filtering to cross-project families after import or startup. */
+export const refreshCrossProjectSidebar = Effect.gen(function* () {
+	const sql = yield* SqlClient.SqlClient;
+	const projects = yield* SessionRollupProjects;
+	const commit = yield* makeUnboundCommitAndSignal;
+	yield* commit.write(
+		(_project, stamp) =>
+			Effect.gen(function* () {
+				const registered = projects ? yield* Ref.get(projects) : [];
+				const roots = yield* sql<{
+					id: string;
+				}>`SELECT DISTINCT root.id FROM sessions root
+				JOIN sessions member ON member.root_id = root.id
+				WHERE root.parent_id IS NULL AND root.project_id IN ${sql.in(registered)}
+				AND member.project_id IS NOT root.project_id`;
+				const ids = roots.map(({ id }) => id);
+				// An unchanged restart must not move the durable read frontier, so dry-run
+				// the refresh in a savepoint and stamp only when a row would change.
+				const moved = yield* sql
+					.withTransaction(
+						refreshSidebar(ids, 0, registered).pipe(
+							Effect.flatMap((moved) =>
+								Effect.fail(new SidebarProbe({ moved })),
+							),
+						),
+					)
+					.pipe(
+						Effect.catchTag("SidebarProbe", ({ moved }) =>
+							Effect.succeed(moved),
+						),
+					);
+				if (moved) yield* stamp(() => Effect.succeed(ids));
+			}),
+		{ requeueFailedInputs: false },
+	);
+}).pipe(
+	Effect.provideServiceEffect(
+		UnboundEventStoreEffectTag,
+		makeUnboundEventStoreEffect,
+	),
 );

@@ -60,14 +60,18 @@ import { readProjectFile } from "../../../daemon/project-file.js";
 import { formatErrorDetail } from "../../../errors.js";
 import { readRepositoryIdentity } from "../../../git/repository-identity.js";
 import { normalizeProjectTitle } from "../../../handlers/settings.js";
+import {
+	makeUnboundCommitAndSignal,
+	refreshCrossProjectSidebar,
+} from "../../../persistence/effect/commit-and-signal.js";
+import {
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../persistence/effect/event-store-effect.js";
 import { PersistenceStore } from "../../../persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { withPublishedProjectGit } from "../../../persistence/effect/session-git-publication.js";
 import { SessionRollupProjects } from "../../../persistence/effect/session-rollup-projects.js";
-import {
-	refreshCrossProjectSidebar,
-	refreshSidebar,
-} from "../../../persistence/effect/sidebar-projection.js";
 import {
 	DaemonStoreImportError,
 	importProjectStoreWithBackup,
@@ -88,7 +92,6 @@ import type { ProjectGate } from "../../../provider/orchestration-side-effect-re
 import { stopRegisteredRunners } from "../../../provider/runner/runner-retirement.js";
 import type { StoredProject } from "../../../types.js";
 import { InputDraftsTag } from "../../project-services/Services/input-drafts.js";
-import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import {
 	clearProject,
 	OverridesStateTag,
@@ -113,76 +116,43 @@ import { Subprocess } from "./subprocess.js";
 const PROJECT_REMOVE_ALL_CONCURRENCY = 4;
 
 /** Registration changes affect roots owned by other projects too. */
-const refreshProjectRollups = (changedSlugs: readonly string[]) =>
+const announceProjectRegistration = (changedSlugs: readonly string[]) =>
 	Effect.gen(function* () {
 		const store = yield* Effect.serviceOption(PersistenceStore);
 		if (Option.isNone(store)) return;
 		const projects = Context.get(store.value, SessionRollupProjects);
 		if (projects === undefined) return;
 		const sql = Context.get(store.value, SqlClient.SqlClient);
-		const runner = Context.get(store.value, ProjectionRunnerEffectTag);
 		const unavailable = yield* DaemonStoreAvailability;
 		const ref = yield* ProjectRegistryTag;
-		const { advance } = yield* sql
-			.withTransaction(
+		const commit = yield* makeUnboundCommitAndSignal.pipe(
+			Effect.provideServiceEffect(
+				UnboundEventStoreEffectTag,
+				makeUnboundEventStoreEffect,
+			),
+			Effect.provide(store.value),
+		);
+		yield* commit.write(
+			(_project, stamp) =>
 				Effect.gen(function* () {
 					const held = yield* Ref.get(ref);
-					const registered = [...HashMap.keys(held)].filter(
-						(slug) => !unavailable.has(slug),
-					);
-					const roots = yield* sql<{ id: string; project_id: string }>`
-				SELECT DISTINCT root.id, root.project_id FROM sessions member
-				JOIN sessions root ON root.id = member.root_id
-				WHERE member.project_id IN ${sql.in(changedSlugs)}`;
-					if (roots.length === 0) return { registered, advance: undefined };
-					const version = yield* runner.nextVersion.pipe(
-						Effect.provideService(SqlClient.SqlClient, sql),
-					);
-					yield* refreshSidebar(
-						roots.map(({ id }) => id),
-						version,
-						registered,
-					).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-					// 82tn.14: a removed project's sessions leave every open feed, so an open tab drops their ask cards.
 					const gone = changedSlugs.filter((slug) => !HashMap.has(held, slug));
-					const removedSessionIds =
-						gone.length === 0
-							? []
-							: (yield* sql<{ id: string }>`
-				SELECT id FROM sessions WHERE project_id IN ${sql.in(gone)}`).map(
-									({ id }) => id,
-								);
-					const removed = new Set(removedSessionIds);
-					return {
-						registered,
-						advance: {
-							version,
-							sessionIds: roots
-								.map(({ id }) => id)
-								.filter((id) => !removed.has(id)),
-							removedSessionIds,
-							projectIds: [
-								...new Set(roots.map(({ project_id }) => project_id)),
-							],
-						},
-					};
+					const affected = yield* sql<{ id: string }>`
+				SELECT DISTINCT root.id FROM sessions member
+				JOIN sessions root ON root.id = member.root_id
+				WHERE member.project_id IN ${sql.in(changedSlugs)}
+				UNION SELECT id FROM sessions WHERE project_id IN ${sql.in(gone)}`;
+					if (affected.length > 0)
+						yield* stamp(() => Effect.succeed(affected.map(({ id }) => id)));
 				}),
-			)
-			.pipe(
-				Effect.tap(({ registered }) => Ref.set(projects, registered)),
-				Effect.orDie,
-				Effect.uninterruptible,
-			);
-		const bus = yield* Effect.serviceOption(SessionEventBusTag);
-		if (advance && Option.isSome(bus))
-			yield* bus.value.publishAdvance({
-				...advance,
-				collections:
-					advance.removedSessionIds.length === 0
-						? ["sidebar"]
-						: ["sidebar", "approvals"],
-			});
-	});
+			{
+				requeueFailedInputs: false,
+				registeredProjects: Effect.map(Ref.get(ref), (held) =>
+					[...HashMap.keys(held)].filter((slug) => !unavailable.has(slug)),
+				),
+			},
+		);
+	}).pipe(Effect.orDie, Effect.uninterruptible);
 
 const formatOpenFailure = (cause: unknown): string =>
 	cause instanceof Error ? cause.message : String(cause);
@@ -681,7 +651,7 @@ export const addWithoutOpening = (
 				return added;
 			}),
 		);
-		yield* refreshProjectRollups([project.slug]).pipe(
+		yield* announceProjectRegistration([project.slug]).pipe(
 			Effect.catchCause((cause) =>
 				withRegistryWrite(
 					saveRegistryUpdate(ref, (state) =>
@@ -692,7 +662,12 @@ export const addWithoutOpening = (
 							? HashMap.remove(state, project.slug)
 							: state,
 					),
-				).pipe(Effect.andThen(Effect.failCause(cause))),
+				).pipe(
+					Effect.andThen(
+						Effect.exit(announceProjectRegistration([project.slug])),
+					),
+					Effect.andThen(Effect.failCause(cause)),
+				),
 			),
 		);
 
@@ -858,7 +833,7 @@ export const remove = (slug: string) =>
 					yield* withRegistryWrite(
 						saveRegistryUpdate(ref, (state) => HashMap.remove(state, slug)),
 					);
-					yield* refreshProjectRollups([slug]);
+					yield* announceProjectRegistration([slug]);
 				}).pipe(
 					Effect.catchCause((cause) =>
 						// Failed removal, its save included, must remain reachable by
@@ -872,7 +847,10 @@ export const remove = (slug: string) =>
 											project: removed.value.project,
 										}),
 							).pipe(Effect.andThen(saveRegistryUpdate(ref, (state) => state))),
-						).pipe(Effect.andThen(Effect.failCause(cause))),
+						).pipe(
+							Effect.andThen(Effect.exit(announceProjectRegistration([slug]))),
+							Effect.andThen(Effect.failCause(cause)),
+						),
 					),
 				);
 				// Removal can roll back while closing the project. Retire launch
@@ -1040,21 +1018,35 @@ export const removeAll = Effect.gen(function* () {
 	const bus = yield* DaemonEventBusTag;
 	const projects = yield* ProjectServices;
 
-	const allSlugs = yield* withRegistryWrite(
-		Effect.gen(function* () {
-			const state = yield* Ref.get(ref);
-			const slugs = Array.from(HashMap.keys(state)).filter(
-				(slug) => slug !== SCRATCH_PROJECT_SLUG,
-			);
-			// Keep the daemon-owned No-project entry.
-			yield* saveRegistryUpdate(
-				ref,
-				HashMap.filter((_, slug) => slug === SCRATCH_PROJECT_SLUG),
-			);
-			return slugs;
-		}),
-	);
-	yield* refreshProjectRollups(allSlugs);
+	const allSlugs = yield* Effect.gen(function* () {
+		const removed = yield* withRegistryWrite(
+			Effect.gen(function* () {
+				const state = yield* Ref.get(ref);
+				const removed = HashMap.filter(
+					state,
+					(_, slug) => slug !== SCRATCH_PROJECT_SLUG,
+				);
+				// Keep the daemon-owned No-project entry.
+				yield* saveRegistryUpdate(
+					ref,
+					HashMap.filter((_, slug) => slug === SCRATCH_PROJECT_SLUG),
+				);
+				return removed;
+			}),
+		);
+		const allSlugs = Array.from(HashMap.keys(removed));
+		yield* announceProjectRegistration(allSlugs).pipe(
+			Effect.catchCause((cause) =>
+				withRegistryWrite(
+					saveRegistryUpdate(ref, (state) => HashMap.union(removed, state)),
+				).pipe(
+					Effect.andThen(Effect.exit(announceProjectRegistration(allSlugs))),
+					Effect.andThen(Effect.failCause(cause)),
+				),
+			),
+		);
+		return allSlugs;
+	}).pipe(Effect.uninterruptible);
 
 	// Close each project's start and publish removal events
 	yield* Effect.forEach(
@@ -1553,10 +1545,9 @@ export const saveProject = (input: SaveProjectInput) =>
 										}
 										// Repair every currently visible family. addWithoutOpening then
 										// includes the new owner and refreshes families containing its rows.
-										const projects = Context.get(store, SessionRollupProjects);
-										yield* refreshCrossProjectSidebar(
-											projects ? yield* Ref.get(projects) : [],
-										).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+										yield* refreshCrossProjectSidebar.pipe(
+											Effect.provide(store),
+										);
 										if (result.outcome === "imported") {
 											const drafts =
 												yield* Effect.serviceOption(InputDraftsTag);

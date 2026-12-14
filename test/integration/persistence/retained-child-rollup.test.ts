@@ -1,22 +1,31 @@
 // Failure modes: retained descendants contaminate processing/attention; changing
 // registration leaves cached rows or versioned readers stale; history is lost.
+// Bulk removal fails after saving the registry and leaves it disagreeing with the copy.
+// Sidebar-only writes requeue failed steers or change session versions.
+// Another registration announces during rollback and leaves the restored registry outside the copy.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Effect, Layer, ManagedRuntime, Ref } from "effect";
-import { SqlClient } from "effect/sql";
+import { Deferred, Effect, Fiber, Layer, ManagedRuntime, Ref } from "effect";
+import { SqlClient, Statement } from "effect/sql";
 import { describe, expect, it } from "vitest";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layers/daemon-shared-store-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import {
+	DaemonConfigFile,
+	type DaemonConfigFileShape,
+} from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
 	addWithoutOpening,
 	has,
 	makeProjectRegistryLive,
+	ProjectRegistryWriteLockTag,
 	remove,
+	removeAll,
+	slugs,
 } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
 	ProjectServices,
@@ -27,7 +36,11 @@ import {
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { makeSessionRows } from "../../../src/lib/domain/daemon/Services/session-rows.js";
-import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
+import { refreshCrossProjectSidebar } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import {
+	EventStoreEffectTag,
+	makeUnboundEventStoreEffect,
+} from "../../../src/lib/persistence/effect/event-store-effect.js";
 import {
 	makePersistenceEffectLayer,
 	makePersistenceProjectLayer,
@@ -57,6 +70,8 @@ describe("retained child sidebar roll-up", () => {
 		};
 		const alpha = project("alpha");
 		const retained = project("retained");
+		const concurrent = project("concurrent");
+		let save: DaemonConfigFileShape["save"] = () => Effect.void;
 		try {
 			for (const owner of [alpha, retained]) {
 				const filename = join(root, "projects", owner.slug, "events.db");
@@ -123,7 +138,7 @@ describe("retained child sidebar roll-up", () => {
 				makeProjectRegistryLive([alpha]),
 				makeDaemonStateLive({ configDir: root }),
 				DaemonEventBusLive,
-				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				Layer.succeed(DaemonConfigFile)({ save: (section) => save(section) }),
 				Layer.effect(SessionActivityTag, makeSessionActivity),
 				Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
 				Layer.succeed(ProjectServices)({
@@ -214,9 +229,39 @@ describe("retained child sidebar roll-up", () => {
 						yield* check(false);
 						// An ordinary write must keep the imported family scoped, too.
 						yield* writeParentStatus();
+						const unbound = yield* makeUnboundEventStoreEffect;
+						yield* runner.projectBatch(
+							yield* unbound.appendBatch([
+								canonicalEvent("input.admitted", "child", {
+									sessionId: "child",
+									inputId: "failed-steer",
+									delivery: "steer",
+									request: { text: "Retry later" },
+								}),
+								canonicalEvent("input.sent", "child", {
+									sessionId: "child",
+									inputId: "failed-steer",
+									steer: true,
+								}),
+							]),
+						);
+						yield* sql`INSERT INTO provider_command_outbox
+							(command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+							VALUES ('failed-steer', 'retained', 'child', 'opencode', 'send_turn', '{}', 'failed', 1, 1)`;
+						const sessionVersions = sql`SELECT id, version FROM sessions ORDER BY id`;
+						const beforeRefresh = yield* sessionVersions;
+						yield* refreshCrossProjectSidebar;
+						expect(
+							yield* sessionVersions,
+							"startup/import refresh preserves session versions",
+						).toEqual(beforeRefresh);
+						expect(
+							yield* sql`SELECT state FROM pending_inputs WHERE input_id = 'failed-steer'`,
+						).toEqual([{ state: "steering" }]);
 						const projects = yield* SessionRollupProjects;
+						// A rollback now announces its repair; session versions and sidebar content stay put.
 						const beforeFailure = yield* sql`SELECT row,
-							(SELECT value FROM read_model_counter WHERE id = 1) AS version
+							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
 							FROM session_sidebar WHERE session_id = 'parent'`;
 						yield* sql`CREATE TEMP TRIGGER fail_rollup BEFORE UPDATE ON session_sidebar
 							BEGIN SELECT RAISE(ABORT, 'rollup failure'); END`;
@@ -228,7 +273,7 @@ describe("retained child sidebar roll-up", () => {
 							.toEqual(["alpha"]);
 						expect(
 							yield* sql`SELECT row,
-							(SELECT value FROM read_model_counter WHERE id = 1) AS version
+							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
 							FROM session_sidebar WHERE session_id = 'parent'`,
 						).toEqual(beforeFailure);
 						expect
@@ -243,6 +288,13 @@ describe("retained child sidebar roll-up", () => {
 						expect
 							.soft(retriedRegistration._tag, "registration retry succeeds")
 							.toBe("Success");
+						expect(
+							yield* sessionVersions,
+							"registration preserves session versions despite a failed steer",
+						).toEqual(beforeRefresh);
+						expect(
+							yield* sql`SELECT state FROM pending_inputs WHERE input_id = 'failed-steer'`,
+						).toEqual([{ state: "steering" }]);
 						yield* check(true);
 						yield* remove(retained.slug);
 						const initial = yield* check(false);
@@ -251,8 +303,95 @@ describe("retained child sidebar roll-up", () => {
 						yield* writeParentStatus();
 						const registered = yield* check(true);
 						const beforeRemovalFailure = yield* sql`SELECT row,
-							(SELECT value FROM read_model_counter WHERE id = 1) AS version
+							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
 							FROM session_sidebar WHERE session_id = 'parent'`;
+						yield* sql`CREATE TEMP TRIGGER fail_rollup BEFORE UPDATE ON session_sidebar
+							BEGIN SELECT RAISE(ABORT, 'rollup failure'); END`;
+						const entered = yield* Deferred.make<void>();
+						const release = yield* Deferred.make<void>();
+						const added = yield* Deferred.make<void>();
+						const restoring = yield* Deferred.make<void>();
+						const restore = yield* Deferred.make<void>();
+						let paused = false;
+						save = (section) =>
+							Effect.gen(function* () {
+								if (
+									!section.projects?.some(
+										({ slug }) => slug === concurrent.slug,
+									)
+								)
+									return;
+								if (section.projects.some(({ slug }) => slug === alpha.slug)) {
+									yield* Deferred.succeed(restoring, undefined);
+									yield* Deferred.await(restore);
+								} else yield* Deferred.succeed(added, undefined);
+							});
+						yield* Effect.gen(function* () {
+							const removing = yield* removeAll.pipe(
+								Effect.provideService(
+									Statement.CurrentTransformer,
+									(statement) => {
+										if (
+											paused ||
+											!statement
+												.compile()[0]
+												.includes(
+													"SELECT DISTINCT root.id FROM sessions member",
+												)
+										)
+											return Effect.succeed(statement);
+										paused = true;
+										return Deferred.succeed(entered, undefined).pipe(
+											Effect.andThen(Deferred.await(release)),
+											Effect.as(statement),
+										);
+									},
+								),
+								Effect.exit,
+								Effect.forkChild,
+							);
+							yield* Deferred.await(entered);
+							const registering = yield* addWithoutOpening(concurrent).pipe(
+								Effect.forkChild,
+							);
+							yield* Deferred.await(added);
+							yield* (yield* ProjectRegistryWriteLockTag).withPermit(
+								Effect.void,
+							);
+							yield* Deferred.succeed(release, undefined);
+							yield* Deferred.await(restoring);
+							yield* Fiber.join(registering);
+							expect(
+								projects ? yield* Ref.get(projects) : undefined,
+								"concurrent registration announced before rollback",
+							).toEqual([concurrent.slug]);
+							yield* sql`DROP TRIGGER fail_rollup`;
+							yield* Deferred.succeed(restore, undefined);
+							const failedBulkRemoval = yield* Fiber.join(removing);
+							expect(failedBulkRemoval._tag).toBe("Failure");
+							expect(
+								(projects ? [...(yield* Ref.get(projects))] : []).sort(),
+								"rollback re-announces the current registry",
+							).toEqual((yield* slugs).sort());
+						}).pipe(
+							Effect.ensuring(
+								Effect.gen(function* () {
+									save = () => Effect.void;
+									yield* Deferred.succeed(release, undefined);
+									yield* Deferred.succeed(restore, undefined);
+								}),
+							),
+						);
+						for (const slug of [alpha.slug, retained.slug]) {
+							expect(
+								yield* has(slug),
+								"failed bulk removal restores registry",
+							).toBe(true);
+							expect(projects ? yield* Ref.get(projects) : undefined).toContain(
+								slug,
+							);
+						}
+						yield* remove(concurrent.slug);
 						yield* sql`CREATE TEMP TRIGGER fail_rollup BEFORE UPDATE ON session_sidebar
 							BEGIN SELECT RAISE(ABORT, 'rollup failure'); END`;
 						const failedRemoval = yield* Effect.exit(remove(retained.slug));
@@ -269,7 +408,7 @@ describe("retained child sidebar roll-up", () => {
 						);
 						expect(
 							yield* sql`SELECT row,
-							(SELECT value FROM read_model_counter WHERE id = 1) AS version
+							(SELECT version FROM sessions WHERE id = 'parent') AS session_version
 							FROM session_sidebar WHERE session_id = 'parent'`,
 						).toEqual(beforeRemovalFailure);
 						yield* remove(retained.slug);

@@ -7,14 +7,14 @@
 // 4. an archived root keeps its row instead of leaving a tombstone.
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import { refreshCrossProjectSidebar } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migrations.js";
-import {
-	refreshCrossProjectSidebar,
-	refreshSidebar,
-} from "../../../src/lib/persistence/effect/sidebar-projection.js";
+import { SessionRollupProjects } from "../../../src/lib/persistence/effect/session-rollup-projects.js";
+import { refreshSidebar } from "../../../src/lib/persistence/effect/sidebar-projection.js";
 
 const migrated = <A, E>(body: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 	Effect.gen(function* () {
@@ -67,8 +67,9 @@ describe("refreshCrossProjectSidebar", () => {
 	it.effect(
 		"refreshes only families with a foreign member, from registered members",
 		() =>
-			migrated(
-				Effect.gen(function* () {
+			Effect.gen(function* () {
+				const registered = yield* Ref.make<readonly string[]>(["a"]);
+				yield* Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* insertSession("r");
 					yield* insertSession("c", { project: "b", parent: "r", root: "r" });
@@ -78,7 +79,7 @@ describe("refreshCrossProjectSidebar", () => {
 						VALUES ('q', 'c', 'question', 'pending', 1)`;
 					const before = (yield* counter) ?? 0;
 
-					yield* refreshCrossProjectSidebar(["a"]);
+					yield* refreshCrossProjectSidebar;
 					const rows = yield* sidebar;
 					expect(rows).toEqual([
 						{
@@ -91,8 +92,9 @@ describe("refreshCrossProjectSidebar", () => {
 					]);
 					expect(yield* counter).toBe(before + 1);
 
-					yield* refreshCrossProjectSidebar(["a"]);
-					yield* refreshCrossProjectSidebar(["z"]);
+					yield* refreshCrossProjectSidebar;
+					yield* Ref.set(registered, ["z"]);
+					yield* refreshCrossProjectSidebar;
 					expect(yield* sidebar).toEqual(rows);
 					expect(yield* counter).toBe(before + 1);
 
@@ -104,8 +106,16 @@ describe("refreshCrossProjectSidebar", () => {
 						questions: 1,
 						retained: null,
 					});
-				}),
-			),
+				}).pipe(
+					Effect.provide(
+						makePersistenceEffectLayer(":memory:", "a").pipe(
+							Layer.provideMerge(
+								Layer.succeed(SessionRollupProjects)(registered),
+							),
+						),
+					),
+				);
+			}),
 	);
 });
 

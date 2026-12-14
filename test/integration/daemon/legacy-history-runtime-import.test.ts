@@ -43,13 +43,17 @@ import {
 	InputDraftsTag,
 	makeInputDrafts,
 } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
+import { makeUnboundCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import {
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../src/lib/persistence/effect/event-store-effect.js";
 import {
 	makePersistenceProjectLayer,
 	PersistenceStore,
 } from "../../../src/lib/persistence/effect/live.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { SessionRollupProjects } from "../../../src/lib/persistence/effect/session-rollup-projects.js";
-import { refreshSidebar } from "../../../src/lib/persistence/effect/sidebar-projection.js";
 import {
 	daemonStorePath,
 	writeProjectStorageOwner,
@@ -305,9 +309,15 @@ describe("legacy history added after daemon startup", () => {
 				('existing-fork', 'live-project', 'claude', 'existing-fork', NULL, 'fork-source', 'idle', 1, 1),
 				('removed-child', 'removed-project', 'claude', 'existing-fork', 'existing-fork', NULL, 'busy', 1, 1)`);
 			await runtime.runPromise(
-				refreshSidebar(["existing-fork"], 1, ["live-project"]).pipe(
-					Effect.provideService(SqlClient.SqlClient, sql),
-				),
+				Effect.gen(function* () {
+					const events = yield* makeUnboundEventStoreEffect;
+					const commit = yield* makeUnboundCommitAndSignal.pipe(
+						Effect.provideService(UnboundEventStoreEffectTag, events),
+					);
+					yield* commit.write((_project, stamp) =>
+						stamp(() => Effect.succeed(["existing-fork"])),
+					);
+				}).pipe(Effect.provide(store)),
 			);
 			const read = await Effect.runPromise(
 				ReadQueryEffectTag.pipe(

@@ -8,8 +8,9 @@
 // F1 missed wake: an overlay changes what a reader would show but no advance wakes it
 // F2 dishonest tag: "sidebar" is tagged when no sidebar row moved, or a row moved untagged
 // F3 recency: an overlay moves recency
-// F5 split removal: an event commit and a stamp disagree about whether a session is removed
-// F6 failed write: it publishes anything, or changes what the shell feed shows
+// F5 split removal: classification uses a stale registered set, or publication precedes the new copy
+// F6 failed write: it publishes anything, changes the registered copy, or changes the shell feed
+// F8 registration changes session versions, or takes a read-model version without any affected ids
 //  1. A child moves between parents: both the old and the new family change,
 //     and a root that gains a parent leaves the sidebar.
 //  2. A family member is deleted (the root's roll-up drops it), or the root
@@ -78,11 +79,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, ManagedRuntime, Stream, Tracer } from "effect";
+import { Effect, Layer, ManagedRuntime, Ref, Stream, Tracer } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
+import type { SessionScope } from "../../../src/lib/contracts/session-scope.js";
 import type {
 	CanonicalEvent,
 	EventPayloadMap,
@@ -94,24 +96,33 @@ import {
 	markUnread,
 } from "../../../src/lib/domain/project-services/Services/session-attention.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
-import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
+import {
+	makeCommitAndSignal,
+	makeUnboundCommitAndSignal,
+} from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import {
+	EventStoreEffectTag,
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migrations.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
-import {
-	refreshSidebar,
-	rerootSession,
-} from "../../../src/lib/persistence/effect/sidebar-projection.js";
+import { SessionRollupProjects } from "../../../src/lib/persistence/effect/session-rollup-projects.js";
+import { rerootSession } from "../../../src/lib/persistence/effect/sidebar-projection.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { ActivityOf } from "../../../src/lib/session/session-activity-view.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { seedSessionLoadFixture } from "../../fixtures/session-load.js";
 import { activityFrom } from "../../helpers/ledger-tasks.js";
 
-const openStore = (filename: string) =>
-	ManagedRuntime.make(makePersistenceEffectLayer(filename, "test-project"));
+const openStore = (filename: string, projects?: Ref.Ref<readonly string[]>) =>
+	ManagedRuntime.make(
+		makePersistenceEffectLayer(filename, "test-project").pipe(
+			Layer.provideMerge(Layer.succeed(SessionRollupProjects)(projects)),
+		),
+	);
 type Store = ReturnType<typeof openStore>;
 
 /** Records the text of every SQL statement run under it. */
@@ -149,6 +160,7 @@ type Command =
 			readonly parent?: string | undefined;
 			readonly side: boolean;
 			readonly fork: boolean;
+			readonly projectId?: string;
 	  }
 	| { readonly kind: "reparent"; readonly id: string; readonly parent: string }
 	/** Re-parent under a session that does not exist. */
@@ -168,6 +180,10 @@ type Command =
 	| { readonly kind: "rename"; readonly id: string }
 	| { readonly kind: "stamp"; readonly ids: readonly string[] }
 	| { readonly kind: "failed-write"; readonly id: string }
+	| {
+			readonly kind: "registration" | "failed-registration";
+			readonly projects: readonly string[];
+	  }
 	| {
 			readonly kind: "background";
 			readonly id: string;
@@ -211,6 +227,15 @@ const byId = (items: readonly Item[]) =>
  */
 const scenario = (store: Store) => {
 	const advances: ReadModelAdvance[] = [];
+	let registered: readonly string[] = ["test-project", "other-project"];
+	// Reads require a nonempty scope; this project never owns a model session.
+	const readScope = (): SessionScope => ({
+		projectIds: [
+			registered[0] ?? "no-registered-project",
+			...registered.slice(1),
+		],
+	});
+	const owners = new Map<string, string>();
 	let publishedVersion = 0;
 	let overlaid = false;
 	// This persistence-only layer has no live bus. Record the seam's publications.
@@ -218,16 +243,30 @@ const scenario = (store: Store) => {
 		publish: () => Effect.void,
 		publishAdvance: (advance: ReadModelAdvance) =>
 			Effect.gen(function* () {
+				const projects = yield* SessionRollupProjects;
+				const copy = projects ? yield* Ref.get(projects) : undefined;
+				expect(copy, "F5 registered copy is current at publication").toEqual(
+					registered,
+				);
 				const moved = yield* sql`SELECT 1 FROM session_sidebar
 					WHERE version > ${publishedVersion} AND version <= ${advance.version} LIMIT 1`;
 				expect(
 					advance.collections.includes("sidebar"),
 					"F2 honest sidebar tag",
 				).toBe(moved.length > 0);
+				const rows = yield* sql<{
+					id: string;
+					project_id: string;
+				}>`SELECT id, project_id FROM sessions`;
+				const live = new Set(
+					rows
+						.filter(({ project_id }) => copy?.includes(project_id))
+						.map(({ id }) => id),
+				);
 				for (const id of advance.sessionIds)
-					expect(parents.has(id), `F5 live ${id}`).toBe(true);
+					expect(live.has(id), `F5 live ${id}`).toBe(true);
 				for (const id of advance.removedSessionIds)
-					expect(parents.has(id), `F5 removed ${id}`).toBe(false);
+					expect(live.has(id), `F5 removed ${id}`).toBe(false);
 				expect(
 					advance.sessionIds.some((id) =>
 						advance.removedSessionIds.includes(id),
@@ -272,6 +311,7 @@ const scenario = (store: Store) => {
 		readonly items: Map<string, Item>;
 		/** Every session that existed, children included. */
 		readonly sessions: ReadonlySet<string>;
+		readonly owners: ReadonlyMap<string, string>;
 	}[] = [];
 
 	const event = <T extends LiveEventType>(
@@ -286,8 +326,14 @@ const scenario = (store: Store) => {
 
 	const commit = (events: readonly CanonicalEvent[]) =>
 		Effect.gen(function* () {
-			const commitAndSignal = yield* makeCommitAndSignal;
-			yield* commitAndSignal(events);
+			const commitAndSignal = yield* makeUnboundCommitAndSignal;
+			const first = events[0];
+			yield* commitAndSignal(
+				events,
+				first?.type === "session.created"
+					? { projectId: owners.get(first.sessionId) ?? "test-project" }
+					: {},
+			);
 		});
 
 	// No event can name a missing parent while foreign keys are on, and the
@@ -316,11 +362,11 @@ const scenario = (store: Store) => {
 		Effect.gen(function* () {
 			overlaid = true;
 			const query = yield* ReadQueryEffectTag;
-			const scope = { projectIds: ["test-project"] } as const;
+			const scope = readScope();
 			const options = { backgroundOf, activityOf };
 			const before = yield* query.readSessionList(scope, options);
 			const start = advances.length;
-			const commit = yield* makeCommitAndSignal;
+			const commit = yield* makeUnboundCommitAndSignal;
 			yield* commit.write((_project, _stamp, overlay) => overlay([id]));
 			const after = yield* query.readSessionList(scope, options);
 			const delta = yield* query.readSessionList(scope, {
@@ -390,6 +436,8 @@ const scenario = (store: Store) => {
 					return undefined;
 				const message = `${id}-m${messages++}`;
 				parents.set(id, next);
+				if (!owners.has(id))
+					owners.set(id, command.projectId ?? "test-project");
 				if (side) sideThreads.add(id);
 				if (source !== undefined) forkSources.set(id, source);
 				return run(
@@ -438,6 +486,7 @@ const scenario = (store: Store) => {
 				if (!exists) return undefined;
 				for (const gone of subtree(command.id)) {
 					parents.delete(gone);
+					owners.delete(gone);
 					sideThreads.delete(gone);
 					forkSources.delete(gone);
 					// Deleting a Source SET NULLs surviving Forks' source links.
@@ -588,6 +637,76 @@ const scenario = (store: Store) => {
 						),
 					);
 				});
+			case "registration":
+			case "failed-registration":
+				return Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const projects = yield* SessionRollupProjects;
+					if (!projects)
+						throw new Error("registration requires a project copy");
+					const before = yield* Ref.get(projects);
+					const beforeFeed = yield* read;
+					const versions =
+						yield* sql`SELECT id, version FROM sessions ORDER BY id`;
+					const start = advances.length;
+					const changed = [...new Set([...before, ...command.projects])].filter(
+						(id) => before.includes(id) !== command.projects.includes(id),
+					);
+					const departing = before.filter(
+						(id) => !command.projects.includes(id),
+					);
+					const commit = yield* makeUnboundCommitAndSignal;
+					let evaluations = 0;
+					if (command.kind === "registration") registered = command.projects;
+					const write = commit.write(
+						(_project, stamp) =>
+							Effect.gen(function* () {
+								const affected = yield* sql<{ id: string }>`
+							SELECT DISTINCT root.id FROM sessions member JOIN sessions root ON root.id = member.root_id
+							WHERE member.project_id IN ${sql.in(changed)}
+							UNION SELECT id FROM sessions WHERE project_id IN ${sql.in(departing)}`;
+								if (affected.length > 0)
+									yield* stamp(() =>
+										Effect.succeed(affected.map(({ id }) => id)),
+									);
+								if (command.kind === "failed-registration")
+									return yield* Effect.fail("failed registration");
+							}),
+						{
+							registeredProjects: Effect.sync(() => {
+								evaluations++;
+								return command.projects;
+							}),
+						},
+					);
+					if (command.kind === "failed-registration") {
+						expect(yield* Effect.flip(write)).toBe("failed registration");
+						expect(advances.length, "F6 no registration publication").toBe(
+							start,
+						);
+						expect(
+							yield* Ref.get(projects),
+							"F6 registered copy unchanged",
+						).toEqual(before);
+						expect(yield* read, "F6 shell feed unchanged").toEqual(beforeFeed);
+					} else {
+						yield* write;
+						expect(
+							yield* Ref.get(projects),
+							"registration stores even without an announcement",
+						).toEqual(registered);
+						if (advances.length === start)
+							expect(
+								(yield* read).sidebar.version,
+								"F8 no version without affected ids",
+							).toBe(beforeFeed.sidebar.version);
+					}
+					expect(evaluations, "registered set evaluated once").toBe(1);
+					expect(
+						yield* sql`SELECT id, version FROM sessions ORDER BY id`,
+						"F8 registration preserves session versions",
+					).toEqual(versions);
+				});
 			case "failed-write":
 				return Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
@@ -651,31 +770,23 @@ const scenario = (store: Store) => {
 
 	const read = Effect.gen(function* () {
 		const readQuery = yield* ReadQueryEffectTag;
-		const sidebar = yield* readQuery.readSessionList(
-			{ projectIds: ["test-project"] },
-			{ backgroundOf, activityOf },
-		);
-		const oracle = yield* readQuery.listSessionInfos(
-			{ projectIds: ["test-project"] },
-			{
-				roots: true,
-				backgroundOf,
-				activityOf,
-			},
-		);
+		const sidebar = yield* readQuery.readSessionList(readScope(), {
+			backgroundOf,
+			activityOf,
+		});
+		const oracle = yield* readQuery.listSessionInfos(readScope(), {
+			roots: true,
+			backgroundOf,
+			activityOf,
+		});
 		// The range interface: a delta from the last read names exactly the
 		// rows whose version moved past it.
-		const delta = yield* readQuery.readSessionList(
-			{ projectIds: ["test-project"] },
-			{
-				after: readVersion,
-				backgroundOf,
-				activityOf,
-			},
-		);
-		const stored = yield* readQuery.readSessionList({
-			projectIds: ["test-project"],
+		const delta = yield* readQuery.readSessionList(readScope(), {
+			after: readVersion,
+			backgroundOf,
+			activityOf,
 		});
+		const stored = yield* readQuery.readSessionList(readScope());
 		return { sidebar, oracle, delta, stored };
 	});
 
@@ -691,19 +802,20 @@ const scenario = (store: Store) => {
 	const resume = (from: (typeof devices)[number]) =>
 		Effect.gen(function* () {
 			const readQuery = yield* ReadQueryEffectTag;
-			const caught = yield* readQuery.readSessionList(
-				{ projectIds: ["test-project"] },
-				{
-					after: from.version,
-					backgroundOf,
-					activityOf,
-				},
-			);
+			const caught = yield* readQuery.readSessionList(readScope(), {
+				after: from.version,
+				backgroundOf,
+				activityOf,
+			});
 			const exists = yield* storedIds;
 			expect(caught.removedSince, "tombstones cover it").toBeLessThanOrEqual(
 				from.version,
 			);
-			const items = new Map(from.items);
+			const items = new Map(
+				[...from.items].filter(([id]) =>
+					registered.includes(owners.get(id) ?? ""),
+				),
+			);
 			for (const { id, version, deleted } of caught.removed ?? []) {
 				expect(version, `${id} left inside the range`).toBeGreaterThan(
 					from.version,
@@ -718,7 +830,12 @@ const scenario = (store: Store) => {
 				),
 			);
 			expect(
-				[...from.sessions].filter((id) => !exists.has(id) && !deleted.has(id)),
+				[...from.sessions].filter(
+					(id) =>
+						!exists.has(id) &&
+						!deleted.has(id) &&
+						registered.includes(from.owners.get(id) ?? ""),
+				),
 				"deleted without a tombstone",
 			).toEqual([]);
 			for (const { item } of caught.rows) items.set(item.id, visible(item));
@@ -807,7 +924,12 @@ const scenario = (store: Store) => {
 				"removed but shown",
 			).toEqual([]);
 			expect(
-				[...shown.keys()].filter((id) => !next.has(id) && !left.includes(id)),
+				[...shown.keys()].filter(
+					(id) =>
+						!next.has(id) &&
+						!left.includes(id) &&
+						registered.includes(owners.get(id) ?? "test-project"),
+				),
 				"gone without a tombstone",
 			).toEqual([]);
 			// Devices that held the sidebar at the first, a middle and the last
@@ -828,6 +950,7 @@ const scenario = (store: Store) => {
 				version: sidebar.version,
 				items: new Map(Object.entries(now)),
 				sessions: yield* storedIds,
+				owners: new Map(owners),
 			});
 			shown = next;
 			readVersion = sidebar.version;
@@ -843,12 +966,27 @@ const scenario = (store: Store) => {
 					const step = plan(command);
 					if (step === undefined) return shown;
 					yield* step;
+					if (command.kind === "create" || command.kind === "rename")
+						expect(
+							advances.flatMap((advance) =>
+								registered.includes(owners.get(command.id) ?? "")
+									? advance.sessionIds
+									: advance.removedSessionIds,
+							),
+							"F5 the next write uses committed registration",
+						).toContain(command.id);
 					expect(
 						yield* sql`SELECT 1 FROM session_sidebar WHERE version > ${publishedVersion} LIMIT 1`,
 						"F2 no unannounced sidebar move",
 					).toEqual([]);
 					return yield* check(command);
-				}).pipe(Effect.provideService(SessionEventBusTag, bus(sql))),
+				}).pipe(
+					Effect.provideService(SessionEventBusTag, bus(sql)),
+					Effect.provideServiceEffect(
+						UnboundEventStoreEffectTag,
+						makeUnboundEventStoreEffect,
+					),
+				),
 			),
 		);
 
@@ -908,6 +1046,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 		arbitrary: fc.record({
 			kind: fc.constant("create" as const),
 			id,
+			projectId: fc.constantFrom("test-project", "other-project"),
 			// Half are roots, or few sessions would ever exist.
 			parent: fc.option(id, { nil: undefined, freq: 2 }),
 			side: fc.boolean(),
@@ -961,6 +1100,13 @@ const command: fc.Arbitrary<Command> = fc.oneof(
 	}),
 	fc.record({ kind: fc.constant("failed-write" as const), id }),
 	fc.record({
+		kind: fc.constantFrom(
+			"registration" as const,
+			"failed-registration" as const,
+		),
+		projects: fc.subarray(["test-project", "other-project"]),
+	}),
+	fc.record({
 		kind: fc.constant("background" as const),
 		id,
 		work: fc.option(fc.constantFrom("working", "monitoring"), {
@@ -973,11 +1119,21 @@ const run = async (
 	commands: readonly Command[],
 	options: { readonly backfill?: boolean; readonly rebuild?: boolean } = {},
 ) => {
-	const store = openStore(":memory:");
+	const store = openStore(
+		":memory:",
+		Ref.makeUnsafe<readonly string[]>(["test-project", "other-project"]),
+	);
 	try {
 		const sidebar = scenario(store);
 		for (const next of commands) await sidebar.apply(next);
-		if (options.backfill) await sidebar.backfill();
+		if (options.backfill) {
+			// Offline migrations see the whole store, before startup reapplies registration.
+			await sidebar.apply({
+				kind: "registration",
+				projects: ["test-project", "other-project"],
+			});
+			await sidebar.backfill();
+		}
 		if (options.rebuild) await sidebar.rebuild();
 		return sidebar.shown();
 	} finally {
@@ -1004,6 +1160,34 @@ const child = (
 });
 
 describe("sidebar table against the full computation", () => {
+	it("publishes registration with its new copy, classifies the next write, and rolls failure back", async () => {
+		await run([
+			{ kind: "registration", projects: ["test-project"] },
+			root("a"),
+			{
+				kind: "create",
+				projectId: "other-project",
+				side: false,
+				fork: false,
+				id: "b",
+			},
+			{ kind: "ask", id: "b", question: false },
+			{ kind: "registration", projects: ["test-project", "other-project"] },
+			{
+				kind: "create",
+				id: "c",
+				projectId: "other-project",
+				side: false,
+				fork: false,
+			},
+			{ kind: "rename", id: "b" },
+			{ kind: "failed-registration", projects: ["test-project"] },
+			{ kind: "registration", projects: ["test-project"] },
+			{ kind: "rename", id: "b" },
+			{ kind: "orphan", id: "b", parent: "missing" },
+			{ kind: "registration", projects: ["test-project", "other-project"] },
+		]);
+	});
 	it("announces mixed live and deleted stamps and rolls failed writes back", async () => {
 		await run([
 			{ kind: "stamp", ids: ["a"] },
@@ -1032,7 +1216,9 @@ describe("sidebar table against the full computation", () => {
 					]);
 					yield* sql`DROP TABLE provider_runs`;
 					yield* sql`DELETE FROM session_sidebar`;
-					yield* refreshSidebar(["legacy"], 100);
+					yield* commit.write((_project, stamp) =>
+						stamp(() => Effect.succeed(["legacy"])),
+					);
 					expect(
 						yield* sql`SELECT json_extract(row, '$.session.title') AS title,
 					json_extract(row, '$.onlyRetainedSteers') AS retained FROM session_sidebar WHERE session_id = 'legacy'`,

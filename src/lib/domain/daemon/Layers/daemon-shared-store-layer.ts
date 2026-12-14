@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import type { DaemonConfig } from "../../../daemon/config-persistence.js";
 import { sweepAttachments } from "../../../persistence/attachment-store.js";
+import { refreshCrossProjectSidebar } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	makePersistenceStoreLayer,
 	PersistenceStore,
@@ -11,7 +12,6 @@ import {
 } from "../../../persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { SessionRollupProjects } from "../../../persistence/effect/session-rollup-projects.js";
-import { refreshCrossProjectSidebar } from "../../../persistence/effect/sidebar-projection.js";
 import {
 	importRegisteredProjectStores,
 	type ProjectStoreImportResult,
@@ -138,11 +138,6 @@ export const makeDaemonSharedStoreLayer = (
 			yield* sweepAttachments;
 			// Imported or previously cached families may include retained owners.
 			// Rebuild after offline preparation, before any daemon reader starts.
-			const projects = yield* SessionRollupProjects;
-			const refresh = Effect.flatMap(
-				projects ? Ref.get(projects) : Effect.succeed([]),
-				refreshCrossProjectSidebar,
-			);
 			if (unavailable.size > 0) {
 				const blocked = yield* sql`SELECT 1 FROM sessions
 					WHERE project_id IN ${sql.in([...unavailable.keys()])} LIMIT 1`;
@@ -152,12 +147,12 @@ export const makeDaemonSharedStoreLayer = (
 					yield* Effect.logWarning(
 						"Deferring fork lineage import while stored projects are unavailable",
 					);
-					yield* refresh;
+					yield* refreshCrossProjectSidebar;
 					return;
 				}
 			}
 			yield* migrateForkLineage(configDir, config, sql);
-			yield* refresh;
+			yield* refreshCrossProjectSidebar;
 		}),
 	).pipe(Layer.provideMerge(published));
 };

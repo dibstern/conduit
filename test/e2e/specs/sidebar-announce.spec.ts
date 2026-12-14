@@ -6,6 +6,8 @@
 // F4 the browser's sidebar row or visible checkout notice misses workspaceMissing.
 // F5 compaction starts or clears without waking the listed row and browser sidebar;
 // F6 a compaction overlay changes the row's recency.
+// F7 removing a project publishes zero or multiple advances, omits departing ids or the approvals tag;
+// F8 departing sessions or their pending approval cards remain in an already-open tab.
 //
 // pnpm build
 // pnpm exec playwright test --config test/e2e/playwright-replay.config.ts \
@@ -28,8 +30,19 @@ import { Socket } from "effect/socket";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { DaemonEventBusTag } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	addWithoutOpening,
+	remove,
+} from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { SessionEventBusTag } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import { makeUnboundCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import {
+	makeUnboundEventStoreEffect,
+	UnboundEventStoreEffectTag,
+} from "../../../src/lib/persistence/effect/event-store-effect.js";
+import { PersistenceStore } from "../../../src/lib/persistence/effect/live.js";
+import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { ReplayHarness } from "../helpers/e2e-harness.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
 import { SidebarPage } from "../page-objects/sidebar.page.js";
@@ -43,6 +56,123 @@ const quietWindowMs = 1_500;
 const quietWindow = () =>
 	// test-waits-allow real-wait: Detecting a duplicate requires observing the bridge's entire trailing 1 s throttle window.
 	new Promise((resolve) => setTimeout(resolve, quietWindowMs));
+
+test.extend({ claudeReplay: { turns: [] } })(
+	"removing a project announces once and clears its sessions and approval cards",
+	async ({ page, harness }, testInfo) => {
+		const projectId = "sidebar-departing";
+		const sessionIds = ["departing-root", "departing-approval"];
+		const approvalId = "departing-permission";
+		const folder = realpathSync(
+			mkdtempSync(join(tmpdir(), "sidebar-departing-")),
+		);
+		const log = await recordAnnouncements(harness);
+		const rpc = await connectRpc(harness);
+		const browser = observeSidebar(page, "departing-approval", log.time);
+		const snapshots: Awaited<ReturnType<typeof snapshot>>[] = [];
+		let removalAt: number | undefined;
+		try {
+			await harness.project.run(
+				Effect.gen(function* () {
+					yield* addWithoutOpening({
+						slug: projectId,
+						title: "Departing project",
+						folders: [folder],
+					});
+					const store = yield* PersistenceStore;
+					const events = yield* makeUnboundEventStoreEffect.pipe(
+						Effect.provide(store),
+					);
+					const commit = yield* makeUnboundCommitAndSignal.pipe(
+						Effect.provideService(UnboundEventStoreEffectTag, events),
+						Effect.provide(store),
+					);
+					yield* commit(
+						[
+							...sessionIds.map((sessionId) =>
+								canonicalEvent(
+									"session.created",
+									sessionId,
+									{ sessionId, title: sessionId, provider: "opencode" },
+									{ provider: "opencode" },
+								),
+							),
+							canonicalEvent(
+								"permission.asked",
+								"departing-approval",
+								{
+									id: approvalId,
+									sessionId: "departing-approval",
+									toolName: "Bash",
+									input: { command: "echo departing" },
+								},
+								{ provider: "opencode" },
+							),
+						],
+						{ projectId },
+					);
+				}),
+			);
+			await gotoApp(page, `${harness.appBaseUrl}/s/departing-approval`);
+			for (const id of sessionIds) await expect(row(page, id)).toBeVisible();
+			const approval = page.locator(
+				`[data-request-id="${approvalId}"] .permission-card`,
+			);
+			await expect(approval).toBeVisible();
+			await quietWindow();
+			snapshots.push(
+				await snapshot(
+					page,
+					testInfo,
+					rpc,
+					"departing-approval",
+					"before-project-removal",
+					browser,
+				),
+			);
+			removalAt = log.time();
+			await harness.project.run(remove(projectId));
+			for (const id of sessionIds) await expect(row(page, id)).toHaveCount(0);
+			await expect(approval).toHaveCount(0);
+			await quietWindow();
+			const advances = log.advances.filter(
+				({ timeMs }) => timeMs >= (removalAt ?? Infinity),
+			);
+			// Closing the project first resolves its open ask in its own write.
+			const [retired, removal, ...extra] = advances;
+			expect(extra, "F7 one removal advance").toEqual([]);
+			expect(retired?.sessionIds).toEqual(["departing-approval"]);
+			expect(retired?.removedSessionIds).toEqual([]);
+			expect(removal?.removedSessionIds.slice().sort()).toEqual(
+				sessionIds.slice().sort(),
+			);
+			expect(removal?.collections).toContain("approvals");
+			snapshots.push(
+				await snapshot(
+					page,
+					testInfo,
+					rpc,
+					"departing-approval",
+					"after-project-removal",
+					browser,
+				),
+			);
+		} finally {
+			const path = testInfo.outputPath("sidebar-announce.json");
+			writeFileSync(
+				path,
+				`${JSON.stringify({ projectId, sessionIds, approvalId, removalAt, advances: log.advances, ...browser, snapshots }, null, 2)}\n`,
+			);
+			await testInfo.attach("sidebar-announce", {
+				path,
+				contentType: "application/json",
+			});
+			await log.stop();
+			await rpc.close();
+			rmSync(folder, { recursive: true, force: true });
+		}
+	},
+);
 
 async function connectRpc(harness: ReplayHarness) {
 	const scope = Effect.runSync(Scope.make());
