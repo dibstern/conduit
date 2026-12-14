@@ -28,6 +28,7 @@ import {
 	ReadQueryEffectError,
 	ReadQueryEffectTag,
 } from "../../../src/lib/persistence/effect/read-query-effect.js";
+import { endToolCalls } from "../../../src/lib/persistence/effect/tool-call-end.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
 import { ProjectShellEnvResolver } from "../../../src/lib/provider/project-shell-env.js";
 import { settleSessionRuns } from "../../../src/lib/provider/session-run-settlement.js";
@@ -150,15 +151,22 @@ describe("Integration: recovered Claude questions", () => {
 			const tool = db
 				.prepare<
 					[string],
-					{ id: string; message_id: string; call_id: string; status: string }
+					{
+						id: string;
+						message_id: string;
+						call_id: string;
+						status: string | null;
+						ended_at: number | null;
+					}
 				>(
-					"SELECT mp.id, mp.message_id, mp.call_id, mp.status FROM message_parts mp JOIN messages m ON m.id = mp.message_id WHERE m.session_id = ? AND mp.tool_name = 'AskUserQuestion'",
+					"SELECT mp.id, mp.message_id, mp.call_id, mp.status, mp.ended_at FROM message_parts mp JOIN messages m ON m.id = mp.message_id WHERE m.session_id = ? AND mp.tool_name = 'AskUserQuestion'",
 				)
 				.get(sessionId);
 			expect(tool).toBeDefined();
 			if (!tool) throw new Error("Question tool was not persisted");
 			expect(tool.call_id).not.toBe(requestId);
-			expect(["started", "running", "pending"]).toContain(tool.status);
+			// An open tool call has no end time and no outcome yet.
+			expect(tool).toMatchObject({ status: null, ended_at: null });
 			expect(
 				db.prepare("SELECT provider FROM sessions WHERE id = ?").get(sessionId),
 			).toEqual({ provider: accountId });
@@ -254,9 +262,23 @@ describe("Integration: recovered Claude questions", () => {
 						),
 				);
 			} else if (!isOpen && scenario !== "answer-runner-owned") {
-				db.prepare(
-					"UPDATE message_parts SET status = 'completed' WHERE id = ?",
-				).run(tool.id);
+				// The tool call ends on its own outcome while the question stays recoverable.
+				await run(
+					Effect.gen(function* () {
+						const sql = yield* SqlClient.SqlClient;
+						const [row] = yield* sql<{ version: number }>`
+							SELECT version FROM message_parts WHERE id = ${tool.id}`;
+						yield* endToolCalls(
+							{
+								_tag: "Outcome",
+								part: tool.id,
+								status: "completed",
+								at: Date.now(),
+							},
+							{ version: row?.version ?? 0 },
+						);
+					}),
+				);
 			}
 			Object.assign(evidence, { sessionId, requestId, accountId, tool });
 			expect(await run(pending.listPendingQuestions(sessionId))).toContainEqual(
