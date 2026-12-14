@@ -306,6 +306,15 @@ names. Capture and fixture files use mode 0600.
   logical timestamp `10000`, allowing daemon tests to inspect a running child.
   Replay asserts these relationships and requires every row consumed with zero
   mismatches. No child agent runs during derivation.
+- `subagent-resume.jsonl` derives from `subagent-wait.jsonl`. After the child's
+  first turn completes and it goes idle, it inserts a second child turn
+  (`fixture-subagent-turn-2`) at logical timestamps `20000`-`20006`: thread
+  active, `turn/started`, one agent message, `turn/completed`, thread idle. The
+  parent's remaining rows move from `10010` to `20010` onward, unchanged
+  otherwise. `scripts/verify-background-ends.mjs` holds the replay at `10006`
+  (child settled), `20003` (child resumed) and `20006` (child settled again),
+  each before the parent's next item, to show the card ending, reopening and
+  ending again by the child's own turns. No child agent runs during derivation.
 - `version-unsupported.jsonl` derives from `basic.jsonl` by changing the
   initialize response's `userAgent` version to `0.150.0`. It ends at that
   response because connecting rejects the version before `initialized` or
