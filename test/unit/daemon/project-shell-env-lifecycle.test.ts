@@ -16,7 +16,7 @@ import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/dae
 import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
 	addWithoutOpening,
-	makeProjectRegistryFromDaemonStateLive,
+	makeProjectRegistryFromConfigLive,
 	ProjectRegistryTag,
 	remove,
 	renderProjectConfigSection,
@@ -48,29 +48,22 @@ describe("daemon project shell env lifecycle", () => {
 			interactive: false,
 			overrides: { PROJECT_CONFIG: "persisted" },
 		};
-		const registry = makeProjectRegistryFromDaemonStateLive().pipe(
-			Layer.provideMerge(
-				makeDaemonStateLive({
-					configDir,
-					projects: [
-						{
-							path: project,
-							folders: [project],
-							slug: "initial",
-							addedAt: 1,
-							shellEnv,
-						},
-						{
-							path: missing,
-							folders: [missing],
-							slug: "missing",
-							addedAt: 2,
-							shellEnv,
-						},
-					],
-				}),
-			),
-		);
+		const registry = makeProjectRegistryFromConfigLive([
+			{
+				path: project,
+				folders: [project],
+				slug: "initial",
+				addedAt: 1,
+				shellEnv,
+			},
+			{
+				path: missing,
+				folders: [missing],
+				slug: "missing",
+				addedAt: 2,
+				shellEnv,
+			},
+		]).pipe(Layer.provideMerge(makeDaemonStateLive({ configDir })));
 		const deps = Layer.mergeAll(
 			registry,
 			makeProjectShellEnvLive({

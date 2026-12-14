@@ -70,6 +70,8 @@ const settingsFields = new Set([
 	"pendingSave",
 	"needsResave",
 ]);
+// ProjectRegistry and InstanceManagerState own these, seeded from the loaded config.
+const ownedStateFields = new Set(["projects", "instances"]);
 
 function sources(directory: string): string[] {
 	return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -95,6 +97,8 @@ function violationsIn(path: string, source: string): string[] {
 		)) {
 			if (field !== undefined && settingsFields.has(field))
 				violations.push(`${path}: DaemonState duplicates setting ${field}`);
+			if (field !== undefined && ownedStateFields.has(field))
+				violations.push(`${path}: DaemonState duplicates owned state ${field}`);
 		}
 	}
 	if (path === owner) return violations;
@@ -164,7 +168,9 @@ describe("daemon config disk boundary", () => {
 		"pinHash: string | null;",
 		"keepAwake: boolean;",
 		"configDir: string; pinHash: string | null;",
-	])("rejects DaemonState setting %s", (field) => {
+		"projects: DaemonProject[];",
+		"instances: DaemonInstanceConfig[];",
+	])("rejects DaemonState setting or owned state %s", (field) => {
 		expect(
 			violationsIn(daemonStatePath, `interface DaemonState {\n${field}\n}`),
 		).not.toEqual([]);

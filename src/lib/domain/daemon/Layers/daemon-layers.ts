@@ -113,7 +113,6 @@ import { EventLoopBlockMonitorLive } from "../Services/event-loop-delay.js";
 import { InstanceHealthCheckLive } from "../Services/instance-health-service.js";
 import {
 	ManagedOpenCodeLifecycleLive,
-	makeInstanceManagerStateFromDaemonStateLive,
 	makeInstanceManagerStateLive,
 } from "../Services/instance-manager-service.js";
 import { LaunchProgressTrackerLive } from "../Services/launch-progress.js";
@@ -125,7 +124,7 @@ import { makeOpenCodeProjectStreamsLive } from "../Services/opencode-project-str
 import { OpenCodeSessionIdsLive } from "../Services/opencode-session-ids.js";
 import {
 	allProjects,
-	makeProjectRegistryFromDaemonStateLive,
+	makeProjectRegistryFromConfigLive,
 	makeProjectRegistryLive,
 	ProjectRegistryTag,
 } from "../Services/project-registry-service.js";
@@ -689,18 +688,12 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// State containers and factories. ProjectRegistryLive and
 	// InstanceManagerStateLive have no construction deps but are logically
 	// grouped here.
-	const stateLayer = makeDaemonStateLive({
-		configDir,
-		socketPath,
-		...(options.persistedConfig !== undefined && {
-			projects: options.persistedConfig.projects,
-			instances: options.persistedConfig.instances ?? [],
-		}),
-	});
+	const stateLayer = makeDaemonStateLive({ configDir, socketPath });
 
 	// Compose registry layers explicitly to preserve type information.
 	const projectRegistryLayer = options.persistedConfig
-		? makeProjectRegistryFromDaemonStateLive(
+		? makeProjectRegistryFromConfigLive(
+				options.persistedConfig.projects,
 				options.persistedConfig.projectOrder,
 			)
 		: makeProjectRegistryLive();
@@ -727,12 +720,11 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			smartDefaultUrl: options.smartDefaultUrl,
 		}),
 	};
-	const instanceManagerLayer = options.persistedConfig
-		? makeInstanceManagerStateFromDaemonStateLive(
-				undefined,
-				instanceManagerOptions,
-			)
-		: makeInstanceManagerStateLive(undefined, [], instanceManagerOptions);
+	const instanceManagerLayer = makeInstanceManagerStateLive(
+		undefined,
+		options.persistedConfig?.instances ?? [],
+		instanceManagerOptions,
+	);
 
 	const registryBase = Layer.mergeAll(
 		projectRegistryLayer,

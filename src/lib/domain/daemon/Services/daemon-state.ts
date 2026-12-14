@@ -1,4 +1,4 @@
-// Daemon paths and startup seeds shared with layer construction.
+// Daemon paths shared with layer construction.
 //
 // Pattern:
 //   DaemonStateTag → Ref.Ref<DaemonState>
@@ -16,10 +16,8 @@ export type DaemonInstanceConfig = NonNullable<
 	DaemonConfig["instances"]
 >[number];
 
-/** Daemon paths and project/instance seeds consumed at layer construction. */
+/** Daemon paths consumed at layer construction. */
 export interface DaemonState {
-	projects: DaemonProject[];
-	instances: DaemonInstanceConfig[];
 	configDir: string;
 	socketPath: string;
 }
@@ -28,8 +26,6 @@ export interface DaemonState {
 export function emptyDaemonState(): DaemonState {
 	const configDir = DEFAULT_CONFIG_DIR;
 	return {
-		projects: [],
-		instances: [],
 		configDir,
 		socketPath: `${configDir}/relay.sock`,
 	};
@@ -45,7 +41,7 @@ export class DaemonStateTag extends Context.Service<
  * Create a Layer providing DaemonStateTag backed by a Ref.
  *
  * @param overrides - Partial overrides merged on top of `emptyDaemonState()`.
- *   Pass nothing for sensible defaults; pass fields to seed from config.
+ *   Pass nothing for sensible defaults.
  */
 export const makeDaemonStateLive = (
 	overrides?: Partial<DaemonState>,

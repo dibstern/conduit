@@ -1131,78 +1131,85 @@ export const makeProjectRegistryLive = (
 		}),
 	);
 
-const projectRegistryFromDaemonState: Layer.Layer<
+/** First-session times of projects saved before addedAt existed, by slug. */
+const firstSessionTimes = (projects: readonly DaemonProject[]) =>
+	Effect.gen(function* () {
+		const undated = projects
+			.filter((project) => project.addedAt === undefined)
+			.map(({ slug }) => slug);
+		const store = yield* Effect.serviceOption(PersistenceStore);
+		if (undated.length === 0 || Option.isNone(store))
+			return new Map<string, number>();
+		const rows = yield* Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			return yield* sql<{ project_id: string; added_at: number }>`
+				SELECT project_id, MIN(created_at) AS added_at FROM sessions
+				WHERE project_id IN ${sql.in(undated)}
+				GROUP BY project_id`;
+		}).pipe(Effect.provide(store.value), Effect.orDie);
+		return new Map(rows.map((row) => [row.project_id, row.added_at]));
+	});
+
+const projectRegistryFromConfig = (
+	projects: readonly DaemonProject[],
+): Layer.Layer<
 	ProjectRegistryTag | ProjectSaveLockTag | ProjectRegistryWriteLockTag,
 	never,
 	DaemonStateTag
-> = Layer.effectContext(
-	Effect.gen(function* () {
-		const stateRef = yield* DaemonStateTag;
-		const state = yield* Ref.get(stateRef);
-		const missingDates = state.projects.filter(
-			(project) => project.addedAt === undefined,
-		);
-		const store = yield* Effect.serviceOption(PersistenceStore);
-		const dates =
-			missingDates.length > 0 && Option.isSome(store)
-				? yield* Effect.gen(function* () {
-						const sql = yield* SqlClient.SqlClient;
-						return yield* sql<{ project_id: string; added_at: number }>`
-					SELECT project_id, MIN(created_at) AS added_at FROM sessions
-					WHERE project_id IN ${sql.in(missingDates.map(({ slug }) => slug))}
-					GROUP BY project_id`;
-					}).pipe(Effect.provide(store.value), Effect.orDie)
-				: [];
-		const addedAtBySlug = new Map(
-			dates.map((row) => [row.project_id, row.added_at]),
-		);
-		const now = Date.now();
-		// Refresh even cached identities before consumers (including HTTP/RPC) start.
-		const initialProjects = yield* Effect.forEach(
-			state.projects,
-			(project) =>
-				deriveRepositoryIdentities(project.folders).pipe(
-					Effect.map((repositoryIdentities) => ({
-						...toStoredProject(project),
-						addedAt: project.addedAt ?? addedAtBySlug.get(project.slug) ?? now,
-						repositoryIdentities,
-					})),
-				),
-			{ concurrency: 4 },
-		);
-		// The No-project entry is daemon-owned and never persisted: it is added on every start.
-		const scratchRoot = join(state.configDir, SCRATCH_FOLDER);
-		mkdirSync(scratchRoot, { recursive: true });
-		const ref = yield* Ref.make<ProjectRegistryState>(
-			makeInitialProjectState([
-				// Most recent first, so projects keep the colours their old list positions gave them.
-				...withColors(
-					initialProjects
-						.filter(({ slug }) => slug !== SCRATCH_PROJECT_SLUG)
-						.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0)),
-				),
-				{
-					slug: SCRATCH_PROJECT_SLUG,
-					title: SCRATCH_PROJECT_TITLE,
-					folders: [scratchRoot],
-					addedAt: now,
-				},
-			]),
-		);
-		const lock = yield* Semaphore.make(1);
-		const writeLock = yield* Semaphore.make(1);
-		return Context.make(ProjectRegistryTag, ref).pipe(
-			Context.add(ProjectSaveLockTag, lock),
-			Context.add(ProjectRegistryWriteLockTag, writeLock),
-		);
-	}),
-);
+> =>
+	Layer.effectContext(
+		Effect.gen(function* () {
+			const { configDir } = yield* Ref.get(yield* DaemonStateTag);
+			const addedAtBySlug = yield* firstSessionTimes(projects);
+			const now = Date.now();
+			// Refresh even cached identities before consumers (including HTTP/RPC) start.
+			const initialProjects = yield* Effect.forEach(
+				projects,
+				(project) =>
+					deriveRepositoryIdentities(project.folders).pipe(
+						Effect.map((repositoryIdentities) => ({
+							...toStoredProject(project),
+							addedAt:
+								project.addedAt ?? addedAtBySlug.get(project.slug) ?? now,
+							repositoryIdentities,
+						})),
+					),
+				{ concurrency: 4 },
+			);
+			// The No-project entry is daemon-owned and never persisted: it is added on every start.
+			const scratchRoot = join(configDir, SCRATCH_FOLDER);
+			mkdirSync(scratchRoot, { recursive: true });
+			const ref = yield* Ref.make<ProjectRegistryState>(
+				makeInitialProjectState([
+					// Most recent first, so projects keep the colours their old list positions gave them.
+					...withColors(
+						initialProjects
+							.filter(({ slug }) => slug !== SCRATCH_PROJECT_SLUG)
+							.sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0)),
+					),
+					{
+						slug: SCRATCH_PROJECT_SLUG,
+						title: SCRATCH_PROJECT_TITLE,
+						folders: [scratchRoot],
+						addedAt: now,
+					},
+				]),
+			);
+			const lock = yield* Semaphore.make(1);
+			const writeLock = yield* Semaphore.make(1);
+			return Context.make(ProjectRegistryTag, ref).pipe(
+				Context.add(ProjectSaveLockTag, lock),
+				Context.add(ProjectRegistryWriteLockTag, writeLock),
+			);
+		}),
+	);
 
 /** The registry of the saved projects, in the saved project order. */
-export const makeProjectRegistryFromDaemonStateLive = (
+export const makeProjectRegistryFromConfigLive = (
+	projects: readonly DaemonProject[],
 	order: readonly string[] = [],
 ) =>
-	projectRegistryFromDaemonState.pipe(
+	projectRegistryFromConfig(projects).pipe(
 		Layer.tap((context) =>
 			Ref.update(
 				Context.get(context, ProjectRegistryTag),

@@ -7,16 +7,6 @@ import {
 } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 
 describe("DaemonState", () => {
-	it.effect("initializes with empty defaults", () =>
-		Effect.gen(function* () {
-			const ref = yield* DaemonStateTag;
-			const state = yield* Ref.get(ref);
-
-			expect(state.projects).toEqual([]);
-			expect(state.instances).toEqual([]);
-		}).pipe(Effect.provide(makeDaemonStateLive())),
-	);
-
 	it.effect("initializes with provided config", () =>
 		Effect.gen(function* () {
 			const ref = yield* DaemonStateTag;

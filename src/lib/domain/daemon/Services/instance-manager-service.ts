@@ -426,25 +426,6 @@ export function makeOpenCodeRuntimeStateLive(
 	);
 }
 
-export function makeInstanceManagerStateFromDaemonStateLive(
-	config?: Partial<InstanceManagerConfig>,
-	options?: InstanceManagerStateOptions,
-): Layer.Layer<
-	| InstanceManagerStateTag
-	| PollerFibersTag
-	| AccountDirectory
-	| InstanceConfigWriteLockTag,
-	never,
-	DaemonStateTag
-> {
-	return Layer.unwrap(
-		Effect.gen(function* () {
-			const state = yield* Ref.get(yield* DaemonStateTag);
-			return makeInstanceManagerStateLive(config, state.instances, options);
-		}),
-	);
-}
-
 const pollerKey = (id: string) => `poller:${id}`;
 const restartKey = (id: string) => `restart:${id}`;
 
