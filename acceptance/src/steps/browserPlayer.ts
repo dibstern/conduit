@@ -5,6 +5,7 @@ import {
 	CHECKOUT,
 	currentSessionId,
 	FRAME,
+	LANDSCAPE_FRAME,
 	listTabBeside,
 	sentInput,
 	touch,
@@ -220,6 +221,38 @@ export const browserPlayerHandlers: StepHandler[] = [
 		match: /^I tap the player$/,
 		run: async ({ world }) => {
 			await player(world.page).getByTestId("browser-player-open").click();
+		},
+	},
+	{
+		name: "stream a landscape frame",
+		match: /^the checkout streams a landscape frame$/,
+		run: async ({ world }) => {
+			requireRpcControl(world.page).sendBrowserStream(
+				CHECKOUT,
+				LANDSCAPE_FRAME,
+			);
+		},
+	},
+	{
+		name: "assert the dock shows the page's full width",
+		match: /^the dock shows the page's full width, from its top$/,
+		run: async ({ world }) => {
+			const frame = dock(world.page).getByTestId("browser-player-frame");
+			await expect(frame).toHaveJSProperty(
+				"naturalWidth",
+				LANDSCAPE_FRAME.width,
+			);
+			const [area, shown] = await Promise.all([
+				dock(world.page).getByTestId("browser-dock-page").boundingBox(),
+				frame.boundingBox(),
+			]);
+			if (!area || !shown) throw new Error("The dock's page is not showing");
+			const height =
+				(area.width * LANDSCAPE_FRAME.height) / LANDSCAPE_FRAME.width;
+			expect(shown.x).toBeCloseTo(area.x, 0);
+			expect(shown.y).toBeCloseTo(area.y, 0);
+			expect(shown.width).toBeCloseTo(area.width, 0);
+			expect(shown.height).toBeCloseTo(height, 0);
 		},
 	},
 	{

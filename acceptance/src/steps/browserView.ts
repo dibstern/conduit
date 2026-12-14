@@ -17,6 +17,8 @@ const frame = (file: string, width: number, height: number) =>
 		height,
 	}) as const;
 export const FRAME = frame("checkout-frame.jpg", 726, 784);
+// Wider than the phone dock, so filling the dock would crop its sides.
+export const LANDSCAPE_FRAME = frame("checkout-landscape-frame.jpg", 726, 400);
 // On the Apply button, where the agent's pointer rests in V1.
 const POINTER = { _tag: "agentPointer", x: 352, y: 341 } as const;
 // The same checkout at the phone's full-view size, from the V9 mockup.

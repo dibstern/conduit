@@ -85,6 +85,15 @@ Scenario: V11 the dock shows who drives; tapping its page while the agent drives
   When I close the phone Browser
   Then the floating player shows the checkout over chat
 
+Scenario: The dock fits a landscape page's width, so its edges show
+  Given a session already exists on the Claude harness
+  And the viewport is a touch phone
+  And the session's agent drives its phone checkout Browser Tab at epoch 3
+  When I tap the player
+  Then the dock shows the checkout above the composer
+  When the checkout streams a landscape frame
+  Then the dock shows the page's full width, from its top
+
 Scenario: Swiping the dock down floats the player again
   Given a session already exists on the Claude harness
   And the viewport is a touch phone
