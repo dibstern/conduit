@@ -92,6 +92,10 @@ actually run and is green against a real baseline.
 
 - When writing frontend code, default to the standard Svelte 5 best practice and patterns.
 
+## Worktrees
+
+In Claude Code, create worktrees only with `EnterWorktree` or the Agent tool's `isolation: "worktree"`. They go in `.claude/worktrees/` and branch from your current HEAD (`worktree.baseRef` in `.claude/settings.json`), so work starts from local `main`, not the lagging `origin/main`. Never run `git worktree add` yourself; a hook blocks it.
+
 ## Troubleshooting Tips
 
 - Local conduit: It runs at `http://localhost:2633/`.
