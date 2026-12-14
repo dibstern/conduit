@@ -46,6 +46,24 @@ function dataOf(
 	return event?.data as unknown as Record<string, unknown>;
 }
 
+/** A task step as the browser gets it from the store, which moves a metadata outcome into status. */
+function storedTask(
+	init: Omit<Parameters<typeof createToolMessage>[0], "metadata">,
+	{ outcome, ...metadata }: Record<string, unknown>,
+): ToolMessage {
+	return createToolMessage({
+		...init,
+		metadata,
+		...(outcome === "completed"
+			? { status: "completed", outcome: "succeeded" }
+			: outcome === "failed"
+				? { status: "error", outcome: "failed" }
+				: outcome === "stopped"
+					? { status: "stopped" }
+					: {}),
+	});
+}
+
 /** How a live turn's card reads the step's task, with its time at `now`. */
 function launchedTask(
 	part: ToolMessage,
@@ -2308,13 +2326,15 @@ describe("ClaudeEventTranslator", () => {
 		expect(starts).toEqual([1000, 1000, 1000]);
 		expect(
 			launchedTask(
-				createToolMessage({
-					uuid: "nested-tool",
-					id: "nested-tool",
-					name: "Bash",
-					status: "completed",
+				storedTask(
+					{
+						uuid: "nested-tool",
+						id: "nested-tool",
+						name: "Bash",
+						status: "completed",
+					},
 					metadata,
-				}),
+				),
 				[],
 				3000,
 			),
@@ -2771,13 +2791,15 @@ describe("ClaudeEventTranslator", () => {
 		}
 		expect(
 			launchedTask(
-				createToolMessage({
-					uuid: "paused-tool",
-					id: "paused-tool",
-					name: "Task",
-					status: "running",
+				storedTask(
+					{
+						uuid: "paused-tool",
+						id: "paused-tool",
+						name: "Task",
+						status: "running",
+					},
 					metadata,
-				}),
+				),
 				["paused-task"],
 				30_000,
 			),

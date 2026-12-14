@@ -183,7 +183,7 @@ function wakeSession(
 const PART_CHILD =
 	"CASE WHEN json_valid(p.metadata) THEN json_extract(p.metadata, '$.childSessionId') END";
 const PART_BACKGROUND_RUNNING =
-	"CASE WHEN json_valid(p.metadata) THEN COALESCE(json_extract(p.metadata, '$.backgrounded'), 0) = 1 AND json_extract(p.metadata, '$.outcome') IS NULL ELSE 0 END";
+	"p.ended_at IS NULL AND CASE WHEN json_valid(p.metadata) THEN COALESCE(json_extract(p.metadata, '$.backgrounded'), 0) = 1 ELSE 0 END";
 
 // A parent turn that is interrupted or fails leaves its foreground Task parts
 // open. Background tasks keep running until their own outcome arrives.
@@ -731,8 +731,7 @@ export const sessionHandlers = {
 					sql: `UPDATE sessions SET status = 'busy', updated_at = ?
 						WHERE id = COALESCE(?, (SELECT ${PART_CHILD} FROM message_parts p WHERE p.id = ?))
 						AND status <> 'busy' AND NOT EXISTS (
-							SELECT 1 FROM message_parts p WHERE p.id = ? AND json_valid(p.metadata)
-							AND json_extract(p.metadata, '$.outcome') IS NOT NULL)`,
+							SELECT 1 FROM message_parts p WHERE p.id = ? AND p.ended_at IS NOT NULL)`,
 					params: [
 						event.createdAt,
 						typeof child === "string" ? child : null,

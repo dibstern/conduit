@@ -27,6 +27,7 @@ import type {
 	ProviderInfo,
 	ProviderPermissionUpdate,
 	SessionInfo,
+	ToolEndedBy,
 	ToolStatus,
 } from "../shared-types.js";
 
@@ -59,6 +60,7 @@ export type {
 	SessionPermissionMode,
 	TodoItem,
 	TodoStatus,
+	ToolEndedBy,
 	ToolName,
 	ToolStatus,
 	UsageInfo,
@@ -180,8 +182,10 @@ export interface ToolMessage {
 	name: string;
 	/** Tool input parameters — stored for tools that need rich rendering (e.g. task/subagent). */
 	input?: unknown;
-	status: ToolStatus;
-	outcome?: "succeeded" | "failed" | "endedByRun";
+	status: ToolStatus | "stopped";
+	outcome?: "succeeded" | "failed";
+	/** What ended the tool other than its own outcome. */
+	endedBy?: ToolEndedBy;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;

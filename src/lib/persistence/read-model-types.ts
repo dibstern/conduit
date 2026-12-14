@@ -153,6 +153,9 @@ export interface MessagePartRow {
 	rest_payload?: string | null;
 	/** Set when stored or read as a preview: the whole output's UTF-8 size. */
 	result_bytes?: number | null;
+	/** A tool call's start and end (82tn.45); it is open while it has no end. */
+	started_at?: number | null;
+	ended_at?: number | null;
 	/** 'run' when its Run ended it, not its own completion (82tn.45). */
 	ended_by?: string | null;
 }

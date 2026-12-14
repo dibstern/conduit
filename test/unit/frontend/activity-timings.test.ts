@@ -33,6 +33,7 @@ function part(
 		status: "completed",
 		sort_order: 0,
 		updated_at: o.created_at,
+		ended_at: o.created_at,
 		...o,
 	} as MessagePartRow;
 }
@@ -89,7 +90,7 @@ describe("activity timings", () => {
 					part({
 						id: "p3",
 						created_at: T0 + 41_000,
-						updated_at: T0 + 61_000,
+						ended_at: T0 + 61_000,
 						sort_order: 2,
 					}),
 				],
@@ -162,19 +163,19 @@ describe("activity timings", () => {
 					part({
 						id: "a",
 						created_at: T0,
-						updated_at: T0 + 3_479,
+						ended_at: T0 + 3_479,
 						sort_order: 0,
 					}),
 					part({
 						id: "b",
 						created_at: T0 + 42,
-						updated_at: T0 + 42 + 5_683,
+						ended_at: T0 + 42 + 5_683,
 						sort_order: 1,
 					}),
 					part({
 						id: "c",
 						created_at: T0 + 12_000,
-						updated_at: T0 + 20_000,
+						ended_at: T0 + 20_000,
 						sort_order: 2,
 					}),
 				],

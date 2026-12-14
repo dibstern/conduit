@@ -647,6 +647,8 @@ export interface PtyInfo {
  * MessageProjector stores in SQLite with `type='thinking'` (not an OpenCode
  * SDK part type).
  */
+export type ToolEndedBy = "run" | "delisted" | "lost";
+
 export interface HistoryMessagePart {
 	id: string;
 	/** Stored file parts carry a blob reference or an external URL. */
@@ -669,8 +671,11 @@ export interface HistoryMessagePart {
 	 * Loosely mirrors SDK `ToolState` but with optional fields for transport compat.
 	 */
 	state?: {
-		status?: ToolStatus;
-		outcome?: "succeeded" | "failed" | "endedByRun";
+		/** A stored tool is running until it ends; then this is its own outcome,
+		 *  absent when something else ended it first. */
+		status?: ToolStatus | "stopped";
+		/** What ended a tool other than its own outcome. */
+		endedBy?: ToolEndedBy;
 		fileChanges?: readonly ToolFileChange[];
 		fileChangesBytes?: Utf8Bytes;
 		presentation?: ToolPresentation;

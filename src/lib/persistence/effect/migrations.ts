@@ -2091,6 +2091,66 @@ export const effectMigrationEntries = {
 			SELECT 1 FROM json_each(changes_json) WHERE json_extract(value, '$.kind') = 'seen'
 		);
 	`),
+	// conduit-test-819ve.3: a tool row's status records only its outcome, and an open row has none.
+	// Read from each row's stored facts: a background task's outcome leaves its metadata for its
+	// status; open phases, a successful launch receipt's status and the Run's recorded `completed`
+	// (an end with no result) clear; and a row that now has an outcome but no end ends at its last
+	// update, which is where a replay ends a snapshot tool. The payload is never read. A stored end
+	// stays even where a replay now ends the row earlier, at an outcome that arrived before its
+	// completion: that outcome's time was never stored.
+	// CASE, not AND, guards every
+	// json_extract: SQLite throws on malformed JSON.
+	"0105_tool_row_status_outcome": executeSqlStatements(`
+		UPDATE message_parts SET
+			status = CASE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.outcome') END
+				WHEN 'completed' THEN 'completed'
+				WHEN 'failed' THEN 'error'
+				WHEN 'stopped' THEN 'stopped'
+				ELSE CASE
+					WHEN status IN ('started', 'running', 'pending') THEN NULL
+					WHEN status = 'completed' AND ended_by = 'run' AND result IS NULL THEN NULL
+					WHEN status = 'completed' AND ended_at IS NULL AND CASE WHEN json_valid(metadata)
+						THEN json_extract(metadata, '$.backgrounded') IS 1 ELSE 0 END THEN NULL
+					ELSE status END
+				END,
+			metadata = CASE WHEN CASE WHEN json_valid(metadata)
+					THEN json_type(metadata, '$.outcome') IS NOT NULL ELSE 0 END
+				THEN json_remove(metadata, '$.outcome') ELSE metadata END
+		WHERE type = 'tool';
+		UPDATE message_parts SET ended_at = updated_at
+		WHERE type = 'tool' AND status IS NOT NULL AND ended_at IS NULL;
+		UPDATE history_off_head SET row_json = json_set(row_json,
+			'$.status', CASE CASE WHEN json_valid(json_extract(row_json, '$.metadata'))
+					THEN json_extract(json_extract(row_json, '$.metadata'), '$.outcome') END
+				WHEN 'completed' THEN 'completed'
+				WHEN 'failed' THEN 'error'
+				WHEN 'stopped' THEN 'stopped'
+				ELSE CASE
+					WHEN json_extract(row_json, '$.status') IN ('started', 'running', 'pending') THEN NULL
+					WHEN json_extract(row_json, '$.status') = 'completed'
+						AND json_extract(row_json, '$.ended_by') = 'run'
+						AND json_extract(row_json, '$.result') IS NULL THEN NULL
+					WHEN json_extract(row_json, '$.status') = 'completed'
+						AND json_extract(row_json, '$.ended_at') IS NULL
+						AND CASE WHEN json_valid(json_extract(row_json, '$.metadata'))
+							THEN json_extract(json_extract(row_json, '$.metadata'), '$.backgrounded') IS 1
+							ELSE 0 END THEN NULL
+					ELSE json_extract(row_json, '$.status') END
+				END,
+			-- metadata is JSON text inside the row; || '' keeps json_remove's result a string.
+			'$.metadata', CASE WHEN CASE WHEN json_valid(json_extract(row_json, '$.metadata'))
+					THEN json_type(json_extract(row_json, '$.metadata'), '$.outcome') IS NOT NULL ELSE 0 END
+				THEN json_remove(json_extract(row_json, '$.metadata'), '$.outcome') || ''
+				ELSE json_extract(row_json, '$.metadata') END)
+		WHERE source_table = 'message_parts' AND json_valid(row_json)
+			AND json_extract(row_json, '$.type') = 'tool';
+		UPDATE history_off_head
+		SET row_json = json_set(row_json, '$.ended_at', json_extract(row_json, '$.updated_at'))
+		WHERE source_table = 'message_parts' AND json_valid(row_json)
+			AND json_extract(row_json, '$.type') = 'tool'
+			AND json_extract(row_json, '$.status') IS NOT NULL
+			AND json_extract(row_json, '$.ended_at') IS NULL;
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

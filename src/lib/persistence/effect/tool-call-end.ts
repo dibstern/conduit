@@ -1,12 +1,10 @@
 /**
- * Tool Call End (conduit-test-819ve): the only writer of a tool row's end time and of what ended
- * it. A tool call is open while its row has no end time. Callers say what happened; the first
- * cause to arrive in event order ends the row, and a later Outcome only fills in its status. It
- * runs inside the projection transaction and returns the message ids it touched for the caller
+ * Tool Call End (conduit-test-819ve): the only writer of a tool row's end time, of what ended it,
+ * and of its status. A tool call is open while its row has no end time, and an open row has no
+ * status. The status records only the tool's own outcome. Callers say what happened. The first
+ * cause to arrive in event order ends the row, and a later Outcome only sets its status. It
+ * runs inside the projection transaction and returns the message ids it touched, for the caller
  * to stamp.
- *
- * Until ticket 3 (conduit-test-819ve.3) the projector still writes a row's open phases (started,
- * running, a launch receipt's status), and a Run's end still records `completed`.
  */
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -69,7 +67,7 @@ export const endToolCalls = (
 				AND json_extract(p.metadata, '$.providerTaskId') IS NOT NULL)), 0)`;
 		return touched(
 			yield* sql<{ message_id: string }>`
-				UPDATE message_parts SET status = 'completed', ended_at = ${end.at}, ended_by = 'run',
+				UPDATE message_parts SET ended_at = ${end.at}, ended_by = 'run',
 					updated_at = ${end.at}, version = ${ctx.version}
 				WHERE id IN (
 					WITH RECURSIVE tree(id, background) AS (
@@ -81,8 +79,6 @@ export const endToolCalls = (
 					)
 					SELECT tree.id FROM tree JOIN message_parts p ON p.id = tree.id
 					WHERE NOT tree.background AND p.ended_at IS NULL
-						-- An OpenCode snapshot can finish a row without ending it; the Run leaves it be.
-						AND p.status IN ('started', 'running')
 						-- A question still Pending is its label's, not the Run's (CONTRACT.md 1001-1004):
 						-- its row stays open, so it is still answered, recovered and restored.
 						AND NOT EXISTS (SELECT 1 FROM pending_approvals pa
@@ -93,13 +89,13 @@ export const endToolCalls = (
 		);
 	});
 
-/** A resumed background task: its row is running again, with no end or cause. */
+/** A resumed background task: its row is running again, with no end, cause or outcome. */
 export const reopenToolCall = (part: string, ctx: ProjectionContext): Touched =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		return touched(
 			yield* sql<{ message_id: string }>`
-				UPDATE message_parts SET ended_at = NULL, ended_by = NULL, status = 'running',
+				UPDATE message_parts SET ended_at = NULL, ended_by = NULL, status = NULL,
 					version = ${ctx.version}
 				WHERE id = ${part} AND type = 'tool'
 				RETURNING message_id`,

@@ -85,11 +85,12 @@ const partTypes: ReadonlySet<string> = new Set([
 ]);
 const isPartType = (type: string): type is HistoryMessagePart["type"] =>
 	partTypes.has(type);
-const isToolStatus = (status: unknown): status is ToolStatus =>
+const isToolStatus = (status: unknown): status is ToolStatus | "stopped" =>
 	status === "pending" ||
 	status === "running" ||
 	status === "completed" ||
-	status === "error";
+	status === "error" ||
+	status === "stopped";
 const record = (value: unknown): Record<string, unknown> | undefined =>
 	typeof value === "object" && value !== null && !Array.isArray(value)
 		? Object.fromEntries(Object.entries(value))
@@ -557,7 +558,7 @@ const ledgers = new WeakMap<SessionMessages, ResumeLedger>();
 const uuidFor = (messageId: string, partId: string): string =>
 	`${messageId}/${partId}`;
 // History reports a running tool as completed, so a later failure must outrank it.
-const toolRank = { pending: 0, running: 1, completed: 2, error: 3 };
+const toolRank = { pending: 0, running: 1, completed: 2, stopped: 3, error: 3 };
 const reuseIfEqual = (
 	next: ChatMessage,
 	previous: ChatMessage | undefined,

@@ -125,7 +125,10 @@
 {#if part.type === "tool" && isHandBack(part)}
 	<div data-part={part.uuid}><ToolItem message={part} presentation="log" onopen={onhandback} /></div>
 {:else if part.type === "tool"}
-	{@const running = launch ? launch.state.kind === "running" : part.status === "running" || part.status === "pending" || (live && part.result === undefined && part.outcome !== "failed" && part.outcome !== "endedByRun")}
+	{@const stopped = part.status === "stopped"}
+	<!-- Ended with no outcome of its own: what ended it is all there is to say. -->
+	{@const endedLabel = part.endedBy && !stopped && part.outcome === undefined ? { run: "Ended by the run", delisted: "No longer listed", lost: "Lost" }[part.endedBy] : undefined}
+	{@const running = launch ? launch.state.kind === "running" : part.status === "running" || part.status === "pending" || (live && part.result === undefined && part.outcome !== "failed" && !stopped && part.endedBy === undefined)}
 	{@const failed = part.outcome === "failed"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}
 	{@const isSkill = part.name === "Skill"}
@@ -146,6 +149,7 @@
 		data-tool-id={part.id}
 		data-tool-status={part.status}
 		data-tool-outcome={part.outcome}
+		data-tool-ended-by={part.endedBy}
 		data-launch-state={launch?.state.kind === "finished" ? launch.state.outcome : launch?.state.kind}
 	>
 		<div class="flex items-center gap-[6px]">
@@ -164,7 +168,7 @@
 						]
 							.filter(Boolean)
 							.join(", ")
-					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${chips.map(({ text }) => `, ${text}`).join("")}${part.outcome === "endedByRun" ? ", ended by the run" : ""}`}
+					: `${verb} ${subject}${pageId ? ", go to the page" : ""}${chips.map(({ text }) => `, ${text}`).join("")}${stopped ? ", stopped" : endedLabel ? `, ${endedLabel.toLowerCase()}` : ""}`}
 				onclick={(event) => {
 					if (hasRowSelection(event)) return;
 					if (launch) return openChildSession(subject);
@@ -221,10 +225,10 @@
 					<span class="shrink-0 text-error [&_.lucide]:w-3 [&_.lucide]:h-3">
 						<Icon name="circle-alert" size={12} />
 					</span>
-				{:else if part.outcome === "endedByRun"}
-					<!-- Its Run ended it before it finished: neutral, as t3code shows an
+				{:else if stopped || endedLabel}
+					<!-- Stopped, or ended before it finished: neutral, as t3code shows an
 					     interrupted tool, not failed (82tn.45). -->
-					<span class="tool-ended-by-run shrink-0 inline-flex items-center gap-[4px] text-text-dimmer [&_.lucide]:w-3 [&_.lucide]:h-3"><Icon name="circle-stop" size={12} />Ended by the run</span>
+					<span class="tool-ended shrink-0 inline-flex items-center gap-[4px] text-text-dimmer [&_.lucide]:w-3 [&_.lucide]:h-3"><Icon name="circle-stop" size={12} />{endedLabel ?? "Stopped"}</span>
 				{/if}
 			</Button>
 			{#if childSession}

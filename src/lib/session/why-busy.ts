@@ -86,18 +86,14 @@ const itemsOf = (tasks: readonly BackgroundTask[] = []): WhyBusyItem[] =>
 		since: task.firstSeenAt,
 	}));
 
-/** Open tool calls, once each: not ended, and not ended by the run (82tn.45). */
+/** Open tool calls, once each: a stored tool runs until it ends (82tn.45). */
 const openToolsOf = (messages: readonly HistoryMessage[]): OpenToolCall[] =>
 	[
 		...new Map(
 			messages
 				.flatMap((message) => message.parts ?? [])
 				.filter(
-					(part) =>
-						part.type === "tool" &&
-						(part.state?.status === "pending" ||
-							part.state?.status === "running") &&
-						part.state.outcome !== "endedByRun",
+					(part) => part.type === "tool" && part.state?.status === "running",
 				)
 				.map((part) => {
 					const callId = part.callID ?? part.id;

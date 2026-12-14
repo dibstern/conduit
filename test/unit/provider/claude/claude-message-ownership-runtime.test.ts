@@ -540,7 +540,14 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 						messageId: "m1",
 						type: "tool",
 						text: null,
-						status: "running",
+						status: null,
+					},
+					{
+						id: "t4",
+						messageId: "m1",
+						type: "tool",
+						text: null,
+						status: "stopped",
 					},
 					{
 						id: "m1-0",
@@ -592,12 +599,13 @@ describe("applyClaudeOwnershipDecisionEffect routes", () => {
 			messageRoles: new Map([["m1", "assistant"]]),
 			textOffsets: new Map([["m1:0", 5]]),
 			thinkingOffsets: new Map([["m1:1", 0]]),
-			toolStarts: new Set(["t1", "t2", "t3"]),
-			toolCompletions: new Set(["t1", "t2"]),
+			toolStarts: new Set(["t1", "t2", "t3", "t4"]),
+			toolCompletions: new Set(["t1", "t2", "t4"]),
 			toolMessageIds: new Map([
 				["t1", "m1"],
 				["t2", "m1"],
 				["t3", "m1"],
+				["t4", "m1"],
 			]),
 			toolInputs: new Map(),
 		});

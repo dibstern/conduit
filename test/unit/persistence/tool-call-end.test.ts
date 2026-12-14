@@ -5,6 +5,8 @@
 // pending-question row or a row under them, misses open children, touches another Run's rows or
 // rewrites an ended row; reopen leaves ended_by or status behind; touched message ids are wrong;
 // a non-tool part or an unknown part id is written or fails.
+// conduit-test-819ve.3: RunEnded writes a status; a `stopped` Outcome is refused or ends nothing;
+// a row has a status but no end, or a status no Outcome gave it.
 import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
@@ -55,7 +57,7 @@ const seed = (rows: readonly Seed[]) =>
 				(id, message_id, type, tool_name, call_id, status, sort_order, created_at, updated_at,
 					metadata, run_id, parent_tool_id, ended_at, ended_by)
 				VALUES (${row.id}, ${row.message ?? "m1"}, ${row.type ?? "tool"}, 'Bash', ${row.id},
-					${row.status === undefined ? "running" : row.status}, ${order}, 1, 1,
+					${row.status ?? null}, ${order}, 1, 1,
 					${row.metadata ? JSON.stringify(row.metadata) : null}, ${row.run ?? "r1"},
 					${row.parent ?? null}, ${row.endedAt ?? null}, ${row.endedBy ?? null})`;
 	});
@@ -91,14 +93,21 @@ describe("Outcome", () => {
 		await run(
 			seed([
 				{ id: "open" },
-				{ id: "byRun", status: "completed", endedAt: 1020, endedBy: "run" },
+				{ id: "openStopped" },
+				{ id: "byRun", endedAt: 1020, endedBy: "run" },
 				{ id: "byOutcome", status: "completed", endedAt: 1015 },
-				{ id: "text", type: "text", status: null },
+				{ id: "text", type: "text" },
 			]),
 		);
 		const touched = await run(
 			Effect.all([
 				end({ _tag: "Outcome", part: "open", status: "error", at: 1050 }),
+				end({
+					_tag: "Outcome",
+					part: "openStopped",
+					status: "stopped",
+					at: 1060,
+				}),
 				end({ _tag: "Outcome", part: "byRun", status: "error", at: 1070 }),
 				end({
 					_tag: "Outcome",
@@ -115,9 +124,10 @@ describe("Outcome", () => {
 				}),
 			]),
 		);
-		expect(touched).toEqual([["m1"], ["m1"], ["m1"], [], []]);
+		expect(touched).toEqual([["m1"], ["m1"], ["m1"], ["m1"], [], []]);
 		expect(await run(rows)).toEqual({
 			open: { status: "error", ended_at: 1050, ended_by: null },
+			openStopped: { status: "stopped", ended_at: 1060, ended_by: null },
 			byRun: { status: "error", ended_at: 1020, ended_by: "run" },
 			byOutcome: { status: "stopped", ended_at: 1015, ended_by: null },
 			text: { status: null, ended_at: null, ended_by: null },
@@ -139,8 +149,6 @@ describe("RunEnded", () => {
 				{ id: "asking" },
 				{ id: "answered" },
 				{ id: "done", status: "error", endedAt: 950 },
-				// An OpenCode snapshot finished it without an end.
-				{ id: "snapshotError", status: "error" },
 				{ id: "otherRun", run: "r2" },
 			]),
 		);
@@ -161,8 +169,9 @@ describe("RunEnded", () => {
 			}),
 		);
 		expect([...touched].sort()).toEqual(["m1", "m2"]);
-		const byRun = { status: "completed", ended_at: 2000, ended_by: "run" };
-		const open = { status: "running", ended_at: null, ended_by: null };
+		// The Run's end is not the tool's outcome, so it leaves the status NULL.
+		const byRun = { status: null, ended_at: 2000, ended_by: "run" };
+		const open = { status: null, ended_at: null, ended_by: null };
 		expect(await run(rows)).toEqual({
 			fg: byRun,
 			fgChild: byRun,
@@ -174,7 +183,6 @@ describe("RunEnded", () => {
 			asking: open,
 			answered: byRun,
 			done: { status: "error", ended_at: 950, ended_by: null },
-			snapshotError: { status: "error", ended_at: null, ended_by: null },
 			otherRun: open,
 		});
 	});
@@ -212,7 +220,7 @@ describe("reopenToolCall", () => {
 		);
 		expect(await run(reopenToolCall("resumed", ctx))).toEqual(["m1"]);
 		expect((await run(rows))["resumed"]).toEqual({
-			status: "running",
+			status: null,
 			ended_at: null,
 			ended_by: null,
 		});
@@ -254,7 +262,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 );
 
 describe("property", () => {
-	it("an end never moves except by reopen, and ended_by is NULL exactly when the Outcome came first", async () => {
+	it("an end never moves except by reopen, ended_by is NULL exactly when the Outcome came first, and the status is the last Outcome", async () => {
 		await fc.assert(
 			fc.asyncProperty(fc.array(step, { maxLength: 25 }), async (steps) => {
 				await run(
@@ -267,12 +275,15 @@ describe("property", () => {
 				await run(seed([{ id: "a" }, { id: "b" }, { id: "c", parent: "a" }]));
 				// The first cause since the row last opened.
 				const first = new Map<string, { at: number; by: string | null }>();
+				// The last Outcome since the row last opened.
+				const outcome = new Map<string, string>();
 				for (const [index, s] of steps.entries()) {
 					const at = 1000 + index;
 					if (s.kind === "outcome") {
 						const id = PARTS[s.part] ?? "a";
 						await run(end({ _tag: "Outcome", part: id, status: s.status, at }));
 						if (!first.has(id)) first.set(id, { at, by: null });
+						outcome.set(id, s.status);
 					} else if (s.kind === "runEnded") {
 						await run(
 							end({
@@ -288,13 +299,20 @@ describe("property", () => {
 						const id = PARTS[s.part] ?? "a";
 						await run(reopenToolCall(id, ctx));
 						first.delete(id);
+						outcome.delete(id);
 					}
 					const stored = await run(rows);
 					for (const id of PARTS)
-						expect([id, stored[id]?.ended_at, stored[id]?.ended_by]).toEqual([
+						expect([
+							id,
+							stored[id]?.ended_at,
+							stored[id]?.ended_by,
+							stored[id]?.status,
+						]).toEqual([
 							id,
 							first.get(id)?.at ?? null,
 							first.get(id)?.by ?? null,
+							outcome.get(id) ?? null,
 						]);
 				}
 			}),

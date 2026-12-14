@@ -2376,7 +2376,7 @@ describe("Effect Message Projector (via ProjectionRunner)", () => {
 
 				const rows = yield* sql<{ status: string; metadata: string | null }>`
 					SELECT status, metadata FROM message_parts WHERE id = 'tool1'`;
-				expect(rows[0]?.status).toBe("running");
+				expect(rows[0]?.status).toBeNull();
 				expect(rows[0]?.metadata).toBe("{not json");
 			}),
 		));

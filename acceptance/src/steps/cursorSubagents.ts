@@ -111,7 +111,8 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 							type: "tool",
 							tool: "Task",
 							state: {
-								status: match[1] === "background" ? "completed" : "running",
+								// A background launch runs on past its receipt; only its outcome ends it.
+								status: "running",
 								input: {
 									_tag: "whole",
 									value: {
@@ -199,10 +200,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 			await expect(row.locator(".subagent-details")).toHaveText(
 				"composer-2.5-fast · unspecified",
 			);
-			await expect(row).toHaveAttribute(
-				"data-tool-status",
-				example["mode"] === "background" ? "completed" : "running",
-			);
+			await expect(row).toHaveAttribute("data-tool-status", "running");
 			await expect(
 				row.getByRole("button", { name: "Open subagent session" }),
 			).toBeEnabled();
@@ -300,7 +298,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 			await expect(taskRow(world.page)).toContainText(description);
 			await expect(taskRow(world.page)).toHaveAttribute(
 				"data-tool-status",
-				example["mode"] === "background" ? "completed" : "running",
+				"running",
 			);
 			await expect(world.page.locator("#messages")).not.toContainText(
 				childText,

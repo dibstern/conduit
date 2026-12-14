@@ -134,6 +134,20 @@ const forgetEnds = Effect.gen(function* () {
 	yield* sql`UPDATE message_parts SET ended_at = NULL`;
 });
 
+/** A store from before 0092 also predates conduit-test-819ve.3: it stored a launch receipt as
+ *  completed and kept a background task's outcome in its metadata. */
+const storeAsBefore = (
+	receipts: readonly string[],
+	outcomes: Readonly<Record<string, string>> = {},
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`UPDATE message_parts SET status = 'completed' WHERE id IN ${sql.in(receipts)}`;
+		for (const [id, outcome] of Object.entries(outcomes))
+			yield* sql`UPDATE message_parts SET metadata = json_set(metadata, '$.outcome', ${outcome})
+				WHERE id = ${id}`;
+	});
+
 const plain = tool("s1", "plain");
 const settled = tool("s1", "settled");
 const repeated = tool("s1", "repeated");
@@ -180,6 +194,9 @@ describe("Tool row end backfill", () => {
 					const sql = yield* SqlClient.SqlClient;
 					const before = yield* sql<{ id: string; updated_at: number }>`
 						SELECT id, updated_at FROM message_parts ORDER BY id`;
+					yield* storeAsBefore(["bg-open", "bg-done"], {
+						"bg-done": "completed",
+					});
 					yield* forgetEnds;
 					yield* backfill;
 					const once = yield* parts;
@@ -237,6 +254,7 @@ describe("Tool row end backfill", () => {
 						WHERE id IN ('imported', 'off-head')`;
 					yield* sql`DELETE FROM events
 						WHERE json_extract(data, '$.partId') IN ('imported', 'imported-bg')`;
+					yield* storeAsBefore(["imported-bg", "off-head-bg"]);
 					yield* forgetEnds;
 					yield* keepOffHead("s3", ["m-s3"]);
 					yield* sql`DELETE FROM message_parts WHERE message_id = 'm-s3'`;
@@ -366,7 +384,7 @@ describe("Tool row end backfill", () => {
 						{ id: "late-child", status: "idle" },
 					]);
 					expect((yield* parts).find((p) => p.id === "bg-task")).toMatchObject({
-						status: "completed",
+						status: null,
 						ended_at: null,
 					});
 					yield* project([

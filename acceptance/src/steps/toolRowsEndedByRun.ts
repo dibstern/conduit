@@ -5,11 +5,13 @@ import { requireRelayControl } from "./shared.js";
 
 const created = PINNED_CLOCK_MS - 10 * 60_000;
 
-/** One step per ending, shaped as the server sends them (82tn.45). */
+/** One step per ending, shaped as the server sends them (82tn.45): a status is
+ *  the tool's own outcome, and a step the run ended has none. */
 const STEPS = [
-	{ command: "List the files", status: "completed", outcome: "succeeded" },
-	{ command: "Watch the build", status: "completed", outcome: "endedByRun" },
-	{ command: "Run the tests", status: "error", outcome: "failed" },
+	{ command: "List the files", ending: { status: "completed" } },
+	{ command: "Watch the build", ending: { endedBy: "run" } },
+	{ command: "Serve the docs", ending: { status: "stopped" } },
+	{ command: "Run the tests", ending: { status: "error" } },
 ] as const;
 
 const rowOf = (page: Page, command: string) => {
@@ -47,18 +49,17 @@ export const toolRowsEndedByRunHandlers: StepHandler[] = [
 							parentID: "msg-ended-user",
 							time: { created: created + 1, completed: created + 60_000 },
 							parts: [
-								...STEPS.map(({ command, status, outcome }, index) => ({
+								...STEPS.map(({ command, ending }, index) => ({
 									id: `part-ended-${index}`,
 									type: "tool",
 									tool: "Bash",
 									callID: `call-ended-${index}`,
 									state: {
-										status,
-										outcome,
+										...ending,
 										input: { tool: "Bash", command, description: command },
-										...(outcome === "endedByRun"
-											? {}
-											: { output: outcome === "failed" ? "exit 1" : "ok" }),
+										...("status" in ending && ending.status !== "stopped"
+											? { output: ending.status === "error" ? "exit 1" : "ok" }
+											: {}),
 									},
 									time: {
 										start: created + 1000 * (index + 1),
@@ -79,11 +80,11 @@ export const toolRowsEndedByRunHandlers: StepHandler[] = [
 	{
 		name: "assert how a step ended",
 		match:
-			/^the "(.+)" step (?:reads "(.+)"|shows no run ending) and is (not )?failed$/,
+			/^the "(.+)" step (?:reads "(.+)"|shows no ending) and is (not )?failed$/,
 		run: async ({ world, match }) => {
 			const row = rowOf(world.page, match[1] ?? "");
 			await expect(row).toBeVisible();
-			const ending = row.locator(".tool-ended-by-run");
+			const ending = row.locator(".tool-ended");
 			if (match[2] === undefined) await expect(ending).toHaveCount(0);
 			else await expect(ending).toHaveText(match[2]);
 			if (match[3])

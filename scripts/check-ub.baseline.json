@@ -967,7 +967,7 @@
 			"lib.frontend.utils.turn-stops.pendingMessage": 6
 		},
 		"src/lib/frontend/utils/turn-tasks.ts": {
-			"lib.frontend.utils.turn-tasks.launchedTask": 48
+			"lib.frontend.utils.turn-tasks.launchedTask": 46
 		},
 		"src/lib/frontend/utils/turns.ts": {
 			"lib.frontend.utils.turns.currentStepLabel": 7,
@@ -1202,7 +1202,7 @@
 			"lib.persistence.session-history-adapter.browserMetadata": 17,
 			"lib.persistence.session-history-adapter.messageRowsToHistory": 28,
 			"lib.persistence.session-history-adapter.partRowToHistoryPart": 57,
-			"lib.persistence.session-history-adapter.snapshotRowToHistory": 61
+			"lib.persistence.session-history-adapter.snapshotRowToHistory": 37
 		},
 		"src/lib/project-draft.ts": {
 			"lib.project-draft.check": 3,
@@ -1932,13 +1932,13 @@
 			"lib.session.session-goals.makeSessionGoals": 31
 		},
 		"src/lib/session/session-skills.ts": {
-			"lib.session.session-skills.collectSessionSkillLoads": 21
+			"lib.session.session-skills.collectSessionSkillLoads": 20
 		},
 		"src/lib/session/stop-settled-agents.ts": {
 			"lib.session.stop-settled-agents.stopQuiescentSettledAgents": 8
 		},
 		"src/lib/session/why-busy.ts": {
-			"lib.session.why-busy.openToolsOf": 11,
+			"lib.session.why-busy.openToolsOf": 8,
 			"lib.session.why-busy.whyBusy": 20
 		},
 		"src/lib/session/workspace-directories.ts": {
@@ -2030,7 +2030,6 @@
 		"src/lib/frontend/stores/composer-draft/runner.svelte.ts <-> src/lib/frontend/stores/composer-draft/runner.svelte.ts": 1,
 		"src/lib/frontend/stores/composer-settings.svelte.ts <-> src/lib/frontend/stores/composer-settings.svelte.ts": 1,
 		"src/lib/frontend/stores/discovery.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 6,
-		"src/lib/frontend/stores/message-surfacing.svelte.ts <-> src/lib/frontend/stores/transcript.svelte.ts": 1,
 		"src/lib/frontend/stores/project-tree.svelte.ts <-> src/lib/frontend/stores/ui.svelte.ts": 1,
 		"src/lib/frontend/stores/session-list.svelte.ts <-> src/lib/frontend/stores/ws-listeners.ts": 1,
 		"src/lib/frontend/stores/session-list.svelte.ts <-> src/lib/frontend/stories/sockets.ts": 1,

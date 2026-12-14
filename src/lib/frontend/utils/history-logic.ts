@@ -148,6 +148,7 @@ function mapToolStatus(
 	metadata?: Record<string, unknown>,
 ): ToolMessage["status"] {
 	if (apiStatus === "error") return "error";
+	if (apiStatus === "stopped") return "stopped";
 	if (metadata?.["status"] === "completed") return "completed";
 	// Question tools preserve their live status so the UI can render them interactively
 	if (toolName && LIVE_STATUS_TOOLS.has(toolName)) {
@@ -271,12 +272,11 @@ function convertAssistantParts(
 			case "tool": {
 				const state = part.state;
 				const outcome =
-					state?.outcome ??
-					(state?.status === "error"
+					state?.status === "error"
 						? "failed"
 						: state?.status === "completed"
 							? "succeeded"
-							: undefined);
+							: undefined;
 				const isError = outcome === "failed";
 				const inputValue = state?.input?.value;
 				const toolInput =
@@ -316,6 +316,7 @@ function convertAssistantParts(
 						name: mapToolName(rawToolName),
 						status: mapToolStatus(state?.status, rawToolName, toolMetadata),
 						...(outcome !== undefined && { outcome }),
+						...(state?.endedBy !== undefined && { endedBy: state.endedBy }),
 						...(state?.fileChanges !== undefined && {
 							fileChanges: state.fileChanges,
 						}),

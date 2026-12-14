@@ -51,7 +51,7 @@ const tool = (
 	time: { start: 1_000 },
 });
 
-/** One open call (twice, as two parts), one ended by the run, one finished, one failed. */
+/** One open call (twice, as two parts), one ended by the run, one stopped, one finished, one failed. */
 const transcript: HistoryMessage[] = [
 	{
 		id: "assistant",
@@ -59,9 +59,10 @@ const transcript: HistoryMessage[] = [
 		parts: [
 			tool("open", { status: "running" }),
 			tool("open-again", { status: "running" }, "open"),
-			tool("ended", { status: "running", outcome: "endedByRun" }),
-			tool("done", { status: "completed", outcome: "succeeded" }),
-			tool("failed", { status: "error", outcome: "failed" }),
+			tool("ended", { endedBy: "run" }),
+			tool("stopped", { status: "stopped" }),
+			tool("done", { status: "completed" }),
+			tool("failed", { status: "error" }),
 		],
 	},
 ];

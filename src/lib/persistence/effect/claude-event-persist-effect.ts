@@ -331,18 +331,21 @@ const makeAppendEventsWithClaudeTurnCostsForStore = Effect.fn(function* (
 							const [part] = yield* sql<{
 								text: string | null;
 								status: string | null;
+								applied: number;
 							}>`
-								SELECT text, status FROM message_parts WHERE id = ${event.data.partId}`;
+								SELECT text, status, ended_at IS NOT NULL OR result IS NOT NULL AS applied
+								FROM message_parts WHERE id = ${event.data.partId}`;
 							restore =
 								!part ||
 								((event.type === "text.delta" ||
 									event.type === "thinking.delta") &&
 									!part.text &&
 									event.data.text.length > 0) ||
-								((event.type === "thinking.end" ||
-									event.type === "tool.completed") &&
+								(event.type === "thinking.end" &&
 									part.status !== "completed" &&
-									part.status !== "error");
+									part.status !== "error") ||
+								// A launch receipt leaves its row open with a result.
+								(event.type === "tool.completed" && part.applied === 0);
 						}
 						if (restore) {
 							const [latest] = yield* sql<{ sequence: number | null }>`

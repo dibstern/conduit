@@ -172,7 +172,7 @@ const rows = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	return yield* sql<{
 		id: string;
-		status: string;
+		status: string | null;
 		run_id: string | null;
 		folder: string | null;
 		started_at: number | null;
@@ -269,10 +269,11 @@ describe("Tool rows on the Run Ledger", () => {
 					]);
 					const before = (yield* row("fg"))?.version ?? 0;
 					yield* project([end("s1", "r1", 1020)]);
-					// 6, 13: ended by the run, not failed, and the read model advanced.
+					// 6, 13: ended by the run with no outcome of its own, not failed,
+					// and the read model advanced.
 					const fg = yield* row("fg");
 					expect(fg).toMatchObject({
-						status: "completed",
+						status: null,
 						ended_at: 1020,
 						ended_by: "run",
 					});
@@ -289,17 +290,19 @@ describe("Tool rows on the Run Ledger", () => {
 						const parts = messageRowsToHistory(messages, {
 							pageSize: 50,
 						}).messages.flatMap((message) => message.parts ?? []);
-						const outcome = (id: string) =>
-							parts.find((part) => part.id === id)?.state?.outcome;
-						expect([outcome("fg"), outcome("bg"), outcome("done")]).toEqual([
-							"endedByRun",
-							undefined,
-							"succeeded",
+						const end = (id: string) => {
+							const state = parts.find((part) => part.id === id)?.state;
+							return [state?.status, state?.endedBy];
+						};
+						expect([end("fg"), end("bg"), end("done")]).toEqual([
+							[undefined, "run"],
+							["running", undefined],
+							["completed", undefined],
 						]);
 					}
 					// 3: the background row stays open past its Run's end.
 					expect(yield* row("bg")).toMatchObject({
-						status: "running",
+						status: null,
 						ended_at: null,
 						ended_by: null,
 					});
@@ -321,7 +324,7 @@ describe("Tool rows on the Run Ledger", () => {
 					});
 					expect(yield* row("bg")).toMatchObject({
 						run_id: "r1",
-						status: "running",
+						status: null,
 						ended_by: null,
 					});
 					// 5: its own completion closes it, after both Runs ended, at its real end.
@@ -353,7 +356,7 @@ describe("Tool rows on the Run Ledger", () => {
 						toolCompleted("s1", "bg", "launched", 1012),
 					]);
 					expect(yield* row("bg")).toMatchObject({
-						status: "completed",
+						status: null,
 						ended_at: null,
 					});
 					yield* project([
@@ -378,7 +381,7 @@ describe("Tool rows on the Run Ledger", () => {
 						),
 					]);
 					expect(yield* row("bg")).toMatchObject({
-						status: "running",
+						status: null,
 						ended_at: null,
 						ended_by: null,
 					});

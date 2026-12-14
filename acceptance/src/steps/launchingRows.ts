@@ -27,15 +27,18 @@ export const FLAKY_TEST_PROMPT = [
 ].join("\n\n");
 
 /** One launching tool call per row state, named and shaped as the Claude
- *  provider persists them (an Agent call is stored as canonical Task). */
+ *  provider persists them (an Agent call is stored as canonical Task). A task's
+ *  outcome reaches the browser as its status; one still going has no end. */
 const LAUNCHES = [
 	{
 		description: "Map the session store",
+		status: "completed",
 		tool: "Task",
 		metadata: { providerTaskId: "task-fg", taskStartedAt: created + 1000 },
 	},
 	{
 		description: "Run the dev server",
+		status: "running",
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-shell",
@@ -45,6 +48,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Fix the flaky test",
+		status: "running",
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-agent",
@@ -58,11 +62,11 @@ const LAUNCHES = [
 	},
 	{
 		description: "Review the router",
+		status: "completed",
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-review",
 			backgrounded: true,
-			outcome: "completed",
 			taskDurationMs: 18_177,
 			totalTokens: 23_551,
 			toolUses: 6,
@@ -70,22 +74,22 @@ const LAUNCHES = [
 	},
 	{
 		description: "Run the e2e suite",
+		status: "error",
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-e2e",
 			backgrounded: true,
-			outcome: "failed",
 			taskStartedAt: created + 2000,
 			endTime: created + 2000 + 252_000,
 		},
 	},
 	{
 		description: "Profile the build",
+		status: "stopped",
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-profile",
 			backgrounded: true,
-			outcome: "stopped",
 			taskDurationMs: 61_000,
 			totalTokens: 8_200,
 			toolUses: 2,
@@ -93,6 +97,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Watch the logs",
+		status: "running",
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-logs",
@@ -158,33 +163,37 @@ const publishLaunchTurn = (page: Page, live: boolean) =>
 						? { created: created + 1 }
 						: { created: created + 1, completed: created + 60_000 },
 					parts: [
-						...LAUNCHES.map(({ description, tool, metadata }, index) => ({
-							id: `part-launch-${index}`,
-							type: "tool",
-							tool,
-							callID: `call-launch-${index}`,
-							state: {
-								status: "completed",
-								input:
-									tool === "Bash"
-										? { tool, command: description, description }
-										: {
-												tool,
-												description,
-												prompt:
-													description === "Fix the flaky test"
-														? FLAKY_TEST_PROMPT
-														: description,
-												subagentType: "general-purpose",
-											},
-								output: "Started in the background.",
-								metadata,
-							},
-							time: {
-								start: created + 1000 * (index + 1),
-								end: created + 1000 * (index + 1) + 500,
-							},
-						})),
+						...LAUNCHES.map(
+							({ description, tool, status, metadata }, index) => ({
+								id: `part-launch-${index}`,
+								type: "tool",
+								tool,
+								callID: `call-launch-${index}`,
+								state: {
+									status,
+									input:
+										tool === "Bash"
+											? { tool, command: description, description }
+											: {
+													tool,
+													description,
+													prompt:
+														description === "Fix the flaky test"
+															? FLAKY_TEST_PROMPT
+															: description,
+													subagentType: "general-purpose",
+												},
+									output: "Started in the background.",
+									metadata,
+								},
+								time: {
+									start: created + 1000 * (index + 1),
+									...(status !== "running" && {
+										end: created + 1000 * (index + 1) + 500,
+									}),
+								},
+							}),
+						),
 						{
 							id: "part-launch-reply",
 							type: "text",

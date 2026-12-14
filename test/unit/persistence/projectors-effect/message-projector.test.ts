@@ -687,6 +687,124 @@ describe("MessageProjector", () => {
 		]);
 	});
 
+	// Codex snapshots a closed task as `completed` with its real outcome in metadata. A snapshot
+	// ends a tool by the same rule as tool.completed, or the row's status would differ by path, and
+	// at the part end its upsert writes to updated_at, never the payload's state.time.
+	it("ends a snapshot task at its own outcome and part end, and leaves a background launch receipt open", async () => {
+		const task = (
+			id: string,
+			metadata: object,
+			time: object = { start: 5, end: 30 },
+		) => ({
+			id,
+			type: "tool",
+			tool: "Agent",
+			callID: id,
+			time,
+			state: { status: "completed", metadata, time: { start: 10, end: 20 } },
+		});
+		await project(
+			makeStored("message.snapshot", "s1", {
+				messageId: "m-task",
+				digest: "tasks",
+				message: {
+					id: "m-task",
+					sessionID: "s1",
+					role: "assistant",
+					time: { created: 1 },
+					parts: [
+						task("stopped", { backgrounded: true, outcome: "stopped" }),
+						task("failed", { outcome: "failed" }),
+						task("receipt", { backgrounded: true }),
+						task("plain", {}),
+						task("started", {}, { start: 7 }),
+						task("untimed", {}, {}),
+					],
+				},
+			}),
+		);
+		const row = (
+			id: string,
+			status: string | null,
+			at: number,
+			metadata = "{}",
+		) => ({
+			id,
+			status,
+			ended_at: status === null ? null : at,
+			updated_at: at,
+			metadata,
+		});
+		expect(
+			await harness.query(
+				"SELECT id, status, ended_at, updated_at, metadata FROM message_parts WHERE message_id = 'm-task' ORDER BY sort_order",
+			),
+		).toEqual([
+			row("stopped", "stopped", 30, '{"backgrounded":true}'),
+			row("failed", "error", 30),
+			row("receipt", null, 30, '{"backgrounded":true}'),
+			row("plain", "completed", 30),
+			row("started", "completed", 7),
+			row("untimed", "completed", 1),
+		]);
+	});
+
+	it("ends an open tool that holds output on an empty completion, keeping its output, and leaves a launch receipt open", async () => {
+		// An open row can already hold output, e.g. from a forked subagent's transcript.
+		await harness.query(
+			"INSERT INTO messages (id, session_id, role, created_at, updated_at) VALUES ('m1', 's1', 'assistant', 1, 1)",
+		);
+		await harness.query(
+			`INSERT INTO message_parts (id, message_id, type, tool_name, result, sort_order, created_at, updated_at)
+			VALUES ('partial', 'm1', 'tool', 'Agent', '"Partial"', 0, 1, 1)`,
+		);
+		const completed = (
+			partId: string,
+			result: string,
+			sequence: number,
+			metadata?: Record<string, unknown>,
+		) =>
+			makeStored(
+				"tool.completed",
+				"s1",
+				{
+					messageId: "m1",
+					partId,
+					result,
+					duration: 0,
+					...(metadata && { metadata }),
+				},
+				sequence,
+				sequence * 10,
+			);
+		await project(
+			makeStored(
+				"tool.started",
+				"s1",
+				{
+					messageId: "m1",
+					partId: "launch",
+					toolName: "Task",
+					callId: "launch",
+					input: { tool: "Task", description: "Audit", prompt: "Go" },
+				},
+				2,
+				20,
+			),
+		);
+		await project(completed("launch", "Launched", 3, { backgrounded: true }));
+		await project(completed("launch", "", 4));
+		await project(completed("partial", "", 5));
+		expect(
+			await harness.query(
+				"SELECT id, status, ended_at, result FROM message_parts WHERE message_id = 'm1' ORDER BY id",
+			),
+		).toEqual([
+			{ id: "launch", status: null, ended_at: null, result: '"Launched"' },
+			{ id: "partial", status: "completed", ended_at: 50, result: '"Partial"' },
+		]);
+	});
+
 	it("removes an imported message, its parts and turn references, and records a tombstone", async () => {
 		await harness.query(
 			"INSERT INTO messages (id, session_id, role, rest_digest, created_at, updated_at) VALUES ('m1', 's1', 'user', 'digest', 1, 1)",
@@ -1294,7 +1412,7 @@ describe("MessageProjector", () => {
 			});
 		});
 
-		it("adds a tool part row with started status", async () => {
+		it("adds an open tool part row with no status", async () => {
 			const created = makeStored(
 				"message.created",
 				"s1",
@@ -1334,12 +1452,12 @@ describe("MessageProjector", () => {
 				tool: "Read",
 				filePath: "/foo/bar.ts",
 			});
-			expect(parts[0]?.status).toBe("started");
+			expect(parts[0]?.status).toBeNull();
 		});
 	});
 
 	describe("tool.running", () => {
-		it("updates matching tool part status to running", async () => {
+		it("leaves a running tool part with no status", async () => {
 			const created = makeStored(
 				"message.created",
 				"s1",
@@ -1383,7 +1501,7 @@ describe("MessageProjector", () => {
 				"SELECT * FROM message_parts WHERE message_id = ? AND id = ?",
 				["m1", "tool1"],
 			);
-			expect(parts[0]?.status).toBe("running");
+			expect(parts[0]?.status).toBeNull();
 		});
 
 		it("merges tool metadata into the matching tool part", async () => {
@@ -1456,7 +1574,7 @@ describe("MessageProjector", () => {
 				"SELECT * FROM message_parts WHERE id = ?",
 				["tool1"],
 			);
-			expect(part?.status).toBe("running");
+			expect(part?.status).toBeNull();
 			expect(JSON.parse(part?.metadata ?? "{}")).toEqual({
 				childSessionId: "claude-subagent-abc",
 				providerTaskId: "task-1",
@@ -1561,6 +1679,7 @@ describe("MessageProjector", () => {
 				id: "tool1",
 				name: "Task",
 				status: "completed",
+				outcome: "succeeded",
 				input: { tool: "Task", description: "Audit", prompt: "Go" },
 				metadata,
 			});
@@ -1631,7 +1750,7 @@ describe("MessageProjector", () => {
 				"SELECT * FROM message_parts WHERE id = ?",
 				["tool1"],
 			);
-			expect(part?.status).toBe("running");
+			expect(part?.status).toBeNull();
 			expect(part?.metadata).toBe("{not json");
 		});
 
@@ -1853,7 +1972,7 @@ describe("MessageProjector", () => {
 				"SELECT * FROM message_parts WHERE id = ?",
 				["tool1"],
 			);
-			expect(refreshed?.status).toBe("running");
+			expect(refreshed?.status).toBeNull();
 			expect(JSON.parse(refreshed?.input ?? "null")).toEqual({
 				tool: "Skill",
 				name: "commit",

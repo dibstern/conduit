@@ -21,7 +21,7 @@ export type SessionSkillMessage = Pick<
 		| "tool_name"
 		| "input"
 		| "result"
-		| "status"
+		| "ended_at"
 		| "created_at"
 	>[];
 };
@@ -75,7 +75,7 @@ export function collectSessionSkillLoads(
 				turnOrdinal: Math.max(1, userMessages),
 				at: part.created_at,
 				anchor: { messageId: part.message_id, partId: part.id },
-				running: part.status === "pending" || part.status === "running",
+				running: part.ended_at == null,
 			});
 		}
 	}

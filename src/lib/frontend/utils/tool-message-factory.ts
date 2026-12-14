@@ -3,7 +3,6 @@
 
 import type { ToolFileChange } from "../../contracts/stored-event.js";
 import type { ToolPresentation } from "../../contracts/tool-wire.js";
-import type { ToolStatus } from "../../shared-types.js";
 import type { ToolMessage, ToolPreview } from "../types.js";
 
 /** Initialization data for creating a ToolMessage. */
@@ -11,8 +10,9 @@ export interface ToolMessageInit {
 	uuid: string;
 	id: string;
 	name: string;
-	status: ToolStatus;
-	outcome?: "succeeded" | "failed" | "endedByRun";
+	status: ToolMessage["status"];
+	outcome?: NonNullable<ToolMessage["outcome"]>;
+	endedBy?: NonNullable<ToolMessage["endedBy"]>;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;
@@ -28,6 +28,7 @@ export interface ToolMessageInit {
 /** Optional fields, in the order they appear on the message. */
 const OPTIONAL_FIELDS = [
 	"outcome",
+	"endedBy",
 	"fileChanges",
 	"presentation",
 	"result",

@@ -67,40 +67,34 @@ function makeMessageWithParts(
 }
 
 describe("messageRowsToHistory", () => {
-	// Provider snapshots and projected rows must share the cap, and canonical
-	// fallback must run on the full input before that input is previewed.
+	// A tool row's recorded changes share the cap, and canonical fallback must
+	// run on the full input before that input is previewed.
 	it.each([
 		true,
 		false,
-	])("caps snapshot file changes and legacy fallback, recorded=%s", (recorded) => {
+	])("caps a tool row's file changes and legacy fallback, recorded=%s", (recorded) => {
 		const after = "😀".repeat(2_500);
 		const fileChanges = [{ path: "a.ts", kind: "add", before: "", after }];
 		const input = { tool: "Write", filePath: "a.ts", content: after };
-		const [snapshot] = messageRowsToHistory(
+		const [message] = messageRowsToHistory(
 			[
-				makeMessageWithParts("snapshot", {
+				makeMessageWithParts("m", {
 					role: "assistant",
-					rest_payload: JSON.stringify({
-						id: "snapshot",
-						role: "assistant",
-						parts: [
-							{
-								id: "p",
-								type: "tool",
-								tool: "Write",
-								state: {
-									status: "completed",
-									input,
-									...(recorded ? { fileChanges } : {}),
-								},
-							},
-						],
-					}),
+					parts: [
+						makePartRow("p", "m", {
+							type: "tool",
+							tool_name: "Write",
+							status: "completed",
+							ended_at: 1_000_000_000_500,
+							input: JSON.stringify(input),
+							...(recorded && { metadata: JSON.stringify({ fileChanges }) }),
+						}),
+					],
 				}),
 			],
 			{ pageSize: 50 },
 		).messages;
-		expect(snapshot?.parts?.[0]?.state).toMatchObject({
+		expect(message?.parts?.[0]?.state).toMatchObject({
 			fileChanges: [{ ...fileChanges[0], after: "😀".repeat(2_000) }],
 			fileChangesBytes: Buffer.byteLength(after),
 		});
@@ -121,6 +115,7 @@ describe("messageRowsToHistory", () => {
 							type: "tool",
 							tool_name: "Edit",
 							status: "completed",
+							ended_at: 1_000_000_000_500,
 							input: JSON.stringify({
 								tool: "Edit",
 								filePath: "a.ts",
@@ -148,6 +143,7 @@ describe("messageRowsToHistory", () => {
 							type: "tool",
 							tool_name: "Write",
 							status: "error",
+							ended_at: 1_000_000_000_500,
 							input: JSON.stringify({
 								tool: "Write",
 								filePath: "a.ts",
@@ -168,17 +164,35 @@ describe("messageRowsToHistory", () => {
 		expect(state?.fileChanges).toBeUndefined();
 		expect(state?.presentation).toEqual({ plan: { content: "Plan text" } });
 	});
+	// conduit-test-819ve.3 failure ways: an open tool reads pending, or reads its stored status; an
+	// ended tool with no outcome reads running or failed; endedBy is lost or shipped for an Outcome;
+	// metadata reinterprets the outcome; the card's end comes from updated_at, or shows while open.
 	it.each([
-		{ status: "error", metadata: {}, outcome: "failed" },
+		{ row: {}, end: { status: "running" } },
+		{ row: { status: "completed" }, end: { status: "running" } },
 		{
-			status: "completed",
-			metadata: { cursorToolType: "shellToolCall", isError: true },
-			outcome: "succeeded",
+			row: { ended_at: 1500, status: "completed" },
+			end: { status: "completed" },
 		},
-	])("carries the projected $outcome outcome without interpreting metadata", ({
-		status,
-		metadata,
-		outcome,
+		{ row: { ended_at: 1500, status: "error" }, end: { status: "error" } },
+		{ row: { ended_at: 1500, status: "stopped" }, end: { status: "stopped" } },
+		{ row: { ended_at: 1500, ended_by: "run" }, end: { endedBy: "run" } },
+		{
+			row: { ended_at: 1500, ended_by: "delisted" },
+			end: { endedBy: "delisted" },
+		},
+		{ row: { ended_at: 1500, ended_by: "lost" }, end: { endedBy: "lost" } },
+		{
+			row: { ended_at: 1500, ended_by: "run", status: "error" },
+			end: { status: "error", endedBy: "run" },
+		},
+		{ row: { ended_at: 1500, status: "pending" }, end: {} },
+	] satisfies {
+		row: Partial<MessagePartRow>;
+		end: Record<string, string>;
+	}[])("reads a tool row's end from its end time and outcome: %j", ({
+		row,
+		end,
 	}) => {
 		const part = messageRowsToHistory(
 			[
@@ -188,17 +202,27 @@ describe("messageRowsToHistory", () => {
 						makePartRow("tool1", "m1", {
 							type: "tool",
 							tool_name: "Bash",
-							status,
+							started_at: 1200,
+							updated_at: 9000,
 							result: JSON.stringify("output"),
-							metadata: JSON.stringify(metadata),
+							metadata: JSON.stringify({
+								cursorToolType: "shellToolCall",
+								isError: true,
+							}),
+							...row,
 						}),
 					],
 				}),
 			],
 			{ pageSize: 10 },
 		).messages[0]?.parts?.[0];
-		expect(part?.state?.status).toBe(status);
-		expect(part?.state?.["outcome"]).toBe(outcome);
+		expect({
+			status: part?.state?.status,
+			endedBy: part?.state?.endedBy,
+		}).toEqual({ status: undefined, endedBy: undefined, ...end });
+		expect(part?.time).toEqual(
+			row.ended_at == null ? { start: 1200 } : { start: 1200, end: 1500 },
+		);
 		expect(part?.state?.["metadata"] ?? {}).not.toHaveProperty("isError");
 	});
 
@@ -371,6 +395,7 @@ describe("messageRowsToHistory", () => {
 						input: JSON.stringify({ command: "ls" }),
 						result: JSON.stringify("file.txt"),
 						status: "completed",
+						ended_at: 1_000_000_000_500,
 						sort_order: 1,
 					}),
 				],
@@ -432,17 +457,6 @@ describe("messageRowsToHistory", () => {
 			childSessionId: "claude-subagent-abc",
 			status: "completed",
 		};
-		const edit = {
-			tool: "edit",
-			callID: "c1",
-			state: {
-				status: "completed",
-				input: { filePath: "/a", oldString: "a", newString: "b" },
-				output: "Edit applied successfully.",
-				metadata,
-				title: "a",
-			},
-		};
 		const rows: MessageWithParts[] = [
 			makeMessageWithParts("m1", {
 				role: "assistant",
@@ -452,6 +466,7 @@ describe("messageRowsToHistory", () => {
 						tool_name: "edit",
 						call_id: "c1",
 						status: "completed",
+						ended_at: 1_000_000_000_500,
 						metadata: JSON.stringify(metadata),
 					}),
 					makePartRow("p2", "m1", {
@@ -461,17 +476,9 @@ describe("messageRowsToHistory", () => {
 					}),
 				],
 			}),
-			makeMessageWithParts("m2", {
-				role: "assistant",
-				rest_payload: JSON.stringify({
-					id: "m2",
-					role: "assistant",
-					parts: [{ id: "p3", type: "tool", ...edit }],
-				}),
-			}),
 		];
 
-		const [row, snapshot] = messageRowsToHistory(rows, {
+		const [row] = messageRowsToHistory(rows, {
 			pageSize: 50,
 		}).messages;
 		const kept = {
@@ -480,10 +487,8 @@ describe("messageRowsToHistory", () => {
 			status: "completed",
 		};
 		expect(row?.parts?.[0]?.state?.["metadata"]).toEqual(kept);
-		expect(row?.parts?.[1]).not.toHaveProperty("state");
-		expect(snapshot?.parts?.[0]?.state?.["metadata"]).toEqual(kept);
-		expect(snapshot?.parts?.[0]?.state?.["title"]).toBe("a");
-		expect(JSON.stringify([row, snapshot]).length).toBeLessThan(2_000);
+		expect(row?.parts?.[1]?.state).toEqual({ status: "running" });
+		expect(JSON.stringify(row).length).toBeLessThan(2_000);
 	});
 
 	it.each([
@@ -524,12 +529,12 @@ describe("messageRowsToHistory", () => {
 			metadata: { output: 42 },
 			expected: undefined,
 		},
-	])("filters $name identically for rows and snapshots", ({
+	])("filters $name from a tool row's metadata", ({
 		status,
 		metadata,
 		expected,
 	}) => {
-		const [row, snapshot] = messageRowsToHistory(
+		const [row] = messageRowsToHistory(
 			[
 				makeMessageWithParts("row", {
 					role: "assistant",
@@ -538,35 +543,112 @@ describe("messageRowsToHistory", () => {
 							type: "tool",
 							tool_name: "Bash",
 							status,
+							...(status === "completed"
+								? { ended_at: 1_000_000_000_500 }
+								: {}),
 							metadata: JSON.stringify(metadata),
 						}),
 					],
-				}),
-				makeMessageWithParts("snapshot", {
-					role: "assistant",
-					rest_payload: JSON.stringify({
-						id: "snapshot",
-						role: "assistant",
-						parts: [
-							{
-								id: "snapshot-tool",
-								type: "tool",
-								tool: "Bash",
-								state: { status, metadata },
-							},
-						],
-					}),
 				}),
 			],
 			{ pageSize: 50 },
 		).messages;
 		expect(row?.parts?.[0]?.state?.["metadata"]).toEqual(expected);
-		expect(snapshot?.parts?.[0]?.state?.["metadata"]).toEqual(expected);
 	});
 
-	// The projector stores an announced tool as "started"; read as nothing, the
-	// browser would show a pending question as already answered.
-	it("reads a started tool as pending", () => {
+	// conduit-test-819ve.3 failure ways 15-16: the payload's status, time or metadata outcome reaches
+	// a snapshot tool part; its error text leaks onto a row that did not fail; a payload tool part
+	// with no row renders; a tool row missing from the payload is dropped.
+	it.each([
+		{
+			name: "an open launch receipt runs with no end",
+			row: { status: null },
+			payloadState: { status: "completed", time: { start: 1100, end: 1400 } },
+			error: undefined,
+		},
+		{
+			name: "an error keeps the payload's error text",
+			row: { status: "error", ended_at: 1500 },
+			payloadState: { status: "error", error: "boom" },
+			error: "boom",
+		},
+		{
+			name: "a completed row takes no error text",
+			row: { status: "completed", ended_at: 1500 },
+			payloadState: { status: "error", error: "boom" },
+			error: undefined,
+		},
+	])("renders a snapshot tool part from its row: $name", ({
+		row,
+		payloadState,
+		error,
+	}) => {
+		const tool = makePartRow("tool", "m", {
+			type: "tool",
+			tool_name: "Agent",
+			call_id: "call",
+			input: JSON.stringify({ prompt: "go" }),
+			metadata: JSON.stringify({ backgrounded: true }),
+			started_at: 1200,
+			updated_at: 1400,
+			...row,
+		});
+		const late = makePartRow("late", "m", {
+			type: "tool",
+			tool_name: "Bash",
+			started_at: 1300,
+			sort_order: 2,
+		});
+		const message = (rest_payload?: string) =>
+			makeMessageWithParts("m", {
+				role: "assistant",
+				parts: [tool, late],
+				...(rest_payload === undefined ? {} : { rest_payload }),
+			});
+		const [fromEvents, fromSnapshot] = messageRowsToHistory(
+			[
+				message(),
+				message(
+					JSON.stringify({
+						id: "m",
+						role: "assistant",
+						parts: [
+							{
+								id: "tool",
+								type: "tool",
+								tool: "Agent",
+								callID: "call",
+								time: { start: 1100, end: 1400 },
+								state: {
+									...payloadState,
+									input: { prompt: "other" },
+									title: "payload title",
+									metadata: { outcome: "stopped", status: "completed" },
+								},
+							},
+							{ id: "orphan", type: "tool", state: { status: "running" } },
+						],
+					}),
+				),
+			],
+			{ pageSize: 50 },
+		).messages;
+		const [expected, lateTool] = fromEvents?.parts ?? [];
+		expect(fromSnapshot?.parts).toEqual([
+			{
+				...expected,
+				state: {
+					...expected?.state,
+					...(error === undefined ? {} : { error }),
+				},
+			},
+			lateTool,
+		]);
+	});
+
+	// A tool runs while it has no end, whatever an older projector stored as its
+	// status; read as anything else, the browser would show a pending question as answered.
+	it("reads an open tool as running, never pending", () => {
 		const rows: MessageWithParts[] = [
 			makeMessageWithParts("m1", {
 				role: "assistant",
@@ -583,7 +665,7 @@ describe("messageRowsToHistory", () => {
 		];
 
 		const [message] = messageRowsToHistory(rows, { pageSize: 50 }).messages;
-		expect(message?.parts?.[0]?.state?.status).toBe("pending");
+		expect(message?.parts?.[0]?.state?.status).toBe("running");
 	});
 
 	it("lifts file metadata to top-level file part fields", () => {
@@ -615,7 +697,7 @@ describe("messageRowsToHistory", () => {
 		expect(file).not.toHaveProperty("state");
 	});
 
-	it("omits state for metadata-only parts with malformed metadata", () => {
+	it("reads a tool with malformed metadata by its end alone", () => {
 		const rows: MessageWithParts[] = [
 			makeMessageWithParts("m1", {
 				parts: [
@@ -632,7 +714,7 @@ describe("messageRowsToHistory", () => {
 		const [msg] = result.messages;
 		const [part] = msg?.parts ?? [];
 
-		expect(part).not.toHaveProperty("state");
+		expect(part?.state).toEqual({ status: "running" });
 	});
 
 	it("includes cost and token fields on assistant messages", () => {

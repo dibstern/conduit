@@ -125,6 +125,15 @@ export function turnTasks(turn: Turn, lists: TaskLists): TurnTasks {
 	};
 }
 
+// A launch's own outcome is its status; a receipt alone leaves it running.
+function launchOutcome(
+	tool: ToolMessage,
+): "stopped" | "failed" | "completed" | undefined {
+	if (tool.status === "stopped") return "stopped";
+	if (tool.outcome === "failed") return "failed";
+	return tool.outcome === "succeeded" ? "completed" : undefined;
+}
+
 function launchedTask(
 	tool: ToolMessage,
 	id: string,
@@ -143,10 +152,10 @@ function launchedTask(
 	const live = lists.live.find((task) => task.id === id);
 	const stale = lists.stale.find((task) => task.id === id);
 	const listed = live ?? stale;
-	const outcome = meta["outcome"];
+	const outcome = launchOutcome(tool);
 	const running = tool.status === "running" || tool.status === "pending";
 	const state: LaunchState =
-		outcome === "completed" || outcome === "failed" || outcome === "stopped"
+		outcome !== undefined
 			? { kind: "finished", outcome }
 			: !background
 				? turnLive && running
@@ -158,7 +167,7 @@ function launchedTask(
 								tool.status === "error" ||
 								tool.isError
 									? "failed"
-									: tool.outcome === "endedByRun" || running
+									: tool.endedBy !== undefined || running
 										? "stopped"
 										: "completed",
 						}

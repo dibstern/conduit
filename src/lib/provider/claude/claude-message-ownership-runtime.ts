@@ -104,8 +104,8 @@ function seedToolPart(
 	part: TranscriptPart,
 ): void {
 	cursor.toolStarts.add(part.id);
-	if (part.status === "completed" || part.status === "error")
-		cursor.toolCompletions.add(part.id);
+	// A tool's status is its outcome, which only its completion brings.
+	if (part.status != null) cursor.toolCompletions.add(part.id);
 	cursor.toolMessageIds?.set(part.id, part.messageId);
 }
 

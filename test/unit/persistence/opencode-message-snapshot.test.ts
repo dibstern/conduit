@@ -24,29 +24,35 @@ import {
 } from "../../helpers/effect-projection-harness.js";
 import { makeSSEEvent } from "../../helpers/sse-factories.js";
 
-// The wire tags a tool's state (conduit-test-y7eo.6); these short values travel whole.
-const wirePart = <
-	Part extends { readonly type: string; readonly state?: unknown },
->(
-	part: Part,
-) => {
-	const { state } = part;
-	if (part.type !== "tool" || typeof state !== "object" || state === null)
-		return part;
-	const { input, output, ...rest } = state as Record<string, unknown>;
-	return {
-		...part,
-		state: {
-			...rest,
-			...(rest["status"] === "completed" && { outcome: "succeeded" as const }),
-			...(rest["status"] === "error" && { outcome: "failed" as const }),
-			...(input !== undefined && { input: { _tag: "whole", value: input } }),
-			...(typeof output === "string" && {
-				output: { _tag: "whole", text: output },
-			}),
-		},
+// The wire tags a tool's state (conduit-test-y7eo.6); these short values travel whole. A tool
+// renders from its row: an untimed snapshot part starts and ends at its message's created time,
+// and the payload's state.time stays evidence (conduit-test-819ve.3; OpenCode times, 0j6c6).
+const wirePart =
+	(created: number) =>
+	<Part extends { readonly type: string; readonly state?: unknown }>(
+		part: Part,
+	) => {
+		const { state } = part;
+		if (part.type !== "tool" || typeof state !== "object" || state === null)
+			return part;
+		const {
+			input,
+			output,
+			time: _time,
+			...rest
+		} = state as Record<string, unknown>;
+		return {
+			...part,
+			time: { start: created, end: created },
+			state: {
+				...rest,
+				...(input !== undefined && { input: { _tag: "whole", value: input } }),
+				...(typeof output === "string" && {
+					output: { _tag: "whole", text: output },
+				}),
+			},
+		};
 	};
-};
 
 const sessionId = "snapshot-session";
 const user: Message = {
@@ -167,7 +173,7 @@ describe("OpenCode message snapshots", () => {
 					? { turnTiming: { startedAt: 10, endedAt: 60, waits: [] } }
 					: {}),
 				parts: normalized.parts.map((part) => ({
-					...wirePart(part),
+					...wirePart(message.time?.created ?? 0)(part),
 					type: part.type as HistoryMessagePart["type"],
 				})),
 			};
@@ -471,7 +477,9 @@ describe("OpenCode message snapshots", () => {
 			...snapshotPayload(corrected).message,
 			ordinal: 2,
 			...(turnId == null ? {} : { turnId }),
-			parts: snapshotPayload(corrected).message.parts.map(wirePart),
+			parts: snapshotPayload(corrected).message.parts.map(
+				wirePart(corrected.time?.created ?? 0),
+			),
 		});
 		const replay = makeHarness();
 		await replay.reproject(await live.storedEvents(sessionId));

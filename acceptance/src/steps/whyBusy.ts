@@ -61,8 +61,7 @@ export const whyBusyHandlers: StepHandler[] = [
 									tool: "Bash",
 									callID: "call-busy-ended",
 									state: {
-										status: "completed",
-										outcome: "endedByRun",
+										endedBy: "run",
 										input: {
 											tool: "Bash",
 											command: "Watch the build",

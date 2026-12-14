@@ -154,17 +154,19 @@ const seedPart = (
 		input?: string | null;
 		result?: string;
 		toolName?: string | null;
-		status?: string;
+		/** Still running: no outcome and no end. */
+		open?: boolean;
 		type?: "tool" | "text";
 		sortOrder?: number;
 		at: number;
 	},
 ) => sql`INSERT INTO message_parts
 	(id, message_id, type, tool_name, input, result, status, sort_order,
-		created_at, updated_at)
+		created_at, updated_at, ended_at)
 	VALUES (${part.id}, ${part.messageId}, ${part.type ?? "tool"},
 		${part.toolName ?? null}, ${part.input ?? null}, ${part.result ?? null},
-		${part.status ?? "completed"}, ${part.sortOrder ?? 0}, ${part.at}, ${part.at})`;
+		${part.open ? null : "completed"}, ${part.sortOrder ?? 0}, ${part.at}, ${part.at},
+		${part.open ? null : part.at})`;
 
 describe("WsRpcServerLayer GetSessionSkills with SQLite", () => {
 	afterEach(() => vi.restoreAllMocks());
@@ -241,7 +243,7 @@ describe("WsRpcServerLayer GetSessionSkills with SQLite", () => {
 						{ id: "before-user", messageId: "a-agent", at: 11 },
 						{ id: "second-repeat", messageId: "c-agent", at: 22, sortOrder: 1 },
 						{ id: "first-repeat", messageId: "c-agent", at: 21 },
-						{ id: "pending", messageId: "e-agent", at: 31, status: "pending" },
+						{ id: "pending", messageId: "e-agent", at: 31, open: true },
 						{ id: "user-tool", messageId: "f-user", at: 41 },
 					])
 						yield* seedPart(sql, {
@@ -303,7 +305,7 @@ describe("WsRpcServerLayer GetSessionSkills with SQLite", () => {
 						messageId: "agent",
 						toolName: "Skill",
 						input: '{"name":"running-skill"}',
-						status: "running",
+						open: true,
 						at: 20,
 						sortOrder: 6,
 					});
@@ -389,8 +391,8 @@ describe("WsRpcServerLayer GetSessionSkills with SQLite", () => {
 					});
 					yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
 					SELECT 'fork-' || id, 'fork', role, text, created_at, updated_at FROM messages WHERE session_id = 'session'`;
-					yield* sql`INSERT INTO message_parts (id, message_id, type, tool_name, input, status, sort_order, created_at, updated_at)
-					SELECT 'fork-' || id, 'fork-' || message_id, type, tool_name, input, status, sort_order, created_at, updated_at FROM message_parts WHERE message_id = 'agent'`;
+					yield* sql`INSERT INTO message_parts (id, message_id, type, tool_name, input, status, sort_order, created_at, updated_at, ended_at)
+					SELECT 'fork-' || id, 'fork-' || message_id, type, tool_name, input, status, sort_order, created_at, updated_at, ended_at FROM message_parts WHERE message_id = 'agent'`;
 					yield* seedMessage(sql, {
 						id: "later",
 						role: "user",

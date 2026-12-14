@@ -1586,7 +1586,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		SELECT id, message_id, type, text, tool_name, call_id, input, metadata,
 			duration, status, sort_order, created_at, updated_at, version,
 			surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model,
-			surfacing_mark, ended_by,
+			surfacing_mark, started_at, ended_at, ended_by,
 			CASE WHEN result_event_seq IS NOT NULL THEN result
 				WHEN length(output) > ${PREVIEW_CODE_POINTS}
 				THEN json_quote(substr(output, 1, ${PREVIEW_CODE_POINTS}))
@@ -1623,7 +1623,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			}>`
 				SELECT COALESCE(mp.call_id, mp.id) AS tool_id, mp.input, mp.status, mp.metadata,
 					${toolOutput} AS output, mp.version,
-					mp.status IN ('completed', 'error') AS settled
+					mp.ended_at IS NOT NULL AS settled
 				FROM message_parts mp
 				JOIN messages ON messages.id = mp.message_id
 				WHERE (mp.call_id IN ${sql.in(toolIds)}
@@ -2056,7 +2056,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			if (messages.length === 0) return [];
 			const parts = yield* sql<SessionSkillMessage["parts"][number]>`
 				SELECT mp.id, mp.message_id, mp.type, mp.tool_name, mp.input,
-					mp.status, mp.created_at, substr(mp.result, 1, 2000) AS result
+					mp.ended_at, mp.created_at, substr(mp.result, 1, 2000) AS result
 				FROM message_parts mp JOIN messages m ON mp.message_id = m.id
 				WHERE m.session_id = ${sessionId}
 					AND mp.type = 'tool' AND (

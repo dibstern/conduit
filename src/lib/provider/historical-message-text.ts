@@ -2,7 +2,10 @@ import type {
 	MessagePartRow,
 	MessageWithParts,
 } from "../persistence/read-model-types.js";
-import { toolOutputText } from "../persistence/session-history-adapter.js";
+import {
+	toolEnd,
+	toolOutputText,
+} from "../persistence/session-history-adapter.js";
 
 function objectJson(value: string | null): Record<string, unknown> {
 	if (value === null) return {};
@@ -24,7 +27,7 @@ function historicalPart(
 	attachments?: ReadonlyMap<string, Uint8Array>,
 ): string {
 	if (part.type === "tool" && summarizeTools)
-		return `Tool: ${part.tool_name ?? "unknown"} (${part.status ?? "unknown"})`.replace(
+		return `Tool: ${part.tool_name ?? "unknown"} (${toolEnd(part).status ?? "ended"})`.replace(
 			/\s+/g,
 			" ",
 		);

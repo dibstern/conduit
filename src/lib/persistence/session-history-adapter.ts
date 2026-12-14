@@ -17,11 +17,7 @@ import {
 } from "../contracts/tool-wire.js";
 import type { SessionDetailItemSchema } from "../contracts/ws-rpc.js";
 import { isSameModelIdentity } from "../provider/claude/claude-api-model-id.js";
-import type {
-	HistoryMessage,
-	HistoryMessagePart,
-	ToolStatus,
-} from "../shared-types.js";
+import type { HistoryMessage, HistoryMessagePart } from "../shared-types.js";
 import type { MessagePartRow, MessageWithParts } from "./read-model-types.js";
 import { projectTool, toolFileChanges } from "./tool-wire-projection.js";
 
@@ -42,99 +38,52 @@ function snapshotRowToHistory(
 	)
 		return undefined;
 	const projectedParts = new Map(row.parts.map((part) => [part.id, part]));
-	const parts: HistoryMessagePart[] = parsed.parts.map((part: unknown) => {
-		if (
-			typeof part !== "object" ||
-			part === null ||
-			!("id" in part) ||
-			typeof part.id !== "string" ||
-			!("type" in part) ||
-			typeof part.type !== "string"
-		) {
-			throw new TypeError(`Invalid snapshot part for ${row.id}`);
-		}
-		const state =
-			"state" in part && typeof part.state === "object" && part.state !== null
-				? part.state
-				: undefined;
-		const metadata =
-			state && "metadata" in state && typeof state.metadata === "object"
-				? browserMetadata(
-						state.metadata ?? undefined,
-						!("output" in state && state.output != null) &&
-							!(
-								"status" in state &&
-								(state.status === "completed" || state.status === "error")
-							),
-						row.providerDriver,
-					)
-				: undefined;
-		const projected = projectedParts.get(part.id);
-		// The RPC wire rejects an own undefined property, so drop the provider's
-		// metadata and add back only the filtered metadata when there is one.
-		const {
-			metadata: _providerMetadata,
-			fileChanges: _fileChanges,
-			fileChangesBytes: _fileChangesBytes,
-			...providerState
-		} = {
-			...state,
-			metadata,
-			fileChanges:
-				state && "fileChanges" in state ? state.fileChanges : undefined,
-			fileChangesBytes:
-				state && "fileChangesBytes" in state
-					? state.fileChangesBytes
-					: undefined,
-		};
-		return {
-			...part,
-			id: part.id,
-			type: part.type as HistoryMessagePart["type"],
-			...(projected && partSurfacing(projected)),
-			...(state === undefined
-				? {}
-				: {
-						state: {
-							...providerState,
-							...toolPresentation(
-								state && "metadata" in state ? state.metadata : undefined,
-							),
-							...(projected?.ended_by === "run"
-								? { outcome: "endedByRun" as const }
-								: "status" in state && state.status === "error"
-									? { outcome: "failed" as const }
-									: "status" in state && state.status === "completed"
-										? { outcome: "succeeded" as const }
-										: {}),
-							...(metadata === undefined ? {} : { metadata }),
-							...projectTool({
-								fileChanges: toolFileChanges(
-									"status" in state ? state.status : undefined,
-									"input" in state ? state.input : undefined,
-									"fileChanges" in state ? state.fileChanges : undefined,
-								),
-								name:
-									"tool" in part && typeof part.tool === "string"
-										? part.tool
-										: undefined,
-								input:
-									"input" in state && state.input !== undefined
-										? JSON.stringify(state.input)
-										: undefined,
-								output:
-									"output" in state && typeof state.output === "string"
-										? state.output
-										: undefined,
-							}),
-						},
-					}),
-		};
-	});
-	// The snapshot owns provider parts; canonical outcomes live alongside it.
+	const payloadIds = new Set<string>();
+	// The row is the tool; the payload part is evidence. A tool part renders from
+	// its row alone, plus the payload's error text, and has no part without a row.
+	const parts: HistoryMessagePart[] = parsed.parts.flatMap(
+		(part: unknown): HistoryMessagePart[] => {
+			if (
+				typeof part !== "object" ||
+				part === null ||
+				!("id" in part) ||
+				typeof part.id !== "string" ||
+				!("type" in part) ||
+				typeof part.type !== "string"
+			) {
+				throw new TypeError(`Invalid snapshot part for ${row.id}`);
+			}
+			payloadIds.add(part.id);
+			const projected = projectedParts.get(part.id);
+			if (part.type !== "tool")
+				return [
+					{
+						...part,
+						id: part.id,
+						type: part.type as HistoryMessagePart["type"],
+						...(projected && partSurfacing(projected)),
+					},
+				];
+			if (projected?.type !== "tool") return [];
+			const error =
+				"state" in part &&
+				typeof part.state === "object" &&
+				part.state !== null &&
+				"error" in part.state &&
+				typeof part.state.error === "string"
+					? part.state.error
+					: undefined;
+			return [partRowToHistoryPart(projected, row.providerDriver, error)];
+		},
+	);
+	// Tool rows a later event wrote, and canonical outcomes, live alongside the snapshot.
 	parts.push(
 		...row.parts
-			.filter((part) => part.type === "compaction" && part.rest_payload == null)
+			.filter(
+				(part) =>
+					(part.type === "tool" && !payloadIds.has(part.id)) ||
+					(part.type === "compaction" && part.rest_payload == null),
+			)
 			.map((part) => partRowToHistoryPart(part, row.providerDriver)),
 	);
 	return {
@@ -162,15 +111,38 @@ export interface HistoryResult {
 	total?: number;
 }
 
-/** Stored tool statuses as the browser knows them. The projector stores a tool
- *  that has only been announced as "started": not yet running, so pending. */
-const TOOL_STATUSES = new Map<string, ToolStatus>([
-	["started", "pending"],
-	["pending", "pending"],
-	["running", "running"],
-	["completed", "completed"],
-	["error", "error"],
-]);
+type ToolEnd = Pick<
+	NonNullable<HistoryMessagePart["state"]>,
+	"status" | "endedBy"
+>;
+
+const isWireToolStatus = (
+	status: unknown,
+): status is "running" | "completed" | "error" | "stopped" =>
+	status === "running" ||
+	status === "completed" ||
+	status === "error" ||
+	status === "stopped";
+
+/**
+ * How a stored tool row's end reaches the browser. A tool runs exactly while it
+ * has no end time and is never pending. Once ended, its status is its own
+ * outcome, if it had one, and `endedBy` names what else ended it.
+ */
+export function toolEnd(
+	row: Pick<MessagePartRow, "status" | "ended_at" | "ended_by">,
+): ToolEnd {
+	if (row.ended_at == null) return { status: "running" };
+	const { status, ended_by: endedBy } = row;
+	return {
+		...(status === "completed" || status === "error" || status === "stopped"
+			? { status }
+			: {}),
+		...(endedBy === "run" || endedBy === "delisted" || endedBy === "lost"
+			? { endedBy }
+			: {}),
+	};
+}
 
 /** The tool metadata the browser reads: live output, a subagent's session,
  *  a settled status, and a launching row's task, outcome, step, times and usage.
@@ -185,7 +157,6 @@ const BROWSER_METADATA_KEYS = new Set([
 	// The SDK task_type (e.g. local_bash), under its historical key.
 	"subagentType",
 	"backgrounded",
-	"outcome",
 	"currentStep",
 	"activeToolName",
 	"lastToolName",
@@ -337,9 +308,11 @@ function partSurfacing(
 	};
 }
 
+/** A part from its row; a failed snapshot tool adds the error text only its payload holds. */
 function partRowToHistoryPart(
 	row: MessagePartRow,
 	providerDriver?: "codex",
+	error?: string,
 ): HistoryMessagePart {
 	if (row.type === "text" && row.metadata != null) {
 		const metadata = parseObjectJson(row.metadata);
@@ -422,13 +395,18 @@ function partRowToHistoryPart(
 
 	let state: NonNullable<HistoryMessagePart["state"]> | undefined;
 	if (
+		row.type === "tool" ||
 		row.status != null ||
 		row.input != null ||
 		row.result != null ||
 		row.metadata != null
 	) {
-		const status =
-			row.status == null ? undefined : TOOL_STATUSES.get(row.status);
+		const end =
+			row.type === "tool"
+				? toolEnd(row)
+				: isWireToolStatus(row.status)
+					? { status: row.status }
+					: {};
 		const storedMetadata =
 			row.metadata == null ? undefined : parseObjectJson(row.metadata);
 		const stateObj: NonNullable<HistoryMessagePart["state"]> = {
@@ -438,27 +416,21 @@ function partRowToHistoryPart(
 				output: row.result == null ? undefined : toolOutputText(row.result),
 				outputBytes: row.result_bytes,
 				fileChanges: toolFileChanges(
-					status,
+					end.status,
 					row.input == null ? undefined : parseObjectJson(row.input),
 					storedMetadata?.["fileChanges"],
 				),
 			}),
 		};
-		if (status) stateObj["status"] = status;
-		if (row.ended_by === "run") stateObj.outcome = "endedByRun";
-		else if (status === "error") stateObj.outcome = "failed";
-		else if (status === "completed") stateObj.outcome = "succeeded";
-		Object.assign(stateObj, toolPresentation(storedMetadata));
+		Object.assign(stateObj, end, toolPresentation(storedMetadata));
 		const metadata = browserMetadata(
-			row.metadata == null ? undefined : parseObjectJson(row.metadata),
-			row.result == null &&
-				row.status !== "completed" &&
-				row.status !== "error",
+			storedMetadata,
+			row.result == null && row.ended_at == null,
 			providerDriver,
 		);
 		if (metadata) stateObj["metadata"] = metadata;
-		if (stateObj.outcome === "failed") {
-			stateObj["error"] = stateObj.output?.text ?? "Tool failed";
+		if (end.status === "error") {
+			stateObj["error"] = error ?? stateObj.output?.text ?? "Tool failed";
 		}
 		if (Object.keys(stateObj).length > 0) {
 			state = stateObj;
@@ -471,7 +443,14 @@ function partRowToHistoryPart(
 		...partSurfacing(row),
 		// Per-part stamps, not the message's: a whole turn's tools share one
 		// message row, so the message stamp would make every step 0ms long.
-		time: { start: row.created_at, end: row.updated_at },
+		// A tool's card spans its start and end, and has no end while it runs.
+		time:
+			row.type === "tool"
+				? {
+						start: row.started_at ?? row.created_at,
+						...(row.ended_at == null ? {} : { end: row.ended_at }),
+					}
+				: { start: row.created_at, end: row.updated_at },
 		...(row.text ? { text: row.text } : {}),
 		...(row.tool_name != null ? { tool: row.tool_name } : {}),
 		...(row.call_id != null ? { callID: row.call_id } : {}),

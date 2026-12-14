@@ -52,7 +52,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "run_id": null,
       "sort_order": 0,
       "started_at": 1789525745828,
-      "status": "started",
+      "status": null,
       "surfacing_model": null,
       "surfacing_ordinal": null,
       "surfacing_probabilities": null,

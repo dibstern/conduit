@@ -49,6 +49,8 @@ const step = (
 	fields: Partial<ToolMessage> = {},
 ): ToolMessage => {
 	const n = ++seq;
+	// A task's outcome reaches the browser as the step's status, as history sends it.
+	const { outcome, ...rest } = metadata;
 	return {
 		type: "tool",
 		uuid: `msg${n}/part${n}`,
@@ -56,8 +58,14 @@ const step = (
 		name,
 		input,
 		status: "completed",
-		metadata,
+		metadata: rest,
 		...fields,
+		...(outcome === "completed" && {
+			status: "completed",
+			outcome: "succeeded",
+		}),
+		...(outcome === "failed" && { status: "error", outcome: "failed" }),
+		...(outcome === "stopped" && { status: "stopped" }),
 	};
 };
 const read = (path: string) => step("Read", { tool: "Read", filePath: path });
@@ -218,7 +226,8 @@ describe("a foreground subagent", () => {
 			[liveTurn([fg({ status: "error" })]), "failed"],
 			[turnOf([fg({ isError: true })]), "failed"],
 			[turnOf([fg({ outcome: "failed" })]), "failed"],
-			[turnOf([fg({ outcome: "endedByRun" })]), "stopped"],
+			[turnOf([fg({ endedBy: "run" })]), "stopped"],
+			[turnOf([fg({ status: "stopped" })]), "stopped"],
 			// Never stuck running: the turn ended under a step still marked running.
 			[turnOf([fg({ status: "running" })]), "stopped"],
 		] as const;
