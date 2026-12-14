@@ -957,6 +957,10 @@ export const makeMessageProjector = defineProjector(() => ({
 
 			if (isEventType(event, "message.snapshot")) {
 				const { message, digest } = event.data;
+				// Only settled REST history wins over later live events for its message.
+				// A provider's mid-turn correction (Codex, Cursor) keeps streaming.
+				const restDigest =
+					event.metadata.rawSource === "opencode.rest" ? digest : null;
 				const created = message.time?.created ?? event.createdAt;
 				const completed = message.time?.completed ?? created;
 				const text = message.parts
@@ -994,7 +998,7 @@ export const makeMessageProjector = defineProjector(() => ({
 					 ${message.tokens?.cache?.write ?? null}, ${message.tokens?.contextWindow ?? null},
 					 ${message.role === "assistant" && message.summary === true && message.time?.completed != null && message.error == null ? 0 : null},
 					 0, ${existing.length === 0 ? 1 : (existing[0]?.is_backfilled ?? 0)},
-					 ${created}, ${completed}, ${digest}, ${event.eventId}, ${encodeJson(synthetic ? { ...message, isSynthetic: true } : message)},
+					 ${created}, ${completed}, ${restDigest}, ${event.eventId}, ${encodeJson(synthetic ? { ...message, isSynthetic: true } : message)},
 					 ${message.finish ?? null},
 					 ${message.error === undefined ? null : encodeJson(message.error)},
 					 ${event.metadata.inherited ? 1 : 0} OR EXISTS (

@@ -1,6 +1,7 @@
 // Failure modes: dropped or duplicated text, hidden reasoning, missing context
 // usage, malformed notifications aborting a turn, a second thread per turn,
-// and deleted accounts reappearing after a daemon restart.
+// deleted accounts reappearing after a daemon restart, and a corrected reply
+// swallowing the turn's later tools.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
@@ -584,6 +585,76 @@ describe("Codex turns through the real daemon and detached runner", () => {
 		},
 		TIMEOUT * 2,
 	);
+
+	it("a command that runs after Codex corrects its reply reaches its row", async () => {
+		const { fixture, browser, id } = await startTurn(
+			"command-after-correction",
+			"turn-command",
+		);
+		// Reply first, then the command. The reply's final text does not extend
+		// what streamed, so Codex's translator snapshots the message mid-turn.
+		const CORRECTED = "Hello from the corrected model.";
+		const source = fixtureRows("turn-command");
+		const reply = ({ message }: TraceRow) => {
+			const params = message?.params;
+			const item = params?.["item"] as { id?: string } | undefined;
+			const itemId = item?.id ?? params?.["itemId"];
+			return itemId === "rs_mock" || itemId === "msg_mock";
+		};
+		const rest = source.filter((row) => !reply(row));
+		const command = rest.findIndex(
+			({ message }) => message?.method === "item/started",
+		);
+		writeTrace(
+			[
+				...rest.slice(0, command),
+				...source.filter(reply),
+				...rest.slice(command),
+			].map((row) => {
+				const item = row.message?.params?.["item"] as
+					| { type?: string; text?: string }
+					| undefined;
+				return row.message?.method === "item/completed" &&
+					item?.type === "agentMessage"
+					? {
+							...row,
+							message: {
+								...row.message,
+								params: {
+									...row.message.params,
+									item: { ...item, text: CORRECTED },
+								},
+							},
+						}
+					: row;
+			}),
+		);
+		await browser.send(id, "Run the command", TIMEOUT);
+		await expectTurns(fixture, id);
+		const types = snapshot(fixture, id).events.map(({ type }) => type);
+		expect(types.indexOf("message.snapshot")).toBeGreaterThan(-1);
+		expect(types.indexOf("tool.started")).toBeGreaterThan(
+			types.indexOf("message.snapshot"),
+		);
+		const parts = (await browser.history(id))
+			.filter(({ role }) => role === "assistant")
+			.flatMap(({ parts }) => parts ?? []);
+		expect(
+			parts.filter(({ type }) => type === "text").map(({ text }) => text),
+		).toEqual([CORRECTED]);
+		expect(parts).toContainEqual(
+			expect.objectContaining({
+				type: "tool",
+				tool: "Bash",
+				state: expect.objectContaining({
+					status: "error",
+					output: expect.objectContaining({
+						text: "first line\nsecond line\nthird line\n",
+					}),
+				}),
+			}),
+		);
+	});
 
 	it(
 		"streams command output over WS and on history reload before completion",
