@@ -108,6 +108,35 @@ export const composerImageDropAndViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert the sent message carries the dropped PNG",
+		match: /^the sent message shows the dropped PNG thumbnail$/,
+		run: async ({ world }) => {
+			const image = world.page
+				.getByTestId("user-message-attachments")
+				.getByRole("button", { name: `View image ${imageName}`, exact: true })
+				.locator("img");
+			await expect(image).toBeVisible();
+			await expect(image).toHaveAttribute(
+				"src",
+				new RegExp(`/attachments/${imageHash}$`),
+			);
+			await expect
+				.poll(() =>
+					image.evaluate(
+						(img: HTMLImageElement) => img.complete && img.naturalWidth === 480,
+					),
+				)
+				.toBe(true);
+		},
+	},
+	{
+		name: "assert the composer no longer holds the sent PNG",
+		match: /^the composer shows no attachments$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("draft-attachment")).toHaveCount(0);
+		},
+	},
+	{
 		name: "assert original PNG attachment RPC and no text attachment",
 		match:
 			/^the relay receives only the dropped PNG with its original bytes and name$/,

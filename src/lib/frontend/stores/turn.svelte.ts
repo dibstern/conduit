@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { parseAttachmentDataUrl } from "../../attachment-data-url.js";
 import { accountLimit } from "../../contracts/account-limit.js";
 import { WorkspaceMoveError } from "../../contracts/session-workspace.js";
 import type {
@@ -17,7 +16,7 @@ import {
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
 import { failureLine, toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
-import type { SessionInfo } from "../types.js";
+import type { SessionInfo, UserMessage } from "../types.js";
 import {
 	failedLaunches,
 	getOrCreateSessionSlot,
@@ -57,7 +56,8 @@ export type SendOutcome =
 
 type SendInput = {
 	readonly text: string;
-	readonly images?: readonly string[];
+	/** What the sent message shows until the server places it: the sent draft attachments. */
+	readonly attachments?: UserMessage["attachments"];
 	readonly draftKey?: InputDraftKey;
 	readonly draftText?: string;
 	readonly attachmentIds?: readonly string[];
@@ -239,30 +239,18 @@ export async function stop(sessionId: string): Promise<void> {
 	}
 }
 
-/** An image data URL as the user message's attachment. */
-function imageAttachment(image: string) {
-	const { mime, name, size } = parseAttachmentDataUrl(image);
-	return {
-		id: crypto.randomUUID(),
-		name: name ?? "Attachment",
-		mime,
-		source: { url: image },
-		size,
-	};
-}
-
 /** The user message a pane shows from the click until the server places it. */
 function userMessage(
 	uuid: string,
 	text: string,
-	images: readonly string[] | undefined,
+	attachments: UserMessage["attachments"],
 ) {
 	return {
 		type: "user",
 		uuid,
 		text,
 		createdAt: Date.now(),
-		...(images?.length ? { attachments: images.map(imageAttachment) } : {}),
+		...(attachments?.length ? { attachments } : {}),
 	} as const;
 }
 
@@ -290,7 +278,6 @@ function submitInput(
 				text: input.text,
 				inputId,
 				delivery: input.delivery,
-				...(input.images ? { images: input.images } : {}),
 				...("draft" in input
 					? { draftKey: { session: sessionId } }
 					: input.draftKey
@@ -343,7 +330,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		"draft" in input && input.draft.newWorktree === true
 			? { accountId: input.draft.instanceId }
 			: undefined;
-	const message = userMessage(inputId, input.text, input.images);
+	const message = userMessage(inputId, input.text, input.attachments);
 	try {
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {
@@ -351,7 +338,6 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				title: input.sideThread.title,
 				inputId,
 				text: input.text,
-				...(input.images?.length ? { images: input.images } : {}),
 				...(input.draftKey ? { draftKey: input.draftKey } : {}),
 				...composerFields(input),
 			});

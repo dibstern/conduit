@@ -67,6 +67,11 @@
 		tokenizeSkills(extractDisplayText(message.text), commandNames),
 	);
 	const failedImages = new SvelteSet<string>();
+	// A compact strip: past four images, the first three and a "+N" that shows the rest.
+	let showAllImages = $state(false);
+	const images = $derived(message.attachments?.filter(({ mime }) => mime.startsWith("image/")) ?? []);
+	const shownImages = $derived(showAllImages || images.length <= 4 ? images : images.slice(0, 3));
+	const files = $derived(message.attachments?.filter(({ mime }) => !mime.startsWith("image/")) ?? []);
 
 	const editing = $derived(
 		sessionId !== undefined && messageMove.current?.kind === "edit" &&
@@ -115,19 +120,21 @@
 		{/if}
 		{#if message.attachments?.length}
 			<div data-testid="user-message-attachments" class="mt-[8px] flex min-w-0 flex-wrap items-start gap-[8px] max-md:col-span-2">
-				{#each message.attachments as attachment (attachment.id)}
+				{#each shownImages as attachment (attachment.id)}
 					{@const url = attachment.source.attachmentHash !== undefined ? `/p/${encodeURIComponent(selection.scope?.project ?? "")}/attachments/${attachment.source.attachmentHash}` : attachment.source.url}
-					{#if attachment.mime.startsWith("image/")}
-						{#if failedImages.has(url)}
-							<span role="img" aria-label={attachment.name} class="flex size-[96px] items-center justify-center rounded-[10px] bg-bg-raised p-2 text-center text-xs text-text-muted">image unavailable</span>
-						{:else}
-							<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View image ${attachment.name}`} class="rounded-[10px] cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: url }, event.currentTarget)}>
-								<img src={url} alt={attachment.name} class="size-[96px] rounded-[10px] bg-bg-raised object-contain" onerror={() => failedImages.add(url)} />
-							</Button>
-						{/if}
+					{#if failedImages.has(url)}
+						<FileAttachmentChip testid="user-message-image-unavailable" name={attachment.name} detail="image unavailable" />
 					{:else}
-						<FileAttachmentChip testid="user-message-file" name={attachment.name} detail={attachment.size === undefined ? attachment.mime : `${attachment.mime} · ${formatFileSize(attachment.size)}`} />
+						<Button variant="ghost" hoverFill="none" size="content" ariaLabel={`View image ${attachment.name}`} class="rounded-[10px] cursor-zoom-in" onclick={(event) => openMediaViewer({ kind: "image", src: url }, event.currentTarget)}>
+							<img src={url} alt={attachment.name} class="size-[48px] rounded-[10px] bg-bg-raised object-cover" onerror={() => failedImages.add(url)} />
+						</Button>
 					{/if}
+				{/each}
+				{#if shownImages.length < images.length}
+					<Button variant="ghost" size="content" ariaLabel={`Show ${images.length - shownImages.length} more images`} class="size-[48px] rounded-[10px] bg-bg-raised text-[13px] font-semibold text-text-muted" onclick={() => { showAllImages = true; }}>+{images.length - shownImages.length}</Button>
+				{/if}
+				{#each files as attachment (attachment.id)}
+					<FileAttachmentChip testid="user-message-file" name={attachment.name} detail={attachment.size === undefined ? attachment.mime : `${attachment.mime} · ${formatFileSize(attachment.size)}`} />
 				{/each}
 			</div>
 		{/if}

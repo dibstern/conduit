@@ -22,6 +22,27 @@ Examples:
   | desktop  |
   | phone    |
 
+Scenario Outline: An attached image moves into the sent message at the click
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And the next draft resolves to worktree from the project file
+  And session creation takes 15000 ms
+  And the launch is checking out files at 3 percent
+  When I open a new draft in the default project
+  And I drop a PNG onto the page outside the composer
+  Then the draft attachment is saved
+  When I type Turn activity icons are not aligned into the composer
+  And I send the composer message
+  Then the launch rail says "Checking out files · 3%"
+  And the sent message shows the dropped PNG thumbnail
+  And the composer shows no attachments
+  And the messages region visually matches launch-rail-sent-image-<viewport> at 98 percent
+
+Examples:
+  | viewport |
+  | desktop  |
+  | phone    |
+
 Scenario: The rail's line stays still under reduced motion
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop

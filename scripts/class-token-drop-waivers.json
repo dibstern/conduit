@@ -4,6 +4,15 @@
 		"renamedTo": "tool-ended",
 		"reason": "conduit-test-819ve.3: the label now marks every ending that is not a failure (ended by the run, stopped, no longer listed, lost), so its hook no longer names the run."
 	},
+	"src/lib/frontend/components/chat/UserMessage.svelte :: size-[96px]": {
+		"renamedTo": "size-[48px]",
+		"reason": "Sent images are a compact strip of 48px thumbs that match the file chips and the composer's thumbs; the full image opens in the media viewer."
+	},
+	"src/lib/frontend/components/chat/UserMessage.svelte :: object-contain": {
+		"renamedTo": "object-cover",
+		"reason": "A 48px thumb crops to fill its square; the media viewer shows the whole image."
+	},
+	"src/lib/frontend/components/chat/UserMessage.svelte :: justify-center,p-2,text-center": "A sent image that fails to load now shows as a FileAttachmentChip reading 'image unavailable'; the old 96px centred tile is gone.",
 	"src/lib/frontend/components/ui/ActivityTimeline.svelte :: size-[8px]": {
 		"renamedTo": "size-[12px]",
 		"reason": "conduit-test-lchsn restores a legible question button while leaving its own band exposed. Transparent 24px targets resolve overlapping taps to the nearest marker."

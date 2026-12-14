@@ -2,6 +2,8 @@
 <!-- Command menu triggered by "/" prefix. -->
 
 <script lang="ts">
+	import { Option, Schema } from "effect";
+	import { AttachmentRefSchema } from "../../../contracts/attachment-ref.js";
 	import ComposerFrame from "../ui/ComposerFrame.svelte";
 	import ComposerStrip from "../ui/ComposerStrip.svelte";
 	import ComposerSendGroup from "../ui/ComposerSendGroup.svelte";
@@ -160,6 +162,11 @@
 	let fieldScroller: HTMLDivElement | undefined = $state();
 	let composerFocused = $state(false);
 	const draftAttachments = $derived(composerDraft.attachments);
+	const decodeAttachmentRef = Schema.decodeUnknownOption(AttachmentRefSchema);
+	// A send shows its attachments in the sent message from the click, so the composer
+	// hides them meanwhile; a failed send shows them here again.
+	let sendingAttachmentIds = $state<readonly string[]>([]);
+	const shownDraftAttachments = $derived(draftAttachments.filter(({ id }) => !sendingAttachmentIds.includes(id)));
 	let readingAttachments = $state(0);
 	let attachmentError = $state("");
 	$effect(() => {
@@ -970,6 +977,7 @@
 			const unsentDraft = composerDraft.sendStarted(clearOnSend);
 			if (clearOnSend) {
 				cursorPos = 0;
+				sendingAttachmentIds = attachmentIds;
 			}
 			// A new worktree streams this attempt's Git steps until CreateSession answers.
 			const launchId = draft?.newWorktree && draft.draftId ? crypto.randomUUID() : undefined;
@@ -989,6 +997,8 @@
 				...(sourceKey ? { draftKey: sourceKey } : {}),
 				...(textOverride === undefined ? { draftText } : {}),
 				attachmentIds,
+				attachments: draftAttachments.flatMap(({ id, name, mime, size, hash }) =>
+					attachmentIds.includes(id) ? Option.toArray(decodeAttachmentRef({ attachmentHash: hash, mime, name })).map((source) => ({ id, name, mime, size, source })) : []),
 				...destination,
 			}).finally(() => releaseLaunchProgress?.());
 			const sentToSessionId = sentFromSessionId ?? createdSessionId;
@@ -1010,6 +1020,7 @@
 			return true;
 		} finally {
 			if (!sentFromSessionId) creatingDrafts.delete(draftId);
+			sendingAttachmentIds = [];
 		}
 	}
 
@@ -1448,8 +1459,8 @@
 			</ComposerStrip>
 		{/if}
 		<ComposerFrame id="input-row" compact={sessionViewState.compact} words={composerControls === "words"} goal={goal.border}>
-			{#if draftAttachments.length > 0}
-				<PastePreview images={draftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
+			{#if shownDraftAttachments.length > 0}
+				<PastePreview images={shownDraftAttachments} projectSlug={composerProjectSlug} onRemove={removeDraftAttachment} onRetry={(id) => composerDraft.retryAttachment(id)} />
 			{/if}
 			<TwoRowComposerLayout id="input-bottom" data-testid="composer-layout" data-collapsed={collapsedRow ? "" : undefined} onfocusin={(e) => {
 				// A closing sheet hands focus back to its opener, which the fold has hidden, so Expand takes it.
