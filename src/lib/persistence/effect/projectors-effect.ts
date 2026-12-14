@@ -1429,7 +1429,8 @@ export const makeMessageProjector = defineProjector(() => ({
 				);
 				// A completion without a result (the turn-end settle) only closes open tools, and
 				// keeps output that already arrived, e.g. a launch receipt's or a forked
-				// subagent's transcript.
+				// subagent's transcript. A delisted row still takes its task's real outcome, which
+				// can be resultless (a silent Codex command, conduit-test-819ve.4).
 				const empty =
 					event.data.result == null || event.data.result === "" ? 1 : 0;
 				const written = yield* sql`
@@ -1442,7 +1443,8 @@ export const makeMessageProjector = defineProjector(() => ({
 							ELSE ${rows[0]?.result_bytes ?? null} END,
 						duration = ${event.data.duration}, metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
-					WHERE id = ${event.data.partId} AND (${empty} = 0 OR ended_at IS NULL)
+					WHERE id = ${event.data.partId}
+						AND (${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))
 					RETURNING id`;
 				if (written.length > 0 && status !== undefined)
 					yield* endToolCalls(

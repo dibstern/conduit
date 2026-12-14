@@ -20,6 +20,13 @@ export type ToolCallEnd =
 			readonly status: "completed" | "error" | "stopped";
 			readonly at: number;
 	  }
+	/** `tasks`, provider task ids, left `session`'s task list between two Known snapshots of one label. */
+	| {
+			readonly _tag: "Delisted";
+			readonly session: string;
+			readonly tasks: readonly string[];
+			readonly at: number;
+	  }
 	/** The ledger ended `run`; `liveTasks` is its task list after the end. */
 	| {
 			readonly _tag: "RunEnded";
@@ -34,11 +41,47 @@ const touched = (rows: readonly { readonly message_id: string }[]) => [
 	...new Set(rows.map(({ message_id }) => message_id)),
 ];
 
+/**
+ * Each delisted task's open row and the open rows under it. A nested subagent's task row lives in
+ * a session the listing session contains, so the match covers that family.
+ */
+const delist = (
+	{ session, tasks, at }: Extract<ToolCallEnd, { _tag: "Delisted" }>,
+	ctx: ProjectionContext,
+): Touched =>
+	Effect.gen(function* () {
+		if (tasks.length === 0) return [];
+		const sql = yield* SqlClient.SqlClient;
+		return touched(
+			yield* sql<{ message_id: string }>`
+				UPDATE message_parts SET ended_at = ${at}, ended_by = 'delisted',
+					updated_at = ${at}, version = ${ctx.version}
+				WHERE id IN (
+					WITH RECURSIVE family(id) AS (
+						SELECT ${session}
+						UNION
+						SELECT s.id FROM sessions s JOIN family ON s.parent_id = family.id
+					), tree(id) AS (
+						SELECT p.id FROM message_parts p JOIN messages m ON m.id = p.message_id
+						WHERE m.session_id IN (SELECT id FROM family) AND p.type = 'tool'
+							AND json_valid(p.metadata)
+							AND json_extract(p.metadata, '$.providerTaskId')
+								IN (SELECT value FROM json_each(${JSON.stringify(tasks)}))
+						UNION
+						SELECT p.id FROM tree JOIN message_parts p ON p.parent_tool_id = tree.id
+					)
+					SELECT tree.id FROM tree JOIN message_parts p ON p.id = tree.id
+					WHERE p.ended_at IS NULL)
+				RETURNING message_id`,
+		);
+	});
+
 export const endToolCalls = (
 	end: ToolCallEnd,
 	ctx: ProjectionContext,
 ): Touched =>
 	Effect.gen(function* () {
+		if (end._tag === "Delisted") return yield* delist(end, ctx);
 		const sql = yield* SqlClient.SqlClient;
 		if (end._tag === "Outcome")
 			// The caller's own write to this row already advanced updated_at.

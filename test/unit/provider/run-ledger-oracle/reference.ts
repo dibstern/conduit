@@ -295,6 +295,7 @@ interface Step {
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
 	readonly ended: RunEnded[];
+	readonly delisted: string[];
 }
 
 type Outcome =
@@ -1340,6 +1341,16 @@ function unsolicited(
 			if (place === "older") return noop("older-label snapshot (L1.4)");
 			const runner = world.runners.get(splitLabel(label).runnerId);
 			if (runner === undefined) return noop();
+			// conduit-test-819ve.4: tasks leave only between two Known lists of one label; an Unknown
+			// (a raise sets one) makes the next Known a fresh baseline.
+			const prior = runner.tasks;
+			if (prior.tag === "Known" && prior.label === label)
+				for (const { key } of prior.tasks)
+					if (
+						!observation.tasks.some((task) => task.key.taskId === key.taskId) &&
+						!step.delisted.includes(key.taskId)
+					)
+						step.delisted.push(key.taskId);
 			runner.tasks = {
 				tag: "Known",
 				label,
@@ -3008,6 +3019,7 @@ function run(
 		newId,
 		effects: [],
 		ended: [],
+		delisted: [],
 	};
 	const outcome = apply(world, entry.command, step);
 	if (outcome.tag === "Changed") {
@@ -3059,6 +3071,7 @@ export function decide(
 		events: outcome.tag === "Changed" ? [entry] : [],
 		effects: step.effects,
 		ended: step.ended,
+		delisted: step.delisted,
 		...(alarmAt === undefined ? {} : { alarmAt }),
 		...(outcome.diagnostic === undefined
 			? {}

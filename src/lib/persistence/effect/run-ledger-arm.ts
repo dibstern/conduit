@@ -1095,11 +1095,26 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				// 82tn.50: an ended Run's rows become its History Node, and the Head moves to it.
 				for (const { runId } of decision.ended)
 					yield* sealHistoryNode(event.sessionId, runId, event.createdAt);
+				// conduit-test-819ve.4: tasks the snapshot dropped end their rows first, so a dropped task
+				// reads as delisted, not as ended by a Run this same fact ends.
+				const delisted = yield* stampMessage(
+					yield* endToolCalls(
+						{
+							_tag: "Delisted",
+							session: event.sessionId,
+							tasks: decision.delisted,
+							at: event.createdAt,
+						},
+						ctx,
+					),
+					ctx,
+				);
 				// 82tn.45: the Run's terminal classification ends its open foreground tool rows.
 				const endedRun = before.active?.runId;
 				return endedRun && endedRun !== view.active?.runId
 					? mergeTouches([
 							touch,
+							delisted,
 							yield* stampMessage(
 								yield* endToolCalls(
 									{
@@ -1113,7 +1128,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 								ctx,
 							),
 						])
-					: touch;
+					: mergeTouches([touch, delisted]);
 			}),
 	};
 }

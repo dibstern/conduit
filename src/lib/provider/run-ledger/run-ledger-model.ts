@@ -508,6 +508,11 @@ export type Decision<Event> =
 			readonly events: readonly Event[];
 			readonly effects: readonly IssuedEffect[];
 			readonly ended: readonly RunEnded[];
+			/**
+			 * The provider task ids this decision's Known snapshot dropped from its label's last Known
+			 * list. Empty on Unknown, on a new label and on the first Known after an Unknown.
+			 */
+			readonly delisted: readonly string[];
 			readonly alarmAt?: number;
 			readonly diagnostic?: string;
 	  }

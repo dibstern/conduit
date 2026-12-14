@@ -118,7 +118,7 @@ export class Driver implements CoverageReader {
 				command,
 				before,
 				before,
-				{ ...decision, effects: [], ended: [] },
+				{ ...decision, effects: [], ended: [], delisted: [] },
 				this,
 			);
 			return { ...decision, issued: [] };

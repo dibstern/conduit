@@ -3074,6 +3074,38 @@ describe("[32.2.11] core background tasks, wake Runs and native commands: the be
 		});
 	});
 
+	// conduit-test-819ve.4. Failure ways D1-D8 in the bead's notes: a task leaves on an Unknown,
+	// across labels, against stale or a pre-Unknown list, by its run id, or twice.
+	it("delisted: a task leaves only from one Known list to the next of its label; after an Unknown the next Known is a fresh baseline", () => {
+		const delisted = (decision: { readonly tag: string }) =>
+			"delisted" in decision ? decision.delisted : "rejected";
+		agreed("claude", (d) => {
+			expect(delisted(snapshot(d, [shell, subagent]))).toEqual([]);
+			expect(delisted(snapshot(d, [shell, subagent]))).toEqual([]);
+			// The same task under another run id is still listed; one dropped leaves once.
+			expect(
+				delisted(
+					snapshot(d, [{ ...shell, key: { taskId: "t1", runId: "x" } }]),
+				),
+			).toEqual(["t2"]);
+			expect(delisted(snapshot(d, [shell]))).toEqual([]);
+			// A new label raises the runner: Unknown, so neither the raise nor its first Known drops anything.
+			expect(delisted(unsolicited(d, { kind: "activity" }, "r1:2"))).toEqual(
+				[],
+			);
+			expect(delisted(snapshot(d, [monitor], "r1:2"))).toEqual([]);
+			// The retired label's late empty list drops nothing.
+			expect(delisted(snapshot(d, [], "r1:1"))).toEqual([]);
+			expect(delisted(snapshot(d, [], "r1:2"))).toEqual(["t3"]);
+			expect(delisted(snapshot(d, [shell], "r1:2"))).toEqual([]);
+			// A reattach is Unknown with the list kept as stale; its first Known is a fresh baseline.
+			expect(delisted(started(d, "r1:3", true))).toEqual([]);
+			expect(delisted(snapshot(d, [], "r1:3"))).toEqual([]);
+			expect(delisted(snapshot(d, [subagent], "r1:3"))).toEqual([]);
+			expect(delisted(snapshot(d, [], "r1:3"))).toEqual(["t2"]);
+		});
+	});
+
 	it.each<Unsolicited>([
 		{ kind: "turn_started" },
 		{ kind: "tasks_snapshot", tasks: [shell] },

@@ -1109,6 +1109,7 @@ function fixture(
 			events: [],
 			effects,
 			ended: [],
+			delisted: [],
 			...(alarmAt === undefined ? {} : { alarmAt }),
 		}),
 		evolve: (state) => state,

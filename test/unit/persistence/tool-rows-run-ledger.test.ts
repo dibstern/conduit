@@ -13,6 +13,8 @@
 // 10. a subagent's terminal event ends the parent Run;
 // 13. run-end closing does not advance the read model;
 // 14. a background launch receipt ends its row, its outcome does not, or a resume leaves it ended.
+// 15. (conduit-test-819ve.4) a snapshot that drops a task leaves its row open, ends it in a later
+//     transaction, or replays to a different end.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -438,6 +440,81 @@ describe("Tool rows on the Run Ledger", () => {
 					expect(yield* row("task1")).toMatchObject({ ended_by: null });
 				}),
 			),
+	);
+
+	it.effect(
+		"a snapshot that drops a task ends its row in the same transaction; a late outcome fills only the status; replay agrees (15)",
+		() =>
+			Effect.gen(function* () {
+				const snapshot = (tasks: readonly string[], t: number) =>
+					canonicalEvent(
+						"evidence.tasks_snapshot",
+						"s1",
+						{
+							label: "rn:1",
+							tasks: tasks.map((taskId) => ({
+								key: { taskId, runId: "r1" },
+								taskType: "local_bash",
+								description: "sleep 60",
+								ambient: false,
+							})),
+						},
+						at(t),
+					);
+				const before = [
+					created("s1"),
+					canonicalEvent(
+						"evidence.process_started",
+						"s1",
+						{ runnerId: "rn", label: "rn:1", reattached: false },
+						at(1000),
+					),
+					...start("s1", "r1", 1001),
+					toolStarted("s1", "bg", 1010),
+					toolRunning("s1", "bg", { providerTaskId: "task-1" }, 1011),
+					snapshot(["task-1"], 1012),
+					end("s1", "r1", 1020),
+				];
+				const drop = snapshot([], 1030);
+				// A silent command's real outcome has no result, unlike the turn-end settle a run-ended row refuses.
+				const late = toolCompleted("s1", "bg", "", 1040);
+				const live = yield* withStore(
+					Effect.gen(function* () {
+						yield* project(before);
+						expect(yield* row("bg")).toMatchObject({ ended_at: null });
+						const store = yield* EventStoreEffectTag;
+						const { version } =
+							yield* (yield* ProjectionRunnerEffectTag).projectEvent(
+								yield* store.append(drop),
+							);
+						expect(yield* row("bg")).toMatchObject({
+							status: null,
+							ended_at: 1030,
+							ended_by: "delisted",
+							version,
+						});
+						yield* project([late]);
+						expect(yield* row("bg")).toMatchObject({
+							status: "completed",
+							ended_at: 1030,
+							ended_by: "delisted",
+						});
+						return yield* rows;
+					}),
+				);
+				const replayed = yield* withStore(
+					Effect.gen(function* () {
+						const store = yield* EventStoreEffectTag;
+						for (const event of [...before, drop, late])
+							yield* store.append(event);
+						yield* (yield* ProjectionRunnerEffectTag).recover();
+						return yield* rows;
+					}),
+				);
+				expect(replayed.map(({ version: _, ...rest }) => rest)).toEqual(
+					live.map(({ version: _, ...rest }) => rest),
+				);
+			}),
 	);
 
 	it.effect(

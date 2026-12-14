@@ -63,6 +63,7 @@ export interface StepResult {
 	readonly tag: "Accepted" | "Rejected";
 	readonly effects: readonly IssuedEffect[];
 	readonly ended: readonly RunEnded[];
+	readonly delisted: readonly string[];
 	readonly alarmAt?: number;
 	readonly diagnostic?: string;
 }
@@ -251,7 +252,7 @@ export class TraceDriver {
 		const result: StepResult =
 			stepped.tag === "Accepted"
 				? { ...stepped, effects: [...stepped.effects, ...folded] }
-				: { ...stepped, effects: [], ended: [] };
+				: { ...stepped, effects: [], ended: [], delisted: [] };
 		this.log.push(...result.effects);
 		this.coverage.recordShapes(command, before, after, result, this);
 		this.coverage.record(command, before, after, result, this);
@@ -620,6 +621,11 @@ export class DifferentialTrace {
 			this.actualNames.normalize(actual.ended),
 			this.expectedNames.normalize(expected.ended),
 			"Run terminals",
+		);
+		assert.deepEqual(
+			actual.delisted,
+			expected.delisted,
+			"tasks that left the list",
 		);
 		assert.deepEqual(
 			this.actualNames.normalize(this.actual.view()),

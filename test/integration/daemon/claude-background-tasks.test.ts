@@ -8,6 +8,8 @@
 // 165. it lands before its runner's process_started and the ledger refuses it;
 // 166. the task's kind is not the ledger's (local_bash is a shell);
 // 167. the session row is not re-sent when the ledger's tasks change.
+// conduit-test-819ve.4: the empty snapshot, which lands before the task's outcome, does not end the
+// row as delisted, or the outcome then moves its end or cause.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -245,7 +247,12 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 				(message) =>
 					message["type"] === "transcript_message" &&
 					message["sessionId"] === sessionId &&
-					JSON.stringify(message["parts"]).includes('"outcome":"completed"'),
+					(
+						message["parts"] as { type: string; state?: { status?: string } }[]
+					).some(
+						(part) =>
+							part.type === "tool" && part.state?.status === "completed",
+					),
 				cursor,
 			),
 		]);
@@ -253,12 +260,14 @@ describe("Claude background tasks reach the UI through the Run Ledger", () => {
 		proof["taskFinished"] = finished;
 		expect(finished.tasks).toEqual([]);
 		expect(finished.ends).toEqual(runEnded.ends);
+		// The empty snapshot lands before the task's outcome, so the row ended when the task left
+		// the list; the outcome then fills only its status.
 		expect(finished.tools).toEqual([
 			{
 				...bash,
 				status: "completed",
 				endedAt: expect.any(Number),
-				endedBy: null,
+				endedBy: "delisted",
 			},
 		]);
 		expect(finished.tools[0]?.endedAt).toBeGreaterThanOrEqual(

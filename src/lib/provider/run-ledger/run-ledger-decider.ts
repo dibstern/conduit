@@ -62,6 +62,23 @@ export type LedgerEvent = { readonly [eventBrand]: true };
  */
 const lastKnown = (tasks: TaskState | undefined): Task[] =>
 	tasks?.tag === "Known" ? tasks.tasks : (tasks?.stale ?? []);
+/**
+ * conduit-test-819ve.4: the ids a Known snapshot of `label` drops from the prior Known list of the
+ * same label. The first Known after an Unknown is a fresh baseline, so stale is never read.
+ */
+const delisted = (
+	prior: TaskState,
+	label: Label,
+	listed: readonly Pick<Task, "key">[],
+): string[] => {
+	if (prior.tag !== "Known" || prior.label !== label) return [];
+	const still = new Set(listed.map(({ key }) => key.taskId));
+	return [
+		...new Set(
+			prior.tasks.map(({ key }) => key.taskId).filter((id) => !still.has(id)),
+		),
+	];
+};
 function unknownTasks(label: Label, prior: TaskState | undefined): TaskState {
 	const stale = lastKnown(prior);
 	return stale.length > 0
@@ -110,6 +127,8 @@ type Fact = Extract<Entry, { kind: "fact" }>;
 interface Step {
 	readonly newId: () => string;
 	readonly effects: IssuedEffect[];
+	/** The provider task ids a Known snapshot dropped from its label's last Known list. */
+	readonly delisted: string[];
 }
 
 type Outcome =
@@ -1856,6 +1875,7 @@ function unsolicited(
 			// runner.retired narrows; older already includes it.
 			if (runner.retired || older)
 				return unchanged("older-label snapshot (L1.4)");
+			step.delisted.push(...delisted(runner.tasks, label, observation.tasks));
 			// 8.3: a snapshot replaces the set. 8.2 (CONTRACT.md 2778-2781) names the kind and class;
 			// serving is derived from linked servers at view time (taskView).
 			runner.tasks = {
@@ -3035,7 +3055,7 @@ export function decide(
 	ctx: DecideContext,
 ): Decision<LedgerEvent> {
 	const book = bookOf(state);
-	const step: Step = { newId: ctx.newId, effects: [] };
+	const step: Step = { newId: ctx.newId, effects: [], delisted: [] };
 	const fact: Entry = {
 		kind: "fact",
 		command,
@@ -3052,6 +3072,7 @@ export function decide(
 			events: [],
 			effects: [],
 			ended: [],
+			delisted: [],
 			...alarm(read(book).alarmAt),
 			...(recorded.diagnostic === undefined
 				? {}
@@ -3088,6 +3109,7 @@ export function decide(
 				? [{ runId: entry.runId, outcome: entry.outcome, reason: entry.reason }]
 				: [],
 		),
+		delisted: step.delisted,
 		...alarm(read(current).alarmAt),
 	};
 }
@@ -3120,7 +3142,7 @@ export function evolve(
 /** A legacy entry's step: a fact replays the ids it stored. */
 const legacyStep = (entry: Entry): Step => {
 	const ids = entry.kind === "fact" ? [...(entry.ids ?? [])] : [];
-	return { newId: () => ids.shift() ?? "", effects: [] };
+	return { newId: () => ids.shift() ?? "", effects: [], delisted: [] };
 };
 
 /**

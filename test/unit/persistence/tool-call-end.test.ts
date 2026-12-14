@@ -7,6 +7,9 @@
 // a non-tool part or an unknown part id is written or fails.
 // conduit-test-819ve.3: RunEnded writes a status; a `stopped` Outcome is refused or ends nothing;
 // a row has a status but no end, or a status no Outcome gave it.
+// conduit-test-819ve.4: Delisted misses the task's row in a contained session, its open children
+// or a row under an ended one; ends another session's row with the same task id (Codex ids are
+// pids); rewrites an ended row's end or cause; writes a status; a later Outcome moves its end.
 import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
@@ -211,6 +214,96 @@ describe("RunEnded", () => {
 	});
 });
 
+describe("Delisted", () => {
+	it("ends each task's open row and the open rows under it across the session's family, and nothing else", async () => {
+		await run(seed([]));
+		await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at, parent_id)
+					VALUES ('child', 'test-project', 'claude', 'child', 'idle', 1, 1, 's1'),
+						('other', 'test-project', 'codex', 'other', 'idle', 1, 1, NULL)`;
+				yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
+					VALUES ('mChild', 'child', 'assistant', '', 1, 1), ('mOther', 'other', 'assistant', '', 1, 1)`;
+			}),
+		);
+		await run(
+			seed([
+				{ id: "task", metadata: { providerTaskId: "t1" } },
+				{ id: "taskChild", parent: "task", message: "m2" },
+				{ id: "taskChildDone", parent: "task", status: "error", endedAt: 900 },
+				{ id: "grandchild", parent: "taskChildDone" },
+				{ id: "nested", message: "mChild", metadata: { providerTaskId: "t2" } },
+				{
+					id: "endedTask",
+					metadata: { providerTaskId: "t1" },
+					endedAt: 950,
+					endedBy: "run",
+				},
+				{ id: "stillListed", metadata: { providerTaskId: "t3" } },
+				{
+					id: "otherSession",
+					message: "mOther",
+					metadata: { providerTaskId: "t1" },
+				},
+				{ id: "fg" },
+			]),
+		);
+		const touched = await run(
+			end({ _tag: "Delisted", session: "s1", tasks: ["t1", "t2"], at: 2000 }),
+		);
+		expect([...touched].sort()).toEqual(["m1", "m2", "mChild"]);
+		const delisted = { status: null, ended_at: 2000, ended_by: "delisted" };
+		const open = { status: null, ended_at: null, ended_by: null };
+		expect(await run(rows)).toEqual({
+			task: delisted,
+			taskChild: delisted,
+			taskChildDone: { status: "error", ended_at: 900, ended_by: null },
+			grandchild: delisted,
+			nested: delisted,
+			endedTask: { status: null, ended_at: 950, ended_by: "run" },
+			stillListed: open,
+			otherSession: open,
+			fg: open,
+		});
+		expect(
+			await run(end({ _tag: "Delisted", session: "s1", tasks: [], at: 3000 })),
+		).toEqual([]);
+	});
+
+	it("loses to an earlier Outcome and wins against a later one, which fills only the status", async () => {
+		await run(
+			seed([
+				{ id: "outcomeFirst", metadata: { providerTaskId: "t1" } },
+				{ id: "delistedFirst", metadata: { providerTaskId: "t2" } },
+			]),
+		);
+		await run(
+			end({
+				_tag: "Outcome",
+				part: "outcomeFirst",
+				status: "completed",
+				at: 1000,
+			}),
+		);
+		await run(
+			end({ _tag: "Delisted", session: "s1", tasks: ["t1", "t2"], at: 1100 }),
+		);
+		await run(
+			end({
+				_tag: "Outcome",
+				part: "delistedFirst",
+				status: "error",
+				at: 1200,
+			}),
+		);
+		expect(await run(rows)).toEqual({
+			outcomeFirst: { status: "completed", ended_at: 1000, ended_by: null },
+			delistedFirst: { status: "error", ended_at: 1100, ended_by: "delisted" },
+		});
+	});
+});
+
 describe("reopenToolCall", () => {
 	it("clears the end and its cause and runs the row again, so the next cause ends it", async () => {
 		await run(
@@ -243,6 +336,7 @@ type Step =
 			readonly status: "completed" | "error" | "stopped";
 	  }
 	| { readonly kind: "runEnded" }
+	| { readonly kind: "delisted"; readonly part: number }
 	| { readonly kind: "reopen"; readonly part: number };
 
 const PARTS = ["a", "b", "c"] as const;
@@ -258,6 +352,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 		),
 	}),
 	fc.record({ kind: fc.constant("runEnded" as const) }),
+	fc.record({ kind: fc.constant("delisted" as const), part }),
 	fc.record({ kind: fc.constant("reopen" as const), part }),
 );
 
@@ -271,8 +366,20 @@ describe("property", () => {
 						yield* sql`DELETE FROM message_parts`;
 					}),
 				);
-				// "c" sits under "a", so a Run's end reaches it through the tree.
-				await run(seed([{ id: "a" }, { id: "b" }, { id: "c", parent: "a" }]));
+				// "c" sits under "a", so a Run's end or a's task leaving the list reaches it through
+				// the tree. Task "tc" has no row.
+				await run(
+					seed([
+						{ id: "a", metadata: { providerTaskId: "ta" } },
+						{ id: "b", metadata: { providerTaskId: "tb" } },
+						{ id: "c", parent: "a" },
+					]),
+				);
+				const family: Record<string, readonly string[]> = {
+					a: ["a", "c"],
+					b: ["b"],
+					c: [],
+				};
 				// The first cause since the row last opened.
 				const first = new Map<string, { at: number; by: string | null }>();
 				// The last Outcome since the row last opened.
@@ -295,6 +402,13 @@ describe("property", () => {
 						);
 						for (const id of PARTS)
 							if (!first.has(id)) first.set(id, { at, by: "run" });
+					} else if (s.kind === "delisted") {
+						const task = PARTS[s.part] ?? "a";
+						await run(
+							end({ _tag: "Delisted", session: "s1", tasks: [`t${task}`], at }),
+						);
+						for (const id of family[task] ?? [])
+							if (!first.has(id)) first.set(id, { at, by: "delisted" });
 					} else {
 						const id = PARTS[s.part] ?? "a";
 						await run(reopenToolCall(id, ctx));
