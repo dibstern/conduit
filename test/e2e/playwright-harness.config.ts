@@ -55,6 +55,7 @@ export default defineConfig({
 			testIgnore: [
 				// This one opens its own phone beside the desktop page.
 				"**/harness-browser-handback.spec.ts",
+				"**/harness-browser-devices.spec.ts",
 				"**/harness-create-latency.spec.ts",
 				"**/harness-daemon-services.spec.ts",
 				// The desktop sidebar and terminal panel carry these checks.

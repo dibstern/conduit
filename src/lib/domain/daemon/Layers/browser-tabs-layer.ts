@@ -41,6 +41,7 @@ import {
 	type BrowserViewerKind,
 	type BrowserViewport,
 	PageDialog,
+	PageFields,
 	PageVisitId,
 	type SelectMenu,
 } from "../../../contracts/browser.js";
@@ -89,6 +90,8 @@ import {
 	chooseOptions,
 	colorSchemeFor,
 	editableFocus,
+	FIELDS_BINDING,
+	FIELDS_SHOWN,
 	FOCUS_BINDING,
 	failedPageNavigation,
 	focusedSelect,
@@ -108,6 +111,7 @@ import {
 	selectOptions,
 	shownUrl,
 	viewportSize,
+	WATCH_FIELDS,
 	WATCH_FOCUS,
 	WATCH_SELECTS,
 } from "./browser-tab-page.js";
@@ -283,6 +287,22 @@ const tabShowing = (r: Registry, page: Page) =>
 const focusMoved = (r: Registry, page: Page) =>
 	tabShowing(r, page).pipe(
 		Effect.flatMap((tab) => reportFocus(r, tab.entry.tabId)),
+		Effect.ignore,
+	);
+
+const decodeFields = Schema.decodeUnknownEffect(PageFields);
+
+/** Tells the tab's viewers where its page's fields show, once the page's word for it checks out. */
+const fieldsShown = (r: Registry, page: Page, rects: unknown) =>
+	tabShowing(r, page).pipe(
+		Effect.flatMap((tab) =>
+			Effect.map(decodeFields(rects), (fields) =>
+				broadcast(tab, {
+					_tag: "fields",
+					rects: fields.slice(0, FIELDS_SHOWN),
+				}),
+			),
+		),
 		Effect.ignore,
 	);
 
@@ -791,6 +811,13 @@ const openContext = (r: Registry, sessionId: string) =>
 						r.run(selectOpened(r, page, frame));
 					}),
 					lease.context.addInitScript(WATCH_SELECTS),
+					lease.context.exposeBinding(
+						FIELDS_BINDING,
+						({ page }, rects: unknown) => {
+							r.run(fieldsShown(r, page, rects));
+						},
+					),
+					lease.context.addInitScript(WATCH_FIELDS),
 				]),
 			).pipe(Effect.catch(() => unavailable(CLOSED_WHILE_OPENING)));
 			// Runs before the lease closes the context: its tabs leave the list first.
@@ -1056,11 +1083,22 @@ const applyViewport = (r: Registry, tab: Tab) =>
 			: onPage(
 					r,
 					tab,
-					Effect.ignore(
-						Effect.tryPromise(() => tab.page.setViewportSize(size)),
+					Effect.andThen(
+						Effect.ignore(
+							Effect.tryPromise(() => tab.page.setViewportSize(size)),
+						),
+						castAgain(tab),
 					),
 				);
 	});
+
+/** Restarts the screencast, whose frame at a new size Chromium otherwise holds until the page repaints. */
+const castAgain = (tab: Tab) =>
+	tab.screen.withPermits(1)(
+		Effect.suspend(() =>
+			Effect.ignore(withCdp(tab, (cdp) => recast(cdp, tab.screencast))),
+		),
+	);
 
 /** Why `by`, who does not drive the tab, was refused; `outcome` says what the agent's call did not do. */
 const notDriving = (tab: Tab, by: BrowserDriver, outcome: string) =>

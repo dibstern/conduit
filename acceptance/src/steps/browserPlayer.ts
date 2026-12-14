@@ -290,13 +290,18 @@ export const browserPlayerHandlers: StepHandler[] = [
 	},
 	{
 		name: "pan the docked page",
-		match: /^I pan the docked page (up|down) by (\d+) pixels$/,
+		match:
+			/^I pan the docked page (?:(up|down) by (\d+) pixels|up to the bottom of the tab's screen)$/,
 		run: async ({ world, match }) => {
-			const area = await dock(world.page)
-				.getByTestId("browser-dock-page")
-				.boundingBox();
-			if (!area) throw new Error("The dock's page is not showing");
-			const rise = Number(match[2]) * (match[1] === "up" ? -1 : 1);
+			const [area, frame] = await Promise.all([
+				dock(world.page).getByTestId("browser-dock-page").boundingBox(),
+				dock(world.page).getByTestId("browser-player-frame").boundingBox(),
+			]);
+			if (!area || !frame) throw new Error("The dock's page is not showing");
+			// Up to the bottom pans exactly as far as the tab's screen reaches below the dock.
+			const rise = match[2]
+				? Number(match[2]) * (match[1] === "up" ? -1 : 1)
+				: area.y + area.height - (frame.y + frame.height);
 			// From the middle of the page area, so a pan either way stays on it.
 			await touch(
 				world.page,
@@ -306,9 +311,23 @@ export const browserPlayerHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert where the dock's slice of the tab starts",
+		match: /^the dock shows the tab's screen from (\d+) pixels down$/,
+		run: async ({ world, match }) => {
+			const top = async () => {
+				const [area, frame] = await Promise.all([
+					dock(world.page).getByTestId("browser-dock-page").boundingBox(),
+					dock(world.page).getByTestId("browser-player-frame").boundingBox(),
+				]);
+				return area && frame ? Math.round(area.y - frame.y) : undefined;
+			};
+			await expect.poll(top).toBe(Number(match[1]));
+		},
+	},
+	{
 		name: "assert the dock's pans scrolled the page",
 		match:
-			/^the page has received wheel scrolling down by (\d+), then up by (\d+) screen pixels$/,
+			/^the page has received wheel scrolling down by (\d+) screen pixels$/,
 		run: async ({ world, match }) => {
 			const { scale } = await onDock(world.page, 0, 0);
 			// Consecutive wheel messages one way add up to one scroll, in screen pixels.
@@ -326,7 +345,7 @@ export const browserPlayerHandlers: StepHandler[] = [
 				}
 				return totals.map((total) => Math.round(total * scale));
 			};
-			await expect.poll(scrolls).toEqual([Number(match[1]), -Number(match[2])]);
+			await expect.poll(scrolls).toEqual([Number(match[1])]);
 		},
 	},
 	{

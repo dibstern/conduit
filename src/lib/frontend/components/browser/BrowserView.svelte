@@ -148,7 +148,8 @@
 	const wantsKeyboard = $derived(compact && !agentDrives && slots.editableFocus?.focused === true);
 	$effect(() => {
 		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
-		else if ((compact || agentDrives) && keyboardInput && document.activeElement === keyboardInput) keyboardInput.blur();
+		// Every report settles a tap that guessed a field, even one that leaves wantsKeyboard as it was. No report yet says nothing.
+		else if (slots.editableFocus && (compact || agentDrives) && keyboardInput && document.activeElement === keyboardInput) keyboardInput.blur();
 	});
 	$effect(() => {
 		if (!hintAt) return;
@@ -228,8 +229,8 @@
 		if (!point || !viewer) return;
 		if (tabId) pageTapY.set(tabId, point.y);
 		viewer.tap(point.x, point.y);
-		// iOS raises the keyboard only for focus inside a gesture, so a tap retries what the stream's focus couldn't.
-		if (wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
+		// iOS raises the keyboard only for focus inside a gesture, so a tap on a field focuses before the page says it did.
+		if (wantsKeyboard || viewer.fieldAt(point.x, point.y)) keyboardInput?.focus({ preventScroll: true });
 	}
 
 	// The mouse clicks, drags and hovers the page, and a press moves the keys to it.

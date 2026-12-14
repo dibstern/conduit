@@ -1,0 +1,726 @@
+// The Browser's device checks (6zn97), run on a built daemon instead of by hand on an iPhone and a Mac: a
+// desktop and a phone watch one Browser Tab on the session's dev server, whose page logs what reaches it.
+// The phone models iOS's keyboard rule: focus raises the keyboard only inside a tap's own event, and
+// moving focus between fields while it is up keeps it up.
+//
+// Failure cases: a viewport switch or a window resize reaches the page but the desktop keeps the old
+// frame until some input; the desktop never gets its size back after the phone leaves; a tap clicks
+// twice or not at all; a tap on a field focuses conduit's input only after the tap, so iOS shows no
+// keyboard; a tap off any field raises the keyboard anyway; typing never reaches the page; the dock
+// crops the page's edges, or its bottom, so a pan can't bring the page's end into view; the phone
+// can't close the tab.
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import type { Locator, Page } from "@playwright/test";
+import { Effect, Option, Stream } from "effect";
+import {
+	codexModels,
+	rows,
+	signedInCodexDiscoveryTrace,
+	usageTraceRoute,
+} from "../../helpers/codex-app-server.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
+import { expect, test } from "../helpers/process-harness-fixture.js";
+import { AppPage } from "../page-objects/app.page.js";
+
+const TIMEOUT = 90_000;
+/** How long a viewer may take to show what changed, with no input to help it. */
+const SHOWN_MS = 2_500;
+const ARTIFACTS = resolve("test-results/browser-devices");
+
+// A tall page with two fields, a counter and a textarea, logging its state home on every change.
+const PAGE = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Devices</title>
+<style>body { font: 16px system-ui; margin: 0; padding: 16px } input, textarea { font-size: 16px; width: 100%; box-sizing: border-box; padding: 8px }
+button { font-size: 18px; padding: 12px 18px; margin-top: 14px } .filler { height: 900px; margin: 16px 0; background: repeating-linear-gradient(#e8f0ff 0 60px, #cfe0ff 60px 120px) }</style>
+<input id="top" placeholder="Top field"><button id="tap">Taps: 0</button><div class="filler"></div>
+<textarea id="note" rows="3"></textarea><input id="bottom" placeholder="Bottom field"><div style="height: 40px"></div>
+<script>
+let taps = 0;
+const box = (id) => { const { x, y, width, height } = document.getElementById(id).getBoundingClientRect(); return { x, y, width, height }; };
+const report = (event) => fetch("/log?s=" + encodeURIComponent(JSON.stringify({ at: performance.timeOrigin + performance.now(), event, scrollY, innerWidth, innerHeight,
+	scrollHeight: document.documentElement.scrollHeight, taps, focused: document.activeElement?.id ?? "",
+	values: { top: document.getElementById("top").value, bottom: document.getElementById("bottom").value },
+	rects: { top: box("top"), tap: box("tap"), bottom: box("bottom") } })));
+document.getElementById("tap").addEventListener("click", () => { document.getElementById("tap").textContent = "Taps: " + ++taps; report("tap"); });
+addEventListener("input", () => report("input"));
+addEventListener("focusin", () => report("focus"));
+addEventListener("resize", () => report("resize"));
+let settle;
+addEventListener("scroll", () => { clearTimeout(settle); settle = setTimeout(() => report("scroll"), 80); });
+report("load");
+</script>`;
+const DEV_SERVER = `const fs = require("node:fs");
+const server = require("node:http").createServer((req, res) => {
+	const url = new URL(req.url, "http://localhost");
+	if (url.pathname === "/log") {
+		fs.appendFileSync(process.env.LOG, url.searchParams.get("s") + "\\n");
+		return res.end();
+	}
+	res.setHeader("content-type", "text/html");
+	res.end(fs.readFileSync(process.env.PAGE, "utf8"));
+});
+server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
+
+type Rect = { x: number; y: number; width: number; height: number };
+type PageState = {
+	/** When the page took this report: requests can land out of order. */
+	at: number;
+	event: string;
+	scrollY: number;
+	innerWidth: number;
+	innerHeight: number;
+	scrollHeight: number;
+	taps: number;
+	focused: string;
+	values: { top: string; bottom: string };
+	rects: { top: Rect; tap: Rect; bottom: Rect };
+};
+type Focus = {
+	target: string;
+	typing: boolean;
+	event: string | null;
+	inGesture: boolean;
+};
+type Keyboard = {
+	focuses: Focus[];
+	/** What held focus each time the keyboard went down. */
+	drops: string[];
+	up: boolean;
+	isUp(): boolean;
+};
+
+/** iOS's keyboard rule, installed in the phone before any of conduit's code. */
+function modelIosKeyboard() {
+	const GESTURES = new Set([
+		"touchend",
+		"pointerup",
+		"click",
+		"mousedown",
+		"mouseup",
+	]);
+	const typing = (element: Element | null) =>
+		element instanceof HTMLTextAreaElement ||
+		(element instanceof HTMLElement && element.isContentEditable) ||
+		(element instanceof HTMLInputElement &&
+			![
+				"button",
+				"checkbox",
+				"radio",
+				"range",
+				"submit",
+				"reset",
+				"file",
+				"hidden",
+				"image",
+				"color",
+			].includes(element.type));
+	const keyboard: Keyboard = {
+		focuses: [],
+		drops: [],
+		up: false,
+		// Focus on anything that takes no typing drops the keyboard.
+		isUp: () => {
+			if (!keyboard.up || typing(document.activeElement)) return keyboard.up;
+			const held = document.activeElement;
+			keyboard.drops.push(
+				held instanceof HTMLElement
+					? `held ${held.dataset["testid"] ?? (held.id || held.tagName)}`
+					: String(held),
+			);
+			keyboard.up = false;
+			return false;
+		},
+	};
+	Object.assign(window, { __keyboard: keyboard });
+	// Why a typing element lost focus: a blur call says who made it, a removal or inert ancestor says what.
+	let blurredBy = "";
+	const blur = HTMLElement.prototype.blur;
+	HTMLElement.prototype.blur = function (this: HTMLElement) {
+		if (this === document.activeElement)
+			blurredBy = new Error().stack?.split("\n").slice(2, 5).join(" < ") ?? "";
+		blur.call(this);
+	};
+	document.addEventListener(
+		"focusout",
+		(event) => {
+			const left = event.target;
+			if (!(left instanceof HTMLElement) || !typing(left)) return;
+			const by = blurredBy;
+			blurredBy = "";
+			queueMicrotask(() =>
+				keyboard.drops.push(
+					`${Date.now()} focusout ${left.dataset["testid"] ?? left.tagName}: connected=${left.isConnected} inert=${!!left.closest("[inert]")} to=${(event.relatedTarget as HTMLElement | null)?.dataset?.["testid"] ?? "none"} blur=${by || "none"}`,
+				),
+			);
+		},
+		true,
+	);
+	const focus = HTMLElement.prototype.focus;
+	HTMLElement.prototype.focus = function (
+		this: HTMLElement,
+		options?: FocusOptions,
+	) {
+		const event = window.event;
+		const inGesture = !!event?.isTrusted && GESTURES.has(event.type);
+		const wasUp = keyboard.isUp();
+		focus.call(this, options);
+		const took = document.activeElement === this && typing(this);
+		if (took) keyboard.up = inGesture || wasUp;
+		keyboard.focuses.push({
+			target: this.dataset["testid"] ?? this.id ?? this.tagName,
+			typing: typing(this),
+			event: event?.type ?? null,
+			inGesture,
+		});
+	};
+	// A frame with no field focused drops it, as removing the focused input does on iOS.
+	const watch = () => {
+		keyboard.isUp();
+		requestAnimationFrame(watch);
+	};
+	requestAnimationFrame(watch);
+}
+
+const codex = (frame: Record<string, unknown>) =>
+	frame["type"] === "instances" && Array.isArray(frame["instances"])
+		? (frame["instances"] as readonly { id: string; driver: string }[]).find(
+				({ driver }) => driver === "codex",
+			)
+		: undefined;
+
+test.use({
+	startHarness: false,
+	harnessOptions: { logLevel: "warn" },
+	// A check that fails waits this long, not the whole test's time.
+	actionTimeout: 10_000,
+});
+
+let executable = "";
+let devServer: number | undefined;
+test.beforeAll(async () => {
+	// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+	test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+	executable = await installPageBrowser();
+});
+
+test.afterEach(() => {
+	try {
+		if (devServer) process.kill(devServer, "SIGKILL");
+	} catch {}
+	devServer = undefined;
+});
+
+test("the Browser's device checks: viewport switches show at once on the desktop, and the phone taps, types, pans its dock to the page's end and closes the tab", async ({
+	harness,
+	page: desktop,
+	browser,
+}) => {
+	// test-waits-allow timeout-override: two viewers, a dozen viewport changes and two dozen touches.
+	test.setTimeout(300_000);
+	mkdirSync(ARTIFACTS, { recursive: true });
+	const serverLog = join(ARTIFACTS, "page.jsonl");
+	writeFileSync(serverLog, "");
+	const pagePath = join(harness.root, "devices.html");
+	writeFileSync(pagePath, PAGE);
+
+	const configPath = join(harness.configDir, "daemon.json");
+	writeFileSync(
+		configPath,
+		JSON.stringify({
+			...JSON.parse(readFileSync(configPath, "utf8")),
+			pageBrowserPath: executable,
+			browserTools: true,
+		}),
+	);
+	const tracePath = join(harness.root, "codex-replay.jsonl");
+	writeFileSync(
+		tracePath,
+		`${signedInCodexDiscoveryTrace()
+			.map((row) => JSON.stringify(row))
+			.join("\n")}\n`,
+	);
+	// The usage read each viewer's sign-in starts replays its own trace.
+	const mapPath = join(harness.root, "codex-trace-map.json");
+	writeFileSync(
+		mapPath,
+		JSON.stringify({
+			"*": usageTraceRoute(join(ARTIFACTS, "usage-capture.jsonl")),
+		}),
+	);
+	await harness.restart({
+		startupTimeoutMs: TIMEOUT,
+		runnerStartupTimeoutMs: TIMEOUT,
+		serviceEnvironment: {
+			CONDUIT_PORT_WATCH_INTERVAL_MS: "200",
+			CONDUIT_PORT_WATCH_HOLD_MS: "0",
+			CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
+			CONDUIT_TEST_CODEX_TRACE_MAP: mapPath,
+		},
+	});
+	const control = await harness.connect();
+	await control.followSessions();
+	control.followInstances();
+	const account = codex(await control.waitFor((frame) => !!codex(frame)));
+	if (!account) throw new Error("No Codex account");
+	await codexModels(control, account.id);
+	const sessionId = await control.createSession(
+		"Devices",
+		account.id,
+		"codex",
+		{
+			modelId: "gpt-6.1-sol",
+			contextWindow: "",
+			permissionMode: "plan",
+		},
+	);
+
+	// The session's dev server, started as the agent's shell would start it.
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		SERVER: DEV_SERVER,
+		LOG: serverLog,
+		PAGE: pagePath,
+		CONDUIT_SESSION_ID: sessionId,
+	};
+	delete env["CODEX_THREAD_ID"];
+	delete env["CONDUIT_OPENCODE_SESSION_ID"];
+	const shell = spawn(
+		"/bin/sh",
+		["-c", `"${process.execPath}" -e "$SERVER" &`],
+		{
+			env,
+			detached: true,
+			stdio: ["ignore", "pipe", "inherit"],
+		},
+	);
+	const { value } = await createInterface({
+		input: shell.stdout ?? process.stdin,
+	})
+		[Symbol.asyncIterator]()
+		.next();
+	const { pid, port }: { pid: number; port: number } = JSON.parse(
+		String(value),
+	);
+	devServer = pid;
+	await control.waitFor(
+		(frame) =>
+			frame["type"] === "session_row" &&
+			frame["id"] === sessionId &&
+			((frame["servers"] ?? []) as readonly { port: number }[]).some(
+				(server) => server.port === port,
+			),
+	);
+	const { tabId } = await Effect.runPromise(
+		control.rpc.OpenBrowserTab({ sessionId, target: { _tag: "server", port } }),
+	);
+
+	/** The page's latest report of itself. */
+	const latest = () => {
+		const last = rows<PageState>(serverLog).reduce<PageState | undefined>(
+			(newest, row) => (newest && newest.at > row.at ? newest : row),
+			undefined,
+		);
+		if (!last) throw new Error("The page has reported nothing");
+		return last;
+	};
+	const results: {
+		check: string;
+		ok: boolean;
+		ms: number;
+		detail?: unknown;
+		error?: string;
+	}[] = [];
+	const shots: string[] = [];
+	// Rewritten after every check, so a run that times out still leaves what it saw.
+	const report = () =>
+		writeFileSync(
+			join(ARTIFACTS, "report.json"),
+			`${JSON.stringify({ bead: "conduit-test-6zn97", sessionId, tabId, results, screenshots: shots }, null, 2)}\n`,
+		);
+	const shoot = async (
+		name: string,
+		viewers: readonly (readonly [string, Page])[],
+	) => {
+		for (const [device, viewer] of viewers) {
+			const path = join(
+				ARTIFACTS,
+				`${String(results.length).padStart(2, "0")}-${name}-${device}.png`,
+			);
+			await viewer.screenshot({ path });
+			shots.push(path);
+		}
+	};
+	/** Runs one check, records how it went, and keeps going, so one run reports every failure. */
+	const check = async (
+		name: string,
+		viewers: readonly (readonly [string, Page])[],
+		run: () => Promise<unknown>,
+	) => {
+		const start = Date.now();
+		try {
+			const detail = await run();
+			results.push({ check: name, ok: true, ms: Date.now() - start, detail });
+		} catch (error) {
+			results.push({
+				check: name,
+				ok: false,
+				ms: Date.now() - start,
+				error: String(error).slice(0, 600),
+			});
+		}
+		await shoot(name, viewers);
+		report();
+	};
+	/** Milliseconds until `shown` holds, failing after SHOWN_MS. */
+	const timeUntil = async (shown: () => Promise<boolean>) => {
+		const start = Date.now();
+		await expect.poll(shown, { timeout: SHOWN_MS, intervals: [50] }).toBe(true);
+		return Date.now() - start;
+	};
+	const aspect = async (frame: Locator) =>
+		frame.evaluate((img: HTMLImageElement) =>
+			img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0,
+		);
+	const near = (a: number, b: number, within = 0.03) =>
+		Math.abs(a - b) <= within * b;
+
+	// The desktop opens the session's Browser in its pane.
+	const desktopApp = new AppPage(desktop);
+	const sessionUrl = `${harness.baseUrl}/s/${sessionId}?p=process-test`;
+	await desktopApp.goto(sessionUrl);
+	await desktop.getByTestId("views-rail-browser").click();
+	const desktopFrame = desktop.getByTestId("browser-frame");
+	const desktopSurface = desktop.getByTestId("browser-surface");
+	await expect
+		.poll(() => aspect(desktopFrame), { timeout: TIMEOUT })
+		.toBeGreaterThan(0);
+	const desktopOnly = [["desktop", desktop]] as const;
+	/** The desktop pane's size, which Fill gives the page. */
+	const paneSize = () =>
+		desktopSurface.evaluate((surface) => ({
+			width: surface.clientWidth,
+			height: surface.clientHeight,
+		}));
+	const showsPane = async () => {
+		const pane = await paneSize();
+		const state = latest();
+		return (
+			Math.abs(state.innerWidth - pane.width) <= 2 &&
+			Math.abs(state.innerHeight - pane.height) <= 2 &&
+			near(await aspect(desktopFrame), pane.width / pane.height)
+		);
+	};
+	const choose = async (item: RegExp) => {
+		await desktop.getByTestId("browser-viewport").click();
+		await desktop.getByRole("menuitemradio", { name: item }).click();
+	};
+	await check("desktop fills its pane", desktopOnly, () =>
+		timeUntil(showsPane),
+	);
+	for (let round = 1; round <= 3; round++) {
+		await check(
+			`desktop switch ${round} to Phone shows at once`,
+			desktopOnly,
+			async () => {
+				await choose(/^Phone/);
+				return timeUntil(async () => {
+					const state = latest();
+					return (
+						state.innerWidth === 390 &&
+						state.innerHeight === 844 &&
+						near(await aspect(desktopFrame), 390 / 844)
+					);
+				});
+			},
+		);
+		await check(
+			`desktop switch ${round} to Fill shows at once`,
+			desktopOnly,
+			async () => {
+				await choose(/^Fill the pane/);
+				return timeUntil(showsPane);
+			},
+		);
+	}
+	await check("desktop window resize shows at once", desktopOnly, async () => {
+		await desktop.setViewportSize({ width: 1200, height: 800 });
+		return timeUntil(showsPane);
+	});
+
+	// The phone, with iOS's keyboard rule, opens the same session.
+	const phoneContext = await browser.newContext({
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true,
+	});
+	await phoneContext.addInitScript(modelIosKeyboard);
+	const phone = await phoneContext.newPage();
+	const cdp = await phoneContext.newCDPSession(phone);
+	const both = [
+		["desktop", desktop],
+		["phone", phone],
+	] as const;
+	const phoneOnly = [["phone", phone]] as const;
+	/** A finger down at `at`, moved by `dy` in twelve steps, and lifted. */
+	const finger = async (at: { x: number; y: number }, dy = 0) => {
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchStart",
+			touchPoints: [at],
+		});
+		for (let step = 1; step <= 12 && dy !== 0; step++)
+			await cdp.send("Input.dispatchTouchEvent", {
+				type: "touchMove",
+				touchPoints: [{ x: at.x, y: at.y + (dy * step) / 12 }],
+			});
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchEnd",
+			touchPoints: [],
+		});
+	};
+	/** Where a page rect's middle shows on screen, in the frame `img`. */
+	const onScreen = async (img: Locator, rect: Rect) => {
+		const box = await img.boundingBox();
+		if (!box) throw new Error("No frame shown");
+		const scale = box.width / latest().innerWidth;
+		return {
+			x: box.x + (rect.x + rect.width / 2) * scale,
+			y: box.y + (rect.y + rect.height / 2) * scale,
+		};
+	};
+	const keyboard = () =>
+		phone.evaluate(() => {
+			const { focuses, isUp } = (window as unknown as { __keyboard: Keyboard })
+				.__keyboard;
+			return {
+				focuses: [...focuses],
+				drops: [
+					...(window as unknown as { __keyboard: Keyboard }).__keyboard.drops,
+				],
+				up: isUp(),
+				active:
+					document.activeElement?.getAttribute("data-testid") ??
+					document.activeElement?.tagName,
+			};
+		});
+	const forgetFocuses = () =>
+		phone.evaluate(() => {
+			const { __keyboard } = window as unknown as { __keyboard: Keyboard };
+			__keyboard.focuses.length = 0;
+			__keyboard.drops.length = 0;
+		});
+	const phoneFrame = phone.getByTestId("browser-frame");
+	const openFullView = async () => {
+		await phone.getByTestId("session-bar-island-overflow").click();
+		await phone.getByTestId("overflow-view-browser").click();
+		await expect
+			.poll(() => aspect(phoneFrame), { timeout: TIMEOUT })
+			.toBeGreaterThan(0);
+	};
+	const phoneSurface = () =>
+		phone.getByTestId("browser-surface").evaluate((surface) => ({
+			width: surface.clientWidth,
+			height: surface.clientHeight,
+		}));
+	const showsPhone = async () => {
+		const surface = await phoneSurface();
+		const state = latest();
+		return (
+			Math.abs(state.innerWidth - surface.width) <= 2 &&
+			near(await aspect(desktopFrame), surface.width / surface.height)
+		);
+	};
+	await new AppPage(phone).goto(sessionUrl);
+
+	await check(
+		"the phone's full view takes the tab, and the desktop shows it at once",
+		both,
+		async () => {
+			await openFullView();
+			return timeUntil(showsPhone);
+		},
+	);
+	await check(
+		"the desktop gets its size back at once when the phone leaves",
+		both,
+		async () => {
+			await phone.getByTestId("browser-close").click();
+			return timeUntil(showsPane);
+		},
+	);
+
+	// The desktop leaves, so the phone alone sizes the tab.
+	await desktop.goto("about:blank");
+	await openFullView();
+	await expect
+		.poll(
+			async () =>
+				Math.abs(latest().innerWidth - (await phoneSurface()).width) <= 2,
+		)
+		.toBe(true);
+
+	const tapCounter = async (img: Locator) => {
+		const before = latest().taps;
+		await finger(await onScreen(img, latest().rects.tap));
+		await expect.poll(() => latest().taps).toBe(before + 1);
+		// test-waits-allow real-wait: a tap that clicks twice shows its second click within this window.
+		await phone.waitForTimeout(600);
+		expect(latest().taps).toBe(before + 1);
+		return { taps: latest().taps };
+	};
+	/** A tap on a field raises the keyboard inside the tap, and typing reaches the field. */
+	const tapField = async (
+		img: Locator,
+		field: "top" | "bottom",
+		text: string,
+	) => {
+		await forgetFocuses();
+		const before = latest().values[field];
+		await finger(await onScreen(img, latest().rects[field]));
+		await expect.poll(() => latest().focused).toBe(field);
+		await expect(phone.getByTestId("browser-surface")).toBeVisible();
+		await expect
+			.poll(async () => (await keyboard()).active)
+			.toBe("browser-keyboard");
+		const shown = await keyboard();
+		expect(
+			shown.focuses.some((focus) => focus.typing && focus.inGesture),
+			JSON.stringify(shown.focuses),
+		).toBe(true);
+		expect(
+			shown.up,
+			`the keyboard is up: ${JSON.stringify({ focuses: shown.focuses, drops: shown.drops })}`,
+		).toBe(true);
+		await phone.keyboard.type(text);
+		await expect.poll(() => latest().values[field]).toBe(before + text);
+		return shown;
+	};
+
+	await check("full view: a tap on the counter counts once", phoneOnly, () =>
+		tapCounter(phoneFrame),
+	);
+	await check(
+		"full view: a tap on a field raises the keyboard, and typing reaches it",
+		phoneOnly,
+		() => tapField(phoneFrame, "top", "full"),
+	);
+
+	// Back to chat, where a tap on the floating player docks it.
+	const dockFrame = phone.getByTestId("browser-player-frame");
+	const dockPage = phone.getByTestId("browser-dock-page");
+	const toDock = async () => {
+		// A field tap that failed to open the full view leaves the phone in the dock already.
+		if (await phone.getByTestId("browser-surface").isVisible())
+			await phone.getByTestId("browser-close").click();
+		if (!(await phone.getByTestId("browser-dock").isVisible()))
+			await phone.getByTestId("browser-player-open").tap();
+		await expect(phone.getByTestId("browser-dock")).toBeVisible();
+		await expect.poll(() => aspect(dockFrame)).toBeGreaterThan(0);
+	};
+	await toDock();
+	await check(
+		"dock: the page's left and right edges show",
+		phoneOnly,
+		async () => {
+			const [img, area] = await Promise.all([
+				dockFrame.boundingBox(),
+				dockPage.boundingBox(),
+			]);
+			if (!img || !area) throw new Error("No dock");
+			expect(Math.abs(img.x - area.x)).toBeLessThanOrEqual(1);
+			expect(Math.abs(img.width - area.width)).toBeLessThanOrEqual(1);
+			return { img, area };
+		},
+	);
+	await check(
+		"dock: a tap on the counter counts once, and raises no keyboard",
+		phoneOnly,
+		async () => {
+			await forgetFocuses();
+			const counted = await tapCounter(dockFrame);
+			const { focuses, up } = await keyboard();
+			expect(
+				focuses.filter((focus) => focus.typing),
+				"no field took focus",
+			).toEqual([]);
+			expect(up).toBe(false);
+			return counted;
+		},
+	);
+	await check(
+		"dock: a tap on a field opens the full view with the keyboard up, and typing reaches it",
+		phoneOnly,
+		() => tapField(dockFrame, "top", "dock"),
+	);
+	await toDock();
+	await check(
+		"dock: a pan brings the page's end into view",
+		phoneOnly,
+		async () => {
+			const area = await dockPage.boundingBox();
+			if (!area) throw new Error("No dock");
+			const middle = {
+				x: area.x + area.width / 2,
+				y: area.y + area.height * 0.75,
+			};
+			const atEnd = async () => {
+				const state = latest();
+				const bottom = await onScreen(dockFrame, state.rects.bottom);
+				return (
+					state.scrollY + state.innerHeight >= state.scrollHeight - 2 &&
+					bottom.y > area.y &&
+					bottom.y < area.y + area.height
+				);
+			};
+			for (let swipe = 0; swipe < 12 && !(await atEnd()); swipe++) {
+				await finger(middle, -area.height / 2);
+				// test-waits-allow real-wait: the page's scroll lands after the swipe, before the next end check.
+				await phone.waitForTimeout(300);
+			}
+			const state = latest();
+			expect(
+				state.scrollY + state.innerHeight,
+				"the page scrolled to its end",
+			).toBeGreaterThanOrEqual(state.scrollHeight - 2);
+			const bottom = await onScreen(dockFrame, state.rects.bottom);
+			expect(bottom.y, "the bottom field shows in the dock").toBeLessThan(
+				area.y + area.height,
+			);
+			return { scrollY: state.scrollY, bottomOnScreen: bottom, area };
+		},
+	);
+	await check(
+		"dock: a tap on the bottom field opens the full view with the keyboard up, and typing reaches it",
+		phoneOnly,
+		() => tapField(dockFrame, "bottom", "end"),
+	);
+
+	await check(
+		"the phone closes the tab from the tab count",
+		phoneOnly,
+		async () => {
+			if (!(await phone.getByTestId("browser-surface").isVisible()))
+				await openFullView();
+			await phone.getByTestId("browser-tab-count").click();
+			await phone.getByRole("menuitem", { name: "Close tab" }).click();
+			await expect
+				.poll(() =>
+					Effect.runPromise(
+						control.rpc.SubscribeBrowserTabs({}).pipe(
+							Stream.runHead,
+							Effect.map(Option.getOrThrow),
+							Effect.map(({ tabs }) => tabs.some((tab) => tab.tabId === tabId)),
+						),
+					),
+				)
+				.toBe(false);
+		},
+	);
+	await phoneContext.close();
+
+	expect(results.filter((result) => !result.ok)).toEqual([]);
+});

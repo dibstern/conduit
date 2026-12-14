@@ -185,6 +185,20 @@ export class BrowserViewer {
 		reject: (error: Error) => void;
 	}[] = [];
 
+	/** Whether the page last showed a field under this point. */
+	fieldAt(x: number, y: number): boolean {
+		// Inside a rect, the point is past none of its four edges.
+		return !!this.slots.fields?.rects.some(
+			(rect) =>
+				Math.max(
+					rect.x - x,
+					x - rect.x - rect.width,
+					rect.y - y,
+					y - rect.y - rect.height,
+				) <= 0,
+		);
+	}
+
 	constructor(tabId: string, viewer: BrowserViewerKind = "full") {
 		this.#tabId = tabId;
 		this.#viewer = viewer;

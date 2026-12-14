@@ -297,6 +297,34 @@ export const selectedText = async (page: Page) =>
 export const FOCUS_BINDING = "__conduitFocusChanged";
 export const WATCH_FOCUS = `for (const type of ["focusin", "focusout"]) addEventListener(type, () => globalThis.${FOCUS_BINDING}?.(), true);`;
 
+/** Called from each tab page's top frame when the fields in view move. */
+export const FIELDS_BINDING = "__conduitFieldsShown";
+/** At most this many fields' boxes reach a viewer. */
+export const FIELDS_SHOWN = 50;
+export const WATCH_FIELDS = `(() => {
+	if (window !== top) return;
+	const takesTyping = ${takesTyping};
+	let sent = "";
+	let timer;
+	const send = () => {
+		timer = undefined;
+		const rects = [];
+		for (const element of document.querySelectorAll("input, textarea, [contenteditable]")) {
+			const { x, y, width, height } = element.getBoundingClientRect();
+			const inView = width > 0 && height > 0 && x < innerWidth && y < innerHeight && x + width > 0 && y + height > 0;
+			if (inView && takesTyping(element)) rects.push({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+			if (rects.length === ${FIELDS_SHOWN}) break;
+		}
+		const next = JSON.stringify(rects);
+		if (next !== sent) globalThis.${FIELDS_BINDING}?.(rects);
+		sent = next;
+	};
+	const soon = () => { timer ??= setTimeout(send, 50); };
+	for (const type of ["scroll", "resize", "input", "focusin", "load", "transitionend"]) addEventListener(type, soon, true);
+	new MutationObserver(soon).observe(document, { subtree: true, childList: true, attributes: true });
+	soon();
+})();`;
+
 /**
  * Called from every frame of every tab page once a select whose menu would
  * open takes focus. Chromium draws no menu headless, so the hook keeps the

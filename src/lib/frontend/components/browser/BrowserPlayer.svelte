@@ -2,6 +2,7 @@
      corner. On the phone a tap docks it above the composer (V11). A mini viewer scales the frame and never reports
      a size, so the tab keeps its own. -->
 <script lang="ts">
+	import { Portal } from "bits-ui";
 	import { agentColor, browserPlayer, BrowserViewer, driverStatusLabel, minimisedPlayers, pageTapY, selectedBrowserTab } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
@@ -10,6 +11,7 @@
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
+	import TextInput from "../ui/TextInput.svelte";
 	import { activeSessionView, showBrowserView } from "../layout/session-views.js";
 	import BrowserDriverToggle from "./BrowserDriverToggle.svelte";
 
@@ -35,9 +37,13 @@
 	});
 	const corner = $derived(compact && browserPlayer.docked && sessionViewState.keyboardOpen ? `top-${browserPlayer.corner.split("-")[1]}` : browserPlayer.corner);
 
+	/** Set by your tap on the dock's page: the field focus the page had reported before it. */
+	let tapped = $state<{ focus: BrowserViewer["slots"]["editableFocus"] }>();
+	// A tap that opened the full view keeps watching until the page says what it focused.
+	const watching = $derived(shown || !!tapped);
 	let viewer = $state<BrowserViewer>();
 	$effect(() => {
-		if (!shown || !tabId) return;
+		if (!watching || !tabId) return;
 		const attached = new BrowserViewer(tabId, "mini");
 		viewer = attached;
 		return () => {
@@ -57,10 +63,15 @@
 	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
 
-	// The dock's page area fits the frame's width, so the page's edges show, and crops it from the top down.
+	// The dock's page area fits the frame's width, so the page's edges show, and shows a slice of its height.
 	let pageArea = $state<HTMLDivElement>();
 	let pageWidth = $state(0);
+	let pageHeight = $state(0);
 	const fit = $derived(frame && frame.width > 0 ? { scale: pageWidth / frame.width } : undefined);
+	/** How far down the tab's viewport the slice starts, in page pixels, kept inside the frame as it resizes. */
+	let cropTop = $state(0);
+	const maxCrop = $derived(frame && fit ? Math.max(0, frame.height - pageHeight / fit.scale) : 0);
+	const crop = $derived(Math.min(cropTop, maxCrop));
 	/** When you last tapped the dock's page while the agent drives. */
 	let hintAt = $state(0);
 	$effect(() => {
@@ -68,20 +79,24 @@
 		const timer = setTimeout(() => (hintAt = 0), HINT_MS);
 		return () => clearTimeout(timer);
 	});
-	/** Set by your tap on the dock's page: the field focus the page had reported before it. */
-	let tapped = $state<{ focus: typeof slots.editableFocus }>();
+	/** Holds the keys from a tap on a field until the full view's own input takes them. */
+	let keys = $state<HTMLInputElement>();
 	// A tap that focuses a page field opens the full view, where the page has room above the keyboard (V12).
 	$effect(() => {
 		const focus = slots.editableFocus;
 		if (!tapped || focus === tapped.focus) return;
 		tapped = undefined;
 		if (focus?.focused && !agentDrives) showBrowserView();
+		// The tap looked like it hit a field but focused none, so the keyboard it raised goes.
+		else keys?.blur();
 	});
 
 	function dragStart(event: PointerEvent) {
 		if (event.button !== 0 || (event.target as Element).closest("button:not([data-player-open])")) return;
 		dragged = false;
 		const onPage = docked && !!(event.target as Element).closest("[data-testid=browser-dock-page]");
+		// The tap's follow-up mousedown would take focus from the input holding iOS's keyboard.
+		if (onPage) event.preventDefault();
 		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: 0, y: 0, moved: false, onPage };
 	}
 
@@ -121,7 +136,7 @@
 		const box = pageArea?.getBoundingClientRect();
 		if (!box || !fit || !frame) return undefined;
 		const x = (event.clientX - box.left) / fit.scale;
-		const y = (event.clientY - box.top) / fit.scale;
+		const y = (event.clientY - box.top) / fit.scale + crop;
 		if (clamp) return { x: Math.min(frame.width, Math.max(0, x)), y: Math.min(frame.height, Math.max(0, y)) };
 		return x >= 0 && y >= 0 && x <= frame.width && y <= frame.height ? { x, y } : undefined;
 	}
@@ -139,6 +154,11 @@
 		tapped = { focus: slots.editableFocus };
 		pageTapY.set(tabId, y);
 		viewer.tap(x, y);
+		// iOS raises the keyboard only for focus inside a gesture, so a tap on a field takes it here, before the page
+		// says it focused, and opens the full view, whose input takes it over.
+		if (!viewer.fieldAt(x, y)) return;
+		keys?.focus({ preventScroll: true });
+		showBrowserView();
 	}
 
 	/** A pan on the dock's page scrolls it by the finger's move since the last one, in page pixels. */
@@ -149,7 +169,12 @@
 		}
 		// A finger that leaves the dock while it pans keeps scrolling the page.
 		const point = pagePoint(event, true);
-		if (point && fit && (dx || dy)) viewer?.scroll(point.x, point.y, dx / fit.scale, dy / fit.scale);
+		if (!point || !fit) return;
+		// The slice moves first, then the page scrolls by the rest, so a pan reaches the page's either end.
+		const wanted = crop + dy / fit.scale;
+		cropTop = Math.min(Math.max(wanted, 0), maxCrop);
+		const rest = wanted - cropTop;
+		if (dx || rest) viewer?.scroll(point.x, point.y, dx / fit.scale, rest);
 	}
 
 	function dock() {
@@ -159,6 +184,11 @@
 
 <!-- A drag follows the pointer anywhere, since it leaves the player's header on the first move. -->
 <svelte:window onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd} />
+
+<!-- In the body: the full view a field tap opens makes the chat inert, and losing focus would drop iOS's keyboard. -->
+{#if compact}
+	<Portal><TextInput bind:element={keys} chrome="bare" size="content" data-testid="browser-dock-keys" aria-hidden="true" tabindex={-1} autocomplete="off" autocapitalize="off" spellcheck="false" class="pointer-events-none fixed top-0 left-0 size-px text-[16px] opacity-0" /></Portal>
+{/if}
 
 {#if shown && tab && driver && sessionId && docked}
 	<!-- In the flow above the composer, so the transcript ends where the dock starts. -->
@@ -179,10 +209,10 @@
 			<BrowserDriverToggle tabId={tab.tabId} {driver} compact />
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
-		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth}>
-			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" />{/if}
+		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
+			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" style:translate={fit && crop ? `0 ${-crop * fit.scale}px` : undefined} />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
-				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * fit.scale}px`} style:top={`${slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
+				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * fit.scale}px`} style:top={`${(slots.agentPointer.y - crop) * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
 			{/if}
 			{#if hintAt && agentDrives}
 				<div role="status" data-testid="browser-dock-hint" class="pointer-events-none absolute top-[8px] right-[8px] left-[8px] rounded-lg border border-border bg-popover-bg px-2 py-1.5 text-xs text-text shadow-dropdown">{driverStatusLabel(true, agent?.label ?? "The agent", isProcessing())}. Use <b class="font-semibold">Take control</b> to use the page.</div>

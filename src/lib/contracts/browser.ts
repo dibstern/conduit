@@ -190,6 +190,9 @@ const Rect = Schema.Struct({
 	height: Schema.Finite,
 });
 
+/** What a page's field watcher sends: untrusted until decoded. */
+export const PageFields = Schema.Array(Rect);
+
 export const SelectMenu = Schema.Struct({
 	selectId: Schema.String,
 	multiple: Schema.Boolean,
@@ -233,6 +236,12 @@ export const BrowserStreamDown = Schema.Union([
 		focused: Schema.Boolean,
 		rect: Schema.optionalKey(Rect),
 	}),
+	/**
+	 * The boxes of the fields in view, in the top frame. A phone tap on one
+	 * focuses the viewer's input inside the tap, the only time iOS raises the
+	 * keyboard, before the page can report what the tap focused.
+	 */
+	Schema.TaggedStruct("fields", { rects: PageFields }),
 	Schema.TaggedStruct("selectMenu", { menu: Schema.NullOr(SelectMenu) }),
 	Schema.TaggedStruct("dialog", { dialog: Schema.NullOr(PageDialog) }),
 	/** The page's selection, in answer to a copy request. */
