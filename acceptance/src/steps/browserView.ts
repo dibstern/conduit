@@ -15,6 +15,7 @@ const frame = (file: string, width: number, height: number) =>
 		).toString("base64"),
 		width,
 		height,
+		zoom: 1,
 	}) as const;
 export const FRAME = frame("checkout-frame.jpg", 726, 784);
 // Wider than the phone dock, so filling the dock would crop its sides.

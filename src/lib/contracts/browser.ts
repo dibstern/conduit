@@ -215,11 +215,16 @@ export type SelectMenu = typeof SelectMenu.Type;
  * text is the exception: every copy gets its own answer, in order.
  */
 export const BrowserStreamDown = Schema.Union([
-	/** A screencast JPEG, base64, and the viewport size it was taken at. */
+	/**
+	 * A screencast JPEG, base64, and the viewport size it was taken at. `zoom`
+	 * is the page's pinch zoom: frame pixels per page pixel, which every point
+	 * and distance a viewer sends is divided by.
+	 */
 	Schema.TaggedStruct("frame", {
 		data: Schema.String,
 		width: NonNegativeInt,
 		height: NonNegativeInt,
+		zoom: Schema.Finite,
 	}),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
@@ -288,6 +293,12 @@ export const BrowserStreamUp = Schema.Union([
 		deltaX: Schema.Finite,
 		deltaY: Schema.Finite,
 		modifiers: Modifiers,
+	}),
+	/** Zooms the page by `scale` about a point, as two fingers (`touch`) or a trackpad (`mouse`) pinch. */
+	Schema.TaggedStruct("pinch", {
+		...Point,
+		scale: Schema.Finite,
+		source: Schema.Literals(["touch", "mouse"]),
 	}),
 	/** `key` and `code` as in a KeyboardEvent. */
 	Schema.TaggedStruct("key", {

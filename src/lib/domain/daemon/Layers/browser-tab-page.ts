@@ -99,6 +99,7 @@ export const onFrames = (
 			data,
 			width: Math.round(metadata.deviceWidth),
 			height: Math.round(metadata.deviceHeight),
+			zoom: metadata.pageScaleFactor,
 		});
 	});
 
@@ -180,11 +181,19 @@ export type PageInput = Exclude<
 	}
 >;
 
-/** Applies your input to the page; `held` is the modifier keys it holds. */
+/** How fast a pinch step's fingers move, in pixels a second. */
+const PINCH_SPEED = 100_000;
+
+/**
+ * Applies your input to the page; `held` is the modifier keys it holds. Points
+ * and distances come in frame pixels, and the page takes them in its view's,
+ * which are `zoom` times larger once it is pinch-zoomed.
+ */
 export const applyInput = (
 	page: Page,
 	cdp: CDPSession,
 	held: Set<string>,
+	zoom: number,
 	input: PageInput,
 ): Promise<unknown> => {
 	const insertText = ({ text }: { text: string }) =>
@@ -193,8 +202,8 @@ export const applyInput = (
 		pointer: ({ kind, x, y, button, clickCount, modifiers }) =>
 			cdp.send("Input.dispatchMouseEvent", {
 				type: MOUSE_EVENT[kind],
-				x,
-				y,
+				x: x / zoom,
+				y: y / zoom,
 				button,
 				clickCount,
 				modifiers: modifierMask(modifiers),
@@ -202,11 +211,20 @@ export const applyInput = (
 		wheel: ({ x, y, deltaX, deltaY, modifiers }) =>
 			cdp.send("Input.dispatchMouseEvent", {
 				type: "mouseWheel",
-				x,
-				y,
-				deltaX,
-				deltaY,
+				x: x / zoom,
+				y: y / zoom,
+				deltaX: deltaX / zoom,
+				deltaY: deltaY / zoom,
 				modifiers: modifierMask(modifiers),
+			}),
+		pinch: ({ x, y, scale, source }) =>
+			cdp.send("Input.synthesizePinchGesture", {
+				x: x / zoom,
+				y: y / zoom,
+				scaleFactor: scale,
+				gestureSourceType: source,
+				// Fast enough that a step lands in a few frames, before the viewer sends the next.
+				relativeSpeed: PINCH_SPEED,
 			}),
 		key: (input) => pressKey(page.keyboard, held, input),
 		text: insertText,
@@ -309,10 +327,15 @@ export const WATCH_FIELDS = `(() => {
 	const send = () => {
 		timer = undefined;
 		const rects = [];
+		// In frame pixels: the box within the pinch-zoomed view, scaled by its zoom.
+		const { offsetLeft, offsetTop, width: viewWidth, height: viewHeight, scale } = visualViewport;
 		for (const element of document.querySelectorAll("input, textarea, [contenteditable]")) {
-			const { x, y, width, height } = element.getBoundingClientRect();
-			const inView = width > 0 && height > 0 && x < innerWidth && y < innerHeight && x + width > 0 && y + height > 0;
-			if (inView && takesTyping(element)) rects.push({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
+			const box = element.getBoundingClientRect();
+			const { width, height } = box;
+			const x = box.x - offsetLeft;
+			const y = box.y - offsetTop;
+			const inView = width > 0 && height > 0 && x < viewWidth && y < viewHeight && x + width > 0 && y + height > 0;
+			if (inView && takesTyping(element)) rects.push({ x: Math.round(x * scale), y: Math.round(y * scale), width: Math.round(width * scale), height: Math.round(height * scale) });
 			if (rects.length === ${FIELDS_SHOWN}) break;
 		}
 		const next = JSON.stringify(rects);
@@ -321,6 +344,7 @@ export const WATCH_FIELDS = `(() => {
 	};
 	const soon = () => { timer ??= setTimeout(send, 50); };
 	for (const type of ["scroll", "resize", "input", "focusin", "load", "transitionend"]) addEventListener(type, soon, true);
+	for (const type of ["scroll", "resize"]) visualViewport.addEventListener(type, soon);
 	new MutationObserver(soon).observe(document, { subtree: true, childList: true, attributes: true });
 	soon();
 })();`;

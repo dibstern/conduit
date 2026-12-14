@@ -73,6 +73,11 @@
 	let frameBox = $state<HTMLDivElement>();
 	let keyboardInput = $state<HTMLInputElement>();
 	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean } | undefined;
+	type ScreenPoint = { clientX: number; clientY: number };
+	/** A second finger makes the touch a pinch until both lift: each finger by pointer id, and how far apart they last were. */
+	let pinch: { fingers: Map<number, ScreenPoint>; apart: number } | undefined;
+	/** A Safari gesture's scale when it last zoomed the page. */
+	let gestureScale = 1;
 	/** When a touch last ended; iOS follows a tap with mouse events even after a prevented pointerdown. */
 	let touchEndedAt = -Infinity;
 	let keyboardInset = $state(0);
@@ -179,7 +184,7 @@
 	});
 
 	/** The event's point on the page, or none off the frame unless `clamp` pulls it to the frame's edge. */
-	function pagePoint(event: MouseEvent, clamp = false) {
+	function pagePoint(event: ScreenPoint, clamp = false) {
 		const box = frameBox?.getBoundingClientRect();
 		if (!frame || !box || scale <= 0) return undefined;
 		const x = (event.clientX - box.left) / scale;
@@ -201,16 +206,45 @@
 		else surface?.setPointerCapture(event.pointerId);
 	}
 
-	// While you drive, a tap clicks the page and a pan scrolls it.
+	// While you drive, a tap clicks the page, a pan scrolls it and a pinch zooms it.
 	function touchDown(event: PointerEvent) {
-		if (touch) return;
 		// No compatibility mouse events, whose focus change would drop the keyboard.
 		event.preventDefault();
-		touch = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, panned: false };
+		const at = { clientX: event.clientX, clientY: event.clientY };
+		if (!touch) touch = { pointerId: event.pointerId, startX: at.clientX, startY: at.clientY, lastX: at.clientX, lastY: at.clientY, panned: false };
+		else if (!pinch) {
+			const first = { clientX: touch.lastX, clientY: touch.lastY };
+			pinch = { fingers: new Map([[touch.pointerId, first], [event.pointerId, at]]), apart: distance(first, at) };
+		} else return;
 		surface?.setPointerCapture(event.pointerId);
 	}
 
+	const distance = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
+	// The page zooms as the fingers spread or close, about the point between them.
+	function pinchMove(event: PointerEvent, held: NonNullable<typeof pinch>) {
+		if (!held.fingers.has(event.pointerId)) return;
+		held.fingers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+		const [a, b] = [...held.fingers.values()];
+		// One finger has lifted, and the other alone does nothing until it does too.
+		if (!a || !b) return;
+		const apart = distance(a, b);
+		const point = pagePoint({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 });
+		if (point && apart > 0 && held.apart > 0) viewer?.pinch({ ...point, scale: apart / held.apart, source: "touch" });
+		held.apart = apart;
+	}
+
+	// A pinch clicks nothing, and ends once both fingers lift.
+	function pinchUp(event: PointerEvent, held: NonNullable<typeof pinch>) {
+		held.fingers.delete(event.pointerId);
+		if (held.fingers.size > 0) return;
+		pinch = undefined;
+		touch = undefined;
+		touchEndedAt = event.timeStamp;
+	}
+
 	function touchMove(event: PointerEvent) {
+		if (pinch) return pinchMove(event, pinch);
 		if (event.pointerId !== touch?.pointerId) return;
 		if (!touch.panned && Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) < TAP_SLOP_PX) return;
 		touch.panned = true;
@@ -221,6 +255,7 @@
 	}
 
 	function touchUp(event: PointerEvent) {
+		if (pinch) return pinchUp(event, pinch);
 		if (event.pointerId !== touch?.pointerId) return;
 		const tapped = !touch.panned;
 		touch = undefined;
@@ -259,7 +294,34 @@
 		if (!point || !viewer) return;
 		event.preventDefault();
 		const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surfaceHeight : 1;
-		viewer.scroll(point.x, point.y, (event.deltaX * unit) / scale, (event.deltaY * unit) / scale, modifiers(event));
+		// Chromium and Firefox send a trackpad pinch as a wheel with ctrl held, its deltaY -100 ln(scale).
+		if (event.ctrlKey) viewer.pinch({ ...point, scale: Math.exp((-event.deltaY * unit) / 100), source: "mouse" });
+		else viewer.scroll(point.x, point.y, (event.deltaX * unit) / scale, (event.deltaY * unit) / scale, modifiers(event));
+	}
+
+	/** WebKit's GestureEvent, which TypeScript's DOM types leave out. */
+	const isGesture = (event: Event): event is Event & ScreenPoint & { scale: number } => "scale" in event && "clientX" in event && "clientY" in event;
+
+	// Safari sends a trackpad pinch as gesture events, each with its scale since the gesture began. It never zooms
+	// conduit itself, and on a phone the fingers' pointers zoom the page instead.
+	function safariPinch(node: HTMLElement) {
+		const begin = (event: Event) => {
+			event.preventDefault();
+			gestureScale = 1;
+		};
+		const change = (event: Event) => {
+			event.preventDefault();
+			if (!isGesture(event)) return;
+			const point = touch || agentDrives || statePage || selectMenu || pageDialog ? undefined : pagePoint(event);
+			if (point && event.scale > 0) viewer?.pinch({ ...point, scale: event.scale / gestureScale, source: "mouse" });
+			gestureScale = event.scale;
+		};
+		node.addEventListener("gesturestart", begin);
+		node.addEventListener("gesturechange", change);
+		return () => {
+			node.removeEventListener("gesturestart", begin);
+			node.removeEventListener("gesturechange", change);
+		};
 	}
 
 	// Characters reach the page as text, so composed and pasted text arrive whole; other keys go as presses.
@@ -447,7 +509,10 @@
 		</div>
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div data-testid="browser-surface" bind:this={surface} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (touch = undefined)} onmousedown={mouseInput} onmousemove={mouseInput} onmouseup={mouseInput} onwheel={wheel} oncontextmenu={(event) => {
+		<div data-testid="browser-surface" bind:this={surface} {@attach safariPinch} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => {
+				touch = undefined;
+				pinch = undefined;
+			}} onmousedown={mouseInput} onmousemove={mouseInput} onmouseup={mouseInput} onwheel={wheel} oncontextmenu={(event) => {
 				if (!agentDrives && !statePage) event.preventDefault();
 			}}>
 			{#if frame && scale > 0}

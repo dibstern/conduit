@@ -8,7 +8,8 @@
 // twice or not at all; a tap on a field focuses conduit's input only after the tap, so iOS shows no
 // keyboard; a tap off any field raises the keyboard anyway; typing never reaches the page; the dock
 // crops the page's edges, or its bottom, so a pan can't bring the page's end into view; the phone
-// can't close the tab.
+// can't close the tab; a pinch doesn't zoom the page, or zooms it about some other point; once zoomed,
+// a tap lands off its target or a pan moves the page by the wrong amount; the page won't zoom back out.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -43,6 +44,7 @@ button { font-size: 18px; padding: 12px 18px; margin-top: 14px } .filler { heigh
 let taps = 0;
 const box = (id) => { const { x, y, width, height } = document.getElementById(id).getBoundingClientRect(); return { x, y, width, height }; };
 const report = (event) => fetch("/log?s=" + encodeURIComponent(JSON.stringify({ at: performance.timeOrigin + performance.now(), event, scrollY, innerWidth, innerHeight,
+	zoom: visualViewport.scale, viewLeft: visualViewport.offsetLeft, viewTop: visualViewport.offsetTop, pageTop: visualViewport.pageTop,
 	scrollHeight: document.documentElement.scrollHeight, taps, focused: document.activeElement?.id ?? "",
 	values: { top: document.getElementById("top").value, bottom: document.getElementById("bottom").value },
 	rects: { top: box("top"), tap: box("tap"), bottom: box("bottom") } })));
@@ -51,7 +53,10 @@ addEventListener("input", () => report("input"));
 addEventListener("focusin", () => report("focus"));
 addEventListener("resize", () => report("resize"));
 let settle;
-addEventListener("scroll", () => { clearTimeout(settle); settle = setTimeout(() => report("scroll"), 80); });
+const settled = () => { clearTimeout(settle); settle = setTimeout(() => report("scroll"), 80); };
+addEventListener("scroll", settled);
+visualViewport.addEventListener("scroll", settled);
+visualViewport.addEventListener("resize", settled);
 report("load");
 </script>`;
 const DEV_SERVER = `const fs = require("node:fs");
@@ -74,6 +79,11 @@ type PageState = {
 	scrollY: number;
 	innerWidth: number;
 	innerHeight: number;
+	/** The pinch zoom, and where the zoomed view sits in the page's layout viewport and in the page. */
+	zoom: number;
+	viewLeft: number;
+	viewTop: number;
+	pageTop: number;
 	scrollHeight: number;
 	taps: number;
 	focused: string;
@@ -451,6 +461,26 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		await desktop.setViewportSize({ width: 1200, height: 800 });
 		return timeUntil(showsPane);
 	});
+	await check(
+		"desktop: a trackpad pinch zooms the page, and back out",
+		desktopOnly,
+		async () => {
+			const box = await desktopFrame.boundingBox();
+			if (!box) throw new Error("No frame shown");
+			await desktop.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+			// Chromium sends a trackpad pinch to the page as a wheel with ctrl held: here, zoom e^0.4.
+			await desktop.keyboard.down("Control");
+			await desktop.mouse.wheel(0, -40);
+			await expect
+				.poll(() => near(latest().zoom, Math.exp(0.4), 0.08))
+				.toBe(true);
+			const zoomed = latest().zoom;
+			await desktop.mouse.wheel(0, 40);
+			await desktop.keyboard.up("Control");
+			await expect.poll(() => latest().zoom).toBeLessThan(1.02);
+			return { zoomed };
+		},
+	);
 
 	// The phone, with iOS's keyboard rule, opens the same session.
 	const phoneContext = await browser.newContext({
@@ -491,14 +521,39 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 			touchPoints: [],
 		});
 	};
-	/** Where a page rect's middle shows on screen, in the frame `img`. */
+	/** Two fingers `from` apart either side of `at`, spread or closed to `to` apart in twelve steps, and lifted. */
+	const fingers = async (
+		at: { x: number; y: number },
+		from: number,
+		to: number,
+	) => {
+		const pair = (apart: number) => [
+			{ x: at.x - apart / 2, y: at.y, id: 0 },
+			{ x: at.x + apart / 2, y: at.y, id: 1 },
+		];
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchStart",
+			touchPoints: pair(from),
+		});
+		for (let step = 1; step <= 12; step++)
+			await cdp.send("Input.dispatchTouchEvent", {
+				type: "touchMove",
+				touchPoints: pair(from + ((to - from) * step) / 12),
+			});
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchEnd",
+			touchPoints: [],
+		});
+	};
+	/** Where a page rect's middle shows on screen, in the frame `img`, as the page is zoomed. */
 	const onScreen = async (img: Locator, rect: Rect) => {
 		const box = await img.boundingBox();
+		const { innerWidth, zoom, viewLeft, viewTop } = latest();
 		if (!box) throw new Error("No frame shown");
-		const scale = box.width / latest().innerWidth;
+		const scale = (box.width / innerWidth) * zoom;
 		return {
-			x: box.x + (rect.x + rect.width / 2) * scale,
-			y: box.y + (rect.y + rect.height / 2) * scale,
+			x: box.x + (rect.x + rect.width / 2 - viewLeft) * scale,
+			y: box.y + (rect.y + rect.height / 2 - viewTop) * scale,
 		};
 	};
 	const keyboard = () =>
@@ -632,6 +687,74 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		"full view: a tap on a field raises the keyboard, and typing reaches it",
 		phoneOnly,
 		() => tapField(phoneFrame, "top", "full"),
+	);
+
+	// Between the top field and the counter, so both stay in view at 1.5 times.
+	const between = async () => {
+		const [field, counter] = [
+			await onScreen(phoneFrame, latest().rects.top),
+			await onScreen(phoneFrame, latest().rects.tap),
+		];
+		return { x: (field.x + counter.x) / 2, y: (field.y + counter.y) / 2 };
+	};
+	await check(
+		"full view: two fingers spreading zoom the page about the point between them",
+		phoneOnly,
+		async () => {
+			const at = await between();
+			await fingers(at, 100, 150);
+			await expect.poll(() => near(latest().zoom, 1.5, 0.08)).toBe(true);
+			const held = await between();
+			expect(
+				Math.hypot(held.x - at.x, held.y - at.y),
+				"the point between the fingers stays under them",
+			).toBeLessThan(12);
+			return { zoom: latest().zoom, at, held };
+		},
+	);
+	await check(
+		"full view zoomed: a tap on the counter counts once",
+		phoneOnly,
+		() => tapCounter(phoneFrame),
+	);
+	await check(
+		"full view zoomed: a tap on a field raises the keyboard, and typing reaches it",
+		phoneOnly,
+		() => tapField(phoneFrame, "top", "zoomed"),
+	);
+	await check(
+		"full view zoomed: a pan moves the page by the finger's travel",
+		phoneOnly,
+		async () => {
+			const { pageTop, zoom } = latest();
+			const box = await phoneFrame.boundingBox();
+			if (!box) throw new Error("No frame shown");
+			await finger(
+				{ x: box.x + box.width / 2, y: box.y + box.height / 2 },
+				-90,
+			);
+			// The finger's travel in the zoomed page's own pixels.
+			const travel = (90 * latest().innerWidth) / box.width / zoom;
+			await expect
+				.poll(() => near(latest().pageTop - pageTop, travel, 0.25))
+				.toBe(true);
+			return { moved: latest().pageTop - pageTop, travel };
+		},
+	);
+	await check(
+		"full view: two fingers closing zoom the page back out",
+		phoneOnly,
+		async () => {
+			const box = await phoneFrame.boundingBox();
+			if (!box) throw new Error("No frame shown");
+			await fingers(
+				{ x: box.x + box.width / 2, y: box.y + box.height / 2 },
+				150,
+				90,
+			);
+			await expect.poll(() => latest().zoom).toBeLessThan(1.02);
+			return { zoom: latest().zoom };
+		},
 	);
 
 	// Back to chat, where a tap on the floating player docks it.

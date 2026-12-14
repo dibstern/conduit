@@ -20,6 +20,7 @@ const frame = (n: number): BrowserStreamDown => ({
 	data: `frame-${n}`,
 	width: 800,
 	height: 600,
+	zoom: 1,
 });
 
 const navigation = (url: string): BrowserStreamDown => ({

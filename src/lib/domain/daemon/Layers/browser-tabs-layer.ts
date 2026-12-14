@@ -166,6 +166,8 @@ interface Tab {
 	theme: "light" | "dark" | undefined;
 	// The size of the full viewer that last attached or resized.
 	fill: { readonly width: number; readonly height: number } | undefined;
+	// The page's pinch zoom in its last frame: page pixels to frame pixels.
+	zoom: number;
 	// Each full viewer's size, the newest report last.
 	readonly sizes: Map<
 		ViewerSlots,
@@ -330,18 +332,35 @@ const selectOpened = (r: Registry, page: Page, frame: Frame) =>
 const openSelect = async (tab: Tab, frame: Frame, opening: number) => {
 	const element = await focusedSelect(frame);
 	if (element !== null)
-		showSelect(tab, { frame, element, menu: await menuOf(element) }, opening);
+		showSelect(
+			tab,
+			{ frame, element, menu: await menuOf(element, tab.zoom) },
+			opening,
+		);
 };
 
-/** The select's menu, unless it has no box to hang under. */
-const menuOf = async (element: ElementHandle<HTMLSelectElement>) => {
-	const [{ multiple, options }, anchor] = await Promise.all([
+/** The select's menu, its box in frame pixels, unless it has no box to hang under. */
+const menuOf = async (
+	element: ElementHandle<HTMLSelectElement>,
+	zoom: number,
+) => {
+	const [{ multiple, options }, box] = await Promise.all([
 		element.evaluate(selectOptions),
 		element.boundingBox(),
 	]);
-	return anchor === null
+	return box === null
 		? undefined
-		: { selectId: `select-${randomUUID()}`, multiple, anchor, options };
+		: {
+				selectId: `select-${randomUUID()}`,
+				multiple,
+				anchor: {
+					x: box.x * zoom,
+					y: box.y * zoom,
+					width: box.width * zoom,
+					height: box.height * zoom,
+				},
+				options,
+			};
 };
 
 // A later opening, or a close since this one began, wins.
@@ -659,6 +678,7 @@ const addTab = (
 			theme: undefined,
 			// Until a full viewer reports its size, Fill is the size the tab opened at.
 			fill: Option.getOrUndefined(Option.fromNullishOr(page.viewportSize())),
+			zoom: 1,
 			sizes: new Map(),
 			refused: undefined,
 			diagnostics: noDiagnostics(),
@@ -670,7 +690,11 @@ const addTab = (
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
 		tab.cdp.then(
-			(cdp) => onFrames(cdp, (frame) => broadcast(tab, frame)),
+			(cdp) =>
+				onFrames(cdp, (frame) => {
+					tab.zoom = frame.zoom;
+					broadcast(tab, frame);
+				}),
 			() => {},
 		);
 		page.on("popup", (popup) => r.run(adopt(r, tabId, popup)));
@@ -1146,7 +1170,9 @@ const receive = (
 		whenUserDrives(
 			tab,
 			Effect.ignore(
-				withCdp(tab, (cdp) => applyInput(tab.page, cdp, tab.held, event)),
+				withCdp(tab, (cdp) =>
+					applyInput(tab.page, cdp, tab.held, tab.zoom, event),
+				),
 			),
 		);
 	// A click that opens a dialog must not hold up your answer to it.
@@ -1155,6 +1181,7 @@ const receive = (
 		pointer: (event) =>
 			onPage(r, tab, Effect.andThen(input(event), focusAfter(r, tab, event))),
 		wheel: apply,
+		pinch: apply,
 		key: apply,
 		text: apply,
 		composition: apply,

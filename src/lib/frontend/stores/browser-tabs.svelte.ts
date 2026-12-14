@@ -166,6 +166,8 @@ const decodeDown = Schema.decodeUnknownOption(
 const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
 /** The pause before a dropped stream socket redials. */
 export const REDIAL_MS = 1000;
+/** About how long the page takes to zoom one pinch step; steps sent faster would queue up behind it. */
+export const PINCH_STEP_MS = 80;
 
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
@@ -179,6 +181,9 @@ export class BrowserViewer {
 	#socket: WebSocket | null = null;
 	#redial: ReturnType<typeof setTimeout> | undefined;
 	#closed = false;
+	/** The pinch not yet sent: the latest point, scaled by every step since the last one went. */
+	#pinch: PageInput<"pinch"> = { x: 0, y: 0, scale: 1, source: "touch" };
+	#pinchTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Copies waiting for the page's `copied` reply. */
 	#copies: {
 		resolve: (text: string) => void;
@@ -290,6 +295,16 @@ export class BrowserViewer {
 		this.#send({ _tag: "wheel", x, y, deltaX, deltaY, modifiers });
 	}
 
+	/** Zoom the page by `scale` about a point, gathering the steps of a fast pinch into one. */
+	pinch(input: PageInput<"pinch">): void {
+		this.#pinch = { ...input, scale: input.scale * this.#pinch.scale };
+		this.#pinchTimer ??= setTimeout(() => {
+			this.#pinchTimer = undefined;
+			this.#send({ _tag: "pinch", ...this.#pinch });
+			this.#pinch = { ...this.#pinch, scale: 1 };
+		}, PINCH_STEP_MS);
+	}
+
 	/** Press or release a key the page takes as a key rather than as text. */
 	key(input: PageInput<"key">): void {
 		this.#send({ _tag: "key", ...input });
@@ -351,6 +366,7 @@ export class BrowserViewer {
 	close(): void {
 		this.#closed = true;
 		clearTimeout(this.#redial);
+		clearTimeout(this.#pinchTimer);
 		this.#redial = undefined;
 		this.#socket?.close();
 	}
