@@ -51,7 +51,9 @@
 	<div bind:this={logEl} class={className} use:enableTouchActive role="region" aria-label={`Turn log, ${stepCount} ${stepCount === 1 ? "step" : "steps"}`} hidden={mode !== "shown"} data-testid={phase !== "settled" ? "turn-live-activity" : undefined}>
 		{#if phase !== "settled" && earlierCount > 0}
 			<Button variant="ghost" size="content" tone="secondary" hoverFill="none" align="start" touchTarget
-				class="px-[6px] py-[7px] text-[12px]" aria-expanded={rowMode === "all"} onclick={toggleEarlier}>{rowMode === "ticker" ? `+ ${plural(earlierCount, "earlier step")}` : "Hide earlier steps"}</Button>
+				class="gap-[8px] px-[6px] pl-0 py-[7px] text-[12px]" ariaLabel={rowMode === "ticker" ? `+ ${plural(earlierCount, "earlier step")}` : "Hide earlier steps"} aria-expanded={rowMode === "all"} onclick={toggleEarlier}>
+				<!-- The 14px slot centres "+" on the step icons below. -->
+				<span class="w-[14px] shrink-0 text-center" aria-hidden="true">{rowMode === "ticker" ? "+" : ""}</span>{rowMode === "ticker" ? plural(earlierCount, "earlier step") : "Hide earlier steps"}</Button>
 		{/if}
 		{#each visibleEntries as entry (entry.uuid)}
 			<div hidden={rowMode === "ticker" && recency(entry) < earlierIndex}>{@render row(entry)}</div>

@@ -155,7 +155,19 @@ export const turnPanelHandlers: StepHandler[] = [
 				exact: true,
 			});
 			await expect(button).toHaveCSS("font-size", "12px");
-			await expect(button).toHaveCSS("padding", "7px 6px");
+			await expect(button).toHaveCSS("padding", "7px 6px 7px 0px");
+			// The "+" shares the step icons' centre line.
+			const centre = (box: { x: number; width: number } | null) =>
+				box ? box.x + box.width / 2 : NaN;
+			const plus = centre(await button.locator("span").first().boundingBox());
+			const icon = centre(
+				await panel(world.page)
+					.locator(".step-log [data-log-part] button > span:has(> svg)")
+					.filter({ visible: true })
+					.first()
+					.boundingBox(),
+			);
+			expect(Math.abs(plus - icon)).toBeLessThan(0.5);
 			const colour = await button.evaluate((node) => {
 				const probe = document.createElement("span");
 				probe.style.color = "var(--color-text-secondary)";
