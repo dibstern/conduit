@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test as base, expect, type Page } from "@playwright/test";
@@ -53,26 +53,20 @@ if (process.env["CONDUIT_E2E_SINGLE_PROCESS"] === "1") {
 function sleepChildren(
 	daemonPid: number,
 ): Array<{ pid: number; command: string }> {
-	const result = spawnSync("pgrep", ["-P", String(daemonPid)], {
+	// One snapshot: listing children then querying them races a child exiting in between.
+	const table = execFileSync("ps", ["-A", "-o", "ppid=,pid=,command="], {
 		encoding: "utf8",
 		timeout: 2000,
-		maxBuffer: 4096,
+		maxBuffer: 4 * 1024 * 1024,
 	});
-	if (result.error) throw result.error;
-	if (result.status === 1) return [];
-	if (result.status !== 0) throw new Error(`pgrep failed: ${result.stderr}`);
-	const table = execFileSync(
-		"ps",
-		["-o", "pid=,command=", "-p", result.stdout.trim().split(/\s+/).join(",")],
-		{ encoding: "utf8", timeout: 2000, maxBuffer: 16_384 },
-	);
-	return table
-		.trim()
-		.split("\n")
-		.flatMap((line) => {
-			const match = /^\s*(\d+)\s+((?:\S*\/)?sleep (?:600|601|900))$/.exec(line);
-			return match ? [{ pid: Number(match[1]), command: match[2] ?? "" }] : [];
-		});
+	return table.split("\n").flatMap((line) => {
+		const match = /^\s*(\d+)\s+(\d+)\s+((?:\S*\/)?sleep (?:600|601|900))$/.exec(
+			line,
+		);
+		return match && Number(match[1]) === daemonPid
+			? [{ pid: Number(match[2]), command: match[3] ?? "" }]
+			: [];
+	});
 }
 
 async function openServer(page: Page): Promise<void> {
