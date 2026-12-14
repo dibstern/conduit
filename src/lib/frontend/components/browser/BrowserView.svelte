@@ -237,17 +237,18 @@
 		// The page waits on its dialog, and a press beside it leaves your answer focused.
 		if (pageDialog) return event.preventDefault();
 		if (agentDrives || statePage || selectMenu || !viewer) return;
-		// A tap already clicked the page, so its trailing mouse events would click it twice.
-		if (touch || event.timeStamp - touchEndedAt < COMPAT_MOUSE_MS) return;
 		const kind = event.type === "mousedown" ? "down" : event.type === "mouseup" ? "up" : "move";
 		const held = event.buttons & 1 ? "left" : event.buttons & 4 ? "middle" : event.buttons & 2 ? "right" : "none";
 		const button = kind === "move" ? held : MOUSE_BUTTONS[event.button];
 		if (!button) return;
 		if (kind === "down") {
-			// Conduit keeps no selection or focus of its own from a press on the page.
+			// Conduit keeps no selection or focus of its own from a press on the page. After a tap this focus
+			// is still inside its gesture, the only time iOS raises the keyboard.
 			event.preventDefault();
 			keyboardInput?.focus({ preventScroll: true });
 		}
+		// A tap already clicked the page, so its trailing mouse events would click it twice.
+		if (touch || event.timeStamp - touchEndedAt < COMPAT_MOUSE_MS) return;
 		const point = pagePoint(event, kind === "up" || (kind === "move" && held !== "none"));
 		if (point) viewer.pointer({ kind, ...point, button, clickCount: kind === "move" ? 0 : event.detail, modifiers: modifiers(event) });
 	}
@@ -334,6 +335,13 @@
 		if (!compact || wantsKeyboard) keyboardInput?.focus({ preventScroll: true });
 	}
 
+	// Fill takes the newest size any full view reported, so choosing it here reports this pane's again.
+	function fillPane() {
+		if (!tab) return;
+		setBrowserViewport(tab.tabId, "fill");
+		viewer?.reportSize(surfaceWidth, surfaceHeight);
+	}
+
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
 		if (agentDrives) hintAt = Date.now();
 		else if (tab) navigateBrowserTab(tab.tabId, to);
@@ -409,7 +417,7 @@
 					{/snippet}
 					<MenuGroup label="Viewport">
 						<MenuRadioGroup value={viewportPick(tab.viewport)}>
-							<MenuRadioItem value="fill" indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, "fill")}>Fill the pane</MenuRadioItem>
+							<MenuRadioItem value="fill" indicatorPosition="leading" onselect={fillPane}>Fill the pane</MenuRadioItem>
 							{#each PRESETS as [preset, label] (preset)}
 								{@const size = BROWSER_VIEWPORT_PRESETS[preset]}
 								<MenuRadioItem value={preset} indicatorPosition="leading" onselect={() => setBrowserViewport(tab.tabId, preset)}>{label}<small class="ml-3 font-mono text-[11px] text-text-dimmer">{size.width} × {size.height}</small></MenuRadioItem>

@@ -68,6 +68,12 @@ Scenario: Choosing a viewport preset sends it to the tab
   And I choose the Tablet viewport
   Then the view has sent one viewport change to the tablet preset
 
+Scenario: Choosing Fill sends this pane's size again, since another view may have resized the tab since
+  Given a session already exists on the Claude harness
+  And the session's user drives its checkout Browser Tab at epoch 4
+  When I open the Browser view
+  Then choosing Fill the pane sends it, with this pane's size again
+
 Scenario: The tab's controls stay inside the pane at its default and narrowest widths
   Given a session already exists on the Claude harness
   And the session's user drives its checkout Browser Tab at epoch 4
@@ -143,7 +149,7 @@ Scenario: On the phone, a tap clicks the page and a pan scrolls it only while yo
   And I pan the page up by 120 pixels
   Then the page has received one click at 341, 494, then wheel scrolling down by 120 pixels
 
-Scenario: On the phone, a tap clicks the page once, though iOS follows it with mouse events
+Scenario: On the phone, a tap clicks the page once, though iOS follows it with mouse events, which still take the keys
   Given a session already exists on the Claude harness
   And the viewport is a touch phone
   And the session's user drives its phone checkout Browser Tab at epoch 4
@@ -151,6 +157,7 @@ Scenario: On the phone, a tap clicks the page once, though iOS follows it with m
   And I choose the Browser view card
   And I tap the page at 341, 494, and iOS follows the tap with mouse events
   Then the page has received one click at 341, 494
+  And the keyboard input has focus
 
 Scenario: The page's focused field opens the phone keyboard, and the page pans above it while the tab keeps its size
   Given a session already exists on the Claude harness

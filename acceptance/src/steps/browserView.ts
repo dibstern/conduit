@@ -646,6 +646,29 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "choose Fill and assert the pane's size goes again",
+		match: /^choosing Fill the pane sends it, with this pane's size again$/,
+		run: async ({ world }) => {
+			const sizes = () =>
+				sentUp(world.page).filter((message) => message._tag === "viewerSize")
+					.length;
+			await expect.poll(sizes).toBeGreaterThan(0);
+			const before = sizes();
+			await openMenu(world.page, "browser-viewport", "Viewport");
+			await world.page
+				.getByRole("menuitemradio", { name: /^Fill the pane/ })
+				.click();
+			await expect
+				.poll(() =>
+					sent(world.page, "SetBrowserViewport").map(
+						({ viewport }) => viewport,
+					),
+				)
+				.toEqual([{ _tag: "fill" }]);
+			await expect.poll(sizes).toBe(before + 1);
+		},
+	},
+	{
 		name: "assert the viewport changes sent",
 		match: /^the view has sent one viewport change to the (\S+) preset$/,
 		run: async ({ world, match }) => {

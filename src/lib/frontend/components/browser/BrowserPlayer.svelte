@@ -57,14 +57,14 @@
 	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
 
-	// The dock's page area crops the frame to fill it, centred.
+	// The dock's page area crops the frame to fill it from the top, where a page starts, as the player does.
 	let pageArea = $state<HTMLDivElement>();
 	let pageWidth = $state(0);
 	let pageHeight = $state(0);
 	const fit = $derived.by(() => {
 		if (!frame || frame.width <= 0 || frame.height <= 0) return undefined;
 		const scale = Math.max(pageWidth / frame.width, pageHeight / frame.height);
-		return { scale, left: (pageWidth - frame.width * scale) / 2, top: (pageHeight - frame.height * scale) / 2 };
+		return { scale, left: (pageWidth - frame.width * scale) / 2, top: 0 };
 	});
 	/** When you last tapped the dock's page while the agent drives. */
 	let hintAt = $state(0);
@@ -121,12 +121,13 @@
 		}
 	}
 
-	/** The event's point on the page, or none off the frame. */
-	function pagePoint(event: PointerEvent) {
+	/** The event's point on the page, or none off the frame unless `clamp` pulls it to the frame's edge. */
+	function pagePoint(event: PointerEvent, clamp = false) {
 		const box = pageArea?.getBoundingClientRect();
 		if (!box || !fit || !frame) return undefined;
 		const x = (event.clientX - box.left - fit.left) / fit.scale;
 		const y = (event.clientY - box.top - fit.top) / fit.scale;
+		if (clamp) return { x: Math.min(frame.width, Math.max(0, x)), y: Math.min(frame.height, Math.max(0, y)) };
 		return x >= 0 && y >= 0 && x <= frame.width && y <= frame.height ? { x, y } : undefined;
 	}
 
@@ -151,7 +152,8 @@
 			hintAt ||= Date.now();
 			return;
 		}
-		const point = pagePoint(event);
+		// A finger that leaves the dock while it pans keeps scrolling the page.
+		const point = pagePoint(event, true);
 		if (point && fit && (dx || dy)) viewer?.scroll(point.x, point.y, dx / fit.scale, dy / fit.scale);
 	}
 
@@ -183,7 +185,7 @@
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
 		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
-			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover" />{/if}
+			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover object-top" />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
 				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${fit.left + slots.agentPointer.x * fit.scale}px`} style:top={`${fit.top + slots.agentPointer.y * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
 			{/if}

@@ -162,6 +162,11 @@ interface Tab {
 	theme: "light" | "dark" | undefined;
 	// The size of the full viewer that last attached or resized.
 	fill: { readonly width: number; readonly height: number } | undefined;
+	// Each full viewer's size, the newest report last.
+	readonly sizes: Map<
+		ViewerSlots,
+		{ readonly width: number; readonly height: number }
+	>;
 	refused: { host: string; port: number; reason: string } | undefined;
 	diagnostics: Diagnostics;
 	// The modifier keys your input holds down in the page.
@@ -634,6 +639,7 @@ const addTab = (
 			theme: undefined,
 			// Until a full viewer reports its size, Fill is the size the tab opened at.
 			fill: Option.getOrUndefined(Option.fromNullishOr(page.viewportSize())),
+			sizes: new Map(),
 			refused: undefined,
 			diagnostics: noDiagnostics(),
 			held: new Set(),
@@ -1126,9 +1132,25 @@ const receive = (
 				return applyAppearance(r, tab);
 			}),
 		viewerSize: ({ width, height }) =>
-			viewer.kind === "full" ? fillTo(r, tab, { width, height }) : Effect.void,
+			Effect.suspend(() => {
+				if (viewer.kind !== "full") return Effect.void;
+				tab.sizes.delete(viewer);
+				tab.sizes.set(viewer, { width, height });
+				return fillTo(r, tab, { width, height });
+			}),
 	});
 };
+
+/** A leaving full viewer whose size Fill had hands Fill back to the one that reported before it. */
+const forgetSize = (r: Registry, tab: Tab, viewer: ViewerSlots) =>
+	Effect.suspend(() => {
+		const handBack =
+			[...tab.sizes.keys()].at(-1) === viewer
+				? [...tab.sizes.values()].slice(-2, -1)
+				: [];
+		tab.sizes.delete(viewer);
+		return Effect.forEach(handBack, (size) => fillTo(r, tab, size));
+	});
 
 const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 	Effect.gen(function* () {
@@ -1144,10 +1166,11 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			() =>
 				Effect.suspend(() => {
 					tab.viewers.delete(viewer);
-					return Effect.andThen(
+					return Effect.all([
 						Effect.ignore(markUsed(r, tabId)),
 						recastFor(tab),
-					);
+						forgetSize(r, tab, viewer),
+					]);
 				}),
 		);
 		yield* Effect.ignore(markUsed(r, tabId));

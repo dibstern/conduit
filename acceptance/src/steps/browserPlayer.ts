@@ -30,7 +30,7 @@ async function onDock(page: Page, x: number, y: number) {
 	);
 	return {
 		x: area.x + (area.width - natural.width * scale) / 2 + x * scale,
-		y: area.y + (area.height - natural.height * scale) / 2 + y * scale,
+		y: area.y + y * scale,
 		scale,
 	};
 }

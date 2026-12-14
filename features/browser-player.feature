@@ -76,7 +76,7 @@ Scenario: V11 the dock shows who drives; tapping its page while the agent drives
   When I tap the player
   Then the dock shows the checkout above the composer
   And the Driver toggle reads Claude is driving Take control
-  When I tap the docked page at 196, 485
+  When I tap the docked page at 196, 200
   Then the dock says Claude is driving. Use Take control to use the page.
   And the page has received no input
   And the screen region visually matches phone-browser-dock at 98 percent
@@ -104,18 +104,18 @@ Scenario: Panning the docked page scrolls it while you drive, and the dock stays
   Then the dock shows the checkout above the composer
   And the page has received wheel scrolling down by 120, then up by 120 screen pixels
 
-Scenario: V12 tapping a page field in the dock while you drive opens the full view, panned above the keyboard
+Scenario: V12 tapping a page field in the dock while you drive opens the full view with the field above the keyboard
   Given a session already exists on the Claude harness
   And the viewport is a touch phone
   And the session's user drives its phone checkout Browser Tab at epoch 4
   When I tap the player
-  And I tap the docked page at 196, 485
-  Then the page has received one tap within a screen pixel of 196, 485
+  And I tap the docked page at 196, 200
+  Then the page has received one tap within a screen pixel of 196, 200
   When the tab's stream reports the page's field focused
   Then the phone Browser shows the checkout full screen
   And the keyboard input has focus
   When the keyboard opens, taking 336 pixels of the visual viewport
-  Then the page area ends at the top of the keyboard, with the field at 485 above it
+  Then the page area ends at the top of the keyboard, with the field at 200 above it
   And the view has only ever reported the size 393 × 754
   And the screen region visually matches phone-browser-dock-page-field at 98 percent
 

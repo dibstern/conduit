@@ -628,6 +628,21 @@ describe("Browser tab stream", () => {
 			};
 			expect(pixels).toEqual({ width: 780, height: 1400 });
 
+			// The newest full viewer's size wins, and Fill goes back to the other's once it leaves.
+			const phone = await watch(port, tabId, "full");
+			phone.send({ _tag: "viewerSize", width: 382, height: 456 });
+			await phone.settled();
+			const whilePhone = await innerWidth();
+			const handedFrom = a.received.length;
+			await phone.close();
+			await a.seen(
+				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
+					message._tag === "frame" && message.width === 390,
+				handedFrom,
+			);
+			report["fillHandBack"] = { whilePhone, afterPhone: await innerWidth() };
+			expect(whilePhone).toBe(382);
+
 			// A refused top-level navigation names the host and the reason.
 			const beforeRefused = a.received.length;
 			await navigate("http://169.254.169.254/latest/meta-data/");
