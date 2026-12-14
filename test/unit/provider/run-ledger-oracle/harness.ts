@@ -15,6 +15,7 @@ import type {
 	ProviderKind,
 	RunEffect,
 	RunEnded,
+	ScopeEnded,
 	SendToken,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { FakeProvider, type Send, splitLabel } from "./fake-provider.js";
@@ -64,6 +65,7 @@ export interface StepResult {
 	readonly effects: readonly IssuedEffect[];
 	readonly ended: readonly RunEnded[];
 	readonly delisted: readonly string[];
+	readonly lost: readonly ScopeEnded[];
 	readonly alarmAt?: number;
 	readonly diagnostic?: string;
 }
@@ -252,7 +254,7 @@ export class TraceDriver {
 		const result: StepResult =
 			stepped.tag === "Accepted"
 				? { ...stepped, effects: [...stepped.effects, ...folded] }
-				: { ...stepped, effects: [], ended: [], delisted: [] };
+				: { ...stepped, effects: [], ended: [], delisted: [], lost: [] };
 		this.log.push(...result.effects);
 		this.coverage.recordShapes(command, before, after, result, this);
 		this.coverage.record(command, before, after, result, this);
@@ -621,6 +623,16 @@ export class DifferentialTrace {
 			this.actualNames.normalize(actual.ended),
 			this.expectedNames.normalize(expected.ended),
 			"Run terminals",
+		);
+		const lost = (scopes: readonly ScopeEnded[]) =>
+			scopes.map(({ label, runs }) => ({
+				label,
+				runs: runs.map((runId) => ({ runId })),
+			}));
+		assert.deepEqual(
+			this.actualNames.normalize(lost(actual.lost)),
+			this.expectedNames.normalize(lost(expected.lost)),
+			"scope ends with their Runs",
 		);
 		assert.deepEqual(
 			actual.delisted,

@@ -1122,6 +1122,16 @@ function sessionEnd(
 }
 
 /** L5: each label's lost work is decided once, when its scope first ends. */
+/** A label's Runs: each with a transmission on it, or woken on it (8.3). */
+const labelRuns = (world: World, label: Label) =>
+	world.runs.filter(
+		(run) =>
+			run.wakeLabels.includes(label) ||
+			world.sends.some(
+				(send) =>
+					send.runId === run.runId && send.txs.some((tx) => tx.label === label),
+			),
+	);
 function decideLostWork(world: World, label: Label): void {
 	if (world.lostDecided.has(label)) return;
 	world.lostDecided.add(label);
@@ -1243,15 +1253,8 @@ function answerInteraction(
 	commandId: string,
 ): void {
 	interaction.answer ??= answer;
-	const run = world.runs.find(
-		(item) =>
-			item.phase !== "Ended" &&
-			(item.wakeLabels.includes(interaction.label) ||
-				world.sends.some(
-					(send) =>
-						send.runId === item.runId &&
-						send.txs.some((tx) => tx.label === interaction.label),
-				)),
+	const run = labelRuns(world, interaction.label).find(
+		(item) => item.phase !== "Ended",
 	);
 	const send = issueControl(
 		world,
@@ -3056,7 +3059,8 @@ export function decide(
 	command: LedgerCommand,
 	ctx: DecideContext,
 ): Decision<ReferenceEntry> {
-	const world = structuredClone(worldOf(state));
+	const prior = worldOf(state);
+	const world = structuredClone(prior);
 	const ids: string[] = [];
 	const entry = { command, now: ctx.now, policy: ctx.policy, ids };
 	const { outcome, step } = run(world, entry, () => {
@@ -3072,6 +3076,15 @@ export function decide(
 		effects: step.effects,
 		ended: step.ended,
 		delisted: step.delisted,
+		lost:
+			outcome.tag === "Changed"
+				? [...world.lostDecided]
+						.filter((label) => !prior.lostDecided.has(label))
+						.map((label) => ({
+							label,
+							runs: labelRuns(world, label).map(({ runId }) => runId),
+						}))
+				: [],
 		...(alarmAt === undefined ? {} : { alarmAt }),
 		...(outcome.diagnostic === undefined
 			? {}

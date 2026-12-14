@@ -27,6 +27,12 @@ export type ToolCallEnd =
 			readonly tasks: readonly string[];
 			readonly at: number;
 	  }
+	/** The runner scope these Runs ran in ended: nothing of theirs can still finish. */
+	| {
+			readonly _tag: "Lost";
+			readonly runs: readonly string[];
+			readonly at: number;
+	  }
 	/** The ledger ended `run`; `liveTasks` is its task list after the end. */
 	| {
 			readonly _tag: "RunEnded";
@@ -122,6 +128,22 @@ export const endToolCalls = (
 					RETURNING message_id`,
 			);
 		}
+		if (end._tag === "Lost")
+			// Background rows and pending questions included: no runner is left to end them.
+			return touched(
+				yield* sql<{ message_id: string }>`
+					UPDATE message_parts SET ended_at = ${end.at}, ended_by = 'lost',
+						updated_at = ${end.at}, version = ${ctx.version}
+					WHERE ended_at IS NULL AND id IN (
+						WITH RECURSIVE tree(id) AS (
+							SELECT id FROM message_parts WHERE type = 'tool'
+								AND run_id IN (SELECT value FROM json_each(${JSON.stringify(end.runs)}))
+							UNION
+							SELECT p.id FROM tree JOIN message_parts p ON p.parent_tool_id = tree.id
+						)
+						SELECT id FROM tree)
+					RETURNING message_id`,
+			);
 		// A row is background while the ledger lists its task live, while the ledger cannot tell
 		// (8.3, CONTRACT.md 2812-2817), or while Claude marks its agent backgrounded; it and the
 		// rows under it then end only by their own outcome.

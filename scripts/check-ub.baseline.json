@@ -1682,7 +1682,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.apply": 29,
 			"lib.provider.run-ledger.run-ledger-decider.closeConfirm": 3,
 			"lib.provider.run-ledger.run-ledger-decider.commit": 37,
-			"lib.provider.run-ledger.run-ledger-decider.control": 31,
+			"lib.provider.run-ledger.run-ledger-decider.control": 28,
 			"lib.provider.run-ledger.run-ledger-decider.copyBook": 11,
 			"lib.provider.run-ledger.run-ledger-decider.deadlines": 25,
 			"lib.provider.run-ledger.run-ledger-decider.decide": 10,

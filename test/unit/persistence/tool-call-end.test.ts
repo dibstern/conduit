@@ -13,6 +13,8 @@
 // conduit-test-819ve.6: Forked pairs a copy with the wrong source, changes an ended copy's end,
 // leaves a copy of an open row (or its open child) open, writes the source, a non-tool part or
 // another session's rows, or moves an end when redelivered or forked again.
+// conduit-test-819ve.5: Lost skips a background or pending-question row, misses a child in another
+// session or Run, rewrites an earlier end, writes a status, or touches another Run's rows.
 import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
@@ -307,6 +309,55 @@ describe("Delisted", () => {
 	});
 });
 
+describe("Lost", () => {
+	it("ends every open row of the Runs and under them, background and asking alike; a late Outcome fills only the status", async () => {
+		await run(
+			seed([
+				{ id: "fg" },
+				{ id: "bgFlag", metadata: { backgrounded: true } },
+				{ id: "bgChild", parent: "bgFlag", message: "m2", run: "r9" },
+				{ id: "liveTask", metadata: { providerTaskId: "task-live" } },
+				{ id: "asking" },
+				{ id: "done", status: "error", endedAt: 950 },
+				{ id: "byRun", endedAt: 1020, endedBy: "run" },
+				{ id: "secondRun", run: "r3" },
+				{ id: "otherRun", run: "r2" },
+			]),
+		);
+		await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, created_at, details) VALUES
+					('q1', 's1', 'question', 'pending', 1, '{"toolUseId":"asking"}')`;
+			}),
+		);
+		const touched = await run(
+			end({ _tag: "Lost", runs: ["r1", "r3"], at: 3000 }),
+		);
+		expect([...touched].sort()).toEqual(["m1", "m2"]);
+		const lost = { status: null, ended_at: 3000, ended_by: "lost" };
+		expect(await run(rows)).toEqual({
+			fg: lost,
+			bgFlag: lost,
+			bgChild: lost,
+			liveTask: lost,
+			asking: lost,
+			done: { status: "error", ended_at: 950, ended_by: null },
+			byRun: { status: null, ended_at: 1020, ended_by: "run" },
+			secondRun: lost,
+			otherRun: { status: null, ended_at: null, ended_by: null },
+		});
+		await run(
+			end({ _tag: "Outcome", part: "bgFlag", status: "completed", at: 3500 }),
+		);
+		expect((await run(rows))["bgFlag"]).toEqual({
+			...lost,
+			status: "completed",
+		});
+		expect(await run(end({ _tag: "Lost", runs: [], at: 4000 }))).toEqual([]);
+	});
+});
+
 describe("reopenToolCall", () => {
 	it("clears the end and its cause and runs the row again, so the next cause ends it", async () => {
 		await run(
@@ -519,6 +570,99 @@ describe("property", () => {
 						]);
 				}
 			}),
+			{ numRuns: 100 },
+		);
+	});
+});
+
+interface LostRow {
+	readonly run: "r1" | "r2";
+	readonly parent: number | null;
+	readonly metadata: Record<string, unknown> | null;
+	readonly asking: boolean;
+	readonly ended: null | { readonly at: number; readonly by: "run" | null };
+}
+const lostRow: fc.Arbitrary<LostRow> = fc.record({
+	run: fc.constantFrom("r1" as const, "r2" as const),
+	parent: fc.option(fc.nat(), { nil: null }),
+	metadata: fc.constantFrom(
+		null,
+		{ backgrounded: true },
+		{ providerTaskId: "task-1" },
+	),
+	asking: fc.boolean(),
+	ended: fc.option(
+		fc.record({
+			at: fc.integer({ min: 100, max: 900 }),
+			by: fc.constantFrom("run" as const, null),
+		}),
+		{ nil: null },
+	),
+});
+
+describe("Lost property", () => {
+	it("nothing stays open under an ended scope, and nothing else moves", async () => {
+		await fc.assert(
+			fc.asyncProperty(
+				fc.array(lostRow, { minLength: 1, maxLength: 8 }),
+				async (drawn) => {
+					await run(
+						Effect.gen(function* () {
+							const sql = yield* SqlClient.SqlClient;
+							yield* sql`DELETE FROM message_parts`;
+							yield* sql`DELETE FROM pending_approvals`;
+						}),
+					);
+					// A parent is always an earlier row, so the rows form a forest.
+					const parents = drawn.map(({ parent }, index) =>
+						parent === null || index === 0 ? null : parent % index,
+					);
+					await run(
+						seed(
+							drawn.map((row, index) => ({
+								id: `p${index}`,
+								run: row.run,
+								...(parents[index] === null
+									? {}
+									: { parent: `p${parents[index]}` }),
+								...(row.metadata === null ? {} : { metadata: row.metadata }),
+								...(row.ended === null
+									? {}
+									: {
+											endedAt: row.ended.at,
+											...(row.ended.by === null
+												? { status: "completed" }
+												: { endedBy: row.ended.by }),
+										}),
+							})),
+						),
+					);
+					await run(
+						Effect.gen(function* () {
+							const sql = yield* SqlClient.SqlClient;
+							for (const [index, row] of drawn.entries())
+								if (row.asking)
+									yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, created_at, details)
+										VALUES (${`q${index}`}, 's1', 'question', 'pending', 1, ${JSON.stringify({ toolUseId: `p${index}` })})`;
+						}),
+					);
+					const before = await run(rows);
+					await run(end({ _tag: "Lost", runs: ["r1"], at: 5000 }));
+					const after = await run(rows);
+					const underLost = (index: number): boolean =>
+						drawn[index]?.run === "r1" ||
+						(parents[index] !== null && underLost(parents[index] ?? 0));
+					for (const index of drawn.keys()) {
+						const id = `p${index}`;
+						const was = before[id];
+						expect(after[id]).toEqual(
+							underLost(index) && was?.ended_at === null
+								? { status: null, ended_at: 5000, ended_by: "lost" }
+								: was,
+						);
+					}
+				},
+			),
 			{ numRuns: 100 },
 		);
 	});

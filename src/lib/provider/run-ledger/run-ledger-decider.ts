@@ -385,6 +385,16 @@ function decideLostWork(book: Book, label: Label): void {
 	} else if (tasks.tasks.length > 0)
 		book.lostWork.push({ label, tag: "known", tasks: tasks.tasks });
 }
+/** A label's Runs: each with a transmission on it, or woken on it (8.3). */
+const labelRuns = (book: Book, label: Label) =>
+	book.runs.filter(
+		(run) =>
+			run.wakeLabels.includes(label) ||
+			book.sends.some(
+				(send) =>
+					send.runId === run.runId && send.txs.some((tx) => tx.label === label),
+			),
+	);
 const currentLabel = (book: Book): Label | null =>
 	book.current === null
 		? null
@@ -2787,15 +2797,8 @@ function control(
 				return noop("answered once: the first answer wins (3.10)");
 			// 3.10: the first answer decision wins; a retry redelivers it under the new commandId.
 			interaction.answer ??= command.answer;
-			const run = book.runs.find(
-				(item) =>
-					item.phase !== "Ended" &&
-					(item.wakeLabels.includes(interaction.label) ||
-						book.sends.some(
-							(send) =>
-								send.runId === item.runId &&
-								send.txs.some((tx) => tx.label === interaction.label),
-						)),
+			const run = labelRuns(book, interaction.label).find(
+				(item) => item.phase !== "Ended",
 			);
 			const send = issueControl(
 				book,
@@ -3073,6 +3076,7 @@ export function decide(
 			effects: [],
 			ended: [],
 			delisted: [],
+			lost: [],
 			...alarm(read(book).alarmAt),
 			...(recorded.diagnostic === undefined
 				? {}
@@ -3110,6 +3114,13 @@ export function decide(
 				: [],
 		),
 		delisted: step.delisted,
+		// L5: every label this decision first decided, whatever the provider's capabilities.
+		lost: [...current.lostDecided]
+			.filter((label) => !book.lostDecided.has(label))
+			.map((label) => ({
+				label,
+				runs: labelRuns(current, label).map(({ runId }) => runId),
+			})),
 		...alarm(read(current).alarmAt),
 	};
 }

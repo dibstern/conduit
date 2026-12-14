@@ -2248,6 +2248,53 @@ export const effectMigrationEntries = {
 					'$.status', NULL, '$.ended_at', ${at}, '$.ended_by', 'lost', '$.updated_at', ${at})
 				WHERE source_table = 'message_parts' AND row_key = ${id}`;
 	}),
+	// conduit-test-819ve.5: an open tool row whose runner scope already ended in the log closes as
+	// lost at that end. A scope end is a label's lostDecided record in a stored ledger entry, at
+	// its event's time. A label's Runs are those with a transmission on it or woken on it, as the
+	// decider reads them. The row must have started before the end and not been resumed after it.
+	// Deviation from a replay: a 0103 conversion entry records every legacy scope end at the last
+	// legacy event, so those rows end at that event's time, not their scope's. Rows that already
+	// have an end keep it (a replay may now end them lost earlier, conduit-test-819ve.17), as do
+	// off-head copies. The ledger tables and the event log hold only JSON the store wrote.
+	"0107_tool_row_lost_backfill": executeSqlStatements(`
+		WITH RECURSIVE ends(session_id, label, seq, at) AS (
+			SELECT e.session_id, json_extract(c.value, '$.key'), ev.sequence, ev.created_at
+			FROM run_ledger_entries e, json_each(e.changes_json) c
+			JOIN events ev ON ev.sequence = e.event_sequence
+			WHERE json_extract(c.value, '$.kind') = 'lostDecided'
+				AND json_extract(c.value, '$.value') IS 1
+		), runs(run_id, seq, at) AS (
+			SELECT json_extract(r.value_json, '$.runId'), ends.seq, ends.at
+			FROM ends JOIN run_ledger_records r ON r.session_id = ends.session_id AND r.kind = 'run'
+			WHERE EXISTS (SELECT 1 FROM json_each(r.value_json, '$.wakeLabels') w
+					WHERE w.value = ends.label)
+				OR EXISTS (SELECT 1 FROM run_ledger_records s, json_each(s.value_json, '$.txs') t
+					WHERE s.session_id = ends.session_id AND s.kind = 'send'
+						AND json_extract(s.value_json, '$.runId') = json_extract(r.value_json, '$.runId')
+						AND json_extract(t.value, '$.label') = ends.label)
+		), tree(id, seq, at) AS (
+			SELECT p.id, runs.seq, runs.at FROM runs
+			JOIN message_parts p ON p.run_id = runs.run_id AND p.type = 'tool'
+			UNION
+			SELECT p.id, tree.seq, tree.at FROM tree JOIN message_parts p ON p.parent_tool_id = tree.id
+		), lost(id, at, seq) AS (
+			-- The first end the row was open at: MIN picks the row its bare columns come from.
+			SELECT tree.id, tree.at, MIN(tree.seq) FROM tree
+			JOIN message_parts p ON p.id = tree.id
+			JOIN messages m ON m.id = p.message_id
+			WHERE p.ended_at IS NULL
+				AND EXISTS (SELECT 1 FROM events e
+					WHERE e.session_id = m.session_id AND e.type = 'tool.started'
+						AND e.sequence < tree.seq AND json_extract(e.data, '$.partId') = p.id)
+				AND NOT EXISTS (SELECT 1 FROM events e
+					WHERE e.session_id = m.session_id AND e.type = 'tool.running'
+						AND e.sequence > tree.seq AND json_extract(e.data, '$.partId') = p.id
+						AND json_extract(e.data, '$.metadata.subagentResumed') IS 1)
+			GROUP BY tree.id
+		)
+		UPDATE message_parts SET ended_at = lost.at, ended_by = 'lost', updated_at = lost.at
+		FROM lost WHERE message_parts.id = lost.id;
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

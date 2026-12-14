@@ -502,6 +502,11 @@ export const EndReason = Schema.Union([
 ]);
 export type EndReason = typeof EndReason.Type;
 
+export interface ScopeEnded {
+	readonly label: Label;
+	readonly runs: readonly string[];
+}
+
 export type Decision<Event> =
 	| {
 			readonly tag: "Accepted";
@@ -513,6 +518,8 @@ export type Decision<Event> =
 			 * list. Empty on Unknown, on a new label and on the first Known after an Unknown.
 			 */
 			readonly delisted: readonly string[];
+			/** L5: each runner scope this decision ended, for every provider, with its label's Runs. */
+			readonly lost: readonly ScopeEnded[];
 			readonly alarmAt?: number;
 			readonly diagnostic?: string;
 	  }

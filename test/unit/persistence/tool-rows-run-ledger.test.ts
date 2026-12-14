@@ -15,6 +15,8 @@
 // 14. a background launch receipt ends its row, its outcome does not, or a resume leaves it ended.
 // 15. (conduit-test-819ve.4) a snapshot that drops a task leaves its row open, ends it in a later
 //     transaction, or replays to a different end.
+// 16 (conduit-test-819ve.5). a runner's loss leaves a row of its label's Runs open on a provider
+//    with no task list, closes it as ended by the run, or reaches a row that started after it.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -564,4 +566,117 @@ describe("Tool rows on the Run Ledger", () => {
 				});
 			}),
 	);
+
+	for (const provider of ["claude", "codex", "cursor", "opencode"])
+		it.effect(
+			`a lost runner ends every open row of its label's Runs as lost, on ${provider} (16)`,
+			() =>
+				withStore(
+					Effect.gen(function* () {
+						const evidence = (
+							type: "evidence.process_started" | "evidence.process_lost",
+							data: Record<string, unknown>,
+							t: number,
+						) =>
+							canonicalEvent(type, "s1", data as never, {
+								...at(t),
+								provider,
+							});
+						// A held start is transmitted at main's run.dispatched; OpenCode's start is its own.
+						const run = (runId: string, t: number) => [
+							...start("s1", runId, t),
+							...(provider === "opencode"
+								? []
+								: [
+										canonicalEvent(
+											"run.dispatched",
+											"s1",
+											{
+												runId,
+												runnerId: "rn",
+												commandId: `u-${runId}`,
+												transmission: 1,
+											},
+											{ ...at(t + 4, { runId }), provider },
+										),
+									]),
+						];
+						yield* project([
+							canonicalEvent(
+								"session.created",
+								"s1",
+								{ sessionId: "s1", title: "s1", provider },
+								{ ...at(1000), provider },
+							),
+							evidence(
+								"evidence.process_started",
+								{ runnerId: "rn", label: "rn:1", reattached: false },
+								1000,
+							),
+							...run("r1", 1001),
+							toolStarted("s1", "bg", 1010),
+							toolRunning("s1", "bg", { backgrounded: true }, 1011),
+							toolStarted("s1", "fg", 1012),
+							toolStarted("s1", "done", 1013),
+							toolCompleted("s1", "done", "ok", 1014),
+							end("s1", "r1", 1020),
+							...run("r2", 1030),
+							toolStarted("s1", "fg2", 1035),
+							// A subagent's rows take their Task row's Run.
+							canonicalEvent(
+								"session.created",
+								"c1",
+								{ sessionId: "c1", title: "c1", provider, parentId: "s1" },
+								{ ...at(1036), provider },
+							),
+							toolStarted("s1", "task", 1036),
+							toolRunning("s1", "task", { childSessionId: "c1" }, 1037),
+							toolStarted("c1", "sub", 1038),
+						]);
+						// The first Run ended its foreground row; its background row outlived it.
+						expect(yield* row("fg")).toMatchObject({ ended_by: "run" });
+						expect(yield* row("bg")).toMatchObject({ ended_at: null });
+						yield* project([
+							evidence(
+								"evidence.process_lost",
+								{ runnerId: "rn", retiredAt: 1040 },
+								1040,
+							),
+							toolStarted("c1", "late", 1045),
+						]);
+						const lost = { status: null, ended_at: 1040, ended_by: "lost" };
+						expect(yield* row("bg")).toMatchObject({ run_id: "r1", ...lost });
+						// Lost comes before the Run's own end, so the open Run's row reads lost too.
+						expect(yield* row("fg2")).toMatchObject({ run_id: "r2", ...lost });
+						expect(yield* row("fg")).toMatchObject({
+							ended_at: 1020,
+							ended_by: "run",
+						});
+						expect(yield* row("done")).toMatchObject({
+							status: "completed",
+							ended_at: 1014,
+							ended_by: null,
+						});
+						expect(yield* row("task")).toMatchObject({ run_id: "r2", ...lost });
+						expect(yield* row("sub")).toMatchObject({
+							parent_tool_id: "task",
+							...lost,
+						});
+						// A row that started after the loss is not the lost scope's.
+						expect(yield* row("late")).toMatchObject({
+							run_id: "r2",
+							ended_at: null,
+						});
+						// The backfill reads the same ends from the stored log, idempotently.
+						const sql = yield* SqlClient.SqlClient;
+						const live = yield* rows;
+						yield* sql`UPDATE message_parts SET ended_at = NULL, ended_by = NULL WHERE ended_by = 'lost'`;
+						yield* effectMigrationEntries["0107_tool_row_lost_backfill"];
+						yield* effectMigrationEntries["0107_tool_row_lost_backfill"];
+						const strip = (all: typeof live) =>
+							all.map(({ version: _, ...rest }) => rest);
+						expect(strip(yield* rows)).toEqual(strip(live));
+					}),
+				),
+		);
 });

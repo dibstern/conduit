@@ -1109,12 +1109,26 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					),
 					ctx,
 				);
+				// L5: a runner scope's end loses every open row of its label's Runs, background rows and
+				// pending questions included, before a Run it ended closes its own.
+				const lost = yield* stampMessage(
+					yield* endToolCalls(
+						{
+							_tag: "Lost",
+							runs: decision.lost.flatMap(({ runs }) => runs),
+							at: event.createdAt,
+						},
+						ctx,
+					),
+					ctx,
+				);
 				// 82tn.45: the Run's terminal classification ends its open foreground tool rows.
 				const endedRun = before.active?.runId;
 				return endedRun && endedRun !== view.active?.runId
 					? mergeTouches([
 							touch,
 							delisted,
+							lost,
 							yield* stampMessage(
 								yield* endToolCalls(
 									{
@@ -1128,7 +1142,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 								ctx,
 							),
 						])
-					: mergeTouches([touch, delisted]);
+					: mergeTouches([touch, delisted, lost]);
 			}),
 	};
 }
