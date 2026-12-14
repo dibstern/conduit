@@ -275,7 +275,11 @@ describe("Claude on the Run Ledger", () => {
 			(message) =>
 				message["type"] === "transcript_message" &&
 				message["sessionId"] === sessionId &&
-				JSON.stringify(message["parts"]).includes('"outcome":"completed"'),
+				(
+					message["parts"] as { type: string; state?: { status?: string } }[]
+				).some(
+					(part) => part.type === "tool" && part.state?.status === "completed",
+				),
 		);
 		const held = read(fixture, sessionId);
 		expect(held.ends).toEqual([]);

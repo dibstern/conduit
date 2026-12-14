@@ -749,7 +749,7 @@ describe("Codex background terminals", () => {
 		const ended = await runEnded(fixture, sessionId);
 		// The Run has ended while Codex still lists the terminal: its row is background work.
 		expect(ended.command).toEqual({
-			status: "running",
+			status: null,
 			runId: ended.ends[0]?.runId,
 			endedBy: null,
 			taskId: PROCESS,

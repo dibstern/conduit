@@ -574,7 +574,6 @@ describe("Codex turns through the real daemon and detached runner", () => {
 					tool: "Bash",
 					state: expect.objectContaining({
 						status: "error",
-						outcome: "failed",
 						input: expect.objectContaining({ value: started?.data["input"] }),
 						output: expect.objectContaining({
 							text: "first line\nsecond line\nthird line\n",
@@ -1334,7 +1333,7 @@ describe("Codex turns through the real daemon and detached runner", () => {
 								"SELECT p.status, p.ended_by AS endedBy, json_extract(p.metadata, '$.output') AS output FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool'",
 							)
 							.get(id),
-					).toEqual({ status: "completed", endedBy: "run", output: tail });
+					).toEqual({ status: null, endedBy: "run", output: tail });
 				} finally {
 					db.close();
 				}

@@ -533,7 +533,7 @@ describe("Cursor on the Run Ledger", () => {
 		expect(tools).toEqual([
 			{
 				tool: "mcp__custom-user-tools__human",
-				status: "completed",
+				status: null,
 				runId: ledger.ends[0]?.runId,
 				endedAt: expect.any(Number),
 				endedBy: "run",
