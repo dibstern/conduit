@@ -78,9 +78,9 @@ and [ADR-0009](0009-one-daemon-wide-shell-feed.md) still hold.
   this ordering for callers.
 - Recovery replay announces nothing itself. The seam's lost stamp announces
   the recovered ids on the next successful write.
-- Once the store-open recovery has run, runtime callers recover only when the
-  runner is not recovered, which is a no-op. The only remaining runtime replays
-  hold the commit permit. One is the seam's, for events a raw write appended
-  unprojected. The other is in the per-project store import at project add,
-  which holds the permit from recovery to the end of the import because the
-  import moves every projector cursor past the store's events.
+- Every runtime replay holds the commit permit, so no raw write appends while
+  it runs. The seam replays events a raw write appended unprojected. The
+  OpenCode runtime ingress replays when its project services open. The
+  per-project store import at project add holds the permit from recovery to
+  the end of the import because the import moves every projector cursor past
+  the store's events.

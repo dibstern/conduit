@@ -9,6 +9,7 @@ import { formatErrorDetail, OpenCodeApiError } from "../../../errors.js";
 import type { Message, SessionStatus } from "../../../instance/sdk-types.js";
 import { makeAttachmentStore } from "../../../persistence/attachment-store.js";
 import { ClaudeEventPersistEffectTag } from "../../../persistence/effect/claude-event-persist-effect.js";
+import { excludingCommits } from "../../../persistence/effect/commit-and-signal.js";
 import { requeueFailedSteers } from "../../../persistence/effect/input-requeue-effect.js";
 import {
 	type ProjectionRunnerEffect,
@@ -940,14 +941,12 @@ export class EffectOpenCodeRuntimeIngress
 		});
 	}
 
-	/** After startup only the commit seam replays, under its permit. */
+	/** Replays under the commit permit, so no raw write appends mid-replay. */
 	recoverEffect(): Effect.Effect<void, ProjectionRunnerError | SqlError> {
-		const runner = this.projectionRunner;
-		return this.withSql(
-			Effect.gen(function* () {
-				if (!(yield* runner.isRecovered())) yield* runner.recover();
-			}),
-		);
+		return excludingCommits(
+			this.sql,
+			this.withSql(this.projectionRunner.recover()),
+		).pipe(Effect.asVoid);
 	}
 
 	/** Freeze outstanding accepted startup runs before probing. An outbox may
