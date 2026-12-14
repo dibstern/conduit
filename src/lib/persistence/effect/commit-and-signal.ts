@@ -241,6 +241,15 @@ const commitPermit = (sql: SqlClient.SqlClient) => {
 	return permit;
 };
 
+/**
+ * Runs `effect` with no commit or raw write in flight on `sql`. The effect must
+ * not commit through this seam itself: the permit is not reentrant.
+ */
+export const excludingCommits = <A, E, R>(
+	sql: SqlClient.SqlClient,
+	effect: Effect.Effect<A, E, R>,
+) => commitPermit(sql).withPermits(1)(effect);
+
 /** Standalone flushes and optional owner maintenance share the seam's permit. */
 export const flushPendingWrites = <E = never, R = never>(
 	sql: SqlClient.SqlClient,

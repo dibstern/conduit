@@ -940,8 +940,14 @@ export class EffectOpenCodeRuntimeIngress
 		});
 	}
 
+	/** After startup only the commit seam replays, under its permit. */
 	recoverEffect(): Effect.Effect<void, ProjectionRunnerError | SqlError> {
-		return this.withSql(this.projectionRunner.recover()).pipe(Effect.asVoid);
+		const runner = this.projectionRunner;
+		return this.withSql(
+			Effect.gen(function* () {
+				if (!(yield* runner.isRecovered())) yield* runner.recover();
+			}),
+		);
 	}
 
 	/** Freeze outstanding accepted startup runs before probing. An outbox may

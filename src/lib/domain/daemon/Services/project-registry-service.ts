@@ -61,6 +61,7 @@ import { formatErrorDetail } from "../../../errors.js";
 import { readRepositoryIdentity } from "../../../git/repository-identity.js";
 import { normalizeProjectTitle } from "../../../handlers/settings.js";
 import {
+	excludingCommits,
 	makeUnboundCommitAndSignal,
 	refreshCrossProjectSidebar,
 } from "../../../persistence/effect/commit-and-signal.js";
@@ -1511,22 +1512,27 @@ export const saveProject = (input: SaveProjectInput) =>
 							// the connection: recovery needs the same SQL semaphore.
 							// Reserve without a SQLite transaction so the importer's own
 							// connection cannot busy-wait on a blocked daemon continuation.
-							const result = yield* Effect.scoped(
-								Context.get(store, ProjectionRunnerEffectTag)
-									.recover()
-									.pipe(
-										Effect.provideService(SqlClient.SqlClient, sql),
-										Effect.andThen(sql.reserve),
-										Effect.andThen(
-											importProjectStoreWithBackup(configDir, {
-												projectId: slug,
-												sourcePath: join(
-													projectStorageDir(configDir, slug),
-													"events.db",
-												),
-											}),
+							// The import moves every projector cursor past the store's events,
+							// so no raw write may append unprojected ones after recovery.
+							const result = yield* excludingCommits(
+								sql,
+								Effect.scoped(
+									Context.get(store, ProjectionRunnerEffectTag)
+										.recover()
+										.pipe(
+											Effect.provideService(SqlClient.SqlClient, sql),
+											Effect.andThen(sql.reserve),
+											Effect.andThen(
+												importProjectStoreWithBackup(configDir, {
+													projectId: slug,
+													sourcePath: join(
+														projectStorageDir(configDir, slug),
+														"events.db",
+													),
+												}),
+											),
 										),
-									),
+								),
 							).pipe(
 								// The reservation must close before using the shared SQL client.
 								// Reconcile before addWithoutOpening makes these sessions routable.
