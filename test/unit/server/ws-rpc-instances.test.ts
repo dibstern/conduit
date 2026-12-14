@@ -46,7 +46,6 @@ const makeInstanceMgmt = (
 	startInstance: vi.fn(async () => undefined),
 	stopInstance: vi.fn(),
 	updateInstance: vi.fn(() => instance),
-	persistConfig: vi.fn(),
 	...overrides,
 });
 

@@ -12,12 +12,8 @@ describe("DaemonState", () => {
 			const ref = yield* DaemonStateTag;
 			const state = yield* Ref.get(ref);
 
-			expect(state.pinHash).toBeNull();
-			expect(state.clientCount).toBe(0);
-			expect(state.shuttingDown).toBe(false);
 			expect(state.projects).toEqual([]);
 			expect(state.instances).toEqual([]);
-			expect(state.tls).toBe(false);
 		}).pipe(Effect.provide(makeDaemonStateLive())),
 	);
 
@@ -26,13 +22,13 @@ describe("DaemonState", () => {
 			const ref = yield* DaemonStateTag;
 			const result = yield* Ref.get(ref);
 
-			expect(result.pinHash).toBe("abc123");
-			expect(result.tls).toBe(true);
+			expect(result.configDir).toBe("/config");
+			expect(result.socketPath).toBe("/socket");
 		}).pipe(
 			Effect.provide(
 				makeDaemonStateLive({
-					pinHash: "abc123",
-					tls: true,
+					configDir: "/config",
+					socketPath: "/socket",
 				}),
 			),
 		),
@@ -43,13 +39,13 @@ describe("DaemonState", () => {
 			const ref = yield* DaemonStateTag;
 			yield* Ref.update(ref, (s) => ({
 				...s,
-				clientCount: s.clientCount + 1,
-				tls: true,
+				configDir: "/updated",
+				socketPath: "/socket",
 			}));
 			const result = yield* Ref.get(ref);
 
-			expect(result.clientCount).toBe(1);
-			expect(result.tls).toBe(true);
+			expect(result.configDir).toBe("/updated");
+			expect(result.socketPath).toBe("/socket");
 		}).pipe(Effect.provide(makeDaemonStateLive())),
 	);
 });

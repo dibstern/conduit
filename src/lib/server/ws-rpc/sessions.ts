@@ -1,6 +1,6 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Clock, Effect, Exit, Option, Ref, Schema, Semaphore } from "effect";
+import { Clock, Effect, Exit, Option, Schema, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
 import { validateAttachmentDataUrls } from "../../attachment-data-url.js";
 import {
@@ -31,7 +31,7 @@ import {
 import { autoSettleIdleWindowMs } from "../../daemon/config-persistence.js";
 import { saveGlobalSettings } from "../../daemon/global-settings.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
-import { DaemonConfigRefTag } from "../../domain/daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../domain/daemon/Services/daemon-settings.js";
 import { FolderTimeline } from "../../domain/daemon/Services/folder-timeline.js";
 import { LaunchProgressTracker } from "../../domain/daemon/Services/launch-progress.js";
 import { SessionActivityTag } from "../../domain/daemon/Services/session-activity.js";
@@ -139,7 +139,7 @@ const readAutoSettleOutlook = (sessionId: string) =>
 				code: "unknown-session",
 			});
 		const { background } = yield* SessionActivityTag;
-		const config = yield* Ref.get(yield* DaemonConfigRefTag);
+		const config = yield* (yield* DaemonSettings).get;
 		return getAutoSettleOutlook(
 			{
 				...facts,

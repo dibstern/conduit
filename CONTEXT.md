@@ -762,8 +762,7 @@ registered prepares for changed fields in order, save through the single
 `DaemonConfigFile` writer, then update memory and publish. A failed prepare
 saves and publishes nothing. A failed save leaves memory and the feed unchanged;
 if a prepare already ran, `SettingsAppliedNotSaved` reports what took effect.
-The whole update is uninterruptible. During migration the legacy config Ref
-reads and writes the same storage, and its writes also publish on `changes`.
+The whole update is uninterruptible; DaemonSettings is the sole owner of settings and runtime facts.
 
 `changes` starts with the current value. `SubscribeDaemonSettings` exposes page
 tools, PIN enabled, avatar choice, session retention, global worktree cleanup and
@@ -772,9 +771,7 @@ follow this feed. A daemon follower republishes the shell projects frame when
 the new-session project changes. The page browser follows these settings,
 including startup, and reports install status separately through
 `SubscribePageTools`; a failed install leaves page tools on
-with Retry available. Batched config flushes save other owners' sections, then
-persist current settings through `update(f)`, so an old snapshot cannot revert
-them. Other code reads settings from memory. The CLI changes settings over RPC
+with Retry available. Each owner saves its own section through DaemonConfigFile. Other code reads settings from memory. The CLI changes settings over RPC
 when the daemon is up and writes the file only when it is down.
 
 ## Cursor Credential

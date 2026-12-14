@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+	daemonSettingsSection,
+	makeDaemonConfigFromOptions,
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 
 const root = process.cwd();
 // Allowed disk boundaries and their loader call-site counts.
@@ -23,11 +27,48 @@ const diskWriterSites = new Set([
 	"src/bin/cli-service.ts", // Service commands run with the daemon down.
 ]);
 const configPathOwners = new Set([
-	// Legacy Effect config writer owns its injected file path.
-	"src/lib/domain/daemon/Services/daemon-config-persistence.ts",
 	"src/lib/env.ts",
 	// Lists the configuration directory, not daemon configuration contents.
 	"src/lib/domain/project-services/Services/directory-listing-service.ts",
+]);
+const retiredIdentifiers = [
+	"requestSave",
+	"requestConfigSave",
+	"saveConfig",
+	"persistConfig",
+	"publishConfigChanged",
+	"ConfigPersistence",
+	"ConfigPersistenceTag",
+	"ConfigPersistenceLive",
+	"ConfigSnapshot",
+	"ConfigSnapshotTag",
+	"buildDaemonConfigSnapshot",
+	"DaemonConfigRefTag",
+	"DaemonConfigRefLive",
+	"DaemonRuntimeConfig",
+	"commitDaemonRuntimeConfig",
+	"PersistencePathTag",
+	"ConfigChanged",
+];
+const retiredModules = [
+	"config-persistence-service",
+	"config-persistence-layer",
+	"daemon-config-ref",
+	"daemon-config-persistence",
+];
+const retiredIdentifier = new RegExp(
+	`\\b(?:${retiredIdentifiers.join("|")})\\b`,
+);
+const retiredImport = new RegExp(
+	`(?:\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)["'][^"'\\r\\n]*(?:${retiredModules.join("|")})(?:\\.[cm]?[jt]s)?["']`,
+);
+const daemonStatePath = "src/lib/domain/daemon/Services/daemon-state.ts";
+const initialSettings = makeDaemonConfigFromOptions({});
+const settingsFields = new Set([
+	...Object.keys(initialSettings),
+	...Object.keys(daemonSettingsSection(initialSettings)),
+	"pendingSave",
+	"needsResave",
 ]);
 
 function sources(directory: string): string[] {
@@ -43,6 +84,19 @@ function sources(directory: string): string[] {
 
 function violationsIn(path: string, source: string): string[] {
 	const violations: string[] = [];
+	if (retiredIdentifier.test(source) || retiredImport.test(source))
+		violations.push(`${path}: contains a retired daemon config API`);
+	if (path === daemonStatePath) {
+		const body = source.match(/\binterface\s+DaemonState\s*\{([^}]*)\}/)?.[1];
+		if (body === undefined)
+			violations.push(`${path}: DaemonState interface was not found`);
+		for (const [, field] of (body ?? "").matchAll(
+			/(?:^|[;\n])\s*(?:readonly\s+)?(\w+)\??\s*:/g,
+		)) {
+			if (field !== undefined && settingsFields.has(field))
+				violations.push(`${path}: DaemonState duplicates setting ${field}`);
+		}
+	}
 	if (path === owner) return violations;
 	const loader =
 		/\b(?:loadDaemonConfig(?:Startup)?Result|loadAccountsState|AccountDirectoryFromConfigLive)\b/;
@@ -89,6 +143,40 @@ describe("daemon config disk boundary", () => {
 				);
 		}
 		expect(violations).toEqual([]);
+	});
+
+	it.each(retiredIdentifiers)("rejects retired identifier %s", (identifier) => {
+		expect(
+			violationsIn("src/lib/provider/new-runtime.ts", `${identifier}();`),
+		).not.toEqual([]);
+	});
+
+	it.each(retiredModules)("rejects retired module %s", (module) => {
+		expect(
+			violationsIn(
+				"src/lib/provider/new-runtime.ts",
+				`import { value } from "../${module}.js";`,
+			),
+		).not.toEqual([]);
+	});
+
+	it.each([
+		"pinHash: string | null;",
+		"keepAwake: boolean;",
+		"configDir: string; pinHash: string | null;",
+	])("rejects DaemonState setting %s", (field) => {
+		expect(
+			violationsIn(daemonStatePath, `interface DaemonState {\n${field}\n}`),
+		).not.toEqual([]);
+	});
+
+	it("accepts the daemon state interface", () => {
+		expect(
+			violationsIn(
+				daemonStatePath,
+				readFileSync(join(root, daemonStatePath), "utf8"),
+			),
+		).toEqual([]);
 	});
 
 	it.each([

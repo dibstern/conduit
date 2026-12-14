@@ -24,8 +24,11 @@ import { PAGE_BROWSER_INSTALL_RETRY_DELAYS_MS } from "../../../src/lib/contracts
 import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
-import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+
 import {
 	PageBrowserInstall,
 	type PageBrowserInstallShape,

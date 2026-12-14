@@ -39,7 +39,7 @@ import {
 	makePageBrowserLive,
 	type PageBrowserOptions,
 } from "../../../src/lib/domain/daemon/Layers/page-browser-layer.js";
-import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { PageBrowser } from "../../../src/lib/domain/daemon/Services/page-browser.js";
 import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
 import { ProcessMember } from "../../../src/lib/provider/runner/process-identity.js";

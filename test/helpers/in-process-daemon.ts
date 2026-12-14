@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodePath } from "@effect/platform-node";
-import { Effect, Layer, ManagedRuntime, Ref, Result } from "effect";
+import { Effect, Layer, ManagedRuntime, Result } from "effect";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../src/lib/contracts/provider-instance.js";
 import { loadDaemonConfigStartupResult } from "../../src/lib/daemon/config-persistence.js";
 import {
@@ -25,11 +25,11 @@ import {
 	makeDaemonLive,
 } from "../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../../src/lib/domain/daemon/Services/daemon-orchestration.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { OpenCodeInstancesTag } from "../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import {
 	addWithoutOpening,
@@ -316,7 +316,7 @@ export async function createDaemonProject(
 					{ discard: true },
 				);
 				return {
-					port: (yield* Ref.get(yield* DaemonConfigRefTag)).port,
+					port: (yield* (yield* DaemonSettings).get).port,
 					projectContext: yield* (yield* ProjectRpcContextsTag)(slug),
 				};
 			}),

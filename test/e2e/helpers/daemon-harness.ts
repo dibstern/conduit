@@ -160,12 +160,12 @@ async function waitForHealthy(
 ): Promise<void> {
 	const start = Date.now();
 	while (Date.now() - start < timeoutMs) {
-		const instances = daemon.getInstances();
+		const instances = await daemon.getInstances();
 		if (instances.some((i: { status: string }) => i.status === "healthy"))
 			return;
 		await new Promise((r) => setTimeout(r, 250));
 	}
-	const status = daemon.getInstances()[0]?.status ?? "no instance";
+	const status = (await daemon.getInstances())[0]?.status ?? "no instance";
 	throw new Error(
 		`Daemon instance did not become healthy within ${timeoutMs}ms (status: ${status})`,
 	);

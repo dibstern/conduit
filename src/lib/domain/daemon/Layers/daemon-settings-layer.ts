@@ -1,21 +1,9 @@
-import {
-	Context,
-	Effect,
-	Layer,
-	PubSub,
-	Ref,
-	Semaphore,
-	SubscriptionRef,
-} from "effect";
+import { Context, Effect, Layer, Semaphore, SubscriptionRef } from "effect";
 import { formatErrorDetail } from "../../../errors.js";
 import {
 	type ConfigWriteError,
 	DaemonConfigFile,
 } from "../Services/daemon-config-file.js";
-import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../Services/daemon-config-ref.js";
 import {
 	DaemonSettings,
 	daemonSettingsSection,
@@ -40,7 +28,7 @@ const failureLog = (
 };
 
 export const DaemonSettingsLive = (
-	initial: DaemonRuntimeConfig,
+	initial: DaemonSettings,
 	prepares: readonly Prepare[] = [],
 ) =>
 	Layer.effectContext(
@@ -51,16 +39,6 @@ export const DaemonSettingsLive = (
 			// Runtime facts (shutting down, start time) change no saved field, so
 			// they must not write the file or fail on a broken one. Guarded by lock.
 			let saved: string | undefined;
-			const legacy = Ref.makeUnsafe(initial);
-			// Migration bridge, removed by huf4.2.6/.7. Effect 4 Ref operations all
-			// access ref.current; SubscriptionRef sets value then publishes it.
-			Object.defineProperty(legacy.ref, "current", {
-				get: () => storage.value,
-				set: (value: DaemonRuntimeConfig) => {
-					storage.value = value;
-					PubSub.publishUnsafe(storage.pubsub, value);
-				},
-			});
 			const settings = DaemonSettings.of({
 				get: SubscriptionRef.get(storage),
 				changes: SubscriptionRef.changes(storage),
@@ -74,7 +52,7 @@ export const DaemonSettingsLive = (
 									Object.keys({
 										...prev,
 										...next,
-									}) as (keyof DaemonRuntimeConfig)[]
+									}) as (keyof DaemonSettings)[]
 								).filter((field) => prev[field] !== next[field]);
 								const applied: string[] = [];
 								const ran: string[] = [];
@@ -122,8 +100,6 @@ export const DaemonSettingsLive = (
 						)
 						.pipe(Effect.uninterruptible),
 			});
-			return Context.make(DaemonSettings, settings).pipe(
-				Context.add(DaemonConfigRefTag, legacy),
-			);
+			return Context.make(DaemonSettings, settings);
 		}),
 	);

@@ -6,7 +6,6 @@ import {
 	Layer,
 	Option,
 	Queue,
-	Ref,
 	Schedule,
 	Schema,
 	Stream,
@@ -52,8 +51,8 @@ import { LoggerTag } from "../../project-services/Services/services.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { AccountDirectory } from "../Services/account-directory.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	DaemonStoreAvailability,
 	onProjectUnavailable,
@@ -145,7 +144,7 @@ export const DaemonOrchestrationLive = Layer.effect(
 		const adapters = yield* ProviderAdapters;
 		const directory = yield* SessionDirectory;
 		const accounts = yield* AccountDirectory;
-		const configRef = yield* DaemonConfigRefTag;
+		const settings = yield* DaemonSettings;
 		const sessionWorkspace = yield* SessionWorkspaceTag;
 		// Each project the gate finds unserved is held once until taken, however many
 		// of its rows the gate reads, so one project cannot crowd out another's wake.
@@ -364,7 +363,7 @@ export const DaemonOrchestrationLive = Layer.effect(
 			registry: adapters.registry,
 			attachmentStore: Context.get(store, AttachmentStoreTag),
 			secretAnswers,
-			autoSettleAfterDays: Ref.get(configRef).pipe(
+			autoSettleAfterDays: settings.get.pipe(
 				Effect.map((config) => config.autoSettleAfterDays),
 			),
 			accountDirectory: accounts,

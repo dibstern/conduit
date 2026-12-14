@@ -3,28 +3,23 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, Effect, Result as Either, Layer, Ref } from "effect";
+import { Context, Effect, Result as Either, Layer } from "effect";
 
 import {
 	defaultDaemonConfig,
 	loadDaemonConfigResult,
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
-import {
-	ConfigPersistenceLive,
-	ConfigSnapshotFromEffectStateLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import {
 	DaemonConfigFile,
 	type DaemonConfigSection,
 } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefTag,
+	DaemonSettings,
 	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
@@ -75,14 +70,8 @@ describe("settings RPC config persistence", () => {
 					publishGlobalSetting: () => Effect.void,
 				}),
 			);
-			const context = yield* Layer.build(
-				ConfigPersistenceLive.pipe(
-					Layer.provideMerge(
-						ConfigSnapshotFromEffectStateLive.pipe(Layer.provideMerge(state)),
-					),
-				),
-			);
-			const configRef = Context.get(context, DaemonConfigRefTag);
+			const context = yield* Layer.build(state);
+			const configRef = Context.get(context, DaemonSettings);
 			const usageLimits = {
 				autoResume: true,
 				autoSwitch: true,
@@ -92,7 +81,7 @@ describe("settings RPC config persistence", () => {
 			yield* daemonSettingsSetters
 				.SetUsageLimitsSetting({ _tag: "SetUsageLimitsSetting", usageLimits })
 				.pipe(Effect.provide(context));
-			expect((yield* Ref.get(configRef)).usageLimits).toEqual(usageLimits);
+			expect((yield* configRef.get).usageLimits).toEqual(usageLimits);
 			expect(writes).toHaveLength(1);
 			expect(
 				Either.getOrThrowWith(
@@ -106,7 +95,7 @@ describe("settings RPC config persistence", () => {
 					autoSettleAfterDays: null,
 				})
 				.pipe(Effect.provide(context));
-			expect((yield* Ref.get(configRef)).autoSettleAfterDays).toBeNull();
+			expect((yield* configRef.get).autoSettleAfterDays).toBeNull();
 			expect(writes).toHaveLength(2);
 			expect(
 				Either.getOrThrowWith(
@@ -131,9 +120,7 @@ describe("settings RPC config persistence", () => {
 						})
 						.pipe(Effect.provide(context)),
 				).toEqual({ autoDeleteArchivedAfterDays: days });
-				expect((yield* Ref.get(configRef)).autoDeleteArchivedAfterDays).toBe(
-					days,
-				);
+				expect((yield* configRef.get).autoDeleteArchivedAfterDays).toBe(days);
 				expect(
 					Either.getOrThrowWith(
 						loadDaemonConfigResult(configDir),
@@ -152,9 +139,6 @@ describe("settings RPC config persistence", () => {
 				);
 				expect(result._tag).toBe("Failure");
 			}
-			const persistence = Context.get(context, ConfigPersistenceTag);
-			yield* persistence.requestSave;
-			yield* persistence.flush;
 			expect(
 				Either.getOrThrowWith(
 					loadDaemonConfigResult(configDir),

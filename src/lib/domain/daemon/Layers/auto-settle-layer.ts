@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { type Cause, Clock, Effect, Layer, Option, Ref, Stream } from "effect";
+import { type Cause, Clock, Effect, Layer, Option, Stream } from "effect";
 import {
 	autoSettleIdleWindowMs,
 	DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
@@ -14,14 +14,11 @@ import {
 	SessionManagerServiceTag,
 } from "../../project-services/Services/session-manager-service.js";
 import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../Services/daemon-config-ref.js";
-import {
 	hasColdAutoArchiveCandidate,
 	hasColdAutoDeleteCandidate,
 	hasColdAutoSettleCandidate,
 } from "../Services/daemon-session-reader.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	allProjects,
 	ProjectRegistryTag,
@@ -29,7 +26,7 @@ import {
 import { ProjectServices } from "../Services/project-services.js";
 
 /** Each sweep's window in ms, or null while that sweep is off. */
-const sweepWindows = (config: DaemonRuntimeConfig) => ({
+const sweepWindows = (config: DaemonSettings) => ({
 	idle: autoSettleIdleWindowMs(config.autoSettleAfterDays),
 	archive:
 		config.autoArchiveAfterDays === null
@@ -137,7 +134,7 @@ const sweepProject = (
 export const AutoSettleLive = () =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const configRef = yield* DaemonConfigRefTag;
+			const settings = yield* DaemonSettings;
 			const registry = yield* ProjectRegistryTag;
 			const context =
 				yield* Effect.context<
@@ -146,7 +143,7 @@ export const AutoSettleLive = () =>
 			const missingDirectories = new Set<string>();
 
 			const sweep = Effect.gen(function* () {
-				const windows = sweepWindows(yield* Ref.get(configRef));
+				const windows = sweepWindows(yield* settings.get);
 				const now = yield* Clock.currentTimeMillis;
 				const projects = yield* allProjects.pipe(
 					Effect.provideService(ProjectRegistryTag, registry),

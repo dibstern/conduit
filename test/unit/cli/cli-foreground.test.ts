@@ -19,9 +19,7 @@ const { mockRegisterProject, mockStartForegroundDaemon, mockEnv } = vi.hoisted(
 					addProject: mockRegisterProject,
 					stopped: Promise.resolve("stop" as const),
 					stop: vi.fn().mockResolvedValue(undefined),
-					getStatus: vi
-						.fn()
-						.mockReturnValue({ tlsEnabled: true, host: "0.0.0.0" }),
+					startupStatus: { tlsEnabled: true, host: "0.0.0.0" },
 					port: opts?.port ?? 2633,
 				}),
 			);
@@ -124,11 +122,11 @@ describe("serve handler", () => {
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
 			stopped: Promise.resolve("stop" as const),
-			getStatus: () => ({
+			startupStatus: {
 				tlsEnabled: false,
 				host: "127.0.0.1",
 				tailscaleServe: { url },
-			}),
+			},
 		});
 		const io = createMockIO();
 		await run(["serve", "--tailscale-serve"], io);
@@ -145,11 +143,11 @@ describe("serve handler", () => {
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
 			stopped: Promise.resolve("stop" as const),
-			getStatus: () => ({
+			startupStatus: {
 				tlsEnabled: false,
 				host: "127.0.0.1",
 				tailscaleServe: { error },
-			}),
+			},
 		});
 		const io = createMockIO();
 		await run(["serve", "--tailscale-serve"], io);
@@ -172,7 +170,7 @@ describe("serve handler", () => {
 		mockStartForegroundDaemon.mockResolvedValueOnce({
 			port: 2633,
 			stopped: Promise.resolve("stop" as const),
-			getStatus: () => ({ tlsEnabled, host }),
+			startupStatus: { tlsEnabled, host },
 		});
 		const io = { ...createMockIO(), getTailscaleIP: () => "100.64.1.5" };
 		await run(["serve", ...(host ? ["--host", host] : [])], io);
@@ -277,7 +275,7 @@ describe("serve handler", () => {
 				addProject: mockRegisterProject,
 				stopped,
 				stop: vi.fn().mockResolvedValue(undefined),
-				getStatus: () => ({ tlsEnabled: false, host: "127.0.0.1" }),
+				startupStatus: { tlsEnabled: false, host: "127.0.0.1" },
 				port: 2633,
 			}),
 		);
@@ -340,7 +338,7 @@ describe("serve handler", () => {
 				addProject: mockRegisterProject,
 				stopped: Promise.reject(new Error("Shutdown failed")),
 				stop: vi.fn().mockResolvedValue(undefined),
-				getStatus: () => ({ tlsEnabled: false, host: "127.0.0.1" }),
+				startupStatus: { tlsEnabled: false, host: "127.0.0.1" },
 				port: 2633,
 			}),
 		);

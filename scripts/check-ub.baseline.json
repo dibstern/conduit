@@ -132,7 +132,7 @@
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
 			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 53,
-			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 43
+			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 39
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
 			"lib.domain.daemon.Layers.daemon-layers.makeDaemonLive": 29
@@ -162,7 +162,7 @@
 			"lib.domain.daemon.Layers.preview-gate-layer.makePreviewGateLive": 48
 		},
 		"src/lib/domain/daemon/Layers/project-services-layer.ts": {
-			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 30
+			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29
 		},
 		"src/lib/domain/daemon/Layers/project-startup.ts": {
 			"lib.domain.daemon.Layers.project-startup.startProject": 29
@@ -227,9 +227,6 @@
 		},
 		"src/lib/domain/daemon/Services/claude-one-shot.ts": {
 			"lib.domain.daemon.Services.claude-one-shot.collectGeneratedText": 19
-		},
-		"src/lib/domain/daemon/Services/daemon-config-ref.ts": {
-			"lib.domain.daemon.Services.daemon-config-ref.makeDaemonConfigFromOptions": 21
 		},
 		"src/lib/domain/daemon/Services/daemon-session-reader.ts": {
 			"lib.domain.daemon.Services.daemon-session-reader.countRunningProjectSessions": 3,
@@ -480,7 +477,7 @@
 			"lib.domain.project-services.Services.session-rewind.readHeadBranches": 9
 		},
 		"src/lib/domain/project-services/Services/session-setup.ts": {
-			"lib.domain.project-services.Services.session-setup.makeSessionSetup": 32
+			"lib.domain.project-services.Services.session-setup.makeSessionSetup": 31
 		},
 		"src/lib/domain/project-services/Services/session-status-poller.ts": {
 			"lib.domain.project-services.Services.session-status-poller.hasChanged": 8,

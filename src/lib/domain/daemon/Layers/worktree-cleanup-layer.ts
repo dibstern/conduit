@@ -23,7 +23,7 @@ import {
 	type WorktreeCleanupRetry,
 } from "../../../session/worktree-cleanup-sweep.js";
 import type { AlertsTag } from "../../project-services/Services/alerts.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { persistenceStoreContext } from "../Services/project-read-database.js";
 import {
 	allProjects,
@@ -38,7 +38,7 @@ import type { WorktreeServiceTag } from "../Services/worktree-service.js";
 export const WorktreeCleanupLive = () =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const configRef = yield* DaemonConfigRefTag;
+			const settings = yield* DaemonSettings;
 			const registry = yield* ProjectRegistryTag;
 			const storeContext = yield* persistenceStoreContext;
 			const requests = yield* WorktreeCleanupQueueTag;
@@ -103,7 +103,7 @@ export const WorktreeCleanupLive = () =>
 								retries.clear();
 							const getSetting = getEffectiveWorktreeCleanup(project.slug).pipe(
 								Effect.provideService(ProjectRegistryTag, registry),
-								Effect.provideService(DaemonConfigRefTag, configRef),
+								Effect.provideService(DaemonSettings, settings),
 								Effect.catchTag("ProjectNotFound", () =>
 									Effect.succeed("off" as const),
 								),

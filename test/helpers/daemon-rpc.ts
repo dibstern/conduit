@@ -21,41 +21,29 @@ import {
 	tailscaleServePrepare,
 } from "../../src/lib/domain/daemon/Layers/tailscale-serve-layer.js";
 import { UserAvatarLive } from "../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
-import type { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	ConfigPersistenceNoopLive,
-	type ConfigPersistenceTag,
-} from "../../src/lib/domain/daemon/Services/config-persistence-service.js";
+
 import { DaemonConfigFile } from "../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	type DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-	makeDaemonConfigFromOptions,
-} from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonHandleLive } from "../../src/lib/domain/daemon/Services/daemon-handle.js";
 import { DaemonLifecycleContextLive } from "../../src/lib/domain/daemon/Services/daemon-lifecycle-context.js";
 import { DaemonEventBusLive } from "../../src/lib/domain/daemon/Services/daemon-pubsub.js";
-import type { DaemonSettings } from "../../src/lib/domain/daemon/Services/daemon-settings.js";
+import {
+	type DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../src/lib/domain/daemon/Services/daemon-settings.js";
+
 import {
 	type DaemonInstanceConfig,
 	type DaemonState,
-	type DaemonStateTag,
 	makeDaemonStateLive,
 } from "../../src/lib/domain/daemon/Services/daemon-state.js";
 import { InstanceHealthCheckLive } from "../../src/lib/domain/daemon/Services/instance-health-service.js";
-import {
-	type InstanceManagerStateTag,
-	makeInstanceManagerStateLive,
-} from "../../src/lib/domain/daemon/Services/instance-manager-service.js";
+import { makeInstanceManagerStateLive } from "../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
 	MessageSurfacingSettings,
 	type MessageSurfacingSettingsOptions,
 	makeMessageSurfacingSettings,
 } from "../../src/lib/domain/daemon/Services/message-surfacing-settings.js";
-import {
-	makeProjectRegistryLive,
-	type ProjectRegistryTag,
-} from "../../src/lib/domain/daemon/Services/project-registry-service.js";
+import { makeProjectRegistryLive } from "../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
 	ProjectServices,
 	ProjectServicesError,
@@ -106,7 +94,7 @@ export const makeDaemonRpcTestLayer = (
 	/** Handler fixtures open no project unless a test lends these calls. */
 	projectServices: Partial<ProjectServices["Service"]> = {},
 	options: {
-		config?: Partial<DaemonRuntimeConfig>;
+		config?: Partial<DaemonSettings>;
 		configDir?: string;
 		messageSurfacing?: MessageSurfacingSettingsOptions;
 		/** Routing fixtures may supply a lookup double. */
@@ -116,17 +104,6 @@ export const makeDaemonRpcTestLayer = (
 		accountsState?: AccountsState;
 		tailscaleCli?: Layer.Layer<TailscaleCliTag>;
 		configFile?: Layer.Layer<DaemonConfigFile>;
-		persistence?: Layer.Layer<
-			ConfigPersistenceTag,
-			never,
-			| DaemonStateTag
-			| DaemonConfigFile
-			| DaemonConfigRefTag
-			| DaemonSettings
-			| AccountDirectory
-			| ProjectRegistryTag
-			| InstanceManagerStateTag
-		>;
 	} = {},
 ) => {
 	const store = makeDaemonStoreTestLayer(
@@ -204,11 +181,13 @@ export const makeDaemonRpcTestLayer = (
 		).pipe(
 			Layer.provideMerge(prepareOwners),
 			Layer.provide(
-				DaemonConfigFileLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
+				options.configFile ??
+					(options.configDir
+						? DaemonConfigFileLive(options.configDir)
+						: Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
 			),
 		),
 		makeDaemonStateLive({
-			port: 0,
 			configDir: options.configDir ?? "/tmp/daemon-rpc-fixture",
 			socketPath: "/tmp/daemon-rpc-fixture/relay.sock",
 		} satisfies Partial<DaemonState>),
@@ -258,10 +237,7 @@ export const makeDaemonRpcTestLayer = (
 		}),
 	).pipe(
 		Layer.provideMerge(
-			Layer.merge(
-				AuthManagerFromConfigLive,
-				options.persistence ?? ConfigPersistenceNoopLive,
-			).pipe(Layer.provideMerge(withDirectory)),
+			AuthManagerFromConfigLive.pipe(Layer.provideMerge(withDirectory)),
 		),
 	);
 	return DaemonWsRpcHandlersLive.pipe(

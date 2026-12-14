@@ -37,15 +37,16 @@ import { stopRegisteredRunners } from "../../../provider/runner/runner-retiremen
 import { stopPtyHost } from "../../../terminal/pty-host-client.js";
 import type { OpenCodeInstance, StoredProject } from "../../../types.js";
 import type { AccountDirectory } from "../Services/account-directory.js";
-import { ConfigPersistenceTag } from "../Services/config-persistence-service.js";
 import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
-import { makeDaemonConfigFromOptions } from "../Services/daemon-config-ref.js";
 import {
 	DaemonHandleTag,
 	type EffectDaemonHandle,
 } from "../Services/daemon-handle.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
-import { DaemonSettings } from "../Services/daemon-settings.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../Services/daemon-settings.js";
 import { resolveDefaultStaticDir } from "../Services/daemon-static-dir.js";
 import {
 	type InstanceConfigWriteLockTag,
@@ -83,10 +84,12 @@ class ForegroundDaemonStartError extends Data.TaggedError(
 export interface ForegroundDaemonHandle {
 	readonly port: number;
 	readonly onboardingPort: number | null;
+	/** Status once startup finished, readable after a stop; getStatus() reads the live daemon. */
+	readonly startupStatus: DaemonStatus;
 	addProject(directory: string, instanceId?: string): Promise<StoredProject>;
-	getStatus(): DaemonStatus;
-	getProjects(): ReadonlyArray<Readonly<StoredProject>>;
-	getInstances(): ReadonlyArray<Readonly<OpenCodeInstance>>;
+	getStatus(): Promise<DaemonStatus>;
+	getProjects(): Promise<ReadonlyArray<Readonly<StoredProject>>>;
+	getInstances(): Promise<ReadonlyArray<Readonly<OpenCodeInstance>>>;
 	removeProject(slug: string): Promise<void>;
 	stop(): Promise<void>;
 	/** Settles after teardown with the effective mode; a full stop overrides a concurrent restart. */
@@ -104,7 +107,7 @@ class ForegroundRuntimeUnavailableError extends Error {
 
 class ForegroundDaemonStopError extends Error {
 	constructor(cause: unknown) {
-		super(`Failed to flush foreground daemon: ${formatErrorDetail(cause)}`);
+		super(`Failed to stop foreground daemon: ${formatErrorDetail(cause)}`);
 		this.name = "ForegroundDaemonStopError";
 	}
 }
@@ -193,24 +196,8 @@ const runRuntimeEffect = <R, A, E>(
 		});
 	});
 
-const makeInitialStatus = (options: DaemonOptions): DaemonStatus => ({
-	ok: true,
-	uptime: 0,
-	port: options.port ?? DEFAULT_PORT,
-	host: options.host ?? "127.0.0.1",
-	projectCount: 0,
-	sessionCount: 0,
-	clientCount: 0,
-	pinEnabled: options.pinHash != null,
-	tlsEnabled: options.tlsEnabled ?? false,
-	keepAwake: options.keepAwake ?? false,
-	keepAwakeCommand: null,
-	projects: [],
-});
-
 type ForegroundRuntimeRequirements =
 	| DaemonHandleTag
-	| ConfigPersistenceTag
 	| DaemonSettings
 	| InstanceManagerStateTag
 	| ProjectRegistryTag
@@ -271,12 +258,9 @@ export async function startForegroundDaemon(
 		unknown
 	> | null = null;
 	let handle: EffectDaemonHandle | null = null;
-	let status = makeInitialStatus(options);
+	let startupStatus: DaemonStatus;
 	let onboardingPort: number | null = null;
-	let projects: ReadonlyArray<Readonly<StoredProject>> = [];
-	let instances: ReadonlyArray<Readonly<OpenCodeInstance>> = [];
 	let stopped = false;
-	let refreshInFlight: Promise<void> | null = null;
 	let stopInFlight: Promise<void> | null = null;
 	let shutdownMode: "restart" | "stop" = "restart";
 	let instanceState: Ref.Ref<InstanceManagerState> | undefined;
@@ -305,51 +289,11 @@ export async function startForegroundDaemon(
 		return { runtime, handle };
 	};
 
-	const refreshSnapshots = async () => {
-		const current = requireRuntime();
-		const snapshot = await runRuntimeEffect(
-			current.runtime,
-			Effect.all({
-				status: current.handle.getStatus(),
-				onboardingPort: current.handle.onboardingPort,
-				projects: current.handle.getProjects(),
-				instances: current.handle.getInstances(),
-			}),
-		);
-		status = snapshot.status;
-		onboardingPort = snapshot.onboardingPort;
-		projects = snapshot.projects;
-		instances = snapshot.instances;
-	};
-
-	const requestSnapshotRefresh = () => {
-		if (
-			refreshInFlight != null ||
-			stopped ||
-			runtime == null ||
-			handle == null
-		) {
-			return;
-		}
-		refreshInFlight = refreshSnapshots()
-			.catch(() => {
-				// Foreground sync getters return the latest successful snapshot.
-			})
-			.finally(() => {
-				refreshInFlight = null;
-			});
-	};
-
 	const runHandleEffect = async <A, E>(
 		effect: (handle: EffectDaemonHandle) => Effect.Effect<A, E>,
 	) => {
 		const current = requireRuntime();
-		const result = await runRuntimeEffect(
-			current.runtime,
-			effect(current.handle),
-		);
-		await refreshSnapshots();
-		return result;
+		return runRuntimeEffect(current.runtime, effect(current.handle));
 	};
 
 	const teardown = async (mode: "restart" | "stop") => {
@@ -378,9 +322,6 @@ export async function startForegroundDaemon(
 							...config,
 							shuttingDown: true,
 						}));
-						const persistence = yield* ConfigPersistenceTag;
-						yield* persistence.requestSave;
-						yield* persistence.flush;
 					}),
 				).catch((error: unknown) => {
 					throw new ForegroundDaemonStopError(error);
@@ -501,8 +442,8 @@ export async function startForegroundDaemon(
 				// The registry owns startup colour and repository-identity refreshes.
 				yield* persistProjectRegistry;
 				yield* persistInstanceState;
-				// Settings retain their transitional persistence path.
-				yield* (yield* ConfigPersistenceTag).requestSave;
+				// Persist CLI overrides and migrated settings before startup completes.
+				yield* (yield* DaemonSettings).update((current) => current);
 				// Every recovery project opens in its generation before the shared
 				// pass starts. Starting them together avoids serial startup
 				// waiting on a project that has not yet reached the barrier.
@@ -534,10 +475,15 @@ export async function startForegroundDaemon(
 				);
 				yield* adapters.recover;
 				yield* (yield* DaemonOrchestration).start;
-				yield* (yield* ConfigPersistenceTag).flush;
 			}),
 		);
-		await refreshSnapshots();
+		({ startupStatus, onboardingPort } = await runRuntimeEffect(
+			runtime,
+			Effect.all({
+				startupStatus: handle.getStatus(),
+				onboardingPort: handle.onboardingPort,
+			}),
+		));
 	} catch (error) {
 		await runtime.dispose();
 		runtime = null;
@@ -553,7 +499,10 @@ export async function startForegroundDaemon(
 
 	return {
 		get port() {
-			return status.port;
+			return startupStatus.port;
+		},
+		get startupStatus() {
+			return startupStatus;
 		},
 		get onboardingPort() {
 			return onboardingPort;
@@ -578,18 +527,9 @@ export async function startForegroundDaemon(
 					}),
 				),
 			),
-		getStatus: () => {
-			requestSnapshotRefresh();
-			return status;
-		},
-		getProjects: () => {
-			requestSnapshotRefresh();
-			return projects;
-		},
-		getInstances: () => {
-			requestSnapshotRefresh();
-			return instances;
-		},
+		getStatus: () => runHandleEffect((h) => h.getStatus()),
+		getProjects: () => runHandleEffect((h) => h.getProjects()),
+		getInstances: () => runHandleEffect((h) => h.getInstances()),
 		removeProject: (slug) => runHandleEffect((h) => h.removeProject(slug)),
 		stop: () => teardown("stop"),
 		stopped: stopSettled,

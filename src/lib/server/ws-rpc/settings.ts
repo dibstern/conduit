@@ -1,4 +1,4 @@
-import { Effect, Option, Ref } from "effect";
+import { Effect, Option } from "effect";
 import {
 	ClaudeSettingsResolveError,
 	ClaudeSettingsTrustBoundaryError,
@@ -17,7 +17,6 @@ import {
 } from "../../daemon/config-persistence.js";
 import { saveGlobalSettings } from "../../daemon/global-settings.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
-import { DaemonConfigRefTag } from "../../domain/daemon/Services/daemon-config-ref.js";
 import {
 	DaemonEventBusTag,
 	publishInstanceStatusChanged,
@@ -62,7 +61,7 @@ export const settingsHandlers = {
 		),
 	GetWorktreeCleanupSetting: ({ projectSlug }) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			if (projectSlug === undefined)
 				return { global: config.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP };
 			const registry = yield* Effect.serviceOption(ProjectRegistryTag);
@@ -81,7 +80,7 @@ export const settingsHandlers = {
 	CleanUpWorktreesNow: ({ projectSlug }) => cleanUpWorktreesNow(projectSlug),
 	GetAutoSettleSetting: (_request) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return {
 				autoSettleAfterDays:
 					config.autoSettleAfterDays === undefined
@@ -91,7 +90,7 @@ export const settingsHandlers = {
 		}),
 	GetAutoArchiveSetting: (_request) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return {
 				autoArchiveAfterDays:
 					config.autoArchiveAfterDays === undefined
@@ -101,7 +100,7 @@ export const settingsHandlers = {
 		}),
 	GetAutoDeleteArchivedSetting: (_request) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return {
 				autoDeleteArchivedAfterDays:
 					config.autoDeleteArchivedAfterDays === undefined
@@ -111,14 +110,14 @@ export const settingsHandlers = {
 		}),
 	GetUsageLimitsSetting: (_request) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return {
 				usageLimits: config.usageLimits ?? DEFAULT_USAGE_LIMITS,
 			};
 		}),
 	GetSnapshotBudgetSetting: (_request) =>
 		Effect.gen(function* () {
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return config.snapshotBudget ?? DEFAULT_SNAPSHOT_BUDGET;
 		}),
 	SetCursorUsageKeychain: ({ accountId, enabled }) =>
@@ -283,7 +282,7 @@ export const daemonSettingsSetters = {
 			yield* requestWorktreeCleanup(
 				request.scope === "project" ? request.projectSlug : undefined,
 			);
-			const config = yield* Ref.get(yield* DaemonConfigRefTag);
+			const config = yield* (yield* DaemonSettings).get;
 			return {
 				global: config.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
 				...(request.scope === "project" ? { project: request.override } : {}),

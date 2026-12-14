@@ -20,12 +20,9 @@ import type { OpenCodeInstance, StoredProject } from "../../../types.js";
 import { SSEStreamTag } from "../../project-services/Services/sse-stream-service.js";
 import { AccountDirectory } from "./account-directory.js";
 import { DaemonConfigFile } from "./daemon-config-file.js";
-import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "./daemon-config-ref.js";
 import { DaemonLifecycleContextTag } from "./daemon-lifecycle-context.js";
 import { DaemonEventBusTag } from "./daemon-pubsub.js";
+import { DaemonSettings } from "./daemon-settings.js";
 import { DaemonStateTag } from "./daemon-state.js";
 import { DaemonStoreAvailability } from "./daemon-store-availability.js";
 import {
@@ -89,7 +86,7 @@ const getOnboardingPort = (
 export const DaemonHandleLive: Layer.Layer<
 	DaemonHandleTag,
 	never,
-	| DaemonConfigRefTag
+	| DaemonSettings
 	| ProjectRegistryTag
 	| ProjectSaveLockTag
 	| ProjectRegistryWriteLockTag
@@ -104,7 +101,7 @@ export const DaemonHandleLive: Layer.Layer<
 > = Layer.effect(
 	DaemonHandleTag,
 	Effect.gen(function* () {
-		const configRef = yield* DaemonConfigRefTag;
+		const settings = yield* DaemonSettings;
 		const projectRef = yield* ProjectRegistryTag;
 		const projectSaveLock = yield* ProjectSaveLockTag;
 		const registryWriteLock = yield* ProjectRegistryWriteLockTag;
@@ -118,7 +115,7 @@ export const DaemonHandleLive: Layer.Layer<
 		// A prepare can apply a command without saving it, so Settings shows the
 		// stored one. Resolve the platform default once: on Linux it runs `which`.
 		const platformDefault = resolveKeepAwakeCommand();
-		const keepAwakeCommand = (config: DaemonRuntimeConfig) => {
+		const keepAwakeCommand = (config: DaemonSettings) => {
 			const resolved = config.keepAwakeCommand?.trim()
 				? resolveKeepAwakeCommand({
 						command: config.keepAwakeCommand,
@@ -132,7 +129,7 @@ export const DaemonHandleLive: Layer.Layer<
 		const store = yield* PersistenceStore;
 		const unavailable = yield* DaemonStoreAvailability;
 
-		const port = Ref.get(configRef).pipe(Effect.map((config) => config.port));
+		const port = settings.get.pipe(Effect.map((config) => config.port));
 		const onboardingPort = Effect.sync(() =>
 			getOnboardingPort(lifecycleContext.onboardingServer),
 		);
@@ -219,7 +216,7 @@ export const DaemonHandleLive: Layer.Layer<
 
 		const getStatus = () =>
 			Effect.gen(function* () {
-				const config = yield* Ref.get(configRef);
+				const config = yield* settings.get;
 				const state = yield* Ref.get(projectRef);
 				const counts = yield* getSessionCounts();
 				const tsIP = getTailscaleIP();

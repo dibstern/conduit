@@ -4,12 +4,10 @@ import { describe, it } from "@effect/vitest";
 import { Context, Effect, Exit, Layer, Option, Ref, Scope } from "effect";
 import { expect, type Mock, vi } from "vitest";
 import { AuthManager, hashPin } from "../../../src/lib/auth.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	getEntry,
 	makeProjectRegistryLive,
@@ -78,10 +76,14 @@ const makeLayer = (
 			Layer.effect(HttpServerRefTag, Ref.make<Server | null>(server)),
 		),
 		Layer.provide(
-			DaemonConfigRefLive({
+			DaemonSettingsLive({
 				...makeDaemonConfigFromOptions({ port: 2633 }),
 				shuttingDown: options?.shuttingDown ?? false,
-			}),
+			}).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
+			),
 		),
 		Layer.provide(
 			makeAuthManagerLive(

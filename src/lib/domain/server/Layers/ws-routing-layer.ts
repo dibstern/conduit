@@ -20,15 +20,14 @@ import { makeRoutedWsRpcWebSocketHandler } from "../../../server/ws-rpc-handler.
 import { ShutdownSignalTag } from "../../daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../daemon/Layers/daemon-ws-rpc-layer.js";
 import type { AccountDirectory } from "../../daemon/Services/account-directory.js";
-import type { ConfigPersistenceTag } from "../../daemon/Services/config-persistence-service.js";
 import { DaemonConfigFile } from "../../daemon/Services/daemon-config-file.js";
-import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../../daemon/Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../../daemon/Services/daemon-pubsub.js";
 import {
 	listArchivedSessions,
 	listDaemonSessions,
 } from "../../daemon/Services/daemon-session-reader.js";
+import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 import type { DaemonStateTag } from "../../daemon/Services/daemon-state.js";
 import { persistenceStoreContext } from "../../daemon/Services/project-read-database.js";
 import {
@@ -144,8 +143,7 @@ export const ProjectRpcContextsLive = Layer.effect(
 		const daemon = Context.merge(
 			yield* Effect.context<
 				| UserAvatar
-				| DaemonConfigRefTag
-				| ConfigPersistenceTag
+				| DaemonSettings
 				| DaemonConfigFile
 				| ProjectRegistryWriteLockTag
 				| Usage
@@ -323,7 +321,7 @@ const handleFailure = (
 export const WebSocketRoutingLive: Layer.Layer<
 	never,
 	never,
-	| DaemonConfigRefTag
+	| DaemonSettings
 	| HttpServerRefTag
 	| AuthManagerTag
 	| ProjectRpcContextsTag
@@ -334,7 +332,7 @@ export const WebSocketRoutingLive: Layer.Layer<
 	| SessionDirectory
 > = Layer.effectDiscard(
 	Effect.gen(function* () {
-		const configRef = yield* DaemonConfigRefTag;
+		const settings = yield* DaemonSettings;
 		const httpServerRef = yield* HttpServerRefTag;
 		const auth = yield* AuthManagerTag;
 		const resolveRpcContext = yield* ProjectRpcContextsTag;
@@ -399,7 +397,7 @@ export const WebSocketRoutingLive: Layer.Layer<
 					});
 				}
 
-				const config = yield* Ref.get(configRef);
+				const config = yield* settings.get;
 				if (socket.destroyed || config.shuttingDown) {
 					return yield* new WebSocketUpgradeError({
 						reason: "daemon_shutting_down",

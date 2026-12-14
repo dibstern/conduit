@@ -70,8 +70,8 @@ import { makeProcessingTimeoutHooks } from "../../project-services/Services/sess
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import { BrowserTabs } from "../Services/browser-tabs.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { hasProviderRecoveryCandidate } from "../Services/daemon-session-reader.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	DaemonStoreAvailability,
 	markProjectUnavailable,
@@ -117,7 +117,7 @@ export const makeProviderAdaptersLive = (
 			const projects = yield* ProjectRegistryTag;
 			const unavailable = yield* DaemonStoreAvailability;
 			const accounts = yield* AccountDirectory;
-			const configRef = yield* DaemonConfigRefTag;
+			const settings = yield* DaemonSettings;
 			const instances = yield* OpenCodeInstancesTag;
 			const activity = yield* SessionActivityTag;
 			const watcher = yield* PortWatcher;
@@ -125,12 +125,12 @@ export const makeProviderAdaptersLive = (
 			const pageTools = makePageToolCalls({
 				publish: pageTool.publish,
 				preview: pageTool.preview,
-				enabled: Ref.get(configRef).pipe(
+				enabled: settings.get.pipe(
 					Effect.map((config) => config.pageTools !== false),
 				),
 				scope,
 			});
-			const browserToolsEnabled = Ref.get(configRef).pipe(
+			const browserToolsEnabled = settings.get.pipe(
 				Effect.map((config) => config.browserTools !== false),
 			);
 			const browserTools = browserToolsOf(
@@ -501,7 +501,7 @@ export const makeProviderAdaptersLive = (
 			registry.registerInstance(
 				yield* ClaudeDriver.create({
 					accounts: accounts.snapshot,
-					autoSettleAfterDays: Ref.get(configRef).pipe(
+					autoSettleAfterDays: settings.get.pipe(
 						Effect.map((config) => config.autoSettleAfterDays),
 					),
 					daemonConfigDir: configDir,
@@ -611,7 +611,7 @@ export const makeProviderAdaptersLive = (
 						daemonConfigDir: configDir,
 						processTable,
 						accounts: accounts.snapshot,
-						autoSettleAfterDays: Ref.get(configRef).pipe(
+						autoSettleAfterDays: settings.get.pipe(
 							Effect.map((config) => config.autoSettleAfterDays),
 						),
 						projectRootForSession,
@@ -633,7 +633,7 @@ export const makeProviderAdaptersLive = (
 						daemonConfigDir: configDir,
 						processTable,
 						accounts: accounts.snapshot,
-						autoSettleAfterDays: Ref.get(configRef).pipe(
+						autoSettleAfterDays: settings.get.pipe(
 							Effect.map((config) => config.autoSettleAfterDays),
 						),
 						projectRootForSession,

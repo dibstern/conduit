@@ -135,12 +135,14 @@ describe("daemon instance and project lists fan out to every connection", () => 
 			});
 			const running = daemon;
 			await expect
-				.poll(() =>
-					running.getInstances().find(({ driver }) => driver === "codex"),
+				.poll(async () =>
+					(await running.getInstances()).find(
+						({ driver }) => driver === "codex",
+					),
 				)
 				.toBeDefined();
 			writeFileSync(gatePath, "0");
-			inventory = browserCall(running.getStatus().port, (client) =>
+			inventory = browserCall((await running.getStatus()).port, (client) =>
 				client.GetInstances({}),
 			);
 			// The named account's first discovery is held at its initialize reply.
@@ -196,7 +198,7 @@ describe("daemon instance and project lists fan out to every connection", () => 
 				keepAwake: false,
 				smartDefault: false,
 			});
-			const port = daemon.getStatus().port;
+			const port = (await daemon.getStatus()).port;
 			const projectA = await daemon.addProject(dirA);
 			const projectB = await daemon.addProject(dirB);
 			subscriber = subscribe(port);
@@ -305,7 +307,7 @@ describe("daemon instance and project lists fan out to every connection", () => 
 			// external servers are polled from startup, with no request at all.
 			await daemon.stop();
 			daemon = await startForegroundDaemon(options);
-			subscriber = subscribe(daemon.getStatus().port);
+			subscriber = subscribe((await daemon.getStatus()).port);
 			const probeStatus = () =>
 				subscriber?.instances.at(-1)?.find((i) => i.name === "probe")?.status;
 			await expect

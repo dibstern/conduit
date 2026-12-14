@@ -11,14 +11,15 @@ import {
 } from "effect";
 import { SqlClient } from "effect/sql";
 import type { ProjectShellEnvSnapshot } from "../../src/lib/contracts/project-shell-env.js";
+import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makeProviderAdaptersLive } from "../../src/lib/domain/daemon/Layers/provider-adapters-layer.js";
 import { AccountDirectory } from "../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigSnapshotTag } from "../../src/lib/domain/daemon/Services/config-persistence-service.js";
-import {
-	DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonOrchestration } from "../../src/lib/domain/daemon/Services/daemon-orchestration.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { PageTool } from "../../src/lib/domain/daemon/Services/page-tool.js";
 import {
 	type ProjectRegistryState,
@@ -112,12 +113,21 @@ export function makeTestProviderAdaptersLayer(
 					}),
 				),
 				Layer.effect(
-					DaemonConfigRefTag,
+					DaemonSettings,
 					Effect.gen(function* () {
-						const shared = yield* Effect.serviceOption(DaemonConfigRefTag);
+						const shared = yield* Effect.serviceOption(DaemonSettings);
 						return Option.isSome(shared)
 							? shared.value
-							: yield* Ref.make(makeDaemonConfigFromOptions({}));
+							: yield* Effect.provide(
+									DaemonSettings,
+									DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+										Layer.provide(
+											Layer.succeed(DaemonConfigFile)({
+												save: () => Effect.void,
+											}),
+										),
+									),
+								);
 					}),
 				),
 				Layer.effect(
@@ -243,7 +253,7 @@ const createOrchestrationComponentsEffect = (
 				);
 			return { engine: daemon.value.engine, registry, openCodeInstance };
 		}
-		const configRef = yield* Effect.serviceOption(DaemonConfigRefTag);
+		const configRef = yield* Effect.serviceOption(DaemonSettings);
 
 		// The project's persistence SqlClient backs
 		// the session binding read model and durable command receipts, so
@@ -268,14 +278,16 @@ const createOrchestrationComponentsEffect = (
 				(value) => Effect.sync(() => value.close()),
 			);
 			const directory = options.workspaceRoot ?? process.cwd();
-			const snapshot = yield* Effect.serviceOption(ConfigSnapshotTag);
-			const daemonConfig = Option.isSome(snapshot)
-				? yield* snapshot.value.build
-				: undefined;
+			const registry = yield* Effect.serviceOption(ProjectRegistryTag);
+			const projects = Option.isSome(registry)
+				? [...HashMap.values(yield* Ref.get(registry.value))].map(
+						({ project }) => project,
+					)
+				: [];
 			const config =
-				daemonConfig?.projects.find((project) => project.slug === projectId) ??
-				daemonConfig?.projects.find(
-					(project) => resolve(project.path) === resolve(directory),
+				projects.find((project) => project.slug === projectId) ??
+				projects.find(
+					(project) => resolve(project.folders[0]) === resolve(directory),
 				);
 			resolver.register(directory, config?.shellEnv, projectId);
 			shellEnv = (projectDir) => resolver.getSnapshot(projectDir, projectId);
@@ -323,7 +335,7 @@ const createOrchestrationComponentsEffect = (
 			registry,
 			attachmentStore: yield* AttachmentStoreTag,
 			...(Option.isSome(configRef) && {
-				autoSettleAfterDays: Ref.get(configRef.value).pipe(
+				autoSettleAfterDays: configRef.value.get.pipe(
 					Effect.map((config) => config.autoSettleAfterDays),
 				),
 			}),

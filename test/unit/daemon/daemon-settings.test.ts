@@ -1,7 +1,7 @@
 // Failures: rejected prepares or writes publish unsaved state, prepares run for
 // unrelated fields or lose enrichment, concurrent updates lose changes, joining
 // subscribers miss the current/latest value, interruption splits disk and memory,
-// optional keys survive clearing, legacy writes diverge, or public frames leak PINs.
+// optional keys survive clearing, or public frames leak PINs.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,13 +19,9 @@ import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daem
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { ConfigWriteError } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	commitDaemonRuntimeConfig,
-	type DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
-import {
 	DaemonSettings,
 	type DaemonSettingsShape,
+	makeDaemonConfigFromOptions,
 	type Prepare,
 	publicDaemonSettingsChanges,
 	SettingsAppliedNotSaved,
@@ -42,11 +38,7 @@ describe("DaemonSettings", () => {
 	const disk = () =>
 		JSON.parse(readFileSync(join(directory, "daemon.json"), "utf8"));
 	const run = <A, E>(
-		program: Effect.Effect<
-			A,
-			E,
-			DaemonSettings | DaemonConfigRefTag | Scope.Scope
-		>,
+		program: Effect.Effect<A, E, DaemonSettings | Scope.Scope>,
 		prepares: readonly Prepare[] = [],
 	) =>
 		Effect.runPromise(
@@ -301,22 +293,6 @@ describe("DaemonSettings", () => {
 		);
 	});
 
-	it("legacy commits use the same storage and publish changes", async () => {
-		await run(
-			Effect.gen(function* () {
-				const settings = yield* DaemonSettings;
-				const frames = yield* observe(settings);
-				const next = yield* commitDaemonRuntimeConfig((s) => ({
-					...s,
-					pageTools: false,
-				}));
-				yield* Effect.yieldNow;
-				expect(yield* settings.get).toEqual(next);
-				expect(frames).toEqual([initial, next]);
-			}),
-		);
-	});
-
 	it("the public feed uses only its allowlist and suppresses unrelated changes", async () => {
 		await run(
 			Effect.gen(function* () {
@@ -373,5 +349,21 @@ describe("DaemonSettings", () => {
 				]);
 			}),
 		);
+	});
+	it("makeDaemonConfigFromOptions carries tlsEnabled and explicit hostExplicit", () => {
+		const c1 = makeDaemonConfigFromOptions({ tlsEnabled: true });
+		expect(c1.tlsEnabled).toBe(true);
+		expect(c1.hostExplicit).toBe(false);
+
+		const c2 = makeDaemonConfigFromOptions({
+			tlsEnabled: false,
+			hostExplicit: true,
+			host: "127.0.0.1",
+		});
+		expect(c2.tlsEnabled).toBe(false);
+		expect(c2.hostExplicit).toBe(true);
+
+		const c3 = makeDaemonConfigFromOptions({ host: "0.0.0.0" });
+		expect(c3.hostExplicit).toBe(false);
 	});
 });

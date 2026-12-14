@@ -10,7 +10,6 @@ import {
 	Logger,
 	Option,
 	PubSub,
-	Ref,
 	References,
 	Scope,
 	Stream,
@@ -19,13 +18,14 @@ import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { AutoSettleLive } from "../../../src/lib/domain/daemon/Layers/auto-settle-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layers/daemon-shared-store-layer.js";
-import {
-	DaemonConfigRefLive,
-	DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
 	type ProjectParts,
@@ -102,8 +102,12 @@ describe("daemon automatic settlement layer", () => {
 					),
 					Layer.provide(
 						Layer.mergeAll(
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({ autoSettleAfterDays: 3 }),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{
@@ -197,8 +201,12 @@ describe("daemon automatic settlement layer", () => {
 					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),
 					Layer.provideMerge(
 						Layer.mergeAll(
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({ autoSettleAfterDays: 3 }),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{
@@ -304,8 +312,12 @@ describe("daemon automatic settlement layer", () => {
 					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),
 					Layer.provideMerge(
 						Layer.mergeAll(
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({ autoSettleAfterDays: 3 }),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{
@@ -363,12 +375,16 @@ describe("daemon automatic settlement layer", () => {
 					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),
 					Layer.provideMerge(
 						Layer.mergeAll(
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({
 									autoSettleAfterDays: 3,
 									autoArchiveAfterDays: null,
 									autoDeleteArchivedAfterDays: null,
 								}),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{ slug: "warm", title: "Warm", folders: [dir], lastUsed: 1 },
@@ -392,13 +408,10 @@ describe("daemon automatic settlement layer", () => {
 				yield* TestClock.adjust("1 millis");
 				expect(open).toHaveBeenCalledWith("warm");
 				expect(swept).toEqual([]);
-				yield* Ref.update(
-					Context.get(context, DaemonConfigRefTag),
-					(config) => ({
-						...config,
-						autoSettleAfterDays: null,
-					}),
-				);
+				yield* Context.get(context, DaemonSettings).update((config) => ({
+					...config,
+					autoSettleAfterDays: null,
+				}));
 				opened.mockClear();
 				yield* TestClock.adjust("1 minute");
 				expect(opened).not.toHaveBeenCalled();
@@ -421,8 +434,12 @@ describe("daemon automatic settlement layer", () => {
 					Layer.provide(makeDaemonSharedStoreLayer(dir, defaultDaemonConfig())),
 					Layer.provideMerge(
 						Layer.mergeAll(
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({ autoSettleAfterDays: null }),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{

@@ -6,19 +6,20 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Context, Effect, Layer, Ref, Stream } from "effect";
+import { Context, Effect, Layer, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import { AutoSettleLive } from "../../../src/lib/domain/daemon/Layers/auto-settle-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefLive,
-	DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
@@ -123,12 +124,16 @@ describe("archived tree retention", () => {
 							Layer.succeed(OrchestrationEngineTag)(
 								new OrchestrationEngine({ registry: new ProviderRegistry() }),
 							),
-							DaemonConfigRefLive(
+							DaemonSettingsLive(
 								makeDaemonConfigFromOptions({
 									autoSettleAfterDays: null,
 									autoArchiveAfterDays: null,
 									autoDeleteArchivedAfterDays: null,
 								}),
+							).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
 							),
 							makeProjectRegistryLive([
 								{ slug: "test-project", title: "Retention", folders: [dir] },
@@ -142,7 +147,7 @@ describe("archived tree retention", () => {
 					const read = yield* ReadQueryEffectTag;
 					const sql = yield* SqlClient.SqlClient;
 					const service = yield* projectSessionManager;
-					const configRef = yield* DaemonConfigRefTag;
+					const configRef = yield* DaemonSettings;
 					const now = 100 * DAY;
 					yield* TestClock.setTime(now);
 					yield* runner.markRecovered();
@@ -255,7 +260,7 @@ describe("archived tree retention", () => {
 					yield* TestClock.adjust("1 millis");
 					expect(open).not.toHaveBeenCalled();
 					expect(yield* read.getSession("eligible")).toBeDefined();
-					yield* Ref.update(configRef, (config) => ({
+					yield* configRef.update((config) => ({
 						...config,
 						autoDeleteArchivedAfterDays: 30,
 					}));

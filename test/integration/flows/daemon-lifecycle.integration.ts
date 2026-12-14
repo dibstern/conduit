@@ -78,7 +78,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 			smartDefault: false,
 		});
 
-		const port = daemon.getStatus().port;
+		const port = (await daemon.getStatus()).port;
 
 		// Daemon HTTP is alive
 		const statusBefore = await httpStatus(`http://127.0.0.1:${port}/health`);
@@ -106,7 +106,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 			...options,
 			pinHash: hashPin("1234"),
 		});
-		const baseUrl = `http://127.0.0.1:${daemon.getStatus().port}`;
+		const baseUrl = `http://127.0.0.1:${(await daemon.getStatus()).port}`;
 		const before = await fetch(baseUrl, { redirect: "manual" });
 		await before.arrayBuffer();
 		expect(before.status).toBe(302);
@@ -149,7 +149,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 		await daemon.stop();
 		daemon = null;
 		daemon = await startForegroundDaemon(options);
-		const restartedUrl = `http://127.0.0.1:${daemon.getStatus().port}`;
+		const restartedUrl = `http://127.0.0.1:${(await daemon.getStatus()).port}`;
 		const restarted = await fetch(restartedUrl, { redirect: "manual" });
 		await restarted.arrayBuffer();
 		expect(restarted.status).not.toBe(302);
@@ -343,7 +343,7 @@ describe("Daemon lifecycle (real services, real timers)", () => {
 			smartDefault: false,
 		});
 
-		const port = daemon.getStatus().port;
+		const port = (await daemon.getStatus()).port;
 
 		// Add a project, whose services the daemon owns
 		await daemon.addProject(process.cwd());

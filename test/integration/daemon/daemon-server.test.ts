@@ -118,19 +118,19 @@ describe("daemon project readiness and socket routing", () => {
 			});
 			expect(attachmentSettled).toBe(false);
 			expect(
-				runningDaemon
-					.getStatus()
-					.projects.find((project) => project.slug === slug)?.status,
+				(await runningDaemon.getStatus()).projects.find(
+					(project) => project.slug === slug,
+				)?.status,
 			).toBe("registering");
 
 			releaseStart();
 			expect(await attachment).toMatchObject({ projectSlug: slug });
 
-			await vi.waitFor(() => {
+			await vi.waitFor(async () => {
 				expect(
-					runningDaemon
-						.getStatus()
-						.projects.find((project) => project.slug === slug)?.status,
+					(await runningDaemon.getStatus()).projects.find(
+						(project) => project.slug === slug,
+					)?.status,
 				).toBe("ready");
 			});
 			const ready = await sendRpcRequest(join(tmpDir, "relay.sock"), {
@@ -208,10 +208,10 @@ describe("daemon project readiness and socket routing", () => {
 			});
 			expect(startProjectMock).toHaveBeenCalledOnce();
 			const runningDaemon = d;
-			await vi.waitFor(() => {
-				const project = runningDaemon
-					.getStatus()
-					.projects.find((entry) => entry.slug === slug);
+			await vi.waitFor(async () => {
+				const project = (await runningDaemon.getStatus()).projects.find(
+					(entry) => entry.slug === slug,
+				);
 				expect(project?.status).toBe("error");
 			});
 			const failed = await sendRpcRequest(join(tmpDir, "relay.sock"), {
@@ -283,7 +283,7 @@ describe("instance status broadcast", () => {
 			...daemonOpts(tmpDir),
 			opencodeUrl: "http://localhost:4096",
 		});
-		const instances = daemon.getInstances();
+		const instances = await daemon.getInstances();
 		expect(instances.length).toBeGreaterThan(0);
 		const instance = instances[0];
 		assert.exists(instance, "expected an OpenCode instance");
@@ -298,7 +298,7 @@ describe("instance status broadcast", () => {
 
 		// The daemon wires status_changed events internally.
 		// Verify getInstances works and the daemon was started successfully.
-		const instances = daemon.getInstances();
+		const instances = await daemon.getInstances();
 		expect(instances.map(({ id }) => id)).toEqual(["opencode", "claude"]);
 		const instance = instances[0];
 		assert.exists(instance, "expected an OpenCode instance");
@@ -342,8 +342,8 @@ describe("instance status broadcast", () => {
 			instanceId: "opencode",
 		});
 		await new Promise<void>((resolve) => {
-			const check = setInterval(() => {
-				const inst = daemon?.getInstances()[0];
+			const check = setInterval(async () => {
+				const inst = (await daemon?.getInstances())?.[0];
 				if (inst && inst.status === "healthy") {
 					clearInterval(check);
 					resolve();
@@ -355,7 +355,7 @@ describe("instance status broadcast", () => {
 			}, 15_000);
 		});
 
-		const instances = daemon.getInstances();
+		const instances = await daemon.getInstances();
 		expect(instances.map(({ id }) => id)).toEqual(["opencode", "claude"]);
 		const instance = instances[0];
 		assert.exists(instance, "expected an OpenCode instance");

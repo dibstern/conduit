@@ -39,7 +39,7 @@ describe("instance lifecycle integration", () => {
 			opencodeUrl: "http://localhost:4096",
 			smartDefault: false,
 		});
-		const instances = daemon.getInstances();
+		const instances = await daemon.getInstances();
 		expect(instances).toHaveLength(2);
 		const instance = instances.find(({ id }) => id === "opencode");
 		assert.exists(instance, "expected the default instance");
@@ -53,7 +53,7 @@ describe("instance lifecycle integration", () => {
 			socketPath: join(tmpDir, "relay.sock"),
 			smartDefault: false,
 		});
-		expect(daemon.getInstances()).toEqual([
+		expect(await daemon.getInstances()).toEqual([
 			expect.objectContaining({ id: "claude", driver: "claude" }),
 		]);
 	});

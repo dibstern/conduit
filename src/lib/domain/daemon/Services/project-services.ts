@@ -62,8 +62,8 @@ import type { SSEStreamTag } from "../../project-services/Services/sse-stream-se
 import type { OpenCodeTerminalServiceTag } from "../../project-services/Services/terminal-service.js";
 import type { ToolContentServiceTag } from "../../project-services/Services/tool-content-service.js";
 import type { ProjectShellEnvTag } from "../Layers/project-shell-env-layer.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import { DaemonEvent, type DaemonEventBusTag } from "./daemon-pubsub.js";
+import { DaemonSettings, type DaemonSettingsShape } from "./daemon-settings.js";
 import {
 	getEffectiveWorktreeCleanup,
 	ProjectRegistryTag,
@@ -187,7 +187,7 @@ export const projectConfig = (
 		readonly environments?: ProjectShellEnvTag["Service"] | undefined;
 		readonly cleanupQueue: Option.Option<Queue.Queue<WorktreeCleanupRequest>>;
 		readonly registry: ProjectRegistryTag["Service"];
-		readonly configRef: DaemonConfigRefTag["Service"];
+		readonly settings: DaemonSettingsShape;
 		readonly eventBus: DaemonEventBusTag["Service"];
 	},
 ): ConfigTag["Service"] => {
@@ -229,7 +229,7 @@ export const projectConfig = (
 		getWorktreeCleanup: () =>
 			getEffectiveWorktreeCleanup(slug).pipe(
 				Effect.provideService(ProjectRegistryTag, daemon.registry),
-				Effect.provideService(DaemonConfigRefTag, daemon.configRef),
+				Effect.provideService(DaemonSettings, daemon.settings),
 				Effect.orElseSucceed(() => "off" as const),
 			),
 		publishGlobalSetting: (tag) =>

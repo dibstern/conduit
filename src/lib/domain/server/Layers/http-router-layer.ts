@@ -19,11 +19,11 @@ import {
 } from "../../../server/effect-http-router.js";
 import type { PushSubscriptionData } from "../../../server/push.js";
 import { TlsCertTag } from "../../daemon/Layers/tls-cert-layer.js";
-import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
 import {
 	DaemonHandleTag,
 	type EffectDaemonHandle,
 } from "../../daemon/Services/daemon-handle.js";
+import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 import {
 	ProjectRegistryTag,
 	type ProjectState,
@@ -206,7 +206,7 @@ export const makeDaemonHttpRouterLive = (staticDir: string) =>
 			const attachments = Option.isSome(store)
 				? Context.get(store.value, AttachmentStoreTag)
 				: undefined;
-			const configRef = yield* DaemonConfigRefTag;
+			const settings = yield* DaemonSettings;
 			const daemonHandle = yield* DaemonHandleTag;
 			const tls = yield* TlsCertTag;
 			const projectRegistry = yield* ProjectRegistryTag;
@@ -217,12 +217,11 @@ export const makeDaemonHttpRouterLive = (staticDir: string) =>
 			return yield* buildHttpRouterRequestHandlerEffect({
 				authLayer: Layer.succeed(AuthManagerTag, auth),
 				setupInfoLayer: Layer.succeed(SetupInfoProvider, {
-					getPort: () =>
-						Ref.get(configRef).pipe(Effect.map((config) => config.port)),
+					getPort: () => settings.get.pipe(Effect.map((config) => config.port)),
 					getIsTls: () =>
-						Ref.get(configRef).pipe(Effect.map((config) => config.tlsEnabled)),
+						settings.get.pipe(Effect.map((config) => config.tlsEnabled)),
 					getPublicUrl: () =>
-						Ref.get(configRef).pipe(
+						settings.get.pipe(
 							Effect.map(({ tailscaleServe }) =>
 								tailscaleServe && "url" in tailscaleServe
 									? tailscaleServe.url

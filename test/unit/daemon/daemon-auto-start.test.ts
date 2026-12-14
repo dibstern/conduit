@@ -168,7 +168,7 @@ describe("smart default", () => {
 		expect(mockProbe).not.toHaveBeenCalled();
 		expect(mockInstalled).not.toHaveBeenCalled();
 		expect(mockSpawnManagedOpenCode).not.toHaveBeenCalled();
-		expect(daemon.getInstances()).toEqual([
+		expect(await daemon.getInstances()).toEqual([
 			expect.objectContaining({
 				id: "opencode",
 				name: "Default",

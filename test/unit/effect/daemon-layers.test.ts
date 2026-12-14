@@ -19,9 +19,9 @@ import {
 	ShutdownSignalTag,
 	SignalHandlerLayer,
 } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { KeepAwakeTag } from "../../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import { DaemonConfigRefLive } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import {
 	DaemonHandleLive,
 	DaemonHandleTag,
@@ -212,7 +212,7 @@ describe("DaemonHandleTag", () => {
 					isSupported: () => Effect.succeed(false),
 				}),
 				makeDaemonStateLive({ configDir }),
-				DaemonConfigRefLive({
+				DaemonSettingsLive({
 					port: 49876,
 					host: "127.0.0.1",
 					pinHash: "pin-hash",
@@ -224,7 +224,11 @@ describe("DaemonHandleTag", () => {
 					shuttingDown: false,
 					startTime: Date.now() - 1_000,
 					hostExplicit: false,
-				}),
+				}).pipe(
+					Layer.provide(
+						Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+					),
+				),
 				DaemonEventBusLive,
 				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 				makeProjectRegistryLive([

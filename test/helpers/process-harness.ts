@@ -622,18 +622,18 @@ import { ConfigTag } from ${JSON.stringify(pathToFileURL(join(dist, "src/lib/dom
 const root = ${JSON.stringify(this.root)};
 if (process.env.HOME !== join(root, "home") || !process.send) throw new Error("CLI fixture requires isolated HOME and IPC");
 const identitySaveGate = join(root, "managed-identity-save-gated");
-const signalSaveGate = join(root, "signal-config-rename-gated");
+const removalSaveGate = join(root, "removal-config-rename-gated");
 const rename = fsPromises.rename;
 fsPromises.rename = async (source, destination) => {
-  if (destination === ${JSON.stringify(join(this.configDir, "daemon.json"))} && (existsSync(identitySaveGate) || existsSync(signalSaveGate))) {
+  if (destination === ${JSON.stringify(join(this.configDir, "daemon.json"))} && (existsSync(identitySaveGate) || existsSync(removalSaveGate))) {
     const pending = JSON.parse(readFileSync(source, "utf8"));
     if (existsSync(identitySaveGate) && pending.instances?.some(instance => instance.processIdentity)) {
       writeFileSync(identitySaveGate + "-started", "identity has not been persisted");
       while (!existsSync(identitySaveGate + "-release")) await new Promise(done => setTimeout(done, 10));
     }
-    if (existsSync(signalSaveGate) && existsSync(join(root, "sigint-observed"))) {
-      writeFileSync(signalSaveGate + "-started", JSON.stringify({ signalObserved: true, projects: pending.projects.map(project => project.slug) }));
-      while (!existsSync(signalSaveGate + "-release")) await new Promise(done => setTimeout(done, 10));
+    if (existsSync(removalSaveGate) && Array.isArray(pending.projects) && !pending.projects.some(project => project.slug === readFileSync(removalSaveGate, "utf8"))) {
+      writeFileSync(removalSaveGate + "-started", JSON.stringify({ projects: pending.projects.map(project => project.slug) }));
+      while (!existsSync(removalSaveGate + "-release")) await new Promise(done => setTimeout(done, 10));
     }
   }
   return rename(source, destination);
@@ -2373,9 +2373,9 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		}
 		const failures: unknown[] = [];
 		try {
-			const signalSaveGate = join(this.root, "signal-config-rename-gated");
-			if (existsSync(signalSaveGate))
-				writeFileSync(`${signalSaveGate}-release`, "cleanup");
+			const removalSaveGate = join(this.root, "removal-config-rename-gated");
+			if (existsSync(removalSaveGate))
+				writeFileSync(`${removalSaveGate}-release`, "cleanup");
 			const eventGate = join(this.root, "opencode-event-gated");
 			if (existsSync(eventGate))
 				writeFileSync(`${eventGate}-release`, "cleanup");

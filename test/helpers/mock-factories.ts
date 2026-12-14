@@ -657,20 +657,6 @@ const makeTestInstanceManagementService = (
 			catch: toError("list"),
 		});
 
-	const persist = (operation: InstanceManagementServiceError["operation"]) =>
-		Effect.tryPromise({
-			try: () => Promise.resolve(instanceMgmt.persistConfig()),
-			catch: toError(operation),
-		});
-
-	const withPersistedList = (
-		operation: InstanceManagementServiceError["operation"],
-	) =>
-		Effect.gen(function* () {
-			yield* persist(operation);
-			return yield* list();
-		});
-
 	return {
 		list,
 		add: (input) =>
@@ -679,7 +665,7 @@ const makeTestInstanceManagementService = (
 					try: () => Promise.resolve(instanceMgmt.addInstance(input)),
 					catch: toError("add"),
 				});
-				return yield* withPersistedList("add");
+				return yield* list();
 			}),
 		remove: (instanceId) =>
 			Effect.gen(function* () {
@@ -687,7 +673,7 @@ const makeTestInstanceManagementService = (
 					try: () => Promise.resolve(instanceMgmt.removeInstance(instanceId)),
 					catch: toError("remove"),
 				});
-				return yield* withPersistedList("remove");
+				return yield* list();
 			}),
 		start: (instanceId) =>
 			Effect.gen(function* () {
@@ -725,7 +711,7 @@ const makeTestInstanceManagementService = (
 						Promise.resolve(instanceMgmt.updateInstance(instanceId, updates)),
 					catch: toError("update"),
 				});
-				return yield* withPersistedList("update");
+				return yield* list();
 			}),
 		rename: (instanceId, name) =>
 			Effect.gen(function* () {
@@ -738,7 +724,7 @@ const makeTestInstanceManagementService = (
 						),
 					catch: toError("rename"),
 				});
-				return yield* withPersistedList("rename");
+				return yield* list();
 			}),
 	};
 };

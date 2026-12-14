@@ -102,10 +102,9 @@ import { ToolContentServiceLive } from "../../project-services/Services/tool-con
 import { PushManagerTag } from "../../server/Services/push-service.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import type { CategorySet } from "../Services/category-set.js";
-import { ConfigSnapshotTag } from "../Services/config-persistence-service.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { DaemonOrchestration } from "../Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../Services/daemon-pubsub.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { DaemonStoreAvailability } from "../Services/daemon-store-availability.js";
 import type { DaemonTurns } from "../Services/daemon-turns.js";
 import type { LaunchProgressTracker } from "../Services/launch-progress.js";
@@ -152,8 +151,6 @@ export const makeProjectServicesLive = (options: {
 			const environments = Option.getOrUndefined(
 				yield* Effect.serviceOption(ProjectShellEnvTag),
 			);
-			// Goal summaries read the daemon's config from memory when it has one (82tn.18).
-			const configSnapshot = yield* Effect.serviceOption(ConfigSnapshotTag);
 			// An open project's calls run with the SDK its process uses; a cold project's must too.
 			const testSdk = (yield* loadClaudeSdkTestModule.pipe(Effect.orDie))
 				?.claudeSdk;
@@ -175,7 +172,7 @@ export const makeProjectServicesLive = (options: {
 				environments,
 				cleanupQueue: yield* Effect.serviceOption(WorktreeCleanupQueueTag),
 				registry,
-				configRef: yield* DaemonConfigRefTag,
+				settings: yield* DaemonSettings,
 				eventBus: yield* DaemonEventBusTag,
 			};
 			const managers = yield* SessionManagerOwner;
@@ -450,19 +447,7 @@ export const makeProjectServicesLive = (options: {
 											makeGoalSummaryServiceLive({
 												queryFactory: daemon.claudeSdk.titleQuery,
 											}),
-										).pipe(
-											Layer.provide(
-												Layer.succeedContext(
-													Option.isSome(configSnapshot)
-														? Context.add(
-																projectBase,
-																ConfigSnapshotTag,
-																configSnapshot.value,
-															)
-														: projectBase,
-												),
-											),
-										),
+										).pipe(Layer.provide(Layer.succeedContext(projectBase))),
 									);
 									// The project's reactors over its committed events: a completed
 									// handoff is recorded, and a projected session state refreshes

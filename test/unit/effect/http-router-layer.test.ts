@@ -13,8 +13,9 @@ import { Context, Effect, HashMap, Layer, Option, Ref } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import { AuthManager } from "../../../src/lib/auth.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { TlsCertTag } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
-import { DaemonConfigRefLive } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonHandleTag } from "../../../src/lib/domain/daemon/Services/daemon-handle.js";
 import {
 	ProjectNotFound,
@@ -194,7 +195,13 @@ const makeDaemonRouterLayer = (
 ) =>
 	makeDaemonHttpRouterLive(staticDir).pipe(
 		Layer.provideMerge(makeAuthManagerLive(new AuthManager())),
-		Layer.provideMerge(DaemonConfigRefLive(baseConfig)),
+		Layer.provideMerge(
+			DaemonSettingsLive(baseConfig).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
+			),
+		),
 		Layer.provideMerge(
 			Layer.succeed(TlsCertTag)({
 				certs: null,

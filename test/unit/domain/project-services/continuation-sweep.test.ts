@@ -47,14 +47,13 @@ import {
 import { AccountSchema } from "../../../../src/lib/contracts/account.js";
 import type { UsageReading } from "../../../../src/lib/contracts/limit-recovery.js";
 import { defaultDaemonConfig } from "../../../../src/lib/daemon/config-persistence.js";
+import { DaemonSettingsLive } from "../../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	AccountDirectory,
 	makeAccountDirectory,
 } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { makeDaemonConfigFromOptions } from "../../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
 import { PersistenceProjectTag } from "../../../../src/lib/domain/persistence/Services/persistence-service.js";
 import { AgentServiceTag } from "../../../../src/lib/domain/project-services/Services/agent-service.js";
@@ -693,7 +692,7 @@ it("records Resume schedulers in the payload and projects policy, sweep, and use
 			Effect.scoped,
 			// Daemon config is read from memory at runtime (82tn.18).
 			Effect.provide(
-				DaemonConfigRefLive(
+				DaemonSettingsLive(
 					makeDaemonConfigFromOptions({
 						usageLimits: {
 							autoSwitch: false,
@@ -702,6 +701,10 @@ it("records Resume schedulers in the payload and projects policy, sweep, and use
 							order: [],
 						},
 					}),
+				).pipe(
+					Layer.provide(
+						Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+					),
 				),
 			),
 		),
@@ -1202,7 +1205,7 @@ for (const scenario of [
 					Effect.provideService(ConfigTag, config),
 					// Daemon config is read from memory at runtime (82tn.18).
 					Effect.provide(
-						DaemonConfigRefLive(
+						DaemonSettingsLive(
 							makeDaemonConfigFromOptions(
 								autoResume
 									? {
@@ -1214,6 +1217,10 @@ for (const scenario of [
 											},
 										}
 									: {},
+							),
+						).pipe(
+							Layer.provide(
+								Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 							),
 						),
 					),
@@ -1553,7 +1560,7 @@ for (const scenario of [
 					Effect.scoped,
 					Effect.provideService(ConfigTag, { ...config, configDir }),
 					Effect.provide(
-						DaemonConfigRefLive(
+						DaemonSettingsLive(
 							makeDaemonConfigFromOptions({
 								usageLimits: {
 									autoSwitch: scenario !== "off",
@@ -1562,6 +1569,10 @@ for (const scenario of [
 									order: ["target"],
 								},
 							}),
+						).pipe(
+							Layer.provide(
+								Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+							),
 						),
 					),
 					Effect.provideService(ProviderTurnServiceTag, {

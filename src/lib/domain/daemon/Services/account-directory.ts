@@ -22,7 +22,7 @@ import {
 	resolveClaudeAccountFolder,
 } from "../../../provider/claude/claude-sdk-env.js";
 import type { InstanceStatus } from "../../../shared-types.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
+import { DaemonSettings } from "./daemon-settings.js";
 import type { DaemonInstanceConfig } from "./daemon-state.js";
 
 export class AccountDirectory extends Context.Service<
@@ -61,14 +61,14 @@ export function makeAccountDirectory(
 	commit?: AccountDirectory["Service"]["apply"],
 ): AccountDirectory["Service"] {
 	// Cursor's Keychain binding is read from the caller's context, so a reader
-	// running outside the daemon's request context must provide DaemonConfigRefTag
+	// running outside the daemon's request context must provide DaemonSettings
 	// or bound accounts look ineligible.
 	const eligible = Effect.gen(function* () {
 		const state = resolveAccountFolders(yield* read);
-		const config = yield* Effect.serviceOption(DaemonConfigRefTag);
+		const config = yield* Effect.serviceOption(DaemonSettings);
 		const binding =
 			config._tag === "Some"
-				? (yield* Ref.get(config.value)).cursorUsageBinding
+				? (yield* config.value.get).cursorUsageBinding
 				: undefined;
 		return {
 			...state,

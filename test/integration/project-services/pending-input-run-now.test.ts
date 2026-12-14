@@ -15,11 +15,10 @@ import {
 } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import {
 	type ProviderAdapterProjectContext,
@@ -449,7 +448,7 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 					Layer.mergeAll(
 						persistence,
 						SessionEventBusLive,
-						DaemonConfigRefLive(
+						DaemonSettingsLive(
 							makeDaemonConfigFromOptions(
 								scenario === "run-now-during-continuation" ||
 									scenario === "other-queue-during-continuation"
@@ -462,6 +461,10 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 											},
 										}
 									: {},
+							),
+						).pipe(
+							Layer.provide(
+								Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
 							),
 						),
 						makeTestProviderRuntimeIngestionLive().pipe(

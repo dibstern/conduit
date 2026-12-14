@@ -3,12 +3,16 @@ import { Effect, Fiber, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
+import { accountsStateFromConfig } from "../../../src/lib/account-directory.js";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { DEFAULT_MESSAGE_SURFACING_SETTINGS } from "../../../src/lib/contracts/message-surfacing.js";
 import type { SessionGoalChangedPayload } from "../../../src/lib/contracts/stored-event.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import {
+	AccountDirectory,
+	makeAccountDirectory,
+} from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import type { ClaudeOneShotQueryFactory } from "../../../src/lib/domain/daemon/Services/claude-one-shot.js";
-import { ConfigSnapshotTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import { MessageSurfacingSettings } from "../../../src/lib/domain/daemon/Services/message-surfacing-settings.js";
 import {
 	GoalSummaryServiceTag,
@@ -18,6 +22,7 @@ import { ConfigTag } from "../../../src/lib/domain/project-services/Services/ser
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import { sdkDefaultClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { makeMockConfig } from "../../helpers/mock-factories.js";
 
 const reason =
@@ -504,11 +509,20 @@ describe("GoalSummaryService", () => {
 			}).pipe(
 				Effect.provide(
 					f.live.pipe(
-						// Daemon config is read from memory at runtime (82tn.18).
+						// The account owner supplies the current Claude launch account.
 						Layer.provide(
-							Layer.succeed(ConfigSnapshotTag, {
-								build: Effect.succeed(config),
-							}),
+							Layer.succeed(
+								AccountDirectory,
+								makeAccountDirectory(
+									Effect.succeed(
+										accountsStateFromConfig(
+											config,
+											sdkDefaultClaudeConfigDir("/isolated-launch-login"),
+										),
+									),
+									Effect.succeed(new Map()),
+								),
+							),
 						),
 					),
 				),

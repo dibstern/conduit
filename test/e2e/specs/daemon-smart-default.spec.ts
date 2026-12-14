@@ -125,7 +125,6 @@ test.describe("Smart Default Detection", () => {
 		smartDaemon,
 	}) => {
 		const { socketPath } = smartDaemon;
-		// RPC awaits current state; daemon.getInstances() returns a cached snapshot.
 		const { instances } = await sendRpcRequest(socketPath, {
 			_tag: "GetInstances",
 		});

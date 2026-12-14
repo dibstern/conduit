@@ -23,11 +23,10 @@ import {
 	NO_OPENCODE_HEALTH,
 } from "../../../src/lib/account-directory.js";
 import { LimitRecoverySchema } from "../../../src/lib/contracts/limit-recovery.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { AccountDirectoryStateLive } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	makeUsage,
 	Usage,
@@ -359,10 +358,14 @@ const withSweep = <A, E, R>(
 			publishGlobalSetting: () => Effect.void,
 		}),
 		Effect.provide(
-			DaemonConfigRefLive(
+			DaemonSettingsLive(
 				makeDaemonConfigFromOptions({
 					usageLimits: { autoResume, autoSwitch: false, warnAt: 80, order: [] },
 				}),
+			).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
 			),
 		),
 		Effect.provide(

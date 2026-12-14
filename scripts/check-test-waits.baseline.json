@@ -1086,7 +1086,7 @@
 		"timeout-override": 12
 	},
 	"test/integration/daemon/serve-foreground.test.ts": {
-		"polling": 33,
+		"polling": 32,
 		"real-wait": 1,
 		"timeout-override": 16
 	},

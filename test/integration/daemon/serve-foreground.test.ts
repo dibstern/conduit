@@ -1135,44 +1135,39 @@ describe("foreground conduit serve", () => {
 			"retained-project",
 			join(harness.root, "retained-project"),
 		);
-		const gate = join(harness.root, "signal-config-rename-gated");
+		const interruptMarker = join(harness.root, "sigint-observed");
+		const gate = join(harness.root, "removal-config-rename-gated");
 		const release = `${gate}-release`;
-		writeFileSync(
-			gate,
-			"pause shutdown config rename after SIGINT is observed",
+		writeFileSync(gate, removed.projectSlug);
+		let acknowledged = false;
+		const removing = sendRpcRequest(join(harness.configDir, "relay.sock"), {
+			_tag: "RemoveProject",
+			slug: removed.projectSlug,
+		}).then(
+			(response) => {
+				acknowledged = true;
+				return Either.succeed(response);
+			},
+			(cause: unknown) => Either.fail(cause),
 		);
-		const shutdown = harness.signal("SIGINT");
+		let shutdown: Promise<void> | undefined;
 		try {
 			await vi.waitFor(() => expect(existsSync(`${gate}-started`)).toBe(true), {
 				timeout: 5000,
 			});
 			const pending = JSON.parse(readFileSync(`${gate}-started`, "utf8")) as {
-				signalObserved: boolean;
 				projects: string[];
 			};
-			expect(pending.signalObserved).toBe(true);
-			expect(pending.projects).toContain(removed.projectSlug);
-			const server = harness.generations.at(-1);
-			if (!server) throw new Error("Missing foreground generation");
-			expect(alive(server.pid)).toBe(true);
-			let acknowledged = false;
-			const removing = sendRpcRequest(join(harness.configDir, "relay.sock"), {
-				_tag: "RemoveProject",
-				slug: removed.projectSlug,
-			}).then(
-				(response) => {
-					acknowledged = true;
-					return Either.succeed(response);
-				},
-				(cause: unknown) => Either.fail(cause),
-			);
-			expect(existsSync(release)).toBe(false);
-			await vi.waitFor(() => expect(alive(removed.runner.pid)).toBe(false), {
-				timeout: 5000,
-			});
+			expect(pending.projects).not.toContain(removed.projectSlug);
+			// The removed runner stops before its removal reaches disk.
+			expect(alive(removed.runner.pid)).toBe(false);
 			expect(alive(retained.runner.pid)).toBe(true);
 			expect(acknowledged).toBe(false);
-			writeFileSync(release, "finish signal disposal after project removal");
+			shutdown = harness.signal("SIGINT");
+			await vi.waitFor(() => expect(existsSync(interruptMarker)).toBe(true), {
+				timeout: 5000,
+			});
+			writeFileSync(release, "finish project removal after SIGINT");
 			const removal = await removing;
 			await shutdown;
 			if (Either.isSuccess(removal)) {
@@ -1192,9 +1187,6 @@ describe("foreground conduit serve", () => {
 			expect(persisted.projects.map((project) => project.slug)).toContain(
 				retained.projectSlug,
 			);
-			await vi.waitFor(() => expect(alive(removed.runner.pid)).toBe(false), {
-				timeout: 5000,
-			});
 			expect(alive(retained.runner.pid)).toBe(true);
 			scenarios.push({
 				removeDuringSignalShutdown: true,
@@ -1206,7 +1198,8 @@ describe("foreground conduit serve", () => {
 			});
 		} finally {
 			writeFileSync(release, "release config fixture for cleanup");
-			await shutdown;
+			await removing;
+			await (shutdown ?? harness.signal("SIGINT"));
 			// Re-adopt the retained project's runner so explicit stop owns its cleanup.
 			if (alive(retained.runner.pid)) {
 				await harness.restart({ skipBrowserProbe: true });

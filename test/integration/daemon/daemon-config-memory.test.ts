@@ -97,7 +97,7 @@ for (const [owner, key] of [[fs, "readFileSync"], [fs, "readFile"], [promises, "
   owner[key] = function (...args) {
     if (String(args[0]) === configPath && fs.existsSync(startedPath)) {
       const stack = new Error().stack ?? "";
-      append(probePath, JSON.stringify({ pid: process.pid, api: key, writer: stack.includes("config-persistence-layer"), nextTurn: fs.existsSync(nextTurnPath), stack }) + "\\n");
+      append(probePath, JSON.stringify({ pid: process.pid, api: key, writer: stack.includes("daemon-config-file-layer"), nextTurn: fs.existsSync(nextTurnPath), stack }) + "\\n");
     }
     return original.apply(this, args);
   };

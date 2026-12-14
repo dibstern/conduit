@@ -12,7 +12,6 @@ import { CodexAccountResources } from "../../../provider/codex/codex-account-res
 import { makeCursorUsage } from "../../../provider/cursor/cursor-usage.js";
 import { usageAccounts } from "../../../provider/usage-reader.js";
 import { AccountDirectory } from "../Services/account-directory.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { DaemonSettings } from "../Services/daemon-settings.js";
 import { DaemonStateTag } from "../Services/daemon-state.js";
 import {
@@ -58,10 +57,10 @@ export const UsageLive = (options: ClaudeUsageReaderOptions = {}) =>
 			const state = yield* DaemonStateTag;
 			const directory = yield* AccountDirectory;
 			const codex = yield* CodexAccountResources;
-			const config = yield* Effect.serviceOption(DaemonConfigRefTag);
+			const config = yield* Effect.serviceOption(DaemonSettings);
 			const accountList = Option.isSome(config)
 				? directory.list.pipe(
-						Effect.provideService(DaemonConfigRefTag, config.value),
+						Effect.provideService(DaemonSettings, config.value),
 					)
 				: directory.list;
 			const sdk = options.queryFactory
@@ -112,7 +111,7 @@ export const UsageLive = (options: ClaudeUsageReaderOptions = {}) =>
 						}),
 				},
 				order: Option.isSome(config)
-					? Ref.get(config.value).pipe(
+					? config.value.get.pipe(
 							Effect.map((current) => current.usageLimits?.order ?? []),
 						)
 					: Effect.succeed([]),

@@ -124,7 +124,7 @@ describe("daemon Tailscale Serve", () => {
 		return daemon;
 	};
 	const expectHttp = async (daemon: ForegroundDaemonHandle) => {
-		expect(daemon.getStatus()).toMatchObject({
+		expect(await daemon.getStatus()).toMatchObject({
 			host: "127.0.0.1",
 			tlsEnabled: false,
 		});
@@ -190,7 +190,7 @@ describe("daemon Tailscale Serve", () => {
 			],
 		]);
 		const url = `https://${dnsName}:${daemon.port}`;
-		expect(daemon.getStatus().tailscaleServe).toEqual({ url });
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({ url });
 		const status = await sendRpcRequest(join(configDir, "relay.sock"), {
 			_tag: "GetStatus",
 		});
@@ -226,7 +226,7 @@ describe("daemon Tailscale Serve", () => {
 		expect(beforeRestart).toHaveLength(3);
 		const restarted = await start({ tlsEnabled: true });
 		await expectHttp(restarted);
-		expect(restarted.getStatus().tailscaleServe).toEqual({
+		expect((await restarted.getStatus()).tailscaleServe).toEqual({
 			url: `https://${dnsName}:${restarted.port}`,
 		});
 		expect(invocations().slice(beforeRestart.length)).toEqual([
@@ -239,7 +239,7 @@ describe("daemon Tailscale Serve", () => {
 		writeJson("serve.json", {});
 		const daemon = await start({ port: 0, tailscaleServe: true });
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			url: `https://${dnsName}:${daemon.port}`,
 		});
 		expect(invocations().at(-1)).toEqual([
@@ -269,7 +269,7 @@ describe("daemon Tailscale Serve", () => {
 			tlsEnabled: true,
 		});
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			error: expect.stringContaining(
 				`conflict: '/' on ${dnsName}:${daemon.port}`,
 			),
@@ -316,7 +316,7 @@ describe("daemon Tailscale Serve", () => {
 			tlsEnabled: true,
 		});
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			error: expect.stringMatching(error),
 		});
 		expect(invocations()).toEqual([["status", "--json"]]);
@@ -330,7 +330,7 @@ describe("daemon Tailscale Serve", () => {
 			tlsEnabled: true,
 		});
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			error: expect.stringMatching(/install Tailscale.*CONDUIT_TAILSCALE_BIN/i),
 		});
 		expect(invocations()).toEqual([]);
@@ -340,7 +340,7 @@ describe("daemon Tailscale Serve", () => {
 		writeFileSync(join(root, "serve.json"), "{bad json");
 		const daemon = await start({ port: 0, tailscaleServe: true });
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			error: expect.stringMatching(/status.*JSON/i),
 		});
 		expect(invocations()).toHaveLength(2);
@@ -350,7 +350,7 @@ describe("daemon Tailscale Serve", () => {
 		writeFileSync(join(root, "fail-serve"), "");
 		const daemon = await start({ port: 0, tailscaleServe: true });
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toEqual({
+		expect((await daemon.getStatus()).tailscaleServe).toEqual({
 			error: expect.stringMatching(/permission denied.*restart/i),
 		});
 		expect(invocations()).toHaveLength(3);
@@ -367,7 +367,7 @@ describe("daemon Tailscale Serve", () => {
 		assert(args.tailscaleServe === false);
 		const disabled = await start({ tailscaleServe: args.tailscaleServe });
 		await expectHttp(disabled);
-		expect(disabled.getStatus().tailscaleServe).toBeUndefined();
+		expect((await disabled.getStatus()).tailscaleServe).toBeUndefined();
 		expect(invocations().slice(beforeDisable)).toEqual([
 			["status", "--json"],
 			["serve", "status", "--json"],
@@ -383,7 +383,7 @@ describe("daemon Tailscale Serve", () => {
 		).toBe(false);
 		const beforeOffRestart = invocations().length;
 		const restarted = await start();
-		expect(restarted.getStatus().tailscaleServe).toBeUndefined();
+		expect((await restarted.getStatus()).tailscaleServe).toBeUndefined();
 		expect(invocations()).toHaveLength(beforeOffRestart);
 	});
 
@@ -402,7 +402,7 @@ describe("daemon Tailscale Serve", () => {
 		const beforeDisable = invocations().length;
 		const disabled = await start({ tailscaleServe: false });
 		await expectHttp(disabled);
-		expect(disabled.getStatus().tailscaleServe).toBeUndefined();
+		expect((await disabled.getStatus()).tailscaleServe).toBeUndefined();
 		expect(invocations().slice(beforeDisable)).toEqual([
 			["status", "--json"],
 			["serve", "status", "--json"],
@@ -425,7 +425,7 @@ describe("daemon Tailscale Serve", () => {
 		}
 		const disabled = await start({ tailscaleServe: false });
 		await expectHttp(disabled);
-		expect(disabled.getStatus().tailscaleServe).toBeUndefined();
+		expect((await disabled.getStatus()).tailscaleServe).toBeUndefined();
 		await disabled.stop();
 		expect(
 			Either.getOrThrowWith(
@@ -441,7 +441,7 @@ describe("daemon Tailscale Serve", () => {
 		const beforeRetry = invocations().length;
 		const retried = await start({ tailscaleServe: false });
 		await expectHttp(retried);
-		expect(retried.getStatus().tailscaleServe).toBeUndefined();
+		expect((await retried.getStatus()).tailscaleServe).toBeUndefined();
 		expect(invocations().slice(beforeRetry)).toEqual([
 			["status", "--json"],
 			["serve", "status", "--json"],
@@ -466,7 +466,7 @@ describe("daemon Tailscale Serve", () => {
 			host: "0.0.0.0",
 			tailscaleServe: true,
 		});
-		expect(daemon.getStatus()).toMatchObject({
+		expect(await daemon.getStatus()).toMatchObject({
 			host: "0.0.0.0",
 			tlsEnabled: false,
 			tailscaleServe: { url: `https://${dnsName}:${daemon.port}` },
@@ -476,7 +476,7 @@ describe("daemon Tailscale Serve", () => {
 	it("does not invoke Tailscale when the mode was already off", async () => {
 		const daemon = await start({ port: 0, tailscaleServe: false });
 		await expectHttp(daemon);
-		expect(daemon.getStatus().tailscaleServe).toBeUndefined();
+		expect((await daemon.getStatus()).tailscaleServe).toBeUndefined();
 		expect(invocations()).toEqual([]);
 	});
 
@@ -563,7 +563,7 @@ describe("daemon Tailscale Serve", () => {
 		);
 		const pending = await start({ tailscaleServe: false });
 		await sendRpcRequest(socket, { _tag: "SetTailscaleServe", enabled: false });
-		expect(pending.getStatus().tailscaleServe).toBeUndefined();
+		expect((await pending.getStatus()).tailscaleServe).toBeUndefined();
 		expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
 			tailscaleServe: false,
 			tailscaleServeCleanupPending: true,

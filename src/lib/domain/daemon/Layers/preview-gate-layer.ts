@@ -20,13 +20,13 @@ import {
 } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
-import { Clock, Config, Effect, Layer, Ref, Schedule } from "effect";
+import { Clock, Config, Effect, Layer, Schedule } from "effect";
 import { formatErrorDetail } from "../../../errors.js";
 import {
 	AuthManagerTag,
 	parseCookies,
 } from "../../server/Layers/auth-middleware.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	liveServerOn,
 	SessionActivityTag,
@@ -55,7 +55,7 @@ type Owned = readonly { readonly port: number; readonly proxy: string }[];
 export const makePreviewGateLive = (configDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const configRef = yield* DaemonConfigRefTag;
+			const settings = yield* DaemonSettings;
 			const activity = yield* SessionActivityTag;
 			const auth = yield* AuthManagerTag;
 			const cli = yield* TailscaleCliTag;
@@ -230,7 +230,7 @@ export const makePreviewGateLive = (configDir: string) =>
 
 			/** Bring Serve and the gates to Servers; Tailscale is read only when something changes. */
 			const reconcile = Effect.gen(function* () {
-				const config = yield* Ref.get(configRef);
+				const config = yield* settings.get;
 				const now = yield* Clock.currentTimeMillis;
 				const enabled = config.tailscaleServeEnabled === true;
 				const listed = new Set(activity.background.ports().keys());

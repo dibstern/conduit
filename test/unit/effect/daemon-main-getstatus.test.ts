@@ -86,7 +86,7 @@ describe("daemon main runtime config status", () => {
 			smartDefault: false,
 		});
 
-		const status = daemon.getStatus();
+		const status = await daemon.getStatus();
 		expect(status.tlsEnabled).toBe(true);
 		expect(status.host).toBe("0.0.0.0");
 		expect(status.port).toBeGreaterThan(0);
@@ -104,7 +104,7 @@ describe("daemon main runtime config status", () => {
 			smartDefault: false,
 		});
 
-		const status = daemon.getStatus();
+		const status = await daemon.getStatus();
 		expect(status.tlsEnabled).toBe(false);
 		expect(status.host).toBe("127.0.0.1");
 		expect(status.port).toBeGreaterThan(0);
@@ -129,8 +129,16 @@ describe("daemon main runtime config status", () => {
 		});
 
 		expect(response).toEqual({ ok: true });
-		expect(daemon.getStatus().tlsEnabled).toBe(false);
-		expect(daemon.getStatus().keepAwake).toBe(false);
+		await daemon.stopped;
+		daemon = await startForegroundDaemon({
+			configDir: tmpDir,
+			socketPath,
+			staticDir: tmpDir,
+			port: 0,
+			smartDefault: false,
+		});
+		expect((await daemon.getStatus()).tlsEnabled).toBe(false);
+		expect((await daemon.getStatus()).keepAwake).toBe(false);
 		const persisted = await waitForPersistedConfig(
 			tmpDir,
 			(config) => config.tls === false,
@@ -151,7 +159,7 @@ describe("daemon main runtime config status", () => {
 			keepAwakeArgs: ["awake"],
 		});
 
-		const status = daemon.getStatus();
+		const status = await daemon.getStatus();
 		expect(status.keepAwake).toBe(true);
 
 		await daemon.stop();
@@ -209,7 +217,7 @@ describe("daemon main runtime config status", () => {
 			smartDefault: false,
 		});
 
-		const status = daemon.getStatus();
+		const status = await daemon.getStatus();
 		expect(status.sessionCount).toBe(7);
 
 		await daemon.stop();
@@ -242,9 +250,9 @@ describe("daemon main runtime config status", () => {
 		};
 		daemon = await startForegroundDaemon(options);
 		const project = await daemon.addProject(projectPath);
-		expect(daemon.getProjects().map((entry) => entry.folders[0])).toEqual([
-			canonicalProjectPath,
-		]);
+		expect(
+			(await daemon.getProjects()).map((entry) => entry.folders[0]),
+		).toEqual([canonicalProjectPath]);
 		await daemon.removeProject(project.slug);
 		await daemon.stop();
 		expect(
@@ -252,10 +260,10 @@ describe("daemon main runtime config status", () => {
 				?.projects,
 		).toEqual([]);
 		daemon = await startForegroundDaemon(options);
-		expect(daemon.getProjects()).toEqual([]);
+		expect(await daemon.getProjects()).toEqual([]);
 		const added = await daemon.addProject(projectPath);
 		expect(added.folders[0]).toBe(canonicalProjectPath);
-		expect(daemon.getProjects()).toEqual([added]);
+		expect(await daemon.getProjects()).toEqual([added]);
 		await daemon.stop();
 		daemon = null;
 		expect(

@@ -1627,10 +1627,13 @@ async function main(): Promise<void> {
 		kind: "ready",
 		port: activeDaemon.port,
 		pid: process.pid,
-		projects: activeDaemon.getProjects().map((project) => project.folders[0]),
-		instances: activeDaemon
-			.getInstances()
-			.map((instance) => ({ managed: instance.managed, url: instance.url })),
+		projects: (await activeDaemon.getProjects()).map(
+			(project) => project.folders[0],
+		),
+		instances: (await activeDaemon.getInstances()).map((instance) => ({
+			managed: instance.managed,
+			url: instance.url,
+		})),
 	});
 	await activeDaemon.stopped;
 	// Runtime disposal leaves timers alive; match the real daemon child entry.

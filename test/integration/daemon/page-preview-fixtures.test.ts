@@ -62,7 +62,7 @@ import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daem
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makePageBrowserInstallLive } from "../../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
 import { makePageBrowserLive } from "../../../src/lib/domain/daemon/Layers/page-browser-layer.js";
-import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { PageBrowser } from "../../../src/lib/domain/daemon/Services/page-browser.js";
 import { PageBrowserInstall } from "../../../src/lib/domain/daemon/Services/page-browser-install.js";
 import { preparePage } from "../../../src/lib/page-tool/prepare-page.js";

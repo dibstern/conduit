@@ -1,26 +1,25 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Ref } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildDaemonConfigSnapshot } from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import {
 	makeProjectShellEnvLive,
 	ProjectShellEnvTag,
 	ProjectShellEnvWiringLive,
 } from "../../../src/lib/domain/daemon/Layers/project-shell-env-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeDaemonStateLive } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
 	addWithoutOpening,
 	makeProjectRegistryFromDaemonStateLive,
+	ProjectRegistryTag,
 	remove,
+	renderProjectConfigSection,
 } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { ProjectServices } from "../../../src/lib/domain/daemon/Services/project-services.js";
 import { sdkDefaultClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
@@ -84,7 +83,11 @@ describe("daemon project shell env lifecycle", () => {
 			}),
 			DaemonEventBusLive,
 			Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
-			DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
+			DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
+			),
 			makeInstanceManagerStateLive(undefined, [], {
 				launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
 			}),
@@ -120,8 +123,11 @@ describe("daemon project shell env lifecycle", () => {
 						FROM_LOGIN: "yes",
 						PROJECT_CONFIG: "persisted",
 					});
-					const config = yield* buildDaemonConfigSnapshot;
-					expect(config.projects[0]?.shellEnv).toEqual(shellEnv);
+					const { projects } = renderProjectConfigSection(
+						yield* Ref.get(yield* ProjectRegistryTag),
+						Date.now(),
+					);
+					expect(projects[0]?.shellEnv).toEqual(shellEnv);
 					yield* addWithoutOpening({
 						slug: "added",
 						title: "Added",

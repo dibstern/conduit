@@ -18,7 +18,6 @@ import {
 	EventStoreEffectTag,
 	UnboundEventStoreEffectTag,
 } from "../../../persistence/effect/event-store-effect.js";
-import { ConfigSnapshotTag } from "../../daemon/Services/config-persistence-service.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { ProjectContext } from "../../daemon/Services/project-context.js";
 import {
@@ -70,7 +69,6 @@ const makeSessionSetup = (owner: {
 }) =>
 	Effect.gen(function* () {
 		const registry = yield* Effect.serviceOption(ProjectRegistryTag);
-		const snapshot = yield* Effect.serviceOption(ConfigSnapshotTag);
 		const worktrees = yield* Effect.serviceOption(WorktreeServiceTag);
 		const sql = yield* SqlClient.SqlClient;
 		const gates = new Map<string, Deferred.Deferred<void>>();
@@ -125,9 +123,7 @@ const makeSessionSetup = (owner: {
 								? yield* allProjects.pipe(
 										Effect.provideService(ProjectRegistryTag, registry.value),
 									)
-								: snapshot._tag === "Some"
-									? (yield* snapshot.value.build).projects
-									: [];
+								: [];
 						const setting = projects?.find(
 							(project) => project.slug === projectId,
 						)?.setupScript;

@@ -1,19 +1,17 @@
 import { describe, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Ref } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import { expect } from "vitest";
 import { hashPin } from "../../../src/lib/auth.js";
-import {
-	DaemonConfigRefLive,
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	AuthManagerFromConfigLive,
 	AuthManagerTag,
 } from "../../../src/lib/domain/server/Layers/auth-middleware.js";
 
-describe("AuthManagerLive from DaemonConfigRef", () => {
-	const withPin: DaemonRuntimeConfig = {
+describe("AuthManagerLive from DaemonSettings", () => {
+	const withPin: DaemonSettings = {
 		port: 2633,
 		host: "127.0.0.1",
 		pinHash: "test-hash",
@@ -27,17 +25,29 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 		hostExplicit: false,
 	};
 
-	const noPin: DaemonRuntimeConfig = { ...withPin, pinHash: null };
+	const noPin: DaemonSettings = { ...withPin, pinHash: null };
 
 	const layerWithPin = AuthManagerFromConfigLive.pipe(
-		Layer.provide(DaemonConfigRefLive(withPin)),
+		Layer.provide(
+			DaemonSettingsLive(withPin).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
+			),
+		),
 	);
 
 	const layerNoPin = AuthManagerFromConfigLive.pipe(
-		Layer.provide(DaemonConfigRefLive(noPin)),
+		Layer.provide(
+			DaemonSettingsLive(noPin).pipe(
+				Layer.provide(
+					Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+				),
+			),
+		),
 	);
 
-	it.effect("initializes with pinHash from DaemonConfigRef", () =>
+	it.effect("initializes with pinHash from DaemonSettings", () =>
 		Effect.gen(function* () {
 			const auth = yield* AuthManagerTag;
 			expect(yield* auth.hasPin()).toBe(true);
@@ -51,14 +61,14 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 		}).pipe(Effect.provide(Layer.fresh(layerNoPin))),
 	);
 
-	it.effect("reactively reads pinHash from DaemonConfigRef", () =>
+	it.effect("reactively reads pinHash from DaemonSettings", () =>
 		Effect.gen(function* () {
 			const auth = yield* AuthManagerTag;
 			expect(yield* auth.hasPin()).toBe(false); // starts with no pin
 
-			// Update DaemonConfigRef
-			const configRef = yield* DaemonConfigRefTag;
-			yield* Ref.update(configRef, (c) => ({
+			// Update DaemonSettings
+			const configRef = yield* DaemonSettings;
+			yield* configRef.update((c) => ({
 				...c,
 				pinHash: "new-hash",
 			}));
@@ -69,7 +79,13 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 			Effect.provide(
 				Layer.fresh(
 					AuthManagerFromConfigLive.pipe(
-						Layer.provideMerge(DaemonConfigRefLive(noPin)),
+						Layer.provideMerge(
+							DaemonSettingsLive(noPin).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
+							),
+						),
 					),
 				),
 			),
@@ -82,10 +98,10 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 			// No pin set — checkPin should return true (no-pin mode)
 			expect(yield* auth.checkPin("anything")).toBe(true);
 
-			// Set a pinHash via DaemonConfigRef
-			const configRef = yield* DaemonConfigRefTag;
+			// Set a pinHash via DaemonSettings
+			const configRef = yield* DaemonSettings;
 			const hash = hashPin("1234");
-			yield* Ref.update(configRef, (c) => ({ ...c, pinHash: hash }));
+			yield* configRef.update((c) => ({ ...c, pinHash: hash }));
 
 			// Now checkPin with wrong pin should fail
 			expect(yield* auth.checkPin("9999")).toBe(false);
@@ -95,7 +111,13 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 			Effect.provide(
 				Layer.fresh(
 					AuthManagerFromConfigLive.pipe(
-						Layer.provideMerge(DaemonConfigRefLive(noPin)),
+						Layer.provideMerge(
+							DaemonSettingsLive(noPin).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
+							),
+						),
 					),
 				),
 			),
@@ -107,8 +129,8 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 			const auth = yield* AuthManagerTag;
 			expect(yield* auth.getPinHash()).toBeNull();
 
-			const configRef = yield* DaemonConfigRefTag;
-			yield* Ref.update(configRef, (c) => ({
+			const configRef = yield* DaemonSettings;
+			yield* configRef.update((c) => ({
 				...c,
 				pinHash: "updated-hash",
 			}));
@@ -118,7 +140,13 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 			Effect.provide(
 				Layer.fresh(
 					AuthManagerFromConfigLive.pipe(
-						Layer.provideMerge(DaemonConfigRefLive(noPin)),
+						Layer.provideMerge(
+							DaemonSettingsLive(noPin).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
+							),
+						),
 					),
 				),
 			),
@@ -127,7 +155,7 @@ describe("AuthManagerLive from DaemonConfigRef", () => {
 });
 
 describe("AuthManager concurrent pinHash safety", () => {
-	const noPin: DaemonRuntimeConfig = {
+	const noPin: DaemonSettings = {
 		port: 2633,
 		host: "127.0.0.1",
 		pinHash: null,
@@ -146,7 +174,7 @@ describe("AuthManager concurrent pinHash safety", () => {
 		() =>
 			Effect.gen(function* () {
 				const auth = yield* AuthManagerTag;
-				const configRef = yield* DaemonConfigRefTag;
+				const configRef = yield* DaemonSettings;
 
 				const hashes = Array.from({ length: 10 }, (_, i) =>
 					hashPin(`pin-${i}`),
@@ -156,7 +184,7 @@ describe("AuthManager concurrent pinHash safety", () => {
 				const writerFibers = yield* Effect.all(
 					hashes.map((hash) =>
 						Effect.forkChild(
-							Ref.update(configRef, (c) => ({
+							configRef.update((c) => ({
 								...c,
 								pinHash: hash,
 							})),
@@ -203,7 +231,15 @@ describe("AuthManager concurrent pinHash safety", () => {
 				Effect.provide(
 					Layer.fresh(
 						AuthManagerFromConfigLive.pipe(
-							Layer.provideMerge(DaemonConfigRefLive(noPin)),
+							Layer.provideMerge(
+								DaemonSettingsLive(noPin).pipe(
+									Layer.provide(
+										Layer.succeed(DaemonConfigFile)({
+											save: () => Effect.void,
+										}),
+									),
+								),
+							),
 						),
 					),
 				),
@@ -215,12 +251,12 @@ describe("AuthManager concurrent pinHash safety", () => {
 		() =>
 			Effect.gen(function* () {
 				const auth = yield* AuthManagerTag;
-				const configRef = yield* DaemonConfigRefTag;
+				const configRef = yield* DaemonSettings;
 
 				for (let i = 0; i < 10; i++) {
 					const pin = `pin-${i}`;
 					const hash = hashPin(pin);
-					yield* Ref.update(configRef, (c) => ({
+					yield* configRef.update((c) => ({
 						...c,
 						pinHash: hash,
 					}));
@@ -232,7 +268,7 @@ describe("AuthManager concurrent pinHash safety", () => {
 				}
 
 				// Clear pin
-				yield* Ref.update(configRef, (c) => ({
+				yield* configRef.update((c) => ({
 					...c,
 					pinHash: null,
 				}));
@@ -243,7 +279,15 @@ describe("AuthManager concurrent pinHash safety", () => {
 				Effect.provide(
 					Layer.fresh(
 						AuthManagerFromConfigLive.pipe(
-							Layer.provideMerge(DaemonConfigRefLive(noPin)),
+							Layer.provideMerge(
+								DaemonSettingsLive(noPin).pipe(
+									Layer.provide(
+										Layer.succeed(DaemonConfigFile)({
+											save: () => Effect.void,
+										}),
+									),
+								),
+							),
 						),
 					),
 				),

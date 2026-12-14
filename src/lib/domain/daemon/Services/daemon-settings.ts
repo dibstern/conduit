@@ -1,7 +1,12 @@
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Context, Data, type Effect, Stream } from "effect";
+import type { CursorUsageBinding } from "../../../contracts/account.js";
+import type { UsageLimitsSetting } from "../../../contracts/limit-recovery.js";
 import { DEFAULT_USAGE_LIMITS } from "../../../contracts/limit-recovery.js";
+import type { SnapshotBudget } from "../../../contracts/session-diff.js";
+import type { AvatarChoice } from "../../../contracts/user-avatar.js";
+import type { WorktreeCleanup } from "../../../contracts/worktree.js";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../contracts/worktree.js";
 import type { PublicDaemonSettings } from "../../../contracts/ws-rpc.js";
 import {
@@ -9,14 +14,98 @@ import {
 	DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS,
 	DEFAULT_AUTO_SETTLE_AFTER_DAYS,
 } from "../../../daemon/config-persistence.js";
+import type { DaemonStatus } from "../../../daemon/daemon-types.js";
 import { formatErrorDetail } from "../../../errors.js";
 import type {
 	ConfigWriteError,
 	DaemonConfigSection,
 } from "./daemon-config-file.js";
-import type { DaemonRuntimeConfig } from "./daemon-config-ref.js";
 
-export type DaemonSettings = DaemonRuntimeConfig;
+export interface DaemonSettings {
+	readonly port: number;
+	readonly host: string;
+	readonly pinHash: string | null;
+	readonly tlsEnabled: boolean;
+	readonly debug: boolean;
+	readonly tailscaleServeEnabled?: boolean;
+	readonly tailscaleServeCleanupPending?: boolean;
+	readonly tailscaleServe?: DaemonStatus["tailscaleServe"];
+	readonly keepAwake: boolean;
+	readonly avatar?: AvatarChoice;
+	readonly autoSettleAfterDays?: number | null;
+	readonly autoArchiveAfterDays?: number | null;
+	readonly autoDeleteArchivedAfterDays?: number | null;
+	readonly worktreeCleanup?: WorktreeCleanup;
+	readonly usageLimits?: UsageLimitsSetting;
+	readonly snapshotBudget?: SnapshotBudget;
+	readonly cursorUsageBinding?: CursorUsageBinding;
+	readonly keepAwakeCommand: string | undefined;
+	readonly keepAwakeArgs: string[] | undefined;
+	readonly newSessionProject?: string;
+	readonly pageBrowserPath?: string;
+	/** Page tools are on unless this is false. */
+	readonly pageTools?: boolean | undefined;
+	/** Browser Tools are on unless this is false. */
+	readonly browserTools?: boolean | undefined;
+	readonly shuttingDown: boolean;
+	readonly startTime: number;
+	readonly hostExplicit: boolean;
+}
+
+/** Build initial config from DaemonOptions + disk state. */
+export const makeDaemonConfigFromOptions = (options: {
+	port?: number;
+	host?: string;
+	hostExplicit?: boolean;
+	pinHash?: string;
+	tlsEnabled?: boolean;
+	debug?: boolean;
+	tailscaleServeEnabled?: boolean;
+	tailscaleServeCleanupPending?: boolean;
+	keepAwake?: boolean;
+	avatar?: AvatarChoice;
+	autoSettleAfterDays?: number | null;
+	autoArchiveAfterDays?: number | null;
+	autoDeleteArchivedAfterDays?: number | null;
+	worktreeCleanup?: WorktreeCleanup;
+	usageLimits?: UsageLimitsSetting;
+	snapshotBudget?: SnapshotBudget;
+	cursorUsageBinding?: CursorUsageBinding;
+	keepAwakeCommand?: string;
+	keepAwakeArgs?: string[];
+	newSessionProject?: string;
+	pageBrowserPath?: string;
+	pageTools?: boolean | undefined;
+	browserTools?: boolean | undefined;
+	startTime?: number;
+}): DaemonSettings => {
+	// Omitted options take the defaults below; null is a real value (never).
+	const given = Object.fromEntries(
+		Object.entries(options).filter(([, value]) => value !== undefined),
+	) as typeof options;
+	return {
+		port: 2633,
+		host: "127.0.0.1",
+		tailscaleServeEnabled: false,
+		tailscaleServeCleanupPending: false,
+		keepAwake: false,
+		autoSettleAfterDays: DEFAULT_AUTO_SETTLE_AFTER_DAYS,
+		autoArchiveAfterDays: DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
+		autoDeleteArchivedAfterDays: DEFAULT_AUTO_DELETE_ARCHIVED_AFTER_DAYS,
+		worktreeCleanup: DEFAULT_WORKTREE_CLEANUP,
+		keepAwakeCommand: undefined,
+		keepAwakeArgs: undefined,
+		pageTools: undefined,
+		browserTools: undefined,
+		startTime: Date.now(),
+		hostExplicit: false,
+		...given,
+		pinHash: options.pinHash ?? null,
+		tlsEnabled: !options.tailscaleServeEnabled && options.tlsEnabled === true,
+		debug: options.debug === true,
+		shuttingDown: false,
+	};
+};
 
 export class SettingsRejected extends Data.TaggedError("SettingsRejected")<{
 	fields: readonly (keyof DaemonSettings)[];
@@ -65,6 +154,7 @@ export const DaemonSettings = Context.Service<
 /** Explicit settings ownership; undefined removes an unset optional key. */
 export const daemonSettingsSection = (settings: DaemonSettings) =>
 	({
+		pid: process.pid,
 		port: settings.port,
 		pinHash: settings.pinHash,
 		tls: settings.tlsEnabled,

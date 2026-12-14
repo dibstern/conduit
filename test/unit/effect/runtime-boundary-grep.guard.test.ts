@@ -621,7 +621,7 @@ describe("Effect runtime boundary grep", () => {
 				pattern:
 					/updateRuntimeConfigSync\(\(c\) => \(\{ \.\.\.c, startTime: Date\.now\(\) \}\)\)/,
 				reason:
-					"startup time should be part of the initial DaemonConfigRef value, not a post-start runtime mutation",
+					"startup time should be part of the initial DaemonSettings value, not a post-start runtime mutation",
 			},
 		] as const;
 
@@ -856,13 +856,13 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /getPort:\s*\(\) => readRuntimeConfigSnapshot\(\)\.port/,
 				reason:
-					"setup-info port should be read from DaemonConfigRefTag inside the router layer",
+					"setup-info port should be read from DaemonSettings inside the router layer",
 			},
 			{
 				pattern:
 					/getIsTls:\s*\(\) => readRuntimeConfigSnapshot\(\)\.tlsEnabled/,
 				reason:
-					"setup-info TLS state should be read from DaemonConfigRefTag inside the router layer",
+					"setup-info TLS state should be read from DaemonSettings inside the router layer",
 			},
 		].flatMap(({ pattern, reason }) =>
 			daemonMainSource.split("\n").flatMap((line, index) =>
@@ -1064,8 +1064,8 @@ describe("Effect runtime boundary grep", () => {
 		)?.[0];
 		expect(liveOptions).not.toBeUndefined();
 		expect(liveOptions).not.toMatch(/\bconfigSnapshot\b/);
-		expect(daemonLayers).toContain("ConfigSnapshotFromEffectStateLive");
-		expect(daemonLayers).not.toContain("makeConfigSnapshotLive");
+		expect(daemonLayers).toContain("DaemonSettingsLive");
+		expect(daemonLayers).toContain("DaemonConfigFileLive");
 
 		const daemonMain = readFileSync(
 			join(REPO_ROOT, "src/lib/domain/daemon/Layers/daemon-main.ts"),
@@ -1239,13 +1239,12 @@ describe("Effect runtime boundary grep", () => {
 				pattern:
 					/(?:daemonRuntime\.runSync(?:Exit)?(?:With)?|Effect\.runSync(?:Exit)?(?:With)?)\s*\(/,
 				reason:
-					"daemon-main should read its local config snapshot; Effect config writes must mirror into that snapshot",
+					"daemon-main should read DaemonSettings through its Effect runtime",
 			},
 			{
-				pattern:
-					/readRuntimeConfigSnapshot[\s\S]*?DaemonConfigRefTag[\s\S]*?Ref\.get/,
+				pattern: /readRuntimeConfigSnapshot[\s\S]*?DaemonSettings/,
 				reason:
-					"readRuntimeConfigSnapshot should not synchronously fetch DaemonConfigRefTag from the runtime",
+					"readRuntimeConfigSnapshot should not synchronously fetch DaemonSettings from the runtime",
 			},
 		] as const;
 
@@ -1505,7 +1504,7 @@ describe("Effect runtime boundary grep", () => {
 		expect(hits).toEqual([]);
 	});
 
-	it("routes daemon config ref mutations through the commit helper", () => {
+	it("does not mutate a daemon config Ref", () => {
 		const roots = [
 			join(REPO_ROOT, "src/lib/domain/daemon"),
 			join(REPO_ROOT, "src/lib/domain/server"),
@@ -1523,7 +1522,7 @@ describe("Effect runtime boundary grep", () => {
 										line: index + 1,
 										source: line.trim(),
 										reason:
-											"DaemonConfigRefTag writes must go through commitDaemonRuntimeConfig so daemon-main's legacy sync read model stays current",
+											"Daemon settings writes must go through DaemonSettings.update",
 									},
 								]
 							: [],

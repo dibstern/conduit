@@ -251,9 +251,9 @@ test("a Side Thread keeps Plan and its read-only rules after a daemon restart", 
 			existingChildren,
 		);
 		daemon = await startDaemon(configDir, opencode.url);
-		expect(daemon.getProjects().map((project) => project.slug)).toContain(
-			projectSlug,
-		);
+		expect(
+			(await daemon.getProjects()).map((project) => project.slug),
+		).toContain(projectSlug);
 		const restored = await rpc(daemon, (client) =>
 			client.GetModels({ sessionId: sideId }),
 		);

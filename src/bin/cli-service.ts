@@ -63,7 +63,7 @@ export interface ServiceRunner {
 	writeFile(path: string, content: string): Promise<void>;
 	removeFile(path: string): Promise<void>;
 	loadConfig: typeof loadDaemonConfigResult;
-	saveConfig: typeof saveDaemonConfig;
+	writeDaemonConfig: typeof saveDaemonConfig;
 	checkDaemon(): Promise<boolean>;
 	stopDaemon(configDir: string, pid: number): Promise<void>;
 	waitForExit(pid: number): Promise<void>;
@@ -525,7 +525,7 @@ export async function runServiceCommand(
 	}
 	await runner.mkdir(dirname(paths.unitFile));
 	await runner.mkdir(paths.configDir);
-	await runner.saveConfig(config, paths.configDir);
+	await runner.writeDaemonConfig(config, paths.configDir);
 	await runner.writeFile(paths.unitFile, unit);
 	if (platform === "darwin") {
 		await checkedExec(runner, "launchctl", ["enable", target]);
@@ -612,7 +612,7 @@ export function createServiceRunner(
 		},
 		removeFile: (path) => unlink(path),
 		loadConfig: loadDaemonConfigResult,
-		saveConfig: saveDaemonConfig,
+		writeDaemonConfig: saveDaemonConfig,
 		checkDaemon,
 		waitForExit,
 		stopDaemon: async (configDir, pid) => {

@@ -45,20 +45,15 @@ import {
 	AccountPictureLive,
 	AccountPictureNone,
 } from "../../../src/lib/domain/daemon/Layers/account-picture-layer.js";
-import {
-	ConfigPersistenceLive,
-	ConfigSnapshotFromEffectStateLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonConfigFileLive } from "../../../src/lib/domain/daemon/Layers/daemon-config-file-layer.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makeSubprocessLive } from "../../../src/lib/domain/daemon/Layers/subprocess-layer.js";
 import { UserAvatarLive } from "../../../src/lib/domain/daemon/Layers/user-avatar-layer.js";
 import { AccountPicture } from "../../../src/lib/domain/daemon/Services/account-picture.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import {
-	commitDaemonRuntimeConfig,
+	DaemonSettings,
 	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeInstanceManagerStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { Subprocess } from "../../../src/lib/domain/daemon/Services/subprocess.js";
@@ -116,11 +111,7 @@ describe("user avatar", () => {
 					AccountPictureNone,
 					makeSubprocessLive(),
 				);
-				const dependencies = ConfigPersistenceLive.pipe(
-					Layer.provideMerge(
-						ConfigSnapshotFromEffectStateLive.pipe(Layer.provideMerge(state)),
-					),
-				);
+				const dependencies = state;
 				const context = yield* Layer.build(
 					UserAvatarLive.pipe(Layer.provideMerge(dependencies)),
 				);
@@ -156,10 +147,12 @@ describe("user avatar", () => {
 				writeFileSync(gitConfig, "");
 				expect((yield* avatar.get).name).toBe("Élodie Example");
 				expect((yield* subprocess.metrics).spawnCount).toBe(2);
-				yield* commitDaemonRuntimeConfig((config) => ({
-					...config,
-					keepAwake: true,
-				})).pipe(Effect.provide(context));
+				yield* Context.get(context, DaemonSettings)
+					.update((config) => ({
+						...config,
+						keepAwake: true,
+					}))
+					.pipe(Effect.provide(context));
 				expect((yield* avatar.get).name).toBe("Élodie Example");
 				expect((yield* subprocess.metrics).spawnCount).toBe(2);
 				const fallback = yield* avatar.set({
@@ -175,9 +168,6 @@ describe("user avatar", () => {
 				while ((yield* avatar.get).name !== "TTL Example")
 					yield* TestClock.withLive(Effect.sleep("10 millis"));
 				expect((yield* subprocess.metrics).spawnCount).toBe(4);
-				const persistence = Context.get(context, ConfigPersistenceTag);
-				yield* persistence.requestSave;
-				yield* persistence.flush;
 				const reloaded = Either.getOrThrowWith(
 					loadDaemonConfigResult(directory),
 					(error) => error,

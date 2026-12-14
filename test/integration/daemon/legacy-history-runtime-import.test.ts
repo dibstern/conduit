@@ -509,7 +509,7 @@ describe("legacy history added after daemon startup", () => {
 				keepAwake: false,
 				smartDefault: false,
 			});
-			const port = daemon.getStatus().port;
+			const port = (await daemon.getStatus()).port;
 			subscriber = Effect.runFork(
 				Effect.scoped(
 					Effect.gen(function* () {
@@ -589,7 +589,7 @@ describe("legacy history added after daemon startup", () => {
 		let shell: ReturnType<typeof subscribeShell> | undefined;
 		try {
 			daemon = await startForegroundDaemon(options);
-			let port = daemon.getStatus().port;
+			let port = (await daemon.getStatus()).port;
 			expect(
 				(await browserCall(port, (client) => client.GetProjects({}))).projects,
 			).toEqual([]);
@@ -792,7 +792,7 @@ describe("legacy history added after daemon startup", () => {
 			shell = undefined;
 			await daemon.stop();
 			daemon = await startForegroundDaemon(options);
-			port = daemon.getStatus().port;
+			port = (await daemon.getStatus()).port;
 			const after = await inspect();
 			evidence["afterRestart"] = normalize(after);
 			assertState(after);
@@ -837,7 +837,7 @@ describe("legacy history added after daemon startup", () => {
 		const stages: Record<string, unknown> = {};
 		try {
 			daemon = await startForegroundDaemon(options);
-			let port = daemon.getStatus().port;
+			let port = (await daemon.getStatus()).port;
 			expect(
 				(await browserCall(port, (client) => client.GetProjects({}))).projects,
 			).toEqual([]);
@@ -921,7 +921,7 @@ describe("legacy history added after daemon startup", () => {
 			stages["beforeRestart"] = await inspect();
 			await daemon.stop();
 			daemon = await startForegroundDaemon(options);
-			port = daemon.getStatus().port;
+			port = (await daemon.getStatus()).port;
 			stages["afterRestart"] = await inspect();
 			expect.soft(stages["afterRestart"]).toEqual(stages["beforeRestart"]);
 		} finally {
@@ -965,7 +965,7 @@ describe("legacy history added after daemon startup", () => {
 			writeProjectStorageOwner(configDir, "sidecar-history", folder);
 			writeFileSync(`${legacy}-wal`, "leftover WAL");
 			writeFileSync(`${legacy}-shm`, "leftover SHM");
-			const port = daemon.getStatus().port;
+			const port = (await daemon.getStatus()).port;
 			const saved = await browserCall(port, (client) =>
 				client.SaveProject({ folders: [folder] }),
 			);

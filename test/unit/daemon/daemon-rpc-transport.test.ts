@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { Deferred, Effect, Layer, Option, Queue, Ref } from "effect";
+import { Deferred, Effect, Layer, Option, Queue } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -26,8 +26,8 @@ import {
 } from "../../../src/lib/daemon/daemon-rpc-server.js";
 import { ShutdownSignalTag } from "../../../src/lib/domain/daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
-import { DaemonConfigRefTag } from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
+
 import { ReadRequest } from "../../../src/lib/domain/daemon/Services/read-request.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
@@ -99,9 +99,9 @@ describe("committed daemon shutdown replies", () => {
 						expect((yield* (yield* DaemonSettings).get).shuttingDown).toBe(
 							true,
 						);
-						expect(
-							(yield* Ref.get(yield* DaemonConfigRefTag)).shuttingDown,
-						).toBe(true);
+						expect((yield* (yield* DaemonSettings).get).shuttingDown).toBe(
+							true,
+						);
 						expect(
 							yield* Deferred.await(signal).pipe(Effect.timeout("250 millis")),
 						).toBe(command === "Shutdown" ? "stop" : "restart");

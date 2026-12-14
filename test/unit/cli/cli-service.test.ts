@@ -108,11 +108,13 @@ function fakeRunner(platform: NodeJS.Platform) {
 			files.set(path, content);
 		}),
 		loadConfig: vi.fn<ServiceRunner["loadConfig"]>(() => storedConfig),
-		saveConfig: vi.fn<ServiceRunner["saveConfig"]>(async (config, dir) => {
-			storedConfig = Either.succeed(config);
-			events.push(`save config ${dir}`);
-			files.set(`${dir}/daemon.json`, JSON.stringify(config));
-		}),
+		writeDaemonConfig: vi.fn<ServiceRunner["writeDaemonConfig"]>(
+			async (config, dir) => {
+				storedConfig = Either.succeed(config);
+				events.push(`save config ${dir}`);
+				files.set(`${dir}/daemon.json`, JSON.stringify(config));
+			},
+		),
 		removeFile: vi.fn<ServiceRunner["removeFile"]>(async (path) => {
 			events.push(`remove ${path}`);
 			files.delete(path);
@@ -377,7 +379,7 @@ describe.each([
 		await expect(runServiceCommand("install", config, runner)).rejects.toBe(
 			error,
 		);
-		expect(runner.saveConfig).not.toHaveBeenCalled();
+		expect(runner.writeDaemonConfig).not.toHaveBeenCalled();
 		expect(runner.writeFile).not.toHaveBeenCalled();
 		expect(files.get(path)).toBe(content);
 	});
@@ -518,7 +520,7 @@ describe.each([
 		);
 		expect(runner.stopDaemon).not.toHaveBeenCalled();
 		expect(runner.writeFile).not.toHaveBeenCalled();
-		expect(runner.saveConfig).not.toHaveBeenCalled();
+		expect(runner.writeDaemonConfig).not.toHaveBeenCalled();
 		expect(files.get(config.paths.unitFile)).toBe(unit);
 	});
 

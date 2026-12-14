@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, Result as Either, HashMap, Layer, Ref, Schema } from "effect";
+import { Effect, Result as Either, HashMap, Ref, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { AccountChangeRejected } from "../../../src/lib/contracts/account.js";
@@ -27,13 +27,8 @@ import {
 	loadDaemonConfigResult,
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
-import {
-	ConfigPersistenceLive,
-	ConfigSnapshotFromEffectStateLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
-import { ConfigPersistenceTag } from "../../../src/lib/domain/daemon/Services/config-persistence-service.js";
 import { InstanceManagerStateTag } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import { stopManagedOpenCode } from "../../../src/lib/instance/managed-opencode-process.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
@@ -126,9 +121,6 @@ const makeLayer = (config = initial) =>
 		configDir,
 		launchLogin,
 		instances: config.instances ?? [],
-		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(ConfigSnapshotFromEffectStateLive),
-		),
 	});
 
 beforeEach(async () => {
@@ -477,7 +469,6 @@ describe("account mutations through daemon RPC", () => {
 								folder: launchLogin,
 							});
 						}
-						yield* (yield* ConfigPersistenceTag).flush;
 					}).pipe(Effect.provide(makeLayer())),
 				);
 				const saved = readSaved();

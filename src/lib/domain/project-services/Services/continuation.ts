@@ -6,7 +6,6 @@ import {
 	Effect,
 	Layer,
 	Option,
-	Ref,
 	Schema,
 } from "effect";
 import { SqlClient } from "effect/sql";
@@ -51,7 +50,7 @@ import { makePrepareTurn } from "../../../provider/claude/prepare-turn.js";
 import { previewFreshHandoff } from "../../../provider/switch-handoff.js";
 import { assertNever } from "../../../utils.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
-import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
 import { Usage } from "../../daemon/Services/usage.js";
 import {
@@ -877,9 +876,9 @@ export const makeContinuation = Effect.gen(function* () {
 			}
 		});
 	const readUsageLimits = Effect.gen(function* () {
-		const configRef = yield* Effect.serviceOption(DaemonConfigRefTag);
-		if (configRef._tag === "Some")
-			return (yield* Ref.get(configRef.value)).usageLimits;
+		const settings = yield* Effect.serviceOption(DaemonSettings);
+		if (settings._tag === "Some")
+			return (yield* settings.value.get).usageLimits;
 		return undefined;
 	});
 	const tryAutoSwitch = (sessionId: string) =>

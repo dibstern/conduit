@@ -17,7 +17,6 @@ export type DaemonEvent = Data.TaggedEnum<{
 	// Session lifecycle events (used by project wiring Layers)
 	SessionCreated: { readonly sessionId: string };
 	SessionDeleted: { readonly sessionId: string };
-	ConfigChanged: Record<never, never>;
 	// The daemon's instance or project list changed (conduit-test-ni8.14).
 	InstancesChanged: Record<never, never>;
 	ProjectsChanged: Record<never, never>;
@@ -81,8 +80,6 @@ export const publishSessionCreated = (sessionId: string) =>
 
 export const publishSessionDeleted = (sessionId: string) =>
 	publish(DaemonEvent.SessionDeleted({ sessionId }));
-
-export const publishConfigChanged = publish(DaemonEvent.ConfigChanged());
 
 export const subscribeToDaemonEvents: Effect.Effect<
 	PubSub.Subscription<DaemonEvent>,

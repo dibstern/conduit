@@ -65,7 +65,7 @@ export async function handleServe(
 			logFormat: args.logFormat ?? "pretty",
 		});
 
-		const status = daemon.getStatus();
+		const status = daemon.startupStatus;
 		const scheme = status.tlsEnabled ? "https" : "http";
 		const tailscale = status.tailscaleServe;
 		const host = status.host ?? "localhost";

@@ -99,10 +99,10 @@ import {
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { isConduitWorktreePath } from "../Layers/worktree-layer.js";
 import { DaemonConfigFile } from "./daemon-config-file.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
 import { DaemonOrchestration } from "./daemon-orchestration.js";
 import { DaemonEvent, DaemonEventBusTag } from "./daemon-pubsub.js";
 import { countRunningProjectSessions } from "./daemon-session-reader.js";
+import { DaemonSettings } from "./daemon-settings.js";
 import { type DaemonProject, DaemonStateTag } from "./daemon-state.js";
 import {
 	DaemonStoreAvailability,
@@ -428,7 +428,7 @@ export const getProject = (slug: string) =>
 export const getEffectiveWorktreeCleanup = (slug: string) =>
 	Effect.gen(function* () {
 		const project = yield* getProject(slug);
-		const config = yield* Ref.get(yield* DaemonConfigRefTag);
+		const config = yield* (yield* DaemonSettings).get;
 		return resolveWorktreeCleanup(
 			config.worktreeCleanup ?? DEFAULT_WORKTREE_CLEANUP,
 			project.worktreeCleanup,

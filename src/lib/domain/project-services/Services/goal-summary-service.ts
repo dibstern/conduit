@@ -10,7 +10,7 @@ import {
 import { SqlClient } from "effect/sql";
 import { SessionWorkspaceSchema } from "../../../contracts/session-workspace.js";
 import { type GoalSummary, WsRpcError } from "../../../contracts/ws-rpc.js";
-import { resolveClaudeLaunchConfig } from "../../../daemon/config-persistence.js";
+import { resolveClaudeLaunchConfigFromAccounts } from "../../../daemon/config-persistence.js";
 import {
 	ReadQueryEffectTag,
 	sessionGoalState,
@@ -23,11 +23,11 @@ import {
 	goalSummaryPrompt,
 } from "../../../persistence/goal-summary-input.js";
 import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
 	type ClaudeOneShotQueryFactory,
 	makeClaudeOneShot,
 } from "../../daemon/Services/claude-one-shot.js";
-import { ConfigSnapshotTag } from "../../daemon/Services/config-persistence-service.js";
 import { MessageSurfacingSettings } from "../../daemon/Services/message-surfacing-settings.js";
 import { ConfigTag } from "./services.js";
 
@@ -63,8 +63,7 @@ export const makeGoalSummaryServiceLive = (
 			const read = yield* ReadQueryEffectTag;
 			const settings = yield* MessageSurfacingSettings;
 			const config = yield* ConfigTag;
-			// Daemon config is read from memory at runtime (82tn.18).
-			const configSnapshot = yield* Effect.serviceOption(ConfigSnapshotTag);
+			const accounts = yield* Effect.serviceOption(AccountDirectory);
 			const scope = yield* Effect.scope;
 			const reservation = yield* Semaphore.make(1);
 			const cache = new Map<string, CachedSummary>();
@@ -197,12 +196,12 @@ export const makeGoalSummaryServiceLive = (
 							const requestedGeneration = ++generation;
 							inFlight.set(key, deferred);
 							const run = Effect.gen(function* () {
-								const daemonConfig =
-									configSnapshot._tag === "Some"
-										? yield* configSnapshot.value.build
-										: null;
+								const accountState =
+									accounts._tag === "Some"
+										? yield* accounts.value.snapshot
+										: undefined;
 								const launch = yield* Effect.try(() =>
-									resolveClaudeLaunchConfig(daemonConfig),
+									resolveClaudeLaunchConfigFromAccounts(accountState),
 								);
 								const workspace =
 									input.workspace === null

@@ -1,8 +1,8 @@
-import { Context, Effect, Layer, Option, Ref } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { AuthManager, type AuthResult } from "../../../auth.js";
 import { getClientIp } from "../../../server/http-utils.js";
-import { DaemonConfigRefTag } from "../../daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 
 export class AuthManagerTag extends Context.Service<
 	AuthManagerTag,
@@ -34,21 +34,21 @@ export const makeAuthManagerLive = (
 	Layer.succeed(AuthManagerTag, makeAuthManagerService(auth));
 
 /**
- * Auth service layer that reads pinHash reactively from DaemonConfigRef.
+ * Auth service layer that reads pinHash reactively from DaemonSettings.
  * Auth attempts and cookies stay in one AuthManager, but every auth method reads
  * the latest pinHash through Effect before touching that state machine.
  */
 export const AuthManagerFromConfigLive: Layer.Layer<
 	AuthManagerTag,
 	never,
-	DaemonConfigRefTag
+	DaemonSettings
 > = Layer.effect(
 	AuthManagerTag,
 	Effect.gen(function* () {
-		const configRef = yield* DaemonConfigRefTag;
+		const settings = yield* DaemonSettings;
 		const auth = new AuthManager();
 		const withCurrentPin = <A>(use: (manager: AuthManager) => A) =>
-			Ref.get(configRef).pipe(
+			settings.get.pipe(
 				Effect.map((config) => config.pinHash),
 				Effect.flatMap((pinHash) =>
 					Effect.sync(() => {

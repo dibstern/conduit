@@ -156,9 +156,9 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
 					expect(path.startsWith(`${harness.root}/`)).toBe(true);
 					await realRunner.mkdir(path);
 				},
-				saveConfig: async (config, dir) => {
+				writeDaemonConfig: async (config, dir) => {
 					expect(dir).toBe(harness.configDir);
-					await realRunner.saveConfig(config, dir);
+					await realRunner.writeDaemonConfig(config, dir);
 				},
 				writeFile: async (path, content) => {
 					expect(path).toBe(paths.unitFile);

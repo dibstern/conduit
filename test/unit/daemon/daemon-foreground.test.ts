@@ -99,10 +99,12 @@ describe("startForegroundDaemon", () => {
 			const project = await daemon.addProject(projectDir);
 			expect(project.slug).toBe("project");
 
-			const status = daemon.getStatus();
+			const status = await daemon.getStatus();
 			expect(status.projectCount).toBe(1);
 			expect(status.projects.map((p) => p.slug)).toEqual(["project"]);
-			expect(daemon.getProjects().map((p) => p.slug)).toEqual(["project"]);
+			expect((await daemon.getProjects()).map((p) => p.slug)).toEqual([
+				"project",
+			]);
 		} finally {
 			await daemon.stop();
 			rmSync(root, { recursive: true, force: true });
@@ -162,7 +164,7 @@ describe("startForegroundDaemon", () => {
 		});
 
 		try {
-			expect(daemon.getInstances()).toEqual([
+			expect(await daemon.getInstances()).toEqual([
 				expect.objectContaining({ id: "opencode", status: "stopped" }),
 				expect.objectContaining({ id: "claude", driver: "claude" }),
 			]);
@@ -171,8 +173,8 @@ describe("startForegroundDaemon", () => {
 				_tag: "StartInstance",
 				instanceId: "opencode",
 			});
-			await vi.waitFor(() => {
-				expect(daemon.getInstances()).toEqual([
+			await vi.waitFor(async () => {
+				expect(await daemon.getInstances()).toEqual([
 					expect.objectContaining({
 						id: "opencode",
 						managed: false,
@@ -237,8 +239,8 @@ describe("startForegroundDaemon", () => {
 					_tag: "StartInstance",
 					instanceId: "opencode",
 				});
-				await vi.waitFor(() => {
-					expect(daemon.getInstances()).toEqual([
+				await vi.waitFor(async () => {
+					expect(await daemon.getInstances()).toEqual([
 						expect.objectContaining({
 							id: "opencode",
 							managed: false,
@@ -370,7 +372,7 @@ describe("startForegroundDaemon", () => {
 			expect(removeResult.instances).toEqual([
 				expect.objectContaining({ id: "claude", driver: "claude" }),
 			]);
-			expect(daemon.getInstances()).toEqual([
+			expect(await daemon.getInstances()).toEqual([
 				expect.objectContaining({ id: "claude", driver: "claude" }),
 			]);
 		} finally {

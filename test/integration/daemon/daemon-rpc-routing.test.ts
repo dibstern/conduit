@@ -20,12 +20,10 @@ import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { AuthManager } from "../../../src/lib/auth.js";
 import { WsRpcError, WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeProjectRegistryLive } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import {
 	type ProjectParts,
@@ -245,7 +243,11 @@ describe("daemon shared RPC routing", () => {
 					Layer.provide(
 						Layer.mergeAll(
 							Layer.effect(HttpServerRefTag, Ref.make<Server | null>(server)),
-							DaemonConfigRefLive(makeDaemonConfigFromOptions({ port: 0 })),
+							DaemonSettingsLive(makeDaemonConfigFromOptions({ port: 0 })).pipe(
+								Layer.provide(
+									Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+								),
+							),
 							makeAuthManagerLive(new AuthManager({ getPinHash: () => null })),
 							Layer.succeed(ProjectRpcContextsTag)(resolve),
 						),
@@ -462,7 +464,15 @@ describe("daemon shared RPC routing", () => {
 						Layer.provide(
 							Layer.mergeAll(
 								Layer.effect(HttpServerRefTag, Ref.make<Server | null>(server)),
-								DaemonConfigRefLive(makeDaemonConfigFromOptions({ port: 0 })),
+								DaemonSettingsLive(
+									makeDaemonConfigFromOptions({ port: 0 }),
+								).pipe(
+									Layer.provide(
+										Layer.succeed(DaemonConfigFile)({
+											save: () => Effect.void,
+										}),
+									),
+								),
 								makeAuthManagerLive(
 									new AuthManager({ getPinHash: () => null }),
 								),

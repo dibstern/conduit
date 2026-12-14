@@ -79,16 +79,13 @@ export { InstanceNotFound } from "../../../instance/instance-errors.js";
 
 import { ConfigWriteError, DaemonConfigFile } from "./daemon-config-file.js";
 import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "./daemon-config-ref.js";
-import {
 	DaemonEvent,
 	DaemonEventBusTag,
 	publishInstanceError,
 	publishInstanceStatusChanged,
 	publishProviderInstanceRemoved,
 } from "./daemon-pubsub.js";
+import { DaemonSettings } from "./daemon-settings.js";
 import { type DaemonInstanceConfig, DaemonStateTag } from "./daemon-state.js";
 import { InstanceHealthCheckTag } from "./instance-health-service.js";
 import {
@@ -553,9 +550,9 @@ const announceAccountChange = (
 export const applyAccountChange = (change: AccountChange) =>
 	Effect.gen(function* () {
 		const directory = yield* AccountDirectory;
-		const config = yield* Effect.serviceOption(DaemonConfigRefTag);
+		const config = yield* Effect.serviceOption(DaemonSettings);
 		const usageOrder = Option.isSome(config)
-			? ((yield* Ref.get(config.value)).usageLimits?.order ?? [])
+			? ((yield* config.value.get).usageLimits?.order ?? [])
 			: [];
 		const current = yield* directory.snapshot;
 		const cursorChange =
@@ -769,9 +766,9 @@ function instanceInfo(instance: OpenCodeInstance): OpenCodeInstance {
 export const getInstances = Effect.gen(function* () {
 	const directory = yield* AccountDirectory;
 	const accounts = yield* directory.list;
-	const config = yield* Effect.serviceOption(DaemonConfigRefTag);
+	const config = yield* Effect.serviceOption(DaemonSettings);
 	const binding = Option.isSome(config)
-		? (yield* Ref.get(config.value)).cursorUsageBinding
+		? (yield* config.value.get).cursorUsageBinding
 		: undefined;
 	const state = yield* Ref.get(yield* InstanceManagerStateTag);
 	return accounts.map((account): OpenCodeInstance => {
@@ -1212,9 +1209,9 @@ const managedOpenCodeSpawnEnv = (
 					"../../../provider/opencode-worktree-plugin.ts",
 					import.meta.url,
 				);
-		const daemonConfig = yield* Effect.serviceOption(DaemonConfigRefTag);
-		const settings: Partial<DaemonRuntimeConfig> = Option.isSome(daemonConfig)
-			? yield* Ref.get(daemonConfig.value)
+		const daemonConfig = yield* Effect.serviceOption(DaemonSettings);
+		const settings: Partial<DaemonSettings> = Option.isSome(daemonConfig)
+			? yield* daemonConfig.value.get
 			: {};
 		const content =
 			env["OPENCODE_CONFIG_CONTENT"] ?? process.env["OPENCODE_CONFIG_CONTENT"];

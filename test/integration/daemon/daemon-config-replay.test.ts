@@ -64,7 +64,7 @@ for (const [owner, key] of [[fs, "readFileSync"], [fs, "readFile"], [promises, "
     const read = !key.toLowerCase().includes("open") || args[1] === undefined || String(args[1]).startsWith("r");
     if (path === configPath && read) {
       const stack = new Error().stack ?? "";
-      const boundary = stack.includes("config-persistence-layer") ? "writer"
+      const boundary = stack.includes("daemon-config-file-layer") ? "writer"
         : stack.includes("daemon-foreground") || stack.includes("process-harness-server") ? "startup" : "runtime";
       appendFileSync(root + "/config-reads.ndjson", JSON.stringify({ pid: process.pid, api: key, boundary, stack }) + "\\n");
       const legacyDaemon = existsSync(root + "/rollback-daemon") && !/claude-session-runner.(js|ts)$/.test(process.argv[1] ?? "");

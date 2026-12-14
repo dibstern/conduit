@@ -23,10 +23,6 @@ import {
 import { expect, vi } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import {
-	buildDaemonConfigSnapshot,
-	ConfigPersistenceTag,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
-import {
 	type DaemonLiveOptions,
 	makeDaemonLive,
 	ShutdownSignalTag,
@@ -36,24 +32,26 @@ import { StorageMonitorTag } from "../../../src/lib/domain/daemon/Layers/storage
 import { TlsCertTag } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
 import { VersionCheckerTag } from "../../../src/lib/domain/daemon/Layers/version-checker-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefTag,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonHandleTag } from "../../../src/lib/domain/daemon/Services/daemon-handle.js";
 import {
 	DaemonEvent,
 	DaemonEventBusTag,
 } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	DaemonSettings,
+	makeDaemonConfigFromOptions,
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { DaemonStateTag } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
 import {
 	addInstance,
 	InstanceManagerStateTag,
 	PollerFibersTag,
+	persistInstanceState,
 } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
 	addWithoutOpening,
 	ProjectRegistryTag,
+	persistProjectRegistry,
 } from "../../../src/lib/domain/daemon/Services/project-registry-service.js";
 import { AuthManagerTag } from "../../../src/lib/domain/server/Layers/auth-middleware.js";
 import { HttpServerRefTag } from "../../../src/lib/domain/server/Services/http-server-ref.js";
@@ -134,17 +132,17 @@ describe("makeDaemonLive wiring", () => {
 		}).pipe(Effect.provide(makeDaemonLayer())),
 	);
 
-	it.effect("provides DaemonConfigRefTag with the actual ephemeral port", () =>
+	it.effect("provides DaemonSettings with the actual ephemeral port", () =>
 		Effect.gen(function* () {
-			const ref = yield* DaemonConfigRefTag;
-			const config = yield* Ref.get(ref);
+			const ref = yield* DaemonSettings;
+			const config = yield* ref.get;
 			expect(config.port).toBeGreaterThan(0);
 			expect(config.host).toBe("127.0.0.1");
 		}).pipe(Effect.provide(makeDaemonLayer())),
 	);
 
 	it.effect(
-		"makeDaemonLive seeds DaemonConfigRef from the full initial config",
+		"makeDaemonLive seeds DaemonSettings from the full initial config",
 		() => {
 			const options = {
 				...makeMockOptions(),
@@ -160,8 +158,8 @@ describe("makeDaemonLive wiring", () => {
 			} satisfies DaemonLiveOptions;
 
 			return Effect.gen(function* () {
-				const ref = yield* DaemonConfigRefTag;
-				const config = yield* Ref.get(ref);
+				const ref = yield* DaemonSettings;
+				const config = yield* ref.get;
 				expect(config.port).toBeGreaterThan(0);
 				expect(config.host).toBe("0.0.0.0");
 				expect(config.tlsEnabled).toBe(false);
@@ -212,16 +210,16 @@ describe("makeDaemonLive wiring", () => {
 	});
 
 	it.effect(
-		"provides AuthManagerTag with reactive pinHash from DaemonConfigRef (Tier 1)",
+		"provides AuthManagerTag with reactive pinHash from DaemonSettings (Tier 1)",
 		() =>
 			Effect.gen(function* () {
 				const auth = yield* AuthManagerTag;
 				// Initially no pin (options didn't set one)
 				expect(yield* auth.hasPin()).toBe(false);
 
-				// Update DaemonConfigRef — AuthManager should see it reactively
-				const configRef = yield* DaemonConfigRefTag;
-				yield* Ref.update(configRef, (c) => ({ ...c, pinHash: "test-hash" }));
+				// Update DaemonSettings — AuthManager should see it reactively
+				const configRef = yield* DaemonSettings;
+				yield* configRef.update((c) => ({ ...c, pinHash: "test-hash" }));
 				expect(yield* auth.hasPin()).toBe(true);
 			}).pipe(Effect.provide(makeDaemonLayer())),
 	);
@@ -320,7 +318,7 @@ describe("makeDaemonLive wiring", () => {
 		Effect.gen(function* () {
 			const stateRef = yield* DaemonStateTag;
 			const state = yield* Ref.get(stateRef);
-			expect(state.port).toBeDefined();
+			expect(state.configDir).toBeDefined();
 		}).pipe(Effect.provide(makeDaemonLayer())),
 	);
 
@@ -369,7 +367,7 @@ describe("makeDaemonLive wiring", () => {
 		}).pipe(Effect.provide(makeDaemonLayer())),
 	);
 
-	it.effect("ConfigPersistenceLive is wired into makeDaemonLive", () =>
+	it.effect("DaemonSettings saves its section through DaemonConfigFile", () =>
 		Effect.gen(function* () {
 			const configDir = mkdtempSync(join(tmpdir(), "conduit-effect-config-"));
 			yield* Effect.addFinalizer(() =>
@@ -391,12 +389,11 @@ describe("makeDaemonLive wiring", () => {
 			} satisfies DaemonLiveOptions;
 
 			const persisted = yield* Effect.gen(function* () {
-				const bus = yield* DaemonEventBusTag;
-				const configPersistence = yield* ConfigPersistenceTag;
+				const settings = yield* DaemonSettings;
 				expect(typeof (yield* DaemonConfigFile).save).toBe("function");
-				yield* PubSub.publish(bus, DaemonEvent.ConfigChanged());
-				yield* Effect.yieldNow;
-				yield* configPersistence.flush;
+				yield* persistProjectRegistry;
+				yield* persistInstanceState;
+				yield* settings.update((current) => current);
 				const raw = readFileSync(join(configDir, "daemon.json"), "utf-8");
 				return JSON.parse(raw) as {
 					port: number;
@@ -535,9 +532,11 @@ describe("makeDaemonLive wiring", () => {
 					}),
 				} satisfies DaemonLiveOptions;
 
-				const persisted = yield* buildDaemonConfigSnapshot.pipe(
-					Effect.provide(makeDaemonLayer(options)),
-				);
+				const persisted = yield* Effect.gen(function* () {
+					yield* persistProjectRegistry;
+					yield* persistInstanceState;
+					return yield* Effect.fromResult(loadDaemonConfigResult(configDir));
+				}).pipe(Effect.provide(makeDaemonLayer(options)));
 
 				expect(persisted.projects).toEqual([
 					expect.objectContaining({
@@ -567,20 +566,20 @@ describe("makeDaemonLive wiring", () => {
 		() =>
 			Effect.gen(function* () {
 				const auth = yield* AuthManagerTag;
-				const configRef = yield* DaemonConfigRefTag;
+				const configRef = yield* DaemonSettings;
 
 				// Start: no pin
 				expect(yield* auth.hasPin()).toBe(false);
 
-				// Simulate IPC PIN update through DaemonConfigRef.
-				yield* Ref.update(configRef, (c) => ({ ...c, pinHash: "abc123" }));
+				// Simulate IPC PIN update through DaemonSettings.
+				yield* configRef.update((c) => ({ ...c, pinHash: "abc123" }));
 
 				// AuthManager reads reactively
 				expect(yield* auth.hasPin()).toBe(true);
 				expect(yield* auth.getPinHash()).toBe("abc123");
 
 				// Clear pin
-				yield* Ref.update(configRef, (c) => ({ ...c, pinHash: null }));
+				yield* configRef.update((c) => ({ ...c, pinHash: null }));
 				expect(yield* auth.hasPin()).toBe(false);
 			}).pipe(Effect.provide(makeDaemonLayer())),
 	);

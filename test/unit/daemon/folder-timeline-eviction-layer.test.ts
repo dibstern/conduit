@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, PubSub, Ref, Stream } from "effect";
+import { Effect, Layer, PubSub, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import {
@@ -18,16 +18,17 @@ import {
 	NO_OPENCODE_HEALTH,
 } from "../../../src/lib/account-directory.js";
 import type { Alert } from "../../../src/lib/contracts/ws-rpc.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { FolderTimelineEvictionLive } from "../../../src/lib/domain/daemon/Layers/folder-timeline-eviction-layer.js";
 import {
 	AccountDirectory,
 	makeAccountDirectory,
 } from "../../../src/lib/domain/daemon/Services/account-directory.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefLive,
-	DaemonConfigRefTag,
+	DaemonSettings,
 	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import {
 	FolderTimeline,
 	FolderTimelineEviction,
@@ -115,7 +116,11 @@ const harness = (git: Record<string, GitState>) => {
 	const base = Layer.mergeAll(
 		persistence,
 		AlertsLive,
-		DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
+		DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+			Layer.provide(
+				Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+			),
+		),
 		Layer.succeed(AccountDirectory)(
 			makeAccountDirectory(
 				Effect.succeed(
@@ -167,8 +172,8 @@ const timeline = (
 };
 
 const setBudget = (budgetBytes: number, alertBytes: number) =>
-	Effect.flatMap(DaemonConfigRefTag, (config) =>
-		Ref.update(config, (current) => ({
+	Effect.flatMap(DaemonSettings, (config) =>
+		config.update((current) => ({
 			...current,
 			snapshotBudget: { budgetBytes, alertBytes },
 		})),

@@ -30,7 +30,6 @@ export interface InstanceManagementDeps {
 			configDir?: string;
 		},
 	) => OpenCodeInstance | PromiseLike<OpenCodeInstance>;
-	persistConfig: () => void | PromiseLike<void>;
 }
 
 /** Project management capability group — only available in daemon mode. */

@@ -5,10 +5,10 @@
 // (conduit-test-6zn97.25).
 
 import type { IncomingHttpHeaders } from "node:http";
-import { Effect, Ref, type Scope } from "effect";
+import { Effect, type Scope } from "effect";
 import type { ServerKey } from "../../../provider/run-ledger/run-ledger-model.js";
 import { listenerOn } from "../../persistence/Services/port-watcher.js";
-import { DaemonConfigRefTag } from "./daemon-config-ref.js";
+import { DaemonSettings } from "./daemon-settings.js";
 import {
 	PageBrowser,
 	type PageBrowserCrashed,
@@ -189,7 +189,7 @@ const sessionProxyPolicy = (sessionId: string) =>
 	Effect.gen(function* () {
 		const activity = yield* SessionActivityTag;
 		const subprocess = yield* Subprocess;
-		const config = yield* DaemonConfigRefTag;
+		const config = yield* DaemonSettings;
 		return sessionPolicy(sessionId, {
 			live: (port) =>
 				liveServerOn(activity, sessionId, port).pipe(
@@ -202,7 +202,7 @@ const sessionProxyPolicy = (sessionId: string) =>
 					Effect.provideService(Subprocess, subprocess),
 				),
 			owner: (port) => activity.background.ports().get(port),
-			daemonPort: Ref.get(config).pipe(Effect.map(({ port }) => port)),
+			daemonPort: config.get.pipe(Effect.map(({ port }) => port)),
 			daemonPid: process.pid,
 		});
 	});
@@ -217,7 +217,7 @@ export const leaseSessionBrowserContext = (
 ): Effect.Effect<
 	PageBrowserLease<SessionNetworkRefusalReason>,
 	PageBrowserInstalling | PageBrowserUnavailable | PageBrowserCrashed,
-	Scope.Scope | PageBrowser | SessionActivityTag | DaemonConfigRefTag
+	Scope.Scope | PageBrowser | SessionActivityTag | DaemonSettings
 > =>
 	Effect.gen(function* () {
 		const browser = yield* PageBrowser;

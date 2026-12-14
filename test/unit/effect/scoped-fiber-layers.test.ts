@@ -4,11 +4,12 @@ import { Deferred, Effect, Exit, Layer, Ref, Scope } from "effect";
 import { expect } from "vitest";
 import { AuthManager } from "../../../src/lib/auth.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
+import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import {
-	DaemonConfigRefLive,
-	DaemonConfigRefTag,
+	DaemonSettings,
 	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+} from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { makeAuthManagerLive } from "../../../src/lib/domain/server/Layers/auth-middleware.js";
 import {
 	ProjectRpcContextsTag,
@@ -18,8 +19,10 @@ import { HttpServerRefTag } from "../../../src/lib/domain/server/Services/http-s
 
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 
-const configRefLayer = DaemonConfigRefLive(
+const configRefLayer = DaemonSettingsLive(
 	makeDaemonConfigFromOptions({ port: 2633 }),
+).pipe(
+	Layer.provide(Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
 );
 
 const authLayer = makeAuthManagerLive(
@@ -54,7 +57,7 @@ describe("WebSocketRoutingLive", () => {
 
 	it.effect("resolves all dependency Tags from context", () =>
 		Effect.gen(function* () {
-			const configRef = yield* DaemonConfigRefTag;
+			const configRef = yield* DaemonSettings;
 			expect(configRef).toBeDefined();
 		}).pipe(
 			Effect.provide(

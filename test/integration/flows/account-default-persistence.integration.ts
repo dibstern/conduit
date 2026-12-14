@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Result as Either, Layer, ManagedRuntime } from "effect";
+import { Effect, Result as Either, ManagedRuntime } from "effect";
 import { RpcTest } from "effect/rpc";
 import {
 	afterAll,
@@ -44,10 +44,6 @@ import {
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
-import {
-	ConfigPersistenceLive,
-	ConfigSnapshotFromEffectStateLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { startForegroundDaemon } from "../../../src/lib/domain/daemon/Layers/daemon-foreground.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -145,9 +141,6 @@ const makeLayer = (config: DaemonConfig) => {
 				? {}
 				: { usageLimits: config.usageLimits }),
 		},
-		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(ConfigSnapshotFromEffectStateLive),
-		),
 	});
 };
 const makeClient = Effect.gen(function* () {

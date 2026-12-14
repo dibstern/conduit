@@ -309,7 +309,7 @@ every process group dev:all started and exits 130.
 `test/integration/daemon/dev-startup.test.ts` freezes servers with `SIGSTOP` to
 cover these paths.
 
-`SIGINT` and `SIGTERM` flush config and dispose the server while preserving
+`SIGINT` and `SIGTERM` mark DaemonSettings as shutting down and dispose the server while preserving
 independent runners, terminals and managed OpenCode for re-adoption. The process
 exits 0 after shutdown; a second `SIGINT` exits immediately. `conduit stop` uses
 RPC for a full stop of the server and those processes. With no server it exits 0.

@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, Ref } from "effect";
+import { Effect, Layer } from "effect";
 import { expect } from "vitest";
 import type { TlsCerts } from "../../../src/lib/cli/tls.js";
 import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
@@ -10,12 +10,9 @@ import {
 	TlsCertTag,
 } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonSettings } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 
-const baseConfig: DaemonRuntimeConfig = {
+const baseConfig: DaemonSettings = {
 	port: 2633,
 	host: "127.0.0.1",
 	pinHash: null,
@@ -29,7 +26,7 @@ const baseConfig: DaemonRuntimeConfig = {
 	hostExplicit: false,
 };
 
-const settingsLayer = (config: DaemonRuntimeConfig) =>
+const settingsLayer = (config: DaemonSettings) =>
 	DaemonSettingsLive(config).pipe(
 		Layer.provide(Layer.succeed(DaemonConfigFile)({ save: () => Effect.void })),
 	);
@@ -61,7 +58,7 @@ const mockEnsureCerts = (
 
 /** Build the full test layer for TlsCertLive with a given config and mock. */
 const makeTestLayer = (
-	configOverrides: Partial<DaemonRuntimeConfig>,
+	configOverrides: Partial<DaemonSettings>,
 	ensureCertsResult: TlsCerts | null | "throw",
 	callTracker?: { called: boolean },
 ) => {
@@ -90,7 +87,7 @@ describe("TlsCertLive", () => {
 		}).pipe(Effect.provide(Layer.fresh(layer)));
 	});
 
-	// (b) TLS enabled, ensureCerts returns null - tlsEnabled set to false in Ref
+	// (b) TLS enabled, ensureCerts returns null - tlsEnabled set to false in settings
 	it.effect(
 		"falls back when ensureCerts returns null (mkcert not found)",
 		() => {
@@ -103,16 +100,16 @@ describe("TlsCertLive", () => {
 				Layer.provide(configRefLayer),
 				Layer.provide(ensureCertsLayer),
 			);
-			// Merge configRefLayer so we can read the Ref after TlsCertLive runs
+			// Merge configRefLayer so we can read settings after TlsCertLive runs
 			const fullLayer = Layer.merge(tlsLayer, configRefLayer);
 
 			return Effect.gen(function* () {
 				const service = yield* TlsCertTag;
 				expect(service.certs).toBeNull();
 
-				// Verify tlsEnabled was set to false in the config Ref
-				const ref = yield* DaemonConfigRefTag;
-				const config = yield* Ref.get(ref);
+				// Verify tlsEnabled was set to false in the settings
+				const ref = yield* DaemonSettings;
+				const config = yield* ref.get;
 				expect(config.tlsEnabled).toBe(false);
 			}).pipe(Effect.provide(Layer.fresh(fullLayer)));
 		},
@@ -135,8 +132,8 @@ describe("TlsCertLive", () => {
 			const service = yield* TlsCertTag;
 			expect(service.certs).toBeNull();
 
-			const ref = yield* DaemonConfigRefTag;
-			const config = yield* Ref.get(ref);
+			const ref = yield* DaemonSettings;
+			const config = yield* ref.get;
 			expect(config.tlsEnabled).toBe(false);
 		}).pipe(Effect.provide(Layer.fresh(fullLayer)));
 	});
@@ -164,8 +161,8 @@ describe("TlsCertLive", () => {
 				expect(service.caCertDer).toEqual(Buffer.from("fake-ca-der"));
 				expect(service.caCertPem).toEqual(Buffer.from("fake-ca-pem"));
 
-				const ref = yield* DaemonConfigRefTag;
-				const config = yield* Ref.get(ref);
+				const ref = yield* DaemonSettings;
+				const config = yield* ref.get;
 				expect(config.host).toBe("0.0.0.0");
 				expect(config.tlsEnabled).toBe(true);
 			}).pipe(Effect.provide(Layer.fresh(fullLayer)));
@@ -191,8 +188,8 @@ describe("TlsCertLive", () => {
 			const service = yield* TlsCertTag;
 			expect(service.certs).toBe(fakeCerts);
 
-			const ref = yield* DaemonConfigRefTag;
-			const config = yield* Ref.get(ref);
+			const ref = yield* DaemonSettings;
+			const config = yield* ref.get;
 			expect(config.host).toBe("192.168.1.100");
 			expect(config.tlsEnabled).toBe(true);
 		}).pipe(Effect.provide(Layer.fresh(fullLayer)));

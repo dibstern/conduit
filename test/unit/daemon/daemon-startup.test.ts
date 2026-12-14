@@ -49,7 +49,6 @@ function makeMockInstanceMgmt(
 				restartCount: 0,
 				createdAt: Date.now(),
 			}),
-		persistConfig: overrides?.persistConfig ?? vi.fn(),
 	};
 }
 

@@ -28,11 +28,10 @@ import { SqlClient } from "effect/sql";
 import { onTestFinished, vi } from "vitest";
 import { AccountIdSchema } from "../../../../src/lib/contracts/account.js";
 import { WsRpcGroup } from "../../../../src/lib/contracts/ws-rpc.js";
+import { DaemonSettingsLive } from "../../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
+import { DaemonConfigFile } from "../../../../src/lib/domain/daemon/Services/daemon-config-file.js";
+import { makeDaemonConfigFromOptions } from "../../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { OpenCodeInstancesTag } from "../../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import {
 	type ProviderAdapterProjectContext,
@@ -414,7 +413,11 @@ export function replayTrace(
 			Layer.mergeAll(
 				persistence,
 				SessionEventBusLive,
-				DaemonConfigRefLive(makeDaemonConfigFromOptions({})),
+				DaemonSettingsLive(makeDaemonConfigFromOptions({})).pipe(
+					Layer.provide(
+						Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+					),
+				),
 				makeTestProviderRuntimeIngestionLive().pipe(
 					Layer.provide(Layer.merge(persistence, SessionEventBusLive)),
 				),

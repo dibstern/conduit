@@ -16,7 +16,7 @@ import {
 } from "../../project-services/Services/alerts.js";
 import { LoggerTag } from "../../project-services/Services/services.js";
 import { applySessionCommand } from "../../project-services/Services/session-command.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import {
 	FolderTimeline,
 	FolderTimelineEviction,
@@ -76,7 +76,7 @@ export const FolderTimelineEvictionLive = Layer.effect(
 		const timeline = yield* FolderTimeline;
 		const git = yield* SessionGit;
 		const sql = yield* SqlClient.SqlClient;
-		const config = yield* DaemonConfigRefTag;
+		const config = yield* DaemonSettings;
 		const alerts = yield* AlertsTag;
 		const store = yield* UnboundEventStoreEffectTag;
 		const context =
@@ -91,7 +91,7 @@ export const FolderTimelineEvictionLive = Layer.effect(
 		const alerting = yield* Ref.make(false);
 
 		const budget = Effect.map(
-			Ref.get(config),
+			config.get,
 			(current) => current.snapshotBudget ?? DEFAULT_SNAPSHOT_BUDGET,
 		);
 		// CONTRACT.md 8.3 (2849-2853) lists anythingMayAct's readers; eviction is not

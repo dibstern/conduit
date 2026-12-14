@@ -93,12 +93,7 @@ import {
 	type BrowserTabsShape,
 } from "../Services/browser-tabs.js";
 import { CategorySet } from "../Services/category-set.js";
-import {
-	type ConfigPersistenceTag,
-	saveConfig,
-} from "../Services/config-persistence-service.js";
 import type { DaemonConfigFile } from "../Services/daemon-config-file.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
 import { DaemonHandleTag } from "../Services/daemon-handle.js";
 import { DaemonEvent, DaemonEventBusTag } from "../Services/daemon-pubsub.js";
 import {
@@ -181,10 +176,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			| ProjectRegistryWriteLockTag
 			| InstanceConfigWriteLockTag
 			| DaemonConfigFile
-			| DaemonConfigRefTag
 			| DaemonSettings
 			| DaemonEventBusTag
-			| ConfigPersistenceTag
 			| UserAvatar
 			| ProjectServices
 			| AccountDirectory
@@ -371,11 +364,9 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				| ProjectRegistryWriteLockTag
 				| InstanceConfigWriteLockTag
 				| DaemonConfigFile
-				| DaemonConfigRefTag
 				| DaemonSettings
 				| DaemonEventBusTag
 				| SessionActivityTag
-				| ConfigPersistenceTag
 				| UserAvatar
 				| ProjectServices
 				| AccountDirectory
@@ -413,7 +404,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				| InstanceManagerStateTag
 				| PollerFibersTag
 				| InstanceHealthCheckTag
-				| ConfigPersistenceTag
 				| DaemonEventBusTag
 				| SessionActivityTag
 			>,
@@ -574,7 +564,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				| ProjectRegistryTag
 				| SessionDirectory
 				| PersistenceStore
-				| DaemonConfigRefTag
+				| DaemonSettings
 			>,
 			// Sent once before the first `read`, while it is still slow to resolve.
 			preview?: typeof read,
@@ -758,7 +748,7 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				run(
 					Effect.gen(function* () {
 						const { ok: _ok, ...status } = yield* handle.getStatus();
-						const config = yield* Ref.get(yield* DaemonConfigRefTag);
+						const config = yield* (yield* DaemonSettings).get;
 						const tailscaleServeAvailable = yield* isTailscaleServeAvailable;
 						return {
 							...status,
@@ -926,7 +916,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							...config,
 							shuttingDown: true,
 						}));
-						yield* saveConfig;
 						return { ok: true as const };
 					}),
 				),

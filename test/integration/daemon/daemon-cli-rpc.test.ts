@@ -415,7 +415,7 @@ describe("CLI and browser daemon RPC parity", () => {
 			const browserProtocol = RpcClient.layerProtocolSocket().pipe(
 				Layer.provide(
 					Socket.layerWebSocket(
-						`ws://127.0.0.1:${daemon.getStatus().port}/rpc`,
+						`ws://127.0.0.1:${(await daemon.getStatus()).port}/rpc`,
 					),
 				),
 				Layer.provide(Socket.layerWebSocketConstructorGlobal),

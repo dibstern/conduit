@@ -13,15 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import {
-	Effect,
-	Result as Either,
-	HashMap,
-	Layer,
-	Queue,
-	Ref,
-	Stream,
-} from "effect";
+import { Effect, Result as Either, HashMap, Queue, Ref, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, expect, vi } from "vitest";
@@ -30,10 +22,6 @@ import { AccountChangeRejected } from "../../../src/lib/contracts/account.js";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
-import {
-	ConfigPersistenceLive,
-	ConfigSnapshotFromEffectStateLive,
-} from "../../../src/lib/domain/daemon/Layers/config-persistence-layer.js";
 import { DaemonWsRpcHandlersTag } from "../../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import type { DaemonInstanceConfig } from "../../../src/lib/domain/daemon/Services/daemon-state.js";
@@ -127,9 +115,6 @@ const fixture = (
 					{ id: AccountIdSchema.make("deleted-claude"), driver: "claude" },
 				],
 			},
-		),
-		persistence: ConfigPersistenceLive.pipe(
-			Layer.provide(ConfigSnapshotFromEffectStateLive),
 		),
 	});
 };

@@ -1,6 +1,4 @@
-// Replaces ~47 mutable fields on the Daemon class with a single atomic
-// Ref<DaemonState>. All daemon subsystems read/write through this Ref,
-// giving us fiber-safe atomic snapshots for free.
+// Daemon paths and startup seeds shared with layer construction.
 //
 // Pattern:
 //   DaemonStateTag → Ref.Ref<DaemonState>
@@ -8,7 +6,7 @@
 
 import { Context, Effect, Layer, Ref } from "effect";
 import type { DaemonConfig } from "../../../daemon/config-persistence.js";
-import { DEFAULT_CONFIG_DIR, DEFAULT_PORT } from "../../../env.js";
+import { DEFAULT_CONFIG_DIR } from "../../../env.js";
 
 /** Project entry stored in daemon config. */
 export type DaemonProject = DaemonConfig["projects"][number];
@@ -18,61 +16,22 @@ export type DaemonInstanceConfig = NonNullable<
 	DaemonConfig["instances"]
 >[number];
 
-/**
- * Observable + persisted subset of the Daemon class fields.
- *
- * Persisted fields come from DaemonConfig (config-persistence.ts).
- * Runtime-observable fields track transient daemon state.
- * Internal coordination fields manage save coalescing.
- */
+/** Daemon paths and project/instance seeds consumed at layer construction. */
 export interface DaemonState {
-	// Persisted fields (mirror DaemonConfig)
-	pid: number;
-	port: number;
-	host: string;
-	pinHash: string | null;
-	tls: boolean;
-	tlsCertPath?: string;
-	tlsKeyPath?: string;
-	debug: boolean;
 	projects: DaemonProject[];
 	instances: DaemonInstanceConfig[];
-
-	clientCount: number;
-	shuttingDown: boolean;
-	startTime: number;
 	configDir: string;
 	socketPath: string;
-	staticDir?: string;
-
-	pendingSave: boolean;
-	needsResave: boolean;
 }
 
 /** Sensible defaults for a fresh daemon with no config. */
 export function emptyDaemonState(): DaemonState {
 	const configDir = DEFAULT_CONFIG_DIR;
 	return {
-		// Persisted
-		pid: process.pid,
-		port: DEFAULT_PORT,
-		host: "127.0.0.1",
-		pinHash: null,
-		tls: false,
-		debug: false,
 		projects: [],
 		instances: [],
-
-		// Runtime-observable
-		clientCount: 0,
-		shuttingDown: false,
-		startTime: Date.now(),
 		configDir,
 		socketPath: `${configDir}/relay.sock`,
-
-		// Internal coordination
-		pendingSave: false,
-		needsResave: false,
 	};
 }
 

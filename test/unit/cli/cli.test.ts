@@ -333,7 +333,7 @@ describe("T2: Default invocation — display (AC1)", () => {
 			startForegroundDaemon: async () =>
 				({
 					port: 4000,
-					getStatus: () => ({ tlsEnabled: false }),
+					startupStatus: { tlsEnabled: false },
 					stopped: new Promise<void>((resolve) => {
 						stop = resolve;
 					}),

@@ -419,11 +419,26 @@ export function resolveClaudeLaunchConfig(
 	instanceId?: string,
 	baseEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): ClaudeLaunchConfig {
-	const account = resolveAccount(
+	return resolveClaudeLaunchConfigFromAccounts(
 		accountsStateFromConfig(
 			config ?? defaultDaemonConfig(),
 			captureClaudeLaunchLogin(baseEnv),
 		),
+		instanceId,
+	);
+}
+
+/** Without an account owner (tests), resolves the SDK default login. */
+export function resolveClaudeLaunchConfigFromAccounts(
+	accounts: AccountsState | undefined,
+	instanceId?: string,
+): ClaudeLaunchConfig {
+	const account = resolveAccount(
+		accounts ??
+			accountsStateFromConfig(
+				defaultDaemonConfig(),
+				captureClaudeLaunchLogin(process.env),
+			),
 		instanceId === undefined
 			? { _tag: "DriverDefault", driver: "claude" }
 			: { _tag: "Id", id: instanceId },

@@ -67,7 +67,7 @@ import {
 	BrowserTabUnavailable,
 	BrowserTabUserDriving,
 } from "../Services/browser-tabs.js";
-import { DaemonConfigRefTag } from "../Services/daemon-config-ref.js";
+import { DaemonSettings } from "../Services/daemon-settings.js";
 import { OwnerScopes } from "../Services/owner-scopes.js";
 import { PageBrowser } from "../Services/page-browser.js";
 import type { PublicProxyRefusal } from "../Services/public-proxy.js";
@@ -204,7 +204,7 @@ interface Registry {
 	readonly run: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>;
 	// What leasing a context under the session network policy reads.
 	readonly leasing: Context.Context<
-		PageBrowser | SessionActivityTag | DaemonConfigRefTag
+		PageBrowser | SessionActivityTag | DaemonSettings
 	>;
 	readonly owners: OwnerScopes["Service"];
 }
@@ -1436,7 +1436,7 @@ export const makeBrowserTabsLive = (
 				// leases would outlive their session.
 				leasing: Context.make(PageBrowser, yield* PageBrowser).pipe(
 					Context.add(SessionActivityTag, yield* SessionActivityTag),
-					Context.add(DaemonConfigRefTag, yield* DaemonConfigRefTag),
+					Context.add(DaemonSettings, yield* DaemonSettings),
 				),
 				owners: yield* OwnerScopes,
 			};

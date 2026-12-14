@@ -310,7 +310,7 @@ describe("Daemon TLS integration", () => {
 				// No explicit host — should auto-bind to 0.0.0.0
 			});
 
-			const status = d.getStatus();
+			const status = await d.getStatus();
 			expect(status.host).toBe("0.0.0.0");
 
 			await d.stop();
@@ -327,7 +327,7 @@ describe("Daemon TLS integration", () => {
 			smartDefault: false,
 		});
 
-		const status = d.getStatus();
+		const status = await d.getStatus();
 		expect(status.host).toBe("127.0.0.1");
 
 		await d.stop();
@@ -351,7 +351,7 @@ describe("Daemon TLS integration", () => {
 				smartDefault: false,
 			});
 
-			const status = d.getStatus();
+			const status = await d.getStatus();
 			expect(status.host).toBe("127.0.0.1");
 
 			await d.stop();

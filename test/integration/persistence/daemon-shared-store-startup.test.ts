@@ -26,15 +26,12 @@ import { SqlClient } from "effect/sql";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../src/lib/contracts/worktree.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { DaemonSettingsLive } from "../../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { makeDaemonSharedStoreLayer } from "../../../src/lib/domain/daemon/Layers/daemon-shared-store-layer.js";
 import { PortScannerTag } from "../../../src/lib/domain/daemon/Layers/port-scanner-layer.js";
 import { makeProviderAdaptersLive } from "../../../src/lib/domain/daemon/Layers/provider-adapters-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
-import {
-	DaemonConfigRefLive,
-	makeDaemonConfigFromOptions,
-} from "../../../src/lib/domain/daemon/Services/daemon-config-ref.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
 	countRunningProjectSessions,
@@ -43,6 +40,7 @@ import {
 	listDaemonSessions,
 	resolveDaemonOpenCodeSession,
 } from "../../../src/lib/domain/daemon/Services/daemon-session-reader.js";
+import { makeDaemonConfigFromOptions } from "../../../src/lib/domain/daemon/Services/daemon-settings.js";
 import { DaemonStoreAvailability } from "../../../src/lib/domain/daemon/Services/daemon-store-availability.js";
 import { InstanceHealthCheckLive } from "../../../src/lib/domain/daemon/Services/instance-health-service.js";
 import { makeOpenCodeRuntimeStateLive } from "../../../src/lib/domain/daemon/Services/instance-manager-service.js";
@@ -206,7 +204,11 @@ function startup(root: string, projects: readonly StoredProject[]) {
 						cursorAccountResourcesFixture(createCursorSdkPort()),
 					),
 					Layer.effect(SessionActivityTag, makeSessionActivity),
-					DaemonConfigRefLive(makeDaemonConfigFromOptions({ port: 0 })),
+					DaemonSettingsLive(makeDaemonConfigFromOptions({ port: 0 })).pipe(
+						Layer.provide(
+							Layer.succeed(DaemonConfigFile)({ save: () => Effect.void }),
+						),
+					),
 					makeOpenCodeRuntimeStateLive(),
 					DaemonEventBusLive,
 					SessionEventBusLive,

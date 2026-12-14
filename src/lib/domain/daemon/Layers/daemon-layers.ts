@@ -96,10 +96,6 @@ import {
 	HttpServerRefTag,
 } from "../../server/Services/http-server-ref.js";
 import { PushNotificationManagerLive } from "../../server/Services/push-service.js";
-import {
-	DaemonConfigRefTag,
-	type DaemonRuntimeConfig,
-} from "../Services/daemon-config-ref.js";
 import { DaemonHandleLive } from "../Services/daemon-handle.js";
 import {
 	DaemonLifecycleContextLive,
@@ -151,11 +147,6 @@ import { AskAlertsLive } from "./ask-alerts-layer.js";
 import { AutoSettleLive } from "./auto-settle-layer.js";
 import { makeBrowserTabsLive } from "./browser-tabs-layer.js";
 import { CategorySetLive } from "./category-set-layer.js";
-import {
-	ConfigPersistenceLive,
-	ConfigPersistenceTag,
-	ConfigSnapshotFromEffectStateLive,
-} from "./config-persistence-layer.js";
 import { DaemonConfigFileLive } from "./daemon-config-file-layer.js";
 import { DaemonOrchestrationLive } from "./daemon-orchestration-layer.js";
 import { DaemonSettingsLive } from "./daemon-settings-layer.js";
@@ -335,7 +326,7 @@ export const ProcessErrorHandlerLayer = Layer.effectDiscard(
  * Background fiber is fork-scoped; interrupted automatically on scope close.
  */
 export const makeKeepAwakeLive = (
-	settings: Pick<DaemonRuntimeConfig, "keepAwakeCommand" | "keepAwakeArgs">,
+	settings: Pick<DaemonSettings, "keepAwakeCommand" | "keepAwakeArgs">,
 	override?: Parameters<typeof KeepAwakeLive>[0],
 ) =>
 	KeepAwakeLive(
@@ -372,32 +363,14 @@ export const makePortScannerLive = (
 	config: Parameters<typeof PortScannerLive>[0],
 ) => PortScannerLive(config);
 
-/**
- * Central daemon event subscriptions. Business services expose direct methods;
- * this layer owns transitional bus bridges so subscriptions do not hide inside
- * unrelated service layers.
- */
-export const DaemonWiringLive: Layer.Layer<
-	never,
-	never,
-	DaemonEventBusTag | ConfigPersistenceTag | ProviderAdapters
-> = Layer.effectDiscard(
-	Effect.gen(function* () {
-		const bus = yield* DaemonEventBusTag;
-		const persistence = yield* ConfigPersistenceTag;
-		const adapters = yield* ProviderAdapters;
-		// Drain native terminals while project borrows and their sinks remain live.
-		yield* Effect.addFinalizer(() => adapters.shutdown);
-		const sub = yield* PubSub.subscribe(bus);
-
-		yield* Effect.forkScoped(
-			Stream.fromSubscription(sub).pipe(
-				Stream.filter((event) => event._tag === "ConfigChanged"),
-				Stream.runForEach(() => persistence.requestSave),
-			),
-		);
-	}),
-);
+/** Shut down adapters while project borrows and their sinks remain live. */
+export const DaemonWiringLive: Layer.Layer<never, never, ProviderAdapters> =
+	Layer.effectDiscard(
+		Effect.gen(function* () {
+			const adapters = yield* ProviderAdapters;
+			yield* Effect.addFinalizer(() => adapters.shutdown);
+		}),
+	);
 
 /**
  * HTTP(S) server layer — starts the HTTP (or TLS protocol-detection) server
@@ -505,9 +478,8 @@ export const OnboardingServerLive = (staticDir: string) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
 			const ctx = yield* DaemonLifecycleContextTag;
-			const configRef = yield* DaemonConfigRefTag;
 			const tls = yield* TlsCertTag;
-			const config = yield* Ref.get(configRef);
+			const config = yield* (yield* DaemonSettings).get;
 
 			if (!tls.certs) return;
 
@@ -562,7 +534,7 @@ export interface DaemonLiveOptions {
 	staticDir: string;
 
 	/** Full runtime config snapshot used to seed DaemonSettings. */
-	initialConfig: DaemonRuntimeConfig;
+	initialConfig: DaemonSettings;
 
 	// Background services — Effect-native config types (all optional for phased migration)
 	keepAwake?: Parameters<typeof KeepAwakeLive>[0];
@@ -675,7 +647,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		configFile,
 	).pipe(Layer.provideMerge(storageStartup));
 
-	// These Layers depend on Tags from Tier 0 (primarily DaemonConfigRefTag).
+	// These Layers depend on Tags from Tier 0 (primarily DaemonSettings).
 	// Layer.provideMerge makes Tier 0 Tags available AND passes them through.
 	//
 	// TlsCertLive depends on both DaemonSettings (Tier 0) and EnsureCertsTag.
@@ -721,7 +693,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		configDir,
 		socketPath,
 		...(options.persistedConfig !== undefined && {
-			pid: options.persistedConfig.pid,
 			projects: options.persistedConfig.projects,
 			instances: options.persistedConfig.instances ?? [],
 		}),
@@ -774,20 +745,12 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		CodexAccountResourcesLive(configDir),
 	).pipe(Layer.provideMerge(registryBase));
 
-	const effectSnapshotLayer = ConfigSnapshotFromEffectStateLive.pipe(
-		Layer.provideMerge(
-			ClaudeAccountScopesLive(configDir).pipe(
-				Layer.provideMerge(registryState),
-			),
-		),
-	);
-
-	const withConfigPersistence = ConfigPersistenceLive.pipe(
-		Layer.provideMerge(effectSnapshotLayer),
+	const accountScopes = ClaudeAccountScopesLive(configDir).pipe(
+		Layer.provideMerge(registryState),
 	);
 	const withAvatar = UserAvatarLive.pipe(
 		Layer.provide(AccountPictureLive),
-		Layer.provideMerge(withConfigPersistence),
+		Layer.provideMerge(accountScopes),
 	);
 	const withManagedOpenCodeServers = ManagedOpenCodeLifecycleLive(
 		configDir,
