@@ -8,25 +8,20 @@ const story = (id: string) =>
 	`/iframe.html?id=session-sessionitem--${id}&viewMode=story`;
 
 test.describe("Session row hover", () => {
-	test("leaves a short pinned title still, with its star in place", async ({
-		page,
-	}) => {
+	test("leaves a short pinned title still", async ({ page }) => {
 		await page.goto(story("pinned"), { waitUntil: "domcontentloaded" });
-		const star = page.getByTitle("Pinned session");
-		const starX = async () => (await star.boundingBox())?.x;
+		const title = page.locator(".session-title-inner > span");
+		const titleBox = async () => await title.boundingBox();
 		// Measure after the font swap, or the title reflows under the hover.
-		await expect(star).toBeVisible();
+		await expect(title).toBeVisible();
 		await page.evaluate(() => document.fonts.ready);
-		const before = await starX();
-		expect(before).toBeDefined();
+		const before = await titleBox();
+		expect(before).not.toBeNull();
 
 		await page.locator(".session-item").hover();
 
-		await expect(page.locator(".session-title-inner > span")).toHaveCSS(
-			"animation-name",
-			"none",
-		);
-		expect(await starX()).toBe(before);
+		await expect(title).toHaveCSS("animation-name", "none");
+		expect(await titleBox()).toEqual(before);
 	});
 
 	test("scrolls a long title until its last character is visible", async ({

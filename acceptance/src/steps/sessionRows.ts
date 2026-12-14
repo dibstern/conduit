@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type {
 	ProjectInfo,
 	SessionInfo,
@@ -12,7 +12,14 @@ import {
 } from "../../../test/e2e/helpers/visual-helpers.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
+import { tapAt } from "./composer.js";
 import { requireRpcControl } from "./shared.js";
+
+function titledRow(page: Page, title: string): Locator {
+	return page.locator("#session-list .session-item").filter({
+		has: page.locator(".session-item-title", { hasText: title }),
+	});
+}
 
 const OPENCODE_ROW_ID = "row-opencode";
 
@@ -82,24 +89,29 @@ export const sessionRowsHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Flow session states",
-		match: /^the Flow session glyphs distinguish running, unread and idle$/,
+		match:
+			/^the Flow session glyphs distinguish running and unread, and idle rows show none$/,
 		run: async ({ world }) => {
 			for (const [attention, variant] of [
 				["working", "running"],
 				["done-unread", "unread"],
-				["idle", "idle"],
 			] as const) {
 				const row = world.page.locator(
 					`.session-item[data-session-id="flow-${attention}"]`,
 				);
 				const glyph = row.locator(`[data-flow-glyph="${variant}"]`);
 				await expect(glyph).toBeVisible();
-				await expect(glyph).toHaveCSS("width", "16px");
-				await expect(glyph).toHaveCSS("height", "16px");
+				await expect(glyph).toHaveCSS("width", "12px");
+				await expect(glyph).toHaveCSS("height", "12px");
 				await expect(glyph.locator("[data-flow-packet]")).toHaveCount(
 					variant === "running" ? 1 : 0,
 				);
 			}
+			await expect(
+				world.page.locator(
+					'.session-item[data-session-id="flow-idle"] .session-status-glyph',
+				),
+			).toHaveCount(0);
 			await expect(
 				world.page
 					.locator('[data-session-id="flow-done-unread"]')
@@ -405,38 +417,119 @@ export const sessionRowsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "session row project and branch label",
-		match: /^the "([^"]+)" session row shows "([^"]+)" and branch "([^"]+)"$/,
+		name: "session row project and git icon",
+		match:
+			/^the "([^"]+)" session row shows project "([^"]+)" and (?:a (worktree|branch) icon for "([^"]+)"|no git icon)$/,
 		run: async ({ world, match }) => {
-			const row = world.page.locator("#session-list .session-item").filter({
-				has: world.page.locator(".session-item-title", {
-					hasText: match[1] ?? "",
-				}),
-			});
-			await expect(
-				row.locator(".session-item-context > span").last(),
-			).toHaveText(match[2] ?? "");
-			await expect(row.locator(".session-item-context > code")).toHaveText(
-				match[3] ?? "",
+			const row = titledRow(world.page, match[1] ?? "");
+			await expect(row.locator(".session-item-project-name")).toHaveText(
+				match[2] ?? "",
 			);
-			await expect(row).toHaveAccessibleName(
-				new RegExp((match[3] ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
-			);
+			const git = row.getByTestId("session-git");
+			if (!match[3]) {
+				await expect(git).toHaveCount(0);
+				return;
+			}
+			await expect(git).toBeVisible();
+			await expect(git).toHaveAttribute("data-kind", match[3]);
+			const branch = (match[4] ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			await expect(git).toHaveAccessibleName(new RegExp(branch));
+			await expect(row).toHaveAccessibleName(new RegExp(branch));
+			await expect(row.locator("code")).toHaveCount(0);
 		},
 	},
 	{
-		name: "Local session row has no branch label",
-		match: /^the "([^"]+)" session row shows only "([^"]+)" with no branch$/,
+		name: "session row last update",
+		match: /^the "([^"]+)" session row was last updated "([^"]+)"$/,
 		run: async ({ world, match }) => {
-			const row = world.page.locator("#session-list .session-item").filter({
-				has: world.page.locator(".session-item-title", {
-					hasText: match[1] ?? "",
+			await expect(
+				titledRow(world.page, match[1] ?? "").locator(".session-item-meta"),
+			).toHaveText(match[2] ?? "");
+		},
+	},
+	{
+		name: "hover a session row's git icon",
+		match: /^I hover the git icon on the "([^"]+)" session row$/,
+		run: async ({ world, match }) => {
+			await titledRow(world.page, match[1] ?? "")
+				.getByTestId("session-git")
+				.hover();
+		},
+	},
+	{
+		name: "tap a session row's git icon",
+		match: /^I tap the git icon on the "([^"]+)" session row$/,
+		run: async ({ world, match }) => {
+			const page = world.page;
+			const icon = titledRow(page, match[1] ?? "").getByTestId("session-git");
+			// The session list slides open; a trial click waits until the icon stops moving.
+			await icon.click({ trial: true });
+			const box = await icon.boundingBox();
+			if (!box) throw new Error("The git icon is not visible");
+			const cdp = await page.context().newCDPSession(page);
+			await cdp.send("Emulation.setTouchEmulationEnabled", {
+				enabled: true,
+				maxTouchPoints: 1,
+			});
+			await tapAt(cdp, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+		},
+	},
+	{
+		name: "git tooltip text",
+		match: /^the git tooltip reads "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			await expect(world.page.getByRole("tooltip")).toHaveText(match[1] ?? "");
+		},
+	},
+	{
+		name: "seed session state rows",
+		match:
+			/^the sidebar has an unread, a working, a pinned, a reply-needed and an idle session$/,
+		run: async ({ world }) => {
+			const git = { branch: "main" };
+			const rows: SessionInfo[] = (
+				[
+					["Unread row", "done-unread", { git }],
+					["Working row", "working", { git, status: "busy" }],
+					["Pinned row", "idle", { git, pinnedAt: PINNED_CLOCK_MS }],
+					["Reply row", "needs-reply", { git }],
+					// No git, so the row also shows no git icon.
+					["Idle row", "idle", {}],
+				] as const
+			).map(([title, attention, extra], i) => ({
+				accountId: null,
+				id: `state-${i}`,
+				title,
+				status: "idle",
+				projectSlug: "myapp",
+				attention,
+				updatedAt: PINNED_CLOCK_MS - (i + 1) * 60_000,
+				...extra,
+			}));
+			const rpc = requireRpcControl(world.page);
+			rpc.setShellRows(rows);
+			rpc.setStubs({
+				ListDaemonSessions: () => ({
+					sessions: rows,
+					availability: [],
+					hasMore: false,
+					nextCursor: null,
 				}),
 			});
-			await expect(
-				row.locator(".session-item-context > span").last(),
-			).toHaveText(match[2] ?? "");
-			await expect(row.locator(".session-item-context > code")).toHaveCount(0);
+			if (!(await world.page.locator("#session-list").isVisible()))
+				await world.page.getByTestId("session-bar-back").click();
+		},
+	},
+	{
+		name: "session row state word",
+		match:
+			/^the "([^"]+)" session row(?:'s state reads "([^"]+)"| shows no state)$/,
+		run: async ({ world, match }) => {
+			const state = titledRow(world.page, match[1] ?? "").getByTestId(
+				"session-state",
+			);
+			if (match[2]) await expect(state).toHaveText(match[2]);
+			else await expect(state).toHaveCount(0);
 		},
 	},
 	{

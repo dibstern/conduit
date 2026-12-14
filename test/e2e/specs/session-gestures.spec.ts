@@ -136,9 +136,8 @@ test("desktop: hover and Tab reach the row's commands, and the menu returns focu
 		.getByRole("status")
 		.filter({ hasText: `Moved “${title}” to Settled` });
 
-	// Pointer: the actions replace the time on hover.
+	// Pointer: the actions appear on hover.
 	await row.hover();
-	await expect(row.locator(".session-item-meta")).toBeHidden();
 	await expect(row.getByTestId("session-act-snooze")).toBeVisible();
 	await expect(row.getByTestId("session-act-pin")).toBeVisible();
 	// Mark unread stays in the menu; the hover strip is settle, snooze, pin, more.
@@ -371,10 +370,8 @@ test.describe("phone", () => {
 		await gotoApp(page, new URL("/", page.url()).toString());
 		await expect(row).toBeVisible();
 		const project = (
-			await row.locator(".session-item-context span:last-child").innerText()
-		)
-			.split("·")[0]
-			?.trim();
+			await row.locator(".session-item-project-name").innerText()
+		).trim();
 
 		// 30% across lands on the Snooze tile of the four-tile triage row
 		// rather than a gap between tiles.

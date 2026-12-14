@@ -327,7 +327,7 @@ test.describe("server-derived notification indicators", () => {
 			],
 		});
 
-		// Done shows as an unread dot, not a word; the row still announces it.
+		// Done shows the unread dot beside the word Unread.
 		await expect(
 			sessionItem(page, SESS_B).getByTestId("session-unread-dot"),
 		).toBeVisible({ timeout: 5_000 });
@@ -335,7 +335,7 @@ test.describe("server-derived notification indicators", () => {
 			"aria-label",
 			/^Done, unread, Session B/,
 		);
-		await expect(statusWord(page, SESS_B)).toHaveCount(0);
+		await expect(statusWord(page, SESS_B)).toHaveText("Unread");
 	});
 
 	test("Open on the arrival toast goes to that session", async ({

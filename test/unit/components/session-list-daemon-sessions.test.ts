@@ -58,7 +58,7 @@ describe("SessionList daemon sessions", () => {
 
 	// Local projects can themselves be linked checkouts; only a session move
 	// away from the project's primary folder earns a row branch label.
-	it("labels both worktree origins while keeping Local rows branch-free", () => {
+	it("marks worktree rows with a worktree icon and Local rows with a branch icon", () => {
 		seedRootSessions([]);
 		seedFamilySessions([]);
 		applySessionSnapshot(
@@ -91,20 +91,19 @@ describe("SessionList daemon sessions", () => {
 			"partial",
 		);
 		const { container } = render(SessionList);
+		const gitIcon = (id: string) =>
+			container.querySelector(
+				`[data-session-id="${id}"] [data-testid="session-git"]`,
+			);
 		for (const origin of ["existing", "conduit"]) {
-			const row = container.querySelector(`[data-session-id="${origin}"]`);
-			expect(
-				row?.querySelector(".session-item-context")?.textContent,
-			).toContain(`Another project feature/${origin}`);
+			expect(gitIcon(origin)?.getAttribute("data-kind")).toBe("worktree");
+			expect(gitIcon(origin)?.getAttribute("aria-label")).toBe(
+				`Worktree: /worktrees/${origin} (feature/${origin})`,
+			);
 		}
 		for (const id of ["local", "local-fallback"]) {
-			const row = container.querySelector(`[data-session-id="${id}"]`);
-			expect(
-				row
-					?.querySelector(".session-item-context > span:last-child")
-					?.textContent?.trim(),
-			).toBe("Another project");
-			expect(row?.getAttribute("aria-label")).not.toContain("main");
+			expect(gitIcon(id)?.getAttribute("data-kind")).toBe("branch");
+			expect(gitIcon(id)?.getAttribute("aria-label")).toBe("main");
 		}
 	});
 
@@ -140,7 +139,11 @@ describe("SessionList daemon sessions", () => {
 		);
 		const { container } = render(SessionList);
 		const row = container.querySelector('[data-session-id="shelf-worktree"]');
-		expect(row?.textContent).toContain("feature/parked");
+		expect(
+			row
+				?.querySelector('[data-testid="session-git"]')
+				?.getAttribute("aria-label"),
+		).toBe("Worktree: /worktrees/parked (feature/parked)");
 		expect(row?.getAttribute("aria-label")).toContain("feature/parked");
 	});
 

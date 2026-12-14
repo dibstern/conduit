@@ -1,5 +1,4 @@
 <script lang="ts">
-	import Badge from "../Badge.svelte";
 	import Button from "../Button.svelte";
 	import Icon from "../Icon.svelte";
 	import ProjectMark from "../ProjectMark.svelte";
@@ -24,10 +23,17 @@
 		<SessionStatusGlyph settled /><SessionStatusGlyph snoozed />
 	</div>
 	<SessionRow href="#" active>
-		<SessionStatusGlyph attention="needs-approval" />
-		<span class="min-w-0 truncate font-medium text-text">Fix token refresh race</span>
-		<Badge variant="ask" size="status" shape="pill">Approve</Badge>
-		<span class="col-start-2 col-span-2 flex items-center gap-[5px] text-[11.5px] text-text-dimmer"><ProjectMark />conduit <code class="font-mono text-[11px]">fix/token-refresh</code></span>
+		<span class="flex min-w-0 flex-1 flex-col gap-px">
+			<span class="flex items-center gap-[5px] text-[11.5px] text-text-dimmer">
+				<ProjectMark />conduit
+				<span class="ml-auto flex items-center gap-[4px] font-medium text-status-ask"><SessionStatusGlyph attention="needs-approval" size={12} />Approve</span>
+			</span>
+			<span class="min-w-0 truncate font-medium text-text">Fix token refresh race</span>
+			<span class="flex items-center text-[11.5px] text-text-dimmer">
+				Today 9:38 AM
+				<span class="ml-auto"><Icon name="git-branch" size={12} /></span>
+			</span>
+		</span>
 	</SessionRow>
 	<div class="flex gap-[2px]">
 		{#each ["check", "moon", "pin", "pin-off", "ellipsis"] as icon}

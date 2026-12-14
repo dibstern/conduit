@@ -423,10 +423,6 @@ test.describe("Sidebar Layout — Desktop", () => {
 			);
 		}
 
-		// The status column is never blank, idle rows included.
-		for (const row of await rows.all()) {
-			await expect(row.locator(".session-status-glyph")).toBeVisible();
-		}
 		const square = rows.first().locator(".project-mark");
 		await expect(square).toHaveText("");
 		await expect(square).toHaveCSS("width", "7px");
@@ -436,9 +432,9 @@ test.describe("Sidebar Layout — Desktop", () => {
 				(element) => getComputedStyle(element).backgroundColor,
 			),
 		).not.toBe("rgba(0, 0, 0, 0)");
-		await expect(rows.first().locator(".session-item-context")).toContainText(
-			"e2e-replay",
-		);
+		await expect(
+			rows.first().locator(".session-item-project-name"),
+		).toContainText("e2e-replay");
 	});
 
 	test("desktop: sidebar toggle collapses and expands", async ({

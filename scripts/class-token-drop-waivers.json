@@ -1386,5 +1386,23 @@
 		"movedTo": "src/lib/frontend/components/browser/BrowserDriverToggle.svelte",
 		"requires": "<BrowserDriverToggle",
 		"reason": "conduit-test-6zn97.14 shares the driver toggle between the Browser view and the floating player. Its appearance tokens move with the markup unchanged."
-	}
+	},
+	"src/lib/frontend/components/session/SessionListRows.svelte :: pl-[30px]": {
+		"renamedTo": "pl-[56px]",
+		"reason": "conduit-test-0yj2v: the state glyph left the row's leading column for the top right, so the project tree's rows container takes its 26px instead and session titles still line up under the project title."
+	},
+	"src/lib/frontend/components/session/SessionListRows.svelte :: pl-[17px]": {
+		"renamedTo": "pl-[43px]",
+		"reason": "conduit-test-0yj2v: the state glyph left the row's leading column for the top right, so the project tree's rows container takes its 26px instead and session titles still line up under the project title."
+	},
+	"src/lib/frontend/components/session/SessionListRows.svelte :: pl-[36px]": {
+		"renamedTo": "pl-[10px]",
+		"reason": "conduit-test-0yj2v: the No sessions and Show more lines sit inside the rows container, which now carries the 26px the state glyph used to take, so their own padding drops by the same amount."
+	},
+	"src/lib/frontend/components/session/SessionItem.svelte :: col-span-2,col-start-1,col-start-2,col-start-3,row-span-2,row-start-1,row-start-2,self-center,translate-y-[0.75px]": "conduit-test-0yj2v: the row is three stacked flex lines (project, title with the state word, updated time with the git icon), so the grid placement and the leading glyph column it nudged are gone.",
+	"src/lib/frontend/components/session/SessionItem.svelte :: contextText,session-item-context,font-mono,text-[11px],status.colour": "conduit-test-0yj2v: the context line split into the project line (session-item-project) and the meta line (session-item-meta, sans at 11.5px like its neighbours); the state colour now comes from stateWord.colour on the top-right word.",
+	"src/lib/frontend/components/ui/__fixtures__/SidebarControlsGallery.svelte :: col-span-2,col-start-2": "conduit-test-0yj2v: the gallery mirrors the flex session row, which has no grid columns.",
+	"src/lib/frontend/components/ui/SessionRow.svelte :: grid,gap-y-px,selectMode": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
+	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[16px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
+	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[44px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode."
 }

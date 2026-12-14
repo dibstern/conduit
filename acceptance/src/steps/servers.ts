@@ -491,13 +491,10 @@ export const serversHandlers: StepHandler[] = [
 	{
 		name: "assert the row glyph and server badge",
 		match:
-			/^the session's row keeps its idle glyph and shows a server badge (with no count|counting (\d))$/,
+			/^the session's row shows no state and a server badge (with no count|counting (\d))$/,
 		run: async ({ world, match }) => {
 			const row = sessionRow(world.page);
-			await expect(row.locator(".session-status-glyph")).toHaveAttribute(
-				"data-state",
-				"idle",
-			);
+			await expect(row.getByTestId("session-state")).toHaveCount(0);
 			const badge = row.getByTestId("session-server-badge");
 			await expect(badge).toBeVisible();
 			await expect(badge).toHaveText(match[2] ?? "");

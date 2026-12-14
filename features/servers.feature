@@ -100,11 +100,11 @@ Examples:
   | port | question                 | pid  | baseline             | threshold | remaining              | other | failure                                                 |
   | 5173 | Stop vite on port 5173?  | 4101 | servers-pane-stopping | 98        | next on 3000 for 1h 5m | 3000  | The server on port 3000 is still running after SIGKILL |
 
-Scenario Outline: An idle session's row keeps its idle glyph and gains the server badge, counting only several, and the badge opens Servers
+Scenario Outline: An idle session's row stays quiet and gains the server badge, counting only several, and the badge opens Servers
   Given the conduit app is served with the connected mockup
   And a session already exists on the Claude harness
   And the session has <count> detected servers
-  Then the session's row keeps its idle glyph and shows a server badge <reading>
+  Then the session's row shows no state and a server badge <reading>
   And the session-list region visually matches <baseline> at <threshold> percent
   When I tap the session's server badge
   Then the Servers pane lists <servers>

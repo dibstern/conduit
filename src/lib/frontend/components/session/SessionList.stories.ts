@@ -407,7 +407,7 @@ export const SnoozedShelfOpen: Story = {
 			"aria-expanded",
 			"true",
 		);
-		await expect(canvas.getByText("Tue", { exact: true })).toBeVisible();
+		await expect(canvas.getByText("Until Tue", { exact: true })).toBeVisible();
 		await expect(canvas.getByText("No timer")).toBeVisible();
 	},
 };
@@ -433,18 +433,20 @@ export const SnoozedDeadlineFormats: Story = {
 		await userEvent.click(canvas.getByTestId("snoozed-shelf-more"));
 		await expect(
 			canvas.getByText(
-				new Intl.DateTimeFormat(undefined, {
+				`Until ${new Intl.DateTimeFormat(undefined, {
 					hour: "numeric",
 					minute: "2-digit",
 				})
 					.format(new Date(2030, 9, 7, 18))
-					.toLowerCase(),
+					.toLowerCase()}`,
 				{ exact: true },
 			),
 		).toBeVisible();
-		await expect(canvas.getByText("Tue", { exact: true })).toBeVisible();
-		await expect(canvas.getByText("Sun", { exact: true })).toBeVisible();
-		await expect(canvas.getByText("14 Oct", { exact: true })).toBeVisible();
+		await expect(canvas.getByText("Until Tue", { exact: true })).toBeVisible();
+		await expect(canvas.getByText("Until Sun", { exact: true })).toBeVisible();
+		await expect(
+			canvas.getByText("Until 14 Oct", { exact: true }),
+		).toBeVisible();
 	},
 };
 

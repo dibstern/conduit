@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fireEvent, fn, within } from "storybook/test";
 import { required } from "../../stories/dom.js";
-import { expectSessionGlyphAlignment } from "../../stories/glyph-alignment.js";
 import {
 	mockForkSession,
 	mockSession,
@@ -34,9 +33,6 @@ export const Inactive: Story = {
 		session: mockSession,
 		active: false,
 	},
-	play: async ({ canvasElement }) => {
-		await expectSessionGlyphAlignment(canvasElement);
-	},
 };
 
 export const Active: Story = {
@@ -67,9 +63,6 @@ export const Processing: Story = {
 	args: {
 		session: mockSessionProcessing,
 		active: true,
-	},
-	play: async ({ canvasElement }) => {
-		await expectSessionGlyphAlignment(canvasElement);
 	},
 };
 
@@ -133,7 +126,7 @@ export const DoneUnread: Story = {
 	},
 };
 
-// A quiet idle session has no visible status pill.
+// A quiet idle session shows no state at all.
 export const Idle: Story = {
 	args: {
 		session: mockSessionIdle,
@@ -144,7 +137,7 @@ export const Idle: Story = {
 			/^Plan documentation cleanup,/,
 		);
 		await expect(row.querySelector(".session-item-status")).toBeNull();
-		await expect(row.querySelector(".session-status-glyph")).not.toBeNull();
+		await expect(row.querySelector(".session-status-glyph")).toBeNull();
 	},
 };
 
@@ -155,7 +148,7 @@ export const LongTitle: Story = {
 	},
 };
 
-// Project and branch share the second-line context slot.
+// The branch is a git icon at the bottom right, named by its label.
 export const WithBranch: Story = {
 	args: {
 		session: mockSession,
@@ -164,10 +157,27 @@ export const WithBranch: Story = {
 		branch: "feature/workspace",
 	},
 	play: async ({ canvasElement }) => {
-		await expect(
-			within(canvasElement).getByText("feature/workspace"),
-		).toBeVisible();
-		await expectSessionGlyphAlignment(canvasElement);
+		const git = within(canvasElement).getByTestId("session-git");
+		await expect(git).toHaveAttribute("data-kind", "branch");
+		await expect(git).toHaveAccessibleName("feature/workspace");
+	},
+};
+
+// A worktree session swaps the branch icon for a folder icon.
+export const WithWorktree: Story = {
+	args: {
+		session: mockSession,
+		active: false,
+		projectLabel: "Conduit",
+		branch: "feature/workspace",
+		worktreePath: "/worktrees/workspace",
+	},
+	play: async ({ canvasElement }) => {
+		const git = within(canvasElement).getByTestId("session-git");
+		await expect(git).toHaveAttribute("data-kind", "worktree");
+		await expect(git).toHaveAccessibleName(
+			"Worktree: /worktrees/workspace (feature/workspace)",
+		);
 	},
 };
 
@@ -184,7 +194,9 @@ export const WithCheckoutProject: Story = {
 		branch: "main",
 	},
 	play: async ({ canvasElement }) => {
-		await expect(within(canvasElement).getByText("main")).toBeVisible();
+		await expect(
+			within(canvasElement).getByTestId("session-git"),
+		).toHaveAccessibleName("main");
 		await expect(
 			within(canvasElement).getByText("Main checkout"),
 		).toBeVisible();
@@ -204,7 +216,6 @@ export const WithProject: Story = {
 	},
 	play: async ({ canvasElement }) => {
 		await expect(within(canvasElement).getByText("myapp")).toBeVisible();
-		await expectSessionGlyphAlignment(canvasElement);
 	},
 };
 
@@ -216,9 +227,7 @@ export const Pinned: Story = {
 		pinned: true,
 	},
 	play: async ({ canvasElement }) => {
-		await expect(
-			within(canvasElement).getByTitle("Pinned session"),
-		).toBeVisible();
+		await expect(within(canvasElement).getByText("Pinned")).toBeVisible();
 	},
 };
 
@@ -231,17 +240,16 @@ export const PinnedAndForked: Story = {
 	},
 };
 
-// A settled shelf row keeps its context and uses its settled time.
+// A settled shelf row keeps its context and names its state.
 export const Settled: Story = {
 	args: {
 		session: mockSession,
 		active: false,
 		projectLabel: "Conduit",
 		settled: true,
-		settledAt: "Mon 9:00",
 	},
 	play: async ({ canvasElement }) => {
-		await expect(within(canvasElement).getByText("Mon 9:00")).toBeVisible();
+		await expect(within(canvasElement).getByText("Settled")).toBeVisible();
 	},
 };
 
@@ -251,7 +259,6 @@ export const SettledAutomatically: Story = {
 		session: { ...mockSession, settledAutomatically: true },
 		active: false,
 		settled: true,
-		settledAt: "Mon 9:00",
 	},
 };
 
@@ -302,9 +309,6 @@ export const Dense: Story = {
 		active: false,
 		projectLabel: "Conduit",
 		density: "dense",
-	},
-	play: async ({ canvasElement }) => {
-		await expectSessionGlyphAlignment(canvasElement);
 	},
 };
 
@@ -376,7 +380,6 @@ export const SettledHoverActions: Story = {
 		href: "#session",
 		session: { ...mockSession, settledAt: 1 },
 		settled: true,
-		settledAt: "Mon 9:00",
 		projectLabel: "Conduit",
 		oncontextmenu: fn(),
 	},
@@ -389,7 +392,7 @@ export const SettledHoverActions: Story = {
 		const action = canvas.getByTestId("session-act-unsettle");
 		if (matchMedia("(max-width: 767px)").matches) {
 			await expect(action).not.toBeVisible();
-			await expect(canvas.getByText("Mon 9:00")).toBeVisible();
+			await expect(canvas.getByTestId("session-state")).toBeVisible();
 			await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(
 				44,
 			);
@@ -403,7 +406,7 @@ export const SnoozedHoverActions: Story = {
 	name: "Snoozed hover actions",
 	args: {
 		href: "#session",
-		session: { ...mockSession, snoozedAt: 1 },
+		session: { ...mockSession, snoozedAt: 1, snoozedUntil: 2 },
 		snoozed: true,
 		snoozedUntilText: "Tue 9:00",
 		projectLabel: "Conduit",
@@ -418,7 +421,7 @@ export const SnoozedHoverActions: Story = {
 		const action = canvas.getByTestId("session-act-unsnooze");
 		if (matchMedia("(max-width: 767px)").matches) {
 			await expect(action).not.toBeVisible();
-			await expect(canvas.getByText("Tue 9:00")).toBeVisible();
+			await expect(canvas.getByText("Until Tue 9:00")).toBeVisible();
 			await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(
 				44,
 			);

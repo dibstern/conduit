@@ -396,7 +396,7 @@ export const harnessHandlers: StepHandler[] = [
 					accountId: claude ? "claude" : "opencode",
 					title: `${harness} session`,
 					status: "idle",
-					updatedAt: Date.now(),
+					updatedAt: await world.page.evaluate(() => Date.now()),
 				});
 			const previousRequests = rpc.getRequests().length;
 			await openSessionRoute(world.page, sessionId);

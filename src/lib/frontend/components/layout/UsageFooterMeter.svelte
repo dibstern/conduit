@@ -67,6 +67,8 @@
 
 	function grabFooter(event: PointerEvent) {
 		if (!event.isPrimary || !footer) return;
+		// Otherwise Chrome may start a native drag of the session link under the footer, which cancels this pointer.
+		event.preventDefault();
 		swallowClick = false;
 		// Folded rows keep their full scrollHeight while clipped, so this is the distance the footer travels.
 		const range = [...footer.querySelectorAll<HTMLElement>(".fold")].reduce((sum, element) => sum + element.scrollHeight, 0);

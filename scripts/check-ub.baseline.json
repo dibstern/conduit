@@ -811,7 +811,7 @@
 			"lib.frontend.stories.frames.menuOpensUpwardFrame": 7
 		},
 		"src/lib/frontend/stories/glyph-alignment.ts": {
-			"lib.frontend.stories.glyph-alignment.expectSessionGlyphAlignment": 15
+			"lib.frontend.stories.glyph-alignment.expectSessionGlyphAlignment": 8
 		},
 		"src/lib/frontend/stories/sockets.ts": {
 			"lib.frontend.stories.sockets.OpenSocket.constructor": 3,

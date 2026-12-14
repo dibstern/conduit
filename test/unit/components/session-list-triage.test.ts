@@ -23,10 +23,7 @@ import {
 import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
 import { WsRpcError } from "../../../src/lib/frontend/transport/ws-rpc.js";
 import { rpc as callRpc } from "../../../src/lib/frontend/transport/ws-rpc-client.js";
-import {
-	formatSnoozeTime,
-	formatTimeAgo,
-} from "../../../src/lib/frontend/utils/format.js";
+import { formatSnoozeTime } from "../../../src/lib/frontend/utils/format.js";
 import {
 	applySessionSnapshot,
 	clearSessionSearch,
@@ -198,9 +195,11 @@ describe("session triage list", () => {
 		expect(localStorage.getItem("snoozed-shelf-open")).toBe("true");
 		const row = screen.getByText("Sleeping work").closest("a");
 		expect(row?.querySelector(".session-item-meta")?.textContent).toBe(
-			formatSnoozeTime(until, sessionState.now, "short"),
+			`Until ${formatSnoozeTime(until, sessionState.now, "short")}`,
 		);
-		expect(row?.querySelector(".session-item-status")).toBeNull();
+		expect(row?.querySelector(".session-item-status")?.textContent).toBe(
+			"Snoozed",
+		);
 	});
 
 	it("forces snoozed search results open without saving the preference", async () => {
@@ -313,15 +312,15 @@ describe("session triage list", () => {
 		).not.toBeNull();
 	});
 
-	it("persists disclosure toggles and shows the settled time", async () => {
+	it("persists disclosure toggles and names settled rows", async () => {
 		render(SessionList);
 		const toggle = screen.getByTestId("settled-shelf-toggle");
 		await fireEvent.click(toggle);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
 		expect(localStorage.getItem("settled-shelf-open")).toBe("true");
 		const row = screen.getByText("Finished work").closest("a");
-		expect(row?.querySelector(".session-item-meta")?.textContent).toBe(
-			formatTimeAgo(Date.now() - 120_000).replace(/ ago$/, ""),
+		expect(row?.querySelector(".session-item-status")?.textContent).toBe(
+			"Settled",
 		);
 		await fireEvent.click(toggle);
 		expect(localStorage.getItem("settled-shelf-open")).toBe("false");

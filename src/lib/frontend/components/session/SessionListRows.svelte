@@ -13,7 +13,7 @@
 	import { touch } from "../../utils/attention.js";
 	import { setSessionStatusFilter, type SessionStatusFilter } from "../../stores/session-scope.js";
 	import { setDraftsTrayOpen, setSessionGroupOpen, setSettledShelfOpen, setSnoozedShelfOpen, uiState } from "../../stores/ui.svelte.js";
-	import { formatSnoozeTime, formatTimeAgo } from "../../utils/format.js";
+	import { formatSnoozeTime } from "../../utils/format.js";
 	import { toggleSessionRead } from "../../utils/session-read.js";
 	import { openSnoozePicker } from "../../stores/snooze-picker.svelte.js";
 	import { sessionCommandActions } from "./session-commands.js";
@@ -126,19 +126,20 @@
 		{@const settled = s.pinnedAt == null && s.settledAt != null}
 		{@const snoozed = !settled && s.pinnedAt == null && isSessionSnoozed(s, sessionState.now)}
 		{@const primary = projectState.projects.find((project) => project.slug === s.projectSlug)?.folders[0]}
+		{@const workingDirectory = primary && effectiveWorkingDirectory(primary, s.workspace)}
 		<SessionItem
 			session={s}
 			pinned={s.pinnedAt != null}
 			{inPinnedGroup}
 			{settled}
 			{snoozed}
-			settledAt={settled ? formatTimeAgo(s.settledAt) : undefined}
 			snoozedUntilText={snoozed ? formatSnoozeTime(s.snoozedUntil ?? null, sessionState.now, "short") : undefined}
 			now={sessionState.now}
 			href={getSessionHref(s.id)}
 			projectLabel={underProject ? undefined : getProjectLabel(s)}
 			projectAccent={getProjectAccent(s)}
-			branch={primary && effectiveWorkingDirectory(primary, s.workspace) !== primary ? s.git?.branch : undefined}
+			branch={s.git?.branch || undefined}
+			worktreePath={workingDirectory !== primary ? workingDirectory : undefined}
 			active={s.id === sessionState.currentId}
 			renaming={s.id === renamingSessionId}
 			{selectMode}
@@ -200,15 +201,15 @@
 
 	{#snippet projectRows(node: ProjectTreeNode)}
 		<!-- In Manual sort the 24px handle replaces the header's 11px padding, so rows move by the difference. -->
-		<div id="project-tree-rows-{node.slug}" class="{sortable ? 'pl-[30px]' : 'pl-[17px]'} pb-1" data-testid="project-tree-rows">
+		<div id="project-tree-rows-{node.slug}" class="{sortable ? 'pl-[56px]' : 'pl-[43px]'} pb-1" data-testid="project-tree-rows">
 			{#each node.shown as s (s.id)}{@render sessionRow(s, true)}{/each}
 			{#if node.empty && !node.collapsed}
-				<div class="py-1 pl-[36px] text-xs text-text-dimmer font-sans" data-testid="project-tree-empty">No sessions</div>
+				<div class="py-1 pl-[10px] text-xs text-text-dimmer font-sans" data-testid="project-tree-empty">No sessions</div>
 			{/if}
 			{#if node.more}
 				<TextButton
 					tone="dimmer"
-					class="min-h-[44px] md:min-h-0 py-1 pl-[36px] text-xs font-sans"
+					class="min-h-[44px] md:min-h-0 py-1 pl-[10px] text-xs font-sans"
 					data-testid="project-tree-more"
 					onclick={() => toggleProjectShowingAll(node.slug)}
 				>{node.more === "more" ? "Show more" : "Show less"}</TextButton>

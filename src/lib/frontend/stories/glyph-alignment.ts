@@ -1,17 +1,14 @@
 import { expect } from "storybook/test";
 
-/** Measure the first line's baseline, rather than centring on its line box. */
+/** Centre each group header's glyph on its label's x-height. */
 export async function expectSessionGlyphAlignment(root: HTMLElement) {
 	await document.fonts.ready;
-	const rows = [...root.querySelectorAll<HTMLElement>(".session-item")];
 	const groups = [
 		...root.querySelectorAll<HTMLElement>(".session-group-label"),
 	];
-	const pairs = [...rows, ...groups].flatMap((owner) => {
+	const pairs = groups.flatMap((owner) => {
 		const glyph = owner.querySelector<HTMLElement>(".session-status-glyph");
-		const title = owner.querySelector<HTMLElement>(
-			".session-title-inner, [data-group-label]",
-		);
+		const title = owner.querySelector<HTMLElement>("[data-group-label]");
 		return glyph && title ? [{ glyph, title }] : [];
 	});
 	await expect(pairs.length).toBeGreaterThan(0);
@@ -56,30 +53,6 @@ export async function expectSessionGlyphAlignment(root: HTMLElement) {
 		await expect(
 			Math.abs(box.top + box.height / 2 - xCentre),
 			title.textContent ?? "Glyph alignment",
-		).toBeLessThanOrEqual(1);
-	}
-
-	const firstRow = rows.find((row) =>
-		row.querySelector(".session-status-glyph"),
-	);
-	const rowGlyph = firstRow?.querySelector(".session-status-glyph");
-	const rowTitle = firstRow?.querySelector(".session-title-inner");
-	if (!rowGlyph || !rowTitle) return;
-	for (const group of groups) {
-		const glyph = group.querySelector(".session-status-glyph");
-		const label = group.querySelector("[data-group-label]");
-		if (!glyph || !label) continue;
-		await expect(
-			Math.abs(
-				glyph.getBoundingClientRect().left -
-					rowGlyph.getBoundingClientRect().left,
-			),
-		).toBeLessThanOrEqual(1);
-		await expect(
-			Math.abs(
-				label.getBoundingClientRect().left -
-					rowTitle.getBoundingClientRect().left,
-			),
 		).toBeLessThanOrEqual(1);
 	}
 }

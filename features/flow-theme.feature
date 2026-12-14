@@ -5,7 +5,7 @@ Scenario Outline: Session states share the Flow mark and Running headers stay st
   And the viewport is a <viewport>
   And the conduit app is served with the long-transcript mockup
   And the sidebar has the Flow status fixture
-  Then the Flow session glyphs distinguish running, unread and idle
+  Then the Flow session glyphs distinguish running and unread, and idle rows show none
   And the Running group Flow glyph stays still
   And the session-list region visually matches <baseline> at <threshold> percent
   When the Flow motion preference is reduced

@@ -287,9 +287,9 @@ export const Final: Story = {
 		if (!title) throw new TypeError("Pinned title is missing");
 		const phone = matchMedia("(max-width: 767px)").matches;
 		if (!sessionViewState.compact) {
-			// The loaded font fits at 260px; exercise ellipsis at a narrower width.
+			// The loaded font fits at 180px; exercise ellipsis at a narrower width.
 			const width = uiState.sidebarWidth;
-			uiState.sidebarWidth = 240;
+			uiState.sidebarWidth = 150;
 			await waitFor(() =>
 				expect(title.scrollWidth).toBeGreaterThan(title.clientWidth),
 			);
@@ -317,7 +317,7 @@ export const Final: Story = {
 		if (!running || !next) throw new TypeError("Running rows are missing");
 		await expect(
 			next.getBoundingClientRect().top - running.getBoundingClientRect().top,
-		).toBeCloseTo(phone ? 58.25 : 49.75, 1);
+		).toBeCloseTo(phone ? 59.25 : 50.75, 1);
 		const chips = canvas.getByTestId("session-filter-chips");
 		if (chips.scrollWidth > chips.clientWidth) {
 			await waitFor(() =>

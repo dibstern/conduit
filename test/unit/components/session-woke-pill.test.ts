@@ -27,9 +27,7 @@ describe("SessionItem wake marker", () => {
 		});
 		const row = screen.getByText("Picked session").closest("a");
 		expect(row?.classList.contains("bg-selection")).toBe(true);
-		expect(
-			row?.querySelector(".session-item-context.text-text-dimmer"),
-		).not.toBeNull();
+		expect(row?.querySelector(".session-item-meta")).not.toBeNull();
 		expect(
 			row?.querySelector('[data-testid="session-woke-pill"]'),
 		).not.toBeNull();
@@ -41,7 +39,7 @@ describe("SessionItem wake marker", () => {
 		["question", "Woke · question", "text-status-ask"],
 		["error", "Woke · failed", "text-error"],
 		["turn", "Woke · done", "text-success"],
-	] as const)("shows %s in the existing meta line", (reason, label, colour) => {
+	] as const)("shows %s in the row's top-right corner", (reason, label, colour) => {
 		const session: SessionInfo = {
 			projectSlug: "test-project",
 			accountId: null,
@@ -56,9 +54,7 @@ describe("SessionItem wake marker", () => {
 		const pill = screen.getByTestId("session-woke-pill");
 		expect(pill.textContent).toBe(label);
 		expect(pill.className).toContain(colour);
-		expect(
-			pill.parentElement?.querySelector(".session-item-meta"),
-		).not.toBeNull();
+		expect(pill.closest(".session-item-meta")).toBeNull();
 		expect(screen.getByText("Work").closest("a")?.className).not.toContain(
 			"opacity-[0.62]",
 		);

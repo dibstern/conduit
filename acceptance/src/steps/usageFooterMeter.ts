@@ -1372,7 +1372,7 @@ export const usageFooterMeterHandlers: StepHandler[] = [
 						const scroller = document.querySelector("#session-list-scroller");
 						const lastRow = scroller?.querySelectorAll(".session-item");
 						const text = lastRow?.[lastRow.length - 1]?.querySelectorAll(
-							".session-item-title, .session-item-context, .session-item-meta",
+							".session-item-title, .session-item-project, .session-item-meta",
 						);
 						if (!button || !scroller || !text?.length)
 							throw new Error("Missing phone list geometry");

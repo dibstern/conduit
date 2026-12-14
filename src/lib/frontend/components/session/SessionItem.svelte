@@ -1,16 +1,17 @@
-<!-- Single session entry in the sidebar list. Shows title, context, status/time, -->
-<!-- the three-dot menu, and supports inline rename. -->
+<!-- Single session entry in the sidebar list. Three lines: project with the state
+     word at its right end, title, then the last update with the git icon at the
+     bottom right. Under a project heading the project line drops and the state
+     ends the title line. Supports inline rename and the three-dot menu. -->
 
 <script module lang="ts">
 	import type { SessionAttention } from "../../types.js";
 
 	type Density = "comfortable" | "dense";
 
-	// One word per actionable tier; idle keeps only a quiet glyph and says
-	// nothing, so a quiet list stays quiet. The word on screen is what the row
-	// wants from you; the spoken form
-	// is a state, because a screen reader reads a link's label as a description
-	// of the row rather than as a button.
+	// One word per tier; idle says nothing, so a quiet list stays quiet. The
+	// word on screen is what the row wants from you; the spoken form is a
+	// state, because a screen reader reads a link's label as a description of
+	// the row rather than as a button.
 	export const ATTENTION_DISPLAY: Record<
 		SessionAttention,
 		{
@@ -35,11 +36,7 @@
 			colour: "text-error",
 		},
 		working: {
-			// The glyph already says working,
-			// and the right column shows elapsed time instead, which is the only
-			// thing that changes while a turn runs. `word` is therefore the
-			// pill's text and its presence is what decides pill-vs-time.
-			word: "",
+			word: "Working",
 			spoken: "Working",
 			colour: "text-session-working",
 		},
@@ -50,7 +47,7 @@
 			colour: "text-session-monitoring",
 		},
 		"done-unread": {
-			word: "",
+			word: "Unread",
 			spoken: "Done, unread",
 			colour: "text-session-done",
 		},
@@ -66,14 +63,14 @@
 <script lang="ts">
 	import type { SessionInfo } from "../../types.js";
 	import { sessionAttention } from "../../stores/session.svelte.js";
-	import { formatTimeAgo } from "../../utils/format.js";
+	import { formatClockTime } from "../../utils/format.js";
 	import Icon from "../ui/Icon.svelte";
 	import SessionRow from "../ui/SessionRow.svelte";
 	import SessionStatusGlyph from "../ui/SessionStatusGlyph.svelte";
-	import Badge from "../ui/Badge.svelte";
 	import Button from "../ui/Button.svelte";
 	import SessionRenameInput from "./SessionRenameInput.svelte";
 	import ProjectMark from "../ui/ProjectMark.svelte";
+	import Tooltip from "../ui/Tooltip.svelte";
 	import { isSessionWoken } from "../../stores/session.svelte.js";
 	import { getWokenSessionText } from "../../utils/session-lifecycle.js";
 	import { getSessionActionState, getSwipeStage, LONG_PRESS_DELAY_MS, MOVEMENT_SLOP_PX } from "../../utils/swipe.js";
@@ -94,7 +91,7 @@
 		settled = false,
 		snoozed = false,
 		branch,
-		settledAt,
+		worktreePath,
 		snoozedUntilText,
 		now = Date.now(),
 		pinned = false,
@@ -128,7 +125,8 @@
 		settled?: boolean;
 		snoozed?: boolean;
 		branch?: string | undefined;
-		settledAt?: string | undefined;
+		/** Set when the session works in a worktree rather than the project's main folder. */
+		worktreePath?: string | undefined;
 		snoozedUntilText?: string | undefined;
 		now?: number;
 		pinned?: boolean;
@@ -202,8 +200,29 @@
 	const swipeAllowed = $derived(canSwipe(swipeDirection));
 	const canMarkRead = $derived(!settled && !actions.settled && !snoozed && !actions.snoozed && onmarkread != null);
 	const shelfRow = $derived(settled || snoozed);
-	const timeText = $derived((snoozedUntilText ?? settledAt ?? formatTimeAgo(session.updatedAt, new Date(now)))
-		.replace(/ ago$/, "").replace("Yesterday", "1d").replace("just now", "now"));
+	// Absolute, so a glance says when, not how long ago: "Today 2:02 PM",
+	// "Yesterday 6:40 PM", "Mon, Dec 8, 11:15 AM".
+	const updatedText = $derived.by(() => {
+		if (session.updatedAt == null) return "";
+		const date = new Date(session.updatedAt);
+		const today = new Date(now);
+		const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+			- new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
+		const time = formatClockTime(date.getTime());
+		if (days === 0) return `Today ${time}`;
+		if (days === 1) return `Yesterday ${time}`;
+		const day = date.toLocaleDateString(undefined, {
+			weekday: "short", day: "numeric", month: "short",
+			...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const }),
+		});
+		return `${day}, ${time}`;
+	});
+	// A snooze with no wake time reads "No timer", which takes no "Until".
+	const metaText = $derived(
+		!snoozed || !snoozedUntilText ? updatedText
+		: session.snoozedUntil == null ? snoozedUntilText
+		: `Until ${snoozedUntilText}`,
+	);
 	const woken = $derived(isSessionWoken(session, now) && !snoozed);
 	const wokeReason = $derived(session.wokenAt != null ? (session.wokeBecause ?? "time") : "time");
 	const wokeText = $derived(getWokenSessionText(session));
@@ -213,9 +232,9 @@
 		wokeReason === "error" ? "bg-error/10 text-error" :
 		wokeReason === "turn" ? "bg-success/10 text-success" : "bg-accent-bg text-accent",
 	);
-	const contextText = $derived(
-		[projectLabel, branch].filter((part) => part).join(" \u00B7 "),
-	);
+	const gitLabel = $derived(branch && worktreePath ? `Worktree: ${worktreePath} (${branch})` : branch);
+	// Controlled so a tap opens it on a phone, where a tooltip has no hover.
+	let gitOpen = $state(false);
 
 	// The server derives the tier in one place and the row only reads it. It is
 	// deliberately not re-derived from `processing`, the local phase or the
@@ -223,6 +242,14 @@
 	// row is filed under, and two answers on one screen is worse than either.
 	const attention = $derived(sessionAttention(session));
 	const status = $derived(ATTENTION_DISPLAY[attention]);
+	// Settled and snoozed rows sit on their shelves whatever their tier, and an
+	// idle pinned row says Pinned; anything else the tier has to say wins.
+	const stateWord = $derived.by(() => {
+		if (settled) return { word: session.settledAutomatically ? "Auto-settled" : "Settled", colour: "text-success" };
+		if (snoozed) return { word: "Snoozed", colour: "text-status-snoozed" };
+		if (attention === "idle" && pinned) return { word: "Pinned", colour: "text-status-pinned" };
+		return status.word ? status : undefined;
+	});
 	// A bold title means the row has something for you: a prompt, an error or
 	// an unread turn. A running row stays quiet, since its animated glyph and
 	// the Running section already say so; bold there read as unread.
@@ -247,8 +274,9 @@
 			settled ? "Settled" : snoozed ? "Snoozed" : status.spoken,
 			pinned ? "Pinned" : "",
 			displayTitle,
-			contextText,
-			timeText,
+			projectLabel,
+			gitLabel,
+			metaText,
 			woken ? wokeText : "",
 		]
 			.filter((part) => part)
@@ -461,9 +489,78 @@
 	}
 </script>
 
+<!-- The state word and the desktop commands share the top-right corner: the
+     commands replace the word on hover and keyboard focus. -->
+{#snippet corner()}
+	<span class="flex h-[17px] shrink-0 items-center gap-[5px] whitespace-nowrap">
+		<!-- Hidden from the accessible name because aria-label above already
+		     leads with it; announcing it twice per row is noise. -->
+		{#if stateWord}
+			<span data-testid="session-state" class="session-item-status flex items-center gap-[4px] text-[11.5px] font-medium {stateWord.colour} {isRenaming ? '' : 'md:group-hover:hidden md:group-focus-within:hidden'} {menuOpen && !isRenaming ? 'md:hidden' : ''}" aria-hidden="true" title={settled && session.settledAutomatically ? "Settled automatically" : undefined}>
+				<SessionStatusGlyph {attention} {settled} {snoozed} pinned={pinned && attention === "idle"} size={12} />{stateWord.word}
+			</span>
+		{/if}
+		{#if woken}
+			<span
+				data-testid="session-woke-pill"
+				class="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 font-sans text-xs font-medium {wokeColour}"
+			>{wokeText}</span>
+		{/if}
+
+		{#if !selectMode && oncontextmenuProp && !isRenaming}
+			<span class="-my-[2px] hidden md:group-hover:inline-flex md:group-focus-within:inline-flex {menuOpen ? 'md:inline-flex' : ''} items-center" data-testid="session-row-actions">
+				<!-- Below 210px only the ellipsis stays, and its menu carries every one of these commands. -->
+				<span class="contents @max-[210px]:hidden">
+					<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
+						data-testid={settled || actions.settled ? "session-act-unsettle" : "session-act-settle"}
+						ariaLabel="{settled || actions.settled ? 'Un-settle' : 'Settle'} {displayTitle}"
+						title={actions.settleDisabledReason ?? (settled || actions.settled ? "Un-settle (s)" : "Settle (s)")}
+						disabled={actions.settleDisabledReason != null}
+						onclick={(event) => { event.preventDefault(); event.stopPropagation(); onsettle?.(session.id, !(settled || actions.settled)); }}
+					><Icon name={settled || actions.settled ? "undo" : "check"} size={13} /></Button>
+					{#if actions.snoozeVisible}
+						{#if snoozed || actions.snoozed}
+							<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
+								data-testid="session-act-unsnooze" ariaLabel="Unsnooze {displayTitle}" title="Unsnooze (z)"
+								onclick={(event) => { event.preventDefault(); event.stopPropagation(); onunsnooze?.(session.id); }}
+							><Icon name="undo" size={13} /></Button>
+						{:else}
+							<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
+								data-testid="session-act-snooze" ariaLabel="Snooze {displayTitle}"
+								title={actions.snoozeDisabledReason ?? "Snooze (z)"} disabled={actions.snoozeDisabledReason != null}
+								onclick={(event) => { event.preventDefault(); event.stopPropagation(); onsnooze?.(session.id); }}
+							><Icon name="moon" size={13} /></Button>
+						{/if}
+					{/if}
+					<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
+						data-testid={actions.pinned ? "session-act-unpin" : "session-act-pin"}
+						ariaLabel="{actions.pinned ? 'Unpin' : 'Pin'} {displayTitle}" title={actions.pinned ? "Unpin (p)" : "Pin (p)"}
+						onclick={(event) => { event.preventDefault(); event.stopPropagation(); onpin?.(session.id, !actions.pinned); }}
+					><Icon name={actions.pinned ? "pin-off" : "pin"} size={13} /></Button>
+				</span>
+				<Button
+					bind:element={moreBtnEl}
+					variant="ghost"
+					size="row-action"
+					tone="secondary"
+					hoverFill="sidebar"
+					class="session-more-btn shrink-0"
+					title="More options"
+					ariaLabel="More options for {displayTitle}"
+					aria-haspopup="menu"
+					aria-expanded={menuOpen}
+					onclick={handleMoreClick}
+				>
+					<Icon name="ellipsis" size={13} />
+				</Button>
+			</span>
+		{/if}
+	</span>
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="@container relative overflow-hidden rounded-panel session-swipe-wrapper">
+<div class="@container relative overflow-clip rounded-panel session-swipe-wrapper">
 	{#if (dragging && swipeStage !== "none" && swipeAllowed) || heldDirection}
 		{@const direction = heldDirection ?? swipeDirection}
 		{@const verb = swipeVerb(direction)}
@@ -525,7 +622,6 @@
 	href={href || undefined}
 	{active}
 	selected={picked}
-	{selectMode}
 	{density}
 	{dragging}
 	{offset}
@@ -548,7 +644,6 @@
 	}}
 	ontouchcancel={() => { consumeTouchEnd = false; }}
 >
-	<!-- Selection circle (select mode) -->
 	{#if selectMode}
 		<!--
 			No `tone`/`hoverFill` member fits: the colour is a four-way expression on
@@ -569,100 +664,72 @@
 			role="checkbox"
 			aria-checked={selected}
 			ariaLabel="Select {displayTitle}"
-			class="col-start-1 row-start-1 {contextText ? 'row-span-2' : ''} self-stretch shrink-0 w-[44px] min-h-[44px] md:min-h-0 rounded duration-100 {selectionControlClass}"
+			class="self-stretch shrink-0 w-[44px] min-h-[44px] md:min-h-0 rounded duration-100 {selectionControlClass}"
 			onclick={handleSelectionToggle}
 		>
 			<Icon name={selected ? "circle-check" : "circle"} size={18} />
 		</Button>
-	{:else}
-		<span class="col-start-1 row-start-1 self-center translate-y-[0.75px]">
-			<SessionStatusGlyph {attention} {settled} {snoozed} />
-		</span>
 	{/if}
 
-	<!-- Title line -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<span
-		class="session-item-title col-start-2 row-start-1 flex items-center gap-1.5 overflow-hidden leading-[1.5] font-sans {titleClass}"
-		ondblclick={handleDblClick}
-	>
-		{#if isRenaming}
-			<SessionRenameInput
-				{session}
-				variant="row"
-				class="min-h-[44px] md:min-h-0"
-				onend={() => onrenameend?.()}
-			/>
-		{:else}
-			<!-- Keyed so a second rename mid-gleam restarts it on a fresh element.
-			     The outer span clips; the inner one is what the hover marquee
-			     moves, so the clip stays put and reveals the title's end. The
-			     marquee waits for the gleam: both are `animation`, so hovering
-			     would cut the gleam short and replay it on leave. -->
-			{#key displayTitle}
-				{@const marquee = !gleaming && marqueeShift > 0}
-				<span
-					bind:this={titleEl}
-					class="session-title-inner inline-block overflow-hidden text-ellipsis whitespace-nowrap min-w-0 {gleaming ? 'session-title-gleam motion-reduce:animate-none' : ''} {marquee ? 'group-hover:text-clip' : ''}"
-					onanimationend={() => { gleamingTitle = undefined; }}
-					><span
-						class={marquee ? "group-hover:inline-block group-hover:session-title-marquee" : undefined}
-						style:--marquee-shift={marquee ? `${-marqueeShift}px` : undefined}
-						style:--marquee-dur={marquee ? `${Math.max(2, marqueeShift / 38)}s` : undefined}
-						>{displayTitle}</span
-					></span
-				>
-			{/key}
-		{/if}
-		{#if session.archivedAt != null}
-			<span data-testid="session-archived-badge" class="shrink-0 text-[10px] font-medium text-text-dimmer">Archived</span>
-		{/if}
-		{#if pinned && !inPinnedGroup}
-			<span class="shrink-0 text-status-pinned" title="Pinned session">
-				<Icon name="pin" size={11} />
+	<span class="session-item-body flex min-w-0 flex-1 flex-col gap-px">
+		{#if projectLabel}
+			<span class="session-item-project flex items-center gap-[5px] text-[12.5px] md:text-[11.5px] leading-[1.5] text-text-dimmer whitespace-nowrap font-sans">
+				<ProjectMark accent={projectAccent} />
+				<span class="session-item-project-name min-w-0 truncate">{projectLabel}</span>
+				<span class="ml-auto"></span>
+				{@render corner()}
 			</span>
 		{/if}
 
-	</span>
-
-	{#if contextText}
-		<span
-			class="session-item-context col-start-2 col-span-2 row-start-2 flex items-center gap-[5px] text-[12.5px] md:text-[11.5px] leading-[1.5] text-text-dimmer overflow-hidden whitespace-nowrap font-sans"
-		>
-			{#if projectLabel}<ProjectMark accent={projectAccent} />{/if}
-			<span class="shrink-0">{projectLabel}</span>
-			{#if branch}<code class="min-w-0 truncate font-mono text-[11px]">{branch}</code>{/if}
+		<span class="flex min-w-0 items-center gap-[8px]">
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<span
+				class="session-item-title flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden leading-[1.5] font-sans {titleClass}"
+				ondblclick={handleDblClick}
+			>
+				{#if isRenaming}
+					<SessionRenameInput
+						{session}
+						variant="row"
+						class="min-h-[44px] md:min-h-0"
+						onend={() => onrenameend?.()}
+					/>
+				{:else}
+					<!-- Keyed so a second rename mid-gleam restarts it on a fresh element.
+					     The outer span clips; the inner one is what the hover marquee
+					     moves, so the clip stays put and reveals the title's end. The
+					     marquee waits for the gleam: both are `animation`, so hovering
+					     would cut the gleam short and replay it on leave. -->
+					{#key displayTitle}
+						{@const marquee = !gleaming && marqueeShift > 0}
+						<span
+							bind:this={titleEl}
+							class="session-title-inner inline-block overflow-hidden text-ellipsis whitespace-nowrap min-w-0 {gleaming ? 'session-title-gleam motion-reduce:animate-none' : ''} {marquee ? 'group-hover:text-clip' : ''}"
+							onanimationend={() => { gleamingTitle = undefined; }}
+							><span
+								class={marquee ? "group-hover:inline-block group-hover:session-title-marquee" : undefined}
+								style:--marquee-shift={marquee ? `${-marqueeShift}px` : undefined}
+								style:--marquee-dur={marquee ? `${Math.max(2, marqueeShift / 38)}s` : undefined}
+								>{displayTitle}</span
+							></span
+						>
+					{/key}
+				{/if}
+				{#if session.archivedAt != null}
+					<span data-testid="session-archived-badge" class="shrink-0 text-[10px] font-medium text-text-dimmer">Archived</span>
+				{/if}
+				{#if pinned && !inPinnedGroup && stateWord?.word !== "Pinned"}
+					<span class="shrink-0 text-status-pinned" title="Pinned session">
+						<Icon name="pin" size={11} />
+					</span>
+				{/if}
+			</span>
+			{#if !projectLabel && (!isRenaming || !shelfRow)}{@render corner()}{/if}
 		</span>
-	{/if}
 
-	<!-- Kept while renaming: the status tells you the session is still working
-	     while you type. Shelf rows only show a time here, so they give the
-	     space to the field, as they do with the project label. -->
-	{#if !shelfRow || !isRenaming}
-
-		<div
-			class="col-start-3 row-start-1 flex items-center gap-[5px] shrink-0 text-[11px] text-text-dimmer tabular-nums whitespace-nowrap font-mono"
-		>
-			<!-- Status word. Hidden from the accessible name because aria-label above
-			     already leads with it; announcing it twice per row is noise. -->
-			{#if status.word && !shelfRow}
-				<span class="{isRenaming ? '' : 'md:group-hover:hidden md:group-focus-within:hidden'} {menuOpen && !isRenaming ? 'md:hidden' : ''}" aria-hidden="true">
-					{#if attention === "needs-approval" || attention === "needs-reply"}
-						<Badge variant="ask" size="status" shape="pill" class="session-item-status font-sans">{status.word}</Badge>
-					{:else}
-						<span class="session-item-status font-sans {status.colour}">{status.word}</span>
-					{/if}
-				</span>
-			{:else}
-				<span class="session-item-meta {isRenaming ? '' : 'md:group-hover:hidden md:group-focus-within:hidden'} {menuOpen && !isRenaming ? 'md:hidden' : ''}" title={settled && session.settledAutomatically ? "Settled automatically" : undefined}>{settled && session.settledAutomatically ? `Auto · ${timeText}` : timeText}</span>
-			{/if}
-			{#if woken}
-				<span
-					data-testid="session-woke-pill"
-					class="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 font-sans text-xs font-medium {wokeColour}"
-				>{wokeText}</span>
-			{/if}
-
+		<span class="flex items-center gap-[6px] text-[12.5px] md:text-[11.5px] leading-[1.5] text-text-dimmer whitespace-nowrap font-sans">
+			<span class="session-item-meta min-w-0 truncate tabular-nums">{metaText}</span>
+			<span class="ml-auto"></span>
 			<!-- Live dev servers: static, counted only when there are several, never a port. -->
 			{#if session.servers?.length && !selectMode}
 				{@const count = session.servers.length}
@@ -674,57 +741,21 @@
 				</Button>
 			{/if}
 
-			<!-- Desktop commands replace the time on hover and keyboard focus. -->
-			{#if !selectMode && oncontextmenuProp && !isRenaming}
-				<span class="hidden md:group-hover:inline-flex md:group-focus-within:inline-flex {menuOpen ? 'md:inline-flex' : ''} items-center" data-testid="session-row-actions">
-					<!-- Below 210px only the ellipsis stays, and its menu carries every one of these commands. -->
-					<span class="contents @max-[210px]:hidden">
-						<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
-							data-testid={settled || actions.settled ? "session-act-unsettle" : "session-act-settle"}
-							ariaLabel="{settled || actions.settled ? 'Un-settle' : 'Settle'} {displayTitle}"
-							title={actions.settleDisabledReason ?? (settled || actions.settled ? "Un-settle (s)" : "Settle (s)")}
-							disabled={actions.settleDisabledReason != null}
-							onclick={(event) => { event.preventDefault(); event.stopPropagation(); onsettle?.(session.id, !(settled || actions.settled)); }}
-						><Icon name={settled || actions.settled ? "undo" : "check"} size={13} /></Button>
-						{#if actions.snoozeVisible}
-							{#if snoozed || actions.snoozed}
-								<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
-									data-testid="session-act-unsnooze" ariaLabel="Unsnooze {displayTitle}" title="Unsnooze (z)"
-									onclick={(event) => { event.preventDefault(); event.stopPropagation(); onunsnooze?.(session.id); }}
-								><Icon name="undo" size={13} /></Button>
-							{:else}
-								<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
-									data-testid="session-act-snooze" ariaLabel="Snooze {displayTitle}"
-									title={actions.snoozeDisabledReason ?? "Snooze (z)"} disabled={actions.snoozeDisabledReason != null}
-									onclick={(event) => { event.preventDefault(); event.stopPropagation(); onsnooze?.(session.id); }}
-								><Icon name="moon" size={13} /></Button>
-							{/if}
-						{/if}
-						<Button variant="ghost" size="row-action" tone="secondary" hoverFill="sidebar"
-							data-testid={actions.pinned ? "session-act-unpin" : "session-act-pin"}
-							ariaLabel="{actions.pinned ? 'Unpin' : 'Pin'} {displayTitle}" title={actions.pinned ? "Unpin (p)" : "Pin (p)"}
-							onclick={(event) => { event.preventDefault(); event.stopPropagation(); onpin?.(session.id, !actions.pinned); }}
-						><Icon name={actions.pinned ? "pin-off" : "pin"} size={13} /></Button>
-					</span>
-					<Button
-						bind:element={moreBtnEl}
-						variant="ghost"
-						size="row-action"
-						tone="secondary"
-						hoverFill="sidebar"
-						class="session-more-btn shrink-0"
-						title="More options"
-						ariaLabel="More options for {displayTitle}"
-						aria-haspopup="menu"
-						aria-expanded={menuOpen}
-						onclick={handleMoreClick}
-					>
-						<Icon name="ellipsis" size={13} />
-					</Button>
-				</span>
+			{#if gitLabel}
+				<Tooltip bind:open={gitOpen} side="top" align="end">
+					{#snippet trigger({ props })}
+						<Button {...props} variant="ghost" size="content" tone="dimmer" hoverFill="none" iconOnly
+							icon={worktreePath ? "folder-git-2" : "git-branch"} iconSize={12} touchTarget
+							class="shrink-0 rounded"
+							data-testid="session-git" data-kind={worktreePath ? "worktree" : "branch"}
+							ariaLabel={gitLabel}
+							onclick={(event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); gitOpen = true; }} />
+					{/snippet}
+					{gitLabel}
+				</Tooltip>
 			{/if}
-		</div>
-	{/if}
+		</span>
+	</span>
 </SessionRow>
 {#if gleaming}
 	<div class="session-row-sheen motion-reduce:hidden" aria-hidden="true"></div>
