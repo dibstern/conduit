@@ -2568,6 +2568,46 @@ interface Due {
 	readonly fire: (reading?: SilenceReading) => void;
 }
 
+/**
+ * D64: an on-time silence check. While a tool is open the model has no due and each tool has its
+ * own, 30 minutes from its quiet start or the floor; each due in (checkedAt, now] is noticed. The
+ * next check is the nearest due ahead, at most modelMs away, or the dormant cadence when none is.
+ */
+function checkSilence(
+	world: World,
+	step: Step,
+	run: Run,
+	silence: NonNullable<Run["exec"]["silence"]>,
+	policy: NonNullable<Step["policy"]["silence"]>,
+	reading: SilenceReading | undefined,
+): void {
+	const open = reading?.tools ?? [];
+	const owed: [number, Silence][] =
+		open.length > 0
+			? open.map((tool) => [
+					Math.max(silence.floor, tool.quietSince) + policy.toolMs,
+					{ runId: run.runId, subject: "tool", tool },
+				])
+			: [
+					[
+						Math.max(silence.floor, reading?.lastActivityAt ?? silence.floor) +
+							policy.modelMs,
+						{ runId: run.runId, subject: "model" },
+					],
+				];
+	let next: number | undefined;
+	for (const [due, notice] of owed) {
+		if (silence.checkedAt < due && due <= step.now) step.silences.push(notice);
+		if (due > step.now) next = Math.min(next ?? due, due);
+	}
+	silence.checkedAt = step.now;
+	silence.at =
+		next === undefined
+			? step.now + policy.dormantMs
+			: Math.min(next, step.now + policy.modelMs);
+	silence.opened = world.step;
+}
+
 /** 3.7: every open deadline, each with its firing. */
 function deadlines(world: World, step: Step): Due[] {
 	const due: Due[] = [];
@@ -2623,19 +2663,7 @@ function deadlines(world: World, step: Step): Due[] {
 						armSilence(world, step, run);
 						return;
 					}
-					const since = Math.max(
-						silence.floor,
-						reading?.lastActivityAt ?? silence.floor,
-					);
-					const due = since + policy.modelMs;
-					if (silence.checkedAt < due && due <= step.now)
-						step.silences.push({ runId: run.runId, subject: "model" });
-					silence.checkedAt = step.now;
-					silence.at =
-						due > step.now
-							? Math.min(due, step.now + policy.modelMs)
-							: step.now + policy.dormantMs;
-					silence.opened = world.step;
+					checkSilence(world, step, run, silence, policy, reading);
 				},
 			});
 	}

@@ -30,8 +30,10 @@ import type {
 	LedgerCommand,
 	LedgerView,
 	ProviderKind,
+	QuietTool,
 	RunEffect,
 	SendToken,
+	Silence,
 	TaskKey,
 } from "../../provider/run-ledger/run-ledger-model.js";
 import { sendToken } from "../../provider/runner/runner-protocol.js";
@@ -55,6 +57,7 @@ import {
 	loadLedger,
 } from "./run-ledger-store.js";
 import { endToolCalls } from "./tool-call-end.js";
+import { quietTools } from "./tool-row-run.js";
 
 /**
  * settleMs is 3.7's settle window. probeMs and nativeCommandMs: the contract names no value
@@ -73,7 +76,12 @@ export const RUN_LEDGER_POLICY: DecideContext["policy"] = {
 					process.env["CONDUIT_TEST_RUN_LEDGER_NATIVE_COMMAND_MS"] ?? 60_000,
 				)
 			: 60_000,
-	silence: { modelMs: 120_000, dormantMs: 1_800_000, lateMs: 60_000 },
+	silence: {
+		modelMs: 120_000,
+		toolMs: 1_800_000,
+		dormantMs: 1_800_000,
+		lateMs: 60_000,
+	},
 };
 
 /**
@@ -226,8 +234,9 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
 	);
 
 /**
- * D64: an alarm's silence reading, from the event log that owns when activity happened. The
- * latest time, not the last row: OpenCode's backfill appends older snapshots late.
+ * D64: an alarm's silence reading: the latest activity from the event log that owns when activity
+ * happened (the latest time, not the last row: OpenCode's backfill appends older snapshots late),
+ * and the open tools from the tool rows that own each tool's progress.
  */
 const silenceReading = (event: StoredEvent) =>
 	Effect.gen(function* () {
@@ -236,17 +245,54 @@ const silenceReading = (event: StoredEvent) =>
 			SELECT MAX(created_at) AS at FROM events
 			WHERE session_id = ${event.sessionId} AND sequence < ${event.sequence}
 				AND type IN ${sql.in(ACTIVITY_TYPES)}`;
-		return activity?.at != null
-			? { reading: { lastActivityAt: activity.at } }
-			: {};
+		const tools = yield* quietTools(event.sessionId);
+		return {
+			reading: {
+				...(activity?.at != null ? { lastActivityAt: activity.at } : {}),
+				...(tools.length > 0 ? { tools } : {}),
+			},
+		};
 	});
 
+/** D64 (5dwwx.4): a quiet tool's notice, worded by whether its provider streams tool output. */
+const quietToolText = (
+	tool: QuietTool,
+	now: number,
+	output: "streams" | "silent" | "unknown",
+) => {
+	const ran = Math.floor((now - tool.startedAt) / 60_000);
+	const quiet = Math.floor((now - tool.quietSince) / 60_000);
+	switch (output) {
+		case "streams":
+			return `${tool.name} has run ${ran}m with no output for ${quiet}m`;
+		case "silent":
+			return `${tool.name} has been running ${ran}m. Claude doesn't share output while it runs`;
+		case "unknown":
+			return `${tool.name} has shown no progress for ${quiet}m`;
+	}
+};
+
 /**
- * D64: a silence's timeline notice. A Run whose input was admitted as a continuation gets the
- * continuation's words; the event log answers that on replay too.
+ * D64: a silence's timeline notice. A tool's names the tool. A Run whose input was admitted as a
+ * continuation gets the continuation's words; the event log answers that on replay too.
  */
-const silenceNote = (event: StoredEvent, runId: string, index: number) =>
+const silenceNote = (
+	event: StoredEvent,
+	provider: ProviderKind,
+	silence: Silence,
+	index: number,
+) =>
 	Effect.gen(function* () {
+		const id = `silence-${event.sequence}-${index}`;
+		if (silence.subject === "tool")
+			return {
+				id,
+				text: quietToolText(
+					silence.tool,
+					event.createdAt,
+					getProviderDriver(provider)?.toolOutput ?? "unknown",
+				),
+			};
 		const sql = yield* SqlClient.SqlClient;
 		const [continuation] = yield* sql<{ hit: number }>`
 			SELECT 1 AS hit FROM events r JOIN events a ON a.session_id = r.session_id
@@ -254,10 +300,10 @@ const silenceNote = (event: StoredEvent, runId: string, index: number) =>
 				AND json_extract(a.data, '$.inputId') = json_extract(r.data, '$.inputId')
 				AND json_extract(a.data, '$.continuation') = 1
 			WHERE r.session_id = ${event.sessionId} AND r.type = 'run.requested'
-				AND json_extract(r.data, '$.runId') = ${runId}
+				AND json_extract(r.data, '$.runId') = ${silence.runId}
 			LIMIT 1`;
 		return {
-			id: `silence-${event.sequence}-${index}`,
+			id,
 			text: continuation
 				? "The continuation got no response. Stop it to try again."
 				: "No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.",
@@ -1032,10 +1078,10 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						})}; it is still running`,
 					});
 				}
-				// D64: a silence is a timeline notice at the alarm that noticed it, in the old timer's words.
+				// D64: a silence is a timeline notice at the alarm that noticed it; the model's in the old timer's words.
 				notes.push(
-					...(yield* Effect.forEach(decision.silences, ({ runId }, index) =>
-						silenceNote(event, runId, index),
+					...(yield* Effect.forEach(decision.silences, (silence, index) =>
+						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
 				for (const { id: messageId, text } of notes) {

@@ -708,7 +708,28 @@ function silenceDue(book: Book, run: Run, waiting: boolean): Due[] {
 	];
 }
 
-/** D64: a silence alarm notices a due that fell since its last check, then re-arms. */
+/** D64: each silence a reading can notice, by its due: the model's only while no tool is open, else each tool's. */
+function silenceDues(
+	runId: string,
+	floor: number,
+	reading: SilenceReading | undefined,
+	policy: NonNullable<DecideContext["policy"]["silence"]>,
+): { readonly at: number; readonly silence: Silence }[] {
+	const tools = reading?.tools ?? [];
+	if (tools.length === 0)
+		return [
+			{
+				at: Math.max(reading?.lastActivityAt ?? floor, floor) + policy.modelMs,
+				silence: { runId, subject: "model" },
+			},
+		];
+	return tools.map((tool) => ({
+		at: Math.max(tool.quietSince, floor) + policy.toolMs,
+		silence: { runId, subject: "tool", tool },
+	}));
+}
+
+/** D64: a silence alarm notices each due that fell since its last check, then re-arms. */
 function fireSilence(
 	book: Book,
 	run: Run,
@@ -728,16 +749,19 @@ function fireSilence(
 		run.exec.silence = silenceFrom(book, fact).silence;
 		return;
 	}
-	const due =
-		Math.max(reading?.lastActivityAt ?? silence.floor, silence.floor) +
-		policy.modelMs;
-	if (due > silence.checkedAt && due <= now)
-		step.silences.push({ runId: run.runId, subject: "model" });
+	const dues = silenceDues(run.runId, silence.floor, reading, policy);
+	for (const due of dues)
+		if (due.at > silence.checkedAt && due.at <= now)
+			step.silences.push(due.silence);
+	// The earliest due still ahead, checked at least every modelMs; none ahead is the dormant cadence.
+	const ahead = Math.min(...dues.map(({ at }) => at).filter((at) => at > now));
 	run.exec.silence = {
 		floor: silence.floor,
 		checkedAt: now,
 		at:
-			due > now ? Math.min(due, now + policy.modelMs) : now + policy.dormantMs,
+			ahead === Number.POSITIVE_INFINITY
+				? now + policy.dormantMs
+				: Math.min(ahead, now + policy.modelMs),
 		opened: book.entry,
 	};
 }

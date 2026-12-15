@@ -2295,6 +2295,12 @@ export const effectMigrationEntries = {
 		UPDATE message_parts SET ended_at = lost.at, ended_by = 'lost', updated_at = lost.at
 		FROM lost WHERE message_parts.id = lost.id;
 	`),
+	// 5dwwx.4: when a tool row last showed progress; its silence counts from it, or from its start.
+	"0108_tool_row_last_progress": runAddColumnMigrationIfMissing(
+		"message_parts",
+		"last_progress_at",
+		"ALTER TABLE message_parts ADD COLUMN last_progress_at INTEGER",
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

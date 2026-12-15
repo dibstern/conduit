@@ -85,6 +85,8 @@ export interface ProviderDriverTraits {
 	readonly readOnlySubagents: boolean;
 	/** Native follow-up turns reuse their original child task card. */
 	readonly reusesSubagentCards: boolean;
+	/** D64 (5dwwx.4): whether a running tool streams its output, which words a quiet tool's notice. */
+	readonly toolOutput: "streams" | "silent" | "unknown";
 }
 
 export type UsageHarness = NonNullable<ProviderDriverTraits["usageHarness"]>;
@@ -129,6 +131,7 @@ export const PROVIDER_DRIVERS = {
 		promptsSurviveRestart: false,
 		readOnlySubagents: false,
 		reusesSubagentCards: false,
+		toolOutput: "silent", // The SDK shares no output while a top-level tool runs.
 	},
 	// The multi-folder-project replay pins external_directory session rules.
 	// Managed launches/recreation are pinned by opencode-launch-worktree.test.ts.
@@ -171,6 +174,7 @@ export const PROVIDER_DRIVERS = {
 		promptsSurviveRestart: false,
 		readOnlySubagents: false,
 		reusesSubagentCards: false,
+		toolOutput: "streams", // A running bash part carries metadata.output (global-stream-1.18.34.jsonl).
 	},
 	cursor: {
 		supportsFileAttachments: false,
@@ -207,6 +211,7 @@ export const PROVIDER_DRIVERS = {
 		keepsPendingSteersOnInterrupt: false,
 		readOnlySubagents: true, // cursor-subagents.test.ts pins rejection of child input.
 		reusesSubagentCards: false,
+		toolOutput: "streams", // tool-shell.jsonl pins shell-output-delta stdout and stderr.
 		// cursor-question.test.ts pins an ask_user wait answered after daemon restart on the retained runner.
 		promptsSurviveRestart: true,
 	},
@@ -245,6 +250,7 @@ export const PROVIDER_DRIVERS = {
 		promptsSurviveRestart: true, // Detached runner ownership survives daemon restarts.
 		readOnlySubagents: true, // Native child threads stream through their parent app-server; input stays on the parent.
 		reusesSubagentCards: true,
+		toolOutput: "streams", // item/commandExecution/outputDelta streams a command's output.
 	},
 } as const satisfies { readonly [driver: string]: ProviderDriverTraits };
 

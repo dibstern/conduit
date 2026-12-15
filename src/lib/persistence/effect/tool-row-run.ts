@@ -5,6 +5,7 @@
  */
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
+import type { QuietTool } from "../../provider/run-ledger/run-ledger-model.js";
 import type { StoredEvent } from "../events.js";
 
 type ParentTask = {
@@ -69,4 +70,24 @@ export const stampToolRow = (
 				folder = ${folder ?? parent.folder},
 				parent_tool_id = ${parent.id}
 			WHERE id = ${event.data.partId}`;
+	});
+
+/**
+ * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
+ * progress or, without any, its start. A backgrounded row runs beside the Run by design, so it is
+ * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in
+ * its own session.
+ */
+export const quietTools = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		return yield* sql<QuietTool>`
+			SELECT p.id AS toolId, COALESCE(p.tool_name, 'Tool') AS name,
+				COALESCE(p.started_at, p.created_at) AS startedAt,
+				COALESCE(p.last_progress_at, p.started_at, p.created_at) AS quietSince
+			FROM message_parts p JOIN messages m ON m.id = p.message_id
+			WHERE m.session_id = ${sessionId} AND p.type = 'tool' AND p.ended_at IS NULL
+				AND NOT COALESCE(json_valid(p.metadata)
+					AND json_extract(p.metadata, '$.backgrounded') = 1, 0)
+			ORDER BY startedAt, p.id`;
 	});

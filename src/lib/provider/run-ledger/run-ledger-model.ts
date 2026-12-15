@@ -348,10 +348,23 @@ export type Control =
 			readonly text: string;
 	  };
 
-/** D64 (3.7): the arm's reading at an alarm, from the event log, the one owner of activity. */
+/**
+ * D64 (3.7): the arm's reading at an alarm, from the event log (the one owner of activity) and the
+ * tool rows (the one owner of a tool's progress).
+ */
 export interface SilenceReading {
 	/** The newest stored activity of the session before the alarm, if any. */
 	readonly lastActivityAt?: number;
+	/** The session's open tools; absent or empty when none is open. */
+	readonly tools?: readonly QuietTool[];
+}
+
+/** D64 (5dwwx.4): an open tool, quiet since its last progress or, without any, its start. */
+export interface QuietTool {
+	readonly toolId: string;
+	readonly name: string;
+	readonly startedAt: number;
+	readonly quietSince: number;
 }
 
 export type Settlement =
@@ -466,17 +479,18 @@ export interface DecideContext {
 		/** D64 (3.7): the silence deadline's budgets; a log decided without it has none. */
 		readonly silence?: {
 			readonly modelMs: number;
+			readonly toolMs: number;
 			readonly dormantMs: number;
 			readonly lateMs: number;
 		};
 	};
 }
 
-/** D64 (3.7): a Run's silence the decision noticed; the arm words and writes it. */
-export interface Silence {
-	readonly runId: string;
-	readonly subject: "model";
-}
+/** D64 (3.7): a Run's silence the decision noticed, the model's or an open tool's; the arm words and writes it. */
+export type Silence = { readonly runId: string } & (
+	| { readonly subject: "model" }
+	| { readonly subject: "tool"; readonly tool: QuietTool }
+);
 
 export type IssuedEffect =
 	/**

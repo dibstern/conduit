@@ -1363,6 +1363,8 @@ export const makeMessageProjector = defineProjector(() => ({
 						result_event_seq = CASE WHEN ${resumed ? 1 : 0} THEN NULL ELSE result_event_seq END,
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input),
 						metadata = ${metadata},
+						-- 5dwwx.4: every tool.running is progress; the tool's silence counts from it.
+						last_progress_at = ${event.createdAt},
 						updated_at = ${event.createdAt},
 						version = ${ctx.version}
 					WHERE id = ${event.data.partId}`;

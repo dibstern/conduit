@@ -14,34 +14,75 @@
  * 7. Old logs: a log decided without `policy.silence` gains a deadline (the rest of this folder
  *    runs without it and asserts Running has none).
  * 8. Drift: the decider and the reference disagree on a notice or on alarmAt.
+ * Open tools (5dwwx.4):
+ * 9. Held: an open tool lets the model's 2 minutes post, or a tool is noticed before 30 minutes
+ *    without progress, counted from its last progress, its start or the floor.
+ * 10. Hidden: one tool's progress keeps a parallel quiet tool from its own notice.
+ * 11. Missed: a tool that resumes and hangs again, or one started during the dormant cadence, is
+ *     never noticed; or the model's 2 minutes do not count from the last tool's close.
+ * 12. Unnamed: a tool notice that does not name the tool and its times.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
 import type {
 	DecideContext,
 	SendToken,
+	SilenceReading,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { policy } from "./harness.js";
 import { Driver, fire, observe, running, step } from "./scenarios.js";
 
-const silence = { modelMs: 120_000, dormantMs: 1_800_000, lateMs: 60_000 };
+const silence = {
+	modelMs: 120_000,
+	toolMs: 1_800_000,
+	dormantMs: 1_800_000,
+	lateMs: 60_000,
+};
 const silencePolicy: DecideContext["policy"] = { ...policy, silence };
 const providers = ["claude", "codex", "cursor", "opencode"] as const;
 
-const alarm = (d: Driver, at: number, lastActivityAt?: number) =>
+const alarm = (
+	d: Driver,
+	at: number,
+	reading: SilenceReading | number | undefined = undefined,
+) =>
 	step(
 		d,
 		{
 			verb: "settle",
 			settlement: {
 				kind: "alarm_fired",
-				...(lastActivityAt === undefined
+				...(reading === undefined
 					? {}
-					: { reading: { lastActivityAt } }),
+					: {
+							reading:
+								typeof reading === "number"
+									? { lastActivityAt: reading }
+									: reading,
+						}),
 			},
 		},
 		at,
 	);
+const tool = (toolId: string, startedAt: number, quietSince = startedAt) => ({
+	toolId,
+	name: "Bash",
+	startedAt,
+	quietSince,
+});
+/** Fires each alarm before `until` with the reading `at` gives, and returns the silences noticed. */
+const fireUntil = (
+	d: Driver,
+	until: number,
+	reading: (at: number) => SilenceReading,
+) => {
+	const noticed: { at: number; silences: ReturnType<typeof silences> }[] = [];
+	for (let at = d.alarmAt; at !== undefined && at < until; at = d.alarmAt) {
+		const found = silences(alarm(d, at, reading(at)));
+		if (found.length > 0) noticed.push({ at, silences: found });
+	}
+	return noticed;
+};
 const silences = (decision: ReturnType<typeof step>) =>
 	decision.tag === "Accepted" ? decision.silences : [];
 const askQuestion = (d: Driver, token: SendToken, interactionId: string) =>
@@ -127,6 +168,99 @@ describe.each(providers)("%s silence deadline (D64)", (provider) => {
 		expect(late.alarmAt).toBe(woke + silence.modelMs);
 	});
 
+	it("an open tool holds the model's 2 minutes; 30 minutes without progress is one notice naming it", () => {
+		const { d, runId } = silent();
+		const start = d.now; // the launch: silence's floor
+		const bash = tool("t1", start + 1_000);
+		const reading = { lastActivityAt: bash.startedAt, tools: [bash] };
+		const due = bash.quietSince + silence.toolMs;
+		expect(fireUntil(d, due, () => reading)).toEqual([]); // 9: no notice at 29 minutes
+		expect(d.alarmAt).toBe(due);
+		expect(silences(alarm(d, due, reading))).toEqual([
+			{ runId, subject: "tool", tool: bash },
+		]);
+		expect(d.alarmAt).toBe(due + silence.dormantMs);
+		expect(silences(alarm(d, due + silence.dormantMs, reading))).toEqual([]);
+	});
+
+	it("progress restarts a tool's 30 minutes, and a tool that hangs again is noticed again", () => {
+		const { d, runId } = silent();
+		const start = d.now; // the launch: silence's floor
+		const first = tool("t1", start);
+		const firstDue = first.startedAt + silence.toolMs;
+		expect(
+			fireUntil(d, firstDue + 1, () => ({ tools: [first] })).map(
+				({ at }) => at,
+			),
+		).toEqual([firstDue]);
+		const resumed = tool("t1", start, firstDue + 5 * 60_000);
+		const noticed = fireUntil(
+			d,
+			resumed.quietSince + 2 * silence.toolMs,
+			(at) =>
+				at < resumed.quietSince
+					? { tools: [first] }
+					: { tools: [resumed], lastActivityAt: resumed.quietSince },
+		);
+		expect(noticed).toEqual([
+			{
+				at: resumed.quietSince + silence.toolMs,
+				silences: [{ runId, subject: "tool", tool: resumed }],
+			},
+		]);
+	});
+
+	it("parallel tools are each noticed on their own; a busy one hides no quiet one", () => {
+		const { d, runId } = silent();
+		const start = d.now; // the launch: silence's floor
+		const quiet = tool("quiet", start);
+		const busy = (at: number) =>
+			tool("busy", start, at - ((at - start) % (10 * 60_000)));
+		const noticed = fireUntil(d, start + 3 * silence.toolMs, (at) => ({
+			tools: [quiet, busy(at)],
+			lastActivityAt: busy(at).quietSince,
+		}));
+		expect(noticed).toEqual([
+			{
+				at: quiet.startedAt + silence.toolMs,
+				silences: [{ runId, subject: "tool", tool: quiet }],
+			},
+		]);
+	});
+
+	it("when the last tool closes, the model's 2 minutes count from the latest activity", () => {
+		const { d, runId } = silent();
+		const start = d.now; // the launch: silence's floor
+		const bash = tool("t1", start);
+		const closed = start + 10 * 60_000;
+		const noticed = fireUntil(d, closed + silence.toolMs, (at) =>
+			at < closed
+				? { tools: [bash], lastActivityAt: start }
+				: { lastActivityAt: closed },
+		);
+		expect(noticed).toEqual([
+			{ at: closed + silence.modelMs, silences: [{ runId, subject: "model" }] },
+		]);
+	});
+
+	it("a tool started during the dormant cadence is noticed at its due", () => {
+		const { d, runId } = silent();
+		const start = d.now; // the launch: silence's floor
+		expect(silences(fire(d))).toEqual([{ runId, subject: "model" }]);
+		const late = tool("t2", start + 10 * 60_000);
+		const noticed = fireUntil(d, late.startedAt + 2 * silence.toolMs, (at) =>
+			at < late.startedAt
+				? { lastActivityAt: start }
+				: { tools: [late], lastActivityAt: late.startedAt },
+		);
+		expect(noticed).toEqual([
+			{
+				at: late.startedAt + silence.toolMs,
+				silences: [{ runId, subject: "tool", tool: late }],
+			},
+		]);
+	});
+
 	it("a log decided without policy.silence has no silence deadline", () => {
 		const d = new Driver(provider, "decider");
 		running(d);
@@ -139,7 +273,10 @@ type Act =
 	| { readonly kind: "activity" }
 	| { readonly kind: "alarm"; readonly late: number }
 	| { readonly kind: "ask" }
-	| { readonly kind: "answer" };
+	| { readonly kind: "answer" }
+	| { readonly kind: "toolStart" }
+	| { readonly kind: "toolProgress"; readonly pick: number }
+	| { readonly kind: "toolEnd"; readonly pick: number };
 const act: fc.Arbitrary<Act> = fc.oneof(
 	fc.record({
 		kind: fc.constant("wait" as const),
@@ -155,12 +292,15 @@ const act: fc.Arbitrary<Act> = fc.oneof(
 	}),
 	fc.constant({ kind: "ask" as const }),
 	fc.constant({ kind: "answer" as const }),
+	fc.constant({ kind: "toolStart" as const }),
+	fc.record({ kind: fc.constant("toolProgress" as const), pick: fc.nat() }),
+	fc.record({ kind: fc.constant("toolEnd" as const), pick: fc.nat() }),
 );
 
 describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 	it("the decider agrees with the reference, and the reference keeps the rule", () => {
 		fc.assert(
-			fc.property(fc.array(act, { maxLength: 40 }), (acts) => {
+			fc.property(fc.array(act, { maxLength: 60 }), (acts) => {
 				const ref = new Driver(
 					provider,
 					"reference",
@@ -185,6 +325,38 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 				// Whether anything restarted the count since the last notice (2).
 				let fresh = true;
 				let asked = 0;
+				// The open tools, each with its own count (9-11); `floor` is a lower bound of silence's floor.
+				let tools: {
+					toolId: string;
+					startedAt: number;
+					quietSince: number;
+					fresh: boolean;
+				}[] = [];
+				let started = 0;
+				let floor = start;
+				const counted = () => {
+					lastActivity = now;
+					quietSince = Math.max(quietSince, now);
+					fresh = true;
+				};
+				const recount = () => {
+					floor = now;
+					quietSince = now;
+					fresh = true;
+					for (const open of tools) open.fresh = true;
+				};
+				const reading = (): SilenceReading | number | undefined =>
+					tools.length === 0
+						? lastActivity
+						: {
+								...(lastActivity === undefined
+									? {}
+									: { lastActivityAt: lastActivity }),
+								tools: tools.map(({ fresh: _, ...open }) => ({
+									...open,
+									name: "Bash",
+								})),
+							};
 				const both = (run: (d: Driver) => ReturnType<typeof step>) => {
 					const expected = run(ref);
 					const actual = run(dec);
@@ -198,10 +370,33 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 							now += next.ms;
 							break;
 						case "activity":
-							lastActivity = now;
-							quietSince = Math.max(quietSince, now);
-							fresh = true;
+							counted();
 							break;
+						case "toolStart":
+							started++;
+							tools.push({
+								toolId: `t${started}`,
+								startedAt: now,
+								quietSince: now,
+								fresh: true,
+							});
+							counted();
+							break;
+						case "toolProgress": {
+							const open = tools[next.pick % Math.max(tools.length, 1)];
+							if (open === undefined) break;
+							open.quietSince = now;
+							open.fresh = true;
+							counted();
+							break;
+						}
+						case "toolEnd": {
+							const closed = tools[next.pick % Math.max(tools.length, 1)];
+							if (closed === undefined) break;
+							tools = tools.filter((open) => open !== closed);
+							counted();
+							break;
+						}
 						case "ask":
 							if (pending(ref)) break;
 							asked++;
@@ -223,29 +418,49 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 							if (!pending(ref)) break;
 							now++;
 							both((d) => answer(d, `q${asked}`, now));
-							quietSince = Math.max(quietSince, now);
-							fresh = true;
+							recount();
 							break;
 						case "alarm": {
 							const due = ref.alarmAt;
 							if (due === undefined) break;
 							now = Math.max(now, due + next.late);
 							const waiting = pending(ref);
-							const decided = both((d) => alarm(d, now, lastActivity));
+							const decided = both((d) => alarm(d, now, reading()));
 							const noticed = silences(decided);
+							expect(ref.alarmAt).toBeGreaterThan(now); // 5
 							if (now > due + silence.lateMs) {
 								// 4: a late fire posts nothing and counts afresh from now.
 								expect(noticed).toEqual([]);
-								quietSince = now;
-								fresh = true;
+								recount();
 								break;
 							}
-							if (noticed.length === 0) break;
-							expect(waiting).toBe(false); // 3
-							expect(now - quietSince).toBeGreaterThanOrEqual(silence.modelMs); // 1
-							expect(fresh).toBe(true); // 2
-							expect(ref.alarmAt).toBe(now + silence.dormantMs); // 5
-							fresh = false;
+							if (noticed.length > 0) expect(waiting).toBe(false); // 3
+							for (const notice of noticed) {
+								if (notice.subject === "model") {
+									expect(tools).toEqual([]); // 9
+									expect(now - quietSince).toBeGreaterThanOrEqual(
+										silence.modelMs,
+									); // 1
+									expect(fresh).toBe(true); // 2
+									expect(ref.alarmAt).toBe(now + silence.dormantMs); // 5
+									fresh = false;
+									continue;
+								}
+								const open =
+									tools.find(({ toolId }) => toolId === notice.tool.toolId) ??
+									assert.fail("a notice for a tool that is not open");
+								expect(notice.tool).toEqual({
+									toolId: open.toolId,
+									name: "Bash",
+									startedAt: open.startedAt,
+									quietSince: open.quietSince,
+								}); // 12
+								expect(
+									now - Math.max(open.quietSince, floor),
+								).toBeGreaterThanOrEqual(silence.toolMs); // 9
+								expect(open.fresh).toBe(true); // 2
+								open.fresh = false;
+							}
 							break;
 						}
 					}

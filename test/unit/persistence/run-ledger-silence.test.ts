@@ -7,7 +7,15 @@
 // 4. a restart loses the deadline, or posts a stale notice after a long sleep instead of counting afresh;
 // 5. activity writes the ledger (the event log owns when activity happened);
 // 6. a continuation's silence reads as the model's.
-// Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json.
+// Open tools (5dwwx.4):
+// 7. an open tool lets the model's 2 minutes post, or is noticed before 30 minutes without progress;
+// 8. a busy parallel tool hides a quiet one, or the quiet one is noticed twice in one stretch;
+// 9. a resumed tool that hangs again is not noticed again, or the model's 2 minutes do not count
+//    from the last tool's close;
+// 10. the notice does not name the tool, or its words ignore whether the provider streams output;
+// 11. a backgrounded tool holds off the model's 2 minutes or is noticed as hung.
+// Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, and the open
+// tools' to test-results/5dwwx-4-run-ledger-tool-silence.json.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,12 +46,17 @@ const MODEL =
 const CONTINUATION = "The continuation got no response. Stop it to try again.";
 const MINUTE = 60_000;
 const artifact: { held?: unknown; restart?: unknown } = {};
+let toolArtifact: unknown;
 
 afterAll(() => {
 	mkdirSync("test-results", { recursive: true });
 	writeFileSync(
 		"test-results/5dwwx-1-run-ledger-silence.json",
 		`${JSON.stringify(artifact, null, 2)}\n`,
+	);
+	writeFileSync(
+		"test-results/5dwwx-4-run-ledger-tool-silence.json",
+		`${JSON.stringify(toolArtifact, null, 2)}\n`,
 	);
 });
 
@@ -84,7 +97,7 @@ const inTempDir = <A, E, R>(body: (file: string) => Effect.Effect<A, E, R>) =>
 const running = (
 	sessionId: string,
 	base: number,
-	provider: "opencode" | "claude" = "opencode",
+	provider: "opencode" | "claude" | "codex" = "opencode",
 	continuation = false,
 ): CanonicalEvent[] => {
 	const runId = `run-${sessionId}`;
@@ -121,6 +134,63 @@ const running = (
 			{ inputId, requestedRunId: runId },
 			{ createdAt: base + 4, metadata: { runId }, provider },
 		),
+	];
+};
+
+/** Bash call `name`'s event in `sessionId`, scripted at `at`; each call has its own message. */
+const bash = (
+	sessionId: string,
+	name: string,
+	at: number,
+	step: "started" | "output" | "backgrounded" | "completed",
+): readonly [number, readonly CanonicalEvent[]] => {
+	const partId = `${sessionId}-${name}`;
+	const messageId = `m-${partId}`;
+	const ids = { messageId, partId };
+	const event = {
+		started: canonicalEvent(
+			"tool.started",
+			sessionId,
+			{
+				...ids,
+				toolName: "Bash",
+				callId: partId,
+				input: { tool: "Bash", command: "make" },
+			},
+			{ createdAt: at },
+		),
+		output: canonicalEvent(
+			"tool.running",
+			sessionId,
+			{ ...ids, metadata: { output: "building" } },
+			{ createdAt: at },
+		),
+		backgrounded: canonicalEvent(
+			"tool.running",
+			sessionId,
+			{ ...ids, metadata: { backgrounded: true } },
+			{ createdAt: at },
+		),
+		completed: canonicalEvent(
+			"tool.completed",
+			sessionId,
+			{ ...ids, result: "ok", duration: 1 },
+			{ createdAt: at },
+		),
+	}[step];
+	return [
+		at,
+		step === "started"
+			? [
+					canonicalEvent(
+						"message.created",
+						sessionId,
+						{ messageId, sessionId, role: "assistant" },
+						{ createdAt: at },
+					),
+					event,
+				]
+			: [event],
 	];
 };
 
@@ -371,6 +441,92 @@ describe("Run Ledger silence deadline (D64)", () => {
 							{ session: "late", at: 200_000, text: MODEL },
 							{ session: "kept", at: 270_003, text: MODEL },
 							{ session: "stale", at: 200_000 + 2 * MINUTE, text: MODEL },
+						]);
+					}),
+				),
+			),
+	);
+
+	// Each session launches at base + 3 and opens its first tool a minute later, at T(base).
+	const T = (base: number) => base + MINUTE;
+	it.effect(
+		"notices each open tool after 30 minutes without progress, in its provider's words, and the model 2 minutes after the last closes",
+		() =>
+			inTempDir((file) =>
+				open(file, (commit) =>
+					Effect.gen(function* () {
+						yield* play(
+							commit,
+							[
+								[1000, running("codex", 1000, "codex")],
+								bash("codex", "make", T(1000), "started"),
+								bash("codex", "make", T(1000) + 4 * MINUTE, "output"),
+								[2000, running("claude", 2000, "claude")],
+								bash("claude", "make", T(2000), "started"),
+								[3000, running("parallel", 3000)],
+								bash("parallel", "quiet", T(3000), "started"),
+								bash("parallel", "busy", T(3000) + 1, "started"),
+								...[10, 20, 30, 40].map((m) =>
+									bash("parallel", "busy", T(3000) + m * MINUTE, "output"),
+								),
+								bash("parallel", "quiet", T(3000) + 45 * MINUTE, "completed"),
+								bash("parallel", "busy", T(3000) + 50 * MINUTE, "completed"),
+								[4000, running("resumed", 4000, "codex")],
+								bash("resumed", "make", T(4000), "started"),
+								bash("resumed", "make", T(4000) + 35 * MINUTE, "output"),
+								[5000, running("background", 5000, "claude")],
+								bash("background", "server", T(5000), "started"),
+								bash("background", "server", T(5000) + 1, "backgrounded"),
+							],
+							100 * MINUTE,
+						);
+						return yield* observed;
+					}),
+				),
+			).pipe(
+				Effect.tap((result) =>
+					Effect.sync(() => {
+						toolArtifact = result;
+						const of = (session: string) =>
+							result.notices
+								.filter((notice) => notice.session === session)
+								.map(({ at, text }) => ({ at, text }));
+						// 7, 10: Codex streams output, so its notice says how long the tool has been quiet.
+						expect(of("codex")).toEqual([
+							{
+								at: T(1000) + 34 * MINUTE,
+								text: "Bash has run 34m with no output for 30m",
+							},
+						]);
+						// 10: Claude shares no output while a tool runs; the notice says so.
+						expect(of("claude")).toEqual([
+							{
+								at: T(2000) + 30 * MINUTE,
+								text: "Bash has been running 30m. Claude doesn't share output while it runs",
+							},
+						]);
+						// 8, 9: only the quiet tool, once; the model 2 minutes after the last tool closed.
+						expect(of("parallel")).toEqual([
+							{
+								at: T(3000) + 30 * MINUTE,
+								text: "Bash has run 30m with no output for 30m",
+							},
+							{ at: T(3000) + 52 * MINUTE, text: MODEL },
+						]);
+						// 9: noticed again when it hangs again after resuming.
+						expect(of("resumed")).toEqual([
+							{
+								at: T(4000) + 30 * MINUTE,
+								text: "Bash has run 30m with no output for 30m",
+							},
+							{
+								at: T(4000) + 65 * MINUTE,
+								text: "Bash has run 65m with no output for 30m",
+							},
+						]);
+						// 11: a backgrounded tool is not the Run's wait.
+						expect(of("background")).toEqual([
+							{ at: T(5000) + 1 + 2 * MINUTE, text: MODEL },
 						]);
 					}),
 				),
