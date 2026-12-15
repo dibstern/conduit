@@ -95,3 +95,31 @@ describe("provider control retry classification", () => {
 		}
 	});
 });
+
+// Reading .message must never throw: a log line or toast built from a failure
+// would otherwise replace the real failure with a TypeError.
+describe("provider instance failure message", () => {
+	it.each([
+		[
+			"a null-prototype object",
+			Object.assign(Object.create(null), { code: "x" }),
+		],
+		[
+			"an object whose toString throws",
+			{
+				toString() {
+					throw new Error("no");
+				},
+			},
+		],
+	])("describes %s as its cause", (_label, cause) => {
+		const failure = new ProviderInstanceFailure({
+			providerId: "claude",
+			operation: "sendTurn",
+			cause,
+		});
+		expect(failure.message).toBe(
+			"Provider instance sendTurn failed for provider claude: [object Object]",
+		);
+	});
+});

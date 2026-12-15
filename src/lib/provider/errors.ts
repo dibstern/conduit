@@ -77,9 +77,17 @@ export class ProviderInstanceFailure extends Data.TaggedError(
 	}
 
 	get message(): string {
-		const inner =
-			this.cause instanceof Error ? this.cause.message : String(this.cause);
-		return `Provider instance ${this.operation} failed for provider ${this.providerId}: ${inner}`;
+		return `Provider instance ${this.operation} failed for provider ${this.providerId}: ${describeCause(this.cause)}`;
+	}
+}
+
+/** String() throws for null-prototype objects and throwing toString; a message must not. */
+function describeCause(cause: unknown): string {
+	if (cause instanceof Error) return cause.message;
+	try {
+		return String(cause);
+	} catch {
+		return Object.prototype.toString.call(cause);
 	}
 }
 
