@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -137,7 +137,7 @@ const breathing = (page: Page) =>
 
 /** The turn that launched one task per row state; a live one has no reply end yet. */
 const publishLaunchTurn = (page: Page, live: boolean) =>
-	requireRelayControl(page).sendMessage({
+	requireDaemonControl(page).sendMessage({
 		type: "mock_transcript_snapshot",
 		sessionId: sessionIdOf(page),
 		history: {

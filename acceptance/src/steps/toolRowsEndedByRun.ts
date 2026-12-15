@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl } from "./shared.js";
+import { requireDaemonControl } from "./shared.js";
 
 const created = PINNED_CLOCK_MS - 10 * 60_000;
 
@@ -29,7 +29,7 @@ export const toolRowsEndedByRunHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			const sessionId = new URL(world.page.url()).pathname.split("/")[2];
 			if (!sessionId) throw new Error("Ended steps require an open session");
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {

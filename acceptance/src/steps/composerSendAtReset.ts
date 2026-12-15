@@ -5,7 +5,7 @@ import type {
 } from "../../../src/lib/contracts/limit-recovery.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -130,10 +130,10 @@ export const composerSendAtResetHandlers: StepHandler[] = [
 	},
 	{
 		name: "queue submitted inputs through the existing pending-input projection",
-		match: /^the mock relay holds submitted messages until reset$/,
+		match: /^the mock daemon holds submitted messages until reset$/,
 		run: ({ world }) => {
 			const rpc = requireRpcControl(world.page);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			rpc.setStubs({
 				"input.submit": (request) => {
 					const { sessionId, inputId, text } = request;
@@ -159,7 +159,7 @@ export const composerSendAtResetHandlers: StepHandler[] = [
 							continued: false,
 							scheduledAt: Date.parse(resetsAt) / 1000,
 						} satisfies LimitRecovery);
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "mock_pending_input",
 						sessionId,
 						inputId,
@@ -168,7 +168,7 @@ export const composerSendAtResetHandlers: StepHandler[] = [
 					return { ok: true, sessionId, handedOff: false };
 				},
 				"input.cancel": ({ sessionId, inputId }) => {
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "mock_pending_input_removed",
 						sessionId,
 						inputId,
@@ -556,7 +556,7 @@ export const composerSendAtResetHandlers: StepHandler[] = [
 	},
 	{
 		name: "accept a menu switch and project its destination account",
-		match: /^the mock relay accepts send-menu switches$/,
+		match: /^the mock daemon accepts send-menu switches$/,
 		run: ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				ContinueSession: ({ sessionId, instanceId, expectedInstanceId }) => {

@@ -3,7 +3,7 @@ import type { Approval } from "../../../src/lib/shared-types.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -34,11 +34,11 @@ const questions = [
 
 export const codexAsyncQuestionHandlers: StepHandler[] = [
 	{
-		name: "prepare Codex async question relay",
-		match: /^the Codex async question relay is ready$/,
+		name: "prepare Codex async question daemon",
+		match: /^the Codex async question daemon is ready$/,
 		run: ({ world }) => {
 			const rpc = requireRpcControl(world.page);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			const instances = [
 				...(mockInstances.get(world.page) ?? []),
 				{
@@ -104,14 +104,14 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 					rpc.sendChunk("SubscribeApprovals", [
 						{ _tag: "remove", id: toolId, sequence: 2 },
 					]);
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "tool_result",
 						sessionId,
 						id: toolUseId,
 						content: text,
 						is_error: false,
 					});
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "user_message",
 						sessionId,
 						messageId: "codex-async-answer",
@@ -123,7 +123,7 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 					rpc.sendChunk("SubscribeApprovals", [
 						{ _tag: "remove", id: toolId, sequence: 2 },
 					]);
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "tool_result",
 						sessionId,
 						id: toolUseId,
@@ -137,7 +137,7 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 	},
 	{
 		name: "ask Codex async questions during the sent turn",
-		match: /^the Codex relay asks two async questions$/,
+		match: /^the Codex daemon asks two async questions$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
 			const request = await rpc.waitForRequest(
@@ -153,7 +153,7 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 				attention: "working",
 				pendingQuestionCount: 0,
 			});
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{
 					type: "user_message",
 					sessionId,
@@ -227,9 +227,9 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 	{
 		name: "finish Codex turn with async questions pending",
 		match:
-			/^the Codex relay completes the turn with the async question pending$/,
+			/^the Codex daemon completes the turn with the async question pending$/,
 		run: ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				sessionId,
 				messageId: "codex-async-agent",

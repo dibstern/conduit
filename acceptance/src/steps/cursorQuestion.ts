@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import type { Approval } from "../../../src/lib/shared-types.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const sessionId = "sess-first-send";
 const toolId = "cursor-question";
@@ -9,8 +9,8 @@ const toolUseId = "cursor-question-call";
 
 export const cursorQuestionHandlers: StepHandler[] = [
 	{
-		name: "prepare Cursor question relay",
-		match: /^the Cursor question relay is ready$/,
+		name: "prepare Cursor question daemon",
+		match: /^the Cursor question daemon is ready$/,
 		run: ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				AnswerQuestion: () => ({ ok: true }),
@@ -19,7 +19,7 @@ export const cursorQuestionHandlers: StepHandler[] = [
 	},
 	{
 		name: "ask Cursor question in the parent session",
-		match: /^the Cursor relay asks a question headed (.+)$/,
+		match: /^the Cursor daemon asks a question headed (.+)$/,
 		run: async ({ world, match }) => {
 			const approval = {
 				_tag: "question",
@@ -40,7 +40,7 @@ export const cursorQuestionHandlers: StepHandler[] = [
 					},
 				],
 			} satisfies Approval;
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{
 					type: "tool_start",
 					sessionId,
@@ -122,7 +122,7 @@ export const cursorQuestionHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Cursor question answer RPC",
-		match: /^the relay receives the Cursor question answer (.+)$/,
+		match: /^the daemon receives the Cursor question answer (.+)$/,
 		run: async ({ world, match }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) => candidate.tag === "AnswerQuestion",
@@ -153,12 +153,12 @@ export const cursorQuestionHandlers: StepHandler[] = [
 	},
 	{
 		name: "continue Cursor turn after question answer",
-		match: /^the Cursor relay continues after the answer (.+)$/,
+		match: /^the Cursor daemon continues after the answer (.+)$/,
 		run: async ({ world, match }) => {
 			requireRpcControl(world.page).sendChunk("SubscribeApprovals", [
 				{ _tag: "remove", id: toolId, sequence: 2 },
 			]);
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{
 					type: "tool_result",
 					sessionId,

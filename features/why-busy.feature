@@ -7,7 +7,7 @@ Scenario Outline: The view lists the Run with its queued message, the background
   Given the viewport is a <viewport>
   And a session already exists on the Claude harness
   And the transcript has a turn with one open step and one step the run ended
-  And the mock relay queues <queued_text>
+  And the mock daemon queues <queued_text>
   When the session answers a message beside background work <task>
   And I open why the session is busy
   Then why the session is busy reads "Answering your message" then "Background work running"

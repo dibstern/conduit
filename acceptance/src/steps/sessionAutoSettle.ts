@@ -81,7 +81,7 @@ export const sessionAutoSettleHandlers: StepHandler[] = [
 				release: async () => {
 					await expect.poll(() => sessionId).toBeTruthy();
 					if (reply) resolve(reply);
-					else reject(new WsRpcError({ message: "Relay unavailable" }));
+					else reject(new WsRpcError({ message: "Server unavailable" }));
 					await expect.poll(() => delivered).toBe(true);
 					// The wire has sent the reply. Cross a browser frame before asserting
 					// that an intentionally stale reply left the rendered row untouched.

@@ -9,7 +9,7 @@ Scenario Outline: one queued message shows as one Queued row
   And the composer picker has the Claude catalog
   When the open session starts working
   Then the pending-input tray is not visible
-  When the mock relay queues <first>
+  When the mock daemon queues <first>
   Then the pending-input tray has 1 row
   And pending-input row 1 reads <first>
   And pending-input row 1 shows no images
@@ -25,8 +25,8 @@ Scenario Outline: two queued messages keep their order and leave as each starts
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
   When the open session starts working
-  And the mock relay queues <first>
-  And the mock relay queues <second> with 2 images
+  And the mock daemon queues <first>
+  And the mock daemon queues <second> with 2 images
   Then the pending-input tray has 2 rows
   And pending-input row 1 reads <first>
   And pending-input row 1 shows no images
@@ -49,8 +49,8 @@ Scenario Outline: a stopped turn pauses the queue until Resume
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
   When the open session starts working
-  And the mock relay queues <first>
-  And the mock relay queues <second>
+  And the mock daemon queues <first>
+  And the mock daemon queues <second>
   Then pending-input row 1 offers Edit and Remove
   And pending-input row 2 offers Edit and Remove
   And the pending-input tray does not show Paused

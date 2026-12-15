@@ -9,7 +9,7 @@ Scenario Outline: Claude's wake turn shows Stop and lets a queued message steer 
   And the composer picker has the Claude catalog
   When Claude's wake turn runs while the stored status reads idle
   Then the stop button is visible
-  When the mock relay queues <text>
+  When the mock daemon queues <text>
   Then pending-input row 1 offers an enabled Steer
 
 Examples:

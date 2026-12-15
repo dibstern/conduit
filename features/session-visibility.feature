@@ -7,11 +7,11 @@ Scenario: Sent message stays visible after the browser selects the first-send se
   Given the composer picker has the OpenCode catalog
   When I type keep this message visible into the composer
   And I send the composer message
-  And the mock relay replays the sent message for the selected session
+  And the mock daemon replays the sent message for the selected session
   Then the transcript shows keep this message visible
 
 Scenario: Subagent session shows its parent link
-  When the mock relay replays a session family with a parent
+  When the mock daemon replays a session family with a parent
   Then the subagent parent link is visible
 
 Scenario Outline: Session group collapse persists on this device

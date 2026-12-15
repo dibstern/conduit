@@ -9,7 +9,7 @@ import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 } from "./shared.js";
 
@@ -283,8 +283,8 @@ export const sessionGoalDetailsHandlers: StepHandler[] = [
 						: {}),
 				},
 			]);
-			const relay = requireRelayControl(world.page);
-			relay.sendMessage({ type: "session.goal_changed", ...facts });
+			const daemon = requireDaemonControl(world.page);
+			daemon.sendMessage({ type: "session.goal_changed", ...facts });
 			await expect(
 				world.page.getByTestId("session-goal-subtitle"),
 			).toBeVisible();

@@ -5,7 +5,7 @@ import { sendMockInputDraft } from "../../../test/e2e/helpers/rpc-mock.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockMessageSurfacing,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 } from "./shared.js";
 
@@ -162,7 +162,7 @@ export const surfacingReplyHandlers: StepHandler[] = [
 					request.payload["sessionId"] === SESSION,
 			);
 			expect(submitted.payload["text"]).toBe(expected);
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{
 					type: "user_message",
 					text: expected,

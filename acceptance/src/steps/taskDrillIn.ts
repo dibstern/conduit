@@ -4,7 +4,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { type LiveTask, setLiveTasks } from "./backgroundTasks.js";
 import { FLAKY_TEST_SESSION, rowOf } from "./launchingRows.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const sessionIdOf = (page: Page): string => {
 	const sessionId = new URL(page.url()).pathname.split("/")[2];
@@ -92,7 +92,7 @@ export const taskDrillInHandlers: StepHandler[] = [
 				messageCount: 2,
 				updatedAt: PINNED_CLOCK_MS,
 			});
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId: FLAKY_TEST_SESSION,
 				history: {

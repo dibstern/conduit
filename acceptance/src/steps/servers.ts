@@ -3,7 +3,7 @@ import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 // Ages are against the frozen page clock, so uptimes read the same every run.
 const SERVERS = [
@@ -186,7 +186,7 @@ export const serversHandlers: StepHandler[] = [
 					],
 				},
 			];
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId: new URL(page.url()).pathname.split("/")[2],
 				history: { messages, hasMore: false },

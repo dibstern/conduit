@@ -61,7 +61,7 @@ export const sessionSheetsHandlers: StepHandler[] = [
 					expect(settled).toBe(true);
 					await pending;
 					if (match[1] === "failure")
-						throw new WsRpcError({ message: "Relay unavailable" });
+						throw new WsRpcError({ message: "Server unavailable" });
 					setSessionRowStatus(page, sessionId, "idle", {
 						settledAt: PINNED_CLOCK_MS,
 					});
@@ -220,10 +220,10 @@ export const sessionSheetsHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert settle error",
-		match: /^settling shows the relay error$/,
+		match: /^settling shows the daemon error$/,
 		run: async ({ world }) => {
 			await expect(
-				world.page.getByText("Couldn't settle session Relay unavailable", {
+				world.page.getByText("Couldn't settle session Server unavailable", {
 					exact: true,
 				}),
 			).toBeVisible();
@@ -539,7 +539,7 @@ export const sessionSheetsHandlers: StepHandler[] = [
 	},
 	{
 		name: "reject auto-settle change",
-		match: /^the relay refuses the auto-settle change$/,
+		match: /^the daemon refuses the auto-settle change$/,
 		run: ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				// A declared error, as the daemon sends: a plain Error is a defect that

@@ -6,7 +6,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	openModelPicker,
 	openPickerAccounts,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -30,7 +30,7 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 				resumes: [{ at: PINNED_CLOCK_MS, instanceId, reason: "user" }],
 			});
 			rpc.setDaemonList("SubscribeInstances", {
-				// Older relays aliased the managed server's status onto the first OpenCode instance.
+				// Older daemons aliased the managed server's status onto the first OpenCode instance.
 				instances: (match[3]
 					? [instanceId, "healthy-oc"]
 					: ["healthy-oc", instanceId]
@@ -51,9 +51,9 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 	},
 	{
 		name: "seed sessions for both providers",
-		match: /^the mock relay has Claude and OpenCode sessions$/,
+		match: /^the mock daemon has Claude and OpenCode sessions$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "shell_snapshot",
 				roots: true,
 				sessions: ["Claude", "OpenCode"].map((name) => ({
@@ -239,7 +239,7 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 	{
 		name: "report OpenCode connection status",
 		match:
-			/^the mock (relay|WebSocket) reports OpenCode (stopped|starting|connected|reconnecting|failed)(?: for instance (\S+))?$/,
+			/^the mock (daemon|WebSocket) reports OpenCode (stopped|starting|connected|reconnecting|failed)(?: for instance (\S+))?$/,
 		run: async ({ world, match }) => {
 			const rpc = requireRpcControl(world.page);
 			// These facts ride the project-settings stream, which opens only once
@@ -255,7 +255,7 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 				| "reconnecting"
 				| "failed";
 			if (match[1] === "WebSocket") {
-				requireRelayControl(world.page).sendMessage({
+				requireDaemonControl(world.page).sendMessage({
 					type: "connection_status",
 					status,
 				});

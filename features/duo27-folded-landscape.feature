@@ -14,7 +14,7 @@ Background:
   And a session already exists on the Claude harness
   And the viewport is a duo folded landscape on iOS 27.2
   And the model offers effort levels low, medium, high, xhigh, max
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   And goal details are available for a working goal
   And the session has 4 live background tasks
 

@@ -4,7 +4,7 @@ Background:
   Given the viewport is a phone
   And the conduit app is served with the long-transcript mockup
   And the phone session sheet state is idle
-  And the snooze relay accepts changes
+  And the snooze daemon accepts changes
 
 Scenario Outline: Tap opens a sticky list in every phone sheet
   When I open the <entry> session sheet
@@ -68,7 +68,7 @@ Scenario: Until something happens sends a null timer
   And the snooze success toast offers Undo
 
 Scenario: The command reports a rejected snooze
-  Given the snooze relay refuses changes
+  Given the snooze daemon refuses changes
   When I open the overflow session sheet
   And I tap the Snooze hold tile
   And I choose snooze option 1h
@@ -123,7 +123,7 @@ Scenario Outline: A held time highlights under the finger
   And the session sheet viewport is <width> by <height>
   And the conduit app is served with the long-transcript mockup
   And the phone session sheet state is idle
-  And the snooze relay accepts changes
+  And the snooze daemon accepts changes
   When I open the <entry> session sheet
   And I hold the Snooze tile with a native touch
   Then every snooze choice is fully visible without scrolling

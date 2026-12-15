@@ -10,7 +10,7 @@ import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -177,7 +177,7 @@ export const assistantDiagramsHandlers: StepHandler[] = [
 					],
 				},
 			];
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId: new URL(page.url()).pathname.split("/")[2],
 				history: { messages, hasMore: false },
@@ -188,10 +188,10 @@ export const assistantDiagramsHandlers: StepHandler[] = [
 	{
 		name: "stream an assistant message with a diagram",
 		match:
-			/^the mock relay streams an assistant message with a flowchart diagram$/,
+			/^the mock daemon streams an assistant message with a flowchart diagram$/,
 		run: async ({ world }) => {
 			seededSources.set(world.page, flowchart);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "delta",
 				text: markdown([flowchart]),
 				messageId: STREAM_ID,
@@ -203,9 +203,9 @@ export const assistantDiagramsHandlers: StepHandler[] = [
 	},
 	{
 		name: "finish the streamed assistant message",
-		match: /^the mock relay finishes the assistant message$/,
+		match: /^the mock daemon finishes the assistant message$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				messageId: STREAM_ID,
 				code: 0,

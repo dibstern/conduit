@@ -120,7 +120,7 @@ Examples:
 Scenario Outline: usage and context warnings share their styling and stack above the composer
   Given the viewport is a <viewport>
   And Usage settings have several Claude accounts in the warn5 state
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   Then the usage warning strip is visible
   And the composer context warning is visible
   And the usage warning stacks above the composer context warning

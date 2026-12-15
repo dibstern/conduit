@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -11,8 +11,8 @@ const messageId = "cursor-turn-assistant";
 
 export const cursorTurnHandlers: StepHandler[] = [
 	{
-		name: "prepare Cursor turn relay",
-		match: /^the Cursor turn relay is ready$/,
+		name: "prepare Cursor turn daemon",
+		match: /^the Cursor turn daemon is ready$/,
 		run: ({ world }) => {
 			const rpc = requireRpcControl(world.page);
 			const getModels = rpc.stubs.GetModels ?? rpc.catalogStubs().GetModels;
@@ -44,7 +44,7 @@ export const cursorTurnHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Cursor turn selection",
-		match: /^the relay creates a Cursor session with model (\S+)$/,
+		match: /^the daemon creates a Cursor session with model (\S+)$/,
 		run: async ({ world, match }) => {
 			const rpc = requireRpcControl(world.page);
 			const request = await rpc.waitForRequest(
@@ -82,14 +82,14 @@ export const cursorTurnHandlers: StepHandler[] = [
 	},
 	{
 		name: "start sent Cursor turn",
-		match: /^the Cursor relay starts the sent turn$/,
+		match: /^the Cursor daemon starts the sent turn$/,
 		run: async ({ world }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) =>
 					candidate.tag === "input.submit" &&
 					candidate.payload["sessionId"] === sessionId,
 			);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "user_message",
 				sessionId,
 				messageId: "cursor-turn-user",
@@ -102,9 +102,9 @@ export const cursorTurnHandlers: StepHandler[] = [
 	},
 	{
 		name: "stream Cursor text or thinking",
-		match: /^the Cursor relay streams (text|thinking) (.+)$/,
+		match: /^the Cursor daemon streams (text|thinking) (.+)$/,
 		run: ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: match[1] === "thinking" ? "thinking_delta" : "delta",
 				sessionId,
 				messageId,
@@ -123,9 +123,9 @@ export const cursorTurnHandlers: StepHandler[] = [
 	},
 	{
 		name: "finish Cursor turn",
-		match: /^the Cursor relay (completes the turn|confirms the interrupt)$/,
+		match: /^the Cursor daemon (completes the turn|confirms the interrupt)$/,
 		run: ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				sessionId,
 				messageId,
@@ -145,7 +145,7 @@ export const cursorTurnHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Cursor interrupt request",
-		match: /^the relay receives the Cursor interrupt$/,
+		match: /^the daemon receives the Cursor interrupt$/,
 		run: async ({ world }) => {
 			await requireRpcControl(world.page).waitForRequest(
 				(request) =>

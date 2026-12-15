@@ -3,7 +3,7 @@ import { expect } from "@playwright/test";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -26,7 +26,7 @@ export const cursorUsageErrorsHandlers: StepHandler[] = [
 	{
 		name: "report completed Cursor usage",
 		match:
-			/^the Cursor relay reports a completed turn with (unavailable|[0-9.]+) cost$/,
+			/^the Cursor daemon reports a completed turn with (unavailable|[0-9.]+) cost$/,
 		run: async ({ world, match }) => {
 			const inputId = await sentInputId(world.page, "Explain usage");
 			const message: HistoryMessage = {
@@ -48,7 +48,7 @@ export const cursorUsageErrorsHandlers: StepHandler[] = [
 				contextTokens: 120_000,
 				...(match[1] === "unavailable" ? {} : { cost: Number(match[1]) }),
 			};
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {
@@ -71,8 +71,8 @@ export const cursorUsageErrorsHandlers: StepHandler[] = [
 					hasMore: false,
 				},
 			});
-			// Ends the sent turn like the relay does; createdAt keeps the row time pinned.
-			requireRelayControl(world.page).sendMessage({
+			// Ends the sent turn like the daemon does; createdAt keeps the row time pinned.
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				sessionId,
 				messageId: "cursor-usage-assistant",
@@ -127,10 +127,10 @@ export const cursorUsageErrorsHandlers: StepHandler[] = [
 	},
 	{
 		name: "report Cursor provider error",
-		match: /^the Cursor relay fails with (.+) and (.+)$/,
+		match: /^the Cursor daemon fails with (.+) and (.+)$/,
 		run: async ({ world, match }) => {
 			const inputId = await sentInputId(world.page, "Try this turn");
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {
@@ -164,8 +164,8 @@ export const cursorUsageErrorsHandlers: StepHandler[] = [
 					hasMore: false,
 				},
 			});
-			// Ends the sent turn like the relay does; createdAt keeps the row time pinned.
-			requireRelayControl(world.page).sendMessage({
+			// Ends the sent turn like the daemon does; createdAt keeps the row time pinned.
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				sessionId,
 				messageId: "cursor-error-assistant",

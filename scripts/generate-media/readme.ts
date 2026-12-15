@@ -16,7 +16,7 @@ import { mockAppHandlers } from "../../acceptance/src/steps/mockApp.js";
 import { pendingInputTrayHandlers } from "../../acceptance/src/steps/pendingInputTray.js";
 import { providerInstancesHandlers } from "../../acceptance/src/steps/providerInstances.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "../../acceptance/src/steps/shared.js";
@@ -140,15 +140,15 @@ async function seed(
 			],
 		},
 	];
-	const relay = requireRelayControl(page);
-	relay.sendMessage({
+	const daemon = requireDaemonControl(page);
+	daemon.sendMessage({
 		type: "mock_transcript_snapshot",
 		id: SESSION,
 		history: { messages: running ? [] : messages, hasMore: false },
 	});
 	if (running) {
 		// A turn is live only when its prompt arrives live, as a real send does.
-		relay.sendMessage({
+		daemon.sendMessage({
 			type: "user_message",
 			sessionId: SESSION,
 			messageId: "auth-user",
@@ -456,20 +456,20 @@ export const readmeScenes: SceneDefinition[] = [
 						await seed(page, ctx, true);
 						// The live step log appears with the turn's first activity, and
 						// its tool rows render only once it is expanded.
-						const relay = requireRelayControl(page);
+						const daemon = requireDaemonControl(page);
 						for (const type of ["thinking_delta", "thinking_stop"])
-							relay.sendMessage({
+							daemon.sendMessage({
 								type,
 								text: "The store swap is done; the auth tests decide the next step.",
 								messageId: "composer-status-turn",
 							});
 						await step(page, "I expand the live turn step log");
-						await step(page, "the mock relay runs Bash with pnpm test auth");
+						await step(page, "the mock daemon runs Bash with pnpm test auth");
 						await step(
 							page,
-							"the mock relay steers Use the staging database instead",
+							"the mock daemon steers Use the staging database instead",
 						);
-						await step(page, "the mock relay queues Then open a draft PR");
+						await step(page, "the mock daemon queues Then open a draft PR");
 						await expect(page.getByTestId("pending-input-state")).toHaveText([
 							"Steering",
 							"Queued",

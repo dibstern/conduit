@@ -13,7 +13,7 @@ import type {
 } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const sessionId = "sess-first-send";
 const messageId = "cursor-turn-assistant";
@@ -117,7 +117,7 @@ function publish(page: Page, added: HistoryMessagePart[]): void {
 			parts: next,
 		},
 	];
-	requireRelayControl(page).sendMessage({
+	requireDaemonControl(page).sendMessage({
 		type: "mock_transcript_snapshot",
 		sessionId,
 		history: { hasMore: false, messages },
@@ -305,7 +305,7 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish Cursor file changes",
-		match: /^the Cursor relay publishes file changes$/,
+		match: /^the Cursor daemon publishes file changes$/,
 		run: ({ world }) =>
 			publish(world.page, [
 				withFileChanges(
@@ -411,7 +411,7 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish Cursor exploration tools",
-		match: /^the Cursor relay publishes exploration tools$/,
+		match: /^the Cursor daemon publishes exploration tools$/,
 		run: ({ world }) =>
 			publish(world.page, [
 				tool(
@@ -486,7 +486,7 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish Cursor MCP todos and plan",
-		match: /^the Cursor relay publishes MCP, todos and a plan$/,
+		match: /^the Cursor daemon publishes MCP, todos and a plan$/,
 		run: ({ world }) => {
 			publish(world.page, [
 				tool(
@@ -583,7 +583,7 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish Cursor computer actions and media",
-		match: /^the Cursor relay publishes computer actions and media$/,
+		match: /^the Cursor daemon publishes computer actions and media$/,
 		run: ({ world }) => {
 			// Action fields follow ToolCall's public computerUse union in SDK 1.0.37.
 			const actions = [
@@ -732,7 +732,7 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish unknown and truncated Cursor tools",
-		match: /^the Cursor relay publishes unknown and truncated tools$/,
+		match: /^the Cursor daemon publishes unknown and truncated tools$/,
 		run: ({ world }) =>
 			publish(world.page, [
 				tool(

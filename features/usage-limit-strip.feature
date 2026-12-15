@@ -216,7 +216,7 @@ Scenario Outline: Held Messages keep their reset action in the tray
   And the server schedules the resume at reset
   Then the usage limit strip is held
   And the usage limit strip shows I used a reset
-  When the mock relay queues Run the provider tests
+  When the mock daemon queues Run the provider tests
   Then the usage limit strip is not visible
   And the queued usage recovery is held
   And the queued usage recovery title reads Waiting for work2claude's limit to reset

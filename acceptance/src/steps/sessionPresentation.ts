@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { inspectTouchTarget } from "../../../src/lib/frontend/stories/touch-target.js";
 import { PHONE_VIEWPORT } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const transcriptMessageTops = new WeakMap<Page, number>();
 const rememberedSessionViews = new WeakMap<Page, string[]>();
@@ -265,7 +265,7 @@ export const sessionPresentationHandlers: StepHandler[] = [
 		match: /^another device sends the message (.+)$/,
 		run: async ({ world, match }) => {
 			const text = match[1] ?? "";
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "user_message",
 				sessionId: "sess-mockup-001",
 				text,

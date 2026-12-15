@@ -112,7 +112,7 @@ Scenario Outline: A failed settle keeps the open phone session
   Then the viewed session stays open
   When the held settle reply is released
   Then the viewed session stays open
-  And settling shows the relay error
+  And settling shows the daemon error
 
 Examples:
   | entry          |
@@ -443,7 +443,7 @@ Scenario: A failed Auto-settle change keeps the stored flag and shows a sheet pi
   Given the viewport is a phone
   And the conduit app is served with the long-transcript mockup
   And the phone session sheet state is idle
-  And the relay refuses the auto-settle change
+  And the daemon refuses the auto-settle change
   When I open the overflow session sheet
   And I toggle Auto-settle in the session sheet
   Then the session sheet stays open with Auto-settle on

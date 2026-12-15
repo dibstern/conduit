@@ -22,7 +22,7 @@ Background:
   And a session already exists on the Claude harness
   And the viewport is a duo folded portrait
   And the model offers effort levels low, medium, high, xhigh, max
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
 
 Scenario Outline: Focusing the composer moves the rail into a full composer above the form bar
   When I focus the composer
@@ -91,7 +91,7 @@ Scenario Outline: Send in the full composer sends and keeps the keyboard up
   When I type <message> into the composer
   And the handoff settles
   And I tap the composer's Send control
-  Then the relay receives the sent text <message>
+  Then the daemon receives the sent text <message>
   And the keyboard is open
 
 Examples:

@@ -7,7 +7,7 @@ Scenario: drop a PNG outside the composer without leaving the page
   When I drop a PNG onto the page outside the composer
   Then the draft attachment is saved
   And the composer shows the dropped PNG thumbnail
-  And the relay receives only the dropped PNG with its original bytes and name
+  And the daemon receives only the dropped PNG with its original bytes and name
   And the file drop keeps the same page open
 
 Scenario: keep the dropped image and explain unsupported files on Cursor
@@ -25,7 +25,7 @@ Scenario: keep the dropped image and explain unsupported files on Cursor
   Then the draft attachment is saved
   And the composer shows the dropped PNG thumbnail
   And the composer explains which harnesses support file attachments
-  And the relay receives only the dropped PNG with its original bytes and name
+  And the daemon receives only the dropped PNG with its original bytes and name
   And the file drop keeps the same page open
 
 Scenario Outline: view a draft image at full size

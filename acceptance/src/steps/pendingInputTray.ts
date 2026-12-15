@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { STEER_BLOCKERS } from "../../../src/lib/contracts/stored-event.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -46,7 +46,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert interrupt and run request",
-		match: /^the relay is asked to interrupt and run (.+)$/,
+		match: /^the daemon is asked to interrupt and run (.+)$/,
 		run: async ({ world, match }) => {
 			const inputId = queuedIds.get(world.page)?.get(match[1] ?? "");
 			if (!inputId) throw new Error(`Nothing was queued as ${match[1]}`);
@@ -61,21 +61,21 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish interrupted turn and next queued message",
-		match: /^the relay interrupts the turn and starts queued message (.+)$/,
+		match: /^the daemon interrupts the turn and starts queued message (.+)$/,
 		run: ({ world, match }) => {
 			const text = match[1] ?? "";
 			const inputId = queuedIds.get(world.page)?.get(text);
 			if (!inputId) throw new Error(`Nothing was queued as ${text}`);
 			const sessionId = sessionIdOf(world.page);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			setSessionRowStatus(world.page, sessionId, "idle");
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "user_message",
 				sessionId,
 				messageId: inputId,
 				text,
 			});
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "mock_pending_input_removed",
 				sessionId,
 				inputId,
@@ -94,14 +94,14 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 	},
 	{
 		name: "queue or steer a pending input",
-		match: /^the mock relay (queues|steers) (.+?)(?: with ([0-9]+) images?)?$/,
+		match: /^the mock daemon (queues|steers) (.+?)(?: with ([0-9]+) images?)?$/,
 		run: async ({ world, match }) => {
 			const text = match[2] ?? "";
 			const ids = queuedIds.get(world.page) ?? new Map<string, string>();
 			queuedIds.set(world.page, ids);
 			const inputId = `queued-${ids.size + 1}`;
 			ids.set(text, inputId);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_pending_input",
 				sessionId: sessionIdOf(world.page),
 				inputId,
@@ -125,7 +125,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			const inputId = queuedIds.get(world.page)?.get(match[1] ?? "");
 			if (!inputId) throw new Error(`Nothing was queued as ${match[1]}`);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_pending_input_removed",
 				sessionId: sessionIdOf(world.page),
 				inputId,
@@ -136,7 +136,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 		name: "pause or resume the queue",
 		match: /^the queue (pauses|resumes)$/,
 		run: async ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_inbox",
 				sessionId: sessionIdOf(world.page),
 				paused: match[1] === "pauses",
@@ -214,7 +214,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 		name: "open session goes idle",
 		match: /^the open session goes idle$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "status",
 				status: "idle",
 				sessionId: sessionIdOf(world.page),
@@ -290,7 +290,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 		name: "open a prompt",
 		match: /^a prompt opens in the running turn$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_inbox",
 				sessionId: sessionIdOf(world.page),
 				steer: "prompt_open",
@@ -299,7 +299,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 	},
 	{
 		name: "refuse steers",
-		match: /^the relay refuses steers with ([a-z_]+)$/,
+		match: /^the daemon refuses steers with ([a-z_]+)$/,
 		run: async ({ world, match }) => {
 			const reason = STEER_BLOCKERS.find((reason) => reason === match[1]);
 			if (!reason) throw new Error(`Unknown steer refusal: ${match[1]}`);
@@ -323,7 +323,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert steer request",
-		match: /^the relay is asked to steer (.+)$/,
+		match: /^the daemon is asked to steer (.+)$/,
 		run: async ({ world, match }) => {
 			await requireRpcControl(world.page).waitForRequest(
 				(request) =>
@@ -379,7 +379,7 @@ export const pendingInputTrayHandlers: StepHandler[] = [
 		name: "deliver a steered user message",
 		match: /^the transcript receives the steered message (.+)$/,
 		run: async ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "user_message",
 				sessionId: sessionIdOf(world.page),
 				text: match[1],

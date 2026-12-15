@@ -7,7 +7,7 @@ Background:
 Scenario Outline: tapping send with the keyboard open sends the message
   When I type <message> into the composer
   And I tap the send button with the keyboard open
-  Then the relay receives the sent text <message>
+  Then the daemon receives the sent text <message>
 
 Examples:
   | message     |
@@ -16,12 +16,12 @@ Examples:
 Scenario Outline: a second tap where send was does not stop the turn it started
   When I type <message> into the composer
   And I tap the send button
-  And the mock relay starts a composer turn
+  And the mock daemon starts a composer turn
   And I tap where the send button was
-  Then the relay receives the sent text <message>
-  And the relay is not asked to stop the turn
+  Then the daemon receives the sent text <message>
+  And the daemon is not asked to stop the turn
   When I tap the stop button after it arms
-  Then the relay is asked to stop the turn
+  Then the daemon is asked to stop the turn
 
 Examples:
   | message     |

@@ -42,7 +42,7 @@ function requireParentId(page: Page): string {
 	return id;
 }
 
-/** Replace the shell with the parent and its Side Threads, as the relay pushes them. */
+/** Replace the shell with the parent and its Side Threads, as the daemon pushes them. */
 async function setSideThreads(
 	page: Page,
 	sideThreads: readonly Record<string, unknown>[],
@@ -89,7 +89,7 @@ export const sideThreadsHandlers: StepHandler[] = [
 	},
 	{
 		name: "answer Side Thread requests",
-		match: /^the relay answers Side Thread requests$/,
+		match: /^the daemon answers Side Thread requests$/,
 		run: async ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				StartSideThread: () => ({ sessionId: NEW_SIDE_THREAD }),
@@ -110,7 +110,7 @@ export const sideThreadsHandlers: StepHandler[] = [
 			await expect(world.page).toHaveURL(
 				new RegExp(`/s/${NEW_SIDE_THREAD}(?:\\?|$)`),
 			);
-			// The relay's family push: the new row joins the shell.
+			// The daemon's family push: the new row joins the shell.
 			await setSideThreads(world.page, [
 				{ id: NEW_SIDE_THREAD, title: match[1], age: 0 },
 			]);

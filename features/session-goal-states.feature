@@ -92,7 +92,7 @@ Scenario Outline: A recently cleared goal can be sent again with Undo
   And the layout region visually matches <baseline> at <threshold> percent
   When I type Keep this draft into the composer
   And I click Undo for the cleared goal
-  Then the mock relay received 1 SetGoal action for <condition> with distinct command ids and no goal chat message
+  Then the mock daemon received 1 SetGoal action for <condition> with distinct command ids and no goal chat message
   And the cleared goal bar is not rendered
   And the composer draft still reads Keep this draft
 
@@ -110,7 +110,7 @@ Scenario Outline: A clear shows Clearing, then the turn Claude queued it behind,
   When the session reports the goal clear Queued
   Then the pending goal bar reads <queued> and offers Stop
   When I press Stop in the pending goal bar
-  Then the mock relay received a stop and no further goal action
+  Then the mock daemon received a stop and no further goal action
   When Claude confirms the goal clear
   Then the pending goal bar is not rendered
   And no session goal subtitle or transcript notice is rendered
@@ -126,7 +126,7 @@ Scenario Outline: A clear Claude has not confirmed offers Retry under a new comm
   And the session reports the goal clear Unconfirmed
   Then the pending goal bar reads Clear not confirmed and offers Retry
   When I press Retry in the pending goal bar
-  Then the mock relay received 1 ClearGoal action with distinct command ids and no goal chat message
+  Then the mock daemon received 1 ClearGoal action with distinct command ids and no goal chat message
 
 Examples:
   | condition             |
@@ -154,7 +154,7 @@ Scenario Outline: A pause shows Pausing until it is confirmed, and an unconfirme
   When the session reports the goal pause Unconfirmed
   Then the pending goal bar reads Pause not confirmed and offers Retry
   When I press Retry in the pending goal bar
-  Then the mock relay received 1 PauseGoal action with distinct command ids and no goal chat message
+  Then the mock daemon received 1 PauseGoal action with distinct command ids and no goal chat message
 
 Examples:
   | condition             |
@@ -167,7 +167,7 @@ Scenario Outline: A pause or clear applied mid-turn shows a note with Stop that 
   And Codex <change> the goal while its turn finishes
   Then the goal note reads <note> and offers Stop
   When I press Stop in the goal note
-  Then the mock relay received a stop and no further goal action
+  Then the mock daemon received a stop and no further goal action
   When Codex's turn ends
   Then the goal note is not rendered
 

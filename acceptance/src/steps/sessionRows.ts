@@ -375,7 +375,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 		},
 	},
 	{
-		// session.renamed has no relay message: committing it re-projects the
+		// session.renamed has no daemon message: committing it re-projects the
 		// session, and the shell stream upserts the row with its new title.
 		name: "rename the OpenCode session from the server",
 		match: /^the server renames the OpenCode session to "([^"]+)"$/,

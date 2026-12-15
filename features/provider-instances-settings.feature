@@ -196,9 +196,9 @@ Scenario: moving the default makes the former built-in an ordinary picker accoun
   Then the picker selects the Personal account
   And the picker account names are Personal, Claude
   When I close the model picker
-  And the mock relay reports OpenCode reconnecting
+  And the mock daemon reports OpenCode reconnecting
   Then the OpenCode connection banner is not visible
-  When the relay disconnects and reconnect attempts are held
+  When the daemon disconnects and reconnect attempts are held
   Then the connect overlay offers no OpenCode instance actions
 
 Scenario: no built-in account is manufactured from a cached Claude catalogue
@@ -244,7 +244,7 @@ Scenario: deleted-account history follows the server's effective account when th
   Then the session composer and usage meter use the Personal account
   When the session hits the five_hour limit on deleted-account resetting at none
   Then the session's usage limit names Personal
-  When the mock relay reports OpenCode reconnecting
+  When the mock daemon reports OpenCode reconnecting
   Then the OpenCode connection banner is not visible
   When the deleted-account session is published on Claude after a default change
   Then the session composer and usage meter use the Claude account

@@ -15,7 +15,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	openSessionRoute,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -272,7 +272,7 @@ export const headMovesHandlers: StepHandler[] = [
 			});
 			rpc.upsertShellRow(row);
 			rpc.setFamilyRows([row]);
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {
@@ -807,7 +807,7 @@ export const headMovesHandlers: StepHandler[] = [
 					),
 			);
 			expect(cut).toBeGreaterThan(0);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: { hasMore: false, messages: messages.slice(0, cut) },

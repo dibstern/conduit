@@ -94,9 +94,9 @@ Scenario Outline: choose Cursor parameters for the first and next turn
   When I type First Cursor turn into the composer
   And I send the composer message
   Then the Cursor session is created with model <model> and parameters <first>
-  When the Cursor relay starts the sent turn
-  And the Cursor relay streams text First reply
-  And the Cursor relay completes the turn
+  When the Cursor daemon starts the sent turn
+  And the Cursor daemon streams text First reply
+  And the Cursor daemon completes the turn
   Then the Cursor composer is idle
   When I open the model picker
   Then the Cursor rows show <first_values>

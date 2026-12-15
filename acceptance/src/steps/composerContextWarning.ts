@@ -8,7 +8,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
 	openModelPicker,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 } from "./shared.js";
 
@@ -58,14 +58,14 @@ export const composerContextWarningHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "report context usage through mock relay transcript",
-		match: /^the mock relay reports context ([0-9]+(?:\.[0-9]+)?) percent$/,
+		name: "report context usage through mock daemon transcript",
+		match: /^the mock daemon reports context ([0-9]+(?:\.[0-9]+)?) percent$/,
 		run: async ({ world, match }) => {
 			const percent = Number(match[1]);
 			const sessionId = new URL(world.page.url()).pathname.split("/")[2];
 			if (!sessionId) throw new Error("Context usage requires an open session");
 			// Usage reaches the composer through the durable detail feed, not a raw result.
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {
@@ -156,7 +156,7 @@ export const composerContextWarningHandlers: StepHandler[] = [
 	{
 		name: "replay current session compaction state",
 		match:
-			/^the mock relay (starts|fails|completes) compaction for the current session( with unreported token usage)?$/,
+			/^the mock daemon (starts|fails|completes) compaction for the current session( with unreported token usage)?$/,
 		run: async ({ world, match }) => {
 			const sessionId = new URL(world.page.url()).pathname.split("/")[2];
 			if (!sessionId) throw new Error("Compaction requires an open session");
@@ -186,7 +186,7 @@ export const composerContextWarningHandlers: StepHandler[] = [
 				)
 				.first()
 				.getAttribute("data-instance-id");
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "compaction",
 				provider:
 					mockInstances
@@ -203,7 +203,7 @@ export const composerContextWarningHandlers: StepHandler[] = [
 			});
 			// The summary's completed assistant message (or error) also ends
 			// the provider turn and advances the session's turn-end metadata.
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "done",
 				sessionId,
 				code: state === "failed" ? 1 : 0,

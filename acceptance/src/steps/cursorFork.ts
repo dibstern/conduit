@@ -4,7 +4,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	openSessionRoute,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -74,7 +74,7 @@ export const cursorForkHandlers: StepHandler[] = [
 						? { provider: "claude", model: "claude-sonnet-4-5" }
 						: { provider: "anthropic", model: "claude-sonnet-4" };
 			const rpc = requireRpcControl(world.page);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			const getModels = rpc.stubs.GetModels ?? rpc.catalogStubs().GetModels;
 			const getAgents = rpc.stubs.GetAgents ?? rpc.catalogStubs().GetAgents;
 			const sourceRow = {
@@ -132,7 +132,7 @@ export const cursorForkHandlers: StepHandler[] = [
 					};
 					rpc.upsertShellRow(forkRow);
 					rpc.setFamilyRows([sourceRow, forkRow]);
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "mock_transcript_snapshot",
 						sessionId: forkId,
 						history: { hasMore: false, messages: forkMessages },
@@ -148,7 +148,7 @@ export const cursorForkHandlers: StepHandler[] = [
 			});
 			rpc.upsertShellRow(sourceRow);
 			rpc.setFamilyRows([sourceRow]);
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId: sourceId,
 				history: { hasMore: false, messages: sourceMessages },
@@ -183,7 +183,7 @@ export const cursorForkHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert selected fork boundary",
-		match: /^the relay receives the selected fork point$/,
+		match: /^the daemon receives the selected fork point$/,
 		run: async ({ world }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) => candidate.tag === "ForkSession",
@@ -275,8 +275,8 @@ export const cursorForkHandlers: StepHandler[] = [
 					request.payload["sessionId"] === forkId &&
 					request.payload["text"] === forkPrompt,
 			);
-			const relay = requireRelayControl(world.page);
-			relay.sendMessage({
+			const daemon = requireDaemonControl(world.page);
+			daemon.sendMessage({
 				type: "user_message",
 				sessionId: forkId,
 				messageId: "fork-question",
@@ -284,13 +284,13 @@ export const cursorForkHandlers: StepHandler[] = [
 				inputId: request.payload["inputId"],
 			});
 			setSessionRowStatus(world.page, forkId, "busy");
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "delta",
 				sessionId: forkId,
 				messageId: "fork-answer",
 				text: forkReply,
 			});
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "done",
 				sessionId: forkId,
 				messageId: "fork-answer",

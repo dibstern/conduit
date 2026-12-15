@@ -9,7 +9,7 @@ Scenario Outline: phone Words controls warn at the selected context threshold
   And I choose <threshold> for composer context warnings
   And I open settings to the General section
   And I choose Words for composer controls
-  And the mock relay reports context <percent> percent
+  And the mock daemon reports context <percent> percent
   Then the composer context warning is <visibility>
   And the Words row context usage is <warning>
   When I open the model picker
@@ -36,7 +36,7 @@ Scenario: Never suppresses high context warnings in the composer and picker
   And I choose Never for composer context warnings
   And I open settings to the General section
   And I choose Words for composer controls
-  And the mock relay reports context 97 percent
+  And the mock daemon reports context 97 percent
   Then the composer context warning is not visible
   And the Words row context usage is not warned
   When I open the model picker
@@ -47,15 +47,15 @@ Scenario Outline: Claude Compact sends the slash command and yields to the trans
   And the viewport is a phone
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   Then the composer context warning is visible
   And the composer context warning reads Context 85% full. Compact soon to keep replies sharp.
   When I press Compact in the composer context warning
   Then the Compact RPC sends exactly /compact for the current session
-  When the mock relay starts compaction for the current session
+  When the mock daemon starts compaction for the current session
   Then the composer context warning is not visible
   And the transcript has a Compacting context rule
-  When the mock relay <outcome> compaction for the current session
+  When the mock daemon <outcome> compaction for the current session
   Then the composer context warning is visible
   And the composer context warning reads Context <percent>% full. Compact soon to keep replies sharp.
 
@@ -69,10 +69,10 @@ Scenario: Claude retains context usage when compaction does not report post toke
   And the viewport is a phone
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   And I press Compact in the composer context warning
   Then the Compact RPC sends exactly /compact for the current session
-  When the mock relay completes compaction for the current session with unreported token usage
+  When the mock daemon completes compaction for the current session with unreported token usage
   Then the picker shows context usage 85 percent
 
 Scenario Outline: OpenCode Compact sends the slash command and follows compaction without token counts
@@ -80,21 +80,21 @@ Scenario Outline: OpenCode Compact sends the slash command and follows compactio
   And the viewport is a phone
   And a session already exists on the OpenCode harness
   And the composer picker has the OpenCode catalog
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   Then the composer context warning is visible
   And the composer context warning reads Context 85% full. Compact soon to keep replies sharp.
   And the composer Compact action is present
   When I press Compact in the composer context warning
   Then the Compact RPC sends exactly /compact for the current session
-  When the mock relay starts compaction for the current session
+  When the mock daemon starts compaction for the current session
   Then the composer context warning is not visible
   And the transcript has a Compacting context rule
   And the composer is busy after compaction
-  When the mock relay <outcome> compaction for the current session with unreported token usage
+  When the mock daemon <outcome> compaction for the current session with unreported token usage
   Then the composer context warning is <visibility>
   And the composer is idle after compaction
   And the picker <usage>
-  When the mock relay reports context 30 percent
+  When the mock daemon reports context 30 percent
   Then the composer context warning is not visible
 
 Examples:
@@ -107,7 +107,7 @@ Scenario Outline: phone Icons controls show the context warning above the field
   And the viewport is a phone
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   Then the composer context warning is visible
   And the context warning is an inset tab fused to the composer
   And the composer region visually matches <baseline> at <threshold> percent
@@ -123,7 +123,7 @@ Scenario Outline: phone Words controls show the context warning and usage below 
   And the composer picker has the Claude catalog
   When I open settings to the General section
   And I choose Words for composer controls
-  And the mock relay reports context 85 percent
+  And the mock daemon reports context 85 percent
   Then the composer context warning is visible
   And the context warning is an inset tab fused to the composer
   And the Words row context usage is warned
@@ -138,7 +138,7 @@ Scenario Outline: desktop Icons controls show the context warning above the fiel
   And the conduit app is served with the connected mockup
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
-  When the mock relay reports context 85 percent
+  When the mock daemon reports context 85 percent
   Then the composer context warning is visible
   And the context warning is an inset tab fused to the composer
   And the composer region visually matches <baseline> at <threshold> percent

@@ -129,7 +129,7 @@ Scenario Outline: phone Words keeps its checkout chip and inline Session panel w
   And the checkout has uncommitted changes, 2 ahead, 1 behind and a rebase in progress
   And the session has a workspace hint at /workspace/conduit-hint
   And the composer uses words controls
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   Then the phone Words row shows checkout and keeps 42% context in its summary
   And the phone composer checkout is one branch icon with a 44 pixel touch target
   And the session header has no checkout
@@ -181,7 +181,7 @@ Scenario Outline: D1 the words row keeps what and where at every composer tier
   And the composer checkout is conduit / account-chip as worktree
   And approvals are ask
   And the composer uses words controls
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   When I tap the effort word
   And I set effort to high
   And I close the model picker
@@ -208,7 +208,7 @@ Scenario Outline: long Words checkout branches truncate and stay complete in the
   And the composer checkout is conduit-worktrees / feature/session-account-chip-redesign as worktree
   And approvals are ask
   And the composer uses words controls
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   When I tap the effort word
   And I set effort to high
   And I close the model picker

@@ -11,7 +11,7 @@ import {
 } from "../../../test/e2e/helpers/rpc-mock.js";
 import type { WsMockControl } from "../../../test/e2e/helpers/ws-mock.js";
 
-export const relayControls = new WeakMap<Page, WsMockControl>();
+export const daemonControls = new WeakMap<Page, WsMockControl>();
 export const rpcControls = new WeakMap<Page, RpcMockControl>();
 /** Explicit opt-in for the surfacing acceptance scenarios. */
 export const mockMessageSurfacing = new WeakMap<Page, MessageSurfacingStatus>();
@@ -35,7 +35,7 @@ export const mockInstances = new WeakMap<
 	Array<Record<string, unknown>>
 >();
 
-/** Mirror the relay's makeInstanceId slugging so rail test ids stay stable. */
+/** Mirror the daemon's makeInstanceId slugging so rail test ids stay stable. */
 /** Waits for CSS transitions, such as a phone drop-down gliding in, so geometry reads its resting place. */
 export async function settleTransitions(page: Page): Promise<void> {
 	await page.evaluate(async () => {
@@ -64,9 +64,9 @@ export function instanceSlug(name: string): string {
 	);
 }
 
-export function requireRelayControl(page: Page): WsMockControl {
-	const control = relayControls.get(page);
-	if (!control) throw new Error("Mock relay was not initialised");
+export function requireDaemonControl(page: Page): WsMockControl {
+	const control = daemonControls.get(page);
+	if (!control) throw new Error("Mock daemon was not initialised");
 	return control;
 }
 
@@ -292,13 +292,13 @@ export function exampleValue(
 }
 
 export const openSessionRoute = async (page: Page, sessionId: string) => {
-	const relay = requireRelayControl(page);
-	const connections = relay.connections;
+	const daemon = requireDaemonControl(page);
+	const connections = daemon.connections;
 	await page.goto(
 		new URL(`/s/${encodeURIComponent(sessionId)}`, page.url()).toString(),
 	);
 	// Fence on the new RPC connection before waiting for the session view.
-	await expect.poll(() => relay.connections).toBeGreaterThan(connections);
+	await expect.poll(() => daemon.connections).toBeGreaterThan(connections);
 	await requireRpcControl(page).waitForRequest(
 		(request) =>
 			request.tag === "ViewSession" &&

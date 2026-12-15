@@ -82,7 +82,7 @@ Examples:
   | duo-fp-kfull-goal | duo-fp-rail-goal | 98        |
 
 Scenario Outline: The context hairline turns amber at 80 percent
-  When the mock relay reports context <percent> percent
+  When the mock daemon reports context <percent> percent
   Then the context hairline reads <percent>% context in <colour>
   And the context hairline ends 8 pixels above the home indicator
   And the composer region visually matches <composer> at <threshold> percent
@@ -95,7 +95,7 @@ Examples:
 Scenario Outline: The hairline turns amber at 80 percent whatever the warning setting
   When I open settings to the General section
   And I choose <threshold> for composer context warnings
-  And the mock relay reports context <percent> percent
+  And the mock daemon reports context <percent> percent
   Then the context hairline reads <percent>% context in <colour>
 
 Examples:

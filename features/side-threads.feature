@@ -6,7 +6,7 @@ Scenario Outline: $btw and $side ask a Side Thread that points back to its paren
   And the composer status clock is frozen
   And a session already exists on the Claude harness
   And the session has 0 Side Threads
-  And the relay answers Side Thread requests
+  And the daemon answers Side Thread requests
   When I type <command> Which visual baseline is stale? into the composer
   And I send the composer message
   Then a Side Thread titled Which visual baseline is stale? is started from the session

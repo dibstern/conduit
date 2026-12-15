@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { SessionBusy } from "../../../src/lib/contracts/limit-recovery.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 import { currentSessionId } from "./usageLimitStrip.js";
 
 /** The input id each send held behind the moving head took, per page. */
@@ -12,7 +12,7 @@ export const headMoveHandlers: StepHandler[] = [
 		name: "the daemon holds sends and refuses head moves while the head moves",
 		match: /^the conversation is moving to another point$/,
 		run: ({ world }) => {
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			const held = new Map<string, string>();
 			heldIds.set(world.page, held);
 			const refuse = ({ sessionId }: { sessionId: string }) => {
@@ -26,7 +26,7 @@ export const headMoveHandlers: StepHandler[] = [
 				// The inbox admits the send as queued; it waits for the move to land.
 				"input.submit": ({ sessionId, inputId, text }) => {
 					held.set(text, inputId);
-					relay.sendMessage({
+					daemon.sendMessage({
 						type: "mock_pending_input",
 						sessionId,
 						inputId,
@@ -47,7 +47,7 @@ export const headMoveHandlers: StepHandler[] = [
 			const inputId = heldIds.get(world.page)?.get(text);
 			if (!inputId) throw new Error(`Nothing was held as ${text}`);
 			const sessionId = currentSessionId(world.page);
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{ type: "mock_pending_input_removed", sessionId, inputId },
 				{ type: "user_message", text, inputId },
 			]);

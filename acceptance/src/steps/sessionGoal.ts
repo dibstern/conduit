@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import type { SessionGoalChangedPayload } from "../../../src/lib/contracts/stored-event.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -26,9 +26,9 @@ export const sessionGoalHandlers: StepHandler[] = [
 				},
 			};
 			goals.set(world.page, facts);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			setSessionRowStatus(world.page, sessionId, "busy", { goalState: facts });
-			relay.sendMessage({ type: "session.goal_changed", ...facts });
+			daemon.sendMessage({ type: "session.goal_changed", ...facts });
 		},
 	},
 	{
@@ -46,7 +46,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 				},
 			};
 			goals.set(world.page, facts);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});
@@ -74,11 +74,11 @@ export const sessionGoalHandlers: StepHandler[] = [
 				goal: { ...previous.goal, iterations: 2, lastReason: undefined },
 			};
 			goals.set(world.page, facts);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			setSessionRowStatus(world.page, facts.sessionId, "idle", {
 				goalState: facts,
 			});
-			relay.sendMessage({ type: "session.goal_changed", ...facts });
+			daemon.sendMessage({ type: "session.goal_changed", ...facts });
 		},
 	},
 	{
@@ -92,11 +92,11 @@ export const sessionGoalHandlers: StepHandler[] = [
 				pausedReason: match[1] ?? "",
 			};
 			goals.set(world.page, facts);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			setSessionRowStatus(world.page, facts.sessionId, "idle", {
 				goalState: facts,
 			});
-			relay.sendMessage({ type: "session.goal_changed", ...facts });
+			daemon.sendMessage({ type: "session.goal_changed", ...facts });
 		},
 	},
 	{
@@ -119,11 +119,11 @@ export const sessionGoalHandlers: StepHandler[] = [
 				endedAt,
 			};
 			goals.set(world.page, facts);
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			setSessionRowStatus(world.page, facts.sessionId, "idle", {
 				goalState: facts,
 			});
-			relay.sendMessage({ type: "session.goal_changed", ...facts });
+			daemon.sendMessage({ type: "session.goal_changed", ...facts });
 		},
 	},
 	{
@@ -140,7 +140,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 				endedAt: await world.page.evaluate(() => Date.now()),
 			};
 			goals.set(world.page, facts);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});
@@ -188,7 +188,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 				goalState: facts,
 				goalPhase: undefined,
 			});
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});
@@ -240,7 +240,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 				goalState: facts,
 				goalPhase: undefined,
 			});
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});
@@ -257,7 +257,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 			setSessionRowStatus(world.page, facts.sessionId, "idle", {
 				goalState: facts,
 			});
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});
@@ -317,7 +317,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 	{
 		name: "assert goal browser action",
 		match:
-			/^the mock relay received (\d+) (SetGoal|ClearGoal|PauseGoal|ResumeGoal) actions?(?: for (.+))? with distinct command ids and no goal chat message$/,
+			/^the mock daemon received (\d+) (SetGoal|ClearGoal|PauseGoal|ResumeGoal) actions?(?: for (.+))? with distinct command ids and no goal chat message$/,
 		run: async ({ world, match }) => {
 			const sessionId = new URL(world.page.url()).pathname.split("/")[2];
 			const rpc = requireRpcControl(world.page);
@@ -344,7 +344,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert stop without a goal action",
-		match: /^the mock relay received a stop and no further goal action$/,
+		match: /^the mock daemon received a stop and no further goal action$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
 			const before = rpc
@@ -536,7 +536,7 @@ export const sessionGoalHandlers: StepHandler[] = [
 			);
 			await world.page.reload();
 			await expect(world.page.locator("#input")).toBeVisible();
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "session.goal_changed",
 				...facts,
 			});

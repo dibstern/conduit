@@ -12,7 +12,7 @@ Scenario Outline: On a <viewport>, Fork into lists the other projects and opens 
   And the viewport is a <viewport>
   And the sidebar has the project tree fixture
   And opening a session attaches the session's own project
-  And the relay forks sessions into the chosen project
+  And the daemon forks sessions into the chosen project
   When I open the commands for Atlas session 1 on a <viewport>
   Then Fork into offers beacon, comet and delta on a <viewport>
   When I fork into beacon on a <viewport>

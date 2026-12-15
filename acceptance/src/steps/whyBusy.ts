@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, setSessionRowStatus } from "./shared.js";
+import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
 
 const openSession = (page: Page): string => {
 	const sessionId = new URL(page.url()).pathname.split("/")[2];
@@ -37,7 +37,7 @@ export const whyBusyHandlers: StepHandler[] = [
 			const sessionId = openSession(world.page);
 			const start = PINNED_CLOCK_MS - 60_000;
 			// Shaped as toolRowsEndedByRun.ts seeds a turn; one step is still open.
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {

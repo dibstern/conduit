@@ -191,7 +191,7 @@ Scenario Outline: the phone model pill opens the Session panel
   And the composer picker has the Claude catalog
   And approvals are ask
   And the composer checkout is conduit / account-chip as worktree
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   When I set effort to high
   And I open the phone Session panel
   Then the phone Session panel has Harness and Account sections and Model, Context, Effort, Agent, Permissions and Checkout rows
@@ -513,7 +513,7 @@ Scenario Outline: narrow desktop composers keep send visible after checkout coll
   And the composer region visually matches <baseline> at <threshold> percent
   When I type Verify the narrow composer into the composer
   And I send the composer message
-  Then the relay receives the sent text Verify the narrow composer
+  Then the daemon receives the sent text Verify the narrow composer
   When I open the composer checkout menu
   Then the composer checkout menu shows conduit-worktrees and feature/session-account-chip-redesign in full
 
@@ -568,7 +568,7 @@ Scenario Outline: the picker root carries the agent and switches it
   When I view Agent choices in the picker
   Then the picker lists agents Planner, Reviewer
   When I choose agent Reviewer in the picker
-  Then the relay is asked to switch the agent to reviewer
+  Then the daemon is asked to switch the agent to reviewer
   And the picker agent row reads Reviewer
 
 Examples:
@@ -594,7 +594,7 @@ Scenario Outline: the dollar menu pins goal and reports compact context
   And the viewport is a <viewport>
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
-  And the mock relay reports context 86 percent
+  And the mock daemon reports context 86 percent
   When I type $ into the composer
   Then the built-in menu pins $goal first with a teal icon
   And the command menu offers $btw

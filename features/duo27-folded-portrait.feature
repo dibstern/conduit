@@ -13,7 +13,7 @@ Background:
   And a session already exists on the Claude harness
   And the viewport is a duo folded portrait on iOS 27.2
   And the model offers effort levels low, medium, high, xhigh, max
-  And the mock relay reports context 42 percent
+  And the mock daemon reports context 42 percent
   And the handoff settles
 
 Scenario: With the keyboard closed the composer is one row, with the context hairline under it
@@ -35,7 +35,7 @@ Scenario Outline: Send folds the open composer back to one row
   And I type <message> into the composer
   And the handoff settles
   And I tap the composer's Send control
-  Then the relay receives the sent text <message>
+  Then the daemon receives the sent text <message>
   When I close the keyboard
   Then the composer shows Expand, field, Stop on one row, none more than 18 pixels apart
 

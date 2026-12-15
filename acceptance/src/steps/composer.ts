@@ -4,10 +4,10 @@ import { InputPage } from "../../../test/e2e/page-objects/input.page.js";
 import { DESKTOP_VIEWPORT, PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
+	daemonControls,
 	openModelPicker,
 	openSessionRoute,
-	relayControls,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	rpcControls,
 } from "./shared.js";
@@ -61,7 +61,7 @@ export const composerHandlers: StepHandler[] = [
 			for (let index = 0; index < 12; index++) {
 				const text = `Device message ${index + 1}`;
 				texts.push(text);
-				requireRelayControl(page).sendMessage({
+				requireDaemonControl(page).sendMessage({
 					type: "user_message",
 					sessionId: "sess-mockup-001",
 					text,
@@ -202,7 +202,7 @@ export const composerHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert stop request",
-		match: /^the relay is (not )?asked to stop the turn$/,
+		match: /^the daemon is (not )?asked to stop the turn$/,
 		run: async ({ world, match }) => {
 			const rpc = requireRpcControl(world.page);
 			const isCancel = (request: { tag: string }) =>
@@ -213,7 +213,7 @@ export const composerHandlers: StepHandler[] = [
 			}
 			await world.page.waitForTimeout(300);
 			if (rpc.getRequests().some(isCancel))
-				throw new Error("Relay was asked to stop the turn");
+				throw new Error("Daemon was asked to stop the turn");
 		},
 	},
 	{
@@ -233,7 +233,7 @@ export const composerHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert sent text",
-		match: /^the relay receives the sent text (.+)$/,
+		match: /^the daemon receives the sent text (.+)$/,
 		run: async ({ world, match }) => {
 			const rpcControl = rpcControls.get(world.page);
 			if (!rpcControl) throw new Error("Mock RPC was not initialised");
@@ -246,13 +246,14 @@ export const composerHandlers: StepHandler[] = [
 	},
 	{
 		name: "replay sent message for selected session",
-		match: /^the mock relay replays the sent message for the selected session$/,
+		match:
+			/^the mock daemon replays the sent message for the selected session$/,
 		run: async ({ world }) => {
 			const message = composerMessages.get(world.page);
 			const rpcControl = rpcControls.get(world.page);
-			const relayControl = relayControls.get(world.page);
-			if (message == null || !rpcControl || !relayControl) {
-				throw new Error("Mock relay controls were not initialised");
+			const daemonControl = daemonControls.get(world.page);
+			if (message == null || !rpcControl || !daemonControl) {
+				throw new Error("Mock daemon controls were not initialised");
 			}
 
 			// The composer hands the provider its own spelling of $goal.
@@ -263,8 +264,8 @@ export const composerHandlers: StepHandler[] = [
 			);
 			// Stand in for the adapter placing the sent message, which replaces the
 			// browser's own copy, then finish the turn the send started, as the
-			// relay's done does.
-			await relayControl.sendMessages([
+			// daemon's done does.
+			await daemonControl.sendMessages([
 				{
 					type: "user_message",
 					text: sent,
@@ -276,7 +277,7 @@ export const composerHandlers: StepHandler[] = [
 	},
 	{
 		name: "replay subagent family",
-		match: /^the mock relay replays a session family with a parent$/,
+		match: /^the mock daemon replays a session family with a parent$/,
 		run: async ({ world }) => {
 			await openSessionRoute(world.page, "sess-subagent");
 			sendMockFamily(world.page, [

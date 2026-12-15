@@ -3,7 +3,7 @@ import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -15,7 +15,7 @@ const shellId = "cursor-background-shell";
 export const cursorSteerHandlers: StepHandler[] = [
 	{
 		name: "hold a Cursor steer",
-		match: /^the Cursor relay holds the steer (.+)$/,
+		match: /^the Cursor daemon holds the steer (.+)$/,
 		run: async ({ world, match }) => {
 			await requireRpcControl(world.page).waitForRequest(
 				(request) =>
@@ -23,7 +23,7 @@ export const cursorSteerHandlers: StepHandler[] = [
 					request.payload["delivery"] === "steer" &&
 					request.payload["text"] === match[1],
 			);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_pending_input",
 				sessionId,
 				inputId,
@@ -35,17 +35,17 @@ export const cursorSteerHandlers: StepHandler[] = [
 	{
 		name: "deliver a Cursor steer or requeued input",
 		match:
-			/^the Cursor relay (delivers the steer|starts the requeued input) (.+)$/,
+			/^the Cursor daemon (delivers the steer|starts the requeued input) (.+)$/,
 		run: ({ world, match }) => {
-			const relay = requireRelayControl(world.page);
-			relay.sendMessage({
+			const daemon = requireDaemonControl(world.page);
+			daemon.sendMessage({
 				type: "user_message",
 				sessionId,
 				messageId: "cursor-steered-user",
 				text: match[2],
 				steered: match[1] === "delivers the steer",
 			});
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "mock_pending_input_removed",
 				sessionId,
 				inputId,
@@ -55,9 +55,9 @@ export const cursorSteerHandlers: StepHandler[] = [
 	},
 	{
 		name: "decline a Cursor steer",
-		match: /^the Cursor relay declines the steer (.+)$/,
+		match: /^the Cursor daemon declines the steer (.+)$/,
 		run: ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_pending_input",
 				sessionId,
 				inputId,
@@ -91,7 +91,7 @@ export const cursorSteerHandlers: StepHandler[] = [
 	},
 	{
 		name: "publish a backgrounded Cursor shell",
-		match: /^the Cursor relay reports a shell moved to the background$/,
+		match: /^the Cursor daemon reports a shell moved to the background$/,
 		run: async ({ world }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) =>
@@ -140,7 +140,7 @@ export const cursorSteerHandlers: StepHandler[] = [
 					],
 				},
 			];
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: { hasMore: false, messages },

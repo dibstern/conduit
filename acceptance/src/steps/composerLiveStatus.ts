@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, setSessionRowStatus } from "./shared.js";
+import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
 
 const STATUS_CLOCK = new Date("2026-10-02T00:00:00Z");
 
@@ -15,11 +15,11 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "start composer turn",
-		match: /^the mock relay starts a composer turn$/,
+		match: /^the mock daemon starts a composer turn$/,
 		run: async ({ world }) => {
 			const createdAt = await world.page.evaluate(() => Date.now());
-			const relay = requireRelayControl(world.page);
-			relay.sendMessage({
+			const daemon = requireDaemonControl(world.page);
+			daemon.sendMessage({
 				type: "user_message",
 				sessionId: "sess-mockup-001",
 				messageId: `composer-status-user-${createdAt}`,
@@ -68,9 +68,9 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "replay composer reasoning",
-		match: /^the mock relay (begins|ends) composer reasoning$/,
+		match: /^the mock daemon (begins|ends) composer reasoning$/,
 		run: async ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: match[1] === "begins" ? "thinking_delta" : "thinking_stop",
 				text: "Consider the next step.",
 				messageId: "composer-status-turn",
@@ -79,13 +79,13 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "replay composer tool",
-		match: /^the mock relay runs (Bash|Read) with (.+)$/,
+		match: /^the mock daemon runs (Bash|Read) with (.+)$/,
 		run: async ({ world, match }) => {
 			const name = match[1] ?? "Read";
 			const argument = match[2] ?? "";
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			const id = `composer-status-${name}`;
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "tool_start",
 				id,
 				name,
@@ -93,7 +93,7 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 			});
 			// Wait for the projected tool before the retained input update.
 			await world.page.locator(`[data-tool-id="${id}"]`).waitFor();
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "tool_executing",
 				id,
 				name,
@@ -103,9 +103,9 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "finish composer tool",
-		match: /^the mock relay finishes the composer tool$/,
+		match: /^the mock daemon finishes the composer tool$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "tool_result",
 				id: "composer-status-Bash",
 				content: "Finished",
@@ -174,9 +174,9 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "stream a long live turn",
-		match: /^the mock relay streams a long composer turn$/,
+		match: /^the mock daemon streams a long composer turn$/,
 		run: async ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "delta",
 				text:
 					Array.from(
@@ -205,9 +205,9 @@ export const composerLiveStatusHandlers: StepHandler[] = [
 	},
 	{
 		name: "stream composer output",
-		match: /^the mock relay streams composer output (.+)$/,
+		match: /^the mock daemon streams composer output (.+)$/,
 		run: async ({ world, match }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "delta",
 				text: match[1] ?? "",
 				messageId: "composer-status-output",

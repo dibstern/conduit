@@ -3,7 +3,7 @@ import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const parentId = "sess-first-send";
 const taskId = "cursor-subagents-task";
@@ -21,7 +21,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 	{
 		name: "start Cursor subagent with live child steps",
 		match:
-			/^the Cursor relay starts a (foreground|background) subagent with live child steps$/,
+			/^the Cursor daemon starts a (foreground|background) subagent with live child steps$/,
 		run: ({ world, match }) => {
 			const rpc = requireRpcControl(world.page);
 			const getModels = rpc.stubs.GetModels ?? rpc.catalogStubs().GetModels;
@@ -181,7 +181,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 				[parentId, parentMessages],
 				[childId, childMessages],
 			] as const) {
-				requireRelayControl(world.page).sendMessage({
+				requireDaemonControl(world.page).sendMessage({
 					type: "mock_transcript_snapshot",
 					sessionId,
 					history: { hasMore: false, messages },
@@ -260,7 +260,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 		name: "stream Cursor child text update",
 		match: /^the Cursor child streams another live update$/,
 		run: ({ world }) => {
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "delta",
 				sessionId: childId,
 				messageId: childMessageId,

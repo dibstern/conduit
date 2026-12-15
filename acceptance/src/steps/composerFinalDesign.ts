@@ -1298,7 +1298,7 @@ export const composerFinalDesignHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert agent switch request",
-		match: /^the relay is asked to switch the agent to (.+)$/,
+		match: /^the daemon is asked to switch the agent to (.+)$/,
 		run: async ({ world, match }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) => candidate.tag === "SwitchAgent",

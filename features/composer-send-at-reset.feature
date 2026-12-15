@@ -88,7 +88,7 @@ Examples:
 Scenario Outline: clicking or pressing Enter queues an ordinary input with its reset caption
   Given the viewport is a <viewport>
   And Usage settings have one Claude account in the limit state
-  And the mock relay holds submitted messages until reset
+  And the mock daemon holds submitted messages until reset
   When I type Also run the provider tests afterwards into the composer
   And I send the reset-bound message with <method>
   Then the pending-input tray has 1 row
@@ -120,7 +120,7 @@ Scenario Outline: tray strip and composer agree on the scheduled Resume time
   Given the viewport is a <viewport>
   And Usage settings have one Claude account in the limit state
   And the session has a scheduled reset continuation at 2026-01-01T15:37:00Z
-  And the mock relay holds submitted messages until reset
+  And the mock daemon holds submitted messages until reset
   When I type Also run the provider tests afterwards into the composer
   And I send the reset-bound message with the button
   Then pending-input row 1 has the reset caption sends 3:37 pm
@@ -237,7 +237,7 @@ Scenario Outline: unknown Usage Readings are listed but automatic sends skip the
   And Usage settings have several Claude accounts in the limit state
   And the daemon's usage limits are auto-resume off, auto-switch on, order claude, work, spare
   And the mock usage reading for work becomes <reading_state>
-  And the mock relay accepts send-menu switches
+  And the mock daemon accepts send-menu switches
   When I type Check the next task into the composer
   Then the auto-switch send button reads <label> for spare
   When I open the composer send menu
@@ -264,7 +264,7 @@ Scenario Outline: unknown usage is used only after the user picks that account
   And the daemon's usage limits are auto-resume off, auto-switch <auto_switch>, order claude, work, spare
   And the mock usage reading for work becomes unknown
   And the mock usage reading for spare becomes unavailable
-  And the mock relay accepts send-menu switches
+  And the mock daemon accepts send-menu switches
   When I type Check the next task into the composer
   Then the composer send mode is at-reset
   And the reset send control announces Send at 3:13 pm
@@ -319,7 +319,7 @@ Scenario Outline: choosing the reset row changes the button and committing queue
   Given the viewport is a <viewport>
   And Usage settings have several Claude accounts in the limit state
   And the daemon's usage limits are auto-resume off, auto-switch on, order claude, work, spare
-  And the mock relay holds submitted messages until reset
+  And the mock daemon holds submitted messages until reset
   When I type Also run the provider tests afterwards into the composer
   Then the auto-switch send button reads <default_label> for work
   When I open the composer send menu
@@ -349,7 +349,7 @@ Examples:
 Scenario Outline: choosing Send now changes the button and committing switches before submitting
   Given the viewport is a <viewport>
   And Usage settings have several Claude accounts in the limit state
-  And the mock relay accepts send-menu switches
+  And the mock daemon accepts send-menu switches
   When I type Check the next task into the composer
   And I open the composer send menu
   And I choose Send now on work
@@ -400,7 +400,7 @@ Scenario Outline: auto-switch sends through the first account in the switch orde
   And Usage settings have several Claude accounts in the limit state
   And the daemon's usage limits are auto-resume off, auto-switch on, order claude, work, spare
   And the mock usage reading for claude becomes limited
-  And the mock relay accepts send-menu switches
+  And the mock daemon accepts send-menu switches
   When I type Check the next task into the composer
   Then the composer send mode is switch
   And the auto-switch send button reads <label> for work
@@ -423,7 +423,7 @@ Scenario Outline: auto-switch uses reordered accounts and keeps the same reset c
   And Usage settings have several Claude accounts in the limit state
   And the daemon's usage limits are auto-resume off, auto-switch on, order claude, spare, work
   And the mock usage reading for claude becomes limited
-  And the mock relay holds submitted messages until reset
+  And the mock daemon holds submitted messages until reset
   When I type Check the next task into the composer
   Then the composer send mode is switch
   And the auto-switch send button reads <label> for spare
@@ -548,7 +548,7 @@ Scenario: a reset pick is forgotten when the limit clears
 Scenario: Cmd+Enter commits the picked account with the existing steer delivery
   Given the viewport is a desktop
   And Usage settings have several Claude accounts in the limit state
-  And the mock relay accepts send-menu switches
+  And the mock daemon accepts send-menu switches
   When I type Steer through the picked account into the composer
   And I open the composer send menu
   And I choose Send now on spare

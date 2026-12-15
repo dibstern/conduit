@@ -26,6 +26,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	createSessionDelays,
+	daemonControls,
 	detailFeeds,
 	effortOptions,
 	inheritedClaudeCommitAttribution,
@@ -35,7 +36,6 @@ import {
 	mockSessionSkills,
 	openSessionRoute,
 	rejectedEffortSwitches,
-	relayControls,
 	requireRpcControl,
 	rpcControls,
 	serveModelCatalog,
@@ -582,13 +582,13 @@ export const mockAppHandlers: StepHandler[] = [
 				(url) => url.pathname === "/info",
 				(route) => route.fulfill({ json: {} }),
 			);
-			const relayControl = await mockDaemonWebSocket(world.page, {
+			const daemonControl = await mockDaemonWebSocket(world.page, {
 				initMessages: modelExecutionMockup?.initMessages ?? unboundInitMessages,
 				responses: new Map(),
 				initDelay: 0,
 				messageDelay: 0,
 			});
-			relayControls.set(world.page, relayControl);
+			daemonControls.set(world.page, daemonControl);
 			const page = world.page;
 			// Account rows come from configured accounts, independently of cached models.
 			const initialInstances = [

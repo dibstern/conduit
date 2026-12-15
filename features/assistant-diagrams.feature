@@ -32,11 +32,11 @@ Scenario: a streaming diagram stays a code block until the message finishes
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop
   And I open a composer session
-  When the mock relay starts a composer turn
-  And the mock relay streams an assistant message with a flowchart diagram
+  When the mock daemon starts a composer turn
+  And the mock daemon streams an assistant message with a flowchart diagram
   Then the streaming message shows the diagram source in a mermaid code block
   And no diagram is drawn
-  When the mock relay finishes the assistant message
+  When the mock daemon finishes the assistant message
   Then the assistant message draws the diagram
   And no mermaid code block is left
 

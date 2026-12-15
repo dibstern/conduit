@@ -442,7 +442,7 @@ Scenario Outline: An open plan is reviewed and approved in Q&A
   When I select the Turn Q&A tab
   Then the plan approval is answerable only in Q&A
   When I approve the Q&A plan
-  Then the Q&A plan approval reaches the relay
+  Then the Q&A plan approval reaches the daemon
   And the answered Turn returns to its live log default
   And the messages region visually matches turn-qa-plan-approved-<jev>-<viewport> at 98 percent
 
@@ -625,7 +625,7 @@ Scenario Outline: Waiting defaults to Q&A, respects picks and returns to the liv
   Then Usage replaces the card and log without selecting a Show stop
   When I select the Turn Q&A tab
   And I answer the waiting turn question
-  Then the waiting turn answer reaches the relay
+  Then the waiting turn answer reaches the daemon
   And the answered Turn returns to its live log default
 
 Examples:
@@ -1292,7 +1292,7 @@ Scenario Outline: Open questions remain answerable in Q&A
   When I select the Turn Q&A tab
   Then the open hand-back is in Q&A instead of below the reply
   When I answer the waiting turn question
-  Then the waiting turn answer reaches the relay
+  Then the waiting turn answer reaches the daemon
   When I open the combined turn log
   Then the waiting hand-back becomes a compact log row
   And the messages region visually matches <baseline> at 98 percent

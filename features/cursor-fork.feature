@@ -7,7 +7,7 @@ Scenario Outline: fork a completed reply and continue without changing its sourc
   And a completed <provider> conversation is ready to fork
   Then the completed reply offers Fork from here
   When I fork the completed reply
-  Then the relay receives the selected fork point
+  Then the daemon receives the selected fork point
   And the fork opens with collapsed prior conversation and a source link
   And the messages region visually matches <shot> at <threshold> percent
   And the fork composer keeps the <provider> account

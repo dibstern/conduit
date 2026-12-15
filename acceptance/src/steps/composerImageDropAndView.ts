@@ -4,7 +4,7 @@ import { expect, type JSHandle, type Page } from "@playwright/test";
 import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const imageName = "drop-preview.png";
 const imageBytes = readFileSync(
@@ -139,7 +139,7 @@ export const composerImageDropAndViewHandlers: StepHandler[] = [
 	{
 		name: "assert original PNG attachment RPC and no text attachment",
 		match:
-			/^the relay receives only the dropped PNG with its original bytes and name$/,
+			/^the daemon receives only the dropped PNG with its original bytes and name$/,
 		run: async ({ world }) => {
 			const adds = requireRpcControl(world.page)
 				.getRequests()
@@ -214,7 +214,7 @@ export const composerImageDropAndViewHandlers: StepHandler[] = [
 					],
 				},
 			];
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: { messages, hasMore: false },

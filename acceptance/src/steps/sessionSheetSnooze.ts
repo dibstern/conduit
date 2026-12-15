@@ -63,7 +63,7 @@ const expectedUntil: Record<string, number | null> = {
 export const sessionSheetSnoozeHandlers: StepHandler[] = [
 	{
 		name: "stub snooze result",
-		match: /^the snooze relay (accepts|refuses) changes$/,
+		match: /^the snooze daemon (accepts|refuses) changes$/,
 		run: ({ world, match }) => {
 			const sessionId = new URL(world.page.url()).pathname.split("/")[2];
 			if (!sessionId) throw new Error("No session is open");
@@ -72,7 +72,7 @@ export const sessionSheetSnoozeHandlers: StepHandler[] = [
 				SnoozeSession: () => {
 					if (match[1] === "refuses")
 						return Promise.reject(
-							new WsRpcError({ message: "Relay unavailable" }),
+							new WsRpcError({ message: "Server unavailable" }),
 						);
 					return { ok: true as const };
 				},

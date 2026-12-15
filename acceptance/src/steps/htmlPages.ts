@@ -22,7 +22,7 @@ import {
 	PINNED_CLOCK_MS,
 } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRelayControl } from "./shared.js";
+import { requireDaemonControl } from "./shared.js";
 
 const created = PINNED_CLOCK_MS - 10 * 60_000;
 const sha256 = (text: string) =>
@@ -343,7 +343,7 @@ export const htmlPagesHandlers: StepHandler[] = [
 					stored: call.served !== "removed",
 				}),
 			);
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				pages,
@@ -1293,7 +1293,7 @@ export const htmlPagesHandlers: StepHandler[] = [
 					},
 				}),
 			);
-			requireRelayControl(page).sendMessage({
+			requireDaemonControl(page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				previews,

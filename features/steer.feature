@@ -11,9 +11,9 @@ Scenario Outline: a modified send steers, and a steering row sits above queued r
   And I type <steered> into the composer
   Then the send button title reads Queue message · ⌘/Ctrl+Enter or ⌘/Ctrl+click to steer
   When I steer the composer message with a modified click
-  Then the relay is asked to steer <steered>
-  When the mock relay steers <steered>
-  And the mock relay queues <queued>
+  Then the daemon is asked to steer <steered>
+  When the mock daemon steers <steered>
+  And the mock daemon queues <queued>
   Then the pending-input tray has 2 rows
   And pending-input row 1 is Steering <steered>
   And pending-input row 2 offers an enabled Steer
@@ -30,7 +30,7 @@ Scenario Outline: Steer waits while the running turn has a prompt open
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
   When the open session starts working
-  And the mock relay queues <queued>
+  And the mock daemon queues <queued>
   Then pending-input row 1 offers an enabled Steer
   When a prompt opens in the running turn
   Then pending-input row 1 offers a disabled Steer
@@ -48,10 +48,10 @@ Scenario Outline: a refused steer keeps the draft and says why
   And a session already exists on the Claude harness
   And the composer picker has the Claude catalog
   When the open session starts working
-  And the relay refuses steers with model_differs
+  And the daemon refuses steers with model_differs
   And I type <message> into the composer
   And I steer the composer message with the keyboard
-  Then the relay is asked to steer <message>
+  Then the daemon is asked to steer <message>
   And the composer says Not steered. The running turn uses a different model.
   And the composer still holds <message>
   And the pending-input tray is not visible

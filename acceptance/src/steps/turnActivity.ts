@@ -1048,7 +1048,7 @@ export const turnActivityHandlers: StepHandler[] = [
 				.getByText("Staging", { exact: true })
 				.click();
 			await world.page.locator(".question-submit-btn").click();
-			// The relay's reply removes the card and rewrites the hand-back as
+			// The daemon's reply removes the card and rewrites the hand-back as
 			// answered. Wait for both, so the next step cannot race the rewrite for
 			// the transcript's scroll position.
 			await expect(world.page.locator(".question-card")).toHaveCount(0);
@@ -1074,7 +1074,7 @@ export const turnActivityHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert waiting turn answer RPC",
-		match: /^the waiting turn answer reaches the relay$/,
+		match: /^the waiting turn answer reaches the daemon$/,
 		run: async ({ world }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) => candidate.tag === "AnswerQuestion",

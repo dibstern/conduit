@@ -62,8 +62,8 @@ The feature name works the same with `pnpm acceptance:functional`.
 capture to the named baseline; other baselines remain assertions.
 
 `acceptance:visual` builds the frontend, starts a hot `vite preview` on
-`:4173` (set `ACCEPTANCE_PORT` to run beside another worktree), mocks the relay WebSocket (`test/e2e/helpers/ws-mock.ts`), and drives
-the live page with Playwright — no OpenCode/relay backend required.
+`:4173` (set `ACCEPTANCE_PORT` to run beside another worktree), mocks the daemon WebSocket (`test/e2e/helpers/ws-mock.ts`), and drives
+the live page with Playwright — no OpenCode or daemon backend required.
 
 ## Visual regions
 

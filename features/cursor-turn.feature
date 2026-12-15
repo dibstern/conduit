@@ -4,7 +4,7 @@ Scenario Outline: send with the selected Cursor model and receive a streamed rep
   Given the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
   And the harness logo is viewed in the <tier> tier
-  And the Cursor turn relay is ready
+  And the Cursor turn daemon is ready
   When I start a new session
   And I open the model picker
   And I view Harness choices in the picker
@@ -17,19 +17,19 @@ Scenario Outline: send with the selected Cursor model and receive a streamed rep
   And the composer region visually matches cursor-turn-composer at <threshold> percent
   When I type Say hello into the composer
   And I send the composer message
-  Then the relay creates a Cursor session with model composer-2.5
-  And the relay receives the sent text Say hello
-  When the Cursor relay starts the sent turn
-  And the Cursor relay streams thinking Considering
+  Then the daemon creates a Cursor session with model composer-2.5
+  And the daemon receives the sent text Say hello
+  When the Cursor daemon starts the sent turn
+  And the Cursor daemon streams thinking Considering
   And I expand the live turn step log
   Then the Cursor thinking contains Considering
-  When the Cursor relay streams thinking  the answer.
+  When the Cursor daemon streams thinking  the answer.
   Then the Cursor thinking contains Considering the answer.
-  When the Cursor relay streams text Hello
+  When the Cursor daemon streams text Hello
   Then the transcript shows Hello
-  When the Cursor relay streams text , Cursor.
+  When the Cursor daemon streams text , Cursor.
   Then the transcript shows Hello, Cursor.
-  When the Cursor relay completes the turn
+  When the Cursor daemon completes the turn
   Then the Cursor composer is idle
   And the transcript shows Hello, Cursor.
   And the Cursor notice reads Cursor can't ask per call.
@@ -43,7 +43,7 @@ Scenario Outline: interrupt a streaming Cursor reply
   Given the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
   And the harness logo is viewed in the <tier> tier
-  And the Cursor turn relay is ready
+  And the Cursor turn daemon is ready
   When I start a new session
   And I open the model picker
   And I view Harness choices in the picker
@@ -53,14 +53,14 @@ Scenario Outline: interrupt a streaming Cursor reply
   And I close the model picker
   And I type Keep writing into the composer
   And I send the composer message
-  Then the relay creates a Cursor session with model composer-2.5
-  And the relay receives the sent text Keep writing
-  When the Cursor relay starts the sent turn
-  And the Cursor relay streams text Still writing
+  Then the daemon creates a Cursor session with model composer-2.5
+  And the daemon receives the sent text Keep writing
+  When the Cursor daemon starts the sent turn
+  And the Cursor daemon streams text Still writing
   Then the transcript shows Still writing
   When I interrupt the Cursor turn
-  Then the relay receives the Cursor interrupt
-  When the Cursor relay confirms the interrupt
+  Then the daemon receives the Cursor interrupt
+  When the Cursor daemon confirms the interrupt
   Then the Cursor composer is idle
   And the transcript shows Still writing
 
@@ -73,7 +73,7 @@ Scenario Outline: the Cursor notice says what each approval mode enforces
   Given the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
   And the harness logo is viewed in the <tier> tier
-  And the Cursor turn relay is ready
+  And the Cursor turn daemon is ready
   When I start a new session
   And I open the model picker
   And I view Harness choices in the picker

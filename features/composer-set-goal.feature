@@ -11,7 +11,7 @@ Scenario Outline: Set goal inserts the command and shows teal send controls on a
   And the composer region visually matches <baseline> at <threshold> percent
   When I type <goal> into the composer
   And I send the composer message
-  Then the mock relay received 1 SetGoal action for <condition> with distinct command ids and no goal chat message
+  Then the mock daemon received 1 SetGoal action for <condition> with distinct command ids and no goal chat message
   And the composer shows normal send controls
 
 Examples:

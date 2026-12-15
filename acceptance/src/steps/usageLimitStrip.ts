@@ -9,7 +9,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockInstances,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	setSessionRowStatus,
 } from "./shared.js";
@@ -77,7 +77,7 @@ function sendTranscript(
 	messages: readonly Record<string, unknown>[],
 ): void {
 	transcripts.set(page, messages);
-	requireRelayControl(page).sendMessage({
+	requireDaemonControl(page).sendMessage({
 		type: "mock_transcript_snapshot",
 		sessionId: currentSessionId(page),
 		history: { messages, hasMore: false },

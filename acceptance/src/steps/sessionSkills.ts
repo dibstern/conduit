@@ -5,7 +5,7 @@ import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import {
 	mockSessionSkills,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 	settleTransitions,
 } from "./shared.js";
@@ -454,16 +454,16 @@ export const sessionSkillsHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			const sessionId = await openSessionId(world.page);
 			mockSessionSkills.set(world.page, parseLoads(match[1] ?? ""));
-			const relay = requireRelayControl(world.page);
+			const daemon = requireDaemonControl(world.page);
 			// As the server does: the tool starts, then its input lands on it.
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "tool_start",
 				sessionId,
 				id: SKILL_TOOL_ID,
 				name: "Skill",
 				messageId: "skill-live-turn",
 			});
-			relay.sendMessage({
+			daemon.sendMessage({
 				type: "tool_executing",
 				sessionId,
 				id: SKILL_TOOL_ID,
@@ -478,7 +478,7 @@ export const sessionSkillsHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			const sessionId = await openSessionId(world.page);
 			mockSessionSkills.set(world.page, parseLoads(match[2] ?? ""));
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "user_message",
 				sessionId,
 				text: match[1] ?? "",
@@ -496,7 +496,7 @@ export const sessionSkillsHandlers: StepHandler[] = [
 				world.page,
 				loads.map((load) => ({ ...load, running: false })),
 			);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "tool_result",
 				sessionId,
 				id: SKILL_TOOL_ID,

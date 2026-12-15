@@ -116,7 +116,7 @@ Scenario: Clear sends a clear action, never a chat message, for the current sess
   And goal details are available for a working goal
   When I click the session goal subtitle
   And I press Clear in goal details
-  Then the mock relay received 1 ClearGoal action with distinct command ids and no goal chat message
+  Then the mock daemon received 1 ClearGoal action with distinct command ids and no goal chat message
 
 Scenario Outline: A met goal offers a new goal and dismissal
   Given the conduit app is served with the connected mockup
@@ -170,7 +170,7 @@ Scenario: A goal whose harness pauses natively offers Pause, and Pause sends a p
   When I click the session goal subtitle
   Then goal details offer Pause, Edit and Clear
   When I press Pause in goal details
-  Then the mock relay received 1 PauseGoal action with distinct command ids and no goal chat message
+  Then the mock daemon received 1 PauseGoal action with distinct command ids and no goal chat message
 
 Scenario: A paused goal whose harness pauses natively offers Resume, which sends no host turn
   Given the conduit app is served with the connected mockup
@@ -182,7 +182,7 @@ Scenario: A paused goal whose harness pauses natively offers Resume, which sends
   When I click the session goal subtitle
   Then goal details offer Resume, Edit and Clear
   When I press Resume in goal details
-  Then the mock relay received 1 ResumeGoal action with distinct command ids and no goal chat message
+  Then the mock daemon received 1 ResumeGoal action with distinct command ids and no goal chat message
 
 Scenario Outline: A goal stopped at a limit reads Limited with its reason and offers Resume
   Given the conduit app is served with the connected mockup

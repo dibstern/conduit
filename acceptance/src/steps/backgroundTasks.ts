@@ -19,7 +19,7 @@ const stopTasksStub = (page: Page) => ({
 	},
 });
 
-// Oldest first, as the relay sends them. Ages are against the frozen clock.
+// Oldest first, as the daemon sends them. Ages are against the frozen clock.
 const TASKS = [
 	{
 		id: "b1",
@@ -61,7 +61,7 @@ const TASKS = [
 ] as const;
 
 // An agent that started two shells of its own, beside a shell of the parent's.
-// The relay lists them in the order the SDK first reported them.
+// The daemon lists them in the order the SDK first reported them.
 const NESTED_TASKS = [
 	{
 		id: "a1",

@@ -4,7 +4,7 @@ Scenario Outline: open a running Cursor task and return to its parent
   Given the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
   And the harness logo is viewed in the <tier> tier
-  And the Cursor turn relay is ready
+  And the Cursor turn daemon is ready
   When I start a new session
   And I open the model picker
   And I view Harness choices in the picker
@@ -14,9 +14,9 @@ Scenario Outline: open a running Cursor task and return to its parent
   And I close the model picker
   And I type Inspect the routing implementation into the composer
   And I send the composer message
-  Then the relay creates a Cursor session with model composer-2.5
-  When the Cursor relay starts the sent turn
-  And the Cursor relay starts a <mode> subagent with live child steps
+  Then the daemon creates a Cursor session with model composer-2.5
+  When the Cursor daemon starts the sent turn
+  And the Cursor daemon starts a <mode> subagent with live child steps
   And I expand the Cursor activity log
   Then the Cursor subagent card shows its description, type, SDK model and SDK mode
   And the transcript is pinned to the bottom

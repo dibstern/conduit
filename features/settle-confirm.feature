@@ -44,7 +44,7 @@ Examples:
 Scenario: Escape in a subagent session cancels without going to the parent
   Given the viewport is a desktop
   And the conduit app is served with the long-transcript mockup
-  And the mock relay replays a session family with a parent
+  And the mock daemon replays a session family with a parent
   And the settle confirmation fixture is plain
   When I request settle confirmation using header
   Then settle confirmation shows Settle this session? with action Settle

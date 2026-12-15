@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { CHECKOUT, currentSessionId, FRAME, listTabs } from "./browserView.js";
-import { requireRelayControl, requireRpcControl } from "./shared.js";
+import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const created = PINNED_CLOCK_MS - 10 * 60_000;
 
@@ -65,7 +65,7 @@ export const browserVisitHandlers: StepHandler[] = [
 			/^the transcript has a turn that browsed the docs and then the checkout$/,
 		run: async ({ world }) => {
 			const sessionId = currentSessionId(world.page);
-			requireRelayControl(world.page).sendMessage({
+			requireDaemonControl(world.page).sendMessage({
 				type: "mock_transcript_snapshot",
 				sessionId,
 				history: {

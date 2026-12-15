@@ -3,7 +3,7 @@ Feature: Cursor skills use the shared composer command picker
 Scenario Outline: Cursor skills stay scoped to their account and send as slash commands
   Given the conduit app is served with the connected mockup
   And a Cursor account is available with its live models
-  And the Cursor turn relay is ready
+  And the Cursor turn daemon is ready
   And the Cursor account has skills cursor-review and nested-audit
   And the harness logo is viewed in the <tier> tier
   When I start a new session
@@ -26,8 +26,8 @@ Scenario Outline: Cursor skills stay scoped to their account and send as slash c
   Then the composer contains the Cursor invocation /cursor-review
   When I append inspect this change to the Cursor invocation
   And I send the composer message
-  Then the relay creates a Cursor session with model composer-2.5
-  And the relay receives the sent text /cursor-review inspect this change
+  Then the daemon creates a Cursor session with model composer-2.5
+  And the daemon receives the sent text /cursor-review inspect this change
 
 Examples:
   | tier  | threshold |

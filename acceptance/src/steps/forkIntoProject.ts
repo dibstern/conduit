@@ -28,7 +28,7 @@ async function openCommands(page: Page, viewport: string, sessionId: string) {
 export const forkIntoProjectHandlers: StepHandler[] = [
 	{
 		name: "stub fork into the chosen project",
-		match: /^the relay forks sessions into the chosen project$/,
+		match: /^the daemon forks sessions into the chosen project$/,
 		run: ({ world }) => {
 			requireRpcControl(world.page).setStubs({
 				ForkSession: (payload) => {

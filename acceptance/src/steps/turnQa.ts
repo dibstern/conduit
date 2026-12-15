@@ -179,7 +179,7 @@ export const turnQaHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Q&A plan approval RPC",
-		match: /^the Q&A plan approval reaches the relay$/,
+		match: /^the Q&A plan approval reaches the daemon$/,
 		run: async ({ world }) => {
 			const request = await requireRpcControl(world.page).waitForRequest(
 				(candidate) => candidate.tag === "RespondPermission",

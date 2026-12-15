@@ -21,7 +21,7 @@ export const composerFieldWidthHandlers: StepHandler[] = [
 	},
 	{
 		name: "change composer processing state",
-		match: /^the mock relay sets composer status to (idle|processing)$/,
+		match: /^the mock daemon sets composer status to (idle|processing)$/,
 		run: async ({ world, match }) => {
 			setSessionRowStatus(
 				world.page,

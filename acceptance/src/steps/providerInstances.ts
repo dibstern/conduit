@@ -28,7 +28,7 @@ import {
 	mockInstances,
 	openModelPicker,
 	openPickerAccounts,
-	requireRelayControl,
+	requireDaemonControl,
 	requireRpcControl,
 } from "./shared.js";
 
@@ -601,8 +601,8 @@ export const providerInstancesHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "hold the relay disconnected",
-		match: /^the relay disconnects and reconnect attempts are held$/,
+		name: "hold the daemon disconnected",
+		match: /^the daemon disconnects and reconnect attempts are held$/,
 		run: async ({ world }) => {
 			await world.page.routeWebSocket(/\/rpc(?:\?|$)/, (socket) =>
 				socket.close(),
@@ -944,7 +944,7 @@ export const providerInstancesHandlers: StepHandler[] = [
 					port: 8317,
 				}),
 			});
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{ type: "instance_list", instances: list },
 			]);
 		},
@@ -1087,7 +1087,7 @@ export const providerInstancesHandlers: StepHandler[] = [
 			const list = [...existing, inst];
 			mockInstances.set(world.page, list);
 			seedAccountDirectory(world.page);
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{ type: "instance_list", instances: list },
 			]);
 		},
@@ -1141,7 +1141,7 @@ export const providerInstancesHandlers: StepHandler[] = [
 			];
 			mockInstances.set(world.page, list);
 			seedAccountDirectory(world.page);
-			await requireRelayControl(world.page).sendMessages([
+			await requireDaemonControl(world.page).sendMessages([
 				{ type: "instance_list", instances: list },
 			]);
 		},
