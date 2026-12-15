@@ -1367,7 +1367,6 @@
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.open": 102,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.persistIdentity": 7,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.pushGoal": 15,
-			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.refreshTerminals": 11,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.runTurn": 179,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendNativeCommand": 37,
 			"lib.provider.codex.codex-runner-payload.CodexRunnerPayload.sendTurn": 9,

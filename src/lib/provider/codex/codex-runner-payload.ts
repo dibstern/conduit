@@ -240,6 +240,24 @@ function closeTerminalRow(
 	);
 }
 
+/** 8.2: the thread's whole background terminal list from Codex, page by page. */
+const listTerminals = (client: AppServerClient) => (threadId: string) =>
+	Effect.gen(function* () {
+		const list = (cursor?: string) =>
+			client.request(
+				"thread/backgroundTerminals/list",
+				{ threadId, ...(cursor ? { cursor } : {}) },
+				ThreadBackgroundTerminalsListResponseSchema,
+			);
+		let page = yield* list();
+		const terminals = [...page.data];
+		while (page.nextCursor) {
+			page = yield* list(page.nextCursor);
+			terminals.push(...page.data);
+		}
+		return terminals;
+	});
+
 function turnFailure(cause: unknown): { code: TurnErrorCode; message: string } {
 	const tag = isRecord(cause) ? cause["_tag"] : undefined;
 	return {
@@ -1305,7 +1323,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 			const listed = yield* this.refreshTerminals(
 				sessionId,
 				session,
-				child.client,
+				listTerminals(child.client),
 			);
 			if (listed && !listed.some(({ processId }) => processId === taskId))
 				return;
@@ -1864,7 +1882,7 @@ export class CodexRunnerPayload implements RunnerPayload {
 							yield* this.refreshTerminals(
 								input.sessionId,
 								session,
-								client,
+								listTerminals(client),
 							).pipe(Effect.forkIn(scope));
 					}),
 				).pipe(
@@ -2049,9 +2067,11 @@ export class CodexRunnerPayload implements RunnerPayload {
 	/**
 	 * 8.2 (CONTRACT.md 2792): re-read on reconnect; terminals of one that has gone are gone with it.
 	 * 6.1, L5: a child replacing another is a new query, so its set carries a raised label and ends
-	 * the old one's scope (819ve.15). That set always goes, and before open returns: the next turn's
-	 * send is on the old label, so its rows must follow the raise. The old terminals' rows wait for
-	 * no finish: only their own app-server could report one.
+	 * the old one's scope (819ve.15). A new app-server runs no terminals yet, so that set is empty,
+	 * as a replacing Claude query's is (8.3), and goes before open returns with no list to fail
+	 * (819ve.22; a failed list sends nothing, 2817): the next turn's send is on the old label, so
+	 * its rows must follow the raise. The old terminals' rows wait for no finish: only their own
+	 * app-server could report one.
 	 */
 	private childOpened(
 		sessionId: string,
@@ -2060,24 +2080,34 @@ export class CodexRunnerPayload implements RunnerPayload {
 		child: object,
 		scope: Scope.Scope,
 	) {
-		const refresh = this.refreshTerminals(sessionId, session, client);
-		if (!this.deps.queryStarted?.(child))
-			return refresh.pipe(Effect.forkIn(scope), Effect.asVoid);
+		const refresh = this.refreshTerminals(
+			sessionId,
+			session,
+			listTerminals(client),
+		).pipe(Effect.forkIn(scope), Effect.asVoid);
+		if (!this.deps.queryStarted?.(child)) return refresh;
 		session.terminals.sent = undefined;
 		session.terminals.rows.clear();
-		return Effect.asVoid(refresh);
+		return this.refreshTerminals(sessionId, session, () =>
+			Effect.succeed([]),
+		).pipe(Effect.andThen(refresh));
 	}
 
 	/**
 	 * 8.2 (CONTRACT.md 2791-2793): the thread's background terminals are its task set. Gap (2791):
 	 * a re-read equal to the set last sent sends nothing; the first always sends, so a reattach has
 	 * a snapshot to replay (8.3, 2812-2815). Gap (2817): a failed list sends nothing, so the set
-	 * stays as last sent until the next re-read. Returns the listed terminals, if any were read.
+	 * stays as last sent until the next re-read. Returns the read terminals, if any were read.
 	 */
-	private refreshTerminals(
+	private refreshTerminals<E>(
 		sessionId: string,
 		session: CodexSession,
-		client: AppServerClient,
+		read: (
+			threadId: string,
+		) => Effect.Effect<
+			typeof ThreadBackgroundTerminalsListResponseSchema.Type.data,
+			E
+		>,
 	) {
 		return session.terminals.lock
 			.withPermits(1)(
@@ -2085,35 +2115,20 @@ export class CodexRunnerPayload implements RunnerPayload {
 					const threadId = session.threadId;
 					const sink = session.active?.sink ?? session.last?.sink;
 					if (!threadId || !sink) return undefined;
-					const list = (cursor?: string) =>
-						client.request(
-							"thread/backgroundTerminals/list",
-							{ threadId, ...(cursor ? { cursor } : {}) },
-							ThreadBackgroundTerminalsListResponseSchema,
-						);
-					let page = yield* list();
-					const terminals = [...page.data];
-					while (page.nextCursor) {
-						page = yield* list(page.nextCursor);
-						terminals.push(...page.data);
-					}
+					const terminals = yield* read(threadId);
 					const now = Date.now();
-					const seen = new Map(
-						terminals.map(({ processId }) => [
-							processId,
-							session.terminals.seen.get(processId) ?? now,
-						]),
-					);
-					session.terminals.seen = seen;
 					const tasks = terminals.map(({ processId, command, cwd }) => ({
 						key: { taskId: processId },
 						taskType: "local_bash",
 						description: command,
 						ambient: false,
-						firstSeenAt: seen.get(processId) ?? now,
+						firstSeenAt: session.terminals.seen.get(processId) ?? now,
 						// 8.7 (CONTRACT.md 2988): the PortWatcher's task link matches command and cwd.
 						cwd,
 					}));
+					session.terminals.seen = new Map(
+						tasks.map(({ key, firstSeenAt }) => [key.taskId, firstSeenAt]),
+					);
 					const sent = JSON.stringify(tasks);
 					if (sent === session.terminals.sent) return terminals;
 					yield* sink.push({

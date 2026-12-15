@@ -18,7 +18,9 @@
 // 22. traces without list rows break once the runner lists;
 // 23. Stop is hidden for Codex, or the driver drops the stop as a no-op success;
 // 24. a new app-server inside the live runner keeps its label, so the old one's terminals are
-//     delisted rather than lost, or the new Run's rows end with the old label (819ve.15).
+//     delisted rather than lost, or the new Run's rows end with the old label (819ve.15);
+// 25. the new app-server's first list fails, so the label rises only at a later list and the new
+//     Run's rows end lost with the old label (819ve.22).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -140,6 +142,12 @@ const late = (
 	},
 });
 
+/** The recorded command's start: Codex re-reads the terminals there (8.2). */
+const commandStarted = (row: TraceRow) =>
+	row.message?.method === "item/started" &&
+	(row.message.params?.["item"] as { id?: string } | undefined)?.id ===
+		"call_fixture";
+
 /**
  * turn-command with its command left running past the turn, as Codex reports one (probe P2): its
  * item starts with a process id and never completes inside the turn. No exit row: the app-server
@@ -159,12 +167,7 @@ const terminalTrace = (
 					"call_fixture"
 			),
 	);
-	const index = trace.findIndex(
-		(row) =>
-			row.message?.method === "item/started" &&
-			(row.message.params?.["item"] as { id?: string } | undefined)?.id ===
-				"call_fixture",
-	);
+	const index = trace.findIndex(commandStarted);
 	const started = trace[index];
 	const params = started?.message?.params;
 	const threadId = params?.["threadId"];
@@ -198,9 +201,10 @@ const exit = (at: number) => ({ dir: "exit", at, code: 0, signal: null });
 
 /**
  * A later app-server for the same thread, as a reconnect opens one: it resumes the thread and
- * lists `data` as it answers the resume. `held` is that answer's time; a gate there holds the turn.
+ * answers lists with `first` from its answer to the resume, and with no terminals from its
+ * command's start. `held` is the resume answer's time; a gate there holds the turn.
  */
-const resumedTrace = (data: unknown[]) => {
+const resumedTrace = (first: unknown[] | "error") => {
 	const trace = fixtureRows("turn-command").filter((row) => row.dir !== "exit");
 	const index = trace.findIndex(
 		(row) => row.message?.method === "thread/start",
@@ -212,7 +216,13 @@ const resumedTrace = (data: unknown[]) => {
 		throw new Error("Missing the recorded thread");
 	request.message = { ...request.message, method: "thread/resume" };
 	const held = Number(reply["at"]);
-	trace.splice(index + 2, 0, ...listed(held, 904, threadId, data));
+	const started = trace.findIndex(commandStarted);
+	trace.splice(
+		started,
+		0,
+		...listed(Number(trace[started]?.["at"]), 905, threadId, []),
+	);
+	trace.splice(index + 2, 0, ...listed(held, 904, threadId, first));
 	return { trace, held };
 };
 
@@ -302,6 +312,7 @@ describe("Codex background terminals", () => {
 	const followUps: Record<string, unknown>[] = [];
 	const toolRows: Record<string, unknown>[] = [];
 	const childLabels: Record<string, unknown>[] = [];
+	const failedListLabels: Record<string, unknown>[] = [];
 
 	const writeTrace = (trace: TraceRow[]) =>
 		writeFileSync(
@@ -345,6 +356,10 @@ describe("Codex background terminals", () => {
 		writeFileSync(
 			"test-results/819ve-15-codex-child-label.json",
 			`${JSON.stringify({ ticket: "conduit-test-819ve.15", proofs: childLabels }, null, 2)}\n`,
+		);
+		writeFileSync(
+			"test-results/819ve-22-codex-child-label-list-fails.json",
+			`${JSON.stringify({ ticket: "conduit-test-819ve.22", proofs: failedListLabels }, null, 2)}\n`,
 		);
 	});
 
@@ -632,10 +647,17 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("re-reads the set when a new app-server connection opens, before the next turn runs, under a raised label that loses the old terminals (819ve.15)", async () => {
+	it.each([
+		{ list: "lists none", first: [], proofs: childLabels },
+		{ list: "fails", first: "error" as const, proofs: failedListLabels },
+	])("raises the label when a new app-server connection opens, before the next turn runs, and loses the old terminals; its first list $list (819ve.15, 819ve.22)", async ({
+		list,
+		first,
+		proofs,
+	}) => {
 		let held = 0;
 		const { fixture, browser, sessionId } = await start(
-			"reconnect",
+			first === "error" ? "reconnect-list-fails" : "reconnect",
 			terminalTrace((turn) => {
 				held = turn.at - 1;
 				return [exit(turn.at)];
@@ -656,8 +678,8 @@ describe("Codex background terminals", () => {
 			expect(rows<TraceRow>(capturePath).at(-1)?.dir).toBe("exit"),
 		);
 		// The next turn opens a new app-server, which no longer runs the terminal. Its turn is held
-		// at the resume, so only the connection's own re-read can drop the terminal (8.2, 2792).
-		const resumed = resumedTrace([]);
+		// at the resume, so only the connection's own opening can drop the terminal (8.2, 2792).
+		const resumed = resumedTrace(first);
 		writeTrace(resumed.trace);
 		writeFileSync(gatePath, String(resumed.held));
 		const cursor = browser.frames.length;
@@ -671,12 +693,21 @@ describe("Codex background terminals", () => {
 		const reconnected = read(fixture, sessionId);
 		expect(reconnected.ends).toHaveLength(1);
 		expect(captured("thread/resume")).toHaveLength(1);
-		// 819ve.15: the new app-server is a new query of the same live runner, so its first list
+		// 819ve.15: the new app-server is a new query of the same live runner, so its first set
 		// carries a raised label. That ends the old label's scope before the held turn runs: the
-		// terminal's row ends lost, with no outcome, and its loss is a notice.
-		const [first, raised] = reconnected.labels;
-		expect(first).toMatch(/:0$/);
-		expect(raised).toBe(first?.replace(/:0$/, ":1"));
+		// terminal's row ends lost, with no outcome, and its loss is a notice. 819ve.22: the set is
+		// sent whether or not the new app-server's first list succeeds.
+		const failedLists = () =>
+			rows<TraceRow>(capturePath).flatMap((row) =>
+				row.dir === "in" && row.message?.error ? [row.message.error] : [],
+			);
+		// test-waits-allow polling: the list's reply reaches only the app-server capture.
+		await vi.waitFor(() =>
+			expect(failedLists()).toHaveLength(first === "error" ? 1 : 0),
+		);
+		const [old, raised] = reconnected.labels;
+		expect(old).toMatch(/:0$/);
+		expect(raised).toBe(old?.replace(/:0$/, ":1"));
 		const lostRow = {
 			status: null,
 			runId: reconnected.ends[0]?.runId,
@@ -713,15 +744,16 @@ describe("Codex background terminals", () => {
 			{ status: "error", runId: ledger.ends[1]?.runId, endedBy: null },
 		]);
 		followUps.push({
-			case: "reconnect",
+			case: `reconnect; first list ${list}`,
 			rowWhileHeld: row["backgroundTasks"] ?? null,
 			endsWhileHeld: reconnected.ends,
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
 			listCallsOnNewConnection: captured(LIST).length,
 		});
-		childLabels.push({
-			case: "app-server replaced inside a live runner",
+		proofs.push({
+			case: `app-server replaced inside a live runner; its first list ${list}`,
+			failedLists: failedLists(),
 			labels: ledger.labels,
 			snapshots: ledger.snapshots,
 			rowsWhileHeld: reconnected.commands,
