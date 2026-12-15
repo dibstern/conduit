@@ -416,9 +416,9 @@ export const browserViewHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "assert the page area above the keyboard",
+		name: "assert the field above the keyboard",
 		match:
-			/^the page area ends at the top of the keyboard, with the field at (\d+) above it$/,
+			/^the field at (\d+) shows above the keyboard, and the driving frame runs on under it$/,
 		run: async ({ world, match }) => {
 			const fieldY = Number(match[1]);
 			const read = () =>
@@ -432,18 +432,23 @@ export const browserViewHandlers: StepHandler[] = [
 					if (!ring || !frame || !surface || !viewport) return undefined;
 					const keyboardTop = viewport.offsetTop + viewport.height;
 					const box = frame.getBoundingClientRect();
+					const page = surface.getBoundingClientRect();
 					const field =
 						box.top +
 						(y * box.height) / (frame as HTMLImageElement).naturalHeight;
+					// iOS's see-through keyboard bar shows the page below the keyboard top, so a frame
+					// ending there reads as a box around the field.
+					const ringBottom = ring.getBoundingClientRect().bottom;
 					return {
-						pageAreaEndsAtKeyboard:
-							Math.abs(ring.getBoundingClientRect().bottom - keyboardTop) <= 1,
+						frameRunsUnderKeyboard:
+							ringBottom > keyboardTop &&
+							Math.abs(ringBottom - page.bottom) <= 1,
 						fieldAboveKeyboard: field < keyboardTop,
-						fieldBelowTop: field > surface.getBoundingClientRect().top,
+						fieldBelowTop: field > page.top,
 					};
 				}, fieldY);
 			await expect.poll(read).toEqual({
-				pageAreaEndsAtKeyboard: true,
+				frameRunsUnderKeyboard: true,
 				fieldAboveKeyboard: true,
 				fieldBelowTop: true,
 			});

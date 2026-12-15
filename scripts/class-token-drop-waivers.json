@@ -1,5 +1,9 @@
 {
 	"src/lib/frontend/components/browser/BrowserSelectMenu.svelte :: max-h-[min(360px,60vh)]": "conduit-test-6zn97.22 caps the select menu at 360px or the room on its side of the field, whichever is less, through an inline max-height, so the menu never runs past the page frame.",
+	"src/lib/frontend/components/browser/BrowserView.svelte :: inset-x-0": {
+		"renamedTo": "inset-0",
+		"reason": "conduit-test-6zn97.30: the driver frame spans the whole surface and the keyboard covers its bottom edge; ending it at the keyboard showed that edge through iOS's see-through keyboard bar as a box around the field."
+	},
 	"src/lib/frontend/components/chat/ActivityRow.svelte :: tool-ended-by-run": {
 		"renamedTo": "tool-ended",
 		"reason": "conduit-test-819ve.3: the label now marks every ending that is not a failure (ended by the run, stopped, no longer listed, lost), so its hook no longer names the run."

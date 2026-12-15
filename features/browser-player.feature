@@ -126,7 +126,7 @@ Scenario: V12 tapping a page field in the dock while you drive opens the full vi
   Then the phone Browser shows the checkout full screen
   And the keyboard input has focus
   When the keyboard opens, taking 336 pixels of the visual viewport
-  Then the page area ends at the top of the keyboard, with the field at 200 above it
+  Then the field at 200 shows above the keyboard, and the driving frame runs on under it
   And the view has only ever reported the size 393 × 754
   And the screen region visually matches phone-browser-dock-page-field at 98 percent
 

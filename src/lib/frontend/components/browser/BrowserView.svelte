@@ -543,7 +543,7 @@
 			{#if hintAt && agentDrives}
 				<div role="status" data-testid="browser-hint" class="pointer-events-none z-[var(--z-popover)] rounded-lg border border-border bg-popover-bg shadow-dropdown absolute top-1.5 px-2 py-1.5 text-xs text-text {compact ? 'right-2' : 'right-[60px]'}">{driverStatus}. Use <b class="font-semibold">{driverAction}</b> to use the page.</div>
 			{/if}
-			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-x-0 top-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}" style:bottom={`${keyboardInset}px`}></div>
+			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></div>
 		</div>
 	{:else}
 		<div class="relative min-h-0 flex-1">{#if statePage}<BrowserStatePage {...statePage} />{/if}</div>

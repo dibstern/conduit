@@ -178,7 +178,7 @@ Scenario: The page's focused field opens the phone keyboard, and the page pans a
   And the tab's stream reports the page's field focused
   Then the keyboard input has focus
   When the keyboard opens, taking 336 pixels of the visual viewport
-  Then the page area ends at the top of the keyboard, with the field at 494 above it
+  Then the field at 494 shows above the keyboard, and the driving frame runs on under it
   And the view has only ever reported the size 393 × 754
   When I tap the page at 156, 494
   Then the keyboard input has focus
