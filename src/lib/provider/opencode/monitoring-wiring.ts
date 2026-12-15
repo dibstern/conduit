@@ -22,10 +22,6 @@ import {
 	projectSessionManager,
 	type SessionManagerServiceTag,
 } from "../../domain/project-services/Services/session-manager-service.js";
-import {
-	clearProcessingTimeout,
-	type OverridesStateTag,
-} from "../../domain/project-services/Services/session-overrides-state.js";
 import * as Failure from "../../effect/failure-classification.js";
 import type { Message } from "../../instance/sdk-types.js";
 import type { Logger } from "../../logger.js";
@@ -39,7 +35,6 @@ import {
 	applyPipelineResult,
 	applyPipelineResultEffect,
 	type PipelineDeps,
-	type ProcessingTimeoutsPort,
 	processEvent,
 } from "../event-pipeline.js";
 import { resolveNotifications } from "../notification-policy.js";
@@ -116,7 +111,6 @@ export interface MonitoringWiringDeps {
 	/** Whether a tab views the session: the daemon's viewer record. */
 	hasViewers: (sessionId: string) => boolean;
 	sessionService: SessionServiceLike;
-	processingTimeouts: ProcessingTimeoutsPort;
 	statusPoller: LegacyStatusPollerPort;
 	pollerManager: PollerManagerLike;
 	sseStream: SSEConnectionHealthLike;
@@ -156,22 +150,11 @@ export interface MonitoringWiringResult {
 
 export type EffectMonitoringWiringDeps = Omit<
 	MonitoringWiringDeps,
-	| "sessionService"
-	| "processingTimeouts"
-	| "statusPoller"
-	| "resolveAccount"
-	| "client"
+	"sessionService" | "statusPoller" | "resolveAccount" | "client"
 > & {
 	readonly readMessages: (
 		sessionId: string,
 	) => Effect.Effect<Message[], unknown>;
-};
-
-export type EffectMonitoringWiringResult = Omit<
-	MonitoringWiringResult,
-	"pipelineDeps"
-> & {
-	pipelineDeps: Omit<PipelineDeps, "processingTimeouts">;
 };
 
 export function createMonitoringWiringState(): MonitoringWiringStateAccess {
@@ -195,7 +178,7 @@ const processAndApplyDoneEffect = (
 	busySince: number,
 	doneDeliveredByPrimary: Set<string>,
 	deps: EffectMonitoringWiringDeps,
-	pipelineDeps: Omit<PipelineDeps, "processingTimeouts">,
+	pipelineDeps: PipelineDeps,
 ) =>
 	Effect.gen(function* () {
 		const alreadyDelivered = doneDeliveredByPrimary.has(sessionId);
@@ -302,7 +285,7 @@ const processAndApplyDoneEffect = (
 			deps.hasViewers(sessionId),
 			"status-poller",
 		);
-		yield* applyPipelineResultEffect(doneResult, sessionId, pipelineDeps);
+		yield* applyPipelineResultEffect(doneResult, pipelineDeps);
 
 		const notification = resolveNotifications(
 			doneMsg,
@@ -353,7 +336,7 @@ const processAndApplyDoneEffect = (
 const executeMonitoringEffectsEffect = (
 	effects: readonly MonitoringEffect[],
 	deps: EffectMonitoringWiringDeps,
-	pipelineDeps: Omit<PipelineDeps, "processingTimeouts">,
+	pipelineDeps: PipelineDeps,
 	doneDeliveredByPrimary: Set<string>,
 	monitoringActive: () => boolean,
 	// False once a newer reduction replaced this session's phase: the newer
@@ -400,22 +383,17 @@ const executeMonitoringEffectsEffect = (
 					yield* Effect.sync(() =>
 						deps.pollerManager.stopPolling(effect.sessionId),
 					);
-					yield* clearProcessingTimeout(effect.sessionId);
 					break;
 
-				case "clear-processing":
 				case "notify-idle":
-					if (effect.effect === "notify-idle") {
-						yield* processAndApplyDoneEffect(
-							effect.sessionId,
-							effect.isSubagent,
-							effect.busySince,
-							doneDeliveredByPrimary,
-							deps,
-							pipelineDeps,
-						);
-					}
-					yield* clearProcessingTimeout(effect.sessionId);
+					yield* processAndApplyDoneEffect(
+						effect.sessionId,
+						effect.isSubagent,
+						effect.busySince,
+						doneDeliveredByPrimary,
+						deps,
+						pipelineDeps,
+					);
 					break;
 
 				default: {
@@ -438,7 +416,6 @@ export function wireMonitoring(
 		client,
 		hasViewers,
 		sessionService,
-		processingTimeouts,
 		statusPoller,
 		pollerManager,
 		sseStream,
@@ -464,7 +441,6 @@ export function wireMonitoring(
 
 	// Shared pipeline deps (used by status poller + message poller)
 	const pipelineDeps: PipelineDeps = {
-		processingTimeouts,
 		log: pipelineLog,
 	};
 
@@ -505,7 +481,7 @@ export function wireMonitoring(
 				hasViewers(sessionId),
 				"status-poller",
 			);
-			applyPipelineResult(doneResult, sessionId, pipelineDeps);
+			applyPipelineResult(doneResult, pipelineDeps);
 
 			const notification = resolveNotifications(
 				doneMsg,
@@ -521,8 +497,6 @@ export function wireMonitoring(
 				});
 			}
 		},
-		clearProcessingTimeout: (sessionId) =>
-			processingTimeouts.clearProcessingTimeout(sessionId),
 		clearMessageActivity: (sessionId) =>
 			statusPoller.clearMessageActivity(sessionId),
 		log: statusLog,
@@ -630,12 +604,11 @@ export function wireMonitoring(
 export const wireMonitoringEffect = (
 	deps: EffectMonitoringWiringDeps,
 ): Effect.Effect<
-	EffectMonitoringWiringResult,
+	MonitoringWiringResult,
 	never,
 	| SessionManagerServiceTag
 	| ConfigTag
 	| StatusPollerTag
-	| OverridesStateTag
 	| AlertsTag
 	| AccountDirectory
 	| Scope.Scope
@@ -644,7 +617,7 @@ export const wireMonitoringEffect = (
 		const statusPoller = yield* StatusPollerTag;
 		const directory = yield* AccountDirectory;
 		const runtime = yield* Effect.context<
-			SessionManagerServiceTag | ConfigTag | OverridesStateTag | AlertsTag
+			SessionManagerServiceTag | ConfigTag | AlertsTag
 		>();
 		const {
 			hasViewers,
@@ -662,7 +635,7 @@ export const wireMonitoringEffect = (
 			...config.pollerGatingConfig,
 		};
 		const doneDeliveredByPrimary = new Set<string>();
-		const pipelineDeps: Omit<PipelineDeps, "processingTimeouts"> = {
+		const pipelineDeps: PipelineDeps = {
 			log: pipelineLog,
 		};
 

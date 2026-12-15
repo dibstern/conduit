@@ -1,13 +1,11 @@
 // Tests for the Effect-native SessionOverrides replacement using
-// Ref<OverridesState> + Fiber timeout management.
+// Ref<OverridesState>.
 
 import { describe, it } from "@effect/vitest";
-import { Duration, Effect, Layer, ManagedRuntime, Ref } from "effect";
-import { TestClock } from "effect/testing";
-import { expect, vi, it as vitestIt } from "vitest";
+import { Effect, Layer, Ref } from "effect";
+import { expect } from "vitest";
 import {
 	clearAgent,
-	clearProcessingTimeout,
 	clearSession,
 	getAgent,
 	getContextWindow,
@@ -20,10 +18,8 @@ import {
 	getOverrides,
 	getPermissionMode,
 	getVariant,
-	hasActiveProcessingTimeout,
 	makeOverridesStateLive,
 	OverridesStateTag,
-	resetProcessingTimeout,
 	setAgent,
 	setContextWindow,
 	setDefaultAgent,
@@ -34,10 +30,7 @@ import {
 	setModel,
 	setPermissionMode,
 	setVariant,
-	startProcessingTimeout,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
-
-const TIMEOUT_MS = 120_000;
 
 describe("SessionOverrides Effect", () => {
 	it.effect("setModel stores the session model", () =>
@@ -288,7 +281,7 @@ describe("SessionOverrides Effect", () => {
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 
-	it.effect("clearSession removes all overrides and interrupts timeout", () =>
+	it.effect("clearSession removes all overrides", () =>
 		Effect.gen(function* () {
 			yield* setAgent("sess-1", "code");
 			yield* setModel("sess-1", {
@@ -296,22 +289,10 @@ describe("SessionOverrides Effect", () => {
 				modelID: "claude-4",
 			});
 
-			const called = { value: false };
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					called.value = true;
-				}),
-			);
-
 			yield* clearSession("sess-1");
 
-			// Agent and model cleared
 			expect(yield* getAgent("sess-1")).toBeUndefined();
 			expect(yield* getModel("sess-1")).toBeUndefined();
-
-			// Timeout fiber was interrupted — callback should not fire
-			yield* TestClock.adjust(Duration.millis(TIMEOUT_MS + 1000));
-			expect(called.value).toBe(false);
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 
@@ -348,220 +329,6 @@ describe("SessionOverrides Effect", () => {
 			});
 			yield* clearSession("sess-1");
 			expect((yield* getModel("sess-2"))?.modelID).toBe("gpt-5");
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	vitestIt(
-		"processing timeout runs in the managed overrides layer scope",
-		async () => {
-			vi.useFakeTimers();
-			const runtime = ManagedRuntime.make(makeOverridesStateLive());
-			let called = false;
-
-			try {
-				await runtime.runPromise(
-					startProcessingTimeout("sess-1", Duration.millis(10), () =>
-						Effect.sync(() => {
-							called = true;
-						}),
-					),
-				);
-
-				expect(
-					await runtime.runPromise(hasActiveProcessingTimeout("sess-1")),
-				).toBe(true);
-
-				await vi.advanceTimersByTimeAsync(10);
-				expect(called).toBe(true);
-				expect(
-					await runtime.runPromise(hasActiveProcessingTimeout("sess-1")),
-				).toBe(false);
-			} finally {
-				await runtime.dispose();
-				vi.useRealTimers();
-			}
-		},
-	);
-
-	it.effect("processing timeout fires after duration", () =>
-		Effect.gen(function* () {
-			const called = { value: false };
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					called.value = true;
-				}),
-			);
-
-			// Not yet
-			yield* TestClock.adjust(Duration.millis(TIMEOUT_MS - 1));
-			expect(called.value).toBe(false);
-
-			// Fire
-			yield* TestClock.adjust(Duration.millis(2));
-			expect(called.value).toBe(true);
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("restarting timeout cancels previous", () =>
-		Effect.gen(function* () {
-			const cb1Called = { value: false };
-			const cb2Called = { value: false };
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					cb1Called.value = true;
-				}),
-			);
-
-			// Replace with new timeout
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					cb2Called.value = true;
-				}),
-			);
-
-			yield* TestClock.adjust(Duration.millis(TIMEOUT_MS + 1));
-			expect(cb1Called.value).toBe(false);
-			expect(cb2Called.value).toBe(true);
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("clearProcessingTimeout stops active timeout", () =>
-		Effect.gen(function* () {
-			const called = { value: false };
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					called.value = true;
-				}),
-			);
-
-			yield* clearProcessingTimeout("sess-1");
-			yield* TestClock.adjust(Duration.millis(TIMEOUT_MS + 1000));
-			expect(called.value).toBe(false);
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("hasActiveProcessingTimeout returns correct state", () =>
-		Effect.gen(function* () {
-			expect(yield* hasActiveProcessingTimeout("sess-1")).toBe(false);
-
-			yield* startProcessingTimeout(
-				"sess-1",
-				Duration.millis(TIMEOUT_MS),
-				() => Effect.void,
-			);
-			expect(yield* hasActiveProcessingTimeout("sess-1")).toBe(true);
-
-			yield* clearProcessingTimeout("sess-1");
-			expect(yield* hasActiveProcessingTimeout("sess-1")).toBe(false);
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("clearProcessingTimeout is safe when no timer is active", () =>
-		Effect.gen(function* () {
-			yield* clearProcessingTimeout("sess-1"); // should not throw
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("clearProcessingTimeout is safe for unknown session", () =>
-		Effect.gen(function* () {
-			yield* clearProcessingTimeout("unknown"); // should not throw
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("resetProcessingTimeout restarts with same callback", () =>
-		Effect.gen(function* () {
-			const called = { value: false };
-			yield* setVariant("historical", "high");
-			const ref = yield* OverridesStateTag;
-			const settings = (yield* Ref.get(ref)).sessions;
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					called.value = true;
-				}),
-			);
-			expect((yield* Ref.get(ref)).sessions).toBe(settings);
-
-			// Advance 100s
-			yield* TestClock.adjust(Duration.millis(100_000));
-			expect(called.value).toBe(false);
-
-			// Reset — timer restarts from 120s
-			yield* resetProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS));
-			expect((yield* Ref.get(ref)).sessions).toBe(settings);
-
-			// Advance another 100s (would have fired without reset)
-			yield* TestClock.adjust(Duration.millis(100_000));
-			expect(called.value).toBe(false);
-
-			// Advance to the new 120s mark
-			yield* TestClock.adjust(Duration.millis(20_001));
-			expect(called.value).toBe(true);
-			expect((yield* Ref.get(ref)).sessions).toBe(settings);
-			expect((yield* Ref.get(ref)).processingTimeouts.size).toBe(1);
-			yield* startProcessingTimeout(
-				"sess-1",
-				Duration.millis(TIMEOUT_MS),
-				() => Effect.void,
-			);
-			yield* clearProcessingTimeout("sess-1");
-			expect((yield* Ref.get(ref)).sessions).toBe(settings);
-			expect((yield* Ref.get(ref)).processingTimeouts.size).toBe(0);
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect(
-		"activity re-arms a fired silence notice, but silence alone does not",
-		() =>
-			Effect.gen(function* () {
-				let notices = 0;
-				yield* startProcessingTimeout("sess-1", "2 minutes", () =>
-					Effect.sync(() => {
-						notices++;
-					}),
-				);
-				yield* TestClock.adjust("2 minutes");
-				expect(notices).toBe(1);
-				expect(yield* hasActiveProcessingTimeout("sess-1")).toBe(false);
-				yield* TestClock.adjust("4 minutes");
-				expect(notices).toBe(1);
-				yield* resetProcessingTimeout("sess-1", "2 minutes");
-				expect(yield* hasActiveProcessingTimeout("sess-1")).toBe(true);
-				yield* TestClock.adjust("2 minutes");
-				expect(notices).toBe(2);
-				yield* clearProcessingTimeout("sess-1");
-				yield* resetProcessingTimeout("sess-1", "2 minutes");
-				yield* TestClock.adjust("2 minutes");
-				expect(notices).toBe(2);
-			}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("resetProcessingTimeout is no-op when no timer active", () =>
-		Effect.gen(function* () {
-			// Should not throw
-			yield* resetProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS));
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("two sessions have independent timeouts", () =>
-		Effect.gen(function* () {
-			const cb1Called = { value: false };
-			const cb2Called = { value: false };
-			yield* startProcessingTimeout("sess-1", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					cb1Called.value = true;
-				}),
-			);
-			yield* startProcessingTimeout("sess-2", Duration.millis(TIMEOUT_MS), () =>
-				Effect.sync(() => {
-					cb2Called.value = true;
-				}),
-			);
-
-			yield* clearProcessingTimeout("sess-1");
-			yield* TestClock.adjust(Duration.millis(TIMEOUT_MS + 1));
-
-			expect(cb1Called.value).toBe(false);
-			expect(cb2Called.value).toBe(true);
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 

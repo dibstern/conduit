@@ -332,7 +332,6 @@ const s7Fixture = (driverKind: "claude" | "cursor" = "cursor") =>
 			inputDrafts: drafts,
 			pending: yield* PendingInteractionServiceTag,
 			persist,
-			timeoutHooks: {},
 			resolveCallContext: () =>
 				Effect.succeed({
 					projectId: "test-project",

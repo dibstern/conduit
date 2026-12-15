@@ -13,11 +13,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import {
-	makeOverridesStateLive,
-	makeProcessingTimeoutHooks,
-	type OverridesStateTag,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import {
 	makePersistenceProjectLayer,
@@ -217,7 +212,6 @@ it.each([
 					const retire = yield* makeRetireReplacedProcessPrompts.pipe(
 						Effect.provide(ownerContext),
 					);
-					const timeoutContext = yield* Effect.context<OverridesStateTag>();
 					const recoveryForSession = (id: string) =>
 						Effect.succeed(
 							id === sessionA
@@ -231,10 +225,6 @@ it.each([
 										persist: Context.get(
 											ownerPersistenceContext,
 											ClaudeEventPersistEffectTag,
-										),
-										timeoutHooks: makeProcessingTimeoutHooks(
-											timeoutContext,
-											sessionA,
 										),
 										resolveCallContext: () => Effect.succeed(undefined),
 										retirePrompts: (processId: string | null) =>
@@ -330,7 +320,6 @@ it.each([
 						persistence,
 						ProviderRuntimeIngestionLive.pipe(Layer.provide(persistence)),
 						PendingInteractionServiceLive,
-						makeOverridesStateLive(),
 					),
 				),
 			),
@@ -523,7 +512,6 @@ it.each([
 				const retire = yield* makeRetireReplacedProcessPrompts.pipe(
 					Effect.provide(ownerContext),
 				);
-				const timeoutContext = yield* Effect.context<OverridesStateTag>();
 				const recoveryForSession = (id: string) =>
 					Effect.succeed(
 						id === sessionId
@@ -537,10 +525,6 @@ it.each([
 									persist: Context.get(
 										ownerPersistenceContext,
 										ClaudeEventPersistEffectTag,
-									),
-									timeoutHooks: makeProcessingTimeoutHooks(
-										timeoutContext,
-										sessionId,
 									),
 									resolveCallContext: () => Effect.succeed(undefined),
 									retirePrompts: (processId: string | null) =>
@@ -644,7 +628,6 @@ it.each([
 					persistence,
 					ProviderRuntimeIngestionLive.pipe(Layer.provide(persistence)),
 					PendingInteractionServiceLive,
-					makeOverridesStateLive(),
 				),
 			),
 		),

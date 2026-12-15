@@ -24,11 +24,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import {
-	hasActiveProcessingTimeout,
-	makeOverridesStateLive,
-	startProcessingTimeout,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
-import {
 	makePollerStateLive,
 	type SessionStatusPollerService,
 } from "../../../src/lib/domain/project-services/Services/session-status-poller.js";
@@ -90,7 +85,6 @@ function createHarness(
 	parentMap = new Map<string, string>(),
 	providers = new Map<string, string>(),
 ) {
-	const clearProcessingTimeout = vi.fn();
 	let changed: ChangedCallback | undefined;
 	let resolveMessages: ((messages: []) => void) | undefined;
 	const messages = vi.fn(
@@ -117,10 +111,6 @@ function createHarness(
 		sessionService: {
 			refreshSessionLineage: vi.fn(async () => {}),
 			getSessionParentMap: () => parentMap,
-		},
-		processingTimeouts: {
-			clearProcessingTimeout,
-			resetProcessingTimeout: vi.fn(),
 		},
 		statusPoller: {
 			on: vi.fn((_event, callback) => {
@@ -156,7 +146,6 @@ function createHarness(
 	});
 
 	return {
-		clearProcessingTimeout,
 		result,
 		messages,
 		startPolling,
@@ -204,7 +193,6 @@ it("defers parent completion and synthetic done until its last busy child finish
 	expect(
 		harness.result.getMonitoringState().sessions.get("parent")?.phase,
 	).not.toBe("idle");
-	expect(harness.clearProcessingTimeout).not.toHaveBeenCalledWith("parent");
 	await harness.emitStatus({
 		parent: { type: "idle" },
 		child: { type: "idle" },
@@ -237,7 +225,7 @@ describe("wireMonitoring shutdown", () => {
 		harness.result.stopMonitoring();
 	});
 
-	it("synchronous wiring clears Claude idle state", async () => {
+	it("synchronous wiring never polls a Claude session", async () => {
 		const harness = createHarness(
 			new Map(),
 			new Map([["claude-1", "claude-sdk"]]),
@@ -246,7 +234,6 @@ describe("wireMonitoring shutdown", () => {
 		await harness.emitStatus({ "claude-1": { type: "busy" } });
 		await harness.emitStatus({ "claude-1": { type: "idle" } });
 		expect(harness.messages).not.toHaveBeenCalled();
-		expect(harness.clearProcessingTimeout).toHaveBeenCalledWith("claude-1");
 		harness.result.stopMonitoring();
 	});
 
@@ -734,24 +721,10 @@ describe("wireMonitoring shutdown", () => {
 			await flushPromises();
 			expect(harness.messages).not.toHaveBeenCalled();
 			expect(harness.startPolling).not.toHaveBeenCalled();
-			if (!harness.runtime) throw new Error("Missing test runtime");
-			await harness.runtime.runPromise(
-				startProcessingTimeout("claude-1", "1 minute", () => Effect.void),
-			);
-			expect(
-				await harness.runtime.runPromise(
-					hasActiveProcessingTimeout("claude-1"),
-				),
-			).toBe(true);
 			harness.emitStatus({ "claude-1": { type: "idle" } });
 			await flushPromises();
 			expect(harness.alerts()).toEqual([]);
 			expect(pushManager.sendToAll).not.toHaveBeenCalled();
-			expect(
-				await harness.runtime.runPromise(
-					hasActiveProcessingTimeout("claude-1"),
-				),
-			).toBe(false);
 			expect(harness.result.getMonitoringState().sessions.size).toBe(0);
 		} finally {
 			harness.result.stopMonitoring();
@@ -932,7 +905,6 @@ async function createEffectHarness(
 			notifySSEIdle: unused,
 		}),
 		makePollerStateLive(),
-		makeOverridesStateLive(),
 	);
 	const persistence = makePersistenceEffectLayer(dbPath, "test-project");
 	const statusLog = createSilentLogger();

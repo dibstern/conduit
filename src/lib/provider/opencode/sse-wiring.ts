@@ -34,8 +34,6 @@ import {
 import {
 	getPermissionMode,
 	type OverridesStateTag,
-	PROCESSING_TIMEOUT_DURATION,
-	resetProcessingTimeout,
 } from "../../domain/project-services/Services/session-overrides-state.js";
 import type { OpenCodeTerminalService } from "../../domain/project-services/Services/terminal-service.js";
 import * as Failure from "../../effect/failure-classification.js";
@@ -64,7 +62,6 @@ import {
 	hasInfoWithSessionID,
 	hasPartWithSessionID,
 	hasSessionID,
-	isPartUpdatedEvent,
 	isPermissionRepliedEvent,
 	isPtyEvent,
 	isSessionErrorEvent,
@@ -540,14 +537,6 @@ const handleSSEEventAfterPendingEffect = (
 			if (statusType === "idle" && eventSessionId && deps.statusPoller) {
 				yield* deps.statusPoller.notifySSEIdle(eventSessionId);
 			}
-			// A retry is shell-row status, not a browser message, but the provider
-			// is still working, so it keeps the turn's timeout alive.
-			if (statusType === "retry" && eventSessionId) {
-				yield* resetProcessingTimeout(
-					eventSessionId,
-					PROCESSING_TIMEOUT_DURATION,
-				);
-			}
 		}
 
 		if (event.type === "permission.asked") return;
@@ -555,22 +544,6 @@ const handleSSEEventAfterPendingEffect = (
 		const translateResult = translator.translate(event, {
 			sessionId: eventSessionId,
 		});
-		// These part updates still count as progress even though they no
-		// longer produce an internal browser message.
-		if (
-			eventSessionId &&
-			(!translateResult.ok || translateResult.messages.length === 0) &&
-			isPartUpdatedEvent(event) &&
-			((event.properties.part?.type === "tool" &&
-				event.properties.part.state?.status === "running") ||
-				(event.properties.part?.type === "reasoning" &&
-					event.properties.part.time?.end != null))
-		) {
-			yield* resetProcessingTimeout(
-				eventSessionId,
-				PROCESSING_TIMEOUT_DURATION,
-			);
-		}
 		if (!translateResult.ok) {
 			if (!translateResult.reason.startsWith("unhandled event type")) {
 				yield* Effect.sync(() =>
@@ -596,7 +569,7 @@ const handleSSEEventAfterPendingEffect = (
 			);
 			msg = pipeResult.msg;
 
-			yield* applyPipelineResultEffect(pipeResult, targetSessionId, {
+			yield* applyPipelineResultEffect(pipeResult, {
 				log: pipelineLog,
 			});
 

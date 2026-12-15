@@ -14,20 +14,12 @@ import {
 	Scope,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import { TestClock, TestConsole } from "effect/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	makePendingInteractionServiceLive,
 	PendingInteractionServiceTag,
 } from "../../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { ProviderRuntimeIngestionTag } from "../../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
-import {
-	makeOverridesStateLive,
-	makeProcessingTimeoutHooks,
-	type OverridesStateTag,
-	startProcessingTimeout,
-} from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
-import { ClaudeEventPersistEffectTag } from "../../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import { EventStoreEffectTag } from "../../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -801,79 +793,5 @@ describe("Claude durable interaction resolution", () => {
 				}),
 			),
 		);
-	});
-});
-
-describe("Claude recovered runner processing timeout", () => {
-	it("keeps an answered question's timeout alive while the reattached runner streams", async () => {
-		const f = await persistentInteractions();
-		const fired = await f.persistence.runPromise(
-			Effect.scoped(
-				Effect.gen(function* () {
-					const runtime = yield* makeClaudeProviderRuntime({
-						runnerFactory: (...args) =>
-							detachedRunnerFactory(Deferred.makeUnsafe())(...args).pipe(
-								Effect.map((runner) => ({
-									...runner,
-									recoverEffect: Effect.void,
-								})),
-							),
-
-						capabilitiesService,
-					});
-					const timeoutContext = yield* Effect.context<OverridesStateTag>();
-					const persist = yield* ClaudeEventPersistEffectTag;
-					yield* runtime.recoverProjectContextsEffect(() =>
-						Effect.succeed({
-							projectId: "test-project",
-							ingestion: f.ingestion,
-							pending: f.pending,
-							timeoutHooks: makeProcessingTimeoutHooks(
-								timeoutContext,
-								"session-1",
-							),
-							persist,
-							resolveCallContext: () => Effect.succeed(undefined),
-							retirePrompts: () => Effect.succeed(0),
-						}),
-					);
-					// Answering a question re-arms the turn's timeout.
-					let timedOut = false;
-					yield* startProcessingTimeout("session-1", "2 minutes", () =>
-						Effect.sync(() => {
-							timedOut = true;
-						}),
-					);
-					for (let minute = 1; minute <= 3; minute++) {
-						yield* TestClock.adjust("1 minute");
-						yield* runtime.handleOutputEffect(
-							{
-								type: "event",
-								sinkId: "recovered-turn",
-								event: {
-									eventId: `busy-${minute}`,
-									type: "session.status",
-									providerId: "claude",
-									sessionId: "session-1",
-									providerRefs: {},
-									rawSource: { kind: "claude.sdk.translator" },
-									createdAt: 0,
-									data: { sessionId: "session-1", status: "busy" },
-								},
-							},
-							"session-1",
-						);
-						yield* Effect.yieldNow;
-					}
-					return timedOut;
-				}),
-			).pipe(
-				Effect.provide(makeOverridesStateLive()),
-				Effect.provide(Layer.mergeAll(TestConsole.layer, TestClock.layer()), {
-					local: true,
-				}),
-			),
-		);
-		expect(fired).toBe(false);
 	});
 });

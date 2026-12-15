@@ -11,7 +11,6 @@ import {
 	Fiber,
 	Layer,
 	Option,
-	Ref,
 	Scope,
 	Semaphore,
 	Stream,
@@ -79,11 +78,8 @@ import {
 } from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import {
-	hasActiveProcessingTimeout,
 	makeOverridesStateLive,
-	OverridesStateTag,
 	setPermissionMode,
-	startProcessingTimeout,
 } from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { SessionTitleService } from "../../../../src/lib/domain/project-services/Services/session-title-service.js";
 import { SessionTitleServiceTag } from "../../../../src/lib/domain/project-services/Services/session-title-service.js";
@@ -1027,141 +1023,6 @@ describe("ProviderTurnService", () => {
 				},
 			);
 		}
-	}
-	// Before intake, only the executor can distinguish a local recall from indeterminate delivery.
-	for (const continuation of [false, true]) {
-		it.effect(
-			`processing timer defers pending intake to the executor (${continuation ? "continuation" : "send"})`,
-			() => {
-				let accept: (command: SendTurnCommand) => Effect.Effect<TurnResult> =
-					() => Effect.die("uninitialized dispatch");
-				const dispatchEffect = vi.fn((command: SendTurnCommand) =>
-					accept(command),
-				) as unknown as OrchestrationEngine["dispatchEffect"];
-				const { liveLayer: layer } = serviceLayer({
-					engine: makeEngine({ providerId: "claude", dispatchEffect }),
-				});
-				const dependencies = Layer.mergeAll(
-					layer,
-					Layer.succeed(AgentServiceTag)(makeMockAgentService()),
-					Layer.succeed(ProviderRegistryTag)(new ProviderRegistry()),
-					Layer.succeed(SessionEventBusTag)({
-						publish: () => Effect.void,
-						publishAdvance: () => Effect.void,
-						subscribe: () => Effect.succeed(Stream.empty),
-						subscribeAdvances: () => Effect.succeed(Stream.empty),
-					}),
-					Layer.succeed(Usage)({
-						readings: Stream.empty,
-						latest: () => Effect.succeed(undefined),
-						refresh: () => Effect.succeed([]),
-						turnEnded: () => Effect.void,
-						pickFailover: () => Effect.succeed(undefined),
-					}),
-				);
-				return Effect.gen(function* () {
-					const sql = yield* SqlClient.SqlClient;
-					const commit = yield* makeCommitAndSignal;
-					const ingestion = yield* ProviderRuntimeIngestionTag;
-					yield* commit([
-						canonicalEvent("session.created", "session-1", {
-							sessionId: "session-1",
-							provider: "claude",
-							title: "Timeout ownership",
-						}),
-					]);
-					yield* sql`UPDATE sessions SET provider = 'claude', model_provider = 'claude', model_id = 'claude-sonnet-4-5', variant = '', context_window = '' WHERE id = 'session-1'`;
-					const placed = yield* Deferred.make<void>();
-					const inputId = continuation ? "cut-off-input" : "cmd-send-default";
-					accept = (command) =>
-						Effect.gen(function* () {
-							yield* commit([
-								...(command.events ?? []),
-								canonicalEvent(
-									"run.requested",
-									"session-1",
-									{
-										runId: "reserved-run",
-										inputId: command.input.inputId,
-									},
-									{ metadata: { runId: "reserved-run" } },
-								),
-							]);
-							yield* ingestion.ingest(
-								providerRuntimeEvent(
-									"message.created",
-									"session-1",
-									{
-										messageId: inputId,
-										role: "user",
-										inputId,
-										sessionId: "session-1",
-									},
-									{ runId: "reserved-run" },
-								),
-							);
-							yield* command.onAccepted ?? Effect.void;
-							yield* Deferred.succeed(placed, undefined);
-							return yield* Effect.never;
-						}).pipe(Effect.orDie);
-					yield* sendTurn({
-						...(continuation
-							? { continuation: { cutOffMessageId: inputId } }
-							: {}),
-					});
-					expect(dispatchEffect).toHaveBeenCalledOnce();
-					yield* Deferred.await(placed);
-					const inbox = yield* SessionInboxTag;
-					const queue = (id: string) =>
-						inbox.submit({
-							sessionId: "session-1",
-							clientId: "browser",
-							inputId: id,
-							delivery: "queue",
-							request: { text: id },
-						});
-					yield* queue("queued-b");
-					expect(
-						yield* sql`SELECT state, run_id, started_at FROM turns WHERE id = ${inputId}`,
-					).toEqual([
-						{ state: "pending", run_id: "reserved-run", started_at: null },
-					]);
-					const state = yield* Ref.get(yield* OverridesStateTag);
-					const timeout = state.processingTimeouts.get("session-1");
-					expect(timeout).toBeDefined();
-					yield* timeout?.callback() ??
-						Effect.die("missing processing timeout");
-					expect(
-						yield* sql`SELECT state, run_id, started_at FROM turns WHERE id = ${inputId}`,
-					).toEqual([
-						{ state: "pending", run_id: "reserved-run", started_at: null },
-					]);
-					expect(
-						yield* sql`SELECT status FROM provider_runs WHERE id = 'reserved-run'`,
-					).toEqual([{ status: "pending" }]);
-					expect(
-						yield* (yield* ReadQueryEffectTag).readInboxState("session-1"),
-					).toMatchObject({ paused: false });
-					yield* inbox.start;
-					yield* flushDispatch();
-					expect(
-						yield* sql`SELECT input_id, state FROM pending_inputs ORDER BY input_id`,
-					).toEqual([{ input_id: "queued-b", state: "queued" }]);
-					expect(dispatchEffect).toHaveBeenCalledTimes(1);
-					expect(
-						yield* sql`SELECT type FROM events WHERE type = 'run.started'`,
-					).toEqual([]);
-				}).pipe(
-					Effect.provide(
-						SessionInboxLive.pipe(
-							Layer.provide(InputDraftsLive),
-							Layer.provide(DaemonTurnsOrOwn),
-							Layer.provideMerge(dependencies),
-						),
-					),
-				);
-			},
-		);
 	}
 	// Stop fence failure modes: the abort fails (unregistered account, rejected
 	// dispatch) and the fence stays up; the worker's identity lookup fails before
@@ -2440,14 +2301,8 @@ describe("ProviderTurnService", () => {
 			const { layer, ingestion } = serviceLayer({ engine, readQuery, persist });
 
 			return Effect.gen(function* () {
-				yield* startProcessingTimeout(
-					"session-1",
-					"2 minutes",
-					() => Effect.void,
-				);
 				yield* sendTurn();
 
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(false);
 				expect(readQuery.getSessionMessagesWithParts).not.toHaveBeenCalled();
 				expect(persist.persistUserMessage).toHaveBeenCalledExactlyOnceWith(
 					"session-1",
@@ -2918,7 +2773,7 @@ describe("ProviderTurnService", () => {
 	);
 
 	it.effect(
-		"leaves a newer turn's timeout and browser state alone after an explicit interrupt result",
+		"leaves a newer turn's browser state alone after an explicit interrupt result",
 		() => {
 			const engine = makeEngine({
 				providerId: "opencode",
@@ -2927,14 +2782,8 @@ describe("ProviderTurnService", () => {
 			const { layer, ingestion } = serviceLayer({ engine });
 
 			return Effect.gen(function* () {
-				yield* startProcessingTimeout(
-					"session-1",
-					"2 minutes",
-					() => Effect.void,
-				);
 				yield* sendTurn();
 
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(true);
 				expect(ingestion.ingestBatch).not.toHaveBeenCalledWith(
 					expect.arrayContaining([
 						expect.objectContaining({ type: "turn.error" }),
@@ -2945,7 +2794,7 @@ describe("ProviderTurnService", () => {
 	);
 
 	it.effect(
-		"keeps the timeout active when only a dispatch result reports interruption",
+		"raises no turn error when only a dispatch result reports interruption",
 		() => {
 			const engine = makeEngine({
 				providerId: "opencode",
@@ -2961,14 +2810,8 @@ describe("ProviderTurnService", () => {
 			const { layer, ingestion } = serviceLayer({ engine });
 
 			return Effect.gen(function* () {
-				yield* startProcessingTimeout(
-					"session-1",
-					"2 minutes",
-					() => Effect.void,
-				);
 				yield* sendTurn();
 
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(true);
 				expect(ingestion.ingestBatch).not.toHaveBeenCalled();
 			}).pipe(Effect.provide(layer));
 		},
@@ -3089,46 +2932,37 @@ describe("ProviderTurnService", () => {
 		},
 	);
 
-	it.effect(
-		"dispatches Stop for an unbound session through the engine and clears processing timeout",
-		() => {
-			const api = partialFake<OpenCodeAPI>({
-				session: partialFake<OpenCodeAPI["session"]>({
-					abort: vi.fn(async () => undefined),
-				}),
-			});
-			const engine = makeEngine();
-			const { layer } = serviceLayer({ api, engine });
+	it.effect("dispatches Stop for an unbound session through the engine", () => {
+		const api = partialFake<OpenCodeAPI>({
+			session: partialFake<OpenCodeAPI["session"]>({
+				abort: vi.fn(async () => undefined),
+			}),
+		});
+		const engine = makeEngine();
+		const { layer } = serviceLayer({ api, engine });
 
-			return Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+		return Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
 					VALUES ('session-1', 'opencode', 'Unbound session', 1, 1)`;
-				yield* startProcessingTimeout(
-					"session-1",
-					"2 minutes",
-					() => Effect.void,
-				);
-				yield* interruptTurn();
+			yield* interruptTurn();
 
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(false);
-				expect(engine.dispatchEffect).toHaveBeenCalledWith({
-					type: "interrupt_turn",
-					commandId: "cmd-interrupt-default",
-					sessionId: "session-1",
+			expect(engine.dispatchEffect).toHaveBeenCalledWith({
+				type: "interrupt_turn",
+				commandId: "cmd-interrupt-default",
+				sessionId: "session-1",
+				turnIds: [],
+				stop: {
+					deadlineAt: STOP_ABORT_WAIT_MS,
+					owners: [],
 					turnIds: [],
-					stop: {
-						deadlineAt: STOP_ABORT_WAIT_MS,
-						owners: [],
-						turnIds: [],
-						runnerBacked: false,
-						retainedSteers: false,
-					},
-				});
-				expect(api.session.abort).not.toHaveBeenCalled();
-			}).pipe(Effect.provide(layer));
-		},
-	);
+					runnerBacked: false,
+					retainedSteers: false,
+				},
+			});
+			expect(api.session.abort).not.toHaveBeenCalled();
+		}).pipe(Effect.provide(layer));
+	});
 
 	for (const { replay, joined } of [
 		{ replay: false, joined: false },

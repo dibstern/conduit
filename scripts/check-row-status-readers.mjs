@@ -21,7 +21,6 @@ const allowed = {
 	"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts":
 		"event",
 	"src/lib/session/session-retries.ts": "event",
-	"src/lib/provider/opencode/sse-wiring.ts": "event",
 	"src/lib/persistence/effect/inherit-fork-history.ts": "event",
 	"src/lib/domain/daemon/Layers/opencode-instances-reconcile.ts": "event",
 	// A busy status from the stream marks a synced session's history for a reread (82tn.12).
@@ -81,15 +80,14 @@ for (const file of Object.keys(allowed))
 
 // 82tn.49: a head move, a fork and a provider switch are admitted by one function that reads the
 // Run Ledger and SessionActivity. Their paths may read no other busy copy: the outbox, the turn
-// fences, the processing timeouts or the stop covers (32.13 deletes them), and each must still
-// call the admission.
+// fences or the stop covers (32.13 deletes them), and each must still call the admission.
 const admissionPaths = {
 	"src/lib/domain/project-services/Services/session-rewind.ts": "head move",
 	"src/lib/domain/project-services/Services/continuation.ts": "provider switch",
 	"src/lib/domain/project-services/Services/session-command.ts": "fork",
 };
 const otherBusy =
-	/provider_command_outbox|hasActiveProcessingTimeout|turnFences|fenceLifts|stopCovers|session-busy(?:\.js)?["']/;
+	/provider_command_outbox|turnFences|fenceLifts|stopCovers|session-busy(?:\.js)?["']/;
 for (const [file, command] of Object.entries(admissionPaths)) {
 	const lines = readFileSync(resolve(file), "utf8").split("\n");
 	lines.forEach((line, index) => {

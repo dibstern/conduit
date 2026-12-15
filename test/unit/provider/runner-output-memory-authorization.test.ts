@@ -119,15 +119,12 @@ describe("runner output memory authorization", () => {
 		}).pipe(Effect.provide(makeOverridesStateLive())),
 	);
 	it.effect(
-		"drops a delayed permission-mode output before updating the override or timeout",
+		"drops a delayed permission-mode output before updating the override",
 		() =>
 			Effect.gen(function* () {
 				const changes: string[] = [];
 				const sink = createProjectEventSink({
 					sessionId: "s",
-					resetTimeout: () => {
-						changes.push("timeout");
-					},
 					applyReportedPermissionMode: () =>
 						Effect.sync(() => {
 							changes.push("mode");

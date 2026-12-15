@@ -178,7 +178,6 @@ describe("Claude permission ownership during startup cleanup", () => {
 								}),
 						},
 						onRegistered: () => Deferred.succeed(registered, undefined),
-						timeoutHooks: {},
 					});
 					const cleanupPending = {
 						...pending,

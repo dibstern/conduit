@@ -83,7 +83,6 @@ import {
 	getModel,
 	getPermissionMode,
 	getVariant,
-	hasActiveProcessingTimeout,
 	makeOverridesStateLive,
 	setAgent,
 	setContextWindow,
@@ -3621,9 +3620,6 @@ describe("handleMessage", () => {
 					commandId: "cmd-dispatch-rejection",
 				});
 				yield* flushDispatchContinuation();
-				expect(yield* hasActiveProcessingTimeout("session-rejected")).toBe(
-					false,
-				);
 				// The owned failure closes the unaccepted run and its placed turn.
 				const failures = yield* sql<{ code: string; error: string }>`
 					SELECT json_extract(data, '$.code') AS code,

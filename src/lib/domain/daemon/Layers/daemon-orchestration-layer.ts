@@ -174,18 +174,10 @@ export const DaemonOrchestrationLive = Layer.effect(
 					projectServices(event.sessionId).pipe(
 						Effect.mapError((cause) => storeFailure(event.sessionId, cause)),
 						Effect.flatMap(({ context }) =>
-							Effect.gen(function* () {
-								const interactions = yield* makeEventSinkFactory.pipe(
-									Effect.provide(context),
-								);
-								interactions(event.sessionId, event.providerId).noteActivity?.(
-									event,
-								);
-								return yield* Context.get(
-									context,
-									ProviderRuntimeIngestionTag,
-								).ingest(event, onPrompt);
-							}),
+							Context.get(context, ProviderRuntimeIngestionTag).ingest(
+								event,
+								onPrompt,
+							),
 						),
 					),
 				ingestBatch: (events, options) =>

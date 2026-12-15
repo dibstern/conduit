@@ -118,7 +118,6 @@ it.each([
 									ingestion,
 									pending,
 									persist,
-									timeoutHooks: {},
 									retirePrompts: () => Effect.succeed(0),
 									resolveCallContext: () =>
 										Effect.die("Recovery does not send turns"),

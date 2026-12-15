@@ -9,7 +9,6 @@ export interface EffectDeps {
 		isSubagent: boolean,
 		busySince: number,
 	) => void;
-	clearProcessingTimeout: (sessionId: string) => void;
 	clearMessageActivity: (sessionId: string) => void;
 	log: Pick<Logger, "info" | "warn" | "error">;
 }
@@ -26,20 +25,15 @@ export function executeEffects(
 
 			case "stop-poller":
 				deps.stopPoller(effect.sessionId);
-				deps.clearProcessingTimeout(effect.sessionId);
 				deps.clearMessageActivity(effect.sessionId);
 				break;
 
-			case "clear-processing":
 			case "notify-idle":
-				if (effect.effect === "notify-idle") {
-					deps.processAndApplyDone(
-						effect.sessionId,
-						effect.isSubagent,
-						effect.busySince,
-					);
-				}
-				deps.clearProcessingTimeout(effect.sessionId);
+				deps.processAndApplyDone(
+					effect.sessionId,
+					effect.isSubagent,
+					effect.busySince,
+				);
 				deps.clearMessageActivity(effect.sessionId);
 				break;
 

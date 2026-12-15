@@ -541,7 +541,6 @@ describe("OrchestrationEngine durable controls", () => {
 							ingestion,
 							pending,
 							onRegistered: () => Deferred.succeed(registered, undefined),
-							timeoutHooks: { clearTimeout: () => {}, resetTimeout: () => {} },
 						});
 						const request =
 							kind === "permission"

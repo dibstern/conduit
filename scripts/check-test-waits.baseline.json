@@ -768,7 +768,6 @@
 	},
 	"test/integration/daemon/daemon-overrides.test.ts": {
 		"polling": 2,
-		"real-wait": 3,
 		"timeout-override": 4
 	},
 	"test/integration/daemon/daemon-provider-adapters.test.ts": {
@@ -1479,9 +1478,6 @@
 	"test/unit/git/repository-identity.test.ts": {
 		"timeout-override": 1
 	},
-	"test/unit/handlers/prompt-processing-timeout-effect.test.ts": {
-		"polling": 1
-	},
 	"test/unit/handlers/prompt-provider-state-effect.test.ts": {
 		"polling": 2
 	},
@@ -1575,7 +1571,7 @@
 		"polling": 2
 	},
 	"test/unit/provider/project-event-sink.test.ts": {
-		"polling": 2
+		"polling": 1
 	},
 	"test/unit/provider/run-ledger-oracle/plain-path.test.ts": {
 		"timeout-override": 1

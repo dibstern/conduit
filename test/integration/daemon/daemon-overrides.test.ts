@@ -1,27 +1,24 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import type { SessionState } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 interface Observation {
-	kind: "state" | "timeout";
+	kind: "state";
 	at: number;
 	sessionId: string;
 	defaultAgent?: string;
 	overrides?: SessionState;
-	timeoutActive?: boolean;
 	entries?: {
 		sessionId: string;
 		overrides?: SessionState;
-		timeoutActive: boolean;
 	}[];
 }
 
 // Failures: A's live default is absent in B; replacement loses transient
-// overrides, cancels a surviving session's timer, or arms it a second time.
+// overrides; removal or deletion leaks them or clears a sibling's.
 describe("daemon overrides ownership", () => {
 	let harness: ProcessHarness | undefined;
 	let evidence: Record<string, unknown> = {};
@@ -75,15 +72,14 @@ describe("daemon overrides ownership", () => {
 		}
 	});
 
-	it("shares live defaults across projects and retains overrides and one timeout across a project reopening", async () => {
+	it("shares live defaults across projects and retains overrides across a project reopening", async () => {
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
 		});
 		harness = fixture;
 		const control = join(fixture.root, "daemon-overrides-proof.json");
-		const timeoutMs = 6000;
-		writeFileSync(control, JSON.stringify({ timeoutMs }));
+		writeFileSync(control, "{}");
 		writeFileSync(join(fixture.root, "daemon-overrides.ndjson"), "");
 		const projectB = join(fixture.root, "project-b");
 		mkdirSync(projectB);
@@ -122,16 +118,12 @@ describe("daemon overrides ownership", () => {
 			},
 			{ timeout: 10_000 },
 		);
-		writeFileSync(
-			control,
-			JSON.stringify({ timeoutMs, seedSession: sessionA }),
-		);
+		writeFileSync(control, JSON.stringify({ seedSession: sessionA }));
 		await a.preWarmSession(sessionA);
 		const before = observations()
 			.filter(({ sessionId }) => sessionId === sessionA)
 			.at(-1);
 		expect(before?.overrides?.agent).toBe("session-only-agent");
-		expect(before?.timeoutActive).toBe(true);
 
 		const extra = join(fixture.root, "added-folder");
 		mkdirSync(extra);
@@ -146,10 +138,7 @@ describe("daemon overrides ownership", () => {
 		const after = observations()
 			.filter(({ sessionId }) => sessionId === sessionA)
 			.at(-1);
-		evidence = { sessionA, sessionB, timeoutMs, bDefault, before, after };
-		// Wait past the original deadline, then through another replacement to
-		// prove the expired timer is neither cancelled nor rearmed on adoption.
-		await new Promise<void>((resolve) => setTimeout(resolve, timeoutMs + 1000));
+		evidence = { sessionA, sessionB, bDefault, before, after };
 		await fixture.requestRpc({
 			_tag: "SaveProject",
 			slug: "process-test",
@@ -160,35 +149,20 @@ describe("daemon overrides ownership", () => {
 		const final = observations()
 			.filter(({ sessionId }) => sessionId === sessionA)
 			.at(-1);
-		const timeouts = observations().filter(({ kind }) => kind === "timeout");
-		const notices = (await finalBrowser.history(sessionA)).filter((message) =>
-			message.parts?.some(
-				(part) =>
-					part.type === "notice" &&
-					part.text?.startsWith("No response for 2 minutes."),
-			),
-		);
-		evidence = { ...evidence, final, timeouts, notices };
+		evidence = { ...evidence, final };
 		expect.soft(bDefault?.defaultAgent).toBe("daemon-default-agent");
 		expect.soft(after?.overrides).toEqual(before?.overrides);
-		expect.soft(after?.timeoutActive).toBe(true);
 		expect.soft(final?.overrides).toEqual(before?.overrides);
-		expect.soft(final?.timeoutActive).toBe(false);
-		expect.soft(timeouts).toHaveLength(1);
-		expect.soft(timeouts[0]?.at).toBeGreaterThan(after?.at ?? Infinity);
-		// D64: the real callback ran (timeouts above) and raised nothing; the Run Ledger owns silence.
-		expect.soft(notices).toHaveLength(0);
 	}, 60_000);
 
-	it("clears removed-project state before the deadline and re-adds the same slug without transient overrides", async () => {
+	it("clears removed-project state and re-adds the same slug without transient overrides", async () => {
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
 		});
 		harness = fixture;
 		const control = join(fixture.root, "daemon-overrides-proof.json");
-		const timeoutMs = 6000;
-		writeFileSync(control, JSON.stringify({ timeoutMs }));
+		writeFileSync(control, "{}");
 		writeFileSync(join(fixture.root, "daemon-overrides.ndjson"), "");
 		const projectB = join(fixture.root, "project-b");
 		mkdirSync(projectB);
@@ -196,14 +170,9 @@ describe("daemon overrides ownership", () => {
 		await fixture.requestRpc({ _tag: "SaveProject", folders: [projectB] });
 		const a = await fixture.connect();
 		const b = await fixture.connect(undefined, undefined, "project-b");
-		const sessionA = await a.createSession(
-			"Removed project with running timeout",
-		);
+		const sessionA = await a.createSession("Removed project with running turn");
 		const sessionB = await b.createSession("Other project's overrides remain");
-		writeFileSync(
-			control,
-			JSON.stringify({ timeoutMs: 120_000, armSession: sessionB }),
-		);
+		writeFileSync(control, JSON.stringify({ seedSession: sessionB }));
 		await b.preWarmSession(sessionB);
 		void a
 			.send(sessionA, "tool-long-project-removal", 30_000)
@@ -221,15 +190,12 @@ describe("daemon overrides ownership", () => {
 			},
 			{ timeout: 10_000 },
 		);
-		writeFileSync(
-			control,
-			JSON.stringify({ timeoutMs, seedSession: sessionA }),
-		);
+		writeFileSync(control, JSON.stringify({ seedSession: sessionA }));
 		await a.preWarmSession(sessionA);
 		await fixture.requestRpc({ _tag: "RemoveProject", slug: "process-test" });
 		writeFileSync(
 			control,
-			JSON.stringify({ timeoutMs, inspectSessions: [sessionA, sessionB] }),
+			JSON.stringify({ inspectSessions: [sessionA, sessionB] }),
 		);
 		await b.preWarmSession(sessionB);
 		const afterRemove = observations().at(-1)?.entries;
@@ -241,92 +207,47 @@ describe("daemon overrides ownership", () => {
 		const readded = await fixture.connect(sessionA);
 		await readded.preWarmSession(sessionA);
 		const afterReadd = observations().at(-1);
-		await new Promise<void>((resolve) => setTimeout(resolve, timeoutMs + 500));
-		const timeouts = observations().filter(({ kind }) => kind === "timeout");
-		const notices = (await readded.history(sessionA)).filter((message) =>
-			message.parts?.some(
-				(part) =>
-					part.type === "notice" &&
-					part.text?.startsWith("No response for 2 minutes."),
-			),
-		);
-		const db = new Database(fixture.daemonStorePath(), { readonly: true });
-		const durableNotices = db
-			.prepare<[string], { count: number }>(
-				"SELECT COUNT(*) AS count FROM events WHERE session_id = ? AND type = 'turn.notice'",
-			)
-			.get(sessionA)?.count;
-		db.close();
-		evidence = {
-			sessionA,
-			sessionB,
-			afterRemove,
-			afterReadd,
-			timeouts,
-			notices,
-			durableNotices,
-		};
+		evidence = { sessionA, sessionB, afterRemove, afterReadd };
 		expect
 			.soft(afterRemove?.find(({ sessionId }) => sessionId === sessionA))
-			.toEqual({ sessionId: sessionA, timeoutActive: false });
+			.toEqual({ sessionId: sessionA });
 		expect
 			.soft(afterRemove?.find(({ sessionId }) => sessionId === sessionB))
-			.toMatchObject({
-				overrides: { agent: "session-only-agent" },
-				timeoutActive: true,
-			});
+			.toMatchObject({ overrides: { agent: "session-only-agent" } });
 		expect.soft(afterReadd?.overrides?.agent).toBeUndefined();
-		expect.soft(afterReadd?.timeoutActive).toBe(false);
-		expect
-			.soft(timeouts.filter(({ sessionId }) => sessionId === sessionA))
-			.toHaveLength(0);
-		expect.soft(notices).toHaveLength(0);
-		expect.soft(durableNotices).toBe(0);
 	}, 60_000);
 
-	it("deleting one session interrupts its live timeout and leaves its sibling intact", async () => {
+	it("deleting one session clears its overrides and leaves its sibling intact", async () => {
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
 		});
 		harness = fixture;
 		const control = join(fixture.root, "daemon-overrides-proof.json");
-		const timeoutMs = 15_000;
-		writeFileSync(control, JSON.stringify({ timeoutMs }));
+		writeFileSync(control, "{}");
 		writeFileSync(join(fixture.root, "daemon-overrides.ndjson"), "");
 		await fixture.restart();
 		const browser = await fixture.connect();
-		const deleted = await browser.createSession("Delete with a live timer");
+		const deleted = await browser.createSession("Delete with overrides");
 		const sibling = await browser.createSession("Sibling remains registered");
-		writeFileSync(control, JSON.stringify({ timeoutMs, armSession: deleted }));
+		writeFileSync(control, JSON.stringify({ seedSession: deleted }));
 		await browser.preWarmSession(deleted);
-		writeFileSync(
-			control,
-			JSON.stringify({ timeoutMs: 120_000, armSession: sibling }),
-		);
+		writeFileSync(control, JSON.stringify({ seedSession: sibling }));
 		await browser.preWarmSession(sibling);
 		await browser.deleteSession(deleted);
 		writeFileSync(
 			control,
-			JSON.stringify({ timeoutMs, inspectSessions: [deleted, sibling] }),
+			JSON.stringify({ inspectSessions: [deleted, sibling] }),
 		);
 		await browser.preWarmSession(sibling);
 		const afterDelete = observations().at(-1)?.entries;
-		await new Promise<void>((resolve) => setTimeout(resolve, timeoutMs + 500));
-		const timeouts = observations().filter(({ kind }) => kind === "timeout");
-		evidence = { deleted, sibling, afterDelete, timeouts };
+		evidence = { deleted, sibling, afterDelete };
 		expect
 			.soft(afterDelete?.find(({ sessionId }) => sessionId === deleted))
-			.toEqual({ sessionId: deleted, timeoutActive: false });
+			.toEqual({ sessionId: deleted });
 		expect
 			.soft(afterDelete?.find(({ sessionId }) => sessionId === sibling))
-			.toMatchObject({
-				overrides: { agent: "session-only-agent" },
-				timeoutActive: true,
-			});
-		expect
-			.soft(timeouts.filter(({ sessionId }) => sessionId === deleted))
-			.toHaveLength(0);
+			.toMatchObject({ overrides: { agent: "session-only-agent" } });
 	}, 60_000);
 
 	it("keeps two projects' native defaults separate, shares the saved conduit default and reloads it on restart", async () => {

@@ -585,58 +585,26 @@ async function main(): Promise<void> {
 							readFileSync(join(root, "daemon-overrides-proof.json"), "utf8"),
 						) as {
 							seedSession?: string;
-							armSession?: string;
 							inspectSessions?: string[];
-							timeoutMs: number;
 						};
-						if (fixture.armSession === sessionId && !seeded.has(sessionId)) {
-							seeded.add(sessionId);
-							yield* overrides.setAgent(sessionId, "session-only-agent");
-							yield* overrides.startProcessingTimeout(
-								sessionId,
-								fixture.timeoutMs,
-								() => Effect.sync(() => record({ kind: "timeout", sessionId })),
-							);
-						}
 						// Inject transient state in the real project services. Durable picks
 						// would otherwise hide replacement with startup restoration.
 						if (fixture.seedSession === sessionId && !seeded.has(sessionId)) {
 							seeded.add(sessionId);
 							yield* overrides.setAgent(sessionId, "session-only-agent");
-							const timeout = (yield* Ref.get(
-								yield* overrides.OverridesStateTag,
-							)).processingTimeouts.get(sessionId);
-							if (!timeout)
-								return yield* Effect.die(
-									new Error("Running turn has no timeout"),
-								);
-							yield* overrides.startProcessingTimeout(
-								sessionId,
-								fixture.timeoutMs,
-								() =>
-									Effect.sync(() =>
-										record({ kind: "timeout", sessionId }),
-									).pipe(Effect.andThen(timeout.callback())),
-							);
 						}
 						record({
 							kind: "state",
 							sessionId,
 							defaultAgent: yield* overrides.getDefaultAgent(),
 							overrides: yield* overrides.getOverrides(sessionId),
-							timeoutActive:
-								yield* overrides.hasActiveProcessingTimeout(sessionId),
 							entries: yield* Effect.forEach(
 								fixture.inspectSessions ?? [],
 								(id) =>
-									Effect.gen(function* () {
-										return {
-											sessionId: id,
-											overrides: yield* overrides.getOverrides(id),
-											timeoutActive:
-												yield* overrides.hasActiveProcessingTimeout(id),
-										};
-									}),
+									Effect.map(overrides.getOverrides(id), (state) => ({
+										sessionId: id,
+										overrides: state,
+									})),
 							),
 						});
 					}

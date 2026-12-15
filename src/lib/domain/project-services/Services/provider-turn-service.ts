@@ -58,10 +58,7 @@ import type { ConfigTag } from "./services.js";
 import { LoggerTag, OrchestrationEngineTag } from "./services.js";
 import { SessionInboxTag } from "./session-inbox.js";
 import type { SessionManagerServiceTag } from "./session-manager-service.js";
-import {
-	clearProcessingTimeout,
-	type OverridesStateTag,
-} from "./session-overrides-state.js";
+import type { OverridesStateTag } from "./session-overrides-state.js";
 import type { SessionTitleServiceTag } from "./session-title-service.js";
 import type { SessionWorkspaceTag } from "./session-workspace.js";
 
@@ -466,15 +463,7 @@ const makeProviderTurnService = Effect.fnUntraced(function* (
 						.pipe(Effect.asVoid),
 				);
 			}).pipe(Effect.provide(providedContext)),
-		sendTurn: (input) =>
-			// The handoff arms a non-steer turn's timeout; a failure that escapes
-			// the dispatch must not leave it to fire on an idle session.
-			sendTurn(input).pipe(
-				Effect.onError(() =>
-					input.steer ? Effect.void : clearProcessingTimeout(input.sessionId),
-				),
-				Effect.provide(providedContext),
-			),
+		sendTurn: (input) => sendTurn(input).pipe(Effect.provide(providedContext)),
 		beginStop,
 	};
 	// Completed delivery receipts still own a deadline until their captured runs

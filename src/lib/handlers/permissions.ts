@@ -24,11 +24,6 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../domain/project-services/Services/services.js";
-import {
-	OverridesStateTag,
-	PROCESSING_TIMEOUT_DURATION,
-	startProcessingTimeout,
-} from "../domain/project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../domain/project-services/Services/session-workspace.js";
 import { fixupConfigFile } from "../instance/opencode-config-fixup.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
@@ -255,34 +250,6 @@ function formatAnswers(rawAnswers: Record<string, string>): string[][] {
 }
 
 /**
- * Restart the inactivity timeout after a question/permission response.
- * After a question is answered or rejected, the model resumes processing.
- * (The timeout was cleared when the question was asked — see event-pipeline.ts.)
- */
-const restartProcessingTimeout = (sessionId: string, runId?: string | null) =>
-	Effect.gen(function* () {
-		if (!sessionId || !runId) return;
-		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		if (Option.isNone(sql)) return;
-		const active = sql.value`SELECT 1 FROM provider_runs reservation
-			JOIN provider_runs run ON run.id = COALESCE(reservation.joined_into, reservation.id)
-			WHERE reservation.id = ${runId} AND run.session_id = ${sessionId}
-				AND run.status = 'running' AND run.started_at IS NOT NULL`.pipe(
-			Effect.orDie,
-		);
-		// A late answer must not replace a newer run's inactivity timer.
-		if (!(yield* active).length) return;
-		const overrides = yield* Effect.serviceOption(OverridesStateTag);
-		if (Option.isNone(overrides)) return;
-		// It raises nothing: the Run Ledger owns silence (D64); 5dwwx.3 deletes this timer.
-		yield* startProcessingTimeout(
-			sessionId,
-			PROCESSING_TIMEOUT_DURATION,
-			() => Effect.void,
-		).pipe(Effect.provideService(OverridesStateTag, overrides.value));
-	});
-
-/**
  * Persist that an approval stopped being pending, and say so out loud if it
  * cannot be.
  *
@@ -355,28 +322,21 @@ export const recordApprovalResolved = (
 	});
 
 /**
- * Tell everyone a question is answered: the read model that counts it (and
- * whose approvals subscription takes the card off every browser), and the
- * inactivity timer that stopped while it waited.
- *
- * One helper because the two have to happen together. Every exit that skipped
- * the record is how the badge came to outlive the question.
+ * Tell the read model a question is answered. It counts unresolved questions,
+ * and its approvals subscription takes the card off every browser. Every exit
+ * that skipped the record is how the badge came to outlive the question.
  */
 const announceQuestionResolved = (
 	sessionId: string,
 	questionId: string,
 	answers: Record<string, unknown>,
-	runId?: string | null,
 ) =>
-	Effect.gen(function* () {
-		yield* recordApprovalResolved(
-			canonicalEvent("question.resolved", sessionId, {
-				id: questionId,
-				answers,
-			}),
-		);
-		yield* restartProcessingTimeout(sessionId, runId);
-	});
+	recordApprovalResolved(
+		canonicalEvent("question.resolved", sessionId, {
+			id: questionId,
+			answers,
+		}),
+	);
 
 const resolveAsyncQuestion = <E = never, R = never>(
 	question: PendingQuestion,
@@ -678,7 +638,6 @@ export const handlePermissionResponse = (
 						persistPattern,
 					);
 			}
-			yield* restartProcessingTimeout(sessionId, stored?.run_id);
 			return;
 		}
 		const resultOption =
@@ -774,7 +733,6 @@ export const handlePermissionResponse = (
 					persistPattern,
 				);
 			}
-			yield* restartProcessingTimeout(sessionId, stored?.run_id);
 		}
 	}).pipe(Effect.scoped);
 
@@ -956,7 +914,6 @@ export const handleAskUserResponse = (
 					...(nativeRequestId ? { nativeRequestId } : {}),
 				})
 				.pipe(refuseSettledAnswer);
-			yield* restartProcessingTimeout(sessionId, stored?.run_id);
 			return;
 		}
 
@@ -1028,7 +985,6 @@ export const handleAskUserResponse = (
 				}
 				// Not announceQuestionResolved: the event sink or the recovered turn
 				// records this resolution, not the handler.
-				yield* restartProcessingTimeout(questionSessionId, stored?.run_id);
 				return;
 			}
 		}
@@ -1049,12 +1005,7 @@ export const handleAskUserResponse = (
 			),
 		);
 		if (replyResult._tag === "Success") {
-			yield* announceQuestionResolved(
-				sessionId,
-				toolId,
-				answers,
-				stored?.run_id,
-			);
+			yield* announceQuestionResolved(sessionId, toolId, answers);
 			return;
 		}
 		if (stored?.provider_request_id) {
@@ -1094,7 +1045,6 @@ export const handleAskUserResponse = (
 						sessionId,
 						stored?.id ?? queId,
 						answers,
-						stored?.id === queId ? stored.run_id : undefined,
 					);
 					return true;
 				}
@@ -1192,7 +1142,6 @@ export const handleQuestionReject = (
 					...(nativeRequestId ? { nativeRequestId } : {}),
 				})
 				.pipe(refuseSettledAnswer);
-			yield* restartProcessingTimeout(sessionId, stored?.run_id);
 			return;
 		}
 
@@ -1259,16 +1208,8 @@ export const handleQuestionReject = (
 				}
 				// A live question's event sink records the resolution; a recovered
 				// one has no sink left, so it is recorded here.
-				if (resolved.question.recovered) {
-					yield* announceQuestionResolved(
-						questionSessionId,
-						toolId,
-						{},
-						stored?.run_id,
-					);
-				} else {
-					yield* restartProcessingTimeout(questionSessionId, stored?.run_id);
-				}
+				if (resolved.question.recovered)
+					yield* announceQuestionResolved(questionSessionId, toolId, {});
 				return;
 			}
 		}
@@ -1289,7 +1230,7 @@ export const handleQuestionReject = (
 			),
 		);
 		if (rejectResult._tag === "Success") {
-			yield* announceQuestionResolved(sessionId, toolId, {}, stored?.run_id);
+			yield* announceQuestionResolved(sessionId, toolId, {});
 			return;
 		}
 		if (stored?.provider_request_id) {
@@ -1325,12 +1266,7 @@ export const handleQuestionReject = (
 					yield* Effect.tryPromise(() =>
 						client.question.reject(queId, directory),
 					);
-					yield* announceQuestionResolved(
-						sessionId,
-						stored?.id ?? queId,
-						{},
-						stored?.id === queId ? stored.run_id : undefined,
-					);
+					yield* announceQuestionResolved(sessionId, stored?.id ?? queId, {});
 					return true;
 				}
 				return false;

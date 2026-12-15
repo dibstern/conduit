@@ -11,10 +11,8 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import {
-	hasActiveProcessingTimeout,
 	makeOverridesStateLive,
 	setPermissionMode,
-	startProcessingTimeout,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import {
 	handleSSEEventEffect,
@@ -105,57 +103,6 @@ describe("handleSSEEventEffect", () => {
 		expect(dispatchEffect.mock.calls[1]).toEqual(dispatchEffect.mock.calls[0]);
 		expect(replyPermission).not.toHaveBeenCalled();
 	});
-	it("clears processing timeout through Effect state for done messages", async () => {
-		const deps = createMockSSEWiringDeps();
-		const effectDeps = deps;
-		effectDeps satisfies SSEWiringDeps;
-		const translated: BrowserMessage = {
-			type: "done",
-			sessionId: "session-1",
-			code: 0,
-			alertId: "done-1",
-		};
-		vi.mocked(effectDeps.translator.translate).mockReturnValue({
-			ok: true,
-			messages: [translated],
-		});
-
-		const event: OpenCodeEvent = {
-			type: "session.status",
-			properties: { sessionID: "session-1" },
-		};
-
-		await Effect.runPromise(
-			Effect.gen(function* () {
-				yield* startProcessingTimeout(
-					"session-1",
-					"1 minute",
-					() => Effect.void,
-				);
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(true);
-
-				yield* handleSSEEventEffect(effectDeps, event);
-
-				expect(yield* hasActiveProcessingTimeout("session-1")).toBe(false);
-			}).pipe(
-				Effect.provide(
-					Layer.mergeAll(
-						AlertsLive,
-						PendingInteractionServiceLive,
-						makeOverridesStateLive(),
-						Layer.succeed(SessionManagerServiceTag)(
-							mockSessionManagers({
-								getSessionParentMap: () => Effect.succeed(new Map()),
-							} as never),
-						),
-						Layer.succeed(ConfigTag)(makeMockConfig()),
-					),
-					{ local: true },
-				),
-			),
-		);
-	});
-
 	it("records message activity through SessionManagerServiceTag", async () => {
 		const deps = createMockSSEWiringDeps();
 		const effectDeps = deps;

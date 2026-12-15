@@ -75,13 +75,9 @@ import {
 	OrchestrationEngineTag,
 } from "./services.js";
 import {
-	clearProcessingTimeout,
 	getPermissionMode,
-	makeProcessingTimeoutHooks,
 	OverridesStateTag,
-	PROCESSING_TIMEOUT_DURATION,
 	setPermissionMode,
-	startProcessingTimeout,
 } from "./session-overrides-state.js";
 import { storedSessionPick } from "./session-pick.js";
 import { SessionSetupTag } from "./session-setup.js";
@@ -354,8 +350,8 @@ const restoreFailedPlacement = (
 				WHERE session_id = ${input.sessionId} AND type = 'input.requeued'
 				AND json_extract(data, '$.sentSequence') = (SELECT sequence FROM events
 					WHERE event_id = ${handoff.eventId}) LIMIT 1`;
-			// Recovery can publish before this old dispatch unwinds. Its timeout
-			// and failure must never affect a turn the user has already retried.
+			// Recovery can publish before this old dispatch unwinds. Its failure
+			// must never affect a turn the user has already retried.
 			if (requeued) return false;
 		}
 		const inputId = input.continuation ? undefined : input.commandId;
@@ -424,7 +420,6 @@ export const makeEventSinkFactory = Effect.gen(function* () {
 		createProjectEventSink({
 			sessionId,
 			providerId: driver,
-			...makeProcessingTimeoutHooks(runtime, sessionId),
 			applyReportedPermissionMode: (mode) =>
 				setPermissionMode(sessionId, mode).pipe(
 					Effect.provideService(OverridesStateTag, overridesRef),
@@ -481,11 +476,6 @@ const handleDispatchFailure = (
 					"SEND_FAILED",
 					failureCode ? undefined : "Failed to send message",
 				);
-		if (
-			!input.steer &&
-			!(yield* hasNewerHandoff(input, yield* SqlClient.SqlClient))
-		)
-			yield* clearProcessingTimeout(input.sessionId);
 		const placement = yield* restoreFailedPlacement(input, driver, runId, {
 			message: error.message,
 			code: failureCode ?? error.code,
@@ -813,7 +803,7 @@ const dispatchEngineTurn = (
 				: event,
 		);
 		// A hidden continuation still has an exact handoff. Its event id pins
-		// the timeout to this reservation even if the same input is retried.
+		// the run reservation to this handoff even if the same input is retried.
 		const existingHandoff = events.find((event) => event.type === "input.sent");
 		const handoff =
 			existingHandoff ??
@@ -833,13 +823,7 @@ const dispatchEngineTurn = (
 		const handoffEventId = handoff.eventId;
 		const dispatchedInput = { ...resolvedInput, events };
 		let reservedRunId: string | undefined;
-		const timeoutRuntime = yield* Effect.context<
-			| SqlClient.SqlClient
-			| OverridesStateTag
-			| LoggerTag
-			| ProviderRuntimeIngestionTag
-			| OrchestrationEngineTag
-		>();
+		const sql = yield* SqlClient.SqlClient;
 		const dispatchProgram = Effect.try({
 			try: () =>
 				orchestrationEngine.dispatchEffect({
@@ -852,7 +836,6 @@ const dispatchEngineTurn = (
 						: {}),
 					...(events.length > 0 ? { events } : {}),
 					onAccepted: Effect.gen(function* () {
-						const sql = yield* SqlClient.SqlClient;
 						const [reservation] = yield* sql<{ run_id: string | null }>`
 								SELECT json_extract(data, '$.runId') AS run_id FROM events
 								WHERE session_id = ${resolvedInput.sessionId} AND type = 'run.requested'
@@ -860,18 +843,8 @@ const dispatchEngineTurn = (
 									AND sequence > (SELECT sequence FROM events WHERE event_id = ${handoffEventId})
 								ORDER BY sequence LIMIT 1`;
 						reservedRunId = reservation?.run_id ?? undefined;
-						if (!resolvedInput.steer && reservedRunId) {
-							const [active] = yield* sql`
-									SELECT 1 FROM provider_runs run JOIN provider_runs reservation
-										ON run.id = COALESCE(reservation.joined_into, reservation.id) AND run.session_id = reservation.session_id
-										WHERE reservation.session_id = ${resolvedInput.sessionId} AND reservation.id = ${reservedRunId}
-										AND run.status IN ('pending', 'running')`;
-							if (active) {
-								yield* startProcessing(resolvedInput);
-							}
-						}
 						yield* Deferred.succeed(accepted, undefined);
-					}).pipe(Effect.provide(timeoutRuntime), Effect.orDie),
+					}).pipe(Effect.orDie),
 				}),
 			catch: (cause) => cause,
 		}).pipe(
@@ -1050,14 +1023,6 @@ const sendViaEngine = (
 			prepared.workspaceMoveSequence,
 		);
 	});
-
-/** The old silence timer raises nothing: the Run Ledger owns silence (D64); 5dwwx.3 deletes it. */
-const startProcessing = (input: ProviderTurnServiceSendInput) =>
-	startProcessingTimeout(
-		input.sessionId,
-		PROCESSING_TIMEOUT_DURATION,
-		() => Effect.void,
-	);
 
 export const sendTurn = (input: ProviderTurnServiceSendInput) =>
 	Effect.gen(function* () {

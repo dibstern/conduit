@@ -1,5 +1,5 @@
 // Translates provider-emitted ProviderRuntimeEvents into Conduit domain events,
-// persists them when configured, and maintains processing timeouts.
+// and persists them when configured.
 // Used for the in-process Claude SDK path where there is no SSE stream to
 // piggy-back on. Permissions and questions persist through the same path.
 // Production ProviderTurnService fail-closes Claude output unless
@@ -68,10 +68,6 @@ export interface ProjectEventSinkPersist {
 export interface ProjectEventSinkDeps {
 	readonly sessionId: string;
 	readonly providerId?: string;
-	/** Optional: clear processing timeout when the turn finishes (done/error). */
-	readonly clearTimeout?: () => void;
-	/** Optional: reset processing timeout on any activity. */
-	readonly resetTimeout?: () => void;
 	/**
 	 * Optional hook for a permission mode the SDK reported as actually in force.
 	 * The durable event and the client message both ride the normal translation
@@ -128,19 +124,11 @@ export interface ProjectEventSinkDeps {
 }
 
 export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
-	const { sessionId, clearTimeout, resetTimeout, persist } = deps;
+	const { sessionId, persist } = deps;
 	let mapperState = emptyProviderRuntimeDomainMapperState;
 	let detachingInteractions = false;
 	const localProcessId = randomUUID();
 	const promptIds = new Map<string, string>();
-
-	function reset(): void {
-		if (resetTimeout) resetTimeout();
-	}
-
-	function finish(): void {
-		if (clearTimeout) clearTimeout();
-	}
 
 	function missingPendingInteractions(
 		operation: "requestPermission" | "requestQuestion",
@@ -169,9 +157,7 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			}
 		});
 
-	// Persist a runtime event. Unlike push(),
-	// this is not activity: asks and their answers go through here so that a
-	// turn blocked on the human keeps its inactivity timeout stopped.
+	// Persist a runtime event: asks and their answers go through here.
 	const deliver = (
 		event: ProviderRuntimeEvent,
 		onPrompt?: (id: string) => Effect.Effect<void>,
@@ -179,9 +165,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 		Effect.gen(function* () {
 			if (deps.ingestion) {
 				yield* guardCurrentWrite(deps.ingestion.ingest(event, onPrompt));
-				if (isTerminalRuntimeEvent(event)) {
-					yield* guardCurrentWrite(finish);
-				}
 				return;
 			}
 			const result = translateProviderRuntimeEventToDomain(event, mapperState);
@@ -222,8 +205,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 				)
 					yield* guardCurrentWrite(onPrompt?.(domain.data.id) ?? Effect.void);
 			}
-
-			if (isTerminalRuntimeEvent(event)) yield* guardCurrentWrite(finish);
 		});
 
 	// Asks and their resolutions are canonical events, as they are for
@@ -271,17 +252,14 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 		);
 
 	const sink: EventSink = {
-		// Without the finish, a client connecting before the status poller
-		// sees idle is told the finished turn is still processing.
-		noteActivity: (event) =>
-			isTerminalRuntimeEvent(event) ? finish() : reset(),
 		detachInteractions: () =>
 			guardCurrentWrite(() => {
 				detachingInteractions = true;
 			}).pipe(Effect.asVoid),
 		push(event: ProviderRuntimeEvent): Effect.Effect<void, EventSinkError> {
 			return Effect.gen(function* () {
-				if (Option.isNone(yield* guardCurrentWrite(reset))) return;
+				// A write that lost its authority drops the whole event.
+				if (Option.isNone(yield* guardCurrentWrite(Effect.void))) return;
 				// Ahead of the ingestion short-circuit: the live override has to
 				// track the SDK on the durable path too, and it is project state
 				// rather than an event, so ingestion never sees it.
@@ -294,9 +272,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 							.ingest(event)
 							.pipe(Effect.mapError(toEventSinkError)),
 					);
-					if (isTerminalRuntimeEvent(event)) {
-						yield* guardCurrentWrite(finish);
-					}
 					return;
 				}
 				const result = translateProviderRuntimeEventToDomain(
@@ -307,7 +282,7 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 					mapperState = result.state;
 				});
 
-				// Attempt persistence; failures are logged and timeout handling continues.
+				// Attempt persistence; failures are logged.
 				// Real persistence implements persistEvents for atomic multi-event mappings;
 				// older tests and adapters can still provide persistEvent.
 				// A compaction's "started" notice and a retry are transient status (C1) on the
@@ -353,8 +328,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 						}
 					}
 				}
-
-				if (isTerminalRuntimeEvent(event)) yield* guardCurrentWrite(finish);
 			});
 		},
 
@@ -365,11 +338,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			MissingPendingInteractions | PendingInteractionCancelled
 		> {
 			return Effect.gen(function* () {
-				// The turn now blocks on the human. Stop the inactivity timeout
-				// instead of restarting it, or it fires a bogus PROCESSING_TIMEOUT
-				// while the prompt is still on screen. The handler restarts it once
-				// the user responds (restartProcessingTimeout in handlers/permissions).
-				yield* guardCurrentWrite(finish);
 				// Approval policy is delegated to the Claude Agent SDK via
 				// `permissionMode` at query creation, so an ask reaching here has
 				// already survived the SDK's own auto-approval. Re-deciding it
@@ -509,8 +477,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			MissingPendingInteractions | PendingInteractionCancelled
 		> {
 			return Effect.gen(function* () {
-				// Same as requestPermission: awaiting the user is not inactivity.
-				yield* guardCurrentWrite(finish);
 				const pendingInteractions = deps.pendingInteractions;
 				if (!pendingInteractions) {
 					return yield* Effect.fail(
@@ -712,12 +678,4 @@ export function toEventSinkError(cause: unknown): EventSinkError {
 	)
 		return cause;
 	return new EventSinkIngestionError({ cause });
-}
-
-function isTerminalRuntimeEvent(event: ProviderRuntimeEvent): boolean {
-	return (
-		event.type === "turn.completed" ||
-		event.type === "turn.interrupted" ||
-		event.type === "turn.error"
-	);
 }

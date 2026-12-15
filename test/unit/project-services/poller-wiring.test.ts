@@ -7,7 +7,6 @@ import {
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
 import {
 	wirePollers,
@@ -49,10 +48,6 @@ describe("wirePollers", () => {
 					new Map([["child-session", "parent-session"]]),
 			},
 			pipelineDeps: {
-				processingTimeouts: {
-					clearProcessingTimeout: vi.fn(),
-					resetProcessingTimeout: vi.fn(),
-				},
 				log: createSilentLogger(),
 			},
 			sseTracker: {
@@ -99,7 +94,6 @@ describe("wirePollers", () => {
 			Layer.succeed(StatusPollerTag)({
 				markMessageActivity: vi.fn(),
 			} as never),
-			makeOverridesStateLive(),
 		);
 
 		await Effect.runPromise(
@@ -154,7 +148,6 @@ describe("wirePollers", () => {
 			Layer.succeed(SessionManagerServiceTag)(mockSessionManagers({} as never)),
 			Layer.succeed(ConfigTag)(makeMockConfig()),
 			Layer.succeed(StatusPollerTag)({ markMessageActivity } as never),
-			makeOverridesStateLive(),
 		);
 		const scope = Effect.runSync(Scope.make());
 		await Effect.runPromise(

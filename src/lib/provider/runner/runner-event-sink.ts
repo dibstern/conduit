@@ -8,7 +8,6 @@ import type { ProviderRuntimeIngestion } from "../../domain/project-services/Ser
 import { createEventId } from "../../persistence/events.js";
 import {
 	createProjectEventSink,
-	type ProjectEventSinkDeps,
 	toEventSinkError,
 } from "../project-event-sink.js";
 
@@ -20,17 +19,11 @@ export const makeRecoveredEventSink = (options: {
 	readonly ingestion: ProviderRuntimeIngestion;
 	readonly pending: PendingInteractionService;
 	readonly onRegistered: (requestId: string) => Effect.Effect<unknown>;
-	/** Without these, an answered question's re-armed timeout fails a live turn. */
-	readonly timeoutHooks: Pick<
-		ProjectEventSinkDeps,
-		"clearTimeout" | "resetTimeout"
-	>;
 }) => {
 	const { sessionId, sql, ingestion, pending } = options;
 	const sink = createProjectEventSink({
 		sessionId,
 		providerId: options.driverKind,
-		...options.timeoutHooks,
 		ingestion,
 		pendingInteractions: {
 			beginPermissionRequest: (request) =>

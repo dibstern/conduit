@@ -3447,15 +3447,10 @@ export class ProviderSideEffectReactor {
 		// Keep each request's ID mapping and detach flag until its waiter settles.
 		const pending = new Set<{ readonly sink: EventSink }>();
 		let detaching = false;
-		// Streamed output bypasses the project event sink, so mark the session alive
-		// here or the processing timeout fires mid-turn on long turns.
 		const push: EventSink["push"] = (event) =>
-			Effect.suspend(() => {
-				interactions?.noteActivity?.(event);
-				return this.options.ingestion
-					.ingest(event)
-					.pipe(Effect.asVoid, Effect.mapError(toEventSinkError));
-			});
+			this.options.ingestion
+				.ingest(event)
+				.pipe(Effect.asVoid, Effect.mapError(toEventSinkError));
 		const current: Effect.Effect<EventSink, EventSinkError> =
 			currentInteractions?.pipe(Effect.mapError(toEventSinkError)) ??
 			Effect.succeed(

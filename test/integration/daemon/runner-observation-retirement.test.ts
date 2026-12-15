@@ -117,7 +117,6 @@ it("retries an unperformed prompt retirement and caches a successful zero result
 						ingestion: yield* ProviderRuntimeIngestionTag,
 						pending: yield* PendingInteractionServiceTag,
 						persist: yield* ClaudeEventPersistEffectTag,
-						timeoutHooks: {},
 						resolveCallContext: () =>
 							Effect.die("No turns in observation test"),
 						retirePrompts: (processId) =>

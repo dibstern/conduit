@@ -1,13 +1,8 @@
 import { Effect, Exit, Ref, Scope } from "effect";
 import { assert, describe, expect, it, vi } from "vitest";
-import {
-	OverridesStateTag,
-	startProcessingTimeout,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
 import {
 	extractSessionId,
-	handleSSEEventEffect,
 	type SSEWiringDeps,
 	wireSSEConsumerEffect,
 } from "../../../src/lib/provider/opencode/sse-wiring.js";
@@ -95,90 +90,6 @@ describe("handleSSEEventEffect", () => {
 		expect(deps.translator.translate).toHaveBeenCalledWith(event, {
 			sessionId: "active-session",
 		});
-	});
-
-	it.each([
-		[
-			"clears processing timeout when done event arrives for a session",
-			"done",
-			"active-session",
-			"clear",
-		],
-		[
-			"clears processing timeout for done on any session (not just active)",
-			"done",
-			"other-session",
-			"clear",
-		],
-		[
-			"resets processing timeout on non-done events (inactivity timer)",
-			"delta",
-			"active-session",
-			"reset",
-		],
-		[
-			"resets processing timeout on non-done events for any session (per-session timer)",
-			"delta",
-			"other-session",
-			"reset",
-		],
-		[
-			"resets processing timeout on retry events for active session",
-			"retry",
-			"active-session",
-			"reset",
-		],
-		[
-			"does not reset processing timeout when no sessionID is present",
-			"delta",
-			undefined,
-			"same",
-		],
-	] as const)("%s", async (_name, kind, sessionId, expected) => {
-		const deps = createMockSSEWiringDeps();
-		const services = makeSSETestServices();
-		// A retry translates to nothing: it rides the shell row.
-		vi.mocked(deps.translator.translate).mockReturnValue(
-			kind === "retry"
-				? { ok: false, reason: "retry rides the shell row" }
-				: {
-						ok: true,
-						messages: [
-							kind === "done"
-								? { type: "done", sessionId: "s1", code: 0, alertId: "done-1" }
-								: { type: "delta", sessionId: "s1", text: "hello" },
-						],
-					},
-		);
-		const event: OpenCodeEvent = {
-			type: kind === "delta" ? "message.part.delta" : "session.status",
-			properties: {
-				...(sessionId ? { sessionID: sessionId } : {}),
-				...(kind === "retry" ? { status: { type: "retry" } } : {}),
-			},
-		};
-		await Effect.runPromise(
-			Effect.gen(function* () {
-				const timeoutSessionId = sessionId ?? "active-session";
-				yield* startProcessingTimeout(
-					timeoutSessionId,
-					"1 minute",
-					() => Effect.void,
-				);
-				const ref = yield* OverridesStateTag;
-				const before = (yield* Ref.get(ref)).processingTimeouts.get(
-					timeoutSessionId,
-				)?.token;
-				yield* handleSSEEventEffect(deps, event);
-				const after = (yield* Ref.get(ref)).processingTimeouts.get(
-					timeoutSessionId,
-				)?.token;
-				expect(before).toBeDefined();
-				if (expected === "clear") expect(after).toBeUndefined();
-				else if (expected === "reset") expect(after).not.toBe(before);
-				else expect(after).toBe(before);
-			}).pipe(Effect.provide(services.layer, { local: true })),
-		);
 	});
 
 	it("records permission.asked events through pending permission state", async () => {

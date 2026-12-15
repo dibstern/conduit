@@ -78,6 +78,17 @@ const sourceAtR2 = (unit: string): string =>
 		.replace(
 			"const legacy = yield* LegacySendKey.prove(this.options.sql, row);",
 			"const legacy = undefined;",
+		)
+		// 5dwwx.3 deleted the processing timer: R2's reactor read only its
+		// 2-minute intake bound, and R2's turn service cleared it on a failed handoff.
+		.replace(
+			'import { PROCESSING_TIMEOUT_DURATION } from "../domain/project-services/Services/session-overrides-state.js";',
+			'const PROCESSING_TIMEOUT_DURATION = "2 minutes";',
+		)
+		.replace(/\tclearProcessingTimeout,\n(\ttype OverridesStateTag,)/, "$1")
+		.replace(
+			"input.steer ? Effect.void : clearProcessingTimeout(input.sessionId)",
+			"Effect.void",
 		);
 
 interface Difference {
@@ -267,6 +278,10 @@ beforeAll(async () => {
 	for (const unit of units)
 		writeFileSync(join(scratch, unit), sourceAtR2(unit));
 	expect(sourceAtR2(units[0])).not.toContain("LegacySendKey.prove");
+	for (const unit of units)
+		expect(sourceAtR2(unit)).not.toMatch(
+			/clearProcessingTimeout|import \{ PROCESSING_TIMEOUT_DURATION/,
+		);
 	// R2's reactor names a Stop's runs in its control context, which R2's runner read
 	// (6c9ff950 runner-provider-instance.ts 1306); the current runner reads them from runIds alone.
 	const runner = join(

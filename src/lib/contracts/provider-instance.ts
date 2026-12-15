@@ -43,7 +43,7 @@ export interface ProviderDriverTraits {
 	readonly runsOpenCodeServer: boolean;
 	/** account-usage.integration.ts pins the harness that reads the account's usage. */
 	readonly usageHarness: (typeof PROVIDER_USAGE_HARNESSES)[number] | undefined;
-	/** permissions-processing-timeout-effect.test.ts pins service-owned approvals/questions. */
+	/** provider-turn-service.test.ts pins which providers resolve their own pending questions before a send. */
 	readonly interactionSink: "permission-asking" | "auto-approving";
 	/** orchestration-side-effect-reactor.test.ts pins native-thread preparation and replay. */
 	readonly supportsNativeResume: boolean;

@@ -961,7 +961,6 @@ const s7Fixture = (
 			ingestion,
 			pending: yield* PendingInteractionServiceTag,
 			persist,
-			timeoutHooks: {},
 			resolveCallContext: () => Effect.die("unused recovery context"),
 			retirePrompts: () => Effect.succeed(0),
 			wakeReactor: Effect.gen(function* () {
@@ -3994,7 +3993,6 @@ for (const released of [true, false]) {
 						ingestion: yield* ProviderRuntimeIngestionTag,
 						pending: yield* PendingInteractionServiceTag,
 						persist: yield* ClaudeEventPersistEffectTag,
-						timeoutHooks: {},
 						resolveCallContext: () => Effect.die("unused call context"),
 						retirePrompts: () => Effect.succeed(0),
 					};
@@ -4433,7 +4431,6 @@ for (const cleanupFailure of ["deadline", "unavailable services"] as const)
 						ingestion,
 						pending,
 						persist,
-						timeoutHooks: {},
 						retirePrompts: () => Effect.succeed(0),
 						resolveCallContext: () =>
 							Effect.die("Recovery does not send turns"),

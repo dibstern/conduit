@@ -20,7 +20,6 @@ import type {
 	ProviderTurnServicePrepareInput,
 } from "./provider-turn-service.js";
 import { LoggerTag, OrchestrationEngineTag } from "./services.js";
-import { clearProcessingTimeout } from "./session-overrides-state.js";
 
 export { STOP_ABORT_WAIT_MS };
 
@@ -206,7 +205,6 @@ export const interruptTurn = (
 	Effect.gen(function* () {
 		const log = yield* LoggerTag;
 		log.info(`client=${input.clientId} session=${input.sessionId} Aborting`);
-		yield* clearProcessingTimeout(input.sessionId);
 		const engine = yield* OrchestrationEngineTag;
 		const interruptResult = yield* Effect.result(
 			engine.executeAcceptedStopEffect(input),

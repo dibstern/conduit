@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect } from "effect";
 import { SqlError, UnknownError } from "effect/sql/SqlError";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -27,119 +27,6 @@ function makeEvent<T extends ProviderRuntimeEventType>(
 		createdAt: Date.now(),
 	};
 }
-
-describe("createProjectEventSink — processing timeouts", () => {
-	it("clears timeout on turn.completed", async () => {
-		const clearTimeout = vi.fn();
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-		});
-		await Effect.runPromise(
-			sink.push(
-				makeEvent("turn.completed", {
-					messageId: "msg_1",
-					tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
-					cost: 0.01,
-					duration: 1234,
-				}),
-			),
-		);
-		expect(clearTimeout).toHaveBeenCalled();
-	});
-
-	it("clears timeout on turn.error", async () => {
-		const clearTimeout = vi.fn();
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-		});
-		await Effect.runPromise(
-			sink.push(
-				makeEvent("turn.error", {
-					messageId: "msg_1",
-					error: "boom",
-					code: "provider_error",
-				}),
-			),
-		);
-		expect(clearTimeout).toHaveBeenCalled();
-	});
-
-	// A retry is transient status on the shell row (C1), not a browser message;
-	// it must still keep the turn alive while the SDK retries.
-	it("keeps the turn alive while the SDK retries", async () => {
-		const clearTimeout = vi.fn();
-		const resetTimeout = vi.fn();
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-			resetTimeout,
-		});
-		await Effect.runPromise(
-			sink.push(
-				makeEvent("session.status", {
-					sessionId: "ses-1",
-					status: "retry",
-					message: "Retrying (attempt 3/10) · HTTP 502 · next in 2.2s",
-				}),
-			),
-		);
-		// A retry is NON-terminal — must NOT clear the processing timeout.
-		expect(clearTimeout).not.toHaveBeenCalled();
-		// It DOES reset the timeout (activity observed).
-		expect(resetTimeout).toHaveBeenCalled();
-	});
-
-	// The orchestration reactor streams provider output straight to ingestion,
-	// bypassing this sink's push(); noteActivity is how it keeps the
-	// processing timeout alive so long turns don't emit a false timeout error,
-	// and ends it with the turn so a reconnecting client is not told the
-	// finished turn is still processing.
-	it("noteActivity resets the timeout mid-turn and clears it at turn end", () => {
-		const resetTimeout = vi.fn();
-		const clearTimeout = vi.fn();
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-			resetTimeout,
-		});
-		sink.noteActivity?.(
-			makeEvent("text.delta", { messageId: "msg_1", partId: "p", text: "a" }),
-		);
-		expect(resetTimeout).toHaveBeenCalledTimes(1);
-		expect(clearTimeout).not.toHaveBeenCalled();
-		sink.noteActivity?.(
-			makeEvent("turn.completed", {
-				messageId: "msg_1",
-				tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
-				cost: 0,
-				duration: 1,
-			}),
-		);
-		expect(clearTimeout).toHaveBeenCalledTimes(1);
-		expect(resetTimeout).toHaveBeenCalledTimes(1);
-	});
-
-	it("does not clear timeout on idle/busy session.status", async () => {
-		const clearTimeout = vi.fn();
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-		});
-		await Effect.runPromise(
-			sink.push(
-				makeEvent("session.status", { sessionId: "ses-1", status: "idle" }),
-			),
-		);
-		await Effect.runPromise(
-			sink.push(
-				makeEvent("session.status", { sessionId: "ses-1", status: "busy" }),
-			),
-		);
-		expect(clearTimeout).not.toHaveBeenCalled();
-	});
-});
 
 describe("createProjectEventSink — persistence", () => {
 	it("delegates provider output to ProviderRuntimeIngestion when provided", async () => {
@@ -498,53 +385,6 @@ describe("createProjectEventSink — permission/question", () => {
 		).toMatchObject({ answers: stored });
 		expect(JSON.stringify(events)).not.toContain("private-token");
 		expect(JSON.stringify(events)).not.toContain("private-code");
-	});
-
-	it("clears the processing timeout while a question awaits the user", async () => {
-		// The turn is blocked on the human, so the 2-minute no-activity timeout
-		// must not be running: restarting it fires a bogus PROCESSING_TIMEOUT
-		// while the question is still on screen.
-		const clearTimeout = vi.fn();
-		const resetTimeout = vi.fn();
-		const pendingInteractions = {
-			beginPermissionRequest: vi.fn(() =>
-				Effect.sync(() => ({ awaitResponse: Effect.never })),
-			),
-			resolvePermissionRequest: vi.fn(() => Effect.succeed(true)),
-			beginQuestionRequest: vi.fn(() =>
-				Effect.sync(() => ({ awaitAnswers: Effect.never })),
-			),
-			resolveQuestionRequest: vi.fn(() => Effect.succeed(true)),
-		};
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			clearTimeout,
-			resetTimeout,
-			pendingInteractions,
-		});
-
-		const fiber = Effect.runFork(
-			sink.requestQuestion({
-				requestId: "que_1",
-				questions: [
-					{
-						question: "Continue?",
-						header: "Confirm",
-						options: [{ label: "Yes", description: "Continue" }],
-						multiSelect: false,
-						custom: true,
-					},
-				],
-			}),
-		);
-		await vi.waitFor(() =>
-			expect(pendingInteractions.beginQuestionRequest).toHaveBeenCalled(),
-		);
-
-		expect(clearTimeout).toHaveBeenCalled();
-		expect(resetTimeout).not.toHaveBeenCalled();
-
-		await Effect.runPromise(Fiber.interrupt(fiber));
 	});
 });
 

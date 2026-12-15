@@ -205,7 +205,6 @@ for (const spelling of ["direct", "symlink"] as const)
 							ingestion: yield* ProviderRuntimeIngestionTag,
 							pending: yield* PendingInteractionServiceTag,
 							persist: yield* ClaudeEventPersistEffectTag,
-							timeoutHooks: {},
 							resolveCallContext: () =>
 								Effect.die("No turns in foreign retirement test"),
 							retirePrompts: () => Effect.succeed(0),

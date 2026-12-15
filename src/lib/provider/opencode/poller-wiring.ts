@@ -16,11 +16,6 @@ import {
 	projectSessionManager,
 	type SessionManagerServiceTag,
 } from "../../domain/project-services/Services/session-manager-service.js";
-import type { OverridesStateTag } from "../../domain/project-services/Services/session-overrides-state.js";
-import {
-	PROCESSING_TIMEOUT_DURATION,
-	resetProcessingTimeout,
-} from "../../domain/project-services/Services/session-overrides-state.js";
 import * as Failure from "../../effect/failure-classification.js";
 import type { Logger } from "../../logger.js";
 import type { PushNotificationSender } from "../../server/push.js";
@@ -94,10 +89,8 @@ export interface PollerWiringDeps {
 
 export type EffectPollerWiringDeps = Omit<
 	PollerWiringDeps,
-	"sessionService" | "pipelineDeps" | "statusPoller"
-> & {
-	pipelineDeps: Omit<PipelineDeps, "processingTimeouts">;
-};
+	"sessionService" | "statusPoller"
+>;
 
 const handlePollerEventsEffect = (
 	deps: EffectPollerWiringDeps,
@@ -110,16 +103,11 @@ const handlePollerEventsEffect = (
 		const sessionService = yield* projectSessionManager;
 		const { hasViewers, pipelineDeps, config, pollerLog } = deps;
 
-		if (polledSessionId) {
-			if (hasActivity) {
-				yield* resetProcessingTimeout(
-					polledSessionId,
-					PROCESSING_TIMEOUT_DURATION,
-				);
-			}
-			if (hasActivity || classifyPollerBatch(events).hasContentActivity) {
-				yield* statusPoller.markMessageActivity(polledSessionId);
-			}
+		if (
+			polledSessionId &&
+			(hasActivity || classifyPollerBatch(events).hasContentActivity)
+		) {
+			yield* statusPoller.markMessageActivity(polledSessionId);
 		}
 
 		const parentMap = yield* sessionService.getSessionParentMap({
@@ -132,11 +120,7 @@ const handlePollerEventsEffect = (
 				polledSessionId !== undefined && hasViewers(polledSessionId),
 				"message-poller",
 			);
-			yield* applyPipelineResultEffect(
-				pollerResult,
-				polledSessionId,
-				pipelineDeps,
-			);
+			yield* applyPipelineResultEffect(pollerResult, pipelineDeps);
 
 			// Record done delivery for dedup with status-poller synthetic done
 			if (msg.type === "done" && msg.alertId && polledSessionId) {
@@ -177,7 +161,7 @@ export function wirePollers(deps: PollerWiringDeps): void {
 		pollerLog,
 	} = deps;
 
-	// Message poller manager wiring (REST fallback → timeouts and notifications)
+	// Message poller manager wiring (REST fallback → activity and notifications)
 
 	pollerManager.on("events", (events, polledSessionId, hasActivity) => {
 		// If message poller found new content, signal that the session is
@@ -191,13 +175,11 @@ export function wirePollers(deps: PollerWiringDeps): void {
 		// after processing is done. Similarly, `done` is a termination signal
 		// from emitDone() — marking activity on it would create a circular
 		// dependency where emitDone → markActivity → busy → emitDone…
-		if (polledSessionId) {
-			if (hasActivity) {
-				pipelineDeps.processingTimeouts.resetProcessingTimeout(polledSessionId);
-			}
-			if (hasActivity || classifyPollerBatch(events).hasContentActivity) {
-				statusPoller.markMessageActivity(polledSessionId);
-			}
+		if (
+			polledSessionId &&
+			(hasActivity || classifyPollerBatch(events).hasContentActivity)
+		) {
+			statusPoller.markMessageActivity(polledSessionId);
 		}
 
 		for (const msg of events) {
@@ -207,7 +189,7 @@ export function wirePollers(deps: PollerWiringDeps): void {
 				polledSessionId !== undefined && hasViewers(polledSessionId),
 				"message-poller",
 			);
-			applyPipelineResult(pollerResult, polledSessionId, pipelineDeps);
+			applyPipelineResult(pollerResult, pipelineDeps);
 
 			// Record done delivery for dedup with status-poller synthetic done
 			if (msg.type === "done" && msg.alertId && polledSessionId) {
@@ -248,11 +230,7 @@ export function wirePollers(deps: PollerWiringDeps): void {
 export const wirePollersEffect = (deps: EffectPollerWiringDeps) =>
 	Effect.gen(function* () {
 		const runtime = yield* Effect.context<
-			| SessionManagerServiceTag
-			| ConfigTag
-			| StatusPollerTag
-			| OverridesStateTag
-			| AlertsTag
+			SessionManagerServiceTag | ConfigTag | StatusPollerTag | AlertsTag
 		>();
 		const runFork = Effect.runForkWith(runtime);
 		const onPolled = (

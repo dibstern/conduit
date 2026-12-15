@@ -10,12 +10,6 @@ import {
 	type ProviderRuntimeBrowserPublisher,
 	ProviderRuntimeIngestionTag,
 } from "../../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
-import {
-	hasActiveProcessingTimeout,
-	makeOverridesStateLive,
-	PROCESSING_TIMEOUT_DURATION,
-	startProcessingTimeout,
-} from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { createSilentLogger } from "../../../../src/lib/logger.js";
 import { makeCommitAndSignal } from "../../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
@@ -24,10 +18,6 @@ import {
 	createEventId,
 } from "../../../../src/lib/persistence/events.js";
 import { inboxRunStatusQuery } from "../../../../src/lib/persistence/inbox-run-status-query.js";
-import {
-	applyPipelineResultEffect,
-	processEvent,
-} from "../../../../src/lib/provider/event-pipeline.js";
 import { openCodeInputMessageId } from "../../../../src/lib/provider/opencode/opencode-input-message-id.js";
 import { OpenCodeRuntimeEventTranslator } from "../../../../src/lib/provider/opencode/opencode-runtime-event-translator.js";
 import { OpenCodeProviderInstance } from "../../../../src/lib/provider/opencode-provider-instance.js";
@@ -848,10 +838,10 @@ for (const duplicate of [false, true]) {
 	);
 }
 
-// Idle clears the processing timer; the executor must resolve missing intake safely.
+// After idle, the executor must resolve missing intake safely.
 for (const confirmedStop of [false, true]) {
 	it.effect(
-		`a missed OpenCode intake after idle clears the processing timer waits with no clock (2.1 row 202) until a confirmed stop (confirmed stop=${confirmedStop})`,
+		`a missed OpenCode intake after idle waits with no clock (2.1 row 202) until a confirmed stop (confirmed stop=${confirmedStop})`,
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
@@ -897,12 +887,6 @@ for (const confirmedStop of [false, true]) {
 			'pending', 0, 1, 1)`;
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
 			VALUES ('a', 's', 'test-project', 'side_effect_requested', 1, 1)`;
-				const projectTimeout = vi.fn(() => Effect.void);
-				yield* startProcessingTimeout(
-					"s",
-					PROCESSING_TIMEOUT_DURATION,
-					projectTimeout,
-				);
 				const send = yield* Effect.forkChild(reactor.runCommand("a"));
 				yield* Effect.promise(() =>
 					vi.waitFor(() =>
@@ -945,22 +929,10 @@ for (const confirmedStop of [false, true]) {
 					"s",
 					"opencode",
 				);
-				yield* applyPipelineResultEffect(
-					processEvent(
-						{ type: "done", code: 0, sessionId: "s" },
-						"s",
-						false,
-						"sse",
-					),
-					"s",
-					{ log: createSilentLogger() },
-				);
-				expect(yield* hasActiveProcessingTimeout("s")).toBe(false);
 				expect(
 					yield* sql`SELECT status, started_at FROM provider_runs`,
 				).toEqual([{ status: "pending", started_at: null }]);
 				yield* TestClock.adjust("121 seconds");
-				expect(projectTimeout).not.toHaveBeenCalled();
 				expect(client.session.abort).not.toHaveBeenCalled();
 				expect(yield* sql`SELECT status FROM provider_runs`).toEqual([
 					{ status: "pending" },
@@ -977,8 +949,6 @@ for (const confirmedStop of [false, true]) {
 				).toEqual([]);
 
 				ingress.shutdown();
-			}).pipe(
-				Effect.provide(Layer.merge(fixtureLayer(), makeOverridesStateLive())),
-			),
+			}).pipe(Effect.provide(fixtureLayer())),
 	);
 }

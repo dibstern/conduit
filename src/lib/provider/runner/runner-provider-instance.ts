@@ -45,7 +45,6 @@ import {
 	ProviderInstanceFailure,
 } from "../errors.js";
 import type { OrchestrationEngine } from "../orchestration-engine.js";
-import type { ProjectEventSinkDeps } from "../project-event-sink.js";
 import type { ProviderRegistry } from "../provider-registry.js";
 import type { NativeCommandView } from "../run-ledger/run-ledger-model.js";
 import { settleToolChildRuns } from "../session-run-settlement.js";
@@ -167,10 +166,6 @@ export interface RunnerRecoveryDependencies {
 	readonly projectId: string;
 	readonly ingestion: ProviderRuntimeIngestion;
 	readonly pending: PendingInteractionService;
-	readonly timeoutHooks: Pick<
-		ProjectEventSinkDeps,
-		"clearTimeout" | "resetTimeout"
-	>;
 	readonly persist: ClaudeEventPersistEffect;
 	readonly inputDrafts?: InputDrafts;
 	readonly resolveCallContext: OrchestrationEngine["resolveCallContextEffect"];
@@ -351,7 +346,6 @@ export class RunnerProviderInstance implements ProviderInstance {
 							sql,
 							ingestion: recovery.ingestion,
 							pending: recovery.pending,
-							timeoutHooks: recovery.timeoutHooks,
 							onRegistered: (id) => {
 								const ready = this.recoveredRequests.get(
 									JSON.stringify([sinkId, id]),

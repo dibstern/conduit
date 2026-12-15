@@ -127,13 +127,6 @@ export interface EventSink {
 	): Effect.Effect<void>;
 	/** Closing a project preserves unanswered interactions for its next generation. */
 	detachInteractions?(): Effect.Effect<void>;
-	/**
-	 * Liveness hook. Providers never call this; the orchestration reactor
-	 * calls it for every streamed event on the path where provider output goes
-	 * straight to ingestion, so the processing timeout stays alive
-	 * mid-turn and ends with the turn.
-	 */
-	noteActivity?(event: ProviderRuntimeEvent): void;
 }
 
 /**

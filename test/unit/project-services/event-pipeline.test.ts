@@ -1,12 +1,7 @@
-import { describe, expect, it, type Mock, vi } from "vitest";
-import { createSilentLogger } from "../../../src/lib/logger.js";
+import { describe, expect, it } from "vitest";
 import {
-	applyPipelineResult,
-	type PipelineDeps,
-	type PipelineResult,
 	processEvent,
 	resolveRoute,
-	resolveTimeout,
 	shouldCache,
 } from "../../../src/lib/provider/event-pipeline.js";
 import type { BrowserMessage } from "../../../src/lib/shared-types.js";
@@ -61,23 +56,6 @@ describe("shouldCache", () => {
 	});
 });
 
-describe("resolveTimeout", () => {
-	it("returns clear for done events with sessionId", () => {
-		expect(resolveTimeout("done", "ses_abc")).toBe("clear");
-	});
-
-	it("returns reset for non-done events with sessionId", () => {
-		expect(resolveTimeout("delta", "ses_abc")).toBe("reset");
-		expect(resolveTimeout("tool_result", "ses_abc")).toBe("reset");
-		expect(resolveTimeout("status", "ses_abc")).toBe("reset");
-	});
-
-	it("returns none when no sessionId", () => {
-		expect(resolveTimeout("delta", undefined)).toBe("none");
-		expect(resolveTimeout("done", undefined)).toBe("none");
-	});
-});
-
 // processEvent (composed pipeline)
 
 describe("processEvent (composed pipeline)", () => {
@@ -87,14 +65,12 @@ describe("processEvent (composed pipeline)", () => {
 		expect(result.msg).toBe(msg);
 		expect(result.route).toEqual({ action: "send", sessionId: "ses_abc" });
 		expect(result.cache).toBe(true);
-		expect(result.timeout).toBe("reset");
 		expect(result.source).toBe("sse");
 	});
 
-	it("marks done events with clear timeout", () => {
+	it("caches and routes done events", () => {
 		const msg: BrowserMessage = { type: "done", sessionId: "s1", code: 0 };
 		const result = processEvent(msg, "ses_abc", true);
-		expect(result.timeout).toBe("clear");
 		expect(result.cache).toBe(true);
 		expect(result.route).toEqual({ action: "send", sessionId: "ses_abc" });
 		expect(result.source).toBe("sse");
@@ -105,7 +81,6 @@ describe("processEvent (composed pipeline)", () => {
 		const result = processEvent(msg, undefined, false);
 		expect(result.route).toEqual({ action: "drop", reason: "no session ID" });
 		expect(result.cache).toBe(false);
-		expect(result.timeout).toBe("none");
 		expect(result.source).toBe("sse");
 	});
 
@@ -136,86 +111,5 @@ describe("processEvent (composed pipeline)", () => {
 		const msg: BrowserMessage = { type: "done", sessionId: "s1", code: 0 };
 		const result = processEvent(msg, "ses_abc", true, "status-poller");
 		expect(result.source).toBe("status-poller");
-	});
-});
-
-function makeDeps(): PipelineDeps & {
-	processingTimeouts: {
-		clearProcessingTimeout: Mock<
-			PipelineDeps["processingTimeouts"]["clearProcessingTimeout"]
-		>;
-		resetProcessingTimeout: Mock<
-			PipelineDeps["processingTimeouts"]["resetProcessingTimeout"]
-		>;
-	};
-} {
-	return {
-		processingTimeouts: {
-			clearProcessingTimeout: vi.fn(),
-			resetProcessingTimeout: vi.fn(),
-		},
-		log: createSilentLogger(),
-	};
-}
-
-describe("applyPipelineResult", () => {
-	// toolContentStore removed in Task 50.5 — applyPipelineResult no longer stores
-	// full tool content; that responsibility moved to the SQLite write adapter.
-
-	it("clears timeout for done events", () => {
-		const deps = makeDeps();
-		const result: PipelineResult = {
-			msg: { type: "done", sessionId: "s1", code: 0 },
-			route: { action: "send", sessionId: "ses_abc" },
-			cache: true,
-			timeout: "clear",
-			source: "sse",
-		};
-		applyPipelineResult(result, "ses_abc", deps);
-		expect(deps.processingTimeouts.clearProcessingTimeout).toHaveBeenCalledWith(
-			"ses_abc",
-		);
-		expect(
-			deps.processingTimeouts.resetProcessingTimeout,
-		).not.toHaveBeenCalled();
-	});
-
-	it("resets timeout for normal events", () => {
-		const deps = makeDeps();
-		const result: PipelineResult = {
-			msg: { type: "delta", sessionId: "s1", text: "hi" },
-			route: { action: "send", sessionId: "ses_abc" },
-			cache: true,
-			timeout: "reset",
-			source: "sse",
-		};
-		applyPipelineResult(result, "ses_abc", deps);
-		expect(deps.processingTimeouts.resetProcessingTimeout).toHaveBeenCalledWith(
-			"ses_abc",
-		);
-		expect(
-			deps.processingTimeouts.clearProcessingTimeout,
-		).not.toHaveBeenCalled();
-	});
-
-	// messageCache removed in Task 50.5 — applyPipelineResult no longer records
-	// events; the cache field on PipelineResult is now consumed by the SSE wiring layer.
-
-	it("skips timeout actions when no sessionId", () => {
-		const deps = makeDeps();
-		const result: PipelineResult = {
-			msg: { type: "delta", sessionId: "s1", text: "hi" },
-			route: { action: "drop", reason: "no session ID" },
-			cache: false,
-			timeout: "none",
-			source: "sse",
-		};
-		applyPipelineResult(result, undefined, deps);
-		expect(
-			deps.processingTimeouts.clearProcessingTimeout,
-		).not.toHaveBeenCalled();
-		expect(
-			deps.processingTimeouts.resetProcessingTimeout,
-		).not.toHaveBeenCalled();
 	});
 });

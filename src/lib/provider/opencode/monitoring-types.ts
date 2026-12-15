@@ -66,7 +66,6 @@ export type MonitoringEffect =
 			readonly sessionId: string;
 			readonly reason: PollerStopReason;
 	  }
-	| { readonly effect: "clear-processing"; readonly sessionId: string }
 	| {
 			readonly effect: "notify-idle";
 			readonly sessionId: string;

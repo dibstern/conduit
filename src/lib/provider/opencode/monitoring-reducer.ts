@@ -56,12 +56,7 @@ export function evaluateSession(
 						: "idle-no-viewers",
 			});
 		}
-		if (!isBusy) {
-			if (current.phase !== "idle") {
-				effects.push({ effect: "clear-processing", sessionId });
-			}
-			return { phase: { phase: "idle" }, effects };
-		}
+		if (!isBusy) return { phase: { phase: "idle" }, effects };
 		return {
 			phase:
 				current.phase === "busy-provider-covered"
@@ -344,9 +339,7 @@ export function evaluateAll(
 					reason: "session-deleted",
 				});
 			}
-			if (phase.phase === "busy-provider-covered") {
-				effects.push({ effect: "clear-processing", sessionId });
-			} else if (phase.phase !== "idle") {
+			if (phase.phase !== "idle" && phase.phase !== "busy-provider-covered") {
 				effects.push({
 					effect: "notify-idle",
 					sessionId,

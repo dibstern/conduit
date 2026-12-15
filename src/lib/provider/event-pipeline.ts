@@ -2,11 +2,6 @@
 // data — no side effects. The caller composes them and executes side effects.
 
 import { Effect } from "effect";
-import {
-	clearProcessingTimeout,
-	PROCESSING_TIMEOUT_DURATION,
-	resetProcessingTimeout,
-} from "../domain/project-services/Services/session-overrides-state.js";
 import type { Logger } from "../logger.js";
 import type { BrowserMessage } from "../shared-types.js";
 
@@ -20,7 +15,6 @@ export interface PipelineResult {
 	msg: BrowserMessage;
 	route: RouteDecision;
 	cache: boolean;
-	timeout: "clear" | "reset" | "none";
 	source: EventSource;
 }
 
@@ -74,38 +68,16 @@ export function resolveRoute(
 	return { action: "drop", reason: `no viewers for session ${sessionId}` };
 }
 
-/** Determine timeout action for a message. */
-export function resolveTimeout(
-	msgType: string,
-	sessionId: string | undefined,
-): "clear" | "reset" | "none" {
-	if (!sessionId) return "none";
-	if (msgType === "done") return "clear";
-	return "reset";
-}
-
 /** Dependencies for applying pipeline side effects. */
-export interface ProcessingTimeoutsPort {
-	clearProcessingTimeout(sessionId: string): void;
-	resetProcessingTimeout(sessionId: string): void;
-}
-
 export interface PipelineDeps {
-	processingTimeouts: ProcessingTimeoutsPort;
 	log: Logger;
 }
 
-/** Apply processing timeouts and log viewer-routing decisions. */
+/** Log viewer-routing decisions. */
 export function applyPipelineResult(
 	result: PipelineResult,
-	sessionId: string | undefined,
 	deps: PipelineDeps,
 ): void {
-	if (result.timeout === "clear" && sessionId) {
-		deps.processingTimeouts.clearProcessingTimeout(sessionId);
-	} else if (result.timeout === "reset" && sessionId) {
-		deps.processingTimeouts.resetProcessingTimeout(sessionId);
-	}
 	if (result.route.action === "drop") {
 		deps.log.info(
 			`${result.route.reason} — ${result.msg.type} (${result.source})`,
@@ -113,26 +85,10 @@ export function applyPipelineResult(
 	}
 }
 
-export function applyPipelineResultEffect(
+export const applyPipelineResultEffect = (
 	result: PipelineResult,
-	sessionId: string | undefined,
-	deps: Omit<PipelineDeps, "processingTimeouts">,
-) {
-	return Effect.gen(function* () {
-		if (result.timeout === "clear" && sessionId) {
-			yield* clearProcessingTimeout(sessionId);
-		} else if (result.timeout === "reset" && sessionId) {
-			yield* resetProcessingTimeout(sessionId, PROCESSING_TIMEOUT_DURATION);
-		}
-		yield* Effect.sync(() => {
-			if (result.route.action === "drop") {
-				deps.log.info(
-					`${result.route.reason} — ${result.msg.type} (${result.source})`,
-				);
-			}
-		});
-	});
-}
+	deps: PipelineDeps,
+) => Effect.sync(() => applyPipelineResult(result, deps));
 
 // Composed pipeline (convenience, still side-effect free)
 
@@ -150,7 +106,6 @@ export function processEvent(
 		msg,
 		route: resolveRoute(msg.type, sessionId, viewed),
 		cache: sessionId != null && shouldCache(msg.type),
-		timeout: resolveTimeout(msg.type, sessionId),
 		source,
 	};
 }

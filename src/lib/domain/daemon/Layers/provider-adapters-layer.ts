@@ -66,7 +66,6 @@ import { InputDraftsTag } from "../../project-services/Services/input-drafts.js"
 import { PendingInteractionServiceTag } from "../../project-services/Services/pending-interaction-service.js";
 import { ProviderRuntimeIngestionTag } from "../../project-services/Services/provider-runtime-ingestion-service.js";
 import { OrchestrationEngineTag } from "../../project-services/Services/services.js";
-import { makeProcessingTimeoutHooks } from "../../project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { AccountDirectory } from "../Services/account-directory.js";
 import { BrowserTabs } from "../Services/browser-tabs.js";
@@ -216,10 +215,6 @@ export const makeProviderAdaptersLive = (
 									ClaudeEventPersistEffectTag,
 								),
 								inputDrafts: Context.get(project.context, InputDraftsTag),
-								timeoutHooks: makeProcessingTimeoutHooks(
-									project.context,
-									sessionId,
-								),
 								retirePrompts: (
 									currentProcessId: string | null,
 									options?: Parameters<

@@ -708,7 +708,7 @@ it("defers a same-account login change while background work runs, then rebinds 
 
 // Volatile shell values (mise/starship session keys) change on every capture.
 // They must reach the launch but never count as a login change, or a send
-// waits on background work until the processing timeout.
+// waits on background work until the run's silence deadline.
 it("delivers a send after a volatile shell recapture while background work runs", async () => {
 	const fixture = ProcessHarness.create({
 		dist: "dist",

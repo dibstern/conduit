@@ -390,8 +390,8 @@
 			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 183
 		},
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
-			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 34,
-			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 12,
+			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 31,
+			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 10,
 			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 47,
 			"lib.domain.project-services.Services.provider-turn-dispatch.resolveLaunchFolders": 8,
 			"lib.domain.project-services.Services.provider-turn-dispatch.resolveSessionFolders": 33,
@@ -463,7 +463,7 @@
 			"lib.domain.project-services.Services.session-model-settings.restoreSessionSettings": 17
 		},
 		"src/lib/domain/project-services/Services/session-overrides-state.ts": {
-			"lib.domain.project-services.Services.session-overrides-state.clearProject": 5
+			"lib.domain.project-services.Services.session-overrides-state.clearProject": 3
 		},
 		"src/lib/domain/project-services/Services/session-pick.ts": {
 			"lib.domain.project-services.Services.session-pick.backfillSessionPicks": 54
@@ -1015,9 +1015,9 @@
 		},
 		"src/lib/handlers/permissions.ts": {
 			"lib.handlers.permissions.expirePrompt": 4,
-			"lib.handlers.permissions.handleAskUserResponse": 87,
-			"lib.handlers.permissions.handlePermissionResponse": 81,
-			"lib.handlers.permissions.handleQuestionReject": 70,
+			"lib.handlers.permissions.handleAskUserResponse": 82,
+			"lib.handlers.permissions.handlePermissionResponse": 79,
+			"lib.handlers.permissions.handleQuestionReject": 64,
 			"lib.handlers.permissions.persistPermissionRule": 13,
 			"lib.handlers.permissions.readPromptReference": 18,
 			"lib.handlers.permissions.resolveAsyncQuestion": 16,
@@ -1558,12 +1558,11 @@
 		},
 		"src/lib/provider/opencode/monitoring-reducer.ts": {
 			"lib.provider.opencode.monitoring-reducer.applySafetyCap": 20,
-			"lib.provider.opencode.monitoring-reducer.evaluateAll": 10,
-			"lib.provider.opencode.monitoring-reducer.evaluateSession": 33,
+			"lib.provider.opencode.monitoring-reducer.evaluateSession": 32,
 			"lib.provider.opencode.monitoring-reducer.selectMonitoringCandidates": 15
 		},
 		"src/lib/provider/opencode/monitoring-wiring.ts": {
-			"lib.provider.opencode.monitoring-wiring.executeMonitoringEffectsEffect": 16,
+			"lib.provider.opencode.monitoring-wiring.executeMonitoringEffectsEffect": 14,
 			"lib.provider.opencode.monitoring-wiring.processAndApplyDoneEffect": 30,
 			"lib.provider.opencode.monitoring-wiring.wireMonitoring": 25,
 			"lib.provider.opencode.monitoring-wiring.wireMonitoringEffect": 14
@@ -1590,14 +1589,14 @@
 			"lib.provider.opencode.opencode-runtime-event-translator.providerRefs": 11
 		},
 		"src/lib/provider/opencode/poller-wiring.ts": {
-			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 17,
-			"lib.provider.opencode.poller-wiring.wirePollers": 17
+			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 16,
+			"lib.provider.opencode.poller-wiring.wirePollers": 16
 		},
 		"src/lib/provider/opencode/sse-stream.ts": {
 			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27
 		},
 		"src/lib/provider/opencode/sse-wiring.ts": {
-			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 49,
+			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 35,
 			"lib.provider.opencode.sse-wiring.handleSSEEventEffect": 44,
 			"lib.provider.opencode.sse-wiring.pushAlert": 10,
 			"lib.provider.opencode.sse-wiring.sendPushForEventEffect": 24,
@@ -1634,7 +1633,7 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.durableOutcome": 18,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeControlRow": 19,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.executeRow": 89,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.makeReactorEventSink": 36,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.makeReactorEventSink": 34,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.parseSendTurnPayload": 10,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.readFailedControlPrompt": 48,
@@ -1649,7 +1648,7 @@
 			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51
 		},
 		"src/lib/provider/project-event-sink.ts": {
-			"lib.provider.project-event-sink.createProjectEventSink": 98,
+			"lib.provider.project-event-sink.createProjectEventSink": 91,
 			"lib.provider.project-event-sink.toEventSinkError": 9
 		},
 		"src/lib/provider/project-shell-env.ts": {

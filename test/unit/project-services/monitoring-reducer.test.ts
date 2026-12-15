@@ -402,7 +402,7 @@ describe("evaluateSession", () => {
 		]);
 	});
 
-	it("clears idle bookkeeping without synthesizing provider completion", () => {
+	it("goes idle without synthesizing provider completion", () => {
 		const result = evaluateSession(
 			"claude-1",
 			{ phase: "busy-sse-covered", busySince: 1, lastSSEAt: 1 },
@@ -410,12 +410,10 @@ describe("evaluateSession", () => {
 			DEFAULT_CONFIG,
 		);
 		expect(result.phase).toEqual({ phase: "idle" });
-		expect(result.effects).toEqual([
-			{ effect: "clear-processing", sessionId: "claude-1" },
-		]);
+		expect(result.effects).toEqual([]);
 	});
 
-	it("clears a deleted provider-streamed session without a synthetic done", () => {
+	it("forgets a deleted provider-streamed session without a synthetic done", () => {
 		const busy = evaluateAll(
 			initialMonitoringState(),
 			new Map([
@@ -428,9 +426,7 @@ describe("evaluateSession", () => {
 		);
 		const deleted = evaluateAll(busy.state, new Map(), DEFAULT_CONFIG);
 		expect(deleted.state.sessions.size).toBe(0);
-		expect(deleted.effects).toEqual([
-			{ effect: "clear-processing", sessionId: "claude-1" },
-		]);
+		expect(deleted.effects).toEqual([]);
 	});
 
 	it("provider-streamed sessions do not consume the OpenCode poller cap", () => {

@@ -295,10 +295,6 @@ describe("Effect runtime boundary grep", () => {
 				pattern: /type:\s*"done"/,
 				reason: "interrupt completion broadcasts belong in ProviderTurnService",
 			},
-			{
-				pattern: /\bclearProcessingTimeout\b/,
-				reason: "interrupt timeout cleanup belongs in ProviderTurnService",
-			},
 		] as const;
 
 		const hits = forbiddenPatterns.flatMap(({ pattern, reason }) =>
@@ -2779,12 +2775,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /wirePollers\(\{/,
 				reason:
-					"production poller wiring should not consume sessionServiceBridge or processingTimeouts directly",
-			},
-			{
-				pattern: /wirePollersEffect\([\s\S]*processingTimeouts/,
-				reason:
-					"message-poller timeout side effects should run through applyPipelineResultEffect",
+					"production poller wiring should not consume sessionServiceBridge directly",
 			},
 		] as const;
 
@@ -2812,45 +2803,7 @@ describe("Effect runtime boundary grep", () => {
 			{
 				pattern: /wireMonitoring\(\{/,
 				reason:
-					"production monitoring should not consume sessionServiceBridge or processingTimeouts directly",
-			},
-			{
-				pattern: /wireMonitoringEffect\([\s\S]*processingTimeouts/,
-				reason:
-					"monitoring timeout side effects should run through Effect services",
-			},
-		] as const;
-
-		const hits = retiredBridgePatterns.flatMap(({ pattern, reason }) =>
-			Array.from(source.matchAll(new RegExp(pattern, "g"))).map((match) => ({
-				path,
-				line: source.slice(0, match.index).split("\n").length,
-				source: match[0].trim(),
-				reason,
-			})),
-		);
-
-		expect(hits).toEqual([]);
-	});
-
-	it("does not bridge SSE processing timeouts through project startup", () => {
-		const path = "src/lib/domain/daemon/Layers/project-startup.ts";
-		const source = readFileSync(join(REPO_ROOT, path), "utf8");
-		const retiredBridgePatterns = [
-			{
-				pattern: /\bconst processingTimeouts = \{/,
-				reason:
-					"SSE pipeline timeout side effects should run through the Effect overrides state",
-			},
-			{
-				pattern: /wireSSEConsumerEffect\([\s\S]*processingTimeouts/,
-				reason:
-					"production SSE wiring should not consume project startup timeout bridges",
-			},
-			{
-				pattern:
-					/(?:Effect|Runtime)\.run(?:Fork|Callback)(?:With)?\s*\((?:[^;]*?\)\s*\()?\s*(?:clear|reset)ProcessingTimeout/,
-				reason: "processing timeout mutation must stay inside Effect programs",
+					"production monitoring should not consume sessionServiceBridge directly",
 			},
 		] as const;
 

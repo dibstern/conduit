@@ -624,7 +624,7 @@ describe("ProviderSideEffectReactor", () => {
 					data: {
 						messageId: "",
 						error: "No intake",
-						code: "PROCESSING_TIMEOUT",
+						code: "provider_error",
 					},
 				});
 				yield* TestClock.adjust("10 millis");
@@ -633,7 +633,7 @@ describe("ProviderSideEffectReactor", () => {
 				expect(caller.pollUnsafe()).toBeDefined();
 				expect(yield* Fiber.join(caller)).toMatchObject({
 					status: "error",
-					error: { code: "PROCESSING_TIMEOUT" },
+					error: { code: "provider_error" },
 				});
 				expect(signal.aborted).toBe(true);
 				expect(yield* sql`SELECT status FROM provider_command_outbox`).toEqual([
@@ -674,7 +674,7 @@ describe("ProviderSideEffectReactor", () => {
 				data: {
 					messageId: "",
 					error: "No intake",
-					code: "PROCESSING_TIMEOUT",
+					code: "provider_error",
 				},
 			});
 			yield* TestClock.adjust("10 millis");
@@ -1359,67 +1359,61 @@ describe("ProviderSideEffectReactor", () => {
 		}).pipe(Effect.provide(reactorTestLayer)),
 	);
 
-	// Regression: streamed provider output must mark the session as alive on the
-	// same-process dispatch path. The reactor sink used to push straight to
-	// ingestion, so the 120s processing timeout was only ever reset by a
-	// permission request — any longer Claude turn without one emitted a false
-	// "No response received" PROCESSING_TIMEOUT error mid-turn.
-	it.effect("notes session activity for streamed provider output", () =>
-		Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
-			const runtimeEvent = decodeProviderRuntimeEvent({
-				eventId: "runtime-text-2",
-				type: "text.delta",
-				providerId: "claude",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				providerRefs: {},
-				rawSource: { kind: "test.provider-runtime" },
-				createdAt: 1000,
-				data: { messageId: "message-1", partId: "text-1", text: "streamed" },
-			});
-			const interactions = {
-				push: vi.fn(() => Effect.void),
-				requestPermission: vi.fn(() =>
-					Effect.succeed<PermissionResponse>({ decision: "once" }),
-				),
-				requestQuestion: vi.fn(() => Effect.succeed({})),
-				resolvePermission: vi.fn(() => Effect.void),
-				resolveQuestion: vi.fn(() => Effect.void),
-				noteActivity: vi.fn(),
-			} satisfies EventSink & {
-				noteActivity: (event: ProviderRuntimeEvent) => void;
-			};
-			const sendTurn = vi.fn(
-				(
-					input: ResolvedSendTurnInput,
-				): Effect.Effect<TurnResult, ProviderInstanceFailure> =>
-					input.eventSink.push(runtimeEvent).pipe(
-						Effect.as(completedTurn),
-						Effect.mapError(
-							(cause) =>
-								new ProviderInstanceFailure({
-									providerId: "claude",
-									operation: "sendTurn",
-									cause,
-								}),
-						),
+	it.effect(
+		"streams provider output through ingestion, not the interaction sink",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const runtimeEvent = decodeProviderRuntimeEvent({
+					eventId: "runtime-text-2",
+					type: "text.delta",
+					providerId: "claude",
+					sessionId: "session-1",
+					turnId: "turn-1",
+					providerRefs: {},
+					rawSource: { kind: "test.provider-runtime" },
+					createdAt: 1000,
+					data: { messageId: "message-1", partId: "text-1", text: "streamed" },
+				});
+				const interactions = {
+					push: vi.fn(() => Effect.void),
+					requestPermission: vi.fn(() =>
+						Effect.succeed<PermissionResponse>({ decision: "once" }),
 					),
-			);
-			const ingest = vi.fn((_event: ProviderRuntimeEvent) => Effect.succeed(1));
-			yield* seedSendTurnOutbox(sql);
-			const reactor = yield* makeReactor({
-				registry: new ProviderRegistry([makeProvider(sendTurn)]),
-				observe: ingest,
-			});
+					requestQuestion: vi.fn(() => Effect.succeed({})),
+					resolvePermission: vi.fn(() => Effect.void),
+					resolveQuestion: vi.fn(() => Effect.void),
+				} satisfies EventSink;
+				const sendTurn = vi.fn(
+					(
+						input: ResolvedSendTurnInput,
+					): Effect.Effect<TurnResult, ProviderInstanceFailure> =>
+						input.eventSink.push(runtimeEvent).pipe(
+							Effect.as(completedTurn),
+							Effect.mapError(
+								(cause) =>
+									new ProviderInstanceFailure({
+										providerId: "claude",
+										operation: "sendTurn",
+										cause,
+									}),
+							),
+						),
+				);
+				const ingest = vi.fn((_event: ProviderRuntimeEvent) =>
+					Effect.succeed(1),
+				);
+				yield* seedSendTurnOutbox(sql);
+				const reactor = yield* makeReactor({
+					registry: new ProviderRegistry([makeProvider(sendTurn)]),
+					observe: ingest,
+				});
 
-			yield* reactor.runCommand("cmd-1", interactions);
+				yield* reactor.runCommand("cmd-1", interactions);
 
-			expect(interactions.noteActivity).toHaveBeenCalledWith(runtimeEvent);
-			// Output still streams only through the durable ingestion seam.
-			expect(ingest).toHaveBeenCalledWith(runtimeEvent);
-			expect(interactions.push).not.toHaveBeenCalled();
-		}).pipe(Effect.provide(reactorTestLayer)),
+				expect(ingest).toHaveBeenCalledWith(runtimeEvent);
+				expect(interactions.push).not.toHaveBeenCalled();
+			}).pipe(Effect.provide(reactorTestLayer)),
 	);
 
 	it.effect(
@@ -1436,7 +1430,6 @@ describe("ProviderSideEffectReactor", () => {
 					requestQuestion: vi.fn(() => Effect.succeed({})),
 					resolvePermission: vi.fn(() => Effect.void),
 					resolveQuestion: vi.fn(() => Effect.void),
-					noteActivity: vi.fn(),
 				});
 				const original = sink();
 				const replacement = sink();

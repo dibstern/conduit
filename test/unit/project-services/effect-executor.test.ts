@@ -24,9 +24,6 @@ function createMockDeps(): EffectDeps & {
 		processAndApplyDone: track(
 			"processAndApplyDone",
 		) as EffectDeps["processAndApplyDone"],
-		clearProcessingTimeout: track(
-			"clearProcessingTimeout",
-		) as EffectDeps["clearProcessingTimeout"],
 		clearMessageActivity: track(
 			"clearMessageActivity",
 		) as EffectDeps["clearMessageActivity"],
@@ -48,18 +45,17 @@ describe("executeEffects", () => {
 		expect(deps.calls["startPoller"]).toEqual([["s1"]]);
 	});
 
-	it("stop-poller calls stopPoller + clearProcessingTimeout + clearMessageActivity (no emitDone)", () => {
+	it("stop-poller calls stopPoller + clearMessageActivity (no emitDone)", () => {
 		const deps = createMockDeps();
 		const effects: MonitoringEffect[] = [
 			{ effect: "stop-poller", sessionId: "s1", reason: "idle-no-viewers" },
 		];
 		executeEffects(effects, deps);
 		expect(deps.calls["stopPoller"]).toEqual([["s1"]]);
-		expect(deps.calls["clearProcessingTimeout"]).toEqual([["s1"]]);
 		expect(deps.calls["clearMessageActivity"]).toEqual([["s1"]]);
 	});
 
-	it("notify-idle processes done + clears processing timeout + clears message activity", () => {
+	it("notify-idle processes done + clears message activity", () => {
 		const deps = createMockDeps();
 		const effects: MonitoringEffect[] = [
 			{
@@ -71,7 +67,6 @@ describe("executeEffects", () => {
 		];
 		executeEffects(effects, deps);
 		expect(deps.calls["processAndApplyDone"]).toEqual([["s1", false, 42]]);
-		expect(deps.calls["clearProcessingTimeout"]).toEqual([["s1"]]);
 		expect(deps.calls["clearMessageActivity"]).toEqual([["s1"]]);
 	});
 
@@ -89,17 +84,6 @@ describe("executeEffects", () => {
 		expect(deps.calls["processAndApplyDone"]).toEqual([["s1", true, 42]]);
 	});
 
-	it("clear-processing clears idle state without processing a synthetic done", () => {
-		const deps = createMockDeps();
-		executeEffects(
-			[{ effect: "clear-processing", sessionId: "claude-1" }],
-			deps,
-		);
-		expect(deps.calls["clearProcessingTimeout"]).toEqual([["claude-1"]]);
-		expect(deps.calls["clearMessageActivity"]).toEqual([["claude-1"]]);
-		expect(deps.calls["processAndApplyDone"]).toEqual([]);
-	});
-
 	it("processes multiple effects in order", () => {
 		const deps = createMockDeps();
 		const order: string[] = [];
@@ -107,8 +91,6 @@ describe("executeEffects", () => {
 			order.push(`start:${sid}`)) as EffectDeps["startPoller"];
 		deps.stopPoller = ((sid: string) =>
 			order.push(`stop:${sid}`)) as EffectDeps["stopPoller"];
-		deps.clearProcessingTimeout =
-			(() => {}) as EffectDeps["clearProcessingTimeout"];
 		deps.clearMessageActivity =
 			(() => {}) as EffectDeps["clearMessageActivity"];
 
