@@ -389,9 +389,11 @@ foreground capture's complete rows and envelopes except for these edits:
   Its result is a background receipt: `success` with `isBackground: true` and
   `backgroundReason: SUBAGENT_BACKGROUND_REASON_AGENT_REQUEST`, the fields of
   the SDK's subagent result. Every other line is byte-identical. It pins a
-  snapshot-only background subagent whose row stays open after the turn
-  completes; `scripts/verify-background-ends.mjs` then ends it by killing the
-  runner. This is a derived example, not a live background observation.
+  snapshot-only background subagent: the adapter settles it `completed` when
+  its foreground parent finishes, so its row ends in the same turn and a later
+  send leaves that end alone (`scripts/verify-background-ends.mjs`, case
+  `cursor-next-send`). This is a derived example, not a live background
+  observation.
 
 The process test inserts the same inert credential-store and captured model
 catalog rows as `.5`. `CONDUIT_TEST_CURSOR_DELTA_DELAY_MS` slows replay callbacks

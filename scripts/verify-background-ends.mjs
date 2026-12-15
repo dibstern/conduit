@@ -6,7 +6,8 @@
  * Each case replays a recorded Claude, Codex or Cursor run through an isolated
  * verify-conduit server, captures the background card while it runs, causes
  * the end the case names (release the replay, click Stop, kill the runner),
- * and captures the card again once the store records the end. The artifact
+ * and captures the card again once the store records the end. A case can also
+ * send again, to show an end survives a later turn. The artifact
  * lists each case's tool rows (status, ended_at, ended_by) from the event store,
  * with screenshots and ARIA snapshots for both moments, and checks each row
  * against the end it should have.
@@ -81,6 +82,37 @@ const stopTurn = async (run) => {
 	return "clicked Stop";
 };
 
+// The child view has no composer, so send from the top session, then return.
+// Fails unless the turn completes and every earlier row keeps its end.
+const sendAgain = (prompt, pick) => (run, first) => {
+	const before = rows(run);
+	const [top] = cli(
+		run,
+		"store",
+		"sql",
+		"SELECT id FROM sessions WHERE parent_id IS NULL",
+	);
+	cli(run, "open-session", top.id);
+	const sent = cli(
+		run,
+		"send",
+		prompt,
+		"--harness",
+		pick.harness,
+		"--model",
+		pick.model,
+		"--provider",
+		pick.provider,
+	);
+	if (sent.turnStatus !== "completed")
+		throw new Error(`the later turn ended ${sent.turnStatus}`);
+	const after = rows(run).slice(0, before.length);
+	if (JSON.stringify(after) !== JSON.stringify(before))
+		throw new Error("the later send changed an earlier row");
+	cli(run, "open-session", first.session);
+	return `sent "${prompt}" in ${top.id}`;
+};
+
 /** The usual two moments: the card running, then `act` ends it as `expect` says. */
 const endsBy = (act, expect) => [
 	{ moment: "running", until: "open" },
@@ -90,8 +122,8 @@ const endsBy = (act, expect) => [
 /**
  * `watch` picks the case's background rows. `card.open` and `card.ended`
  * match the card's accessible name in the ARIA snapshot while it shows running
- * and once it shows ended. Each step acts, waits for the watched rows to be
- * open or ended, waits for the card to agree, and captures evidence named
+ * and once it shows ended. Each step acts (`act` gets the run and the first
+ * watched row), waits for the watched rows to be open or ended, waits for the card to agree, and captures evidence named
  * after its moment. `expect` is the end every watched row must have;
  * `endedBy: null` means the row ended by its own outcome. `settle` waits for
  * the turn to finish before the first moment; `childView` opens the watched
@@ -174,18 +206,27 @@ const CASES = [
 		],
 	},
 	{
-		name: "cursor-runner-lost",
-		why: "a subagent Cursor backgrounds outlives its turn, then the runner process dies",
+		name: "cursor-next-send",
+		why: "a subagent Cursor backgrounds inside a foreground subagent ends with that subagent, and a later send leaves the end alone",
 		up: ["--cursor-trace", "subagent-background-receipt"],
 		send: ["Spawn a background subagent", cursor],
 		settle: true,
 		childView: true,
 		watch: (row) => row.callId === "c4-bg-task",
-		card: {
-			open: /"Running Watch the build in the background"/,
-			ended: /"Delegated Watch the build in the background, lost"/,
-		},
-		steps: endsBy(killRunner, { endedBy: "lost", status: null }),
+		card: { ended: /"Delegated Watch the build in the background · [^"]+"/ },
+		steps: [
+			{
+				moment: "ended",
+				until: "ended",
+				expect: { endedBy: null, status: "completed" },
+			},
+			{
+				moment: "next-send",
+				act: sendAgain("Spawn it again", cursor),
+				until: "ended",
+				expect: { endedBy: null, status: "completed" },
+			},
+		],
 	},
 ];
 
@@ -231,7 +272,7 @@ const runCase = async (spec) => {
 			// The turn is already expanded, or has no collapsed toggle.
 		}
 		for (const step of spec.steps) {
-			const action = (await step.act?.(run)) ?? "sent the prompt";
+			const action = (await step.act?.(run, first)) ?? "sent the prompt";
 			const open = step.until === "open";
 			await until(`every watched row to be ${step.until}`, () => {
 				const watched = rows(run).filter(spec.watch);
