@@ -76,15 +76,18 @@ export const stampToolRow = (
  * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
  * progress or, without any, its start. A backgrounded row runs beside the Run by design, so it is
  * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in
- * its own session.
+ * its own session; a Task row names its subagent session (5dwwx.5) under `childSessionId`, or
+ * OpenCode's `sessionId`.
  */
 export const quietTools = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		return yield* sql<QuietTool>`
+		return yield* sql<QuietTool & { subagent: string | null }>`
 			SELECT p.id AS toolId, COALESCE(p.tool_name, 'Tool') AS name,
 				COALESCE(p.started_at, p.created_at) AS startedAt,
-				COALESCE(p.last_progress_at, p.started_at, p.created_at) AS quietSince
+				COALESCE(p.last_progress_at, p.started_at, p.created_at) AS quietSince,
+				CASE WHEN json_valid(p.metadata) THEN COALESCE(json_extract(p.metadata, '$.childSessionId'),
+					json_extract(p.metadata, '$.sessionId')) END AS subagent
 			FROM message_parts p JOIN messages m ON m.id = p.message_id
 			WHERE m.session_id = ${sessionId} AND p.type = 'tool' AND p.ended_at IS NULL
 				AND NOT COALESCE(json_valid(p.metadata)

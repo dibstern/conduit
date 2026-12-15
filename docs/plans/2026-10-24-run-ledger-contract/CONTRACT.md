@@ -792,7 +792,10 @@ For a runner-held send these chains are never stored: they are a view over the h
   before the alarm (the arm's classification: model text and thinking, tool start, progress and
   end, `provider.alive`, an answered interaction), and the session's open, non-backgrounded tool
   rows `{toolId, name, startedAt, quietSince}`, `quietSince` being the row's last progress or else
-  its start. Firing at `now`:
+  its start. A subagent's activity is its parent's: the sessions whose `parent_id` leads to the
+  session (side threads aside) add theirs to `lastActivityAt`, and an open row naming one of them
+  (`childSessionId`, OpenCode's `sessionId`) is quiet since that subagent's latest activity other
+  than `provider.alive`, or else its start, not since its own last progress. Firing at `now`:
   1. Late: `now > at + lateMs` (the daemon or machine slept) posts nothing and re-arms
      `floor = checkedAt = now`, `at = now + modelMs`.
   2. Otherwise, with no open tool, the model is due at `max(lastActivityAt, floor) + modelMs`;
@@ -6822,6 +6825,14 @@ was lost on restart, kept no record of a pending interaction and could not be re
   `silent` (Claude) "has been running Xm. Claude doesn't share output while it runs"; `unknown`
   "has shown no progress for Ym". Each tool is noticed on its own, as the spec says, not only
   when every parallel tool is quiet as the bead's acceptance said.
+- Subagents (bead `conduit-test-5dwwx.5`): the reading credits a subagent session's activity to
+  its parent, found through `sessions.parent_id` (its one owner) at alarm time, so nothing is
+  copied. A Task row naming the subagent counts that subagent's progress and not its own: Claude's
+  ping on the Task row while the subagent's tool runs (`tool.running`) and the subagent's
+  `provider.alive` are liveness, not progress, so a stuck subagent is noticed 30 minutes after it
+  last did something. The translator and the tool projector are unchanged.
+  Credit is exact at alarm time, not throttled to 30 s as the bead's acceptance said: the pull
+  design has no throttle to share.
 
 | Option | Verdict |
 |---|---|

@@ -14,8 +14,15 @@
 //    from the last tool's close;
 // 10. the notice does not name the tool, or its words ignore whether the provider streams output;
 // 11. a backgrounded tool holds off the model's 2 minutes or is noticed as hung.
-// Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, and the open
-// tools' to test-results/5dwwx-4-run-ledger-tool-silence.json.
+// Subagents (5dwwx.5), in each provider's stored shape:
+// 12. a working subagent lets its parent's 2 minutes post, or a side thread's activity holds them off;
+// 13. a subagent's progress does not hold off its Task row's 30 minutes, or its heartbeats (Claude's
+//     pings on the Task row, provider.alive) hide a stuck subagent;
+// 14. a busy subagent hides a quiet tool beside its Task;
+// 15. with parent and subagent both silent, the rules do not apply as usual.
+// Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
+// tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
+// test-results/5dwwx-5-run-ledger-subagent-silence.json.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +54,7 @@ const CONTINUATION = "The continuation got no response. Stop it to try again.";
 const MINUTE = 60_000;
 const artifact: { held?: unknown; restart?: unknown } = {};
 let toolArtifact: unknown;
+let subagentArtifact: unknown;
 
 afterAll(() => {
 	mkdirSync("test-results", { recursive: true });
@@ -57,6 +65,10 @@ afterAll(() => {
 	writeFileSync(
 		"test-results/5dwwx-4-run-ledger-tool-silence.json",
 		`${JSON.stringify(toolArtifact, null, 2)}\n`,
+	);
+	writeFileSync(
+		"test-results/5dwwx-5-run-ledger-subagent-silence.json",
+		`${JSON.stringify(subagentArtifact, null, 2)}\n`,
 	);
 });
 
@@ -97,7 +109,7 @@ const inTempDir = <A, E, R>(body: (file: string) => Effect.Effect<A, E, R>) =>
 const running = (
 	sessionId: string,
 	base: number,
-	provider: "opencode" | "claude" | "codex" = "opencode",
+	provider: "opencode" | "claude" | "codex" | "cursor" = "opencode",
 	continuation = false,
 ): CanonicalEvent[] => {
 	const runId = `run-${sessionId}`;
@@ -191,6 +203,114 @@ const bash = (
 					event,
 				]
 			: [event],
+	];
+};
+
+/** Subagent session `childId`, its session row naming `parentId`; a side thread when `sideThread`. */
+const subagent = (
+	parentId: string,
+	childId: string,
+	at: number,
+	sideThread = false,
+): readonly [number, readonly CanonicalEvent[]] => [
+	at,
+	[
+		canonicalEvent(
+			"session.created",
+			childId,
+			{
+				sessionId: childId,
+				title: "Explore",
+				provider: "opencode",
+				parentId,
+				...(sideThread ? { sideThread: true } : {}),
+			},
+			{ createdAt: at },
+		),
+	],
+];
+
+/** A line of text in `sessionId` at `at`, in a message of its own. */
+const said = (
+	sessionId: string,
+	at: number,
+): readonly [number, readonly CanonicalEvent[]] => {
+	const messageId = `m-${sessionId}-${at}`;
+	return [
+		at,
+		[
+			canonicalEvent(
+				"message.created",
+				sessionId,
+				{ messageId, sessionId, role: "assistant" },
+				{ createdAt: at },
+			),
+			canonicalEvent(
+				"text.delta",
+				sessionId,
+				{ messageId, partId: `${messageId}-text`, text: "Looking" },
+				{ createdAt: at },
+			),
+		],
+	];
+};
+
+/**
+ * `sessionId`'s Task row for subagent `childId`, opened at `at` with the child's session and linked
+ * under the provider's metadata key (OpenCode's is `sessionId`); or Claude's ping on it for the
+ * subagent's running tool.
+ */
+const task = (
+	sessionId: string,
+	childId: string,
+	at: number,
+	step: "linked" | "pinged",
+	key: "childSessionId" | "sessionId" = "childSessionId",
+): readonly [number, readonly CanonicalEvent[]] => {
+	const partId = `${sessionId}-task`;
+	const messageId = `m-${partId}`;
+	const running = (metadata: Record<string, unknown>) =>
+		canonicalEvent(
+			"tool.running",
+			sessionId,
+			{ messageId, partId, metadata },
+			{ createdAt: at },
+		);
+	if (step === "pinged")
+		return [
+			at,
+			[
+				running({
+					activeToolUseId: `${childId}-grep`,
+					activeToolName: "Grep",
+					elapsedTimeSeconds: 5,
+				}),
+			],
+		];
+	return [
+		at,
+		[
+			canonicalEvent(
+				"message.created",
+				sessionId,
+				{ messageId, sessionId, role: "assistant" },
+				{ createdAt: at },
+			),
+			canonicalEvent(
+				"tool.started",
+				sessionId,
+				{
+					messageId,
+					partId,
+					toolName: "Task",
+					callId: partId,
+					input: { tool: "Task", description: "Explore", prompt: "Look" },
+				},
+				{ createdAt: at },
+			),
+			...subagent(sessionId, childId, at)[1],
+			running({ [key]: childId }),
+		],
 	];
 };
 
@@ -527,6 +647,134 @@ describe("Run Ledger silence deadline (D64)", () => {
 						// 11: a backgrounded tool is not the Run's wait.
 						expect(of("background")).toEqual([
 							{ at: T(5000) + 1 + 2 * MINUTE, text: MODEL },
+						]);
+					}),
+				),
+			),
+	);
+
+	// Per provider: `<p>-wait`'s subagent works 5 minutes with no row open in the parent (Codex's
+	// wait item is not stored); `<p>-task`'s works 40 minutes under its Task row, then goes quiet.
+	const subagents = [
+		{ provider: "claude", key: "childSessionId", base: 1000 },
+		{ provider: "codex", key: "childSessionId", base: 2000 },
+		{ provider: "cursor", key: "childSessionId", base: 3000 },
+		{ provider: "opencode", key: "sessionId", base: 4000 },
+	] as const;
+	const busy = (base: number) => T(base + 10_000);
+	it.effect(
+		"counts a subagent's activity for its parent and its progress for its Task row, never its pings",
+		() =>
+			inTempDir((file) =>
+				open(file, (commit) =>
+					Effect.gen(function* () {
+						yield* play(
+							commit,
+							[
+								...subagents.flatMap(({ provider, key, base }) => {
+									const wait = `${provider}-wait`;
+									const parent = `${provider}-task`;
+									const child = `${parent}-child`;
+									const at = busy(base);
+									return [
+										[base, running(wait, base, provider)] as const,
+										subagent(wait, `${wait}-child`, base + 5),
+										...[1, 2, 3, 4, 5].map((m) =>
+											said(`${wait}-child`, base + m * MINUTE),
+										),
+										[
+											base + 10_000,
+											running(parent, base + 10_000, provider),
+										] as const,
+										task(parent, child, at, "linked", key),
+										...[5, 10, 15, 20, 25, 30, 35].map((m) =>
+											said(child, at + m * MINUTE),
+										),
+										bash(child, "grep", at + 38 * MINUTE, "started"),
+										bash(child, "grep", at + 40 * MINUTE, "completed"),
+									];
+								}),
+								// 13: Claude pings the Task row while the subagent's tool runs, and the
+								// subagent's unseen work is stored as provider.alive; neither is progress.
+								...Array.from({ length: 39 }, (_, i) =>
+									task(
+										"claude-task",
+										"claude-task-child",
+										busy(1000) + (i + 1) * 2 * MINUTE,
+										"pinged",
+									),
+								),
+								...Array.from({ length: 19 }, (_, i) => {
+									const at = busy(1000) + (41 + i * 2) * MINUTE;
+									return [
+										at,
+										[
+											canonicalEvent(
+												"provider.alive",
+												"claude-task-child",
+												{},
+												{ createdAt: at, provider: "claude" },
+											),
+										],
+									] as const;
+								}),
+								// 14: a quiet tool beside OpenCode's busy subagent.
+								bash("opencode-task", "make", busy(4000), "started"),
+								// 12: a side thread is not a subagent.
+								[5000, running("side", 5000)] as const,
+								subagent("side", "side-thread", 5005, true),
+								...[1, 2, 3, 4, 5].map((m) =>
+									said("side-thread", 5000 + m * MINUTE),
+								),
+							],
+							100 * MINUTE,
+						);
+						return yield* observed;
+					}),
+				),
+			).pipe(
+				Effect.tap((result) =>
+					Effect.sync(() => {
+						subagentArtifact = result;
+						const of = (session: string) =>
+							result.notices
+								.filter((notice) => notice.session === session)
+								.map(({ at, text }) => ({ at, text }));
+						for (const { provider, base } of subagents) {
+							// 12, 15: 2 minutes after the subagent's last line, not the parent's launch.
+							expect(of(`${provider}-wait`)).toEqual([
+								{ at: base + 7 * MINUTE, text: MODEL },
+							]);
+							expect(of(`${provider}-wait-child`)).toEqual([]);
+							expect(of(`${provider}-task-child`)).toEqual([]);
+						}
+						// 13, 15: 30 minutes after the subagent's last progress, its tool's end.
+						expect(of("claude-task")).toEqual([
+							{
+								at: busy(1000) + 70 * MINUTE,
+								text: "Task has been running 70m. Claude doesn't share output while it runs",
+							},
+						]);
+						for (const { provider, base } of subagents.slice(1, 3))
+							expect(of(`${provider}-task`)).toEqual([
+								{
+									at: busy(base) + 70 * MINUTE,
+									text: "Task has run 70m with no output for 30m",
+								},
+							]);
+						// 14: the quiet tool on time, the Task once its subagent goes quiet.
+						expect(of("opencode-task")).toEqual([
+							{
+								at: busy(4000) + 30 * MINUTE,
+								text: "Bash has run 30m with no output for 30m",
+							},
+							{
+								at: busy(4000) + 70 * MINUTE,
+								text: "Task has run 70m with no output for 30m",
+							},
+						]);
+						expect(of("side")).toEqual([
+							{ at: 5003 + 2 * MINUTE, text: MODEL },
 						]);
 					}),
 				),

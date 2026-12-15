@@ -85,8 +85,8 @@ export const RUN_LEDGER_POLICY: DecideContext["policy"] = {
 };
 
 /**
- * D64: the stored events that show a run is working. The latest createdAt before an alarm is its
- * silence reading; a child session's are not read (5dwwx.5).
+ * D64: the stored events that show a run is working. The latest createdAt before an alarm, across
+ * the session and its subagents (5dwwx.5), is its silence reading.
  */
 const ACTIVITY_TYPES = [
 	"message.created",
@@ -237,18 +237,47 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
  * D64: an alarm's silence reading: the latest activity from the event log that owns when activity
  * happened (the latest time, not the last row: OpenCode's backfill appends older snapshots late),
  * and the open tools from the tool rows that own each tool's progress.
+ *
+ * A subagent works for its parent (5dwwx.5). Its sessions, the rows whose parent_id leads here
+ * (side threads aside), add their activity to the parent's, and an open Task row naming one is
+ * quiet since that subagent's latest progress rather than its own last update, which for Claude is
+ * a ping while the subagent's tool runs. Neither a ping nor provider.alive is progress.
  */
 const silenceReading = (event: StoredEvent) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const [activity] = yield* sql<{ at: number | null }>`
-			SELECT MAX(created_at) AS at FROM events
-			WHERE session_id = ${event.sessionId} AND sequence < ${event.sequence}
-				AND type IN ${sql.in(ACTIVITY_TYPES)}`;
-		const tools = yield* quietTools(event.sessionId);
+		// One row per subagent subtree, keyed by the direct subagent; the session's own under NULL.
+		const family = yield* sql<{
+			subagent: string | null;
+			at: number | null;
+			progress: number;
+		}>`
+			WITH RECURSIVE family(id, subagent) AS (
+				SELECT ${event.sessionId}, NULL
+				UNION SELECT s.id, COALESCE(f.subagent, s.id) FROM sessions s
+					JOIN family f ON s.parent_id = f.id WHERE s.side_thread = 0)
+			SELECT f.subagent, MAX(e.created_at) AS at,
+				COALESCE(MAX(CASE WHEN e.type <> 'provider.alive' THEN e.created_at END), 0) AS progress
+			FROM family f LEFT JOIN events e ON e.session_id = f.id
+				AND e.sequence < ${event.sequence} AND e.type IN ${sql.in(ACTIVITY_TYPES)}
+			GROUP BY f.subagent`;
+		const times = family.flatMap(({ at }) => (at === null ? [] : [at]));
+		const progress = new Map(
+			family.flatMap(({ subagent, progress }) =>
+				subagent === null ? [] : [[subagent, progress] as const],
+			),
+		);
+		const tools = (yield* quietTools(event.sessionId)).map(
+			({ subagent, ...tool }) => {
+				const since = subagent === null ? undefined : progress.get(subagent);
+				return since === undefined
+					? tool
+					: { ...tool, quietSince: Math.max(tool.startedAt, since) };
+			},
+		);
 		return {
 			reading: {
-				...(activity?.at != null ? { lastActivityAt: activity.at } : {}),
+				...(times.length > 0 ? { lastActivityAt: Math.max(...times) } : {}),
 				...(tools.length > 0 ? { tools } : {}),
 			},
 		};
