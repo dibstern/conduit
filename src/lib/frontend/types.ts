@@ -28,7 +28,6 @@ import type {
 	ProviderPermissionUpdate,
 	SessionInfo,
 	ToolEndedBy,
-	ToolStatus,
 } from "../shared-types.js";
 
 export type {
@@ -182,7 +181,8 @@ export interface ToolMessage {
 	name: string;
 	/** Tool input parameters — stored for tools that need rich rendering (e.g. task/subagent). */
 	input?: unknown;
-	status: ToolStatus | "stopped";
+	/** The server's row: running exactly while it has no end time, else its outcome. */
+	status: "running" | "completed" | "error" | "stopped";
 	outcome?: "succeeded" | "failed";
 	/** What ended the tool other than its own outcome. */
 	endedBy?: ToolEndedBy;

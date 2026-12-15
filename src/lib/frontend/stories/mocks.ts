@@ -371,15 +371,6 @@ export const mockThinkingLong: ThinkingMessage = {
 	done: true,
 };
 
-export const mockToolPending: ToolMessage = {
-	type: "tool",
-	uuid: "msg-tool-001",
-	id: "tool-001",
-	name: "Read",
-	status: "pending",
-	input: { filePath: "/home/user/repo/src/auth.ts" },
-};
-
 export const mockToolRunning: ToolMessage = {
 	type: "tool",
 	uuid: "msg-tool-002",
@@ -508,20 +499,6 @@ export const mockToolSubagentCompleted: ToolMessage = {
 	isError: false,
 };
 
-export const mockToolSubagentPending: ToolMessage = {
-	type: "tool",
-	uuid: "msg-tool-subagent-003",
-	id: "tool-subagent-003",
-	name: "Task",
-	status: "pending",
-	input: {
-		description: "Map the remaining visual coverage gaps",
-		subagentType: "explore",
-		prompt:
-			"Inspect the uncovered chat components and report their render states.",
-	},
-};
-
 export const mockToolSubagentError: ToolMessage = {
 	type: "tool",
 	uuid: "msg-tool-subagent-004",
@@ -549,15 +526,6 @@ export const mockToolSkillCompleted: ToolMessage = {
 	result:
 		'<skill_content name="systematic-debugging">\nReproduce the failure, isolate the cause, and verify the smallest corrective change.\n</skill_content>',
 	isError: false,
-};
-
-export const mockToolSkillPending: ToolMessage = {
-	type: "tool",
-	uuid: "msg-tool-skill-002",
-	id: "tool-skill-002",
-	name: "Skill",
-	status: "pending",
-	input: { name: "verification-before-completion" },
 };
 
 export const mockToolSkillRunning: ToolMessage = {
@@ -678,7 +646,7 @@ export const mockQuestionPending: ToolMessage = {
 	uuid: "msg-tool-q-004",
 	id: "tool-q-004",
 	name: "AskUserQuestion",
-	status: "pending",
+	status: "running",
 };
 
 export const mockResultFull: ResultMessage = {

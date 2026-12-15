@@ -25,7 +25,6 @@ import type {
 	SessionAttention,
 	SessionInfo,
 } from "../types.js";
-import type { TaskLists } from "../utils/turn-tasks.js";
 import {
 	activateSessionChatState,
 	clearSessionChatState,
@@ -103,86 +102,6 @@ const knownRow = (id: string): SessionInfo | undefined =>
 /** The live background tasks of id's Claude runtime. */
 export function rootBackgroundTasks(id: string): readonly BackgroundTask[] {
 	return runtimeRoot(id).row?.backgroundTasks ?? [];
-}
-
-/** How long a task off the live list still counts as running: the SDK drops a
- *  task just before its outcome, which reaches the browser on another feed. */
-export const SETTLE_WINDOW_MS = 3_000;
-
-// Per session: the task ids its row listed last, live or stale, and the tasks
-// inside their Settle window with the timer that ends it.
-const listedTasks = new Map<string, ReadonlySet<string>>();
-const settlingTasks = new SvelteMap<
-	string,
-	ReadonlyMap<string, ReturnType<typeof setTimeout>>
->();
-
-function stopSettling(id: string, taskIds: Iterable<string>): void {
-	const settling = settlingTasks.get(id);
-	if (!settling) return;
-	const next = new Map(settling);
-	for (const taskId of taskIds) {
-		clearTimeout(next.get(taskId));
-		next.delete(taskId);
-	}
-	if (next.size === settling.size) return;
-	if (next.size === 0) settlingTasks.delete(id);
-	else settlingTasks.set(id, next);
-}
-
-/**
- * Start the Settle window for each task that left a changed row's lists, and end
- * it for each task that came back. A switch to checking is not a task leaving,
- * and a session neither feed holds keeps no window.
- */
-export function followSessionTasks(
-	previous: ReadonlyMap<string, SessionInfo>,
-	next: ReadonlyMap<string, SessionInfo>,
-): void {
-	for (const id of new Set([...previous.keys(), ...next.keys()])) {
-		if (previous.get(id) === next.get(id)) continue;
-		const row = knownRow(id);
-		if (!row) {
-			forgetSessionTasks(id);
-			continue;
-		}
-		const listed = new Set(
-			[...(row.backgroundTasks ?? []), ...(row.staleTasks ?? [])].map(
-				(task) => task.id,
-			),
-		);
-		stopSettling(id, listed);
-		const left = row.tasksChecking
-			? []
-			: [...(listedTasks.get(id) ?? [])].filter(
-					(taskId) => !listed.has(taskId),
-				);
-		if (left.length > 0) {
-			const settling = new Map(settlingTasks.get(id));
-			for (const taskId of left)
-				settling.set(
-					taskId,
-					setTimeout(() => stopSettling(id, [taskId]), SETTLE_WINDOW_MS),
-				);
-			settlingTasks.set(id, settling);
-		}
-		listedTasks.set(id, listed);
-	}
-}
-
-function forgetSessionTasks(id: string): void {
-	stopSettling(id, settlingTasks.get(id)?.keys() ?? []);
-	listedTasks.delete(id);
-}
-
-/** The task lists of id's Claude runtime, its Settle window included. */
-export function rootTasks(id: string): TaskLists {
-	const root = runtimeRoot(id);
-	return {
-		live: root.row?.backgroundTasks ?? [],
-		settling: new Set(settlingTasks.get(root.id)?.keys()),
-		stale: root.row?.staleTasks ?? [],
-	};
 }
 
 // What this tab is looking at. Applying server rows never touches it.
@@ -290,7 +209,6 @@ export function leaveDeletedSession(id: string): void {
 export function forgetSession(id: string): void {
 	clearSessionChatState(id);
 	sessionGoals.delete(id);
-	forgetSessionTasks(id);
 }
 
 /**
@@ -591,7 +509,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 			handlePermissionModeInfo({ mode: viewed.permissionMode });
 	}
 	familyApplied = next;
-	followSessionTasks(previousRows, next.rows);
 	if (change._tag === "upsert") applyTurnRow(change.item);
 	if (change._tag === "remove" && change.deleted === true) {
 		leaveDeletedSession(change.id);
@@ -635,9 +552,7 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 
 /** Forget the family we were watching (project or family switch). */
 export function resetSessionFamily(): void {
-	const previousRows = familyApplied.rows;
 	familyApplied = emptySubscription();
-	followSessionTasks(previousRows, familyApplied.rows);
 }
 
 /** Rows shown per browse page and requested per search page. */

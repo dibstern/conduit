@@ -10,12 +10,12 @@ import {
 } from "../../../src/lib/frontend/utils/tool-message-factory.js";
 
 describe("createToolMessage", () => {
-	it("creates a minimal pending ToolMessage with required fields only", () => {
+	it("creates a minimal running ToolMessage with required fields only", () => {
 		const init: ToolMessageInit = {
 			uuid: "uuid-1",
 			id: "call-1",
 			name: "Bash",
-			status: "pending",
+			status: "running",
 		};
 		const result = createToolMessage(init);
 
@@ -24,7 +24,7 @@ describe("createToolMessage", () => {
 			uuid: "uuid-1",
 			id: "call-1",
 			name: "Bash",
-			status: "pending",
+			status: "running",
 		});
 	});
 
@@ -97,7 +97,7 @@ describe("createToolMessage", () => {
 			uuid: "uuid-5",
 			id: "call-5",
 			name: "Write",
-			status: "pending",
+			status: "running",
 		};
 		const result = createToolMessage(init);
 

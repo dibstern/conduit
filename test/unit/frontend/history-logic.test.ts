@@ -458,57 +458,6 @@ describe("historyToChatMessages — tool status mapping", () => {
 		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("running");
 	});
 
-	test("Claude Agent subagent tools use completed task metadata as terminal", () => {
-		const history: HistoryMessage[] = [
-			{
-				id: "msg_asst",
-				role: "assistant",
-				parts: [
-					{
-						id: "p1",
-						type: "tool",
-						callID: "toolu_agent",
-						tool: "Agent",
-						state: {
-							status: "running",
-							input: {
-								_tag: "whole",
-								value: { description: "do stuff", subagent_type: "general" },
-							},
-							metadata: { status: "completed" },
-						},
-					},
-				],
-			},
-		];
-		const chatMsgs = historyToChatMessages(history);
-		const toolMsg = chatMsgs.find((m) => m.type === "tool");
-		expect(toolMsg).toBeDefined();
-		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("completed");
-	});
-
-	test("Task tools preserve pending status from REST API", () => {
-		const history: HistoryMessage[] = [
-			{
-				id: "msg_asst",
-				role: "assistant",
-				parts: [
-					{
-						id: "p1",
-						type: "tool",
-						callID: "toolu_456",
-						tool: "task",
-						state: { status: "pending" },
-					},
-				],
-			},
-		];
-		const chatMsgs = historyToChatMessages(history);
-		const toolMsg = chatMsgs.find((m) => m.type === "tool");
-		expect(toolMsg).toBeDefined();
-		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("pending");
-	});
-
 	test("completed Task tools stay completed", () => {
 		const history: HistoryMessage[] = [
 			{
@@ -534,7 +483,7 @@ describe("historyToChatMessages — tool status mapping", () => {
 		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("completed");
 	});
 
-	test("regular tools are forced to completed even if running", () => {
+	test("regular tools keep the running status the server sent", () => {
 		const history: HistoryMessage[] = [
 			{
 				id: "msg_asst",
@@ -553,7 +502,7 @@ describe("historyToChatMessages — tool status mapping", () => {
 		const chatMsgs = historyToChatMessages(history);
 		const toolMsg = chatMsgs.find((m) => m.type === "tool");
 		expect(toolMsg).toBeDefined();
-		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("completed");
+		expect(toolMsg?.type === "tool" && toolMsg.status).toBe("running");
 	});
 });
 

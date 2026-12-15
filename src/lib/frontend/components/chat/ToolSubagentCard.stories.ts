@@ -4,7 +4,6 @@ import {
 	mockToolSubagent,
 	mockToolSubagentCompleted,
 	mockToolSubagentError,
-	mockToolSubagentPending,
 } from "../../stories/mocks.js";
 import ToolSubagentCard from "./ToolSubagentCard.svelte";
 
@@ -19,10 +18,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
 	args: { message: mockToolSubagentCompleted },
-};
-
-export const Pending: Story = {
-	args: { message: mockToolSubagentPending },
 };
 
 export const Running: Story = {

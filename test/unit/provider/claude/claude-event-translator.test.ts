@@ -78,16 +78,12 @@ function launchedTask(
 			notices: [],
 			live: true,
 		},
-		{
-			live: liveIds.map((id) => ({
-				id,
-				type: "local_agent",
-				description: id,
-				firstSeenAt: 0,
-			})),
-			settling: new Set(),
-			stale: [],
-		},
+		liveIds.map((id) => ({
+			id,
+			type: "local_agent",
+			description: id,
+			firstSeenAt: 0,
+		})),
 	).byId.get(String(part.metadata?.["providerTaskId"]));
 	return task && { ...task, time: elapsed(task, now) };
 }

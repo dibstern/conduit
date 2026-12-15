@@ -212,7 +212,7 @@ export function isOpenHandBack(
 	question?: Pick<QuestionRequest, "delivery"> | null,
 ): boolean {
 	if (!isHandBack(tool)) return false;
-	if (tool.status === "pending" || tool.status === "running") return true;
+	if (tool.status === "running") return true;
 	// A null async result also represents dismissal. Only a pending approval
 	// proves that a completed question is still answerable.
 	return tool.name === "AskUserQuestion" && question?.delivery === "async";
@@ -592,10 +592,7 @@ export function compactionLabel(part: CompactionPart): string {
 export function currentStepLabel(segment: Segment): string {
 	if (segment.reply.length > 0) return "Replying…";
 	const tail = segment.activity.at(-1);
-	if (
-		tail?.type === "tool" &&
-		(tail.status === "running" || tail.status === "pending")
-	) {
+	if (tail?.type === "tool" && tail.status === "running") {
 		return `${toolVerb(tail, "present")} ${toolSubject(tail)}`.trim();
 	}
 	return tail ? "Thinking…" : "Starting…";

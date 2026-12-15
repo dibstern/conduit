@@ -8,6 +8,7 @@
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { fmtDuration, toolCommand, toolVerb } from "../../utils/turns.js";
+	import { ENDED_BY_LABEL } from "../../utils/turn-tasks.js";
 	import { toolStyle } from "./activity-style.js";
 
 	import Icon from "../ui/Icon.svelte";
@@ -24,7 +25,7 @@
 	} = $props();
 
 	let expanded = $state(false);
-	const running = $derived(message.status === "running" || message.status === "pending");
+	const running = $derived(message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 	const icon = $derived(toolStyle(message).icon);
 
@@ -32,20 +33,18 @@
 		expanded = !expanded;
 	}
 
-	const subtitleText = $derived.by(() => {
-		switch (message.status) {
-			case "pending":
-				return "Pending…";
-			case "running":
-				return "Running…";
-			case "completed":
-				return "Done";
-			case "error":
-				return "Error";
-			default:
-				return "";
-		}
-	});
+	// Shown unless the tool finished on its own.
+	const subtitleText = $derived(
+		running
+			? "Running…"
+			: message.status === "error"
+				? "Error"
+				: message.status === "stopped"
+					? "Stopped"
+					: message.endedBy !== undefined
+						? ENDED_BY_LABEL[message.endedBy]
+						: "Done",
+	);
 
 	const resultErrorClass = $derived(message.isError ? "text-error" : "text-text-secondary");
 
@@ -104,7 +103,7 @@
 	{:else if message.status === "error" || message.isError}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 	</Disclosure>
 
-	{#if message.status !== 'completed'}
+	{#if message.status !== 'completed' || message.endedBy !== undefined}
 	<div
 		class="tool-subtitle flex items-center gap-[6px] pb-[3px] pl-[22px] text-[12px] text-text-dimmer"
 	>

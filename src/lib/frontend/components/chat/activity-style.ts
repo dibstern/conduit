@@ -86,46 +86,17 @@ export function partStyle(part: ActivityPart): PartStyle {
 
 /**
  * Failures always read as failures, whatever kind of work they were. A step
- * breathes while it runs, and while a background task it launched is live.
+ * breathes while the server holds it open.
  */
 export function segmentAppearance(
 	part: ActivityPart,
-	running: ReadonlySet<string>,
 	live = false,
 ): { tone: PartStyle["tone"]; running: boolean } {
 	if (part.type === "thinking" && live && !part.done)
 		return { tone: "live", running: true };
-	if (part.type === "tool") return toolAppearance(part, running, live);
-	return { tone: partStyle(part).tone, running: false };
-}
-
-function toolAppearance(
-	tool: ToolMessage,
-	running: ReadonlySet<string>,
-	live: boolean,
-): { tone: PartStyle["tone"]; running: boolean } {
-	if (tool.outcome === "failed") return { tone: "fail", running: false };
-	if (toolRunning(tool, running, live)) return { tone: "live", running: true };
-	return { tone: toolStyle(tool).tone, running: false };
-}
-
-/** A backgrounded task runs as long as the task does; any other step, while it does. */
-function toolRunning(
-	tool: ToolMessage,
-	running: ReadonlySet<string>,
-	live: boolean,
-): boolean {
-	const taskId = backgroundTaskId(tool);
-	return taskId !== undefined
-		? running.has(taskId)
-		: tool.status === "running" ||
-				tool.status === "pending" ||
-				(live && tool.result === undefined);
-}
-
-function backgroundTaskId(tool: ToolMessage): string | undefined {
-	const taskId = tool.metadata?.["providerTaskId"];
-	return typeof taskId === "string" && tool.metadata?.["backgrounded"] === true
-		? taskId
-		: undefined;
+	if (part.type !== "tool")
+		return { tone: partStyle(part).tone, running: false };
+	if (part.outcome === "failed") return { tone: "fail", running: false };
+	if (part.status === "running") return { tone: "live", running: true };
+	return { tone: toolStyle(part).tone, running: false };
 }

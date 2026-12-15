@@ -313,3 +313,16 @@ Examples:
   | viewport | baseline                                | threshold |
   | phone    | session-background-tasks-nested-phone   | 98        |
   | desktop  | session-background-tasks-nested-desktop | 98        |
+
+Scenario: A turn's end leaves its background cards running
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And a session already exists on the Claude harness
+  And the session's live background tasks are the dev server, the flaky-test agent and that agent's nested shell
+  And the transcript has a live turn that launched a task in every state
+  When I open the turn's steps
+  And the launching turn settles
+  Then the Tasks badge reads "2 running"
+  And 2 launching steps breathe on the activity strip
+  And the "Run the dev server" launching row is running and reads "1m 35s"
+  And the "Fix the flaky test" launching row is running and reads "42s · 12k tokens · 3 tools"

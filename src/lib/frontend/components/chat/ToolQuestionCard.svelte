@@ -197,7 +197,7 @@
 	);
 	const isUnanswered = $derived(message.status === "completed" && !isAnswered);
 	const isSkipped = $derived(message.status === "error" && /dismiss|skip|reject|declin/i.test(message.result ?? ""));
-	const running = $derived(!isAsync && (message.status === "running" || message.status === "pending"));
+	const running = $derived(!isAsync && message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 </script>
 

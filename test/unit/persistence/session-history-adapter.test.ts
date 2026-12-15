@@ -484,7 +484,6 @@ describe("messageRowsToHistory", () => {
 		const kept = {
 			providerTaskId: "task-1",
 			childSessionId: "claude-subagent-abc",
-			status: "completed",
 		};
 		expect(row?.parts?.[0]?.state?.["metadata"]).toEqual(kept);
 		expect(row?.parts?.[1]?.state).toEqual({ status: "running" });

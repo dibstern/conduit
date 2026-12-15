@@ -46,7 +46,7 @@ const rowProps = (part: ToolMessage) => ({
 			notices: [],
 			live: false,
 		},
-		{ live: [], settling: new Set(), stale: [] },
+		[],
 	),
 });
 const props = rowProps(agent);

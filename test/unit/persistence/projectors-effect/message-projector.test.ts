@@ -1691,7 +1691,7 @@ describe("MessageProjector", () => {
 					notices: [],
 					live: false,
 				},
-				{ live: [], settling: new Set(), stale: [] },
+				[],
 			).byId.get(String(metadata["providerTaskId"]));
 			expect(task).toMatchObject({
 				state: { kind: "finished", outcome: "completed" },

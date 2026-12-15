@@ -373,7 +373,6 @@ describe("wanted soon", () => {
 			tool("a"),
 			tool("b"),
 			tool("live", "running"),
-			tool("pending", "pending"),
 			uncut,
 		]);
 		await tick();

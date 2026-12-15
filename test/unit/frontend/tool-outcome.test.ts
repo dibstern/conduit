@@ -32,7 +32,7 @@ describe("tool outcome presentation", () => {
 			status,
 			isError,
 		};
-		expect(segmentAppearance(part, new Set())).toEqual({
+		expect(segmentAppearance(part)).toEqual({
 			tone,
 			running: false,
 		});

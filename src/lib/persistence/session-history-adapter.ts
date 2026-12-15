@@ -145,11 +145,11 @@ export function toolEnd(
 }
 
 /** The tool metadata the browser reads: live output, a subagent's session,
- *  a settled status, and a launching row's task, outcome, step, times and usage.
+ *  and a launching row's task, step, times and usage. A tool's status comes
+ *  only from its row (`toolEnd`), never from metadata.
  *  Everything else stays on the server — an OpenCode edit's metadata alone
  *  holds the whole file twice over. */
 const BROWSER_METADATA_KEYS = new Set([
-	"status",
 	"childSessionId",
 	"subagentResult",
 	"sessionId",

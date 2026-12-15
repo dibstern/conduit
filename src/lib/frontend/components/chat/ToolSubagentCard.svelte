@@ -6,6 +6,7 @@
 	import { subagentSessionId as findSubagentSessionId } from "../../utils/subagent-tools.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { fmtDuration, toolVerb } from "../../utils/turns.js";
+	import { ENDED_BY_LABEL } from "../../utils/turn-tasks.js";
 
 	import Icon from "../ui/Icon.svelte";
 	import Button from "../ui/Button.svelte";
@@ -57,8 +58,7 @@
 	const taskInput = $derived(readTaskInput(message.input));
 
 	const subagentSessionId = $derived(findSubagentSessionId(message));
-	const childOutcome = $derived(typeof message.metadata?.['subagentResult'] === "string" ? message.metadata?.['outcome'] : undefined);
-	const running = $derived(message.status === "running" || message.status === "pending");
+	const running = $derived(message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
 
 	const agentLabel = $derived(
@@ -78,20 +78,18 @@
 		}
 	}
 
-	const subtitleText = $derived.by(() => {
-		if (message.outcome === "failed") return "Error";
-		if (childOutcome === "stopped") return "Stopped";
-		switch (message.status) {
-			case "pending":
-				return "Pending…";
-			case "running":
-				return "Running…";
-			case "completed":
-				return "Done";
-			default:
-				return "";
-		}
-	});
+	// Shown only while running, or once the server ended it any way but done.
+	const subtitleText = $derived(
+		message.outcome === "failed"
+			? "Error"
+			: message.status === "stopped"
+				? "Stopped"
+				: message.endedBy !== undefined
+					? ENDED_BY_LABEL[message.endedBy]
+					: running
+						? "Running…"
+						: "Done",
+	);
 </script>
 
 <div class="min-w-0">
@@ -129,7 +127,7 @@
 		</div>
 	{/if}
 
-	{#if running || message.outcome === "failed" || childOutcome === "stopped"}
+	{#if running || message.outcome === "failed" || message.status === "stopped" || message.endedBy !== undefined}
 	<div
 		class="tool-subtitle pb-[3px] pl-[22px] text-[12px] text-text-dimmer"
 	>

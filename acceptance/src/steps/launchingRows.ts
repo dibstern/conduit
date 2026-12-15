@@ -26,19 +26,29 @@ export const FLAKY_TEST_PROMPT = [
 	"When you're done, reply with the cause in one sentence, the files you changed and the command that now passes twenty times in a row.",
 ].join("\n\n");
 
+/** How the server ended a step: its outcome as its status, or what else ended it. */
+type Ending = {
+	readonly status?: "completed" | "error" | "stopped";
+	readonly endedBy?: "delisted" | "lost";
+};
+
 /** One launching tool call per row state, named and shaped as the Claude
- *  provider persists them (an Agent call is stored as canonical Task). A task's
- *  outcome reaches the browser as its status; one still going has no end. */
-const LAUNCHES = [
+ *  provider persists them (an Agent call is stored as canonical Task). A step
+ *  with no `end` is one the server still holds open. */
+const LAUNCHES: readonly {
+	readonly description: string;
+	readonly tool: "Task" | "Bash";
+	readonly end?: Ending;
+	readonly metadata: Readonly<Record<string, unknown>>;
+}[] = [
 	{
 		description: "Map the session store",
-		status: "completed",
+		end: { status: "completed" },
 		tool: "Task",
 		metadata: { providerTaskId: "task-fg", taskStartedAt: created + 1000 },
 	},
 	{
 		description: "Run the dev server",
-		status: "running",
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-shell",
@@ -48,7 +58,6 @@ const LAUNCHES = [
 	},
 	{
 		description: "Fix the flaky test",
-		status: "running",
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-agent",
@@ -62,7 +71,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Review the router",
-		status: "completed",
+		end: { status: "completed" },
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-review",
@@ -74,7 +83,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Run the e2e suite",
-		status: "error",
+		end: { status: "error" },
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-e2e",
@@ -85,7 +94,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Profile the build",
-		status: "stopped",
+		end: { status: "stopped" },
 		tool: "Task",
 		metadata: {
 			providerTaskId: "task-profile",
@@ -97,7 +106,7 @@ const LAUNCHES = [
 	},
 	{
 		description: "Watch the logs",
-		status: "running",
+		end: { endedBy: "delisted" },
 		tool: "Bash",
 		metadata: {
 			providerTaskId: "task-logs",
@@ -105,7 +114,7 @@ const LAUNCHES = [
 			taskStartedAt: created + 3000,
 		},
 	},
-] as const;
+];
 
 const callIdOf = (description: string): string => {
 	const index = LAUNCHES.findIndex((row) => row.description === description);
@@ -121,8 +130,55 @@ const STATES: Record<string, string> = {
 	done: "completed",
 	failed: "failed",
 	stopped: "stopped",
-	"no longer running": "gone",
+	"no longer listed": "ended",
+	lost: "ended",
 };
+
+const ENDINGS: Record<string, Ending> = {
+	done: { status: "completed" },
+	"no longer listed": { endedBy: "delisted" },
+	lost: { endedBy: "lost" },
+};
+
+/** The launch turn each page published: its session, whether its reply is
+ *  still open, and the ends the server has since changed (undefined: open again). */
+const launchTurns = new WeakMap<
+	Page,
+	{
+		readonly sessionId: string;
+		live: boolean;
+		readonly ends: Map<string, Ending | undefined>;
+	}
+>();
+
+const launchTurnOf = (page: Page) => {
+	const turn = launchTurns.get(page);
+	if (!turn) throw new Error("No launch turn was published");
+	return turn;
+};
+
+/** The server ends (or reopens) launched steps and sends their rows again. */
+export const endLaunches = (
+	page: Page,
+	ends: Readonly<Record<string, Ending | undefined>>,
+): void => {
+	const turn = launchTurnOf(page);
+	for (const [description, end] of Object.entries(ends))
+		turn.ends.set(description, end);
+	publishLaunchTurn(page);
+};
+
+/** Every task still running finishes, as its task notification ends its step. */
+export const finishRunningLaunches = (page: Page): void =>
+	endLaunches(
+		page,
+		Object.fromEntries(
+			LAUNCHES.filter((launch) => !launch.end).map((launch) => [
+				launch.description,
+				{ status: "completed" },
+			]),
+		),
+	);
 
 const breathing = (page: Page) =>
 	page
@@ -136,10 +192,11 @@ const breathing = (page: Page) =>
 		);
 
 /** The turn that launched one task per row state; a live one has no reply end yet. */
-const publishLaunchTurn = (page: Page, live: boolean) =>
+const publishLaunchTurn = (page: Page) => {
+	const { sessionId, live, ends } = launchTurnOf(page);
 	requireDaemonControl(page).sendMessage({
 		type: "mock_transcript_snapshot",
-		sessionId: sessionIdOf(page),
+		sessionId,
 		history: {
 			hasMore: false,
 			messages: [
@@ -163,14 +220,17 @@ const publishLaunchTurn = (page: Page, live: boolean) =>
 						? { created: created + 1 }
 						: { created: created + 1, completed: created + 60_000 },
 					parts: [
-						...LAUNCHES.map(
-							({ description, tool, status, metadata }, index) => ({
+						...LAUNCHES.map(({ description, tool, metadata }, index) => {
+							const end = ends.has(description)
+								? ends.get(description)
+								: LAUNCHES[index]?.end;
+							return {
 								id: `part-launch-${index}`,
 								type: "tool",
 								tool,
 								callID: `call-launch-${index}`,
 								state: {
-									status,
+									...(end ?? { status: "running" }),
 									input:
 										tool === "Bash"
 											? { tool, command: description, description }
@@ -188,12 +248,10 @@ const publishLaunchTurn = (page: Page, live: boolean) =>
 								},
 								time: {
 									start: created + 1000 * (index + 1),
-									...(status !== "running" && {
-										end: created + 1000 * (index + 1) + 500,
-									}),
+									...(end && { end: created + 1000 * (index + 1) + 500 }),
 								},
-							}),
-						),
+							};
+						}),
 						{
 							id: "part-launch-reply",
 							type: "text",
@@ -204,6 +262,7 @@ const publishLaunchTurn = (page: Page, live: boolean) =>
 			],
 		},
 	});
+};
 
 export const launchingRowsHandlers: StepHandler[] = [
 	{
@@ -271,7 +330,22 @@ export const launchingRowsHandlers: StepHandler[] = [
 					backgroundTasks: undefined,
 				},
 			]);
+			finishRunningLaunches(world.page);
 		},
+	},
+	{
+		name: "end a launched step on the server",
+		match: /^the server ends "(.+)" as (done|no longer listed|lost)$/,
+		run: ({ world, match }) =>
+			endLaunches(world.page, {
+				[match[1] ?? ""]: ENDINGS[match[2] ?? ""],
+			}),
+	},
+	{
+		name: "reopen a launched step on the server",
+		match: /^the server resumes "(.+)"$/,
+		run: ({ world, match }) =>
+			endLaunches(world.page, { [match[1] ?? ""]: undefined }),
 	},
 	{
 		name: "advance the launching row clock",
@@ -298,7 +372,7 @@ export const launchingRowsHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert breathing launching steps",
-		match: /^(no|[0-9]+) launching steps breathe on the activity strip$/,
+		match: /^(no|[0-9]+) launching steps? breathes? on the activity strip$/,
 		run: async ({ world, match }) => {
 			await expect
 				.poll(() => breathing(world.page))
@@ -311,7 +385,12 @@ export const launchingRowsHandlers: StepHandler[] = [
 			/^the transcript has a (live )?turn that launched a task in every state$/,
 		run: async ({ world, match }) => {
 			const live = match[1] !== undefined;
-			publishLaunchTurn(world.page, live);
+			launchTurns.set(world.page, {
+				sessionId: sessionIdOf(world.page),
+				live,
+				ends: new Map(),
+			});
+			publishLaunchTurn(world.page);
 			if (live)
 				setSessionRowStatus(world.page, sessionIdOf(world.page), "busy");
 			await expect(
@@ -323,7 +402,8 @@ export const launchingRowsHandlers: StepHandler[] = [
 		name: "settle the launching turn",
 		match: /^the launching turn settles$/,
 		run: async ({ world }) => {
-			publishLaunchTurn(world.page, false);
+			launchTurnOf(world.page).live = false;
+			publishLaunchTurn(world.page);
 			setSessionRowStatus(world.page, sessionIdOf(world.page), "idle");
 			await expect(
 				world.page.locator("#messages .turn-activity-toggle").first(),
@@ -355,7 +435,7 @@ export const launchingRowsHandlers: StepHandler[] = [
 	{
 		name: "assert a launching row's state and meta",
 		match:
-			/^the "(.+)" launching row is (running|done|failed|stopped|no longer running) and reads "(.+)"$/,
+			/^the "(.+)" launching row is (running|done|failed|stopped|no longer listed|lost) and reads "(.+)"$/,
 		run: async ({ world, match }) => {
 			const row = rowOf(world.page, match[1] ?? "");
 			await expect(row).toHaveAttribute(

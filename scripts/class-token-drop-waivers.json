@@ -1404,5 +1404,8 @@
 	"src/lib/frontend/components/ui/__fixtures__/SidebarControlsGallery.svelte :: col-span-2,col-start-2": "conduit-test-0yj2v: the gallery mirrors the flex session row, which has no grid columns.",
 	"src/lib/frontend/components/ui/SessionRow.svelte :: grid,gap-y-px,selectMode": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
 	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[16px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
-	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[44px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode."
+	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[44px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: checking": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open.",
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: grayscale": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open.",
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: opacity-50": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open."
 }

@@ -66,34 +66,6 @@ function projectedTurn() {
 	return slot;
 }
 
-// Behaviour retained from the deleted registry's finalizeAll tests.
-it.each([
-	"pending",
-	"running",
-	"completed",
-	"error",
-] as const)("finalizes ordinary %s tools and preserves terminal tools", (status) => {
-	const activity = chat.createEmptySessionActivity();
-	const messages = chat.createEmptySessionMessages();
-	const tool = {
-		type: "tool",
-		uuid: "tool",
-		id: "call",
-		name: "Read",
-		status,
-		result: "kept",
-	} as const;
-	messages.messages = [tool];
-	chat.applyTerminalTurn(activity, messages);
-	expect(messages.messages[0]).toEqual({
-		...tool,
-		status: status === "pending" || status === "running" ? "completed" : status,
-	});
-	if (status === "completed" || status === "error")
-		expect(messages.messages[0]).toBe(tool);
-	expect(tool.status).toBe(status);
-});
-
 it.each([
 	["idle row", "terminal row", "terminal replay"],
 	["idle row", "terminal replay", "terminal row"],
@@ -115,7 +87,8 @@ it.each([
 		expect.arrayContaining([
 			expect.objectContaining({ type: "assistant", finalized: true }),
 			expect.objectContaining({ type: "thinking", done: true }),
-			expect.objectContaining({ type: "tool", status: "completed" }),
+			// The turn end leaves the tool as the server last sent it.
+			expect.objectContaining({ type: "tool", status: "running" }),
 		]),
 	);
 	const finalized = messages.messages;

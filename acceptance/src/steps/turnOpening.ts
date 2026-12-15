@@ -106,6 +106,23 @@ export const turnOpeningHandlers: StepHandler[] = [
 				throw new Error("Turn opening prompt was not seeded");
 			const stamp = prompt.time.created + Number(match[1]) * 1000;
 			const id = `turn-opening-compaction-${history.length}`;
+			// Compaction runs between tool calls, so the server has ended any open tool by now.
+			history.splice(
+				0,
+				history.length,
+				...history.map((message) => ({
+					...message,
+					parts: message.parts?.map((part) =>
+						part.type === "tool" && part.state?.["status"] === "running"
+							? {
+									...part,
+									time: { start: message.time?.created, end: stamp },
+									state: { ...part.state, status: "completed" as const },
+								}
+							: part,
+					),
+				})),
+			);
 			history.push({
 				id,
 				role: "assistant",

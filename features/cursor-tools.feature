@@ -19,7 +19,7 @@ Scenario Outline: inspect Cursor tool activity while output streams and after co
   And the Cursor shell starts with command printf cursor-tools
   And I expand the Cursor activity log
   And I expand the Cursor shell row
-  Then the Cursor shell row keeps the base projected status
+  Then the Cursor shell row is running
   When the Cursor shell streams stdout first stdout chunk
   Then the Cursor shell output contains first stdout chunk
   When the Cursor shell streams stderr stderr warning
@@ -90,7 +90,7 @@ Scenario Outline: an expanded shell keeps streaming after its full command loads
   And I expand the Cursor activity log
   And I expand the Cursor shell row
   Then the Cursor shell loads its full command before output arrives
-  And the Cursor shell row keeps the base projected status
+  And the Cursor shell row is running
   When the Cursor shell streams stdout output after full command loads
   Then the Cursor shell output contains output after full command loads
   When the Cursor shell streams stderr warning after full command loads

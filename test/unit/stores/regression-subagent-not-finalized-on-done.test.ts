@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// A subagent tool completes via its own notification and can outlive the
-// parent turn. `done` used to force-complete every running tool, flipping the
-// still-running Task to "Done"; terminal finalization skips subagent tools.
+// A tool can outlive its turn. `done` used to force-complete every running tool,
+// flipping a still-running Task to "Done"; the server's end time alone ends it.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { seedSessions } from "./session-fixtures.js";
 
@@ -75,24 +74,13 @@ function projectTool(name: "Task" | "Read") {
 	return slot;
 }
 
-it("keeps a running subagent Task after its parent turn ends", () => {
-	const slot = projectTool("Task");
+it.each([
+	"Task",
+	"Read",
+] as const)("keeps a running %s after its parent turn ends", (name) => {
+	const slot = projectTool(name);
 	applyTerminalTurn(slot.activity, slot.messages);
 	expect(
 		slot.messages.messages.find((item) => item.type === "tool"),
-	).toMatchObject({
-		name: "Task",
-		status: "running",
-	});
-});
-
-it("completes an ordinary running tool when the turn ends", () => {
-	const slot = projectTool("Read");
-	applyTerminalTurn(slot.activity, slot.messages);
-	expect(
-		slot.messages.messages.find((item) => item.type === "tool"),
-	).toMatchObject({
-		name: "Read",
-		status: "completed",
-	});
+	).toMatchObject({ name, status: "running" });
 });

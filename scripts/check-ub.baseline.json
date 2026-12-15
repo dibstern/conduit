@@ -553,7 +553,6 @@
 		"src/lib/frontend/stores/chat.svelte.ts": {
 			"lib.frontend.stores.chat.svelte.addSystemMessage": 7,
 			"lib.frontend.stores.chat.svelte.advanceTurnIfNewMessage": 8,
-			"lib.frontend.stores.chat.svelte.applyTerminalTurn": 14,
 			"lib.frontend.stores.chat.svelte.currentContextLimit": 8,
 			"lib.frontend.stores.chat.svelte.findMessage": 4,
 			"lib.frontend.stores.chat.svelte.flushAndFinalizeAssistant": 8,
@@ -756,11 +755,11 @@
 		"src/lib/frontend/stores/transcript.svelte.ts": {
 			"lib.frontend.stores.transcript.svelte.applyTranscriptEnvelope": 35,
 			"lib.frontend.stores.transcript.svelte.deriveTranscriptMessages": 25,
-			"lib.frontend.stores.transcript.svelte.mergeSticky": 21,
+			"lib.frontend.stores.transcript.svelte.mergeSticky": 20,
 			"lib.frontend.stores.transcript.svelte.reconcileInputs": 12,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
 			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
-			"lib.frontend.stores.transcript.svelte.transcriptView": 233,
+			"lib.frontend.stores.transcript.svelte.transcriptView": 229,
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
@@ -962,10 +961,10 @@
 			"lib.frontend.utils.turn-stops.pendingMessage": 6
 		},
 		"src/lib/frontend/utils/turn-tasks.ts": {
-			"lib.frontend.utils.turn-tasks.launchedTask": 43
+			"lib.frontend.utils.turn-tasks.launchedTask": 36
 		},
 		"src/lib/frontend/utils/turns.ts": {
-			"lib.frontend.utils.turns.currentStepLabel": 7,
+			"lib.frontend.utils.turns.currentStepLabel": 6,
 			"lib.frontend.utils.turns.economics": 30,
 			"lib.frontend.utils.turns.forkMessageIdAtReply": 12,
 			"lib.frontend.utils.turns.isPaused": 6,

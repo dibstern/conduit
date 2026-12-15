@@ -23,7 +23,7 @@ Examples:
   | desktop  |
   | phone    |
 
-Scenario: Checking rows are greyed with no Stop or time, and Finished opens with each outcome
+Scenario: A re-check of the session's tasks leaves its rows running, and Finished opens with each outcome
   Given the conduit app is served with the connected mockup
   And the viewport is a desktop
   And a session already exists on the Claude harness
@@ -35,16 +35,15 @@ Scenario: Checking rows are greyed with no Stop or time, and Finished opens with
   And the server re-checks the session's tasks
   Then the Tasks badge reads "2 running"
   And the turn's head chips read "1 subagent · 1 shell · 5 done"
-  And the Tasks tab groups read "Subagents 1 checking | Shells 1 checking"
-  And the "Fix the flaky test" task is checking and reads "general-purpose agent · checking"
-  And the "Run the dev server" task is checking and reads "shell · checking"
+  And the Tasks tab groups read "Subagents 1 running | Shells 1 running"
+  And the "Fix the flaky test" task is running and reads "general-purpose agent · Running pnpm test" at "42s"
   When I open Finished
   Then Finished is open with 5 tasks
   And the finished "Map the session store" task reads "done"
   And the finished "Review the router" task reads "done · 18s"
   And the finished "Run the e2e suite" task reads "failed · 4m 12s"
   And the finished "Profile the build" task reads "stopped · 1m 1s"
-  And the finished "Watch the logs" task reads "no longer running"
+  And the finished "Watch the logs" task reads "no longer listed"
   And the messages region visually matches turn-tasks-checking-finished-desktop at 98 percent
 
 Scenario: Tasks picked during a live turn stays picked after it settles, Finished still open

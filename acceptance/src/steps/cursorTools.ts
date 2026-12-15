@@ -223,12 +223,11 @@ export const cursorToolsHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert Cursor shell state",
-		match:
-			/^the Cursor shell row (keeps the base projected status|is an error|is completed)$/,
+		match: /^the Cursor shell row is (running|an error|completed)$/,
 		run: async ({ world, match }) => {
 			await expect(row(world.page, "shell")).toHaveAttribute(
 				"data-tool-status",
-				match[1] === "is an error" ? "error" : "completed",
+				match[1] === "an error" ? "error" : (match[1] ?? ""),
 			);
 		},
 	},

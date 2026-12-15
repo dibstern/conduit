@@ -1,6 +1,5 @@
 <!--
-  A turn's Tasks tab: the tasks it launched that still run, or that the server
-  is re-checking, grouped by kind; the finished ones wait behind a toggle. The
+  A turn's Tasks tab: the tasks it launched that still run, grouped by kind; the finished ones wait behind a toggle. The
   arrow opens a task. Stop ends the task and the tasks it started; the row
   stays until the provider's next snapshot drops it. Tapping a row opens it in
   place, one at a time: its usage, prompt, what it is doing now and the tasks
@@ -65,19 +64,18 @@
 
 {#snippet row(task: TurnTask)}
 	{@const isOpen = opened === task.id}
-	{@const ended = task.state.kind === "finished" || task.state.kind === "ended" || task.state.kind === "gone"}
-	{@const checking = task.state.kind === "unknown"}
+	{@const ended = task.state.kind === "finished" || task.state.kind === "ended"}
 	{@const status = launchStatus(task.state)}
-	{@const time = checking ? undefined : elapsed(task, clock.now)}
+	{@const time = elapsed(task, clock.now)}
 	{@const stopping = stoppingTasks.has(task.id)}
 	{@const stoppable = canStop && task.state.kind === "running"}
 	{@const stopLabel = stopping ? `Stopping ${task.title}, ${kindText(task)}` : `Stop ${task.title}, ${kindText(task)}, ${status}`}
-	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} tabindex="-1" use:landTurnTarget={{ pending, target: { kind: "task", id: task.id }, ack: onland, scroll: onreveal }} class="focus:bg-selection focus:outline-none {isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {checking ? 'opacity-50 grayscale' : ''} {ended ? 'text-text-secondary' : ''}">
+	<li data-testid="turn-task" data-state={task.state.kind} data-open={isOpen} style:--hue={task.kind.hue} tabindex="-1" use:landTurnTarget={{ pending, target: { kind: "task", id: task.id }, ack: onland, scroll: onreveal }} class="focus:bg-selection focus:outline-none {isOpen ? 'my-[2px] overflow-hidden rounded-[10px] border border-[color-mix(in_srgb,var(--hue)_50%,transparent)]' : 'rounded-[8px]'} {ended ? 'text-text-secondary' : ''}">
 		<div class="grid items-center gap-[10px] px-[10px] {isOpen ? 'grid-cols-[16px_minmax(0,1fr)] bg-[color-mix(in_srgb,var(--hue)_9%,transparent)]' : ended ? 'grid-cols-[16px_minmax(0,1fr)_22px]' : 'grid-cols-[16px_minmax(0,1fr)_auto]'}">
 			{#if ended}
 				<span class={task.state.kind === "finished" ? OUTCOME_TONE[task.state.outcome] : "text-text-dimmer"}><Icon name={TASK_GROUP_LOOKS[task.kind.group].icon.icon} size={12} /></span>
 			{:else}
-				<i role="img" aria-label={stopping ? "stopping" : status} class="mx-auto size-[7px] rounded-full bg-current {checking ? 'text-text-dimmer' : 'task-pulse text-accent'}"></i>
+				<i role="img" aria-label={stopping ? "stopping" : status} class="mx-auto size-[7px] rounded-full bg-current task-pulse text-accent"></i>
 			{/if}
 			<Button variant="ghost" size="content" layout="flow" tone="inherit" hoverFill="none" class="grid w-full min-w-0 items-center gap-[10px] text-left {ended ? 'min-h-[30px]' : 'min-h-[34px]'} {ended ? (isOpen ? 'grid-cols-[minmax(0,1fr)_auto_13px]' : 'grid-cols-[minmax(0,1fr)_auto]') : isOpen ? 'grid-cols-[minmax(0,1fr)_50px_13px]' : 'grid-cols-[minmax(0,1fr)_50px]'}" data-testid="turn-task-toggle" aria-expanded={isOpen} onclick={() => { if (isOpen && ended) onfinished(true); onopen(isOpen ? null : task.id); }}>
 				{#if ended}
@@ -88,10 +86,9 @@
 						<span data-testid="turn-task-title" class="truncate">{task.title}</span>
 						<span data-testid="turn-task-detail" class="truncate text-[11.5px] text-text-dimmer">
 							<b class="font-medium" style:color={task.kind.hue}>{kindText(task)}</b>
-							{#if checking}· checking
-							{:else if task.kind.group === "shell" && task.detail}<code class="font-mono text-[11px] text-text-muted">{task.detail}</code>
+							{#if task.kind.group === "shell" && task.detail}<code class="font-mono text-[11px] text-text-muted">{task.detail}</code>
 							{:else if task.kind.group === "workflow" && task.detail}{task.detail}{/if}
-							{#if !checking && task.step}· {task.step}{/if}
+							{#if task.step}· {task.step}{/if}
 						</span>
 					</span>
 					<span data-testid="turn-task-time" class="text-right font-mono text-[11px] text-text-dimmer">{time === undefined ? "" : fmtDuration(time)}</span>
@@ -167,13 +164,11 @@
 
 <div role="region" aria-label="Turn tasks" data-testid="turn-tasks" class="@container border-t border-border px-[12px] py-[8px] text-[12.5px] text-text">
 	{#each tasks.groups as group (group.kind)}
-		{@const running = group.tasks.filter((task) => task.state.kind !== "unknown").length}
-		{@const checks = group.tasks.length - running}
 		<section data-testid="turn-tasks-group" data-kind={group.kind}>
 			<h3 class="flex items-center gap-[7px] px-[6px] pt-[10px] pb-[5px] text-[12px] font-semibold">
 				<span style:color={TASK_GROUP_LOOKS[group.kind].icon.hue}><Icon name={TASK_GROUP_LOOKS[group.kind].icon.icon} size={14} /></span>
 				{TASK_GROUP_LOOKS[group.kind].name}
-				<span class="font-mono text-[11px] font-normal text-text-dimmer">{[running ? `${running} running` : "", checks ? `${checks} checking` : ""].filter(Boolean).join(" · ")}</span>
+				<span class="font-mono text-[11px] font-normal text-text-dimmer">{group.tasks.length} running</span>
 			</h3>
 			<ul class="m-0 list-none p-0">
 				{#each group.tasks as task (task.id)}{@render row(task)}{/each}

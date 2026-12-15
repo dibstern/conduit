@@ -38,7 +38,7 @@
 
 	let {
 		part,
-		tasks = { running: new Set(), groups: [], finished: [], byId: new Map() },
+		tasks = { groups: [], finished: [], byId: new Map() },
 		duration,
 		messageNumber,
 		messageCategory,
@@ -75,7 +75,7 @@
 	let diffOpen = $state(false);
 
 	const style = $derived(partStyle(part));
-	const iconTone = $derived(segmentAppearance(part, tasks.running, live).tone);
+	const iconTone = $derived(segmentAppearance(part, live).tone);
 	const iconColor = $derived(iconTone === "fail" ? "text-seg-fail" : iconTone === "live" ? "text-accent" : style.text);
 	const meta = $derived(duration === undefined ? "" : fmtDuration(duration));
 	const chips = $derived(preview ? previewChips(preview) : []);
@@ -92,7 +92,7 @@
 			? "text-success"
 			: launch?.state.kind === "finished"
 				? { completed: "text-success", failed: "text-error", stopped: "text-warning" }[launch.state.outcome]
-				: "text-text-dimmer", // ended or gone, or unknown while the server re-checks
+				: "text-text-dimmer", // ended with no outcome
 	);
 	const childSession = $derived(
 		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
@@ -128,7 +128,7 @@
 	{@const stopped = part.status === "stopped"}
 	<!-- Ended with no outcome of its own: what ended it is all there is to say. -->
 	{@const endedLabel = part.endedBy && !stopped && part.outcome === undefined ? ENDED_BY_LABEL[part.endedBy] : undefined}
-	{@const running = launch ? launch.state.kind === "running" : part.status === "running" || part.status === "pending" || (live && part.result === undefined && part.outcome !== "failed" && !stopped && part.endedBy === undefined)}
+	{@const running = part.status === "running"}
 	{@const failed = part.outcome === "failed"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}
 	{@const isSkill = part.name === "Skill"}
@@ -215,9 +215,10 @@
 					<!-- Status and time stay whole; a narrow row drops the usage. -->
 					<span class="launch-meta ml-auto shrink-0 whitespace-nowrap font-mono text-mono-time"><span class="{launchTone} {launchTone === 'text-text-dimmer' ? 'activity-time' : ''}">{lead}</span>{#if usage}<span class="text-text-dimmer @max-[480px]:hidden">{lead ? " · " : ""}{usage}</span>{/if}</span>
 				{:else if !running && meta}<time class="activity-time ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{meta}</time>{/if}
-				{#if launch?.state.kind === "finished"}
+				{#if launch?.state.kind === "finished" || launch?.state.kind === "ended"}
+					<!-- Its meta already names the end; the icon only marks it. -->
 					<span class="shrink-0 {launchTone} [&_.lucide]:w-3 [&_.lucide]:h-3" aria-hidden="true">
-						<Icon name={{ completed: "circle-check", failed: "circle-x", stopped: "circle-stop" }[launch.state.outcome]} size={12} />
+						<Icon name={launch.state.kind === "ended" ? "circle-stop" : { completed: "circle-check", failed: "circle-x", stopped: "circle-stop" }[launch.state.outcome]} size={12} />
 					</span>
 				{:else if running}
 					<span class="running-block shrink-0" role="img" aria-label="Running"></span>

@@ -837,6 +837,7 @@ const runningTasks: Turn = {
 			part.type === "tool" && part.name === "Task"
 				? {
 						...part,
+						status: "running" as const,
 						metadata: { providerTaskId: "story-agent", backgrounded: true },
 					}
 				: part,
@@ -844,25 +845,21 @@ const runningTasks: Turn = {
 	})),
 };
 
-const runningTaskList = turnTasks(runningTasks, {
-	live: [
-		{
-			id: "story-agent",
-			type: "local_agent",
-			description: "Review the changes",
-			firstSeenAt: 10_000,
-		},
-		{
-			id: "story-shell",
-			type: "local_bash",
-			description: "Run the checks",
-			parentTaskId: "story-agent",
-			firstSeenAt: 10_000,
-		},
-	],
-	settling: new Set(),
-	stale: [],
-});
+const runningTaskList = turnTasks(runningTasks, [
+	{
+		id: "story-agent",
+		type: "local_agent",
+		description: "Review the changes",
+		firstSeenAt: 10_000,
+	},
+	{
+		id: "story-shell",
+		type: "local_bash",
+		description: "Run the checks",
+		parentTaskId: "story-agent",
+		firstSeenAt: 10_000,
+	},
+]);
 
 /** The launched agent and its nested shell keep running after their turn ends. */
 export const RunningTasks: Story = {
@@ -1024,11 +1021,7 @@ export const FinishedTaskOpens: Story = {
 		turn: finishedTask,
 		segment: finishedTask.segments[0] ?? EMPTY_SEGMENT,
 		final: true,
-		tasks: turnTasks(finishedTask, {
-			live: [],
-			settling: new Set(),
-			stale: [],
-		}),
+		tasks: turnTasks(finishedTask, []),
 	},
 	play: async ({ canvasElement }) => {
 		await expandTurn(canvasElement);

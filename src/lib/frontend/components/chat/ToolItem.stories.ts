@@ -8,7 +8,6 @@ import {
 	mockToolCompleted,
 	mockToolError,
 	mockToolLongResult,
-	mockToolPending,
 	mockToolReadWithOffset,
 	mockToolRunning,
 	mockToolSubagent,
@@ -25,10 +24,6 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-export const Pending: Story = {
-	args: { message: mockToolPending },
-};
 
 export const Running: Story = {
 	args: { message: mockToolRunning },

@@ -1,7 +1,6 @@
 // Pure functions with no DOM or framework dependencies.
 // Extracted for unit testing without a browser environment.
 
-import { SUBAGENT_TOOL_NAMES } from "../../contracts/tool-wire.js";
 import {
 	endsOpenCodeTurn,
 	mapToolName,
@@ -123,39 +122,12 @@ export function getAssistantText(msg: HistoryMessage | undefined): string {
 		.join("\n\n");
 }
 
-/** Tool names that should preserve their live status in history.
- *  Question tools may still be awaiting a user response even when loaded
- *  from the REST API, so we must not force them to "completed".
- *  Subagent (Task/Agent) tools may still be running — forcing them to
- *  "completed" would show "Done" while the subagent session is still active. */
-const LIVE_STATUS_TOOLS = new Set([
-	"question",
-	"AskUserQuestion",
-	"ExitPlanMode",
-	...SUBAGENT_TOOL_NAMES,
-]);
-
-/**
- * Map a tool status from the REST API to the ToolMessage status used in live rendering.
- * In history, "pending" and "running" tools are treated as "completed" since the
- * session is no longer active — EXCEPT for question tools, which may still be
- * awaiting a user response and should preserve their actual status so the UI
- * can render an interactive QuestionCard instead of "Answered ✓".
- */
-function mapToolStatus(
-	apiStatus: string | undefined,
-	toolName?: string,
-	metadata?: Record<string, unknown>,
-): ToolMessage["status"] {
-	if (apiStatus === "error") return "error";
-	if (apiStatus === "stopped") return "stopped";
-	if (metadata?.["status"] === "completed") return "completed";
-	// Question tools preserve their live status so the UI can render them interactively
-	if (toolName && LIVE_STATUS_TOOLS.has(toolName)) {
-		if (apiStatus === "pending") return "pending";
-		if (apiStatus === "running") return "running";
-	}
-	return "completed";
+/** The server's status for the tool's row: running exactly while it has no end
+ *  time. An end with no outcome of its own reads completed beside its `endedBy`. */
+function rowStatus(status: string | undefined): ToolMessage["status"] {
+	return status === "running" || status === "error" || status === "stopped"
+		? status
+		: "completed";
 }
 
 /**
@@ -314,7 +286,7 @@ function convertAssistantParts(
 						uuid,
 						id: part.callID ?? part.id,
 						name: mapToolName(rawToolName),
-						status: mapToolStatus(state?.status, rawToolName, toolMetadata),
+						status: rowStatus(state?.status),
 						...(outcome !== undefined && { outcome }),
 						...(state?.endedBy !== undefined && { endedBy: state.endedBy }),
 						...(state?.fileChanges !== undefined && {

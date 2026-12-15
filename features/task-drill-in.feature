@@ -129,7 +129,6 @@ Scenario: On a phone back from a task opened in the Tasks tab lands on its row, 
   And I open the "Fix the flaky test" task's session
   Then the flaky-test agent's Child Session fills the screen
   When every background task finishes
-  And the Settle window ends
   And I go back to the parent session
   Then Finished is open with 7 tasks
   And the "Fix the flaky test" task is the open row

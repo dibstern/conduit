@@ -3,7 +3,11 @@ import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { type LiveTask, setLiveTasks } from "./backgroundTasks.js";
-import { FLAKY_TEST_SESSION, rowOf } from "./launchingRows.js";
+import {
+	FLAKY_TEST_SESSION,
+	finishRunningLaunches,
+	rowOf,
+} from "./launchingRows.js";
 import { requireDaemonControl, requireRpcControl } from "./shared.js";
 
 const sessionIdOf = (page: Page): string => {
@@ -57,6 +61,66 @@ const overflowTasks = (count: number): LiveTask[] =>
 				},
 	);
 
+/** The flaky-test agent's Child Session; once it finishes, the server ends its open test run. */
+const publishChildTranscript = (page: Page, finished: boolean) =>
+	requireDaemonControl(page).sendMessage({
+		type: "mock_transcript_snapshot",
+		sessionId: FLAKY_TEST_SESSION,
+		history: {
+			hasMore: false,
+			messages: [
+				{
+					id: "msg-child-user",
+					role: "user",
+					time: { created: started },
+					parts: [{ id: "part-child-user", type: "text", text: CHILD_PROMPT }],
+				},
+				{
+					id: "msg-child-agent",
+					role: "assistant",
+					parentID: "msg-child-user",
+					time: { created: started + 1 },
+					parts: [
+						{
+							id: "part-child-read",
+							type: "tool",
+							tool: "Read",
+							callID: "call-child-read",
+							state: {
+								status: "completed",
+								input: { file_path: "test/router/guard.test.ts" },
+								output: "describe('route guard', ...)",
+							},
+							time: { start: started + 1000, end: started + 1500 },
+						},
+						{
+							id: "part-child-text",
+							type: "text",
+							text: CHILD_REPLY,
+						},
+						{
+							id: "part-child-bash",
+							type: "tool",
+							tool: "Bash",
+							callID: "call-child-bash",
+							state: {
+								status: finished ? "completed" : "running",
+								input: {
+									command: "pnpm test test/router",
+									description: "Run the router tests",
+								},
+							},
+							time: {
+								start: started + 2000,
+								...(finished && { end: started + 2500 }),
+							},
+						},
+					],
+				},
+			],
+		},
+	});
+
 const drawer = (page: Page) => page.getByTestId("task-drawer");
 const panel = (page: Page) => page.getByTestId("background-tasks-panel");
 
@@ -92,62 +156,7 @@ export const taskDrillInHandlers: StepHandler[] = [
 				messageCount: 2,
 				updatedAt: PINNED_CLOCK_MS,
 			});
-			requireDaemonControl(world.page).sendMessage({
-				type: "mock_transcript_snapshot",
-				sessionId: FLAKY_TEST_SESSION,
-				history: {
-					hasMore: false,
-					messages: [
-						{
-							id: "msg-child-user",
-							role: "user",
-							time: { created: started },
-							parts: [
-								{ id: "part-child-user", type: "text", text: CHILD_PROMPT },
-							],
-						},
-						{
-							id: "msg-child-agent",
-							role: "assistant",
-							parentID: "msg-child-user",
-							time: { created: started + 1 },
-							parts: [
-								{
-									id: "part-child-read",
-									type: "tool",
-									tool: "Read",
-									callID: "call-child-read",
-									state: {
-										status: "completed",
-										input: { file_path: "test/router/guard.test.ts" },
-										output: "describe('route guard', ...)",
-									},
-									time: { start: started + 1000, end: started + 1500 },
-								},
-								{
-									id: "part-child-text",
-									type: "text",
-									text: CHILD_REPLY,
-								},
-								{
-									id: "part-child-bash",
-									type: "tool",
-									tool: "Bash",
-									callID: "call-child-bash",
-									state: {
-										status: "running",
-										input: {
-											command: "pnpm test test/router",
-											description: "Run the router tests",
-										},
-									},
-									time: { start: started + 2000 },
-								},
-							],
-						},
-					],
-				},
-			});
+			publishChildTranscript(world.page, false);
 		},
 	},
 	{
@@ -178,15 +187,8 @@ export const taskDrillInHandlers: StepHandler[] = [
 				// The row's activity, not its status, ends the Child Session's turn.
 				activity: rowActivity(false),
 			});
-		},
-	},
-	{
-		name: "end the Settle window",
-		match: /^the Settle window ends$/,
-		run: async ({ world }) => {
-			// SETTLE_WINDOW_MS is 3s. The scenario's fixed clock keeps Date.now
-			// pinned while runFor fires the window's timers in virtual time.
-			await world.page.clock.runFor(3_000);
+			publishChildTranscript(world.page, true);
+			finishRunningLaunches(world.page);
 		},
 	},
 	{
@@ -307,10 +309,8 @@ export const taskDrillInHandlers: StepHandler[] = [
 			await expect(
 				world.page.getByTestId("task-drawer-transcript"),
 			).toContainText(CHILD_PROMPT);
-			// A task counts as running for its Settle window after it leaves the list.
-			await expect(rowOf(world.page, match[1] ?? "")).toContainText(
-				"no longer running",
-			);
+			// The server's end, not the emptied list, finishes the launching row.
+			await expect(rowOf(world.page, match[1] ?? "")).toContainText("done");
 		},
 	},
 	{
@@ -374,7 +374,7 @@ export const taskDrillInHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			const row = rowOf(world.page, match[1] ?? "");
 			await expect(row).toBeInViewport();
-			await expect(row).toContainText("no longer running");
+			await expect(row).toContainText("done");
 			await expect(panel(world.page)).toHaveCount(0);
 		},
 	},

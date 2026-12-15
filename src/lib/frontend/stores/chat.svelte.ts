@@ -19,7 +19,6 @@ import type {
 	UserMessage,
 } from "../types.js";
 import { generateUuid } from "../utils/format.js";
-import { isSubagentToolName } from "../utils/subagent-tools.js";
 import { discoveryState } from "./discovery.svelte.js";
 import { getCurrentRoute } from "./router.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
@@ -701,19 +700,6 @@ export function applyTerminalTurn(
 	if (finalizedId) {
 		activity.doneMessageIds.add(finalizedId);
 	}
-
-	// Finalize any tools still in non-terminal states (pending/running).
-	const current = getMessages(messages);
-	const finalized = current.map(
-		(message): ChatMessage =>
-			message.type === "tool" &&
-			(message.status === "pending" || message.status === "running") &&
-			!isSubagentToolName(message.name)
-				? { ...message, status: "completed" }
-				: message,
-	);
-	if (finalized.some((message, i) => message !== current[i]))
-		setMessages(messages, finalized);
 
 	// Safety net: finalize any thinking blocks still marked as !done.
 	// Normal path: thinking_stop arrives before done. But if the event

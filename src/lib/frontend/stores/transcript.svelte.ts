@@ -23,7 +23,6 @@ import {
 	historyToChatMessages,
 } from "../utils/history-logic.js";
 import { renderMarkdown } from "../utils/markdown.js";
-import { isSubagentToolName } from "../utils/subagent-tools.js";
 import {
 	advanceTurnIfNewMessage,
 	clearSessionChatState,
@@ -557,8 +556,6 @@ const ledgers = new WeakMap<SessionMessages, ResumeLedger>();
 // Projected UUIDs contain "/"; local generateUuid() values never do.
 const uuidFor = (messageId: string, partId: string): string =>
 	`${messageId}/${partId}`;
-// History reports a running tool as completed, so a later failure must outrank it.
-const toolRank = { pending: 0, running: 1, completed: 2, stopped: 3, error: 3 };
 const reuseIfEqual = (
 	next: ChatMessage,
 	previous: ChatMessage | undefined,
@@ -593,10 +590,6 @@ function mergeSticky(
 	else if (next.type === "tool" && previous.type === "tool")
 		merged = {
 			...next,
-			status:
-				toolRank[previous.status] >= toolRank[next.status]
-					? previous.status
-					: next.status,
 			...(next.input !== undefined || previous.input !== undefined
 				? { input: next.input ?? previous.input }
 				: {}),
@@ -1322,12 +1315,6 @@ function transcriptView(primary: boolean): TranscriptView {
 					return { ...merged, finalized: true };
 				if (merged.type === "thinking" && !merged.done)
 					return { ...merged, done: true, duration: 0 };
-				if (
-					merged.type === "tool" &&
-					(merged.status === "pending" || merged.status === "running") &&
-					!isSubagentToolName(merged.name)
-				)
-					return { ...merged, status: "completed" };
 				return merged;
 			});
 			const ids = new Set(messages.map((message) => message.uuid));

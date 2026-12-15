@@ -172,22 +172,16 @@ export const turnTasksHandlers: StepHandler[] = [
 	{
 		name: "assert a Tasks row",
 		match:
-			/^the "([^"]+)" task is (running|checking) and reads "([^"]+)"(?: at "([^"]+)")?$/,
+			/^the "([^"]+)" task is running and reads "([^"]+)"(?: at "([^"]+)")?$/,
 		run: async ({ world, match }) => {
-			const [, title = "", state = "", detail = "", time] = match;
+			const [, title = "", detail = "", time] = match;
 			const row = taskRow(world.page, title);
-			await expect(row).toHaveAttribute(
-				"data-state",
-				state === "running" ? "running" : "unknown",
-			);
+			await expect(row).toHaveAttribute("data-state", "running");
 			await expect(row.getByTestId("turn-task-detail")).toHaveText(detail);
 			await expect(
-				row.getByRole("img", { name: state, exact: true }),
+				row.getByRole("img", { name: "running", exact: true }),
 			).toBeVisible();
-			await expect(row.getByTestId("turn-task-stop")).toHaveCount(
-				state === "running" ? 1 : 0,
-			);
-			if (state === "checking") await expect(row).toHaveCSS("opacity", "0.5");
+			await expect(row.getByTestId("turn-task-stop")).toHaveCount(1);
 			await expect(row.getByTestId("turn-task-time")).toHaveText(time ?? "");
 		},
 	},
@@ -221,7 +215,7 @@ export const turnTasksHandlers: StepHandler[] = [
 			);
 			await expect(
 				tab(world.page).locator(
-					'[data-testid="turn-task"][data-state="finished"], [data-testid="turn-task"][data-state="gone"]',
+					'[data-testid="turn-task"][data-state="finished"], [data-testid="turn-task"][data-state="ended"]',
 				),
 			).toHaveCount(open ? Number(match[2]) : 0);
 		},

@@ -20,7 +20,7 @@
 		isProcessing,
 		insertInputDraft,
 	} from "../../stores/chat.svelte.js";
-	import { findSession, rootTasks, sessionState } from "../../stores/session.svelte.js";
+	import { findSession, rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
@@ -93,8 +93,8 @@
 		primary ? isProcessing() : isLlmActive(getSessionPhase(viewedSessionId ?? ""), chat.loadLifecycle),
 	);
 	let sentinelEl: HTMLElement | undefined = $state();
-	// The settle window lives in the session store, so every view of a session agrees.
-	const tasks = $derived(rootTasks(viewedSessionId ?? ""));
+	// The root's live tasks name and nest each launch; its state is the step's own.
+	const tasks = $derived(rootBackgroundTasks(viewedSessionId ?? ""));
 
 	const scrollCtrl = createScrollController(
 		() => chat.loadLifecycle,
