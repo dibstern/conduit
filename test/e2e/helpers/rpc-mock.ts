@@ -1551,8 +1551,11 @@ export async function mockWsRpc(
 		for (const message of control.browserSlots.get(tabId)?.values() ?? [])
 			ws.send(JSON.stringify(message));
 		ws.onMessage((data) => {
-			if (typeof data === "string")
-				control.browserUp.push({ tabId, viewer, message: JSON.parse(data) });
+			if (typeof data !== "string") return;
+			const message = JSON.parse(data);
+			// Word that a frame showed paces the daemon's frames, which the mock doesn't.
+			if (message._tag !== "shown")
+				control.browserUp.push({ tabId, viewer, message });
 		});
 		ws.onClose(() => {
 			control.browserViewers.delete(ws);

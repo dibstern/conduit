@@ -314,6 +314,8 @@ export const BrowserStreamUp = Schema.Union([
 	}),
 	Schema.TaggedStruct("paste", { text: Schema.String }),
 	Schema.TaggedStruct("copy", {}),
+	/** The viewer has the last frame, so the next may go: frames never queue up on a slow link. */
+	Schema.TaggedStruct("shown", {}),
 	/** null dismisses the menu unchanged. */
 	Schema.TaggedStruct("selectChoice", {
 		selectId: Schema.String,

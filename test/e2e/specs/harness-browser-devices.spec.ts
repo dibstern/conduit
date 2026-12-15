@@ -9,7 +9,8 @@
 // keyboard; a tap off any field raises the keyboard anyway; typing never reaches the page; the dock
 // crops the page's edges, or its bottom, so a pan can't bring the page's end into view; the phone
 // can't close the tab; a pinch doesn't zoom the page, or zooms it about some other point; once zoomed,
-// a tap lands off its target or a pan moves the page by the wrong amount; the page won't zoom back out.
+// a tap lands off its target or a pan moves the page by the wrong amount; the page won't zoom back out;
+// on a slow link, as through a Tailscale relay, frames queue up and a tap shows on the phone seconds late.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -33,6 +34,10 @@ const TIMEOUT = 90_000;
 /** How long a viewer may take to show what changed, with no input to help it. */
 const SHOWN_MS = 2_500;
 const ARTIFACTS = resolve("test-results/browser-devices");
+/** A slow link's pace, 2 Mbit/s, in bytes a millisecond. */
+const SLOW_LINK = 250;
+/** How long a tap may take to show on the phone over the slow link. */
+const SLOW_TAP_MS = 1_000;
 
 // A tall page with two fields, a counter and a textarea, logging its state home on every change.
 const PAGE = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Devices</title>
@@ -58,6 +63,18 @@ addEventListener("scroll", settled);
 visualViewport.addEventListener("scroll", settled);
 visualViewport.addEventListener("resize", settled);
 report("load");
+</script>`;
+// A page that never stops moving, so frames keep coming, and whose colour flips on every tap.
+const SPIN = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spin</title>
+<style>html { height: 100%; background: #d02020 } html.flip { background: #2040d0 }
+#spin { position: fixed; inset: 35% 15% 15%; background: conic-gradient(#000, #fff, #fc0, #0c6, #000); animation: spin 1s linear infinite }
+@keyframes spin { to { transform: rotate(1turn) } }</style><div id="spin"></div>
+<script>
+let taps = 0;
+addEventListener("click", () => {
+	document.documentElement.classList.toggle("flip");
+	fetch("/log?s=" + encodeURIComponent(JSON.stringify({ at: performance.timeOrigin + performance.now(), event: "flip", taps: ++taps })));
+});
 </script>`;
 const DEV_SERVER = `const fs = require("node:fs");
 const server = require("node:http").createServer((req, res) => {
@@ -492,12 +509,25 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 	const phone = await phoneContext.newPage();
 	/** How long the full view's stream holds back each message, so a check can type before the full view has the keys. */
 	let fullViewLag = 0;
+	/** The full view's link, in bytes a millisecond. What it can't carry yet waits its turn, as on a relay. */
+	let link = Number.POSITIVE_INFINITY;
+	let linkFreeAt = 0;
+	const slowFrames: number[] = [];
 	await phone.routeWebSocket(/viewer=full/, (socket) => {
-		socket
-			.connectToServer()
-			.onMessage((message) =>
-				setTimeout(() => socket.send(message), fullViewLag),
+		socket.connectToServer().onMessage((message) => {
+			const now = Date.now();
+			const bytes = Buffer.byteLength(message);
+			linkFreeAt = Math.max(linkFreeAt, now) + bytes / link;
+			if (
+				Number.isFinite(link) &&
+				String(message).startsWith('{"_tag":"frame"')
+			)
+				slowFrames.push(bytes);
+			setTimeout(
+				() => socket.send(message),
+				Math.max(fullViewLag, linkFreeAt - now),
 			);
+		});
 	});
 	const cdp = await phoneContext.newCDPSession(phone);
 	const both = [
@@ -847,6 +877,88 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		() => tapField(dockFrame, "bottom", "end"),
 	);
 
+	await check(
+		"full view on a slow link: a tap shows within a second while the page keeps moving",
+		phoneOnly,
+		async () => {
+			if (!(await phone.getByTestId("browser-surface").isVisible()))
+				await openFullView();
+			/** The frame's colour away from the spinner. */
+			const shade = () =>
+				phoneFrame.evaluate((img: HTMLImageElement) => {
+					const canvas = document.createElement("canvas");
+					canvas.width = canvas.height = 1;
+					const context = canvas.getContext("2d");
+					context?.drawImage(
+						img,
+						img.naturalWidth * 0.1,
+						img.naturalHeight * 0.1,
+						1,
+						1,
+						0,
+						0,
+						1,
+						1,
+					);
+					const [red = 0, , blue = 0] =
+						context?.getImageData(0, 0, 1, 1).data ?? [];
+					return red > blue ? "red" : "blue";
+				});
+			writeFileSync(pagePath, SPIN);
+			await Effect.runPromise(
+				control.rpc.NavigateBrowserTab({
+					tabId,
+					navigation: { _tag: "reload" },
+				}),
+			);
+			await expect.poll(shade, { timeout: TIMEOUT }).toBe("red");
+			link = SLOW_LINK;
+			const start = Date.now();
+			try {
+				// test-waits-allow real-wait: the moving page fills the slow link, as a scroll does, before the taps.
+				await phone.waitForTimeout(3_000);
+				const lags: number[] = [];
+				for (const [taps, shown] of [
+					[1, "blue"],
+					[2, "red"],
+					[3, "blue"],
+				] as const) {
+					const box = await phoneFrame.boundingBox();
+					if (!box) throw new Error("No frame shown");
+					await finger({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+					// The first page's last report counts its own taps.
+					await expect
+						.poll(() => (latest().event === "flip" ? latest().taps : 0))
+						.toBe(taps);
+					const tappedAt = latest().at;
+					await expect
+						.poll(shade, { timeout: 10 * SLOW_TAP_MS, intervals: [25] })
+						.toBe(shown);
+					lags.push(Date.now() - tappedAt);
+				}
+				const seconds = (Date.now() - start) / 1000;
+				const detail = {
+					lags,
+					linkKBps: SLOW_LINK,
+					framesSentPerSecond:
+						Math.round((slowFrames.length / seconds) * 10) / 10,
+					meanFrameKB:
+						Math.round(
+							slowFrames.reduce((sum, bytes) => sum + bytes, 0) /
+								slowFrames.length /
+								100,
+						) / 10,
+				};
+				expect(Math.max(...lags), JSON.stringify(detail)).toBeLessThan(
+					SLOW_TAP_MS,
+				);
+				return detail;
+			} finally {
+				link = Number.POSITIVE_INFINITY;
+				linkFreeAt = 0;
+			}
+		},
+	);
 	await check(
 		"the phone closes the tab from the tab count",
 		phoneOnly,

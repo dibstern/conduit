@@ -1,6 +1,8 @@
 // One viewer's side of a tab's stream: a slot per message tag, so whatever the
 // viewer has not taken yet is replaced by the newest of its tag. A viewer that
 // stops reading holds one frame, never a backlog, and never slows the others.
+// A frame goes only once the viewer has shown the last, since a socket takes
+// frames faster than a slow link carries them, and they would queue on the way.
 
 import { Clock, Effect, Queue, Stream } from "effect";
 import type {
@@ -28,6 +30,8 @@ export interface ViewerSlots {
 	readonly down: Stream.Stream<BrowserStreamDown>;
 	/** Reads and resets the viewer's tally. */
 	readonly tally: () => ViewerTally;
+	/** The viewer has the last frame, so the next may go. */
+	readonly shown: () => void;
 }
 
 const framesPerSecond = (kind: BrowserViewerKind) =>
@@ -41,8 +45,11 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 		const clock = yield* Clock.Clock;
 		let nextOfferAt = 0;
 		let tallied = { offered: 0, taken: 0 };
-		// A frame waits out the viewer's interval, and the newest one then goes;
-		// every other tag goes at once.
+		// What nextFrameAt becomes once the viewer has shown the last frame; it
+		// is infinite until then.
+		let nextFrameAtShown = 0;
+		// A frame waits out the viewer's interval and for the viewer to show the
+		// last, and the newest one then goes; every other tag goes at once.
 		const take = Effect.gen(function* () {
 			const now = yield* Clock.currentTimeMillis;
 			const batch = [...slots.values()].filter(
@@ -58,7 +65,8 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				Queue.offerUnsafe(kicks, undefined);
 			}
 			if (batch.some((message) => message._tag === "frame")) {
-				nextFrameAt = now + 1000 / framesPerSecond(kind);
+				nextFrameAtShown = now + 1000 / framesPerSecond(kind);
+				nextFrameAt = Number.POSITIVE_INFINITY;
 				tallied = { ...tallied, taken: tallied.taken + 1 };
 			}
 			return batch;
@@ -86,6 +94,10 @@ export const makeViewerSlots = (kind: BrowserViewerKind) =>
 				const read = tallied;
 				tallied = { offered: 0, taken: 0 };
 				return { kind, ...read };
+			},
+			shown: () => {
+				nextFrameAt = nextFrameAtShown;
+				Queue.offerUnsafe(kicks, undefined);
 			},
 		} satisfies ViewerSlots;
 	});

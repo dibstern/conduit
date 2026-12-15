@@ -3,7 +3,16 @@
 
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { Data, Effect, FiberSet, Option, Queue, Schema, Stream } from "effect";
+import {
+	Data,
+	Effect,
+	FiberSet,
+	Match,
+	Option,
+	Queue,
+	Schema,
+	Stream,
+} from "effect";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import {
 	BrowserStreamAttach,
@@ -68,7 +77,7 @@ const attachQuery = (url: string) =>
 const receive = (
 	ws: WebSocket,
 	watching: BrowserTabViewer,
-	message: BrowserStreamUp,
+	message: Exclude<BrowserStreamUp, { _tag: "shown" }>,
 ) =>
 	message._tag === "copy"
 		? Effect.flatMap(watching.copy, (text) =>
@@ -83,11 +92,21 @@ const serve = (
 ) =>
 	Effect.gen(function* () {
 		// Listening before attaching keeps what the viewer sends on open.
-		const inbox = yield* Queue.dropping<BrowserStreamUp>(MAX_WAITING_INPUT);
-		ws.on("message", (data: RawData) =>
-			Option.map(decodeUp(data.toString()), (message) => {
+		const inbox =
+			yield* Queue.dropping<Exclude<BrowserStreamUp, { _tag: "shown" }>>(
+				MAX_WAITING_INPUT,
+			);
+		// Word that a frame showed waits apart from input, which a busy page holds
+		// up, so the next frame never waits on it.
+		const shown = yield* Queue.sliding<void>(1);
+		const queue = Match.type<BrowserStreamUp>().pipe(
+			Match.tag("shown", () => Queue.offerUnsafe(shown, undefined)),
+			Match.orElse((message) => {
 				if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
 			}),
+		);
+		ws.on("message", (data: RawData) =>
+			Option.map(decodeUp(data.toString()), queue),
 		);
 		ws.resume();
 		const { tabId, viewer } = yield* attachQuery(url);
@@ -106,6 +125,9 @@ const serve = (
 					(error) => new StreamRefused({ code: 4404, reason: error.message }),
 				),
 			);
+		yield* Effect.forkScoped(
+			Stream.runForEach(Stream.fromQueue(shown), () => watching.shown),
+		);
 		// A send a stalled viewer never takes must not outlive the tab.
 		yield* Effect.raceFirst(
 			Effect.raceFirst(closed(ws), watching.gone),

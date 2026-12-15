@@ -213,11 +213,10 @@ const watch = async (
 	const received: Received[] = [];
 	const waiters = new Set<() => void>();
 	ws.on("message", (data: Buffer) => {
-		received.push({
-			message: decodeDown(data.toString()),
-			bytes: data.length,
-			at: Date.now(),
-		});
+		const message = decodeDown(data.toString());
+		received.push({ message, bytes: data.length, at: Date.now() });
+		// Like the app, it tells the daemon each frame arrived, so the next can go.
+		if (message._tag === "frame") ws.send(JSON.stringify({ _tag: "shown" }));
 		for (const wake of waiters) wake();
 	});
 	await new Promise((resolve, reject) => {

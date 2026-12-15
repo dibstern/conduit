@@ -1249,6 +1249,7 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			copy: Effect.tryPromise(() => selectedText(tab.page)).pipe(
 				Effect.orElseSucceed(() => ""),
 			),
+			shown: Effect.sync(viewer.shown),
 		};
 	});
 

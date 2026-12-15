@@ -3,7 +3,10 @@
 // faster than the viewer's kind allows, holding back the last frame of a burst,
 // losing what arrived before the viewer started reading, or miscounting the
 // frames it could have taken and took, which say whether it keeps up, or
-// counting a burst it rightly coalesced as falling behind.
+// counting a burst it rightly coalesced as falling behind, or sending a frame
+// before the viewer has shown the last, so frames queue on a slow link, or
+// holding other tags back while it waits, or missing the word that the viewer
+// has shown its frame, so the newest never goes.
 
 import { describe, it } from "@effect/vitest";
 import { Clock, Effect, Fiber, Stream } from "effect";
@@ -32,8 +35,8 @@ const navigation = (url: string): BrowserStreamDown => ({
 	canGoForward: false,
 });
 
-/** Starts reading, then returns what arrived and a way to read it. */
-const reading = (kind: BrowserViewerKind) =>
+/** Starts reading, then returns what arrived and a way to read it. A viewer that keeps up shows each frame it gets. */
+const reading = (kind: BrowserViewerKind, keepsUp = true) =>
 	Effect.gen(function* () {
 		const viewer = yield* makeViewerSlots(kind);
 		const seen: Array<BrowserStreamDown & { readonly at: number }> = [];
@@ -41,6 +44,7 @@ const reading = (kind: BrowserViewerKind) =>
 			Stream.runForEach((message) =>
 				Effect.map(Clock.currentTimeMillis, (at) => {
 					seen.push({ ...message, at });
+					if (keepsUp && message._tag === "frame") viewer.shown();
 				}),
 			),
 			Effect.forkChild,
@@ -148,6 +152,32 @@ describe("viewer slots", () => {
 					viewer.deliver(frame(n));
 				}
 				expect(viewer.tally()).toEqual({ kind: "full", offered: 30, taken: 0 });
+			}),
+	);
+
+	it.effect(
+		"holds the next frame until the viewer has shown the last, then sends the newest",
+		() =>
+			Effect.gen(function* () {
+				const { viewer, seen, fiber } = yield* reading("full", false);
+				viewer.deliver(frame(1));
+				for (let n = 2; n <= 4; n++) {
+					yield* TestClock.adjust("40 millis");
+					viewer.deliver(frame(n));
+				}
+				viewer.deliver(navigation("http://localhost:1/"));
+				yield* settle;
+				expect(seen.map((message) => message._tag)).toEqual([
+					"frame",
+					"navigation",
+				]);
+				viewer.shown();
+				yield* settle;
+				expect(
+					seen.filter((message) => message._tag === "frame"),
+				).toMatchObject([frame(1), frame(4)]);
+				expect(viewer.tally()).toMatchObject({ offered: 4, taken: 2 });
+				yield* Fiber.interrupt(fiber);
 			}),
 	);
 

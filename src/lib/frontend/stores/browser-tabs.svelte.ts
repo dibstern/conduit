@@ -230,6 +230,8 @@ export class BrowserViewer {
 		socket.onmessage = ({ data }) => {
 			const message = decodeDown(data);
 			if (Option.isNone(message)) return;
+			// The daemon holds the next frame until this one is here, so none queue on a slow link.
+			if (message.value._tag === "frame") this.#send({ _tag: "shown" });
 			if (message.value._tag !== "copied")
 				// Each tag's slot holds that tag's message; the decode keeps them paired.
 				(this.slots as Record<string, BrowserStreamDown>)[message.value._tag] =

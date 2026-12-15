@@ -168,12 +168,13 @@ export const pressKey = async (
 	if (kind === "down") await keyboard.insertText(key);
 };
 
-/** Your input that goes straight to the page; copy answers, and the rest is the registry's. */
+/** Your input that goes straight to the page; copy answers, shown paces frames, and the rest is the registry's. */
 export type PageInput = Exclude<
 	BrowserStreamUp,
 	{
 		_tag:
 			| "copy"
+			| "shown"
 			| "viewerTheme"
 			| "viewerSize"
 			| "dialogAnswer"
