@@ -131,6 +131,8 @@ for (const width of [1100, 390]) {
 			await rail.focus();
 			await page.keyboard.press("Home");
 			await expect(rail).toHaveAttribute("aria-valuenow", "1");
+			// Keyboard use keeps its focus ring.
+			await expect(rail).toHaveCSS("outline-style", "solid");
 			await expect(page.getByTestId("message-rail-preview")).toContainText(
 				"Prompt 1:",
 			);
@@ -178,9 +180,14 @@ for (const width of [1100, 390]) {
 			if (!box) throw new Error("Rail has no bounds");
 			const x = box.x + box.width / 2;
 			const y = (fraction: number) => box.y + 12 + (box.height - 24) * fraction;
+			// Pressing the rail straight from the composer takes focus, so its keys
+			// work, but draws no keyboard focus ring.
+			await page.locator("#input").focus();
 			if (width === 390) await page.touchscreen.tap(x, y(0.5));
 			else await page.mouse.click(x, y(0.5));
 			await expect(rail).toHaveAttribute("aria-valuenow", "31");
+			await expect(rail).toBeFocused();
+			await expect(rail).toHaveCSS("outline-style", "none");
 			const cdp =
 				width === 390 ? await page.context().newCDPSession(page) : undefined;
 			if (cdp)

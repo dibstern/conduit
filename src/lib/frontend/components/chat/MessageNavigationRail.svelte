@@ -53,7 +53,8 @@
 		captured = prompts;
 		pointerId = event.pointerId;
 		track.setPointerCapture(event.pointerId);
-		track.focus({ preventScroll: true });
+		// Focus from script would otherwise draw the keyboard ring for a press; focusVisible is missing from TypeScript's DOM types.
+		track.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
 		navigate(indexAt(event));
 	}
 
