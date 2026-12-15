@@ -1,6 +1,7 @@
 import { assert, expect } from "vitest";
 import * as decider from "../../../../src/lib/provider/run-ledger/run-ledger-decider.js";
 import type {
+	DecideContext,
 	Decision,
 	Evidence,
 	InputView,
@@ -50,6 +51,7 @@ export class Driver implements CoverageReader {
 		mode: "reference" | "decider" = "reference",
 		mutation?: Mutation,
 		invariants = true,
+		ledgerPolicy?: DecideContext["policy"],
 	) {
 		this.ledger =
 			mode === "reference"
@@ -65,8 +67,9 @@ export class Driver implements CoverageReader {
 						provider,
 						mode,
 						invariants,
+						ledgerPolicy,
 					)
-				: driver(decider, provider, mode, invariants);
+				: driver(decider, provider, mode, invariants, ledgerPolicy);
 		// Every session starts on runner r1's first query; labels read `runnerId:querySeq` (3.3).
 		step(this, {
 			verb: "settle",
@@ -118,7 +121,14 @@ export class Driver implements CoverageReader {
 				command,
 				before,
 				before,
-				{ ...decision, effects: [], ended: [], delisted: [], lost: [] },
+				{
+					...decision,
+					effects: [],
+					ended: [],
+					delisted: [],
+					lost: [],
+					silences: [],
+				},
 				this,
 			);
 			return { ...decision, issued: [] };

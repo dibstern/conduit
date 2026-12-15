@@ -29,7 +29,6 @@ import {
 	startProcessingTimeout,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { SessionTitleServiceTag } from "../../../src/lib/domain/project-services/Services/session-title-service.js";
-import { makeSilenceNotice } from "../../../src/lib/domain/project-services/Services/turn-failure.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import { cancelSessionById } from "../../../src/lib/handlers/prompt.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
@@ -77,7 +76,6 @@ describe("prompt processing timeouts through Effect state", () => {
 		for (const timing of [
 			"pre-intake",
 			"active",
-			"handoff-race",
 			"late-callback",
 			"late-ack",
 			"late-failure",
@@ -133,11 +131,6 @@ describe("prompt processing timeouts through Effect state", () => {
 										...ingestion,
 										ingestBatch: (events, options) =>
 											Effect.gen(function* () {
-												if (
-													timing === "handoff-race" &&
-													events.some((event) => event.type === "turn.notice")
-												)
-													yield* advanceRun;
 												const result = yield* ingestion.ingestBatch(
 													events,
 													options,
@@ -240,11 +233,10 @@ describe("prompt processing timeouts through Effect state", () => {
 															},
 														),
 													]);
-													const notice = yield* makeSilenceNotice;
 													yield* startProcessingTimeout(
 														"session-1",
 														"2 minutes",
-														() => notice("session-1", "run-b"),
+														() => Effect.void,
 													);
 												}
 												const failed = yield* Deferred.make<never, Error>();
@@ -382,16 +374,10 @@ describe("prompt processing timeouts through Effect state", () => {
 							expect(
 								yield* sql`SELECT type FROM events WHERE type IN ('turn.error', 'turn.completed', 'turn.interrupted', 'session.status')`,
 							).toEqual([]);
+							// D64: the Run Ledger owns silence; the old timer raises no notice.
 							expect(
-								yield* sql`SELECT json_extract(metadata, '$.runId') AS run_id, json_extract(data, '$.text') AS text FROM events WHERE type = 'turn.notice'`,
-							).toEqual([
-								{
-									run_id: "run-a",
-									text: continuation
-										? "The continuation got no response. Stop it to try again."
-										: "No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.",
-								},
-							]);
+								yield* sql`SELECT type FROM events WHERE type = 'turn.notice'`,
+							).toEqual([]);
 						}
 						if (timing === "pre-intake") {
 							expect(yield* sql`SELECT status FROM provider_runs`).toEqual([

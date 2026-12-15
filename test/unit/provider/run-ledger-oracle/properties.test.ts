@@ -1111,6 +1111,7 @@ function fixture(
 			ended: [],
 			delisted: [],
 			lost: [],
+			silences: [],
 			...(alarmAt === undefined ? {} : { alarmAt }),
 		}),
 		evolve: (state) => state,

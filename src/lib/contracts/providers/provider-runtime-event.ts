@@ -64,8 +64,8 @@ export const PROVIDER_RUNTIME_EVENT_TYPES = [
 	"evidence.tasks_snapshot",
 	// A native command's receipts (CONTRACT 8.5, D61); the daemon stamps their label.
 	"evidence.command_receipt",
-	// The provider sent output that no other event shows. Never stored: it only
-	// tells the silence notice the model is still working.
+	// The provider sent output that no other event shows. Stored at most every
+	// 30 s; only the silence deadline reads it (D64).
 	"provider.alive",
 ] as const;
 

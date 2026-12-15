@@ -176,7 +176,8 @@ describe("daemon overrides ownership", () => {
 		expect.soft(final?.timeoutActive).toBe(false);
 		expect.soft(timeouts).toHaveLength(1);
 		expect.soft(timeouts[0]?.at).toBeGreaterThan(after?.at ?? Infinity);
-		expect.soft(notices).toHaveLength(1);
+		// D64: the real callback ran (timeouts above) and raised nothing; the Run Ledger owns silence.
+		expect.soft(notices).toHaveLength(0);
 	}, 60_000);
 
 	it("clears removed-project state before the deadline and re-adds the same slug without transient overrides", async () => {

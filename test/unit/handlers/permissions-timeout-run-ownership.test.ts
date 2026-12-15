@@ -1,5 +1,5 @@
 // Failures: silence settles accepted work, a late answer replaces a newer
-// timer, or a notice for an ended run appears on the newer run's transcript.
+// timer, or the old timer raises a notice the Run Ledger now owns (D64).
 
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Ref, Schema, Stream } from "effect";
@@ -12,10 +12,6 @@ import {
 	PendingInteractionServiceLive,
 	PendingInteractionServiceTag,
 } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
-import {
-	type ProviderRuntimeIngestion,
-	ProviderRuntimeIngestionTag,
-} from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { ProviderTurnServiceTag } from "../../../src/lib/domain/project-services/Services/provider-turn-service.js";
 import {
 	ConfigTag,
@@ -28,7 +24,6 @@ import {
 	OverridesStateTag,
 	startProcessingTimeout,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
-import { makeSilenceNotice } from "../../../src/lib/domain/project-services/Services/turn-failure.js";
 import {
 	handleAskUserResponse,
 	handlePermissionResponse,
@@ -63,7 +58,6 @@ describe("interaction timeout run ownership", () => {
 		for (const live of [false, true]) {
 			for (const timing of [
 				"active",
-				"handoff-race",
 				"late-callback",
 				"late-response",
 			] as const) {
@@ -79,29 +73,8 @@ describe("interaction timeout run ownership", () => {
 						const layer = Layer.mergeAll(
 							persistence,
 							InputDraftsLive.pipe(Layer.provide(persistence)),
-							Layer.effect(
-								ProviderRuntimeIngestionTag,
-								Effect.gen(function* () {
-									const ingestion = yield* ProviderRuntimeIngestionTag;
-									return {
-										...ingestion,
-										ingestBatch: (events, options) =>
-											Effect.gen(function* () {
-												if (
-													timing === "handoff-race" &&
-													events.some((event) => event.type === "turn.notice")
-												)
-													yield* advanceRun;
-												return yield* ingestion.ingestBatch(events, options);
-											}),
-									} satisfies ProviderRuntimeIngestion;
-								}),
-							).pipe(
-								Layer.provide(
-									makeTestProviderRuntimeIngestionLive().pipe(
-										Layer.provide(persistence),
-									),
-								),
+							makeTestProviderRuntimeIngestionLive().pipe(
+								Layer.provide(persistence),
 							),
 							PendingInteractionServiceLive,
 							makeOverridesStateLive(),
@@ -258,9 +231,10 @@ describe("interaction timeout run ownership", () => {
 							advanceRun = continueAsB.pipe(Effect.orDie);
 							if (timing === "late-response") {
 								yield* continueAsB;
-								const notice = yield* makeSilenceNotice;
-								yield* startProcessingTimeout("session-1", "2 minutes", () =>
-									notice("session-1", "run-b"),
+								yield* startProcessingTimeout(
+									"session-1",
+									"2 minutes",
+									() => Effect.void,
 								);
 							}
 							if (action === "permission")
@@ -332,28 +306,13 @@ describe("interaction timeout run ownership", () => {
 											{ status: "side_effect_completed" },
 										],
 							);
-							const text =
-								"No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.";
+							// D64: the Run Ledger owns silence; the old timer raises no notice.
 							expect(
-								yield* sql`SELECT json_extract(metadata, '$.runId') AS run_id,
-									json_extract(data, '$.text') AS text FROM events WHERE type = 'turn.notice'`,
-							).toEqual(
-								timing === "late-callback"
-									? []
-									: [
-											{
-												run_id: timing === "late-response" ? "run-b" : "run-a",
-												text,
-											},
-										],
-							);
+								yield* sql`SELECT type FROM events WHERE type = 'turn.notice'`,
+							).toEqual([]);
 							expect(
 								yield* sql`SELECT text FROM message_parts WHERE json_extract(metadata, '$.notice') = 1`,
-							).toEqual(
-								timing === "active" || timing === "late-response"
-									? [{ text }]
-									: [],
-							);
+							).toEqual([]);
 						}).pipe(
 							Effect.provide(PassThroughSessionInbox, { local: true }),
 							Effect.provide(layer),

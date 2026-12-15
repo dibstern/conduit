@@ -680,7 +680,7 @@ export function translateProviderRuntimeEventToDomain(
 		}
 
 		case "provider.alive":
-			return { events: [], state };
+			return singleEvent(event, state, "provider.alive", {});
 
 		default: {
 			const _exhaustive: never = event;

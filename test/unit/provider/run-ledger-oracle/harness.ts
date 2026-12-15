@@ -17,6 +17,7 @@ import type {
 	RunEnded,
 	ScopeEnded,
 	SendToken,
+	Silence,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { FakeProvider, type Send, splitLabel } from "./fake-provider.js";
 import * as oracleModule from "./reference.js";
@@ -66,6 +67,7 @@ export interface StepResult {
 	readonly ended: readonly RunEnded[];
 	readonly delisted: readonly string[];
 	readonly lost: readonly ScopeEnded[];
+	readonly silences: readonly Silence[];
 	readonly alarmAt?: number;
 	readonly diagnostic?: string;
 }
@@ -98,6 +100,7 @@ export function driver<State, Entry>(
 	prefix: string,
 	/** Per-step purity and LI4 refold checks; off only where a test proves something else at volume. */
 	invariants = true,
+	stepPolicy: DecideContext["policy"] = policy,
 ): PublicDriver {
 	let state = implementation.initialSessionLedgerState(
 		"trace-session",
@@ -121,7 +124,7 @@ export function driver<State, Entry>(
 			const before = invariants ? structuredClone(view()) : undefined;
 			const result = implementation.decide(state, command, {
 				now,
-				policy,
+				policy: stepPolicy,
 				newId: () => `${prefix}:${++serial}`,
 			});
 			if (before)
@@ -254,7 +257,14 @@ export class TraceDriver {
 		const result: StepResult =
 			stepped.tag === "Accepted"
 				? { ...stepped, effects: [...stepped.effects, ...folded] }
-				: { ...stepped, effects: [], ended: [], delisted: [], lost: [] };
+				: {
+						...stepped,
+						effects: [],
+						ended: [],
+						delisted: [],
+						lost: [],
+						silences: [],
+					};
 		this.log.push(...result.effects);
 		this.coverage.recordShapes(command, before, after, result, this);
 		this.coverage.record(command, before, after, result, this);
@@ -638,6 +648,11 @@ export class DifferentialTrace {
 			actual.delisted,
 			expected.delisted,
 			"tasks that left the list",
+		);
+		assert.deepEqual(
+			this.actualNames.normalize(actual.silences),
+			this.expectedNames.normalize(expected.silences),
+			"silences noticed (D64)",
 		);
 		assert.deepEqual(
 			this.actualNames.normalize(this.actual.view()),

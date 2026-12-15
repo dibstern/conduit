@@ -394,12 +394,12 @@ describe("translateProviderRuntimeEventToDomain", () => {
 		);
 	});
 
-	it("never stores a liveness heartbeat", () => {
+	it("stores a liveness heartbeat for the silence deadline to read (D64)", () => {
 		expect(
 			translateProviderRuntimeEventToDomain(
 				runtimeEvent({ eventId: "alive-1", type: "provider.alive", data: {} }),
-			).events,
-		).toEqual([]);
+			).events.map(({ type, data }) => ({ type, data })),
+		).toEqual([{ type: "provider.alive", data: {} }]);
 	});
 
 	it("maps assistant text deltas to durable text.delta", () => {

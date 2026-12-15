@@ -744,7 +744,8 @@ For a runner-held send these chains are never stored: they are a view over the h
   for the work outside them (L6); Settling, fixed at the result; each probe (below);
   delivery recovery (below); native command confirmation (which does not run while the provider reports
   the command queued, 8.5).
-- Starting, Running and label work have no deadline. Before a Stop or Run now commit (L6) a Run ends
+- Starting, Running and label work have no deadline but the silence deadline below (D64), which
+  notices and never ends anything. Before a Stop or Run now commit (L6) a Run ends
   by its evidence or coverage (3.8) or the user's Stop, as on main, which never ends a silent turn and
   only shows a notice after 2 minutes (provider-turn-dispatch.ts 970-976,
   session-overrides-state.ts 62 at 1ba91324; D54). From a Stop the stop's deadline bounds it
@@ -780,7 +781,24 @@ For a runner-held send these chains are never stored: they are a view over the h
 - A deadline is due only when an alarm recorded after it opened reaches its time (the latest alarm
   time seen), so a clock going backwards cannot fire early or twice.
 - Finishing an obligation removes its deadline, as activity after a result ends Settling (11A)
-  and the stop's end removes the stop's. Nothing else cancels, extends or re-arms a deadline.
+  and the stop's end removes the stop's. Nothing else cancels, extends or re-arms a deadline, but
+  the silence deadline's own rules below (D64).
+- **Silence (D64).** A Starting or Running Run (Launched, not Settling) with no Pending interaction
+  (3.10) owns one silence deadline, `{floor, checkedAt, at}` on its execution, when
+  `policy.silence` is set; a log decided without it has none. The Run's launch sets
+  `floor = checkedAt = now` and `at = now + modelMs`; an interaction leaving Pending sets
+  `floor = now` and `at = now + modelMs`. While one is Pending the deadline is not open. Its alarm
+  carries the arm's reading `{lastActivityAt}`: the newest stored activity of the session before
+  the alarm (the arm's classification: model text and thinking, tool start, progress and end,
+  `provider.alive`, an answered interaction). Firing at `now`:
+  1. Late: `now > at + lateMs` (the daemon or machine slept) posts nothing and re-arms
+     `floor = checkedAt = now`, `at = now + modelMs`.
+  2. Otherwise the model is due at `max(lastActivityAt, floor) + modelMs`. A due in
+     `(checkedAt, now]` is one silence notice for the Run, carried on the decision (`silences`);
+     then `checkedAt = now`.
+  3. Next: a due still ahead sets `at = min(due, now + modelMs)`; none sets `at = now + dormantMs`.
+  Each due posts at most once; the arm owns the notice's wording and writes it keyed by the alarm's
+  sequence. Activity is never written to the ledger: the event log owns when it happened.
 - **Label work and the stop (L6).** A label (`runnerId:querySeq`) has work while a fence member
   addressed under it may still act (3.5, section 9) or its wake execution is outstanding (8.3).
   Label work has no clock: it ends by its own evidence (3.5, 8.3) or coverage (L1, 3.4), as main
@@ -844,7 +862,8 @@ For a runner-held send these chains are never stored: they are a view over the h
   `settleMs` is 7 s, main's OpenCode status reconciliation interval (env.ts 147-150,
   session-status-poller.ts 25-26 at 1ba91324); `probeMs` is the minimum retry deadline of a probe
   transmission from its issue; `nativeCommandMs` bounds native command confirmation, paused while
-  the provider reports the command queued (8.5).
+  the provider reports the command queued (8.5). `silence` is `{modelMs, dormantMs, lateMs}`:
+  2 min, main's silence notice; 30 min, the dormant check cadence; 60 s of late-fire tolerance.
 
 <!-- src: HLK step 1; RULINGS R1; FB §3, §4; OW Decision 4; AUDIT A4, A8; AUDIT-2 A19, T9, T12; SPEC Implementation Decisions (Deadlines as data); MODEL; model-gaps 2026-10-28; REDESIGN-4 r1 (joined wake wait has no phase clock); REDESIGN-4 r2 (that exception deleted: a joined wake's activity extends the Running clock; ub P1-2, poteto P2-D); REDESIGN-5 (wake execution deadline owner; its activity extends the active Run's phase clock, a Starting one included, ub r3 P1-2); REDESIGN-5 r2 (8.3 owns the wake deadline alone; a Tombstone cleanup only for a member a late acceptance restored; ub r2 F-A, F-B, poteto r2 F1, F2); REDESIGN-6 (L6, D54: one owner of a label's work, deadline, stop sequence and end; the send cleanup with no time, the late acceptance's Tombstone cleanup and the wake deadline deleted; ub r3 N1, P3-3, poteto r3 P2-3, P3-2, P3-3); REDESIGN-6 r1 (the work episode: Stop's naming, the interrupt budget from the latest commit in the episode, the column once per episode, exhaustion ends it, a fired label shows its next step; the interaction pause; livenessMs 30 min; a gated destructive step bounded by the user's answer; ub r1 P1-A, P1-B, P1-C, P2-1, P3-3, poteto r1 P1-A, P1-B, P3-3, P3-6, P3-7, P3-8); REDESIGN-6 r2 (the budget from the first commit, as main's join; no Starting, Running or pre-Stop label deadline, as main; the pause and livenessMs gone; a busy or silent probe re-probed under the cap; none while a step waits on a confirm; exhaustion launches the blocked Queued Run; ub r2 P1-1, P1-2, P2-1, P2-5, poteto r2 P1-1, P2-3, P3-4); REDESIGN-7 (the stop: one per session, opened by the first Stop, Run now or `end` commit or a Run-less `end_session`, deadline fixed at that commit as main's join, adds named at each commit, one deadline step, the end at its items' end; the work episode, its re-anchor, the fence-expiry column, `closeMs` and exhaustion deleted; label work has no clock; `settleMs` is main's 7 s; a capped probe ends with no finding; ub r3 P1-A, P2-B, P2-C, P3, poteto r3 P2-1, P2-2, P3-2); REDESIGN-7 r1 (the stop ends at its items' end or once its deadline step issues, a gated step not issued, and a later commit or `end_session` opens a new stop, as main's `stopping` entry at 1ba91324 provider-turn-service.ts 294-321, 363-373; work gained after a commit stays outside the stop; the OpenCode step ends its Runs' and labels' work issued before the deadline, the commit's abort and `cancel_request` included; an empty commit opens no stop; the pre-confirm bound a pointer to the step; ub r1 P1-1, P3-2, poteto r1 P2-4, P2-5, P3); REDESIGN-7 r2 (the stop's items are work, not Runs, so it ends at its items' end, the step at the latest, and the step clause is deleted; a Stop before a kill's `process_lost` finds nothing to add, as main's join at 1ba91324 provider-turn-service.ts 363-374, orchestration-engine.ts 1158-1161; the step's reach by order, before the step, and the OpenCode step ends the stop's owner work as main's `stop_unconfirmed`, session-run-settlement.ts 68-72; ub r2 P3-3, P3-4, P3-5, P3-6, poteto r2 P2-2, P2-3, P3-1); REDESIGN-10 (D58: the stop is U2's `stopping` entry, run whole, with R2's `deadlineAt` and main's retirement as its deadline step; the ledger owns only its items, recorded in `acceptStopEffect`'s body; the window paragraph deleted as main's by construction; ub R9 r1 P1-2, poteto r1 P2-5, ub r2 P2-E); REDESIGN-11 (D59: the items, their adds, U2's wait and the failed-step end deleted; the ledger deadline per `deadlineAt` over the work with no open main run, ended by its own `alarm_fired`, restart-safe on the session row; the deadline step names U2's step and the alarm; a probe timeout is `retryable`; ub R10 r3 F-B, F-C, F-A, P3 653, P3 635, poteto r3 F1, F3); REDESIGN-11 r1 (one ledger stop deadline per session row, opened by a Stop or Run now commit; forced only at its alarm; the stop budget is the commit's; ub r1 F2, F3, F5, P3-2, poteto r1 F-A, F-B, F-D) -->
 
@@ -6775,6 +6794,27 @@ observation comes from one stored event.
 | D. Cache the loaded ledger | rejected: DECIDED removed the caches on purpose; the set still grows without bound |
 
 <!-- src: ONCE (all sections); bead conduit-test-hj31s (live store counts and CPU profile) -->
+
+### A.24 Silence from the ledger (2026-12-16): hybrid pull
+
+Accepted by the user on 2026-12-09 (spec `conduit-test-5dwwx.32`, bead `conduit-test-5dwwx.1`).
+
+Why: main's 2-minute silence notice was an in-memory timer reset by every pipeline message. It
+was lost on restart, kept no record of a pending interaction and could not be replayed.
+
+- D64 (3.7): a Launched Run's silence deadline `{floor, checkedAt, at}` is ledger data, fired by
+  the ledger alarm with the arm's `{lastActivityAt}` reading, and emits `silences` on the
+  decision. It amends 3.7's "Starting, Running and label work have no deadline" and "Nothing else
+  cancels, extends or re-arms a deadline": the silence deadline re-arms by its own rules, and only
+  notices.
+
+| Option | Verdict |
+|---|---|
+| **Pull: the alarm reads the log's last activity** | **chosen**: the log stays the one owner of when activity happened |
+| Push: the arm records activity on the ledger, throttled | rejected: a second interpreter of the log, and the throttle made notices late |
+| Keep main's timer | rejected: lost on restart, and the in-memory copy the single-owner rule forbids |
+
+<!-- src: bead conduit-test-5dwwx.32 (hybrid pull design) -->
 
 ## Appendix B. Old-id mapping
 

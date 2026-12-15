@@ -21,6 +21,8 @@ import type {
 	RunEnded,
 	SendToken,
 	Server,
+	Silence,
+	SilenceReading,
 	Task,
 	TaskKey,
 	TasksView,
@@ -129,6 +131,8 @@ interface Step {
 	readonly effects: IssuedEffect[];
 	/** The provider task ids a Known snapshot dropped from its label's last Known list. */
 	readonly delisted: string[];
+	/** D64: the silences this decision noticed. */
+	readonly silences: Silence[];
 }
 
 type Outcome =
@@ -661,7 +665,7 @@ function summarize(book: Book, run: Run): RunSummary {
 interface Due {
 	readonly at: number;
 	readonly opened: number;
-	readonly fire: (fact: Fact, step: Step) => void;
+	readonly fire: (fact: Fact, step: Step, reading?: SilenceReading) => void;
 }
 
 /** L6: a stop item is open while its transmission may still act. */
@@ -684,6 +688,60 @@ function coveringCause(book: Book, command: NativeCommandRec) {
 const stopOpen = (book: Book) =>
 	book.stop?.items.some((item) => stopItemOpen(book, item)) ?? false;
 
+/** D64: only a Starting or Running Run that waits on no user is silent. */
+function silenceDue(book: Book, run: Run, waiting: boolean): Due[] {
+	const silence = run.exec.silence;
+	if (
+		run.phase !== "Launched" ||
+		run.exec.settle !== undefined ||
+		silence === undefined ||
+		waiting
+	)
+		return [];
+	return [
+		{
+			at: silence.at,
+			opened: silence.opened,
+			fire: (fact, step, reading) =>
+				fireSilence(book, run, silence, fact, step, reading),
+		},
+	];
+}
+
+/** D64: a silence alarm notices a due that fell since its last check, then re-arms. */
+function fireSilence(
+	book: Book,
+	run: Run,
+	silence: NonNullable<Exec["silence"]>,
+	fact: Fact,
+	step: Step,
+	reading: SilenceReading | undefined,
+): void {
+	const policy = fact.policy.silence;
+	const now = fact.now;
+	if (policy === undefined) {
+		run.exec.silence = undefined;
+		return;
+	}
+	// A fire past its tolerance follows a sleep: it posts nothing and counts afresh.
+	if (now > silence.at + policy.lateMs) {
+		run.exec.silence = silenceFrom(book, fact).silence;
+		return;
+	}
+	const due =
+		Math.max(reading?.lastActivityAt ?? silence.floor, silence.floor) +
+		policy.modelMs;
+	if (due > silence.checkedAt && due <= now)
+		step.silences.push({ runId: run.runId, subject: "model" });
+	run.exec.silence = {
+		floor: silence.floor,
+		checkedAt: now,
+		at:
+			due > now ? Math.min(due, now + policy.modelMs) : now + policy.dormantMs,
+		opened: book.entry,
+	};
+}
+
 /** 3.7: every open deadline with its firing, in deadline then opening order. */
 function deadlines(book: Book): Due[] {
 	const due: Due[] = [];
@@ -705,6 +763,7 @@ function deadlines(book: Book): Due[] {
 				book.stop = undefined;
 			},
 		});
+	const waiting = awaitingUser(book);
 	for (const run of book.runs) {
 		const settle = run.exec.settle;
 		if (run.phase !== "Ended" && settle !== undefined)
@@ -716,6 +775,7 @@ function deadlines(book: Book): Due[] {
 					probe(book, fact, step, run.runId, { tag: "native_session" });
 				},
 			});
+		due.push(...silenceDue(book, run, waiting));
 	}
 	for (const send of book.sends) {
 		const pending = send.probe;
@@ -1122,10 +1182,74 @@ function queryEnded(book: Book, fact: Fact, step: Step, label: Label): boolean {
 	return true;
 }
 
-function launch(run: Run): void {
+function launch(book: Book, fact: Fact, run: Run): void {
 	run.phase = "Launched";
 	run.retryAt = undefined;
-	run.exec = newExec(run.exec.n + 1);
+	run.exec = { ...newExec(run.exec.n + 1), ...silenceFrom(book, fact) };
+}
+
+/** D64: a silence deadline counting from `checkedAt`, when the policy has one. */
+function silenceFrom(
+	book: Book,
+	fact: Fact,
+	checkedAt?: number,
+): Pick<Exec, "silence"> {
+	const policy = fact.policy.silence;
+	if (policy === undefined) return {};
+	return {
+		silence: {
+			floor: fact.now,
+			checkedAt: checkedAt ?? fact.now,
+			at: fact.now + policy.modelMs,
+			opened: book.entry,
+		},
+	};
+}
+
+/** D64: an answer restarts a Run's silence from now; the deadline was closed while it waited. */
+function restartSilence(book: Book, fact: Fact, waited: boolean): void {
+	if (!waited || awaitingUser(book)) return;
+	for (const run of book.runs)
+		if (run.phase === "Launched" && run.exec.silence !== undefined)
+			run.exec.silence = silenceFrom(
+				book,
+				fact,
+				run.exec.silence.checkedAt,
+			).silence;
+}
+
+/** 3.10: an interaction waits on the user until an answer is delivered and not refused. */
+const awaitingUser = (book: Book) =>
+	book.interactions.some(
+		(item) =>
+			!item.resolved &&
+			(lastAnswer(book, item).delivery === undefined ||
+				refusal(book, item) !== undefined),
+	);
+
+const lastAnswer = (book: Book, item: Interaction) => {
+	const send = item.deliveries.map((index) => book.sends[index]).at(-1);
+	return { send, delivery: send?.txs.at(-1) };
+};
+
+/**
+ * 3.10 (10B): a refused answer stays Pending, naming the transmission its retryable outcome
+ * refused and that outcome's code, while its delivery retries.
+ */
+function refusal(book: Book, item: Interaction) {
+	const { send } = lastAnswer(book, item);
+	const named = send?.txs.filter((tx) => tx.token !== undefined).at(-1);
+	return !item.resolved &&
+		send?.commandId !== undefined &&
+		named?.n !== undefined &&
+		named.consumption.tag !== "Accepted" &&
+		named.retryable &&
+		named.refusal !== undefined
+		? {
+				attempt: { commandId: send.commandId, transmission: named.n },
+				code: named.refusal,
+			}
+		: undefined;
 }
 
 /** D53: a start or steer fails its input once, at a permanent outcome other than a rejected resume or Stop's own. */
@@ -1745,6 +1869,7 @@ function merge<K extends Evidence["kind"]>(
 /** 3.4: run.dispatched binds a fresh token to the issue its commandId names in its Run. */
 function dispatched(
 	book: Book,
+	fact: Fact,
 	token: SendToken,
 	evidence: Extract<Evidence, { kind: "run_dispatched" }>,
 ): Outcome {
@@ -1768,7 +1893,7 @@ function dispatched(
 		// fresh-run run.requested (3.4, 4.8) may have launched it already, its issue pending there.
 		if (run.phase === "Queued" || send.exec !== run.exec.n) {
 			const { effect } = send;
-			if (run.phase === "Queued") launch(run);
+			if (run.phase === "Queued") launch(book, fact, run);
 			send =
 				deliverySends(book, run).find(
 					(item) =>
@@ -1927,7 +2052,7 @@ function unsolicited(
 						inputs: [],
 						phase: "Launched",
 						asked: false,
-						exec: { ...newExec(1), evidence: true },
+						exec: { ...newExec(1), evidence: true, ...silenceFrom(book, fact) },
 					});
 				} else {
 					wakeRun.wakeLabels.push(label);
@@ -2118,7 +2243,7 @@ function observe(
 						open: true,
 						...(joined ? { steer: true } : {}),
 					});
-					if (run.phase === "Queued") launch(run);
+					if (run.phase === "Queued") launch(book, fact, run);
 					const send =
 						deliverySends(book, run).find(
 							(item) => item.effect.inputId === observation.inputId,
@@ -2275,7 +2400,7 @@ function observe(
 				observation.kind === "run_dispatched" &&
 				!book.tokens.has(observation.token)
 			)
-				return dispatched(book, observation.token, observation);
+				return dispatched(book, fact, observation.token, observation);
 			// 3.4: a control's outcome names its transmission, which binds the token the host composed.
 			if (
 				observation.kind === "effect_outcome" &&
@@ -2460,7 +2585,7 @@ function settle(
 			const due = deadlines(book).filter(
 				(item) => item.at <= fact.now && item.opened < book.entry,
 			);
-			for (const item of due) item.fire(fact, step);
+			for (const item of due) item.fire(fact, step, settlement.reading);
 			return due.length > 0 ? changed : noop("nothing due");
 		}
 		case "hold_exhausted": {
@@ -2490,7 +2615,7 @@ function settle(
 			// relaunch under the same commandId, a new execution's transmission, not the dropped one's.
 			if (run.phase === "Queued") {
 				const { effect } = send;
-				launch(run);
+				launch(book, fact, run);
 				send = issue(
 					book,
 					effect.kind === "start"
@@ -2928,6 +3053,7 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 		case "fact": {
 			book.entry++;
 			const command = entry.command;
+			const waited = awaitingUser(book);
 			if (command.verb === "admit") {
 				const prior = book.inputs.get(command.inputId);
 				if (
@@ -2946,7 +3072,10 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 					: command.verb === "control"
 						? control(book, entry, step, command.control)
 						: settle(book, entry, step, command.settlement);
-			if (outcome.tag === "Changed") oweNativeSessionProbe(book, entry, step);
+			if (outcome.tag === "Changed") {
+				oweNativeSessionProbe(book, entry, step);
+				restartSilence(book, entry, waited);
+			}
 			return outcome;
 		}
 	}
@@ -3058,7 +3187,12 @@ export function decide(
 	ctx: DecideContext,
 ): Decision<LedgerEvent> {
 	const book = bookOf(state);
-	const step: Step = { newId: ctx.newId, effects: [], delisted: [] };
+	const step: Step = {
+		newId: ctx.newId,
+		effects: [],
+		delisted: [],
+		silences: [],
+	};
 	const fact: Entry = {
 		kind: "fact",
 		command,
@@ -3077,6 +3211,7 @@ export function decide(
 			ended: [],
 			delisted: [],
 			lost: [],
+			silences: [],
 			...alarm(read(book).alarmAt),
 			...(recorded.diagnostic === undefined
 				? {}
@@ -3121,6 +3256,7 @@ export function decide(
 				label,
 				runs: labelRuns(current, label).map(({ runId }) => runId),
 			})),
+		silences: step.silences,
 		...alarm(read(current).alarmAt),
 	};
 }
@@ -3153,7 +3289,12 @@ export function evolve(
 /** A legacy entry's step: a fact replays the ids it stored. */
 const legacyStep = (entry: Entry): Step => {
 	const ids = entry.kind === "fact" ? [...(entry.ids ?? [])] : [];
-	return { newId: () => ids.shift() ?? "", effects: [], delisted: [] };
+	return {
+		newId: () => ids.shift() ?? "",
+		effects: [],
+		delisted: [],
+		silences: [],
+	};
 };
 
 /**
@@ -3351,24 +3492,9 @@ export function viewLedger(state: SessionLedgerState): LedgerView {
 			}
 		}),
 		interactions: book.interactions.flatMap((item): InteractionView[] => {
-			const send = item.deliveries.map((index) => book.sends[index]).at(-1);
-			const delivery = send?.txs.at(-1);
+			const { delivery } = lastAnswer(book, item);
 			if (item.resolved && delivery === undefined) return [];
-			// 3.10 (10B): a refused answer stays Pending, naming the transmission its retryable outcome
-			// refused and that outcome's code, while its delivery retries.
-			const named = send?.txs.filter((tx) => tx.token !== undefined).at(-1);
-			const refused =
-				!item.resolved &&
-				send?.commandId !== undefined &&
-				named?.n !== undefined &&
-				named.consumption.tag !== "Accepted" &&
-				named.retryable &&
-				named.refusal !== undefined
-					? {
-							attempt: { commandId: send.commandId, transmission: named.n },
-							code: named.refusal,
-						}
-					: undefined;
+			const refused = refusal(book, item);
 			if (delivery === undefined || refused !== undefined)
 				return [
 					{

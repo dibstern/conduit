@@ -18,7 +18,6 @@ import {
 	type PendingQuestion,
 } from "../domain/project-services/Services/pending-interaction-service.js";
 import { publishGlobalProjectSetting } from "../domain/project-services/Services/project-settings.js";
-import { ProviderRuntimeIngestionTag } from "../domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { ProviderTurnServiceTag } from "../domain/project-services/Services/provider-turn-service.js";
 import {
 	ConfigTag,
@@ -31,7 +30,6 @@ import {
 	startProcessingTimeout,
 } from "../domain/project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../domain/project-services/Services/session-workspace.js";
-import { makeSilenceNotice } from "../domain/project-services/Services/turn-failure.js";
 import { fixupConfigFile } from "../instance/opencode-config-fixup.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
@@ -275,15 +273,12 @@ const restartProcessingTimeout = (sessionId: string, runId?: string | null) =>
 		// A late answer must not replace a newer run's inactivity timer.
 		if (!(yield* active).length) return;
 		const overrides = yield* Effect.serviceOption(OverridesStateTag);
-		const ingestion = yield* Effect.serviceOption(ProviderRuntimeIngestionTag);
-		if (Option.isNone(overrides) || Option.isNone(ingestion)) return;
-		const notice = yield* makeSilenceNotice.pipe(
-			Effect.provideService(SqlClient.SqlClient, sql.value),
-			Effect.provideService(ProviderRuntimeIngestionTag, ingestion.value),
-		);
-
-		yield* startProcessingTimeout(sessionId, PROCESSING_TIMEOUT_DURATION, () =>
-			notice(sessionId, runId),
+		if (Option.isNone(overrides)) return;
+		// It raises nothing: the Run Ledger owns silence (D64); 5dwwx.3 deletes this timer.
+		yield* startProcessingTimeout(
+			sessionId,
+			PROCESSING_TIMEOUT_DURATION,
+			() => Effect.void,
 		).pipe(Effect.provideService(OverridesStateTag, overrides.value));
 	});
 

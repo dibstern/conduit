@@ -91,7 +91,7 @@ import {
 	recreateSessionWorktrees,
 	SessionWorkspaceTag,
 } from "./session-workspace.js";
-import { makeFailTurn, makeSilenceNotice } from "./turn-failure.js";
+import { makeFailTurn } from "./turn-failure.js";
 
 export const CLAUDE_PROVIDER_ID = "claude";
 export const OPENCODE_PROVIDER_ID = "opencode";
@@ -867,7 +867,7 @@ const dispatchEngineTurn = (
 										WHERE reservation.session_id = ${resolvedInput.sessionId} AND reservation.id = ${reservedRunId}
 										AND run.status IN ('pending', 'running')`;
 							if (active) {
-								yield* startProcessing(resolvedInput, reservedRunId);
+								yield* startProcessing(resolvedInput);
 							}
 						}
 						yield* Deferred.succeed(accepted, undefined);
@@ -1051,16 +1051,13 @@ const sendViaEngine = (
 		);
 	});
 
-/** Arm a notice for silence; only native evidence or Stop can end the run. */
-const startProcessing = (input: ProviderTurnServiceSendInput, runId: string) =>
-	Effect.gen(function* () {
-		const notice = yield* makeSilenceNotice;
-		yield* startProcessingTimeout(
-			input.sessionId,
-			PROCESSING_TIMEOUT_DURATION,
-			() => notice(input.sessionId, runId, Boolean(input.continuation)),
-		);
-	});
+/** The old silence timer raises nothing: the Run Ledger owns silence (D64); 5dwwx.3 deletes it. */
+const startProcessing = (input: ProviderTurnServiceSendInput) =>
+	startProcessingTimeout(
+		input.sessionId,
+		PROCESSING_TIMEOUT_DURATION,
+		() => Effect.void,
+	);
 
 export const sendTurn = (input: ProviderTurnServiceSendInput) =>
 	Effect.gen(function* () {

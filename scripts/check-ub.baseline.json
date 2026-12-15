@@ -1698,7 +1698,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.taskView": 13,
 			"lib.provider.run-ledger.run-ledger-decider.transmit": 10,
 			"lib.provider.run-ledger.run-ledger-decider.unsolicited": 83,
-			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 44,
+			"lib.provider.run-ledger.run-ledger-decider.viewLedger": 34,
 			"lib.provider.run-ledger.run-ledger-decider.wakeEnd": 12
 		},
 		"src/lib/provider/run-ledger/run-ledger-policy-adapters.ts": {

@@ -15,6 +15,7 @@ import {
 import type {
 	EventPayloadMap,
 	InputRequest,
+	LiveEventType,
 } from "../../contracts/stored-event.js";
 import { inputIdFromOpenCodeMessageId } from "../../provider/opencode/opencode-input-message-id.js";
 import {
@@ -72,7 +73,29 @@ export const RUN_LEDGER_POLICY: DecideContext["policy"] = {
 					process.env["CONDUIT_TEST_RUN_LEDGER_NATIVE_COMMAND_MS"] ?? 60_000,
 				)
 			: 60_000,
+	silence: { modelMs: 120_000, dormantMs: 1_800_000, lateMs: 60_000 },
 };
+
+/**
+ * D64: the stored events that show a run is working. The latest createdAt before an alarm is its
+ * silence reading; a child session's are not read (5dwwx.5).
+ */
+const ACTIVITY_TYPES = [
+	"message.created",
+	"message.snapshot",
+	"text.delta",
+	"text.surfaced",
+	"thinking.start",
+	"thinking.delta",
+	"thinking.end",
+	"tool.started",
+	"tool.running",
+	"tool.completed",
+	"file.attached",
+	"message.completed",
+	"session.compaction",
+	"provider.alive",
+] as const satisfies readonly LiveEventType[];
 
 /** The three effect types decide issues (3.12); every other outbox type is main's. */
 export const LEDGER_EFFECT_TYPES = [
@@ -201,6 +224,45 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
 		},
 		{ provider: row.provider_id, createdAt: row.updated_at },
 	);
+
+/**
+ * D64: an alarm's silence reading, from the event log that owns when activity happened. The
+ * latest time, not the last row: OpenCode's backfill appends older snapshots late.
+ */
+const silenceReading = (event: StoredEvent) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [activity] = yield* sql<{ at: number | null }>`
+			SELECT MAX(created_at) AS at FROM events
+			WHERE session_id = ${event.sessionId} AND sequence < ${event.sequence}
+				AND type IN ${sql.in(ACTIVITY_TYPES)}`;
+		return activity?.at != null
+			? { reading: { lastActivityAt: activity.at } }
+			: {};
+	});
+
+/**
+ * D64: a silence's timeline notice. A Run whose input was admitted as a continuation gets the
+ * continuation's words; the event log answers that on replay too.
+ */
+const silenceNote = (event: StoredEvent, runId: string, index: number) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [continuation] = yield* sql<{ hit: number }>`
+			SELECT 1 AS hit FROM events r JOIN events a ON a.session_id = r.session_id
+				AND a.type = 'input.admitted'
+				AND json_extract(a.data, '$.inputId') = json_extract(r.data, '$.inputId')
+				AND json_extract(a.data, '$.continuation') = 1
+			WHERE r.session_id = ${event.sessionId} AND r.type = 'run.requested'
+				AND json_extract(r.data, '$.runId') = ${runId}
+			LIMIT 1`;
+		return {
+			id: `silence-${event.sequence}-${index}`,
+			text: continuation
+				? "The continuation got no response. Stop it to try again."
+				: "No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.",
+		};
+	});
 
 /** The event's command for the decider, or undefined for an event it does not fold. */
 export const commandFor = (
@@ -499,7 +561,13 @@ export const commandFor = (
 					},
 				};
 			case "evidence.alarm_fired":
-				return { verb: "settle", settlement: { kind: "alarm_fired" } };
+				return {
+					verb: "settle",
+					settlement: {
+						kind: "alarm_fired",
+						...(yield* silenceReading(event)),
+					},
+				};
 			case "evidence.hold_exhausted":
 				return {
 					verb: "settle",
@@ -964,6 +1032,12 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						})}; it is still running`,
 					});
 				}
+				// D64: a silence is a timeline notice at the alarm that noticed it, in the old timer's words.
+				notes.push(
+					...(yield* Effect.forEach(decision.silences, ({ runId }, index) =>
+						silenceNote(event, runId, index),
+					)),
+				);
 				for (const { id: messageId, text } of notes) {
 					yield* sql`INSERT INTO messages
 						(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)

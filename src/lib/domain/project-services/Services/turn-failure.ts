@@ -12,52 +12,6 @@ export type TurnFailureOwner =
 	| { readonly runId: string }
 	| { readonly inputId: string; readonly runId?: undefined };
 
-/** Silence is visible, but does not prove that native work has ended. */
-export const makeSilenceNotice = Effect.gen(function* () {
-	const ingestion = yield* ProviderRuntimeIngestionTag;
-	const sql = yield* SqlClient.SqlClient;
-	const log = yield* LoggerTag;
-	return (sessionId: string, runId: string, continuation?: boolean) =>
-		Effect.gen(function* () {
-			const [run] = yield* sql<{ id: string; continuation: number }>`
-				SELECT run.id, EXISTS (SELECT 1 FROM provider_command_outbox command
-					WHERE command.run_id = run.id AND json_extract(command.payload_json,
-						'$.continuation.cutOffMessageId') IS NOT NULL) AS continuation
-				FROM provider_runs reservation JOIN provider_runs run
-					ON run.id = COALESCE(reservation.joined_into, reservation.id)
-				WHERE reservation.id = ${runId} AND run.session_id = ${sessionId}
-					AND run.status = 'running' AND run.started_at IS NOT NULL`;
-			if (!run) return;
-			yield* ingestion.ingestBatch([
-				{
-					eventId: createEventId(),
-					providerId: "conduit",
-					sessionId,
-					runId: run.id,
-					providerRefs: {},
-					rawSource: { kind: "conduit.turn-notice" },
-					createdAt: Date.now(),
-					type: "turn.notice",
-					data: {
-						text:
-							(continuation ?? run.continuation === 1)
-								? "The continuation got no response. Stop it to try again."
-								: "No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.",
-					},
-				},
-			]);
-		}).pipe(
-			Effect.asVoid,
-			Effect.catch((cause) =>
-				Effect.sync(() =>
-					log.warn(
-						`session=${sessionId} Could not record silence notice: ${formatErrorDetail(cause)}`,
-					),
-				),
-			),
-		);
-});
-
 /**
  * End a turn that Conduit itself failed: a send that never reached the
  * provider. The failure is a

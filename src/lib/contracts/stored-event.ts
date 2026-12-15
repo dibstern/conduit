@@ -843,6 +843,11 @@ export const CanonicalEvents = {
 	/** Accounting for a background message after its run's terminal. */
 	"message.completed": live(CompletionPayloadSchema),
 	"turn.notice": live(Schema.Struct({ text: Schema.String })),
+	/**
+	 * The provider is working but showed nothing for 30 s (Claude's SDK heartbeat). Only the silence
+	 * deadline reads it (D64); no projector does.
+	 */
+	"provider.alive": live(Schema.Struct({})),
 	"turn.error": live(
 		Schema.Struct({
 			messageId: Schema.String,

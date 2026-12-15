@@ -284,6 +284,7 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		produced: false,
 		reason: "Run Ledger evidence: the write that first retires a runner",
 	},
+	"provider.alive": { produced: true },
 	"evidence.alarm_fired": {
 		produced: false,
 		reason: "Run Ledger evidence: the main-side ledger alarm scheduler",

@@ -185,6 +185,18 @@ const Exec = Schema.Struct({
 	endedBy: optional(Schema.Literals(["process_lost", "session_ended"])),
 	/** 3.7: Settling, fixed at the result; `opened` is the entry that opened it. */
 	settle: optional(At),
+	/**
+	 * D64: the silence deadline of a Launched Run: `floor`, where silence counts from; `checkedAt`,
+	 * the last check, so each due posts once; `at` and `opened`, as any deadline.
+	 */
+	silence: optional(
+		Schema.Struct({
+			floor: Schema.Number,
+			checkedAt: Schema.Number,
+			at: Schema.Number,
+			opened: Schema.Number,
+		}),
+	),
 	fold: list(FoldItem),
 });
 export type Exec = typeof Exec.Type;

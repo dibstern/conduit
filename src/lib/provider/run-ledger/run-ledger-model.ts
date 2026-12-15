@@ -348,8 +348,14 @@ export type Control =
 			readonly text: string;
 	  };
 
+/** D64 (3.7): the arm's reading at an alarm, from the event log, the one owner of activity. */
+export interface SilenceReading {
+	/** The newest stored activity of the session before the alarm, if any. */
+	readonly lastActivityAt?: number;
+}
+
 export type Settlement =
-	| { readonly kind: "alarm_fired" }
+	| { readonly kind: "alarm_fired"; readonly reading?: SilenceReading }
 	| { readonly kind: "hold_exhausted"; readonly commandId: string }
 	/** A runner-held try that ended before any hold: no token (3.4, 4.4). */
 	| {
@@ -457,7 +463,19 @@ export interface DecideContext {
 		readonly settleMs: number;
 		readonly probeMs: number;
 		readonly nativeCommandMs: number;
+		/** D64 (3.7): the silence deadline's budgets; a log decided without it has none. */
+		readonly silence?: {
+			readonly modelMs: number;
+			readonly dormantMs: number;
+			readonly lateMs: number;
+		};
 	};
+}
+
+/** D64 (3.7): a Run's silence the decision noticed; the arm words and writes it. */
+export interface Silence {
+	readonly runId: string;
+	readonly subject: "model";
 }
 
 export type IssuedEffect =
@@ -520,6 +538,8 @@ export type Decision<Event> =
 			readonly delisted: readonly string[];
 			/** L5: each runner scope this decision ended, for every provider, with its label's Runs. */
 			readonly lost: readonly ScopeEnded[];
+			/** D64: each silence this decision's alarm noticed, at most once per due. */
+			readonly silences: readonly Silence[];
 			readonly alarmAt?: number;
 			readonly diagnostic?: string;
 	  }

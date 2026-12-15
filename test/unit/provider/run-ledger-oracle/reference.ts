@@ -23,6 +23,8 @@ import type {
 	RunEnded,
 	RunOutcome,
 	SendToken,
+	Silence,
+	SilenceReading,
 	Task,
 	TaskKey,
 	TasksView,
@@ -147,6 +149,10 @@ interface Exec {
 	endEvidence: boolean;
 	endedBy?: "process_lost" | "session_ended" | "forced" | undefined;
 	settle?: { at: number; readonly opened: number } | undefined;
+	/** D64: counts from floor; each due in (checkedAt, now] is noticed once. */
+	silence?:
+		| { floor: number; checkedAt: number; at: number; opened: number }
+		| undefined;
 	settleExpired: boolean;
 	readonly fold: FoldItem[];
 }
@@ -296,6 +302,7 @@ interface Step {
 	readonly effects: IssuedEffect[];
 	readonly ended: RunEnded[];
 	readonly delisted: string[];
+	readonly silences: Silence[];
 }
 
 type Outcome =
@@ -855,11 +862,28 @@ const newExec = (n: number): Exec => ({
 	fold: [],
 });
 
-function launch(run: Run): void {
+function launch(world: World, step: Step, run: Run): void {
 	run.phase = "Launched";
 	run.retryAt = undefined;
 	run.exec = newExec(run.exec.n + 1);
+	armSilence(world, step, run);
 }
+
+/** D64 (3.7): a Launched Run's silence counts from now, its checks kept. */
+function armSilence(world: World, step: Step, run: Run): void {
+	const policy = step.policy.silence;
+	if (policy === undefined) return;
+	run.exec.silence = {
+		floor: step.now,
+		checkedAt: run.exec.silence?.checkedAt ?? step.now,
+		at: step.now + policy.modelMs,
+		opened: world.step,
+	};
+}
+
+/** 3.10: a Pending interaction (the view's) waits on the user. */
+const waitsOnUser = (world: World) =>
+	interactionViews(world).some((item) => item.tag === "Pending");
 
 function currentLabel(world: World): Label | null {
 	return world.current === null
@@ -1412,6 +1436,7 @@ function unsolicited(
 						exec: { ...newExec(1), evidence: true },
 						wakeLabels: [label],
 					};
+					armSilence(world, step, run);
 					world.runs.push(run);
 					runId = run.runId;
 				}
@@ -1650,7 +1675,7 @@ function answer(
 ): Outcome {
 	const evidence: Evidence = observation;
 	if (observation.kind === "run_dispatched")
-		return dispatched(world, observation);
+		return dispatched(world, step, observation);
 	// D46 (oracle round 10; build round 2e, CONTRACT.md 519-520): producibility is the kind's, so it
 	// comes before the unknown-token rule. Either command receipt off Claude is Rejected.
 	if (
@@ -2128,6 +2153,7 @@ function absent(tx: Tx): void {
 /** run.dispatched binds a held issue's transmission by commandId (3.4, 4.11). */
 function dispatched(
 	world: World,
+	step: Step,
 	observation: Extract<Evidence, { kind: "run_dispatched" }> & {
 		readonly token: SendToken;
 	},
@@ -2159,7 +2185,7 @@ function dispatched(
 		// run.requested (3.4, 4.8) may have launched it already, its issue pending there.
 		if (run.phase === "Queued" || send.exec !== run.exec.n) {
 			const { effect } = send;
-			if (run.phase === "Queued") launch(run);
+			if (run.phase === "Queued") launch(world, step, run);
 			send =
 				deliverySends(world, run).find(
 					(item) =>
@@ -2276,7 +2302,7 @@ function mainEvent(
 				open: true,
 				...(joined ? { steer: true } : {}),
 			});
-			if (run.phase === "Queued") launch(run);
+			if (run.phase === "Queued") launch(world, step, run);
 			const prior = deliverySends(world, run).find(
 				(send) =>
 					"inputId" in send.effect && send.effect.inputId === input.inputId,
@@ -2539,7 +2565,7 @@ const stopOpen = (world: World) =>
 interface Due {
 	readonly at: number;
 	readonly opened: number;
-	readonly fire: () => void;
+	readonly fire: (reading?: SilenceReading) => void;
 }
 
 /** 3.7: every open deadline, each with its firing. */
@@ -2565,6 +2591,7 @@ function deadlines(world: World, step: Step): Due[] {
 				// Every item is now ended, so the stop is closed; commit stays its one writer (A.18 T4).
 			},
 		});
+	const waiting = waitsOnUser(world);
 	for (const run of world.runs) {
 		const settle = run.exec.settle;
 		if (run.phase !== "Ended" && settle !== undefined)
@@ -2575,6 +2602,40 @@ function deadlines(world: World, step: Step): Due[] {
 					run.exec.settle = undefined;
 					run.exec.settleExpired = true;
 					probe(world, step, run.runId, { tag: "native_session" });
+				},
+			});
+		const silence = run.exec.silence;
+		const policy = step.policy.silence;
+		// D64: a Starting or Running Run with no Pending interaction.
+		if (
+			run.phase === "Launched" &&
+			settle === undefined &&
+			silence !== undefined &&
+			policy !== undefined &&
+			!waiting
+		)
+			due.push({
+				at: silence.at,
+				opened: silence.opened,
+				fire: (reading) => {
+					if (step.now > silence.at + policy.lateMs) {
+						run.exec.silence = undefined;
+						armSilence(world, step, run);
+						return;
+					}
+					const since = Math.max(
+						silence.floor,
+						reading?.lastActivityAt ?? silence.floor,
+					);
+					const due = since + policy.modelMs;
+					if (silence.checkedAt < due && due <= step.now)
+						step.silences.push({ runId: run.runId, subject: "model" });
+					silence.checkedAt = step.now;
+					silence.at =
+						due > step.now
+							? Math.min(due, step.now + policy.modelMs)
+							: step.now + policy.dormantMs;
+					silence.opened = world.step;
 				},
 			});
 	}
@@ -2815,7 +2876,7 @@ function settle(
 				(item) => item.at <= step.now && item.opened < world.step,
 			);
 			if (due.length === 0) return noop("nothing due");
-			for (const item of due) item.fire();
+			for (const item of due) item.fire(settlement.reading);
 			return changed;
 		}
 		case "hold_exhausted": {
@@ -2849,7 +2910,7 @@ function settle(
 			// D50, F58: an unlaunched Run's next unheld try is main's relaunch, a new execution's transmission.
 			if (run.phase === "Queued") {
 				const { effect } = send;
-				launch(run);
+				launch(world, step, run);
 				send = issue(
 					world,
 					effect.kind === "start"
@@ -3023,11 +3084,18 @@ function run(
 		effects: [],
 		ended: [],
 		delisted: [],
+		silences: [],
 	};
+	const waited = waitsOnUser(world);
 	const outcome = apply(world, entry.command, step);
 	if (outcome.tag === "Changed") {
 		oweNativeSessionProbe(world, step);
 		reconcile(world, step);
+		// D64: an answer restarts each Launched Run's silence from now.
+		if (waited && !waitsOnUser(world))
+			for (const run of world.runs)
+				if (run.phase === "Launched" && run.exec.silence !== undefined)
+					armSilence(world, step, run);
 	}
 	return { outcome, step };
 }
@@ -3076,6 +3144,7 @@ export function decide(
 		effects: step.effects,
 		ended: step.ended,
 		delisted: step.delisted,
+		silences: step.silences,
 		lost:
 			outcome.tag === "Changed"
 				? [...world.lostDecided]
@@ -3217,26 +3286,9 @@ function activeView(world: World, run: Run): ActiveRunView {
 	};
 }
 
-export function viewLedger(state: ReferenceState): LedgerView {
-	const world = worldOf(state);
-	const run = activeRun(world);
-	const live: IssuedEffect[] = world.sends.flatMap((send): IssuedEffect[] => {
-		const effect = send.effect;
-		if (effect.kind === "probe") return [];
-		const acting = send.txs.filter((tx) => mayStillAct(world, send, tx));
-		// 3.13: decide's own effects are Tokened per transmission; every effect main issues is Main.
-		if (effect.kind === "stop_task" || effect.kind === "cancel_request")
-			return acting.flatMap((tx): IssuedEffect[] =>
-				tx.token === undefined
-					? []
-					: [{ tag: "Tokened", token: tx.token, effect }],
-			);
-		return acting.length > 0 && send.commandId !== undefined
-			? [{ tag: "Main", commandId: send.commandId, effect }]
-			: [];
-	});
-	const tasks = taskView(world);
-	const interactions = world.interactions.flatMap((item): InteractionView[] => {
+/** 3.10: each interaction's view. */
+function interactionViews(world: World): InteractionView[] {
+	return world.interactions.flatMap((item): InteractionView[] => {
 		const send = item.deliveries.map((index) => world.sends[index]).at(-1);
 		const delivery = send?.txs.at(-1);
 		if (item.resolved && delivery === undefined) return [];
@@ -3280,6 +3332,28 @@ export function viewLedger(state: ReferenceState): LedgerView {
 			},
 		];
 	});
+}
+
+export function viewLedger(state: ReferenceState): LedgerView {
+	const world = worldOf(state);
+	const run = activeRun(world);
+	const live: IssuedEffect[] = world.sends.flatMap((send): IssuedEffect[] => {
+		const effect = send.effect;
+		if (effect.kind === "probe") return [];
+		const acting = send.txs.filter((tx) => mayStillAct(world, send, tx));
+		// 3.13: decide's own effects are Tokened per transmission; every effect main issues is Main.
+		if (effect.kind === "stop_task" || effect.kind === "cancel_request")
+			return acting.flatMap((tx): IssuedEffect[] =>
+				tx.token === undefined
+					? []
+					: [{ tag: "Tokened", token: tx.token, effect }],
+			);
+		return acting.length > 0 && send.commandId !== undefined
+			? [{ tag: "Main", commandId: send.commandId, effect }]
+			: [];
+	});
+	const tasks = taskView(world);
+	const interactions = interactionViews(world);
 	const nativeCommands = world.nativeCommands.map(
 		(command): NativeCommandView => {
 			// 8.5 (CONTRACT.md 2933-2934): Failed with the covering cause when covered.
