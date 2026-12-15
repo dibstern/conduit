@@ -22,6 +22,7 @@ export const makeCodexRunnerLaunch = (
 					daemonConfigDir: config.daemonConfigDir ?? DEFAULT_CONFIG_DIR,
 					environment: () => environment,
 					onAbandonedRun: (inputId) => callbacks.retireAfterCommand?.(inputId),
+					queryStarted: callbacks.queryStarted,
 					markServer: callbacks.markServer,
 					// Read once, at the runner's start: only threads it starts declare the tools.
 					conduitTools: declaredConduitTools(config),

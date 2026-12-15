@@ -16,7 +16,9 @@
 // 18. a snapshot sent while idle is dropped;
 // 19. terminate is sent the item id, not the process id;
 // 22. traces without list rows break once the runner lists;
-// 23. Stop is hidden for Codex, or the driver drops the stop as a no-op success.
+// 23. Stop is hidden for Codex, or the driver drops the stop as a no-op success;
+// 24. a new app-server inside the live runner keeps its label, so the old one's terminals are
+//     delisted rather than lost, or the new Run's rows end with the old label (819ve.15).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -214,13 +216,20 @@ const resumedTrace = (data: unknown[]) => {
 	return { trace, held };
 };
 
-/** The first failed-stop notice in the session's timeline, once one is there (8.4, 2866). */
-const failedStopNotice = (browser: ProcessBrowser, sessionId: string) =>
+/**
+ * The first notice in the session's timeline starting with `prefix`, once one is there: a failed
+ * stop (8.4, 2866) or a label's lost work (L5, 2907-2913).
+ */
+const firstNotice = (
+	browser: ProcessBrowser,
+	sessionId: string,
+	prefix: "Could not stop" | "Background work ended",
+) =>
 	// test-waits-allow polling: the notice is read back as history, which has no push to wait on.
 	vi.waitFor(async () => {
 		const [notice] = (await browser.history(sessionId)).flatMap((message) =>
 			(message.parts ?? []).flatMap((part) =>
-				part.type === "notice" && part.text?.startsWith("Could not stop")
+				part.type === "notice" && part.text?.startsWith(prefix)
 					? [part.text]
 					: [],
 			),
@@ -240,6 +249,12 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					)
 					.all(sessionId) as { tasks: string }[]
 			).map(({ tasks }) => JSON.parse(tasks) as unknown[]),
+			labels: db
+				.prepare(
+					"SELECT json_extract(data, '$.label') AS label FROM events WHERE session_id = ? AND type = 'evidence.tasks_snapshot' ORDER BY sequence",
+				)
+				.pluck()
+				.all(sessionId) as string[],
 			errors: db
 				.prepare(
 					"SELECT type, data FROM events WHERE session_id = ? AND type IN ('turn.error', 'session.error') ORDER BY sequence",
@@ -265,6 +280,12 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					"SELECT p.status, p.run_id AS runId, p.ended_by AS endedBy, json_extract(p.metadata, '$.providerTaskId') AS taskId FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.call_id = 'call_fixture'",
 				)
 				.get(sessionId),
+			// Every Run's row for the recorded command, oldest first (819ve.15).
+			commands: db
+				.prepare(
+					"SELECT p.status, p.run_id AS runId, p.ended_by AS endedBy FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.call_id = 'call_fixture' ORDER BY p.created_at, p.rowid",
+				)
+				.all(sessionId),
 		};
 	} finally {
 		db.close();
@@ -280,6 +301,7 @@ describe("Codex background terminals", () => {
 	const proofs: Record<string, unknown>[] = [];
 	const followUps: Record<string, unknown>[] = [];
 	const toolRows: Record<string, unknown>[] = [];
+	const childLabels: Record<string, unknown>[] = [];
 
 	const writeTrace = (trace: TraceRow[]) =>
 		writeFileSync(
@@ -319,6 +341,10 @@ describe("Codex background terminals", () => {
 		writeFileSync(
 			"test-results/82tn-45-codex-terminals.json",
 			`${JSON.stringify({ ticket: "conduit-test-82tn.45", proofs: toolRows }, null, 2)}\n`,
+		);
+		writeFileSync(
+			"test-results/819ve-15-codex-child-label.json",
+			`${JSON.stringify({ ticket: "conduit-test-819ve.15", proofs: childLabels }, null, 2)}\n`,
 		);
 	});
 
@@ -533,7 +559,9 @@ describe("Codex background terminals", () => {
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
 		).toEqual({ ok: true });
-		const failure = { message: await failedStopNotice(browser, sessionId) };
+		const failure = {
+			message: await firstNotice(browser, sessionId, "Could not stop"),
+		};
 		expect(failure.message).toMatch(/could not stop .*still running/i);
 		// No retry on its own: one terminate, still one after the reactor has had time to act.
 		// test-waits-allow real-wait: no retry is an absence, which only elapsed time can show.
@@ -604,7 +632,7 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("re-reads the set when a new app-server connection opens, before the next turn runs", async () => {
+	it("re-reads the set when a new app-server connection opens, before the next turn runs, under a raised label that loses the old terminals (819ve.15)", async () => {
 		let held = 0;
 		const { fixture, browser, sessionId } = await start(
 			"reconnect",
@@ -643,6 +671,23 @@ describe("Codex background terminals", () => {
 		const reconnected = read(fixture, sessionId);
 		expect(reconnected.ends).toHaveLength(1);
 		expect(captured("thread/resume")).toHaveLength(1);
+		// 819ve.15: the new app-server is a new query of the same live runner, so its first list
+		// carries a raised label. That ends the old label's scope before the held turn runs: the
+		// terminal's row ends lost, with no outcome, and its loss is a notice.
+		const [first, raised] = reconnected.labels;
+		expect(first).toMatch(/:0$/);
+		expect(raised).toBe(first?.replace(/:0$/, ":1"));
+		const lostRow = {
+			status: null,
+			runId: reconnected.ends[0]?.runId,
+			endedBy: "lost",
+		};
+		expect(reconnected.commands).toEqual([lostRow]);
+		const lostNotice = await firstNotice(
+			browser,
+			sessionId,
+			"Background work ended",
+		);
 		writeFileSync(gatePath, String(Number.MAX_SAFE_INTEGER));
 		// test-waits-allow polling: the second Run's end reaches only the store's ledger.
 		const ledger = await vi.waitFor(
@@ -661,6 +706,12 @@ describe("Codex background terminals", () => {
 			[],
 		]);
 		expect(ledger.errors).toEqual([]);
+		// The new Run's own command ends by its outcome (the fixture's exit 7), and the replay's reused
+		// item id reaches only that row: the lost one waits for no finish from the dead app-server.
+		expect(ledger.commands).toEqual([
+			lostRow,
+			{ status: "error", runId: ledger.ends[1]?.runId, endedBy: null },
+		]);
 		followUps.push({
 			case: "reconnect",
 			rowWhileHeld: row["backgroundTasks"] ?? null,
@@ -668,6 +719,15 @@ describe("Codex background terminals", () => {
 			snapshots: ledger.snapshots,
 			ends: ledger.ends,
 			listCallsOnNewConnection: captured(LIST).length,
+		});
+		childLabels.push({
+			case: "app-server replaced inside a live runner",
+			labels: ledger.labels,
+			snapshots: ledger.snapshots,
+			rowsWhileHeld: reconnected.commands,
+			rows: ledger.commands,
+			lostNotice,
+			ends: ledger.ends,
 		});
 	});
 
@@ -879,7 +939,9 @@ describe("Codex background terminals", () => {
 				browser.rpc.StopTasks({ sessionId, tasks: [PROCESS] }),
 			),
 		).toEqual({ ok: true });
-		const failure = { message: await failedStopNotice(browser, sessionId) };
+		const failure = {
+			message: await firstNotice(browser, sessionId, "Could not stop"),
+		};
 		const elapsed = Date.now() - asked;
 		expect(failure.message).toMatch(/could not stop .*still running/i);
 		// 8.4 (2866): a failed stop is a diagnostic at once.

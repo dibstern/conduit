@@ -111,6 +111,8 @@ export interface CodexRunnerDeps {
 	readonly daemonConfigDir: string;
 	readonly environment?: () => Readonly<Record<string, string | undefined>>;
 	readonly onAbandonedRun?: (inputId: string) => void;
+	/** The host's query count (CONTRACT 6.1): each app-server child after the first is a replacement; true for one. */
+	readonly queryStarted?: (child: object) => boolean;
 	/** The daemon's PortWatcher, reached over the runner socket (8.7 Declared). */
 	readonly markServer?: (
 		input: ServerMarkInput,
@@ -200,7 +202,7 @@ interface CodexSession {
 	/** Background terminals: one re-read at a time, the set last sent, when each was first listed. */
 	readonly terminals: {
 		readonly lock: Semaphore.Semaphore;
-		sent?: string;
+		sent?: string | undefined;
 		seen: ReadonlyMap<string, number>;
 		/** Rows settled turns left open for their terminals, by item id; they share their turn's state. */
 		readonly rows: Map<
@@ -2035,17 +2037,35 @@ export class CodexRunnerPayload implements RunnerPayload {
 				session.forkSource = undefined;
 				session.controllerPid = process.pid;
 				session.child = child;
-				// 8.2 (CONTRACT.md 2792): re-read on reconnect. Gap: read as every new app-server
-				// connection; terminals of one that has gone are gone with it.
-				yield* this.refreshTerminals(input.sessionId, session, client).pipe(
-					Effect.forkIn(scope),
-				);
+				yield* this.childOpened(input.sessionId, session, client, child, scope);
 				return child;
 			}).pipe(
 				Effect.provideService(Scope.Scope, scope),
 				Effect.onError(() => Scope.close(scope, Exit.void)),
 			);
 		}).pipe(session.opening.withPermits(1));
+	}
+
+	/**
+	 * 8.2 (CONTRACT.md 2792): re-read on reconnect; terminals of one that has gone are gone with it.
+	 * 6.1, L5: a child replacing another is a new query, so its set carries a raised label and ends
+	 * the old one's scope (819ve.15). That set always goes, and before open returns: the next turn's
+	 * send is on the old label, so its rows must follow the raise. The old terminals' rows wait for
+	 * no finish: only their own app-server could report one.
+	 */
+	private childOpened(
+		sessionId: string,
+		session: CodexSession,
+		client: AppServerClient,
+		child: object,
+		scope: Scope.Scope,
+	) {
+		const refresh = this.refreshTerminals(sessionId, session, client);
+		if (!this.deps.queryStarted?.(child))
+			return refresh.pipe(Effect.forkIn(scope), Effect.asVoid);
+		session.terminals.sent = undefined;
+		session.terminals.rows.clear();
+		return Effect.asVoid(refresh);
 	}
 
 	/**
