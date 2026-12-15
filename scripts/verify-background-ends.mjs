@@ -159,7 +159,7 @@ const CASES = [
 		watch: (row) => row.taskId === "bxtrbpf91",
 		card: {
 			open: /"Running sleep 8, running,/,
-			ended: /"Ran sleep 8, no longer running"/,
+			ended: /"Ran sleep 8, lost"/,
 		},
 		steps: endsBy(killRunner, { endedBy: "lost", status: null }),
 	},

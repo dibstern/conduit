@@ -65,7 +65,7 @@
 
 {#snippet row(task: TurnTask)}
 	{@const isOpen = opened === task.id}
-	{@const ended = task.state.kind === "finished" || task.state.kind === "gone"}
+	{@const ended = task.state.kind === "finished" || task.state.kind === "ended" || task.state.kind === "gone"}
 	{@const checking = task.state.kind === "unknown"}
 	{@const status = launchStatus(task.state)}
 	{@const time = checking ? undefined : elapsed(task, clock.now)}

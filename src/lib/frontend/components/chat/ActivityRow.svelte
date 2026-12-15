@@ -23,7 +23,7 @@
 	import { clock } from "../../stores/clock.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { openTask } from "../session/background-tasks.svelte.js";
-	import { elapsed, launchMeta, launchStatus, launchUsage, type TurnTasks } from "../../utils/turn-tasks.js";
+	import { ENDED_BY_LABEL, elapsed, launchMeta, launchStatus, launchUsage, type TurnTasks } from "../../utils/turn-tasks.js";
 	import { partStyle, segmentAppearance } from "./activity-style.js";
 	import { ensureCanonical } from "../../utils/tool-summarizers/ensure-canonical.js";
 	import SkillDoc from "./SkillDoc.svelte";
@@ -92,7 +92,7 @@
 			? "text-success"
 			: launch?.state.kind === "finished"
 				? { completed: "text-success", failed: "text-error", stopped: "text-warning" }[launch.state.outcome]
-				: "text-text-dimmer", // gone, or unknown while the server re-checks
+				: "text-text-dimmer", // ended or gone, or unknown while the server re-checks
 	);
 	const childSession = $derived(
 		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
@@ -127,7 +127,7 @@
 {:else if part.type === "tool"}
 	{@const stopped = part.status === "stopped"}
 	<!-- Ended with no outcome of its own: what ended it is all there is to say. -->
-	{@const endedLabel = part.endedBy && !stopped && part.outcome === undefined ? { run: "Ended by the run", delisted: "No longer listed", lost: "Lost" }[part.endedBy] : undefined}
+	{@const endedLabel = part.endedBy && !stopped && part.outcome === undefined ? ENDED_BY_LABEL[part.endedBy] : undefined}
 	{@const running = launch ? launch.state.kind === "running" : part.status === "running" || part.status === "pending" || (live && part.result === undefined && part.outcome !== "failed" && !stopped && part.endedBy === undefined)}
 	{@const failed = part.outcome === "failed"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}

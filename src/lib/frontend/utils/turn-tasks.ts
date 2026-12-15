@@ -2,7 +2,7 @@
 // tasks, read once per turn for the turn card and its step rows.
 
 import type { CanonicalToolInput } from "../../persistence/events.js";
-import type { BackgroundTask } from "../../shared-types.js";
+import type { BackgroundTask, ToolEndedBy } from "../../shared-types.js";
 import type { ToolMessage } from "../types.js";
 import { isSubagentToolName, subagentSessionId } from "./subagent-tools.js";
 import {
@@ -30,7 +30,16 @@ export type LaunchState =
 	| { readonly kind: "finished"; readonly outcome: LaunchOutcome }
 	/** The server is re-checking its tasks. */
 	| { readonly kind: "unknown" }
+	/** The server ended the step before its outcome arrived. */
+	| { readonly kind: "ended"; readonly by: ToolEndedBy }
 	| { readonly kind: "gone" };
+
+/** What ended a tool that has no outcome of its own. */
+export const ENDED_BY_LABEL: Readonly<Record<ToolEndedBy, string>> = {
+	run: "Ended by the run",
+	delisted: "No longer listed",
+	lost: "Lost",
+};
 
 /**
  * The root session's task lists. The SDK keeps one per Claude process, so a
@@ -91,10 +100,10 @@ const isRunning = (state: LaunchState) =>
 	state.kind === "running" || state.kind === "foreground";
 
 /**
- * A step's metadata outcome wins over the lists, which are in no order with
- * start and finish messages. A foreground subagent follows its step; a
- * background task runs while listed or settling, is unknown while the server
- * re-checks, and is gone after.
+ * A step's outcome, then the server's end of it, win over the lists, which are
+ * in no order with start and finish messages. A foreground subagent follows its
+ * step; a background task runs while listed or settling, is unknown while the
+ * server re-checks, and is gone after.
  */
 export function turnTasks(turn: Turn, lists: TaskLists): TurnTasks {
 	const byId = new Map<string, TurnTask>();
@@ -107,7 +116,7 @@ export function turnTasks(turn: Turn, lists: TaskLists): TurnTasks {
 	}
 	const tasks = [...byId.values()];
 	const shown = tasks.filter(
-		(task) => task.state.kind !== "finished" && task.state.kind !== "gone",
+		(task) => isRunning(task.state) || task.state.kind === "unknown",
 	);
 	return {
 		running: new Set([
@@ -132,6 +141,18 @@ function launchOutcome(
 	if (tool.status === "stopped") return "stopped";
 	if (tool.outcome === "failed") return "failed";
 	return tool.outcome === "succeeded" ? "completed" : undefined;
+}
+
+/** A background task with no outcome yet: the server's end, else the lists. */
+function backgroundState(
+	tool: ToolMessage,
+	id: string,
+	lists: TaskLists,
+): LaunchState {
+	if (tool.endedBy !== undefined) return { kind: "ended", by: tool.endedBy };
+	if (lists.live.some((task) => task.id === id)) return { kind: "running" };
+	if (lists.stale.some((task) => task.id === id)) return { kind: "unknown" };
+	return lists.settling.has(id) ? { kind: "running" } : { kind: "gone" };
 }
 
 function launchedTask(
@@ -171,13 +192,7 @@ function launchedTask(
 										? "stopped"
 										: "completed",
 						}
-				: live
-					? { kind: "running" }
-					: stale
-						? { kind: "unknown" }
-						: lists.settling.has(id)
-							? { kind: "running" }
-							: { kind: "gone" };
+				: backgroundState(tool, id, lists);
 	// subagentType holds the task type, but task_progress has stored the
 	// agent's type over it (general-purpose, Explore), which the SDK sends only
 	// for local_agent tasks.
@@ -273,6 +288,8 @@ export function launchStatus(state: LaunchState): string {
 			return state.outcome === "completed" ? "done" : state.outcome;
 		case "unknown":
 			return "checking";
+		case "ended":
+			return ENDED_BY_LABEL[state.by].toLowerCase();
 		case "gone":
 			return "no longer running";
 	}

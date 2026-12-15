@@ -19,6 +19,10 @@
 // 14. elapsed leaves out paused time and holds still while paused.
 // 15. byId holds every launching step's task and nothing else.
 // 16. Stop sends a task plus exactly the nested tasks its row lists.
+// 17. The server ends a background task with no outcome (lost, delisted): it
+//     reads that end at once, whatever the lists still say, and is neither
+//     running nor shown in its group.
+// 18. A later outcome on an ended task wins over the end.
 
 import { describe, expect, it } from "vitest";
 import { segmentAppearance } from "../../../src/lib/frontend/components/chat/activity-style.js";
@@ -182,6 +186,35 @@ describe("a background task's state", () => {
 		]);
 		expect(view.groups).toEqual([]);
 		expect(view.running.size).toBe(0);
+	});
+
+	it("reads the server's end over the lists until an outcome arrives (17, 18)", () => {
+		for (const taskLists of [
+			lists([task("a")]),
+			lists([], { settling: ["a"] }),
+			lists([], { stale: [task("a")] }),
+			lists(),
+		]) {
+			const lost = turnTasks(
+				turnOf([agent("a", {}, { endedBy: "lost" })]),
+				taskLists,
+			);
+			const ended = lost.byId.get("a");
+			expect(ended?.state).toEqual({ kind: "ended", by: "lost" });
+			expect(ended && launchMeta(ended, T)).toBe("lost");
+			expect(lost.running.size).toBe(0);
+			expect(lost.groups).toEqual([]);
+			expect(lost.finished.map((t) => t.id)).toEqual(["a"]);
+		}
+		expect(
+			only(turnOf([agent("a", {}, { endedBy: "delisted" })]), lists()).state,
+		).toEqual({ kind: "ended", by: "delisted" });
+		expect(
+			only(
+				turnOf([agent("a", { outcome: "completed" }, { endedBy: "delisted" })]),
+				lists(),
+			).state,
+		).toEqual({ kind: "finished", outcome: "completed" });
 	});
 
 	it("reads unknown while the server re-checks, never settling (13)", () => {
