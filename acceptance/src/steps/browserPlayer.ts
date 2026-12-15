@@ -221,6 +221,8 @@ export const browserPlayerHandlers: StepHandler[] = [
 		match: /^I tap the player$/,
 		run: async ({ world }) => {
 			await player(world.page).getByTestId("browser-player-open").click();
+			// Left on the dock, the pointer's hover goes with the next touch and moves the dock mid-tap.
+			await world.page.mouse.move(0, 0);
 		},
 	},
 	{
