@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Model-check every rule once and compare against the coverage record in SKILL.md.
+# Exit 0: every row matched. 1: a guard or teeth row broke. 2: a known finding no longer
+# reproduces (maybe fixed: update SKILL.md). 3: TLC errored or is not installed.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+tlc="$(git -C "$here" rev-parse --show-toplevel)/scripts/tlc.sh"
+
+# spec | rule | expected | constant overrides | what the row means
+rows=(
+	"ForegroundShutdown|RestartKeepsChildren|FAIL||finding F1: exit 75 after children were killed"
+	"ForegroundShutdown|AnsweredStopStays|FAIL||finding F1: answered conduit stop, supervisor restarts"
+	"ForegroundShutdown|EarlyStopIsFull|PASS||guard: teardown re-reads the full-stop flag"
+	"ForegroundShutdown|SignalAloneKeeps|PASS||guard: serverLease finalizer checks the flag"
+	"ForegroundShutdown|EarlyStopIsFull|FAIL|ReRead=FALSE|teeth: without the re-read"
+	"ForegroundShutdown|SignalAloneKeeps|FAIL|LeaseChecks=FALSE|teeth: finalizer kills unconditionally"
+	"ForegroundShutdown|RestartKeepsChildren|PASS|Supervised=FALSE|F1 needs a supervisor"
+	"ForegroundShutdown|AnsweredStopStays|PASS|Supervised=FALSE|F1 needs a supervisor"
+	"ProjectWakes|WakeNotLost|FAIL||finding F2: a failed wake open leaves waking=true"
+	"ProjectWakes|QueueNoDuplicates|PASS||guard: the waking flag dedupes wakes"
+	"ProjectWakes|NoCrossProjectWait|FAIL||finding F3: routing waits on another project's build"
+	"ProjectWakes|WakeNotLost|PASS|Failures=FALSE|without failures no wake is lost (K >= projects)"
+	"ProjectWakes|WakeNotLost|FAIL|Failures=FALSE K=1|teeth: sliding queue smaller than pending projects"
+	"ProjectWakes|WakeNotLost|PASS|ResetOnFail=TRUE|a fix that clears waking on failure holds"
+	"ProjectWakes|NoCrossProjectWait|PASS|Projects={p1}|F3 needs two projects"
+)
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp "$here"/*.tla "$work/"
+guard_broke=0
+finding_gone=0
+harness=0
+for row in "${rows[@]}"; do
+	IFS='|' read -r spec rule expected overrides meaning <<<"$row"
+	cfg="$work/run.cfg"
+	{
+		echo "CONSTANTS"
+		awk '/^CONSTANTS/{on=1;next} /^[A-Z]+[ \t]*$|^SPECIFICATION|^INVARIANT/{on=0} on && /=/' "$here/$spec.cfg" |
+			while IFS='=' read -r name value; do
+				name="$(echo "$name" | tr -d ' \t')"
+				for o in $overrides; do [ "${o%%=*}" = "$name" ] && value="${o#*=}"; done
+				echo "    $name = $value"
+			done
+		echo "SPECIFICATION Spec"
+		echo "INVARIANTS TypeOK $rule"
+	} >"$cfg"
+	(cd "$work" && "$tlc" -config run.cfg -workers 1 -metadir "$work/meta" "$spec.tla" >"$work/out.txt" 2>&1)
+	[ $? -eq 127 ] && cat "$work/out.txt" && exit 3
+	if grep -q "Invariant $rule is violated" "$work/out.txt"; then got=FAIL
+	elif grep -q "No error has been found" "$work/out.txt"; then got=PASS
+	else got=ERROR; fi
+	label="$spec $rule${overrides:+ [$overrides]}"
+	if [ "$got" = "$expected" ]; then
+		echo "ok        $label: $got ($meaning)"
+	else
+		echo "MISMATCH  $label: expected $expected, got $got ($meaning)"
+		if [ "$got" = ERROR ]; then harness=1; tail -c 1500 "$work/out.txt"
+		elif [[ "$meaning" == finding* ]]; then finding_gone=1
+		else guard_broke=1; fi
+	fi
+	rm -rf "$work/meta"
+done
+if [ "$guard_broke" = 1 ]; then exit 1; fi
+if [ "$harness" = 1 ]; then exit 3; fi
+exit "$((finding_gone * 2))"
