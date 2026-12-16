@@ -36,7 +36,7 @@
 	<Button
 		{href} variant="ghost" size="content" layout="flow" hoverFill="none"
 		class="grid w-full grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-[10px] gap-y-px rounded-panel px-[8px] py-[6px] min-h-[44px] font-sans leading-[1.4] {active ? 'bg-sidebar-active' : 'group-hover:bg-hover'}"
-		ariaLabel="Draft: {title}, {projectLabel}, {age}" aria-current={active ? "page" : undefined}
+		ariaLabel="Draft: {title}, {projectLabel}, {age}{draft.launchError ? `, not started: ${draft.launchError}` : ''}" aria-current={active ? "page" : undefined}
 		onclick={(event) => {
 			if (!onopen || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 			event.preventDefault();
@@ -51,6 +51,12 @@
 		<span class="col-span-2 col-start-2 flex min-w-0 items-center gap-[5px] text-[11.5px] text-text-dimmer pointer-coarse:pr-[36px]">
 			<ProjectSquare label={projectLabel} accent={projectAccent} dot />
 			<span class="truncate">{projectLabel}</span>
+			{#if draft.launchError}
+				<!-- The project line's right end holds the state word, as on a session row. -->
+				<span data-testid="draft-launch-error" class="ml-auto flex shrink-0 items-center gap-[4px] font-medium text-error" title={draft.launchError}>
+					<Icon name="circle-alert" size={12} />Not started
+				</span>
+			{/if}
 		</span>
 	</Button>
 	<Button

@@ -41,3 +41,14 @@ export const LongText: Story = {
 		projectAccent: "var(--color-project-3)",
 	},
 };
+
+export const LaunchFailed: Story = {
+	args: {
+		draft: {
+			...meta.args.draft,
+			firstLine: "Fix the flaky sidebar test",
+			launchError:
+				"Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists",
+		},
+	},
+};

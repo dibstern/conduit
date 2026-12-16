@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { DraftListItem } from "../../../src/lib/contracts/ws-rpc.js";
 import type {
 	ProjectInfo,
 	SessionInfo,
@@ -23,13 +24,34 @@ function titledRow(page: Page, title: string): Locator {
 
 const OPENCODE_ROW_ID = "row-opencode";
 
+const failedDraft = {
+	draftId: "draft-failed",
+	projectSlug: "myapp",
+	firstLine: "Fix the flaky sidebar test",
+	updatedAt: PINNED_CLOCK_MS,
+	imageCount: 0,
+	fileCount: 0,
+};
+
+/** Replace the sidebar's Draft list and show the sidebar on a phone. */
+async function showDraftRows(
+	page: Page,
+	rows: readonly DraftListItem[],
+): Promise<void> {
+	const rpc = requireRpcControl(page);
+	await expect.poll(() => rpc.hasStream("SubscribeDrafts")).toBe(true);
+	rpc.sendChunk("SubscribeDrafts", [rows]);
+	if (!(await page.locator("#session-list").isVisible()))
+		await page.getByTestId("session-bar-back").click();
+}
+
 export const sessionRowsHandlers: StepHandler[] = [
 	{
 		name: "seed textless Draft sidebar counts",
 		match:
 			/^the sidebar has a textless Draft with (\d+) images and (\d+) files$/,
 		run: async ({ world, match }) => {
-			const rows = [
+			await showDraftRows(world.page, [
 				{
 					draftId: "draft-label",
 					projectSlug: "myapp",
@@ -38,12 +60,7 @@ export const sessionRowsHandlers: StepHandler[] = [
 					imageCount: Number(match[1]),
 					fileCount: Number(match[2]),
 				},
-			];
-			const rpc = requireRpcControl(world.page);
-			await expect.poll(() => rpc.hasStream("SubscribeDrafts")).toBe(true);
-			rpc.sendChunk("SubscribeDrafts", [rows]);
-			if (!(await world.page.locator("#session-list").isVisible()))
-				await world.page.getByTestId("session-bar-back").click();
+			]);
 		},
 	},
 	{
@@ -56,6 +73,46 @@ export const sessionRowsHandlers: StepHandler[] = [
 				match[1] ?? "",
 			);
 			await expect(row.getByTestId("draft-attachment-icon")).toBeVisible();
+		},
+	},
+	{
+		name: "seed a failed Draft in the sidebar",
+		match: /^the sidebar has a Draft whose launch failed with "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			await showDraftRows(world.page, [
+				{ ...failedDraft, launchError: match[1] ?? "" },
+			]);
+		},
+	},
+	{
+		name: "edit the failed Draft elsewhere",
+		match: /^the Draft is edited on another device$/,
+		run: async ({ world }) => {
+			await showDraftRows(world.page, [
+				{ ...failedDraft, firstLine: "Fix the flaky sidebar test again" },
+			]);
+		},
+	},
+	{
+		name: "assert the failed Draft's sidebar marker",
+		match: /^the Draft sidebar row says it did not start: "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			const marker = world.page
+				.locator(`[data-draft-id="${failedDraft.draftId}"]`)
+				.getByTestId("draft-launch-error");
+			await expect(marker).toHaveText("Not started");
+			await expect(marker).toHaveAttribute("title", match[1] ?? "");
+		},
+	},
+	{
+		name: "assert the Draft sidebar row has no launch error",
+		match: /^the Draft sidebar row shows no launch error$/,
+		run: async ({ world }) => {
+			const row = world.page.locator(
+				`[data-draft-id="${failedDraft.draftId}"]`,
+			);
+			await expect(row).toContainText("Fix the flaky sidebar test again");
+			await expect(row.getByTestId("draft-launch-error")).toHaveCount(0);
 		},
 	},
 	{
