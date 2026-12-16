@@ -43,7 +43,6 @@ import {
 	ReadQueryEffectTag,
 	type SessionScope,
 } from "../../../src/lib/persistence/effect/read-query-effect.js";
-import { EffectSessionSeeder } from "../../../src/lib/persistence/effect/session-seeder-effect.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,
@@ -268,7 +267,7 @@ function content(value: unknown): unknown {
 }
 
 describe("Scope-filtered reads over one store-wide version space", () => {
-	it("keeps sessions seeded before their creation event visible only in their project", async () => {
+	it("keeps sessions seeded from their content visible only in their project", async () => {
 		const sharedFile = filename();
 		const alpha = ManagedRuntime.make(
 			makePersistenceEffectLayer(sharedFile, "alpha"),
@@ -288,12 +287,14 @@ describe("Scope-filtered reads over one store-wide version space", () => {
 				await runtime.runPromise(
 					Effect.gen(function* () {
 						const sessionId = `ses_seed_${project}`;
-						yield* new EffectSessionSeeder().ensureSession(
-							sessionId,
-							"opencode",
-						);
 						const write = yield* makeCommitAndSignal;
 						yield* write([
+							// Ingestion's creation for a session first seen through its content.
+							canonicalEvent("session.created", sessionId, {
+								sessionId,
+								title: "Untitled",
+								provider: "opencode",
+							}),
 							canonicalEvent("session.renamed", sessionId, {
 								sessionId,
 								title: project === "alpha" ? "Seeded Alpha" : "Seeded Beta",

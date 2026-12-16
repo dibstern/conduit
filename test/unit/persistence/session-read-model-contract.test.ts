@@ -5,7 +5,6 @@ import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-s
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
-import { EffectSessionSeeder } from "../../../src/lib/persistence/effect/session-seeder-effect.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,
@@ -557,10 +556,15 @@ describe("session read-model contract", () => {
 					yield* runner.recover();
 					yield* runner.projectEvent(yield* store.append(source));
 					// OpenCode streams a new Side Thread before Conduit records it,
-					// so it is seeded with no owner and listed as a root.
-					yield* new EffectSessionSeeder().ensureSession(
-						"side-thread",
-						"opencode",
+					// so it is created with no owner and listed as a root.
+					yield* runner.projectEvent(
+						yield* store.append(
+							canonicalEvent("session.created", "side-thread", {
+								sessionId: "side-thread",
+								title: "Untitled",
+								provider: "opencode",
+							}),
+						),
 					);
 					yield* runner.projectEvent(
 						yield* store.append(makeSessionStatusEvent("side-thread", "busy")),

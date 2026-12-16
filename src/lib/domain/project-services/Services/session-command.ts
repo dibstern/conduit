@@ -44,7 +44,7 @@ import {
 } from "../../../persistence/effect/provider-state-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
-import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
+import { isSessionDeleted } from "../../../persistence/effect/session-deletion.js";
 import { readSessionWorktreeOwnershipSnapshot } from "../../../persistence/effect/session-worktree-ownership.js";
 import {
 	canonicalEvent,

@@ -458,6 +458,53 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 		);
 	}
 
+	it.effect(
+		"rebuilds a subagent row whose stored creation lost its projection",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const persist = yield* ClaudeEventPersistEffectTag;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([
+					canonicalEvent(
+						"session.created",
+						"parent",
+						{ sessionId: "parent", title: "Parent", provider: "claude" },
+						{ provider: "claude" },
+					),
+				]);
+				yield* sql`UPDATE sessions SET model_id = 'sonnet', model_provider = 'claude',
+				variant = '', context_window = '' WHERE id = 'parent'`;
+				const ensure = persist.ensureClaudeSubagentSession({
+					childSessionId: "child",
+					parentSessionId: "parent",
+					providerSessionId: "sdk-child",
+					title: "Child",
+				});
+				yield* ensure;
+				// The creation is logged but its row is gone, as after a failed projection.
+				yield* sql`DELETE FROM sessions WHERE id = 'child'`;
+				yield* ensure;
+
+				expect(
+					yield* sql`SELECT parent_id, provider, provider_sid, title, model_id FROM sessions WHERE id = 'child'`,
+				).toEqual([
+					{
+						parent_id: "parent",
+						provider: "claude",
+						provider_sid: "sdk-child",
+						title: "Child",
+						model_id: "sonnet",
+					},
+				]);
+				expect(
+					yield* sql`SELECT COUNT(*) AS n FROM events WHERE session_id = 'child' AND type = 'session.created'`,
+				).toEqual([{ n: 1 }]);
+			}).pipe(
+				Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+			),
+	);
+
 	for (const deadRef of ["child", "parent"] as const) {
 		it.effect(`refuses subagent creation with a dead ${deadRef}`, () => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-claude-born-dead-"));

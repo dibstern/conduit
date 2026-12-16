@@ -22,7 +22,7 @@ const idleActivity = {
 	label: "idle",
 } as const;
 
-it("persists Claude content for a session without a session.created event", async () => {
+it("logs a session's creation before Claude content that arrives without one", async () => {
 	const layer = makeTestProviderRuntimeIngestionLive().pipe(
 		Layer.provideMerge(makePersistenceEffectLayer(":memory:", "test-project")),
 	);
@@ -87,6 +87,16 @@ it("persists Claude content for a session without a session.created event", asyn
 			expect(
 				events.map((row) => ({ ...row, data: JSON.parse(row.data) })),
 			).toEqual([
+				{
+					event_id: expect.any(String),
+					type: "session.created",
+					provider: "claude",
+					data: {
+						sessionId: "first-seen",
+						title: "Untitled",
+						provider: "claude",
+					},
+				},
 				{
 					event_id: "evt_message.created",
 					type: "message.created",

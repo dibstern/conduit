@@ -313,7 +313,6 @@ describe("born-dead provider creation", () => {
 });
 
 function makeHarness(options?: {
-	readonly existingSession?: boolean;
 	readonly appendEffect?: (
 		event: CanonicalEvent,
 		stored: StoredEvent,
@@ -418,18 +417,21 @@ function makeHarness(options?: {
 		nextVersion: Effect.succeed(0),
 	} satisfies ProjectionRunnerEffect;
 
-	const executeSql = vi.fn((strings: TemplateStringsArray) =>
-		Effect.succeed(
-			strings.join("").includes("SELECT id, project_id FROM sessions")
-				? [...new Set(projected.map((event) => event.sessionId))].map((id) => ({
-						id,
-						project_id: "test-project",
-					}))
-				: options?.existingSession &&
-						strings.join("").includes("SELECT id FROM sessions")
-					? [{ id: "session-123" }]
-					: [],
-		),
+	// Every session already has its row; creating unseen ones runs on a real store.
+	const executeSql = vi.fn(
+		(strings: TemplateStringsArray, ...values: unknown[]) =>
+			Effect.succeed(
+				strings.join("").includes("SELECT id, project_id FROM sessions")
+					? [...new Set(projected.map((event) => event.sessionId))].map(
+							(id) => ({
+								id,
+								project_id: "test-project",
+							}),
+						)
+					: strings.join("").includes("SELECT id FROM sessions WHERE id IN")
+						? (JSON.parse(String(values[0])) as string[]).map((id) => ({ id }))
+						: [],
+			),
 	);
 	const sql = Object.assign(executeSql, {
 		literal,
@@ -464,7 +466,7 @@ function makeHarness(options?: {
 
 describe("ProviderRuntimeIngestion", () => {
 	it("publishes only turn-ended alerts through the ingestion owner", async () => {
-		const harness = makeHarness({ existingSession: true });
+		const harness = makeHarness();
 		const published: unknown[] = [];
 		const layer = makeTestProviderRuntimeIngestionLive({
 			browserPublisher: {
@@ -565,7 +567,7 @@ describe("ProviderRuntimeIngestion", () => {
 			expectedBrowserCalls: 1,
 		},
 	])("$name", async ({ options, expectedBusCalls, expectedBrowserCalls }) => {
-		const harness = makeHarness({ existingSession: true });
+		const harness = makeHarness();
 		const busPublish = vi.fn(() => Effect.void);
 		const browserPublish = vi.fn(() => Effect.void);
 		const busLayer = Layer.succeed(SessionEventBusTag)({
@@ -804,9 +806,7 @@ describe("ProviderRuntimeIngestion", () => {
 		);
 	});
 
-	it("seeds a session row for a session it never saw created", async () => {
-		const harness = makeHarness();
-
+	it("creates a session it never saw created before projecting its content", async () => {
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const ingestion = yield* ProviderRuntimeIngestionTag;
@@ -822,30 +822,26 @@ describe("ProviderRuntimeIngestion", () => {
 						},
 					}),
 				);
-				yield* ingestion.drain();
-			}).pipe(Effect.provide(harness.layer)),
+				// Claude subagents stream under an id Conduit never created. The
+				// row comes from a logged session.created, so a rebuild keeps it.
+				const sql = yield* SqlClient.SqlClient;
+				expect(yield* sql`SELECT id, provider, title FROM sessions`).toEqual([
+					{ id: "subagent-session", provider: "claude", title: "Untitled" },
+				]);
+				expect(
+					yield* sql`SELECT id FROM messages WHERE session_id = 'subagent-session'`,
+				).toEqual([{ id: "message-1" }]);
+				const store = yield* EventStoreEffectTag;
+				expect(
+					(yield* store.readAllBySession("subagent-session")).map(
+						(event) => event.type,
+					),
+				).toEqual(["session.created", "message.created"]);
+			}).pipe(
+				Effect.provide(ProviderRuntimeIngestionLive),
+				Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),
+			),
 		);
-
-		// Claude subagents stream under an id Conduit never created. Without the
-		// row the message projector trips sessions(id) and the message is lost.
-		const queries = harness.executeSql.mock.calls as unknown as [
-			TemplateStringsArray,
-			...unknown[],
-		][];
-		const seedCalls = queries.filter(([fragment]) =>
-			fragment.join("?").includes("INSERT OR IGNORE INTO sessions"),
-		);
-		expect(seedCalls).toHaveLength(1);
-		const seed = seedCalls[0];
-		if (!seed) throw new Error("No session seed");
-		const [fragment, ...values] = seed;
-		expect(fragment.join("?")).toContain("INSERT OR IGNORE INTO sessions");
-		expect(values).toEqual(
-			expect.arrayContaining(["subagent-session", "claude"]),
-		);
-		expect(
-			harness.executeSql.mock.invocationCallOrder[queries.indexOf(seed)],
-		).toBeLessThan(harness.projectBatch.mock.invocationCallOrder[0] as number);
 	});
 
 	it("appends mapped domain events and projects the stored events eagerly", async () => {

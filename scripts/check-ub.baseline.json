@@ -387,7 +387,7 @@
 		},
 		"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts": {
 			"lib.domain.project-services.Services.provider-runtime-ingestion-service.canSeedSession": 15,
-			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 183
+			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 182
 		},
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
 			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 28,

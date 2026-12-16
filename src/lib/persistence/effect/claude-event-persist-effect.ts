@@ -38,7 +38,7 @@ import {
 } from "./event-store-effect.js";
 import { runTerminalStatus } from "./projectors-effect.js";
 import { heldCatchUpKey } from "./provider-state-effect.js";
-import { isSessionDeleted } from "./session-seeder-effect.js";
+import { isSessionDeleted } from "./session-deletion.js";
 
 export class ClaudeEventPersistEffectError extends Data.TaggedError(
 	"ClaudeEventPersistEffectError",
@@ -439,24 +439,6 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 				yield* requireUndeletedSession(id, operation, "existing-session");
 		});
 
-	const seedClaudeSubagentSession = (input: {
-		readonly projectId: string;
-		readonly provider?: KnownProviderDriverKind;
-		readonly childSessionId: string;
-		readonly parentSessionId: string;
-		readonly providerSessionId: string;
-		readonly title: string;
-		readonly instanceId?: string;
-	}): Effect.Effect<void, SqlError> => {
-		const now = Date.now();
-		return sql`
-			INSERT OR IGNORE INTO sessions
-			(id, project_id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
-			VALUES (${input.childSessionId}, ${input.projectId}, ${input.instanceId ?? input.provider ?? "claude"}, ${input.providerSessionId}, ${input.title}, 'idle', ${input.parentSessionId}, ${now}, ${now})`.pipe(
-			Effect.asVoid,
-		);
-	};
-
 	const requireSession = (
 		sessionId: string,
 		operation: ClaudeSessionLifecycleError["operation"],
@@ -826,7 +808,7 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 		(input) =>
 			Effect.gen(function* () {
 				const receipt = yield* currentRunnerOutput;
-				// Keep session seeding, append and projection in the seam's transaction.
+				// Keep creation, append and projection in the seam's transaction.
 				return yield* commitAndSignal.write(
 					(project) =>
 						Effect.gen(function* () {
@@ -916,9 +898,6 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 										: pick.success,
 								);
 							}
-							if (!existingChild)
-								yield* seedClaudeSubagentSession({ ...input, projectId });
-
 							const event = canonicalEvent(
 								"session.created",
 								input.childSessionId,
@@ -937,13 +916,18 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 									provider,
 								},
 							);
-							const created = yield* sql<{ event_id: string }>`
-							SELECT event_id FROM events WHERE event_id = ${event.eventId} LIMIT 1`;
+							const created = yield* sql<{ sequence: number }>`
+							SELECT sequence FROM events WHERE event_id = ${event.eventId} LIMIT 1`;
+							// A logged creation whose row is gone lost its projection: replay it.
+							const replayed = yield* Effect.forEach(
+								existingChild ? [] : created,
+								({ sequence }) => eventStore.readFromSequence(sequence - 1, 1),
+							);
 							const stored = yield* eventStore.appendBatch(
 								[...(created.length > 0 ? [] : [event]), ...pickEvents],
 								projectId,
 							);
-							yield* project(stored);
+							yield* project([...replayed.flat(), ...stored]);
 						}),
 					{
 						...(input.projectId === undefined

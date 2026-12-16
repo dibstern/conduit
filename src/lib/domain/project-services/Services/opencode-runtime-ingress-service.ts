@@ -18,7 +18,7 @@ import {
 } from "../../../persistence/effect/projection-runner-effect.js";
 import { runTerminalStatus } from "../../../persistence/effect/projectors-effect.js";
 import type { EndedOutboxRow } from "../../../persistence/effect/run-ledger-arm.js";
-import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
+import { isSessionDeleted } from "../../../persistence/effect/session-deletion.js";
 import { canonicalEvent, createEventId } from "../../../persistence/events.js";
 import {
 	isPartUpdatedEvent,

@@ -27,8 +27,7 @@ import {
 	endedRowOutcome,
 } from "../../../persistence/effect/run-ledger-arm.js";
 import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
-import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
-import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
+import { isSessionDeleted } from "../../../persistence/effect/session-deletion.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,
@@ -572,7 +571,7 @@ export const makeProviderRuntimeIngestionLive = (
 							};
 							yield* commitAndSignal
 								.write(
-									(project, stamp) =>
+									(project) =>
 										Effect.gen(function* () {
 											yield* ingestOptions.beforeProject ?? Effect.void;
 											// Claim inside the append transaction, before event IDs or
@@ -761,41 +760,34 @@ export const makeProviderRuntimeIngestionLive = (
 													),
 											);
 											// Content for an unseen session needs a row for FK projection.
-											// Explicit creation belongs to the session projector; deletion
-											// and terminal-only notifications never need a seed.
+											// Log its creation so the session projector builds the row
+											// and a rebuild keeps it. Deletion and terminal-only
+											// notifications never need one.
 											const createdHere = new Set(
 												persistentEvents
 													.filter((event) => event.type === "session.created")
 													.map((event) => event.sessionId),
 											);
-											const needsSessionRow = new Map<string, string>();
-											for (const event of persistentEvents) {
+											const unseenSessions = new Map<string, string>();
+											for (const event of persistentEvents)
 												if (
 													event.type !== "session.deleted" &&
+													!existing.has(event.sessionId) &&
 													!createdHere.has(event.sessionId)
 												)
-													needsSessionRow.set(event.sessionId, event.provider);
-											}
-											const seededSessionIds: string[] = [];
-											for (const [sessionId, provider] of needsSessionRow) {
-												const seededAt = Date.now();
-												const seeded = yield* sql<{
-													readonly id: string;
-												}>`INSERT OR IGNORE INTO sessions
-											(id, project_id, provider, title, status, created_at, updated_at)
-											VALUES (${sessionId}, ${eventStore.projectId}, ${provider}, 'Untitled', 'idle', ${seededAt}, ${seededAt}) RETURNING id`;
-												seededSessionIds.push(...seeded.map(({ id }) => id));
-											}
-											// A first provider event need not project a session touch.
-											// Enroll actual inserts in the same committed advance.
-											if (seededSessionIds.length > 0)
-												yield* stamp((version) =>
-													stampSessionVersions(sql, seededSessionIds, version),
-												);
+													unseenSessions.set(event.sessionId, event.provider);
 											for (const { event, record } of prepared)
 												if (!deleted.has(event.sessionId))
 													yield* record?.(project) ?? Effect.void;
-											let pending: CanonicalEvent[] = [];
+											let pending: CanonicalEvent[] = [...unseenSessions].map(
+												([sessionId, provider]) =>
+													canonicalEvent(
+														"session.created",
+														sessionId,
+														{ sessionId, title: "Untitled", provider },
+														{ provider },
+													),
+											);
 											const rewoundMessageIds = new Set<string>();
 											for (const event of persistentEvents) {
 												if (

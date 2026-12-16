@@ -148,14 +148,17 @@ describe("events session foreign-key migration", () => {
 					};
 					expect(yield* ingestion.ingest(runtimeEvent)).toBe(1);
 
+					// Ingestion logs the unseen session's creation ahead of its status.
 					const appended = yield* sql<{
 						sequence: number;
-						session_id: string;
+						type: string;
 					}>`
-					SELECT sequence, session_id FROM events
-					WHERE event_id = 'runtime-status-1'`;
+					SELECT sequence, type FROM events
+					WHERE session_id = ${ORPHAN_SESSION_ID} AND sequence > 9
+					ORDER BY sequence`;
 					expect(appended).toEqual([
-						{ sequence: 10, session_id: ORPHAN_SESSION_ID },
+						{ sequence: 10, type: "session.created" },
+						{ sequence: 11, type: "session.status" },
 					]);
 				}),
 			);

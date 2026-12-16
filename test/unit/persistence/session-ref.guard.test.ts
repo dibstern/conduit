@@ -318,9 +318,9 @@ describe("SessionRef contract", () => {
 
 	it("serves isSessionDeleted's marker lookup with idx_events_session_type", async () => {
 		const source = {
-			path: "src/lib/persistence/effect/session-seeder-effect.ts",
+			path: "src/lib/persistence/effect/session-deletion.ts",
 			text: readFileSync(
-				"src/lib/persistence/effect/session-seeder-effect.ts",
+				"src/lib/persistence/effect/session-deletion.ts",
 				"utf8",
 			),
 		};
