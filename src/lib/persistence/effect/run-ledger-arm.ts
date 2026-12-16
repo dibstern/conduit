@@ -39,7 +39,7 @@ import type {
 import { sendToken } from "../../provider/runner/runner-protocol.js";
 import { backgroundTaskText } from "../../shared-types.js";
 import { canonicalEvent, type StoredEvent } from "../events.js";
-import { joinHeadWhileIdle, sealHistoryNode } from "./history-graph.js";
+import { sealHistoryNode } from "./history-graph.js";
 import { queuePendingWrite } from "./pending-writes.js";
 import type {
 	EffectProjector,
@@ -58,6 +58,7 @@ import {
 } from "./run-ledger-store.js";
 import { endToolCalls } from "./tool-call-end.js";
 import { quietTools } from "./tool-row-run.js";
+import { writeTranscriptNotice } from "./transcript-notice.js";
 
 /**
  * settleMs is 3.7's settle window. probeMs and nativeCommandMs: the contract names no value
@@ -312,10 +313,10 @@ const silenceNote = (
 	index: number,
 ) =>
 	Effect.gen(function* () {
-		const id = `silence-${event.sequence}-${index}`;
 		if (silence.subject === "tool")
 			return {
-				id,
+				key: "silence",
+				index,
 				text: quietToolText(
 					silence.tool,
 					event.createdAt,
@@ -332,7 +333,8 @@ const silenceNote = (
 				AND json_extract(r.data, '$.runId') = ${silence.runId}
 			LIMIT 1`;
 		return {
-			id,
+			key: "silence",
+			index,
 			text: continuation
 				? "The continuation got no response. Stop it to try again."
 				: "No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.",
@@ -1028,7 +1030,11 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 				// 8.4 L5 (CONTRACT.md 2907-2913): each label's lost work, decided once, is a timeline notice
 				// at the fact that decided it, so it replays after a reload. The names come from that
 				// label's latest stored snapshot, which carries each task's command.
-				const notes: { readonly id: string; readonly text: string }[] = [];
+				const notes: {
+					readonly key: string;
+					readonly index?: number;
+					readonly text: string;
+				}[] = [];
 				for (const [index, lost] of view.lostWork
 					.slice(before.lostWork.length)
 					.entries()) {
@@ -1064,7 +1070,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 									})
 									.join(", ")}`
 							: "Background work may have been lost";
-					notes.push({ id: `lost-work-${event.sequence}-${index}`, text });
+					notes.push({ key: "lost-work", index, text });
 				}
 				// 8.4 (CONTRACT.md 2866): a failed stop is a diagnostic. It is a timeline notice whenever it
 				// lands, so one after the browser stopped waiting is still shown; a stop whose task has
@@ -1098,7 +1104,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						(task) => task.key.taskId === stillLive.key.taskId,
 					)?.detail;
 					notes.push({
-						id: `stop-failed-${event.sequence}`,
+						key: "stop-failed",
 						text: `Could not stop ${backgroundTaskText({
 							kind: stillLive.kind,
 							type: stillLive.taskType,
@@ -1113,28 +1119,14 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
-				for (const { id: messageId, text } of notes) {
-					yield* sql`INSERT INTO messages
-						(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
-						VALUES (${messageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt},
-							${event.createdAt}, ${ctx.version},
-							(SELECT COALESCE(MAX(ordinal), 0) + 1 FROM messages WHERE session_id = ${event.sessionId}))
-						ON CONFLICT (id) DO NOTHING`;
-					yield* sql`INSERT INTO message_parts
-						(id, message_id, type, text, metadata, sort_order, created_at, updated_at, version)
-						VALUES (${`${messageId}-part`}, ${messageId}, 'text', ${text},
-							${JSON.stringify({ notice: true })}, 0, ${event.createdAt}, ${event.createdAt},
-							${ctx.version})
-						ON CONFLICT (id) DO NOTHING`;
-				}
-				// 82tn.50: a notice outside any Run is the last Run's; one inside a Run joins its node.
-				if (before.active === undefined)
-					yield* joinHeadWhileIdle(
-						event.sessionId,
-						notes.map(({ id }) => id),
-					);
+				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(
-					notes.map(({ id }) => id),
+					(yield* Effect.forEach(notes, (note) =>
+						writeTranscriptNotice(event, note, {
+							version: ctx.version,
+							runWasOpen: before.active !== undefined,
+						}),
+					)).flat(),
 					ctx,
 				);
 				if (event.type === "evidence.tasks_snapshot")

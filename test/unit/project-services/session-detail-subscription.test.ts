@@ -2267,7 +2267,7 @@ describe("transcript states carried by the detail feed alone", () => {
 			expect(namesOf(errored)).toEqual([
 				"m0",
 				"m1",
-				"turn-error-7/turn-error-part-7",
+				"turn-error-7/turn-error-7-part",
 				"turn-error-7",
 			]);
 			const live = [...opening, ...errored];

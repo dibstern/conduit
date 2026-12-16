@@ -430,6 +430,15 @@ _Avoid_: Resume, which names a session with a Limit Recovery continuing;
 the native resume command, which is a send but not a Run; Resume Planner;
 Continuation.
 
+## Transcript Notice
+
+**Transcript Notice** is a transcript row conduit writes itself, never the
+provider: a notice (a silence, lost background work, a failed stop, a provider's
+informational notice) or a turn's error. It is the last word of the Run open
+when its fact arrived, or of the Head's node when none was. A notice never
+reaches the model; a turn error does, through the context handoff.
+_Avoid_: system message, which names the browser's rendering of one.
+
 ## Tool Call
 
 A **tool call** is one tool invocation, recorded only by its existing tool row

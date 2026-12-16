@@ -26,7 +26,6 @@ import {
 import {
 	headMoveDiff,
 	joinForkPoint,
-	joinHeadWhileIdle,
 	keepOffHead,
 	refreshHistoryHead,
 	restoreToHead,
@@ -38,6 +37,7 @@ import { makeRunLedgerArm } from "./run-ledger-arm.js";
 import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
 import { stampToolRow } from "./tool-row-run.js";
+import { writeTranscriptNotice } from "./transcript-notice.js";
 
 export class ProjectionError extends Data.TaggedError("ProjectionError")<{
 	readonly projector: string;
@@ -1536,18 +1536,11 @@ export const makeMessageProjector = defineProjector(() => ({
 						AND run.status = 'running' AND run.started_at IS NOT NULL`;
 					if (!owner) return [];
 				}
-				const messageId = `turn-notice-${event.sequence}`;
-				yield* sql`INSERT INTO messages
-					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
-					VALUES (${messageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.sessionId)})
-					ON CONFLICT (id) DO NOTHING`;
-				yield* sql`INSERT INTO message_parts
-					(id, message_id, type, text, metadata, sort_order, created_at, updated_at, version)
-					VALUES (${`turn-notice-part-${event.sequence}`}, ${messageId}, 'text', ${event.data.text},
-						${encodeJson({ notice: true })}, 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version})
-					ON CONFLICT (id) DO NOTHING`;
-				yield* joinHeadWhileIdle(event.sessionId, [messageId]);
-				return [messageId];
+				return yield* writeTranscriptNotice(
+					event,
+					{ key: "turn-notice", text: event.data.text },
+					{ version: ctx.version },
+				);
 			}
 
 			if (isEventType(event, "turn.error")) {
@@ -1559,21 +1552,15 @@ export const makeMessageProjector = defineProjector(() => ({
 				// content: a synthetic message after the turn's own, keyed on the
 				// event sequence. A part on the turn's message would be lost when
 				// a REST snapshot rewrites that message's parts.
-				const errorMessageId = `turn-error-${event.sequence}`;
-				yield* sql`
-					INSERT INTO messages
-					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
-					VALUES (${errorMessageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.sessionId)})
-					ON CONFLICT (id) DO NOTHING`;
-				yield* sql`
-					INSERT INTO message_parts
-					(id, message_id, type, text, metadata, sort_order, created_at, updated_at, version)
-					VALUES (${`turn-error-part-${event.sequence}`}, ${errorMessageId}, 'error', ${event.data.error},
-						${event.data.code === undefined ? null : encodeJson({ code: event.data.code })},
-						0, ${event.createdAt}, ${event.createdAt}, ${ctx.version})
-					ON CONFLICT (id) DO NOTHING`;
-				yield* joinHeadWhileIdle(event.sessionId, [errorMessageId]);
-				return [errorMessageId];
+				return yield* writeTranscriptNotice(
+					event,
+					{
+						key: "turn-error",
+						text: event.data.error,
+						error: { code: event.data.code },
+					},
+					{ version: ctx.version },
+				);
 			}
 
 			if (isEventType(event, "session.compaction")) {

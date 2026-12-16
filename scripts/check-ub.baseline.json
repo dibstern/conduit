@@ -1143,7 +1143,7 @@
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
 			"lib.persistence.effect.run-ledger-arm.commandFor": 104,
-			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 78
+			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 76
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
