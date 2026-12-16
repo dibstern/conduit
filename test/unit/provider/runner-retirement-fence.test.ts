@@ -816,7 +816,6 @@ it.effect(
 					return yield* Effect.die("missing old runner");
 				old.onUpgradeState({
 					quiescent: false,
-					turnInFlight: true,
 					revision: 1,
 					snapshot: {
 						input: {
@@ -847,7 +846,6 @@ it.effect(
 				expect((yield* Fiber.join(sending)).status).toBe("cancelled");
 				old.onUpgradeState({
 					quiescent: true,
-					turnInFlight: false,
 					revision: 2,
 					snapshot: {
 						input: {

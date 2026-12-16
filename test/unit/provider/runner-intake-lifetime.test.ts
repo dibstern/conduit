@@ -73,14 +73,12 @@ it("keeps native activity after intake acknowledgement and waits for it before s
 				yield* Effect.sleep("20 millis");
 				expect(ended).toBe(false);
 				expect(
-					yield* runner.hasActiveTurnsEffect?.("session") ??
-						Effect.succeed(false),
+					yield* runner.hasDemandEffect?.("session") ?? Effect.succeed(false),
 				).toBe(true);
 				active = false;
 				while (!ended) yield* Effect.sleep("10 millis");
 				expect(
-					yield* runner.hasActiveTurnsEffect?.("session") ??
-						Effect.succeed(true),
+					yield* runner.hasDemandEffect?.("session") ?? Effect.succeed(true),
 				).toBe(false);
 			}),
 		),

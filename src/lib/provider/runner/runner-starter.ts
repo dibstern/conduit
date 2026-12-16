@@ -11,10 +11,8 @@ import {
 	Exit,
 	type FiberSet,
 	Option,
-	PubSub,
 	Schedule,
 	Semaphore,
-	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
 import { RunnerWriteOrigin } from "../../contracts/stored-event.js";
@@ -389,7 +387,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 					resumeSessionId: state?.resumeSessionId,
 				};
 			});
-		const turnEnds = yield* PubSub.unbounded<string>();
 		const activeEntries = () =>
 			[...stops.records.values()].flatMap((record) => {
 				const entry = record.identity.entry;
@@ -1518,7 +1515,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 						);
 					},
 					onUpgradeState: (state) => {
-						const wasInFlight = entry.upgrade.state?.turnInFlight === true;
 						if (
 							!Entry.upgradeState(
 								entry,
@@ -1538,12 +1534,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 								kind: "runner-snapshot-observed",
 								sessionId,
 							});
-						if (
-							stops.currentEntry(sessionId) === entry &&
-							wasInFlight &&
-							state.turnInFlight === false
-						)
-							PubSub.publishUnsafe(turnEnds, sessionId);
 						upgrade(sessionId, entry);
 					},
 					onIdleExit: () => {
@@ -2669,7 +2659,6 @@ export const makeRunnerStarter = (options: RunnerStarterOptions) =>
 			upgrade,
 			recover,
 			startStored,
-			turnEnds: Effect.map(PubSub.subscribe(turnEnds), Stream.fromSubscription),
 			retireSurvivor,
 			reportStart,
 			detachSession,

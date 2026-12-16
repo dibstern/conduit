@@ -131,7 +131,7 @@ export interface RunnerLaunch {
 	) => Effect.Effect<NativeSessionRunner, never, Scope.Scope>;
 	readonly upgradeState: () => Omit<
 		RunnerUpgradeState,
-		"quiescent" | "turnInFlight" | "revision"
+		"quiescent" | "revision"
 	>;
 	readonly acceptCommand: (command: SessionCommand) => void;
 	readonly changesAccount?: (
@@ -387,8 +387,6 @@ export const runSessionRunner = (
 		let activeCommands = 0;
 		let activeOutputs = 0;
 		let revision = 0;
-		let turnInFlight = false;
-		let reportedTurnInFlight: boolean | undefined;
 		let reportedQuiescent: boolean | undefined;
 		let sourceDelivery: RunnerSourceDelivery | undefined;
 		let sourceDeliveryInvalidated: Deferred.Deferred<void> | undefined;
@@ -413,7 +411,6 @@ export const runSessionRunner = (
 			!isBackgroundBusy();
 		const upgradeState = (): RunnerUpgradeState => ({
 			quiescent: quiescent(),
-			turnInFlight,
 			revision,
 			...launch.upgradeState(),
 			...(sourceDelivery ? { sourceDelivery } : {}),
@@ -425,7 +422,6 @@ export const runSessionRunner = (
 			if (
 				quiet === reportedQuiescent &&
 				sourceDelivery === reportedDelivery &&
-				turnInFlight === reportedTurnInFlight &&
 				snapshot === reportedSnapshot &&
 				resumeSessionId === reportedResume &&
 				liveConfiguration === reportedConfiguration
@@ -433,7 +429,6 @@ export const runSessionRunner = (
 				return;
 			reportedQuiescent = quiet;
 			reportedDelivery = sourceDelivery;
-			reportedTurnInFlight = turnInFlight;
 			const changedSnapshot = snapshot !== reportedSnapshot;
 			reportedSnapshot = snapshot;
 			reportedResume = resumeSessionId;
@@ -444,7 +439,6 @@ export const runSessionRunner = (
 					type: "upgrade-state",
 					state: {
 						quiescent: quiet,
-						turnInFlight,
 						revision,
 						...(sourceDelivery ? { sourceDelivery } : {}),
 						...(changedSnapshot && snapshot ? { snapshot } : {}),
@@ -478,7 +472,6 @@ export const runSessionRunner = (
 			isCandidate: () => role._tag === "Candidate",
 			isBackgroundBusy,
 			turnStateChanged: (inFlight) => {
-				turnInFlight = inFlight;
 				idle?.setTurnInFlight(inFlight);
 				reportUpgradeState();
 				if (!inFlight) retireWhenQuiescent();

@@ -1,10 +1,4 @@
-import {
-	Context,
-	type Effect,
-	type Option,
-	type Scope,
-	type Stream,
-} from "effect";
+import { Context, type Effect, type Option } from "effect";
 import type { Account } from "../../contracts/account.js";
 import type { AttachmentRef } from "../../contracts/attachment-ref.js";
 import type { AccountSwitchBusy } from "../../contracts/limit-recovery.js";
@@ -313,10 +307,6 @@ export interface SessionRunner {
 		sessionId: string,
 		control: ProviderControlContext,
 	) => Effect.Effect<ProviderControlCommandStatus, SessionFailure>;
-	/** Native execution and pending intake, independent of an intake reply. */
-	hasActiveTurnsEffect?(sessionId: string): Effect.Effect<boolean>;
-	/** Wake inbox drains after native activity ends, even without a stored event. */
-	readonly turnEnds?: Effect.Effect<Stream.Stream<string>, never, Scope.Scope>;
 	readonly recoverEffect?: Effect.Effect<void, SessionFailure>;
 	/** A run a retired runner still holds is settled by its retirement, not orphan recovery. */
 	readonly ownsRetirementCleanupEffect?: (

@@ -474,7 +474,6 @@ export const makeProcessSessionRunner = (
 			upgrade,
 			recover,
 			startStored,
-			turnEnds,
 			retireSurvivor,
 			reportStart,
 			detachSession,
@@ -540,18 +539,7 @@ export const makeProcessSessionRunner = (
 				sends.setAdmission(admit);
 			}
 			readonly sendScopes = sendScopes;
-			readonly turnEnds = turnEnds;
 
-			hasActiveTurnsEffect(sessionId: string): Effect.Effect<boolean> {
-				return Effect.sync(() => {
-					const entry = stops.currentEntry(sessionId);
-					return (
-						entry !== undefined &&
-						Entry.countsTowardDemand(entry.lifecycle) &&
-						entry.upgrade.state?.turnInFlight === true
-					);
-				});
-			}
 			getControlCommandStatusEffect(
 				sessionId: string,
 				control: ProviderControlContext,

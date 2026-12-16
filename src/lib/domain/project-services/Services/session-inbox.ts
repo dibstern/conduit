@@ -516,6 +516,7 @@ export const SessionInboxLive = Layer.effect(
 					running: string | null;
 					closing: number;
 					head_moving: number;
+					ledger_active: number;
 				}>`WITH latest_run AS (${inboxRunStatusQuery(sql, sessionId)}) SELECT
 					(SELECT status FROM latest_run) AS run_status,
 					(SELECT provider FROM sessions WHERE id = ${sessionId}) AS provider,
@@ -545,7 +546,9 @@ export const SessionInboxLive = Layer.effect(
 						WHERE session_id = ${sessionId} AND effect_type = 'end_session'
 						AND command_id LIKE ${`${CLOSE_PREFIX}%`}
 						AND status IN ('held', 'pending', 'running', 'retryable_failed')) AS closing,
-					${headMoveInProgress(sql, sessionId)} AS head_moving`;
+					${headMoveInProgress(sql, sessionId)} AS head_moving,
+					EXISTS (SELECT 1 FROM run_ledger_sessions
+						WHERE session_id = ${sessionId} AND active_run_id IS NOT NULL) AS ledger_active`;
 				const known =
 					inputId === undefined
 						? false
@@ -580,13 +583,11 @@ export const SessionInboxLive = Layer.effect(
 					now: yield* Clock.currentTimeMillis,
 				});
 				const fences = providerTurnService.turnFences(sessionId);
-				// Claude wake-up turns can hold a query without a durable run.
+				// A Claude wake-up turn is a ledger wake Run with no provider run.
 				const turnInFlight =
-					Option.isSome(account) && account.value.driver === "claude"
-						? yield* registry
-								?.getInstance(account.value.driver)
-								?.hasActiveTurnsEffect?.(sessionId) ?? Effect.succeed(false)
-						: false;
+					Option.isSome(account) &&
+					account.value.driver === "claude" &&
+					facts?.ledger_active === 1;
 				return {
 					provider: facts?.provider ?? undefined,
 					queued,
@@ -974,12 +975,6 @@ export const SessionInboxLive = Layer.effect(
 		// registered would fail and pause a queue for no reason.
 		const advances = yield* bus.subscribeAdvances();
 		const lifts = yield* providerTurnService.fenceLifts;
-		const turnEnds = yield* Effect.forEach(
-			registry?.listProviders() ?? [],
-			(providerId) =>
-				registry?.getInstance(providerId)?.turnEnds ??
-				Effect.succeed(Stream.empty),
-		);
 		const ready = yield* Deferred.make<void>();
 		yield* Effect.forkScoped(
 			Deferred.await(ready).pipe(
@@ -1022,13 +1017,7 @@ export const SessionInboxLive = Layer.effect(
 										? drainSessions(advance.sessionIds)
 										: Effect.void,
 							),
-							Stream.map(
-								turnEnds.reduce(
-									(merged, ends) => Stream.merge(merged, ends),
-									lifts,
-								),
-								(sessionId) => drainSessions([sessionId]),
-							),
+							Stream.map(lifts, (sessionId) => drainSessions([sessionId])),
 						),
 						(drain) => drain,
 					),

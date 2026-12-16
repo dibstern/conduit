@@ -843,18 +843,14 @@ for (const { name, mode } of [
 						if (mode === "role-reservation") {
 							callbacks.turnStateChanged(true);
 							yield* Effect.tryPromise(() =>
-								vi.waitFor(() =>
-									expect(states.at(-1)?.turnInFlight).toBe(true),
-								),
+								vi.waitFor(() => expect(states.at(-1)?.quiescent).toBe(false)),
 							);
 							expect(
 								yield* client.retireEffect(states.at(-1)?.revision ?? -1),
 							).toBe(false);
 							callbacks.turnStateChanged(false);
 							yield* Effect.tryPromise(() =>
-								vi.waitFor(() =>
-									expect(states.at(-1)?.turnInFlight).toBe(false),
-								),
+								vi.waitFor(() => expect(states.at(-1)?.quiescent).toBe(true)),
 							);
 							expect(
 								yield* client.retireEffect(states.at(-1)?.revision ?? -1),

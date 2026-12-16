@@ -444,7 +444,7 @@
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
 			"lib.domain.project-services.Services.session-inbox.commit": 30,
 			"lib.domain.project-services.Services.session-inbox.decideInbox": 48,
-			"lib.domain.project-services.Services.session-inbox.readView": 37,
+			"lib.domain.project-services.Services.session-inbox.readView": 34,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4,
 			"lib.domain.project-services.Services.session-inbox.submitHeld": 21
@@ -1710,7 +1710,6 @@
 			"lib.provider.runner.process-session-runner.makeProcessSessionRunner": 74,
 			"lib.provider.runner.process-session-runner.ProcessSessionRunner.getAccountSwitchBlockEffect": 13,
 			"lib.provider.runner.process-session-runner.ProcessSessionRunner.getControlCommandStatusEffect": 26,
-			"lib.provider.runner.process-session-runner.ProcessSessionRunner.hasActiveTurnsEffect": 4,
 			"lib.provider.runner.process-session-runner.ProcessSessionRunner.hasLiveProcessEffect": 26
 		},
 		"src/lib/provider/runner/process-table.ts": {
@@ -1749,7 +1748,7 @@
 		"src/lib/provider/runner/runner-host.ts": {
 			"lib.provider.runner.runner-host.decideRunnerRole": 13,
 			"lib.provider.runner.runner-host.reportDetachedGroups": 5,
-			"lib.provider.runner.runner-host.runSessionRunner": 273
+			"lib.provider.runner.runner-host.runSessionRunner": 272
 		},
 		"src/lib/provider/runner/runner-idle.ts": {
 			"lib.provider.runner.runner-idle.makeRunnerIdleExit": 29
@@ -1825,7 +1824,7 @@
 			"lib.provider.runner.runner-spool.RunnerSpool.truncate": 10
 		},
 		"src/lib/provider/runner/runner-starter.ts": {
-			"lib.provider.runner.runner-starter.makeRunnerStarter": 514
+			"lib.provider.runner.runner-starter.makeRunnerStarter": 510
 		},
 		"src/lib/provider/runner/runner-stored-send.ts": {
 			"lib.provider.runner.runner-stored-send.replayStoredSend": 57
