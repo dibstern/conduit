@@ -1191,7 +1191,7 @@
 		"src/lib/persistence/session-history-adapter.ts": {
 			"lib.persistence.session-history-adapter.browserMetadata": 17,
 			"lib.persistence.session-history-adapter.messageRowsToHistory": 28,
-			"lib.persistence.session-history-adapter.partRowToHistoryPart": 57,
+			"lib.persistence.session-history-adapter.partRowToHistoryPart": 55,
 			"lib.persistence.session-history-adapter.snapshotRowToHistory": 37
 		},
 		"src/lib/project-draft.ts": {

@@ -201,8 +201,7 @@ const makeSessionSetup = (owner: {
 					const gate = gates.get(sessionId);
 					return gate ? Deferred.await(gate) : Effect.void;
 				}),
-			// The setup projector writes parts as setup-${sessionId}-part, so a
-			// primary-key range avoids parsing every part's metadata at startup.
+			// A setup row's kind is indexed, so startup parses only setup parts' metadata.
 			recover: (projectId: string) =>
 				recovered.has(projectId)
 					? Effect.void
@@ -210,7 +209,7 @@ const makeSessionSetup = (owner: {
 				FROM messages m JOIN message_parts p ON p.message_id = m.id
 				JOIN sessions s ON s.id = m.session_id
 				WHERE s.project_id = ${projectId}
-					AND p.id >= 'setup-' AND p.id < 'setup.'
+					AND m.kind = 'setup'
 					AND CASE WHEN json_valid(p.metadata)
 					THEN json_extract(p.metadata, '$.setup.status') END = 'running'`.pipe(
 							Effect.mapError(

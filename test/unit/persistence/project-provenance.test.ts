@@ -160,6 +160,7 @@ describe("Bound project provenance", () => {
 			"0107_tool_row_lost_backfill",
 			"0108_tool_row_last_progress",
 			"0109_sessions_agent",
+			"0110_messages_kind_cause",
 		]);
 	});
 

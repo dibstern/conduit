@@ -73,6 +73,7 @@ describe("Schema Migration", () => {
 					[107, "tool_row_lost_backfill"],
 					[108, "tool_row_last_progress"],
 					[109, "sessions_agent"],
+					[110, "messages_kind_cause"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -166,6 +167,7 @@ describe("Schema Migration", () => {
 					[107, "tool_row_lost_backfill"],
 					[108, "tool_row_last_progress"],
 					[109, "sessions_agent"],
+					[110, "messages_kind_cause"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -431,6 +433,7 @@ describe("Schema Migration", () => {
 					unique: false,
 				},
 				{ name: "idx_messages_input_id", table: "messages", unique: false },
+				{ name: "idx_messages_kind", table: "messages", unique: false },
 				{
 					name: "idx_messages_session_order",
 					table: "messages",

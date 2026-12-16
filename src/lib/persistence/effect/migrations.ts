@@ -2308,6 +2308,43 @@ export const effectMigrationEntries = {
 		"agent",
 		"ALTER TABLE sessions ADD COLUMN agent TEXT",
 	),
+	// 5dwwx.43: a row conduit writes itself records its kind, and the event it is keyed on; NULL
+	// is a conversation row the provider held. The last time anything parses an id: today's
+	// prefixes, on the head path and off it (fork copies carry `_<fork>` suffixes).
+	"0110_messages_kind_cause": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const kind = (id: string) => `CASE
+			WHEN ${id} GLOB 'turn-error-[0-9]*' THEN 'turn_error'
+			WHEN ${id} GLOB 'compaction-[0-9]*' THEN 'compaction'
+			WHEN ${id} GLOB 'turn-notice-[0-9]*' OR ${id} GLOB 'lost-work-[0-9]*'
+				OR ${id} GLOB 'stop-failed-[0-9]*' OR ${id} GLOB 'silence-[0-9]*' THEN 'notice'
+			WHEN ${id} GLOB 'setup-*' THEN 'setup' END`;
+		// The sequence follows the prefix: drop the prefix's letters and dashes, read the number.
+		const cause = (id: string) =>
+			`CASE WHEN ${kind(id)} != 'setup'
+				THEN CAST(ltrim(${id}, 'abcdefghijklmnopqrstuvwxyz-') AS INTEGER) END`;
+		yield* runAddColumnMigrationIfMissing(
+			"messages",
+			"kind",
+			"ALTER TABLE messages ADD COLUMN kind TEXT CHECK (kind IN ('notice', 'turn_error', 'compaction', 'setup'))",
+		);
+		yield* runAddColumnMigrationIfMissing(
+			"messages",
+			"cause_sequence",
+			"ALTER TABLE messages ADD COLUMN cause_sequence INTEGER",
+		);
+		yield* sql.unsafe(
+			`UPDATE messages SET kind = ${kind("id")}, cause_sequence = ${cause("id")}
+			WHERE ${kind("id")} IS NOT NULL`,
+		);
+		yield* sql.unsafe(
+			`UPDATE history_off_head SET row_json = json_set(row_json,
+				'$.kind', ${kind("row_key")}, '$.cause_sequence', ${cause("row_key")})
+			WHERE source_table = 'messages' AND json_valid(row_json) AND ${kind("row_key")} IS NOT NULL`,
+		);
+		yield* sql`CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages (kind, session_id)
+			WHERE kind IS NOT NULL`;
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

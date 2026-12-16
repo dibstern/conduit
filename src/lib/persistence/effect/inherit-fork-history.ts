@@ -33,14 +33,30 @@ export const inheritForkHistory = (
 				WHERE cut.id = ${cutId} AND cut.session_id = ${sourceId}),
 				(${row}.created_at, ${row}.id) <= (${cutTimestamp}, ${cutId}))`;
 		};
+		// The Source and each session it inherited history from, with the suffix its copies of
+		// that session's ids carry in the Source.
+		const ancestors = sql`ancestors(session_id, suffix, through_sequence) AS (
+			SELECT ${sourceId}, '', ${event.sequence}
+			UNION ALL
+			SELECT COALESCE(json_extract(created.data, '$.forkedFrom'), json_extract(created.data, '$.parentId')),
+				'_' || ancestor.session_id || ancestor.suffix, created.sequence
+			FROM ancestors ancestor JOIN events created INDEXED BY idx_events_session_type
+				ON created.session_id = ancestor.session_id AND created.type = 'session.created'
+			WHERE created.sequence < ancestor.through_sequence
+			AND json_extract(created.data, '$.inheritsHistory') = 1
+			AND COALESCE(json_extract(created.data, '$.forkedFrom'), json_extract(created.data, '$.parentId')) IS NOT NULL
+		)`;
+		// A turn's error past the cut stays with its owning reply: the reply its event names, as
+		// the Source holds it.
 		const retained = sql`SELECT m.* FROM messages m
 			WHERE m.session_id = ${sourceId}
 			AND (${atOrBeforeCut("m")}
-				OR (m.id GLOB 'turn-error-[0-9]*' AND EXISTS (
-					SELECT 1 FROM events error JOIN messages owner
-						ON owner.id = json_extract(error.data, '$.messageId') ||
-							substr(m.id, length('turn-error-' || error.sequence) + 1)
-					WHERE error.sequence = CAST(substr(m.id, length('turn-error-') + 1) AS INTEGER)
+				OR (m.kind = 'turn_error' AND EXISTS (WITH RECURSIVE ${ancestors}
+					SELECT 1 FROM events error
+					JOIN ancestors ancestor ON ancestor.session_id = error.session_id
+					JOIN messages owner
+						ON owner.id = json_extract(error.data, '$.messageId') || ancestor.suffix
+					WHERE error.sequence = m.cause_sequence
 					AND error.type = 'turn.error' AND error.sequence < ${event.sequence}
 					AND owner.session_id = ${sourceId}
 					AND ${atOrBeforeCut("owner")}
@@ -53,17 +69,7 @@ export const inheritForkHistory = (
 		// Copy closed history, never live reservations or native execution.
 		// A bounded turn can predate its latest model. Resolve only that keyed
 		// metadata, following inherited ids back through creation events.
-		yield* sql`WITH RECURSIVE retained AS (${retained}), ancestors(session_id, suffix, through_sequence) AS (
-			SELECT ${sourceId}, '', ${event.sequence}
-			UNION ALL
-			SELECT COALESCE(json_extract(created.data, '$.forkedFrom'), json_extract(created.data, '$.parentId')),
-				'_' || ancestor.session_id || ancestor.suffix, created.sequence
-			FROM ancestors ancestor JOIN events created INDEXED BY idx_events_session_type
-				ON created.session_id = ancestor.session_id AND created.type = 'session.created'
-			WHERE created.sequence < ancestor.through_sequence
-			AND json_extract(created.data, '$.inheritsHistory') = 1
-			AND COALESCE(json_extract(created.data, '$.forkedFrom'), json_extract(created.data, '$.parentId')) IS NOT NULL
-		), answers AS (
+		yield* sql`WITH RECURSIVE retained AS (${retained}), ${ancestors}, answers AS (
 			SELECT turn_id, MIN(created_at) AS started_at, MAX(completed_at) AS completed_at,
 				SUM(cost) AS cost, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out
 			FROM retained WHERE role = 'assistant' GROUP BY turn_id
@@ -142,22 +148,21 @@ export const inheritForkHistory = (
 			 last_applied_seq, created_at, updated_at, context_window, version,
 			 is_backfilled, rest_digest, rest_event_id, rest_payload, parent_id,
 			 finish, error, input_id, steered, context_tokens, completed_at, is_human_sent,
-			 ordinal, history_node_id)
+			 ordinal, history_node_id, kind, cause_sequence)
 			SELECT m.id || ${suffix}, ${event.sessionId},
 				(SELECT t.id FROM turns t WHERE t.id = m.turn_id || ${suffix}
 					AND (m.role != 'user' OR EXISTS (SELECT 1 FROM retained a
 						WHERE a.turn_id = m.id AND a.role = 'assistant'))),
 				m.role, m.text, m.cost, m.tokens_in, m.tokens_out,
 				m.tokens_cache_read, m.tokens_cache_write, m.is_streaming,
-				CASE WHEN m.id GLOB 'compaction-[0-9]*' OR m.id GLOB 'turn-error-[0-9]*'
-					THEN m.is_inherited ELSE 1 END,
+				CASE WHEN m.kind IN ('compaction', 'turn_error') THEN m.is_inherited ELSE 1 END,
 				${event.sequence}, m.created_at, m.updated_at, m.context_window, ${version},
 				m.is_backfilled, m.rest_digest, m.rest_event_id, m.rest_payload,
 				m.parent_id || ${suffix}, m.finish, m.error, m.input_id, 0,
 				m.context_tokens, m.completed_at, 0,
 				-- The source's write order, so the child reads the same history
 				-- and its own messages number on from it.
-				m.ordinal, m.history_node_id
+				m.ordinal, m.history_node_id, m.kind, m.cause_sequence
 			FROM retained m ORDER BY m.ordinal, m.created_at, m.id
 			ON CONFLICT (id) DO NOTHING`;
 		// 82tn.50: the fork starts from a node: it keeps the copied rows' nodes and their Head.
@@ -234,8 +239,7 @@ export const inheritForkHistory = (
 		)
 			UPDATE sessions SET status = 'idle', updated_at = ${event.createdAt},
 				history_complete = 0, last_user_message_at = NULL,
-				last_message_at = (SELECT MAX(created_at) FROM retained
-					WHERE id NOT GLOB 'compaction-[0-9]*' AND id NOT GLOB 'turn-error-[0-9]*'),
+				last_message_at = (SELECT MAX(created_at) FROM retained WHERE kind IS NULL),
 				last_turn_end_version = (SELECT ${event.streamVersion} FROM ended),
 				last_turn_end_input_id = (SELECT input_id FROM ended),
 				last_turn_error_at = (SELECT completed_at FROM ended

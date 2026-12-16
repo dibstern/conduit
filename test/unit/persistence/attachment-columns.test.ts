@@ -28,7 +28,7 @@ const cannotHoldRefs = {
 		"id message_id type text tool_name call_id input result status surfacing_probabilities surfacing_model run_id folder ended_by parent_tool_id",
 	message_tombstones: "session_id message_id",
 	messages:
-		"id session_id turn_id role text rest_digest rest_event_id parent_id finish error input_id history_node_id",
+		"id session_id turn_id role text rest_digest rest_event_id parent_id finish error input_id history_node_id kind",
 	pending_approvals:
 		"id session_id turn_id type status tool_name input decision always details provider_process_id provider_request_id",
 	pending_inputs: "input_id session_id text state",

@@ -99,6 +99,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
   ],
   "messages": [
     {
+      "cause_sequence": null,
       "completed_at": null,
       "context_tokens": null,
       "context_window": null,
@@ -113,6 +114,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "is_human_sent": 0,
       "is_inherited": 0,
       "is_streaming": 0,
+      "kind": null,
       "last_applied_seq": null,
       "ordinal": 1,
       "parent_id": null,
@@ -132,6 +134,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "version": 1,
     },
     {
+      "cause_sequence": null,
       "completed_at": 1789523099007,
       "context_tokens": null,
       "context_window": 1000000,
@@ -146,6 +149,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "is_human_sent": 0,
       "is_inherited": 0,
       "is_streaming": 0,
+      "kind": null,
       "last_applied_seq": null,
       "ordinal": 2,
       "parent_id": null,
@@ -165,6 +169,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "version": 1,
     },
     {
+      "cause_sequence": null,
       "completed_at": 1789524324664,
       "context_tokens": null,
       "context_window": 1000000,
@@ -179,6 +184,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "is_human_sent": 0,
       "is_inherited": 0,
       "is_streaming": 0,
+      "kind": null,
       "last_applied_seq": null,
       "ordinal": 3,
       "parent_id": null,
@@ -198,6 +204,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "version": 1,
     },
     {
+      "cause_sequence": null,
       "completed_at": null,
       "context_tokens": null,
       "context_window": null,
@@ -212,6 +219,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "is_human_sent": 0,
       "is_inherited": 0,
       "is_streaming": 1,
+      "kind": null,
       "last_applied_seq": null,
       "ordinal": 4,
       "parent_id": null,

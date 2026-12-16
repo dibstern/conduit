@@ -57,15 +57,15 @@ export const readOwedRealignment = (
 		const target = removed.find(({ node }) => node === lost[0])?.id;
 		if (upstreamRemovedId !== undefined && upstreamRemovedId !== target)
 			return undefined;
-		// The provider resumes at the newest row it holds. Conduit's own notices (an error, a
-		// compaction marker) never reach it (as inherit-fork-history skips them), and nothing written
-		// since the first move did either: a send that reached it would have confirmed the move.
+		// The provider resumes at the newest row it holds. A row conduit wrote itself (a notice, an
+		// error, a compaction marker, a setup) never reached it, and nothing written since the first
+		// move did either: a send that reached it would have confirmed the move.
 		const [resume] = yield* sql<{
 			id: string;
 			node: string | null;
 		}>`SELECT id, history_node_id AS node FROM messages
 			WHERE session_id = ${sessionId}
-				AND id NOT GLOB 'compaction-[0-9]*' AND id NOT GLOB 'turn-error-[0-9]*'
+				AND kind IS NULL
 				AND id NOT IN (SELECT COALESCE(json_extract(data, '$.messageId'), '') FROM events
 					WHERE session_id = ${sessionId} AND sequence > ${first.started_at}
 						AND type = 'message.created')

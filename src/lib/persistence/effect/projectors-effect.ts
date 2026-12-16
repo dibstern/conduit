@@ -878,8 +878,8 @@ export const makeMessageProjector = defineProjector(() => ({
 			if (isEventType(event, "session.setup_started")) {
 				const messageId = `setup-${event.sessionId}`;
 				yield* sql`INSERT INTO messages
-					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
-					VALUES (${messageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.sessionId)})
+					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal, kind)
+					VALUES (${messageId}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.sessionId)}, 'setup')
 					ON CONFLICT (id) DO NOTHING`;
 				// Like other daemon notices, this uses the transcript's existing
 				// part storage. Typed metadata distinguishes it from agent text.
@@ -1667,8 +1667,8 @@ export const makeMessageProjector = defineProjector(() => ({
 				const messageId = `compaction-${event.sequence}`;
 				yield* sql`
 					INSERT INTO messages
-					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
-					VALUES (${messageId}, ${event.data.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.data.sessionId)})
+					(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal, kind, cause_sequence)
+					VALUES (${messageId}, ${event.data.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${nextOrdinal(sql, event.data.sessionId)}, 'compaction', ${event.sequence})
 					ON CONFLICT (id) DO NOTHING`;
 				yield* sql`
 					INSERT INTO message_parts

@@ -106,9 +106,9 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 		).toEqual([{ is_streaming: 1 }]);
 		expect(
 			await harness.query(
-				"SELECT type, text, metadata FROM message_parts WHERE metadata = '{\"notice\":true}'",
+				"SELECT p.type, p.text, p.metadata FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.kind = 'notice'",
 			),
-		).toEqual([{ type: "text", text, metadata: '{"notice":true}' }]);
+		).toEqual([{ type: "text", text, metadata: null }]);
 		const history = messageRowsToHistory(
 			await harness.sessionMessagesWithParts("s"),
 			{ pageSize: 50 },
@@ -139,7 +139,7 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 		);
 		expect(
 			await harness.query(
-				"SELECT text FROM message_parts WHERE metadata = '{\"notice\":true}'",
+				"SELECT p.text FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.kind = 'notice'",
 			),
 		).toEqual([{ text }]);
 	});
@@ -179,9 +179,9 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 		);
 		expect(
 			await harness.query(
-				"SELECT type, text, metadata FROM message_parts WHERE metadata = '{\"notice\":true}'",
+				"SELECT p.type, p.text, p.metadata FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.kind = 'notice'",
 			),
-		).toEqual([{ type: "text", text, metadata: '{"notice":true}' }]);
+		).toEqual([{ type: "text", text, metadata: null }]);
 		const history = messageRowsToHistory(
 			await harness.sessionMessagesWithParts("s"),
 			{ pageSize: 50 },
@@ -248,7 +248,7 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 		);
 		expect(
 			await harness.query(
-				"SELECT text FROM message_parts WHERE metadata = '{\"notice\":true}'",
+				"SELECT p.text FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.kind = 'notice'",
 			),
 		).toEqual([]);
 	});

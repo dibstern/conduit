@@ -7,8 +7,9 @@ import { joinHeadWhileIdle } from "./history-graph.js";
  * A Transcript Notice is a row conduit writes into a transcript itself: a notice, or a turn's
  * error. This is its one writer, for the projector and the Run Ledger arm alike. The caller decides
  * whether to post; this decides the row: its id (the key and the causing event's sequence, so a
- * replay writes the same row), its place in the session's write order, its one part, and its
- * History Node. It returns the row it wrote, which the caller stamps; a replay returns none.
+ * replay writes the same row), its kind and cause, its place in the session's write order, its one
+ * part, and its History Node. Readers go by the kind and cause, never the id. It returns the row it
+ * wrote, which the caller stamps; a replay returns none.
  *
  * A notice is the last word of the Run open when its fact arrived: it waits for that Run's seal,
  * or joins the Head when none was open.
@@ -40,17 +41,18 @@ export const writeTranscriptNotice = (
 			.join("-");
 		// A replay finds the row and writes nothing, whatever id an older build gave its part.
 		const [inserted] = yield* sql<{ id: string }>`INSERT INTO messages
-			(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal)
+			(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal,
+				kind, cause_sequence)
 			VALUES (${id}, ${event.sessionId}, 'assistant', '', 0, ${event.createdAt}, ${event.createdAt},
-				${context.version}, (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM messages WHERE session_id = ${event.sessionId}))
+				${context.version}, (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM messages WHERE session_id = ${event.sessionId}),
+				${notice.error ? "turn_error" : "notice"}, ${event.sequence})
 			ON CONFLICT (id) DO NOTHING
 			RETURNING id`;
 		if (!inserted) return [];
-		const metadata = notice.error
-			? notice.error.code === undefined
+		const metadata =
+			notice.error?.code === undefined
 				? null
-				: JSON.stringify({ code: notice.error.code })
-			: JSON.stringify({ notice: true });
+				: JSON.stringify({ code: notice.error.code });
 		yield* sql`INSERT INTO message_parts
 			(id, message_id, type, text, metadata, sort_order, created_at, updated_at, version)
 			VALUES (${`${id}-part`}, ${id}, ${notice.error ? "error" : "text"}, ${notice.text},

@@ -629,12 +629,15 @@ export const makePrepareTurn = (options: PrepareTurnOptions) =>
 					if (plan.deliveredThrough !== undefined) {
 						const created = yield* sql<{
 							messageId: string;
-						}>`SELECT CASE WHEN type = 'turn.error'
-							THEN 'turn-error-' || sequence
-							ELSE json_extract(data, '$.messageId') END AS messageId
-							FROM events
+						}>`SELECT json_extract(data, '$.messageId') AS messageId FROM events
 							WHERE session_id = ${sessionId} AND sequence > ${plan.deliveredThrough}
-								AND type IN ('message.created', 'turn.error')`;
+								AND type = 'message.created'
+							UNION ALL
+							SELECT id FROM messages
+							WHERE session_id = ${sessionId} AND kind = 'turn_error'
+								AND cause_sequence IN (SELECT sequence FROM events
+									WHERE session_id = ${sessionId} AND sequence > ${plan.deliveredThrough}
+										AND type = 'turn.error')`;
 						const messageIds = new Set(created.map((row) => row.messageId));
 						history = messages.filter((message) => messageIds.has(message.id));
 					}

@@ -115,6 +115,10 @@ export interface MessageRow {
 	is_streaming: number;
 	is_backfilled: number;
 	is_inherited?: number;
+	/** A row conduit wrote itself; absent or null for a conversation row the provider held. */
+	kind?: "notice" | "turn_error" | "compaction" | "setup" | null;
+	/** The sequence of the event a notice, turn error or compaction row is keyed on. */
+	cause_sequence?: number | null;
 	input_id?: string | null;
 	steered?: number;
 	rest_digest?: string | null;

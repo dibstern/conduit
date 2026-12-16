@@ -308,6 +308,21 @@ function partSurfacing(
 	};
 }
 
+/** A row's parts; a notice row's parts render as the notice itself. */
+function rowParts(row: MessageWithParts): HistoryMessagePart[] {
+	return row.parts.map(
+		(part): HistoryMessagePart =>
+			row.kind === "notice"
+				? {
+						id: part.id,
+						type: "notice",
+						text: part.text,
+						time: { start: part.created_at },
+					}
+				: partRowToHistoryPart(part, row.providerDriver),
+	);
+}
+
 /** A part from its row; a failed snapshot tool adds the error text only its payload holds. */
 function partRowToHistoryPart(
 	row: MessagePartRow,
@@ -316,13 +331,6 @@ function partRowToHistoryPart(
 ): HistoryMessagePart {
 	if (row.type === "text" && row.metadata != null) {
 		const metadata = parseObjectJson(row.metadata);
-		if (metadata?.["notice"] === true)
-			return {
-				id: row.id,
-				type: "notice",
-				text: row.text,
-				time: { start: row.created_at },
-			};
 		const value = metadata?.["setup"];
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const setup = Schema.decodeUnknownOption(ProjectSetupStateSchema)(
@@ -490,9 +498,7 @@ export function messageRowsToHistory(
 							completed: row.completed_at,
 						},
 					};
-		const parts = row.parts.map((part) =>
-			partRowToHistoryPart(part, row.providerDriver),
-		);
+		const parts = rowParts(row);
 
 		return {
 			id: row.id,
