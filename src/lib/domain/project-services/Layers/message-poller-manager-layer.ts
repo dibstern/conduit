@@ -5,6 +5,7 @@ import type { Message } from "../../../instance/sdk-types.js";
 import type { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { MessagePollerManager } from "../../../provider/opencode/message-poller-impl.js";
 import type { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
+import { hasNativeSession } from "../../daemon/Services/opencode-session-ids.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import {
 	ConfigTag,
@@ -45,15 +46,17 @@ export const MessagePollerManagerLive: Layer.Layer<
 								// Preserve the asynchronous handoff before starting native work.
 								yield* Effect.yieldNow;
 								const client = yield* sessionClient(sessionId);
-								if (Option.isNone(client))
-									return yield* Effect.fail(
-										new Error(`Session ${sessionId} not found`),
-									);
-								return yield* Effect.tryPromise({
-									try: (signal) =>
-										client.value.session.messages(sessionId, { signal }),
-									catch: (cause) => cause,
-								});
+								if (Option.isSome(client))
+									return yield* Effect.tryPromise({
+										try: (signal) =>
+											client.value.session.messages(sessionId, { signal }),
+										catch: (cause) => cause,
+									});
+								// A launched session has no native history until its first turn creates it.
+								if (!(yield* hasNativeSession(sessionId))) return [];
+								return yield* Effect.fail(
+									new Error(`Session ${sessionId} not found`),
+								);
 							}).pipe(Effect.scoped),
 						),
 				},

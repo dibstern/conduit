@@ -9,7 +9,6 @@ import { WorkspaceMoveError } from "../contracts/session-workspace.js";
 import { DeleteNeedsConfirm } from "../contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../daemon/global-settings.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
-import { hasNativeSession } from "../domain/daemon/Services/opencode-session-ids.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
 import { InputDraftsTag } from "../domain/project-services/Services/input-drafts.js";
 import { loadModelCatalog } from "../domain/project-services/Services/model-catalog.js";
@@ -146,10 +145,7 @@ const shouldStartOpenCodePoller = (sessionId: string) =>
 
 		const row = rowResult.success;
 		if (!row) return true;
-		if (getProviderDriver(row.provider)?.runsOpenCodeServer !== true)
-			return false;
-		// A launched session has no native messages to poll before its first turn.
-		return yield* hasNativeSession(sessionId);
+		return getProviderDriver(row.provider)?.runsOpenCodeServer === true;
 	});
 
 const switchClientToSession = (

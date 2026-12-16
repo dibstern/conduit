@@ -10,7 +10,9 @@
 // 7. a turn started elsewhere whose messages the stream missed never reaches stored history;
 // 8. reopening a project leaves the closed services' poller reading, or the reopened ones never poll;
 // 13. the done is notified twice;
-// 17. a session deleted while a tab views it keeps its poller.
+// 17. a session deleted while a tab views it keeps its poller;
+// cjak5.13: a tab viewing a launched session before its first turn never polls it once the turn
+//    creates the native session.
 import { randomUUID } from "node:crypto";
 import {
 	existsSync,
@@ -290,6 +292,36 @@ describe("OpenCode pollers keyed by demand", () => {
 		expect(afterLeave).toBe(0);
 	}, 120_000);
 
+	it("a tab viewing a launched session before its first turn polls it once the turn creates it", async () => {
+		const fixture = await start();
+		const author = await fixture.connect(
+			undefined,
+			undefined,
+			"process-test",
+			false,
+		);
+		// Creating the session views it, before any turn has created its native session.
+		const sessionId = await author.createSession(
+			"Viewed before its turn",
+			instanceId,
+			"opencode",
+		);
+		await author.send(sessionId, "first");
+		await fixture.closeOpenCodeStreams({ silenceReconnect: true });
+		// Past the reconnect, whose backfill reads the history once.
+		await pause(WINDOW_MS);
+		const viewed = await window(fixture, `/session/${sessionId}/message`);
+		await author.close();
+		proofs.push({
+			test: "viewed-before-first-turn",
+			windowMs: WINDOW_MS,
+			messageReadsViewed: viewed,
+		});
+		// One poller at 750 ms reads about four times a window.
+		expect(viewed).toBeGreaterThanOrEqual(2);
+		expect(viewed).toBeLessThanOrEqual(6);
+	});
+
 	it("a busy session no tab views completes, and a tab on another project gets one done alert", async () => {
 		const fixture = await start();
 		const author = await fixture.connect(
@@ -304,8 +336,6 @@ describe("OpenCode pollers keyed by demand", () => {
 			"opencode",
 		);
 		await hold(fixture, author, sessionId);
-		// The author's tab polls the session once its first turn has created it.
-		await author.view(sessionId);
 		await busy(fixture, sessionId);
 		const slugB = await addProject(fixture, join(fixture.root, "project-b"));
 		const elsewhere = await fixture.connect(undefined, undefined, slugB, false);
