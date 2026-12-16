@@ -43,7 +43,10 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { ThreadReadInput } from "../../../src/lib/provider/conduit-tools.js";
 import { readSessionState } from "../../../src/lib/session/session-state.js";
-import type { SessionInfo } from "../../../src/lib/shared-types.js";
+import type {
+	SessionInfo,
+	SessionPermissionMode,
+} from "../../../src/lib/shared-types.js";
 import { activeRunEvents } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAccountDirectory,
@@ -97,6 +100,24 @@ import { partialFake } from "../../helpers/partial-fake.js";
 //   subscription is missed; the outcome is not the input's Run's; idle drops
 //   the latest Run's outcome; the cursor does not start at the input's
 //   message; a read token is refused.
+// - Send, answer and interrupt (md2y.5): a read token reaches the browser's
+//   commands; a session whose current mode, read at the call, ranks above the
+//   Caller's ceiling is steered, answered or stopped (2); an unknown session
+//   reaches a command instead of failing with UnknownSession.
+//   Send: a message sent while an AskUserQuestion is open in the session or a
+//   child, which would end that question unanswered, is admitted instead of
+//   refused with NeedsAnswer naming the question's tool id and questions (11); a
+//   steer is queued, or a refused steer reports success; a retry whose input is
+//   admitted sends again or returns another id; two Callers' same
+//   clientRequestId, or one Caller's on two sessions, share an input id.
+//   Answer: a permission prompt or ExitPlanMode is answered as a question
+//   instead of refused with NotAQuestion (12); an unknown tool id, a closed one,
+//   or one outside the session's family reaches the browser's answer instead of
+//   failing with UnknownQuestion; a child session's question cannot be answered
+//   through its parent; a retry after the answer fails or answers again.
+//   Interrupt: an idle session, or a retry once the Run has ended, is sent a
+//   Stop; a busy one is not stopped through the browser's Stop, or a retry
+//   during the Stop carries another command id.
 const entry = (
 	_tag: "Ready" | "Registering",
 	slug: string,
@@ -247,10 +268,17 @@ const overrides = Ref.makeUnsafe<OverridesState>({
 });
 type CreateRequest = Parameters<BrowserCommands["Service"]["createSession"]>;
 type SubmitRequest = Parameters<BrowserCommands["Service"]["submitInput"]>[1];
+type AnswerRequest = Parameters<
+	BrowserCommands["Service"]["answerQuestion"]
+>[0];
+type CancelRequest = Parameters<BrowserCommands["Service"]["cancelSession"]>;
 const created: CreateRequest[] = [];
 const submitted: SubmitRequest[] = [];
-// input.submit's rate limit, which it checks before it dedupes an input id.
-const limiter = { refuses: false };
+const answered: AnswerRequest[] = [];
+const cancelled: CancelRequest[] = [];
+// input.submit's rate limit, which it checks before it dedupes an input id, and
+// the session inbox's steer refusal, which admits nothing.
+const limiter = { refuses: false, refusesSteer: false };
 // The browser's commands: creating yields before the store records the session,
 // so an unserialized race would create twice. A sent input id is admitted.
 const commands = BrowserCommands.of({
@@ -265,11 +293,27 @@ const commands = BrowserCommands.of({
 		limiter.refuses
 			? Effect.fail(new WsRpcError({ message: "Rate limited." }))
 			: Effect.sync(() => {
+					if (limiter.refusesSteer && request.delivery === "steer")
+						return { ok: false, reason: "prompt_open" } as const;
 					submitted.push(request);
 					return { ok: true, sessionId: request.sessionId, handedOff: false };
 				}),
 	admitted: (_projectSlug, inputId) =>
 		Effect.sync(() => submitted.some((sent) => sent.inputId === inputId)),
+	// The first answer to a tool id wins; a retry of its command is that answer.
+	answerQuestion: (request) =>
+		Effect.suspend(() => {
+			const first = answered.find(({ toolId }) => toolId === request.toolId);
+			if (first && first.commandId !== request.commandId)
+				return Effect.fail(new WsRpcError({ message: "Already answered." }));
+			if (!first) answered.push(request);
+			return Effect.succeed({ ok: true } as const);
+		}),
+	cancelSession: (projectSlug, request) =>
+		Effect.sync(() => {
+			cancelled.push([projectSlug, request]);
+			return { ok: true } as const;
+		}),
 });
 const reads: { sessionId: string; input: ThreadReadInput }[] = [];
 const page = {
@@ -351,7 +395,10 @@ const task = {
 const reset = Effect.sync(() => {
 	created.length = 0;
 	submitted.length = 0;
+	answered.length = 0;
+	cancelled.length = 0;
 	limiter.refuses = false;
+	limiter.refusesSteer = false;
 });
 
 describe("Session Orchestration", () => {
@@ -727,11 +774,11 @@ describe("Session Orchestration", () => {
 	);
 });
 
-describe("Session Orchestration wait", () => {
+describe("Session Orchestration wait, send, answer and interrupt", () => {
 	const sid = "ses_wait";
 	const opens = { count: 0 };
-	// The session's Project is the in-memory store each test commits to; the
-	// session directory reads it, as the daemon's does.
+	// The session's Project is the in-memory store each test commits to, with the
+	// session modes above; the session directory reads it, as the daemon's does.
 	const storeProjects = Layer.effect(
 		ProjectServices,
 		Effect.map(Effect.context<SqlClient.SqlClient>(), (context) =>
@@ -739,7 +786,9 @@ describe("Session Orchestration wait", () => {
 				open: () =>
 					Effect.sync(() => {
 						opens.count += 1;
-						return context as Context.Context<ProjectParts>;
+						return context.pipe(
+							Context.add(OverridesStateTag, overrides),
+						) as Context.Context<ProjectParts>;
 					}),
 			}),
 		),
@@ -779,6 +828,27 @@ describe("Session Orchestration wait", () => {
 				timeoutSeconds: 0,
 				...(afterInputId ? { afterInputId } : {}),
 			}),
+		);
+	const questions = [
+		{
+			question: "Continue?",
+			header: "Runner",
+			options: [{ label: "Continue", description: "Continue the turn" }],
+			multiSelect: false,
+		},
+	];
+	const asked = (sessionId: string, id: string) =>
+		canonicalEvent("question.asked", sessionId, { id, sessionId, questions });
+	const approval = (sessionId: string, id: string, toolName: string) =>
+		canonicalEvent("permission.asked", sessionId, {
+			id,
+			sessionId,
+			toolName,
+			input: {},
+		});
+	const setMode = (sessionId: string, mode: SessionPermissionMode) =>
+		setPermissionMode(sessionId, mode).pipe(
+			Effect.provideService(OverridesStateTag, overrides),
 		);
 	/** Forks a wait and returns once its first read ran: from then on it is listening. */
 	const forkWait = (input: {
@@ -892,26 +962,12 @@ describe("Session Orchestration wait", () => {
 					...activeRunEvents(sid, "u1"),
 					ended("u1"),
 				]);
-				const questions = [
-					{
-						question: "Continue?",
-						header: "Runner",
-						options: [{ label: "Continue", description: "Continue the turn" }],
-						multiSelect: false,
-					},
-				];
 				const waiting = yield* forkWait({});
 				expect(yield* Fiber.join(waiting)).toEqual({
 					state: "idle",
 					runOutcome: "completed",
 				});
-				yield* commit([
-					canonicalEvent("question.asked", "ses_child", {
-						id: "toolu_ask",
-						sessionId: "ses_child",
-						questions,
-					}),
-				]);
+				yield* commit([asked("ses_child", "toolu_ask")]);
 				expect(yield* read("u1")).toEqual({
 					state: "needs_answer",
 					openQuestions: { toolId: "toolu_ask", questions },
@@ -983,6 +1039,245 @@ describe("Session Orchestration wait", () => {
 					_tag: "UnknownSession",
 					sessionId: sid,
 				});
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"send, answer and interrupt refuse a read token, an unknown session and a session whose current mode is above the Caller's ceiling, before any command",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), created("ses_1")]);
+				const orchestration = yield* SessionOrchestration;
+				const refusals = (caller: Caller, sessionId: string) =>
+					Effect.all([
+						orchestration
+							.send(caller, {
+								sessionId,
+								message: "Go on",
+								clientRequestId: "r",
+							})
+							.pipe(Effect.flip),
+						orchestration
+							.answer(caller, {
+								sessionId,
+								toolId: "toolu_ask",
+								answers: {},
+								clientRequestId: "r",
+							})
+							.pipe(Effect.flip),
+						orchestration
+							.interrupt(caller, { sessionId, clientRequestId: "r" })
+							.pipe(Effect.flip),
+					]);
+				for (const refusal of yield* refusals(reader, sid))
+					expect(refusal).toMatchObject({ _tag: "Forbidden" });
+				for (const refusal of yield* refusals(driver, "ses_none"))
+					expect(refusal).toMatchObject({
+						_tag: "UnknownSession",
+						sessionId: "ses_none",
+					});
+				yield* setMode(sid, "full");
+				for (const refusal of yield* refusals(driver, sid))
+					expect(refusal).toMatchObject({
+						_tag: "AboveCeiling",
+						permissionMode: "full",
+						ceiling: "auto",
+					});
+				// Read at each call: the lead session, at acceptEdits, may not drive it at auto.
+				yield* setMode(sid, "auto");
+				for (const refusal of yield* refusals(lead, sid))
+					expect(refusal).toMatchObject({
+						_tag: "AboveCeiling",
+						permissionMode: "auto",
+						ceiling: "acceptEdits",
+					});
+				expect([submitted, answered, cancelled]).toEqual([[], [], []]);
+				yield* setMode(sid, "ask");
+				yield* orchestration.send(lead, {
+					sessionId: sid,
+					message: "Go on",
+					clientRequestId: "r",
+				});
+				expect(submitted).toHaveLength(1);
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"a send while a question is open in the family is refused with NeedsAnswer; a steer is sent as one, a refused steer admits nothing, and a retry returns the same input id without sending",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([
+					created(sid),
+					created("ses_child", sid),
+					created("ses_1"),
+					asked("ses_child", "toolu_ask"),
+				]);
+				const orchestration = yield* SessionOrchestration;
+				const send = (steer: boolean, caller: Caller = driver) =>
+					orchestration.send(caller, {
+						sessionId: sid,
+						message: "Go on",
+						steer,
+						clientRequestId: "a",
+					});
+				expect(yield* send(false).pipe(Effect.flip)).toMatchObject({
+					_tag: "NeedsAnswer",
+					sessionId: sid,
+					toolId: "toolu_ask",
+					questions,
+				});
+				yield* commit([
+					canonicalEvent("question.resolved", "ses_child", {
+						id: "toolu_ask",
+						answers: {},
+					}),
+				]);
+				limiter.refusesSteer = true;
+				expect(yield* send(true).pipe(Effect.flip)).toMatchObject({
+					_tag: "SteerRefused",
+					reason: "prompt_open",
+				});
+				limiter.refusesSteer = false;
+				const { inputId } = yield* send(true);
+				expect(inputId).toMatch(/^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+				// A retry is admitted already: nothing is sent, not even as a queued input.
+				expect(yield* send(false)).toEqual({ inputId });
+				// Another Caller's same request id is a message of its own.
+				const other = yield* send(false, lead);
+				expect(other.inputId).not.toBe(inputId);
+				expect(submitted).toEqual([
+					{
+						_tag: "input.submit",
+						sessionId: sid,
+						inputId,
+						text: "Go on",
+						delivery: "steer",
+						originId: "mcp:token:lead",
+					},
+					expect.objectContaining({
+						inputId: other.inputId,
+						delivery: "queue",
+						originId: "mcp:session:ses_1",
+					}),
+				]);
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"an answer to a permission prompt or ExitPlanMode is refused with NotAQuestion, one outside the family or closed with UnknownQuestion; a child's question is answered through its parent, and a retry succeeds again",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([
+					created(sid),
+					created("ses_child", sid),
+					created("ses_other"),
+					asked("ses_child", "toolu_ask"),
+					asked("ses_other", "toolu_other"),
+					approval(sid, "toolu_plan", "ExitPlanMode"),
+					approval("ses_child", "toolu_bash", "Bash"),
+				]);
+				const orchestration = yield* SessionOrchestration;
+				const answer = (toolId: string, clientRequestId = "a") =>
+					orchestration.answer(driver, {
+						sessionId: sid,
+						toolId,
+						answers: { "0": "Continue" },
+						clientRequestId,
+					});
+				for (const [toolId, toolName] of [
+					["toolu_plan", "ExitPlanMode"],
+					["toolu_bash", "Bash"],
+				] as const)
+					expect(yield* answer(toolId).pipe(Effect.flip)).toMatchObject({
+						_tag: "NotAQuestion",
+						toolId,
+						toolName,
+					});
+				for (const toolId of ["toolu_none", "toolu_other"])
+					expect(yield* answer(toolId).pipe(Effect.flip)).toMatchObject({
+						_tag: "UnknownQuestion",
+						sessionId: sid,
+						toolId,
+					});
+				// The answer resumes the child, so the child's own mode is held to the ceiling.
+				yield* setMode("ses_child", "full");
+				expect(yield* answer("toolu_ask").pipe(Effect.flip)).toMatchObject({
+					_tag: "AboveCeiling",
+					permissionMode: "full",
+					ceiling: "auto",
+				});
+				yield* setMode("ses_child", "ask");
+				expect(answered).toEqual([]);
+				expect(yield* answer("toolu_ask")).toEqual({ ok: true });
+				expect(answered).toEqual([
+					{
+						_tag: "AnswerQuestion",
+						projectSlug: "app",
+						originId: "mcp:token:lead",
+						commandId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+						toolId: "toolu_ask",
+						answers: { "0": "Continue" },
+					},
+				]);
+				yield* commit([
+					canonicalEvent("question.resolved", "ses_child", {
+						id: "toolu_ask",
+						answers: { "0": "Continue" },
+					}),
+				]);
+				// The browser's answer takes only the same command as a retry.
+				expect(yield* answer("toolu_ask")).toEqual({ ok: true });
+				expect(yield* answer("toolu_ask", "b").pipe(Effect.flip)).toMatchObject(
+					{ _tag: "UnknownQuestion", toolId: "toolu_ask" },
+				);
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"an interrupt stops a busy session through the browser's Stop, and an idle one or a retry once its Run ended is left alone",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid)]);
+				const orchestration = yield* SessionOrchestration;
+				const interrupt = orchestration.interrupt(driver, {
+					sessionId: sid,
+					clientRequestId: "stop",
+				});
+				expect(yield* interrupt).toEqual({ ok: true });
+				expect(cancelled).toEqual([]);
+				yield* commit(activeRunEvents(sid, "u1"));
+				// A retry during the Stop carries the same command id, which the engine accepts once.
+				yield* interrupt;
+				yield* interrupt;
+				yield* commit([ended("u1")]);
+				yield* interrupt;
+				const stop = cancelled[0]?.[1];
+				expect(cancelled).toEqual([
+					[
+						"app",
+						{
+							_tag: "CancelSession",
+							sessionId: sid,
+							commandId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+						},
+					],
+					["app", stop],
+				]);
+				// A send with the same request id never reuses the Stop's command id.
+				const { inputId } = yield* orchestration.send(driver, {
+					sessionId: sid,
+					message: "Go on",
+					clientRequestId: "stop",
+				});
+				expect(inputId).not.toBe(stop?.commandId);
 			}).pipe(provideStore),
 	);
 });

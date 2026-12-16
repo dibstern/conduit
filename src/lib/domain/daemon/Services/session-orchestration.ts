@@ -16,7 +16,13 @@ import { type Account, AccountIdSchema } from "../../../contracts/account.js";
 import { McpTokenCeilingSchema } from "../../../contracts/mcp-access.js";
 import { PROVIDER_DRIVERS } from "../../../contracts/provider-instance.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
-import type { CreateSession, SubmitInput } from "../../../contracts/ws-rpc.js";
+import type { SteerBlocker } from "../../../contracts/stored-event.js";
+import type {
+	AnswerQuestion,
+	CancelSession,
+	CreateSession,
+	SubmitInput,
+} from "../../../contracts/ws-rpc.js";
 import { connectedOpenCodeProviders } from "../../../handlers/model.js";
 import type { StoredEvent } from "../../../persistence/events.js";
 import type {
@@ -24,6 +30,7 @@ import type {
 	ThreadReadResult,
 } from "../../../provider/conduit-tools.js";
 import {
+	readFamilyPrompt,
 	readSessionState,
 	type SessionState,
 	type SessionStateRead,
@@ -156,6 +163,42 @@ export class UnknownModel extends Data.TaggedError("UnknownModel")<{
 	}
 }
 
+export class NeedsAnswer extends Data.TaggedError("NeedsAnswer")<{
+	readonly sessionId: string;
+	readonly toolId: string;
+	readonly questions: unknown;
+}> {
+	override get message(): string {
+		return `Session "${this.sessionId}" waits on an AskUserQuestion, which a message would end unanswered: answer toolId "${this.toolId}" with conduit_session_answer first. Questions: ${JSON.stringify(this.questions)}`;
+	}
+}
+
+export class SteerRefused extends Data.TaggedError("SteerRefused")<{
+	readonly reason: SteerBlocker;
+}> {
+	override get message(): string {
+		return `The session cannot take a steer now (${this.reason}), so nothing was sent; send without steer to queue it`;
+	}
+}
+
+export class NotAQuestion extends Data.TaggedError("NotAQuestion")<{
+	readonly toolId: string;
+	readonly toolName: string | null;
+}> {
+	override get message(): string {
+		return `"${this.toolId}" is ${this.toolName === "ExitPlanMode" ? "a plan approval" : "a permission prompt"}, which only a person answers in conduit`;
+	}
+}
+
+export class UnknownQuestion extends Data.TaggedError("UnknownQuestion")<{
+	readonly sessionId: string;
+	readonly toolId: string;
+}> {
+	override get message(): string {
+		return `No open question "${this.toolId}" in session "${this.sessionId}" or its child sessions`;
+	}
+}
+
 export type LaunchInput = {
 	readonly projectSlug: string;
 	/** The first Run Input's text. */
@@ -183,8 +226,9 @@ export type LaunchInput = {
 };
 
 /**
- * The browser's own new-session and send commands, run in a Project as /rpc runs
- * them. Launch changes sessions only through these, never a provider adapter.
+ * The browser's own new-session, send, answer and Stop commands, run in a Project
+ * as /rpc runs them. Orchestration changes sessions only through these, never a
+ * provider adapter.
  */
 export class BrowserCommands extends Context.Service<
 	BrowserCommands,
@@ -209,6 +253,20 @@ export class BrowserCommands extends Context.Service<
 			projectSlug: string,
 			inputId: string,
 		) => Effect.Effect<boolean, Rpc.Error<typeof SubmitInput>>;
+		readonly answerQuestion: (
+			request: Rpc.Payload<typeof AnswerQuestion>,
+		) => Effect.Effect<
+			Rpc.Success<typeof AnswerQuestion>,
+			Rpc.Error<typeof AnswerQuestion>
+		>;
+		/** The browser's Stop: it returns once the active Run has ended. */
+		readonly cancelSession: (
+			projectSlug: string,
+			request: Rpc.Payload<typeof CancelSession>,
+		) => Effect.Effect<
+			Rpc.Success<typeof CancelSession>,
+			Rpc.Error<typeof CancelSession>
+		>;
 	}
 >()("BrowserCommands") {}
 
@@ -289,7 +347,65 @@ export interface SessionOrchestrationService {
 		| ProjectServicesError
 		| SqlError
 	>;
+	/**
+	 * Send a session a message, as the browser's send does: queued while it runs, or a Steer.
+	 * Drive Callers only, on a session whose current mode is at most their ceiling. Refused
+	 * while an AskUserQuestion is open in its family. A retry with the same clientRequestId
+	 * returns the same inputId and sends nothing.
+	 */
+	readonly send: (
+		caller: Caller,
+		input: {
+			readonly sessionId: string;
+			readonly message: string;
+			readonly steer?: boolean | undefined;
+			readonly clientRequestId: string;
+		},
+	) => Effect.Effect<
+		{ readonly inputId: string },
+		| DriveRefusal
+		| NeedsAnswer
+		| SteerRefused
+		| SqlError
+		| Rpc.Error<typeof SubmitInput>
+	>;
+	/**
+	 * Answer an open AskUserQuestion in the session or a child, as the browser's answer
+	 * does. A retry after the answer, with the same clientRequestId, succeeds again.
+	 */
+	readonly answer: (
+		caller: Caller,
+		input: {
+			readonly sessionId: string;
+			readonly toolId: string;
+			readonly answers: Readonly<Record<string, string>>;
+			readonly clientRequestId: string;
+		},
+	) => Effect.Effect<
+		{ readonly ok: true },
+		| DriveRefusal
+		| NotAQuestion
+		| UnknownQuestion
+		| SqlError
+		| Rpc.Error<typeof AnswerQuestion>
+	>;
+	/** Stop the session's active Run, as the browser's Stop does; idle is a no-op. */
+	readonly interrupt: (
+		caller: Caller,
+		input: { readonly sessionId: string; readonly clientRequestId: string },
+	) => Effect.Effect<
+		{ readonly ok: true },
+		DriveRefusal | SqlError | Rpc.Error<typeof CancelSession>
+	>;
 }
+
+/** Why a Caller may not drive a session: send to, answer or interrupt it. */
+type DriveRefusal =
+	| Forbidden
+	| AboveCeiling
+	| UnknownSession
+	| SessionDirectoryReadError
+	| ProjectServicesError;
 
 export class SessionOrchestration extends Context.Service<
 	SessionOrchestration,
@@ -303,24 +419,47 @@ const launcherOf = (caller: Caller) =>
 /** The originId a launch's browser commands carry, which the rate limiter keys on. */
 const originOf = (caller: Caller) => `mcp:${caller.kind}:${launcherOf(caller)}`;
 
+const sha256 = (text: string) =>
+	createHash("sha256").update(text).digest("hex");
+
+/** A UUID's shape, as the browser's input and command ids have. */
+const uuidOf = (hex: string) =>
+	[
+		hex.slice(0, 8),
+		hex.slice(8, 12),
+		hex.slice(12, 16),
+		hex.slice(16, 20),
+		hex.slice(20, 32),
+	].join("-");
+
 /** A launch's ids, the same for every retry of one Caller's clientRequestId. */
 const launchIds = (caller: Caller, clientRequestId: string) => {
-	const hex = createHash("sha256")
-		.update(`${caller.kind}:${launcherOf(caller)}\0${clientRequestId}`)
-		.digest("hex");
+	const hex = sha256(
+		`${caller.kind}:${launcherOf(caller)}\0${clientRequestId}`,
+	);
+	// createLocalSessionId's shape.
 	return {
-		// createLocalSessionId's shape.
 		sessionId: `ses_${hex.slice(0, 32)}`,
-		// A UUID's shape, as the browser's input ids have.
-		inputId: [
-			hex.slice(32, 40),
-			hex.slice(40, 44),
-			hex.slice(44, 48),
-			hex.slice(48, 52),
-			hex.slice(52, 64),
-		].join("-"),
+		inputId: uuidOf(hex.slice(32)),
 	};
 };
+
+/**
+ * A send's input id, or an answer's or interrupt's command id: the same for every retry of one
+ * Caller's clientRequestId on one session. The tool keeps a send's input id from ever being an
+ * interrupt's command id.
+ */
+const commandIdOf = (
+	caller: Caller,
+	tool: "send" | "answer" | "interrupt",
+	sessionId: string,
+	clientRequestId: string,
+) =>
+	uuidOf(
+		sha256(
+			`${caller.kind}:${launcherOf(caller)}\0${tool}\0${sessionId}\0${clientRequestId}`,
+		),
+	);
 
 /** plan and dontAsk rank with ask: a person still approves every edit. */
 const rank = (mode: SessionPermissionMode) =>
@@ -393,6 +532,39 @@ export const SessionOrchestrationLive = Layer.effect(
 				return yield* getPermissionMode(caller.sessionId).pipe(
 					Effect.provide(yield* projects.open(slug.value)),
 				);
+			});
+		/**
+		 * The session's Project, once the Caller may drive the session: a drive Caller whose
+		 * ceiling is at least the session's current mode, read now.
+		 */
+		const drivable = (caller: Caller, sessionId: string, action: string) =>
+			Effect.gen(function* () {
+				if (caller.kind === "token" && caller.access === "read")
+					return yield* new Forbidden({ action });
+				const slug = yield* directory.projectOf(sessionId);
+				if (Option.isNone(slug))
+					return yield* new UnknownSession({ sessionId });
+				const project = yield* projects.open(slug.value);
+				const withinCeiling = (id: string) =>
+					Effect.gen(function* () {
+						const permissionMode = yield* getPermissionMode(id).pipe(
+							Effect.provide(project),
+						);
+						const ceiling = yield* ceilingOf(caller);
+						if (rank(permissionMode) > rank(ceiling))
+							return yield* new AboveCeiling({ permissionMode, ceiling });
+					});
+				yield* withinCeiling(sessionId);
+				// The session's state there; UnknownSession once it is gone.
+				const state = readSessionState(sessionId).pipe(
+					Effect.provide(project),
+					Effect.flatMap((read) =>
+						typeof read === "string"
+							? Effect.fail(new UnknownSession({ sessionId }))
+							: Effect.succeed(read),
+					),
+				);
+				return { slug: slug.value, project, state, withinCeiling };
 			});
 		const createLaunched = (
 			caller: Caller,
@@ -601,6 +773,102 @@ export const SessionOrchestrationLive = Layer.effect(
 							: yield* read;
 					}),
 				),
+			send: (caller, { sessionId, message, steer, clientRequestId }) =>
+				Effect.gen(function* () {
+					const { slug, state } = yield* drivable(
+						caller,
+						sessionId,
+						"send messages",
+					);
+					const inputId = commandIdOf(
+						caller,
+						"send",
+						sessionId,
+						clientRequestId,
+					);
+					// input.submit rate-limits before it dedupes, so a retry whose input is admitted returns here.
+					if (yield* commands.admitted(slug, inputId)) return { inputId };
+					// A message ends a Claude session's open question unanswered, so it waits for the answer.
+					const { openQuestions } = yield* state;
+					if (openQuestions)
+						return yield* new NeedsAnswer({ sessionId, ...openQuestions });
+					const sent = yield* commands.submitInput(slug, {
+						_tag: "input.submit",
+						sessionId,
+						inputId,
+						text: message,
+						delivery: steer ? "steer" : "queue",
+						originId: originOf(caller),
+					});
+					return sent.ok
+						? { inputId }
+						: yield* new SteerRefused({ reason: sent.reason });
+				}),
+			answer: (caller, { sessionId, toolId, answers, clientRequestId }) =>
+				Effect.gen(function* () {
+					const { slug, project, withinCeiling } = yield* drivable(
+						caller,
+						sessionId,
+						"answer questions",
+					);
+					const prompt = yield* readFamilyPrompt(sessionId, toolId).pipe(
+						Effect.provide(project),
+					);
+					if (!prompt) return yield* new UnknownQuestion({ sessionId, toolId });
+					if (prompt.type !== "question")
+						return yield* new NotAQuestion({
+							toolId,
+							toolName: prompt.tool_name,
+						});
+					// The answer resumes the question's own session, which may be a child above the ceiling.
+					yield* withinCeiling(prompt.session_id);
+					// The browser's answer finds the question's own session, a child's included, and
+					// takes a retry of the command that answered it as that answer.
+					yield* commands
+						.answerQuestion({
+							_tag: "AnswerQuestion",
+							projectSlug: slug,
+							originId: originOf(caller),
+							commandId: commandIdOf(
+								caller,
+								"answer",
+								sessionId,
+								clientRequestId,
+							),
+							toolId,
+							answers,
+						})
+						.pipe(
+							Effect.mapError((error) =>
+								prompt.status === "resolved"
+									? new UnknownQuestion({ sessionId, toolId })
+									: error,
+							),
+						);
+					return { ok: true } as const;
+				}),
+			interrupt: (caller, { sessionId, clientRequestId }) =>
+				Effect.gen(function* () {
+					const { slug, state } = yield* drivable(
+						caller,
+						sessionId,
+						"interrupt sessions",
+					);
+					// Nothing to stop, or a retry once its Stop ended the Run.
+					if ((yield* state).state === "idle") return { ok: true } as const;
+					// A retry during the Stop carries its command id, which the engine accepts once.
+					yield* commands.cancelSession(slug, {
+						_tag: "CancelSession",
+						sessionId,
+						commandId: commandIdOf(
+							caller,
+							"interrupt",
+							sessionId,
+							clientRequestId,
+						),
+					});
+					return { ok: true } as const;
+				}),
 		});
 	}),
 );

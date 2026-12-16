@@ -104,6 +104,29 @@ const readFamilyState = (
 		},
 	);
 
+/**
+ * A prompt of the session or a descendant, open or resolved, by its tool id; undefined for one
+ * outside the family. A permission prompt and ExitPlanMode are both type "permission".
+ */
+export const readFamilyPrompt = (sessionId: string, toolId: string) =>
+	Effect.flatMap(SqlClient.SqlClient, (sql) =>
+		Effect.map(
+			sql<{
+				type: "permission" | "question";
+				status: "pending" | "resolved";
+				tool_name: string | null;
+				session_id: string;
+			}>`
+				WITH RECURSIVE family(id) AS (
+					SELECT ${sessionId}
+					UNION SELECT s.id FROM sessions s JOIN family f ON s.parent_id = f.id
+				)
+				SELECT type, status, tool_name, session_id FROM pending_approvals
+				WHERE id = ${toolId} AND session_id IN (SELECT id FROM family)`,
+			([prompt]) => prompt,
+		),
+	);
+
 /** Without an input: the latest Run's end, from the latest user message. */
 const readLatestProgress = (
 	sql: SqlClient.SqlClient,

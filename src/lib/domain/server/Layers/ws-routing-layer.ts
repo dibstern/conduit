@@ -200,6 +200,14 @@ export const BrowserCommandsLive = Layer.effect(
 						Effect.provide(context),
 					),
 				),
+			answerQuestion: (request) =>
+				Effect.flatMap(contexts(request.projectSlug), (context) =>
+					Effect.provide(conversationHandlers.AnswerQuestion(request), context),
+				),
+			cancelSession: (projectSlug, request) =>
+				Effect.flatMap(contexts(projectSlug), (context) =>
+					Effect.provide(conversationHandlers.CancelSession(request), context),
+				),
 		});
 	}),
 );

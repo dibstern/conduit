@@ -196,6 +196,58 @@ const makeServer = (
 		},
 		(input) => answer(orchestration.wait(caller, input), textReply),
 	);
+	// Shared by send, answer and interrupt, which act on a session you may drive.
+	const driveRefusals =
+		"Refusals: Forbidden (a read token cannot), AboveCeiling (the session's current permission mode is above your ceiling), UnknownSession.";
+	server.registerTool(
+		"conduit_session_send",
+		{
+			title: "Send to a session",
+			description: `Send a session a message, as a person typing in conduit would: it runs next, or queues while the session is running. steer delivers it into the running turn instead. Returns inputId; pass it to conduit_session_wait as afterInputId. Retrying with the same clientRequestId returns the same inputId and sends nothing. ${driveRefusals} NeedsAnswer: an AskUserQuestion is open in the session or a child session, and a message would end it unanswered; answer its toolId with conduit_session_answer. SteerRefused: the session cannot take a steer now and nothing was sent; send without steer to queue it.`,
+			inputSchema: {
+				sessionId: z.string(),
+				message: z.string().min(1),
+				steer: z.boolean().optional(),
+				clientRequestId: z
+					.string()
+					.min(1)
+					.describe("Your id for this message; a retry sends the same one."),
+			},
+		},
+		(input) => answer(orchestration.send(caller, input), textReply),
+	);
+	server.registerTool(
+		"conduit_session_answer",
+		{
+			title: "Answer a question",
+			description: `Answer an open AskUserQuestion in a session or one of its child sessions: toolId is openQuestions.toolId from conduit_session_wait, and answers maps each question's index ("0", "1", ...) to the chosen option's label or your own text. Retrying with the same clientRequestId after it was answered succeeds again. ${driveRefusals} NotAQuestion: toolId is a permission prompt or plan approval, which only a person answers in conduit. UnknownQuestion: no question with that toolId is open in the session or its children.`,
+			inputSchema: {
+				sessionId: z.string(),
+				toolId: z.string(),
+				answers: z.record(z.string(), z.string()),
+				clientRequestId: z
+					.string()
+					.min(1)
+					.describe("Your id for this answer; a retry sends the same one."),
+			},
+		},
+		(input) => answer(orchestration.answer(caller, input), textReply),
+	);
+	server.registerTool(
+		"conduit_session_interrupt",
+		{
+			title: "Interrupt a session",
+			description: `Stop a session's running turn, as conduit's Stop does, and return once it has stopped; conduit_session_wait then reports idle with runOutcome interrupted. An idle session, or a retry with the same clientRequestId, is left alone. ${driveRefusals}`,
+			inputSchema: {
+				sessionId: z.string(),
+				clientRequestId: z
+					.string()
+					.min(1)
+					.describe("Your id for this Stop; a retry sends the same one."),
+			},
+		},
+		(input) => answer(orchestration.interrupt(caller, input), textReply),
+	);
 	return server;
 };
 
