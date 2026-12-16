@@ -67,6 +67,7 @@ import { providerInstancesHandlers } from "./steps/providerInstances.js";
 import { providerSettingsHandlers } from "./steps/providerSettings.js";
 import { reviewCommentHandlers } from "./steps/reviewComments.js";
 import { rightPaneHandlers } from "./steps/rightPane.js";
+import { serverClockHandlers } from "./steps/serverClock.js";
 import { serversHandlers } from "./steps/servers.js";
 import { sessionActivityHandlers } from "./steps/sessionActivity.js";
 import { sessionAutoSettleHandlers } from "./steps/sessionAutoSettle.js";
@@ -163,6 +164,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnTasksHandlers,
 	...launchRailHandlers,
 	...toolRowsEndedByRunHandlers,
+	...serverClockHandlers,
 	...htmlPagesHandlers,
 	...taskDrillInHandlers,
 	...terminalKeysHandlers,

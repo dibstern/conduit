@@ -1,5 +1,6 @@
 import { isAbsolute, join } from "node:path";
 import {
+	Clock,
 	Context,
 	Deferred,
 	Effect,
@@ -758,6 +759,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				pageBrowser.changes.pipe(
 					Stream.map((browser) => ({ bundled: pageBrowser.bundled, browser })),
 				),
+			GetServerTime: () =>
+				Effect.map(Clock.currentTimeMillis, (now) => ({ now })),
 			GetStatus: () =>
 				run(
 					Effect.gen(function* () {

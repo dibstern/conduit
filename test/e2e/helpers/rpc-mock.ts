@@ -1494,6 +1494,8 @@ export async function mockWsRpc(
 			login: { state: "idle" },
 		}),
 		GetStatus: () => MOCK_SERVER_STATUS,
+		// The page's own clock, pinned or not, so its offset stays 0.
+		GetServerTime: async () => ({ now: await page.evaluate(() => Date.now()) }),
 		GetAvatar: () => control.avatar,
 		SetAvatar: ({ choice }) => {
 			control.avatar = { ...control.avatar, choice };

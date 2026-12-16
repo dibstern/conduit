@@ -1261,6 +1261,13 @@ export const GetStatus = Rpc.make("GetStatus", {
 	error: WsRpcError,
 });
 
+/** The daemon's clock, which the browser's clock store measures its offset to (ADR-0018). */
+export const GetServerTime = Rpc.make("GetServerTime", {
+	payload: Schema.TaggedStruct("GetServerTime", {}),
+	success: Schema.Struct({ now: Schema.Number }),
+	error: WsRpcError,
+});
+
 export class SetPinRejected extends Schema.TaggedError<SetPinRejected>()(
 	"SetPinRejected",
 	{
@@ -3740,6 +3747,7 @@ const wsRpcRequests = [
 	GetMessageSurfacing,
 	UpdateMessageSurfacing,
 	GetStatus,
+	GetServerTime,
 	SetPin,
 	SetKeepAwake,
 	SetKeepAwakeCommand,

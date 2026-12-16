@@ -360,6 +360,9 @@ export const turnHoverHandlers: StepHandler[] = [
 		match: /^I hover turn step (message|tool) (\d+)$/,
 		run: async ({ world, match }) => {
 			const page = world.page;
+			// resume() alone would start the fake clock at the real time, and every
+			// clock read would jump with it. Start it where the page's clock reads.
+			await page.clock.install({ time: await page.evaluate(() => Date.now()) });
 			await page.clock.resume();
 			await panel(page).scrollIntoViewIfNeeded();
 			const scope = panel(page);
