@@ -292,8 +292,7 @@ export const startProject = (options: {
 			makeSessionLifecycleWiringLive({
 				translator,
 				sseTracker: monitoringState.sseTracker,
-				getMonitoringState: monitoringState.getMonitoringState,
-				setMonitoringState: monitoringState.setMonitoringState,
+				forgetMonitoredSession: monitoringState.forgetSession,
 			}),
 		);
 		const monitoring = yield* wireMonitoringEffect({

@@ -40,7 +40,7 @@ import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import type { SessionRow } from "../../../src/lib/persistence/read-model-types.js";
-import type { MonitoringState } from "../../../src/lib/provider/opencode/monitoring-types.js";
+import { createMonitoringWiringState } from "../../../src/lib/provider/opencode/monitoring-wiring.js";
 import {
 	handleSessionCreated,
 	makeSessionLifecycleWiringLive,
@@ -67,9 +67,7 @@ const flushSubscribers = Effect.promise(
 );
 
 function makeMockDeps() {
-	const monitoringState: { current: MonitoringState } = {
-		current: { sessions: new Map() },
-	};
+	const monitoring = createMonitoringWiringState();
 	return {
 		translator: {
 			reset: vi.fn(),
@@ -82,11 +80,7 @@ function makeMockDeps() {
 			recordEvent: vi.fn(),
 			getLastEventAt: vi.fn(),
 		},
-		getMonitoringState: () => monitoringState.current,
-		setMonitoringState: (s: MonitoringState) => {
-			monitoringState.current = s;
-		},
-		monitoringState,
+		monitoring,
 	};
 }
 
@@ -120,8 +114,7 @@ function makeTestLayer(
 	const wiringLayer = makeSessionLifecycleWiringLive({
 		translator: deps.translator as any,
 		sseTracker: deps.sseTracker as any,
-		getMonitoringState: deps.getMonitoringState,
-		setMonitoringState: deps.setMonitoringState,
+		forgetMonitoredSession: deps.monitoring.forgetSession,
 	});
 
 	const bridgeLayers = Layer.mergeAll(
@@ -157,8 +150,7 @@ function makeServiceLifecycleLayers<ROut, E, RIn>(
 	const wiringLayer = makeSessionLifecycleWiringLive({
 		translator: deps.translator as any,
 		sseTracker: deps.sseTracker as any,
-		getMonitoringState: deps.getMonitoringState,
-		setMonitoringState: deps.setMonitoringState,
+		forgetMonitoredSession: deps.monitoring.forgetSession,
 	});
 
 	const baseLayer = Layer.mergeAll(
@@ -458,9 +450,9 @@ describe("SessionLifecycleWiringLive", () => {
 			const api = makeMockOpenCodeAPI();
 			const logger = makeMockLogger();
 			services.log = logger;
-			deps.monitoringState.current = {
+			deps.monitoring.setMonitoringState({
 				sessions: new Map([["service-deleted", { phase: "idle" as const }]]),
-			};
+			});
 
 			return Effect.gen(function* () {
 				const service = yield* projectSessionManager;
@@ -487,7 +479,7 @@ describe("SessionLifecycleWiringLive", () => {
 				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("service-deleted");
 				expect(
-					deps.monitoringState.current.sessions.has("service-deleted"),
+					deps.monitoring.getMonitoringState().sessions.has("service-deleted"),
 				).toBe(false);
 				expect(events.map((event) => event.type)).toEqual([
 					"session.provider_cleanup_failed",
@@ -601,9 +593,9 @@ describe("SessionLifecycleWiringLive", () => {
 			services.client.session.messages.mockRejectedValue(
 				new Error("history unavailable"),
 			);
-			deps.monitoringState.current = {
+			deps.monitoring.setMonitoringState({
 				sessions: new Map([["s-after-failure", { phase: "idle" as const }]]),
-			};
+			});
 
 			return Effect.gen(function* () {
 				const bus = yield* DaemonEventBusTag;
@@ -634,7 +626,7 @@ describe("SessionLifecycleWiringLive", () => {
 				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("s-after-failure");
 				expect(
-					deps.monitoringState.current.sessions.has("s-after-failure"),
+					deps.monitoring.getMonitoringState().sessions.has("s-after-failure"),
 				).toBe(false);
 				expect(pino.root.child).toHaveBeenCalledWith(
 					expect.objectContaining({
@@ -656,9 +648,9 @@ describe("SessionLifecycleWiringLive", () => {
 		() => {
 			const services = makeMockServices();
 			const deps = makeMockDeps();
-			deps.monitoringState.current = {
+			deps.monitoring.setMonitoringState({
 				sessions: new Map([["s1", { phase: "idle" as const }]]),
-			};
+			});
 
 			return Effect.gen(function* () {
 				const bus = yield* DaemonEventBusTag;
@@ -677,7 +669,9 @@ describe("SessionLifecycleWiringLive", () => {
 					"s1",
 				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("s1");
-				expect(deps.monitoringState.current.sessions.has("s1")).toBe(false);
+				expect(deps.monitoring.getMonitoringState().sessions.has("s1")).toBe(
+					false,
+				);
 			}).pipe(
 				Effect.scoped,
 				Effect.provide(Layer.fresh(makeTestLayer(services, deps))),

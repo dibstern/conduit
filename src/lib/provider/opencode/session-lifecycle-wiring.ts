@@ -21,7 +21,6 @@ import {
 	type createTranslator,
 	rebuildTranslatorFromHistoryOrThrow,
 } from "./event-translator.js";
-import type { MonitoringState } from "./monitoring-types.js";
 import type { createSessionSSETracker } from "./session-sse-tracker.js";
 
 export class SessionLifecycleHistoryRebuildError extends Data.TaggedError(
@@ -84,8 +83,8 @@ const isSessionGenerationCurrent = (
 export interface SessionLifecycleWiringExternalDeps {
 	translator: ReturnType<typeof createTranslator>;
 	sseTracker: ReturnType<typeof createSessionSSETracker>;
-	getMonitoringState: () => MonitoringState;
-	setMonitoringState: (state: MonitoringState) => void;
+	/** The monitoring wiring owns its state; deletion only asks it to forget. */
+	forgetMonitoredSession: (sessionId: string) => void;
 }
 
 export const makeSessionLifecycleWiringLive = (
@@ -114,8 +113,7 @@ export const makeSessionLifecycleWiringLive = (
 			);
 			const createFibers = yield* FiberMap.make<string, void, never>();
 
-			const { translator, sseTracker, getMonitoringState, setMonitoringState } =
-				deps;
+			const { translator, sseTracker, forgetMonitoredSession } = deps;
 
 			// Lifecycle fiber (sequential processing)
 			yield* Effect.forkScoped(
@@ -190,8 +188,7 @@ export const makeSessionLifecycleWiringLive = (
 									pollerManager,
 									statusPoller,
 									sseTracker,
-									getMonitoringState,
-									setMonitoringState,
+									forgetMonitoredSession,
 								});
 								yield* FiberMap.remove(createFibers, event.sessionId);
 							});
@@ -257,8 +254,7 @@ const handleSessionDeleted = (
 		pollerManager: { stopPolling: (id: string) => void };
 		statusPoller: StatusPollerShape;
 		sseTracker: ReturnType<typeof createSessionSSETracker>;
-		getMonitoringState: () => MonitoringState;
-		setMonitoringState: (state: MonitoringState) => void;
+		forgetMonitoredSession: (sessionId: string) => void;
 	},
 ) =>
 	Effect.gen(function* () {
@@ -266,8 +262,5 @@ const handleSessionDeleted = (
 		deps.pollerManager.stopPolling(sessionId);
 		yield* deps.statusPoller.clearMessageActivity(sessionId);
 		deps.sseTracker.remove(sessionId);
-
-		const sessions = new Map(deps.getMonitoringState().sessions);
-		sessions.delete(sessionId);
-		deps.setMonitoringState({ sessions });
+		deps.forgetMonitoredSession(sessionId);
 	});

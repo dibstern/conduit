@@ -130,6 +130,8 @@ export interface MonitoringWiringStateAccess {
 	sseTracker: ReturnType<typeof createSessionSSETracker>;
 	getMonitoringState: () => MonitoringState;
 	setMonitoringState: (state: MonitoringState) => void;
+	/** Drop a deleted session's phase without the reducer's deletion effects. */
+	forgetSession: (sessionId: string) => void;
 }
 
 export interface MonitoringWiringResult {
@@ -165,6 +167,11 @@ export function createMonitoringWiringState(): MonitoringWiringStateAccess {
 		getMonitoringState: () => monitoringState,
 		setMonitoringState: (state) => {
 			monitoringState = state;
+		},
+		forgetSession: (sessionId) => {
+			const sessions = new Map(monitoringState.sessions);
+			sessions.delete(sessionId);
+			monitoringState = { sessions };
 		},
 	};
 }
