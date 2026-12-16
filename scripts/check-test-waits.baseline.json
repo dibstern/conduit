@@ -1595,7 +1595,7 @@
 		"polling": 1
 	},
 	"test/unit/stores/shell-row-phase.test.ts": {
-		"polling": 7,
+		"polling": 3,
 		"real-wait": 1
 	},
 	"test/unit/stores/todo-feed.test.ts": {

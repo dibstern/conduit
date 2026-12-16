@@ -26,11 +26,7 @@ import {
 	sessionState,
 	settleReadMarks,
 } from "../stores/session.svelte.js";
-import {
-	applyTurnRow,
-	deleteTurn,
-	rebaseTurns,
-} from "../stores/turn.svelte.js";
+import { deleteTurn } from "../stores/turn.svelte.js";
 import type { SessionInfo } from "../types.js";
 import type { WsRpcSubscriptions } from "./shared-client.js";
 import {
@@ -131,7 +127,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 		followSessionModelSettings(row, previous);
 	};
 	if (change._tag === "upsert") {
-		applyTurnRow(change.item);
 		hydrateSessionGoal(change.item);
 		followViewedSession(change.item);
 		const previous = applied.rows.get(change.item.id);
@@ -150,12 +145,9 @@ export function applySessionChange(change: ShellEnvelope): void {
 		forgetSession(change.id);
 	}
 	if (change._tag === "snapshot") {
-		if (applied.floor !== undefined)
-			rebaseTurns([...applied.rows.keys(), ...next.rows.keys()]);
 		// Snapshot omissions can be archives. Only an explicit deletion may clear
 		// chat state; the independent family subscription still owns open sessions.
 		for (const row of next.rows.values()) {
-			applyTurnRow(row);
 			hydrateSessionGoal(row);
 			followViewedSession(row);
 			followSessionTurn(row.id, row, applied.rows.get(row.id));

@@ -3,15 +3,12 @@
 // the row's foreground activity is the server signal for "a turn is running",
 // so a working row starts the turn and the row leaving working ends it, in
 // every tab. Its status alone does not.
-import { Effect, ManagedRuntime } from "effect";
+import { type Effect, ManagedRuntime } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-	SessionDetailEnvelope,
-	WsRpcError,
-} from "../../../src/lib/contracts/ws-rpc.js";
 import {
 	getOrCreateSessionSlot,
 	getSessionPhase,
+	localSends,
 	sessionActivity,
 	sessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
@@ -26,10 +23,7 @@ import {
 	clearSessionState,
 	resetSessionFamily,
 } from "../../../src/lib/frontend/stores/session.svelte.js";
-import {
-	transcriptStatus,
-	viewTranscript,
-} from "../../../src/lib/frontend/stores/transcript.svelte.js";
+import { viewTranscript } from "../../../src/lib/frontend/stores/transcript.svelte.js";
 import { uiState } from "../../../src/lib/frontend/stores/ui.svelte.js";
 import { usageState } from "../../../src/lib/frontend/stores/usage.svelte.js";
 import { _resetRateLimit } from "../../../src/lib/frontend/stores/ws-send.svelte.js";
@@ -42,8 +36,7 @@ import {
 	type WsRpcClients,
 } from "../../../src/lib/frontend/transport/shared-client.js";
 import type { SessionInfo } from "../../../src/lib/frontend/types.js";
-import { detailUpserts } from "../../helpers/detail-rows.js";
-import { makeRpcStream, makeRpcWire } from "../../helpers/rpc-wire.js";
+import { makeRpcWire } from "../../helpers/rpc-wire.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
 import {
 	applyFamilyFeedChange,
@@ -296,14 +289,12 @@ describe("turn control sends over the browser RPC wire", () => {
 			project: "project-b",
 			sessionId: "other",
 		});
-		expect(control.turn().working).toBe(false);
 		selection.open("redirected");
 		expect(selection.shown).toEqual({
 			kind: "placed",
 			project: "project-a",
 			sessionId: "redirected",
 		});
-		expect(control.turn().working).toBe(true);
 	});
 
 	it("a redirect follows while the original scope is still shown", async () => {
@@ -317,7 +308,6 @@ describe("turn control sends over the browser RPC wire", () => {
 			project: "project-a",
 			sessionId: "redirected",
 		});
-		expect(control.turn().working).toBe(true);
 	});
 
 	it.each([
@@ -551,57 +541,6 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(true);
 	});
 
-	it("a slow stop reply ends an unstarted turn immediately", async () => {
-		let finishStop!: (value: { ok: true }) => void;
-		const cancel = vi.fn(
-			() =>
-				new Promise<{ ok: true }>((resolve) => {
-					finishStop = resolve;
-				}),
-		);
-		serve({ CancelSession: cancel });
-		const sent = request();
-		await received();
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(true);
-		const stopped = control.stop("s");
-		expect(control.turn().working).toBe(false);
-		await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
-		expect(control.turn().working).toBe(false);
-		finishStop({ ok: true });
-		await stopped;
-		expect(control.turn().working).toBe(false);
-	});
-
-	it.each([
-		true,
-		false,
-	])("stop before the send reply prevents it restarting working, guessed handoff: %s", async (handoff) => {
-		serve({ CancelSession: () => ({ ok: true }) });
-		if (!handoff)
-			permissionsState.pendingQuestions = [
-				{ toolId: "q", sessionId: "s", questions: [] },
-			];
-		const sent = request();
-		await received();
-		expect(control.turn().working).toBe(handoff);
-		await control.stop("s");
-		expect(control.turn().working).toBe(false);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(false);
-		// Stop does not prevent a later send from starting a fresh turn.
-		permissionsState.pendingQuestions = [];
-		inputId = "";
-		const next = request();
-		await received();
-		expect(control.turn().working).toBe(true);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await next;
-		end();
-	});
-
 	it("stop leaves a server-reported busy turn working until its idle row", async () => {
 		const cancel = vi.fn(() => ({ ok: true as const }));
 		serve({ CancelSession: cancel });
@@ -616,9 +555,8 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(false);
 	});
 
-	it("a guessed start clears working when the inbox queues and displays the queued input", async () => {
+	it("a queued reply displays the queued input without working", async () => {
 		const sent = request();
-		expect(control.turn().working).toBe(true);
 		await received();
 		const { messages } = getOrCreateSessionSlot("s");
 		messages.transcript = {
@@ -648,7 +586,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		]);
 	});
 
-	it("every throttled send reaches the wire and settles working when its turn ends", async () => {
+	it("every throttled send reaches the wire", async () => {
 		const sent: string[] = [];
 		serve({
 			"input.submit": (input) => {
@@ -675,51 +613,16 @@ describe("turn control sends over the browser RPC wire", () => {
 				text: "6",
 				delivery: "queue",
 			});
-			expect(control.turn().working).toBe(true);
 			await vi.advanceTimersByTimeAsync(10_001);
 			expect(sent).toEqual(["0", "1", "2", "3", "4", "5", "6"]);
 			await expect(Promise.all([sixth, seventh])).resolves.toEqual([
 				{ kind: "started" },
 				{ kind: "started" },
 			]);
-			expect(control.turn().working).toBe(false);
 		} finally {
 			_resetRateLimit();
 			vi.useRealTimers();
 		}
-	});
-
-	it("a guessed wait starts working when the inbox hands off", async () => {
-		permissionsState.pendingQuestions = [
-			{ toolId: "q", sessionId: "s", questions: [] },
-		];
-		const sent = request();
-		expect(control.turn().working).toBe(false);
-		await received();
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await expect(sent).resolves.toEqual({ kind: "started" });
-		expect(control.turn().working).toBe(true);
-		end();
-	});
-
-	it.each([
-		true,
-		false,
-	])("a turn ending before the reply never restarts working, known starter: %s", async (known) => {
-		const sent = request();
-		await received();
-		applySessionChange({
-			_tag: "upsert",
-			item: {
-				...row("idle"),
-				lastTurnEndVersion: 2,
-				...(known ? { lastTurnEndInputId: inputId } : {}),
-			},
-		});
-		expect(control.turn().working).toBe(false);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(false);
 	});
 
 	it("an unknown interruption settles the starter while the queued handoff follows the server phase", async () => {
@@ -755,96 +658,6 @@ describe("turn control sends over the browser RPC wire", () => {
 	it.each([
 		false,
 		true,
-	])("an early interrupted input's live transcript settles Stop after both turns, late send reply: %s", async (lateReply) => {
-		const feed = Effect.runSync(
-			makeRpcStream<SessionDetailEnvelope, WsRpcError>(),
-		);
-		await runtime.dispose();
-		serve({ SubscribeSessionDetail: () => feed.stream });
-		viewTranscript("project-a", "s");
-		await vi.waitFor(() =>
-			expect(
-				wire.requests.some((r) => r.tag === "SubscribeSessionDetail"),
-			).toBe(true),
-		);
-		await Effect.runPromise(
-			feed.emit({ _tag: "snapshot", sequence: 1, rows: [] }),
-		);
-		await Effect.runPromise(feed.emit({ _tag: "synchronized" }));
-		await vi.waitFor(() => expect(transcriptStatus("s")._tag).toBe("live"));
-
-		const alpha = request();
-		await received();
-		const alphaId = inputId;
-		const alphaReply = reply;
-		if (!lateReply) {
-			alphaReply({ ok: true, sessionId: "s", handedOff: true });
-			await alpha;
-		}
-		upsert("busy");
-		// Alpha ended before message placement. The shell can coalesce its
-		// missing boundary and Bravo's entire turn into Bravo's final idle row.
-		end("bravo", 20);
-		expect(control.turn().working).toBe(true);
-		for (const envelope of detailUpserts(
-			{
-				id: alphaId,
-				inputId: alphaId,
-				role: "user",
-				parts: [{ id: "alpha-text", type: "text", text: "Alpha" }],
-				turnTiming: { startedAt: 2, endedAt: 3, waits: [] },
-			},
-			21,
-		))
-			await Effect.runPromise(feed.emit(envelope));
-		await vi.waitFor(() => expect(control.turn().working).toBe(false));
-		if (lateReply) {
-			alphaReply({ ok: true, sessionId: "s", handedOff: true });
-			await alpha;
-		}
-		expect(control.turn().working).toBe(false);
-
-		inputId = "";
-		const next = request();
-		await received();
-		// Repeated old transcript rows cannot settle a new send.
-		await Effect.runPromise(feed.emit({ _tag: "synchronized" }));
-		expect(control.turn().working).toBe(true);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await next;
-		end(inputId, 22);
-		expect(control.turn().working).toBe(false);
-	});
-
-	it("an unknown interruption cannot settle a send pressed at its advanced baseline", async () => {
-		const first = request();
-		await received();
-		const firstReply = reply;
-		applySessionChange({
-			_tag: "upsert",
-			item: { ...row("idle"), lastTurnEndVersion: 2 },
-		});
-		expect(control.turn().working).toBe(false);
-		inputId = "";
-		const next = request();
-		await received();
-		applySessionChange({
-			_tag: "upsert",
-			item: { ...row("idle"), lastTurnEndVersion: 2 },
-		});
-		firstReply({ ok: true, sessionId: "s", handedOff: true });
-		await first;
-		expect(control.turn().working).toBe(true);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await next;
-		expect(control.turn().working).toBe(true);
-		end(inputId, 3);
-		expect(control.turn().working).toBe(false);
-	});
-
-	it.each([
-		false,
-		true,
 	])("a transport failure resolves failed and leaves working only for a busy row: %s", async (busy) => {
 		const sent = request();
 		await received();
@@ -872,37 +685,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 	});
 
-	it.each([
-		"idle",
-		"busy",
-	] as const)("a reconnect clears the live intent and follows the %s snapshot", async (status) => {
-		const sent = request();
-		await received();
-		snapshot(status);
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(status === "busy");
-	});
-
-	it("a reconnect after this and a later queued turn ended leaves working off", async () => {
-		const sent = request();
-		await received();
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		applySessionChange({
-			_tag: "snapshot",
-			rows: [
-				{
-					...row("idle"),
-					lastTurnEndVersion: 5,
-					lastTurnEndInputId: "later-input",
-				},
-			],
-		});
-		expect(control.turn().working).toBe(false);
-	});
-
-	it("a draft's first send follows the placed session and works before its row arrives", async () => {
+	it("a draft's first send follows the placed session and works from its row", async () => {
 		openSessionForSetup(null);
 		replaceRoute("/new?project=project-a");
 		await runtime.dispose();
@@ -926,20 +709,16 @@ describe("turn control sends over the browser RPC wire", () => {
 			project: "project-a",
 			sessionId: "created",
 		});
-		expect(control.turn().working).toBe(true);
+		expect(control.turn().working).toBe(false);
 		reply({ ok: true, sessionId: "created", handedOff: true });
 		await sent;
 		resetSessionFamily();
-		const created = { ...row("idle"), id: "created" };
+		const created = { ...row("busy"), id: "created" };
 		applyFamilyFeedChange({ _tag: "snapshot", rows: [created] });
 		expect(control.turn().working).toBe(true);
 		applyFamilyFeedChange({
 			_tag: "upsert",
-			item: {
-				...created,
-				lastTurnEndVersion: 2,
-				lastTurnEndInputId: inputId,
-			},
+			item: { ...row("idle"), id: "created", lastTurnEndVersion: 2 },
 		});
 		expect(control.turn().working).toBe(false);
 		control.deleteTurn("created");
@@ -960,52 +739,6 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(false);
 	});
 
-	it.each([
-		"upsert",
-		"cold snapshot",
-	] as const)("a side thread's send settles from its family feed: %s", async (change) => {
-		const child = {
-			...row("idle"),
-			id: "side",
-			parentID: "s",
-			sideThread: true,
-		};
-		applyFamilyFeedChange({ _tag: "snapshot", rows: [row("idle"), child] });
-		replaceRoute("/s/side");
-		const sent = control.send({
-			sessionId: "side",
-			text: "Hello",
-			delivery: "queue",
-		});
-		await received();
-		const ended = {
-			...child,
-			lastTurnEndVersion: 2,
-			lastTurnEndInputId: inputId,
-		};
-		if (change === "upsert")
-			applyFamilyFeedChange({ _tag: "upsert", item: ended });
-		else {
-			resetSessionFamily();
-			applyFamilyFeedChange({ _tag: "snapshot", rows: [ended] });
-		}
-		reply({ ok: true, sessionId: "side", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(false);
-	});
-
-	it("a guessed wait whose turn ends before the reply stays idle", async () => {
-		permissionsState.pendingQuestions = [
-			{ toolId: "q", sessionId: "s", questions: [] },
-		];
-		const sent = request();
-		await received();
-		end();
-		reply({ ok: true, sessionId: "s", handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(false);
-	});
-
 	it("the guess ignores rolled-up processing and prompts belonging to descendants or no session", async () => {
 		applySessionChange({
 			_tag: "upsert",
@@ -1022,54 +755,9 @@ describe("turn control sends over the browser RPC wire", () => {
 			questions: [],
 		}));
 		const sent = request();
-		expect(control.turn().working).toBe(true);
 		await received();
+		expect(localSends.has(inputId)).toBe(true);
 		reply({ ok: true, sessionId: "s", handedOff: false });
-		await sent;
-		expect(control.turn().working).toBe(false);
-	});
-
-	it("leaving a feed keeps the intent but deleting the session defeats a late reply", async () => {
-		const id = "deleted-with-late-reply";
-		applySessionChange({ _tag: "upsert", item: { ...row("idle"), id } });
-		selection.open(id);
-		const from = selection.scope;
-		if (!from) throw new Error("session has no scope");
-		selection.follow(from, id, "replace");
-		const sent = control.send({
-			sessionId: id,
-			text: "Hello",
-			delivery: "queue",
-		});
-		await received();
-		applySessionChange({ _tag: "remove", id });
-		expect(control.turn().working).toBe(true);
-		applySessionChange({ _tag: "remove", id, deleted: true });
-		reply({ ok: true, sessionId: id, handedOff: true });
-		await sent;
-		expect(control.turn().working).toBe(false);
-	});
-
-	it("a family reconnect clears a live side-thread intent even after later turns ended", async () => {
-		const child = {
-			...row("idle"),
-			id: "side",
-			parentID: "s",
-			sideThread: true,
-		};
-		applyFamilyFeedChange({ _tag: "snapshot", rows: [child] });
-		replaceRoute("/s/side");
-		const sent = control.send({
-			sessionId: "side",
-			text: "Hello",
-			delivery: "queue",
-		});
-		await received();
-		applyFamilyFeedChange({
-			_tag: "snapshot",
-			rows: [{ ...child, lastTurnEndVersion: 5, lastTurnEndInputId: "later" }],
-		});
-		reply({ ok: true, sessionId: "side", handedOff: true });
 		await sent;
 		expect(control.turn().working).toBe(false);
 	});

@@ -1552,11 +1552,11 @@ function setupNarrow(
 		return { ok: true };
 	});
 	const restoreDraftSync = replyRpc("SyncInputDraft", () => ({ ok: true }));
-	const restoreSubmit = replyRpc("input.submit", () => ({
-		ok: true,
-		sessionId: testId,
-		handedOff: mode !== "limited",
-	}));
+	const restoreSubmit = replyRpc("input.submit", () => {
+		// The server commits the run before it replies that it handed off.
+		setSessionWorkingForSetup(testId, mode !== "limited");
+		return { ok: true, sessionId: testId, handedOff: mode !== "limited" };
+	});
 	setComposerPreferences({ controls: "icons" });
 	const readings = usageState.readings;
 	const limits = usageState.limits;

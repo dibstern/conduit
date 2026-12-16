@@ -1,8 +1,4 @@
 // Plain-operator view of SessionStatus for /statechart.
-const working = (v) =>
-	v.view.working ||
-	Object.values(v.intents).some((baseline) => baseline !== -1);
-
 export const title =
 	"Is this session busy? The run, and what the browser shows";
 
@@ -15,7 +11,7 @@ export const state = (v) => ({
 			: v.alive
 				? "No run"
 				: "Provider dead",
-	Browser: working(v) ? "Shows working" : "Shows idle",
+	Browser: v.view.working ? "Shows working" : "Shows idle",
 });
 
 export const group = (v) => (v.run === "open" ? "busy" : "idle");
@@ -33,8 +29,6 @@ export const step = (action, from, to) => {
 			return "the daemon refuses the send";
 		case "QueueDrains":
 			return "the queued send starts";
-		case "MessagePlaced":
-			return "the user message is saved";
 		case "ProviderRetries":
 			return "the provider retries";
 		case "ProviderProgresses":
@@ -55,10 +49,6 @@ export const step = (action, from, to) => {
 			return "the stranded-child sweep idles the child";
 		case "RowArrives":
 			return "the session row reaches the browser";
-		case "ReplyArrives":
-			return "the send's reply reaches the browser";
-		case "TranscriptSettles":
-			return "the transcript shows the turn ended";
 		case "YouReconnect":
 			return "you reconnect";
 		case "Done":

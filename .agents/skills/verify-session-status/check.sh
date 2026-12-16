@@ -56,17 +56,14 @@ fi
 # name | overrides | expected | what the row means ("finding" rows are known behaviours)
 rows=(
 	"baseline||PASS|guard: every rule holds at the sync commit"
-	"transcript-fallback|TranscriptFallback=FALSE|SettlesWhenQuiet|finding: only the transcript's live user row settles i1"
 	"legacy-retry-rows|LegacyRetryRows=TRUE|StatusMatchesLedger|finding: a stored retry row from an older store is never cleared"
 	"legacy-retry-harmless|LegacyRetryRows=TRUE skip=StatusMatchesLedger|PASS|guard: no busy view reads the stale retry row"
 )
 if [ "${1:-}" = --breaks ]; then
 	rows+=(
-		"noSettledGuard|Break=noSettledGuard|SettlesWhenQuiet|teeth: applySubmitReply without the settledInputs check"
-		"noInputIdCheck|Break=noInputIdCheck|NoEarlyIdle|teeth: applyTurnRow without the inputId check"
+		"sendGuess|Break=sendGuess|ViewMatchesLedger|teeth: turn().working counts a send in flight as working"
 		"noProjectorGate|Break=noProjectorGate|StatusMatchesLedger|teeth: the projector's session gate removed"
 		"overlayKept|Break=overlayKept|RetryOnlyInRun|teeth: the retry overlay never cleared"
-		"noPlacementBump|Break=noPlacementBump TranscriptFallback=FALSE|SettlesWhenQuiet|teeth: no turn-end bump at placement"
 	)
 fi
 

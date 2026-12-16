@@ -44,7 +44,7 @@ import { markSessionDeleted, selection } from "./selection.svelte.js";
 import type { SessionGrouping, SessionStatusFilter } from "./session-scope.js";
 import { getSessionScope, getSessionStatusFilter } from "./session-scope.js";
 import { clearTodoState } from "./todo.svelte.js";
-import { applyTurnRow, deleteTurn, rebaseTurns } from "./turn.svelte.js";
+import { deleteTurn } from "./turn.svelte.js";
 import { showToast } from "./ui.svelte.js";
 
 // Every session the server has told us about, keyed by id — one representation,
@@ -489,7 +489,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 	const next = reduce(familyApplied, change, (row) => row.id);
 	if (next === familyApplied) return;
 	const previousRows = familyApplied.rows;
-	const reconnect = familyApplied.floor !== undefined;
 	// Children and archived roots have no shell row; their family owns settings.
 	const currentId = sessionState.currentId;
 	const viewed = currentId === null ? undefined : next.rows.get(currentId);
@@ -508,7 +507,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 			handlePermissionModeInfo({ mode: viewed.permissionMode });
 	}
 	familyApplied = next;
-	if (change._tag === "upsert") applyTurnRow(change.item);
 	if (change._tag === "remove" && change.deleted === true) {
 		leaveDeletedSession(change.id);
 		forgetSession(change.id);
@@ -516,7 +514,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 	}
 	// Children and archived roots follow status here while live roots use shell.
 	if (change._tag === "snapshot") {
-		if (reconnect) rebaseTurns([...previousRows.keys(), ...next.rows.keys()]);
 		// A bounded rebase can omit a child that finished while disconnected.
 		for (const row of previousRows.values()) {
 			if (
@@ -529,7 +526,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 			followSessionRetry(row.id, undefined);
 		}
 		for (const row of next.rows.values()) {
-			applyTurnRow(row);
 			if (row.parentID === undefined && row.archivedAt == null) continue;
 			followSessionTurn(row.id, row, previousRows.get(row.id));
 			followSessionCompaction(row.id, row.compacting);

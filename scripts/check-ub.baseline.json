@@ -720,7 +720,7 @@
 			"lib.frontend.stores.session-view.svelte.noteSessionChanged": 13
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
-			"lib.frontend.stores.session.svelte.applyFamilyChange": 31,
+			"lib.frontend.stores.session.svelte.applyFamilyChange": 29,
 			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.runSearchPage": 11,
@@ -751,7 +751,7 @@
 			"lib.frontend.stores.transcript.svelte.applyTranscriptEnvelope": 35,
 			"lib.frontend.stores.transcript.svelte.deriveTranscriptMessages": 25,
 			"lib.frontend.stores.transcript.svelte.mergeSticky": 12,
-			"lib.frontend.stores.transcript.svelte.reconcileInputs": 12,
+			"lib.frontend.stores.transcript.svelte.reconcileInputs": 6,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
 			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
 			"lib.frontend.stores.transcript.svelte.transcriptView": 215,
@@ -768,9 +768,9 @@
 		},
 		"src/lib/frontend/stores/turn.svelte.ts": {
 			"lib.frontend.stores.turn.svelte.predictsHandoff": 16,
-			"lib.frontend.stores.turn.svelte.send": 38,
+			"lib.frontend.stores.turn.svelte.send": 37,
 			"lib.frontend.stores.turn.svelte.stop": 27,
-			"lib.frontend.stores.turn.svelte.turn": 23
+			"lib.frontend.stores.turn.svelte.turn": 22
 		},
 		"src/lib/frontend/stores/ui.svelte.ts": {
 			"lib.frontend.stores.ui.svelte.showToast": 11
@@ -849,7 +849,7 @@
 			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
 		},
 		"src/lib/frontend/transport/session-subscription.svelte.ts": {
-			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 18
+			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 17
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 15,

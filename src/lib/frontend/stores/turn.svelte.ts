@@ -16,7 +16,7 @@ import {
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
 import { failureLine, toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
-import type { SessionInfo, UserMessage } from "../types.js";
+import type { UserMessage } from "../types.js";
 import {
 	failedLaunches,
 	getOrCreateSessionSlot,
@@ -79,12 +79,6 @@ type SendInput = {
 	  }
 );
 
-type Intent = { readonly sessionId: string; readonly baseline: number };
-const intents = new SvelteMap<string, Intent>();
-// Even a guessed wait can finish before its reply. Retain its press baseline
-// until that reply, so each applied upsert can settle it too.
-const pendingReplies = new Map<string, Intent>();
-const settledInputs = new Set<string>();
 const refusals = new SvelteMap<string, { readonly reason: SteerBlocker }>();
 /** Drafts whose CreateSession is in flight, by draft id. */
 const creatingDrafts = new SvelteSet<string | undefined>();
@@ -103,14 +97,13 @@ export function turn() {
 		: undefined;
 
 	return {
+		// A placed session works exactly when its row says so; a draft has no
+		// row until its CreateSession returns.
 		working:
 			sessionId === null
 				? draft && creatingDrafts.has(selection.scope?.draftId)
-				: (getSessionPhase(sessionId) !== "idle" &&
-						findSession(sessionId)?.canStop !== false) ||
-					[...intents.values()].some(
-						(intent) => intent.sessionId === sessionId,
-					),
+				: getSessionPhase(sessionId) !== "idle" &&
+					findSession(sessionId)?.canStop !== false,
 		refusal: sessionId === null ? null : (refusals.get(sessionId) ?? null),
 		ready:
 			shown.kind === "placed" ||
@@ -124,6 +117,17 @@ export function turn() {
 				(getDraftPick() !== undefined ||
 					(instanceState.loaded && !getEffectiveInstanceId()))),
 	};
+}
+
+/**
+ * A send that will start a turn shows at once; a queued one shows in the
+ * tray, and a steer stays in the composer until it lands.
+ */
+function showsAtOnce(input: SendInput, sessionId: string): boolean {
+	return (
+		"draft" in input ||
+		(input.delivery !== "steer" && predictsHandoff(sessionId))
+	);
 }
 
 function predictsHandoff(sessionId: string): boolean {
@@ -156,41 +160,12 @@ function predictsHandoff(sessionId: string): boolean {
 	);
 }
 
-/** An authoritative input end also settles a handoff reply still in flight. */
-export function settleTurnInput(inputId: string): void {
-	intents.delete(inputId);
-	if (pendingReplies.has(inputId)) settledInputs.add(inputId);
-}
-
-/** Called for each applied upsert, never inferred from the latest row. */
-export function applyTurnRow(row: SessionInfo): void {
-	for (const [inputId, intent] of new Map([...intents, ...pendingReplies])) {
-		if (
-			(intent.sessionId === row.id || row.lastTurnEndInputId === inputId) &&
-			(row.lastTurnEndVersion ?? 0) >
-				(intent.sessionId === row.id ? intent.baseline : 0) &&
-			(row.lastTurnEndInputId ?? inputId) === inputId
-		)
-			settleTurnInput(inputId);
-	}
-}
-
-/** A reconnect supersedes every covered intent. */
-export function rebaseTurns(sessionIds: Iterable<string>): void {
-	const covered = new Set(sessionIds);
-	for (const [inputId, intent] of new Map([...intents, ...pendingReplies]))
-		if (covered.has(intent.sessionId)) settleTurnInput(inputId);
-}
-
 /** A feed removal alone is not a deletion. */
 export function deleteTurn(sessionId: string): void {
-	rebaseTurns([sessionId]);
 	refusals.delete(sessionId);
 }
 
 export async function stop(sessionId: string): Promise<void> {
-	// Include guessed waits: their late handoff replies must stay settled too.
-	rebaseTurns([sessionId]);
 	const session = findSession(sessionId);
 	const driver = getInstanceById(session?.accountId ?? "")?.driver;
 	const hadTasks =
@@ -289,38 +264,6 @@ function submitInput(
 	);
 }
 
-/** Records the send's press baseline; one predicted to start a turn works at once. */
-function trackInput(
-	inputId: string,
-	sessionId: string,
-	delivery: InputDelivery,
-): Intent {
-	const intent = {
-		sessionId,
-		baseline: findSession(sessionId)?.lastTurnEndVersion ?? 0,
-	};
-	pendingReplies.set(inputId, intent);
-	if (delivery !== "steer" && predictsHandoff(sessionId))
-		intents.set(inputId, intent);
-	return intent;
-}
-
-/** The reply ends the send's wait for its turn, or moves it to the session that took the input. */
-function applySubmitReply(
-	inputId: string,
-	intent: Intent,
-	reply: SubmitReply,
-	delivery: InputDelivery,
-): void {
-	if (!reply.ok || !reply.handedOff || delivery === "steer")
-		intents.delete(inputId);
-	else if (!settledInputs.has(inputId))
-		intents.set(inputId, {
-			sessionId: reply.sessionId,
-			baseline: reply.sessionId === intent.sessionId ? intent.baseline : 0,
-		});
-}
-
 export async function send(input: SendInput): Promise<SendOutcome> {
 	const from = input.from === undefined ? selection.scope : input.from;
 	const inputId = input.inputId ?? crypto.randomUUID();
@@ -368,11 +311,8 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		} else sessionId = input.sessionId;
 
 		getOrCreateSessionSlot(sessionId);
-		const intent = trackInput(inputId, sessionId, input.delivery);
 		refusals.delete(sessionId);
-		// A send that will start a turn shows at once; a queued one shows in
-		// the tray, and a steer stays in the composer until it lands.
-		if ("draft" in input || intents.has(inputId))
+		if (showsAtOnce(input, sessionId))
 			localSends.set(inputId, {
 				sessionId,
 				message,
@@ -388,7 +328,6 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		const sentFrom =
 			"draft" in input && from ? { project: from.project, sessionId } : from;
 		const reply = await submitInput(sessionId, inputId, input);
-		applySubmitReply(inputId, intent, reply, input.delivery);
 		if (!reply.ok) {
 			localSends.delete(inputId);
 			refusals.set(sessionId, { reason: reply.reason });
@@ -405,7 +344,6 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				reply.handedOff && input.delivery !== "steer" ? "started" : "waiting",
 		};
 	} catch (error) {
-		intents.delete(inputId);
 		localSends.delete(inputId);
 		if (Schema.is(DraftAttachmentMissing)(error))
 			return { kind: "failed", draftAttachmentMissing: error.message };
@@ -441,8 +379,5 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			kind: "failed",
 			...(Schema.is(DraftAlreadySent)(error) ? { alreadySent: true } : {}),
 		};
-	} finally {
-		pendingReplies.delete(inputId);
-		settledInputs.delete(inputId);
 	}
 }

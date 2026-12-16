@@ -743,7 +743,7 @@ test("a draft's first send creates the session in its project and sends into it"
 	expect(send.payload).not.toHaveProperty("projectSlug");
 });
 
-test("a draft's first send shows working before its session row arrives", async ({
+test("a draft's first send shows working only once its session row reports the run", async ({
 	page,
 	harness,
 }, testInfo) => {
@@ -768,14 +768,23 @@ test("a draft's first send shows working before its session row arrives", async 
 	await page.locator("#send").click();
 	await rpc.waitForRequest((request) => request.tag === "input.submit");
 	await expect(page).toHaveURL(new RegExp(`/s/${created}$`));
+	accept({ ok: true, sessionId: created, handedOff: true });
+	// The reply alone is not the server's phase: no working row, no Stop.
+	await expect(page.locator("#stop")).toBeHidden();
+	rpc.upsertShellRow({
+		id: created,
+		title: "Created",
+		status: "busy",
+		updatedAt: Date.now(),
+		activity: rowActivity(true),
+	});
 	await expect(page.locator("#stop")).toBeVisible();
-	await testInfo.attach("draft-working-before-row", {
+	await testInfo.attach("draft-working-from-row", {
 		body: await page.screenshot({
-			path: testInfo.outputPath("draft-working-before-row.png"),
+			path: testInfo.outputPath("draft-working-from-row.png"),
 		}),
 		contentType: "image/png",
 	});
-	accept({ ok: true, sessionId: created, handedOff: true });
 });
 
 test("an unplaced session disables send until it is resolved", async ({
@@ -1010,7 +1019,6 @@ test("a draft's first send places the session before any navigation frame", asyn
 			path: string;
 			composer: boolean;
 			home: boolean;
-			stop: boolean;
 		}> = [];
 		let placedFrames = 0;
 		const until = performance.now() + 15_000;
@@ -1023,7 +1031,6 @@ test("a draft's first send places the session before any navigation frame", asyn
 				path: location.pathname,
 				composer: document.querySelector("#input") !== null,
 				home: document.querySelector('[data-testid="draft-empty"]') !== null,
-				stop: document.querySelector("#stop") !== null,
 			});
 		}
 		return samples;
@@ -1042,10 +1049,7 @@ test("a draft's first send places the session before any navigation frame", asyn
 		sampled.every(
 			(frame) =>
 				frame.path.startsWith("/draft/") ||
-				(frame.path === `/s/${created}` &&
-					frame.composer &&
-					!frame.home &&
-					frame.stop),
+				(frame.path === `/s/${created}` && frame.composer && !frame.home),
 		),
 	).toBe(true);
 	expect(
@@ -1384,7 +1388,7 @@ test("a refused steer keeps the text and shows the server's reason", async ({
 	await expect(page.getByTestId("composer-steer-refused")).toBeHidden();
 });
 
-test("an inbox-queued reply clears guessed working and renders the queued message", async ({
+test("an inbox-queued reply renders the queued message without working", async ({
 	page,
 	harness,
 }, testInfo) => {
@@ -1664,6 +1668,13 @@ test("input.submit response selects a materialized OpenCode session", async ({
 	);
 	await expect(page).toHaveURL(new RegExp(`/s/${materialized}$`));
 	await expect(page.locator("#input")).toHaveValue(`Draft for ${materialized}`);
+	rpc.upsertShellRow({
+		id: materialized,
+		title: "Materialized",
+		status: "busy",
+		updatedAt: Date.now(),
+		activity: rowActivity(true),
+	});
 	await expect(page.locator("#stop")).toBeVisible();
 	rpc.upsertShellRow({
 		id: materialized,
