@@ -28,6 +28,7 @@ export interface ParsedArgs {
 		| "title"
 		| "instance"
 		| "server"
+		| "mcp"
 		| "service"
 		| "help";
 	cwd: string;
@@ -48,6 +49,8 @@ export interface ParsedArgs {
 	serviceAction?: string;
 	/** `server mark <port> --serving|--awaited`; absent when the arguments do not parse. */
 	serverMark?: { port: number; role: "serving" | "awaited" };
+	/** Everything after `mcp`, parsed by the mcp command itself. */
+	mcpArgs?: string[];
 	noHttps: boolean;
 	tailscaleServe?: boolean;
 	skipPerms: boolean;
@@ -56,6 +59,14 @@ export interface ParsedArgs {
 	logLevel: LogLevel;
 	logFormat?: LogFormat;
 }
+
+const LOG_LEVELS: readonly LogLevel[] = [
+	"error",
+	"warn",
+	"info",
+	"verbose",
+	"debug",
+];
 
 export function parseArgs(argv: string[]): ParsedArgs {
 	const result: ParsedArgs = {
@@ -270,12 +281,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
 				break;
 			}
 
+			case "mcp": {
+				result.command = "mcp";
+				result.mcpArgs = argv.slice(i + 1);
+				i = argv.length;
+				break;
+			}
+
 			case "--log-level": {
-				const val = argv[i + 1];
-				const valid = ["error", "warn", "info", "verbose", "debug"];
-				if (val && valid.includes(val)) {
-					result.logLevel = val as LogLevel;
-				}
+				const level = LOG_LEVELS.find((valid) => valid === argv[i + 1]);
+				if (level) result.logLevel = level;
 				i++;
 				break;
 			}
@@ -368,6 +383,11 @@ Commands:
   doctor                Check registered projects' shell env and tools locally
   server mark <port> --serving|--awaited
                         From an agent's shell: declare a server the session runs
+  mcp token create --name <name> --access read|drive --ceiling ask|acceptEdits|auto|full
+                        Mint an MCP bearer token; it is printed once
+  mcp token list        List MCP tokens
+  mcp token revoke <name>
+                        Revoke an MCP token
 
 Options:
   --status              Show server status

@@ -39,6 +39,10 @@ import {
 import { InstanceHealthCheckLive } from "../../src/lib/domain/daemon/Services/instance-health-service.js";
 import { makeInstanceManagerStateLive } from "../../src/lib/domain/daemon/Services/instance-manager-service.js";
 import {
+	McpAccess,
+	makeMcpAccess,
+} from "../../src/lib/domain/daemon/Services/mcp-access.js";
+import {
 	MessageSurfacingSettings,
 	type MessageSurfacingSettingsOptions,
 	makeMessageSurfacingSettings,
@@ -144,6 +148,10 @@ export const makeDaemonRpcTestLayer = (
 			),
 		),
 		CategorySetLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
+		Layer.effect(
+			McpAccess,
+			makeMcpAccess(options.configDir ?? "/tmp/daemon-rpc-fixture"),
+		),
 		Layer.effect(SessionActivityTag, makeSessionActivity),
 		makeProjectRegistryLive(projects),
 		Layer.succeed(ProjectServices)({

@@ -1401,6 +1401,10 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		// `server mark`'s role flags, parsed with the subcommand.
 		"--serving",
 		"--awaited",
+		// `mcp token create`'s flags, parsed by the mcp command.
+		"--name",
+		"--access",
+		"--ceiling",
 		"--foreground",
 		"--status",
 		"--stop",

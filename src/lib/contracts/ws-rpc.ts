@@ -35,6 +35,11 @@ import {
 	CategoryTuningProposalSchema,
 	CategoryTuningScoreSchema,
 } from "./category-tuning.js";
+import {
+	McpTokenAccessSchema,
+	McpTokenCeilingSchema,
+	McpTokenSchema,
+} from "./mcp-access.js";
 import { type ProjectColor, ProjectColorSchema } from "./project-color.js";
 import {
 	SessionDiffEditError,
@@ -3538,6 +3543,29 @@ export const MarkServer = Rpc.make("MarkServer", {
 	error: WsRpcError,
 });
 
+/** `conduit mcp token create`: the secret is returned here once and never again. */
+export const CreateMcpToken = Rpc.make("CreateMcpToken", {
+	payload: Schema.TaggedStruct("CreateMcpToken", {
+		name: NonEmptyString,
+		access: McpTokenAccessSchema,
+		ceiling: McpTokenCeilingSchema,
+	}),
+	success: Schema.Struct({ token: Schema.String }),
+	error: WsRpcError,
+});
+
+export const ListMcpTokens = Rpc.make("ListMcpTokens", {
+	payload: Schema.TaggedStruct("ListMcpTokens", {}),
+	success: Schema.Struct({ tokens: Schema.Array(McpTokenSchema) }),
+	error: WsRpcError,
+});
+
+export const RevokeMcpToken = Rpc.make("RevokeMcpToken", {
+	payload: Schema.TaggedStruct("RevokeMcpToken", { name: NonEmptyString }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 export const SetLogLevel = Rpc.make("SetLogLevel", {
 	payload: Schema.TaggedStruct("SetLogLevel", {
 		projectSlug: Schema.optional(NonEmptyString),
@@ -4156,6 +4184,9 @@ const wsRpcRequests = [
 	ResumeGoal,
 	StopServer,
 	MarkServer,
+	CreateMcpToken,
+	ListMcpTokens,
+	RevokeMcpToken,
 	SetLogLevel,
 	OpenBrowserTab,
 	CloseBrowserTab,

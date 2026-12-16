@@ -116,6 +116,7 @@ import {
 	makeInstanceManagerStateLive,
 } from "../Services/instance-manager-service.js";
 import { LaunchProgressTrackerLive } from "../Services/launch-progress.js";
+import { McpAccessLive } from "../Services/mcp-access.js";
 import {
 	type OpenCodeInstances,
 	OpenCodeInstancesTag,
@@ -138,6 +139,7 @@ import {
 } from "../Services/session-directory.js";
 import { SessionGit, SessionGitLive } from "../Services/session-git.js";
 import { SessionManagerOwnerLive } from "../Services/session-manager-owner.js";
+import { SessionOrchestrationLive } from "../Services/session-orchestration.js";
 import { WorkingTreeEditsLive } from "../Services/working-tree-edits.js";
 import { WorktreeCleanupQueueLive } from "../Services/worktree-cleanup-service.js";
 import { AccountPictureLive } from "./account-picture-layer.js";
@@ -890,6 +892,8 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		}),
 		MessageSurfacingSettingsLive,
 		LaunchProgressTrackerLive,
+		McpAccessLive,
+		SessionOrchestrationLive,
 	).pipe(Layer.provideMerge(withProviderAdapters));
 	const withSessionGit = Layer.unwrap(
 		Effect.gen(function* () {

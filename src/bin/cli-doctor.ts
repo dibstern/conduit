@@ -13,7 +13,7 @@ import {
 
 /** Diagnostics deliberately resolve locally, independent of daemon transports. */
 export async function handleDoctor(options: {
-	configDir?: string;
+	configDir?: string | undefined;
 	stdout: { write(value: string): void };
 }): Promise<void> {
 	const loaded = loadDaemonConfigResult(options.configDir);

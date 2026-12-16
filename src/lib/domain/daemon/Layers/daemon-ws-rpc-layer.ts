@@ -126,6 +126,7 @@ import {
 	updateInstance,
 } from "../Services/instance-manager-service.js";
 import { LaunchProgressTracker } from "../Services/launch-progress.js";
+import { McpAccess, type McpAccessError } from "../Services/mcp-access.js";
 import {
 	isSurfacingLoopback,
 	MessageSurfacingSettings,
@@ -224,6 +225,19 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 		const projects = yield* ProjectServices;
 		const usage = yield* Usage;
 		const messageSurfacing = yield* MessageSurfacingSettings;
+		const mcpAccess = yield* McpAccess;
+		// MCP tokens are managed from the CLI socket only, so a browser that holds
+		// the PIN cannot mint one.
+		const fromCli = <A>(manage: Effect.Effect<A, McpAccessError>) =>
+			Effect.gen(function* () {
+				if ((yield* RpcCaller).kind !== "cli")
+					return yield* new WsRpcError({
+						message: "MCP tokens are managed with `conduit mcp token`",
+					});
+				return yield* manage.pipe(
+					Effect.mapError(({ message }) => new WsRpcError({ message })),
+				);
+			});
 		const categorySet = yield* CategorySet;
 		const categoryTuning = yield* makeCategoryTuning({
 			configDir,
@@ -1335,6 +1349,16 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							: new WsRpcError({ message: formatErrorDetail(error) }),
 					),
 				),
+			CreateMcpToken: ({ name, access, ceiling }) =>
+				fromCli(
+					Effect.map(mcpAccess.create({ name, access, ceiling }), (token) => ({
+						token,
+					})),
+				),
+			ListMcpTokens: () =>
+				fromCli(Effect.map(mcpAccess.list, (tokens) => ({ tokens }))),
+			RevokeMcpToken: ({ name }) =>
+				fromCli(Effect.as(mcpAccess.revoke(name), { ok: true as const })),
 			OpenCodeUseWorktree: (request) =>
 				forBoundOpenCodeSession(request, (sessionId) =>
 					Effect.gen(function* () {

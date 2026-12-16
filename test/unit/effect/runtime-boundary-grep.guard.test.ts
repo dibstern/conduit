@@ -35,6 +35,11 @@ const allowedRuntimeBoundaries: readonly AllowedRuntimeBoundary[] = [
 		reason: "Claude SDK canUseTool callback requires a Promise-shaped wait",
 	},
 	{
+		path: "src/lib/server/mcp-route.ts",
+		linePattern: /Effect\.runPromiseWith\s*\(/,
+		reason: "MCP SDK tool callbacks require a Promise-shaped result",
+	},
+	{
 		path: "src/lib/instance/sdk-factory.ts",
 		linePattern: /Effect\.runPromise(?:Exit)?(?:With)?\s*\(/,
 		reason: "OpenCode SDK requires a Promise-shaped fetch",

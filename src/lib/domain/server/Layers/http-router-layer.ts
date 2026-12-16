@@ -24,11 +24,13 @@ import {
 	type EffectDaemonHandle,
 } from "../../daemon/Services/daemon-handle.js";
 import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
+import { McpAccess } from "../../daemon/Services/mcp-access.js";
 import {
 	ProjectRegistryTag,
 	type ProjectState,
 } from "../../daemon/Services/project-registry-service.js";
 import { ProjectServices } from "../../daemon/Services/project-services.js";
+import { SessionOrchestration } from "../../daemon/Services/session-orchestration.js";
 import { AttachmentStoreTag } from "../../persistence/Services/attachment-store.js";
 import { ProjectSettingsTag } from "../../project-services/Services/project-settings.js";
 import { ProjectStatusSnapshotTag } from "../../project-services/Services/project-status-snapshot.js";
@@ -70,6 +72,10 @@ interface HttpRouterRequestHandlerOptions {
 	readonly pushManager?: DaemonHttpRouterPushManager | null | undefined;
 	readonly caRootPath?: string | undefined;
 	readonly caCertDer?: Buffer | undefined;
+	readonly mcp: {
+		readonly access: McpAccess["Service"];
+		readonly orchestration: SessionOrchestration["Service"];
+	};
 }
 
 const makeHttpRouterLayer = (options: HttpRouterRequestHandlerOptions) => {
@@ -123,7 +129,11 @@ const makeHttpRouterLayer = (options: HttpRouterRequestHandlerOptions) => {
 		);
 	}
 
-	return routerLayer;
+	return Layer.mergeAll(
+		routerLayer,
+		Layer.succeed(McpAccess, options.mcp.access),
+		Layer.succeed(SessionOrchestration, options.mcp.orchestration),
+	);
 };
 
 const buildHttpRouterRequestHandlerEffect = (
@@ -214,6 +224,10 @@ export const makeDaemonHttpRouterLive = (staticDir: string) =>
 			const statusPoller = yield* Effect.serviceOption(StatusPollerCoreTag);
 			const pushManager = yield* PushManagerTag;
 			const legacyPushManager = yield* pushManager.getLegacyManager;
+			const mcp = {
+				access: yield* McpAccess,
+				orchestration: yield* SessionOrchestration,
+			};
 			return yield* buildHttpRouterRequestHandlerEffect({
 				authLayer: Layer.succeed(AuthManagerTag, auth),
 				setupInfoLayer: Layer.succeed(SetupInfoProvider, {
@@ -243,6 +257,7 @@ export const makeDaemonHttpRouterLive = (staticDir: string) =>
 				pushManager: Option.getOrUndefined(legacyPushManager),
 				caRootPath: tls.caRootPath ?? undefined,
 				caCertDer: tls.caCertDer ?? undefined,
+				mcp,
 			});
 		}),
 	);

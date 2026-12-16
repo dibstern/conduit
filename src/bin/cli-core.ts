@@ -174,7 +174,7 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 		case "doctor":
 			return (await import("./cli-doctor.js")).handleDoctor({
 				stdout,
-				...(options?.configDir && { configDir: options.configDir }),
+				configDir: options?.configDir,
 			});
 		case "serve":
 			return (await import("./cli-command-handlers.js")).handleServe(context);
@@ -198,6 +198,8 @@ export async function run(argv: string[], options?: CLIOptions): Promise<void> {
 			return (await import("./cli-instance-command.js")).handleInstance(
 				context,
 			);
+		case "mcp":
+			return (await import("./cli-mcp-command.js")).handleMcp(context);
 		default:
 			return (await import("./cli-default-command.js")).handleDefault(context);
 	}

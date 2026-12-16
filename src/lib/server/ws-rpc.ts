@@ -350,6 +350,9 @@ export type DaemonRpcHandlers = {
 			| "SetPin"
 			| "UpdateMessageSurfacing"
 			| "MarkServer"
+			| "CreateMcpToken"
+			| "ListMcpTokens"
+			| "RevokeMcpToken"
 			| "OpenCodePageTool"
 			? RpcCaller
 			: never

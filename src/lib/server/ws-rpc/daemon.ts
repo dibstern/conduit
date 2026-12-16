@@ -49,6 +49,9 @@ export const daemonOnlyHandlers = {
 	OpenCodeUseWorktree: (_request) => daemonRequired("OpenCodeUseWorktree"),
 	OpenCodePageTool: (_request) => daemonRequired("OpenCodePageTool"),
 	MarkServer: (_request) => daemonRequired("MarkServer"),
+	CreateMcpToken: (_request) => daemonRequired("CreateMcpToken"),
+	ListMcpTokens: (_request) => daemonRequired("ListMcpTokens"),
+	RevokeMcpToken: (_request) => daemonRequired("RevokeMcpToken"),
 	ResolveSessionMode: (_request) => daemonRequired("ResolveSessionMode"),
 	SetTerminalKeys: (_request) => daemonRequired("SetTerminalKeys"),
 	GetTerminalKeys: (_request) => daemonRequired("GetTerminalKeys"),
@@ -103,6 +106,9 @@ export const daemonOnlyHandlers = {
 	| "OpenCodeUseWorktree"
 	| "OpenCodePageTool"
 	| "MarkServer"
+	| "CreateMcpToken"
+	| "ListMcpTokens"
+	| "RevokeMcpToken"
 	| "ResolveSessionMode"
 	| "SetTerminalKeys"
 	| "GetTerminalKeys"

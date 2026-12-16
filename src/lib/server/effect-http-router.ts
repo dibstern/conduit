@@ -14,6 +14,7 @@
 //   GET  /api/setup-info          — setup/onboarding info
 //   GET  /ca/download             — CA certificate download
 //   GET  /auth, /setup, /, /s/*, /p/* — SPA/static entry routes
+//   POST /mcp                     — MCP for outside agents, bearer token only (mcp-route.ts)
 
 import { readFile } from "node:fs/promises";
 import { Context, Effect, Layer, Option, Schema } from "effect";
@@ -43,6 +44,7 @@ import type {
 import { getVersion } from "../version.js";
 import { SERVER_BUILD_ID } from "./build-update.js";
 import { isOwnOrigin } from "./http-utils.js";
+import { mcpHandler } from "./mcp-route.js";
 
 // Service Tags (dependency injection)
 // Each tag represents a capability the router needs. Concrete implementations
@@ -426,7 +428,8 @@ const staticCatchAllHandler = Effect.gen(function* () {
  * Effect-based HTTP router with all JSON API routes.
  *
  * Requires: ProjectsProvider (always).
- * Optional: AttachmentsProvider, HealthProvider, PushProvider, CaCertProvider, SetupInfoProvider.
+ * Optional: AttachmentsProvider, HealthProvider, PushProvider, CaCertProvider, SetupInfoProvider,
+ * McpAccess with SessionOrchestration (/mcp answers 404 without them).
  *
  * Production serves it through `effectRouterWithOriginCheck`.
  */
@@ -448,6 +451,9 @@ const publicRoutes = Layer.mergeAll(
 	HttpRouter.add("GET", "/setup", setupPageHandler),
 	authRoute,
 	authStatusRoute,
+
+	// A bearer token, never the PIN, admits an MCP request.
+	HttpRouter.add("*", "/mcp", mcpHandler),
 );
 
 const protectedRoutes = Layer.mergeAll(

@@ -18,6 +18,10 @@ import { TlsCertTag } from "../../../src/lib/domain/daemon/Layers/tls-cert-layer
 import { DaemonConfigFile } from "../../../src/lib/domain/daemon/Services/daemon-config-file.js";
 import { DaemonHandleTag } from "../../../src/lib/domain/daemon/Services/daemon-handle.js";
 import {
+	McpAccess,
+	makeMcpAccess,
+} from "../../../src/lib/domain/daemon/Services/mcp-access.js";
+import {
 	ProjectNotFound,
 	ProjectRegistryTag,
 	type ProjectState,
@@ -26,6 +30,7 @@ import {
 	type ProjectParts,
 	ProjectServices,
 } from "../../../src/lib/domain/daemon/Services/project-services.js";
+import { SessionOrchestrationLive } from "../../../src/lib/domain/daemon/Services/session-orchestration.js";
 import {
 	type ProjectSettings,
 	ProjectSettingsTag,
@@ -195,6 +200,12 @@ const makeDaemonRouterLayer = (
 ) =>
 	makeDaemonHttpRouterLive(staticDir).pipe(
 		Layer.provideMerge(makeAuthManagerLive(new AuthManager())),
+		Layer.provideMerge(
+			Layer.mergeAll(
+				Layer.effect(McpAccess, makeMcpAccess(staticDir)),
+				SessionOrchestrationLive,
+			),
+		),
 		Layer.provideMerge(
 			DaemonSettingsLive(baseConfig).pipe(
 				Layer.provide(
