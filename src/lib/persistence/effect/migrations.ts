@@ -543,6 +543,7 @@ const appendedSessionColumns = [
 	"jev",
 	"diff_base",
 	"agent",
+	"launched_by",
 ] as const;
 
 function sameStrings(
@@ -2363,6 +2364,12 @@ export const effectMigrationEntries = {
 						AND json_extract(t.metadata, '$.childSessionId')
 							= (SELECT session_id FROM messages WHERE id = message_parts.message_id))));
 	`),
+	// md2y.3: who launched the session through MCP, projected from session.created.
+	"0112_sessions_launched_by": runAddColumnMigrationIfMissing(
+		"sessions",
+		"launched_by",
+		"ALTER TABLE sessions ADD COLUMN launched_by TEXT",
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

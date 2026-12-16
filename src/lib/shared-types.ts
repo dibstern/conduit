@@ -459,6 +459,8 @@ export const SessionInfoSchema = Schema.Struct({
 	),
 	variant: Schema.optional(Schema.String),
 	contextWindow: Schema.optional(Schema.String),
+	/** The token name or session id that launched it through MCP; absent otherwise. */
+	launchedBy: Schema.optional(Schema.String),
 	/** Containing session, for subagents and Side Threads only. */
 	parentID: Schema.optional(Schema.String),
 	/** Source session whose context started this Fork or Side Thread. */

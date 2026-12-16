@@ -89,7 +89,7 @@ const makeServer = (
 		{
 			title: "List sessions",
 			description:
-				"A project's top-level sessions: id, title, state (idle, needs_answer, needs_approval or running), provider account, model, and launchedBy (null until launches record it). Filter by state, or to sessions you launched.",
+				"A project's top-level sessions: id, title, state (idle, needs_answer, needs_approval or running), provider account, model, and launchedBy (the token name or session id that launched it through conduit_session_launch, otherwise null). Filter by state, or to sessions you launched.",
 			inputSchema: {
 				projectSlug: z.string(),
 				state: z
@@ -135,6 +135,43 @@ const makeServer = (
 			answer(orchestration.readSession(caller, read), (page) =>
 				"code" in page ? errorReply(page.code, page.message) : textReply(page),
 			),
+	);
+	server.registerTool(
+		"conduit_session_launch",
+		{
+			title: "Launch a session",
+			description:
+				"Start a top-level session in a project and send it the brief as its first input. Pick provider (an account id) and model from conduit_capabilities. It runs in a New worktree unless workspace is local; baseBranch picks the worktree's base. permissionMode defaults to your ceiling and cannot exceed it. Retrying with the same clientRequestId returns the same sessionId and inputId without a second session or brief.",
+			inputSchema: {
+				projectSlug: z.string(),
+				brief: z.string().min(1),
+				provider: z
+					.string()
+					.describe("An account id from conduit_capabilities."),
+				model: z.string().describe("A model id that account lists."),
+				options: z
+					.object({
+						variant: z
+							.string()
+							.optional()
+							.describe("An effort the model lists."),
+						contextWindow: z.string().optional(),
+					})
+					.optional(),
+				permissionMode: z
+					.enum(["ask", "acceptEdits", "auto", "full"])
+					.optional(),
+				workspace: z.enum(["worktree", "local"]).optional(),
+				baseBranch: z.string().optional(),
+				title: z.string().optional(),
+				notify: z.boolean().optional(),
+				clientRequestId: z
+					.string()
+					.min(1)
+					.describe("Your id for this launch; a retry sends the same one."),
+			},
+		},
+		(input) => answer(orchestration.launch(caller, input), textReply),
 	);
 	return server;
 };

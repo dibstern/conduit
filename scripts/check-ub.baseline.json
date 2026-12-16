@@ -450,7 +450,7 @@
 		},
 		"src/lib/domain/project-services/Services/session-manager-service.ts": {
 			"lib.domain.project-services.Services.session-manager-service.deleteSession": 82,
-			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 22
+			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 19
 		},
 		"src/lib/domain/project-services/Services/session-manager-triage.ts": {
 			"lib.domain.project-services.Services.session-manager-triage.setSessionArchived": 9,

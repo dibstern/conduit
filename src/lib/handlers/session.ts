@@ -227,6 +227,7 @@ export const createSessionForClient = <E = never>({
 	resolvedCreation,
 	alongside,
 	draftId,
+	launchedBy,
 }: {
 	readonly clientId: string;
 	readonly title?: string;
@@ -238,6 +239,8 @@ export const createSessionForClient = <E = never>({
 	readonly directory?: string;
 	readonly alongside?: CreateSessionOptions["alongside"];
 	readonly draftId?: string;
+	/** The MCP caller that launched it, recorded on session.created. */
+	readonly launchedBy?: string;
 	readonly resolvedCreation?: Effect.Success<
 		ReturnType<typeof resolveSessionCreation>
 	>;
@@ -270,6 +273,7 @@ export const createSessionForClient = <E = never>({
 			...(directory === undefined ? {} : { directory }),
 			...(alongside === undefined ? {} : { alongside }),
 			...(sessionId === undefined ? {} : { sessionId }),
+			launchedBy,
 		});
 
 		return yield* Effect.uninterruptibleMask((restore) =>

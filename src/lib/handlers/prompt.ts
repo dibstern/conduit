@@ -74,6 +74,19 @@ export const sessionInputRequest = (sessionId: string, text: string) =>
 		} satisfies InputRequest;
 	});
 
+/** The session already holding this input id, queued or sent; undefined for a new input. */
+export const knownInputSession = (inputId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [known] = yield* sql<{ session_id: string }>`
+			SELECT session_id FROM pending_inputs WHERE input_id = ${inputId}
+			UNION ALL
+			SELECT session_id FROM messages
+			WHERE input_id = ${inputId} OR id = ${inputId}
+			LIMIT 1`;
+		return known?.session_id;
+	});
+
 export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 	Effect.gen(function* () {
 		// Reject direct RPC payloads before preparing a session or writing its inbox.
@@ -90,17 +103,11 @@ export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 		const { clientId, text, images } = input;
 		let activeId = input.sessionId;
 		if (activeId) {
-			const sql = yield* SqlClient.SqlClient;
 			// A committed input owns its acknowledgment even if its runner is now unavailable.
-			const [known] = yield* sql<{ session_id: string }>`
-				SELECT session_id FROM pending_inputs WHERE input_id = ${input.commandId}
-				UNION ALL
-				SELECT session_id FROM messages
-				WHERE input_id = ${input.commandId} OR id = ${input.commandId}
-				LIMIT 1`;
-			if (known)
+			const known = yield* knownInputSession(input.commandId);
+			if (known !== undefined)
 				return {
-					sessionId: known.session_id,
+					sessionId: known,
 					handedOff: false,
 				} satisfies SendMessageToSessionResult;
 		}

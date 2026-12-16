@@ -5,6 +5,7 @@ import type net from "node:net";
 import { Context, Data, Deferred, Effect, Exit, Layer, Ref } from "effect";
 import { BROWSER_STREAM_PATH } from "../../../contracts/browser.js";
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
+import { knownInputSession } from "../../../handlers/prompt.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { makeBrowserStreamSocket } from "../../../server/browser-stream-socket.js";
 import {
@@ -12,6 +13,11 @@ import {
 	isOwnOrigin,
 	parseCookies,
 } from "../../../server/http-utils.js";
+import { conversationHandlers } from "../../../server/ws-rpc/conversation.js";
+import {
+	McpLaunch,
+	sessionsHandlers,
+} from "../../../server/ws-rpc/sessions.js";
 import type {
 	RpcSubscriptionScopeTag,
 	WsRpcServerLayer,
@@ -38,6 +44,7 @@ import {
 } from "../../daemon/Services/project-services.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
 import type { SessionDirectory } from "../../daemon/Services/session-directory.js";
+import { BrowserCommands } from "../../daemon/Services/session-orchestration.js";
 import type { Usage } from "../../daemon/Services/usage.js";
 import type { UserAvatar } from "../../daemon/Services/user-avatar.js";
 import type { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
@@ -155,6 +162,45 @@ export const ProjectRpcContextsLive = Layer.effect(
 				Effect.catch((cause) => Effect.fail(unavailable(slug, cause))),
 				Effect.catchDefect((cause) => Effect.fail(unavailable(slug, cause))),
 			);
+	}),
+);
+
+/** The browser's own session commands, run in the named project's RPC context. */
+export const BrowserCommandsLive = Layer.effect(
+	BrowserCommands,
+	Effect.gen(function* () {
+		const contexts = yield* ProjectRpcContextsTag;
+		return BrowserCommands.of({
+			createSession: (request, launch) =>
+				Effect.flatMap(contexts(request.projectSlug), (context) =>
+					Effect.provide(
+						sessionsHandlers
+							.CreateSession(request)
+							.pipe(Effect.provideService(McpLaunch, launch)),
+						context,
+					),
+				),
+			submitInput: (projectSlug, request) =>
+				Effect.flatMap(contexts(projectSlug), (context) =>
+					Effect.provide(
+						conversationHandlers["input.submit"](request),
+						context,
+					),
+				),
+			admitted: (projectSlug, inputId) =>
+				Effect.flatMap(contexts(projectSlug), (context) =>
+					knownInputSession(inputId).pipe(
+						Effect.map((sessionId) => sessionId !== undefined),
+						Effect.mapError(
+							(cause) =>
+								new WsRpcError({
+									message: `Could not read input ${inputId}: ${String(cause)}`,
+								}),
+						),
+						Effect.provide(context),
+					),
+				),
+		});
 	}),
 );
 

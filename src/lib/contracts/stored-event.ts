@@ -928,6 +928,8 @@ export const CanonicalEvents = {
 			permissionMode: Schema.optionalKey(
 				Schema.Literals([...SESSION_PERMISSION_MODES]),
 			),
+			/** Who launched it through MCP: a token's name or the launching session's id (md2y.3). */
+			launchedBy: Schema.optional(Schema.String),
 		}),
 	),
 	"session.renamed": live(

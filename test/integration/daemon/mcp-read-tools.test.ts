@@ -2,7 +2,7 @@
  * - conduit_capabilities lists the Claude account's models in the Project,
  *   with their effort choices, every permission mode and the token's ceiling.
  * - conduit_session_list lists the Project's session with its state and
- *   filters by state. Nothing records launchedBy yet, so it is null and
+ *   filters by state. The browser launched it, so launchedBy is null and
  *   launchedByMe finds nothing.
  * - conduit_session_read pages the session's history in conduit_thread_read's
  *   format, following nextCursor to the end.

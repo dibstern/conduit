@@ -172,6 +172,8 @@ export interface CreateSessionOptions {
 	readonly sessionId?: string;
 	/** Another write to join the commit that appends session.created. */
 	readonly alongside?: (sessionId: string) => CommitAndSignalJoin<SqlError>;
+	/** The MCP caller that launched it, recorded on session.created. */
+	readonly launchedBy?: string | undefined;
 }
 
 export interface SetSessionSettledOptions {
@@ -202,6 +204,7 @@ const createLocalSession = (
 	pick: TurnSettings,
 	permissionMode: SessionPermissionMode,
 	alongside?: CreateSessionOptions["alongside"],
+	launchedBy?: string,
 	/** An OpenCode session's folder: its first turn creates the native session there. */
 	nativeDirectory?: string,
 ) =>
@@ -225,6 +228,7 @@ const createLocalSession = (
 					provider,
 					permissionMode,
 					...(nativeDirectory !== undefined && { driver: account.driver }),
+					launchedBy,
 				},
 			},
 			{
@@ -846,25 +850,29 @@ const makeServiceCreateSession = ({
 				return yield* new ModelNotInCatalog({ harness, ...pick.model });
 			const permissionMode =
 				options?.permissionMode ?? (yield* getDefaultPermissionMode());
+			const { sessionId, alongside, launchedBy }: CreateSessionOptions =
+				options ?? {};
 			const session = yield* Effect.scoped(
 				Effect.gen(function* () {
 					if (PROVIDER_DRIVERS[account.driver].usesLocalSessions)
 						return yield* createLocalSession(
 							title,
 							account,
-							options?.sessionId,
+							sessionId,
 							pick,
 							permissionMode,
-							options?.alongside,
+							alongside,
+							launchedBy,
 						);
 					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer)
 						return yield* createLocalSession(
 							title,
 							account,
-							options?.sessionId,
+							sessionId,
 							pick,
 							permissionMode,
-							options?.alongside,
+							alongside,
+							launchedBy,
 							options?.directory ?? (yield* ConfigTag).projectDir,
 						);
 					return yield* new SessionManagerError({

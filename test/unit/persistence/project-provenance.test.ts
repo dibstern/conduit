@@ -162,6 +162,7 @@ describe("Bound project provenance", () => {
 			"0109_sessions_agent",
 			"0110_messages_kind_cause",
 			"0111_thinking_end_backfill",
+			"0112_sessions_launched_by",
 		]);
 	});
 

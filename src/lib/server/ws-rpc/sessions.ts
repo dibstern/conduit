@@ -1,6 +1,14 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { Clock, Effect, Exit, Option, Schema, Semaphore } from "effect";
+import {
+	Clock,
+	Context,
+	Effect,
+	Exit,
+	Option,
+	Schema,
+	Semaphore,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import { validateAttachmentDataUrls } from "../../attachment-data-url.js";
 import {
@@ -154,6 +162,11 @@ const readAutoSettleOutlook = (sessionId: string) =>
 			autoSettleIdleWindowMs(config.autoSettleAfterDays),
 		);
 	});
+
+/** Set by an MCP launch around CreateSession: the session id it derived and its launcher. */
+export const McpLaunch = Context.Reference<
+	{ readonly sessionId: string; readonly launchedBy: string } | undefined
+>("McpLaunch", { defaultValue: () => undefined });
 
 export const sessionsHandlers = {
 	SetSurfacingMark: ({ sessionId, partId, mark }) =>
@@ -670,6 +683,7 @@ export const sessionsHandlers = {
 				const path = request.worktreePath;
 				const account = yield* resolveSessionCreationAccount(request);
 				const drafts = yield* Effect.serviceOption(DraftPreWarmTag);
+				const launch = yield* McpLaunch;
 				const draftId = request.draftId;
 				const resolvedCreation =
 					draftId &&
@@ -706,6 +720,7 @@ export const sessionsHandlers = {
 				const options = {
 					clientId: request.originId,
 					account,
+					...(launch === undefined ? {} : { launchedBy: launch.launchedBy }),
 					...(request.title != null ? { title: request.title } : {}),
 					...(request.model != null ? { model: request.model } : {}),
 					permissionMode: request.permissionMode,
@@ -748,7 +763,7 @@ export const sessionsHandlers = {
 							path: project.projectDir,
 							reason: "unsupported-provider",
 						});
-					const sessionId = createLocalSessionId();
+					const sessionId = launch?.sessionId ?? createLocalSessionId();
 					const intent = yield* WorkspacePreparation.reserveScratch(
 						project.projectDir,
 						sessionId,
@@ -805,7 +820,7 @@ export const sessionsHandlers = {
 							path: config.projectDir,
 							reason: "unsupported-provider",
 						});
-					const sessionId = createLocalSessionId();
+					const sessionId = launch?.sessionId ?? createLocalSessionId();
 					const startedAt = yield* Clock.currentTimeMillis;
 					// The browser watches this attempt's Git steps until the session exists.
 					const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
@@ -926,6 +941,7 @@ export const sessionsHandlers = {
 								: undefined;
 						const sessionId =
 							reservedSessionId ??
+							launch?.sessionId ??
 							(path === undefined ? undefined : createLocalSessionId());
 						const intent =
 							path === undefined

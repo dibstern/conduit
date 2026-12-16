@@ -261,8 +261,8 @@ export const sessionHandlers = {
 		// last: OpenCode ingress can seed the native parentID after the Fork.
 		return [
 			{
-				sql: `INSERT INTO sessions (id, project_id, provider, provider_sid, title, status, parent_id, forked_from, fork_point_event, side_thread, permission_mode, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?)
+				sql: `INSERT INTO sessions (id, project_id, provider, provider_sid, title, status, parent_id, forked_from, fork_point_event, side_thread, permission_mode, launched_by, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT (id) DO UPDATE SET
 					     -- Claim an unowned row, but never move a session to another project.
 					     project_id = COALESCE(NULLIF(sessions.project_id, ''), excluded.project_id),
@@ -298,6 +298,7 @@ export const sessionHandlers = {
 				     fork_point_event = COALESCE(excluded.fork_point_event, sessions.fork_point_event),
 				     side_thread = MAX(sessions.side_thread, excluded.side_thread),
 				     permission_mode = COALESCE(sessions.permission_mode, excluded.permission_mode),
+				     launched_by = COALESCE(sessions.launched_by, excluded.launched_by),
 				     updated_at = excluded.updated_at`,
 				params: [
 					event.data.sessionId,
@@ -310,6 +311,7 @@ export const sessionHandlers = {
 					event.data.forkPointEvent ?? null,
 					placement.sideThread ? 1 : 0,
 					event.data.permissionMode ?? null,
+					event.data.launchedBy ?? null,
 					event.createdAt,
 					event.createdAt,
 				],

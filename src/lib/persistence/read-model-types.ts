@@ -28,6 +28,8 @@ export interface SessionRow {
 	context_window?: string | null;
 	/** The session's agent; "" or NULL follows the default agent. */
 	agent?: string | null;
+	/** The token name or session id that launched it through MCP; NULL otherwise. */
+	launched_by?: string | null;
 	goal_state?: string | null;
 	goal_stuck?: string | null;
 	limit_recovery?: string | null;

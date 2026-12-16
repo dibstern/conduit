@@ -3,6 +3,7 @@ import { Context, Effect, HashMap, Layer, Option, Ref } from "effect";
 import { expect } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
+import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import {
 	ProjectRegistryTag,
@@ -15,6 +16,7 @@ import {
 import { ProviderAdapters } from "../../../src/lib/domain/daemon/Services/provider-adapters.js";
 import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
+	BrowserCommands,
 	type Caller,
 	SessionOrchestration,
 	SessionOrchestrationLive,
@@ -25,6 +27,11 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import {
+	type OverridesState,
+	OverridesStateTag,
+	setPermissionMode,
+} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { ThreadReadInput } from "../../../src/lib/provider/conduit-tools.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import {
@@ -54,6 +61,18 @@ import { partialFake } from "../../helpers/partial-fake.js";
 //   first, so the reader finds it unavailable; cursor, textOffset or limit is
 //   dropped; the reader's page or coded refusal is altered.
 // - A read token is refused any of these.
+// - Launch (md2y.3): a mode above the Caller's ceiling, or no mode when the
+//   ceiling would be exceeded by a default, is accepted (1); a session Caller
+//   launches above its own current mode, or its ceiling is read once instead
+//   of at the call (3); a read token reaches the browser's commands (4); a
+//   retry, or two identical calls racing, creates a second session, sends the
+//   brief twice or returns other ids, or two Callers' same clientRequestId
+//   share a session, or a retry whose brief is admitted is refused by the
+//   send's rate limit, or one whose send failed never sends it (6); a model
+//   named by a catalog route is unknown; the launch skips the browser's
+//   create and send commands, loses the model's vendor, the New worktree
+//   default or the base branch, or does not record who launched it; an unknown
+//   Project or model creates anything (16).
 const entry = (
 	_tag: "Ready" | "Registering",
 	slug: string,
@@ -86,11 +105,8 @@ const driver: Caller = {
 	access: "drive",
 	ceiling: "auto",
 };
-const callers: readonly Caller[] = [
-	reader,
-	driver,
-	{ kind: "session", sessionId: "ses_1" },
-];
+const lead: Caller = { kind: "session", sessionId: "ses_1" };
+const callers: readonly Caller[] = [reader, driver, lead];
 
 const accounts = makeMockAccountDirectory([
 	{
@@ -123,6 +139,7 @@ const engine = withDispatchEffect({
 							name: "Composer",
 							providerId: "",
 							variants: { low: {}, high: {} },
+							routingOptions: [{ value: "us.composer", label: "US" }],
 						},
 					],
 				})
@@ -181,13 +198,55 @@ const view = (
 });
 const rows = [
 	row("ses_idle", "app"),
-	row("ses_run", "app", view("working")),
+	{ ...row("ses_run", "app", view("working")), launchedBy: "lead" },
 	row("ses_ask", "app", view("working", "approval")),
 	row("ses_reply", "app", view("idle", "reply")),
 	row("ses_docs", "docs"),
 ];
 
 const opened: string[] = [];
+// Each session's project, as the daemon store records it; a launch adds its session.
+const directory = new Map([
+	["ses_1", "app"],
+	["ses_idle", "app"],
+	["ses_gone", "app"],
+]);
+// The project's session modes; ses_1 accepts edits until a test changes it.
+const overrides = Ref.makeUnsafe<OverridesState>({
+	sessions: new Map([["ses_1", { permissionMode: "acceptEdits" }]]),
+	defaultModel: undefined,
+	nativeDefaultModels: new Map(),
+	defaultAgent: undefined,
+	defaultVariant: "",
+	defaultPermissionMode: "ask",
+	defaultContextWindow: "",
+});
+type CreateRequest = Parameters<BrowserCommands["Service"]["createSession"]>;
+type SubmitRequest = Parameters<BrowserCommands["Service"]["submitInput"]>[1];
+const created: CreateRequest[] = [];
+const submitted: SubmitRequest[] = [];
+// input.submit's rate limit, which it checks before it dedupes an input id.
+const limiter = { refuses: false };
+// The browser's commands: creating yields before the store records the session,
+// so an unserialized race would create twice. A sent input id is admitted.
+const commands = BrowserCommands.of({
+	createSession: (request, launch) =>
+		Effect.gen(function* () {
+			created.push([request, launch]);
+			yield* Effect.yieldNow;
+			directory.set(launch.sessionId, request.projectSlug);
+			return { projectSlug: request.projectSlug, sessionId: launch.sessionId };
+		}),
+	submitInput: (_projectSlug, request) =>
+		limiter.refuses
+			? Effect.fail(new WsRpcError({ message: "Rate limited." }))
+			: Effect.sync(() => {
+					submitted.push(request);
+					return { ok: true, sessionId: request.sessionId, handedOff: false };
+				}),
+	admitted: (_projectSlug, inputId) =>
+		Effect.sync(() => submitted.some((sent) => sent.inputId === inputId)),
+});
 const reads: { sessionId: string; input: ThreadReadInput }[] = [];
 const page = {
 	items: [
@@ -219,10 +278,9 @@ const fakes = Layer.mergeAll(
 	),
 	Layer.succeed(SessionDirectory)({
 		projectOf: (sessionId) =>
-			Effect.succeed(
-				sessionId === "ses_missing" ? Option.none() : Option.some("app"),
-			),
+			Effect.sync(() => Option.fromNullishOr(directory.get(sessionId))),
 	}),
+	Layer.succeed(BrowserCommands)(commands),
 	Layer.succeed(ProjectServices)(
 		partialFake<ProjectServices["Service"]>({
 			// Catalog discovery reaches the engine only through the Project.
@@ -233,6 +291,7 @@ const fakes = Layer.mergeAll(
 						Context.add(AccountDirectory, accounts),
 						Context.add(LoggerTag, makeMockLogger()),
 						Context.add(OpenCodeModelServiceTag, openCode),
+						Context.add(OverridesStateTag, overrides),
 					) as Context.Context<ProjectParts>;
 				}),
 		}),
@@ -257,6 +316,18 @@ const fakes = Layer.mergeAll(
 const provide = Effect.provide(
 	SessionOrchestrationLive.pipe(Layer.provide(fakes)),
 );
+const task = {
+	projectSlug: "app",
+	brief: "Fix the bug",
+	provider: "cursor",
+	model: "composer",
+	clientRequestId: "req",
+};
+const reset = Effect.sync(() => {
+	created.length = 0;
+	submitted.length = 0;
+	limiter.refuses = false;
+});
 
 describe("Session Orchestration", () => {
 	it.effect("lists every Project's slug, name and folders", () =>
@@ -294,6 +365,7 @@ describe("Session Orchestration", () => {
 										name: "Composer",
 										provider: "cursor",
 										variants: ["low", "high"],
+										routingOptions: [{ value: "us.composer", label: "US" }],
 									},
 								],
 							},
@@ -345,20 +417,24 @@ describe("Session Orchestration", () => {
 		() =>
 			Effect.gen(function* () {
 				const orchestration = yield* SessionOrchestration;
-				const listed = (id: string, state: string) => ({
+				const listed = (
+					id: string,
+					state: string,
+					launchedBy: string | null = null,
+				) => ({
 					id,
 					title: `Title ${id}`,
 					state,
 					provider: "cursor",
 					model: "composer",
-					launchedBy: null,
+					launchedBy,
 				});
 				for (const caller of [reader, driver])
 					expect(
 						yield* orchestration.listSessions(caller, { projectSlug: "app" }),
 					).toEqual([
 						listed("ses_idle", "idle"),
-						listed("ses_run", "running"),
+						listed("ses_run", "running", "lead"),
 						listed("ses_ask", "needs_approval"),
 						listed("ses_reply", "needs_answer"),
 					]);
@@ -368,9 +444,15 @@ describe("Session Orchestration", () => {
 						state: "needs_approval",
 					}),
 				).toEqual([listed("ses_ask", "needs_approval")]);
-				// No session records who launched it yet (md2y.3), so none is the Caller's.
+				// The driver token, named lead, launched ses_run; the reader launched none.
 				expect(
 					yield* orchestration.listSessions(driver, {
+						projectSlug: "app",
+						launchedByMe: true,
+					}),
+				).toEqual([listed("ses_run", "running", "lead")]);
+				expect(
+					yield* orchestration.listSessions(reader, {
 						projectSlug: "app",
 						launchedByMe: true,
 					}),
@@ -380,8 +462,14 @@ describe("Session Orchestration", () => {
 
 	it.effect("an unknown or scratch Project fails with UnknownProject", () =>
 		Effect.gen(function* () {
+			yield* reset;
 			const orchestration = yield* SessionOrchestration;
 			for (const projectSlug of ["nope", SCRATCH_PROJECT_SLUG]) {
+				expect(
+					yield* orchestration
+						.launch(driver, { ...task, projectSlug })
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "UnknownProject", projectSlug });
 				expect(
 					yield* orchestration
 						.listSessions(reader, { projectSlug })
@@ -437,5 +525,179 @@ describe("Session Orchestration", () => {
 							.pipe(Effect.flip),
 					).toMatchObject({ _tag: "UnknownSession", sessionId });
 			}).pipe(provide),
+	);
+
+	it.effect(
+		"a launch above the Caller's ceiling, by a read token, or of an unknown model is refused before any command",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const orchestration = yield* SessionOrchestration;
+				expect(
+					yield* orchestration
+						.launch(driver, { ...task, permissionMode: "full" })
+						.pipe(Effect.flip),
+				).toMatchObject({
+					_tag: "AboveCeiling",
+					permissionMode: "full",
+					ceiling: "auto",
+				});
+				expect(
+					yield* orchestration
+						.launch(reader, { ...task, permissionMode: "ask" })
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "Forbidden" });
+				expect(
+					yield* orchestration
+						.launch(driver, { ...task, model: "o3" })
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "UnknownModel", provider: "cursor" });
+				expect(created).toEqual([]);
+				expect(submitted).toEqual([]);
+			}).pipe(provide),
+	);
+
+	it.effect(
+		"a session Caller launches at most at its own mode, read at each call",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const orchestration = yield* SessionOrchestration;
+				const setMode = (mode: "acceptEdits" | "auto") =>
+					setPermissionMode("ses_1", mode).pipe(
+						Effect.provideService(OverridesStateTag, overrides),
+					);
+				expect(
+					yield* orchestration
+						.launch(lead, { ...task, permissionMode: "auto" })
+						.pipe(Effect.flip),
+				).toMatchObject({
+					_tag: "AboveCeiling",
+					permissionMode: "auto",
+					ceiling: "acceptEdits",
+				});
+				yield* orchestration.launch(lead, { ...task, clientRequestId: "a" });
+				yield* setMode("auto");
+				yield* orchestration.launch(lead, {
+					...task,
+					clientRequestId: "b",
+					permissionMode: "auto",
+				});
+				yield* setMode("acceptEdits");
+				expect(
+					yield* orchestration
+						.launch(lead, {
+							...task,
+							clientRequestId: "c",
+							permissionMode: "auto",
+						})
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "AboveCeiling", ceiling: "acceptEdits" });
+				expect(created.map(([request]) => request.permissionMode)).toEqual([
+					"acceptEdits",
+					"auto",
+				]);
+			}).pipe(provide),
+	);
+
+	it.effect(
+		"a retried or racing launch creates one session through the browser's commands, sends one brief and returns the same ids",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const orchestration = yield* SessionOrchestration;
+				const input = {
+					...task,
+					clientRequestId: "race",
+					baseBranch: "main",
+					options: { variant: "high" },
+				};
+				const [first, raced] = yield* Effect.all(
+					[
+						orchestration.launch(driver, input),
+						orchestration.launch(driver, input),
+					],
+					{ concurrency: "unbounded" },
+				);
+				const retried = yield* orchestration.launch(driver, input);
+				expect(first.sessionId).toMatch(/^ses_[0-9a-f]{32}$/);
+				expect(raced).toEqual(first);
+				expect(retried).toEqual(first);
+				expect(created).toEqual([
+					[
+						expect.objectContaining({
+							projectSlug: "app",
+							instanceId: "cursor",
+							accountRef: { _tag: "Id", id: "cursor" },
+							permissionMode: "auto",
+							model: {
+								modelId: "composer",
+								providerId: "cursor",
+								variant: "high",
+							},
+							newWorktree: true,
+							worktreeBase: "main",
+						}),
+						{ sessionId: first.sessionId, launchedBy: "lead" },
+					],
+				]);
+				expect(submitted).toEqual([
+					expect.objectContaining({
+						sessionId: first.sessionId,
+						inputId: first.inputId,
+						text: "Fix the bug",
+						delivery: "queue",
+					}),
+				]);
+				// Another Caller's same request id is a launch of its own.
+				const other = yield* orchestration.launch(lead, input);
+				expect(other.sessionId).not.toBe(first.sessionId);
+				expect(created).toHaveLength(2);
+			}).pipe(provide),
+	);
+
+	it.effect(
+		"a launch whose send failed sends on retry, and a retry the send's rate limit would refuse returns the ids without sending",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const orchestration = yield* SessionOrchestration;
+				const input = { ...task, clientRequestId: "limited" };
+				limiter.refuses = true;
+				expect(
+					yield* orchestration.launch(driver, input).pipe(Effect.flip),
+				).toMatchObject({ _tag: "WsRpcError" });
+				limiter.refuses = false;
+				const ids = yield* orchestration.launch(driver, input);
+				limiter.refuses = true;
+				expect(yield* orchestration.launch(driver, input)).toEqual(ids);
+				expect(created).toHaveLength(1);
+				expect(submitted).toEqual([
+					expect.objectContaining({ inputId: ids.inputId }),
+				]);
+			}).pipe(provide),
+	);
+
+	it.effect("a launch may name any route the catalog lists for a model", () =>
+		Effect.gen(function* () {
+			yield* reset;
+			const orchestration = yield* SessionOrchestration;
+			yield* orchestration.launch(driver, {
+				...task,
+				model: "us.composer",
+				clientRequestId: "routed",
+			});
+			expect(created).toEqual([
+				[
+					expect.objectContaining({
+						model: expect.objectContaining({
+							modelId: "us.composer",
+							providerId: "cursor",
+						}),
+					}),
+					expect.anything(),
+				],
+			]);
+		}).pipe(provide),
 	);
 });

@@ -462,6 +462,7 @@ const settingsFields = (row: SessionRow) => ({
 		: {}),
 	...(row.variant != null ? { variant: row.variant } : {}),
 	...(row.context_window != null ? { contextWindow: row.context_window } : {}),
+	...(row.launched_by != null ? { launchedBy: row.launched_by } : {}),
 });
 
 const forkFields = (row: SessionRow) => ({

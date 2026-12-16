@@ -86,6 +86,7 @@ import {
 	makeDaemonHttpRouterLive,
 } from "../../server/Layers/http-router-layer.js";
 import {
+	BrowserCommandsLive,
 	ProjectRpcContextsLive,
 	ProjectRpcContextsTag,
 	WebSocketProjectRouterLive,
@@ -1006,8 +1007,12 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		claudeSdk: options.claudeSdk,
 		pollerTimings: options.pollerTimings,
 	}).pipe(Layer.provideMerge(withOrchestration));
-	// /mcp reads sessions through the daemon store and opens their projects.
+	// /mcp reads sessions through the daemon store and opens their projects, and
+	// launches through the browser's own commands in each project's RPC context.
 	const withSessionOrchestration = SessionOrchestrationLive.pipe(
+		Layer.provideMerge(BrowserCommandsLive),
+		Layer.provideMerge(ProjectRpcContextsLive),
+		Layer.provideMerge(WebSocketProjectRouterLive),
 		Layer.provideMerge(DaemonSessionQueryLive),
 		Layer.provideMerge(withProjectServices),
 	);
@@ -1054,10 +1059,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(withDaemonWiring),
 	);
 
-	const withWsProjectRouter = ProjectRpcContextsLive.pipe(
-		Layer.provideMerge(
-			Layer.merge(WebSocketProjectRouterLive, DaemonWsRpcHandlersLive),
-		),
+	const withWsProjectRouter = DaemonWsRpcHandlersLive.pipe(
 		Layer.provideMerge(withBackground),
 	);
 
