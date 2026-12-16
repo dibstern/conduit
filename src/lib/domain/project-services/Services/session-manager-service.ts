@@ -47,7 +47,10 @@ import {
 	publishSessionDeleted,
 } from "../../daemon/Services/daemon-pubsub.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
-import { LAUNCHED_SOURCE } from "../../daemon/Services/opencode-session-ids.js";
+import {
+	hasNativeSession,
+	LAUNCHED_SOURCE,
+} from "../../daemon/Services/opencode-session-ids.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
@@ -133,6 +136,26 @@ function renderProviderCleanupDetail(error: unknown): string {
 		return PROVIDER_CLEANUP_DETAIL_FALLBACK;
 	}
 }
+
+/** Syncs a delete upstream. Only a session on an OpenCode server has a folder and a client to sync through. */
+const syncDeleteUpstream = (
+	command: SessionCommand,
+	provider: Account["driver"],
+	instanceClients:
+		| Context.Service.Shape<typeof OpenCodeInstancesTag>
+		| undefined,
+	instanceId: string,
+	directory: string | undefined,
+) =>
+	Effect.gen(function* () {
+		const adapter = yield* sessionUpstreamAdapter(
+			provider,
+			instanceClients === undefined
+				? undefined
+				: yield* instanceClients.use(instanceId, directory ?? null),
+		);
+		yield* adapter.sync(command);
+	});
 
 export type ListSessionsOptions = {
 	limit?: number;
@@ -442,6 +465,10 @@ export const deleteSession = (
 			);
 			if (held) return false;
 		}
+		// A launched session's first turn creates its native session, so before it OpenCode has
+		// nothing to delete. Read it while the session's row still says so.
+		const syncsUpstream =
+			instanceClients === undefined || (yield* hasNativeSession(sessionId));
 
 		const providerCleanup = (command: SessionCommand) =>
 			Effect.gen(function* () {
@@ -454,16 +481,14 @@ export const deleteSession = (
 
 				const providerDeleteExit = yield* Effect.exit(
 					Effect.gen(function* () {
-						// Only a session on an OpenCode server has a folder and an upstream to sync.
-						const deleteApi =
-							instanceClients === undefined
-								? undefined
-								: yield* instanceClients.use(
-										capturedInstanceId,
-										capturedDirectory ?? null,
-									);
-						const adapter = yield* sessionUpstreamAdapter(provider, deleteApi);
-						yield* adapter.sync(command);
+						if (syncsUpstream)
+							yield* syncDeleteUpstream(
+								command,
+								provider,
+								instanceClients,
+								capturedInstanceId,
+								capturedDirectory,
+							);
 						if (
 							runnerStopped &&
 							getProviderDriver(provider)?.usesLocalSessions

@@ -7,7 +7,9 @@
 //    folder or a stale title;
 // 3. the binding is not recorded with the create, so the next turn creates it again;
 // 4. a failed create hangs the turn or strands the session, so the next message never retries;
-// 5. a session OpenCode started stops running under its own id.
+// 5. a session OpenCode started stops running under its own id;
+// 6. deleting a session before its first turn sends OpenCode a delete it answers 404, which
+//    records a cleanup failure (cjak5.12).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
@@ -153,6 +155,35 @@ it("an OpenCode session makes no OpenCode call until its first turn creates it u
 		sessions: { [sessionId]: { copies: {} } },
 	});
 	expect(after.ends).toEqual(["completed", "completed"]);
+});
+
+it("deleting a session before its first turn makes no OpenCode call and records no cleanup failure", async () => {
+	const { fixture, browser } = await start();
+	const sessionId = await browser.createSession(
+		"Deleted before its turn",
+		MANAGED_OPENCODE_ACCOUNT_ID,
+		"opencode",
+	);
+	await browser.deleteSession(sessionId);
+	const db = new Database(fixture.daemonStorePath(), { readonly: true });
+	const events = (() => {
+		try {
+			return db
+				.prepare<[string], { type: string; data: string }>(
+					"SELECT type, data FROM events WHERE session_id = ? AND type IN ('session.deleted', 'session.provider_cleanup_failed') ORDER BY sequence",
+				)
+				.all(sessionId);
+		} finally {
+			db.close();
+		}
+	})();
+	const calls = nativeCalls(fixture, sessionId);
+	Object.assign(evidence, {
+		deletedBeforeTurn: { sessionId, calls, events },
+	});
+
+	expect(calls).toEqual([]);
+	expect(events.map(({ type }) => type)).toEqual(["session.deleted"]);
 });
 
 it("a failed native create is the turn's error, and the next message creates the session", async () => {
