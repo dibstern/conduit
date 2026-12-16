@@ -50,7 +50,8 @@
 				"goal_stuck": null,
 				"jev": null,
 				"diff_base": null,
-				"agent": null
+				"agent": null,
+				"launched_by": null
 			}
 		],
 		"turns": [
@@ -753,7 +754,8 @@
 				"goal_stuck": null,
 				"jev": null,
 				"diff_base": null,
-				"agent": null
+				"agent": null,
+				"launched_by": null
 			}
 		],
 		"turns": [
@@ -1055,7 +1057,8 @@
 				"goal_stuck": null,
 				"jev": null,
 				"diff_base": null,
-				"agent": null
+				"agent": null,
+				"launched_by": null
 			}
 		],
 		"turns": [
