@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from "svelte";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -53,7 +54,7 @@
 	function shelf(result: SearchResult): string {
 		if (result.pinnedAt != null) return "Pinned";
 		if (result.settledAt != null) return "Settled";
-		if (result.snoozedAt != null && (result.snoozedUntil == null || result.snoozedUntil > Date.now())) return "Snoozed";
+		if (result.snoozedAt != null && (result.snoozedUntil == null || result.snoozedUntil > serverNow())) return "Snoozed";
 		return "";
 	}
 
@@ -233,8 +234,8 @@
 					<span class="flex items-center gap-1.5 text-xs text-text-secondary">
 						<ProjectSquare label={name} accent={projectAccent(slug)} />
 						<span class="truncate">{name}</span>
-						{#if location}<span>· {location}{location === "Snoozed" && result.snoozedUntil != null ? ` until ${formatSnoozeTime(result.snoozedUntil)}` : ""}</span>{/if}
-						<span class="ml-auto shrink-0">{formatTimeAgo(result.updatedAt)}</span>
+						{#if location}<span>· {location}{location === "Snoozed" && result.snoozedUntil != null ? ` until ${formatSnoozeTime(result.snoozedUntil, serverNow())}` : ""}</span>{/if}
+						<span class="ml-auto shrink-0">{formatTimeAgo(result.updatedAt, new Date(serverNow()))}</span>
 					</span>
 				</Button>
 			{/each}

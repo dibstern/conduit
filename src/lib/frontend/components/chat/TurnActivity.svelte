@@ -40,7 +40,7 @@
 	import SurfacingMarkActions from "./SurfacingMarkActions.svelte";
 	import SurfacingMarkWhy from "./SurfacingMarkWhy.svelte";
 	import { insertComposerReference, messageReplies, removeComposerReference, type ReplyReference } from "../input/composer-reference.svelte.js";
-	import { clock } from "../../stores/clock.svelte.js";
+	import { clock, serverNow } from "../../stores/clock.svelte.js";
 	import { reveal } from "../../stores/reveal.svelte.js";
 	import { primaryTranscript, type TranscriptView } from "../../stores/transcript.svelte.js";
 	import { getCurrentSessionId } from "../../stores/router.svelte.js";
@@ -170,7 +170,7 @@
 		return () => observer.disconnect();
 	});
 
-	const settledNow = Date.now();
+	const settledNow = serverNow();
 	const now = $derived(final && turn.live ? clock.now : settledNow);
 
 	const stats = $derived(turnStats(segment));

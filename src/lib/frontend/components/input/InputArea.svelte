@@ -192,18 +192,9 @@
 	let dismissedGoalFailure = $state<string | null>(null);
 	const goalFailureKey = $derived(goalPhase?.tag === "Confirmed" ? `${sessionState.currentId}:${JSON.stringify(goalPhase.failed)}` : null);
 	const goal = $derived(goalView(goalFacts, isProcessing()));
-	let goalNow = $state(Date.now());
 	let undoneClearKey = $state<string | null>(null);
 	const clearKey = $derived(goalFacts ? `${goalFacts.sessionId}:${goalFacts.endedAt}` : null);
-	const showClearedGoal = $derived(goal.phase === "cleared" && !goalFacts?.turnFinishing && goalFacts?.endedAt !== undefined && goalNow - goalFacts.endedAt < 10_000 && clearKey !== undoneClearKey);
-	$effect(() => {
-		const endedAt = goal.phase === "cleared" ? goalFacts?.endedAt : undefined;
-		const now = Date.now();
-		goalNow = now;
-		if (endedAt === undefined || now - endedAt >= 10_000) return;
-		const timer = setTimeout(() => { goalNow = Date.now(); }, endedAt + 10_000 - now + 1);
-		return () => clearTimeout(timer);
-	});
+	const showClearedGoal = $derived(goal.phase === "cleared" && !goalFacts?.turnFinishing && goalFacts?.endedAt !== undefined && clearKey !== undoneClearKey && clock.now - goalFacts.endedAt < 10_000);
 	const turnControl = $derived(readTurn());
 	const working = $derived(turnControl.working);
 	const turnSelections = $state<Record<string, { selection: string; agent: string | null | undefined }>>({});

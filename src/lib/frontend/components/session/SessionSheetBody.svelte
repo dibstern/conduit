@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import type { SessionInfo } from "../../types.js";
 	import { isSessionSnoozed, sessionAttention } from "../../stores/session.svelte.js";
 	import { formatSnoozeTime, formatTimeAgo } from "../../utils/format.js";
@@ -9,7 +10,7 @@
 	import SessionCommandItems from "./SessionCommandItems.svelte";
 	import type { SessionCommand, SessionCommandEntry } from "./session-commands.js";
 
-	let { commands, onselect, header, views, now = Date.now() }: {
+	let { commands, onselect, header, views, now = serverNow() }: {
 		commands: readonly SessionCommandEntry[];
 		onselect: (run: SessionCommand["run"]) => void;
 		header: {

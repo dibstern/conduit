@@ -33,6 +33,7 @@ import {
 	sessionActivity,
 	sessionMessages,
 } from "./chat.svelte.js";
+import { correctedNow, serverNow } from "./clock.svelte.js";
 import {
 	clearDraftSelection,
 	followSessionModelSettings,
@@ -119,7 +120,7 @@ const clientSession = $state({
 	searchCursor: null as ListDaemonSessionsResponse["nextCursor"],
 	searchHasMore: false,
 	searchLoading: false,
-	now: Date.now(),
+	now: serverNow(),
 });
 
 const currentSessionId = $derived.by(() => {
@@ -300,6 +301,10 @@ export function isSessionWoken(session: SessionInfo, now: number): boolean {
 // The store is global for the life of the browser page. Keep one timer for the
 // earliest loaded wake and replace it whenever a list page changes.
 $effect.root(() => {
+	// Measuring the server's clock moves the snapshot with it (ADR-0018).
+	$effect(() => {
+		clientSession.now = correctedNow();
+	});
 	$effect(() => {
 		const rows = [
 			...sessionState.rootSessions,
@@ -314,9 +319,9 @@ $effect.root(() => {
 		if (nextWake == null) return;
 		const timer = setTimeout(
 			() => {
-				clientSession.now = Date.now();
+				clientSession.now = serverNow();
 			},
-			Math.max(1, Math.min(nextWake - Date.now(), 2_147_483_647)),
+			Math.max(1, Math.min(nextWake - serverNow(), 2_147_483_647)),
 		);
 		return () => clearTimeout(timer);
 	});
@@ -325,7 +330,7 @@ $effect.root(() => {
 /** Manual pin/settle/snooze placement takes precedence over attention tiers. */
 export function groupSessionsByAttention(
 	sessions: SessionInfo[],
-	now: number = Date.now(),
+	now: number = serverNow(),
 ): AttentionGroups {
 	const groups: AttentionGroups = {
 		pinned: [],
@@ -827,7 +832,7 @@ export function groupSessionsByDate(
 	sessions: readonly Immutable<SessionInfo>[],
 	now?: Date,
 ): DateGroups {
-	const ref = now ?? new Date();
+	const ref = now ?? new Date(serverNow());
 	const todayStart = new Date(ref);
 	todayStart.setHours(0, 0, 0, 0);
 	const yesterdayStart = new Date(todayStart);

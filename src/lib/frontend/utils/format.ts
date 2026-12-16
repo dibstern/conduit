@@ -24,14 +24,13 @@ export function formatFileSize(bytes: number): string {
  */
 export function formatTimeAgo(
 	timestamp: string | number | undefined,
-	now?: Date,
+	now: Date,
 ): string {
 	if (timestamp === undefined) return "";
 
 	const date =
 		typeof timestamp === "number" ? new Date(timestamp) : new Date(timestamp);
-	const ref = now ?? new Date();
-	const diffMs = ref.getTime() - date.getTime();
+	const diffMs = now.getTime() - date.getTime();
 	const diffSec = Math.floor(diffMs / 1000);
 	const diffMin = Math.floor(diffSec / 60);
 	const diffHr = Math.floor(diffMin / 60);
@@ -60,7 +59,7 @@ export function formatClockTime(timestamp: number | undefined): string {
 /** Short local wall-clock label for a snooze deadline. */
 export function formatSnoozeTime(
 	until: number | null,
-	now: number = Date.now(),
+	now: number,
 	format: "full" | "short" = "full",
 ): string {
 	if (until === null) return "No timer";

@@ -13,6 +13,7 @@
 		type SaveProjectResponse,
 	} from "../../transport/ws-rpc.js";
 	import { formatTimeAgo } from "../../utils/format.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Checkbox from "../ui/Checkbox.svelte";
 	import Icon from "../ui/Icon.svelte";
@@ -67,7 +68,7 @@
 	}
 
 	function lastUsed(timestamp: number | undefined): string {
-		const text = formatTimeAgo(timestamp).toLowerCase();
+		const text = formatTimeAgo(timestamp, new Date(serverNow())).toLowerCase();
 		return isPhone ? (text === "yesterday" ? "1d" : text.replace(/ ago$/, "")) : text;
 	}
 

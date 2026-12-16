@@ -1,11 +1,12 @@
 <script lang="ts">
 	import type { DraftListItem } from "../../types.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
 	import DraftPencil from "./DraftPencil.svelte";
 	import ProjectSquare from "./ProjectSquare.svelte";
 
-	let { draft, href, projectLabel, projectAccent, active = false, now = Date.now(), onopen, ondiscard }: {
+	let { draft, href, projectLabel, projectAccent, active = false, now = serverNow(), onopen, ondiscard }: {
 		draft: DraftListItem;
 		href: string;
 		projectLabel: string;

@@ -5,6 +5,7 @@
 
 <script module lang="ts">
 	import type { SessionAttention } from "../../types.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 
 	type Density = "comfortable" | "dense";
 
@@ -93,7 +94,7 @@
 		branch,
 		worktreePath,
 		snoozedUntilText,
-		now = Date.now(),
+		now = serverNow(),
 		pinned = false,
 		inPinnedGroup = false,
 		onswitchsession,

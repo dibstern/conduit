@@ -20,6 +20,7 @@ import type {
 	UserMessage,
 } from "../types.js";
 import { generateUuid } from "../utils/format.js";
+import { serverNow } from "./clock.svelte.js";
 import { discoveryState } from "./discovery.svelte.js";
 import { getCurrentRoute } from "./router.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
@@ -730,7 +731,7 @@ function followRowNotice(
 			text,
 			variant: "info",
 			...marker,
-			createdAt: Date.now(),
+			createdAt: serverNow(),
 		},
 	]);
 }

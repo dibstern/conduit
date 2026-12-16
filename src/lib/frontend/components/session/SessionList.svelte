@@ -21,6 +21,7 @@
 		setSessionScope,
 	} from "../../stores/session-scope.js";
 	import { routerState } from "../../stores/router.svelte.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import { draftList } from "../../stores/draft-list.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
@@ -456,7 +457,7 @@
 	function handleOpenBulkSnooze() {
 		if (bulkPending || snoozeEligible.length === 0) return;
 		snoozePlacement = window.matchMedia("(hover: hover) and (pointer: fine)").matches ? "center" : "sheet";
-		snoozeSheetNow = Date.now();
+		snoozeSheetNow = serverNow();
 		bulkSnoozeOpen = true;
 	}
 

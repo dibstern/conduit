@@ -129,7 +129,9 @@ test("the auto-settle outlook reads the same with or without a viewer", async ({
 		await expect.poll(read).toEqual(scheduled);
 		await page.setViewportSize({ width: 393, height: 852 });
 		await page.getByTestId("session-bar-island-overflow").click();
-		const formattedAt = await page.evaluate(formatSnoozeTime, at);
+		const formattedAt = await page.evaluate<string>(
+			`(${formatSnoozeTime})(${at}, Date.now())`,
+		);
 		await expect(
 			page
 				.getByTestId("session-ctx-auto-settle")

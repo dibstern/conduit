@@ -26,7 +26,7 @@ import {
 	sessionMessages,
 } from "./chat.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
-import { clock } from "./clock.svelte.js";
+import { clock, serverNow } from "./clock.svelte.js";
 import {
 	getAvailableInstances,
 	getDraftPick,
@@ -241,7 +241,7 @@ function userMessage(
 		type: "user",
 		uuid,
 		text,
-		createdAt: Date.now(),
+		createdAt: serverNow(),
 		...(attachments?.length ? { attachments } : {}),
 	} as const;
 }

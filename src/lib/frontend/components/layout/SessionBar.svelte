@@ -36,6 +36,7 @@
 	import { backToSessions } from "../../utils/session-read.js";
 	import { isDuo } from "../../utils/duo-pose.js";
 	import { formatSnoozeTime, formatTimeAgo } from "../../utils/format.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { getSessionBarState, getWokenSessionText } from "../../utils/session-lifecycle.js";
 	import type { GoalDetails, GoalSummary } from "../../transport/ws-rpc.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -757,7 +758,7 @@
 						{:else if stateChip.kind === "pinned"}
 							Pinned to top
 						{:else}
-							{stateChip.label} {formatTimeAgo(session.settledAt)}
+							{stateChip.label} {formatTimeAgo(session.settledAt, new Date(serverNow()))}
 						{/if}
 						{#if stateChip.kind === "auto-settled"}
 							<div class="mt-1 font-normal text-text-dimmer">Settled automatically after it sat idle</div>

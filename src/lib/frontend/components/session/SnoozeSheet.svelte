@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from "svelte";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { formatSnoozeTime } from "../../utils/format.js";
 	import { getSnoozePresets } from "../../utils/snooze.js";
 	import Button from "../ui/Button.svelte";
@@ -10,7 +11,7 @@
 		open,
 		placement = "center",
 		sessionTitle,
-		now = Date.now(),
+		now = serverNow(),
 		onclose,
 		onsnooze,
 		returnFocus,

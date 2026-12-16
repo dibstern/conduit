@@ -5,6 +5,7 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import type { SessionInfo } from "../../types.js";
 	import { formatTimeAgo } from "../../utils/format.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { sessionCommandActions } from "../session/session-commands.js";
 	import { getProjectLabel } from "../session/session-list-project.js";
 	import Button from "../ui/Button.svelte";
@@ -90,7 +91,7 @@
 				<div data-testid="archived-session-row" data-session-id={session.id} class="flex items-center gap-2 border-b border-border-subtle py-3">
 					<div class="min-w-0 flex-1">
 						<Button variant="ghost" size="content" layout="flow" tone="inherit" class="block max-w-full truncate text-left text-[12px] font-medium text-text" onclick={() => choose(session)}>{session.title || "New Session"}</Button>
-						<p class="mt-1 text-[11px] text-text-dimmer">Archived {formatTimeAgo(session.archivedAt ?? undefined)} · Last active {formatTimeAgo(session.updatedAt)}</p>
+						<p class="mt-1 text-[11px] text-text-dimmer">Archived {formatTimeAgo(session.archivedAt ?? undefined, new Date(serverNow()))} · Last active {formatTimeAgo(session.updatedAt, new Date(serverNow()))}</p>
 					</div>
 					<Button variant="secondary" size="sm" data-testid="archived-unarchive" disabled={pending.includes(session.id)} onclick={(event) => void act(session, "unarchive", event.currentTarget)}>Unarchive</Button>
 					<Button variant="ghost" size="sm" tone="error" data-testid="archived-delete" disabled={pending.includes(session.id)} onclick={(event) => void act(session, "delete", event.currentTarget)}>Delete</Button>

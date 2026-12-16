@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SessionInfo } from "../../types.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { onDestroy, untrack } from "svelte";
 	import Menu from "../ui/Menu.svelte";
 	import SessionCommandItems from "./SessionCommandItems.svelte";
@@ -15,7 +16,7 @@
 		branch,
 		presentation = "menu",
 		host,
-		now = Date.now(),
+		now = serverNow(),
 		onclose,
 		extras = [],
 	}: {

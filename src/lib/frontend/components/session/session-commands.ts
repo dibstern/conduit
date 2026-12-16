@@ -1,4 +1,5 @@
 import { getBrowserClientId } from "../../stores/client-identity.js";
+import { serverNow } from "../../stores/clock.svelte.js";
 import {
 	messageSurfacing,
 	sessionJevEnabled,
@@ -452,7 +453,7 @@ async function copyResume(session: SessionInfo) {
 }
 
 function commitTomorrow(session: SessionInfo) {
-	const now = Date.now();
+	const now = serverNow();
 	const tomorrow = getSnoozePresets(now).find(
 		(preset) => preset.id === "tomorrow",
 	);

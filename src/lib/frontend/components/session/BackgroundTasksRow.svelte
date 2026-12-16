@@ -13,13 +13,13 @@
 	import Button from "../ui/Button.svelte";
 	import ConduitMark from "../ui/ConduitMark.svelte";
 	import Surface from "../ui/Surface.svelte";
-	import { taskAge, taskClock, tasksPanel } from "./background-tasks.svelte.js";
+	import { taskAge, tasksPanel } from "./background-tasks.svelte.js";
+	import { clock } from "../../stores/clock.svelte.js";
 	import { taskKind } from "../../utils/task-kinds.js";
 	import { sideThreadsPanel } from "./side-threads.svelte.js";
 
 	let { tasks, layout, onstopall, stale = false }: { tasks: readonly BackgroundTask[]; layout: "subtitle" | "swipe" | "strip"; onstopall?: (() => void) | undefined; stale?: boolean } = $props();
 
-	const clock = taskClock(() => tasks);
 	let width = $state(0);
 	const newest = $derived([...tasks].reverse());
 	// A pill is at most 200px; 40px keeps room for "+N".

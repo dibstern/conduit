@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import { type WsRpcError, WsRpcGroup } from "../../contracts/ws-rpc.js";
+import { serverNow } from "../stores/clock.svelte.js";
 import { showToast } from "../stores/ui.svelte.js";
 import { usageForecastTime } from "../utils/continuation.js";
 
@@ -38,7 +39,7 @@ export const copy: {
 	StaleSwitch: (error) => error.message,
 	AccountUnavailable: (error) => error.message,
 	AccountStillLimited: (error) =>
-		`Claude still shows the ${error.label} until ${usageForecastTime(error.until, Date.now())}.`,
+		`Claude still shows the ${error.label} until ${usageForecastTime(error.until, serverNow())}.`,
 	DriverMismatch: (error) => error.message,
 	HandoffTooLarge: (error) => error.message,
 	AccountChangeRejected: (error) => error.message,

@@ -247,7 +247,7 @@ export function usageDisplay(
 				? "bg-fill-amber"
 				: "bg-text-secondary",
 		label: limited
-			? formatSnoozeTime(limit.until)
+			? formatSnoozeTime(limit.until, now)
 			: used === undefined
 				? "—"
 				: `${Math.round(used)}%`,

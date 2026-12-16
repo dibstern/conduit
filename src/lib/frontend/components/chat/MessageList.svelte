@@ -50,6 +50,7 @@
 	import PageCard from "./PageCard.svelte";
 	import TurnActivity, { type RunLabel } from "./TurnActivity.svelte";
 	import { createTurnPanel } from "../../stores/turn-panel.svelte.js";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
 	import TurnOpening from "./TurnOpening.svelte";
 	import LaunchRail from "./LaunchRail.svelte";
@@ -696,7 +697,7 @@
 		     .result-bar is an E2E selector; .turn-meta rides on TurnEconomics. -->
 		{#if lastResult(turn) && !hasActivity}
 			<!-- `now` only matters for a live turn, and this branch needs a result. -->
-			{@const bill = economics(turn, Date.now())}
+			{@const bill = economics(turn, serverNow())}
 			<div class="msg-container">
 				<!-- Same query container as the ledger, so the bill sheds the gauge and
 				     the token counts in the same order rather than overflowing. -->
@@ -730,7 +731,7 @@
 			<ContinuationDivider {resume} sessionId={activeSession.id} />
 		{:else}
 			<TranscriptDivider data-testid="transcript-divider" class="max-w-[760px] mx-auto px-5">
-				↻ Resumed on <b>{getInstanceById(resume.instanceId)?.name ?? resume.instanceId}</b>{resume.reason === "user" ? " · retried by you" : resume.reason === "reset" ? ` after reset · ${formatSnoozeTime(resume.at)}` : ""}
+				↻ Resumed on <b>{getInstanceById(resume.instanceId)?.name ?? resume.instanceId}</b>{resume.reason === "user" ? " · retried by you" : resume.reason === "reset" ? ` after reset · ${formatSnoozeTime(resume.at, serverNow())}` : ""}
 			</TranscriptDivider>
 		{/if}
 	{/snippet}

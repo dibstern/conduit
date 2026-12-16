@@ -49,3 +49,11 @@ export const clock = {
 export function serverNow(): number {
 	return Date.now() + untrack(() => offset);
 }
+
+/**
+ * The server's time, rerun when the correction changes but not on the tick: for
+ * a snapshot that keeps its own timer.
+ */
+export function correctedNow(): number {
+	return Date.now() + offset;
+}

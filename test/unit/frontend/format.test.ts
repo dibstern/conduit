@@ -202,12 +202,6 @@ describe("formatTimeAgo", () => {
 	test("accepts string timestamp", () => {
 		expect(formatTimeAgo("2026-02-25T11:50:00Z", now)).toBe("10m ago");
 	});
-
-	test("uses current time when now is not provided", () => {
-		// Recent timestamp should be "just now"
-		const result = formatTimeAgo(new Date().toISOString());
-		expect(result).toBe("just now");
-	});
 });
 
 describe("formatClockTime", () => {

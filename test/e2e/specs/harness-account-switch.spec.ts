@@ -1849,7 +1849,7 @@ for (const scenario of [
 					await expect(strip).toHaveCount(0);
 					await openDivider(page);
 					await expect(divider).toHaveText(
-						`↻ Resumed on Reset account after reset · ${await page.evaluate(formatSnoozeTime, resume.at)}`,
+						`↻ Resumed on Reset account after reset · ${await page.evaluate<string>(`(${formatSnoozeTime})(${resume.at}, Date.now())`)}`,
 					);
 					await expect(reply).toBeVisible();
 					const [dividerBox, replyBox] = await Promise.all([
@@ -2116,7 +2116,7 @@ for (const scenario of ["auto", "restart", "no-reset", "off"] as const) {
 			if (!resume) throw new Error("No reset resume");
 			await expect(strip).toHaveCount(0);
 			await expect(await openDivider(page)).toHaveText(
-				`↻ Resumed on Reset account after reset · ${await page.evaluate(formatSnoozeTime, resume.at)}`,
+				`↻ Resumed on Reset account after reset · ${await page.evaluate<string>(`(${formatSnoozeTime})(${resume.at}, Date.now())`)}`,
 			);
 			await expect(
 				page

@@ -1,4 +1,5 @@
 import type { SessionInfo } from "../types.js";
+import { serverNow } from "./clock.svelte.js";
 
 export const snoozePicker = $state<{
 	session: SessionInfo | null;
@@ -21,7 +22,7 @@ export function openSnoozePicker(
 	returnFocus?: () => HTMLElement | null,
 	picking = false,
 ) {
-	snoozePicker.now = Date.now();
+	snoozePicker.now = serverNow();
 	snoozePicker.placement = placement;
 	snoozePicker.returnFocus = returnFocus;
 	snoozePicker.picking = picking;

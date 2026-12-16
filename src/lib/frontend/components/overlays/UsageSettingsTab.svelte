@@ -67,17 +67,12 @@
 	const refreshAllBusy = $derived(refreshing || accounts.some((account) => account.checking));
 	let keychainPending = $state<string | null>(null);
 	let keychainErrors = $state<Record<string, string | undefined>>({});
-	let now = $state(Date.now());
+	const now = $derived(clock.now);
 	// A failed read is not an update.
 	const readAt = $derived(Math.min(...accounts.filter((account) => !readFailed(account)).map((account) => account.readAt).filter((at) => at > 0)));
 	const updated = $derived(Number.isFinite(readAt) ? Math.floor(Math.max(0, now - readAt) / 60_000) : null);
 	const updatedLabel = $derived(updated === null ? "not read yet" : updated === 0 ? "just now" : `${updated}m ago`);
 	const nameOf = (account: UsageReading) => claudeAccounts.nameOf(account.accountId, account.accountId);
-
-	$effect(() => {
-		const timer = setInterval(() => { now = Date.now(); }, 30_000);
-		return () => clearInterval(timer);
-	});
 
 	$effect(() => {
 		const loaded = daemonSettings.settings?.usageLimits;

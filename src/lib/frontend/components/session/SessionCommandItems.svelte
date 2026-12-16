@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from "../ui/Icon.svelte";
+	import { serverNow } from "../../stores/clock.svelte.js";
 	import MenuCheckboxItem from "../ui/MenuCheckboxItem.svelte";
 	import MenuItem from "../ui/MenuItem.svelte";
 	import MenuSeparator from "../ui/MenuSeparator.svelte";
@@ -18,7 +19,7 @@
 		onselect,
 		presentation = "menu",
 		session,
-		now = Date.now(),
+		now = serverNow(),
 		settleShortcutTag,
 	}: {
 		commands: readonly SessionCommandEntry[];

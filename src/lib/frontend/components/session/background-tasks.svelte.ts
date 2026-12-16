@@ -302,23 +302,3 @@ export function taskAge(
 	const rest = minutes % 60;
 	return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}m` : ""}`;
 }
-
-/** A clock for ages that ticks every second while there are tasks. */
-export function taskClock(tasks: () => readonly BackgroundTask[]): {
-	readonly now: number;
-} {
-	let now = $state(Date.now());
-	$effect(() => {
-		if (tasks().length === 0) return;
-		now = Date.now();
-		const timer = setInterval(() => {
-			now = Date.now();
-		}, 1_000);
-		return () => clearInterval(timer);
-	});
-	return {
-		get now() {
-			return now;
-		},
-	};
-}

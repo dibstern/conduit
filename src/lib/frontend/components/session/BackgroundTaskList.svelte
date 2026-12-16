@@ -8,12 +8,12 @@
 	import type { BackgroundTask } from "../../../shared-types.js";
 	import Button from "../ui/Button.svelte";
 	import Icon from "../ui/Icon.svelte";
-	import { nestTasks, openTask, stoppingTasks, taskAge, taskChildSession, taskClock } from "./background-tasks.svelte.js";
+	import { nestTasks, openTask, stoppingTasks, taskAge, taskChildSession } from "./background-tasks.svelte.js";
+	import { clock } from "../../stores/clock.svelte.js";
 	import { taskKind } from "../../utils/task-kinds.js";
 
 	let { tasks, selected, onstop }: { tasks: readonly BackgroundTask[]; selected?: string | undefined; onstop?: ((taskId: string) => void) | undefined } = $props();
 
-	const clock = taskClock(() => tasks);
 	const rowClass = "grid min-w-0 flex-1 grid-cols-[16px_minmax(0,1fr)_auto_12px] items-center gap-2 py-1.5 text-left";
 </script>
 
