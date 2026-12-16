@@ -79,7 +79,7 @@ it.each([
 	"Read",
 ] as const)("keeps a running %s after its parent turn ends", (name) => {
 	const slot = projectTool(name);
-	applyTerminalTurn(slot.activity, slot.messages);
+	applyTerminalTurn(slot.activity);
 	expect(
 		slot.messages.messages.find((item) => item.type === "tool"),
 	).toMatchObject({ name, status: "running" });

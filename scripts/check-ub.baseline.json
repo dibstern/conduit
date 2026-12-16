@@ -552,7 +552,6 @@
 			"lib.frontend.stores.chat.svelte.advanceTurnIfNewMessage": 8,
 			"lib.frontend.stores.chat.svelte.currentContextLimit": 8,
 			"lib.frontend.stores.chat.svelte.findMessage": 4,
-			"lib.frontend.stores.chat.svelte.flushAndFinalizeAssistant": 8,
 			"lib.frontend.stores.chat.svelte.followSessionTurn": 19,
 			"lib.frontend.stores.chat.svelte.restoreContextFromMessages": 21,
 			"lib.frontend.stores.chat.svelte.updateContextFromTokens": 13
@@ -752,11 +751,11 @@
 		"src/lib/frontend/stores/transcript.svelte.ts": {
 			"lib.frontend.stores.transcript.svelte.applyTranscriptEnvelope": 35,
 			"lib.frontend.stores.transcript.svelte.deriveTranscriptMessages": 25,
-			"lib.frontend.stores.transcript.svelte.mergeSticky": 20,
+			"lib.frontend.stores.transcript.svelte.mergeSticky": 12,
 			"lib.frontend.stores.transcript.svelte.reconcileInputs": 12,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
 			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
-			"lib.frontend.stores.transcript.svelte.transcriptView": 229,
+			"lib.frontend.stores.transcript.svelte.transcriptView": 220,
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {

@@ -29,7 +29,6 @@ import {
 	createEmptySessionMessages,
 	getOrCreateSessionActivity,
 	getOrCreateSessionSlot,
-	getSessionPhase,
 	historyState,
 	localSends,
 	type PendingInput,
@@ -577,17 +576,7 @@ function mergeSticky(
 	if (!previous || next.type !== previous.type) return next;
 	if (next === previous) return previous;
 	let merged: ChatMessage;
-	if (next.type === "assistant" && previous.type === "assistant")
-		merged = { ...next, finalized: next.finalized || previous.finalized };
-	else if (next.type === "thinking" && previous.type === "thinking")
-		merged = {
-			...next,
-			done: next.done || previous.done,
-			...(next.duration === undefined && previous.duration !== undefined
-				? { duration: previous.duration }
-				: {}),
-		};
-	else if (next.type === "tool" && previous.type === "tool")
+	if (next.type === "tool" && previous.type === "tool")
 		merged = {
 			...next,
 			...(next.input !== undefined || previous.input !== undefined
@@ -1300,23 +1289,12 @@ function transcriptView(primary: boolean): TranscriptView {
 			// becoming another writer of the session's activity or messages.
 			const owned = currentSlot?.messages ?? empty;
 			const shared = sessionMessages.get(currentSessionId ?? "");
-			const activity = currentSlot?.activity;
-			const ended =
-				activity !== undefined &&
-				getSessionPhase(currentSessionId ?? "") === "idle" &&
-				activity.endedGeneration === activity.turnGeneration;
 			const existing = new Map(
 				shared?.messages.map((message) => [message.uuid, message]),
 			);
-			const messages = owned.messages.map((message): ChatMessage => {
-				const merged = mergeSticky(message, existing.get(message.uuid));
-				if (!ended) return merged;
-				if (merged.type === "assistant" && !merged.finalized)
-					return { ...merged, finalized: true };
-				if (merged.type === "thinking" && !merged.done)
-					return { ...merged, done: true, duration: 0 };
-				return merged;
-			});
+			const messages = owned.messages.map((message) =>
+				mergeSticky(message, existing.get(message.uuid)),
+			);
 			const ids = new Set(messages.map((message) => message.uuid));
 			for (const message of shared?.messages ?? [])
 				if (!message.uuid.includes("/") && !ids.has(message.uuid))

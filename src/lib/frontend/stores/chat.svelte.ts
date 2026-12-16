@@ -470,63 +470,6 @@ function _applyToolCreate(
 
 // doneMessageIds: per-session only (activity.doneMessageIds). Module-level set removed in Task 6.
 
-/**
- * Walk messages backward, find the last one matching `type` and `predicate`,
- * apply `updater`. Returns the new array and whether a match was found.
- * Pure — does not touch reactive state. */
-export function updateLastMessage<T extends ChatMessage["type"]>(
-	messages: readonly ChatMessage[],
-	type: T,
-	predicate: (message: Extract<ChatMessage, { type: T }>) => boolean,
-	updater: (message: Extract<ChatMessage, { type: T }>) => ChatMessage,
-): { messages: ChatMessage[]; found: boolean } {
-	const out = [...messages];
-	for (let i = out.length - 1; i >= 0; i--) {
-		const message = out[i];
-		if (message === undefined) continue;
-		if (
-			message.type === type &&
-			predicate(message as Extract<ChatMessage, { type: T }>)
-		) {
-			out[i] = updater(message as Extract<ChatMessage, { type: T }>);
-			return { messages: out, found: true };
-		}
-	}
-	return { messages: out, found: false };
-}
-
-/** Finalize the current assistant part and reset streaming state.
- *  Returns its `messageId` (if any) for dedup tracking. */
-function flushAndFinalizeAssistant(
-	_activity: SessionActivity,
-	_messages: SessionMessages,
-): string | undefined {
-	// Clear per-session renderTimer
-	if (_activity?.renderTimer !== null && _activity?.renderTimer !== undefined) {
-		clearTimeout(_activity.renderTimer);
-		_activity.renderTimer = null;
-	}
-
-	let finalizedMessageId: string | undefined;
-	const currentPartId = _activity.currentPartId;
-	const { messages, found } = updateLastMessage(
-		getMessages(_messages),
-		"assistant",
-		(m) =>
-			!m.finalized && (currentPartId == null || m.partId === currentPartId),
-		(m) => {
-			finalizedMessageId = m.messageId;
-			return { ...m, finalized: true };
-		},
-	);
-	if (found) setMessages(_messages, messages);
-
-	// Phase transition is the caller's responsibility.
-	_messages.currentAssistantText = "";
-	_activity.currentPartId = null;
-	return finalizedMessageId;
-}
-
 export function getMessages(messages?: SessionMessages): ChatMessage[] {
 	return messages?.messages ?? [];
 }
@@ -680,13 +623,12 @@ export function restoreContextFromMessages(messages: SessionMessages): void {
  * The turn projection currently has no per-turn revision. */
 export function applyTerminalTurn(
 	activity: SessionActivity,
-	messages: SessionMessages,
 	terminal?: { readonly turnId?: string },
 ): boolean {
 	if (terminal?.turnId !== undefined) {
 		if (activity.terminalTurnIds.has(terminal.turnId)) return false;
 		// Bound replay dedup to recent turns. An evicted id costs at worst one
-		// redundant idempotent re-finalize, never a stuck session.
+		// redundant idempotent turn end, never a stuck session.
 		activity.terminalTurnIds = new Set(
 			[...activity.terminalTurnIds, terminal.turnId].slice(-8),
 		);
@@ -694,29 +636,8 @@ export function applyTerminalTurn(
 		return false;
 	}
 	activity.endedGeneration = activity.turnGeneration;
-
-	// Finalize the assistant message and record messageId for dedup
-	const finalizedId = flushAndFinalizeAssistant(activity, messages);
-	if (finalizedId) {
-		activity.doneMessageIds.add(finalizedId);
-	}
-
-	// Safety net: finalize any thinking blocks still marked as !done.
-	// Normal path: thinking_stop arrives before done. But if the event
-	// was lost (SDK bug, network issue, Claude translator gap), this
-	// prevents stuck spinners.
-	{
-		const msgs = getMessages(messages);
-		let mutated = false;
-		const patched = msgs.map((m) => {
-			if (m.type === "thinking" && !m.done) {
-				mutated = true;
-				return { ...m, done: true, duration: 0 };
-			}
-			return m;
-		});
-		if (mutated) setMessages(messages, patched);
-	}
+	// Text and thinking stay as the server sent them: its parts alone say
+	// whether they are finished.
 
 	// NOTE: currentMessageId is intentionally NOT reset here. It must
 	// persist so that advanceTurnIfNewMessage can compare the next turn's
@@ -725,7 +646,7 @@ export function applyTerminalTurn(
 	// Only clearMessages (session switch) should reset it.
 
 	// The row already reads idle, so isProcessing() is false when the batched
-	// content-change effect fires; request the scroll for the finalized message.
+	// content-change effect fires; request the scroll for the turn's last content.
 	requestScrollOnNextContent();
 	return true;
 }
@@ -761,7 +682,6 @@ export function followSessionTurn(
 	if (messages)
 		applyTerminalTurn(
 			activity,
-			messages,
 			turnId === undefined || activity.terminalTurnIds.has(turnId)
 				? undefined
 				: { turnId },

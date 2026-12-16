@@ -191,7 +191,7 @@ it("a child session, which has no shell row, starts from its family row", () => 
 	expect(slot.endedGeneration).not.toBe(slot.turnGeneration);
 });
 
-it("a row end finalizes an assistant whose turn started and ended between updates once", () => {
+it("a row end leaves an unfinished assistant as the server sent it", () => {
 	snapshot("idle");
 	const { messages } = getOrCreateSessionSlot("s");
 	messages.messages = [
@@ -203,18 +203,16 @@ it("a row end finalizes an assistant whose turn started and ended between update
 			finalized: false,
 		},
 	];
-	const ended = {
-		...row("idle"),
-		lastTurnEndVersion: 2,
-		lastTurnEndInputId: "input",
-	};
-	applySessionChange({ _tag: "upsert", item: ended });
-	expect(messages.messages).toMatchObject([
-		{ type: "assistant", rawText: "Answer", finalized: true },
-	]);
-	const finalized = messages.messages;
-	applySessionChange({ _tag: "upsert", item: ended });
-	expect(messages.messages).toBe(finalized);
+	const sent = messages.messages;
+	applySessionChange({
+		_tag: "upsert",
+		item: {
+			...row("idle"),
+			lastTurnEndVersion: 2,
+			lastTurnEndInputId: "input",
+		},
+	});
+	expect(messages.messages).toBe(sent);
 });
 
 // Failure modes at the browser RPC wire: incorrect handoff guesses, replies

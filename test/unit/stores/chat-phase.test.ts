@@ -63,8 +63,8 @@ describe("chat phase and transcript lifecycle", () => {
 		const { activity, messages } = getOrCreateSessionSlot("phase-test");
 		messages.loadLifecycle = "ready";
 		setSessionWorkingForSetup("phase-test", true);
-		applyTerminalTurn(activity, messages);
-		applyTerminalTurn(activity, messages);
+		applyTerminalTurn(activity);
+		applyTerminalTurn(activity);
 		expect(activity.endedGeneration).toBe(activity.turnGeneration);
 	});
 });

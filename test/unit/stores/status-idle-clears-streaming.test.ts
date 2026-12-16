@@ -1,6 +1,6 @@
 // Verifies the F2 fix, now in followSessionTurn: when the session's row activity goes idle,
 // all in-flight turn state is cleaned up:
-// 1. In-flight message finalized via flushAndFinalizeAssistant
+// 1. In-flight parts stay as the server sent them
 // 2. The session reads idle
 // 3. currentMessageId cleared, currentAssistantText cleared
 // 4. liveEventBuffer drained

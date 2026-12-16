@@ -69,7 +69,7 @@ it("keeps a background session's row in its own slot", () => {
 	expect(getSessionPhase("A")).toBe("idle");
 });
 
-it("the row going idle finalizes the visible turn once", () => {
+it("the row going idle ends the visible turn once and leaves its text as sent", () => {
 	const { activity, messages } = getOrCreateSessionSlot("A");
 	openSessionForSetup("A", "project-a");
 	setSessionWorkingForSetup("A", true);
@@ -93,14 +93,13 @@ it("the row going idle finalizes the visible turn once", () => {
 		partOrder: new Map(),
 	});
 	messages.messages = deriveTranscriptMessages(entry, []);
+	const sent = messages.messages;
 	setSessionWorkingForSetup("A", false);
-	const finalized = messages.messages;
+	const ended = activity.endedGeneration;
 	setSessionWorkingForSetup("A", false);
 	expect(getSessionPhase("A")).toBe("idle");
-	expect(messages.messages).toBe(finalized);
-	expect(activity.endedGeneration).toBe(activity.turnGeneration);
-	expect(messages.messages[0]).toMatchObject({
-		type: "assistant",
-		finalized: true,
-	});
+	expect(activity.endedGeneration).toBe(ended);
+	expect(ended).toBe(activity.turnGeneration);
+	expect(messages.messages).toBe(sent);
+	expect(sent[0]).toMatchObject({ type: "assistant", finalized: false });
 });

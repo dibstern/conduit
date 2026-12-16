@@ -87,7 +87,7 @@ describe("transcript detail reducer", () => {
 		expect(next.hwm).toBe(3);
 	});
 
-	it("keeps stable uuids and unchanged item objects, including sticky terminal facts", () => {
+	it("keeps stable uuids and unchanged item objects, and takes the server's finish", () => {
 		const initial = applyTranscriptEnvelope(
 			entry(),
 			snapshot([row("a", 1, "A"), row("b", 2, "B")], 1),
@@ -97,15 +97,19 @@ describe("transcript detail reducer", () => {
 			"a/a-part",
 			"b/b-part",
 		]);
-		const finalized = { ...first[0], finalized: true } as ChatMessage;
 		const updated = upsert(initial, row("b", 2, "B2"), 2);
-		const second = deriveTranscriptMessages(updated, [
-			finalized,
-			...first.slice(1),
-		]);
-		expect(second[0]).toBe(finalized);
+		const second = deriveTranscriptMessages(updated, first);
+		expect(second[0]).toBe(first[0]);
 		expect(second[1]).not.toBe(first[1]);
 		expect(second[1]).toMatchObject({ rawText: "B2", finalized: false });
+		// A part the browser closed itself reopens to what the server sent.
+		const guessed = { ...second[1], finalized: true } as ChatMessage;
+		expect(
+			deriveTranscriptMessages(updated, [
+				first[0],
+				guessed,
+			] as ChatMessage[])[1],
+		).toMatchObject({ rawText: "B2", finalized: false });
 	});
 
 	it("anchors local items after the row they followed", () => {
@@ -166,7 +170,7 @@ describe("transcript detail reducer", () => {
 		expect(removed.pending.map((input) => input.inputId)).toEqual(["b"]);
 	});
 
-	it("retains thinking completion and advanced tool state on a row refresh", () => {
+	it("retains a tool's input and metadata, and takes thinking from the server, on a row refresh", () => {
 		const original: HistoryMessage = {
 			id: "assistant",
 			role: "assistant",
@@ -217,9 +221,9 @@ describe("transcript detail reducer", () => {
 			2,
 		);
 		const second = deriveTranscriptMessages(refreshed, sticky);
-		expect(second.find((message) => message.type === "thinking")).toMatchObject(
-			{ done: true, duration: 42, text: "why now" },
-		);
+		const thinking = second.find((message) => message.type === "thinking");
+		expect(thinking).toMatchObject({ done: false, text: "why now" });
+		expect(thinking).not.toHaveProperty("duration");
 		expect(second.find((message) => message.type === "tool")).toMatchObject({
 			status: "completed",
 			input: { path: "a" },

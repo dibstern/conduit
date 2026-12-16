@@ -49,7 +49,12 @@ function projectedTurn() {
 			id: "assistant-x",
 			role: "assistant",
 			parts: [
-				{ id: "thinking", type: "thinking", text: "reasoning" },
+				{
+					id: "thinking",
+					type: "thinking",
+					text: "reasoning",
+					state: { status: "running" },
+				},
 				{
 					id: "tool",
 					type: "tool",
@@ -77,50 +82,48 @@ it.each([
 	const { activity, messages } = projectedTurn();
 	const events: Record<(typeof order)[number], () => void> = {
 		"idle row": () => setSessionWorkingForSetup("s", false),
-		"terminal row": () => chat.applyTerminalTurn(activity, messages),
-		"terminal replay": () => chat.applyTerminalTurn(activity, messages),
+		"terminal row": () => chat.applyTerminalTurn(activity),
+		"terminal replay": () => chat.applyTerminalTurn(activity),
 	};
+	const sent = messages.messages;
 	events[order[0]]();
 	const ended = activity.endedGeneration;
 	expect(ended).toBe(activity.turnGeneration);
-	expect(messages.messages).toEqual(
+	// The turn end leaves every part as the server last sent it.
+	expect(messages.messages).toBe(sent);
+	expect(sent).toEqual(
 		expect.arrayContaining([
-			expect.objectContaining({ type: "assistant", finalized: true }),
-			expect.objectContaining({ type: "thinking", done: true }),
-			// The turn end leaves the tool as the server last sent it.
+			expect.objectContaining({ type: "assistant", finalized: false }),
+			expect.objectContaining({ type: "thinking", done: false }),
 			expect.objectContaining({ type: "tool", status: "running" }),
 		]),
 	);
-	const finalized = messages.messages;
 	events[order[1]]();
 	events[order[2]]();
 	expect(activity.endedGeneration).toBe(ended);
-	expect(messages.messages).toBe(finalized);
+	expect(messages.messages).toBe(sent);
 });
 
 it("durable terminal replay does not repeat the transition or alert", () => {
 	const { activity, messages } = projectedTurn();
 	setSessionWorkingForSetup("s", false);
-	const finalized = messages.messages;
+	const sent = messages.messages;
 	const ended = activity.endedGeneration;
 	setSessionWorkingForSetup("s", false);
-	expect(chat.applyTerminalTurn(activity, messages)).toBe(false);
+	expect(chat.applyTerminalTurn(activity)).toBe(false);
 	expect(activity.endedGeneration).toBe(ended);
-	expect(messages.messages).toBe(finalized);
+	expect(messages.messages).toBe(sent);
 	expect(triggerNotifications).not.toHaveBeenCalled();
 });
 
 it("remembers only eight durable turn IDs", () => {
 	const activity = chat.createEmptySessionActivity();
-	const messages = chat.createEmptySessionMessages();
 	for (let i = 0; i < 32; i++) {
 		activity.turnGeneration++; // a new turn starts
-		expect(
-			chat.applyTerminalTurn(activity, messages, { turnId: `turn-${i}` }),
-		).toBe(true);
+		expect(chat.applyTerminalTurn(activity, { turnId: `turn-${i}` })).toBe(
+			true,
+		);
 	}
 	expect(activity.terminalTurnIds.size).toBe(8);
-	expect(
-		chat.applyTerminalTurn(activity, messages, { turnId: "turn-31" }),
-	).toBe(false);
+	expect(chat.applyTerminalTurn(activity, { turnId: "turn-31" })).toBe(false);
 });
