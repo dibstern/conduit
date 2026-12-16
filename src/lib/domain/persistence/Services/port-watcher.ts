@@ -435,6 +435,49 @@ export const listenerOn = (port: number) =>
 			: { server: { pid, startedAt, port } satisfies ServerKey, host };
 	});
 
+/**
+ * Whether the process `key` names still runs: that pid with that start time, and not a zombie. A
+ * pid reused by a later process has another start time, so it reads as gone. A failed read fails.
+ */
+export const stillRuns = (key: {
+	readonly pid: number;
+	readonly startedAt: number;
+}) =>
+	Effect.gen(function* () {
+		const root = yield* procRoot;
+		const proc =
+			root === ""
+				? yield* psProc(key.pid)
+				: (yield* procTable(root)).get(key.pid);
+		return proc?.startedAt === key.startedAt && !proc.zombie;
+	});
+
+/** What ps says of `pid`: its start time and whether it is a zombie, or undefined once it is gone. */
+const psProc = (pid: number) =>
+	Effect.gen(function* () {
+		// ps exits 1 when the pid is gone.
+		const stdout = yield* (yield* Subprocess)
+			.run(
+				"ps",
+				[
+					"-ww",
+					"-p",
+					String(pid),
+					"-o",
+					"pid=,ppid=,pgid=,stat=,lstart=,command=",
+				],
+				{ timeoutMs: 5000, env: { ...process.env, LC_ALL: "C" } },
+			)
+			.pipe(Effect.flatMap(scanned("ps")));
+		if (stdout.trim() === "") return undefined;
+		const row = PS_TREE.exec(stdout.trim());
+		if (!row) return yield* new PortScanError({ reason: `ps line ${stdout}` });
+		return {
+			startedAt: Date.parse(row[5] ?? ""),
+			zombie: row[4]?.startsWith("Z") === true,
+		};
+	});
+
 /** A scan command's stdout, where exit 1 found nothing; any other exit, or stderr, fails the scan. */
 const scanned =
 	(command: string) =>

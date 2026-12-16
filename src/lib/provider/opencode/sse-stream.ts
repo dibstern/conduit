@@ -53,6 +53,8 @@ export interface SSEStreamCallbacks {
 		managedStopped?: boolean,
 		stoppedProcessId?: string,
 	) => void;
+	/** A process found gone with no event to come (CONTRACT.md 9); only project channels report it. */
+	processLost: (processId: string) => void;
 }
 
 export interface SSEStreamEvents {
@@ -126,6 +128,7 @@ export class SSEStream implements SSEStreamPort {
 		error: [],
 		heartbeat: [],
 		status: [],
+		processLost: [],
 	};
 
 	constructor(options: SSEStreamOptions) {

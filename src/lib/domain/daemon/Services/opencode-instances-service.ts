@@ -31,6 +31,8 @@ export type OpenCodeInstanceEvent = {
 	  }
 	/** Transport loss, including quiet managed instances with no lifecycle change. */
 	| { readonly _tag: "disconnected" }
+	/** The observed external process no longer runs, and no event will say so (CONTRACT.md 9). */
+	| { readonly _tag: "processLost"; readonly processId: string }
 	| {
 			/** Lifecycle transition; repeats are never emitted. */
 			readonly _tag: "connection";
@@ -114,7 +116,8 @@ export interface OpenCodeInstances {
 	) => Effect.Effect<Option.Option<OpenCodeClient>, never, Scope.Scope>;
 	/** Positive managed-process termination proof; false also covers unknown/unavailable. */
 	readonly isManagedStopped: (instanceId: string) => Effect.Effect<boolean>;
-	/** The runner id of a managed process recorded before and found dead (CONTRACT.md 9: lost). */
+	/** The runner id of a process recorded before and found dead (CONTRACT.md 9: lost): a managed
+	 *  one's record, or the listener last observed behind an external loopback URL. */
 	readonly lostProcessId: (
 		instanceId: string,
 	) => Effect.Effect<string | undefined>;

@@ -6,7 +6,10 @@ import type { ObservedOpenCodeProcess } from "../../../contracts/managed-opencod
 import { OpenCodeConnectionError } from "../../../errors.js";
 import { openCodePromptProcessId } from "../../../provider/opencode-process-identity.js";
 import { isLoopbackAddress } from "../../../server/http-utils.js";
-import { listenerOn } from "../../persistence/Services/port-watcher.js";
+import {
+	listenerOn,
+	stillRuns,
+} from "../../persistence/Services/port-watcher.js";
 import type { OpenCodeEndpoint } from "./opencode-instances-layer.js";
 
 export type Listener = ObservedOpenCodeProcess["listener"];
@@ -55,6 +58,28 @@ export const processLabel = (
 			? (endpoint.processIdentity ?? endpoint.url)
 			: observedLabel(endpoint.url, endpoint.observed),
 	);
+
+/**
+ * The label of the process last observed listening behind `endpoint`, once the process table no
+ * longer runs it (CONTRACT.md 9: lost). A label never observed, and a failed read, prove nothing.
+ */
+export const goneLabel = (
+	instanceId: string,
+	endpoint: OpenCodeEndpoint | undefined,
+	observing: boolean,
+): Effect.Effect<string | undefined, unknown> =>
+	Effect.gen(function* () {
+		const listener = endpoint?.observed?.listener;
+		if (
+			!endpoint ||
+			!listener ||
+			observedPort(endpoint, observing) === undefined
+		)
+			return undefined;
+		return (yield* stillRuns(listener))
+			? undefined
+			: processLabel(instanceId, endpoint, observing);
+	});
 
 const nextObservation = (
 	previous: ObservedOpenCodeProcess | undefined,

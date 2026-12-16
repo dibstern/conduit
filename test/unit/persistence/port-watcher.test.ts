@@ -54,6 +54,9 @@
 //     recorded when a server goes without a ps.
 // 29. listenerOn reads an lsof that exited 2, or printed an error, as "nothing listens", so a
 //     failed scan relabels an external OpenCode by its URL (conduit-test-819ve.23).
+// 30. stillRuns reads a process as running once its pid is gone, reused by a later process, or a
+//     zombie; or reads a failed or garbled ps as gone, so a scan error ends an external OpenCode's
+//     open work as lost (conduit-test-819ve.24).
 // IPv4 and IPv6 of one process as one server is 9; the hold is 7; server_gone is 5, 6 and 10.
 import { spawn } from "node:child_process";
 import {
@@ -83,6 +86,7 @@ import {
 	listenerOn,
 	makePortWatcherLive,
 	PortWatcher,
+	stillRuns,
 } from "../../../src/lib/domain/persistence/Services/port-watcher.js";
 import {
 	type CommitAndSignal,
@@ -491,6 +495,56 @@ describe("PortWatcher, lsof and ps only", () => {
 	beforeEach(() => {
 		scanner = "lsof";
 	});
+	it.live(
+		"30: stillRuns matches ps's pid, start time and state, and fails a ps that errored or garbled",
+		() =>
+			withDir((_, fake) =>
+				Effect.gen(function* () {
+					const server = { pid: 600, startedAt: at(T.server) };
+					const row = (stat: string) =>
+						fake.set(
+							"table.out",
+							`  600   501   600 ${stat}   ${T.server}     node server.js\n`,
+						);
+					row("S");
+					const live = yield* stillRuns(server);
+					const reused = yield* stillRuns({
+						...server,
+						startedAt: at(T.later),
+					});
+					row("Z");
+					const zombie = yield* stillRuns(server);
+					fake.set("table.out", "600 garbled\n");
+					const garbled = yield* Effect.flip(stillRuns(server));
+					fake.set("table.out", undefined);
+					fake.set("table.rc", "2");
+					const errored = yield* Effect.flip(stillRuns(server));
+					fake.set("table.rc", "1");
+					return {
+						live,
+						reused,
+						zombie,
+						garbled: garbled._tag,
+						errored: errored._tag,
+						gone: yield* stillRuns(server),
+					};
+				}).pipe(Effect.provide(config(1000, 0, ""))),
+			).pipe(
+				Effect.tap((read) =>
+					Effect.sync(() => {
+						expect(read).toEqual({
+							live: true,
+							reused: false,
+							zombie: false,
+							garbled: "PortScanError",
+							errored: "PortScanError",
+							gone: false,
+						});
+					}),
+				),
+			),
+	);
+
 	it.live(
 		"2: an lsof timeout records nothing and removes nothing",
 		() =>
@@ -1131,6 +1185,35 @@ describe("PortWatcher over /proc", () => {
 	beforeEach(() => {
 		scanner = "proc";
 	});
+	it.live("30: stillRuns matches /proc's pid, start time and state", () =>
+		withDir((dir, fake) =>
+			Effect.gen(function* () {
+				showWorld(fake, world);
+				const server = { pid: 600, startedAt: at(T.server) };
+				const live = yield* stillRuns(server);
+				const reused = yield* stillRuns({ ...server, startedAt: at(T.later) });
+				const gone = yield* stillRuns({ ...server, pid: 999 });
+				const stat = fake.proc("600/stat");
+				writeFileSync(
+					stat,
+					readFileSync(stat, "utf8").replace(")) S ", ")) Z "),
+				);
+				return { live, reused, gone, zombie: yield* stillRuns(server) };
+			}).pipe(Effect.provide(config(1000, 0, join(dir, "bin", "proc")))),
+		).pipe(
+			Effect.tap((read) =>
+				Effect.sync(() => {
+					expect(read).toEqual({
+						live: true,
+						reused: false,
+						gone: false,
+						zombie: false,
+					});
+				}),
+			),
+		),
+	);
+
 	it.live(
 		"21: a malformed socket table records nothing and removes nothing",
 		() =>

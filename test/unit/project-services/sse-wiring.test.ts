@@ -1,4 +1,4 @@
-import { Effect, Exit, Ref, Scope } from "effect";
+import { Deferred, Effect, Exit, Ref, Scope } from "effect";
 import { assert, describe, expect, it, vi } from "vitest";
 import { createSilentLogger } from "../../../src/lib/logger.js";
 import {
@@ -368,6 +368,45 @@ describe("wireSSEConsumerEffect", () => {
 		expect(stoppedProcess).toBe("opencode:stopped");
 		status("starting");
 		expect(stopIsCurrent?.()).toBe(false);
+	});
+
+	it("records a process lost with no later event, after the events already in hand", async () => {
+		const listeners = new Map<string, (...args: unknown[]) => void>();
+		const consumer = {
+			on: vi.fn((name: string, fn: (...args: unknown[]) => void) => {
+				listeners.set(name, fn);
+			}),
+		} as unknown as Parameters<typeof wireSSEConsumerEffect>[1];
+		const recorded: string[] = [];
+		const release = Deferred.makeUnsafe<void>();
+		const lost = Deferred.makeUnsafe<void>();
+		const deps = createMockSSEWiringDeps({
+			opencodeRuntimeIngress: {
+				onReconnect: () => Effect.void,
+				onSSEEventEffect: () =>
+					Deferred.await(release).pipe(
+						Effect.map(() => {
+							recorded.push("event");
+							return { ok: false, reason: "not-translatable" } as const;
+						}),
+					),
+				recordLostProcess: (processId: string) =>
+					Effect.sync(() => {
+						recorded.push(processId);
+						Deferred.doneUnsafe(lost, Exit.void);
+					}),
+			},
+		});
+		await wireSSEConsumerForTest(deps, consumer);
+		listeners.get("event")?.({
+			type: "message.part.delta",
+			properties: { sessionID: "s1" },
+		});
+		listeners.get("processLost")?.("opencode:listener:41:1000");
+		Deferred.doneUnsafe(release, Exit.void);
+		await Effect.runPromise(Deferred.await(lost));
+		// An event ingested after the loss could open a row nothing then closes.
+		expect(recorded).toEqual(["event", "opencode:listener:41:1000"]);
 	});
 
 	it("registers event listeners on consumer", async () => {
@@ -862,6 +901,7 @@ describe("wireSSEConsumerEffect scope", () => {
 			"connected",
 			"error",
 			"event",
+			"processLost",
 			"status",
 		]);
 

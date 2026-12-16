@@ -6,17 +6,25 @@
 // 5. an unchanged listener is written again on every reconnect;
 // 6. a connect delivers frames from a process that replaced the one read before subscribing, or
 //    relabels only after its first frame, or leaves the upstream open on failure.
-import { Effect } from "effect";
+// How noticing a gone external OpenCode could fail (conduit-test-819ve.24):
+// 7. a running listener, or one nobody observes, is reported gone, or a gone one is not; or it is
+//    reported under another label than the one its work was recorded under.
+import { ConfigProvider, Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import type { ObservedOpenCodeProcess } from "../../../src/lib/contracts/managed-opencode.js";
 import {
 	confirmListener,
+	goneLabel,
 	type Listener,
 	loopbackPort,
 	observedPort,
 	processLabel,
 	relabelOnConnect,
 } from "../../../src/lib/domain/daemon/Layers/opencode-observed-process.js";
+import {
+	makeSubprocess,
+	Subprocess,
+} from "../../../src/lib/domain/daemon/Services/subprocess.js";
 import { openCodePromptProcessId } from "../../../src/lib/provider/opencode-process-identity.js";
 
 const url = "http://127.0.0.1:4096";
@@ -88,6 +96,77 @@ describe("processLabel", () => {
 				true,
 			),
 		).toBe(openCodePromptProcessId("managed", "token"));
+	});
+});
+
+describe("goneLabel", () => {
+	/** ps's lstart column for a local time: "Thu Jan 01 10:00:01 1970". */
+	const lstart = (ms: number) => {
+		const [day, month, date, year, time] = new Date(ms).toString().split(" ");
+		return `${day} ${month} ${date} ${time} ${year}`;
+	};
+	// ps, as the port watcher runs it: the listener's row while it runs, nothing once it is gone.
+	const gone = (
+		endpoint: Parameters<typeof goneLabel>[1],
+		observing = true,
+		running = listener,
+	) => {
+		const asked: string[] = [];
+		const label = Effect.runSync(
+			goneLabel("external", endpoint, observing).pipe(
+				Effect.provideService(Subprocess, {
+					...makeSubprocess(),
+					run: (_, args) =>
+						Effect.sync(() => {
+							asked.push(args.join(" "));
+							return {
+								stdout: args.includes(String(running.pid))
+									? `${running.pid} 1 ${running.pid} S ${lstart(running.startedAt)} opencode serve\n`
+									: "",
+								stderr: "",
+								exitCode: args.includes(String(running.pid)) ? 0 : 1,
+							};
+						}),
+				}),
+				Effect.provide(
+					ConfigProvider.layer(
+						ConfigProvider.fromUnknown({
+							CONDUIT_PORT_WATCH_PROC_ROOT: "lsof",
+						}),
+					),
+				),
+			),
+		);
+		return { label, asked: asked.length };
+	};
+
+	it("names a gone listener by the label its work was recorded under", () => {
+		const endpoint = { url, observed: { listener, epoch: 1 } };
+		expect(gone(endpoint, true, replacement)).toEqual({
+			label: processLabel("external", endpoint, true),
+			asked: 1,
+		});
+	});
+
+	it("reports nothing while the listener runs", () => {
+		expect(gone({ url, observed: { listener, epoch: 1 } })).toEqual({
+			label: undefined,
+			asked: 1,
+		});
+	});
+
+	it("asks nothing of an endpoint it does not observe or with no listener", () => {
+		const observed = { listener, epoch: 1 };
+		for (const [endpoint, observing] of [
+			[undefined, true],
+			[{ url, observed }, false],
+			[{ url, observed, managed: true }, true],
+			[{ url, observed: { epoch: 1 } }, true],
+		] as const)
+			expect(gone(endpoint, observing, replacement)).toEqual({
+				label: undefined,
+				asked: 0,
+			});
 	});
 });
 

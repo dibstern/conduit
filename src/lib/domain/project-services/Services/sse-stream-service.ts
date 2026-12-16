@@ -42,6 +42,7 @@ const makeChannel = (log: Logger) => {
 		error: [],
 		heartbeat: [],
 		status: [],
+		processLost: [],
 	};
 	let health: ConnectionHealth = {
 		connected: false,
@@ -49,12 +50,17 @@ const makeChannel = (log: Logger) => {
 		reconnectCount: 0,
 		stale: false,
 	};
-	const notify = (callback: () => void) => {
-		try {
-			callback();
-		} catch (error) {
-			log.warn("OpenCode SSE subscriber callback failed", error);
-		}
+	/** Calls each `event` subscriber, so one that throws does not stop the rest. */
+	const fire = <K extends keyof SSEStreamCallbacks>(
+		event: K,
+		call: (callback: SSEStreamCallbacks[K]) => void,
+	) => {
+		for (const callback of callbacks[event])
+			try {
+				call(callback);
+			} catch (error) {
+				log.warn("OpenCode SSE subscriber callback failed", error);
+			}
 	};
 	return {
 		on: <K extends keyof SSEStreamCallbacks>(
@@ -80,38 +86,44 @@ const makeChannel = (log: Logger) => {
 			health = message.health;
 			switch (message._tag) {
 				case "event":
-					for (const callback of callbacks.event)
-						notify(() =>
-							callback(message.payload, {
-								directory: message.directory,
-								providerProcessId: message.providerProcessId,
-							}),
-						);
+					fire("event", (callback) =>
+						callback(message.payload, {
+							directory: message.directory,
+							providerProcessId: message.providerProcessId,
+						}),
+					);
 					break;
 				case "heartbeat":
-					for (const callback of callbacks.heartbeat) notify(callback);
+					fire("heartbeat", (callback) => callback());
 					break;
 				case "connected":
-					for (const callback of callbacks.connected)
-						notify(() => callback(message.providerProcessId));
+					fire("connected", (callback) => callback(message.providerProcessId));
 					break;
 				case "disconnected":
-					for (const callback of callbacks.disconnected)
-						notify(() => callback(undefined));
+					fire("disconnected", (callback) => callback(undefined));
+					break;
+				case "processLost":
+					fire("processLost", (callback) => callback(message.processId));
 					break;
 				case "connection":
-					for (const callback of callbacks.status)
-						notify(() =>
-							callback(
-								message.state,
-								message.managedStopped,
-								message.stoppedProcessId,
-							),
-						);
+					fire("status", (callback) =>
+						callback(
+							message.state,
+							message.managedStopped,
+							message.stoppedProcessId,
+						),
+					);
 			}
 		},
 	};
 };
+
+/** What an instance's projects must hear even before its first event: its events, a managed stop
+ *  that settles their sessions, and a process gone with no event to say so. */
+const opensChannel = (message: OpenCodeInstanceEvent) =>
+	message._tag === "event" ||
+	message._tag === "processLost" ||
+	(message._tag === "connection" && message.managedStopped === true);
 
 export const SSEStreamLive: Layer.Layer<
 	SSEStreamTag,
@@ -164,12 +176,7 @@ export const SSEStreamLive: Layer.Layer<
 				if (message.instanceId === selectedId) return main.dispatch(message);
 				let channel = others.get(message.instanceId);
 				if (!channel) {
-					if (
-						!wirer ||
-						(message._tag !== "event" &&
-							!(message._tag === "connection" && message.managedStopped))
-					)
-						return;
+					if (!wirer || !opensChannel(message)) return;
 					const created = makeChannel(log);
 					others.set(message.instanceId, created);
 					yield* wirer(

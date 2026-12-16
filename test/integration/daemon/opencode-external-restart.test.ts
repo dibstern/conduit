@@ -1,11 +1,13 @@
-// An external OpenCode restarted at the same URL ends its old label (conduit-test-819ve.23), over
-// the process harness and a real OpenCode the test runs on a dynamic loopback port. How it could
-// fail:
+// An external OpenCode restarted at the same URL ends its old label (conduit-test-819ve.23), and
+// one that dies for good is recorded lost with no later event (conduit-test-819ve.24), over the
+// process harness and a real OpenCode the test runs on a dynamic loopback port. How it could fail:
 // 1. the restarted server's events keep the old label, so the pending question stays open forever;
 // 2. a daemon restart forgets the label, so an answer to the live process's question is refused as
 //    meant for a gone process;
 // 3. the label is not the listener's (pid, startedAt), so conduit cannot tell the two apart;
-// 4. the question row ends by anything but process loss, or never.
+// 4. the question row ends by anything but process loss, or never;
+// 5. a server killed and never restarted leaves its question open, live or while the daemon is down;
+// 6. its loss is recorded twice, or under a label other than the one its process_started carried.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -97,7 +99,7 @@ const kill = (server: ChildProcess) =>
 		server.kill("SIGKILL");
 	});
 
-describe("an external OpenCode restarted at the same URL", () => {
+describe("an external OpenCode", () => {
 	let harness: ProcessHarness | undefined;
 	let model: Server | undefined;
 	const servers: ChildProcess[] = [];
@@ -114,7 +116,19 @@ describe("an external OpenCode restarted at the same URL", () => {
 		data = undefined;
 	});
 
-	it("ends the old process's pending question as lost, labels the new process anew, and keeps that label across a daemon restart", async () => {
+	const until = (check: () => void, timeout = 30_000) =>
+		// test-waits-allow polling: the daemon writes its store from another process.
+		vi.waitFor(check, { timeout, interval: 100 });
+	const writeArtifact = (name: string, artifact: object) => {
+		mkdirSync("test-results", { recursive: true });
+		writeFileSync(
+			`test-results/${name}.json`,
+			JSON.stringify({ opencode: resolveRealOpenCode(), ...artifact }, null, 2),
+		);
+	};
+
+	/** A daemon with a real OpenCode registered as external, and one session on it. */
+	const start = async () => {
 		const requests: Parameters<typeof serveLoopbackModel>[0] = [];
 		// Each prompt asks a question; its answer ends the turn.
 		const served = await serveLoopbackModel(requests, "Restart", (request) =>
@@ -123,9 +137,15 @@ describe("an external OpenCode restarted at the same URL", () => {
 				: { role: "assistant", content: "Done." },
 		);
 		model = served.model;
-		data = realpathSync(mkdtempSync(join(tmpdir(), "opencode-external-")));
+		const folder = realpathSync(
+			mkdtempSync(join(tmpdir(), "opencode-external-")),
+		);
+		data = folder;
 		const port = await freePort();
-		servers.push(await serveOpenCode(port, data, served.config));
+		const serve = async () => {
+			servers.push(await serveOpenCode(port, folder, served.config));
+		};
+		await serve();
 
 		const fixture = ProcessHarness.create();
 		harness = fixture;
@@ -153,7 +173,7 @@ describe("an external OpenCode restarted at the same URL", () => {
 			} satisfies DaemonConfig),
 		);
 		await fixture.restart();
-		let browser = await fixture.connect();
+		const browser = await fixture.connect();
 		const sessionId = await browser.createSession(
 			"External restart",
 			instanceId,
@@ -170,17 +190,19 @@ describe("an external OpenCode restarted at the same URL", () => {
 					text,
 				}),
 			);
-
+		const runnerIds = (db: Database.Database, type: string) =>
+			db
+				.prepare(
+					"SELECT json_extract(data, '$.runnerId') AS runnerId FROM events WHERE session_id = ? AND type = ? ORDER BY sequence",
+				)
+				.all(sessionId, type)
+				.map((row) => (row as { runnerId: string }).runnerId);
 		const read = () => {
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			try {
 				return {
-					started: db
-						.prepare(
-							"SELECT json_extract(data, '$.runnerId') AS runnerId FROM events WHERE session_id = ? AND type = 'evidence.process_started' ORDER BY sequence",
-						)
-						.all(sessionId)
-						.map((row) => (row as { runnerId: string }).runnerId),
+					started: runnerIds(db, "evidence.process_started"),
+					lost: runnerIds(db, "evidence.process_lost"),
 					questions: db
 						.prepare(
 							"SELECT p.ended_by AS endedBy, p.status FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool' AND p.call_id = 'call_question' ORDER BY m.created_at, p.rowid",
@@ -205,26 +227,53 @@ describe("an external OpenCode restarted at the same URL", () => {
 				`listener:${live.server.pid}:${live.server.startedAt}`,
 			);
 		};
-		const until = (check: () => void, timeout = 30_000) =>
-			// test-waits-allow polling: the daemon writes its store from another process.
-			vi.waitFor(check, { timeout, interval: 100 });
+		/** Asks a question and waits until it is pending under the live process's label. */
+		const askPending = async () => {
+			await ask("Ask me whether to continue.");
+			const label = await listenerLabel();
+			await until(() =>
+				expect(read()).toMatchObject({
+					questions: [{ endedBy: null }],
+					pending: [{ status: "pending", processId: label }],
+				}),
+			);
+			return label;
+		};
+		const killServer = async () => {
+			const [old] = servers.splice(0);
+			if (old) await kill(old);
+		};
+		/** A restarted daemon with the session's project open again. */
+		const restartDaemon = async () => {
+			await fixture.restart();
+			const reconnected = await fixture.connect();
+			await reconnected.view(sessionId);
+			return reconnected;
+		};
+		return {
+			fixture,
+			sessionId,
+			ask,
+			read,
+			listenerLabel,
+			askPending,
+			serve,
+			killServer,
+			restartDaemon,
+		};
+	};
 
-		await ask("Ask me whether to continue.");
-		const first = await listenerLabel();
-		await until(() =>
-			expect(read()).toMatchObject({
-				questions: [{ endedBy: null }],
-				pending: [{ status: "pending", processId: first }],
-			}),
-		);
+	it("restarted at the same URL ends the old process's pending question as lost, labels the new process anew, and keeps that label across a daemon restart", async () => {
+		const external = await start();
+		const { read } = external;
+		const first = await external.askPending();
 		const asked = read();
 		expect(asked.started).toEqual([first]);
 
 		// The same URL, a new process: the old label's question ends as lost.
-		const [old] = servers.splice(0);
-		if (old) await kill(old);
-		servers.push(await serveOpenCode(port, data, served.config));
-		const second = await listenerLabel();
+		await external.killServer();
+		await external.serve();
+		const second = await external.listenerLabel();
 		expect(second).not.toBe(first);
 		await until(() =>
 			expect(read()).toMatchObject({
@@ -238,7 +287,7 @@ describe("an external OpenCode restarted at the same URL", () => {
 		expect(restarted.started).toEqual([first, second]);
 
 		// The new process asks again, under its own label.
-		await ask("Ask me again.");
+		await external.ask("Ask me again.");
 		await until(() =>
 			expect(read().pending.at(-1)).toEqual({
 				status: "pending",
@@ -247,14 +296,12 @@ describe("an external OpenCode restarted at the same URL", () => {
 		);
 
 		// A daemon restart keeps that label, so the answer reaches the process that asked.
-		await fixture.terminate();
-		await fixture.restart();
-		browser = await fixture.connect();
-		await browser.view(sessionId);
+		await external.fixture.terminate();
+		const browser = await external.restartDaemon();
 		const card = await browser.waitFor(
 			(message) =>
 				message["type"] === "question_pending" &&
-				message["sessionId"] === sessionId,
+				message["sessionId"] === external.sessionId,
 		);
 		await browser.answerQuestion(card, { "0": "Continue" });
 		await until(() =>
@@ -271,21 +318,63 @@ describe("an external OpenCode restarted at the same URL", () => {
 			"pending",
 		);
 
-		mkdirSync("test-results", { recursive: true });
-		writeFileSync(
-			"test-results/819ve-23-external-opencode-restart.json",
-			JSON.stringify(
-				{
-					ticket: "conduit-test-819ve.23",
-					opencode: resolveRealOpenCode(),
-					labels: { first, second },
-					asked,
-					restarted,
-					answered,
-				},
-				null,
-				2,
-			),
+		writeArtifact("819ve-23-external-opencode-restart", {
+			ticket: "conduit-test-819ve.23",
+			labels: { first, second },
+			asked,
+			restarted,
+			answered,
+		});
+	});
+
+	it("killed and never restarted ends its pending question as lost, with no later event", async () => {
+		const external = await start();
+		const label = await external.askPending();
+		const asked = external.read();
+
+		await external.killServer();
+		await until(() =>
+			expect(external.read()).toMatchObject({
+				questions: [{ endedBy: "lost" }],
+				lost: [label],
+			}),
 		);
+		const lost = external.read();
+		expect(lost.started).toEqual([label]);
+
+		writeArtifact("819ve-24-external-opencode-lost-live", {
+			ticket: "conduit-test-819ve.24",
+			label,
+			asked,
+			lost,
+		});
+	});
+
+	it("killed while the daemon is down ends its pending question as lost when the daemon starts", async () => {
+		const external = await start();
+		const label = await external.askPending();
+		const asked = external.read();
+
+		await external.fixture.terminate();
+		await external.killServer();
+		expect(external.read()).toMatchObject({
+			questions: [{ endedBy: null }],
+			lost: [],
+		});
+		await external.restartDaemon();
+		await until(() =>
+			expect(external.read()).toMatchObject({
+				questions: [{ endedBy: "lost" }],
+				lost: [label],
+			}),
+		);
+		const lost = external.read();
+
+		writeArtifact("819ve-24-external-opencode-lost-at-startup", {
+			ticket: "conduit-test-819ve.24",
+			label,
+			asked,
+			lost,
+		});
 	});
 });

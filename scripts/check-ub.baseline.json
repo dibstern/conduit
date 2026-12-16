@@ -500,8 +500,8 @@
 			"lib.domain.project-services.Services.session-worktree-deletion.worktreeUsers": 12
 		},
 		"src/lib/domain/project-services/Services/sse-stream-service.ts": {
-			"lib.domain.project-services.Services.sse-stream-service.makeChannel": 13,
-			"lib.domain.project-services.Services.sse-stream-service.route": 14
+			"lib.domain.project-services.Services.sse-stream-service.makeChannel": 10,
+			"lib.domain.project-services.Services.sse-stream-service.route": 12
 		},
 		"src/lib/domain/project-services/Services/terminal-service.ts": {
 			"lib.domain.project-services.Services.terminal-service.makeLocalPtyServiceLive": 14,

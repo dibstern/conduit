@@ -136,6 +136,7 @@ export interface SSEWiringDeps {
 			isCurrent: () => boolean,
 			stoppedProcessId?: string,
 		): Effect.Effect<void>;
+		recordLostProcess?(processId: string): Effect.Effect<void>;
 	};
 }
 
@@ -704,6 +705,7 @@ interface SSEConsumerCallbacks {
 		managedStopped?: boolean,
 		stoppedProcessId?: string,
 	): void;
+	onProcessLost(processId: string): void;
 }
 
 function wireSSEConsumerWithCallbacks(
@@ -757,13 +759,19 @@ function wireSSEConsumerWithCallbacks(
 	consumer.on("status", onStatus);
 	consumer.on("error", onError);
 	consumer.on("event", onEvent);
+	consumer.on("processLost", callbacks.onProcessLost);
 	return () => {
 		consumer.off("connected", onConnected);
 		consumer.off("status", onStatus);
 		consumer.off("error", onError);
 		consumer.off("event", onEvent);
+		consumer.off("processLost", callbacks.onProcessLost);
 	};
 }
+
+/** Lost closes the gone process's open rows in each session bound to it (CONTRACT.md 9). */
+const recordLost = (deps: SSEWiringDeps, processId: string) =>
+	deps.opencodeRuntimeIngress?.recordLostProcess?.(processId) ?? Effect.void;
 
 export const wireSSEConsumerEffect = (
 	deps: SSEWiringDeps,
@@ -816,6 +824,15 @@ export const wireSSEConsumerEffect = (
 									});
 								}
 							}),
+						);
+					},
+					// After the events already in hand, so none opens a row once the loss is recorded.
+					onProcessLost: (processId) => {
+						runFork(
+							Effect.andThen(
+								Fiber.awaitAll([...sessionTails.values()]),
+								recordLost(deps, processId),
+							),
 						);
 					},
 					handleEvent: (event, context) => {

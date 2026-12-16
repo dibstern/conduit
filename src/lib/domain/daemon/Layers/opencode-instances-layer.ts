@@ -23,6 +23,7 @@ import {
 	MANAGED_OPENCODE_ACCOUNT_ID,
 } from "../../../contracts/provider-instance.js";
 import type { OpenCodeConnectionStatus } from "../../../contracts/ws-rpc.js";
+import * as Failure from "../../../effect/failure-classification.js";
 import { OpenCodeConnectionError } from "../../../errors.js";
 import { instanceIdleTimeoutFromEnv } from "../../../instance/idle-policy.js";
 import { openCodeAuth } from "../../../instance/managed-opencode-process.js";
@@ -60,6 +61,7 @@ import {
 } from "./opencode-instances-reconcile.js";
 import {
 	confirmListener,
+	goneLabel,
 	type Listener,
 	observedPort,
 	processLabel,
@@ -270,6 +272,11 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 				stream: InstanceStream;
 			}>();
 			const healthProbes = yield* FiberMap.make<string, void>();
+			// Streams that dropped or failed to reconnect, whose observed external process may be gone.
+			const goneChecks = yield* Queue.unbounded<{
+				instanceId: string;
+				source: SSEStream;
+			}>();
 			const paths = new Map<string, string>();
 			const normalize = (directory: string) => {
 				const cached = paths.get(directory);
@@ -306,6 +313,22 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 				control?.stopped
 					? control.stopped(id).pipe(Effect.provide(context))
 					: Effect.succeed(Option.none());
+			// The label of the external process last observed behind `id`, once it no longer runs.
+			const goneObserved = (id: string) =>
+				Effect.flatMap(resolveIn(id), (endpoint) =>
+					goneLabel(id, endpoint, observing),
+				).pipe(
+					Effect.map(Option.fromUndefinedOr),
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							log.warn("OpenCode process check failed", {
+								instanceId: id,
+								error: Failure.renderCause(cause),
+							});
+							return Option.none<string>();
+						}),
+					),
+				);
 			const setState = (
 				instanceId: string,
 				state: OpenCodeConnectionStatus,
@@ -444,6 +467,8 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					const lost = () => {
 						rearmConnect(stream);
 						if (!current()) return;
+						// A dead process drops the stream and fails each reconnect: either may prove it gone.
+						Queue.offerUnsafe(goneChecks, { instanceId, source });
 						// External servers expose no process token. A lost connection
 						// invalidates directory warmth conservatively for that generation.
 						if (!stream.managed) stream.identity = randomUUID();
@@ -1074,6 +1099,24 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					Effect.provide(context),
 					Effect.forkIn(scope),
 				);
+			// CONTRACT.md 9: an observed external process the process table no longer runs is lost,
+			// though no event will say so (819ve.24). One check at a time.
+			yield* Stream.fromQueue(goneChecks).pipe(
+				Stream.runForEach(({ instanceId, source }) =>
+					Effect.map(
+						goneObserved(instanceId),
+						Option.map((processId) =>
+							broadcast({
+								_tag: "processLost",
+								instanceId,
+								processId,
+								health: source.getHealth(),
+							}),
+						),
+					),
+				),
+				Effect.forkIn(scope),
+			);
 			if (control?.removed)
 				yield* control.removed.pipe(
 					Stream.runForEach((instanceId) =>
@@ -1374,14 +1417,17 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					),
 				lostProcessId: (instanceId) =>
 					Effect.flatMap(resolveId(instanceId), (id) =>
-						Effect.map(recordedStop(id), (record) =>
-							Option.getOrUndefined(
-								Option.map(
-									Option.flatMap(record, (stopped) =>
-										Option.fromUndefinedOr(stopped.processIdentity),
-									),
-									(identity) => openCodePromptProcessId(id, identity.token),
+						Effect.flatMap(recordedStop(id), (record) =>
+							Option.match(
+								Option.flatMap(record, (stopped) =>
+									Option.fromUndefinedOr(stopped.processIdentity),
 								),
+								{
+									onSome: (identity) =>
+										Effect.succeed(openCodePromptProcessId(id, identity.token)),
+									onNone: () =>
+										Effect.map(goneObserved(id), Option.getOrUndefined),
+								},
 							),
 						),
 					),

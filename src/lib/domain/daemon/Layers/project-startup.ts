@@ -358,8 +358,8 @@ export const startProject = (options: {
 		// Events arriving while the project is closed wait in the daemon's stream.
 		yield* Scope.addFinalizer(scope, sseStream.disconnectEffect());
 		yield* recoverOpenCodeCommands;
-		// A process recorded before startup and found dead now died while the daemon was down
-		// (819ve.14). Once, after main's first recovery pass, which reads the same proof and ends its
+		// A process recorded before startup and found dead now died while the daemon was down or
+		// this project was closed, whose held loss this recovery covers (819ve.14, 819ve.24). Once, after main's first recovery pass, which reads the same proof and ends its
 		// Runs, so they end as main ends them. Later deaths are live crashes: L1 retires their id.
 		yield* Effect.forEach(
 			openCodeInstanceIds,
