@@ -841,7 +841,7 @@
 			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
 		},
 		"src/lib/frontend/transport/session-subscription.svelte.ts": {
-			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 14
+			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 13
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 15,
@@ -1999,7 +1999,6 @@
 		"src/lib/frontend/components/input/input-utils.ts <-> src/lib/frontend/utils/format.ts": 1,
 		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/overlays/NotificationStack.stories.ts": 1,
 		"src/lib/frontend/components/layout/SessionBar.stories.ts <-> src/lib/frontend/components/session/SessionContextMenu.stories.ts": 1,
-		"src/lib/frontend/stores/chat.svelte.ts <-> src/lib/frontend/stores/chat.svelte.ts": 1,
 		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/claude-settings.svelte.ts": 1,
 		"src/lib/frontend/stores/claude-settings.svelte.ts <-> src/lib/frontend/stores/discovery.svelte.ts": 1,
 		"src/lib/frontend/stores/composer-draft/runner.svelte.ts <-> src/lib/frontend/stores/composer-draft/runner.svelte.ts": 1,

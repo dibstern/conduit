@@ -706,60 +706,6 @@ export function consumeScrollRequest(
 	return false;
 }
 
-/** Show a shell-row status as a transient notice, replacing the previous one;
- *  `undefined` removes it. */
-function followRowNotice(
-	id: string,
-	text: string | undefined,
-	marker: Pick<SystemMessage, "compaction" | "retry">,
-	isNotice: (message: SystemMessage) => boolean,
-): void {
-	const messages = sessionMessages.get(id);
-	if (!messages) return;
-	const current = getMessages(messages);
-	const settled = current.filter((m) => m.type !== "system" || !isNotice(m));
-	if (text === undefined) {
-		if (settled.length !== current.length) setMessages(messages, settled);
-		return;
-	}
-	requestScrollOnNextContent();
-	setMessages(messages, [
-		...settled,
-		{
-			type: "system",
-			uuid: generateUuid(),
-			text,
-			variant: "info",
-			...marker,
-			createdAt: serverNow(),
-		},
-	]);
-}
-
-/** Follow the shell row's compaction in progress (ni8.33, C1): show it as a
- *  transient notice. The transcript projects the outcome, which supersedes
- *  the notice once the row clears it. */
-export function followSessionCompaction(
-	id: string,
-	compacting: string | undefined,
-): void {
-	followRowNotice(
-		id,
-		compacting,
-		{ compaction: "started" },
-		(m) => m.compaction === "started",
-	);
-}
-
-/** Follow the shell row's provider retry (C1): its reason shows while the
- *  provider waits and leaves once the row clears it. */
-export function followSessionRetry(
-	id: string,
-	retrying: string | undefined,
-): void {
-	followRowNotice(id, retrying, { retry: true }, (m) => m.retry === true);
-}
-
 /** Prepend older messages (from history) before existing messages.
  *  Used when paginating older messages or loading REST history. */
 export function prependMessages(

@@ -246,6 +246,7 @@
 		// A detail upsert can grow the final bubble without changing the count.
 		const _latest = chat.messages.at(-1);
 		const _localLen = localSends.length;
+		const _rowNotices = rowNotices;
 		const _permLen = primary ? permissionsState.pendingPermissions.length : localPermissions.length;
 		const _questionLen = primary ? 0 : orphanQuestions.length;
 		const isActive = untrack(() => processing);
@@ -309,6 +310,16 @@
 	const projectCurrentTurns = turnProjection();
 	const windowProcessing = $derived(processing && view.window.kind === "latest");
 	const activeSession = $derived(findSession(viewedSessionId ?? ""));
+	// The session row owns a compaction or provider retry in progress; the live
+	// end of the transcript shows it as a notice for as long as the row does.
+	const rowCompacting = $derived(view.window.kind === "latest" ? activeSession?.compacting : undefined);
+	const rowRetrying = $derived(view.window.kind === "latest" ? activeSession?.retrying : undefined);
+	const rowNotices = $derived.by(() => {
+		const notices: SystemMessageType[] = [];
+		if (rowCompacting !== undefined) notices.push({ type: "system", uuid: "row-compacting", text: rowCompacting, variant: "info", compaction: "started" });
+		if (rowRetrying !== undefined) notices.push({ type: "system", uuid: "row-retrying", text: rowRetrying, variant: "info", retry: true });
+		return notices;
+	});
 	// Sends show from the click until the server places them. A draft's first
 	// send starts the pane, so it is not empty and never skeletons over it.
 	const localSends = $derived(primary && view.window.kind === "latest" ? localSendsIn(sessionState.currentId) : []);
@@ -322,7 +333,7 @@
 			? chat.messages.find((message): message is SystemMessageType => message.type === "system" && message.setup !== undefined)
 			: undefined,
 	);
-	const turns = $derived(projectTurns(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages, windowProcessing));
+	const turns = $derived(projectTurns([...(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages), ...rowNotices], windowProcessing));
 	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
 	// The agent the launch hands to; a draft has no session to name it yet.
 	const launchDriver = $derived(getInstanceById(launchSend?.worktreeLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver);
@@ -470,7 +481,7 @@
 		projectInheritedTurns(forkSplit?.inherited ?? [], false),
 	);
 	const currentTurns = $derived(
-		projectCurrentTurns(forkSplit?.current ?? [], windowProcessing),
+		projectCurrentTurns([...(forkSplit?.current ?? []), ...rowNotices], windowProcessing),
 	);
 	// A continuation belongs before the next reply-side part, inside the log
 	// when that part is activity, or at the transcript end until work arrives.

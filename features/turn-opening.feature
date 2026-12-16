@@ -53,6 +53,17 @@ Scenario: A notice before the first step changes the opening to Working
   Then the turn opening reads Working without a card or timer
   And the retry notice follows the turn opening
 
+Scenario: A session already compacting when opened shows the live rule
+  Given the conduit app is served with the connected mockup
+  And the turn opening prompt was sent 5 seconds ago while the session was compacting
+  Then the turn opening shows Compacting context without a status message, card or timer
+
+Scenario: A session already retrying when opened shows its notice
+  Given the conduit app is served with the connected mockup
+  And the turn opening prompt was sent 5 seconds ago while the session was retrying
+  Then the turn opening reads Working without a card or timer
+  And the retry notice follows the turn opening
+
 Scenario Outline: Compaction before the first step is a live rule
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>

@@ -27,8 +27,6 @@ import type {
 } from "../types.js";
 import {
 	clearSessionChatState,
-	followSessionCompaction,
-	followSessionRetry,
 	followSessionTurn,
 	sessionActivity,
 	sessionMessages,
@@ -534,27 +532,21 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 			)
 				continue;
 			followSessionTurn(row.id, undefined, row);
-			followSessionCompaction(row.id, undefined);
-			followSessionRetry(row.id, undefined);
 		}
 		for (const row of next.rows.values()) {
 			if (row.parentID === undefined && row.archivedAt == null) continue;
 			followSessionTurn(row.id, row, previousRows.get(row.id));
-			followSessionCompaction(row.id, row.compacting);
-			followSessionRetry(row.id, row.retrying);
 		}
 	}
 	if (
 		change._tag === "upsert" &&
 		(change.item.parentID !== undefined || change.item.archivedAt != null)
-	) {
-		const previousRow = previousRows.get(change.item.id);
-		followSessionTurn(change.item.id, change.item, previousRow);
-		if (change.item.compacting !== previousRow?.compacting)
-			followSessionCompaction(change.item.id, change.item.compacting);
-		if (change.item.retrying !== previousRow?.retrying)
-			followSessionRetry(change.item.id, change.item.retrying);
-	}
+	)
+		followSessionTurn(
+			change.item.id,
+			change.item,
+			previousRows.get(change.item.id),
+		);
 }
 
 /** Forget the family we were watching (project or family switch). */

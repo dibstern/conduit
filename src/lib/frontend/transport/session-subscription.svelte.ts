@@ -9,8 +9,6 @@
 import type { Stream } from "effect";
 import {
 	clearSessionChatState,
-	followSessionCompaction,
-	followSessionRetry,
 	followSessionTurn,
 } from "../stores/chat.svelte.js";
 import { followSessionModelSettings } from "../stores/discovery.svelte.js";
@@ -120,10 +118,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 		followViewedSession(change.item);
 		const previous = applied.rows.get(change.item.id);
 		followSessionTurn(change.item.id, change.item, previous);
-		if (change.item.compacting !== applied.rows.get(change.item.id)?.compacting)
-			followSessionCompaction(change.item.id, change.item.compacting);
-		if (change.item.retrying !== applied.rows.get(change.item.id)?.retrying)
-			followSessionRetry(change.item.id, change.item.retrying);
 		followSessionResumes(change.item, previous);
 	}
 	// An archived root or one that gained a parent only leaves the list; one that is gone, or a
@@ -139,8 +133,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 		for (const row of next.rows.values()) {
 			followViewedSession(row);
 			followSessionTurn(row.id, row, applied.rows.get(row.id));
-			followSessionCompaction(row.id, row.compacting);
-			followSessionRetry(row.id, row.retrying);
 			followSessionResumes(row, applied.rows.get(row.id));
 		}
 	}

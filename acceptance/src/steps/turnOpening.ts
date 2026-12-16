@@ -28,7 +28,7 @@ export const turnOpeningHandlers: StepHandler[] = [
 	{
 		name: "seed a sent turn without steps",
 		match:
-			/^the turn opening prompt was sent (\d+) seconds ago( but the turn is not live)?$/,
+			/^the turn opening prompt was sent (\d+) seconds ago(?:( but the turn is not live)| while the session was (compacting|retrying))?$/,
 		run: async ({ world, match }) => {
 			const prompt: typeof HistoryMessageSchema.Type = {
 				id: "turn-opening-user",
@@ -45,6 +45,10 @@ export const turnOpeningHandlers: StepHandler[] = [
 				title: "Turn opening acceptance",
 				accountId: "claude",
 				updatedAt: PINNED_CLOCK_MS,
+				...(match[3] === "compacting" ? { compacting: "Compacting…" } : {}),
+				...(match[3] === "retrying"
+					? { retrying: "Provider is retrying." }
+					: {}),
 			});
 			await openSessionRoute(world.page, SESSION);
 			await expect(world.page.locator("#messages .msg-user")).toContainText(

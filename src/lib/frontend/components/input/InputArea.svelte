@@ -631,14 +631,7 @@
 		contextDismissed = true;
 		try { localStorage.setItem(contextDismissalKey, "true"); } catch { /* Keep the in-memory dismissal. */ }
 	}
-	const compacting = $derived.by(() => {
-		const messages = currentChat().messages;
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i];
-			if (message?.type === "system" && message.compaction) return message.compaction === "started";
-		}
-		return false;
-	});
+	const compacting = $derived(currentSession?.compacting !== undefined);
 	/** Drift is only reportable with complete mismatch evidence. */
 	const modelDrift = $derived.by(() => {
 		const execution = discoveryState.modelExecution;
