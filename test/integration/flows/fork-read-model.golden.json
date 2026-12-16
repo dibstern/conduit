@@ -49,7 +49,8 @@
 				"last_user_message_at": null,
 				"goal_stuck": null,
 				"jev": null,
-				"diff_base": null
+				"diff_base": null,
+				"agent": null
 			}
 		],
 		"turns": [
@@ -138,7 +139,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 1,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-1-assistant_FORK",
@@ -166,7 +169,9 @@
 				"completed_at": 1799999999112,
 				"is_human_sent": 0,
 				"ordinal": 2,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-3-user_FORK",
@@ -194,7 +199,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 3,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-3-assistant_FORK",
@@ -222,7 +229,9 @@
 				"completed_at": 1799999999312,
 				"is_human_sent": 0,
 				"ordinal": 4,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-4-user_FORK",
@@ -250,7 +259,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 5,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-4-assistant_FORK",
@@ -278,7 +289,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 6,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			}
 		],
 		"message_parts": [
@@ -306,7 +319,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-thinking_FORK",
@@ -332,7 +346,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-text_FORK",
@@ -358,7 +373,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-tool_FORK",
@@ -384,7 +400,8 @@
 				"started_at": 1799999999106,
 				"ended_at": 1799999999109,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999108
 			},
 			{
 				"id": "turn-1-assistant-file_FORK",
@@ -410,7 +427,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "compaction-part-EVENT",
@@ -436,7 +454,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-user-text_FORK",
@@ -462,7 +481,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-thinking_FORK",
@@ -488,7 +508,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-text_FORK",
@@ -514,7 +535,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-tool_FORK",
@@ -540,7 +562,8 @@
 				"started_at": 1799999999306,
 				"ended_at": 1799999999309,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999308
 			},
 			{
 				"id": "turn-3-assistant-file_FORK",
@@ -566,7 +589,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-4-user-text_FORK",
@@ -592,7 +616,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-4-assistant-thinking_FORK",
@@ -618,7 +643,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-4-assistant-text_FORK",
@@ -644,7 +670,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-4-assistant-tool_FORK",
@@ -656,10 +683,10 @@
 				"input": "{\"tool\":\"Unknown\",\"name\":\"Read\",\"raw\":{\"file_path\":\"/tmp/example.ts\"}}",
 				"result": null,
 				"duration": null,
-				"status": "running",
+				"status": null,
 				"sort_order": 2,
 				"created_at": 1799999999406,
-				"updated_at": 1799999999408,
+				"updated_at": 1800000000000,
 				"metadata": "{\"progress\":1}",
 				"result_bytes": null,
 				"surfacing_ordinal": null,
@@ -668,9 +695,10 @@
 				"run_id": null,
 				"folder": null,
 				"started_at": 1799999999406,
-				"ended_at": null,
-				"ended_by": null,
-				"parent_tool_id": null
+				"ended_at": 1800000000000,
+				"ended_by": "lost",
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999408
 			}
 		]
 	},
@@ -724,7 +752,8 @@
 				"last_user_message_at": null,
 				"goal_stuck": null,
 				"jev": null,
-				"diff_base": null
+				"diff_base": null,
+				"agent": null
 			}
 		],
 		"turns": [
@@ -775,7 +804,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 1,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-1-assistant_FORK",
@@ -803,7 +834,9 @@
 				"completed_at": 1799999999112,
 				"is_human_sent": 0,
 				"ordinal": 2,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			}
 		],
 		"message_parts": [
@@ -831,7 +864,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-thinking_FORK",
@@ -857,7 +891,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-text_FORK",
@@ -883,7 +918,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-tool_FORK",
@@ -909,7 +945,8 @@
 				"started_at": 1799999999106,
 				"ended_at": 1799999999109,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999108
 			},
 			{
 				"id": "turn-1-assistant-file_FORK",
@@ -935,7 +972,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "compaction-part-EVENT",
@@ -961,7 +999,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			}
 		]
 	},
@@ -1015,7 +1054,8 @@
 				"last_user_message_at": null,
 				"goal_stuck": null,
 				"jev": null,
-				"diff_base": null
+				"diff_base": null,
+				"agent": null
 			}
 		],
 		"turns": [
@@ -1085,7 +1125,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 1,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-1-assistant_FORK",
@@ -1113,7 +1155,9 @@
 				"completed_at": 1799999999112,
 				"is_human_sent": 0,
 				"ordinal": 2,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-3-user_FORK",
@@ -1141,7 +1185,9 @@
 				"completed_at": null,
 				"is_human_sent": 0,
 				"ordinal": 3,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			},
 			{
 				"id": "turn-3-assistant_FORK",
@@ -1169,7 +1215,9 @@
 				"completed_at": 1799999999312,
 				"is_human_sent": 0,
 				"ordinal": 4,
-				"history_node_id": null
+				"history_node_id": null,
+				"kind": null,
+				"cause_sequence": null
 			}
 		],
 		"message_parts": [
@@ -1197,7 +1245,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-thinking_FORK",
@@ -1223,7 +1272,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-text_FORK",
@@ -1249,7 +1299,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-1-assistant-tool_FORK",
@@ -1275,7 +1326,8 @@
 				"started_at": 1799999999106,
 				"ended_at": 1799999999109,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999108
 			},
 			{
 				"id": "turn-1-assistant-file_FORK",
@@ -1301,7 +1353,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "compaction-part-EVENT",
@@ -1327,7 +1380,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-user-text_FORK",
@@ -1353,7 +1407,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-thinking_FORK",
@@ -1379,7 +1434,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-text_FORK",
@@ -1405,7 +1461,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			},
 			{
 				"id": "turn-3-assistant-tool_FORK",
@@ -1431,7 +1488,8 @@
 				"started_at": 1799999999306,
 				"ended_at": 1799999999309,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": 1799999999308
 			},
 			{
 				"id": "turn-3-assistant-file_FORK",
@@ -1457,7 +1515,8 @@
 				"started_at": null,
 				"ended_at": null,
 				"ended_by": null,
-				"parent_tool_id": null
+				"parent_tool_id": null,
+				"last_progress_at": null
 			}
 		]
 	}

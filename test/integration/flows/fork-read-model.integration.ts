@@ -202,6 +202,8 @@ function turn(sessionId: string, n: number, finished = true): CanonicalEvent[] {
 							result: `file output ${n}`,
 							duration: 12,
 							metadata: { lines: 3 },
+							// Claude settles a completion's outcome (819ve.28); without one the row stays open.
+							outcome: "succeeded",
 						},
 						9,
 					),
