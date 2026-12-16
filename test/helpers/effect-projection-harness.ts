@@ -13,7 +13,10 @@ import { join } from "node:path";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import type { ProviderRuntimeEvent } from "../../src/lib/contracts/providers/provider-runtime-event.js";
-import { ProviderRuntimeIngestionTag } from "../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
+import {
+	type ProviderRuntimeIngestion,
+	ProviderRuntimeIngestionTag,
+} from "../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { EventStoreEffectTag } from "../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -32,6 +35,8 @@ export interface EffectProjectionHarness {
 	readonly ingestBatch: (
 		events: readonly ProviderRuntimeEvent[],
 	) => Promise<number>;
+	/** The ingestion a project event sink writes through, settled like `ingest`. */
+	readonly ingestion: Pick<ProviderRuntimeIngestion, "ingest">;
 	/** Rows from the read model, e.g. `query("SELECT * FROM messages")`. */
 	readonly query: <T extends object>(
 		statement: string,
@@ -103,6 +108,20 @@ export function makeEffectProjectionHarness(
 	return {
 		ingest: (event) => ingestBatch([event]),
 		ingestBatch,
+		ingestion: {
+			ingest: (event, onPrompt) =>
+				Effect.promise(async () => {
+					await ensureRecovered();
+					return runtime.runPromise(
+						Effect.gen(function* () {
+							const ingestion = yield* ProviderRuntimeIngestionTag;
+							const count = yield* ingestion.ingest(event, onPrompt);
+							yield* ingestion.drain();
+							return count;
+						}),
+					);
+				}),
+		},
 		query: <T extends object>(
 			statement: string,
 			params: readonly (string | number | null)[] = [],

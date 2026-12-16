@@ -125,6 +125,7 @@ describe("runner output memory authorization", () => {
 				const changes: string[] = [];
 				const sink = createProjectEventSink({
 					sessionId: "s",
+					ingestion: { ingest: () => Effect.succeed(0) },
 					applyReportedPermissionMode: () =>
 						Effect.sync(() => {
 							changes.push("mode");
@@ -166,7 +167,7 @@ describe("runner output memory authorization", () => {
 			}),
 	);
 	it.effect(
-		"does not register a permission waiter after its persistence resumes stale",
+		"does not register a permission waiter after its ingestion resumes stale",
 		() =>
 			Effect.gen(function* () {
 				let registered = 0;
@@ -174,10 +175,13 @@ describe("runner output memory authorization", () => {
 				const resume = yield* Deferred.make<void>();
 				const sink = createProjectEventSink({
 					sessionId: "s",
-					persist: {
-						persistEvent: () =>
+					// Ingestion registers the waiter once the ask is stored.
+					ingestion: {
+						ingest: (_event, onPrompt) =>
 							Deferred.succeed(entered, undefined).pipe(
 								Effect.andThen(Deferred.await(resume)),
+								Effect.andThen(onPrompt?.("conduit-permission") ?? Effect.void),
+								Effect.as(1),
 							),
 					},
 					pendingInteractions: {
@@ -243,7 +247,10 @@ describe("runner output memory authorization", () => {
 				providerState: {},
 				workspaceRoot: "/tmp",
 				extraFolders: [],
-				eventSink: createProjectEventSink({ sessionId: "s" }),
+				eventSink: createProjectEventSink({
+					sessionId: "s",
+					ingestion: { ingest: () => Effect.succeed(0) },
+				}),
 				abortSignal: new AbortController().signal,
 			});
 			const authority = yield* makeRunnerAuthority();

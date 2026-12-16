@@ -1,10 +1,7 @@
-// Translates provider-emitted ProviderRuntimeEvents into Conduit domain events,
-// and persists them when configured.
+// Hands provider-emitted ProviderRuntimeEvents to ProviderRuntimeIngestion,
+// which owns their translation and persistence.
 // Used for the in-process Claude SDK path where there is no SSE stream to
 // piggy-back on. Permissions and questions persist through the same path.
-// Production ProviderTurnService fail-closes Claude output unless
-// ProviderRuntimeIngestion is present; the local translation branch here remains
-// for focused translator and compatibility tests.
 
 import { randomUUID } from "node:crypto";
 import { Effect, Exit, Option, Schema } from "effect";
@@ -24,7 +21,7 @@ import { guardCurrentWrite } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreError } from "../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerError } from "../persistence/effect/projection-runner-effect.js";
 import { PersistenceError } from "../persistence/errors.js";
-import { type CanonicalEvent, createEventId } from "../persistence/events.js";
+import { createEventId } from "../persistence/events.js";
 import {
 	type PermissionId,
 	type SessionPermissionMode,
@@ -35,12 +32,7 @@ import { MissingPendingInteractions } from "./errors.js";
 import {
 	type EventSinkError,
 	EventSinkIngestionError,
-	type EventSinkPersistenceError,
 } from "./event-sink-errors.js";
-import {
-	emptyProviderRuntimeDomainMapperState,
-	translateProviderRuntimeEventToDomain,
-} from "./provider-runtime-event-to-domain.js";
 import { providerRefsFromRuntimeData } from "./provider-runtime-refs.js";
 import {
 	currentRunnerOutput,
@@ -56,15 +48,6 @@ import type {
 
 const log = createLogger("project-event-sink");
 
-export interface ProjectEventSinkPersist {
-	readonly persistEvent: (
-		event: CanonicalEvent,
-	) => Effect.Effect<void, EventSinkPersistenceError>;
-	readonly persistEvents?: (
-		events: readonly CanonicalEvent[],
-	) => Effect.Effect<void, EventSinkPersistenceError>;
-}
-
 export interface ProjectEventSinkDeps {
 	readonly sessionId: string;
 	readonly providerId?: string;
@@ -77,10 +60,8 @@ export interface ProjectEventSinkDeps {
 	readonly applyReportedPermissionMode?: (
 		mode: SessionPermissionMode,
 	) => Effect.Effect<void, Error>;
-	/** Optional: persist events to SQLite for session history survival. */
-	readonly persist?: ProjectEventSinkPersist;
-	/** Optional durable runtime ingestion owner. When present, push() delegates provider output to this path. */
-	readonly ingestion?: Pick<ProviderRuntimeIngestion, "ingest">;
+	/** Durable runtime ingestion owner: translates and persists provider output. */
+	readonly ingestion: Pick<ProviderRuntimeIngestion, "ingest">;
 	/** Effect-owned pending interaction state. Required when permission/question methods are used. */
 	readonly pendingInteractions?: {
 		beginPermissionRequest(
@@ -124,8 +105,7 @@ export interface ProjectEventSinkDeps {
 }
 
 export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
-	const { sessionId, persist } = deps;
-	let mapperState = emptyProviderRuntimeDomainMapperState;
+	const { sessionId } = deps;
 	let detachingInteractions = false;
 	const localProcessId = randomUUID();
 	const promptIds = new Map<string, string>();
@@ -157,56 +137,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			}
 		});
 
-	// Persist a runtime event: asks and their answers go through here.
-	const deliver = (
-		event: ProviderRuntimeEvent,
-		onPrompt?: (id: string) => Effect.Effect<void>,
-	): Effect.Effect<void, unknown> =>
-		Effect.gen(function* () {
-			if (deps.ingestion) {
-				yield* guardCurrentWrite(deps.ingestion.ingest(event, onPrompt));
-				return;
-			}
-			const result = translateProviderRuntimeEventToDomain(event, mapperState);
-
-			// Register a waiter only after its ask has been persisted.
-			// Real persistence implements persistEvents for atomic multi-event mappings;
-			// older tests and adapters can still provide persistEvent.
-			// A compaction's "started" notice and a retry are transient status (C1) on the
-			// shell row. A compaction's outcome, completed or failed, persists so the divider or
-			// the failure notice survives a reload.
-			const persistentEvents = result.events.filter(
-				(domainEvent) =>
-					!(
-						domainEvent.type === "session.compaction" &&
-						domainEvent.data.state === "started"
-					) &&
-					!(
-						domainEvent.type === "session.status" &&
-						domainEvent.data.status === "retry"
-					),
-			);
-			if (persist && persistentEvents.length > 0) {
-				if (persist.persistEvents) {
-					yield* guardCurrentWrite(persist.persistEvents(persistentEvents));
-				} else {
-					for (const domainEvent of persistentEvents) {
-						yield* guardCurrentWrite(persist.persistEvent(domainEvent));
-					}
-				}
-			}
-			yield* guardCurrentWrite(() => {
-				mapperState = result.state;
-			});
-			for (const domain of result.events) {
-				if (
-					domain.type === "permission.asked" ||
-					domain.type === "question.asked"
-				)
-					yield* guardCurrentWrite(onPrompt?.(domain.data.id) ?? Effect.void);
-			}
-		});
-
 	// Asks and their resolutions are canonical events, as they are for
 	// OpenCode: the store is what wakes a snoozed session and what the snooze
 	// guard reads. A failed ask is logged and leaves no waiter registered.
@@ -223,24 +153,22 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 		Effect.gen(function* () {
 			const receipt = yield* currentRunnerOutput;
 			const processId = yield* currentRunnerProcessId;
-			yield* deliver(
-				{
-					eventId: createEventId(),
-					type,
-					providerId: deps.providerId ?? "claude",
-					sessionId,
-					providerRefs: {
-						...providerRefsFromRuntimeData(type, data),
-						providerProcessId: receipt?.runnerId ?? processId ?? localProcessId,
-					},
-					rawSource: { kind: "conduit.event-sink" },
-					...(receipt ? { [RunnerWriteOrigin]: receipt.runnerId } : {}),
-					createdAt: Date.now(),
-					data,
-					...(runId ? { runId } : {}),
+			const event: ProviderRuntimeEvent = {
+				eventId: createEventId(),
+				type,
+				providerId: deps.providerId ?? "claude",
+				sessionId,
+				providerRefs: {
+					...providerRefsFromRuntimeData(type, data),
+					providerProcessId: receipt?.runnerId ?? processId ?? localProcessId,
 				},
-				onPrompt,
-			);
+				rawSource: { kind: "conduit.event-sink" },
+				...(receipt ? { [RunnerWriteOrigin]: receipt.runnerId } : {}),
+				createdAt: Date.now(),
+				data,
+				...(runId ? { runId } : {}),
+			};
+			yield* guardCurrentWrite(deps.ingestion.ingest(event, onPrompt));
 		}).pipe(
 			Effect.catch((cause) =>
 				Effect.sync(() => {
@@ -260,74 +188,14 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			return Effect.gen(function* () {
 				// A write that lost its authority drops the whole event.
 				if (Option.isNone(yield* guardCurrentWrite(Effect.void))) return;
-				// Ahead of the ingestion short-circuit: the live override has to
-				// track the SDK on the durable path too, and it is project state
-				// rather than an event, so ingestion never sees it.
+				// The live override has to track the SDK too, and it is project
+				// state rather than an event, so ingestion never sees it.
 				if (event.type === "session.permission_mode_changed") {
 					yield* applyReportedPermissionMode(event);
 				}
-				if (deps.ingestion) {
-					yield* guardCurrentWrite(
-						deps.ingestion
-							.ingest(event)
-							.pipe(Effect.mapError(toEventSinkError)),
-					);
-					return;
-				}
-				const result = translateProviderRuntimeEventToDomain(
-					event,
-					mapperState,
+				yield* guardCurrentWrite(
+					deps.ingestion.ingest(event).pipe(Effect.mapError(toEventSinkError)),
 				);
-				yield* guardCurrentWrite(() => {
-					mapperState = result.state;
-				});
-
-				// Attempt persistence; failures are logged.
-				// Real persistence implements persistEvents for atomic multi-event mappings;
-				// older tests and adapters can still provide persistEvent.
-				// A compaction's "started" notice and a retry are transient status (C1) on the
-				// shell row. A compaction's outcome, completed or failed, persists so the divider or
-				// the failure notice survives a reload.
-				const persistentEvents = result.events.filter(
-					(domainEvent) =>
-						!(
-							domainEvent.type === "session.compaction" &&
-							domainEvent.data.state === "started"
-						) &&
-						!(
-							domainEvent.type === "session.status" &&
-							domainEvent.data.status === "retry"
-						),
-				);
-				if (persist && persistentEvents.length > 0) {
-					if (persist.persistEvents) {
-						const persistResult = yield* Effect.result(
-							guardCurrentWrite(persist.persistEvents(persistentEvents)),
-						);
-						if (persistResult._tag === "Failure") {
-							yield* Effect.sync(() => {
-								const err = persistResult.failure;
-								log.error(
-									`Persist failed for runtime event ${event.type} (session=${sessionId}): ${err instanceof Error ? err.message : err}`,
-								);
-							});
-						}
-					} else {
-						for (const domainEvent of persistentEvents) {
-							const persistResult = yield* Effect.result(
-								guardCurrentWrite(persist.persistEvent(domainEvent)),
-							);
-							if (persistResult._tag === "Failure") {
-								yield* Effect.sync(() => {
-									const err = persistResult.failure;
-									log.error(
-										`Persist failed for ${domainEvent.type} (session=${sessionId}): ${err instanceof Error ? err.message : err}`,
-									);
-								});
-							}
-						}
-					}
-				}
 			});
 		},
 

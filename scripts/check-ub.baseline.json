@@ -1640,7 +1640,7 @@
 			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51
 		},
 		"src/lib/provider/project-event-sink.ts": {
-			"lib.provider.project-event-sink.createProjectEventSink": 91,
+			"lib.provider.project-event-sink.createProjectEventSink": 66,
 			"lib.provider.project-event-sink.toEventSinkError": 9
 		},
 		"src/lib/provider/project-shell-env.ts": {

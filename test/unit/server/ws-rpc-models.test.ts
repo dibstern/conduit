@@ -12,11 +12,11 @@ import {
 	WsRpcGroup,
 } from "../../../src/lib/contracts/ws-rpc.js";
 import { saveDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import {
 	setDefaultContextWindow,
 	setDefaultVariant,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
-import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -32,6 +32,7 @@ import type { SDKMessage } from "../../../src/lib/provider/claude/types.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeTestClaudeProviderInstance } from "../../helpers/claude-provider-instance.js";
+import { makeTestProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
@@ -306,9 +307,10 @@ describe("WsRpcServerLayer GetModels", () => {
 				folder: configuredClaudeConfigDir(join(dir, "claude-login")),
 				usageEligible: true,
 			};
-			const persistenceLayer = makePersistenceEffectLayer(
-				join(dir, "events.db"),
-				"test-project",
+			const persistenceLayer = makeTestProviderRuntimeIngestionLive().pipe(
+				Layer.provideMerge(
+					makePersistenceEffectLayer(join(dir, "events.db"), "test-project"),
+				),
 			);
 			const orchestrationEngine = withDispatchEffect({
 				dispatch: vi.fn(async () => ({
@@ -329,7 +331,7 @@ describe("WsRpcServerLayer GetModels", () => {
 			});
 
 			return Effect.gen(function* () {
-				const persist = yield* ClaudeEventPersistEffectTag;
+				const ingestion = yield* ProviderRuntimeIngestionTag;
 				const eventStore = yield* EventStoreEffectTag;
 				const projectionRunner = yield* ProjectionRunnerEffectTag;
 				yield* projectionRunner.recover();
@@ -350,11 +352,11 @@ describe("WsRpcServerLayer GetModels", () => {
 				}
 				const matchSink = createProjectEventSink({
 					sessionId: "match-session",
-					persist,
+					ingestion,
 				});
 				const driftSink = createProjectEventSink({
 					sessionId: "drift-session",
-					persist,
+					ingestion,
 				});
 				for (const [sessionId, sink, actualModel] of [
 					["match-session", matchSink, "claude-sonnet-5[1m]"] as const,

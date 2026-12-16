@@ -16,7 +16,6 @@ const allowed = {
 	"src/lib/persistence/effect/projectors-effect.ts": "projector",
 	// Provider-event readers: the status a provider reported, before any row exists.
 	"src/lib/provider/opencode/opencode-runtime-event-translator.ts": "event",
-	"src/lib/provider/project-event-sink.ts": "event",
 	"src/lib/provider/provider-runtime-event-to-domain.ts": "event",
 	"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts":
 		"event",

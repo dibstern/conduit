@@ -399,7 +399,6 @@ export const makeEventSinkFactory = Effect.gen(function* () {
 	const pendingInteractionService = yield* PendingInteractionServiceTag;
 	const runtime = yield* Effect.context<OverridesStateTag>();
 	const overridesRef = yield* OverridesStateTag;
-	const persist = yield* ClaudeEventPersistEffectTag;
 	const ingestion = yield* ProviderRuntimeIngestionTag;
 	return (sessionId: string, driver: string) =>
 		createProjectEventSink({
@@ -409,7 +408,6 @@ export const makeEventSinkFactory = Effect.gen(function* () {
 				setPermissionMode(sessionId, mode).pipe(
 					Effect.provideService(OverridesStateTag, overridesRef),
 				),
-			persist,
 			ingestion: {
 				ingest: (event, onPrompt) =>
 					Effect.contextWith((caller: Context.Context<never>) =>

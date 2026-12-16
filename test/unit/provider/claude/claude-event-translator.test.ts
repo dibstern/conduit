@@ -36,7 +36,6 @@ import {
 	makeSuccessResult,
 } from "../../../helpers/mock-sdk.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
-import { providerRuntimeEventFromCanonical } from "../../../helpers/provider-runtime-event.js";
 import { assertProviderRuntimeStreamInvariants } from "../../../helpers/provider-runtime-stream-invariants.js";
 
 /** Extract event data as a plain object for assertion access. */
@@ -673,14 +672,7 @@ describe("ClaudeEventTranslator", () => {
 			);
 			const projectSink = createProjectEventSink({
 				sessionId: "sess-thinking-snapshot",
-				persist: {
-					persistEvent: (event) =>
-						Effect.promise(() =>
-							harness
-								.ingest(providerRuntimeEventFromCanonical(event))
-								.then(() => undefined),
-						),
-				},
+				ingestion: harness.ingestion,
 			});
 			const projectTranslator = new ClaudeEventTranslator({
 				getSink: () => projectSink,
@@ -753,14 +745,7 @@ describe("ClaudeEventTranslator", () => {
 			);
 			const projectSink = createProjectEventSink({
 				sessionId: "sess-context-window",
-				persist: {
-					persistEvent: (event) =>
-						Effect.promise(() =>
-							harness
-								.ingest(providerRuntimeEventFromCanonical(event))
-								.then(() => undefined),
-						),
-				},
+				ingestion: harness.ingestion,
 			});
 			const projectTranslator = new ClaudeEventTranslator({
 				getSink: () => projectSink,

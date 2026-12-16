@@ -12,8 +12,13 @@ describe("EventSink lifecycle", () => {
 			| ((response: { decision: "once" | "always" | "reject" }) => void)
 			| undefined;
 
+		// Ingestion registers the waiter under the id it stored the ask with.
 		const sink = createProjectEventSink({
 			sessionId: SESSION_ID,
+			ingestion: {
+				ingest: (_event, onPrompt) =>
+					(onPrompt?.("conduit-perm-1") ?? Effect.void).pipe(Effect.as(1)),
+			},
 			pendingInteractions: {
 				beginPermissionRequest(entry) {
 					trackedId = entry.requestId;
@@ -54,8 +59,7 @@ describe("EventSink lifecycle", () => {
 			}),
 		);
 
-		expect(trackedId).toEqual(expect.any(String));
-		expect(trackedId).not.toBe("perm-1");
+		expect(trackedId).toBe("conduit-perm-1");
 
 		await Effect.runPromise(
 			sink.resolvePermission("perm-1", { decision: "reject" }),
@@ -70,6 +74,7 @@ describe("EventSink lifecycle", () => {
 		const cancelSessionInteractions = vi.fn(() => Effect.void);
 		const sink = createProjectEventSink({
 			sessionId: SESSION_ID,
+			ingestion: { ingest: () => Effect.succeed(0) },
 			pendingInteractions: {
 				beginPermissionRequest: () =>
 					Effect.succeed({

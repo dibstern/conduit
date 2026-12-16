@@ -6,9 +6,8 @@
 // turn reads), and the connected clients' picker.
 
 import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ProviderRuntimeEvent } from "../../../src/lib/contracts/providers/provider-runtime-event.js";
-import type { CanonicalEvent } from "../../../src/lib/persistence/events.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
 import type { SessionPermissionMode } from "../../../src/lib/shared-types.js";
 
@@ -25,47 +24,39 @@ const modeChanged = (mode: SessionPermissionMode): ProviderRuntimeEvent => ({
 });
 
 describe("createProjectEventSink — SDK-reported permission mode", () => {
-	it("persists the change and updates the live override", async () => {
-		const persisted: CanonicalEvent[] = [];
+	it("hands the change to ingestion and updates the live override", async () => {
+		const ingest = vi.fn(() => Effect.succeed(1));
 		const applied: SessionPermissionMode[] = [];
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
-			persist: {
-				persistEvent: (event) =>
-					Effect.sync(() => {
-						persisted.push(event);
-					}),
-			},
+			ingestion: { ingest },
 			applyReportedPermissionMode: (mode) =>
 				Effect.sync(() => {
 					applied.push(mode);
 				}),
 		});
+		const event = modeChanged("acceptEdits");
 
-		await Effect.runPromise(sink.push(modeChanged("acceptEdits")));
+		await Effect.runPromise(sink.push(event));
 
-		expect(persisted.map((e) => [e.type, e.data])).toEqual([
-			[
-				"session.permission_mode_changed",
-				{ sessionId: "ses-1", mode: "acceptEdits" },
-			],
-		]);
+		expect(ingest).toHaveBeenCalledWith(event);
 		expect(applied).toEqual(["acceptEdits"]);
 	});
 
-	// The override drives the next turn's query options; a persist failure that
-	// swallowed it would leave the SDK and conduit disagreeing again.
-	it("still updates the live override when the sink has no persistence", async () => {
+	// The override drives the next turn's query options; an ingestion failure
+	// that swallowed it would leave the SDK and conduit disagreeing again.
+	it("still updates the live override when ingestion fails", async () => {
 		const applied: SessionPermissionMode[] = [];
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
+			ingestion: { ingest: () => Effect.die(new Error("ingestion down")) },
 			applyReportedPermissionMode: (mode) =>
 				Effect.sync(() => {
 					applied.push(mode);
 				}),
 		});
 
-		await Effect.runPromise(sink.push(modeChanged("plan")));
+		await Effect.runPromise(Effect.exit(sink.push(modeChanged("plan"))));
 
 		expect(applied).toEqual(["plan"]);
 	});

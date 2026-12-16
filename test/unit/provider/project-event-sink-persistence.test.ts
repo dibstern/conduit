@@ -1,10 +1,11 @@
-// Integration test: EventSink -> Effect persistence -> SQLite read query
+// Integration test: EventSink -> ProviderRuntimeIngestion -> SQLite read query
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { expect } from "vitest";
+import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
@@ -12,6 +13,7 @@ import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/p
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
+import { makeTestProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import {
 	makeMessageCreatedEvent,
 	makeTextDelta,
@@ -23,9 +25,10 @@ describe("EventSink Effect persistence integration", () => {
 		"persisted Claude events are readable through ReadQueryEffect",
 		() => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-project-sink-effect-"));
-			const layer = makePersistenceEffectLayer(
-				join(dir, "events.db"),
-				"test-project",
+			const layer = makeTestProviderRuntimeIngestionLive().pipe(
+				Layer.provideMerge(
+					makePersistenceEffectLayer(join(dir, "events.db"), "test-project"),
+				),
 			);
 
 			return Effect.gen(function* () {
@@ -41,11 +44,11 @@ describe("EventSink Effect persistence integration", () => {
 					),
 				);
 				yield* runner.projectEvent(creation);
-				const persist = yield* ClaudeEventPersistEffectTag;
+				const ingestion = yield* ProviderRuntimeIngestionTag;
 				const readQuery = yield* ReadQueryEffectTag;
 				const sink = createProjectEventSink({
 					sessionId: "s1",
-					persist,
+					ingestion,
 				});
 
 				yield* sink.push(
@@ -73,8 +76,9 @@ describe("EventSink Effect persistence integration", () => {
 		},
 	);
 
+	// The sink no longer reaches ClaudeEventPersist, but its other writers still do.
 	it.effect(
-		"does not create a session row for a missing compatibility event",
+		"ClaudeEventPersist does not create a session row for a missing compatibility event",
 		() => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-project-sink-effect-"));
 			const layer = makePersistenceEffectLayer(
@@ -86,17 +90,20 @@ describe("EventSink Effect persistence integration", () => {
 				const persist = yield* ClaudeEventPersistEffectTag;
 				const readQuery = yield* ReadQueryEffectTag;
 				const eventStore = yield* EventStoreEffectTag;
-				const sink = createProjectEventSink({
-					sessionId: "s-claude",
-					persist,
-				});
 
-				yield* sink.push(
-					providerRuntimeEventFromCanonical(
+				const result = yield* Effect.result(
+					persist.persistEvent(
 						makeMessageCreatedEvent("s-claude", "m1", { role: "assistant" }),
 					),
 				);
 
+				expect(result).toMatchObject({
+					_tag: "Failure",
+					failure: {
+						_tag: "ClaudeSessionLifecycleError",
+						reason: "missing-session",
+					},
+				});
 				const sessions = yield* readQuery.listSessions({
 					projectIds: ["test-project"],
 				});

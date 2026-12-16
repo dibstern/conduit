@@ -1,14 +1,18 @@
 import { Deferred, Effect } from "effect";
 import { SqlError, UnknownError } from "effect/sql/SqlError";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	ProviderRuntimeEventPayloadMap,
 	ProviderRuntimeEventType,
 } from "../../../src/lib/contracts/providers/provider-runtime-event.js";
 import { PendingInteractionCancelled } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
-import type { CanonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { MissingPendingInteractions } from "../../../src/lib/provider/errors.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
+import {
+	type EffectProjectionHarness,
+	makeEffectProjectionHarness,
+} from "../../helpers/effect-projection-harness.js";
+import { providerRuntimeEvent } from "../../helpers/provider-runtime-event.js";
 
 function makeEvent<T extends ProviderRuntimeEventType>(
 	type: T,
@@ -28,9 +32,30 @@ function makeEvent<T extends ProviderRuntimeEventType>(
 	};
 }
 
+const harnesses: EffectProjectionHarness[] = [];
+afterEach(async () => {
+	for (const harness of harnesses.splice(0)) await harness.dispose();
+});
+
+/** A store holding session ses-1, written through the real ProviderRuntimeIngestion. */
+async function sessionStore() {
+	const harness = makeEffectProjectionHarness();
+	harnesses.push(harness);
+	await harness.ingest(
+		providerRuntimeEvent("session.created", "ses-1", {
+			sessionId: "ses-1",
+			title: "Sink",
+			provider: "claude",
+		}),
+	);
+	return harness;
+}
+
+const storedTypes = async (harness: EffectProjectionHarness) =>
+	(await harness.storedEvents("ses-1")).map((event) => event.type);
+
 describe("createProjectEventSink — persistence", () => {
-	it("delegates provider output to ProviderRuntimeIngestion when provided", async () => {
-		const persistEvent = vi.fn(() => Effect.void);
+	it("delegates provider output to ProviderRuntimeIngestion", async () => {
 		const event = makeEvent("text.delta", {
 			messageId: "msg_1",
 			partId: "part_1",
@@ -39,15 +64,10 @@ describe("createProjectEventSink — persistence", () => {
 		const ingestion = {
 			ingest: vi.fn(() => Effect.succeed(1)),
 		};
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			persist: { persistEvent },
-			ingestion,
-		});
+		const sink = createProjectEventSink({ sessionId: "ses-1", ingestion });
 
 		await Effect.runPromise(sink.push(event));
 		expect(ingestion.ingest).toHaveBeenCalledWith(event);
-		expect(persistEvent).not.toHaveBeenCalled();
 	});
 
 	it("returns ProviderRuntimeIngestion failures in the Effect error channel", async () => {
@@ -77,66 +97,22 @@ describe("createProjectEventSink — persistence", () => {
 		}
 	});
 
-	it("runs Effect persistence when persist deps are provided", async () => {
-		const persistEvent = vi.fn(() => Effect.void);
-
+	it("persists the translated provider output", async () => {
+		const harness = await sessionStore();
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
-			persist: { persistEvent },
-		});
-
-		const event = makeEvent("text.delta", {
-			messageId: "msg_1",
-			partId: "part_1",
-			text: "Hello",
-		});
-		await Effect.runPromise(sink.push(event));
-
-		expect(persistEvent).toHaveBeenCalledWith(
-			expect.objectContaining({
-				eventId: event.eventId,
-				type: event.type,
-				sessionId: event.sessionId,
-				provider: event.providerId,
-				data: event.data,
-				metadata: {},
-			}),
-		);
-	});
-
-	it("runs Effect-native persistence programs", async () => {
-		const persisted: string[] = [];
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			persist: {
-				persistEvent: (event) =>
-					Effect.sync(() => {
-						persisted.push(event.type);
-					}),
-			},
+			ingestion: harness.ingestion,
 		});
 
 		await Effect.runPromise(
 			sink.push(
-				makeEvent("text.delta", {
+				makeEvent("message.created", {
 					messageId: "msg_1",
-					partId: "part_1",
-					text: "Hello",
+					role: "assistant",
+					sessionId: "ses-1",
 				}),
 			),
 		);
-
-		expect(persisted).toEqual(["text.delta"]);
-	});
-
-	it("uses batch persistence for runtime events that map to multiple domain events", async () => {
-		const persistEvent = vi.fn(() => Effect.void);
-		const persistEvents = vi.fn(() => Effect.void);
-		const sink = createProjectEventSink({
-			sessionId: "ses-1",
-			persist: { persistEvent, persistEvents },
-		});
-
 		await Effect.runPromise(
 			sink.push(
 				makeEvent("tool.completed", {
@@ -148,17 +124,21 @@ describe("createProjectEventSink — persistence", () => {
 			),
 		);
 
-		expect(persistEvent).not.toHaveBeenCalled();
-		expect(persistEvents).toHaveBeenCalledWith([
-			expect.objectContaining({ type: "tool.started" }),
-			expect.objectContaining({ type: "tool.completed" }),
+		expect(await storedTypes(harness)).toEqual([
+			"session.created",
+			"message.created",
+			"tool.started",
+			"tool.completed",
 		]);
 	});
 });
 
 describe("createProjectEventSink — permission/question", () => {
 	it("rejects permission and question requests with a typed error when the pending interaction port is missing", async () => {
-		const sink = createProjectEventSink({ sessionId: "ses-1" });
+		const sink = createProjectEventSink({
+			sessionId: "ses-1",
+			ingestion: { ingest: () => Effect.succeed(0) },
+		});
 
 		const permissionResult = await Effect.runPromise(
 			Effect.result(
@@ -215,6 +195,9 @@ describe("createProjectEventSink — permission/question", () => {
 		let resolveQuestion:
 			| ((answers: Record<string, unknown>) => void)
 			| undefined;
+		// Ingestion registers each waiter after its ask is stored.
+		const permissionBegun = Deferred.makeUnsafe<void>();
+		const questionBegun = Deferred.makeUnsafe<void>();
 		const pendingInteractions = {
 			beginPermissionRequest: vi.fn((_entry: { requestId: string }) =>
 				Effect.sync(() => {
@@ -226,7 +209,7 @@ describe("createProjectEventSink — permission/question", () => {
 					return {
 						awaitResponse: Effect.promise(() => promise),
 					};
-				}),
+				}).pipe(Effect.tap(() => Deferred.succeed(permissionBegun, undefined))),
 			),
 			resolvePermissionRequest: vi.fn((_requestId, response) =>
 				Effect.sync(() => {
@@ -242,7 +225,7 @@ describe("createProjectEventSink — permission/question", () => {
 					return {
 						awaitAnswers: Effect.promise(() => promise),
 					};
-				}),
+				}).pipe(Effect.tap(() => Deferred.succeed(questionBegun, undefined))),
 			),
 			resolveQuestionRequest: vi.fn((_requestId, answers) =>
 				Effect.sync(() => {
@@ -251,8 +234,10 @@ describe("createProjectEventSink — permission/question", () => {
 				}),
 			),
 		};
+		const harness = await sessionStore();
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
+			ingestion: harness.ingestion,
 			pendingInteractions,
 		});
 
@@ -267,6 +252,7 @@ describe("createProjectEventSink — permission/question", () => {
 				always: ["Bash"],
 			}),
 		);
+		await Effect.runPromise(Deferred.await(permissionBegun));
 		const permissionId =
 			pendingInteractions.beginPermissionRequest.mock.calls[0]?.[0].requestId;
 		expect(permissionId).toBeTypeOf("string");
@@ -301,6 +287,7 @@ describe("createProjectEventSink — permission/question", () => {
 				],
 			}),
 		);
+		await Effect.runPromise(Deferred.await(questionBegun));
 		const questionId =
 			pendingInteractions.beginQuestionRequest.mock.calls[0]?.[0].requestId;
 		expect(questionId).toBeTypeOf("string");
@@ -337,7 +324,7 @@ describe("createProjectEventSink — permission/question", () => {
 		answers,
 		stored,
 	}) => {
-		const events: CanonicalEvent[] = [];
+		const harness = await sessionStore();
 		const deferred = Deferred.makeUnsafe<Record<string, unknown>>();
 		const pendingInteractions = {
 			beginPermissionRequest: () =>
@@ -354,13 +341,8 @@ describe("createProjectEventSink — permission/question", () => {
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
 			providerId: "codex",
+			ingestion: harness.ingestion,
 			pendingInteractions,
-			persist: {
-				persistEvent: (event) =>
-					Effect.sync(() => {
-						events.push(event);
-					}),
-			},
 		});
 		const original = Object.freeze(answers);
 		const reply = Effect.runPromise(
@@ -380,6 +362,7 @@ describe("createProjectEventSink — permission/question", () => {
 			pendingInteractions.beginQuestionRequest.mock.calls[0]?.[0].requestId;
 		await Effect.runPromise(sink.resolveQuestion(id ?? "", original));
 		await expect(reply).resolves.toBe(original);
+		const events = await harness.storedEvents("ses-1");
 		expect(
 			events.find((event) => event.type === "question.resolved")?.data,
 		).toMatchObject({ answers: stored });
@@ -436,8 +419,10 @@ describe("createProjectEventSink — permission delegation", () => {
 		{ toolName: "mcp__foo__bar" },
 	])("surfaces the ask for tool=$toolName", async ({ toolName }) => {
 		const { beginPermissionRequest, port } = makePendingInteractions();
+		const harness = await sessionStore();
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
+			ingestion: harness.ingestion,
 			pendingInteractions: port,
 		});
 
@@ -457,18 +442,16 @@ describe("createProjectEventSink — permission delegation", () => {
 		) => Effect.Effect<unknown, unknown>,
 		port: Parameters<typeof createProjectEventSink>[0]["pendingInteractions"],
 	) => {
-		const persistEvents = vi.fn(
-			(_events: readonly CanonicalEvent[]) => Effect.void,
-		);
+		const harness = await sessionStore();
 		const sink = createProjectEventSink({
 			sessionId: "ses-1",
 			providerId: "claude",
-			persist: { persistEvent: () => Effect.void, persistEvents },
+			ingestion: harness.ingestion,
 			...(port ? { pendingInteractions: port } : {}),
 		});
 		await Effect.runPromise(Effect.exit(ask(sink)));
-		return persistEvents.mock.calls
-			.flatMap(([events]) => events)
+		return (await harness.storedEvents("ses-1"))
+			.filter((event) => event.type !== "session.created")
 			.map((event) => ({
 				type: event.type,
 				data: event.data as Record<string, unknown>,

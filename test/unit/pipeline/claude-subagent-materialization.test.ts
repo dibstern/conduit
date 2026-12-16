@@ -8,6 +8,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { describe, expect, it, vi } from "vitest";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
+import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import type { ChatMessage } from "../../../src/lib/frontend/types.js";
 import { historyToChatMessages } from "../../../src/lib/frontend/utils/history-logic.js";
@@ -53,6 +54,7 @@ import type {
 } from "../../../src/lib/provider/claude/types.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
 import { makeTestClaudeProviderInstance } from "../../helpers/claude-provider-instance.js";
+import { makeTestProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import {
 	createMockQuery,
 	makeBaseSendTurnInput,
@@ -95,12 +97,16 @@ function makePersistenceLayer(filename: string) {
 			Layer.mergeAll(baseLayer, eventStoreLayer, projectionRunnerLayer),
 		),
 	);
-	return Layer.mergeAll(
-		baseLayer,
-		eventStoreLayer,
-		cursorLayer,
-		projectionRunnerLayer,
-		persistLayer,
+	return makeTestProviderRuntimeIngestionLive().pipe(
+		Layer.provideMerge(
+			Layer.mergeAll(
+				baseLayer,
+				eventStoreLayer,
+				cursorLayer,
+				projectionRunnerLayer,
+				persistLayer,
+			),
+		),
 	);
 }
 
@@ -164,6 +170,7 @@ describe("Claude subagent materialization pipeline", () => {
 					const eventStore = yield* EventStoreEffectTag;
 					const projectionRunner = yield* ProjectionRunnerEffectTag;
 					const persist = yield* ClaudeEventPersistEffectTag;
+					const ingestion = yield* ProviderRuntimeIngestionTag;
 					const sql = yield* SqlClient.SqlClient;
 
 					const appendProject = (event: CanonicalEvent) =>
@@ -223,7 +230,7 @@ describe("Claude subagent materialization pipeline", () => {
 					};
 					const projectSink = createProjectEventSink({
 						sessionId: parentSessionId,
-						persist: { persistEvent: appendProject },
+						ingestion,
 					});
 
 					const messageStart: SDKPartialAssistantMessage = {
@@ -447,6 +454,7 @@ describe("Claude subagent materialization pipeline", () => {
 					const eventStore = yield* EventStoreEffectTag;
 					const projectionRunner = yield* ProjectionRunnerEffectTag;
 					const persist = yield* ClaudeEventPersistEffectTag;
+					const ingestion = yield* ProviderRuntimeIngestionTag;
 					const sql = yield* SqlClient.SqlClient;
 
 					const appendProject = (event: CanonicalEvent) =>
@@ -580,7 +588,7 @@ describe("Claude subagent materialization pipeline", () => {
 					};
 					const projectSink = createProjectEventSink({
 						sessionId: parentSessionId,
-						persist: { persistEvent: appendProject },
+						ingestion,
 					});
 
 					const messageStart: SDKPartialAssistantMessage = {
