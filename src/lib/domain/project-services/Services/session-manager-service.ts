@@ -46,15 +46,12 @@ import {
 	publishSessionCreated,
 	publishSessionDeleted,
 } from "../../daemon/Services/daemon-pubsub.js";
-import {
-	type OpenCodeInstances,
-	OpenCodeInstancesTag,
-} from "../../daemon/Services/opencode-instances-service.js";
+import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
+import { LAUNCHED_SOURCE } from "../../daemon/Services/opencode-session-ids.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
 import { PersistenceProjectTag } from "../../persistence/Services/persistence-service.js";
-import { OpenCodeAPITag } from "../../provider/Services/opencode-api-service.js";
 import { InputDraftsTag } from "./input-drafts.js";
 import {
 	ConfigTag,
@@ -64,7 +61,6 @@ import {
 } from "./services.js";
 import {
 	applySessionCommand,
-	createOpenCodeSession,
 	normalizeSessionTitle,
 	type SessionCommand,
 	type SessionUpstreamAdapter,
@@ -183,6 +179,8 @@ const createLocalSession = (
 	pick: TurnSettings,
 	permissionMode: SessionPermissionMode,
 	alongside?: CreateSessionOptions["alongside"],
+	/** An OpenCode session's folder: its first turn creates the native session there. */
+	nativeDirectory?: string,
 ) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
@@ -198,10 +196,18 @@ const createLocalSession = (
 		yield* applySessionCommand(
 			{
 				type: "session.created",
-				data: { sessionId, title: sessionTitle, provider, permissionMode },
+				data: {
+					sessionId,
+					title: sessionTitle,
+					provider,
+					permissionMode,
+					...(nativeDirectory !== undefined && { driver: account.driver }),
+				},
 			},
 			{
 				pick,
+				source: LAUNCHED_SOURCE,
+				...(nativeDirectory !== undefined && { nativeDirectory }),
 				upstreamAdapter: null,
 				...(alongside ? { alongside: alongside(sessionId) } : {}),
 			},
@@ -215,7 +221,7 @@ const createLocalSession = (
 		return {
 			id: sessionId,
 			projectID: "",
-			directory: config.projectDir,
+			directory: nativeDirectory ?? config.projectDir,
 			title: sessionTitle,
 			version: "",
 			time: { created: now, updated: now },
@@ -784,14 +790,12 @@ export class SessionManagerServiceTag extends Context.Service<
 
 const makeServiceCreateSession = ({
 	accounts,
-	instanceClients,
 	readQuery,
 	eventStore,
 	projectionRunner,
 	sql,
 }: {
 	accounts: Context.Service.Shape<typeof AccountDirectory>;
-	instanceClients: OpenCodeInstances;
 	readQuery: ReadQueryEffect;
 	eventStore: EventStoreEffect;
 	projectionRunner: ProjectionRunnerEffect;
@@ -828,23 +832,16 @@ const makeServiceCreateSession = ({
 							permissionMode,
 							options?.alongside,
 						);
-					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer) {
-						const config = yield* ConfigTag;
-						const directory = options?.directory ?? config.projectDir;
-						const instanceApi = yield* instanceClients.use(
-							instanceId,
-							directory,
-						);
-						return yield* createOpenCodeSession(
+					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer)
+						return yield* createLocalSession(
 							title,
-							instanceId,
-							pick,
+							account,
 							options?.sessionId,
+							pick,
 							permissionMode,
-							directory,
 							options?.alongside,
-						).pipe(Effect.provideService(OpenCodeAPITag, instanceApi));
-					}
+							options?.directory ?? (yield* ConfigTag).projectDir,
+						);
 					return yield* new SessionManagerError({
 						operation: "createSession",
 						cause: `Driver "${account.driver}" does not support session creation`,
@@ -936,7 +933,6 @@ const makeProjectSessionManager: Effect.Effect<
 		});
 	const serviceCreateSession = makeServiceCreateSession({
 		accounts,
-		instanceClients,
 		readQuery,
 		eventStore,
 		projectionRunner,

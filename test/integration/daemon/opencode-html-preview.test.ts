@@ -261,13 +261,9 @@ it("a real OpenCode agent's html_preview shows the model its screenshots, the ht
 			parts: inline("message_parts", "rest_payload"),
 		}).toEqual({ events: [], eventMetadata: [], messages: [], parts: [] });
 
-		// The wire, as OpenCode served it, for the replay.
-		const providerSessionId = db
-			.prepare<[string], { provider_sid: string }>(
-				"SELECT provider_sid FROM sessions WHERE id = ?",
-			)
-			.get(sessionId)?.provider_sid;
-		const session = (await tap.read(`/session/${providerSessionId}`)) as {
+		// The wire, as OpenCode served it, for the replay. OpenCode's session
+		// has Conduit's id.
+		const session = (await tap.read(`/session/${sessionId}`)) as {
 			id: string;
 		};
 		const messages = await tap.read(`/session/${session.id}/message`);

@@ -241,7 +241,7 @@ describe("Managed real OpenCode lifecycle", () => {
 		}
 	});
 
-	it("starts on the first session, shares one process and stream across projects, routes by directory, and stops when idle", async ({
+	it("starts on first use, shares one process and stream across projects, routes by directory, and stops when idle", async ({
 		skip,
 	}) => {
 		if ("skip" in binary) return skip(binary.skip);
@@ -277,8 +277,10 @@ describe("Managed real OpenCode lifecycle", () => {
 		expect(attached.processes).toEqual([]);
 		expect(fixture.opencodeRequests()).toEqual([]);
 
-		// 1. Lazy spawn: the first OpenCode session starts exactly one.
+		// 1. Lazy spawn: the first use starts exactly one. Creating a session is
+		// not a use (its first turn is), so start it as a turn would.
 		const sessionA = await a.createSession("Real A", instanceId, "opencode");
+		await a.startInstance(instanceId);
 		const first = await snapshot(fixture, "first-session");
 		expect(first.binaries).toHaveLength(1);
 		const port = Either.getOrThrowWith(

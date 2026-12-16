@@ -232,6 +232,14 @@ const server = createServer(async (request, response) => {
 		response.end("{}");
 		return;
 	}
+	if (path === "/test/fail-create" && request.method === "POST") {
+		const input = JSON.parse(body);
+		updateState((state) => {
+			state.failedCreates = [...(state.failedCreates ?? []), input.sessionID];
+		});
+		response.end("{}");
+		return;
+	}
 	if (path === "/test/fail-delete" && request.method === "POST") {
 		const input = JSON.parse(body);
 		updateState((state) => {
@@ -264,19 +272,38 @@ const server = createServer(async (request, response) => {
 	) {
 		if (request.method === "POST") {
 			const input = JSON.parse(body || "{}");
+			if ((readState().failedCreates ?? []).includes(input.id)) {
+				updateState((state) => {
+					state.failedCreates = state.failedCreates.filter(
+						(id) => id !== input.id,
+					);
+				});
+				response
+					.writeHead(500)
+					.end(JSON.stringify({ message: "Create failed" }));
+				return;
+			}
+			// v2 creates a reserved id once; a repeat answers the existing session.
+			const existing = sessions().find(({ id }) => id === input.id);
+			if (existing) {
+				response.end(JSON.stringify(existing));
+				return;
+			}
 			const session = {
 				id: input.id ?? `ses_${randomUUID()}`,
 				slug: "fake-session",
 				version: "1.18.34",
 				projectID: "global",
-				directory,
+				directory: input.location?.directory
+					? canonical(input.location.directory)
+					: directory,
 				title: input.title ?? "Fake session",
 				...(input.parentID ? { parentID: input.parentID } : {}),
 				time: { created: Date.now(), updated: Date.now() },
 			};
 			writeFileSync(sessionsFile, JSON.stringify([...sessions(), session]));
 			response.end(JSON.stringify(session));
-			emitTyped(directory, "session.created", { info: session });
+			emitTyped(session.directory, "session.created", { info: session });
 		} else {
 			response.end(
 				JSON.stringify(

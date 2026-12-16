@@ -77,6 +77,7 @@ import {
 	markProjectUnavailable,
 } from "../Services/daemon-store-availability.js";
 import { OpenCodeInstancesTag } from "../Services/opencode-instances-service.js";
+import { OpenCodeSessionIds } from "../Services/opencode-session-ids.js";
 import { PageTool } from "../Services/page-tool.js";
 import { ProjectRegistryTag } from "../Services/project-registry-service.js";
 import {
@@ -631,6 +632,10 @@ export const makeProviderAdaptersLive = (
 						pageTools,
 						...browserTools,
 						approvals,
+					}),
+					...Option.match(yield* Effect.serviceOption(OpenCodeSessionIds), {
+						onNone: () => ({}),
+						onSome: (nativeSessions) => ({ nativeSessions }),
 					}),
 				}),
 			);

@@ -341,6 +341,8 @@ describe("Managed real OpenCode launch workspace execution", () => {
 					providerId: "opencode",
 					model: { providerId: "workspace-test", modelId: "cwd" },
 				});
+				// The first turn creates the native session the move names.
+				await browser.send(local.sessionId, "Cross-repository probe", 120_000);
 				// Browser instance responses redact credentials; native probes use config.
 				const instance = Either.getOrThrowWith(
 					loadDaemonConfigResult(fixture.configDir),

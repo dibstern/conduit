@@ -198,8 +198,9 @@ Direct user moves require the session provider's `supportsWorktree` capability.
 Claude supports moves. OpenCode keeps that capability disabled: its native
 `moveSession` rejects a destination belonging to another repository. The narrower
 `supportsNewWorktree` capability permits Conduit-owned launches, recreation and
-recovery to the primary folder. OpenCode reserves the launch id through its v2
-session API and aligns its native directory before the next turn.
+recovery to the primary folder. Creating an OpenCode session makes no OpenCode
+call: its first turn creates the native session with Conduit's id, in the
+session's folder.
 
 **Effective Working Directory** is the primary Project Folder's worktree,
 otherwise the primary folder for a conduit-created workspace. An existing move

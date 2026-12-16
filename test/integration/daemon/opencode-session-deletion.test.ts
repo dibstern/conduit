@@ -150,6 +150,8 @@ describe("OpenCode session deletion", () => {
 			"opencode",
 		);
 		await viewer.waitFor(isRow(id));
+		// The first turn creates the OpenCode session whose delete fails.
+		await viewer.send(id, "first", 60_000);
 		await opencode(fixture, "POST", "/test/fail-delete", { sessionID: id });
 		const cursor = viewer.frames.length;
 		await viewer.deleteSession(id);

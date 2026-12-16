@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { SqlClient } from "effect/sql";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
@@ -27,7 +27,6 @@ import {
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
-import type { SessionDetail } from "../../../src/lib/instance/sdk-types.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -89,45 +88,30 @@ interface ParityCase {
 	readonly run: (context: ParityContext) => Effect.Effect<void, unknown>;
 }
 
-const createdSession = (
-	id: string,
-	title: string,
-	parentID?: string,
-): SessionDetail => ({
-	id,
-	projectID: "project",
-	directory: "/test/project",
-	title,
-	version: "1",
-	time: { created: 1_000, updated: 1_000 },
-	...(parentID === undefined ? {} : { parentID }),
-});
-
 const READ_MODEL_PARITY_CASES: Record<ReadModelMutation, ParityCase> = {
 	createSession: {
 		run: ({ api, service, readQuery }) =>
 			Effect.gen(function* () {
-				const created = createdSession(
-					"ses-created",
+				const created = yield* service.createSession(
 					"Created through service",
+					{
+						account: {
+							driver: "opencode",
+							usageEligible: false,
+							id: AccountIdSchema.make("opencode"),
+							name: "OpenCode",
+						},
+						pick: {
+							harness: "opencode",
+							model: { providerId: "openai", modelId: "gpt-4" },
+							effort: "high",
+							contextWindow: "",
+						},
+					},
 				);
-				vi.mocked(api.session.create).mockResolvedValueOnce(created);
 
-				yield* service.createSession(created.title, {
-					account: {
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("opencode"),
-						name: "OpenCode",
-					},
-					pick: {
-						harness: "opencode",
-						model: { providerId: "openai", modelId: "gpt-4" },
-						effort: "high",
-						contextWindow: "",
-					},
-				});
-
+				// Conduit picks the id; the first turn creates the native session.
+				expect(api.session.create).not.toHaveBeenCalled();
 				expect(yield* service.listSessions()).toEqual([
 					expect.objectContaining({ id: created.id, title: created.title }),
 				]);

@@ -25,7 +25,6 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -317,20 +316,17 @@ describe("OpenCode on the Run Ledger", () => {
 		const fixture = await start(id);
 		const browser = await fixture.connect();
 		const sessionId = `ses_native_${randomUUID().replaceAll("-", "")}`;
-		// A conduit session starts the instance and its stream.
-		await browser.createSession("Warm", id, "opencode");
+		await browser.startInstance(id);
 		await streaming(fixture, 0);
 		// A session conduit never created, as OpenCode's own TUI makes one: the fake knows it, and
 		// its first event seeds it in conduit with no model pick.
-		const [store] = readdirSync(fixture.configDir).filter((name) =>
-			name.endsWith("-sessions.json"),
-		);
-		if (!store) throw new Error("No fake OpenCode session store");
-		const storePath = join(fixture.configDir, store);
+		const storePath = join(fixture.configDir, "fake-opencode-sessions.json");
 		writeFileSync(
 			storePath,
 			JSON.stringify([
-				...(JSON.parse(readFileSync(storePath, "utf8")) as unknown[]),
+				...(existsSync(storePath)
+					? (JSON.parse(readFileSync(storePath, "utf8")) as unknown[])
+					: []),
 				{
 					id: sessionId,
 					slug: "native-session",

@@ -6,13 +6,14 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { Effect, type Scope } from "effect";
+import { type Context, Effect, type Scope } from "effect";
 import {
 	type Account,
 	MANAGED_OPENCODE_ACCOUNT_ID,
 	type OpenCodeAccount,
 } from "../contracts/account.js";
 import { PROVIDER_DRIVERS } from "../contracts/provider-instance.js";
+import type { OpenCodeSessionIds } from "../domain/daemon/Services/opencode-session-ids.js";
 import { OpenCodeApiError } from "../errors.js";
 import type { OpenCodeAPI } from "../instance/opencode-api.js";
 import type {
@@ -105,6 +106,11 @@ export interface OpenCodeProviderInstanceOptions {
 		sessionId: string,
 		runIds?: readonly string[],
 	) => Effect.Effect<void>;
+	/** A launched session has no native session until its first turn creates one. */
+	readonly nativeSessions?: Pick<
+		Context.Service.Shape<typeof OpenCodeSessionIds>,
+		"hasNative" | "createNative"
+	>;
 }
 
 export class OpenCodeProviderInstance implements ProviderInstance {
@@ -123,6 +129,9 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	private readonly pageToolsEnabled: OpenCodeProviderInstanceOptions["pageToolsEnabled"];
 	private readonly browserToolsEnabled: Effect.Effect<boolean>;
 	private readonly cancelToolCalls: OpenCodeProviderInstanceOptions["cancelToolCalls"];
+	private readonly nativeSessions: NonNullable<
+		OpenCodeProviderInstanceOptions["nativeSessions"]
+	>;
 	private readonly compactions = new Map<
 		string,
 		Array<{ inputId: string; messageId?: string }>
@@ -138,6 +147,11 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 		this.browserToolsEnabled =
 			options.browserToolsEnabled ?? Effect.succeed(false);
 		this.cancelToolCalls = options.cancelToolCalls;
+		// Without the session-id service every session has its native session.
+		this.nativeSessions = options.nativeSessions ?? {
+			hasNative: () => Effect.succeed(true),
+			createNative: () => Effect.void,
+		};
 	}
 
 	/** Summarize alone cannot reserve its native user message identity. */
@@ -599,6 +613,18 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 
 				const promptResult = yield* Effect.result(
 					Effect.gen({ self: this }, function* () {
+						// A launched session's first turn creates its native session under Conduit's id.
+						yield* this.nativeSessions.createNative(sessionId, (title) =>
+							Effect.tryPromise({
+								try: () =>
+									client.session.create({
+										id: sessionId,
+										directory: input.workspaceRoot,
+										title,
+									}),
+								catch: (cause) => cause,
+							}).pipe(Effect.asVoid),
+						);
 						if (input.rewind) {
 							const rewind = input.rewind;
 							const read = Effect.tryPromise({
@@ -878,8 +904,10 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 				Effect.mapError((cause) =>
 					this.providerFailure("interruptTurn", cause),
 				),
-				Effect.asVoid,
 				Effect.scoped,
+				// Before its first turn a launched session has nothing native to abort.
+				Effect.when(this.nativeSessions.hasNative(sessionId)),
+				Effect.asVoid,
 			),
 		);
 	}
@@ -891,22 +919,26 @@ export class OpenCodeProviderInstance implements ProviderInstance {
 	 * confirmed session, as OpenCode answers a missing session the same way. Anything else fails,
 	 * which is no finding. A managed process proven ended runs no native work, so it reads idle
 	 * without starting one (AMENDMENT-2026-11-16 E2 probes at every terminal, a crash's included).
+	 * A launched session before its first turn has no native session: it is idle and holds no input.
 	 */
 	readonly probeEffect: NonNullable<ProviderInstance["probeEffect"]> = (
 		sessionId,
 		target,
 		call,
 	) =>
-		(target.tag === "native_session" && this.isManagedStoppedForSession
-			? this.isManagedStoppedForSession(sessionId, call?.account)
-			: Effect.succeed(false)
-		).pipe(
-			Effect.flatMap((stopped) =>
-				stopped
-					? Effect.succeed({ tag: "native_idle" as const })
-					: this.probeNative(sessionId, target, call),
-			),
-		);
+		Effect.gen({ self: this }, function* () {
+			if (!(yield* this.nativeSessions.hasNative(sessionId)))
+				return target.tag === "native_session"
+					? { tag: "native_idle" as const }
+					: { tag: "input_absent" as const };
+			if (
+				target.tag === "native_session" &&
+				this.isManagedStoppedForSession &&
+				(yield* this.isManagedStoppedForSession(sessionId, call?.account))
+			)
+				return { tag: "native_idle" as const };
+			return yield* this.probeNative(sessionId, target, call);
+		});
 
 	private readonly probeNative: NonNullable<ProviderInstance["probeEffect"]> = (
 		sessionId,

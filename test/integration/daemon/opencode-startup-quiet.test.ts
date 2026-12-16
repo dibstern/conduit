@@ -260,7 +260,46 @@ describe("Managed OpenCode starts on first use", () => {
 			instanceId,
 			"opencode",
 		);
-		await vi.waitFor(() => expect(historyComplete(fixture, sessionId)).toBe(1));
+		// The first turn starts OpenCode and creates the session whose history fails.
+		await browser.send(sessionId, "first", 60_000);
+		// OpenCode keeps the prompt it ran; the fake records none, so seed it, and a
+		// reconnect backfills it.
+		const db = new Database(fixture.daemonStorePath(), { readonly: true });
+		const prompt = db
+			.prepare("SELECT id, created_at FROM messages WHERE session_id = ?")
+			.get(sessionId) as { id: string; created_at: number };
+		db.close();
+		writeFileSync(
+			join(fixture.configDir, "fake-opencode-history.json"),
+			JSON.stringify({
+				[sessionId]: [
+					{
+						info: {
+							id: prompt.id,
+							sessionID: sessionId,
+							role: "user",
+							time: { created: prompt.created_at },
+							agent: "build",
+							model: { providerID: "fake", modelID: "fake-model" },
+						},
+						parts: [
+							{
+								id: `prt_${prompt.id}`,
+								messageID: prompt.id,
+								sessionID: sessionId,
+								type: "text",
+								text: "first",
+							},
+						],
+					},
+				],
+			}),
+		);
+		await fixture.closeOpenCodeStreams();
+		await vi.waitFor(
+			() => expect(historyComplete(fixture, sessionId)).toBe(1),
+			{ timeout: 15_000 },
+		);
 		const failureFile = join(
 			fixture.configDir,
 			"fake-opencode-history-failures.json",
@@ -355,6 +394,8 @@ describe("Managed OpenCode starts on first use", () => {
 				instanceId,
 				"opencode",
 			);
+			// The first turn creates the session on the external server.
+			await browser.send(sessionId, "first", 60_000);
 			await vi.waitFor(
 				async () =>
 					expect(
@@ -384,7 +425,7 @@ describe("Managed OpenCode starts on first use", () => {
 				url,
 			});
 			expect(external.externalRequests).toContainEqual(
-				expect.stringMatching(/^POST \/session(?:\?|$)/),
+				expect.stringMatching(/^POST \/api\/session(?:\?|$)/),
 			);
 		} finally {
 			for (const { childPid } of fakeLog<{ childPid: number }>(

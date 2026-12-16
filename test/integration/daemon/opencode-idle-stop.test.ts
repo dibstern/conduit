@@ -350,6 +350,10 @@ describe("Managed OpenCode stops when idle", () => {
 			instanceId,
 			"opencode",
 		);
+		// The first turn starts OpenCode and creates the session the poller reads;
+		// selecting it again starts the fallback poller.
+		await browser.send(sessionId, "first", 60_000);
+		await browser.view(sessionId);
 		const cursor = fixture.opencodeRequests().length;
 		const idleSince = Date.now();
 		const backgroundRequests = () => fixture.opencodeRequests().slice(cursor);
@@ -386,7 +390,7 @@ describe("Managed OpenCode stops when idle", () => {
 		let stayedStopped = false;
 		try {
 			// Keeping the session selected keeps the 750ms fallback poller alive.
-			// No user action follows creation, so these reads must not renew demand.
+			// No user action follows the first turn, so these reads must not renew demand.
 			await vi.waitFor(() => expect(fallbackPollingObserved()).toBe(true), {
 				timeout: pollingGraceMs,
 				interval: 100,
@@ -459,6 +463,8 @@ describe("Managed OpenCode stops when idle", () => {
 			instanceId,
 			"opencode",
 		);
+		// The first turn creates the OpenCode session the permission and question belong to.
+		await browser.send(sessionId, "first", 60_000);
 		await fixture.setOpenCodeStatus(fixture.projectDir, sessionId, {
 			type: "busy",
 		});

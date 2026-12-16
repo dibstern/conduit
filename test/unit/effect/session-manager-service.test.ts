@@ -468,14 +468,7 @@ describe("SessionManagerService", () => {
 				`conduit-session-manager-daemon-event-${Date.now()}.sqlite`,
 			);
 			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "create").mockResolvedValue({
-				id: "created-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "Created",
-				version: "1.0.0",
-				time: { created: 10, updated: 10 },
-			});
+			vi.spyOn(api.session, "create");
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -504,15 +497,11 @@ describe("SessionManagerService", () => {
 					pick: openCodePick,
 				});
 
-				expect(session.id).toBe("created-session");
-				expect(api.session.create).toHaveBeenCalledWith({
-					title: "Created",
-					directory: tmpdir(),
-				});
+				expect(api.session.create).not.toHaveBeenCalled();
 				const event = (yield* PubSub.takeUpTo(sub, 1))[0] ?? null;
 				expect(event).toMatchObject({
 					_tag: "SessionCreated",
-					sessionId: "created-session",
+					sessionId: session.id,
 				});
 				const extra = yield* PubSub.takeUpTo(sub, 1);
 				expect(extra).toHaveLength(0);
@@ -578,21 +567,14 @@ describe("SessionManagerService", () => {
 	);
 
 	it.effect(
-		"live service creates through OpenCode when an OpenCode provider is requested",
+		"live service records a requested OpenCode session without creating it natively",
 		() => {
 			const dbFile = join(
 				tmpdir(),
 				`conduit-session-manager-opencode-request-${Date.now()}.sqlite`,
 			);
 			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "create").mockResolvedValue({
-				id: "opencode-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "OpenCode Session",
-				version: "1.0.0",
-				time: { created: 10, updated: 10 },
-			});
+			vi.spyOn(api.session, "create");
 			const engine = new OrchestrationEngine({
 				registry: new ProviderRegistry(),
 			});
@@ -653,26 +635,20 @@ describe("SessionManagerService", () => {
 					}
 				});
 
-				expect(session.id).toBe("opencode-session");
+				// Conduit picks the id; the first turn creates the native session.
 				expect(persisted).toEqual({
-					session: {
-						provider: "opencode",
-						provider_sid: "opencode-session",
-					},
+					session: { provider: "opencode", provider_sid: null },
 					creationCount: 1,
 					binding: {
-						id: "opencode-session:initial",
+						id: `${session.id}:initial`,
 						provider: "opencode",
 						status: "active",
 					},
 				});
-				expect(api.session.create).toHaveBeenCalledWith({
-					title: "OpenCode Session",
-					directory: tmpdir(),
-				});
+				expect(api.session.create).not.toHaveBeenCalled();
 				expect(sessions).toEqual([
 					expect.objectContaining({
-						id: "opencode-session",
+						id: session.id,
 						title: "OpenCode Session",
 					}),
 				]);
@@ -688,14 +664,7 @@ describe("SessionManagerService", () => {
 		"creates an OpenCode session when durable persistence is not configured",
 		() => {
 			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "create").mockResolvedValue({
-				id: "no-persistence-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "No persistence",
-				version: "1.0.0",
-				time: { created: 10, updated: 10 },
-			});
+			vi.spyOn(api.session, "create");
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -725,9 +694,9 @@ describe("SessionManagerService", () => {
 
 				expect(result).toMatchObject({
 					_tag: "Success",
-					success: expect.objectContaining({ id: "no-persistence-session" }),
+					success: expect.objectContaining({ title: "No persistence" }),
 				});
-				expect(api.session.create).toHaveBeenCalledOnce();
+				expect(api.session.create).not.toHaveBeenCalled();
 			}).pipe(Effect.provide(Layer.fresh(layer)));
 		},
 	);
@@ -799,14 +768,6 @@ describe("SessionManagerService", () => {
 				configDir: tmpDir,
 			};
 			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "create").mockResolvedValue({
-				id: "opencode-instance-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "OpenCode Instance Session",
-				version: "1.0.0",
-				time: { created: 10, updated: 10 },
-			});
 			const engine = new OrchestrationEngine({
 				registry: new ProviderRegistry(),
 			});
@@ -905,7 +866,7 @@ describe("SessionManagerService", () => {
 						status: "active",
 					},
 				});
-				expect(api.session.create).toHaveBeenCalledOnce();
+				expect(api.session.create).not.toHaveBeenCalled();
 			}).pipe(
 				Effect.provide(Layer.fresh(layer)),
 				Effect.ensuring(
@@ -923,16 +884,7 @@ describe("SessionManagerService", () => {
 			);
 			const dbFile = join(tmpDir, "events.sqlite");
 			const api = makeMockOpenCodeAPI();
-			const namedApi = makeMockOpenCodeAPI();
-			vi.spyOn(namedApi.session, "create").mockResolvedValue({
-				id: "named-opencode-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "Named",
-				version: "1.0.0",
-				time: { created: 10, updated: 10 },
-			});
-			const use = vi.fn(() => Effect.succeed(namedApi));
+			const use = vi.fn(() => Effect.succeed(api));
 			const instanceClients = {
 				events: () => Stream.empty,
 				use,
@@ -1005,12 +957,9 @@ describe("SessionManagerService", () => {
 					}
 				});
 
-				expect(use).toHaveBeenCalledWith("work-oc", "/tmp/project");
+				// Conduit picks the id; the first turn starts OpenCode and creates the native session.
+				expect(use).not.toHaveBeenCalled();
 				expect(api.session.create).not.toHaveBeenCalled();
-				expect(namedApi.session.create).toHaveBeenCalledWith({
-					title: "Named",
-					directory: "/tmp/project",
-				});
 				expect(bindings).toEqual([
 					{
 						session_provider: "work-oc",
@@ -1024,61 +973,6 @@ describe("SessionManagerService", () => {
 				Effect.ensuring(
 					Effect.sync(() => rmSync(tmpDir, { recursive: true, force: true })),
 				),
-			);
-		},
-	);
-
-	it.effect(
-		"live service does not fabricate a local session when requested OpenCode creation fails",
-		() => {
-			const dbFile = join(
-				tmpdir(),
-				`conduit-session-manager-opencode-fail-${Date.now()}.sqlite`,
-			);
-			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "create").mockRejectedValue(
-				new Error("OpenCode unavailable"),
-			);
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					Layer.succeed(OpenCodeAPITag)(api),
-					Layer.succeed(OpenCodeInstancesTag)(
-						makeOpenCodeInstancesStub({ opencode: api }),
-					),
-					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeOverridesStateLive(),
-					DaemonEventBusLive,
-					makePersistenceEffectLayer(dbFile, "test-project"),
-				),
-			);
-
-			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
-
-				const result = yield* Effect.result(
-					service.createSession("OpenCode Session", {
-						account: {
-							driver: "opencode",
-							usageEligible: false,
-							id: AccountIdSchema.make("opencode"),
-							name: "OpenCode",
-						},
-						pick: openCodePick,
-					}),
-				);
-				const sessions = yield* service.listSessions();
-
-				expect(result._tag).toBe("Failure");
-				expect(api.session.create).toHaveBeenCalledWith({
-					title: "OpenCode Session",
-					directory: tmpdir(),
-				});
-				expect(sessions).toEqual([]);
-			}).pipe(
-				Effect.provide(Layer.fresh(layer)),
-				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
 			);
 		},
 	);

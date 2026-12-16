@@ -7,8 +7,9 @@ const SRC_ROOT = join(REPO_ROOT, "src");
 
 // The session command seam. Every direct provider session mutation lives here:
 // the upstream sync adapter, which is reached only after the canonical event
-// has been appended and projected, and the create and fork calls, which are
-// id-generating and so cannot be expressed as commands on their own.
+// has been appended and projected, and the fork calls, which are id-generating
+// and so cannot be expressed as commands on their own. A launched OpenCode
+// session's native create belongs to its first turn (ADR-0004).
 const SESSION_COMMAND_SEAM =
 	"src/lib/domain/project-services/Services/session-command.ts";
 
@@ -61,7 +62,6 @@ See docs/adr/0004-session-mutations-are-canonical-events.md.`;
 		expect(mutations).toEqual([
 			"api.session.delete(",
 			"api.session.update(",
-			"api.session.create(",
 			"api.session.fork(",
 			"api.session.update(",
 			// A fork into another project: a fresh session on the target's folder.

@@ -304,6 +304,8 @@ describe("OpenCode pollers keyed by demand", () => {
 			"opencode",
 		);
 		await hold(fixture, author, sessionId);
+		// The author's tab polls the session once its first turn has created it.
+		await author.view(sessionId);
 		await busy(fixture, sessionId);
 		const slugB = await addProject(fixture, join(fixture.root, "project-b"));
 		const elsewhere = await fixture.connect(undefined, undefined, slugB, false);
@@ -381,6 +383,8 @@ describe("OpenCode pollers keyed by demand", () => {
 			instanceId,
 			"opencode",
 		);
+		// The first turn creates the OpenCode session the terminal later uses.
+		await author.send(sessionId, "first", 60_000);
 		await author.close();
 		const directory = realpathSync(fixture.projectDir);
 		const status = (type: "busy" | "idle") =>
@@ -418,9 +422,6 @@ describe("OpenCode pollers keyed by demand", () => {
 				db.close();
 			}
 		};
-		// The session is synced: its first sighting backfilled an empty history.
-		await status("idle");
-		await vi.waitFor(() => expect(complete()).toBe(1), { timeout: 15_000 });
 		const created = Date.now();
 		const message = (id: string, role: "user" | "assistant", text: string) => ({
 			info: {
@@ -457,11 +458,27 @@ describe("OpenCode pollers keyed by demand", () => {
 				},
 			],
 		});
+		// OpenCode keeps the first turn's prompt; the fake records none, so seed it.
+		const db = new Database(fixture.daemonStorePath(), { readonly: true });
+		const prompt = db
+			.prepare("SELECT id, created_at FROM messages WHERE session_id = ?")
+			.get(sessionId) as { id: string; created_at: number };
+		db.close();
+		const prompted = message(prompt.id, "user", "first");
+		const first = {
+			...prompted,
+			info: { ...prompted.info, time: { created: prompt.created_at } },
+		};
 		const file = join(fixture.configDir, "fake-opencode-history.json");
+		writeFileSync(file, JSON.stringify({ [sessionId]: [first] }));
+		// The session is synced: a reconnect backfills its history.
+		await fixture.closeOpenCodeStreams();
+		await vi.waitFor(() => expect(complete()).toBe(1), { timeout: 15_000 });
 		writeFileSync(
 			file,
 			JSON.stringify({
 				[sessionId]: [
+					first,
 					message("msg_elsewhere_user", "user", "asked from the terminal"),
 					message("msg_elsewhere_reply", "assistant", "answered while missed"),
 				],

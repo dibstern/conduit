@@ -18,7 +18,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import {
 	applySessionCommand,
-	createOpenCodeSession,
 	forkOpenCodeSession,
 	SessionCommandError,
 	type SessionUpstreamAdapter,
@@ -62,9 +61,6 @@ describe("applySessionCommand", () => {
 	const makeMockApi = () => ({
 		session: {
 			list: vi.fn(async () => []),
-			create: vi.fn(async () =>
-				partialFake<SessionDetail>({ id: "s-new", title: "New" }),
-			),
 			delete: vi.fn(async () => undefined),
 			update: vi.fn(async () => undefined),
 			fork: vi.fn(async () =>
@@ -469,29 +465,6 @@ describe("applySessionCommand", () => {
 			[failingProjector],
 		);
 	});
-
-	it.effect("records the session it creates upstream", () =>
-		withHarness(({ api }) =>
-			Effect.gen(function* () {
-				const runner = yield* ProjectionRunnerEffectTag;
-				yield* runner.markRecovered();
-
-				const session = yield* createOpenCodeSession("New", "opencode");
-
-				expect(api.session.create).toHaveBeenCalledWith({ title: "New" });
-				// Creating a session upstream and recording nothing locally is the
-				// shape of conduit-test-42k7. Folding the command into the same
-				// function is what makes it unrepresentable from outside the seam.
-				expect(yield* eventTypes).toEqual([
-					"session.created",
-					"session.model_changed",
-					"session.variant_changed",
-					"session.context_window_changed",
-				]);
-				expect(yield* sessionIds).toEqual([session.id]);
-			}),
-		),
-	);
 
 	it.effect("gives a forked session a row to carry its lineage", () =>
 		withHarness(({ api }) =>

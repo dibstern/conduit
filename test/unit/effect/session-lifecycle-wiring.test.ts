@@ -243,10 +243,10 @@ function mockPino() {
 
 describe("SessionLifecycleWiringLive", () => {
 	it.live(
-		"keeps Claude creation quiet and starts OpenCode only for OpenCode creation",
+		"keeps Claude and OpenCode creation quiet until a turn starts OpenCode",
 		() => {
-			// Failure modes: the lifecycle read starts a stopped instance, seeds a
-			// Claude poller, or prevents an explicit OpenCode create from starting.
+			// Failure modes: creating a session starts a stopped instance, creates
+			// a native OpenCode session, or seeds a poller before the first turn.
 			const services = makeMockServices();
 			const deps = makeMockDeps();
 			const api = makeMockOpenCodeAPI();
@@ -294,7 +294,7 @@ describe("SessionLifecycleWiringLive", () => {
 				expect(api.session.messages).not.toHaveBeenCalled();
 				expect(services.pollerManager.startPolling).not.toHaveBeenCalled();
 
-				const session = yield* service.createSession("OpenCode", {
+				yield* service.createSession("OpenCode", {
 					account: {
 						driver: "opencode",
 						usageEligible: false,
@@ -309,15 +309,13 @@ describe("SessionLifecycleWiringLive", () => {
 					},
 				});
 				yield* waitForAssertion(() =>
-					expect(services.pollerManager.startPolling).toHaveBeenCalledWith(
-						session.id,
-						[],
-					),
+					expect(instances.ifRunning).toHaveBeenCalledTimes(2),
 				);
-				expect(instances.use).toHaveBeenCalledOnce();
+				expect(instances.use).not.toHaveBeenCalled();
 				expect(instances.useIfRunning).not.toHaveBeenCalled();
-				expect(api.session.create).toHaveBeenCalledOnce();
-				expect(api.session.messages).toHaveBeenCalledWith(session.id);
+				expect(api.session.create).not.toHaveBeenCalled();
+				expect(api.session.messages).not.toHaveBeenCalled();
+				expect(services.pollerManager.startPolling).not.toHaveBeenCalled();
 			}).pipe(
 				Effect.scoped,
 				Effect.provide(
@@ -373,29 +371,19 @@ describe("SessionLifecycleWiringLive", () => {
 			const services = makeMockServices();
 			const deps = makeMockDeps();
 			const api = makeMockOpenCodeAPI();
-			const createdSession = {
-				id: "service-created",
-				projectID: "project-1",
-				directory: "/tmp/project-1",
-				title: "Service Created",
-				version: "v1",
-				time: { created: 1, updated: 1 },
-			} satisfies Awaited<ReturnType<typeof api.session.create>>;
-			const seedMessages = [
+			vi.mocked(api.session.messages).mockImplementation(async (sessionId) => [
 				{
 					id: "m1",
 					role: "assistant",
-					sessionID: "service-created",
+					sessionID: sessionId,
 					parts: [{ id: "p1", type: "text" }],
 				},
-			] satisfies Awaited<ReturnType<typeof api.session.messages>>;
-			vi.mocked(api.session.create).mockResolvedValue(createdSession);
-			vi.mocked(api.session.messages).mockResolvedValue(seedMessages);
+			]);
 
 			return Effect.gen(function* () {
 				const service = yield* projectSessionManager;
 				yield* flushSubscribers;
-				yield* service.createSession("Service Created", {
+				const session = yield* service.createSession("Service Created", {
 					account: {
 						driver: "opencode",
 						usageEligible: false,
@@ -413,18 +401,16 @@ describe("SessionLifecycleWiringLive", () => {
 					expect(services.pollerManager.startPolling).toHaveBeenCalled(),
 				);
 
-				expect(api.session.create).toHaveBeenCalledWith({
-					title: "Service Created",
-					directory: tmpdir(),
-				});
-				expect(api.session.messages).toHaveBeenCalledWith("service-created");
-				expect(deps.translator.reset).toHaveBeenCalledWith("service-created");
+				// Conduit picks the id; the first turn creates the native session.
+				expect(api.session.create).not.toHaveBeenCalled();
+				expect(api.session.messages).toHaveBeenCalledWith(session.id);
+				expect(deps.translator.reset).toHaveBeenCalledWith(session.id);
 				expect(deps.translator.rebuildStateFromHistory).toHaveBeenCalledWith(
-					"service-created",
+					session.id,
 					expect.any(Array),
 				);
 				expect(services.pollerManager.startPolling).toHaveBeenCalledWith(
-					"service-created",
+					session.id,
 					expect.any(Array),
 				);
 			}).pipe(

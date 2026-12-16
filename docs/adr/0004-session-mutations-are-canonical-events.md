@@ -9,6 +9,9 @@
 - Amended: 2026-10-16, the outcome of the conduit-test-o5vp consequence (forks
   made children so they leave the sidebar) is superseded by ADR-0007; its
   mechanism, lineage as a canonical event, still stands (conduit-test-extp)
+- Amended: 2026-12-16, creation is no longer asymmetric: Conduit chooses every
+  session id, and OpenCode's native create moves from session creation to the
+  first turn (conduit-test-cjak5.4)
 
 ## Context
 
@@ -122,10 +125,10 @@ If something ever needs it, `SessionAttention` is the single place to add it.
 - Mutations that upstream must learn about get an adapter branch. The compiler
   requires the mapping to be total over `SessionCommand`, so a new command
   cannot silently skip upstream.
-- Creation stays asymmetric. The session id has to exist before an event can
-  reference it — chosen by OpenCode for OpenCode-backed sessions, locally for
-  the rest — so `session.created` has no upstream sync to perform. The event is
-  still appended, which is what closes the parity gap.
+- Creation is symmetric (amended 2026-12-16). Conduit chooses every session
+  id, so `session.created` has no upstream sync to perform for any provider.
+  Until 2026-12-16 OpenCode chose the id of an OpenCode-backed session, and
+  creation called it first.
 - Migration was incremental. Delete moved onto the seam first as a tracer
   bullet (conduit-test-48mo.6), rename and create followed
   (conduit-test-48mo.7), and the per-call-site allowlist collapsed into the
@@ -162,14 +165,17 @@ If something ever needs it, `SessionAttention` is the single place to add it.
 - `events` deliberately has no foreign key to `sessions`, so no cascade can
   reach it. The event log outlives the read-model rows projected from it; that
   is what makes a rebuild possible, and it is why 0004 dropped that key.
-- `api.session.create` stays a direct call, but it lives in the seam module
-  rather than at a call site. It is id-generating, and
-  `sync: (command) => Effect<void>` cannot express "return the id the provider
-  chose" — a command needs the session id before it can be built. So
-  `createOpenCodeSession` calls OpenCode and applies `session.created` in the
-  same function. Folding the two together is what matters: creating a session
-  upstream and forgetting to record it locally is no longer expressible from
-  outside this module, which is precisely the bug that started this.
+- OpenCode's native create happens at a session's first turn (amended
+  2026-12-16). The OpenCode adapter creates the native session under Conduit's
+  id, in the session's folder and with its current title, through
+  `OpenCodeSessionIds.createNative`, which records the binding in the same
+  step. A launched session without a binding has no native session, so rename
+  sync, abort, probe, fork and the view-started pollers skip OpenCode for it.
+  This replaces `createOpenCodeSession`, which called `api.session.create` and
+  applied `session.created` in one function because OpenCode chose the id.
+  Pairing the native create with its record still matters, for the same
+  reason: a native session Conduit never recorded is the shape of the bug that
+  started this.
 - Fork lineage is a canonical event too, and a separate one. `setForkEntry`
   wrote relay state and `fork-metadata.json` and nothing else, so
   `sessions.parent_id` stayed null for every fork — and the root-session query

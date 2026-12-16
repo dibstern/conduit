@@ -27,6 +27,7 @@ import {
 	OpenCodeInstancesTag,
 	OpenCodeUnavailable,
 } from "../../daemon/Services/opencode-instances-service.js";
+import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
 import { SessionGit } from "../../daemon/Services/session-git.js";
 import { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
 import { ConfigTag } from "./services.js";
@@ -164,16 +165,22 @@ export const resolveSessionRequestFolders = (sessionId: string | undefined) =>
 		};
 	});
 
-/** Passive reads never start an instance or extend its idle grace. */
+/**
+ * Passive reads never start an instance or extend its idle grace, and a launched session has
+ * nothing to read before its first turn creates its native session.
+ */
 export const makeSessionOpenCodeClient = Effect.gen(function* () {
 	const workspace = yield* SessionWorkspaceTag;
 	const read = yield* ReadQueryEffectTag;
 	const instances = yield* OpenCodeInstancesTag;
+	const ids = yield* Effect.serviceOption(OpenCodeSessionIds);
 	return (sessionId: string, instanceId?: string, directory?: string) =>
 		Effect.gen(function* () {
 			const row = yield* read.getSession(sessionId);
 			const owner = instanceId ?? row?.provider;
 			if (owner === undefined) return Option.none();
+			if (ids._tag === "Some" && !(yield* ids.value.hasNative(sessionId)))
+				return Option.none();
 			const client = yield* instances.ifRunning(
 				owner,
 				row === undefined

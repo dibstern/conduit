@@ -73,11 +73,14 @@ import {
 	type TurnSettings,
 } from "../../../provider/turn-settings.js";
 import { storedWorkingDirectory } from "../../../session/session-workspace.js";
-import type { SessionPermissionMode } from "../../../shared-types.js";
 import { assertNever } from "../../../utils.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
-import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
+import {
+	hasNativeSession,
+	type LAUNCHED_SOURCE,
+	OpenCodeSessionIds,
+} from "../../daemon/Services/opencode-session-ids.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
 import { OpenCodeAPITag } from "../../provider/Services/opencode-api-service.js";
 import { OpenCodeSessionCreationGateTag } from "./opencode-runtime-ingress-service.js";
@@ -390,7 +393,7 @@ export interface SessionUpstreamAdapter {
 export type ApplySessionCommandOptions = {
 	/** A new session's pick, or a cross-driver switch's target pick (ad4c). */
 	readonly pick?: TurnSettings;
-	readonly source?: AutoTitleSource;
+	readonly source?: AutoTitleSource | typeof LAUNCHED_SOURCE;
 	/**
 	 * The directory a created session was made in. Its workspace is recorded in
 	 * a later commit, and readers between the two resolve this, not the root.
@@ -431,9 +434,8 @@ export const openCodeUpstreamAdapter = (
 					}),
 				).pipe(Effect.asVoid);
 			case "session.created":
-				// Whoever created the session chose its id — upstream for
-				// OpenCode-backed sessions, locally for the rest — so by the time this
-				// event exists upstream already has it. Nothing to replicate.
+				// Conduit chose the id; a launched session's first turn creates its native
+				// session, and an imported one already had it. Nothing to replicate.
 				return Effect.void;
 			case "session.settled":
 			case "session.unsettled":
@@ -710,6 +712,10 @@ export const applySessionCommand = (
 									instances.value.use(account.id, directory ?? null),
 									(client) => openCodeUpstreamAdapter(client).sync(command),
 								),
+							).pipe(
+								// A launched session's first turn creates its native session under the title it has then.
+								Effect.when(hasNativeSession(sessionId)),
+								Effect.asVoid,
 							)
 						: adapter.sync(command);
 				yield* sync;
@@ -736,90 +742,6 @@ export const normalizeSessionTitle = (title?: string): string => {
 	const trimmed = title?.trim();
 	return trimmed ? trimmed : UNTITLED_SESSION_TITLE;
 };
-
-/**
- * Create a session on an OpenCode server and record it locally.
- *
- * The one mutation that cannot be expressed as a command on its own: OpenCode
- * names the native session, a session Conduit already named (draft, worktree
- * launch) keeps its id and binds OpenCode's (82tn.80), and a command needs the
- * id before it can be built.
- * So the direct `api.session.create` call lives here, next to the sync adapter,
- * and applying `session.created` is folded into the same function rather than
- * left to the caller.
- *
- * That folding is the point. A caller who creates the session upstream and
- * forgets to record it locally can make the session absent from the read model; there is no
- * longer a way to express it from outside this module.
- */
-export const createOpenCodeSession = (
-	title: string | undefined,
-	provider: string,
-	pick?: TurnSettings,
-	reservedSessionId?: string,
-	permissionMode?: SessionPermissionMode,
-	directory?: string,
-	alongside?: (sessionId: string) => CommitAndSignalJoin<SqlError>,
-) =>
-	Effect.gen(function* () {
-		const api = yield* OpenCodeAPITag;
-		const settings =
-			pick ?? (yield* loadServerSessionPick("opencode", provider));
-
-		const ids = yield* Effect.serviceOption(OpenCodeSessionIds);
-		const create = Effect.gen(function* () {
-			// No retry: create is not idempotent — retrying could produce duplicates.
-			// OpenCode names the native session; a session Conduit already named
-			// keeps its id and binds OpenCode's (82tn.80), otherwise it adopts it.
-			const native = yield* Effect.tryPromise(() =>
-				// "Untitled" keeps OpenCode's own titler off sessions Conduit titles.
-				api.session.create({
-					title: normalizeSessionTitle(title),
-					...(directory === undefined ? {} : { directory }),
-				}),
-			).pipe(
-				Effect.mapError(
-					(cause) =>
-						new SessionCommandError({
-							operation: "session.created.upstream",
-							cause,
-						}),
-				),
-			);
-
-			const session = { ...native, id: reservedSessionId ?? native.id };
-			yield* applySessionCommand(
-				{
-					type: "session.created",
-					data: {
-						sessionId: session.id,
-						title: normalizeSessionTitle(session.title),
-						provider,
-						driver: "opencode",
-						providerSessionId: native.id,
-						...(permissionMode === undefined ? {} : { permissionMode }),
-					},
-				},
-				{
-					pick: settings,
-					...(directory === undefined ? {} : { nativeDirectory: directory }),
-					...(alongside ? { alongside: alongside(session.id) } : {}),
-				},
-			);
-
-			return session;
-		});
-		const bound = ids._tag === "Some" ? ids.value.binding(create) : create;
-		const creationGate = yield* Effect.serviceOption(
-			OpenCodeSessionCreationGateTag,
-		);
-		return yield* creationGate._tag === "Some"
-			? creationGate.value.withPermits(1)(bound)
-			: bound;
-	}).pipe(
-		Effect.annotateLogs("operation", "createOpenCodeSession"),
-		Effect.withSpan("session.createOpenCodeSession"),
-	);
 
 /**
  * Fork a session on an OpenCode server and record the forked session locally.
@@ -1138,6 +1060,18 @@ const forkSessionInWorkspace = (
 							Effect.provideService(SqlClient.SqlClient, sql.value),
 						)
 					: undefined);
+			yield* hasNativeSession(parentSessionId).pipe(
+				Effect.filterOrFail(
+					(has) => has,
+					() =>
+						new SessionCommandError({
+							operation: "session.forked.unstarted",
+							cause: parentSessionId,
+							message:
+								"This session has no messages yet. Send a message first.",
+						}),
+				),
+			);
 			const instances = yield* OpenCodeInstancesTag;
 			const directory = yield* (yield* SessionWorkspaceTag).get(
 				parentSessionId,

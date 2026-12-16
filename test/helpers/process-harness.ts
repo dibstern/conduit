@@ -1838,6 +1838,11 @@ ProviderRegistry.prototype.getInstanceEffect = function (providerId) {
 		await this.openCodeTestCommand("drop-events", { rules });
 	}
 
+	/** Answer the next native create of the session with a 500. */
+	async failOpenCodeCreate(sessionID: string): Promise<void> {
+		await this.openCodeTestCommand("fail-create", { sessionID });
+	}
+
 	opencodeDroppedEvents(): unknown[] {
 		const file = join(this.configDir, "fake-opencode-dropped-events.jsonl");
 		return existsSync(file)

@@ -11,6 +11,7 @@ import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { publishTurnDone } from "../../../provider/turn-done-publisher.js";
 import type { PushNotificationSender } from "../../../server/push.js";
 import type { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { Usage } from "../../daemon/Services/usage.js";
@@ -160,31 +161,34 @@ export const makeProjectIngestionLive = (
 	);
 
 /** Reads a session's messages from the OpenCode instance that owns it. */
-export const makeReadOpenCodeMessages = Effect.map(
-	makeSessionOpenCodeClient,
-	(sessionClient) =>
-		(
-			sessionId: string,
-			instanceId?: string,
-			signal?: AbortSignal,
-			directory?: string,
-		) =>
-			Effect.gen(function* () {
-				const client = yield* sessionClient(sessionId, instanceId, directory);
-				if (Option.isNone(client))
-					return yield* Effect.fail(
-						new Error(`Session ${sessionId} has no OpenCode instance`),
-					);
-				return yield* Effect.tryPromise({
-					try: () =>
-						client.value.session.messages(
-							sessionId,
-							signal === undefined ? undefined : { signal },
-						),
-					catch: (cause) => cause,
-				});
-			}).pipe(Effect.scoped),
-);
+export const makeReadOpenCodeMessages = Effect.gen(function* () {
+	const sessionClient = yield* makeSessionOpenCodeClient;
+	const ids = yield* Effect.serviceOption(OpenCodeSessionIds);
+	return (
+		sessionId: string,
+		instanceId?: string,
+		signal?: AbortSignal,
+		directory?: string,
+	) =>
+		Effect.gen(function* () {
+			// A launched session has no OpenCode history before its first turn.
+			if (ids._tag === "Some" && !(yield* ids.value.hasNative(sessionId)))
+				return [];
+			const client = yield* sessionClient(sessionId, instanceId, directory);
+			if (Option.isNone(client))
+				return yield* Effect.fail(
+					new Error(`Session ${sessionId} has no OpenCode instance`),
+				);
+			return yield* Effect.tryPromise({
+				try: () =>
+					client.value.session.messages(
+						sessionId,
+						signal === undefined ? undefined : { signal },
+					),
+				catch: (cause) => cause,
+			});
+		}).pipe(Effect.scoped);
+});
 
 /**
  * One project's OpenCode ingress, with the history ports its sends and detail

@@ -8,6 +8,13 @@ import {
 } from "../../../persistence/effect/head-realignment.js";
 
 /**
+ * The session.created metadata source on every session Conduit launches (cjak5.4). A launched
+ * OpenCode session has no native session until its first turn creates one under its id.
+ * cjak5.6 replaces it with session.created's `launch`.
+ */
+export const LAUNCHED_SOURCE = "conduit.launch";
+
+/**
  * The one owner of the map between Conduit's session ids and OpenCode's own
  * (82tn.80, after t3code's `nativeThreadRef`). The map is `sessions.provider_sid`,
  * written by the session.created projector; a row without one, and an id no
@@ -34,6 +41,16 @@ export class OpenCodeSessionIds extends Context.Service<
 		readonly binding: <A, E, R>(
 			create: Effect.Effect<A, E, R>,
 		) => Effect.Effect<A, E, R>;
+		/** False only for a launched session whose first turn has not created its native session. */
+		readonly hasNative: (sessionId: string) => Effect.Effect<boolean>;
+		/**
+		 * Create a launched session's native session under its id, given its current title, and
+		 * record the binding as one step. A bound session, or any other, creates nothing.
+		 */
+		readonly createNative: <E, R>(
+			sessionId: string,
+			create: (title: string) => Effect.Effect<void, E, R>,
+		) => Effect.Effect<void, E, R>;
 		/** Each copied message or part id in a native session -> the Conduit id it copies. */
 		readonly copies: (
 			sessionId: string,
@@ -82,7 +99,18 @@ export const OpenCodeSessionIdsLive = Layer.effect(
 				// An unreadable store routes as before the map: by the id itself.
 				Effect.orElseSucceed(() => undefined),
 			);
-		return {
+		const unboundTitle = (sessionId: string) =>
+			sql<{ title: string }>`
+				SELECT s.title FROM sessions s WHERE s.id = ${sessionId}
+					AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id
+						AND e.type = 'session.created'
+						AND json_extract(e.metadata, '$.source') = ${LAUNCHED_SOURCE})
+					AND NOT EXISTS (SELECT 1 FROM provider_state p WHERE p.session_id = s.id
+						AND p.key = ${OPENCODE_NATIVES_KEY})`.pipe(
+				Effect.map(([row]) => row?.title),
+				Effect.orDie,
+			);
+		const ids: Context.Service.Shape<typeof OpenCodeSessionIds> = {
 			native: (sessionId) =>
 				sql<{ native: string }>`
 					SELECT COALESCE((SELECT json_extract(value, '$.current') FROM provider_state
@@ -130,6 +158,27 @@ export const OpenCodeSessionIdsLive = Layer.effect(
 					),
 					Effect.orDie,
 				),
+			hasNative: (sessionId) =>
+				unboundTitle(sessionId).pipe(
+					// An unbound read waits out a create in flight.
+					Effect.flatMap((title) =>
+						title === undefined
+							? Effect.succeed(undefined)
+							: gate.withPermits(1)(unboundTitle(sessionId)),
+					),
+					Effect.map((title) => title === undefined),
+				),
+			createNative: (sessionId, create) =>
+				ids.rebind(
+					sessionId,
+					unboundTitle(sessionId).pipe(
+						Effect.flatMap((title) =>
+							title === undefined
+								? Effect.succeed(undefined)
+								: create(title).pipe(Effect.as({ current: sessionId })),
+						),
+					),
+				),
 			rebind: (sessionId, step) =>
 				gate
 					.withPermits(1)(
@@ -176,5 +225,15 @@ export const OpenCodeSessionIdsLive = Layer.effect(
 					)
 					.pipe(Effect.uninterruptible),
 		};
+		return ids;
 	}),
 );
+
+/**
+ * False only for a launched session whose first turn has not created its native session.
+ * Without the service (snapshot-only callers, isolated tests) every session has one.
+ */
+export const hasNativeSession = (sessionId: string) =>
+	Effect.flatMap(Effect.serviceOption(OpenCodeSessionIds), (ids) =>
+		ids._tag === "None" ? Effect.succeed(true) : ids.value.hasNative(sessionId),
+	);

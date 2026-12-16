@@ -434,8 +434,6 @@ describe("OpenCode sessions keep their effective working directories", () => {
 				db.close();
 			}
 		};
-		check("S1 directory at creation", (await native(s1, w1)).directory, w1);
-		check("S2 directory at creation", (await native(s2, w2)).directory, w2);
 		const turns = await Promise.all([
 			browser1.send(s1, "session-directory s1", 120_000),
 			browser2.send(s2, "session-directory s2", 120_000),

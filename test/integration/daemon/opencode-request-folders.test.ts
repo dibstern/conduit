@@ -124,6 +124,16 @@ describe("82tn.16: OpenCode requests name the session's folder", () => {
 			realpathSync(fixture.projectDir),
 		);
 
+		// Each first turn creates its OpenCode session in its folder.
+		for (const [sessionId, projectSlug] of [
+			[worktree.sessionId, "process-test"],
+			[other.sessionId, String(savedSlug)],
+		] as const)
+			await (await fixture.connect(undefined, undefined, projectSlug)).send(
+				sessionId,
+				"first",
+				60_000,
+			);
 		for (const sessionId of sessionIds) {
 			await fixture.requestRpc({
 				_tag: "RenameSession",

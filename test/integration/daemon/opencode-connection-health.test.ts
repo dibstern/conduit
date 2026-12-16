@@ -413,6 +413,13 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 			"claude",
 			"claude",
 		);
+		// Each OpenCode session's first turn creates it; OpenCode reports status
+		// only for sessions it has.
+		await browser.send(busyId, "first", 60_000);
+		await permissionBrowser.send(permissionId, "first", 60_000);
+		await questionBrowser.send(questionId, "first", 60_000);
+		await retryBrowser.send(retryId, "first", 60_000);
+		await unrelated.send(otherInstanceId, "first", 60_000);
 		const instances = Either.getOrThrowWith(
 			loadDaemonConfigResult(fixture.configDir),
 			(error) => error,

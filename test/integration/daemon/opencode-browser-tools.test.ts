@@ -301,13 +301,9 @@ it("a real OpenCode agent in plan mode opens, evaluates and snapshots its dev se
 			value: TITLE,
 		});
 
-		// The wire, as OpenCode served it, for the replay.
-		const providerSessionId = db
-			.prepare<[string], { provider_sid: string }>(
-				"SELECT provider_sid FROM sessions WHERE id = ?",
-			)
-			.get(sessionId)?.provider_sid;
-		const session = (await tap.read(`/session/${providerSessionId}`)) as {
+		// The wire, as OpenCode served it, for the replay. OpenCode's session
+		// has Conduit's id.
+		const session = (await tap.read(`/session/${sessionId}`)) as {
 			id: string;
 		};
 		const { text } = await recordTurn({
