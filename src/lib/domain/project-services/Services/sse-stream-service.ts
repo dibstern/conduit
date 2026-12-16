@@ -137,7 +137,7 @@ export const SSEStreamLive: Layer.Layer<
 			Effect.gen(function* () {
 				if (
 					message._tag === "connected" &&
-					message.managed &&
+					message.namesProcess &&
 					message.providerProcessId &&
 					observedProcesses.get(message.instanceId) !==
 						message.providerProcessId

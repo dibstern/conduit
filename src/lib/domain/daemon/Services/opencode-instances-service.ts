@@ -26,7 +26,8 @@ export type OpenCodeInstanceEvent = {
 	| {
 			readonly _tag: "connected";
 			readonly providerProcessId?: string;
-			readonly managed?: boolean;
+			/** `providerProcessId` names one process: managed, or an external loopback listener. */
+			readonly namesProcess?: boolean;
 	  }
 	/** Transport loss, including quiet managed instances with no lifecycle change. */
 	| { readonly _tag: "disconnected" }

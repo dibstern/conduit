@@ -38,6 +38,7 @@ import {
 	type Account,
 	AccountChangeRejected,
 } from "../../../contracts/account.js";
+import type { ObservedOpenCodeProcess } from "../../../contracts/managed-opencode.js";
 import {
 	getProviderDriver,
 	MANAGED_OPENCODE_ACCOUNT_ID,
@@ -144,6 +145,8 @@ export interface InstanceManagerState {
 	stopManagedProcesses?: boolean;
 	/** Recovery identities and credentials never enter the browser read model. */
 	managedProcesses?: HashMap.HashMap<string, ManagedOpenCodeRecord>;
+	/** The process last seen behind each external OpenCode URL. */
+	observedProcesses?: HashMap.HashMap<string, ObservedOpenCodeProcess>;
 	/** Set until the default instance's first start resolves the smart default there. */
 	smartDefaultUrl?: string;
 }
@@ -252,7 +255,32 @@ const buildInstanceManagerState = (
 						] as const,
 				),
 		),
+		observedProcesses: observedProcessesOf(initialInstances),
 	};
+};
+
+const observedProcessesOf = (instances: ReadonlyArray<DaemonInstanceConfig>) =>
+	HashMap.fromIterable(
+		instances.flatMap((instance) =>
+			instance.managed || instance.observedProcess === undefined
+				? []
+				: ([[instance.id, instance.observedProcess]] as const),
+		),
+	);
+
+/** An external instance's observed process, as its daemon.json entry keeps it. */
+const observedProcessEntry = (
+	state: InstanceManagerState,
+	instanceId: string,
+	managed: boolean,
+) => {
+	const observed = HashMap.get(
+		state.observedProcesses ?? HashMap.empty(),
+		instanceId,
+	);
+	return !managed && Option.isSome(observed)
+		? { observedProcess: observed.value }
+		: {};
 };
 
 /** Seeds the default instance without probing; smart default resolves on first start. */
@@ -482,6 +510,10 @@ const withoutInstanceRuntime =
 		restartTimestamps: HashMap.remove(state.restartTimestamps, id),
 		managedProcesses: HashMap.remove(
 			state.managedProcesses ?? HashMap.empty(),
+			id,
+		),
+		observedProcesses: HashMap.remove(
+			state.observedProcesses ?? HashMap.empty(),
 			id,
 		),
 	});
@@ -895,6 +927,27 @@ export const getManagedOpenCodeProcessIdentity = (instanceId: string) =>
 			: undefined;
 	});
 
+export const getObservedOpenCodeProcess = (instanceId: string) =>
+	Effect.map(Effect.flatMap(InstanceManagerStateTag, Ref.get), (state) =>
+		Option.getOrUndefined(
+			HashMap.get(state.observedProcesses ?? HashMap.empty(), instanceId),
+		),
+	);
+
+/** Persisted so a daemon restart keeps the label of a process it saw. */
+export const recordObservedOpenCodeProcess = (
+	instanceId: string,
+	observed: ObservedOpenCodeProcess,
+) =>
+	updatePersistedInstanceState((state) => ({
+		...state,
+		observedProcesses: HashMap.set(
+			state.observedProcesses ?? HashMap.empty(),
+			instanceId,
+			observed,
+		),
+	})).pipe(Effect.asVoid);
+
 /**
  * Cached stopped status can also mean failed adoption of a still-live process, so this reads the
  * record. Only a recorded process found dead, or conduit's own verified stop, proves none runs. A
@@ -975,6 +1028,7 @@ export function persistedInstanceConfigs(
 				: {}),
 			...(managed && record?.processStopped ? { processStopped: true } : {}),
 			...(env === undefined ? {} : { env: { ...env } }),
+			...observedProcessEntry(state, account.id, managed),
 			...(!managed && Option.isSome(HashMap.get(state.externalUrls, account.id))
 				? {
 						url: Option.getOrThrow(HashMap.get(state.externalUrls, account.id)),

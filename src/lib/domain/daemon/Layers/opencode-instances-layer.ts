@@ -7,6 +7,7 @@ import {
 	Exit,
 	Fiber,
 	FiberMap,
+	FiberSet,
 	Layer,
 	Option,
 	Queue,
@@ -16,6 +17,7 @@ import {
 	Semaphore,
 	Stream,
 } from "effect";
+import type { ObservedOpenCodeProcess } from "../../../contracts/managed-opencode.js";
 import {
 	getProviderDriver,
 	MANAGED_OPENCODE_ACCOUNT_ID,
@@ -38,6 +40,8 @@ import {
 	getInstanceUrl,
 	getManagedOpenCodeProcessEnv,
 	getManagedOpenCodeProcessIdentity,
+	getObservedOpenCodeProcess,
+	recordObservedOpenCodeProcess,
 	scheduleRestart,
 	startInstance,
 	stopInstance,
@@ -54,6 +58,14 @@ import {
 	createOpenCodeReconciler,
 	type OpenCodePayload,
 } from "./opencode-instances-reconcile.js";
+import {
+	confirmListener,
+	type Listener,
+	observedPort,
+	processLabel,
+	readListener,
+	relabelOnConnect,
+} from "./opencode-observed-process.js";
 
 // Pin the transport envelope, not the SDK's event vocabulary. `sync` frames
 // have syncEvent instead of properties; preserve the entire inner payload.
@@ -87,6 +99,8 @@ export type OpenCodeEndpoint = {
 	/** Unknown (treated as running) when the resolver has no process state. */
 	readonly status?: InstanceStatus;
 	readonly managed?: boolean;
+	/** The process last seen behind an external URL. */
+	readonly observed?: ObservedOpenCodeProcess | undefined;
 };
 
 /** Process control for the instances behind the endpoints. */
@@ -104,6 +118,11 @@ type OpenCodeProcessControl<Start, Stop> = {
 	readonly start: (instanceId: string) => Effect.Effect<void, unknown, Start>;
 	/** True only when termination completed; cached manager status is not proof. */
 	readonly stop: (instanceId: string) => Effect.Effect<boolean, never, Stop>;
+	/** Records the process seen behind an external loopback URL. Without it the URL labels events. */
+	readonly observe?: (
+		instanceId: string,
+		observed: ObservedOpenCodeProcess,
+	) => Effect.Effect<void, unknown, Start>;
 	/** Instances running before any use: survivors re-adopted at startup. */
 	readonly adopted: Effect.Effect<ReadonlyArray<string>, never, Start>;
 	/** Exact registered ids removed from the manager, independent of alias resolution. */
@@ -132,13 +151,27 @@ const endpointKey = (endpoint: OpenCodeEndpoint | undefined) =>
 
 type InstanceStream = {
 	identity: string;
-	readonly promptProcessId: string;
+	/** An observed stream relabels before a connect delivers its first frame. */
+	promptProcessId: string;
 	readonly key: string;
 	readonly managed: boolean;
+	/** Each connect reads the OS listener behind the URL. */
+	readonly observed: boolean;
 	readonly source: SSEStream;
-	readonly connected: Deferred.Deferred<void>;
+	/** Re-armed when an observed stream drops, so `use` waits for the relabelling connect. */
+	connected: Deferred.Deferred<void>;
 	readonly reconciler: ReturnType<typeof createOpenCodeReconciler>;
 	readonly reconcileClient: OpenCodeAPI | undefined;
+};
+
+/** A new label from such a stream means the old process is gone. */
+const namesProcess = (stream: InstanceStream) =>
+	stream.managed || stream.observed;
+
+/** An observed stream's next connect may relabel, so `use` waits for it again after a drop. */
+const rearmConnect = (stream: InstanceStream) => {
+	if (stream.observed && Deferred.isDoneUnsafe(stream.connected))
+		stream.connected = Deferred.makeUnsafe<void>();
 };
 
 const NO_STREAM_HEALTH: ConnectionHealth = {
@@ -190,6 +223,8 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 				options.idleTimeoutMs ?? (yield* instanceIdleTimeoutFromEnv);
 			const borrowIdleTimeoutMs = yield* borrowIdleTimeoutFromEnv;
 			const context = yield* Effect.context<R | Start | Stop>();
+			// The SSE stream's Promise-shaped subscribe runs its listener reads here.
+			const runPromise = yield* FiberSet.makeRuntimePromise<R | Start | Stop>();
 			const sessionIds = yield* Effect.serviceOption(OpenCodeSessionIds);
 			const scope = yield* Effect.scope;
 			const gate = yield* Semaphore.make(1);
@@ -259,6 +294,9 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 			};
 			const resolveIn = (instanceId: string) =>
 				resolveEndpoint(instanceId).pipe(Effect.provide(context));
+			// Without somewhere to record it, an external server's listener cannot label it.
+			const observe = control?.observe;
+			const observing = observe !== undefined;
 			const resolveId = (instanceId: string) =>
 				Effect.map(
 					resolveIn(instanceId),
@@ -336,6 +374,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 							})
 						: undefined;
 					const client = sdk?.client;
+					const port = observedPort(endpoint, observing);
 					const source = new SSEStream({
 						api: {
 							event: {
@@ -344,7 +383,13 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 										throw new OpenCodeConnectionError({
 											message: `No OpenCode instance "${instanceId}" configured`,
 										});
-									return client.global.event(options);
+									return port === undefined
+										? client.global.event(options)
+										: confirmListener(
+												() => runPromise(readListener(port)),
+												() => client.global.event(options),
+												relabel,
+											);
 								},
 							},
 						},
@@ -352,14 +397,12 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					});
 					const stream: InstanceStream = {
 						identity: randomUUID(),
-						// External OpenCode exposes no process token. Its endpoint keeps
-						// reconnects stable, but cannot distinguish a remote restart.
-						promptProcessId: openCodePromptProcessId(
-							instanceId,
-							endpoint?.processIdentity ?? endpoint?.url ?? instanceId,
-						),
+						promptProcessId: endpoint
+							? processLabel(instanceId, endpoint, observing)
+							: openCodePromptProcessId(instanceId, instanceId),
 						key,
 						managed: endpoint?.managed === true,
+						observed: port !== undefined,
 						source,
 						connected: yield* Deferred.make<void>(),
 						reconciler: createOpenCodeReconciler({
@@ -382,9 +425,24 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					};
 					// A replaced or closed stream reports nothing.
 					const current = () => streams.get(instanceId) === stream;
+					const relabel = (listener: Listener) =>
+						runPromise(
+							Effect.flatMap(resolveIn(instanceId), (endpoint) =>
+								relabelOnConnect(listener, {
+									instanceId,
+									endpoint,
+									record: observe,
+									isCurrent: current,
+									setLabel: (label) => {
+										stream.promptProcessId = label;
+									},
+								}),
+							),
+						);
 					// A managed process that died is the crash rule's call; a
 					// managed one still running just reconnects unnoticed.
 					const lost = () => {
+						rearmConnect(stream);
 						if (!current()) return;
 						// External servers expose no process token. A lost connection
 						// invalidates directory warmth conservatively for that generation.
@@ -405,7 +463,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 							_tag: "connected",
 							instanceId,
 							providerProcessId: stream.promptProcessId,
-							managed: stream.managed,
+							namesProcess: namesProcess(stream),
 							health: source.getHealth(),
 						});
 						if (stream.reconcileClient)
@@ -688,10 +746,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					processIdentity:
 						endpoint.processIdentity ??
 						streams.get(endpoint.instanceId ?? instanceId)?.identity,
-					promptProcessId: openCodePromptProcessId(
-						endpoint.instanceId ?? instanceId,
-						endpoint.processIdentity ?? endpoint.url,
-					),
+					promptProcessId: processLabel(instanceId, endpoint, observing),
 					controlReplaySafe: endpoint.processIdentity !== undefined,
 					sessionIds:
 						sessionIds._tag === "Some"
@@ -713,10 +768,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 				endpoint.status !== "stopped" &&
 				(!endpoint.managed || endpoint.status === "healthy") &&
 				!stopping.has(instanceId) &&
-				openCodePromptProcessId(
-					endpoint.instanceId ?? instanceId,
-					endpoint.processIdentity ?? endpoint.url,
-				) === target;
+				processLabel(instanceId, endpoint, observing) === target;
 
 			const processGone = (instanceId: string, target: string) =>
 				new OpenCodeUnavailable({
@@ -919,57 +971,64 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 					);
 					const { client, opened } = selected;
 					const stream = streams.get(instanceId);
-					if (stream?.source.isConnected()) {
-						setState(instanceId, "connected");
-						return client;
-					}
-					const healthClient = clientFor(endpoint, undefined, instanceId);
-					yield* Effect.tryPromise({
-						try: (signal) => healthClient.isHealthy(signal),
-						catch: (cause) => cause,
-					}).pipe(
-						Effect.flatMap((healthy) =>
-							healthy
-								? Effect.void
-								: Effect.fail("OpenCode server is not healthy"),
-						),
-						Effect.timeout(CONNECT_TIMEOUT),
-						Effect.mapError((cause) =>
-							unreachable(instanceId, endpoint.url, cause),
-						),
-						// A freshly opened stream must be live before the caller acts,
-						// or events for that action could be missed.
-						Effect.andThen(
-							stream
-								? Deferred.await(stream.connected).pipe(
-										Effect.timeoutOrElse({
-											duration: CONNECT_TIMEOUT,
-											orElse: () =>
-												Effect.fail(
-													unreachable(
-														instanceId,
-														endpoint.url,
-														"event stream did not connect",
+					if (stream?.source.isConnected()) setState(instanceId, "connected");
+					else {
+						const healthClient = clientFor(endpoint, undefined, instanceId);
+						yield* Effect.tryPromise({
+							try: (signal) => healthClient.isHealthy(signal),
+							catch: (cause) => cause,
+						}).pipe(
+							Effect.flatMap((healthy) =>
+								healthy
+									? Effect.void
+									: Effect.fail("OpenCode server is not healthy"),
+							),
+							Effect.timeout(CONNECT_TIMEOUT),
+							Effect.mapError((cause) =>
+								unreachable(instanceId, endpoint.url, cause),
+							),
+							// A freshly opened stream must be live before the caller acts,
+							// or events for that action could be missed.
+							Effect.andThen(
+								stream
+									? Effect.suspend(() => Deferred.await(stream.connected)).pipe(
+											Effect.timeoutOrElse({
+												duration: CONNECT_TIMEOUT,
+												orElse: () =>
+													Effect.fail(
+														unreachable(
+															instanceId,
+															endpoint.url,
+															"event stream did not connect",
+														),
 													),
+											}),
+										)
+									: Effect.void,
+							),
+							// Don't leave a stream this call opened retrying a dead server.
+							Effect.tapError(() =>
+								opened && streams.get(instanceId) === stream
+									? gate.withPermits(1)(
+											closeStream(instanceId).pipe(
+												Effect.tap(() =>
+													Effect.sync(() => setState(instanceId, "failed")),
 												),
-										}),
-									)
-								: Effect.void,
-						),
-						// Don't leave a stream this call opened retrying a dead server.
-						Effect.tapError(() =>
-							opened && streams.get(instanceId) === stream
-								? gate.withPermits(1)(
-										closeStream(instanceId).pipe(
-											Effect.tap(() =>
-												Effect.sync(() => setState(instanceId, "failed")),
 											),
-										),
-									)
-								: Effect.void,
-						),
-					);
-					return client;
+										)
+									: Effect.void,
+							),
+						);
+					}
+					if (!stream?.observed) return client;
+					// A connect, this use's or a reconnect, may have relabelled the process
+					// this client was built for.
+					const connected = yield* resolveIn(instanceId);
+					if (target === undefined)
+						return clientFor(connected ?? endpoint, directory, instanceId);
+					if (!matchesControlTarget(instanceId, connected, target))
+						return yield* processGone(instanceId, target);
+					return clientFor(connected, directory, instanceId);
 				});
 
 			// A survivor re-adopted at startup is running before any use. Open its
@@ -1172,7 +1231,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 												_tag: "connected",
 												instanceId: subscribedId,
 												providerProcessId: stream.promptProcessId,
-												managed: stream.managed,
+												namesProcess: namesProcess(stream),
 												health: stream.source.getHealth(),
 											});
 										// Recover every already-open instance, including sessions
@@ -1186,7 +1245,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 													_tag: "connected",
 													instanceId: runningId,
 													providerProcessId: running.promptProcessId,
-													managed: running.managed,
+													namesProcess: namesProcess(running),
 													health: running.source.getHealth(),
 												});
 											// A late subscriber gets its own replay; others never see it.
@@ -1349,6 +1408,9 @@ export const OpenCodeInstancesLive = makeOpenCodeInstancesLive(
 			return {
 				instanceId: instance.id,
 				processIdentity: yield* getManagedOpenCodeProcessIdentity(instance.id),
+				observed: instance.managed
+					? undefined
+					: yield* getObservedOpenCodeProcess(instance.id),
 				url,
 				status: instance.status,
 				managed: instance.managed,
@@ -1359,6 +1421,7 @@ export const OpenCodeInstancesLive = makeOpenCodeInstancesLive(
 		control: {
 			stopped: stoppedManagedOpenCode,
 			start: startInstance,
+			observe: recordObservedOpenCodeProcess,
 			removed: Stream.unwrap(
 				Effect.map(subscribeToDaemonEvents, (events) =>
 					Stream.fromSubscription(events).pipe(

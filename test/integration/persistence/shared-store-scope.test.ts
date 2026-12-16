@@ -1023,7 +1023,7 @@ describe("shared-store project scope", () => {
 				return Stream.make({
 					_tag: "connected",
 					instanceId: "opencode",
-					managed: true,
+					namesProcess: true,
 					providerProcessId: "current-process",
 					health: {
 						connected: true,

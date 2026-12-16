@@ -52,6 +52,8 @@
 // 28. an idle scan, or one where only an unmarked listener goes, still runs ps; one where an
 //     unmarked listener appears re-reads every known process's environment; or server_gone is not
 //     recorded when a server goes without a ps.
+// 29. listenerOn reads an lsof that exited 2, or printed an error, as "nothing listens", so a
+//     failed scan relabels an external OpenCode by its URL (conduit-test-819ve.23).
 // IPv4 and IPv6 of one process as one server is 9; the hold is 7; server_gone is 5, 6 and 10.
 import { spawn } from "node:child_process";
 import {
@@ -78,6 +80,7 @@ import {
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import {
+	listenerOn,
 	makePortWatcherLive,
 	PortWatcher,
 } from "../../../src/lib/domain/persistence/Services/port-watcher.js";
@@ -515,6 +518,36 @@ describe("PortWatcher, lsof and ps only", () => {
 					fake.set("listen.rc", "1");
 				},
 				(fake) => scans(fake, 3),
+			),
+	);
+
+	it.live(
+		"29: listenerOn fails an lsof that errored, and finds nothing only in a clean exit 1",
+		() =>
+			withDir((_, fake) =>
+				Effect.gen(function* () {
+					fake.set("listen.rc", "2");
+					const exited = yield* Effect.flip(listenerOn(3000));
+					fake.set("listen.rc", "1");
+					fake.set("listen.err", "lsof: failed\n");
+					const printed = yield* Effect.flip(listenerOn(3000));
+					fake.set("listen.err", undefined);
+					return {
+						exited: exited._tag,
+						printed: printed._tag,
+						none: yield* listenerOn(3000),
+					};
+				}).pipe(Effect.provide(config(1000, 0, ""))),
+			).pipe(
+				Effect.tap((read) =>
+					Effect.sync(() => {
+						expect(read).toEqual({
+							exited: "PortScanError",
+							printed: "PortScanError",
+							none: undefined,
+						});
+					}),
+				),
 			),
 	);
 });

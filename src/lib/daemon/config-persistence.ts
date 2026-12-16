@@ -27,7 +27,10 @@ import {
 	AccountUnroutable,
 	UsageLimitsSettingSchema,
 } from "../contracts/limit-recovery.js";
-import { ManagedOpenCodeProcessIdentitySchema } from "../contracts/managed-opencode.js";
+import {
+	ManagedOpenCodeProcessIdentitySchema,
+	ObservedOpenCodeProcessSchema,
+} from "../contracts/managed-opencode.js";
 import { ProjectColorSchema } from "../contracts/project-color.js";
 import { SessionModeSchema } from "../contracts/project-file.js";
 import { ProjectShellEnvConfigSchema } from "../contracts/project-shell-env.js";
@@ -174,6 +177,7 @@ const DaemonInstanceSchema = Schema.Struct({
 	version: Schema.optionalKey(Schema.String),
 	processIdentity: Schema.optionalKey(ManagedOpenCodeProcessIdentitySchema),
 	processStopped: Schema.optionalKey(Schema.Literal(true)),
+	observedProcess: Schema.optionalKey(ObservedOpenCodeProcessSchema),
 	env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	url: Schema.optionalKey(Schema.String),
 	driver: Schema.optionalKey(KnownProviderDriverKindSchema),
@@ -318,14 +322,27 @@ export const DaemonConfigSchema = Schema.Struct({
 	)
 	.annotate({ identifier: "DaemonConfig" });
 
+const withoutDamagedObservation = (
+	instance: Record<string, unknown>,
+): Record<string, unknown> => {
+	if (
+		instance["observedProcess"] === undefined ||
+		Schema.is(ObservedOpenCodeProcessSchema)(instance["observedProcess"])
+	)
+		return instance;
+	const { observedProcess: _observed, ...settings } = instance;
+	return settings;
+};
+
 // Process recovery is disposable. A damaged recovery field must not invalidate
 // authentication, project registration, or any other daemon setting.
 export const sanitizeRestartMetadata = (value: unknown): unknown => {
 	if (!isRecord(value) || !Array.isArray(value["instances"])) return value;
 	return {
 		...value,
-		instances: value["instances"].map((instance: unknown) => {
-			if (!isRecord(instance)) return instance;
+		instances: value["instances"].map((entry: unknown) => {
+			if (!isRecord(entry)) return entry;
+			const instance = withoutDamagedObservation(entry);
 			const pid = instance["pid"];
 			const version = instance["version"];
 			const identity = instance["processIdentity"];

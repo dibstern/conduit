@@ -374,21 +374,23 @@ export const listenerOn = (port: number) =>
 				env: { ...process.env, LC_ALL: "C" },
 			};
 			// lsof exits 1 with no output when nothing listens.
-			const { stdout: listening } = yield* subprocess.run(
-				"lsof",
-				[
-					"-nP",
-					"-w",
-					"-a",
-					`-iTCP:${port}`,
-					"-sTCP:LISTEN",
-					"-u",
-					String(uid),
-					"-F",
-					"ptn",
-				],
-				options,
-			);
+			const listening = yield* subprocess
+				.run(
+					"lsof",
+					[
+						"-nP",
+						"-w",
+						"-a",
+						`-iTCP:${port}`,
+						"-sTCP:LISTEN",
+						"-u",
+						String(uid),
+						"-F",
+						"ptn",
+					],
+					options,
+				)
+				.pipe(Effect.flatMap(scanned("lsof")));
 			let pid = 0;
 			let type = "";
 			for (const line of listening.split("\n")) {
@@ -406,17 +408,20 @@ export const listenerOn = (port: number) =>
 				}
 			}
 			if (hosts.size === 0) return undefined;
-			const { stdout } = yield* subprocess.run(
-				"ps",
-				[
-					"-ww",
-					"-p",
-					[...hosts.keys()].join(","),
-					"-o",
-					"pid=,ppid=,lstart=,command=",
-				],
-				options,
-			);
+			// ps exits 1 when a listed pid is gone, which no longer listens.
+			const stdout = yield* subprocess
+				.run(
+					"ps",
+					[
+						"-ww",
+						"-p",
+						[...hosts.keys()].join(","),
+						"-o",
+						"pid=,ppid=,lstart=,command=",
+					],
+					options,
+				)
+				.pipe(Effect.flatMap(scanned("ps")));
 			for (const line of stdout.split("\n")) {
 				const row = PS_ROW.exec(line);
 				if (row) started.set(Number(row[1]), Date.parse(row[3] ?? ""));
@@ -429,6 +434,18 @@ export const listenerOn = (port: number) =>
 			? undefined
 			: { server: { pid, startedAt, port } satisfies ServerKey, host };
 	});
+
+/** A scan command's stdout, where exit 1 found nothing; any other exit, or stderr, fails the scan. */
+const scanned =
+	(command: string) =>
+	(result: { stdout: string; stderr: string; exitCode: number }) =>
+		result.stderr === "" && result.exitCode <= 1
+			? Effect.succeed(result.stdout)
+			: Effect.fail(
+					new PortScanError({
+						reason: `${command} exit ${result.exitCode}: ${result.stderr.slice(0, 200)}`,
+					}),
+				);
 
 /** `lsof -F` output as [pid, [fd, device, name]]; malformed lines fail the scan. */
 const lsofFields = (stdout: string) =>
