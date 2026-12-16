@@ -8,6 +8,7 @@ import type { ClaudeEventPersistEffect } from "../../persistence/effect/claude-e
 import type { CommitAndSignalProject } from "../../persistence/effect/commit-and-signal.js";
 import { makeEventStoreEffect } from "../../persistence/effect/event-store-effect.js";
 import { makeProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
+import { stampSessionVersions } from "../../persistence/effect/session-version.js";
 import { isRecord } from "../../utils.js";
 import { isClaudeResumeRefused } from "../event-sink-errors.js";
 import { translateProviderRuntimeEventToDomain } from "../provider-runtime-event-to-domain.js";
@@ -373,10 +374,7 @@ export const settleDirectSend = (
 				AND ${row.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
 					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})`;
 		yield* tx.stamp((version) =>
-			tx.sql<{ id: string }>`UPDATE sessions SET version = ${version}
-			WHERE id = ${row.session_id} RETURNING id`.pipe(
-				Effect.map((rows) => rows.map(({ id }) => id)),
-			),
+			stampSessionVersions(tx.sql, [row.session_id], version),
 		);
 	}).pipe(Effect.mapError(toStoreFault));
 
@@ -395,10 +393,7 @@ export const requeueLegacySend = (
 				AND status = 'running' AND attempt_count = ${row.attempt_count} RETURNING command_id`;
 		if (requeued.length > 0)
 			yield* tx.stamp((version) =>
-				tx.sql<{ id: string }>`UPDATE sessions SET version = ${version}
-				WHERE id = ${row.session_id} RETURNING id`.pipe(
-					Effect.map((rows) => rows.map(({ id }) => id)),
-				),
+				stampSessionVersions(tx.sql, [row.session_id], version),
 			);
 	}).pipe(Effect.mapError(toStoreFault));
 
@@ -468,9 +463,6 @@ export const settleSend = (
 			evidence.observedAt,
 		);
 		yield* tx.stamp((version) =>
-			sql<{ id: string }>`UPDATE sessions SET version = ${version}
-				WHERE id = ${send.sessionId} RETURNING id`.pipe(
-				Effect.map((rows) => rows.map(({ id }) => id)),
-			),
+			stampSessionVersions(sql, [send.sessionId], version),
 		);
 	}).pipe(Effect.mapError(toStoreFault));

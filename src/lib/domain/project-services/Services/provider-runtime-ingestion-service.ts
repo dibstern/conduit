@@ -28,6 +28,7 @@ import {
 } from "../../../persistence/effect/run-ledger-arm.js";
 import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
 import { isSessionDeleted } from "../../../persistence/effect/session-seeder-effect.js";
+import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
 import {
 	type CanonicalEvent,
 	canonicalEvent,
@@ -789,12 +790,7 @@ export const makeProviderRuntimeIngestionLive = (
 											// Enroll actual inserts in the same committed advance.
 											if (seededSessionIds.length > 0)
 												yield* stamp((version) =>
-													sql<{
-														readonly id: string;
-													}>`UPDATE sessions SET version = ${version}
-												WHERE id IN (SELECT value FROM json_each(${JSON.stringify(seededSessionIds)})) RETURNING id`.pipe(
-														Effect.map((rows) => rows.map(({ id }) => id)),
-													),
+													stampSessionVersions(sql, seededSessionIds, version),
 												);
 											for (const { event, record } of prepared)
 												if (!deleted.has(event.sessionId))

@@ -24,6 +24,7 @@ import type {
 import * as Failure from "../../../effect/failure-classification.js";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
 import { mapToolName } from "../../../provider/opencode/event-translator.js";
 import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
 import { numberTurnMessages } from "../../../turn-message-numbers.js";
@@ -541,11 +542,7 @@ export const makeRecapServiceLive = (
 							};
 							yield* sql`INSERT INTO turn_recaps (turn_id, session_id, version, scope, first_ordinal, last_ordinal, text, model, duration_ms, created_at) VALUES (${recap.turnId}, ${recap.sessionId}, ${recap.version}, ${recap.scope}, ${recap.firstOrdinal}, ${recap.lastOrdinal}, ${recap.text}, ${recap.model}, ${recap.durationMs}, ${recap.createdAt})`;
 							yield* stamp((version) =>
-								sql<{
-									id: string;
-								}>`UPDATE sessions SET version = ${version} WHERE id = ${input.sessionId} RETURNING id`.pipe(
-									Effect.map((rows) => rows.map(({ id }) => id)),
-								),
+								stampSessionVersions(sql, [input.sessionId], version),
 							);
 							return recap;
 						}),

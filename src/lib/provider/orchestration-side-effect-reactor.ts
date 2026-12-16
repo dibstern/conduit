@@ -62,6 +62,7 @@ import {
 	ledgerFenceWakes,
 } from "../persistence/effect/run-ledger-arm.js";
 import { loadLedger } from "../persistence/effect/run-ledger-store.js";
+import { stampSessionVersions } from "../persistence/effect/session-version.js";
 import { type CanonicalEvent, canonicalEvent } from "../persistence/events.js";
 import { normalizeClaudeLaunchInput } from "./claude/claude-runner-wire.js";
 import type { ClaudeLaunchConfig } from "./claude/claude-sdk-env.js";
@@ -1071,10 +1072,10 @@ export class ProviderSideEffectReactor {
 									.sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate'
 						WHERE command_id = ${row.command_id} AND project_key = ${row.project_key} AND status = 'side_effect_requested'`;
 								yield* stamp((version) =>
-									this.options.sql<{
-										id: string;
-									}>`UPDATE sessions SET version = ${version} WHERE id = ${row.session_id} RETURNING id`.pipe(
-										Effect.map((rows) => rows.map(({ id }) => id)),
+									stampSessionVersions(
+										this.options.sql,
+										[row.session_id],
+										version,
 									),
 								);
 								// CONTRACT.md 2.1 row 215, 4.10: the direct marker's event, in the marker's
@@ -1865,11 +1866,7 @@ export class ProviderSideEffectReactor {
 						ownedKey = `${claimed.request_sequence}:${claimed.attempt_count}`;
 						this.executingSends.set(ownedKey, claimed);
 						yield* stamp((version) =>
-							this.options.sql<{
-								id: string;
-							}>`UPDATE sessions SET version = ${version} WHERE id = ${row.session_id} RETURNING id`.pipe(
-								Effect.map((rows) => rows.map(({ id }) => id)),
-							),
+							stampSessionVersions(this.options.sql, [row.session_id], version),
 						);
 					}
 					return claimed && exhausted
@@ -3246,11 +3243,11 @@ export class ProviderSideEffectReactor {
 									(row.status !== "running" ? { id: randomUUID() } : undefined))
 								: undefined;
 						const stampSession = stamp((version) =>
-							this.options.sql<{
-								id: string;
-							}>`UPDATE sessions SET version = ${version}
-					WHERE id = ${row.session_id} AND project_id = ${row.project_key} RETURNING id`.pipe(
-								Effect.map((rows) => rows.map(({ id }) => id)),
+							stampSessionVersions(
+								this.options.sql,
+								[row.session_id],
+								version,
+								row.project_key,
 							),
 						);
 						// A claimed send whose run started belongs to its provider's loss.

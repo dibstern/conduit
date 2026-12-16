@@ -56,6 +56,7 @@ import {
 	createLedgerSession,
 	loadLedger,
 } from "./run-ledger-store.js";
+import { stampSessionVersions } from "./session-version.js";
 import { endToolCalls } from "./tool-call-end.js";
 import { quietTools } from "./tool-row-run.js";
 import { writeTranscriptNotice } from "./transcript-notice.js";
@@ -1239,11 +1240,13 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					}
 				}
 				// A folded fact advances the read model (A.21): its session row takes the version.
-				const stamped = yield* sql<{ id: string }>`
-					UPDATE sessions SET version = ${ctx.version} WHERE id = ${event.sessionId}
-					RETURNING id`;
+				const stamped = yield* stampSessionVersions(
+					sql,
+					[event.sessionId],
+					ctx.version,
+				);
 				const touch: ProjectionTouch = {
-					sessionIds: [...noticed.sessionIds, ...stamped.map(({ id }) => id)],
+					sessionIds: [...noticed.sessionIds, ...stamped],
 					collections: [
 						...new Set([
 							...noticed.collections,

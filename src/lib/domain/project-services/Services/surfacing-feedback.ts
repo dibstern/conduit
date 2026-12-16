@@ -10,6 +10,7 @@ import {
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
 
 const surfacingTextEligibility = (sql: SqlClient.SqlClient) => sql`
 	mp.type = 'text' AND m.role = 'assistant' AND m.turn_id IS NOT NULL
@@ -192,7 +193,7 @@ export const makeSurfacingFeedback = Effect.gen(function* () {
 							Effect.gen(function* () {
 								yield* sql`UPDATE message_parts SET version = ${version} WHERE id = ${partId}`;
 								yield* sql`UPDATE messages SET version = ${version} WHERE id = ${part.message_id}`;
-								yield* sql`UPDATE sessions SET version = ${version} WHERE id = ${part.session_id}`;
+								yield* stampSessionVersions(sql, [part.session_id], version);
 								return [part.session_id];
 							}),
 						);

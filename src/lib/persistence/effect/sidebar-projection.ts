@@ -22,6 +22,7 @@ import {
 	pendingApprovalCountsByType,
 	sessionRowsToSessionInfoList,
 } from "./read-query-effect.js";
+import { stampSessionVersions } from "./session-version.js";
 
 const decodeRow = Schema.decodeUnknownSync(
 	Schema.fromJsonString(SidebarRowSchema),
@@ -215,16 +216,24 @@ export const rerootSession = (
 			SELECT root_id, (SELECT id FROM up WHERE parent_id IS NULL) AS next
 			FROM sessions WHERE id = ${sessionId}`;
 		if (row === undefined) return [];
-		if (row.root_id !== row.next)
-			yield* sql`
+		if (row.root_id !== row.next) {
+			const moved = yield* sql<{ id: string }>`
 				WITH RECURSIVE subtree(id) AS (
 					SELECT ${sessionId}
 					UNION
 					SELECT child.id FROM sessions child
 					JOIN subtree ON child.parent_id = subtree.id
 				)
-				UPDATE sessions SET root_id = ${row.next}${version === undefined ? sql.literal("") : sql`, version = ${version}`}
-				WHERE id IN (SELECT id FROM subtree) AND root_id IS NOT ${row.next}`;
+				UPDATE sessions SET root_id = ${row.next}
+				WHERE id IN (SELECT id FROM subtree) AND root_id IS NOT ${row.next}
+				RETURNING id`;
+			if (version !== undefined)
+				yield* stampSessionVersions(
+					sql,
+					moved.map(({ id }) => id),
+					version,
+				);
+		}
 		return row.root_id === null ? [sessionId] : [sessionId, row.root_id];
 	});
 

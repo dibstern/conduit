@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
 
 /**
  * The only writer of `sessions.seen_version` (ADR-0004, Scope). Read state is a
@@ -34,10 +35,18 @@ const writeSeen = (
 			stamp((version) =>
 				sql
 					.unsafe<{ id: string }>(
-						`UPDATE sessions SET seen_version = ${seen}, version = ? WHERE id = ? AND (${MARKABLE}) AND ${seen} IS NOT COALESCE(seen_version, -1) RETURNING id`,
-						[...params, version, sessionId, ...params],
+						`UPDATE sessions SET seen_version = ${seen} WHERE id = ? AND (${MARKABLE}) AND ${seen} IS NOT COALESCE(seen_version, -1) RETURNING id`,
+						[...params, sessionId, ...params],
 					)
-					.pipe(Effect.map((rows) => rows.map((row) => row.id))),
+					.pipe(
+						Effect.flatMap((rows) =>
+							stampSessionVersions(
+								sql,
+								rows.map((row) => row.id),
+								version,
+							),
+						),
+					),
 			),
 		);
 		return stamped.length > 0;

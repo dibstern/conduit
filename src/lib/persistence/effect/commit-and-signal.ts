@@ -40,6 +40,7 @@ import type { ProjectionRunnerError } from "./projection-runner-effect.js";
 import { ProjectionRunnerEffectTag } from "./projection-runner-effect.js";
 import { SessionRollupProjects } from "./session-rollup-projects.js";
 import { SessionStateProjectionNotifierTag } from "./session-state-projection-notifier.js";
+import { stampSessionVersions } from "./session-version.js";
 import { readSessionWorktreeOwnershipSnapshot } from "./session-worktree-ownership.js";
 import { overlaySidebar, refreshSidebar } from "./sidebar-projection.js";
 
@@ -163,9 +164,11 @@ export type CommitAndSignalJoin<E> = (
  * Move read-model rows that no event produced, and announce the move.
  *
  * `apply` is handed the read-model version it must stamp onto every row it
- * touches, and returns the session ids it wrote, including deleted ids. Those
- * ids are announced by the same post-COMMIT `publishAdvance` a projection would
- * use — there is no second publish, and no way to reach this without one.
+ * touches, and returns the session ids it wrote, including deleted ids. A
+ * session row takes it only through `stampSessionVersions`, the column's one
+ * writer. Those ids are announced by the same post-COMMIT `publishAdvance` a
+ * projection would use — there is no second publish, and no way to reach this
+ * without one.
  *
  * The shape is deliberately awkward in one direction: a caller cannot take a
  * version without also being asked which rows it stamped. A direct write that
@@ -361,10 +364,7 @@ const makeOverlay =
 	): CommitAndSignalOverlay =>
 	(sessionIds) =>
 		stamp((version) =>
-			sql<{ id: string }>`UPDATE sessions SET version = ${version}
-			WHERE id IN (SELECT value FROM json_each(${JSON.stringify(sessionIds)}))
-			${projectId === undefined ? sql.literal("") : sql`AND project_id = ${projectId}`}
-			RETURNING id`.pipe(Effect.map((rows) => rows.map(({ id }) => id))),
+			stampSessionVersions(sql, sessionIds, version, projectId),
 		);
 
 /** Describe the final state inside the transaction that will be announced. */
@@ -654,8 +654,7 @@ const makeCommitAndSignalWithStore = Effect.fn(function* (
 								// recovery above folded (6.5; A.21 N13). Contract silent on how.
 								if (lost)
 									yield* stamp((version) =>
-										sql<{ id: string }>`UPDATE sessions SET version = ${version}
-											WHERE id IN ${sql.in([...lost])} RETURNING id`.pipe(
+										stampSessionVersions(sql, [...lost], version).pipe(
 											Effect.as([...lost]),
 										),
 									);

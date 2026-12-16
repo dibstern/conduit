@@ -38,6 +38,7 @@ import {
 import { inheritForkHistory } from "./inherit-fork-history.js";
 import { makeProviderStateEffect } from "./provider-state-effect.js";
 import { makeRunLedgerArm } from "./run-ledger-arm.js";
+import { stampSessionVersions } from "./session-version.js";
 import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
 import { stampThinkingRun, stampToolRow } from "./tool-row-run.js";
@@ -180,10 +181,8 @@ const stampSessions = (
 	version: number,
 ): Effect.Effect<ProjectionTouch, SqlError, SqlClient.SqlClient> =>
 	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
 		const written = [...new Set(sessionIds)];
-		for (const id of written)
-			yield* sql`UPDATE sessions SET version = ${version} WHERE id = ${id}`;
+		yield* stampSessionVersions(yield* SqlClient.SqlClient, written, version);
 		return {
 			sessionIds: written,
 			collections: written.length > 0 ? ["sessions"] : [],
@@ -204,11 +203,15 @@ const refreshLastUserMessageAt = (sessionId: string, version: number) =>
 		const [latest] = yield* sql<{ created_at: number | null }>`
 			SELECT MAX(messages.created_at) AS created_at FROM messages
 			WHERE messages.session_id = ${sessionId} AND ${sql.literal(HUMAN_USER_MESSAGE_SQL)}`;
-		return ids(
-			yield* sql<{ id: string }>`
-			UPDATE sessions SET last_user_message_at = ${latest?.created_at ?? null}, version = ${version}
+		return yield* stampSessionVersions(
+			sql,
+			ids(
+				yield* sql<{ id: string }>`
+			UPDATE sessions SET last_user_message_at = ${latest?.created_at ?? null}
 			WHERE id = ${sessionId} AND last_user_message_at IS NOT ${latest?.created_at ?? null}
 			RETURNING id`,
+			),
+			version,
 		);
 	});
 
@@ -248,8 +251,7 @@ export const stampMessage = (
 					changedSessions.push(
 						...ids(
 							yield* sql<{ id: string }>`
-						UPDATE sessions SET last_user_message_at = MAX(COALESCE(last_user_message_at, ${row.created_at}), ${row.created_at}),
-							version = ${version}
+						UPDATE sessions SET last_user_message_at = MAX(COALESCE(last_user_message_at, ${row.created_at}), ${row.created_at})
 						WHERE id = ${row.session_id}
 						AND (last_user_message_at IS NULL OR last_user_message_at < ${row.created_at})
 						RETURNING id`,
@@ -260,8 +262,7 @@ export const stampMessage = (
 					...ids(
 						yield* sql<{
 							id: string;
-						}>`UPDATE sessions SET fork_point_timestamp = ${row.created_at},
-					version = ${version}
+						}>`UPDATE sessions SET fork_point_timestamp = ${row.created_at}
 					WHERE id = ${row.session_id} AND fork_point_event = ${messageId}
 					AND fork_point_timestamp IS NOT ${row.created_at} RETURNING id`,
 					),
@@ -269,6 +270,7 @@ export const stampMessage = (
 			}
 			sessionIds.push(...owners(rows));
 		}
+		yield* stampSessionVersions(sql, changedSessions, version);
 		// A message row that vanished under its own event went with the session
 		// that owned it, and the session projector reports that removal by name.
 		// Nothing to add here: the missing id is a message id, and the advance
@@ -302,8 +304,7 @@ const removeMessages = (
 				? []
 				: ids(
 						yield* sql<{ id: string }>`UPDATE sessions SET
-				fork_point_timestamp = (SELECT created_at FROM messages WHERE id = fork_point_event AND session_id = ${sessionId}),
-				version = ${ctx.version}
+				fork_point_timestamp = (SELECT created_at FROM messages WHERE id = fork_point_event AND session_id = ${sessionId})
 				WHERE id = ${sessionId}
 				AND fork_point_event IN (SELECT value FROM json_each(${JSON.stringify(pending)}))
 				AND EXISTS (SELECT 1 FROM messages WHERE id = fork_point_event AND session_id = ${sessionId}
