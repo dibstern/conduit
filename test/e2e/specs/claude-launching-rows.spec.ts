@@ -180,13 +180,13 @@ test.describe("Claude launching rows", () => {
 				expect.soft(nested[AGENT_A]?.label).toContain("2 nested tasks running");
 
 				// The SDK drops each task from its live list one message before
-				// the task's outcome. No row may read "no longer running" between.
+				// the task's outcome. No row may end between.
 				await page.evaluate(() => {
 					const seen: string[] = [];
-					Object.assign(window, { goneLaunches: seen });
+					Object.assign(window, { endedLaunches: seen });
 					new MutationObserver(() => {
 						for (const node of document.querySelectorAll(
-							'.tool-item[data-launch-state="gone"]',
+							'.tool-item[data-launch-state="ended"]',
 						))
 							seen.push(node.getAttribute("data-tool-id") ?? "");
 					}).observe(document.body, {
@@ -220,9 +220,10 @@ test.describe("Claude launching rows", () => {
 					.soft(
 						await page.evaluate(
 							() =>
-								(window as unknown as { goneLaunches: string[] }).goneLaunches,
+								(window as unknown as { endedLaunches: string[] })
+									.endedLaunches,
 						),
-						"rows that read no longer running before their outcome",
+						"rows that ended before their outcome",
 					)
 					.toEqual([]);
 
@@ -273,7 +274,7 @@ test.describe("Claude launching rows", () => {
 			},
 		});
 
-		test("rows with no outcome read No longer running after a restart", async ({
+		test("rows with no outcome read No longer listed after a restart", async ({
 			page,
 			harness,
 		}, testInfo) => {
@@ -334,11 +335,13 @@ test.describe("Claude launching rows", () => {
 				await expect
 					.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
 					.toContain("ok, still here.");
-				const gone = { state: "gone", nested: "" };
+				// The stopped runner reports an empty task list before its scope is lost,
+				// so each row ends delisted (first cause wins, conduit-test-819ve).
+				const delisted = { state: "ended", nested: "" };
 				const restarted = await recordWhen(steps, page, "after-restart", {
-					[SHELL]: gone,
-					[AGENT_A]: gone,
-					[AGENT_B]: gone,
+					[SHELL]: delisted,
+					[AGENT_A]: delisted,
+					[AGENT_B]: delisted,
 				});
 				await expect.poll(childStatuses).toEqual(["idle", "idle"]);
 				statusReport.push({ step: "after-restart", statuses: childStatuses() });
@@ -347,7 +350,7 @@ test.describe("Claude launching rows", () => {
 				for (const id of [SHELL, AGENT_A, AGENT_B])
 					expect
 						.soft(restarted[id]?.meta, id)
-						.toMatch(/^no longer running( · |$)/);
+						.toMatch(/^no longer listed( · |$)/);
 				await page.reload();
 				await expect
 					.poll(() => chat.getLastAssistantText(), { timeout: 30_000 })
@@ -357,7 +360,7 @@ test.describe("Claude launching rows", () => {
 					page,
 					"after-restart-reloaded",
 					{
-						[SHELL]: gone,
+						[SHELL]: delisted,
 					},
 				);
 				for (const id of [SHELL, AGENT_A, AGENT_B])
