@@ -43,3 +43,13 @@ export function canonicalEvent<K extends LiveEventType>(
 		createdAt: opts?.createdAt ?? Date.now(),
 	} as CanonicalEvent & { readonly type: K; readonly data: EventPayloadMap[K] };
 }
+
+/**
+ * ADR-0017: the schema version of a tool event whose adapter settled its outcome once. Such an
+ * event's outcome is mapped 1:1; an older one's is judged by the legacy rule.
+ */
+export const SETTLED_TOOL_OUTCOME_VERSION = 3;
+
+export function settlesToolOutcome(metadata: EventMetadata): boolean {
+	return (metadata.schemaVersion ?? 0) >= SETTLED_TOOL_OUTCOME_VERSION;
+}

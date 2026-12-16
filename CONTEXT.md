@@ -621,12 +621,14 @@ and runner recovery all settle through it.
 
 ## Tool Outcome
 
-**Tool Outcome** is a completed tool's `succeeded` or `failed` result, recorded
-by its provider adapter in `tool.completed.outcome`. Cursor classifies live
-calls and reconciled conversation steps through one converter. Readers use
-that outcome; the message projection stores it as `completed` or `error`.
-The stored-event decoder fills a missing outcome from legacy
-`metadata.isError === true`, so existing events need no migration.
+**Tool Outcome** is how a tool ended, `succeeded`, `failed` or `stopped`,
+recorded once by its provider adapter in `tool.completed.outcome` (ADR-0017).
+Cursor classifies live calls and reconciled conversation steps through one
+converter. A background launch's receipt is a `tool.running` with a `result`,
+so the tool stays open until its task's outcome ends it. Events at
+`schemaVersion` 3 (Claude so far) project the outcome 1:1 as `completed`,
+`error` or `stopped`; older events keep the legacy rules (`metadata.isError`,
+the task outcome in metadata), so existing events need no migration.
 
 ## Tool File Change
 

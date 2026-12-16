@@ -130,6 +130,7 @@ describe("translateProviderRuntimeEventToDomain", () => {
 	it.each([
 		"succeeded",
 		"failed",
+		"stopped",
 	] as const)("preserves the typed %s tool outcome", (outcome) => {
 		const { events } = translateProviderRuntimeEventToDomain(
 			runtimeEvent({
@@ -561,7 +562,7 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					callId: "provider-tool-123",
 					input: { tool: "Bash", command: "pnpm test" },
 				},
-				metadata: expect.objectContaining({ schemaVersion: 2 }),
+				metadata: expect.objectContaining({ schemaVersion: 3 }),
 			}),
 		);
 		expect(running).toEqual(
@@ -995,5 +996,185 @@ describe("translateProviderRuntimeEventToDomain", () => {
 		);
 
 		expect(events[0]?.createdAt).toBe(0);
+	});
+});
+
+// ADR-0017: a version 3 tool event carries the tool's closed outcome, which the projector maps 1:1.
+// Below 3 (stored before, or a provider not yet migrated) the projector keeps the legacy rule.
+// How it could fail: a Claude event is not stamped, so its outcome is judged again; the decoder
+// still fills a missing outcome; stopped is dropped on the way; a launch receipt ends its row; a
+// resultless outcome is refused by the legacy guard or wipes the receipt; a legacy isError is lost.
+describe("Tool Outcome", () => {
+	const tool = (
+		providerId: string,
+		partId: string,
+		events: readonly Record<string, unknown>[],
+	) => [
+		runtimeEvent({
+			eventId: `${partId}-start`,
+			type: "tool.started",
+			providerId,
+			data: {
+				messageId: "message-1",
+				partId,
+				toolName: "Bash",
+				callId: partId,
+				input: { command: "sleep 8" },
+			},
+		}),
+		...events.map((event, index) =>
+			runtimeEvent({
+				eventId: `${partId}-${index}`,
+				providerId,
+				...event,
+				data: {
+					messageId: "message-1",
+					partId,
+					...(event["data"] as Record<string, unknown>),
+				},
+			}),
+		),
+	];
+	const project = async (events: readonly ProviderRuntimeEvent[]) => {
+		const harness = makeEffectProjectionHarness();
+		try {
+			await harness.ingestBatch([
+				runtimeEvent({
+					eventId: "session-created",
+					type: "session.created",
+					data: { title: "Tools", providerSessionId: "sdk" },
+				}),
+				runtimeEvent({
+					eventId: "message-created",
+					type: "message.created",
+					data: { messageId: "message-1", role: "assistant" },
+				}),
+				...events,
+			]);
+			return await harness.query<{
+				id: string;
+				status: string | null;
+				ended: number;
+				result: string | null;
+				result_bytes: number | null;
+			}>(
+				"SELECT id, status, ended_at IS NOT NULL AS ended, result, result_bytes FROM message_parts WHERE type = 'tool' ORDER BY id",
+			);
+		} finally {
+			await harness.dispose();
+		}
+	};
+
+	it("stamps version 3 on every Claude tool event and leaves other providers below it", () => {
+		const versions = (providerId: string) =>
+			foldRuntimeEvents(
+				tool(providerId, "tool-1", [
+					{ type: "tool.running", data: { result: "Launched" } },
+					{
+						type: "tool.completed",
+						data: { result: "ok", duration: 0, outcome: "succeeded" },
+					},
+				]),
+			).events.map(({ type, metadata }) => [type, metadata.schemaVersion]);
+		expect(versions("claude")).toEqual([
+			["tool.started", 3],
+			["tool.running", 3],
+			["tool.completed", 3],
+		]);
+		expect(versions("codex")).toEqual([
+			["tool.started", 2],
+			["tool.running", undefined],
+			["tool.completed", undefined],
+		]);
+	});
+
+	it.each([
+		["succeeded", "completed"],
+		["failed", "error"],
+		["stopped", "stopped"],
+	] as const)("ends a Claude tool whose outcome is %s with status %s", async (outcome, status) => {
+		expect(
+			await project(
+				tool("claude", "tool-1", [
+					{
+						type: "tool.completed",
+						// A backgrounded tool's own outcome is its end, whatever its metadata says.
+						data: {
+							result: "done",
+							duration: 1,
+							outcome,
+							metadata: { backgrounded: true, isError: true },
+						},
+					},
+				]),
+			),
+		).toMatchObject([{ id: "tool-1", status, ended: 1, result: '"done"' }]);
+	});
+
+	it("keeps a Claude launch receipt open, cut like a result, until the task's outcome ends it", async () => {
+		const receipt = `Command running in background ${"x".repeat(2_000)}`;
+		const launched = tool("claude", "tool-1", [
+			{ type: "tool.running", data: { result: receipt } },
+			{
+				type: "tool.completed",
+				data: { result: null, duration: 0, outcome: "failed" },
+			},
+		]);
+		const [open] = await project(launched.slice(0, -1));
+		expect(open).toMatchObject({ status: null, ended: 0 });
+		expect(JSON.parse(open?.result ?? "null")).toBe(receipt.slice(0, 2_000));
+		expect(open?.result_bytes).toBe(receipt.length);
+		expect(await project(launched)).toEqual([
+			{ ...open, status: "error", ended: 1 },
+		]);
+	});
+
+	it("fills only the status of an ended Claude tool on a later resultless outcome", async () => {
+		expect(
+			await project(
+				tool("claude", "tool-1", [
+					{
+						type: "tool.completed",
+						data: { result: "first", duration: 0, outcome: "succeeded" },
+					},
+					{
+						type: "tool.completed",
+						data: { result: null, duration: 0, outcome: "stopped" },
+					},
+				]),
+			),
+		).toMatchObject([{ status: "stopped", ended: 1, result: '"first"' }]);
+	});
+
+	it("keeps the legacy rule below version 3: isError fails, a backgrounded receipt stays open, its task outcome ends it", async () => {
+		expect(
+			await project([
+				...tool("codex", "failed", [
+					{
+						type: "tool.completed",
+						data: { result: "boom", duration: 0, metadata: { isError: true } },
+					},
+				]),
+				...tool("codex", "receipt", [
+					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
+					{
+						type: "tool.completed",
+						data: { result: "Launched", duration: 0, outcome: "succeeded" },
+					},
+				]),
+				...tool("codex", "task", [
+					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
+					{
+						type: "tool.completed",
+						data: { result: "Launched", duration: 0, outcome: "succeeded" },
+					},
+					{ type: "tool.running", data: { metadata: { outcome: "stopped" } } },
+				]),
+			]),
+		).toMatchObject([
+			{ id: "failed", status: "error", ended: 1 },
+			{ id: "receipt", status: null, ended: 0, result: '"Launched"' },
+			{ id: "task", status: "stopped", ended: 1, result: '"Launched"' },
+		]);
 	});
 });

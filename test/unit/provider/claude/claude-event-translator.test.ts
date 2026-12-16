@@ -46,18 +46,19 @@ function dataOf(
 	return event?.data as unknown as Record<string, unknown>;
 }
 
-/** A task step as the browser gets it from the store, which moves a metadata outcome into status. */
+/** A task step as the browser gets it from the store, whose status is the tool's outcome. */
 function storedTask(
 	init: Omit<Parameters<typeof createToolMessage>[0], "metadata">,
-	{ outcome, ...metadata }: Record<string, unknown>,
+	metadata: Record<string, unknown>,
+	outcome?: unknown,
 ): ToolMessage {
 	return createToolMessage({
 		...init,
 		metadata,
-		...(outcome === "completed"
-			? { status: "completed", outcome: "succeeded" }
+		...(outcome === "succeeded"
+			? { status: "completed", outcome }
 			: outcome === "failed"
-				? { status: "error", outcome: "failed" }
+				? { status: "error", outcome }
 				: outcome === "stopped"
 					? { status: "stopped" }
 					: {}),
@@ -605,6 +606,55 @@ describe("ClaudeEventTranslator", () => {
 		});
 		expect(completed).toHaveLength(1);
 		expect(dataOf(completed[0])["partId"]).toBe("toolu-local-bash");
+	});
+
+	it("ends a background shell with a terminal task_updated after progress follows its receipt", async () => {
+		const shellCtx = makeCtx({ subagentTasks: new Map(), eventSink: sink });
+		const system = (fields: Record<string, unknown>) =>
+			runTranslate(translator, shellCtx, {
+				type: "system",
+				task_id: "shell-task",
+				session_id: "sdk-sess",
+				...fields,
+			} as unknown as SDKMessage);
+		await system({
+			subtype: "task_started",
+			tool_use_id: "toolu-shell",
+			description: "sleep 30",
+			task_type: "local_bash",
+			is_backgrounded: true,
+		});
+		await runTranslate(translator, shellCtx, {
+			type: "user",
+			parent_tool_use_id: null,
+			session_id: "sdk-sess",
+			message: {
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "toolu-shell",
+						content: "Command running in background with ID: b1",
+					},
+				],
+			},
+		} as unknown as SDKMessage);
+		await system({
+			subtype: "task_progress",
+			tool_use_id: "toolu-shell",
+			description: "sleep 30",
+			usage: { total_tokens: 0, tool_uses: 0, duration_ms: 10 },
+		});
+		await system({ subtype: "task_updated", patch: { status: "failed" } });
+
+		const shell = sink.events.filter(
+			(event) => dataOf(event)["partId"] === "toolu-shell",
+		);
+		expect(
+			shell
+				.filter((event) => event.type === "tool.completed")
+				.map((event) => dataOf(event)["outcome"]),
+		).toEqual(["failed"]);
 	});
 
 	it("maps assistant snapshot thinking blocks through the project event sink, history, and frontend messages", async () => {
@@ -2337,6 +2387,135 @@ describe("ClaudeEventTranslator", () => {
 		).toMatchObject({ state: { kind: "finished" }, time: 500 });
 	});
 
+	it("keeps a held background nested launch open past its receipt until its task ends", async () => {
+		const ownership = createClaudeMessageOwnership({
+			childSessionIdFor: (taskId) => `claude-subagent-${taskId}`,
+		});
+		const runtimeCtx = makeCtx({
+			messageOwnership: ownership,
+			subagentTasks: new Map(),
+			eventSink: sink,
+		});
+		const apply: Parameters<typeof decideClaudeMessageOwnershipEffect>[2] = (
+			decisions,
+		) =>
+			Effect.forEach(
+				decisions,
+				(decision) =>
+					applyClaudeOwnershipDecisionEffect(undefined, runtimeCtx, decision),
+				{ discard: true },
+			);
+		const sdk = (message: Record<string, unknown>) =>
+			decideClaudeMessageOwnershipEffect(
+				runtimeCtx,
+				{ kind: "sdk", message: message as unknown as SDKMessage },
+				apply,
+			);
+
+		await Effect.runPromise(
+			Effect.gen(function* () {
+				yield* sdk({
+					type: "assistant",
+					uuid: "parent-message",
+					parent_tool_use_id: null,
+					message: {
+						content: [
+							{ type: "tool_use", id: "agent-tool", name: "Agent", input: {} },
+						],
+					},
+				});
+				yield* sdk({
+					type: "system",
+					subtype: "task_started",
+					task_id: "agent-task",
+					tool_use_id: "agent-tool",
+					task_type: "local_agent",
+					description: "Parent agent",
+				});
+				// Held: its issuer is not in the agent's transcript yet.
+				yield* sdk({
+					type: "system",
+					subtype: "task_started",
+					task_id: "nested-task",
+					tool_use_id: "nested-tool",
+					task_type: "local_bash",
+					description: "sleep 30",
+					is_backgrounded: true,
+				});
+				yield* decideClaudeMessageOwnershipEffect(
+					runtimeCtx,
+					{
+						kind: "transcript",
+						taskId: "agent-task",
+						messages: [
+							{
+								type: "assistant",
+								uuid: "agent-message",
+								session_id: "sdk-sess",
+								parent_tool_use_id: null,
+								parent_agent_id: null,
+								message: {
+									content: [
+										{
+											type: "tool_use",
+											id: "nested-tool",
+											name: "Bash",
+											input: { command: "sleep 30", run_in_background: true },
+										},
+									],
+								},
+							},
+							{
+								type: "user",
+								uuid: "agent-receipt",
+								session_id: "sdk-sess",
+								parent_tool_use_id: null,
+								parent_agent_id: null,
+								message: {
+									content: [
+										{
+											type: "tool_result",
+											tool_use_id: "nested-tool",
+											content: "Command running in background with ID: b1",
+										},
+									],
+								},
+							},
+						],
+					},
+					apply,
+				);
+				yield* sdk({
+					type: "system",
+					subtype: "task_updated",
+					task_id: "nested-task",
+					patch: { status: "failed" },
+				});
+			}).pipe(
+				Effect.provide(Layer.mergeAll(TestConsole.layer, TestClock.layer()), {
+					local: true,
+				}),
+			),
+		);
+
+		const nested = sink.events.filter(
+			(event) => dataOf(event)["partId"] === "nested-tool",
+		);
+		// The receipt leaves the row open; only the task's own end closes it.
+		expect(
+			nested.some(
+				(event) =>
+					event.type === "tool.running" &&
+					String(dataOf(event)["result"]).includes("running in background"),
+			),
+		).toBe(true);
+		expect(
+			nested
+				.filter((event) => event.type === "tool.completed")
+				.map((event) => dataOf(event)["outcome"]),
+		).toEqual(["failed"]);
+	});
+
 	it.each([
 		false,
 		true,
@@ -2752,7 +2931,9 @@ describe("ClaudeEventTranslator", () => {
 		seededToolPartIds = new Set(["paused-tool"]);
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
-			subagentTasks: new Map([["paused-task", { toolUseId: "paused-tool" }]]),
+			subagentTasks: new Map([
+				["paused-task", { toolUseId: "paused-tool", backgrounded: true }],
+			]),
 		});
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -2781,9 +2962,11 @@ describe("ClaudeEventTranslator", () => {
 			backgrounded: true,
 			taskStartedAt: 0,
 		};
+		let outcome: unknown;
 		for (const event of sink.events) {
 			if (event.type === "tool.running")
 				Object.assign(metadata, dataOf(event)["metadata"]);
+			if (event.type === "tool.completed") outcome = dataOf(event)["outcome"];
 		}
 		expect(
 			launchedTask(
@@ -2795,6 +2978,7 @@ describe("ClaudeEventTranslator", () => {
 						status: "running",
 					},
 					metadata,
+					outcome,
 				),
 				["paused-task"],
 				30_000,

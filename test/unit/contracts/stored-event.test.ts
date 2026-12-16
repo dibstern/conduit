@@ -38,16 +38,16 @@ describe("tool completion outcome", () => {
 			fileChanges: [{ path: "a", kind: "delete", before: "" }],
 		});
 	});
+	// The projector judges an event that carries no outcome (ADR-0017), so a read adds none.
 	it.each([
-		{ metadata: { isError: true }, outcome: undefined, expected: "failed" },
-		{ metadata: { isError: false }, outcome: undefined, expected: "succeeded" },
-		{ metadata: {}, outcome: undefined, expected: "succeeded" },
+		{ metadata: { isError: true }, outcome: undefined, expected: undefined },
+		{ metadata: {}, outcome: undefined, expected: undefined },
 		{
 			metadata: { isError: true },
 			outcome: "succeeded",
 			expected: "succeeded",
 		},
-		{ metadata: {}, outcome: "failed", expected: "failed" },
+		{ metadata: {}, outcome: "stopped", expected: "stopped" },
 	])("decodes $outcome with legacy $metadata as $expected", ({
 		metadata,
 		outcome,
@@ -76,7 +76,7 @@ describe("tool completion outcome", () => {
 				(cause) => cause,
 			),
 		);
-		expect(event.data).toMatchObject({ outcome: expected });
+		expect(Reflect.get(event.data, "outcome")).toBe(expected);
 	});
 });
 
@@ -89,8 +89,7 @@ describe("stored event compatibility", () => {
 		);
 		expect(result._tag === "Success").toBe(accepted);
 		if (result._tag === "Success") {
-			// Reads preserve unknown fields and add the tool completion outcome default.
-			const data = JSON.parse(row.data);
+			// Reads preserve unknown fields.
 			expect(result.success).toEqual({
 				projectId: row.project_id,
 				sequence: row.sequence,
@@ -98,15 +97,7 @@ describe("stored event compatibility", () => {
 				sessionId: row.session_id,
 				streamVersion: row.stream_version,
 				type: row.type,
-				data:
-					row.type === "tool.completed"
-						? {
-								...data,
-								outcome:
-									data.outcome ??
-									(data.metadata?.isError === true ? "failed" : "succeeded"),
-							}
-						: data,
+				data: JSON.parse(row.data),
 				metadata: JSON.parse(row.metadata),
 				provider: row.provider,
 				createdAt: row.created_at,

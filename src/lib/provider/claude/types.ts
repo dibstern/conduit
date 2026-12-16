@@ -208,6 +208,8 @@ export interface ClaudeSubagentTaskContext {
 	readonly startedAt?: number;
 	readonly pausedAt?: number | null;
 	readonly pausedMs?: number;
+	/** The task runs on in the background, so its tool's result is a launch receipt. */
+	readonly backgrounded?: true;
 	/** The task's terminal report, independent of transcript read success. */
 	readonly outcome?: "completed" | "error" | "interrupted";
 	readonly failureMessage?: string;

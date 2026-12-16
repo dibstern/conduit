@@ -11,10 +11,12 @@ import {
 import type { EventSink } from "../types.js";
 import {
 	claudeTaskNotificationMetadata,
+	claudeTaskOutcome,
 	claudeTaskProgressMetadata,
 	claudeTaskStartedMetadata,
 	claudeTaskUpdatedMetadata,
 	claudeToolProgressMetadata,
+	isBackgroundLaunch,
 } from "./claude-event-translator.js";
 import type {
 	ClaudeOwnershipDecision,
@@ -174,7 +176,8 @@ export function decideClaudeMessageOwnershipEffect(
 }
 
 /** Sample at SDK ingress, before ownership can hold this start or wait for
- *  another delivery. Duplicate starts keep the earliest receipt. */
+ *  another delivery. Duplicate starts keep the earliest receipt. A background
+ *  task is marked here, so a receipt staged ahead of its held start stays open. */
 function recordTaskStartReceipt(
 	ctx: ClaudeSessionContext,
 	message: SDKMessage,
@@ -184,10 +187,10 @@ function recordTaskStartReceipt(
 	const known = ctx.subagentTasks?.get(message.task_id);
 	const toolUseId = message.tool_use_id ?? known?.toolUseId;
 	if (toolUseId === undefined) return;
-	ctx.subagentTasks?.set(
-		message.task_id,
-		earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
-	);
+	ctx.subagentTasks?.set(message.task_id, {
+		...earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
+		...(message.is_backgrounded ? { backgrounded: true } : {}),
+	});
 }
 
 function earliestTaskStart(
@@ -400,6 +403,7 @@ function deliverChildMessagesEffect(
 			childSessionId,
 			messages,
 			cursor,
+			isBackgroundLaunch: (toolUseId) => isBackgroundLaunch(ctx, toolUseId),
 		});
 		// Ownership holds its permit through reservation and every event push.
 		commitClaudeSubagentTranscriptCursor(cursor, stage.cursor);
@@ -476,14 +480,37 @@ function reportChildToolProgressEffect(
 			target.ownerTaskId,
 		);
 		if (!metadata) return;
+		const messageId = decision.tool.issuingMessageId ?? "";
+		const partId = decision.tool.toolUseId;
 		yield* sink.push(
 			claudeRuntimeEvent("tool.running", target.childSessionId, {
-				messageId: decision.tool.issuingMessageId ?? "",
-				partId: decision.tool.toolUseId,
+				messageId,
+				partId,
 				metadata,
 			}),
 		);
+		// A foreground tool ends with its own result; a launched one already holds its receipt.
+		const outcome = terminalTaskOutcome(decision.message);
+		if (outcome && isBackgroundLaunch(ctx, partId))
+			yield* sink.push(
+				claudeRuntimeEvent("tool.completed", target.childSessionId, {
+					messageId,
+					partId,
+					result: null,
+					duration: 0,
+					outcome,
+				}),
+			);
 	});
+}
+
+function terminalTaskOutcome(message: SDKMessage) {
+	if (message.type !== "system") return undefined;
+	if (message.subtype === "task_notification")
+		return claudeTaskOutcome(message.status);
+	if (message.subtype === "task_updated")
+		return claudeTaskOutcome(message.patch.status);
+	return undefined;
 }
 
 function childToolMetadataEffect(
@@ -555,6 +582,7 @@ function taskUpdatedMetadataEffect(
 		ctx.subagentTasks?.set(message.task_id, {
 			...task,
 			toolUseId,
+			...(message.patch.is_backgrounded ? { backgrounded: true } : {}),
 			pausedAt: update.pausedAt,
 			pausedMs: update.pausedMs,
 		});

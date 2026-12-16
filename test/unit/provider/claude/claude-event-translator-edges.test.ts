@@ -712,6 +712,7 @@ describe("ClaudeEventTranslator edges", () => {
 				partId: "tu-agent",
 				result: "Task completed",
 				duration: 0,
+				outcome: "succeeded",
 			},
 		]);
 	});
@@ -837,7 +838,6 @@ describe("Claude task metadata", () => {
 		expect(notification({ skip_transcript: false })).toEqual({
 			providerTaskId: "t",
 			status: "killed",
-			outcome: "stopped",
 			outputFile: "/out",
 			summary: "s",
 			skipTranscript: false,
@@ -845,7 +845,6 @@ describe("Claude task metadata", () => {
 		expect(notification({ usage: {} })).toEqual({
 			providerTaskId: "t",
 			status: "killed",
-			outcome: "stopped",
 			outputFile: "/out",
 			summary: "s",
 			totalTokens: 0,
@@ -874,13 +873,13 @@ describe("Claude task metadata", () => {
 			"a kill ending a pause at its end time",
 			{ status: "killed", end_time: 400 },
 			{ pausedAt: 100, pausedMs: 5 },
-			{ outcome: "stopped", pausedAt: null, pausedMs: 305, endTime: 400 },
+			{ pausedAt: null, pausedMs: 305, endTime: 400 },
 		],
 		[
 			"an end time before the pause began",
 			{ status: "failed", end_time: 50 },
 			{ pausedAt: 100, pausedMs: 5 },
-			{ outcome: "failed", pausedAt: null, pausedMs: 5, endTime: 50 },
+			{ pausedAt: null, pausedMs: 5, endTime: 50 },
 		],
 		[
 			"a resume with the SDK's total",

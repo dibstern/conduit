@@ -9,7 +9,11 @@ import type { SessionGoalChangedPayload } from "../../contracts/stored-event.js"
 import { PersistenceProjectTag } from "../../domain/persistence/Services/persistence-service.js";
 import { CLAUDE_WORKTREE_EVENTS } from "../../session/claude-worktree-state.js";
 import { isRecord } from "../../utils.js";
-import type { LiveEventType, StoredEvent } from "../events.js";
+import {
+	type LiveEventType,
+	type StoredEvent,
+	settlesToolOutcome,
+} from "../events.js";
 import { type Check, createGoalStuckTracker } from "../goal-stuck-detector.js";
 import {
 	getSessionStatements,
@@ -373,13 +377,59 @@ function splitTaskOutcome(metadata: Record<string, unknown> | undefined): {
 	};
 }
 
+/** ADR-0017: a version 3 tool event's outcome, as the Outcome status it maps to 1:1. */
+const TOOL_OUTCOME_STATUS = {
+	succeeded: "completed",
+	failed: "error",
+	stopped: "stopped",
+} as const;
+
 /**
- * The outcome a completion records: the task's own, else the one the provider reported, except
- * that a backgrounded task's successful launch receipt is not its end (82tn.45). A failed launch is
- * the task's outcome.
+ * A tool part's stored metadata, and `result` as the part stores it: a tool that may be cut keeps a
+ * preview and the full size, and its full output stays on the event.
+ */
+function toolPartResult(partId: string, result: unknown) {
+	return Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const resultJson = encodeJson(result);
+		const [row] = yield* sql<{
+			metadata: string | null;
+			result: string;
+			result_bytes: number | null;
+		}>`
+			WITH completed AS (SELECT ${resultJson} AS result),
+			output AS (
+				SELECT result, CASE WHEN json_type(result) = 'text'
+					THEN json_extract(result, '$') ELSE result END AS output
+				FROM completed
+			)
+			SELECT mp.metadata,
+				CASE WHEN mp.type = 'tool'
+					AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
+					AND length(output) > ${PREVIEW_CODE_POINTS}
+					THEN json_quote(substr(output, 1, ${PREVIEW_CODE_POINTS}))
+					ELSE output.result END AS result,
+				CASE WHEN mp.type = 'tool'
+					AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
+					AND length(output) > ${PREVIEW_CODE_POINTS}
+					THEN length(CAST(output AS BLOB)) END AS result_bytes
+			FROM message_parts mp CROSS JOIN output
+			WHERE mp.id = ${partId}`;
+		return {
+			metadata: row?.metadata ?? null,
+			result: row?.result ?? resultJson,
+			bytes: row?.result_bytes ?? null,
+		};
+	});
+}
+
+/**
+ * Below version 3, the outcome a completion records: the task's own, else the one the provider
+ * reported, except that a backgrounded task's successful launch receipt is not its end (82tn.45). A
+ * failed launch is the task's outcome.
  */
 function completionOutcome(
-	reported: "completed" | "error" | undefined,
+	reported: "completed" | "error" | "stopped" | undefined,
 	task: "completed" | "error" | "stopped" | undefined,
 	metadata: Record<string, unknown> | undefined,
 ): "completed" | "error" | "stopped" | undefined {
@@ -1345,22 +1395,35 @@ export const makeMessageProjector = defineProjector(() => ({
 				const resumed =
 					getProviderDriver(event.provider)?.reusesSubagentCards === true &&
 					event.data.metadata?.["subagentResumed"] === true;
-				const rows = yield* sql<{
-					metadata: string | null;
-				}>`SELECT metadata FROM message_parts WHERE id = ${event.data.partId}`;
-				const task = splitTaskOutcome(event.data.metadata);
+				const stored = yield* toolPartResult(
+					event.data.partId,
+					event.data.result,
+				);
+				// Version 3 carries a task's outcome on its own tool.completed, never in metadata.
+				const task = settlesToolOutcome(event.metadata)
+					? { metadata: event.data.metadata, outcome: undefined }
+					: splitTaskOutcome(event.data.metadata);
 				const metadata = yield* mergeMetadata(
-					rows[0]?.metadata ?? null,
+					stored.metadata,
 					task.metadata,
 					event.sessionId,
 					event.data.partId,
 				);
 				if (resumed) yield* reopenToolCall(event.data.partId, ctx);
+				// A resumed card clears its output; a launch receipt writes its own.
+				const receipt = event.data.result !== undefined && !resumed;
+				const result = receipt
+					? {
+							result: stored.result,
+							bytes: stored.bytes,
+							seq: stored.bytes == null ? null : event.sequence,
+						}
+					: { result: null, bytes: null, seq: null };
 				yield* sql`
 					UPDATE message_parts
-					SET result = CASE WHEN ${resumed ? 1 : 0} THEN NULL ELSE result END,
-						result_bytes = CASE WHEN ${resumed ? 1 : 0} THEN NULL ELSE result_bytes END,
-						result_event_seq = CASE WHEN ${resumed ? 1 : 0} THEN NULL ELSE result_event_seq END,
+					SET result = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.result} ELSE result END,
+						result_bytes = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.bytes} ELSE result_bytes END,
+						result_event_seq = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.seq} ELSE result_event_seq END,
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input),
 						metadata = ${metadata},
 						-- 5dwwx.4: every tool.running is progress; the tool's silence counts from it.
@@ -1387,33 +1450,16 @@ export const makeMessageProjector = defineProjector(() => ({
 			}
 
 			if (isEventType(event, "tool.completed")) {
-				const resultJson = encodeJson(event.data.result);
-				const rows = yield* sql<{
-					metadata: string | null;
-					result: string;
-					result_bytes: number | null;
-				}>`
-					WITH completed AS (SELECT ${resultJson} AS result),
-					output AS (
-						SELECT result, CASE WHEN json_type(result) = 'text'
-							THEN json_extract(result, '$') ELSE result END AS output
-						FROM completed
-					)
-					SELECT mp.metadata,
-						CASE WHEN mp.type = 'tool'
-							AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
-							AND length(output) > ${PREVIEW_CODE_POINTS}
-							THEN json_quote(substr(output, 1, ${PREVIEW_CODE_POINTS}))
-							ELSE output.result END AS result,
-						CASE WHEN mp.type = 'tool'
-							AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
-							AND length(output) > ${PREVIEW_CODE_POINTS}
-							THEN length(CAST(output AS BLOB)) END AS result_bytes
-					FROM message_parts mp CROSS JOIN output
-					WHERE mp.id = ${event.data.partId}`;
-				const task = splitTaskOutcome(event.data.metadata);
+				const stored = yield* toolPartResult(
+					event.data.partId,
+					event.data.result,
+				);
+				const settled = settlesToolOutcome(event.metadata);
+				const task = settled
+					? { metadata: event.data.metadata, outcome: undefined }
+					: splitTaskOutcome(event.data.metadata);
 				const metadata = yield* mergeMetadata(
-					rows[0]?.metadata ?? null,
+					stored.metadata,
 					event.data.fileChanges === undefined && event.data.refs === undefined
 						? task.metadata
 						: {
@@ -1428,29 +1474,36 @@ export const makeMessageProjector = defineProjector(() => ({
 					event.sessionId,
 					event.data.partId,
 				);
-				const status = completionOutcome(
-					event.data.outcome === "failed" ? "error" : "completed",
-					task.outcome,
-					parseMetadata(metadata),
-				);
-				// A completion without a result (the turn-end settle) only closes open tools, and
-				// keeps output that already arrived, e.g. a launch receipt's or a forked
-				// subagent's transcript. A delisted row still takes its task's real outcome, which
-				// can be resultless (a silent Codex command, conduit-test-819ve.4).
+				const outcome =
+					event.data.outcome && TOOL_OUTCOME_STATUS[event.data.outcome];
+				const status = settled
+					? outcome
+					: completionOutcome(
+							outcome ??
+								(event.data.metadata?.["isError"] === true
+									? "error"
+									: "completed"),
+							task.outcome,
+							parseMetadata(metadata),
+						);
+				// A completion without a result keeps output that already arrived, e.g. a launch
+				// receipt's or a forked subagent's transcript. Below version 3 it can be the turn-end
+				// settle, which only closes open tools; a delisted row still takes its task's real
+				// outcome, which can be resultless (a silent Codex command, conduit-test-819ve.4).
 				const empty =
 					event.data.result == null || event.data.result === "" ? 1 : 0;
 				const written = yield* sql`
 					UPDATE message_parts
 					SET result = CASE WHEN ${empty} AND result IS NOT NULL THEN result
-							ELSE ${rows[0]?.result ?? resultJson} END,
+							ELSE ${stored.result} END,
 						result_event_seq = CASE WHEN ${empty} AND result IS NOT NULL THEN result_event_seq
-							ELSE ${rows[0]?.result_bytes == null ? null : event.sequence} END,
+							ELSE ${stored.bytes == null ? null : event.sequence} END,
 						result_bytes = CASE WHEN ${empty} AND result IS NOT NULL THEN result_bytes
-							ELSE ${rows[0]?.result_bytes ?? null} END,
+							ELSE ${stored.bytes} END,
 						duration = ${event.data.duration}, metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
 					WHERE id = ${event.data.partId}
-						AND (${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))
+						AND (${settled ? 1 : 0} OR ${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))
 					RETURNING id`;
 				if (written.length > 0 && status !== undefined)
 					yield* endToolCalls(

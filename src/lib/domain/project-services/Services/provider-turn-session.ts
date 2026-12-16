@@ -76,6 +76,7 @@ export const completeRecoveredQuestion = (
 						partId: tool.id,
 						result,
 						duration: 0,
+						outcome: "succeeded",
 					},
 				};
 				const events = [completedEvent, resolvedEvent];

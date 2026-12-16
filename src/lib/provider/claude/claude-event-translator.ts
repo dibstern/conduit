@@ -107,15 +107,19 @@ export function claudeTurnErrorEvent(
 	});
 }
 
-// Launching-row keys (conduit-test-i7fy.7). `backgrounded` and `outcome` are
-// only ever set, never cleared, so a late message cannot undo them through the
-// shallow metadata merge.
-const TASK_OUTCOMES = {
-	completed: "completed",
-	failed: "failed",
-	stopped: "stopped",
-	killed: "stopped",
-} as const;
+// Launching-row key (conduit-test-i7fy.7). `backgrounded` is only ever set,
+// never cleared, so a late message cannot undo it through the shallow
+// metadata merge.
+
+/** A task's terminal status as its tool's outcome (ADR-0017); undefined while it runs. */
+export function claudeTaskOutcome(
+	status: string | undefined,
+): "succeeded" | "failed" | "stopped" | undefined {
+	if (status === "completed") return "succeeded";
+	if (status === "failed") return "failed";
+	if (status === "stopped" || status === "killed") return "stopped";
+	return undefined;
+}
 
 /** startedAt: when conduit first saw this task start, the running clock's origin. */
 export function claudeTaskStartedMetadata(
@@ -170,7 +174,6 @@ export function claudeTaskNotificationMetadata(
 	return {
 		providerTaskId: message.task_id,
 		status: message.status,
-		outcome: TASK_OUTCOMES[message.status],
 		outputFile: message.output_file,
 		summary: message.summary,
 		...(usage && {
@@ -196,20 +199,13 @@ export function claudeTaskUpdatedMetadata(
 	task?: Pick<ClaudeSubagentTaskContext, "pausedAt" | "pausedMs">,
 ): Record<string, unknown> & PauseClock {
 	const { patch } = message;
-	const outcome = taskUpdatedOutcome(patch.status);
+	const ended = claudeTaskOutcome(patch.status) !== undefined;
 	return {
 		providerTaskId: message.task_id,
 		...(patch.is_backgrounded ? { backgrounded: true } : {}),
-		...(outcome ? { outcome } : {}),
-		...taskPauseClock(patch, now, outcome !== undefined, task),
+		...taskPauseClock(patch, now, ended, task),
 		...(patch.end_time !== undefined ? { endTime: patch.end_time } : {}),
 	};
-}
-
-function taskUpdatedOutcome(status: TaskPatch["status"]) {
-	return status === "completed" || status === "failed" || status === "killed"
-		? TASK_OUTCOMES[status]
-		: undefined;
 }
 
 /** A pause starts its clock once; a resume or an end adds the pause to the total. */
@@ -713,6 +709,16 @@ function stringMetadata(
 ): string | undefined {
 	const value = metadata[key];
 	return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** Whether a tool launched a task that runs on in the background, so its result is a receipt, not its end. */
+export function isBackgroundLaunch(
+	ctx: Pick<ClaudeSessionContext, "subagentTasks">,
+	toolUseId: string,
+): boolean {
+	for (const task of ctx.subagentTasks?.values() ?? [])
+		if (task.toolUseId === toolUseId && task.backgrounded) return true;
+	return false;
 }
 
 /** What names a task, from its stored record or its latest metadata. */
@@ -1225,6 +1231,14 @@ export class ClaudeEventTranslator {
 				pausedMs: metadata.pausedMs,
 			});
 			yield* this.pushTaskMetadata(ctx, task.toolUseId, metadata);
+			// A foreground tool waits for its notification's summary or its result.
+			if (isBackgroundLaunch(ctx, task.toolUseId))
+				yield* this.endTaskTool(
+					ctx,
+					task.toolUseId,
+					claudeTaskOutcome(message.patch.status),
+					null,
+				);
 		});
 	}
 
@@ -1395,17 +1409,23 @@ export class ClaudeEventTranslator {
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
 			if (!message.tool_use_id) return;
-			const metadata = claudeTaskNotificationMetadata(message);
-			yield* this.pushTaskMetadata(ctx, message.tool_use_id, metadata);
-			if (message.status === "completed") {
-				yield* this.completeTaskTool(
+			const toolUseId = message.tool_use_id;
+			yield* this.pushTaskMetadata(
+				ctx,
+				toolUseId,
+				claudeTaskNotificationMetadata(message),
+			);
+			// A tool still in flight ends with the report; a launched one already holds its receipt.
+			const result = this.findInFlightTool(toolUseId, ctx)
+				? message.summary || "Task completed"
+				: null;
+			if (result !== null || isBackgroundLaunch(ctx, toolUseId))
+				yield* this.endTaskTool(
 					ctx,
-					message.tool_use_id,
-					typeof message.summary === "string" && message.summary
-						? message.summary
-						: "Task completed",
+					toolUseId,
+					claudeTaskOutcome(message.status),
+					result,
 				);
-			}
 		});
 	}
 
@@ -1444,6 +1464,7 @@ export class ClaudeEventTranslator {
 					toolUseId: parentToolUseId,
 					...(parentMessageId ? { parentMessageId } : {}),
 					...taskIdentity(mergedMetadata),
+					...(metadata["backgrounded"] === true ? { backgrounded: true } : {}),
 				});
 			yield* this.ensureTaskToolStarted(
 				ctx,
@@ -1547,27 +1568,25 @@ export class ClaudeEventTranslator {
 		);
 	}
 
-	private completeTaskTool(
+	/** A task's terminal report ends its tool with the task's outcome (ADR-0017). */
+	private endTaskTool(
 		ctx: ClaudeSessionContext,
-		parentToolUseId: string,
+		toolUseId: string,
+		outcome: ReturnType<typeof claudeTaskOutcome>,
 		result: string | null,
 	): Effect.Effect<void, EventSinkError> {
-		return Effect.gen({ self: this }, function* () {
-			// No in-flight tool means no tool.started was ever emitted for this
-			// id; completing it would leave an orphan downstream.
-			if (!this.findInFlightTool(parentToolUseId, ctx)) return;
-			const messageId = this.latestAssistantMessageId(ctx);
-			yield* this.push(
-				ctx,
-				makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
-					messageId,
-					partId: parentToolUseId,
-					result,
-					duration: 0,
-				}),
-			);
-			this.deleteInFlightTool(parentToolUseId, ctx);
-		});
+		if (!outcome) return Effect.void;
+		this.deleteInFlightTool(toolUseId, ctx);
+		return this.push(
+			ctx,
+			makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
+				messageId: this.latestAssistantMessageId(ctx),
+				partId: toolUseId,
+				result,
+				duration: 0,
+				outcome,
+			}),
+		);
 	}
 
 	private latestAssistantMessageId(
@@ -2010,6 +2029,16 @@ export class ClaudeEventTranslator {
 		return Effect.gen({ self: this }, function* () {
 			const resultContent = toolResultText(tool.toolName, block.content);
 			const path = this.workspaceMove(ctx, message, block, tool, single);
+			this.deleteInFlightTool(tool.itemId, ctx);
+			if (!block.is_error && isBackgroundLaunch(ctx, tool.itemId))
+				return yield* this.push(
+					ctx,
+					makeProviderRuntimeEvent("tool.running", ctx.sessionId, {
+						messageId: this.currentAssistantMessageId,
+						partId: tool.itemId,
+						result: resultContent,
+					}),
+				);
 			const fileChanges = completedFileChanges(
 				tool,
 				block.is_error,
@@ -2031,6 +2060,7 @@ export class ClaudeEventTranslator {
 					partId: tool.itemId,
 					result: resultContent || null,
 					duration: 0,
+					outcome: block.is_error ? "failed" : "succeeded",
 					...(block.is_error
 						? {}
 						: conduitToolRefs(tool.toolName, resultContent)),
@@ -2047,7 +2077,6 @@ export class ClaudeEventTranslator {
 						: {}),
 				}),
 			);
-			this.deleteInFlightTool(tool.itemId, ctx);
 			if (path !== undefined) {
 				yield* this.push(
 					ctx,

@@ -18,6 +18,7 @@ import {
 	QuestionAskedDetailsSchema,
 	RunnerWriteOrigin,
 	SESSION_PERMISSION_MODES,
+	SETTLED_TOOL_OUTCOME_VERSION,
 	type SessionCreatedPayload,
 	SessionGoalChangedPayloadSchema,
 	type SessionPermissionModeValue,
@@ -25,6 +26,7 @@ import {
 	SessionUsageLimitedPayloadSchema,
 	TasksSnapshotPayloadSchema,
 	ToolFileChangeSchema,
+	ToolOutcomeSchema,
 	type TurnCompletedPayload,
 	type TurnErrorPayload,
 	type TurnModelResolvedPayload,
@@ -296,8 +298,11 @@ export function translateProviderRuntimeEventToDomain(
 							...(typeof data["toolName"] === "string"
 								? { toolName: data["toolName"] }
 								: {}),
+							...(data["result"] !== undefined
+								? { result: data["result"] }
+								: {}),
 						},
-						eventOptions(event),
+						eventOptions(event, toolEventVersion(event)),
 					),
 				],
 				state,
@@ -331,7 +336,7 @@ export function translateProviderRuntimeEventToDomain(
 						partId,
 						result: data["result"] ?? "",
 						duration: numberFieldValue(data["duration"]) ?? 0,
-						...(data["outcome"] === "succeeded" || data["outcome"] === "failed"
+						...(Schema.is(ToolOutcomeSchema)(data["outcome"])
 							? { outcome: data["outcome"] }
 							: {}),
 						...(data["fileChanges"] !== undefined
@@ -359,7 +364,7 @@ export function translateProviderRuntimeEventToDomain(
 								}
 							: {}),
 					},
-					eventOptions(event),
+					eventOptions(event, toolEventVersion(event)),
 				),
 			);
 			return {
@@ -761,8 +766,21 @@ function toolStartedEvent(
 				partId,
 			input: normalizeToolInput(toolName, data["input"]),
 		},
-		eventOptions(event, { schemaVersion: 2 }, eventId),
+		eventOptions(
+			event,
+			toolEventVersion(event) ?? { schemaVersion: 2 },
+			eventId,
+		),
 	);
+}
+
+/** Claude settles its tool outcomes once (ADR-0017); the other providers follow in 819ve.29. */
+function toolEventVersion(
+	event: ProviderRuntimeEvent,
+): EventMetadata | undefined {
+	return event.providerId === "claude"
+		? { schemaVersion: SETTLED_TOOL_OUTCOME_VERSION }
+		: undefined;
 }
 
 function withCurrentAssistantMessageId(

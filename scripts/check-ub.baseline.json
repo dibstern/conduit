@@ -1293,7 +1293,7 @@
 			"lib.provider.claude.claude-settings-resolver.runClaudeSettingsChild": 5
 		},
 		"src/lib/provider/claude/claude-subagent-materializer.ts": {
-			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 32,
+			"lib.provider.claude.claude-subagent-materializer.appendContentBlockEvents": 27,
 			"lib.provider.claude.claude-subagent-materializer.stageSessionMessagesToEvents": 11
 		},
 		"src/lib/provider/claude/claude-usage-limit.ts": {

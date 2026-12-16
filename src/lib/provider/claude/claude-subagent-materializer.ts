@@ -186,6 +186,8 @@ export function stageSessionMessagesToEvents(input: {
 	readonly childSessionId: string;
 	readonly messages: readonly SessionMessage[];
 	readonly cursor: ClaudeSubagentTranscriptCursor;
+	/** A tool whose task runs on in the background: its result is a launch receipt. */
+	readonly isBackgroundLaunch?: (toolUseId: string) => boolean;
 }): ClaudeSubagentTranscriptStage {
 	const events: ProviderRuntimeEvent[] = [];
 	const cursor = cloneClaudeSubagentTranscriptCursor(input.cursor);
@@ -238,6 +240,7 @@ export function stageSessionMessagesToEvents(input: {
 				toolMessageIds,
 				toolInputs,
 				eventOptions,
+				isBackgroundLaunch: input.isBackgroundLaunch,
 			});
 		}
 	}
@@ -277,6 +280,7 @@ function appendContentBlockEvents(input: {
 	readonly toolMessageIds: Map<string, string>;
 	readonly toolInputs: Map<string, CanonicalToolInput>;
 	readonly eventOptions: () => { provider: typeof PROVIDER; createdAt: number };
+	readonly isBackgroundLaunch: ((toolUseId: string) => boolean) | undefined;
 }): void {
 	if (!isRecord(input.block)) return;
 	const type = input.block["type"];
@@ -390,27 +394,42 @@ function appendContentBlockEvents(input: {
 		const partId = input.block["tool_use_id"];
 		if (input.cursor.toolCompletions.has(partId)) return;
 		input.cursor.toolCompletions.add(partId);
-		const toolInput = input.toolInputs.get(partId);
-		const fileChanges =
-			toolInput && input.block["is_error"] !== true
-				? claudeToolFileChanges(toolInput)
-				: [];
-		input.events.push(
-			providerRuntimeEvent(
-				"tool.completed",
-				input.sessionId,
-				{
-					messageId: input.toolMessageIds.get(partId) ?? input.messageId,
-					partId,
-					result: readToolResultContent(input.block["content"]),
-					duration: 0,
-					outcome: input.block["is_error"] === true ? "failed" : "succeeded",
-					...(fileChanges.length > 0 ? { fileChanges } : {}),
-				},
-				input.eventOptions(),
-			),
-		);
+		input.events.push(toolResultEvent(input, input.block, partId));
 	}
+}
+
+/** A tool_result ends its tool, unless it is the launch receipt of a task that runs on. */
+function toolResultEvent(
+	input: Parameters<typeof appendContentBlockEvents>[0],
+	block: Record<string, unknown>,
+	partId: string,
+): ProviderRuntimeEvent {
+	const messageId = input.toolMessageIds.get(partId) ?? input.messageId;
+	const result = readToolResultContent(block["content"]);
+	const failed = block["is_error"] === true;
+	if (!failed && input.isBackgroundLaunch?.(partId))
+		return providerRuntimeEvent(
+			"tool.running",
+			input.sessionId,
+			{ messageId, partId, result },
+			input.eventOptions(),
+		);
+	const toolInput = input.toolInputs.get(partId);
+	const fileChanges =
+		toolInput && !failed ? claudeToolFileChanges(toolInput) : [];
+	return providerRuntimeEvent(
+		"tool.completed",
+		input.sessionId,
+		{
+			messageId,
+			partId,
+			result,
+			duration: 0,
+			outcome: failed ? "failed" : "succeeded",
+			...(fileChanges.length > 0 ? { fileChanges } : {}),
+		},
+		input.eventOptions(),
+	);
 }
 
 function readToolResultContent(value: unknown): unknown {

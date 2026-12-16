@@ -3879,6 +3879,7 @@ describe("ProviderTurnService", () => {
 								partId: "part-1",
 								result: 'Answer to your question "Which colour?": red',
 								duration: 0,
+								outcome: "succeeded",
 							},
 						}),
 						expect.objectContaining({

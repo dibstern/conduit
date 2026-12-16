@@ -143,6 +143,7 @@ export const makeRecoveredEventSink = (options: {
 									: {}),
 								result: null,
 								duration: 0,
+								outcome: "failed",
 							},
 						});
 					}).pipe(

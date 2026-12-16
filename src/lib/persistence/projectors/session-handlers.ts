@@ -46,11 +46,12 @@ import {
 	decodeClaudeWorktreeState,
 	projectClaudeWorktreeState,
 } from "../../session/claude-worktree-state.js";
-import type {
-	CanonicalEventType,
-	EventPayloadMap,
-	LiveEventType,
-	StoredEvent,
+import {
+	type CanonicalEventType,
+	type EventPayloadMap,
+	type LiveEventType,
+	type StoredEvent,
+	settlesToolOutcome,
 } from "../events.js";
 
 export function isHumanSentMessage(
@@ -706,14 +707,17 @@ export const sessionHandlers = {
 		},
 	],
 
-	// Task outcomes settle background children. Only the first attach to an
-	// open part starts a child; repeated links cannot reopen a settled child.
-	// Runners older than the `outcome` stamp report only the raw task status,
-	// and they outlive daemon upgrades, so a terminal status settles too.
+	// Below version 3, task outcomes ride `tool.running` and settle background
+	// children; from 3 the task's `tool.completed` does (ADR-0017). Only the
+	// first attach to an open part starts a child; repeated links cannot reopen
+	// a settled child. Runners older than the `outcome` stamp report only the
+	// raw task status, and they outlive daemon upgrades, so a terminal status
+	// settles too.
 	"tool.running": (event) => {
 		const child = event.data.metadata?.["childSessionId"];
-		const outcome =
-			event.data.metadata?.["outcome"] ?? event.data.metadata?.["status"];
+		const outcome = settlesToolOutcome(event.metadata)
+			? undefined
+			: (event.data.metadata?.["outcome"] ?? event.data.metadata?.["status"]);
 		if (
 			outcome === "completed" ||
 			outcome === "failed" ||
@@ -759,20 +763,24 @@ export const sessionHandlers = {
 		];
 	},
 	// Completion rarely repeats the child id, so fall back to the one the part
-	// already holds.
+	// already holds. Below version 3 a backgrounded launch receipt also arrives
+	// as a completion, so a running background part keeps its child busy; from
+	// 3 a completion is always the tool's end.
 	"tool.completed": (event) => {
 		const child = event.data.metadata?.["childSessionId"];
+		const ends = settlesToolOutcome(event.metadata);
 		return [
 			{
 				sql: `UPDATE sessions SET status = 'idle', updated_at = ?
 					WHERE status IN ('busy', 'retry') AND id = COALESCE(?,
 						(SELECT ${PART_CHILD} FROM message_parts p WHERE p.id = ?))
-					AND NOT EXISTS (SELECT 1 FROM message_parts p
-						WHERE p.id = ? AND (${PART_BACKGROUND_RUNNING}))`,
+					AND (? OR NOT EXISTS (SELECT 1 FROM message_parts p
+						WHERE p.id = ? AND (${PART_BACKGROUND_RUNNING})))`,
 				params: [
 					event.createdAt,
 					typeof child === "string" ? child : null,
 					event.data.partId,
+					ends ? 1 : 0,
 					event.data.partId,
 				],
 			},

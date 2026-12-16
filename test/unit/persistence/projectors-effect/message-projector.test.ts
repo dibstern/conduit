@@ -1637,7 +1637,13 @@ describe("MessageProjector", () => {
 					{
 						messageId: "m1",
 						partId: "tool1",
-						metadata: { backgrounded: true, taskStartedAt: 1000, ...finish },
+						// Below version 3 a task's outcome rode its metadata.
+						metadata: {
+							backgrounded: true,
+							taskStartedAt: 1000,
+							...finish,
+							outcome: "completed",
+						},
 					},
 					3,
 				),

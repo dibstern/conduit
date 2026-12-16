@@ -1,10 +1,4 @@
-import {
-	Effect,
-	Option,
-	Schema,
-	SchemaTransformation,
-	type Types,
-} from "effect";
+import { Effect, Schema, SchemaTransformation, type Types } from "effect";
 import {
 	AttachmentRefSchema,
 	AttachmentSourceSchema,
@@ -550,13 +544,21 @@ export const GoalActionSchema = Schema.Union([
 	Schema.Struct({ kind: Schema.Literals(["clear", "pause", "resume"]) }),
 ]);
 
+/** How a tool ended (ADR-0017). */
+export const ToolOutcomeSchema = Schema.Literals([
+	"succeeded",
+	"failed",
+	"stopped",
+]);
+
 const toolCompletedFields = {
 	messageId: Schema.String,
 	partId: Schema.String,
 	result: Schema.Unknown.pipe(
 		Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
 	),
-	outcome: Schema.UndefinedOr(Schema.Literals(["succeeded", "failed"])).pipe(
+	/** The tool's own outcome (ADR-0017). A version 3 event always carries it; older ones may not. */
+	outcome: Schema.UndefinedOr(ToolOutcomeSchema).pipe(
 		Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
 		Schema.optionalKey,
 	),
@@ -704,6 +706,8 @@ export const CanonicalEvents = {
 			/** Anchors the input refresh to the tool_start id in live clients; only set alongside input. */
 			callId: Schema.optionalKey(Schema.String),
 			toolName: Schema.optionalKey(Schema.String),
+			/** A background launch receipt: the tool's output so far, not its end (ADR-0017). */
+			result: Schema.optionalKey(Schema.Unknown),
 		}),
 	),
 	"tool.completed": live(
@@ -728,17 +732,6 @@ export const CanonicalEvents = {
 					},
 					encode: (data) => data,
 				}),
-			),
-			Schema.middlewareDecoding((effect) =>
-				Effect.map(
-					effect,
-					Option.map((data) => ({
-						...data,
-						outcome:
-							data.outcome ??
-							(data.metadata?.["isError"] === true ? "failed" : "succeeded"),
-					})),
-				),
 			),
 		),
 	),
