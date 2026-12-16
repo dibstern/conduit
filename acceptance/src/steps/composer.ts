@@ -10,6 +10,7 @@ import {
 	requireDaemonControl,
 	requireRpcControl,
 	rpcControls,
+	sentInput,
 } from "./shared.js";
 
 const composerMessages = new WeakMap<Page, string>();
@@ -238,9 +239,7 @@ export const composerHandlers: StepHandler[] = [
 			const rpcControl = rpcControls.get(world.page);
 			if (!rpcControl) throw new Error("Mock RPC was not initialised");
 			await rpcControl.waitForRequest(
-				(request) =>
-					request.tag === "input.submit" &&
-					request.payload["text"] === match[1],
+				(request) => sentInput(request)?.["text"] === match[1],
 			);
 		},
 	},
@@ -259,8 +258,7 @@ export const composerHandlers: StepHandler[] = [
 			// The composer hands the provider its own spelling of $goal.
 			const sent = message.replace(/^\$goal\b/, "/goal");
 			const request = await rpcControl.waitForRequest(
-				(request) =>
-					request.tag === "input.submit" && request.payload["text"] === sent,
+				(request) => sentInput(request)?.["text"] === sent,
 			);
 			// Stand in for the adapter placing the sent message, which replaces the
 			// browser's own copy, then finish the turn the send started, as the
@@ -269,7 +267,7 @@ export const composerHandlers: StepHandler[] = [
 				{
 					type: "user_message",
 					text: sent,
-					inputId: request.payload["inputId"],
+					inputId: sentInput(request)?.["inputId"],
 				},
 				{ type: "done", code: 0 },
 			]);

@@ -31,6 +31,8 @@ import {
 	clearMessages,
 	inputSyncState,
 	launchErrors,
+	localSends,
+	localSendsIn,
 	type SessionActivity,
 	type SessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
@@ -74,6 +76,30 @@ afterEach(() => {
 });
 
 describe("input draft follower", () => {
+	it.each([
+		{ _tag: "promoted", sessionId: "ses-new", text: "hello" },
+		{ _tag: "synchronized", attachments: [], promotedSessionId: "ses-new" },
+	] as const)("carries a promoted draft's in-flight send into its session on $_tag", (envelope) => {
+		const sent = (uuid: string, draftId: string) =>
+			localSends.set(uuid, {
+				sessionId: null,
+				draftId,
+				message: { type: "user", uuid, text: "hello" },
+				opensSession: true,
+			});
+		sent("input-1", "draft-1");
+		sent("input-2", "draft-2");
+
+		// The sender follows the promotion before CreateSession replies.
+		applyInputDraft(envelope, { draft: "draft-1" });
+
+		expect(localSendsIn("ses-new").map((send) => send.message.uuid)).toEqual([
+			"input-1",
+		]);
+		expect(localSends.get("input-2")?.sessionId).toBeNull();
+		localSends.clear();
+	});
+
 	it("acknowledges own attachment echoes without replacing local text", () => {
 		const before = {
 			_tag: "ServerTextReceived" as const,

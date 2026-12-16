@@ -1,5 +1,4 @@
 import { Effect, Option } from "effect";
-import { SqlClient } from "effect/sql";
 import {
 	AttachmentValidationError,
 	validateAttachmentDataUrls,
@@ -18,7 +17,10 @@ import {
 	ConfigTag,
 	LoggerTag,
 } from "../domain/project-services/Services/services.js";
-import { SessionInboxTag } from "../domain/project-services/Services/session-inbox.js";
+import {
+	inputSessionId,
+	SessionInboxTag,
+} from "../domain/project-services/Services/session-inbox.js";
 import { projectSessionManager } from "../domain/project-services/Services/session-manager-service.js";
 import { sessionModel } from "../domain/project-services/Services/session-overrides-state.js";
 import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
@@ -74,19 +76,6 @@ export const sessionInputRequest = (sessionId: string, text: string) =>
 		} satisfies InputRequest;
 	});
 
-/** The session already holding this input id, queued or sent; undefined for a new input. */
-export const knownInputSession = (inputId: string) =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const [known] = yield* sql<{ session_id: string }>`
-			SELECT session_id FROM pending_inputs WHERE input_id = ${inputId}
-			UNION ALL
-			SELECT session_id FROM messages
-			WHERE input_id = ${inputId} OR id = ${inputId}
-			LIMIT 1`;
-		return known?.session_id;
-	});
-
 export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 	Effect.gen(function* () {
 		// Reject direct RPC payloads before preparing a session or writing its inbox.
@@ -104,7 +93,7 @@ export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 		let activeId = input.sessionId;
 		if (activeId) {
 			// A committed input owns its acknowledgment even if its runner is now unavailable.
-			const known = yield* knownInputSession(input.commandId);
+			const known = yield* inputSessionId(input.commandId);
 			if (known !== undefined)
 				return {
 					sessionId: known,

@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
+	type Cause,
 	Clock,
 	Context,
 	Effect,
@@ -69,6 +70,7 @@ import {
 } from "../../domain/project-services/Services/services.js";
 import { setRead } from "../../domain/project-services/Services/session-attention.js";
 import { forkSession } from "../../domain/project-services/Services/session-command.js";
+import { launch } from "../../domain/project-services/Services/session-launch.js";
 import {
 	createLocalSessionId,
 	projectSessionManager,
@@ -106,6 +108,7 @@ import {
 	markSessionReadForClient,
 	markSessionSeenForClient,
 	markSessionUnreadForClient,
+	rememberEffort,
 	renameSessionForClient,
 	resolveSessionCreation,
 	resolveSessionCreationAccount,
@@ -683,7 +686,7 @@ export const sessionsHandlers = {
 				const path = request.worktreePath;
 				const account = yield* resolveSessionCreationAccount(request);
 				const drafts = yield* Effect.serviceOption(DraftPreWarmTag);
-				const launch = yield* McpLaunch;
+				const mcpLaunch = yield* McpLaunch;
 				const draftId = request.draftId;
 				const resolvedCreation =
 					draftId &&
@@ -720,7 +723,9 @@ export const sessionsHandlers = {
 				const options = {
 					clientId: request.originId,
 					account,
-					...(launch === undefined ? {} : { launchedBy: launch.launchedBy }),
+					...(mcpLaunch === undefined
+						? {}
+						: { launchedBy: mcpLaunch.launchedBy }),
 					...(request.title != null ? { title: request.title } : {}),
 					...(request.model != null ? { model: request.model } : {}),
 					permissionMode: request.permissionMode,
@@ -737,7 +742,7 @@ export const sessionsHandlers = {
 												{ draft: draftId },
 												sessionId,
 												request.draftText ?? "",
-												{ project },
+												{ project, claimed: true },
 											)
 											.pipe(
 												Effect.map((publish) => {
@@ -748,6 +753,46 @@ export const sessionsHandlers = {
 							}),
 				};
 				const project = yield* ConfigTag;
+				if (
+					draftId &&
+					!request.newWorktree &&
+					path === undefined &&
+					project.slug !== SCRATCH_PROJECT_SLUG
+				) {
+					const { pick } =
+						resolvedCreation ??
+						(yield* resolveSessionCreation({ ...request, account }));
+					const { sessionId } = yield* launch({
+						kind: "local",
+						originId: request.originId,
+						...(request.title != null && { title: request.title }),
+						account,
+						pick,
+						permissionMode: request.permissionMode,
+						draft: {
+							id: draftId,
+							text: request.draftText ?? "",
+							...(launchKey !== undefined && { launchKey }),
+							...(draftLaunch?.projectId !== undefined &&
+								draftLaunch.shellEnv !== undefined && {
+									prewarmCall: {
+										...draftLaunch,
+										projectId: draftLaunch.projectId,
+										shellEnv: draftLaunch.shellEnv,
+										shellConfig: draftLaunch.shellConfig,
+									},
+								}),
+						},
+						...(request.firstMessage && { firstMessage: request.firstMessage }),
+					});
+					if (request.model?.variant !== undefined)
+						yield* rememberEffort(request.originId, sessionId, pick);
+					return { projectSlug: request.projectSlug, sessionId };
+				}
+				if (request.firstMessage !== undefined)
+					return yield* new WsRpcError({
+						message: "Only a local launch from a draft sends a first message.",
+					});
 				if (project.slug === SCRATCH_PROJECT_SLUG) {
 					yield* takeReservation;
 					if (request.newWorktree || path !== undefined)
@@ -763,7 +808,7 @@ export const sessionsHandlers = {
 							path: project.projectDir,
 							reason: "unsupported-provider",
 						});
-					const sessionId = launch?.sessionId ?? createLocalSessionId();
+					const sessionId = mcpLaunch?.sessionId ?? createLocalSessionId();
 					const intent = yield* WorkspacePreparation.reserveScratch(
 						project.projectDir,
 						sessionId,
@@ -820,7 +865,7 @@ export const sessionsHandlers = {
 							path: config.projectDir,
 							reason: "unsupported-provider",
 						});
-					const sessionId = launch?.sessionId ?? createLocalSessionId();
+					const sessionId = mcpLaunch?.sessionId ?? createLocalSessionId();
 					const startedAt = yield* Clock.currentTimeMillis;
 					// The browser watches this attempt's Git steps until the session exists.
 					const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
@@ -941,7 +986,7 @@ export const sessionsHandlers = {
 								: undefined;
 						const sessionId =
 							reservedSessionId ??
-							launch?.sessionId ??
+							mcpLaunch?.sessionId ??
 							(path === undefined ? undefined : createLocalSessionId());
 						const intent =
 							path === undefined
@@ -991,56 +1036,69 @@ export const sessionsHandlers = {
 			if (draftId === undefined) return yield* create;
 			const inputDrafts = yield* InputDraftsTag;
 			const config = yield* ConfigTag;
-			return yield* Effect.uninterruptibleMask((restore) =>
-				Effect.gen(function* () {
-					const claimed = yield* inputDrafts.claim(draftId, config.slug);
-					if (!claimed) {
-						// The loser's prewarmed session would otherwise linger until its TTL.
-						const prewarm = yield* Effect.serviceOption(DraftPreWarmTag);
-						if (prewarm._tag === "Some")
-							yield* prewarm.value.take(request.originId, draftId, undefined);
-						return yield* new DraftAlreadySent({ draftId });
-					}
-					const session = yield* restore(create).pipe(
-						Effect.onError((cause) =>
-							inputDrafts
-								.releaseClaim(
-									draftId,
-									Failure.isInterruptedOnly(cause)
-										? undefined
-										: formatErrorDetail(Failure.squashCause(cause)),
-								)
-								.pipe(
-									Effect.catch((cause) =>
-										Effect.logError(
-											`Could not release draft claim ${draftId}: ${cause}`,
-										),
+			const inProject =
+				request.worktreePath === undefined &&
+				config.slug !== SCRATCH_PROJECT_SLUG;
+			// An interrupted send saves no error, and a missing attachment shows on its chip instead.
+			const launchError = (cause: Cause.Cause<unknown>) => {
+				if (Failure.isInterruptedOnly(cause)) return undefined;
+				const error = Failure.squashCause(cause);
+				return error instanceof DraftAttachmentMissing
+					? undefined
+					: formatErrorDetail(error);
+			};
+			const logDraftError = (cause: unknown) =>
+				Effect.logError(`Could not save draft ${draftId}'s launch: ${cause}`);
+			// A local launch refuses a draft already sent in its own commit; the others claim it first.
+			const session =
+				inProject && !request.newWorktree
+					? yield* create.pipe(
+							Effect.onError((cause) =>
+								inputDrafts
+									.failLaunch(draftId, launchError(cause))
+									.pipe(Effect.catch(logDraftError)),
+							),
+						)
+					: yield* Effect.uninterruptibleMask((restore) =>
+							Effect.gen(function* () {
+								const claimed = yield* inputDrafts.claim(draftId, config.slug);
+								if (!claimed) {
+									// The loser's prewarmed session would otherwise linger until its TTL.
+									const prewarm = yield* Effect.serviceOption(DraftPreWarmTag);
+									if (prewarm._tag === "Some")
+										yield* prewarm.value.take(
+											request.originId,
+											draftId,
+											undefined,
+										);
+									return yield* new DraftAlreadySent({ draftId });
+								}
+								const session = yield* restore(create).pipe(
+									Effect.onError((cause) =>
+										inputDrafts
+											.releaseClaim(draftId, launchError(cause))
+											.pipe(Effect.catch(logDraftError)),
 									),
-								),
-						),
-					);
-					if (
-						request.worktreePath === undefined &&
-						config.slug !== SCRATCH_PROJECT_SLUG
-					) {
-						yield* Effect.try(() =>
-							saveGlobalSettings(
-								{ lastSessionMode: request.newWorktree ? "worktree" : "local" },
-								config.configDir,
-							),
-						).pipe(
-							Effect.catchCause((cause) =>
-								Effect.gen(function* () {
-									const log = yield* LoggerTag;
-									log.warn("Failed to persist last session mode", { cause });
-								}),
-							),
+								);
+								yield* publishPromotion;
+								return session;
+							}),
 						);
-					}
-					yield* publishPromotion;
-					return session;
-				}),
-			);
+			if (inProject)
+				yield* Effect.try(() =>
+					saveGlobalSettings(
+						{ lastSessionMode: request.newWorktree ? "worktree" : "local" },
+						config.configDir,
+					),
+				).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const log = yield* LoggerTag;
+							log.warn("Failed to persist last session mode", { cause });
+						}),
+					),
+				);
+			return session;
 		}).pipe(
 			Effect.catch(
 				(
@@ -1051,9 +1109,11 @@ export const sessionsHandlers = {
 					| WorktreeCreationError
 					| AccountUnroutable
 					| DraftAlreadySent
+					| DraftAttachmentMissing
 					| WsRpcError
 				> =>
 					error instanceof DraftAlreadySent ||
+					error instanceof DraftAttachmentMissing ||
 					error instanceof AccountUnroutable ||
 					error instanceof WorkspaceMoveError ||
 					error instanceof WorktreeCreationError

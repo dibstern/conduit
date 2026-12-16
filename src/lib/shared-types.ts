@@ -14,7 +14,10 @@ import type {
 	ProviderDriverKind,
 	ProviderSessionCapabilities,
 } from "./contracts/provider-instance.js";
-import { SessionWorkspaceSchema } from "./contracts/session-workspace.js";
+import {
+	SessionLaunchKindSchema,
+	SessionWorkspaceSchema,
+} from "./contracts/session-workspace.js";
 import { WorkspaceMissingSchema } from "./contracts/worktree.js";
 
 export type {
@@ -524,12 +527,15 @@ export const SessionInfoSchema = Schema.Struct({
 	workspaceMissing: Schema.optional(WorkspaceMissingSchema),
 	/** Explicit Conduit launch ownership permits renaming its branches. */
 	canRenameBranch: Schema.optional(Schema.Boolean),
-	/** A timed Conduit new-worktree launch: request start, worktree ready, launch branch. */
+	/** How Conduit launched the session; `preparing` until its workspace is ready. */
 	launch: Schema.optional(
 		Schema.Struct({
+			kind: SessionLaunchKindSchema,
+			phase: Schema.Literals(["preparing", "ready"]),
 			startedAt: Schema.Number,
-			readyAt: Schema.Number,
-			branch: Schema.String,
+			readyAt: Schema.optional(Schema.Number),
+			/** A new worktree's launch branch. */
+			branch: Schema.optional(Schema.String),
 		}),
 	),
 	workspaceHint: Schema.optional(Schema.String),

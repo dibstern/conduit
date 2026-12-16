@@ -443,6 +443,7 @@ describe("WsRpcServerLayer ListSessions", () => {
 
 			expect(result).toEqual({ ok: true });
 			expect(deleteSession).toHaveBeenCalledWith("session-1", {
+				cause: "user",
 				closeCommandId: expect.any(String),
 			});
 		}).pipe(
@@ -472,6 +473,7 @@ describe("WsRpcServerLayer ListSessions", () => {
 
 			expect(result).toEqual({ ok: true });
 			expect(deleteSession).toHaveBeenCalledWith("session-1", {
+				cause: "user",
 				closeCommandId: expect.any(String),
 			});
 		}).pipe(

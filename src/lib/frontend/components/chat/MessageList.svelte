@@ -315,7 +315,7 @@
 	const localSends = $derived(primary && view.window.kind === "latest" ? localSendsIn(sessionState.currentId) : []);
 	// A new-worktree launch shows its steps under the first message until the server
 	// hands it to the agent. That needs the session's start loaded, so its first turn is the launch.
-	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore ? activeSession?.launch : undefined);
+	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore && activeSession?.launch?.kind === "new-worktree" ? activeSession.launch : undefined);
 	const launchSend = $derived(localSends.find((send) => send.worktreeLaunch));
 	// The rail shows the setup script, so its notice leaves the transcript once the rail has a message to sit under.
 	const setupNotice = $derived(

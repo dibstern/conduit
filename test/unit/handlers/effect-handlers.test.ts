@@ -2522,6 +2522,7 @@ describe("handleDeleteSession", () => {
 				});
 
 				expect(deleteSession).toHaveBeenCalledWith("deleted-session", {
+					cause: "user",
 					closeCommandId: expect.any(String),
 				});
 				expect(listSessions).not.toHaveBeenCalled();
@@ -2556,6 +2557,7 @@ describe("handleDeleteSession", () => {
 
 				expect(hasViewers).not.toHaveBeenCalled();
 				expect(serviceDeleteSession).toHaveBeenCalledWith("deleted-session", {
+					cause: "user",
 					closeCommandId: expect.any(String),
 				});
 				expect(serviceListSessions).not.toHaveBeenCalled();

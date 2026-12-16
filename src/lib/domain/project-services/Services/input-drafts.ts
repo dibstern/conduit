@@ -28,7 +28,10 @@ import type {
 	InputDraftEnvelope,
 	InputDraftKey,
 } from "../../../contracts/ws-rpc.js";
-import { DraftAttachmentMissing } from "../../../contracts/ws-rpc.js";
+import {
+	DraftAlreadySent,
+	DraftAttachmentMissing,
+} from "../../../contracts/ws-rpc.js";
 import {
 	makeAttachmentStore,
 	REVIEW_MIME,
@@ -112,12 +115,24 @@ export interface InputDrafts {
 		draftId: string,
 		launchError?: string,
 	) => Effect.Effect<void, SqlError>;
+	/**
+	 * Saves why a send that never claimed the draft did not start a session, in place of the
+	 * last send's error, as a claimed send's claim and release do. No error clears it.
+	 */
+	readonly failLaunch: (
+		draftId: string,
+		launchError?: string,
+	) => Effect.Effect<void, SqlError>;
+	/**
+	 * Move a draft not yet sent into its session; a draft already sent, or claimed by a send
+	 * other than this one (`claimed` says this send holds the claim), is refused.
+	 */
 	readonly promote: (
 		key: InputDraftKey,
 		sessionId: string,
 		text: string,
-		options?: DraftJoin,
-	) => Effect.Effect<Effect.Effect<void>, SqlError>;
+		options?: DraftJoin & { readonly claimed?: boolean },
+	) => Effect.Effect<Effect.Effect<void>, SqlError | DraftAlreadySent>;
 	readonly demote: (
 		key: InputDraftKey,
 		sessionId: string,
@@ -737,15 +752,33 @@ export const makeInputDrafts: Effect.Effect<
 					),
 					Effect.asVoid,
 				),
+		failLaunch: (draftId, launchError) =>
+			sql<{
+				draft_key: string;
+			}>`UPDATE input_drafts SET launch_error = ${launchError ?? null}
+				WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id IS NULL
+				AND launch_error IS NOT ${launchError ?? null}
+				RETURNING draft_key`.pipe(
+				Effect.flatMap((failed) =>
+					failed.length > 0
+						? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
+						: Effect.void,
+				),
+			),
 		promote: (key, sessionId, text, options) =>
 			joinable(
 				Effect.gen(function* () {
-					const [claimed] = yield* sql<{ draft_key: string }>`
+					// A draft never written still records its promotion, so sending it again is refused.
+					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
+					SELECT ${keyOf(key)}, project_id, 'draft', '', ${Date.now()} FROM sessions WHERE id = ${sessionId}
+					ON CONFLICT (draft_key) DO NOTHING`.pipe(Effect.orDie);
+					const [unsent] = yield* sql<{ draft_key: string }>`
 					SELECT draft_key FROM input_drafts WHERE draft_key = ${keyOf(key)} AND kind = 'draft'
-					AND promoted_session_id = ${inputDraftClaimMarker}`.pipe(
+					AND promoted_session_id IS ${options?.claimed ? inputDraftClaimMarker : null}`.pipe(
 						Effect.orDie,
 					);
-					if (!claimed) return Effect.void;
+					if (!unsent)
+						return yield* new DraftAlreadySent({ draftId: keyOf(key) });
 					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
 					SELECT ${sessionId}, project_id, 'session', text, ${Date.now()} FROM input_drafts
 					WHERE draft_key = ${keyOf(key)}

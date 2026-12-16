@@ -4,6 +4,7 @@
 
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type {
+	InputDraftKey,
 	SessionDetailEnvelope,
 	SessionDetailWindow,
 } from "../../contracts/ws-rpc.js";
@@ -406,6 +407,15 @@ export function localSendsIn(sessionId: string | null): LocalSend[] {
 /** Why each draft's last send did not start a session, by draft id, as its
  *  SubscribeInputDraft feed reports it. Editing or sending the draft clears it. */
 export const launchErrors = new SvelteMap<string, string | undefined>();
+
+/** A draft's promotion carries its in-flight sends to the session, which the
+ *  sender follows before the create replies. */
+export function moveDraftSends(key: InputDraftKey, sessionId: string): void {
+	if (!("draft" in key)) return;
+	for (const [inputId, send] of [...localSends])
+		if (send.sessionId === null && send.draftId === key.draft)
+			localSends.set(inputId, { ...send, sessionId, draftId: undefined });
+}
 
 // Compatibility exports for transport consumers and the build-reload contract.
 export {

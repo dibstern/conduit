@@ -5,6 +5,7 @@ import {
 	createSessionDelays,
 	detailFeeds,
 	requireRpcControl,
+	sentInput,
 } from "./shared.js";
 
 /** What the pane showed on one animation frame after a send. */
@@ -210,16 +211,14 @@ export const transcriptFeedHandlers: StepHandler[] = [
 			const text = sentTexts.get(world.page) ?? "";
 			const rpc = requireRpcControl(world.page);
 			const request = await rpc.waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["text"] === text,
+				(candidate) => sentInput(candidate)?.["text"] === text,
 			);
 			rpc.setDetailRows(
 				"sess-first-send",
 				detailRowsOf({
 					id: "msg-first-send",
 					role: "user",
-					inputId: String(request.payload["inputId"]),
+					inputId: String(sentInput(request)?.["inputId"]),
 					time: { created: 1 },
 					parts: [{ id: "part-first-send", type: "text", text }],
 				}),

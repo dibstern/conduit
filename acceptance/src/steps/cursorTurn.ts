@@ -3,6 +3,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	requireDaemonControl,
 	requireRpcControl,
+	sentInput,
 	setSessionRowStatus,
 } from "./shared.js";
 
@@ -55,11 +56,8 @@ export const cursorTurnHandlers: StepHandler[] = [
 				providerId: "cursor",
 				modelId: match[1],
 			});
-			await rpc.waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["sessionId"] === sessionId,
-			);
+			// A local send launches the session with its first message.
+			expect(sentInput(request)).toBeDefined();
 		},
 	},
 	{
@@ -84,17 +82,19 @@ export const cursorTurnHandlers: StepHandler[] = [
 		name: "start sent Cursor turn",
 		match: /^the Cursor daemon starts the sent turn$/,
 		run: async ({ world }) => {
-			const request = await requireRpcControl(world.page).waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["sessionId"] === sessionId,
+			const input = sentInput(
+				await requireRpcControl(world.page).waitForRequest(
+					(candidate) =>
+						candidate.tag === "CreateSession" &&
+						sentInput(candidate) !== undefined,
+				),
 			);
 			requireDaemonControl(world.page).sendMessage({
 				type: "user_message",
 				sessionId,
 				messageId: "cursor-turn-user",
-				text: request.payload["text"],
-				inputId: request.payload["inputId"],
+				text: input?.["text"],
+				inputId: input?.["inputId"],
 			});
 			setSessionRowStatus(world.page, sessionId, "busy");
 			await expect(world.page.locator("#stop")).toBeVisible();

@@ -3,7 +3,10 @@ import type {
 	LaunchStep,
 	LaunchStepId,
 } from "../../../contracts/launch-progress.js";
-import type { SessionWorktreeOwnership } from "../../../contracts/session-workspace.js";
+import type {
+	SessionWorktreeOwnership,
+	WorktreeIntent,
+} from "../../../contracts/session-workspace.js";
 import type {
 	WorkspaceMissing,
 	WorktreeBranchRenameError,
@@ -23,29 +26,6 @@ export interface CreatedWorktrees {
 	readonly worktrees: Readonly<Record<string, string>>;
 	/** Checkout roots and original refs, retained by the canonical launch event. */
 	readonly ownership: readonly SessionWorktreeOwnership[];
-}
-
-/** One repository's checkout in a planned launch, on the intent's new branch. */
-export interface PlannedCheckout {
-	/** The real path of the first project folder in this repository; Git runs here. */
-	readonly folder: string;
-	/** The owned directory the checkout goes in. */
-	readonly path: string;
-	/** The local branch the checkout starts from. */
-	readonly base: string;
-	/** `base`'s local commit when planned; with `fromOrigin`, its fetched upstream replaces it. */
-	readonly head: string;
-}
-
-/** Everything a worktree launch will claim, known before Git writes anything. Plain data. */
-export interface WorktreeIntent {
-	readonly branchName: string;
-	/** The branch's first reflog message. It proves, even after a restart, that this launch made the branch. */
-	readonly creationMarker: string;
-	readonly fromOrigin: boolean;
-	/** Each requested Git folder's path in its new checkout. */
-	readonly worktrees: Readonly<Record<string, string>>;
-	readonly checkouts: readonly PlannedCheckout[];
 }
 
 /** A launch step's new state; `detail` may be any length, the tracker clamps it. */

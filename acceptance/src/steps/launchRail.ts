@@ -107,7 +107,13 @@ function launchWorktree(page: Page, setup: Setup) {
 				projectSlug: "myapp",
 				updatedAt: PINNED_CLOCK_MS,
 				git: { branch: BRANCH, worktree: "fix-flaky-sidebar" },
-				launch: { startedAt: STARTED_AT, readyAt: READY_AT, branch: BRANCH },
+				launch: {
+					kind: "new-worktree",
+					phase: "ready",
+					startedAt: STARTED_AT,
+					readyAt: READY_AT,
+					branch: BRANCH,
+				},
 			});
 			rpc.setDetailRows(
 				SESSION,

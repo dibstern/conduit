@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Migrator from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
+import { SCRATCH_PROJECT_SLUG } from "../../contracts/scratch-project.js";
 import {
 	ATTACHMENT_STORE_MIGRATION,
 	BACKFILL_COMPACTION_MESSAGES_MIGRATION,
@@ -544,6 +545,10 @@ const appendedSessionColumns = [
 	"diff_base",
 	"agent",
 	"launched_by",
+	"launch_kind",
+	"launch_started_at",
+	"launch_ready_at",
+	"launch_branch",
 ] as const;
 
 function sameStrings(
@@ -2375,6 +2380,47 @@ export const effectMigrationEntries = {
 		"launch_error",
 		"ALTER TABLE input_drafts ADD COLUMN launch_error TEXT",
 	),
+	// cjak5.6: a session's launch, projected. Before session.created carried it, a launched session
+	// was marked by its creation's source; a Conduit worktree's ownership timed it and named its
+	// branch, and an existing folder's first move named its kind.
+	"0114_sessions_launch": Effect.gen(function* () {
+		for (const [column, type] of [
+			["launch_kind", "TEXT"],
+			["launch_started_at", "INTEGER"],
+			["launch_ready_at", "INTEGER"],
+			["launch_branch", "TEXT"],
+		] as const)
+			yield* runAddColumnMigrationIfMissing(
+				"sessions",
+				column,
+				`ALTER TABLE sessions ADD COLUMN ${column} ${type}`,
+			);
+		yield* executeSqlStatements(`
+			UPDATE sessions SET
+				launch_kind = CASE WHEN project_id = '${SCRATCH_PROJECT_SLUG}' THEN 'scratch' ELSE 'local' END,
+				launch_started_at = created.created_at, launch_ready_at = created.created_at
+			FROM (SELECT session_id, MIN(created_at) AS created_at FROM events
+				WHERE type = 'session.created' AND json_valid(metadata)
+					AND json_extract(metadata, '$.source') = 'conduit.launch'
+				GROUP BY session_id) created
+			WHERE sessions.id = created.session_id AND sessions.launch_kind IS NULL;
+			UPDATE sessions SET launch_kind = 'new-worktree',
+				launch_branch = json_extract(owned.data, '$.ownership[0].branchName'),
+				launch_started_at = COALESCE(json_extract(owned.data, '$.ownership[0].startedAt'), launch_started_at)
+			FROM (SELECT e.session_id, e.data FROM events e
+				WHERE e.sequence = (SELECT MIN(first.sequence) FROM events first
+					WHERE first.session_id = e.session_id AND first.type = 'session.workspace_changed'
+						AND json_valid(first.data) AND json_extract(first.data, '$.cause') = 'launch'
+						AND json_extract(first.data, '$.origin') = 'conduit'
+						AND json_array_length(first.data, '$.ownership') > 0)) owned
+			WHERE sessions.id = owned.session_id AND sessions.launch_kind IS NOT NULL;
+			UPDATE sessions SET launch_kind = 'existing'
+			WHERE launch_kind = 'local' AND EXISTS (SELECT 1 FROM events e
+				WHERE e.session_id = sessions.id AND e.type = 'session.workspace_changed'
+					AND json_valid(e.data) AND json_extract(e.data, '$.cause') = 'launch'
+					AND json_extract(e.data, '$.origin') = 'existing');
+		`);
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

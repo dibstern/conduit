@@ -5,7 +5,6 @@ import type net from "node:net";
 import { Context, Data, Deferred, Effect, Exit, Layer, Ref } from "effect";
 import { BROWSER_STREAM_PATH } from "../../../contracts/browser.js";
 import { WsRpcError } from "../../../contracts/ws-rpc.js";
-import { knownInputSession } from "../../../handlers/prompt.js";
 import { ProviderRegistryTag } from "../../../provider/provider-registry.js";
 import { makeBrowserStreamSocket } from "../../../server/browser-stream-socket.js";
 import {
@@ -55,6 +54,7 @@ import { DraftPreWarmTag } from "../../project-services/Services/draft-prewarm.j
 import { InstanceManagementServiceLive } from "../../project-services/Services/instance-management-service.js";
 import { ProjectManagementServiceLive } from "../../project-services/Services/project-management-service.js";
 import { ScanServiceLive } from "../../project-services/Services/scan-service.js";
+import { inputSessionId } from "../../project-services/Services/session-inbox.js";
 import type { SessionManagerServiceTag } from "../../project-services/Services/session-manager-service.js";
 import { HttpServerRefTag } from "../Services/http-server-ref.js";
 import { type AuthManagerService, AuthManagerTag } from "./auth-middleware.js";
@@ -189,7 +189,7 @@ export const BrowserCommandsLive = Layer.effect(
 				),
 			admitted: (projectSlug, inputId) =>
 				Effect.flatMap(contexts(projectSlug), (context) =>
-					knownInputSession(inputId).pipe(
+					inputSessionId(inputId).pipe(
 						Effect.map((sessionId) => sessionId !== undefined),
 						Effect.mapError(
 							(cause) =>

@@ -127,7 +127,7 @@ const firstCommit =
 				draft,
 				input.sessionId,
 				"hello",
-				{ project },
+				{ project, claimed: true },
 			);
 			return Effect.andThen(admitted, promoted);
 		});

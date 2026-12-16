@@ -362,45 +362,14 @@ export const withSessionWorktreeStatus = (
 			project.projectDir,
 			...(project.extraFolders ?? []),
 		]).pipe(Effect.orElseSucceed(() => undefined));
-		// List reads run this per row: only a projected Conduit launch can own
-		// branches, and forks inherit that workspace, so the event check is exact.
-		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		const launched =
-			session.workspace?.origin === "conduit" &&
-			Object.keys(session.workspace.worktrees).length > 0;
-		// Every entry of one launch shares its branch and start time.
-		const owned =
-			launched && sql._tag === "Some"
-				? yield* sql.value<{
-						readyAt: number;
-						startedAt: number | null;
-						branch: string;
-					}>`
-		SELECT created_at AS readyAt,
-			json_extract(data, '$.ownership[0].startedAt') AS startedAt,
-			json_extract(data, '$.ownership[0].branchName') AS branch
-		FROM events WHERE session_id = ${session.id}
-			AND type = 'session.workspace_changed' AND json_extract(data, '$.cause') = 'launch'
-			AND json_extract(data, '$.origin') = 'conduit'
-			AND json_array_length(data, '$.ownership') > 0
-		ORDER BY sequence LIMIT 1`.pipe(
-						Effect.map((rows) => rows[0]),
-						Effect.orElseSucceed(() => undefined),
-					)
-				: undefined;
+		// Only the session's own launch owns branches: forks inherit its workspace, not its launch.
 		const base = {
 			...session,
 			workspaceMissing,
-			canRenameBranch: owned !== undefined,
-			...(typeof owned?.startedAt === "number"
-				? {
-						launch: {
-							startedAt: owned.startedAt,
-							readyAt: owned.readyAt,
-							branch: owned.branch,
-						},
-					}
-				: {}),
+			canRenameBranch:
+				session.workspace?.origin === "conduit" &&
+				Object.keys(session.workspace.worktrees).length > 0 &&
+				session.launch?.branch !== undefined,
 		};
 		if (!workspaceMissing) return base satisfies SessionInfo;
 		if (!workspaceMissing.folders)

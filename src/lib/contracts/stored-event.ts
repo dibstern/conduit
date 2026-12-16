@@ -21,9 +21,11 @@ import {
 } from "./project-setup.js";
 import { holdingSessionRefs, SessionRef } from "./session-ref-schema.js";
 import {
+	SessionLaunchKindSchema,
 	SessionWorkspaceSchema,
 	SessionWorktreeOwnershipSchema,
 	SessionWorktreeOwnershipSnapshotSchema,
+	WorkspaceIntentSchema,
 } from "./session-workspace.js";
 
 export const EventId = Schema.String.pipe(Schema.brand("EventId"));
@@ -930,6 +932,28 @@ export const CanonicalEvents = {
 			),
 			/** Who launched it through MCP: a token's name or the launching session's id (md2y.3). */
 			launchedBy: Schema.optional(Schema.String),
+			/** Set only by Session Launch; older launches derive it on projection. */
+			launch: Schema.optionalKey(
+				Schema.Struct({
+					kind: SessionLaunchKindSchema,
+					/** Epoch ms the launch request began. */
+					startedAt: Schema.Number,
+				}),
+			),
+		}),
+	),
+	/** A launch's workspace intent, recorded before anything outside the store is touched. */
+	"session.launch_reserved": live(
+		Schema.Struct({
+			sessionId: Schema.String.pipe(SessionRef(false)),
+			intent: WorkspaceIntentSchema,
+		}),
+	),
+	/** The launched session's workspace is ready for its first turn. */
+	"session.launch_ready": live(
+		Schema.Struct({
+			sessionId: Schema.String.pipe(SessionRef(false)),
+			readyAt: Schema.Number,
 		}),
 	),
 	"session.renamed": live(
@@ -1117,6 +1141,10 @@ export const CanonicalEvents = {
 			 */
 			childSessionIds: Schema.optionalKey(Schema.Array(Schema.String)).pipe(
 				SessionRef(false),
+			),
+			/** Why it was deleted; absent on tombstones recorded before causes. */
+			cause: Schema.optionalKey(
+				Schema.Literals(["user", "launch-failed", "retention"]),
 			),
 		}),
 	),

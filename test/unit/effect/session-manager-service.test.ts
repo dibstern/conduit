@@ -1203,7 +1203,7 @@ describe("SessionManagerService", () => {
 					id: "opencode",
 				});
 				const service = yield* projectSessionManager;
-				yield* service.deleteSession(sessionId);
+				yield* service.deleteSession(sessionId, { cause: "user" });
 				const eventStore = yield* EventStoreEffectTag;
 				const events = yield* eventStore.readAllBySession(sessionId);
 
@@ -1232,7 +1232,10 @@ describe("SessionManagerService", () => {
 						tombstonePresent: true,
 					},
 				]);
-				expect(events.map((event) => event.type)).toEqual(["session.deleted"]);
+				// The tombstone says why the session went.
+				expect(events).toMatchObject([
+					{ type: "session.deleted", data: { cause: "user" } },
+				]);
 				expect(logger.warn).not.toHaveBeenCalled();
 			}).pipe(
 				Effect.provide(Layer.fresh(layer)),

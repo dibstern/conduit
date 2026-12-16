@@ -401,6 +401,43 @@ describe("composer Draft attachment transitions", () => {
 		});
 	});
 
+	it("a create reply before the feed's promotion still follows the send into its session", () => {
+		const source = { draft: "sending-draft" };
+		let state = apply(initialState(), {
+			_tag: "KeySwitched",
+			key: source,
+			projectSlug: "project",
+			projectChosen: false,
+		});
+		state = apply(state, { _tag: "TextChanged", text: "sent text" });
+		state = apply(state, { _tag: "SendStarted", clear: true });
+		state = apply(state, {
+			_tag: "SendSucceeded",
+			key: source,
+			text: "sent text",
+			sentTo: "created",
+			steer: false,
+			clear: true,
+		});
+		// The reply records the promotion but leaves following to the feed.
+		expect(state.key).toEqual(source);
+		state = apply(state, { _tag: "TextChanged", text: "typed after" });
+		const [followed, commands] = step(state, {
+			_tag: "Promoted",
+			key: source,
+			sessionId: "created",
+			text: "sent text",
+			freshDraftId: "fresh",
+		});
+		expect(followed.key).toEqual({ session: "created" });
+		expect(followed.text).toBe("typed after");
+		expect(followed.inFlight.size).toBe(0);
+		expect(commands).toContainEqual({
+			_tag: "NavigateSession",
+			sessionId: "created",
+		});
+	});
+
 	it("reconnect retries failed adds with the same data and key only", () => {
 		const state = apply(failed(), {
 			_tag: "AttachmentAdded",

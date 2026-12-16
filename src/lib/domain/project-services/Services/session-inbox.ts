@@ -470,6 +470,17 @@ const decodeRequest = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(InputRequestSchema),
 );
 
+/** The session an input was admitted to, queued or already sent; a retry of it is that same send. */
+export const inputSessionId = (inputId: string) =>
+	Effect.flatMap(
+		SqlClient.SqlClient,
+		(sql) => sql<{ session_id: string }>`
+			SELECT session_id FROM pending_inputs WHERE input_id = ${inputId}
+			UNION ALL
+			SELECT session_id FROM messages WHERE input_id = ${inputId} OR id = ${inputId}
+			LIMIT 1`,
+	).pipe(Effect.map(([known]) => known?.session_id));
+
 export const SessionInboxLive = Layer.effect(
 	SessionInboxTag,
 	Effect.gen(function* () {
@@ -569,13 +580,10 @@ export const SessionInboxLive = Layer.effect(
 					EXISTS (SELECT 1 FROM run_ledger_sessions
 						WHERE session_id = ${sessionId} AND active_run_id IS NOT NULL) AS ledger_active`;
 				const known =
-					inputId === undefined
-						? false
-						: (yield* sql<{ n: number }>`SELECT
-								EXISTS (SELECT 1 FROM pending_inputs WHERE input_id = ${inputId})
-								OR EXISTS (SELECT 1 FROM messages
-									WHERE input_id = ${inputId} OR id = ${inputId}) AS n`)[0]
-								?.n === 1;
+					inputId !== undefined &&
+					(yield* inputSessionId(inputId).pipe(
+						Effect.provideService(SqlClient.SqlClient, sql),
+					)) !== undefined;
 				const running =
 					facts?.running == null
 						? undefined

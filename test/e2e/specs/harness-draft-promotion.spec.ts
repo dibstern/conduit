@@ -10,6 +10,7 @@ import * as SqliteNode from "@effect/sql-sqlite-node/SqliteClient";
 import type { Page } from "@playwright/test";
 import { Cause, Effect, Layer, Option, Queue, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
+import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type {
 	InputDraftEnvelope,
 	InputDraftKey,
@@ -128,7 +129,16 @@ function create(
 	browser: ProcessBrowser,
 	draftId: string,
 	text: string,
-	workspace: { worktreePath?: string; newWorktree?: boolean } = {},
+	options: {
+		worktreePath?: string;
+		newWorktree?: boolean;
+		instanceId?: typeof AccountIdSchema.Type;
+		firstMessage?: {
+			inputId: string;
+			text: string;
+			attachmentIds?: readonly string[];
+		};
+	} = {},
 ) {
 	return browser.rpc.CreateSession({
 		projectSlug: "process-test",
@@ -137,7 +147,7 @@ function create(
 		draftText: text,
 		providerId: "claude",
 		permissionMode: "ask",
-		...workspace,
+		...options,
 		model: {
 			providerId: "claude",
 			modelId: "sonnet",
@@ -328,7 +338,7 @@ test("first browser send promotes every attachment state and delivers identical 
 			)
 			.run(ended, draftId, Date.now()),
 	);
-	const sends: Array<Record<string, unknown>> = [];
+	const sends: Array<{ tag: string; payload: Record<string, unknown> }> = [];
 	await page.routeWebSocket("**/rpc", (socket) => {
 		const server = socket.connectToServer();
 		socket.onMessage((data) => {
@@ -339,10 +349,10 @@ test("first browser send promotes every attachment state and delivers identical 
 			};
 			if (
 				frame._tag === "Request" &&
-				frame.tag === "input.submit" &&
+				(frame.tag === "CreateSession" || frame.tag === "input.submit") &&
 				frame.payload
 			)
-				sends.push(frame.payload);
+				sends.push({ tag: frame.tag, payload: frame.payload });
 			server.send(data);
 		});
 	});
@@ -355,15 +365,14 @@ test("first browser send promotes every attachment state and delivers identical 
 	await expect(page).toHaveURL(/\/s\/[^/?]+/);
 	await expect.poll(() => sends.length).toBe(1);
 	const sessionId = new URL(page.url()).pathname.split("/")[2] ?? "";
+	// A local send is one CreateSession request that carries the first message.
 	expect(sends[0]).toMatchObject({
-		attachmentIds: [id],
-		draftKey: { session: sessionId },
+		tag: "CreateSession",
+		payload: { draftId, firstMessage: { attachmentIds: [id] } },
 	});
 	expect(JSON.stringify(sends)).not.toContain("data:");
-	report["deliveries"] = await delivered(
-		harness,
-		String(sends[0]?.["inputId"]),
-	);
+	const firstMessage = sends[0]?.payload["firstMessage"] as { inputId: string };
+	report["deliveries"] = await delivered(harness, firstMessage.inputId);
 	await expect(chips(page)).toHaveCount(0);
 	await expect(app.input).toHaveValue("");
 	expect(await snapshot(browser, { session: sessionId })).toMatchObject({
@@ -919,105 +928,213 @@ test("workspace setup failure compensates promotion, deletes the session and wor
 	report["deliveries"] = await delivered(harness, inputId);
 });
 
-test.describe(() => {
-	test.use({ startHarness: false });
-	test("promotion keeps a text-only first send disabled until submission settles", async ({
-		harness,
-		page,
-		report,
-	}) => {
-		await harness.restart({
-			serviceEnvironment: { CONDUIT_TEST_DRAFT_SEND_BEFORE_COMMIT_MS: "10000" },
+// conduit-test-cjak5.6: a local send is one CreateSession whose first commit
+// creates the session ready, admits the first message and promotes the draft.
+function launched(harness: ProcessHarness, sessionId: string) {
+	return withStore(harness, (db) => ({
+		session: db
+			.prepare(
+				"SELECT launch_kind, launch_started_at, launch_ready_at FROM sessions WHERE id = ?",
+			)
+			.get(sessionId),
+		events: db
+			.prepare(
+				"SELECT type, json_extract(data, '$.inputId') AS inputId FROM events WHERE session_id = ? ORDER BY sequence",
+			)
+			.all(sessionId) as Array<{ type: string; inputId: string | null }>,
+	}));
+}
+
+const sessionRows = (harness: ProcessHarness) =>
+	withStore(harness, (db) =>
+		db.prepare("SELECT id FROM sessions ORDER BY id").all(),
+	);
+
+test("a local send is one request every view of the draft follows before its reply, ready at once with no rail", async ({
+	harness,
+	page,
+	report,
+}) => {
+	report["bead"] = "conduit-test-cjak5.6";
+	const browser = await harness.connect();
+	const draftId = randomUUID();
+	const text = "one request launches this session";
+	await sync(browser, draftId, text);
+	const requests: Array<{ tag: string; payload: Record<string, unknown> }> = [];
+	let createId: string | undefined;
+	let release: (() => void) | undefined;
+	await page.routeWebSocket("**/rpc", (socket) => {
+		const server = socket.connectToServer();
+		socket.onMessage((data) => {
+			const frame = JSON.parse(String(data)) as {
+				_tag?: string;
+				id?: string | number;
+				tag?: string;
+				payload?: Record<string, unknown>;
+			};
+			if (frame._tag === "Request" && frame.tag && frame.payload) {
+				requests.push({ tag: frame.tag, payload: frame.payload });
+				if (frame.tag === "CreateSession") createId = String(frame.id);
+			}
+			server.send(data);
 		});
-		const browser = await harness.connect();
-		const draftId = randomUUID();
-		const text = "one first send while promotion is pending";
-		await sync(browser, draftId, text);
-		const sends: Array<Record<string, unknown>> = [];
-		const sessionSubscriptions = new Set<string>();
-		const sessionSnapshots: InputDraftEnvelope[] = [];
-		await page.routeWebSocket("**/rpc", (socket) => {
-			const server = socket.connectToServer();
-			socket.onMessage((data) => {
-				const frame = JSON.parse(String(data)) as {
-					_tag?: string;
-					id: string;
-					tag?: string;
-					payload?: Record<string, unknown> & { key?: InputDraftKey };
-				};
-				if (
-					frame._tag === "Request" &&
-					frame.tag === "SubscribeInputDraft" &&
-					frame.payload?.key &&
-					"session" in frame.payload.key
-				)
-					sessionSubscriptions.add(frame.id);
-				if (
-					frame._tag === "Request" &&
-					frame.tag === "input.submit" &&
-					frame.payload
-				)
-					sends.push(frame.payload);
-				server.send(data);
-			});
-			server.onMessage((data) => {
-				const frame = JSON.parse(String(data)) as {
-					_tag?: string;
-					requestId: string;
-					values?: InputDraftEnvelope[];
-				};
-				if (frame._tag === "Chunk" && sessionSubscriptions.has(frame.requestId))
-					sessionSnapshots.push(
-						...(frame.values ?? []).filter(
-							(envelope) => envelope._tag === "synchronized",
-						),
-					);
-				socket.send(data);
-			});
+		server.onMessage((data) => {
+			const frame = JSON.parse(String(data)) as {
+				_tag?: string;
+				requestId?: string | number;
+			};
+			// Hold the reply: the sender must follow the draft, not its own request.
+			if (frame._tag === "Exit" && String(frame.requestId) === createId) {
+				release = () => socket.send(data);
+				return;
+			}
+			socket.send(data);
 		});
-		const app = new AppPage(page);
-		await app.goto(`${harness.baseUrl}${draftRoute(draftId)}`);
-		await expect(app.input).toHaveValue(text);
-		await pickClaudeModel(page);
-		await app.sendBtn.click();
-		await expect(page).toHaveURL(/\/s\/[^/?]+/);
-		await expect.poll(() => sends.length).toBe(1);
-		// The session subscription must see the retained send text before admission.
-		await expect.poll(() => sessionSnapshots).toMatchObject([{ text }]);
-		await expect(app.input).toHaveValue("");
-		const inputId = String(sends[0]?.["inputId"]);
-		const sessionId = String(sends[0]?.["sessionId"]);
-		const admissions = () =>
-			withStore(
-				harness,
-				(db) =>
-					db
-						.prepare(
-							"SELECT event_id FROM events WHERE type = 'input.admitted' AND json_extract(data, '$.inputId') = ?",
-						)
-						.all(inputId).length,
-			);
-		expect(admissions()).toBe(0);
-		const nextText = "next draft typed while sending";
-		await app.input.pressSequentially(nextText);
-		await expect(app.input).toHaveValue(nextText);
-		// Working composers may hide Send; neither a click nor the send shortcut
-		// may submit again. Ctrl+Enter sends on every viewport; phone Enter is a newline.
-		await expect(page.locator("#send:enabled")).toHaveCount(0);
-		await app.input.press("Control+Enter");
-		expect(sends).toHaveLength(1);
-		expect(admissions()).toBe(0);
-		await expect.poll(admissions, { timeout: 30_000 }).toBe(1);
-		await expect(app.input).toHaveValue(nextText);
-		await expect
-			.poll(async () => (await snapshot(browser, { session: sessionId })).text)
-			.toBe(nextText);
-		expect(storedDraft(harness, sessionId)).toMatchObject({
-			draft: { text: nextText },
-		});
-		expect(sends).toHaveLength(1);
-		report["send"] = sends[0];
-		report["sessionSnapshots"] = sessionSnapshots;
-		report["sessionDraft"] = storedDraft(harness, sessionId);
 	});
+	const sender = new AppPage(page);
+	const viewer = await page.context().newPage();
+	const watcher = new AppPage(viewer);
+	await sender.goto(`${harness.baseUrl}${draftRoute(draftId)}`);
+	await watcher.goto(`${harness.baseUrl}${draftRoute(draftId)}`);
+	await expect(sender.input).toHaveValue(text);
+	await expect(watcher.input).toHaveValue(text);
+	await pickClaudeModel(page);
+	await sender.sendBtn.click();
+	await expect.poll(() => release).toBeDefined();
+	const sessionId = String(
+		(storedDraft(harness, draftId).draft as { promoted_session_id: string })
+			.promoted_session_id,
+	);
+	const sessionPath = new RegExp(`/s/${sessionId}(?:[?#]|$)`);
+	await expect(viewer).toHaveURL(sessionPath);
+	await expect(page).toHaveURL(sessionPath);
+	const create = requests.filter(({ tag }) => tag === "CreateSession");
+	expect(create).toHaveLength(1);
+	const { inputId } = create[0]?.payload["firstMessage"] as {
+		inputId: string;
+	};
+	// Before the reply, the store already holds the ready session and its admitted message.
+	const beforeReply = launched(harness, sessionId);
+	expect(beforeReply.session).toMatchObject({ launch_kind: "local" });
+	const { launch_started_at, launch_ready_at } = beforeReply.session as {
+		launch_started_at: number;
+		launch_ready_at: number;
+	};
+	expect(launch_ready_at).toBe(launch_started_at);
+	// The launch's first commit: the session with its settings, ready, then its first message.
+	const admitted = beforeReply.events.findIndex(
+		(event) => event.type === "input.admitted" && event.inputId === inputId,
+	);
+	const firstCommit = beforeReply.events
+		.slice(0, admitted)
+		.map(({ type }) => type);
+	expect(firstCommit[0]).toBe("session.created");
+	expect(firstCommit.at(-1)).toBe("session.launch_ready");
+	expect(firstCommit.every((type) => type.startsWith("session."))).toBe(true);
+	release?.();
+	for (const view of [page, viewer]) {
+		await expect(view.locator(".msg-user")).toContainText(text);
+		await expect(view.getByTestId("launch-rail")).toHaveCount(0);
+	}
+	await expect(sender.input).toHaveValue("");
+	expect(requests.filter(({ tag }) => tag === "input.submit")).toEqual([]);
+	expect(
+		launched(harness, sessionId).events.filter(
+			(event) => event.type === "input.admitted",
+		),
+	).toHaveLength(1);
+	report["create"] = create[0];
+	report["beforeReply"] = beforeReply;
+	report["afterReply"] = launched(harness, sessionId);
+	await viewer.close();
+});
+
+test("the same input sent twice gives one session, and a sent draft is refused before any write", async ({
+	harness,
+	report,
+}) => {
+	report["bead"] = "conduit-test-cjak5.6";
+	const sender = await harness.connect();
+	const retrier = await harness.connect();
+	const draftId = randomUUID();
+	const text = "launch this once";
+	await sync(sender, draftId, text);
+	const firstMessage = { inputId: randomUUID(), text };
+	const before = sessionRows(harness);
+	// A browser that lost its reply retries the same send, maybe while the first runs.
+	const [first, retry] = await Effect.runPromise(
+		Effect.all(
+			[
+				create(sender, draftId, text, { firstMessage }),
+				create(retrier, draftId, text, { firstMessage }),
+			],
+			{ concurrency: "unbounded" },
+		),
+	);
+	expect(retry.sessionId).toBe(first.sessionId);
+	const after = sessionRows(harness);
+	expect(after).toHaveLength(before.length + 1);
+	expect(after).toContainEqual({ id: first.sessionId });
+	expect(
+		launched(harness, first.sessionId).events.filter(
+			(event) => event.type === "input.admitted",
+		),
+	).toEqual([{ type: "input.admitted", inputId: firstMessage.inputId }]);
+	const refused = await Effect.runPromise(
+		create(sender, draftId, text, {
+			firstMessage: { inputId: randomUUID(), text },
+		}).pipe(Effect.flip),
+	);
+	expect(refused).toMatchObject({ _tag: "DraftAlreadySent" });
+	expect(sessionRows(harness)).toEqual(after);
+	report["replies"] = [first, retry];
+	report["refused"] = refused;
+	report["sessions"] = { before, after };
+	report["launch"] = launched(harness, first.sessionId);
+});
+
+test("a failed local launch saves its error on the draft, and a retry that fails on a missing attachment clears it for the chip", async ({
+	harness,
+	report,
+}) => {
+	report["bead"] = "conduit-test-cjak5.6";
+	const sender = await harness.connect();
+	const draftId = randomUUID();
+	const text = "launch this on an account that is gone";
+	await sync(sender, draftId, text);
+	const launchError = () =>
+		withStore(
+			harness,
+			(db) =>
+				db
+					.prepare("SELECT launch_error FROM input_drafts WHERE draft_key = ?")
+					.get(draftId)?.["launch_error"],
+		);
+	const before = sessionRows(harness);
+	const failed = await Effect.runPromise(
+		create(sender, draftId, text, {
+			instanceId: AccountIdSchema.make("gone"),
+			firstMessage: { inputId: randomUUID(), text },
+		}).pipe(Effect.flip),
+	);
+	expect(failed).toMatchObject({ _tag: "AccountUnroutable" });
+	expect(launchError()).toBe('Cannot route account reference "gone".');
+	// The retry's own failure shows on its attachment chip, so the last error goes.
+	const missing = await Effect.runPromise(
+		create(sender, draftId, text, {
+			firstMessage: { inputId: randomUUID(), text, attachmentIds: ["gone"] },
+		}).pipe(Effect.flip),
+	);
+	expect(missing).toMatchObject({
+		_tag: "DraftAttachmentMissing",
+		ids: ["gone"],
+	});
+	expect(launchError()).toBeNull();
+	expect(sessionRows(harness)).toEqual(before);
+	expect(storedDraft(harness, draftId).draft).toMatchObject({
+		text,
+		promoted_session_id: null,
+	});
+	report["failed"] = failed;
+	report["missing"] = missing;
 });

@@ -1,5 +1,6 @@
 // SQLite projection row types returned by the Effect read services.
 
+import type { SessionLaunchKind } from "../contracts/session-workspace.js";
 import type { MessageVersion, PartVersion } from "../contracts/tool-wire.js";
 import type { HistoryMessage } from "../shared-types.js";
 
@@ -43,6 +44,11 @@ export interface SessionRow {
 	workspace_hint_sequence?: number | null;
 	/** Projected Claude native workspace and pending user intent. */
 	claude_worktree_state?: string | null;
+	/** A Conduit launch: its kind, start, ready time (NULL while preparing) and new branch. */
+	launch_kind?: SessionLaunchKind | null;
+	launch_started_at?: number | null;
+	launch_ready_at?: number | null;
+	launch_branch?: string | null;
 	last_turn_end_version?: number | null;
 	last_turn_end_input_id?: string | null;
 	seen_version?: number | null;

@@ -3,7 +3,11 @@ import type { HistoryMessage } from "../../../src/lib/shared-types.js";
 import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireDaemonControl, requireRpcControl } from "./shared.js";
+import {
+	requireDaemonControl,
+	requireRpcControl,
+	sentInput,
+} from "./shared.js";
 
 const parentId = "sess-first-send";
 const taskId = "cursor-subagents-task";
@@ -84,12 +88,11 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 					inputId: String(
 						rpc
 							.getRequests()
+							.map(sentInput)
 							.find(
-								(request) =>
-									request.tag === "input.submit" &&
-									request.payload["text"] ===
-										"Inspect the routing implementation",
-							)?.payload["inputId"],
+								(input) =>
+									input?.["text"] === "Inspect the routing implementation",
+							)?.["inputId"],
 					),
 					time: { created: PINNED_CLOCK_MS - 2 * 60_000 },
 					parts: [

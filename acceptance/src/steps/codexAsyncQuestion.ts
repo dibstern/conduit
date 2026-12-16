@@ -5,6 +5,7 @@ import {
 	mockInstances,
 	requireDaemonControl,
 	requireRpcControl,
+	sentInput,
 	setSessionRowStatus,
 } from "./shared.js";
 
@@ -140,15 +141,11 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 		match: /^the Codex daemon asks two async questions$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
-			const request = await rpc.waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["sessionId"] === sessionId,
-			);
 			const created = await rpc.waitForRequest(
 				(candidate) => candidate.tag === "CreateSession",
 			);
 			expect(created.payload["instanceId"]).toBe("codex-work");
+			const input = sentInput(created);
 			setSessionRowStatus(world.page, sessionId, "busy", {
 				attention: "working",
 				pendingQuestionCount: 0,
@@ -158,8 +155,8 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 					type: "user_message",
 					sessionId,
 					messageId: "codex-async-user",
-					text: request.payload["text"],
-					inputId: request.payload["inputId"],
+					text: input?.["text"],
+					inputId: input?.["inputId"],
 				},
 				{
 					type: "delta",
@@ -334,11 +331,7 @@ export const codexAsyncQuestionHandlers: StepHandler[] = [
 					.getRequests()
 					.filter((candidate) => candidate.tag === "AnswerQuestion"),
 			).toHaveLength(0);
-			expect(
-				rpc
-					.getRequests()
-					.filter((candidate) => candidate.tag === "input.submit"),
-			).toHaveLength(1);
+			expect(rpc.getRequests().filter(sentInput)).toHaveLength(1);
 			await expect(world.page.locator("#messages .msg-user")).toHaveCount(1);
 			await expect(
 				world.page.getByText("Dismissed", { exact: true }),

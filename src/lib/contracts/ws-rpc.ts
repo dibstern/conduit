@@ -2920,11 +2920,22 @@ const CreateSessionWire = Rpc.make("CreateSession", {
 		newWorktree: Schema.optional(Schema.Boolean),
 		/** Names this attempt's new-worktree launch for SubscribeLaunchProgress. */
 		launchId: Schema.optional(NonEmptyString),
+		/** A local launch's first message, admitted in the commit that creates the session. A
+		 *  retry with the same input id returns the session that input already reached. */
+		firstMessage: Schema.optional(
+			Schema.Struct({
+				inputId: NonEmptyString,
+				text: Schema.String,
+				draftText: Schema.optional(Schema.String),
+				attachmentIds: Schema.optional(Schema.Array(NonEmptyString)),
+			}),
+		),
 	}),
 	success: CreateSessionResponseSchema,
 	error: Schema.Union([
 		WsRpcError,
 		DraftAlreadySent,
+		DraftAttachmentMissing,
 		Schema.suspend(() => AccountUnroutable),
 		WorkspaceMoveError,
 		WorktreeCreationError,

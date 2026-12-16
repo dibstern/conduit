@@ -71,6 +71,62 @@ export const SessionWorktreeOwnershipSnapshotSchema = Schema.Union([
 export type SessionWorktreeOwnershipSnapshot =
 	typeof SessionWorktreeOwnershipSnapshotSchema.Type;
 
+/** How a session's workspace was launched; Session Launch owns `local` today. */
+export const SessionLaunchKindSchema = Schema.Literals([
+	"local",
+	"existing",
+	"new-worktree",
+	"scratch",
+]);
+export type SessionLaunchKind = typeof SessionLaunchKindSchema.Type;
+
+/**
+ * The session.created metadata source of a launch that predates session.created's `launch`
+ * (cjak5.4). The projector derives those launches' columns from it.
+ */
+export const LAUNCHED_SOURCE = "conduit.launch";
+
+/** One repository's checkout in a planned launch, on the intent's new branch. */
+export const PlannedCheckoutSchema = Schema.Struct({
+	/** The real path of the first project folder in this repository; Git runs here. */
+	folder: Schema.String,
+	/** The owned directory the checkout goes in. */
+	path: Schema.String,
+	/** The local branch the checkout starts from. */
+	base: Schema.String,
+	/** `base`'s local commit when planned; with `fromOrigin`, its fetched upstream replaces it. */
+	head: Schema.String,
+});
+export type PlannedCheckout = typeof PlannedCheckoutSchema.Type;
+
+/** Everything a worktree launch will claim, known before Git writes anything. Plain data. */
+export const WorktreeIntentSchema = Schema.Struct({
+	branchName: Schema.String,
+	/** The branch's first reflog message. It proves, even after a restart, that this launch made the branch. */
+	creationMarker: Schema.String,
+	fromOrigin: Schema.Boolean,
+	/** Each requested Git folder's path in its new checkout. */
+	worktrees: Schema.Record(Schema.String, Schema.String),
+	checkouts: Schema.Array(PlannedCheckoutSchema),
+});
+export type WorktreeIntent = typeof WorktreeIntentSchema.Type;
+
+export const WorkspaceIntentSchema = Schema.Union([
+	/** The session runs in the project folder itself. */
+	Schema.Struct({ kind: Schema.Literal("local") }),
+	/** The session runs in a folder that already exists. */
+	Schema.Struct({ kind: Schema.Literal("existing"), directory: Schema.String }),
+	/** A No-project session runs in a new folder of its own. */
+	Schema.Struct({ kind: Schema.Literal("scratch"), directory: Schema.String }),
+	/** The session runs in the project folder's new checkout, on a new branch in every Git project folder. */
+	Schema.Struct({
+		kind: Schema.Literal("new-worktree"),
+		directory: Schema.String,
+		worktree: WorktreeIntentSchema,
+	}),
+]);
+export type WorkspaceIntent = typeof WorkspaceIntentSchema.Type;
+
 export const SessionWorktreeInspectionSchema = Schema.Struct({
 	folder: Schema.String,
 	path: Schema.String,

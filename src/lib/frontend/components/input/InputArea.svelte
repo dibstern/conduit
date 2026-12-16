@@ -984,7 +984,6 @@
 				draft: launchId ? { ...draft, launchId } : draft,
 				onCreated: (sessionId: string) => {
 					createdSessionId = sessionId;
-					composerDraft.created(unsentDraft, sessionId);
 					releaseLaunchProgress?.(sessionId);
 				},
 			} : sentFromSessionId ? { sessionId: sentFromSessionId } : undefined;

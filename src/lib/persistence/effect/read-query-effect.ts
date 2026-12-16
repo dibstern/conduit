@@ -493,6 +493,24 @@ const lifecycleFields = (row: SessionRow) => ({
 	resumes: row.resumes == null ? [] : decodeResumes(row.resumes),
 });
 
+const launchFields = (row: SessionRow) =>
+	row.launch_kind == null || row.launch_started_at == null
+		? {}
+		: {
+				launch: {
+					kind: row.launch_kind,
+					phase:
+						row.launch_ready_at == null
+							? ("preparing" as const)
+							: ("ready" as const),
+					startedAt: row.launch_started_at,
+					...(row.launch_ready_at != null && {
+						readyAt: row.launch_ready_at,
+					}),
+					...(row.launch_branch != null && { branch: row.launch_branch }),
+				},
+			};
+
 const keepFields = (row: SessionRow) => ({
 	...(row.settled_automatically === 1
 		? { settledAutomatically: true as const }
@@ -539,6 +557,7 @@ const sessionInfo = (
 		...(rollup.permissions && { pendingPermissionCount: rollup.permissions }),
 		...lifecycleFields(row),
 		...keepFields(row),
+		...launchFields(row),
 		...deriveSessionSnooze(row, opts.now),
 		attention: rowAttention(
 			rollup,

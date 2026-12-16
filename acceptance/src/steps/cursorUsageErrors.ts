@@ -5,6 +5,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	requireDaemonControl,
 	requireRpcControl,
+	sentInput,
 	setSessionRowStatus,
 } from "./shared.js";
 
@@ -14,12 +15,11 @@ const sessionId = "sess-first-send";
 // own copy as the real server's does.
 const sentInputId = async (page: Page, text: string) =>
 	String(
-		(
+		sentInput(
 			await requireRpcControl(page).waitForRequest(
-				(request) =>
-					request.tag === "input.submit" && request.payload["text"] === text,
-			)
-		).payload["inputId"],
+				(request) => sentInput(request)?.["text"] === text,
+			),
+		)?.["inputId"],
 	);
 
 export const cursorUsageErrorsHandlers: StepHandler[] = [

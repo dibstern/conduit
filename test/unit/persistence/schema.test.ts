@@ -77,6 +77,7 @@ describe("Schema Migration", () => {
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
+					[114, "sessions_launch"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -174,6 +175,7 @@ describe("Schema Migration", () => {
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
+					[114, "sessions_launch"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`

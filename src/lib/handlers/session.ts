@@ -45,6 +45,7 @@ import { closeConfirm } from "../provider/run-ledger/run-ledger-decider.js";
 import {
 	PickRequired,
 	resolveTurnSettings,
+	type TurnSettings,
 } from "../provider/turn-settings.js";
 import { CurrentEventDelivery } from "../server/event-delivery.js";
 import type { SessionPermissionMode } from "../shared-types.js";
@@ -210,6 +211,47 @@ export const handleViewSession = (
 		sessionId: payload.sessionId,
 	});
 
+/** The effort picked for a new session becomes its model's default effort. */
+export const rememberEffort = (
+	clientId: string,
+	sessionId: string,
+	{ model, effort }: TurnSettings,
+) =>
+	Effect.gen(function* () {
+		const config = yield* ConfigTag;
+		yield* Effect.try({
+			try: () =>
+				saveGlobalSettings(
+					{
+						defaultVariants: {
+							[`${model.providerId}/${model.modelId}`]: effort,
+						},
+					},
+					config.configDir,
+				),
+			catch: (cause) => new GlobalSettingsSaveError({ cause }),
+		});
+		const projectSettings = yield* Effect.serviceOption(ProjectSettingsTag);
+		if (projectSettings._tag === "Some") {
+			yield* publishGlobalProjectSetting("defaultModel").pipe(
+				Effect.provideService(ProjectSettingsTag, projectSettings.value),
+			);
+		} else {
+			yield* refreshGlobalDefaults;
+		}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.flatMap(LoggerTag, (log) =>
+				Effect.sync(() =>
+					log.warn(
+						`client=${clientId} session=${sessionId} Failed to remember effort preference`,
+						cause,
+					),
+				),
+			),
+		),
+	);
+
 let draftWorkspaceFailureInjected = false;
 
 export const createSessionForClient = <E = never>({
@@ -304,46 +346,8 @@ export const createSessionForClient = <E = never>({
 						yield* switchClientToSession(clientId, session.id, {
 							skipPollerSeed: true,
 						});
-						if (model?.variant !== undefined) {
-							yield* Effect.gen(function* () {
-								const config = yield* ConfigTag;
-								const { model: pickModel, effort } = pick;
-								yield* Effect.try({
-									try: () =>
-										saveGlobalSettings(
-											{
-												defaultVariants: {
-													[`${pickModel.providerId}/${pickModel.modelId}`]:
-														effort,
-												},
-											},
-											config.configDir,
-										),
-									catch: (cause) => new GlobalSettingsSaveError({ cause }),
-								});
-								const projectSettings =
-									yield* Effect.serviceOption(ProjectSettingsTag);
-								if (projectSettings._tag === "Some") {
-									yield* publishGlobalProjectSetting("defaultModel").pipe(
-										Effect.provideService(
-											ProjectSettingsTag,
-											projectSettings.value,
-										),
-									);
-								} else {
-									yield* refreshGlobalDefaults;
-								}
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.sync(() =>
-										log.warn(
-											`client=${clientId} session=${session.id} Failed to remember effort preference`,
-											cause,
-										),
-									),
-								),
-							);
-						}
+						if (model?.variant !== undefined)
+							yield* rememberEffort(clientId, session.id, pick);
 						log.info(`client=${clientId} Created: ${session.id}`);
 						return session;
 					}),
@@ -358,7 +362,7 @@ export const createSessionForClient = <E = never>({
 											.pipe(Effect.orDie);
 									}
 									yield* sessionManagerService
-										.deleteSession(session.id)
+										.deleteSession(session.id, { cause: "launch-failed" })
 										.pipe(Effect.orDie);
 								})
 							: Effect.void,
@@ -434,6 +438,7 @@ export const deleteSessionForClient = ({
 			const closeCommandId = randomUUID();
 			const didDelete = yield* sessionManagerService.deleteSession(id, {
 				closeCommandId,
+				cause: "user",
 				...(confirm === undefined ? {} : { confirmed: confirm }),
 			});
 			if (!didDelete) {

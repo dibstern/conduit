@@ -6,7 +6,11 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import type { InputDraftEnvelope } from "../transport/ws-rpc.js";
-import { handleInputSyncReceived, launchErrors } from "./chat.svelte.js";
+import {
+	handleInputSyncReceived,
+	launchErrors,
+	moveDraftSends,
+} from "./chat.svelte.js";
 import { isOwnBrowserClientId } from "./client-identity.js";
 import {
 	handleDraftPromoted,
@@ -20,11 +24,13 @@ export const applyInputDraft = (
 	key: InputDraftKey,
 ): void => {
 	if (envelope._tag === "promoted") {
+		moveDraftSends(key, envelope.sessionId);
 		handleDraftPromoted(key, envelope.sessionId, envelope.text);
 		return;
 	}
 	if ("draft" in key) launchErrors.set(key.draft, envelope.launchError);
 	if (envelope._tag === "synchronized" && envelope.promotedSessionId) {
+		moveDraftSends(key, envelope.promotedSessionId);
 		handleDraftRetired(key, envelope.promotedSessionId);
 		return;
 	}

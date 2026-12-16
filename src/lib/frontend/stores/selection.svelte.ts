@@ -150,6 +150,10 @@ export const selection = {
 		else params.delete(DRAFT_PROJECT_PARAM);
 		replaceRoute(`/draft/${route.draftId}${params.size ? `?${params}` : "?"}`);
 	},
+	/** Records a session's project before its row arrives, without moving any view. */
+	place(sessionId: string, project: string): void {
+		placement.set(sessionId, { project });
+	},
 	follow(
 		from: typeof scope,
 		sessionId: string,
@@ -157,7 +161,7 @@ export const selection = {
 		project?: string,
 	): void {
 		if (!from) return;
-		placement.set(sessionId, { project: project ?? from.project });
+		selection.place(sessionId, project ?? from.project);
 		if (
 			scope?.project !== from.project ||
 			scope.sessionId !== from.sessionId ||

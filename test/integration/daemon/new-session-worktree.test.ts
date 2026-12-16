@@ -452,12 +452,16 @@ process.exit(result.status ?? 1);
 			parallel.session?.git?.branch,
 		);
 		const launch = isolated.session?.launch;
+		expect(launch).toMatchObject({ kind: "new-worktree", phase: "ready" });
 		expect(launch?.branch).toBe(isolated.session?.git?.branch);
 		expect(launch?.startedAt).toBeLessThanOrEqual(launch?.readyAt ?? 0);
 		expect(isolated.session?.canRenameBranch).toBe(true);
 		expect(local.session?.workspace ?? null).toBeNull();
 		expect(local.session?.git?.branch).toBe("main");
-		expect(local.session?.launch).toBeUndefined();
+		expect(local.session?.launch).toMatchObject({
+			kind: "local",
+			phase: "ready",
+		});
 		expect(local.session?.canRenameBranch).toBe(false);
 		const browser = await fixture.connect();
 		await browser.view(isolated.id);

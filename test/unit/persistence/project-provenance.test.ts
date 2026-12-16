@@ -164,6 +164,7 @@ describe("Bound project provenance", () => {
 			"0111_thinking_end_backfill",
 			"0112_sessions_launched_by",
 			"0113_input_drafts_launch_error",
+			"0114_sessions_launch",
 		]);
 	});
 

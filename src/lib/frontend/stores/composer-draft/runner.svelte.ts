@@ -260,8 +260,8 @@ export function createComposerDraft(options: {
 					break;
 				}
 				case "NavigateSession": {
-					// The sender is already there via selection.follow; a same-path
-					// replace would drop the scope params.
+					// A view already on the session keeps it: a same-path replace
+					// would drop the scope params.
 					const route = getCurrentRoute();
 					if (route.page !== "chat" || route.sessionId !== command.sessionId)
 						replaceRoute(`/s/${command.sessionId}`);
@@ -545,19 +545,6 @@ export function createComposerDraft(options: {
 			};
 			dispatch({ _tag: "SendStarted", clear });
 			return unsent;
-		},
-		created(
-			unsent: { key: InputDraftKey | null; text: string },
-			sessionId: string,
-		) {
-			if (unsent.key)
-				dispatch({
-					_tag: "Promoted",
-					key: unsent.key,
-					text: unsent.text,
-					sessionId,
-					freshDraftId: crypto.randomUUID(),
-				});
 		},
 		sendFailed(
 			unsent: {

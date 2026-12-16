@@ -37,11 +37,13 @@
 //
 // Bead conduit-test-ni8.5.12.
 
+import { SCRATCH_PROJECT_SLUG } from "../../contracts/scratch-project.js";
 import {
 	AUTO_TITLE_SOURCE,
 	isPlaceholderTitle,
 	placeholderTitleSql,
 } from "../../contracts/session-title.js";
+import { LAUNCHED_SOURCE } from "../../contracts/session-workspace.js";
 import {
 	decodeClaudeWorktreeState,
 	projectClaudeWorktreeState,
@@ -220,6 +222,63 @@ function isAutoTitleRename(event: StoredEvent): boolean {
 	return event.metadata.source === AUTO_TITLE_SOURCE;
 }
 
+// A launch recorded before session.created carried `launch` was marked by its source, and was
+// ready when created.
+function launchColumns(
+	event: StoredEvent & { data: EventPayloadMap["session.created"] },
+): readonly SessionStatement[] {
+	const launch =
+		event.data.launch ??
+		(event.metadata.source === LAUNCHED_SOURCE
+			? {
+					kind: event.projectId === SCRATCH_PROJECT_SLUG ? "scratch" : "local",
+					startedAt: event.createdAt,
+					readyAt: event.createdAt,
+				}
+			: undefined);
+	if (launch === undefined) return [];
+	return [
+		{
+			sql: `UPDATE sessions SET launch_kind = COALESCE(launch_kind, ?),
+				launch_started_at = COALESCE(launch_started_at, ?),
+				launch_ready_at = COALESCE(launch_ready_at, ?)
+				WHERE id = ?`,
+			params: [
+				launch.kind,
+				launch.startedAt,
+				"readyAt" in launch ? launch.readyAt : null,
+				event.data.sessionId,
+			],
+		},
+	];
+}
+
+// A launch's first move names a Conduit worktree's branch, or the existing folder it opened.
+// Ownership recorded before session.created carried `launch` also holds its start time.
+function launchWorkspace(
+	data: EventPayloadMap["session.workspace_changed"],
+): readonly SessionStatement[] {
+	if (data.cause !== "launch") return [];
+	const owned = data.ownership?.[0];
+	if (data.origin === "conduit" && owned !== undefined)
+		return [
+			{
+				sql: `UPDATE sessions SET launch_kind = 'new-worktree', launch_branch = ?,
+					launch_started_at = COALESCE(?, launch_started_at)
+					WHERE id = ? AND launch_kind IS NOT NULL AND launch_branch IS NULL`,
+				params: [owned.branchName, owned.startedAt ?? null, data.sessionId],
+			},
+		];
+	if (data.origin === "existing")
+		return [
+			{
+				sql: "UPDATE sessions SET launch_kind = 'existing' WHERE id = ? AND launch_kind = 'local'",
+				params: [data.sessionId],
+			},
+		];
+	return [];
+}
+
 // last_turn_error_at answers one durable question rather than mirroring the
 // turn state machine: failures set it, while success or new work clears it.
 //
@@ -316,8 +375,15 @@ export const sessionHandlers = {
 					event.createdAt,
 				],
 			},
+			...launchColumns(event),
 		];
 	},
+	"session.launch_ready": (event) => [
+		{
+			sql: "UPDATE sessions SET launch_ready_at = ? WHERE id = ?",
+			params: [event.data.readyAt, event.data.sessionId],
+		},
+	],
 
 	"session.renamed": (event) => {
 		if (isAutoTitleRename(event)) {
@@ -372,6 +438,7 @@ export const sessionHandlers = {
 		event.data.cause === "branch-rename"
 			? []
 			: [
+					...launchWorkspace(event.data),
 					{
 						sql: `UPDATE sessions SET workspace = ?,
 				workspace_hint = CASE WHEN workspace_hint = ? THEN NULL ELSE workspace_hint END,

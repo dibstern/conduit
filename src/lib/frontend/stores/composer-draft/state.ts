@@ -233,6 +233,35 @@ function settleSend(
 	return { ...state, inFlight };
 }
 
+/** Whether this client sent the draft a promotion carries. */
+function sentHere(
+	state: DraftState,
+	event: Extract<DraftEvent, { _tag: "Promoted" | "Retired" }>,
+	sentText: string | undefined,
+): boolean {
+	// This client's create reply, arriving first, already recorded the promotion.
+	return (
+		state.promoted.get(draftKeyId(event.key)) ===
+			draftKeyId({ session: event.sessionId }) ||
+		(sentText !== undefined &&
+			(event._tag === "Retired" || sentText === event.text))
+	);
+}
+
+/**
+ * A draft's create reply can beat the feed's Promoted: record the promotion so
+ * the feed still knows this send, and leave following the draft to the feed.
+ */
+function createdFrom(
+	promoted: DraftState["promoted"],
+	key: InputDraftKey,
+	sentTo: string | null,
+): DraftState["promoted"] {
+	return "draft" in key && sentTo
+		? new Map(promoted).set(draftKeyId(key), draftKeyId({ session: sentTo }))
+		: promoted;
+}
+
 function flushUnsentText(
 	state: DraftState,
 	key: InputDraftKey | null,
@@ -616,9 +645,7 @@ export function step(
 			const destination = draftKeyId({ session: event.sessionId });
 			const pending = inFlight.get(promotedId);
 			const sentText = inFlight.get(promotedId)?.at(-1);
-			const sending =
-				sentText !== undefined &&
-				(event._tag === "Retired" || sentText === event.text);
+			const sending = sentHere(state, event, sentText);
 			drafts.delete(promotedId);
 			reloadBases.delete(promotedId);
 			inFlight.delete(promotedId);
@@ -876,6 +903,7 @@ export function step(
 			const currentText = active ? state.text : draft?.text;
 			const cleared =
 				event.clear && (currentText === "" || currentText === event.text);
+			const promoted = createdFrom(state.promoted, key, event.sentTo);
 			if (draft)
 				drafts.set(sentId, {
 					...draft,
@@ -886,6 +914,7 @@ export function step(
 				...state,
 				drafts,
 				reloadBases,
+				promoted,
 				...(active
 					? {
 							sendPick: undefined,

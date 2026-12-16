@@ -13,7 +13,11 @@ import type {
 } from "../../../src/lib/shared-types.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireDaemonControl, requireRpcControl } from "./shared.js";
+import {
+	requireDaemonControl,
+	requireRpcControl,
+	sentInput,
+} from "./shared.js";
 
 const sessionId = "sess-first-send";
 const messageId = "cursor-turn-assistant";
@@ -95,11 +99,10 @@ function publish(page: Page, added: HistoryMessagePart[]): void {
 			inputId: String(
 				requireRpcControl(page)
 					.getRequests()
-					.find(
-						(request) =>
-							request.tag === "input.submit" &&
-							request.payload["text"] === "Render Cursor tools",
-					)?.payload["inputId"],
+					.map(sentInput)
+					.find((input) => input?.["text"] === "Render Cursor tools")?.[
+					"inputId"
+				],
 			),
 			time: { created: toolsClock.getTime() - 5_000 },
 			parts: [

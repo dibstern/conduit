@@ -4,6 +4,7 @@ import { RpcTest } from "effect/rpc";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import {
+	DraftAlreadySent,
 	type InputDraftEnvelope,
 	WsRpcGroup,
 } from "../../../src/lib/contracts/ws-rpc.js";
@@ -42,20 +43,31 @@ const open = Effect.gen(function* () {
 });
 
 describe("SubscribeInputDraft", () => {
-	it.effect("an unclaimed promotion writes and publishes nothing", () =>
-		Effect.gen(function* () {
-			const drafts = yield* InputDraftsTag;
-			const key = { draft: "unclaimed" };
-			yield* drafts.write(key, "keep", undefined, "test-project");
-			const queue = yield* Queue.unbounded<InputDraftEnvelope>();
-			yield* Stream.runForEach(drafts.subscribe(key), (envelope) =>
-				Queue.offer(queue, envelope),
-			).pipe(Effect.forkScoped);
-			yield* Queue.take(queue);
-			yield* Effect.flatten(drafts.promote(key, "missing-session", "keep"));
-			expect(yield* drafts.read(key)).toBe("keep");
-			expect(Option.isNone(yield* Queue.poll(queue))).toBe(true);
-		}).pipe(Effect.provide(makeLayer(), { local: true })),
+	it.effect(
+		"promoting a draft already sent is refused and writes nothing",
+		() =>
+			Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const key = { draft: "sent" };
+				yield* drafts.write(key, "keep", undefined, "test-project");
+				yield* Effect.flatten(drafts.promote(key, "first-session", "keep"));
+				const queue = yield* Queue.unbounded<InputDraftEnvelope>();
+				yield* Stream.runForEach(
+					drafts.subscribe({ session: "first-session" }),
+					(envelope) => Queue.offer(queue, envelope),
+				).pipe(Effect.forkScoped);
+				yield* Queue.take(queue);
+				expect(
+					yield* drafts
+						.promote(key, "second-session", "keep")
+						.pipe(Effect.flip),
+				).toEqual(new DraftAlreadySent({ draftId: "sent" }));
+				expect(yield* drafts.read({ session: "first-session" })).toBe("keep");
+				expect(
+					yield* drafts.read({ session: "second-session" }),
+				).toBeUndefined();
+				expect(Option.isNone(yield* Queue.poll(queue))).toBe(true);
+			}).pipe(Effect.provide(makeLayer(), { local: true })),
 	);
 
 	it.effect(
@@ -80,7 +92,9 @@ describe("SubscribeInputDraft", () => {
 				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
 				VALUES ('created', 'test-project', 'claude', 'Session', 'idle', 1, 1)`;
 				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
-				yield* drafts.promote(key, "created", "original text");
+				yield* drafts.promote(key, "created", "original text", {
+					claimed: true,
+				});
 				yield* drafts.demote(key, "created");
 				expect(
 					yield* sql`SELECT text, promoted_session_id FROM input_drafts WHERE draft_key = 'retry-draft'`,
@@ -103,7 +117,7 @@ describe("SubscribeInputDraft", () => {
 				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
 				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
 				VALUES ('retry', 'test-project', 'claude', 'Session', 'idle', 1, 1)`;
-				yield* drafts.promote(key, "retry", "original text");
+				yield* drafts.promote(key, "retry", "original text", { claimed: true });
 				expect(yield* drafts.read({ session: "retry" })).toBe("original text");
 				expect(
 					yield* drafts.takeForSend({ session: "retry" }, ["live"]),

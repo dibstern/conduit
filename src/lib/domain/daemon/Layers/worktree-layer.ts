@@ -33,7 +33,11 @@ import {
 	Stream,
 } from "effect";
 import { SCRATCH_FOLDER } from "../../../contracts/scratch-project.js";
-import type { SessionWorktreeOwnership } from "../../../contracts/session-workspace.js";
+import type {
+	PlannedCheckout,
+	SessionWorktreeOwnership,
+	WorktreeIntent,
+} from "../../../contracts/session-workspace.js";
 import {
 	type WorkspaceMissing,
 	WorktreeBranchRenameError,
@@ -46,9 +50,7 @@ import { Subprocess, type SubprocessError } from "../Services/subprocess.js";
 import {
 	type CreatedWorktrees,
 	type LaunchStepReport,
-	type PlannedCheckout,
 	type WorktreeFolder,
-	type WorktreeIntent,
 	type WorktreeService,
 	WorktreeServiceTag,
 	type WorktreeSetupResult,

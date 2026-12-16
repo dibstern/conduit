@@ -76,6 +76,14 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		reason:
 			"Root sessions are created by SessionManager; subagent sessions are seeded by Claude event persistence, outside SDK translation",
 	},
+	"session.launch_reserved": {
+		produced: false,
+		reason: "Conduit-owned launch journal, appended only by Session Launch",
+	},
+	"session.launch_ready": {
+		produced: false,
+		reason: "Conduit-owned launch journal, appended only by Session Launch",
+	},
 	"session.renamed": {
 		produced: false,
 		reason:

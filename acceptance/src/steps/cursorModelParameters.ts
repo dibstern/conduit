@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { chooseSettingsOption } from "../../../test/e2e/helpers/settings.js";
 import type { StepHandler } from "../runtime.js";
-import { effortOptions, requireRpcControl } from "./shared.js";
+import { effortOptions, requireRpcControl, sentInput } from "./shared.js";
 
 const sessionId = "sess-first-send";
 // Captured parameter shapes, with the driver's existing combination keys.
@@ -635,24 +635,15 @@ export const cursorModelParametersHandlers: StepHandler[] = [
 		match: /^the same Cursor session receives its second turn$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
+			// The first send launches the session; the next one submits into it.
 			await expect
-				.poll(
-					() =>
-						rpc
-							.getRequests()
-							.filter((request) => request.tag === "input.submit").length,
-				)
+				.poll(() => rpc.getRequests().filter(sentInput).length)
 				.toBe(2);
-			expect(
-				rpc.getRequests().filter((request) => request.tag === "CreateSession"),
-			).toHaveLength(1);
-			const submissions = rpc
-				.getRequests()
-				.filter((request) => request.tag === "input.submit");
-			expect(
-				submissions.map((request) => request.payload["sessionId"]),
-			).toEqual([sessionId, sessionId]);
-			expect(submissions[1]?.payload["text"]).toBe("Next Cursor turn");
+			const [launch, next] = rpc.getRequests().filter(sentInput);
+			expect(launch?.tag).toBe("CreateSession");
+			expect(next?.tag).toBe("input.submit");
+			expect(next?.payload["sessionId"]).toBe(sessionId);
+			expect(next && sentInput(next)?.["text"]).toBe("Next Cursor turn");
 		},
 	},
 	{

@@ -419,7 +419,7 @@
 		},
 		"src/lib/domain/project-services/Services/session-command.ts": {
 			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
-			"lib.domain.project-services.Services.session-command.applySessionCommand": 46,
+			"lib.domain.project-services.Services.session-command.applySessionCommand": 45,
 			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
 			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 36,
 			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 111,
@@ -444,7 +444,7 @@
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
 			"lib.domain.project-services.Services.session-inbox.commit": 23,
 			"lib.domain.project-services.Services.session-inbox.decideInbox": 48,
-			"lib.domain.project-services.Services.session-inbox.readView": 34,
+			"lib.domain.project-services.Services.session-inbox.readView": 33,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
 		},
@@ -488,7 +488,7 @@
 		"src/lib/domain/project-services/Services/session-workspace.ts": {
 			"lib.domain.project-services.Services.session-workspace.inspectSessionWorktree": 23,
 			"lib.domain.project-services.Services.session-workspace.recreateSessionWorktrees": 9,
-			"lib.domain.project-services.Services.session-workspace.withSessionWorktreeStatus": 20
+			"lib.domain.project-services.Services.session-workspace.withSessionWorktreeStatus": 18
 		},
 		"src/lib/domain/project-services/Services/session-worktree-deletion.ts": {
 			"lib.domain.project-services.Services.session-worktree-deletion.cleanupSessionWorktrees": 9,
@@ -574,11 +574,11 @@
 			"lib.frontend.stores.codex-auth.svelte.CodexAuth.refresh": 6
 		},
 		"src/lib/frontend/stores/composer-draft/runner.svelte.ts": {
-			"lib.frontend.stores.composer-draft.runner.svelte.createComposerDraft": 112
+			"lib.frontend.stores.composer-draft.runner.svelte.createComposerDraft": 111
 		},
 		"src/lib/frontend/stores/composer-draft/state.ts": {
 			"lib.frontend.stores.composer-draft.state.clear": 7,
-			"lib.frontend.stores.composer-draft.state.step": 245
+			"lib.frontend.stores.composer-draft.state.step": 243
 		},
 		"src/lib/frontend/stores/composer-preferences.svelte.ts": {
 			"lib.frontend.stores.composer-preferences.svelte.readPreferences": 14
@@ -765,8 +765,8 @@
 			"lib.frontend.stores.turn-recap.svelte.TurnRecapState.generate": 10
 		},
 		"src/lib/frontend/stores/turn.svelte.ts": {
-			"lib.frontend.stores.turn.svelte.predictsHandoff": 16,
-			"lib.frontend.stores.turn.svelte.send": 36,
+			"lib.frontend.stores.turn.svelte.predictsHandoff": 13,
+			"lib.frontend.stores.turn.svelte.send": 31,
 			"lib.frontend.stores.turn.svelte.stop": 27,
 			"lib.frontend.stores.turn.svelte.turn": 22
 		},
@@ -1030,7 +1030,7 @@
 			"lib.handlers.session-prewarm.preWarmSession": 34
 		},
 		"src/lib/handlers/session.ts": {
-			"lib.handlers.session.createSessionForClient": 20,
+			"lib.handlers.session.createSessionForClient": 19,
 			"lib.handlers.session.deleteSessionForClient": 17,
 			"lib.handlers.session.forkSessionForClient": 21,
 			"lib.handlers.session.setSessionArchivedForClient": 3,

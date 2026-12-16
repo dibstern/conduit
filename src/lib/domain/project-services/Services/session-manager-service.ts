@@ -9,6 +9,9 @@ import {
 	getProviderDriver,
 	PROVIDER_DRIVERS,
 } from "../../../contracts/provider-instance.js";
+import { LAUNCHED_SOURCE } from "../../../contracts/session-workspace.js";
+import type { SessionDeletedPayload } from "../../../contracts/stored-event.js";
+import type { DraftAlreadySent } from "../../../contracts/ws-rpc.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import type { SessionDetail } from "../../../instance/sdk-types.js";
@@ -47,10 +50,7 @@ import {
 	publishSessionDeleted,
 } from "../../daemon/Services/daemon-pubsub.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
-import {
-	hasNativeSession,
-	LAUNCHED_SOURCE,
-} from "../../daemon/Services/opencode-session-ids.js";
+import { hasNativeSession } from "../../daemon/Services/opencode-session-ids.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
@@ -171,7 +171,9 @@ export interface CreateSessionOptions {
 	/** Reserved locally before a draft creates its workspace. */
 	readonly sessionId?: string;
 	/** Another write to join the commit that appends session.created. */
-	readonly alongside?: (sessionId: string) => CommitAndSignalJoin<SqlError>;
+	readonly alongside?: (
+		sessionId: string,
+	) => CommitAndSignalJoin<SqlError | DraftAlreadySent>;
 	/** The MCP caller that launched it, recorded on session.created. */
 	readonly launchedBy?: string | undefined;
 }
@@ -262,6 +264,7 @@ export const deleteSession = (
 	beforeWrite?: Effect.Effect<boolean, SqlError>,
 	confirmed?: number,
 	closeCommandId: string = randomUUID(),
+	deletion?: Pick<SessionDeletedPayload, "cause">,
 ) =>
 	Effect.gen(function* () {
 		const logOption = yield* Effect.serviceOption(LoggerTag);
@@ -561,10 +564,11 @@ export const deleteSession = (
 		yield* applySessionCommand(
 			{
 				type: "session.deleted",
-				data:
-					childSessionIds.length === 0
-						? { sessionId }
-						: { sessionId, childSessionIds },
+				data: {
+					sessionId,
+					...deletion,
+					...(childSessionIds.length > 0 && { childSessionIds }),
+				},
 			},
 			{
 				upstreamAdapter,
@@ -701,6 +705,8 @@ export interface SessionManagerService {
 			readonly confirmed?: number;
 			/** The delete's end_session command; a held one leaves the session undeleted. */
 			readonly closeCommandId?: string;
+			/** Why the session went; retention deletes say so themselves. */
+			readonly cause?: "user" | "launch-failed";
 		},
 	): Effect.Effect<boolean, SessionManagerError>;
 	deleteArchivedSessions(
@@ -1076,6 +1082,9 @@ const makeProjectSessionManager: Effect.Effect<
 							beforeWrite,
 							options?.confirmed,
 							options?.closeCommandId,
+							options?.retentionVersions
+								? { cause: "retention" }
+								: options?.cause && { cause: options.cause },
 						).pipe(
 							Effect.provideService(AccountDirectory, accounts),
 							Effect.provideService(OrchestrationEngineTag, engine),

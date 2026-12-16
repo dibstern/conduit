@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { accountLimit } from "../../contracts/account-limit.js";
+import { SCRATCH_PROJECT_SLUG } from "../../contracts/scratch-project.js";
 import { WorkspaceMoveError } from "../../contracts/session-workspace.js";
 import type {
 	InputDelivery,
@@ -16,7 +17,7 @@ import {
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
-import type { UserMessage } from "../types.js";
+import type { SessionInfo, UserMessage } from "../types.js";
 import {
 	getOrCreateSessionSlot,
 	getSessionPhase,
@@ -52,6 +53,8 @@ export type SendOutcome =
 			readonly alreadySent?: boolean;
 			readonly draftAttachmentMissing?: string;
 	  };
+
+type CreateSessionRequest = Parameters<typeof rpc<"CreateSession">>[1];
 
 type SendInput = {
 	readonly text: string;
@@ -120,23 +123,23 @@ export function turn() {
 
 /**
  * A send that will start a turn shows at once; a queued one shows in the
- * tray, and a steer stays in the composer until it lands.
+ * tray, and a steer stays in the composer until it lands. A draft's send
+ * already placed in its session stays gone.
  */
-function showsAtOnce(input: SendInput, sessionId: string): boolean {
-	return (
-		"draft" in input ||
-		(input.delivery !== "steer" && predictsHandoff(sessionId))
-	);
+function showsAtOnce(
+	input: SendInput,
+	inputId: string,
+	sessionId: string,
+): boolean {
+	return "draft" in input
+		? localSends.has(inputId)
+		: input.delivery !== "steer" && predictsHandoff(sessionId);
 }
 
 function predictsHandoff(sessionId: string): boolean {
 	const row = findSession(sessionId);
 	if (!row) return true;
 	const inbox = sessionMessages.get(sessionId)?.transcript;
-	const reading = usageState.readings.find(
-		(reading) => reading.accountId === row.accountId,
-	);
-	const recovery = row.limitRecovery;
 	return (
 		getSessionPhase(sessionId) === "idle" &&
 		!row.retrying &&
@@ -149,13 +152,27 @@ function predictsHandoff(sessionId: string): boolean {
 		) &&
 		!inbox?.pending.length &&
 		!inbox?.paused &&
+		!waitsForReset(row.accountId, row.model?.model, row.limitRecovery)
+	);
+}
+
+/** The account's limit holds a user's turn until it resets. */
+function waitsForReset(
+	accountId: string | null | undefined,
+	modelId: string | undefined,
+	recovery?: SessionInfo["limitRecovery"],
+): boolean {
+	const reading = usageState.readings.find(
+		(reading) => reading.accountId === accountId,
+	);
+	return (
 		accountLimit({
 			asker: "user",
-			modelId: row.model?.model,
+			modelId,
 			...(reading ? { reading } : {}),
 			...(recovery && !recovery.switched ? { recovery } : {}),
 			now: clock.now,
-		}).kind !== "wait-until"
+		}).kind === "wait-until"
 	);
 }
 
@@ -263,6 +280,69 @@ function submitInput(
 	);
 }
 
+/**
+ * A draft sent from its project's checkout launches locally: the CreateSession
+ * that makes the session admits its first message in the same commit.
+ */
+function localLaunch(
+	input: SendInput,
+	inputId: string,
+): CreateSessionRequest | undefined {
+	if (!("draft" in input)) return undefined;
+	const { draft } = input;
+	if (
+		draft.draftId === undefined ||
+		draft.newWorktree ||
+		draft.worktreePath !== undefined ||
+		draft.projectSlug === SCRATCH_PROJECT_SLUG
+	)
+		return undefined;
+	return {
+		...draft,
+		firstMessage: {
+			inputId,
+			text: input.text,
+			...(input.draftText !== undefined && { draftText: input.draftText }),
+			...(input.attachmentIds && { attachmentIds: input.attachmentIds }),
+		},
+	};
+}
+
+/** A launch's first message is already admitted: its turn starts unless the account waits for a reset. */
+function launched(launch: CreateSessionRequest): SendOutcome {
+	return {
+		kind: waitsForReset(launch.instanceId, launch.model?.modelId)
+			? "waiting"
+			: "started",
+	};
+}
+
+/** Submits the input and follows it to the session that took it. */
+async function submitted(
+	input: SendInput,
+	inputId: string,
+	sessionId: string,
+	from: typeof selection.scope,
+): Promise<SendOutcome> {
+	const sentFrom =
+		"draft" in input && from ? { project: from.project, sessionId } : from;
+	const reply = await submitInput(sessionId, inputId, input);
+	if (!reply.ok) {
+		localSends.delete(inputId);
+		refusals.set(sessionId, { reason: reply.reason });
+		return { kind: "refused", reason: reply.reason };
+	}
+	if (reply.sessionId !== sessionId) {
+		const shown = localSends.get(inputId);
+		if (shown)
+			localSends.set(inputId, { ...shown, sessionId: reply.sessionId });
+		selection.follow(sentFrom, reply.sessionId, "replace");
+	}
+	return {
+		kind: reply.handedOff && input.delivery !== "steer" ? "started" : "waiting",
+	};
+}
+
 export async function send(input: SendInput): Promise<SendOutcome> {
 	const from = input.from === undefined ? selection.scope : input.from;
 	const inputId = input.inputId ?? crypto.randomUUID();
@@ -273,6 +353,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			? { accountId: input.draft.instanceId }
 			: undefined;
 	const message = userMessage(inputId, input.text, input.attachments);
+	const launch = localLaunch(input, inputId);
 	try {
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {
@@ -300,7 +381,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				worktreeLaunch,
 			});
 			try {
-				const created = await rpc("CreateSession", input.draft);
+				const created = await rpc("CreateSession", launch ?? input.draft);
 				sessionId = created.sessionId;
 			} finally {
 				creatingDrafts.delete(draftId);
@@ -310,37 +391,21 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 
 		getOrCreateSessionSlot(sessionId);
 		refusals.delete(sessionId);
-		if (showsAtOnce(input, sessionId))
+		if (showsAtOnce(input, inputId, sessionId))
 			localSends.set(inputId, {
 				sessionId,
 				message,
 				opensSession: "draft" in input,
 				worktreeLaunch,
 			});
+		// The sender follows the draft's promotion to the session, as every other view of it does.
 		if ("draft" in input) {
-			// follow records the session's project and only moves a sender who
-			// stayed put; the composer's promotion then lands on the same path.
-			selection.follow(from, sessionId, "push");
+			selection.place(sessionId, input.draft.projectSlug);
 			input.onCreated?.(sessionId);
 		}
-		const sentFrom =
-			"draft" in input && from ? { project: from.project, sessionId } : from;
-		const reply = await submitInput(sessionId, inputId, input);
-		if (!reply.ok) {
-			localSends.delete(inputId);
-			refusals.set(sessionId, { reason: reply.reason });
-			return { kind: "refused", reason: reply.reason };
-		}
-		if (reply.sessionId !== sessionId) {
-			const shown = localSends.get(inputId);
-			if (shown)
-				localSends.set(inputId, { ...shown, sessionId: reply.sessionId });
-			selection.follow(sentFrom, reply.sessionId, "replace");
-		}
-		return {
-			kind:
-				reply.handedOff && input.delivery !== "steer" ? "started" : "waiting",
-		};
+		return await (launch
+			? launched(launch)
+			: submitted(input, inputId, sessionId, from));
 	} catch (error) {
 		localSends.delete(inputId);
 		if (Schema.is(DraftAttachmentMissing)(error))

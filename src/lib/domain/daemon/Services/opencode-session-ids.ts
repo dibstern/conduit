@@ -8,13 +8,6 @@ import {
 } from "../../../persistence/effect/head-realignment.js";
 
 /**
- * The session.created metadata source on every session Conduit launches (cjak5.4). A launched
- * OpenCode session has no native session until its first turn creates one under its id.
- * cjak5.6 replaces it with session.created's `launch`.
- */
-export const LAUNCHED_SOURCE = "conduit.launch";
-
-/**
  * The one owner of the map between Conduit's session ids and OpenCode's own
  * (82tn.80, after t3code's `nativeThreadRef`). The map is `sessions.provider_sid`,
  * written by the session.created projector; a row without one, and an id no
@@ -102,9 +95,7 @@ export const OpenCodeSessionIdsLive = Layer.effect(
 		const unboundTitle = (sessionId: string) =>
 			sql<{ title: string }>`
 				SELECT s.title FROM sessions s WHERE s.id = ${sessionId}
-					AND EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id
-						AND e.type = 'session.created'
-						AND json_extract(e.metadata, '$.source') = ${LAUNCHED_SOURCE})
+					AND s.launch_kind IS NOT NULL
 					AND NOT EXISTS (SELECT 1 FROM provider_state p WHERE p.session_id = s.id
 						AND p.key = ${OPENCODE_NATIVES_KEY})`.pipe(
 				Effect.map(([row]) => row?.title),

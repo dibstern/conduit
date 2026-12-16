@@ -320,15 +320,19 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 		openSessionForSetup(null);
 		replaceRoute("/new?project=project-a");
+		// A new-worktree send still submits its first message after creating the session.
 		const sent = control.send({
 			draft: {
 				projectSlug: "project-a",
 				originId: "browser",
 				draftId: "redirect-draft",
 				permissionMode: "ask",
+				newWorktree: true,
 			},
 			text: "Hello",
 			delivery: "queue",
+			// The composer follows the draft's promotion, as the drafts feed does.
+			onCreated: (id) => replaceRoute(`/s/${id}`),
 		});
 		await received();
 		expect(selection.shown).toEqual({
@@ -369,6 +373,7 @@ describe("turn control sends over the browser RPC wire", () => {
 				originId: "browser",
 				draftId: "late-draft",
 				permissionMode: "ask",
+				newWorktree: true,
 			},
 			text: "Hello",
 			delivery: "queue",
@@ -685,12 +690,21 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 	});
 
-	it("a draft's first send follows the placed session and works from its row", async () => {
+	it("a draft's first send is one create that follows the placed session and works from its row", async () => {
 		openSessionForSetup(null);
 		replaceRoute("/new?project=project-a");
 		await runtime.dispose();
+		let replyCreate!: (reply: {
+			projectSlug: string;
+			sessionId: string;
+		}) => void;
 		serve({
-			CreateSession: () => ({ projectSlug: "project-a", sessionId: "created" }),
+			CreateSession: (payload) => {
+				inputId = payload.firstMessage?.inputId ?? "";
+				return new Promise((resolve) => {
+					replyCreate = resolve;
+				});
+			},
 		});
 		const sent = control.send({
 			draft: {
@@ -701,17 +715,21 @@ describe("turn control sends over the browser RPC wire", () => {
 			},
 			text: "Hello",
 			delivery: "queue",
+			onCreated: (id) => replaceRoute(`/s/${id}`),
 		});
 		await received();
+		expect(control.turn().working).toBe(true);
+		replyCreate({ projectSlug: "project-a", sessionId: "created" });
+		await expect(sent).resolves.toEqual({ kind: "started" });
+		expect(wire.requests.map(({ tag }) => tag)).not.toContain("input.submit");
 		expect(routerState.path).toBe("/s/created");
 		expect(selection.shown).toEqual({
 			kind: "placed",
 			project: "project-a",
 			sessionId: "created",
 		});
+		// The session works from its row, which has not arrived yet.
 		expect(control.turn().working).toBe(false);
-		reply({ ok: true, sessionId: "created", handedOff: true });
-		await sent;
 		resetSessionFamily();
 		const created = { ...row("busy"), id: "created" };
 		applyFamilyFeedChange({ _tag: "snapshot", rows: [created] });
@@ -723,6 +741,51 @@ describe("turn control sends over the browser RPC wire", () => {
 		expect(control.turn().working).toBe(false);
 		control.deleteTurn("created");
 		applySessionChange({ _tag: "remove", id: "created" });
+	});
+
+	it("a draft's first turn that ends before its create reply stays idle", async () => {
+		openSessionForSetup(null);
+		replaceRoute("/new?project=project-a");
+		await runtime.dispose();
+		let replyCreate!: (reply: {
+			projectSlug: string;
+			sessionId: string;
+		}) => void;
+		serve({
+			CreateSession: (payload) => {
+				inputId = payload.firstMessage?.inputId ?? "";
+				return new Promise((resolve) => {
+					replyCreate = resolve;
+				});
+			},
+		});
+		const sent = control.send({
+			draft: {
+				projectSlug: "project-a",
+				originId: "browser",
+				draftId: "draft",
+				permissionMode: "ask",
+			},
+			text: "Hello",
+			delivery: "queue",
+			onCreated: (id) => replaceRoute(`/s/${id}`),
+		});
+		await received();
+		resetSessionFamily();
+		applyFamilyFeedChange({
+			_tag: "snapshot",
+			rows: [
+				{
+					...row("idle"),
+					id: "created",
+					lastTurnEndVersion: 2,
+					lastTurnEndInputId: inputId,
+				},
+			],
+		});
+		replyCreate({ projectSlug: "project-a", sessionId: "created" });
+		await expect(sent).resolves.toEqual({ kind: "started" });
+		expect(control.turn().working).toBe(false);
 	});
 
 	it("an accepted steer resolves waiting and ends with the running turn", async () => {

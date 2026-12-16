@@ -8,27 +8,15 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Cause, Effect } from "effect";
-import type { SessionWorktreeOwnership } from "../../../contracts/session-workspace.js";
+import type {
+	SessionWorktreeOwnership,
+	WorkspaceIntent,
+} from "../../../contracts/session-workspace.js";
 import type { WorktreeCreationError } from "../../../contracts/worktree.js";
 import {
 	type LaunchStepReport,
-	type WorktreeIntent,
 	WorktreeServiceTag,
 } from "./worktree-service.js";
-
-export type WorkspaceIntent =
-	/** The session runs in the project folder itself. */
-	| { readonly kind: "local" }
-	/** The session runs in a folder that already exists. */
-	| { readonly kind: "existing"; readonly directory: string }
-	/** A No-project session runs in a new folder of its own. */
-	| { readonly kind: "scratch"; readonly directory: string }
-	/** The session runs in the project folder's new checkout, on a new branch in every Git project folder. */
-	| {
-			readonly kind: "new-worktree";
-			readonly directory: string;
-			readonly worktree: WorktreeIntent;
-	  };
 
 export const reserveLocal = () =>
 	Effect.succeed<WorkspaceIntent & { readonly kind: "local" }>({

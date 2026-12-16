@@ -28,6 +28,8 @@ import {
 	type AutoTitleSource,
 	UNTITLED_SESSION_TITLE,
 } from "../../../contracts/session-title.js";
+import type { LAUNCHED_SOURCE } from "../../../contracts/session-workspace.js";
+import type { DraftAlreadySent } from "../../../contracts/ws-rpc.js";
 import { DEFAULT_CONFIG_DIR } from "../../../env.js";
 import type { OpenCodeAPI } from "../../../instance/opencode-api.js";
 import { ClaudeEventPersistEffectTag } from "../../../persistence/effect/claude-event-persist-effect.js";
@@ -78,7 +80,6 @@ import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
 import {
 	hasNativeSession,
-	type LAUNCHED_SOURCE,
 	OpenCodeSessionIds,
 } from "../../daemon/Services/opencode-session-ids.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
@@ -411,7 +412,7 @@ export type ApplySessionCommandOptions = {
 	| { readonly project: CommitAndSignalProject; readonly alongside?: never }
 	| {
 			readonly project?: undefined;
-			readonly alongside?: CommitAndSignalJoin<SqlError>;
+			readonly alongside?: CommitAndSignalJoin<SqlError | DraftAlreadySent>;
 	  }
 );
 
@@ -595,10 +596,7 @@ export const applySessionCommand = (
 								"session.deleted",
 								sessionId,
 								{
-									sessionId,
-									...(command.data.childSessionIds
-										? { childSessionIds: command.data.childSessionIds }
-										: {}),
+									...command.data,
 									...(worktreeOwnership ? { worktreeOwnership } : {}),
 								},
 								metadata,

@@ -6,6 +6,7 @@ import type {
 } from "../../../src/lib/contracts/ws-rpc.js";
 import { isRecord } from "../../../src/lib/utils.js";
 import {
+	type RecordedRpcRequest,
 	type RpcMockControl,
 	rowActivity,
 } from "../../../test/e2e/helpers/rpc-mock.js";
@@ -22,6 +23,14 @@ export const rejectedEffortSwitches = new WeakSet<Page>();
 export const detailFeeds = new WeakMap<Page, RpcMockControl["detailFeed"]>();
 /** How long the mock app takes to answer CreateSession, in ms. */
 export const createSessionDelays = new WeakMap<Page, number>();
+/** The input a request sends: a local launch carries its first message inside CreateSession. */
+export function sentInput(
+	request: RecordedRpcRequest,
+): Record<string, unknown> | undefined {
+	if (request.tag === "input.submit") return request.payload;
+	const first = request.payload["firstMessage"];
+	return request.tag === "CreateSession" && isRecord(first) ? first : undefined;
+}
 export const inheritedClaudeCommitAttribution = "Inherited commit attribution";
 /** GetSessionSkills loads served by the mock app; empty unless a scenario seeds them. */
 export const mockSessionSkills = new WeakMap<

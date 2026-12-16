@@ -5,6 +5,7 @@ import type { StepHandler } from "../runtime.js";
 import {
 	requireDaemonControl,
 	requireRpcControl,
+	sentInput,
 	setSessionRowStatus,
 } from "./shared.js";
 
@@ -93,12 +94,13 @@ export const cursorSteerHandlers: StepHandler[] = [
 		name: "publish a backgrounded Cursor shell",
 		match: /^the Cursor daemon reports a shell moved to the background$/,
 		run: async ({ world }) => {
-			const request = await requireRpcControl(world.page).waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["sessionId"] === sessionId,
-			);
-			const inputId = request.payload["inputId"];
+			const inputId = sentInput(
+				await requireRpcControl(world.page).waitForRequest(
+					(candidate) =>
+						candidate.tag === "CreateSession" &&
+						sentInput(candidate) !== undefined,
+				),
+			)?.["inputId"];
 			if (typeof inputId !== "string")
 				throw new Error("The Cursor turn has no submitted input id");
 			const messages: HistoryMessage[] = [
