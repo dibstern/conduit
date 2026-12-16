@@ -21,7 +21,6 @@ import type { Logger } from "../../logger.js";
 import type { PushNotificationSender } from "../../server/push.js";
 import type { BrowserMessage } from "../../shared-types.js";
 import {
-	applyPipelineResult,
 	applyPipelineResultEffect,
 	type PipelineDeps,
 	processEvent,
@@ -31,11 +30,7 @@ import type { SSEEvent } from "./opencode-events.js";
 import { classifyPollerBatch } from "./poller-pre-filter.js";
 import type { createSessionSSETracker } from "./session-sse-tracker.js";
 import type { SSEStreamEvents } from "./sse-stream.js";
-import {
-	extractSessionId,
-	sendPushForEvent,
-	sendPushForEventEffect,
-} from "./sse-wiring.js";
+import { extractSessionId, sendPushForEventEffect } from "./sse-wiring.js";
 
 /** Structural interface for the message poller manager's capabilities needed by poller wiring. */
 interface PollerManagerLike {
@@ -58,24 +53,11 @@ interface PollerManagerLike {
 	notifySSEEvent(sessionId: string): void;
 }
 
-/** Narrowed Effect session service capabilities needed by poller wiring. */
-interface SessionServiceLike {
-	getSessionParentMap(options?: {
-		readonly activityOnly?: boolean;
-	}): Map<string, string>;
-}
-
-interface LegacyStatusPollerPort {
-	markMessageActivity(sessionId: string): void;
-}
-
-export interface PollerWiringDeps {
+export interface EffectPollerWiringDeps {
 	pollerManager: PollerManagerLike;
 	sseStream: SSEStreamEvents;
-	statusPoller: LegacyStatusPollerPort;
 	/** Whether a tab views the session: the daemon's viewer record. */
 	hasViewers: (sessionId: string) => boolean;
-	sessionService: SessionServiceLike;
 	pipelineDeps: PipelineDeps;
 	sseTracker: ReturnType<typeof createSessionSSETracker>;
 	config: {
@@ -86,11 +68,6 @@ export interface PollerWiringDeps {
 	/** Optional: record that a "done" was delivered via poller (for dedup with status-poller) */
 	onDoneProcessed?: (sessionId: string) => void;
 }
-
-export type EffectPollerWiringDeps = Omit<
-	PollerWiringDeps,
-	"sessionService" | "statusPoller"
->;
 
 const handlePollerEventsEffect = (
 	deps: EffectPollerWiringDeps,
@@ -147,85 +124,6 @@ const handlePollerEventsEffect = (
 				yield* publishAlert(pollerNotification.alert);
 		}
 	});
-
-export function wirePollers(deps: PollerWiringDeps): void {
-	const {
-		pollerManager,
-		sseStream,
-		statusPoller,
-		hasViewers,
-		sessionService,
-		pipelineDeps,
-		sseTracker,
-		config,
-		pollerLog,
-	} = deps;
-
-	// Message poller manager wiring (REST fallback → activity and notifications)
-
-	pollerManager.on("events", (events, polledSessionId, hasActivity) => {
-		// If message poller found new content, signal that the session is
-		// actively processing. This covers CLI sessions where /session/status
-		// doesn't report busy but message content is changing.
-		//
-		// Only mark activity for content events (delta, tool_*, thinking_*,
-		// user_message), NOT for completion signals (result, done). The
-		// `result` event means an assistant turn finished (has cost/tokens) —
-		// refreshing activity on it would keep the session artificially busy
-		// after processing is done. Similarly, `done` is a termination signal
-		// from emitDone() — marking activity on it would create a circular
-		// dependency where emitDone → markActivity → busy → emitDone…
-		if (
-			polledSessionId &&
-			(hasActivity || classifyPollerBatch(events).hasContentActivity)
-		) {
-			statusPoller.markMessageActivity(polledSessionId);
-		}
-
-		for (const msg of events) {
-			const pollerResult = processEvent(
-				msg,
-				polledSessionId,
-				polledSessionId !== undefined && hasViewers(polledSessionId),
-				"message-poller",
-			);
-			applyPipelineResult(pollerResult, pipelineDeps);
-
-			// Record done delivery for dedup with status-poller synthetic done
-			if (msg.type === "done" && msg.alertId && polledSessionId) {
-				deps.onDoneProcessed?.(polledSessionId);
-			}
-
-			// Notification routing: push notifications
-			const isSubagentPoller =
-				polledSessionId != null &&
-				sessionService
-					.getSessionParentMap({ activityOnly: true })
-					.has(polledSessionId);
-			const pollerNotification = resolveNotifications(
-				msg,
-				pollerResult.route,
-				isSubagentPoller,
-				polledSessionId ?? undefined,
-			);
-			if (pollerNotification.sendPush && config.pushManager) {
-				sendPushForEvent(config.pushManager, msg, pollerLog, {
-					slug: config.slug,
-					sessionId: polledSessionId ?? undefined,
-				});
-			}
-		}
-	});
-
-	// Notify poller manager of SSE events (to suppress REST polling)
-	sseStream.on("event", (event: unknown) => {
-		const sid = extractSessionId(event as SSEEvent);
-		if (sid) {
-			sseTracker.recordEvent(sid, Date.now());
-			pollerManager.notifySSEEvent(sid);
-		}
-	});
-}
 
 export const wirePollersEffect = (deps: EffectPollerWiringDeps) =>
 	Effect.gen(function* () {

@@ -2756,62 +2756,6 @@ describe("Effect runtime boundary grep", () => {
 		expect(hits).toEqual([]);
 	});
 
-	it("does not wire production message pollers through project startup bridge deps", () => {
-		const path = "src/lib/domain/daemon/Layers/project-startup.ts";
-		const source = readFileSync(join(REPO_ROOT, path), "utf8");
-		const retiredBridgePatterns = [
-			{
-				pattern: /import \{ wirePollers \}/,
-				reason:
-					"production poller wiring should use the Effect-owned poller callback handler",
-			},
-			{
-				pattern: /wirePollers\(\{/,
-				reason:
-					"production poller wiring should not consume sessionServiceBridge directly",
-			},
-		] as const;
-
-		const hits = retiredBridgePatterns.flatMap(({ pattern, reason }) =>
-			Array.from(source.matchAll(new RegExp(pattern, "g"))).map((match) => ({
-				path,
-				line: source.slice(0, match.index).split("\n").length,
-				source: match[0].trim(),
-				reason,
-			})),
-		);
-
-		expect(hits).toEqual([]);
-	});
-
-	it("does not wire production monitoring through project startup bridge deps", () => {
-		const path = "src/lib/domain/daemon/Layers/project-startup.ts";
-		const source = readFileSync(join(REPO_ROOT, path), "utf8");
-		const retiredBridgePatterns = [
-			{
-				pattern: /import \{[^}]*\bwireMonitoring\b[^}]*\}/,
-				reason:
-					"production monitoring should use the Effect-owned status-poller callback handler",
-			},
-			{
-				pattern: /wireMonitoring\(\{/,
-				reason:
-					"production monitoring should not consume sessionServiceBridge directly",
-			},
-		] as const;
-
-		const hits = retiredBridgePatterns.flatMap(({ pattern, reason }) =>
-			Array.from(source.matchAll(new RegExp(pattern, "g"))).map((match) => ({
-				path,
-				line: source.slice(0, match.index).split("\n").length,
-				source: match[0].trim(),
-				reason,
-			})),
-		);
-
-		expect(hits).toEqual([]);
-	});
-
 	it("does not bridge production SSE session service calls through project startup", () => {
 		const path = "src/lib/domain/daemon/Layers/project-startup.ts";
 		const source = readFileSync(join(REPO_ROOT, path), "utf8");

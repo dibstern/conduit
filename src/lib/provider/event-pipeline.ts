@@ -74,21 +74,17 @@ export interface PipelineDeps {
 }
 
 /** Log viewer-routing decisions. */
-export function applyPipelineResult(
-	result: PipelineResult,
-	deps: PipelineDeps,
-): void {
-	if (result.route.action === "drop") {
-		deps.log.info(
-			`${result.route.reason} — ${result.msg.type} (${result.source})`,
-		);
-	}
-}
-
 export const applyPipelineResultEffect = (
 	result: PipelineResult,
 	deps: PipelineDeps,
-) => Effect.sync(() => applyPipelineResult(result, deps));
+) =>
+	Effect.sync(() => {
+		if (result.route.action === "drop") {
+			deps.log.info(
+				`${result.route.reason} — ${result.msg.type} (${result.source})`,
+			);
+		}
+	});
 
 // Composed pipeline (convenience, still side-effect free)
 

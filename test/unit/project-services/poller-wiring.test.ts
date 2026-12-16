@@ -8,66 +8,14 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
-import {
-	wirePollers,
-	wirePollersEffect,
-} from "../../../src/lib/provider/opencode/poller-wiring.js";
+import { wirePollersEffect } from "../../../src/lib/provider/opencode/poller-wiring.js";
 import type { BrowserMessage } from "../../../src/lib/shared-types.js";
 import {
 	makeMockConfig,
 	mockSessionManagers,
 } from "../../helpers/mock-factories.js";
 
-describe("wirePollers", () => {
-	it("uses the service-backed parent map when suppressing subagent done notifications", () => {
-		let pollerEvents:
-			| ((messages: BrowserMessage[], sessionId: string) => void)
-			| undefined;
-		const pushManager = {
-			sendToAll: vi.fn(async () => undefined),
-		};
-
-		wirePollers({
-			pollerManager: {
-				on: vi.fn((_event, callback) => {
-					pollerEvents = callback;
-				}),
-				off: vi.fn(),
-				notifySSEEvent: vi.fn(),
-			},
-			sseStream: {
-				on: vi.fn(),
-				off: vi.fn(),
-			},
-			statusPoller: {
-				markMessageActivity: vi.fn(),
-			} as never,
-			hasViewers: () => false,
-			sessionService: {
-				getSessionParentMap: () =>
-					new Map([["child-session", "parent-session"]]),
-			},
-			pipelineDeps: {
-				log: createSilentLogger(),
-			},
-			sseTracker: {
-				recordEvent: vi.fn(),
-			} as never,
-			config: {
-				pushManager: pushManager as never,
-				slug: "project",
-			},
-			pollerLog: createSilentLogger(),
-		});
-
-		pollerEvents?.(
-			[{ type: "done", sessionId: "child-session", code: 0 }],
-			"child-session",
-		);
-
-		expect(pushManager.sendToAll).not.toHaveBeenCalled();
-	});
-
+describe("wirePollersEffect", () => {
 	it("effect-owned production wiring reads parent map from SessionManagerService", async () => {
 		let pollerEvents:
 			| ((messages: BrowserMessage[], sessionId: string) => void)

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOpencodeClient } from "@opencode-ai/sdk/v2/client";
-import { Effect, Layer, ManagedRuntime, Option, PubSub, Scope } from "effect";
+import { Effect, Layer, ManagedRuntime, PubSub, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -35,10 +35,7 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
-import {
-	wireMonitoring,
-	wireMonitoringEffect,
-} from "../../../src/lib/provider/opencode/monitoring-wiring.js";
+import { wireMonitoringEffect } from "../../../src/lib/provider/opencode/monitoring-wiring.js";
 import { sendPushForEventEffect } from "../../../src/lib/provider/opencode/sse-wiring.js";
 import { turnEndedAlert } from "../../../src/lib/provider/turn-ended-alert.js";
 import type { PushNotificationSender } from "../../../src/lib/server/push.js";
@@ -81,81 +78,6 @@ const accountDirectory = () =>
 		Effect.succeed(NO_OPENCODE_HEALTH),
 	);
 
-function createHarness(
-	parentMap = new Map<string, string>(),
-	providers = new Map<string, string>(),
-) {
-	let changed: ChangedCallback | undefined;
-	let resolveMessages: ((messages: []) => void) | undefined;
-	const messages = vi.fn(
-		() =>
-			new Promise<[]>((resolve) => {
-				resolveMessages = resolve;
-			}),
-	);
-	const startPolling = vi.fn();
-	const hasViewers = vi.fn((_sessionId: string) => false);
-	const accounts = accountDirectory();
-
-	const result = wireMonitoring({
-		resolveAccount: (ref) =>
-			Effect.runPromise(
-				accounts
-					.resolve(ref)
-					.pipe(Effect.option, Effect.map(Option.getOrUndefined)),
-			),
-		client: {
-			session: { messages },
-		},
-		hasViewers,
-		sessionService: {
-			getSessionParentMap: () => parentMap,
-		},
-		statusPoller: {
-			on: vi.fn((_event, callback) => {
-				changed = callback;
-			}),
-			start: vi.fn(),
-			stop: vi.fn(),
-			drain: vi.fn(async () => {}),
-			getCurrentStatuses: vi.fn(() => ({})),
-			getSessionProviders: () => providers,
-			isProcessing: vi.fn(() => false),
-			markMessageActivity: vi.fn(),
-			clearMessageActivity: vi.fn(),
-			notifySSEIdle: vi.fn(),
-		},
-		pollerManager: {
-			startPolling,
-			stopPolling: vi.fn(),
-		},
-		sseStream: {
-			isConnected: () => false,
-		},
-		config: {
-			pollerGatingConfig: {
-				sseGracePeriodMs: 0,
-				sseActiveThresholdMs: 0,
-			},
-			slug: "test",
-		},
-		statusLog: createSilentLogger(),
-		sseLog: createSilentLogger(),
-		pipelineLog: createSilentLogger(),
-	});
-
-	return {
-		result,
-		messages,
-		startPolling,
-		hasViewers,
-		resolveMessages: () => resolveMessages?.([]),
-		emitStatus: async (message: Record<string, { type: "busy" | "idle" }>) => {
-			await changed?.(message, false);
-		},
-	};
-}
-
 it("uses the busy cycle to identify anonymous poller alerts", async () => {
 	const harness = await createEffectHarness();
 	const alertIds: string[] = [];
@@ -180,29 +102,25 @@ it("uses the busy cycle to identify anonymous poller alerts", async () => {
 });
 
 it("defers parent completion and synthetic done until its last busy child finishes", async () => {
-	const harness = createHarness(new Map([["child", "parent"]]));
-	await harness.emitStatus({
-		parent: { type: "busy" },
-		child: { type: "busy" },
-	});
-	await harness.emitStatus({
-		parent: { type: "idle" },
-		child: { type: "busy" },
-	});
+	const harness = await createEffectHarness();
+	harness.parentMap.set("child", "parent");
+	const tick = async (statuses: Record<string, { type: "busy" | "idle" }>) => {
+		harness.emitStatus(statuses);
+		await flushPromises();
+	};
+	await tick({ parent: { type: "busy" }, child: { type: "busy" } });
+	await tick({ parent: { type: "idle" }, child: { type: "busy" } });
 	expect(
 		harness.result.getMonitoringState().sessions.get("parent")?.phase,
 	).not.toBe("idle");
-	await harness.emitStatus({
-		parent: { type: "idle" },
-		child: { type: "idle" },
-	});
-	await harness.emitStatus({
-		parent: { type: "idle" },
-		child: { type: "idle" },
-	});
+	expect(harness.alerts()).toEqual([]);
+	await tick({ parent: { type: "idle" }, child: { type: "idle" } });
+	await tick({ parent: { type: "idle" }, child: { type: "idle" } });
+	expect(harness.alerts().map((alert) => alert.sessionId)).toEqual(["parent"]);
+	harness.result.stopMonitoring();
 });
 
-describe("wireMonitoring shutdown", () => {
+describe("wireMonitoringEffect shutdown", () => {
 	// The harnesses use a zero grace period, which expires only once the clock
 	// has moved. Two ticks can read the same real millisecond, so give each
 	// reading its own.
@@ -217,68 +135,28 @@ describe("wireMonitoring shutdown", () => {
 		"unknown",
 		"",
 	])("keeps polling for an OpenCode or unresolved provider: %s", async (provider) => {
-		const harness = createHarness(new Map(), new Map([["s1", provider]]));
-		await harness.emitStatus({ s1: { type: "busy" } });
-		await harness.emitStatus({ s1: { type: "busy" } });
-		expect(harness.messages).toHaveBeenCalledWith("s1");
-		harness.result.stopMonitoring();
-	});
-
-	it("synchronous wiring never polls a Claude session", async () => {
-		const harness = createHarness(
-			new Map(),
-			new Map([["claude-1", "claude-sdk"]]),
+		const harness = await createEffectHarness();
+		harness.getSessionProviders.mockReturnValue(
+			Effect.succeed(new Map([["s1", provider]])),
 		);
-		await harness.emitStatus({ "claude-1": { type: "busy" } });
-		await harness.emitStatus({ "claude-1": { type: "busy" } });
-		await harness.emitStatus({ "claude-1": { type: "idle" } });
-		expect(harness.messages).not.toHaveBeenCalled();
-		harness.result.stopMonitoring();
-	});
-
-	it("assembles contexts only for non-settled sessions", async () => {
-		const harness = createHarness();
-		const idle = Object.fromEntries(
-			Array.from({ length: 4000 }, (_, i) => [
-				`idle-${i}`,
-				{ type: "idle" as const },
-			]),
-		);
-		await harness.emitStatus({ ...idle, active: { type: "busy" } });
-		expect(harness.hasViewers.mock.calls).toEqual([["active"]]);
-		expect([...harness.result.getMonitoringState().sessions.keys()]).toEqual([
-			"active",
-		]);
-	});
-	it("does not start a message poller after monitoring has stopped", async () => {
-		const harness = createHarness();
-		harness.result.setMonitoringState({
-			sessions: new Map([
-				["s1", { phase: "busy-sse-covered", busySince: 0, lastSSEAt: 0 }],
-			]),
-		});
-
-		await harness.emitStatus({ s1: { type: "busy" } });
-		expect(harness.messages).toHaveBeenCalledWith("s1");
-
-		harness.result.stopMonitoring();
-		harness.resolveMessages();
+		harness.emitStatus({ s1: { type: "busy" } });
 		await flushPromises();
-
-		expect(harness.startPolling).not.toHaveBeenCalled();
+		harness.emitStatus({ s1: { type: "busy" } });
+		await flushPromises();
+		expect(harness.messages).toHaveBeenCalledWith("s1");
+		harness.result.stopMonitoring();
 	});
 
 	it("ignores status updates after monitoring has stopped", async () => {
-		const harness = createHarness();
+		const harness = await createEffectHarness();
 		harness.result.stopMonitoring();
 		harness.result.setMonitoringState({
 			sessions: new Map([
 				["s1", { phase: "busy-sse-covered", busySince: 0, lastSSEAt: 0 }],
 			]),
 		});
-
-		await harness.emitStatus({ s1: { type: "busy" } });
-
+		harness.emitStatus({ s1: { type: "busy" } });
+		await flushPromises();
 		expect(harness.messages).not.toHaveBeenCalled();
 		expect(harness.startPolling).not.toHaveBeenCalled();
 	});
@@ -852,6 +730,7 @@ async function createEffectHarness(
 		PubSub.subscribe(alerts).pipe(Scope.provide(Effect.runSync(Scope.make()))),
 	);
 	const unused = () => Effect.die("Unexpected service call");
+	const parentMap = new Map<string, string>();
 	const getSessionProviders = vi.fn<
 		SessionStatusPollerService["getSessionProviders"]
 	>(() => providerLookup().pipe(Effect.as(new Map())));
@@ -881,7 +760,7 @@ async function createEffectHarness(
 				setSessionPinned: unused,
 				snoozeSession: unused,
 				unsnoozeSession: unused,
-				getSessionParentMap: () => Effect.succeed(new Map<string, string>()),
+				getSessionParentMap: () => Effect.succeed(parentMap),
 			}),
 		),
 		Layer.succeed(ConfigTag)(makeMockConfig()),
@@ -969,6 +848,8 @@ async function createEffectHarness(
 		dispose: () => runtime?.dispose() ?? Promise.resolve(),
 		messages,
 		statusWarn,
+		parentMap,
+		getSessionProviders,
 		startPolling,
 		hasViewers,
 		pollerEvents,

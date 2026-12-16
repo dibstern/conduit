@@ -146,7 +146,7 @@ export interface SSEWiringDeps {
 // but the translator returns ok:false for session.status:idle, so done events
 // from the status poller never triggered push.
 
-/** Minimal push manager interface for sendPushForEvent (avoids full PushNotificationManager import). */
+/** Minimal push manager interface for sendPushForEventEffect (avoids full PushNotificationManager import). */
 interface PushSender {
 	getSubscriptionIds?(): readonly string[];
 	sendTo?: PushNotificationSender["sendTo"];
@@ -176,45 +176,6 @@ function buildPushContext(slug?: string, sessionId?: string): PushEventContext {
 	if (slug != null) ctx.slug = slug;
 	if (sessionId != null) ctx.sessionId = sessionId;
 	return ctx;
-}
-
-/**
- * Send a push notification for notable browser messages (done, error, etc.).
- * No-op for message types that don't warrant a notification.
- * Safe to call with any BrowserMessage.
- *
- * Legacy/test-only: open projects run the Effect wirings, which go through
- * {@link sendPushForEventEffect}. This twin has no durable delivery claim, so it can
- * ding again on a reload or reconnect — see ni8.23. It survives only because
- * the sync wirings still exist; retire it with them.
- *
- * When `context` is provided, `slug` and `sessionId` are included in the
- * payload so the service worker click handler can navigate directly to the
- * originating session.
- */
-export function sendPushForEvent(
-	pushManager: PushSender,
-	msg: BrowserMessage | Approval,
-	log: Logger,
-	context?: PushEventContext,
-): void {
-	const content = notificationContent(msg);
-	if (!content) return;
-	const kind = pushKind(msg);
-	pushManager
-		.sendToAll({
-			type: kind,
-			...content,
-			...(context?.slug != null && { slug: context.slug }),
-			...(context?.sessionId != null && { sessionId: context.sessionId }),
-		})
-		.then((report) => {
-			if (report.delivered.length === 0)
-				log.warn(
-					`Push (${kind}) reached no device: ${describeDelivery(report)}`,
-				);
-		})
-		.catch((err: unknown) => log.warn(`Push send failed (${kind}): ${err}`));
 }
 
 /**
@@ -291,8 +252,8 @@ const pushAlert = (
 };
 
 /**
- * At-least-once delivery of the same push as {@link sendPushForEvent}, deduplicated
- * per successful receipt. Abandoned attempts may be retried and recipients
+ * At-least-once delivery of a push for notable browser messages (done, error,
+ * etc.), deduplicated per successful receipt. Abandoned attempts may be retried and recipients
  * deduplicate the immutable alert identity.
  *
  * This is the Effect-shaped path, and the only one open projects use. The

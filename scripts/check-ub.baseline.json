@@ -1559,7 +1559,6 @@
 		"src/lib/provider/opencode/monitoring-wiring.ts": {
 			"lib.provider.opencode.monitoring-wiring.executeMonitoringEffectsEffect": 14,
 			"lib.provider.opencode.monitoring-wiring.processAndApplyDoneEffect": 30,
-			"lib.provider.opencode.monitoring-wiring.wireMonitoring": 21,
 			"lib.provider.opencode.monitoring-wiring.wireMonitoringEffect": 12
 		},
 		"src/lib/provider/opencode/normalize-tool-input.ts": {
@@ -1584,8 +1583,7 @@
 			"lib.provider.opencode.opencode-runtime-event-translator.providerRefs": 11
 		},
 		"src/lib/provider/opencode/poller-wiring.ts": {
-			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 16,
-			"lib.provider.opencode.poller-wiring.wirePollers": 16
+			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 16
 		},
 		"src/lib/provider/opencode/sse-stream.ts": {
 			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27

@@ -1,101 +1,10 @@
-// Tests for sendPushForEvent with the new PushEventContext parameter (slug and
-// sessionId forwarding to push payload) and resolveNotifications with the
-// sessionId parameter for cross-session notification payloads.
-//
-// Kept in a separate file to avoid modifying existing test files.
+// Tests for resolveNotifications with the sessionId parameter for
+// cross-session notification payloads. Push payload context is covered in
+// push-notification-done.test.ts.
 
-import { assert, describe, expect, it, vi } from "vitest";
-import { createSilentLogger } from "../../../src/lib/logger.js";
+import { describe, expect, it } from "vitest";
 import { resolveNotifications } from "../../../src/lib/provider/notification-policy.js";
-import { sendPushForEvent } from "../../../src/lib/provider/opencode/sse-wiring.js";
 import type { BrowserMessage } from "../../../src/lib/shared-types.js";
-
-function createMockPushManager() {
-	return {
-		sendToAll: vi.fn().mockResolvedValue(undefined),
-	};
-}
-
-describe("sendPushForEvent with context", () => {
-	it("includes slug and sessionId from context in push payload", () => {
-		const push = createMockPushManager();
-		sendPushForEvent(
-			push,
-			{ type: "done", sessionId: "s1", code: 0, alertId: "turn-1:done" },
-			createSilentLogger(),
-			{
-				slug: "my-project",
-				sessionId: "sess-123",
-			},
-		);
-
-		expect(push.sendToAll).toHaveBeenCalledWith({
-			type: "done",
-			title: "Response complete",
-			body: "Agent finished its response.",
-			tag: "opencode-done",
-			slug: "my-project",
-			sessionId: "sess-123",
-		});
-	});
-
-	it("omits slug when not provided in context", () => {
-		const push = createMockPushManager();
-		sendPushForEvent(
-			push,
-			{ type: "done", sessionId: "s1", code: 0, alertId: "turn-1:done" },
-			createSilentLogger(),
-			{
-				sessionId: "sess-123",
-			},
-		);
-
-		const call = push.sendToAll.mock.calls[0];
-		assert.exists(call, "expected push call");
-		const payload = call[0];
-		expect(payload).not.toHaveProperty("slug");
-		expect(payload).toHaveProperty("sessionId", "sess-123");
-	});
-
-	it("omits sessionId when not provided in context", () => {
-		const push = createMockPushManager();
-		sendPushForEvent(
-			push,
-			{ type: "done", sessionId: "s1", code: 0, alertId: "turn-1:done" },
-			createSilentLogger(),
-			{
-				slug: "my-project",
-			},
-		);
-
-		const call = push.sendToAll.mock.calls[0];
-		assert.exists(call, "expected push call");
-		const payload = call[0];
-		expect(payload).toHaveProperty("slug", "my-project");
-		expect(payload).not.toHaveProperty("sessionId");
-	});
-
-	it("works without context parameter (backward compatible)", () => {
-		const push = createMockPushManager();
-		sendPushForEvent(
-			push,
-			{ type: "done", sessionId: "s1", code: 0, alertId: "turn-1:done" },
-			createSilentLogger(),
-		);
-
-		const call = push.sendToAll.mock.calls[0];
-		assert.exists(call, "expected push call");
-		const payload = call[0];
-		expect(payload).toEqual({
-			type: "done",
-			title: "Response complete",
-			body: "Agent finished its response.",
-			tag: "opencode-done",
-		});
-		expect(payload).not.toHaveProperty("slug");
-		expect(payload).not.toHaveProperty("sessionId");
-	});
-});
 
 describe("resolveNotifications with sessionId", () => {
 	it("includes sessionId in alert when route drops", () => {

@@ -1508,9 +1508,6 @@
 	"test/unit/project-services/opencode-health-removal.test.ts": {
 		"polling": 1
 	},
-	"test/unit/project-services/push-notification-done.test.ts": {
-		"polling": 1
-	},
 	"test/unit/project-services/shared-opencode-reconnect.test.ts": {
 		"polling": 20
 	},

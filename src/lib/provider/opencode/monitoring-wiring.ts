@@ -1,12 +1,12 @@
 // Monitoring Wiring (G2)
-// Constructs PipelineDeps, EffectDeps, monitoring reducer state, SSE tracker,
+// Constructs PipelineDeps, monitoring reducer state, SSE tracker,
 // poller gating config, and wires the statusPoller "changed" handler.
 //
 // All closure captures are explicit params.
 
 import { Deferred, Effect, Option, type Scope } from "effect";
 import { SqlClient } from "effect/sql";
-import type { Account, AccountRef } from "../../contracts/account.js";
+import type { Account } from "../../contracts/account.js";
 import { getProviderDriver } from "../../contracts/provider-instance.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
 import { isOpenCodeNotRunningError } from "../../domain/daemon/Services/opencode-instances-service.js";
@@ -32,14 +32,12 @@ import {
 import type { PushNotificationSender } from "../../server/push.js";
 import { isRecord } from "../../utils.js";
 import {
-	applyPipelineResult,
 	applyPipelineResultEffect,
 	type PipelineDeps,
 	processEvent,
 } from "../event-pipeline.js";
 import { resolveNotifications } from "../notification-policy.js";
 import { turnEndedAlert } from "../turn-ended-alert.js";
-import { type EffectDeps, executeEffects } from "./effect-executor.js";
 import {
 	assembleContext,
 	evaluateAll,
@@ -54,7 +52,7 @@ import type {
 } from "./monitoring-types.js";
 import { DEFAULT_POLLER_GATING_CONFIG } from "./monitoring-types.js";
 import { createSessionSSETracker } from "./session-sse-tracker.js";
-import { sendPushForEvent, sendPushForEventEffect } from "./sse-wiring.js";
+import { sendPushForEventEffect } from "./sse-wiring.js";
 
 /** Structural interface for the message poller manager's capabilities needed by monitoring wiring. */
 interface PollerManagerLike {
@@ -62,55 +60,16 @@ interface PollerManagerLike {
 	stopPolling(sessionId: string): void;
 }
 
-interface OpenCodeSessionReaderLike {
-	session: {
-		messages(sessionId: string): Promise<Message[]>;
-	};
-}
-
 interface SSEConnectionHealthLike {
 	isConnected(): boolean;
 }
 
-/** Narrowed Effect session service capabilities needed by monitoring wiring. */
-interface SessionServiceLike {
-	getSessionParentMap(options?: {
-		readonly activityOnly?: boolean;
-	}): Map<string, string>;
-}
-
-interface LegacyStatusPollerPort {
-	on(
-		event: "changed",
-		callback: (
-			statuses: Record<
-				string,
-				import("../../instance/sdk-types.js").SessionStatus
-			>,
-			statusesChanged: boolean,
-		) => void | Promise<void>,
-	): void;
-	start(): void;
-	stop?(): void;
-	drain?(): Promise<void>;
-	getCurrentStatuses?(): Record<
-		string,
-		import("../../instance/sdk-types.js").SessionStatus
-	>;
-	getSessionProviders?(): ReadonlyMap<string, string>;
-	isProcessing?(sessionId: string): boolean;
-	markMessageActivity?(sessionId: string): void;
-	clearMessageActivity(sessionId: string): void;
-	notifySSEIdle?(sessionId: string): void;
-}
-
-export interface MonitoringWiringDeps {
-	readonly resolveAccount: (ref: AccountRef) => Promise<Account | undefined>;
-	client: OpenCodeSessionReaderLike;
+export interface EffectMonitoringWiringDeps {
+	readonly readMessages: (
+		sessionId: string,
+	) => Effect.Effect<Message[], unknown>;
 	/** Whether a tab views the session: the daemon's viewer record. */
 	hasViewers: (sessionId: string) => boolean;
-	sessionService: SessionServiceLike;
-	statusPoller: LegacyStatusPollerPort;
 	pollerManager: PollerManagerLike;
 	sseStream: SSEConnectionHealthLike;
 	config: {
@@ -148,15 +107,6 @@ export interface MonitoringWiringResult {
 	 */
 	recordDoneDelivered: (sessionId: string) => void;
 }
-
-export type EffectMonitoringWiringDeps = Omit<
-	MonitoringWiringDeps,
-	"sessionService" | "statusPoller" | "resolveAccount" | "client"
-> & {
-	readonly readMessages: (
-		sessionId: string,
-	) => Effect.Effect<Message[], unknown>;
-};
 
 export function createMonitoringWiringState(): MonitoringWiringStateAccess {
 	const sseTracker = createSessionSSETracker();
@@ -413,185 +363,6 @@ const executeMonitoringEffectsEffect = (
 			}
 		}
 	});
-
-export function wireMonitoring(
-	deps: MonitoringWiringDeps,
-): MonitoringWiringResult {
-	const {
-		resolveAccount,
-		client,
-		hasViewers,
-		sessionService,
-		statusPoller,
-		pollerManager,
-		sseStream,
-		config,
-		statusLog,
-		sseLog,
-		pipelineLog,
-		state = createMonitoringWiringState(),
-	} = deps;
-
-	const { sseTracker, getMonitoringState, setMonitoringState } = state;
-	let monitoringActive = true;
-	let providerCoveredSessions: ReadonlySet<string> = new Set();
-	const pollerGatingCfg: PollerGatingConfig = {
-		...DEFAULT_POLLER_GATING_CONFIG,
-		...config.pollerGatingConfig,
-	};
-
-	// Tracks sessions that received a "done" via SSE or message poller in the
-	// current busy cycle. processAndApplyDone consumes (check + delete) entries
-	// to avoid synthesizing a duplicate "done" when SSE already delivered one.
-	const doneDeliveredByPrimary = new Set<string>();
-
-	// Shared pipeline deps (used by status poller + message poller)
-	const pipelineDeps: PipelineDeps = {
-		log: pipelineLog,
-	};
-
-	// Effect executor deps (used by monitoring reducer effects)
-	const effectDeps: EffectDeps = {
-		startPoller: (sessionId) => {
-			if (!monitoringActive || providerCoveredSessions.has(sessionId)) return;
-			client.session
-				.messages(sessionId)
-				.then((msgs) => {
-					if (!monitoringActive) return;
-					pollerManager.startPolling(sessionId, msgs);
-				})
-				.catch((err) => {
-					if (isOpenCodeNotRunningError(err)) return;
-					statusLog.warn(
-						`Failed to seed poller for ${sessionId.slice(0, 12)}, will retry: ${err instanceof Error ? err.message : err}`,
-					);
-				});
-		},
-		stopPoller: (sessionId) => pollerManager.stopPolling(sessionId),
-		processAndApplyDone: (sessionId, isSubagent, busySince) => {
-			// Dedup: if SSE or message poller already delivered a "done" for
-			// this session in the current busy cycle, skip the synthetic
-			// safety-net done. Consume the entry so the next cycle works.
-			if (doneDeliveredByPrimary.has(sessionId)) {
-				doneDeliveredByPrimary.delete(sessionId);
-				statusLog.info(
-					`Skipping synthetic done for ${sessionId.slice(0, 12)} — already delivered by primary path`,
-				);
-				return;
-			}
-
-			const doneMsg = { type: "done" as const, sessionId, code: 0 };
-			const doneResult = processEvent(
-				doneMsg,
-				sessionId,
-				hasViewers(sessionId),
-				"status-poller",
-			);
-			applyPipelineResult(doneResult, pipelineDeps);
-
-			const notification = resolveNotifications(
-				doneMsg,
-				doneResult.route,
-				isSubagent,
-				sessionId,
-				JSON.stringify([sessionId, "poller", busySince, "done"]),
-			);
-			if (notification.sendPush && config.pushManager) {
-				sendPushForEvent(config.pushManager, doneMsg, sseLog, {
-					slug: config.slug,
-					sessionId,
-				});
-			}
-		},
-		clearMessageActivity: (sessionId) =>
-			statusPoller.clearMessageActivity(sessionId),
-		log: statusLog,
-	};
-
-	statusPoller.on("changed", async (statuses) => {
-		if (!monitoringActive) return;
-
-		// Keep present idle candidates explicit; only missing statuses are deletions.
-		const parentMap = sessionService.getSessionParentMap({
-			activityOnly: true,
-		});
-		const providers = statusPoller.getSessionProviders?.();
-		const accounts = new Map(
-			await Promise.all(
-				Array.from(new Set(providers?.values())).map(
-					async (id) => [id, await resolveAccount({ _tag: "Id", id })] as const,
-				),
-			),
-		);
-		const now = Date.now();
-		const prevState = getMonitoringState();
-		const contexts = new Map<string, SessionEvalContext>();
-		for (const sessionId of selectMonitoringCandidates(
-			prevState,
-			statuses,
-			parentMap,
-		)) {
-			const status = statuses[sessionId];
-			if (status == null) continue;
-			const boundId = providers?.get(sessionId);
-			contexts.set(
-				sessionId,
-				assembleContext(
-					sessionId,
-					status,
-					{ connected: sseStream.isConnected() },
-					sseTracker,
-					parentMap,
-					hasViewers,
-					now,
-					providerStreamsLifecycle(
-						boundId === undefined ? undefined : accounts.get(boundId),
-					),
-				),
-			);
-		}
-
-		const result = evaluateAll(prevState, contexts, pollerGatingCfg, parentMap);
-		providerCoveredSessions = new Set(
-			Array.from(contexts)
-				.filter(([, context]) => context.providerStreamsLifecycle)
-				.map(([sessionId]) => sessionId),
-		);
-		setMonitoringState(result.state);
-
-		if (result.effects.length > 0) {
-			executeEffects(result.effects, effectDeps);
-		}
-
-		// Log sessions that newly hit the safety cap
-		for (const [sessionId, phase] of result.state.sessions) {
-			if (
-				phase.phase === "busy-capped" &&
-				prevState.sessions.get(sessionId)?.phase !== "busy-capped"
-			) {
-				statusLog.warn(
-					`Session ${sessionId.slice(0, 12)} capped — max ${DEFAULT_POLLER_GATING_CONFIG.maxPollers} concurrent pollers reached`,
-				);
-			}
-		}
-	});
-
-	statusPoller.start();
-
-	return {
-		pipelineDeps,
-		sseTracker,
-		pollerGatingCfg,
-		getMonitoringState,
-		setMonitoringState,
-		stopMonitoring: () => {
-			monitoringActive = false;
-		},
-		recordDoneDelivered: (sessionId: string) => {
-			doneDeliveredByPrimary.add(sessionId);
-		},
-	};
-}
 
 export const wireMonitoringEffect = (
 	deps: EffectMonitoringWiringDeps,
