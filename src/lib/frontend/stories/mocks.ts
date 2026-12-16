@@ -52,7 +52,6 @@ export const mockProject: ProjectInfo = {
 	slug: "conduit",
 	title: "Conduit",
 	folders: ["/Users/dev/src/conduit"],
-	clientCount: 2,
 	instanceId: "instance-local",
 };
 

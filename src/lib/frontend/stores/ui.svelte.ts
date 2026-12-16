@@ -1,4 +1,4 @@
-// Global UI state: sidebar, modals, toasts, scroll, plan mode, banners.
+// Global UI state: sidebar, modals, toasts, scroll, banners.
 
 import type { SessionWorktreeInspection } from "../../contracts/session-workspace.js";
 import type { ProjectSetting } from "../transport/ws-rpc.js";
@@ -83,14 +83,6 @@ export const uiState = $state({
 		string,
 		Extract<ProjectSetting, { _tag: "opencodeConnection" }>["status"]
 	>,
-
-	// Plan mode
-	planMode: false,
-	planContent: null as string | null,
-	planApproval: null as {
-		onApprove: () => void;
-		onReject: () => void;
-	} | null,
 
 	// Client count
 	clientCount: 0,
@@ -306,27 +298,6 @@ export function showBanner(config: BannerConfig): void {
 
 export function removeBanner(id: string): void {
 	uiState.banners = uiState.banners.filter((b) => b.id !== id);
-}
-
-export function enterPlanMode(): void {
-	uiState.planMode = true;
-}
-
-export function exitPlanMode(): void {
-	uiState.planMode = false;
-	uiState.planContent = null;
-	uiState.planApproval = null;
-}
-
-export function setPlanContent(content: string): void {
-	uiState.planContent = content;
-}
-
-export function setPlanApproval(
-	onApprove: () => void,
-	onReject: () => void,
-): void {
-	uiState.planApproval = { onApprove, onReject };
 }
 
 /** What the app-wide media viewer shows. */

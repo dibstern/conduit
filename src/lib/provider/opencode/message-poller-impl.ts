@@ -47,10 +47,7 @@ export interface MessagePollerOptions {
 }
 
 /** Callback signature for the "events" broadcast event. */
-export type MessagePollerEventsCallback = (
-	messages: BrowserMessage[],
-	hasActivity?: boolean,
-) => void;
+export type MessagePollerEventsCallback = (messages: BrowserMessage[]) => void;
 
 export class MessagePoller {
 	private readonly client: MessagePollerOptions["client"];
@@ -269,17 +266,14 @@ export class MessagePoller {
 				return; // Skip this cycle — snapshot is now current
 			}
 
-			const { events, hasActivity } = this.doDiffAndSynthesize(
-				sessionId,
-				messages,
-			);
+			const events = this.doDiffAndSynthesize(sessionId, messages);
 
-			if (events.length > 0 || hasActivity) {
+			if (events.length > 0) {
 				this.log.info(
 					`SYNTHESIZED session=${sessionId.slice(0, 12)} events=${events.length} types=[${events.map((e) => e.type).join(",")}]`,
 				);
 				for (const cb of this.eventsCallbacks) {
-					cb(events, hasActivity);
+					cb(events);
 				}
 			}
 		} catch (err) {
@@ -302,17 +296,14 @@ export class MessagePoller {
 	private doDiffAndSynthesize(
 		sessionId: string,
 		messages: Message[],
-	): { events: BrowserMessage[]; hasActivity: boolean } {
-		const { events, newSnapshot, hasActivity } = diffAndSynthesize(
+	): BrowserMessage[] {
+		const { events, newSnapshot } = diffAndSynthesize(
 			this.previousSnapshot,
 			messages,
 		);
 		this.previousSnapshot = newSnapshot;
 		// Tag all synthesized events with the active session's ID
-		return {
-			events: events.map((e) => tagWithSessionId(e, sessionId)),
-			hasActivity,
-		};
+		return events.map((e) => tagWithSessionId(e, sessionId));
 	}
 
 	/** Track a fire-and-forget promise for drain. */
@@ -326,7 +317,6 @@ export class MessagePoller {
 export type PollerManagerEventsCallback = (
 	messages: BrowserMessage[],
 	sessionId: string,
-	hasActivity?: boolean,
 ) => void;
 
 export interface MessagePollerManagerOptions {
@@ -390,9 +380,9 @@ export class MessagePollerManager {
 			log: this.log,
 			hasViewers: () => this.hasViewers(sessionId),
 		});
-		poller.on("events", (events, hasActivity) => {
+		poller.on("events", (events) => {
 			for (const cb of this.eventsCallbacks) {
-				cb(events, sessionId, hasActivity);
+				cb(events, sessionId);
 			}
 		});
 		poller.startPolling(sessionId, seedMessages);

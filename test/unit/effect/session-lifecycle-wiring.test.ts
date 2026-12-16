@@ -97,7 +97,6 @@ function makeMockServices() {
 		},
 		statusPoller: makeMockStatusPoller({
 			isProcessing: vi.fn(() => Effect.succeed(false)),
-			clearMessageActivity: vi.fn(() => Effect.void),
 		}),
 		log: createSilentLogger(),
 	};
@@ -458,9 +457,6 @@ describe("SessionLifecycleWiringLive", () => {
 				expect(services.pollerManager.stopPolling).toHaveBeenCalledWith(
 					"service-deleted",
 				);
-				expect(services.statusPoller.clearMessageActivity).toHaveBeenCalledWith(
-					"service-deleted",
-				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("service-deleted");
 				expect(
 					deps.monitoring.getMonitoringState().sessions.has("service-deleted"),
@@ -605,9 +601,6 @@ describe("SessionLifecycleWiringLive", () => {
 				expect(services.pollerManager.stopPolling).toHaveBeenCalledWith(
 					"s-after-failure",
 				);
-				expect(services.statusPoller.clearMessageActivity).toHaveBeenCalledWith(
-					"s-after-failure",
-				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("s-after-failure");
 				expect(
 					deps.monitoring.getMonitoringState().sessions.has("s-after-failure"),
@@ -649,9 +642,6 @@ describe("SessionLifecycleWiringLive", () => {
 
 				expect(deps.translator.reset).toHaveBeenCalledWith("s1");
 				expect(services.pollerManager.stopPolling).toHaveBeenCalledWith("s1");
-				expect(services.statusPoller.clearMessageActivity).toHaveBeenCalledWith(
-					"s1",
-				);
 				expect(deps.sseTracker.remove).toHaveBeenCalledWith("s1");
 				expect(deps.monitoring.getMonitoringState().sessions.has("s1")).toBe(
 					false,

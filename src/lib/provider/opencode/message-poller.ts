@@ -21,10 +21,6 @@ export interface PartSnapshot {
 	text: string;
 	/** For tool parts: last-seen status */
 	toolStatus?: string;
-	/** Tool progress already counted as activity. */
-	runningObserved?: boolean;
-	/** Reasoning completion already counted as activity. */
-	reasoningEnded?: boolean;
 	/** For tool parts: whether we emitted tool_result */
 	emittedResult: boolean;
 	/** Tool name (mapped) */
@@ -51,7 +47,7 @@ export function synthesizeTextPart(
 	events: UntaggedBrowserMessage[],
 	messageId: string,
 	deltaType: "delta" | "thinking_delta",
-): boolean {
+): void {
 	const currentText = (part["text"] as string) ?? "";
 	const prevLength = snap.textLength;
 
@@ -70,17 +66,8 @@ export function synthesizeTextPart(
 		}
 	}
 
-	const time = part["time"] as { end?: number } | undefined;
-	const reasoningEnded =
-		deltaType === "thinking_delta" &&
-		!snap.reasoningEnded &&
-		time?.end != null &&
-		currentText.length > 0 &&
-		(prevLength === 0 || currentText.length === prevLength);
-	if (reasoningEnded) snap.reasoningEnded = true;
 	snap.textLength = currentText.length;
 	snap.text = currentText;
-	return reasoningEnded;
 }
 
 /**
@@ -92,7 +79,7 @@ export function synthesizeToolPart(
 	prev: PartSnapshot | null,
 	events: UntaggedBrowserMessage[],
 	messageId: string,
-): boolean {
+): void {
 	const state = part["state"] as
 		| {
 				status?: string;
@@ -103,10 +90,6 @@ export function synthesizeToolPart(
 		  }
 		| undefined;
 	const status = state?.status;
-	const runningObserved =
-		!snap.runningObserved &&
-		(status === "running" || status === "completed" || status === "error");
-	if (runningObserved) snap.runningObserved = true;
 	const toolName = mapToolName((part["tool"] as string) ?? "");
 	const callID = (part["callID"] as string) ?? part.id;
 
@@ -152,7 +135,6 @@ export function synthesizeToolPart(
 		});
 		snap.emittedResult = true;
 	}
-	return runningObserved;
 }
 
 /**
@@ -165,10 +147,8 @@ export function synthesizePartEvents(
 ): {
 	events: UntaggedBrowserMessage[];
 	snapshot: PartSnapshot;
-	hasActivity: boolean;
 } {
 	const events: UntaggedBrowserMessage[] = [];
-	let hasActivity = false;
 	const partType = part.type;
 
 	// Build current snapshot
@@ -177,8 +157,6 @@ export function synthesizePartEvents(
 		textLength: prev?.textLength ?? 0,
 		text: prev?.text ?? "",
 		...(prev?.toolStatus != null && { toolStatus: prev.toolStatus }),
-		runningObserved: prev?.runningObserved ?? false,
-		reasoningEnded: prev?.reasoningEnded ?? false,
 		emittedResult: prev?.emittedResult ?? false,
 		...(prev?.toolName != null && { toolName: prev.toolName }),
 		...(prev?.callID != null && { callID: prev.callID }),
@@ -187,20 +165,14 @@ export function synthesizePartEvents(
 	if (partType === "text") {
 		synthesizeTextPart(part, snap, events, messageId, "delta");
 	} else if (partType === "reasoning") {
-		hasActivity = synthesizeTextPart(
-			part,
-			snap,
-			events,
-			messageId,
-			"thinking_delta",
-		);
+		synthesizeTextPart(part, snap, events, messageId, "thinking_delta");
 	} else if (partType === "tool") {
-		hasActivity = synthesizeToolPart(part, snap, prev, events, messageId);
+		synthesizeToolPart(part, snap, prev, events, messageId);
 	}
 	// Other part types (step_start, step_finish, snapshot, agent) are skipped
 	// — they have no visual representation in the UI.
 
-	return { events, snapshot: snap, hasActivity };
+	return { events, snapshot: snap };
 }
 
 /** Extract text from a user message's parts. */
@@ -259,10 +231,8 @@ export function diffAndSynthesize(
 ): {
 	events: UntaggedBrowserMessage[];
 	newSnapshot: Map<string, MessageSnapshot>;
-	hasActivity: boolean;
 } {
 	const events: UntaggedBrowserMessage[] = [];
-	let hasActivity = false;
 	const newSnapshot = new Map<string, MessageSnapshot>();
 
 	for (const msg of messages) {
@@ -298,7 +268,6 @@ export function diffAndSynthesize(
 				const prevPart = prevMsg?.parts.get(partId);
 
 				const synthesized = synthesizePartEvents(part, prevPart ?? null, msgId);
-				hasActivity ||= synthesized.hasActivity;
 				events.push(...synthesized.events);
 				msgSnap.parts.set(partId, synthesized.snapshot);
 			}
@@ -316,7 +285,7 @@ export function diffAndSynthesize(
 		newSnapshot.set(msgId, msgSnap);
 	}
 
-	return { events, newSnapshot, hasActivity };
+	return { events, newSnapshot };
 }
 
 /**
@@ -347,8 +316,6 @@ export function buildSeedSnapshot(
 				type: partType,
 				textLength: 0,
 				text: "",
-				runningObserved: false,
-				reasoningEnded: false,
 				emittedResult: false,
 			};
 
@@ -356,10 +323,6 @@ export function buildSeedSnapshot(
 				const text = (part["text"] as string) ?? "";
 				snap.textLength = text.length;
 				snap.text = text;
-				if (partType === "reasoning") {
-					const time = part["time"] as { end?: number } | undefined;
-					snap.reasoningEnded = time?.end != null;
-				}
 			} else if (partType === "tool") {
 				const state = part["state"] as
 					| {
@@ -375,14 +338,7 @@ export function buildSeedSnapshot(
 				if (status != null) {
 					snap.toolStatus = status;
 				}
-				// Mark lifecycle events as already emitted based on current status
-				if (
-					status === "running" ||
-					status === "completed" ||
-					status === "error"
-				) {
-					snap.runningObserved = true;
-				}
+				// Mark the result as already emitted based on current status
 				if (status === "completed" || status === "error") {
 					snap.emittedResult = true;
 				}

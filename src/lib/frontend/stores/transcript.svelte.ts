@@ -29,7 +29,6 @@ import {
 	createEmptySessionMessages,
 	getOrCreateSessionActivity,
 	getOrCreateSessionSlot,
-	historyState,
 	localSends,
 	type PendingInput,
 	restoreContextFromMessages,
@@ -709,8 +708,6 @@ function install(
 	);
 	slot.messages.historyHasMore = entry.hasMore;
 	slot.messages.loadLifecycle = "ready";
-	if (primary && sessionState.currentId === sessionId)
-		historyState.hasMore = entry.hasMore;
 	// Context belongs to this slot. A private view never changes the primary's
 	// estimate; its read projection uses session context when it is available.
 	if (entry.window?.kind !== "historical")
@@ -883,7 +880,6 @@ function transcriptView(primary: boolean): TranscriptView {
 		retire(pending);
 		pending = null;
 		if (currentSlot) currentSlot.messages.historyLoading = false;
-		if (primary) historyState.loading = false;
 		paging = null;
 	}
 
@@ -1390,7 +1386,6 @@ function transcriptView(primary: boolean): TranscriptView {
 			const pageRevision = ++revision;
 			pageError = null;
 			target.messages.historyLoading = true;
-			if (primary && sessionState.currentId === id) historyState.loading = true;
 			const current = () =>
 				generation === currentGeneration &&
 				active === body &&
@@ -1434,8 +1429,6 @@ function transcriptView(primary: boolean): TranscriptView {
 				.finally(() => {
 					if (!current()) return;
 					target.messages.historyLoading = false;
-					if (primary && sessionState.currentId === id)
-						historyState.loading = false;
 					paging = null;
 				});
 			paging = request;

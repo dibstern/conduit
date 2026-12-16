@@ -26,7 +26,6 @@ import type {
 	SessionInfo,
 } from "../types.js";
 import {
-	activateSessionChatState,
 	clearSessionChatState,
 	followSessionCompaction,
 	followSessionRetry,
@@ -879,7 +878,6 @@ export function followShownSession(
 		const activity = sessionActivity.get(previousId);
 		if (activity) activity.replayGeneration++;
 	}
-	if (sessionId) activateSessionChatState(sessionId);
 	clearDraftSelection();
 	if (clientSession.announcedFork?.sessionId !== sessionId)
 		clientSession.announcedFork = null;

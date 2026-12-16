@@ -775,8 +775,6 @@ async function createEffectHarness(
 			getCurrentStatuses: unused,
 			getSessionProviders,
 			isProcessing: unused,
-			markMessageActivity: unused,
-			clearMessageActivity: unused,
 			notifySSEIdle: unused,
 		}),
 		makePollerStateLive(),

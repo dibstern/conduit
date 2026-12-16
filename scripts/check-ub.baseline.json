@@ -673,7 +673,7 @@
 			"lib.frontend.stores.project.svelte.confirmRemoveProjects": 10,
 			"lib.frontend.stores.project.svelte.followDaemonLists": 9,
 			"lib.frontend.stores.project.svelte.refreshUsageOnFocus": 6,
-			"lib.frontend.stores.project.svelte.toProjectInfoList": 10
+			"lib.frontend.stores.project.svelte.toProjectInfoList": 9
 		},
 		"src/lib/frontend/stores/reveal.svelte.ts": {
 			"lib.frontend.stores.reveal.svelte.reveal": 51
@@ -754,7 +754,7 @@
 			"lib.frontend.stores.transcript.svelte.reconcileInputs": 12,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
 			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
-			"lib.frontend.stores.transcript.svelte.transcriptView": 220,
+			"lib.frontend.stores.transcript.svelte.transcriptView": 215,
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
 		"src/lib/frontend/stores/turn-panel.svelte.ts": {
@@ -1540,15 +1540,15 @@
 		},
 		"src/lib/provider/opencode/message-poller-impl.ts": {
 			"lib.provider.opencode.message-poller-impl.MessagePoller.emitDone": 3,
-			"lib.provider.opencode.message-poller-impl.MessagePoller.poll": 17
+			"lib.provider.opencode.message-poller-impl.MessagePoller.poll": 16
 		},
 		"src/lib/provider/opencode/message-poller.ts": {
-			"lib.provider.opencode.message-poller.buildSeedSnapshot": 20,
+			"lib.provider.opencode.message-poller.buildSeedSnapshot": 15,
 			"lib.provider.opencode.message-poller.diffAndSynthesize": 15,
-			"lib.provider.opencode.message-poller.synthesizePartEvents": 20,
+			"lib.provider.opencode.message-poller.synthesizePartEvents": 16,
 			"lib.provider.opencode.message-poller.synthesizeResultEvent": 19,
-			"lib.provider.opencode.message-poller.synthesizeTextPart": 14,
-			"lib.provider.opencode.message-poller.synthesizeToolPart": 21
+			"lib.provider.opencode.message-poller.synthesizeTextPart": 7,
+			"lib.provider.opencode.message-poller.synthesizeToolPart": 17
 		},
 		"src/lib/provider/opencode/monitoring-reducer.ts": {
 			"lib.provider.opencode.monitoring-reducer.applySafetyCap": 20,
@@ -1582,7 +1582,7 @@
 			"lib.provider.opencode.opencode-runtime-event-translator.providerRefs": 11
 		},
 		"src/lib/provider/opencode/poller-wiring.ts": {
-			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 16
+			"lib.provider.opencode.poller-wiring.handlePollerEventsEffect": 13
 		},
 		"src/lib/provider/opencode/sse-stream.ts": {
 			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27

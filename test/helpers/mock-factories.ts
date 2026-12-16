@@ -538,8 +538,6 @@ export function makeMockStatusPoller(
 		getCurrentStatuses: vi.fn(() => Effect.succeed({})),
 		getSessionProviders: vi.fn(() => Effect.succeed(new Map())),
 		isProcessing: vi.fn(() => Effect.succeed(false)),
-		markMessageActivity: vi.fn(() => Effect.void),
-		clearMessageActivity: vi.fn(() => Effect.void),
 		notifySSEIdle: vi.fn(() => Effect.void),
 		...overrides,
 	};

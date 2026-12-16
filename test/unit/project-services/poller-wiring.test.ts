@@ -2,10 +2,7 @@ import { Effect, Exit, Layer, PubSub, Scope } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import type { Alert } from "../../../src/lib/contracts/ws-rpc.js";
 import { AlertsTag } from "../../../src/lib/domain/project-services/Services/alerts.js";
-import {
-	ConfigTag,
-	StatusPollerTag,
-} from "../../../src/lib/domain/project-services/Services/services.js";
+import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { createSilentLogger } from "../../../src/lib/logger.js";
 import { wirePollersEffect } from "../../../src/lib/provider/opencode/poller-wiring.js";
@@ -39,9 +36,6 @@ describe("wirePollersEffect", () => {
 				} as never),
 			),
 			Layer.succeed(ConfigTag)(makeMockConfig()),
-			Layer.succeed(StatusPollerTag)({
-				markMessageActivity: vi.fn(),
-			} as never),
 		);
 
 		await Effect.runPromise(
@@ -90,12 +84,10 @@ describe("wirePollersEffect", () => {
 	it("drops its poller and SSE listeners when its scope closes", async () => {
 		const pollerListeners = new Set<(...args: never[]) => void>();
 		const sseListeners = new Set<(...args: never[]) => void>();
-		const markMessageActivity = vi.fn();
 		const layer = Layer.mergeAll(
 			Layer.succeed(AlertsTag)(Effect.runSync(PubSub.unbounded<Alert>())),
 			Layer.succeed(SessionManagerServiceTag)(mockSessionManagers({} as never)),
 			Layer.succeed(ConfigTag)(makeMockConfig()),
-			Layer.succeed(StatusPollerTag)({ markMessageActivity } as never),
 		);
 		const scope = Effect.runSync(Scope.make());
 		await Effect.runPromise(

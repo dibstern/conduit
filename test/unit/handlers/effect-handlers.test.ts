@@ -1287,7 +1287,6 @@ function makeForkSessionLayer(options?: {
 		Layer.succeed(LoggerTag)(log),
 		Layer.succeed(StatusPollerTag)(makeMockStatusPoller({
 				isProcessing: vi.fn(() => Effect.succeed(false)),
-				clearMessageActivity: vi.fn(() => Effect.void),
 			})),
 		Layer.succeed(PollerManagerTag)({
 			on: vi.fn(),
@@ -1336,7 +1335,6 @@ function makeSessionLifecycleLayer(options?: {
 		Layer.succeed(LoggerTag)(log),
 		Layer.succeed(StatusPollerTag)(makeMockStatusPoller({
 				isProcessing: vi.fn(() => Effect.succeed(false)),
-				clearMessageActivity: vi.fn(() => Effect.void),
 			})),
 		Layer.succeed(PollerManagerTag)({
 			on: vi.fn(),

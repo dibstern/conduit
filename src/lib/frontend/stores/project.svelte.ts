@@ -103,9 +103,6 @@ const toProjectInfoList = (
 		...(project.unavailableReason !== undefined
 			? { unavailableReason: project.unavailableReason }
 			: {}),
-		...(project.clientCount != null
-			? { clientCount: project.clientCount }
-			: {}),
 	}));
 
 let following = false;

@@ -779,7 +779,6 @@ export interface ProjectInfo {
 	missing?: boolean;
 	unavailableReason?: string;
 	git?: SessionGit;
-	clientCount?: number;
 	instanceId?: string;
 }
 

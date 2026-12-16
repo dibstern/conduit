@@ -8,10 +8,7 @@ import {
 	type AlertsTag,
 	publishAlert,
 } from "../../domain/project-services/Services/alerts.js";
-import {
-	type ConfigTag,
-	StatusPollerTag,
-} from "../../domain/project-services/Services/services.js";
+import type { ConfigTag } from "../../domain/project-services/Services/services.js";
 import {
 	projectSessionManager,
 	type SessionManagerServiceTag,
@@ -27,7 +24,6 @@ import {
 } from "../event-pipeline.js";
 import { resolveNotifications } from "../notification-policy.js";
 import type { SSEEvent } from "./opencode-events.js";
-import { classifyPollerBatch } from "./poller-pre-filter.js";
 import type { createSessionSSETracker } from "./session-sse-tracker.js";
 import type { SSEStreamEvents } from "./sse-stream.js";
 import { extractSessionId, sendPushForEventEffect } from "./sse-wiring.js";
@@ -36,19 +32,11 @@ import { extractSessionId, sendPushForEventEffect } from "./sse-wiring.js";
 interface PollerManagerLike {
 	on(
 		event: "events",
-		callback: (
-			messages: BrowserMessage[],
-			sessionId: string,
-			hasActivity?: boolean,
-		) => void,
+		callback: (messages: BrowserMessage[], sessionId: string) => void,
 	): void;
 	off(
 		event: "events",
-		callback: (
-			messages: BrowserMessage[],
-			sessionId: string,
-			hasActivity?: boolean,
-		) => void,
+		callback: (messages: BrowserMessage[], sessionId: string) => void,
 	): void;
 	notifySSEEvent(sessionId: string): void;
 }
@@ -73,19 +61,10 @@ const handlePollerEventsEffect = (
 	deps: EffectPollerWiringDeps,
 	events: BrowserMessage[],
 	polledSessionId: string,
-	hasActivity = false,
 ) =>
 	Effect.gen(function* () {
-		const statusPoller = yield* StatusPollerTag;
 		const sessionService = yield* projectSessionManager;
 		const { hasViewers, pipelineDeps, config, pollerLog } = deps;
-
-		if (
-			polledSessionId &&
-			(hasActivity || classifyPollerBatch(events).hasContentActivity)
-		) {
-			yield* statusPoller.markMessageActivity(polledSessionId);
-		}
 
 		const parentMap = yield* sessionService.getSessionParentMap({
 			activityOnly: true,
@@ -128,21 +107,12 @@ const handlePollerEventsEffect = (
 export const wirePollersEffect = (deps: EffectPollerWiringDeps) =>
 	Effect.gen(function* () {
 		const runtime = yield* Effect.context<
-			SessionManagerServiceTag | ConfigTag | StatusPollerTag | AlertsTag
+			SessionManagerServiceTag | ConfigTag | AlertsTag
 		>();
 		const runFork = Effect.runForkWith(runtime);
-		const onPolled = (
-			events: BrowserMessage[],
-			polledSessionId: string,
-			hasActivity?: boolean,
-		) => {
+		const onPolled = (events: BrowserMessage[], polledSessionId: string) => {
 			runFork(
-				handlePollerEventsEffect(
-					deps,
-					events,
-					polledSessionId,
-					hasActivity,
-				).pipe(
+				handlePollerEventsEffect(deps, events, polledSessionId).pipe(
 					Effect.catchCause((cause) =>
 						Effect.sync(() =>
 							deps.pollerLog.warn(

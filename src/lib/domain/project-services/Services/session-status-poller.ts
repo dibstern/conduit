@@ -457,10 +457,6 @@ export interface SessionStatusPollerService {
 	getSessionProviders(): Effect.Effect<ReadonlyMap<string, string>>;
 	/** Check if a specific session is currently processing (busy or retry). */
 	isProcessing(sessionId: string): Effect.Effect<boolean>;
-	/** Retired compatibility hook; activity is derived by the client. */
-	markMessageActivity(sessionId: string): Effect.Effect<void>;
-	/** Retired compatibility hook; activity is derived by the client. */
-	clearMessageActivity(sessionId: string): Effect.Effect<void>;
 	/** Notify that SSE delivered a session.status:idle event. */
 	notifySSEIdle(sessionId: string): Effect.Effect<void>;
 }

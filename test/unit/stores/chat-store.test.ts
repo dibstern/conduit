@@ -38,7 +38,6 @@ import {
 	addSystemMessage,
 	chatState,
 	clearMessages,
-	historyState,
 	prependMessages,
 	restoreContextFromMessages,
 	type SessionActivity,
@@ -169,24 +168,5 @@ describe("prependMessages", () => {
 		tm.messages = [{ type: "user", uuid: "e1", text: "existing" }];
 		prependMessages(ta, tm, []);
 		expect(chatState.messages).toHaveLength(1);
-	});
-});
-
-describe("historyState", () => {
-	beforeEach(() => {
-		clearMessages();
-	});
-
-	it("defaults hasMore to false and loading to false after clearMessages", () => {
-		expect(historyState.hasMore).toBe(false);
-		expect(historyState.loading).toBe(false);
-	});
-
-	it("clearMessages resets historyState", () => {
-		historyState.hasMore = true;
-		historyState.loading = true;
-		clearMessages();
-		expect(historyState.hasMore).toBe(false);
-		expect(historyState.loading).toBe(false);
 	});
 });

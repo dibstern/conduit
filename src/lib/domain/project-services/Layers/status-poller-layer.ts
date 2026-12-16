@@ -391,9 +391,6 @@ export const StatusPollerLive: Layer.Layer<
 					);
 					return isBusyIn(statuses, sessionId, parents, sideThreadIds);
 				}),
-			// Pre-status rendering activity belongs to the client session view.
-			markMessageActivity: () => Effect.void,
-			clearMessageActivity: () => Effect.void,
 			notifySSEIdle: () => forkPoll,
 		};
 		yield* Effect.addFinalizer(() => service.drain());

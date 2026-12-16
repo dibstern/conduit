@@ -59,14 +59,12 @@ const meta = {
 				slug: "conduit",
 				title: "Conduit",
 				folders: ["/conduit"],
-				clientCount: 1,
 				color: "violet",
 			},
 			{
 				slug: "gym",
 				title: "Gym",
 				folders: ["/gym"],
-				clientCount: 1,
 				color: "orange",
 			},
 		];

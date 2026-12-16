@@ -7,8 +7,6 @@ import type { OpenCodeInstancesTag } from "../../domain/daemon/Services/opencode
 import {
 	LoggerTag,
 	PollerManagerTag,
-	type StatusPollerShape,
-	StatusPollerTag,
 } from "../../domain/project-services/Services/services.js";
 import {
 	makeSessionOpenCodeClient,
@@ -94,7 +92,6 @@ export const makeSessionLifecycleWiringLive = (
 	never,
 	| OpenCodeInstancesTag
 	| PollerManagerTag
-	| StatusPollerTag
 	| LoggerTag
 	| DaemonEventBusTag
 	| SessionWorkspaceTag
@@ -104,7 +101,6 @@ export const makeSessionLifecycleWiringLive = (
 		Effect.gen(function* () {
 			const sessionClient = yield* makeSessionOpenCodeClient;
 			const pollerManager = yield* PollerManagerTag;
-			const statusPoller = yield* StatusPollerTag;
 			const log = yield* LoggerTag;
 			const bus = yield* DaemonEventBusTag;
 			const sessionLog = log.child("session");
@@ -186,7 +182,6 @@ export const makeSessionLifecycleWiringLive = (
 								yield* handleSessionDeleted(event.sessionId, {
 									translator,
 									pollerManager,
-									statusPoller,
 									sseTracker,
 									forgetMonitoredSession,
 								});
@@ -252,15 +247,13 @@ const handleSessionDeleted = (
 	deps: {
 		translator: ReturnType<typeof createTranslator>;
 		pollerManager: { stopPolling: (id: string) => void };
-		statusPoller: StatusPollerShape;
 		sseTracker: ReturnType<typeof createSessionSSETracker>;
 		forgetMonitoredSession: (sessionId: string) => void;
 	},
 ) =>
-	Effect.gen(function* () {
+	Effect.sync(() => {
 		deps.translator.reset(sessionId);
 		deps.pollerManager.stopPolling(sessionId);
-		yield* deps.statusPoller.clearMessageActivity(sessionId);
 		deps.sseTracker.remove(sessionId);
 		deps.forgetMonitoredSession(sessionId);
 	});

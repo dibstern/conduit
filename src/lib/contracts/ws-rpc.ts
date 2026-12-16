@@ -366,7 +366,6 @@ export const ProjectInfoSchema = Schema.Struct({
 	missing: Schema.optional(Schema.Boolean),
 	unavailableReason: Schema.optional(Schema.String),
 	git: Schema.optional(SessionGitSchema),
-	clientCount: Schema.optional(Schema.Number),
 });
 
 export const InstanceStatusSchema = Schema.Literals([

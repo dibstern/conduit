@@ -53,9 +53,8 @@ const meta = {
 				slug: "conduit",
 				title: "Conduit",
 				folders: ["/conduit"],
-				clientCount: 1,
 			},
-			{ slug: "gym", title: "Gym", folders: ["/gym"], clientCount: 1 },
+			{ slug: "gym", title: "Gym", folders: ["/gym"] },
 		];
 		return () => {
 			projectState.projects = [];

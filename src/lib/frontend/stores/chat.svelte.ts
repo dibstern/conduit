@@ -376,16 +376,6 @@ export function isLoading(): boolean {
 	return _isLoading;
 }
 
-/** Pagination state for history loading (shared between HistoryLoader and dispatch). */
-export const historyState = $state({
-	/** Whether there are more history pages to fetch from the server.
-	 *  Defaults to false (disarmed). Set to true only when the server
-	 *  explicitly says there are more pages. */
-	hasMore: false,
-	/** Whether a history page request is in-flight. */
-	loading: false,
-});
-
 export type LocalSend = {
 	/** Null while a draft's create is in flight: that draft's pane shows it. */
 	readonly sessionId: string | null;
@@ -813,13 +803,6 @@ export function addSystemMessage(
 /** Reset all chat state (for stories/tests). Alias for clearMessages. */
 export const resetChatState = clearMessages;
 
-export function activateSessionChatState(sessionId: string): void {
-	const messages = sessionMessages.get(sessionId);
-
-	historyState.hasMore = messages?.historyHasMore ?? false;
-	historyState.loading = messages?.historyLoading ?? false;
-}
-
 /**
  * Clear all messages (e.g. on session switch).
  *
@@ -853,6 +836,4 @@ export function clearMessages(): void {
 			messages.loadLifecycle = "empty";
 		}
 	}
-	historyState.hasMore = false;
-	historyState.loading = false;
 }

@@ -2490,7 +2490,6 @@ describe("SessionManagerService", () => {
 						Layer.succeed(StatusPollerTag)(
 							makeMockStatusPoller({
 								isProcessing: vi.fn(() => Effect.succeed(true)),
-								clearMessageActivity: vi.fn(() => Effect.void),
 								getCurrentStatuses: vi.fn(() =>
 									Effect.succeed({
 										"session-1": { type: "busy" } as SessionStatus,

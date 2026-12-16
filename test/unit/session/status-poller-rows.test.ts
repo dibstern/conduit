@@ -107,7 +107,7 @@ it("keeps Claude status observation and exposes ownership separately", async () 
 	);
 });
 
-it("the poller returns source statuses without parent or message-activity augmentation", async () => {
+it("the poller returns source statuses without parent augmentation", async () => {
 	const api = makeMockOpenCodeAPI();
 	vi.spyOn(api.session, "statuses").mockResolvedValue({
 		parent: { type: "idle" },
@@ -120,7 +120,6 @@ it("the poller returns source statuses without parent or message-activity augmen
 				const { background } = yield* SessionActivityTag;
 				publishRun(background, "child");
 				const poller = yield* StatusPollerTag;
-				yield* poller.markMessageActivity("content-only");
 				yield* poller.start();
 				yield* Effect.promise(() =>
 					vi.waitFor(async () =>

@@ -33,12 +33,10 @@ import type { SessionStatusPollerService } from "./session-status-poller.js";
 /** Shape for the statusPoller field — methods needed by project effects and lifecycle wiring. */
 export type StatusPollerShape = Pick<
 	SessionStatusPollerService,
-	| "clearMessageActivity"
 	| "drain"
 	| "getCurrentStatuses"
 	| "getSessionProviders"
 	| "isProcessing"
-	| "markMessageActivity"
 	| "notifySSEIdle"
 	| "on"
 	| "start"
@@ -49,19 +47,11 @@ export type StatusPollerShape = Pick<
 export interface PollerManagerShape {
 	on(
 		event: "events",
-		callback: (
-			messages: BrowserMessage[],
-			sessionId: string,
-			hasActivity?: boolean,
-		) => void,
+		callback: (messages: BrowserMessage[], sessionId: string) => void,
 	): void;
 	off(
 		event: "events",
-		callback: (
-			messages: BrowserMessage[],
-			sessionId: string,
-			hasActivity?: boolean,
-		) => void,
+		callback: (messages: BrowserMessage[], sessionId: string) => void,
 	): void;
 	isPolling(sessionId: string): boolean;
 	startPolling(sessionId: string, seedMessages?: Message[]): void;

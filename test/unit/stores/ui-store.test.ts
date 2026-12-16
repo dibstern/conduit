@@ -34,8 +34,6 @@ import {
 	collapseSidebar,
 	confirm,
 	dismissToast,
-	enterPlanMode,
-	exitPlanMode,
 	expandSidebar,
 	openPanel,
 	removeBanner,
@@ -57,9 +55,6 @@ beforeEach(() => {
 	uiState.confirmDialog = null;
 	uiState.openPanels = new Set();
 	uiState.banners = [];
-	uiState.planMode = false;
-	uiState.planContent = null;
-	uiState.planApproval = null;
 	uiState.clientCount = 0;
 
 	localStorageMock.clear();
@@ -390,24 +385,6 @@ describe("removeBanner", () => {
 		const firstBanner = uiState.banners[0];
 		assert.exists(firstBanner, "expected banner");
 		expect(firstBanner.id).toBe("b2");
-	});
-});
-
-describe("enterPlanMode", () => {
-	it("activates plan mode", () => {
-		enterPlanMode();
-		expect(uiState.planMode).toBe(true);
-	});
-});
-
-describe("exitPlanMode", () => {
-	it("deactivates plan mode and clears related state", () => {
-		enterPlanMode();
-		uiState.planContent = "some plan";
-		exitPlanMode();
-		expect(uiState.planMode).toBe(false);
-		expect(uiState.planContent).toBeNull();
-		expect(uiState.planApproval).toBeNull();
 	});
 });
 

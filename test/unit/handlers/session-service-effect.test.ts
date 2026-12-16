@@ -63,7 +63,6 @@ function makeSessionMetadataLayer(options: {
 		options.sessionManagerService ?? makeMockSessionManagerService();
 	const statusPoller = makeMockStatusPoller({
 		isProcessing: vi.fn(() => Effect.succeed(false)),
-		clearMessageActivity: vi.fn(() => Effect.void),
 	});
 	const pollerManager: PollerManagerShape = {
 		on: vi.fn(),
