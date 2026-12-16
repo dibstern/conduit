@@ -52,7 +52,7 @@
 	import { clock } from "../../stores/clock.svelte.js";
 	import { approvals } from "../../stores/composer-settings.svelte.js";
 	import { getClaudeAccounts } from "../../stores/claude-accounts.svelte.js";
-	import { dismissGoalMet, goalDetails, goalView, isGoalMetDismissed, sessionGoals, type GoalComposerAction } from "../../stores/goal.svelte.js";
+	import { dismissGoalMet, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
 	import {
 		conduitCommands,
 		discoveryState,
@@ -181,7 +181,7 @@
 	let cursorPos = $state(0);
 	let composing = $state(false);
 	const currentSession = $derived(findSession(sessionState.currentId ?? ""));
-	const goalFacts = $derived(discoveryState.currentTraits?.supportsGoalState ? sessionGoals.get(sessionState.currentId ?? "") : undefined);
+	const goalFacts = $derived(discoveryState.currentTraits?.supportsGoalState ? currentSession?.goalState : undefined);
 	const nativeGoals = $derived(discoveryState.currentTraits?.nativeGoalActions === true);
 	const goalPhase = $derived(nativeGoals ? currentSession?.goalPhase : undefined);
 	/** The pending or failed action, when it is one the composer can send again. */

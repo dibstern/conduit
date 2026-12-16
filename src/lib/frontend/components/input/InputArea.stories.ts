@@ -29,7 +29,6 @@ import {
 	handleDefaultModelInfo,
 } from "../../stores/discovery.svelte.js";
 import { fileTreeState } from "../../stores/file-tree.svelte.js";
-import { handleGoalChanged, sessionGoals } from "../../stores/goal.svelte.js";
 import { instanceState } from "../../stores/instance.svelte.js";
 import { projectState } from "../../stores/project.svelte.js";
 import { routerState } from "../../stores/router.svelte.js";
@@ -154,7 +153,10 @@ function setupDiscovery() {
 }
 
 /** The composer names the session's account, so the session needs a row. */
-function seedSessionAccount(account: OpenCodeInstance): void {
+function seedSessionAccount(
+	account: OpenCodeInstance,
+	goalState?: SessionGoalChangedPayload,
+): void {
 	instanceState.instances = [account];
 	applySessionChange({
 		_tag: "snapshot",
@@ -166,6 +168,7 @@ function seedSessionAccount(account: OpenCodeInstance): void {
 				projectSlug: "conduit",
 				title: "Composer",
 				status: "idle",
+				...(goalState && { goalState }),
 			},
 		],
 	});
@@ -1112,11 +1115,6 @@ const goalFacts: Record<
 	cleared: (goal) => endedGoal(goal, "cleared", Date.now()),
 };
 
-function restoreGoal(previous: SessionGoalChangedPayload | undefined) {
-	if (previous) handleGoalChanged(previous);
-	else sessionGoals.delete(testId);
-}
-
 /** Marks the story session idle; the matching cleanup has nothing to undo. */
 function idleTurn() {
 	setSessionWorkingForSetup(testId, false);
@@ -1124,7 +1122,6 @@ function idleTurn() {
 }
 
 function setupGoal(state: GoalStory) {
-	const previous = sessionGoals.get(testId);
 	const previousModels = currentModels();
 	applyGetModelsResponse(
 		{
@@ -1150,8 +1147,6 @@ function setupGoal(state: GoalStory) {
 		},
 		testId,
 	);
-	// Goals are a Claude feature.
-	seedSessionAccount(mockClaudeAccount);
 	goalStorySetAt += 1;
 	const activeGoal = {
 		condition: "All 38 scenarios pass",
@@ -1159,12 +1154,11 @@ function setupGoal(state: GoalStory) {
 		setAt: goalStorySetAt,
 		tokensAtStart: 0,
 	};
+	// Goals are a Claude feature, and the goal is a fact on the session's row.
+	seedSessionAccount(mockClaudeAccount, goalFacts[state](activeGoal));
 	const endTurn = state === "not_yet" ? startTurn() : idleTurn();
-	// Set after the row snapshot above, which loads the row's goal (none) (82tn.32.30).
-	handleGoalChanged(goalFacts[state](activeGoal));
 	return () => {
 		endTurn();
-		restoreGoal(previous);
 		applyGetModelsResponse(previousModels, testId);
 		localStorage.removeItem(
 			`conduit:goal-met-dismissed:${testId}:${activeGoal.setAt}`,
@@ -1231,7 +1225,7 @@ export const GoalMetDismissed: Story = {
 		await expect(
 			canvas.queryByTestId("composer-goal-met"),
 		).not.toBeInTheDocument();
-		const facts = sessionGoals.get(testId);
+		const facts = storySession("Goal story session is missing").goalState;
 		if (!facts?.endedGoal) throw new Error("Ended goal is missing");
 		await expect(
 			localStorage.getItem(

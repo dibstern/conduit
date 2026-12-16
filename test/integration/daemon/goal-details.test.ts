@@ -7,11 +7,6 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import { decodeClaudeSDKMessage } from "../../../src/lib/contracts/providers/claude-agent-sdk.js";
-import {
-	hydrateSessionGoal,
-	sessionGoals,
-} from "../../../src/lib/frontend/stores/goal.svelte.js";
-import type { SessionInfo } from "../../../src/lib/frontend/types.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import {
@@ -212,11 +207,10 @@ describe("daemon goal details data path", () => {
 					judgeModel: "claude-sonnet-5",
 					turnCount: 2,
 				});
-				hydrateSessionGoal(
-					partialFake<SessionInfo>({ id: sessionId, goalState: facts }),
+				// The browser reads a goal off the session row it is sent.
+				expect(sessionRowsToSessionInfoList([row])[0]?.goalState?.goal).toEqual(
+					facts.goal,
 				);
-				expect(sessionGoals.get(sessionId)?.goal).toEqual(facts.goal);
-				sessionGoals.delete(sessionId);
 				ctx.goalTracker = new ClaudeGoalTracker(sessionId, facts);
 				// Newer SDKs clear active_goal before writing the terminal attachment.
 				yield* translator.translate(

@@ -8,6 +8,7 @@
 
 import type { Stream } from "effect";
 import {
+	clearSessionChatState,
 	followSessionCompaction,
 	followSessionRetry,
 	followSessionTurn,
@@ -16,12 +17,10 @@ import {
 	followSessionModelSettings,
 	handlePermissionModeInfo,
 } from "../stores/discovery.svelte.js";
-import { hydrateSessionGoal, sessionGoals } from "../stores/goal.svelte.js";
 import { followSessionResumes } from "../stores/handoff-review.svelte.js";
 import { applyShellProjects } from "../stores/project.svelte.js";
 import type { SavedShell } from "../stores/saved-shell.js";
 import {
-	forgetSession,
 	leaveDeletedSession,
 	sessionState,
 	settleReadMarks,
@@ -127,7 +126,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 		followSessionModelSettings(row, previous);
 	};
 	if (change._tag === "upsert") {
-		hydrateSessionGoal(change.item);
 		followViewedSession(change.item);
 		const previous = applied.rows.get(change.item.id);
 		followSessionTurn(change.item.id, change.item, previous);
@@ -142,13 +140,12 @@ export function applySessionChange(change: ShellEnvelope): void {
 	if (change._tag === "remove" && change.deleted === true) {
 		deleteTurn(change.id);
 		leaveDeletedSession(change.id);
-		forgetSession(change.id);
+		clearSessionChatState(change.id);
 	}
 	if (change._tag === "snapshot") {
 		// Snapshot omissions can be archives. Only an explicit deletion may clear
 		// chat state; the independent family subscription still owns open sessions.
 		for (const row of next.rows.values()) {
-			hydrateSessionGoal(row);
 			followViewedSession(row);
 			followSessionTurn(row.id, row, applied.rows.get(row.id));
 			followSessionCompaction(row.id, row.compacting);
@@ -163,7 +160,6 @@ export function applySessionChange(change: ShellEnvelope): void {
 
 /** Clear the daemon shell when resetting the browser's session state. */
 export function resetSessionSubscription(): void {
-	sessionGoals.clear();
 	applied = emptySubscription();
 	savedShell = null;
 	feedStatus = { _tag: "cold" };

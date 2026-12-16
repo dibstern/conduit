@@ -1,3 +1,4 @@
+import type { SessionGoalChangedPayload } from "../../contracts/stored-event.js";
 import type { SessionActivityView } from "../../shared-types.js";
 import { replaceRoute } from "../stores/router.svelte.js";
 import { selection } from "../stores/selection.svelte.js";
@@ -39,6 +40,20 @@ export function openSessionForSetup(
 		});
 	}
 	selection.open(sessionId);
+}
+
+/** Set or clear a shell session's goal for test or story setup, on the row it is read from. */
+export function setSessionGoalForSetup(
+	sessionId: string,
+	goalState: SessionGoalChangedPayload | undefined,
+): void {
+	applySessionChange({
+		_tag: "snapshot",
+		sequence: 0,
+		rows: [...sessionState.liveSessions.values()].map((row) =>
+			row.id === sessionId ? { ...row, goalState } : row,
+		),
+	});
 }
 
 /** A row's activity while its foreground Run is working. */

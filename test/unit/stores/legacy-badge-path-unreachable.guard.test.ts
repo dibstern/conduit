@@ -72,7 +72,9 @@ describe("the legacy badge path is unreachable", () => {
 			store.indexOf("export function getSessionIndicator"),
 			store.indexOf("export function getAttentionSessions"),
 		);
-		expect(indicator).toContain("serverSessions.get(sessionId)");
+		// It reads the one session lookup, which starts at the server's row.
+		expect(indicator).toContain("findSession(sessionId)");
+		expect(store).toMatch(/const knownRow = [^;]*serverSessions\.get\(id\)/);
 		expect(indicator).toMatch(/pendingQuestionCount|pendingPermissionCount/);
 		expect(indicator).toContain("unread");
 	});

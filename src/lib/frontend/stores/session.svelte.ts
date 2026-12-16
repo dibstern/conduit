@@ -39,7 +39,7 @@ import {
 	handlePermissionModeInfo,
 	refreshCatalogs,
 } from "./discovery.svelte.js";
-import { goalDetails, sessionGoals } from "./goal.svelte.js";
+import { goalDetails } from "./goal.svelte.js";
 import { markSessionDeleted, selection } from "./selection.svelte.js";
 import type { SessionGrouping, SessionStatusFilter } from "./session-scope.js";
 import { getSessionScope, getSessionStatusFilter } from "./session-scope.js";
@@ -204,12 +204,6 @@ export function leaveDeletedSession(id: string): void {
 	markSessionDeleted(id);
 }
 
-/** Drop the state this tab keeps for a session the map no longer holds. */
-export function forgetSession(id: string): void {
-	clearSessionChatState(id);
-	sessionGoals.delete(id);
-}
-
 /**
  * The row's attention tier. The server derives it in one place and sends it on
  * every row, so the client only has to read it; a row arriving without one is
@@ -257,7 +251,7 @@ export function settleReadMarks(rows: ReadonlyMap<string, SessionInfo>): void {
 }
 
 /** The row as the user last marked it, until the server catches up. */
-export function withReadMark<T extends SessionInfo>(row: T): T {
+function withReadMark<T extends SessionInfo>(row: T): T {
 	const mark = readMarks.get(row.id);
 	if (
 		!mark ||
@@ -509,7 +503,7 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 	familyApplied = next;
 	if (change._tag === "remove" && change.deleted === true) {
 		leaveDeletedSession(change.id);
-		forgetSession(change.id);
+		clearSessionChatState(change.id);
 		deleteTurn(change.id);
 	}
 	// Children and archived roots follow status here while live roots use shell.
@@ -692,14 +686,14 @@ export function followFork(
 
 // Components should wrap these in $derived() for reactive caching.
 
-/** Find a session by id. */
+/**
+ * Find a session by id: the browser's one session lookup. A live row wins over
+ * a search hit, and this tab's read mark shows on it until the server answers.
+ */
 export function findSession(id: string): Immutable<SessionInfo> | undefined {
-	return (
-		serverSessions.get(id) ??
-		familySessions.find((row) => row.id === id) ??
-		rootSessions.find((row) => row.id === id) ??
-		sessionState.searchResults?.find((row) => row.id === id)
-	);
+	const row =
+		knownRow(id) ?? sessionState.searchResults?.find((hit) => hit.id === id);
+	return row && withReadMark(row);
 }
 
 // Notification views (ni8.23)
@@ -719,10 +713,7 @@ export function getSessionIndicator(
 	// on your screen, and which one that is differs per browser tab, so the
 	// server cannot answer it (ni8.23 C3).
 	if (sessionId === currentSessionId) return null;
-	const session =
-		rootSessions.find((row) => row.id === sessionId) ??
-		serverSessions.get(sessionId) ??
-		familySessions.find((row) => row.id === sessionId);
+	const session = findSession(sessionId);
 	if (session === undefined) return null;
 	if (
 		(session.pendingQuestionCount ?? 0) > 0 ||
@@ -896,9 +887,7 @@ export async function reloadProviderSession(sessionId: string): Promise<void> {
 
 /** Clear all session state (test and story reset). */
 export function clearSessionState(): void {
-	const held = [...serverSessions.keys()];
 	resetSessionSubscription();
-	for (const id of held) forgetSession(id);
 	for (const id of new Set([
 		...sessionActivity.keys(),
 		...sessionMessages.keys(),

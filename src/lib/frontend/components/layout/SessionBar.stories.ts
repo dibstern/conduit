@@ -10,16 +10,14 @@ import {
 	clearDiscoveryState,
 } from "../../stores/discovery.svelte.js";
 import { featureFlags } from "../../stores/feature-flags.svelte.js";
-import {
-	goalDetails,
-	handleGoalChanged,
-	sessionGoals,
-} from "../../stores/goal.svelte.js";
+import { goalDetails } from "../../stores/goal.svelte.js";
 import { instanceState } from "../../stores/instance.svelte.js";
 import { projectState } from "../../stores/project.svelte.js";
 import { routerState } from "../../stores/router.svelte.js";
 import {
+	applyFamilyChange,
 	clearSessionState,
+	findSession,
 	sessionState,
 } from "../../stores/session.svelte.js";
 import { sessionSkillsState } from "../../stores/session-skills.svelte.js";
@@ -36,6 +34,7 @@ import { wsDebugState } from "../../stores/ws-debug.svelte.js";
 import { mockSession, mockSessionLongTitle } from "../../stories/mocks.js";
 import {
 	openSessionForSetup,
+	setSessionGoalForSetup,
 	WORKING_ACTIVITY,
 } from "../../stories/session-setup.js";
 import {
@@ -171,10 +170,12 @@ const fixtureClock = (at: number) =>
 		minute: "2-digit",
 	});
 
+const mockSessionGoal = () => findSession(mockSession.id)?.goalState;
+
 const getGoalDetails = fn<
 	(input: Parameters<typeof rpc<"GetGoalDetails">>[1]) => Promise<GoalDetails>
 >(async ({ sessionId }): Promise<GoalDetails> => {
-	const facts = sessionGoals.get(sessionId);
+	const facts = findSession(sessionId)?.goalState;
 	const goal = facts?.goal ?? facts?.endedGoal;
 	if (!goal)
 		return { summaryEnabled: false, checks: [], tokensSinceStart: null };
@@ -359,13 +360,8 @@ function setupGoal(
 	});
 }
 
-function restoreGoal(previous: SessionGoalChangedPayload | undefined) {
-	if (previous) handleGoalChanged(previous);
-	else sessionGoals.delete(mockSession.id);
-}
-
-function seedGoal(facts: SessionGoalChangedPayload, session: Row) {
-	const previous = sessionGoals.get(mockSession.id);
+/** Goals are a Claude feature, so the session needs a Claude model. */
+function seedGoalProvider(sessionId: string) {
 	applyGetModelsResponse(
 		{
 			projectSlug: "conduit",
@@ -385,12 +381,16 @@ function seedGoal(facts: SessionGoalChangedPayload, session: Row) {
 			contextWindow: { contextWindow: "", options: [] },
 			permissionMode: "ask",
 		},
-		mockSession.id,
+		sessionId,
 	);
-	getOrCreateSessionActivity(mockSession.id);
-	seedSessions([session]);
-	handleGoalChanged(facts);
-	return () => restoreGoal(previous);
+	getOrCreateSessionActivity(sessionId);
+}
+
+function seedGoal(facts: SessionGoalChangedPayload, session: Row) {
+	const previous = sessionState.sessions.get(session.id)?.goalState;
+	seedGoalProvider(session.id);
+	seedSessions([{ ...session, goalState: facts }]);
+	return () => setSessionGoalForSetup(session.id, previous);
 }
 
 async function assertGoalSubtitle(
@@ -452,6 +452,43 @@ export const GoalCleared: Story = {
 		await expect(
 			within(canvasElement).queryByTestId("session-goal-subtitle"),
 		).not.toBeInTheDocument();
+	},
+};
+
+/** A child only its family feed carries reads its goal off that row too. */
+export const GoalOnFamilyChild: Story = {
+	beforeEach: () => {
+		const child = {
+			...mockSession,
+			id: "goal-family-child",
+			parentID: mockSession.id,
+		};
+		seedGoalProvider(child.id);
+		seedSessions([mockSession]);
+		applyFamilyChange({
+			_tag: "snapshot",
+			sequence: 0,
+			rows: [
+				mockSession,
+				{
+					...child,
+					goalState: {
+						...GOAL_FACTS.not_yet(nextStoryGoal("All 38 scenarios pass")),
+						sessionId: child.id,
+					},
+				},
+			],
+		});
+		openSessionForSetup(child.id, "conduit");
+	},
+	play: async ({ canvasElement }) => {
+		await waitFor(() =>
+			assertGoalSubtitle(
+				canvasElement,
+				"Pursuing · All 38 scenarios pass",
+				"--color-status-goal",
+			),
+		);
 	},
 };
 
@@ -628,7 +665,7 @@ export const GoalDetailsOpen: Story = {
 	beforeEach: () => setupGoalDetails("not_yet"),
 	play: async ({ canvasElement }) => {
 		const { panel } = await assertGoalDetails(canvasElement, "Pursuing", 3);
-		const setAt = sessionGoals.get(mockSession.id)?.goal?.setAt;
+		const setAt = mockSessionGoal()?.goal?.setAt;
 		expect(setAt).toBeDefined();
 		if (setAt != null)
 			await expect(panel.getByTestId("goal-details-meta")).toHaveTextContent(
@@ -671,7 +708,7 @@ export const GoalDetailsMet: Story = {
 		await expect(
 			panel.getByTestId("goal-details-summary-body"),
 		).toHaveTextContent("38/38 on two runs in a row.");
-		const endedAt = sessionGoals.get(mockSession.id)?.endedAt;
+		const endedAt = mockSessionGoal()?.endedAt;
 		expect(endedAt).toBeDefined();
 		if (endedAt != null)
 			await expect(
@@ -1235,10 +1272,10 @@ function setupPhoneHeader() {
 		},
 	}));
 	const cleanup = setupGoal("checking", true);
-	const facts = sessionGoals.get(mockSession.id);
 	seedSessions([
 		{
 			...mockSession,
+			goalState: mockSessionGoal(),
 			title: "Typed session list",
 			accountId: "claude",
 			unread: true,
@@ -1272,7 +1309,6 @@ function setupPhoneHeader() {
 		},
 		{ ...mockSession, id: "phone-needs-approval", pendingPermissionCount: 1 },
 	]);
-	if (facts) handleGoalChanged(facts);
 	return cleanup;
 }
 
@@ -2724,9 +2760,9 @@ export const DesktopGoalDetails: Story = {
 	beforeEach: () => {
 		sessionViewState.compact = false;
 		const cleanup = setupGoalDetails("checking");
-		const facts = sessionGoals.get(mockSession.id);
+		const facts = mockSessionGoal();
 		if (facts?.goal)
-			handleGoalChanged({
+			setSessionGoalForSetup(mockSession.id, {
 				...facts,
 				goal: { ...facts.goal, setAt: desktopNow - 27 * 60_000 },
 			});
@@ -3241,10 +3277,10 @@ function goalSummaryStory(state: GoalSummaryState, desktop = false): Story {
 
 	function publishChecks(next: GoalDetails) {
 		details = next;
-		const facts = sessionGoals.get(mockSession.id);
+		const facts = mockSessionGoal();
 		expect(facts?.goal).toBeDefined();
 		if (!facts?.goal) return;
-		handleGoalChanged({
+		setSessionGoalForSetup(mockSession.id, {
 			...facts,
 			goal: {
 				...facts.goal,
@@ -3378,6 +3414,7 @@ function goalSummaryStory(state: GoalSummaryState, desktop = false): Story {
 			seedSessions([
 				{
 					...mockSession,
+					goalState: facts,
 					title: "Finish 16c8 and tidy up",
 					...(state === "Pursuing" || state === "NoChecksYet"
 						? { status: "busy", activity: WORKING_ACTIVITY }
@@ -3393,7 +3430,6 @@ function goalSummaryStory(state: GoalSummaryState, desktop = false): Story {
 						: {}),
 				},
 			]);
-			handleGoalChanged(facts);
 			sessionState.now = summaryAt(
 				state === "StuckStillCurrent" ? 27 : stuck && !paused ? 25 : currentAt,
 			);

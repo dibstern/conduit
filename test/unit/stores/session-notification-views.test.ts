@@ -9,8 +9,11 @@ import { seedSessions } from "./session-fixtures.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
 	clearSessionState,
+	findSession,
 	getAttentionSessions,
+	getFilteredSessions,
 	getSessionIndicator,
+	setReadMark,
 } from "../../../src/lib/frontend/stores/session.svelte.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 
@@ -83,6 +86,20 @@ describe("getSessionIndicator", () => {
 		// client-local viewed-set to keep in step, so there is nothing to drift.
 		seedSessions([row("s1", { unread: false })]);
 		expect(getSessionIndicator("s1", null)).toBe(null);
+	});
+
+	it("follows this tab's read mark before the server answers, like the list", () => {
+		seedSessions([row("s1", { unread: true })]);
+		const held = findSession("s1");
+		if (!held) throw new Error("Missing seeded row");
+		const drop = setReadMark(held, false);
+		expect(getSessionIndicator("s1", null)).toBe(null);
+		expect(findSession("s1")?.unread).toBe(false);
+		expect(getFilteredSessions().find((s) => s.id === "s1")?.unread).toBe(
+			false,
+		);
+		drop();
+		expect(getSessionIndicator("s1", null)).toBe("done-unviewed");
 	});
 });
 

@@ -622,7 +622,6 @@
 		"src/lib/frontend/stores/goal.svelte.ts": {
 			"lib.frontend.stores.goal.svelte.dismissGoalMet": 3,
 			"lib.frontend.stores.goal.svelte.goalView": 27,
-			"lib.frontend.stores.goal.svelte.handleGoalChanged": 4,
 			"lib.frontend.stores.goal.svelte.isGoalMetDismissed": 3,
 			"lib.frontend.stores.goal.svelte.metDismissalKey": 3
 		},
@@ -725,8 +724,7 @@
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.runSearchPage": 11,
 			"lib.frontend.stores.session.svelte.setSearchIncludeArchived": 4,
-			"lib.frontend.stores.session.svelte.settleReadMarks": 5,
-			"lib.frontend.stores.session.svelte.withReadMark": 7
+			"lib.frontend.stores.session.svelte.settleReadMarks": 5
 		},
 		"src/lib/frontend/stores/surfacing-feedback.svelte.ts": {
 			"lib.frontend.stores.surfacing-feedback.svelte.SurfacingFeedback.begin": 17,

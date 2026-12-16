@@ -4,10 +4,10 @@ import {
 	previousHistoryEntryIsSessionList,
 } from "../stores/router.svelte.js";
 import {
+	findSession,
 	isSessionSnoozed,
 	sessionState,
 	setReadMark,
-	withReadMark,
 } from "../stores/session.svelte.js";
 import { sessionViewState } from "../stores/session-view.svelte.js";
 import { expandSidebar, showToast } from "../stores/ui.svelte.js";
@@ -34,10 +34,7 @@ export async function toggleSessionRead(session: SessionInfo): Promise<void> {
 		sessionId: session.id,
 		originId: getBrowserClientId(),
 	};
-	const latest = () =>
-		withReadMark(
-			sessionState.rootSessions.find((row) => row.id === session.id) ?? session,
-		);
+	const latest = () => findSession(session.id) ?? session;
 	// The dot moves now; the server's row replaces the mark when it lands.
 	const write = async (unread: boolean) => {
 		const drop = setReadMark(latest(), unread);

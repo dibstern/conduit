@@ -464,6 +464,8 @@ if (stories.length > 0) {
 		["ui-holdmenu--keyboard", "all"],
 		["ui-holdmenu--scroll-cancels-press", "all"],
 		["ui-holdmenu--device-probe", "all"],
+		// Behaviour asserted by play(); the bar draws the same frame as GoalNotYet.
+		["layout-sessionbar--goal-on-family-child", "all"],
 		// Interaction-only: both selections leave a closed menu in the same modal.
 		["ui-menu-in-modal--keyboard-and-pointer-selection", "all"],
 		["fixtures-modalfocus--default", "all"],

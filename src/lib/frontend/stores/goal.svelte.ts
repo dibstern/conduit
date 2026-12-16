@@ -1,10 +1,21 @@
-import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { SvelteSet } from "svelte/reactivity";
 import type { SessionGoalChangedPayload } from "../../contracts/stored-event.js";
-import type { SessionInfo } from "../types.js";
 
-/** Provider facts only. Phase and presentation always come from goalView. */
-export const sessionGoals = new SvelteMap<string, SessionGoalChangedPayload>();
-const dismissedMetGoals = new SvelteSet<string>();
+const DISMISSAL_PREFIX = "conduit:goal-met-dismissed:";
+
+/** Met goals dismissed here or in earlier loads, read once from storage. */
+function storedDismissals(): string[] {
+	try {
+		return Object.keys(localStorage).filter((key) =>
+			key.startsWith(DISMISSAL_PREFIX),
+		);
+	} catch {
+		// Storage can be unavailable; the current tab still remembers dismissals.
+		return [];
+	}
+}
+
+const dismissedMetGoals = new SvelteSet<string>(storedDismissals());
 
 export const goalDetails = $state({ open: false });
 
@@ -21,18 +32,7 @@ declare global {
 }
 
 function metDismissalKey(facts: SessionGoalChangedPayload): string {
-	return `conduit:goal-met-dismissed:${facts.sessionId}:${facts.endedGoal?.setAt ?? "legacy"}`;
-}
-
-export function handleGoalChanged(facts: SessionGoalChangedPayload): void {
-	sessionGoals.set(facts.sessionId, { ...facts });
-	if (facts.ended !== "met") return;
-	try {
-		const key = metDismissalKey(facts);
-		if (localStorage.getItem(key) === "true") dismissedMetGoals.add(key);
-	} catch {
-		// Storage can be unavailable; the current tab still remembers dismissals.
-	}
+	return `${DISMISSAL_PREFIX}${facts.sessionId}:${facts.endedGoal?.setAt ?? "legacy"}`;
 }
 
 export function isGoalMetDismissed(
@@ -52,10 +52,6 @@ export function dismissGoalMet(facts: SessionGoalChangedPayload): void {
 	} catch {
 		// Keep the in-memory dismissal when storage is unavailable.
 	}
-}
-
-export function hydrateSessionGoal(session: SessionInfo): void {
-	handleGoalChanged(session.goalState ?? { sessionId: session.id, goal: null });
 }
 
 export type GoalView = {

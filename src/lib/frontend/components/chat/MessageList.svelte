@@ -24,7 +24,6 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { discoveryState, getSessionDriver } from "../../stores/discovery.svelte.js";
-	import { sessionGoals } from "../../stores/goal.svelte.js";
 	import { splitAtForkPoint } from "../../utils/fork-split.js";
 	import { turnTasks } from "../../utils/turn-tasks.js";
 	import ForkContextBlock from "./ForkContextBlock.svelte";
@@ -492,7 +491,7 @@
 		return dividers;
 	});
 	const goal = $derived(
-		!primary || discoveryState.currentTraits?.supportsGoalState ? sessionGoals.get(viewedSessionId ?? "")?.goal : null,
+		!primary || discoveryState.currentTraits?.supportsGoalState ? activeSession?.goalState?.goal : null,
 	);
 	const goalNoticeTurnId = $derived.by(() => {
 		if (!goal) return null;

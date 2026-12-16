@@ -23,7 +23,7 @@
 	import { currentChat, isProcessing } from "../../stores/chat.svelte.js";
 	import { whyBusy } from "../../../session/why-busy.js";
 	import { discoveryState } from "../../stores/discovery.svelte.js";
-	import { dismissGoalMet, GOAL_LIMITED, goalDetails, goalView, isGoalMetDismissed, sessionGoals, type GoalComposerAction } from "../../stores/goal.svelte.js";
+	import { dismissGoalMet, GOAL_LIMITED, goalDetails, goalView, isGoalMetDismissed, type GoalComposerAction } from "../../stores/goal.svelte.js";
 	import { getDescendantSessionIds } from "../../stores/permissions.svelte.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import {
@@ -91,7 +91,7 @@
 	const title = $derived(session?.title || "New Session");
 	const parent = $derived(getParentSessionContext());
 	const isSideThread = $derived(session?.sideThread === true && parent.id !== null);
-	const goalFacts = $derived(discoveryState.currentTraits?.supportsGoalState ? sessionGoals.get(sessionState.currentId ?? "") : undefined);
+	const goalFacts = $derived(discoveryState.currentTraits?.supportsGoalState ? session?.goalState : undefined);
 	const goal = $derived(goalView(goalFacts, isProcessing()));
 	const detailsGoal = $derived(goalFacts?.goal ?? goalFacts?.endedGoal);
 	let goalSubtitleEl: HTMLButtonElement | HTMLAnchorElement | undefined = $state();
