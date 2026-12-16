@@ -39,9 +39,8 @@ import {
 	OrchestrationEngineTag,
 } from "../domain/project-services/Services/services.js";
 import {
-	selectSessionContextWindow,
 	selectSessionModel,
-	selectSessionVariant,
+	selectSessionSetting,
 } from "../domain/project-services/Services/session-model-settings.js";
 import {
 	getDefaultModel,
@@ -49,6 +48,7 @@ import {
 	getPermissionMode,
 	type ModelOverride,
 	OverridesStateTag,
+	sessionModel,
 } from "../domain/project-services/Services/session-overrides-state.js";
 import { storedSessionPick } from "../domain/project-services/Services/session-pick.js";
 
@@ -723,9 +723,15 @@ export const switchModelForSession = (input: SwitchModelInput) =>
 			: "";
 		yield* selectSessionModel(sessionId, model);
 		if (contextWindow !== currentContext) {
-			yield* selectSessionContextWindow(sessionId, contextWindow);
+			yield* selectSessionSetting("session.context_window_changed", {
+				sessionId,
+				contextWindow,
+			});
 		}
-		yield* selectSessionVariant(sessionId, validVariant);
+		yield* selectSessionSetting("session.variant_changed", {
+			sessionId,
+			variant: validVariant,
+		});
 		const engine = yield* OrchestrationEngineTag;
 		if (PROVIDER_DRIVERS[account.driver].usesLocalSessions) {
 			engine.bindSession(sessionId, account.id);
@@ -927,10 +933,7 @@ export const switchVariantForSession = (
 		const { variant } = input;
 		const sessionId = input.sessionId;
 		const row = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
-		const activeModel =
-			row?.model_id && row.model_provider
-				? { modelID: row.model_id, providerID: row.model_provider }
-				: undefined;
+		const activeModel = sessionModel(row);
 		const harness = harnessForModelProvider(activeModel?.providerID ?? "");
 		const catalog =
 			catalogSource ??
@@ -948,7 +951,10 @@ export const switchVariantForSession = (
 			catalog,
 		);
 		if (Result.isFailure(resolved)) return yield* resolved.failure;
-		yield* selectSessionVariant(sessionId, resolved.success.effort);
+		yield* selectSessionSetting("session.variant_changed", {
+			sessionId,
+			variant: resolved.success.effort,
+		});
 		yield* applyLiveSessionSettings(sessionId);
 
 		// Persist variant preference

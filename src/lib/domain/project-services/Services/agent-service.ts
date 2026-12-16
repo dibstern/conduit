@@ -1,4 +1,6 @@
 import { type Cause, Context, Effect, Layer, Option } from "effect";
+import type { SqlClient } from "effect/sql";
+import type { SqlError } from "effect/sql/SqlError";
 import type { Account, AccountRef } from "../../../contracts/account.js";
 import type { AccountUnroutable } from "../../../contracts/limit-recovery.js";
 import {
@@ -6,17 +8,23 @@ import {
 	PROVIDER_DRIVERS,
 } from "../../../contracts/provider-instance.js";
 import type { Agent } from "../../../instance/sdk-types.js";
+import type { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import type { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
+import {
+	type ReadQueryEffectError,
+	ReadQueryEffectTag,
+} from "../../../persistence/effect/read-query-effect.js";
 import { harnessForModelProvider } from "../../../provider/turn-settings.js";
 import type { ProviderAgentInfo } from "../../../provider/types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
 import { ConfigTag, LoggerTag, OrchestrationEngineTag } from "./services.js";
+import type { SessionManagerError } from "./session-manager-error.js";
+import { selectSessionSetting } from "./session-model-settings.js";
 import {
-	clearAgent,
-	getAgent,
 	getDefaultModel,
-	OverridesStateTag,
-	setAgent,
+	type OverridesStateTag,
+	sessionAgent,
 } from "./session-overrides-state.js";
 import { SessionWorkspaceTag } from "./session-workspace.js";
 
@@ -101,10 +109,29 @@ export interface AgentService {
 	listAgents(
 		activeSessionId: string | undefined,
 		accountRef?: AccountRef,
-	): Effect.Effect<AgentList, Cause.UnknownError | AccountUnroutable>;
-	getActiveAgent(sessionId: string): Effect.Effect<string | undefined>;
-	switchAgent(input: SwitchAgentInput): Effect.Effect<void>;
+	): Effect.Effect<
+		AgentList,
+		| Cause.UnknownError
+		| AccountUnroutable
+		| ReadQueryEffectError
+		| SqlError
+		| SessionManagerError
+	>;
+	getActiveAgent(
+		sessionId: string,
+	): Effect.Effect<string | undefined, ReadQueryEffectError | SqlError>;
+	switchAgent(
+		input: SwitchAgentInput,
+	): Effect.Effect<void, SessionManagerError>;
 }
+
+/** The session row and the global defaults the agent service reads and commits to. */
+type SessionAgentState =
+	| OverridesStateTag
+	| ReadQueryEffectTag
+	| EventStoreEffectTag
+	| ProjectionRunnerEffectTag
+	| SqlClient.SqlClient;
 
 export class AgentServiceTag extends Context.Service<
 	AgentServiceTag,
@@ -131,13 +158,18 @@ const withActiveAgent = (
 ) =>
 	Effect.gen(function* () {
 		if (!sessionId) return { agents };
-		const activeAgentId = yield* getAgent(sessionId);
+		const row = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
+		const activeAgentId = yield* sessionAgent(row);
 		if (!activeAgentId) return { agents };
 		if (agents.some((agent) => agent.id === activeAgentId)) {
 			return { agents, activeAgentId };
 		}
-		if (clearMissing) {
-			yield* clearAgent(sessionId);
+		// Only the session's own pick is cleared; the default agent is a global setting.
+		if (clearMissing && row?.agent) {
+			yield* selectSessionSetting("session.agent_changed", {
+				sessionId,
+				agent: "",
+			});
 		}
 		return { agents };
 	});
@@ -161,23 +193,23 @@ export const AgentServiceLive: Layer.Layer<
 	| ConfigTag
 	| OpenCodeInstancesTag
 	| LoggerTag
-	| OverridesStateTag
 	| OrchestrationEngineTag
 	| AccountDirectory
 	| SessionWorkspaceTag
+	| SessionAgentState
 > = Layer.effect(
 	AgentServiceTag,
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
 		const instances = yield* OpenCodeInstancesTag;
 		const log = yield* LoggerTag;
-		const overridesRef = yield* OverridesStateTag;
 		const engine = yield* OrchestrationEngineTag;
 		const directory = yield* AccountDirectory;
 		const workspace = yield* SessionWorkspaceTag;
-		const provideOverrides = <A, E>(
-			effect: Effect.Effect<A, E, OverridesStateTag>,
-		) => Effect.provideService(effect, OverridesStateTag, overridesRef);
+		const sessionState = yield* Effect.context<SessionAgentState>();
+		const provideSessionState = <A, E>(
+			effect: Effect.Effect<A, E, SessionAgentState>,
+		) => Effect.provide(effect, sessionState);
 
 		return {
 			listAgents: (activeSessionId, accountRef) =>
@@ -188,7 +220,7 @@ export const AgentServiceLive: Layer.Layer<
 							: undefined;
 					const defaultModel =
 						accountRef === undefined && boundId === undefined
-							? yield* provideOverrides(getDefaultModel())
+							? yield* provideSessionState(getDefaultModel())
 							: undefined;
 					const account = yield* directory.resolve(
 						accountRef ??
@@ -220,7 +252,7 @@ export const AgentServiceLive: Layer.Layer<
 								log.warn(
 									`Failed to discover Claude agents: ${describeError(result.failure)}`,
 								);
-							return yield* provideOverrides(
+							return yield* provideSessionState(
 								scopedAgentList(
 									CLAUDE_PROVIDER_SCOPE,
 									result._tag === "Success"
@@ -246,7 +278,7 @@ export const AgentServiceLive: Layer.Layer<
 					);
 					if (Option.isNone(running)) {
 						// A stopped instance has no catalog to validate the saved selection against.
-						return yield* provideOverrides(
+						return yield* provideSessionState(
 							scopedAgentList(
 								OPENCODE_PROVIDER_SCOPE,
 								[],
@@ -260,7 +292,7 @@ export const AgentServiceLive: Layer.Layer<
 						Effect.tryPromise(() => running.value.app.agents()),
 					);
 					if (result._tag === "Success")
-						return yield* provideOverrides(
+						return yield* provideSessionState(
 							scopedAgentList(
 								OPENCODE_PROVIDER_SCOPE,
 								filterAgents(result.success),
@@ -273,7 +305,7 @@ export const AgentServiceLive: Layer.Layer<
 						`Failed to discover OpenCode agents: ${describeError(result.failure)}`,
 					);
 					if (accountRef !== undefined)
-						return yield* provideOverrides(
+						return yield* provideSessionState(
 							scopedAgentList(
 								OPENCODE_PROVIDER_SCOPE,
 								[],
@@ -295,12 +327,25 @@ export const AgentServiceLive: Layer.Layer<
 					}
 					return yield* Effect.fail(result.failure);
 				}).pipe(Effect.scoped),
-			getActiveAgent: (sessionId) => provideOverrides(getAgent(sessionId)),
+			getActiveAgent: (sessionId) =>
+				provideSessionState(
+					Effect.flatMap(
+						Effect.flatMap(ReadQueryEffectTag, (read) =>
+							read.getSession(sessionId),
+						),
+						sessionAgent,
+					),
+				),
 			switchAgent: ({ clientId, sessionId, agentId }) =>
 				Effect.gen(function* () {
 					if (!agentId) return;
 					if (sessionId) {
-						yield* provideOverrides(setAgent(sessionId, agentId));
+						yield* provideSessionState(
+							selectSessionSetting("session.agent_changed", {
+								sessionId,
+								agent: agentId,
+							}),
+						);
 					} else {
 						log.warn(
 							`client=${clientId} agent switch with no session - ignoring`,

@@ -1,6 +1,7 @@
 import { Effect, Result } from "effect";
 import { LoggerTag } from "../domain/project-services/Services/services.js";
-import { selectSessionContextWindow } from "../domain/project-services/Services/session-model-settings.js";
+import { selectSessionSetting } from "../domain/project-services/Services/session-model-settings.js";
+import { sessionModel } from "../domain/project-services/Services/session-overrides-state.js";
 import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
 import {
 	findCatalogModel,
@@ -24,10 +25,7 @@ export const switchContextWindowForSession = (
 
 		const sessionId = input.sessionId;
 		const row = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
-		const activeModel =
-			row?.model_id && row.model_provider
-				? { modelID: row.model_id, providerID: row.model_provider }
-				: undefined;
+		const activeModel = sessionModel(row);
 		const harness = harnessForModelProvider(activeModel?.providerID ?? "");
 		const catalog = yield* loadModelCatalog(harness, row?.provider ?? harness);
 		const resolved = resolveTurnSettings(
@@ -46,7 +44,10 @@ export const switchContextWindowForSession = (
 		const model = findCatalogModel(harness, resolved.success.model, catalog);
 		const options = model ? [...offeredOptions(model).contextWindows] : [];
 		const contextWindow = resolved.success.contextWindow;
-		yield* selectSessionContextWindow(sessionId, contextWindow);
+		yield* selectSessionSetting("session.context_window_changed", {
+			sessionId,
+			contextWindow,
+		});
 		yield* applyLiveSessionSettings(sessionId);
 
 		log.info(

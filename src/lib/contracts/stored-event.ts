@@ -1189,6 +1189,13 @@ export const CanonicalEvents = {
 			contextWindow: Schema.String,
 		}),
 	),
+	/** The session's agent; "" means the session follows the default agent. */
+	"session.agent_changed": live(
+		Schema.Struct({
+			sessionId: Schema.String.pipe(SessionRef(false)),
+			agent: Schema.String,
+		}),
+	),
 	"session.goal_changed": live(
 		Schema.Struct({
 			sessionId: Schema.String.pipe(SessionRef(false)),

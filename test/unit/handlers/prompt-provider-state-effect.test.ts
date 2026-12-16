@@ -19,10 +19,7 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	makeOverridesStateLive,
-	setModel,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { SessionTitleServiceTag } from "../../../src/lib/domain/project-services/Services/session-title-service.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import { handleMessage } from "../../../src/lib/handlers/prompt.js";
@@ -56,12 +53,6 @@ import {
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
 import { providerRuntimeEvent } from "../../helpers/provider-runtime-event.js";
 import { ProviderTurnServiceLive } from "../../helpers/provider-turns.js";
-
-const setClaudeModel = (sessionId: string) =>
-	setModel(sessionId, {
-		providerID: "claude",
-		modelID: "claude-sonnet-4-5",
-	});
 
 const establishClaudeSession = (sessionId: string) =>
 	Effect.gen(function* () {
@@ -199,7 +190,6 @@ describe("handleMessage with Effect provider state persistence", () => {
 
 			return Effect.gen(function* () {
 				yield* establishClaudeSession("session-provider-state");
-				yield* setClaudeModel("session-provider-state");
 				yield* (yield* ClaudeEventPersistEffectTag).persistEvents([
 					canonicalEvent("run.requested", "session-provider-state", {
 						runId: "provider-state-run",
@@ -331,7 +321,6 @@ describe("handleMessage with Effect provider state persistence", () => {
 
 		return Effect.gen(function* () {
 			yield* establishClaudeSession("session-history-effect");
-			yield* setClaudeModel("session-history-effect");
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`
 				INSERT INTO messages (
@@ -464,7 +453,6 @@ describe("handleMessage with Effect provider state persistence", () => {
 
 			return Effect.gen(function* () {
 				yield* establishClaudeSession("session-claude-user-effect");
-				yield* setClaudeModel("session-claude-user-effect");
 				const persist = yield* ClaudeEventPersistEffectTag;
 				yield* persist.persistEvents([
 					canonicalEvent("run.requested", "session-claude-user-effect", {
@@ -623,7 +611,6 @@ describe("handleMessage with Effect provider state persistence", () => {
 
 			return Effect.gen(function* () {
 				yield* establishClaudeSession("session-claude-sink-effect");
-				yield* setClaudeModel("session-claude-sink-effect");
 				yield* handleMessage("client-1", {
 					text: "trigger assistant",
 					commandId: "cmd-provider-state-trigger-assistant",

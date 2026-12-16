@@ -351,7 +351,7 @@
 			"lib.domain.project-services.Services.continuation.continuationPlanner": 6,
 			"lib.domain.project-services.Services.continuation.intakeLimit": 12,
 			"lib.domain.project-services.Services.continuation.previewContinuation": 6,
-			"lib.domain.project-services.Services.continuation.requestContinuation": 146,
+			"lib.domain.project-services.Services.continuation.requestContinuation": 143,
 			"lib.domain.project-services.Services.continuation.tryAutoResume": 15,
 			"lib.domain.project-services.Services.continuation.tryAutoSwitch": 13
 		},
@@ -458,9 +458,6 @@
 			"lib.domain.project-services.Services.session-manager-triage.setSessionDiffBase": 4,
 			"lib.domain.project-services.Services.session-manager-triage.setSessionJev": 4,
 			"lib.domain.project-services.Services.session-manager-triage.snoozeSession": 11
-		},
-		"src/lib/domain/project-services/Services/session-model-settings.ts": {
-			"lib.domain.project-services.Services.session-model-settings.restoreSessionSettings": 17
 		},
 		"src/lib/domain/project-services/Services/session-overrides-state.ts": {
 			"lib.domain.project-services.Services.session-overrides-state.clearProject": 3
@@ -996,7 +993,7 @@
 			"lib.handlers.claude-settings.resolveClaudeSettingsForInstance": 13
 		},
 		"src/lib/handlers/context-window.ts": {
-			"lib.handlers.context-window.switchContextWindowForSession": 16
+			"lib.handlers.context-window.switchContextWindowForSession": 13
 		},
 		"src/lib/handlers/files.ts": {
 			"lib.handlers.files.getFileTreeEntries": 17
@@ -1010,7 +1007,7 @@
 			"lib.handlers.model.groupGeoRoutingModels": 16,
 			"lib.handlers.model.setTitleGenerationGlobally": 9,
 			"lib.handlers.model.switchModelForSession": 14,
-			"lib.handlers.model.switchVariantForSession": 19
+			"lib.handlers.model.switchVariantForSession": 16
 		},
 		"src/lib/handlers/permissions.ts": {
 			"lib.handlers.permissions.expirePrompt": 4,
@@ -1024,7 +1021,7 @@
 		},
 		"src/lib/handlers/prompt.ts": {
 			"lib.handlers.prompt.handleMessage": 6,
-			"lib.handlers.prompt.sendMessageToSession": 24
+			"lib.handlers.prompt.sendMessageToSession": 21
 		},
 		"src/lib/handlers/reload.ts": {
 			"lib.handlers.reload.reloadProviderSessionForClient": 10
@@ -2006,7 +2003,7 @@
 		"src/lib/domain/project-services/Services/session-command.ts <-> src/lib/persistence/inbox-run-status-query.ts": 1,
 		"src/lib/domain/project-services/Services/session-command.ts <-> src/lib/provider/codex/codex-native-history.ts": 1,
 		"src/lib/domain/project-services/Services/session-manager-triage.ts <-> src/lib/domain/project-services/Services/session-manager-triage.ts": 1,
-		"src/lib/domain/project-services/Services/session-overrides-state.ts <-> src/lib/domain/project-services/Services/session-overrides-state.ts": 11,
+		"src/lib/domain/project-services/Services/session-overrides-state.ts <-> src/lib/domain/project-services/Services/session-overrides-state.ts": 10,
 		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/persistence/effect/history-graph.ts": 1,
 		"src/lib/domain/project-services/Services/surfacing-feedback.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,
 		"src/lib/effect/failure-classification.ts <-> src/lib/effect/failure-classification.ts": 1,

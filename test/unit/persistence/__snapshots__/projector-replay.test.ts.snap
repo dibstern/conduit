@@ -257,6 +257,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
   ],
   "sessions": [
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -425,6 +426,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
   ],
   "sessions": [
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -478,6 +480,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -531,6 +534,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -584,6 +588,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -637,6 +642,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -690,6 +696,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,
@@ -743,6 +750,7 @@ exports[`preserves session rows and Limit Recovery from resume-legacy-tags 1`] =
       "workspace_hint_sequence": null,
     },
     {
+      "agent": null,
       "archived_at": null,
       "archived_automatically": 0,
       "auto_settle_disabled_at": null,

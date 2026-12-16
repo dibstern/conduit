@@ -73,22 +73,14 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
-	selectSessionContextWindow,
 	selectSessionModel,
+	selectSessionSetting,
 } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
-	getAgent,
-	getContextWindow,
 	getDefaultPermissionMode,
-	getModel,
 	getPermissionMode,
-	getVariant,
 	makeOverridesStateLive,
-	setAgent,
-	setContextWindow,
-	setModel,
 	setPermissionMode,
-	setVariant,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { switchContextWindowForSession } from "../../../src/lib/handlers/context-window.js";
 import {
@@ -178,6 +170,19 @@ const seedSessionPick = (
 			VALUES (${sessionId}, 'test-project', ${provider}, 'Session', 'idle', 0, 0, ${modelId}, ${modelProvider}, '', ${contextWindow})
 			ON CONFLICT(id) DO UPDATE SET provider = ${provider}, model_id = ${modelId},
 			model_provider = ${modelProvider}, variant = '', context_window = ${contextWindow}`;
+	});
+
+/** The model settings stored on the session's row. */
+const readSessionPick = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [row] = yield* sql<{
+			model_id: string | null;
+			model_provider: string | null;
+			variant: string | null;
+			context_window: string | null;
+		}>`SELECT model_id, model_provider, variant, context_window FROM sessions WHERE id = ${sessionId}`;
+		return row;
 	});
 
 const flushDispatchContinuation = () =>
@@ -751,10 +756,6 @@ describe("sendModelsStateToClient", () => {
 
 			return Effect.gen(function* () {
 				yield* seedSessionPick("session-1", "claude-opus-4-7");
-				yield* setModel("session-1", {
-					providerID: "claude",
-					modelID: "claude-opus-4-7",
-				});
 				const response = yield* getModelsResponse({
 					clientId: "client-1",
 					sessionId: "session-1",
@@ -826,15 +827,16 @@ describe("switchModelForSession", () => {
 		);
 
 		return Effect.gen(function* () {
+			yield* seedSessionPick("session-42", "gpt-3.5", "", "openai");
 			yield* switchModelForSession({
 				clientId: "client-1",
 				sessionId: "session-42",
 				modelId: "gpt-4",
 				providerId: "openai",
 			});
-			expect(yield* getModel("session-42")).toEqual({
-				providerID: "openai",
-				modelID: "gpt-4",
+			expect(yield* readSessionPick("session-42")).toMatchObject({
+				model_provider: "openai",
+				model_id: "gpt-4",
 			});
 			expect(log.info).toHaveBeenCalled();
 		}).pipe(Effect.provide(layer, { local: true }));
@@ -947,6 +949,7 @@ describe("switchModelForSession", () => {
 			);
 
 			return Effect.gen(function* () {
+				yield* seedSessionPick("ses-local-placeholder", "claude-opus-4-7");
 				const result = yield* switchModelForSession({
 					clientId: "client-1",
 					sessionId: "ses-local-placeholder",
@@ -963,9 +966,9 @@ describe("switchModelForSession", () => {
 				expect(engine.unbindSession).toHaveBeenCalledWith(
 					"ses-local-placeholder",
 				);
-				expect(yield* getModel("ses-local-placeholder")).toEqual({
-					providerID: "opencode",
-					modelID: "big-pickle",
+				expect(yield* readSessionPick("ses-local-placeholder")).toMatchObject({
+					model_provider: "opencode",
+					model_id: "big-pickle",
 				});
 				expect(result).toMatchObject({
 					variant: "",
@@ -1013,15 +1016,16 @@ describe("switchModelForSession", () => {
 		);
 
 		return Effect.gen(function* () {
+			yield* seedSessionPick("session-42", "gpt-4", "", "openai");
 			const result = yield* switchModelForSession({
 				clientId: "client-1",
 				sessionId: "session-42",
 				modelId: "opus",
 				providerId: "claude",
 			});
-			expect(yield* getModel("session-42")).toEqual({
-				providerID: "claude",
-				modelID: "opus",
+			expect(yield* readSessionPick("session-42")).toMatchObject({
+				model_provider: "claude",
+				model_id: "opus",
 			});
 			expect(client.provider.list).not.toHaveBeenCalled();
 			expect(result).toMatchObject({
@@ -1072,16 +1076,12 @@ describe("switchVariantForSession", () => {
 
 		return Effect.gen(function* () {
 			yield* seedSessionPick("session-42", "claude-opus-4-7");
-			yield* setModel("session-42", {
-				providerID: "claude",
-				modelID: "claude-opus-4-7",
-			});
 			const result = yield* switchVariantForSession({
 				clientId: "client-1",
 				sessionId: "session-42",
 				variant: "high",
 			});
-			expect(yield* getVariant("session-42")).toBe("high");
+			expect((yield* readSessionPick("session-42"))?.variant).toBe("high");
 			expect(client.provider.list).not.toHaveBeenCalled();
 			expect(result).toMatchObject({
 				variant: "high",
@@ -1126,16 +1126,12 @@ describe("switchVariantForSession", () => {
 
 			return Effect.gen(function* () {
 				yield* seedSessionPick("session-42", "gpt-4", "", "openai");
-				yield* setModel("session-42", {
-					providerID: "openai",
-					modelID: "gpt-4",
-				});
 				const result = yield* switchVariantForSession({
 					clientId: "client-1",
 					sessionId: "session-42",
 					variant: "v2",
 				});
-				expect(yield* getVariant("session-42")).toBe("v2");
+				expect((yield* readSessionPick("session-42"))?.variant).toBe("v2");
 				expect(result).toMatchObject({
 					variant: "v2",
 					variants: ["v2", "v3"],
@@ -1177,16 +1173,12 @@ describe("switchContextWindowForSession", () => {
 
 			return Effect.gen(function* () {
 				yield* seedSessionPick("session-42", "claude-sonnet-4-7");
-				yield* setModel("session-42", {
-					providerID: "claude",
-					modelID: "claude-sonnet-4-7",
-				});
 				const result = yield* switchContextWindowForSession({
 					clientId: "client-1",
 					sessionId: "session-42",
 					contextWindow: "1m",
 				});
-				expect(yield* getContextWindow("session-42")).toBe("1m");
+				expect((yield* readSessionPick("session-42"))?.context_window).toBe("1m");
 				expect(result).toMatchObject({
 					contextWindow: "1m",
 					options: contextWindowOptions,
@@ -1221,17 +1213,12 @@ describe("switchContextWindowForSession", () => {
 
 			return Effect.gen(function* () {
 				yield* seedSessionPick("session-42", "claude-haiku-4-7", "200k");
-				yield* setModel("session-42", {
-					providerID: "claude",
-					modelID: "claude-haiku-4-7",
-				});
-				yield* setContextWindow("session-42", "200k");
 				const result = yield* Effect.result(switchContextWindowForSession({
 					clientId: "client-1",
 					sessionId: "session-42",
 					contextWindow: "1m",
 				}));
-				expect(yield* getContextWindow("session-42")).toBe("200k");
+				expect((yield* readSessionPick("session-42"))?.context_window).toBe("200k");
 				expect(result).toMatchObject({
 					_tag: "Failure",
 					failure: {
@@ -1459,23 +1446,16 @@ describe("handleForkSession", () => {
 			const layer = makeForkSessionLayer();
 
 			return Effect.gen(function* () {
-				yield* setModel("ses-parent", {
-					providerID: "openai",
-					modelID: "gpt-4",
-				});
-				yield* setAgent("ses-parent", "plan");
-				yield* setVariant("ses-parent", "fast");
-				yield* setContextWindow("ses-parent", "1m");
+				yield* setPermissionMode("ses-parent", "full");
 
 				yield* handleForkSession("client-1", {
 					sessionId: "ses-parent",
 					messageId: "msg-1",
 				});
 
-				expect(yield* getModel("ses-parent")).toBeUndefined();
-				expect(yield* getAgent("ses-parent")).toBeUndefined();
-				expect(yield* getVariant("ses-parent")).toBe("");
-				expect(yield* getContextWindow("ses-parent")).toBe("");
+				expect(yield* getPermissionMode("ses-parent")).toBe(
+					yield* getDefaultPermissionMode(),
+				);
 			}).pipe(Effect.provide(layer, { local: true }));
 		},
 	);
@@ -3053,7 +3033,10 @@ describe("handleMessage", () => {
 				providerID: "claude",
 				modelID: "sonnet",
 			});
-			yield* selectSessionContextWindow("session-1", "1m");
+			yield* selectSessionSetting("session.context_window_changed", {
+				sessionId: "session-1",
+				contextWindow: "1m",
+			});
 			yield* handleMessage("client-1", {
 				text: "hello world",
 				commandId: "cmd-context-window",
@@ -3420,7 +3403,7 @@ describe("handleMessage", () => {
 	});
 
 	it.effect(
-		"rejects a missing stored pick rather than materializing OpenCode from a runtime override",
+		"rejects a session with no stored pick rather than materializing OpenCode",
 		() => {
 			const log = mockLogger();
 			const serviceCreateSession = vi.fn(() =>
@@ -3534,10 +3517,6 @@ describe("handleMessage", () => {
 					"session.created", "ses-local-placeholder",
 					{ sessionId: "ses-local-placeholder", title: "Untitled", provider: "claude" },
 				)));
-				yield* setModel("ses-local-placeholder", {
-					providerID: "opencode",
-					modelID: "big-pickle",
-				});
 
 				const { sessionId: dispatchedSessionId } = yield* sendMessageToSession({
 					clientId: "client-1",

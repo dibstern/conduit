@@ -11,7 +11,6 @@ import { RateLimiterLive } from "../../../src/lib/domain/project-services/Layers
 import { InputDraftsTag } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
 import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { ProviderTurnServiceTag } from "../../../src/lib/domain/project-services/Services/provider-turn-service.js";
-import { setModel } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import { sendMessageToSession } from "../../../src/lib/handlers/prompt.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
@@ -237,10 +236,6 @@ describe("WsRpcServerLayer input.submit", () => {
 
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
-			yield* setModel("session-1", {
-				providerID: "claude",
-				modelID: "sonnet",
-			});
 
 			yield* client["input.submit"]({
 				sessionId: "session-1",

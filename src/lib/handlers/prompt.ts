@@ -20,6 +20,7 @@ import {
 } from "../domain/project-services/Services/services.js";
 import { SessionInboxTag } from "../domain/project-services/Services/session-inbox.js";
 import { projectSessionManager } from "../domain/project-services/Services/session-manager-service.js";
+import { sessionModel } from "../domain/project-services/Services/session-overrides-state.js";
 import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import { assertSessionRunnerAvailable } from "../provider/runner/runner-provider-instance.js";
@@ -128,19 +129,13 @@ export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 		const originalActiveId = activeId;
 		const read = yield* ReadQueryEffectTag;
 		const originalSession = yield* read.getSession(activeId);
-		const sessionModel =
-			originalSession?.model_id && originalSession.model_provider
-				? {
-						modelID: originalSession.model_id,
-						providerID: originalSession.model_provider,
-					}
-				: undefined;
+		const model = sessionModel(originalSession);
 		const providerTurnService = yield* ProviderTurnServiceTag;
 		activeId = yield* providerTurnService.prepareTurnSession({
 			clientId,
 			commandId: input.commandId,
 			sessionId: activeId,
-			...(sessionModel ? { model: sessionModel } : {}),
+			...(model ? { model } : {}),
 			...(input.delivery === "steer" ? { delivery: input.delivery } : {}),
 		});
 		// Restore all triage state under one lock. Bookkeeping failures are logged

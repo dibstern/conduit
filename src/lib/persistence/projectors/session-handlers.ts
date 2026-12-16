@@ -577,6 +577,13 @@ export const sessionHandlers = {
 		},
 	],
 
+	"session.agent_changed": (event) => [
+		{
+			sql: "UPDATE sessions SET agent = ? WHERE id = ?",
+			params: [event.data.agent, event.data.sessionId],
+		},
+	],
+
 	"session.goal_changed": (event) => [
 		{
 			sql: "UPDATE sessions SET goal_state = ?, updated_at = ? WHERE id = ?",

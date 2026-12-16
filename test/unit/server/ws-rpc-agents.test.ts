@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { saveDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
-import { setAgent } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
+import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import {
@@ -20,49 +23,66 @@ import {
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
 
 describe("WsRpcServerLayer GetAgents", () => {
-	it.effect("returns filtered agents and the active session override", () => {
-		const configDir = mkdtempSync(join(tmpdir(), "conduit-rpc-agents-"));
-		const api = makeMockOpenCodeAPI();
-		api.app.agents = vi.fn(async () => [
-			{ id: "build", name: "build", description: "Build things" },
-			{ id: "plan", name: "plan" },
-			{ id: "hidden", name: "hidden", hidden: true },
-			{ id: "summarize", name: "summarize" },
-		]) as typeof api.app.agents;
+	it.effect(
+		"stores a switched agent on the session row and lists it as active",
+		() => {
+			const configDir = mkdtempSync(join(tmpdir(), "conduit-rpc-agents-"));
+			const api = makeMockOpenCodeAPI();
+			api.app.agents = vi.fn(async () => [
+				{ id: "build", name: "build", description: "Build things" },
+				{ id: "plan", name: "plan" },
+				{ id: "hidden", name: "hidden", hidden: true },
+				{ id: "summarize", name: "summarize" },
+			]) as typeof api.app.agents;
 
-		return Effect.gen(function* () {
-			yield* setAgent("session-1", "plan");
-			const client = yield* RpcTest.makeClient(WsRpcGroup);
+			return Effect.gen(function* () {
+				yield* (yield* ProjectionRunnerEffectTag).recover();
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('session-1', 'opencode', 'Stored session', 1, 1)`;
+				const client = yield* RpcTest.makeClient(WsRpcGroup);
 
-			const result = yield* client.GetAgents({
-				sessionId: "session-1",
-			});
+				yield* client.SwitchAgent({ sessionId: "session-1", agentId: "plan" });
+				expect(
+					yield* (yield* ReadQueryEffectTag).getSession("session-1"),
+				).toMatchObject({ agent: "plan" });
+				const committed = yield* (yield* EventStoreEffectTag).readAllBySession(
+					"session-1",
+				);
+				expect(committed.map((event) => event.type)).toEqual([
+					"session.agent_changed",
+				]);
 
-			expect(result).toEqual({
-				projectSlug: "test-project",
-				providerScope: { id: "opencode", name: "OpenCode" },
-				agents: [
-					{ id: "build", name: "build", description: "Build things" },
-					{ id: "plan", name: "plan" },
-				],
-				activeAgentId: "plan",
-				hiddenAgents: [],
-			});
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(
-				WsRpcServerLayer.pipe(
-					Layer.provideMerge(
-						makeTestHandlerLayer({
-							api,
-							config: makeMockConfig({ configDir }),
-						}),
+				const result = yield* client.GetAgents({
+					sessionId: "session-1",
+				});
+
+				expect(result).toEqual({
+					projectSlug: "test-project",
+					providerScope: { id: "opencode", name: "OpenCode" },
+					agents: [
+						{ id: "build", name: "build", description: "Build things" },
+						{ id: "plan", name: "plan" },
+					],
+					activeAgentId: "plan",
+					hiddenAgents: [],
+				});
+			}).pipe(
+				Effect.scoped,
+				Effect.provide(
+					WsRpcServerLayer.pipe(
+						Layer.provideMerge(
+							makeTestHandlerLayer({
+								api,
+								config: makeMockConfig({ configDir }),
+							}),
+						),
 					),
+					{ local: true },
 				),
-				{ local: true },
-			),
-		);
-	});
+			);
+		},
+	);
 
 	it.effect(
 		"scopes a configured instance request to its resolved driver",

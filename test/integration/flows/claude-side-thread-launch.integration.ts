@@ -11,10 +11,10 @@ import {
 } from "../../../src/lib/daemon/config-persistence.js";
 import { OrchestrationEngineTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../src/lib/domain/project-services/Services/session-command.js";
+import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
 	getPermissionMode,
 	setDefaultPermissionMode,
-	setModel,
 	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
@@ -169,7 +169,12 @@ describe("Integration: Claude Side Thread launch fence", () => {
 				side.id,
 				"claude",
 			);
-			await run(setModel(side.id, { providerID: "claude", modelID: "sonnet" }));
+			await run(
+				selectSessionModel(side.id, {
+					providerID: "claude",
+					modelID: "sonnet",
+				}),
+			);
 			if (launch === "unfenced pre-warm") {
 				const instance = (await harness.run(ProviderRegistryTag)).getInstance(
 					"claude",

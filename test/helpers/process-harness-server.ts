@@ -565,6 +565,15 @@ async function main(): Promise<void> {
 				),
 			).href
 		)) as typeof import("../../src/lib/domain/project-services/Services/session-overrides-state.js");
+		const { persistSessionPermissionMode } = (await import(
+			pathToFileURL(
+				join(
+					codeRoot,
+					"lib/domain/project-services/Services",
+					`session-manager-permission-mode.${extension}`,
+				),
+			).href
+		)) as typeof import("../../src/lib/domain/project-services/Services/session-manager-permission-mode.js");
 		const record = (entry: Record<string, unknown>) =>
 			appendFileSync(
 				join(root, "daemon-overrides.ndjson"),
@@ -587,11 +596,13 @@ async function main(): Promise<void> {
 							seedSession?: string;
 							inspectSessions?: string[];
 						};
-						// Inject transient state in the real project services. Durable picks
-						// would otherwise hide replacement with startup restoration.
+						// Inject state in the real project services. The row keeps the
+						// mode for startup restoration; the change count lives only in
+						// memory, so a rebuilt OverridesState would lose it.
 						if (fixture.seedSession === sessionId && !seeded.has(sessionId)) {
 							seeded.add(sessionId);
-							yield* overrides.setAgent(sessionId, "session-only-agent");
+							yield* overrides.setPermissionMode(sessionId, "full");
+							yield* persistSessionPermissionMode(sessionId, "full");
 						}
 						record({
 							kind: "state",

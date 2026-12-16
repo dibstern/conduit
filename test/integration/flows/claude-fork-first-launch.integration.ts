@@ -30,7 +30,7 @@ import {
 } from "../../../src/lib/daemon/config-persistence.js";
 import { OrchestrationEngineTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../src/lib/domain/project-services/Services/session-command.js";
-import { setModel } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
 import { readClaudeGoalStatus } from "../../../src/lib/provider/claude/claude-goal-tracker.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
@@ -287,7 +287,10 @@ describe("Integration: Claude forks at first launch", () => {
 			"claude",
 		);
 		await harness.run(
-			setModel(sessionId, { providerID: "claude", modelID: "sonnet" }),
+			selectSessionModel(sessionId, {
+				providerID: "claude",
+				modelID: "sonnet",
+			}),
 		);
 		client.clearReceived();
 		await client.rpcCall((rpc) => rpc.PreWarmSession({ sessionId }));

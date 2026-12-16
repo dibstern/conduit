@@ -159,6 +159,7 @@ describe("Bound project provenance", () => {
 			"0106_fork_copy_tool_end",
 			"0107_tool_row_lost_backfill",
 			"0108_tool_row_last_progress",
+			"0109_sessions_agent",
 		]);
 	});
 

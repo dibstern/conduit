@@ -542,6 +542,7 @@ const appendedSessionColumns = [
 	"goal_stuck",
 	"jev",
 	"diff_base",
+	"agent",
 ] as const;
 
 function sameStrings(
@@ -2300,6 +2301,12 @@ export const effectMigrationEntries = {
 		"message_parts",
 		"last_progress_at",
 		"ALTER TABLE message_parts ADD COLUMN last_progress_at INTEGER",
+	),
+	// 5dwwx.18: the session's agent, projected from session.agent_changed.
+	"0109_sessions_agent": runAddColumnMigrationIfMissing(
+		"sessions",
+		"agent",
+		"ALTER TABLE sessions ADD COLUMN agent TEXT",
 	),
 } satisfies Record<
 	string,

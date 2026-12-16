@@ -47,10 +47,8 @@ import { SessionManagerServiceTag } from "../../../src/lib/domain/project-servic
 import {
 	getDefaultModel,
 	getDefaultVariant,
-	getVariant,
 	makeOverridesStateLive,
 	setDefaultModel,
-	setModel,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import {
@@ -214,10 +212,6 @@ describe("model handlers with Effect-native model service", () => {
 				yield* sql`INSERT INTO sessions
 					(id, provider, title, model_provider, model_id, variant, context_window, created_at, updated_at)
 					VALUES ('session-1', 'opencode', 'Stored session', 'openai', 'gpt-4', '', '', 1, 1)`;
-				yield* setModel("session-1", {
-					providerID: "openai",
-					modelID: "gpt-4",
-				});
 				return yield* getModelsResponse({
 					clientId: "client-1",
 					sessionId: "session-1",
@@ -284,10 +278,6 @@ describe("model handlers with Effect-native model service", () => {
 			);
 
 			return Effect.gen(function* () {
-				yield* setModel("session-1", {
-					providerID: "claude",
-					modelID: "sonnet",
-				});
 				const response = yield* getModelsResponse({
 					clientId: "client-1",
 					sessionId: "session-1",
@@ -564,16 +554,19 @@ describe("model handlers with Effect-native model service", () => {
 			);
 
 			return Effect.gen(function* () {
-				yield* setModel("session-1", {
-					providerID: "openai",
-					modelID: "gpt-4",
-				});
+				yield* (yield* ProjectionRunnerEffectTag).recover();
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions
+					(id, provider, title, model_provider, model_id, variant, created_at, updated_at)
+					VALUES ('session-1', 'opencode', 'Stored session', 'openai', 'gpt-4', '', 1, 1)
+					ON CONFLICT(id) DO UPDATE SET model_provider = 'openai', model_id = 'gpt-4', variant = ''`;
 				const result = yield* switchVariantForSession({
 					clientId: "client-1",
 					sessionId: "session-1",
 					variant: "fast",
 				});
-				expect(yield* getVariant("session-1")).toBe("fast");
+				const [row] = yield* sql<{ variant: string }>`SELECT variant FROM sessions WHERE id = 'session-1'`;
+				expect(row?.variant).toBe("fast");
 				expect(modelService.listProviders).toHaveBeenCalledOnce();
 				expect(result).toEqual({
 					variant: "fast",

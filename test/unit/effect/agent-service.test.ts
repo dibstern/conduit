@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
@@ -12,13 +13,11 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import {
-	getAgent,
-	makeOverridesStateLive,
-	setAgent,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import type { Logger } from "../../../src/lib/logger.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import type { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import {
 	makeMockAccountDirectory,
@@ -81,9 +80,19 @@ function makeLayer({
 		overridesLayer,
 		loggerLayer,
 		engineLayer,
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 	return Layer.provideMerge(AgentServiceLive, deps);
 }
+
+const seedSessions = (...ids: string[]) =>
+	Effect.gen(function* () {
+		yield* (yield* ProjectionRunnerEffectTag).recover();
+		const sql = yield* SqlClient.SqlClient;
+		for (const id of ids)
+			yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES (${id}, 'opencode', 'Stored session', 1, 1)`;
+	});
 
 describe("AgentService", () => {
 	it.effect(
@@ -96,8 +105,13 @@ describe("AgentService", () => {
 			const log = makeMockLogger();
 
 			return Effect.gen(function* () {
-				yield* setAgent("session-1", "Explore");
+				yield* seedSessions("session-1");
 				const service = yield* AgentServiceTag;
+				yield* service.switchAgent({
+					clientId: "client-1",
+					sessionId: "session-1",
+					agentId: "Explore",
+				});
 				const result = yield* service.listAgents("session-1");
 				expect(result).toEqual({
 					instanceId: "claude",
@@ -107,7 +121,7 @@ describe("AgentService", () => {
 				expect(log.warn).toHaveBeenCalledWith(
 					"Failed to discover Claude agents: claude offline",
 				);
-				expect(yield* getAgent("session-1")).toBeUndefined();
+				expect(yield* service.getActiveAgent("session-1")).toBeUndefined();
 			}).pipe(Effect.provide(makeLayer({ log, engine })));
 		},
 	);
@@ -116,6 +130,7 @@ describe("AgentService", () => {
 		const log = makeMockLogger();
 
 		return Effect.gen(function* () {
+			yield* seedSessions("session-1", "session-3");
 			const service = yield* AgentServiceTag;
 			yield* service.switchAgent({
 				clientId: "client-1",
@@ -133,12 +148,17 @@ describe("AgentService", () => {
 				agentId: "",
 			});
 
-			expect(yield* getAgent("session-1")).toBe("plan");
-			expect(yield* getAgent("session-3")).toBeUndefined();
+			expect(yield* service.getActiveAgent("session-1")).toBe("plan");
+			expect(yield* service.getActiveAgent("session-3")).toBeUndefined();
 			expect(log.warn).toHaveBeenCalledWith(
 				"client=client-2 agent switch with no session - ignoring",
 			);
-			expect(log.info).toHaveBeenCalledTimes(2);
+			expect(log.info).toHaveBeenCalledWith(
+				"client=client-1 session=session-1 Switched to: plan",
+			);
+			expect(log.info).toHaveBeenCalledWith(
+				"client=client-2 session=? Switched to: build",
+			);
 		}).pipe(Effect.provide(makeLayer({ log })));
 	});
 });

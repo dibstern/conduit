@@ -6,10 +6,7 @@ import {
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import {
-	getContextWindow,
-	makeOverridesStateLive,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { switchContextWindowForSession } from "../../../src/lib/handlers/context-window.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
@@ -66,7 +63,6 @@ describe("switchContextWindowForSession with Effect override state", () => {
 					contextWindow: "1m",
 				});
 
-				expect(yield* getContextWindow("session-42")).toBe("1m");
 				expect(
 					yield* (yield* ReadQueryEffectTag).getSession("session-42"),
 				).toMatchObject({

@@ -26,6 +26,8 @@ export interface SessionRow {
 	model_provider?: string | null;
 	variant?: string | null;
 	context_window?: string | null;
+	/** The session's agent; "" or NULL follows the default agent. */
+	agent?: string | null;
 	goal_state?: string | null;
 	goal_stuck?: string | null;
 	limit_recovery?: string | null;

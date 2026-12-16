@@ -123,7 +123,7 @@ describe("daemon overrides ownership", () => {
 		const before = observations()
 			.filter(({ sessionId }) => sessionId === sessionA)
 			.at(-1);
-		expect(before?.overrides?.agent).toBe("session-only-agent");
+		expect(before?.overrides?.permissionMode).toBe("full");
 
 		const extra = join(fixture.root, "added-folder");
 		mkdirSync(extra);
@@ -213,8 +213,9 @@ describe("daemon overrides ownership", () => {
 			.toEqual({ sessionId: sessionA });
 		expect
 			.soft(afterRemove?.find(({ sessionId }) => sessionId === sessionB))
-			.toMatchObject({ overrides: { agent: "session-only-agent" } });
-		expect.soft(afterReadd?.overrides?.agent).toBeUndefined();
+			.toMatchObject({ overrides: { permissionMode: "full" } });
+		// The row brings the durable mode back; the in-memory change count does not.
+		expect.soft(afterReadd?.overrides).toEqual({ permissionMode: "full" });
 	}, 60_000);
 
 	it("deleting one session clears its overrides and leaves its sibling intact", async () => {
@@ -247,7 +248,7 @@ describe("daemon overrides ownership", () => {
 			.toEqual({ sessionId: deleted });
 		expect
 			.soft(afterDelete?.find(({ sessionId }) => sessionId === sibling))
-			.toMatchObject({ overrides: { agent: "session-only-agent" } });
+			.toMatchObject({ overrides: { permissionMode: "full" } });
 	}, 60_000);
 
 	it("keeps two projects' native defaults separate, shares the saved conduit default and reloads it on restart", async () => {

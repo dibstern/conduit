@@ -64,7 +64,11 @@ import {
 } from "./services.js";
 import { admitOrRefuse, applySessionCommand } from "./session-command.js";
 import { SessionInboxTag } from "./session-inbox.js";
-import { getAgent, type OverridesStateTag } from "./session-overrides-state.js";
+import {
+	type OverridesStateTag,
+	sessionAgent,
+	sessionModel,
+} from "./session-overrides-state.js";
 import { loadServerSessionPick } from "./session-pick.js";
 
 type UsageLimitedEvent = Extract<
@@ -75,7 +79,7 @@ type UsageLimitedEvent = Extract<
 const previewContinuationForAccount = (
 	session: Pick<
 		SessionRow,
-		"id" | "provider" | "limit_recovery" | "context_window"
+		"id" | "provider" | "limit_recovery" | "context_window" | "agent"
 	>,
 	account: ClaudeAccount,
 ) =>
@@ -91,7 +95,7 @@ const previewContinuationForAccount = (
 		const prepare = yield* makePrepareTurn({
 			configDir: account.folder,
 			folderSource: "account",
-			agent: yield* getAgent(sessionId),
+			agent: yield* sessionAgent(session),
 			modelContextWindow: contextWindow === "1m" ? 1000000 : undefined,
 			continuation:
 				account.id !== session.provider && recovery?.cutOffMessageId
@@ -756,11 +760,8 @@ export const makeContinuation = Effect.gen(function* () {
 							resumed = true;
 							if (!continued.cutOffMessageId) return;
 							const row = yield* read.getSession(sessionId);
-							const model =
-								row?.model_id && row.model_provider
-									? { modelID: row.model_id, providerID: row.model_provider }
-									: undefined;
-							const agent = yield* getAgent(sessionId);
+							const model = sessionModel(row);
+							const agent = yield* sessionAgent(row);
 							const variant = row?.variant ?? "";
 							const contextWindow = row?.context_window ?? "";
 							if (inbox._tag === "None")

@@ -5,7 +5,10 @@
 // Pattern (mirrors SessionManagerState):
 //   OverridesStateTag → Ref.Ref<OverridesState>
 //   makeOverridesStateLive() → Layer providing the Tag
-//   Pure functions: setModel, getModel, setAgent, getAgent, etc.
+//   Pure functions: setDefaultModel, getPermissionMode, etc.
+//
+// A session's model, effort, context window and agent live on the session row
+// (session-model-settings.ts); only their global defaults are kept here.
 //
 // Uses native Map (not HashMap). Documented exception per conventions.
 
@@ -15,6 +18,7 @@ import {
 	parseDefaultModel,
 } from "../../../daemon/global-settings.js";
 import { guardCurrentWrite } from "../../../persistence/effect/commit-and-signal.js";
+import type { SessionRow } from "../../../persistence/read-model-types.js";
 import type { SessionPermissionMode } from "../../../shared-types.js";
 import { ConfigTag } from "./services.js";
 
@@ -24,10 +28,6 @@ export interface ModelOverride {
 }
 
 export interface SessionState {
-	model?: ModelOverride;
-	agent?: string;
-	variant?: string;
-	contextWindow?: string;
 	permissionMode?: SessionPermissionMode;
 	permissionModeChanges?: number;
 }
@@ -128,6 +128,18 @@ export const getDefaultAgent = () =>
 		return state.defaultAgent;
 	});
 
+/** The model a session picked, from its row. */
+export const sessionModel = (
+	row: Pick<SessionRow, "model_id" | "model_provider"> | undefined,
+): ModelOverride | undefined =>
+	row?.model_id && row.model_provider
+		? { modelID: row.model_id, providerID: row.model_provider }
+		: undefined;
+
+/** The agent a session runs: its own pick on the row, else the default agent. */
+export const sessionAgent = (row: Pick<SessionRow, "agent"> | undefined) =>
+	Effect.map(getDefaultAgent(), (defaultAgent) => row?.agent || defaultAgent);
+
 /** Set the global default variant. */
 export const setDefaultVariant = (variant: string) =>
 	Effect.gen(function* () {
@@ -176,56 +188,6 @@ export const getDefaultContextWindow = () =>
 		return state.defaultContextWindow;
 	});
 
-/** Set the model stored for a session. */
-export const setModel = (sessionId: string, model: ModelOverride) =>
-	updateSession(sessionId, (entry) => ({ ...entry, model }));
-
-/** Get the session model; missing picks never inherit a default. */
-export const getModel = (sessionId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		const state = yield* Ref.get(ref);
-		return state.sessions.get(sessionId)?.model;
-	});
-
-/** Set the agent override for a session. */
-export const setAgent = (sessionId: string, agent: string) =>
-	updateSession(sessionId, (entry) => ({ ...entry, agent }));
-
-/** Get the agent override for a session. */
-export const getAgent = (sessionId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		const state = yield* Ref.get(ref);
-		return state.sessions.get(sessionId)?.agent ?? state.defaultAgent;
-	});
-
-/** Clear the agent override for a session without touching other overrides. */
-export const clearAgent = (sessionId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		yield* Ref.update(ref, (state) => {
-			const entry = state.sessions.get(sessionId);
-			if (!entry?.agent) return state;
-			const next = new Map(state.sessions);
-			const { agent: _, ...rest } = entry;
-			next.set(sessionId, rest);
-			return { ...state, sessions: next };
-		});
-	});
-
-/** Set the variant (thinking level) for a session. Empty string clears. */
-export const setVariant = (sessionId: string, variant: string) =>
-	updateSession(sessionId, (entry) => ({ ...entry, variant }));
-
-/** Get the session effort. */
-export const getVariant = (sessionId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		const state = yield* Ref.get(ref);
-		return state.sessions.get(sessionId)?.variant ?? "";
-	});
-
 /** Set the approval mode for a session. */
 export const setPermissionMode = (
 	sessionId: string,
@@ -269,19 +231,7 @@ export const getPermissionMode = (
 		);
 	});
 
-/** Set the context window for a session. Empty string clears. */
-export const setContextWindow = (sessionId: string, contextWindow: string) =>
-	updateSession(sessionId, (entry) => ({ ...entry, contextWindow }));
-
-/** Get the session context window. */
-export const getContextWindow = (sessionId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		const state = yield* Ref.get(ref);
-		return state.sessions.get(sessionId)?.contextWindow ?? "";
-	});
-
-/** Clear all overrides for a specific session (model, agent, variant, context window). */
+/** Clear all overrides for a specific session. */
 export const clearSession = (sessionId: string) =>
 	Effect.gen(function* () {
 		const ref = yield* OverridesStateTag;

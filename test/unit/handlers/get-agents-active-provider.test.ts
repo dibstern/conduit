@@ -1,23 +1,27 @@
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
-import { AgentServiceLive } from "../../../src/lib/domain/project-services/Services/agent-service.js";
+import {
+	AgentServiceLive,
+	AgentServiceTag,
+} from "../../../src/lib/domain/project-services/Services/agent-service.js";
 import {
 	ConfigTag,
 	LoggerTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import {
-	getAgent,
 	makeOverridesStateLive,
-	setAgent,
 	setDefaultModel,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import type { Logger } from "../../../src/lib/logger.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import type { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import { OrchestrationEngine as OrchestrationEngineLive } from "../../../src/lib/provider/orchestration-engine.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
@@ -62,9 +66,27 @@ function agentHandlerLayer({
 			engine ??
 				new OrchestrationEngineLive({ registry: new ProviderRegistry() }),
 		),
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 	return Layer.provideMerge(AgentServiceLive, deps);
 }
+
+/** Stores the session's row with the agent picked. */
+const pickAgent = (sessionId: string, agent: string) =>
+	Effect.gen(function* () {
+		yield* (yield* ProjectionRunnerEffectTag).recover();
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+			VALUES (${sessionId}, 'opencode', 'Stored session', 1, 1)`;
+		yield* (yield* AgentServiceTag).switchAgent({
+			clientId: "client-1",
+			sessionId,
+			agentId: agent,
+		});
+	});
+
+const activeAgent = (sessionId: string) =>
+	Effect.flatMap(AgentServiceTag, (agents) => agents.getActiveAgent(sessionId));
 
 /** The GetAgents RPC reply, minus the fields this suite does not cover. */
 const listAgents = (sessionId: string | undefined, instanceId?: string) =>
@@ -111,7 +133,7 @@ describe("GetAgents active provider", () => {
 		});
 
 		return Effect.gen(function* () {
-			yield* setAgent("session-1", "Explore");
+			yield* pickAgent("session-1", "Explore");
 			const reply = yield* listAgents("session-1");
 			expect(client.app.agents).not.toHaveBeenCalled();
 			expect(engine.dispatchEffect).toHaveBeenCalledWith({
@@ -209,7 +231,7 @@ describe("GetAgents active provider", () => {
 			});
 
 			return Effect.gen(function* () {
-				yield* setAgent("session-1", "plan");
+				yield* pickAgent("session-1", "plan");
 				const reply = yield* listAgents("session-1");
 				expect(client.app.agents).toHaveBeenCalledOnce();
 				expect(engine.dispatchEffect).not.toHaveBeenCalled();
@@ -222,7 +244,7 @@ describe("GetAgents active provider", () => {
 					],
 					activeAgentId: "plan",
 				});
-				expect(yield* getAgent("session-1")).toBe("plan");
+				expect(yield* activeAgent("session-1")).toBe("plan");
 			}).pipe(
 				Effect.provide(agentHandlerLayer({ client, engine }), {
 					local: true,
@@ -413,9 +435,9 @@ describe("GetAgents active provider", () => {
 		});
 
 		return Effect.gen(function* () {
-			yield* setAgent("session-1", "Missing");
+			yield* pickAgent("session-1", "Missing");
 			const reply = yield* listAgents("session-1");
-			expect(yield* getAgent("session-1")).toBeUndefined();
+			expect(yield* activeAgent("session-1")).toBeUndefined();
 			expect(reply).toEqual({
 				instanceId: "claude",
 				providerScope: { id: "claude", name: "Claude" },

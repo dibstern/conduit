@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import {
 	AccountIdSchema,
@@ -19,6 +20,8 @@ import {
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import type { Logger } from "../../../src/lib/logger.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import type { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import {
 	makeMockAccountDirectory,
@@ -76,6 +79,7 @@ const makeLayer = ({
 		makeOverridesStateLive(),
 		Layer.succeed(LoggerTag)(log),
 		Layer.succeed(OrchestrationEngineTag)(engine),
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 	return Layer.provideMerge(AgentServiceLive, baseDependencies);
 };
@@ -179,6 +183,9 @@ describe("AgentService instance scoping", () => {
 
 	it.effect("does not clear a session agent during scoped discovery", () =>
 		Effect.gen(function* () {
+			yield* (yield* ProjectionRunnerEffectTag).recover();
+			yield* (yield* SqlClient.SqlClient)`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('session-1', 'claude', 'Stored session', 1, 1)`;
 			const service = yield* AgentServiceTag;
 			yield* service.switchAgent({
 				clientId: "client-1",

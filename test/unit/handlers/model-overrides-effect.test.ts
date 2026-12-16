@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, layer } from "@effect/vitest";
 import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { saveGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -13,15 +14,13 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	getModel,
-	getVariant,
-	makeOverridesStateLive,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { switchModelForSession } from "../../../src/lib/handlers/model.js";
 import { handleMessage } from "../../../src/lib/handlers/prompt.js";
 import type { Logger } from "../../../src/lib/logger.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
+import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import {
 	ProviderRegistry,
 	ProviderRegistryTag,
@@ -89,6 +88,10 @@ describe("model handlers with Effect override state", () => {
 			);
 
 			return Effect.gen(function* () {
+				yield* (yield* ProjectionRunnerEffectTag).recover();
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('session-1', 'opencode', 'Stored session', 1, 1)`;
 				const result = yield* switchModelForSession({
 					clientId: "client-1",
 					sessionId: "session-1",
@@ -96,11 +99,13 @@ describe("model handlers with Effect override state", () => {
 					providerId: "openai",
 				});
 
-				expect(yield* getModel("session-1")).toEqual({
-					providerID: "openai",
-					modelID: "gpt-4",
+				expect(
+					yield* (yield* ReadQueryEffectTag).getSession("session-1"),
+				).toMatchObject({
+					model_provider: "openai",
+					model_id: "gpt-4",
+					variant: "fast",
 				});
-				expect(yield* getVariant("session-1")).toBe("fast");
 				expect(result).toEqual({
 					model: "gpt-4",
 					provider: "openai",

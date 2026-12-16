@@ -5,7 +5,6 @@ import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { LoggerTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { getContextWindow } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
@@ -54,7 +53,6 @@ describe("WsRpcServerLayer SwitchContextWindow", () => {
 				contextWindow: "1m",
 				options: contextWindowOptions,
 			});
-			expect(yield* getContextWindow("session-1")).toBe("1m");
 			expect(
 				yield* (yield* ReadQueryEffectTag).getSession("session-1"),
 			).toMatchObject({

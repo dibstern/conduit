@@ -4,14 +4,13 @@ import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
+import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
-import {
-	getModel,
-	getVariant,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
+import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import {
 	makeMockConfig,
@@ -53,6 +52,10 @@ describe("WsRpcServerLayer SwitchModel", () => {
 			);
 
 			return Effect.gen(function* () {
+				yield* (yield* ProjectionRunnerEffectTag).recover();
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('session-1', 'opencode', 'Stored session', 1, 1)`;
 				const client = yield* RpcTest.makeClient(WsRpcGroup);
 				const result = yield* client.SwitchModel({
 					sessionId: "session-1",
@@ -69,11 +72,13 @@ describe("WsRpcServerLayer SwitchModel", () => {
 					variants: ["standard", "fast"],
 					contextWindow: { contextWindow: "", options: [] },
 				});
-				expect(yield* getModel("session-1")).toEqual({
-					providerID: "openai",
-					modelID: "gpt-4",
+				expect(
+					yield* (yield* ReadQueryEffectTag).getSession("session-1"),
+				).toMatchObject({
+					model_provider: "openai",
+					model_id: "gpt-4",
+					variant: "fast",
 				});
-				expect(yield* getVariant("session-1")).toBe("fast");
 				expect(orchestrationEngine.bindSession).toHaveBeenCalledWith(
 					"session-1",
 					"opencode",

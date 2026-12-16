@@ -6,10 +6,8 @@ import { AgentServiceTag } from "../domain/project-services/Services/agent-servi
 import { resolveSessionFolders } from "../domain/project-services/Services/provider-turn-dispatch.js";
 import { OrchestrationEngineTag } from "../domain/project-services/Services/services.js";
 import {
-	getContextWindow,
-	getModel,
 	getPermissionMode,
-	getVariant,
+	sessionModel,
 } from "../domain/project-services/Services/session-overrides-state.js";
 import { ProviderStateEffectTag } from "../persistence/effect/provider-state-effect.js";
 import {
@@ -63,7 +61,7 @@ export const preWarmSession = (
 					const instance = registry.getInstance(account.driver);
 					if (!instance?.preWarmSessionEffect) return;
 
-					const model = yield* getModel(sessionId);
+					const model = sessionModel(initialSession);
 					if (
 						model &&
 						harnessForModelProvider(model.providerID) !== account.driver
@@ -72,8 +70,8 @@ export const preWarmSession = (
 					const providerState = yield* ProviderStateEffectTag;
 					const agentService = yield* AgentServiceTag;
 					const agent = yield* agentService.getActiveAgent(sessionId);
-					const variant = yield* getVariant(sessionId);
-					const contextWindow = yield* getContextWindow(sessionId);
+					const variant = initialSession.variant;
+					const contextWindow = initialSession.context_window;
 					const state = yield* providerState.getState(sessionId);
 					const folders = yield* resolveSessionFolders(initialSession);
 					const call = yield* engine.resolveCallContextEffect({

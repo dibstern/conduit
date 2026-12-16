@@ -44,11 +44,8 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-manager-state-operations.js";
 import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
-	getContextWindow,
-	getModel,
 	getOverrides,
 	getPermissionMode,
-	getVariant,
 	makeOverridesStateLive,
 	setDefaultPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
@@ -697,7 +694,7 @@ describe("SessionManager Effect", () => {
 	);
 
 	it.effect(
-		"restores sparse model settings and valid permission modes in one read",
+		"restores valid permission modes in one read and leaves model settings on the row",
 		() => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-restore-mode-"));
 			const filename = join(dir, "events.db");
@@ -732,7 +729,7 @@ describe("SessionManager Effect", () => {
 							listSessions: fullRead,
 						}),
 					),
-				).toEqual({ modelSettings: 4, permissionModes: 2 });
+				).toEqual({ permissionModes: 2 });
 				expect(fullRead).not.toHaveBeenCalled();
 				expect(yield* getPermissionMode("ses-auto")).toBe("auto");
 				expect(yield* getPermissionMode("ses-default")).toBe("plan");
@@ -740,17 +737,11 @@ describe("SessionManager Effect", () => {
 				expect(yield* getOverrides("ses-invalid")).toBeUndefined();
 				expect(yield* getOverrides("ses-model-only")).toBeUndefined();
 				expect(yield* getOverrides("ses-provider-only")).toBeUndefined();
-				expect(yield* getOverrides("ses-variant")).toEqual({ variant: "" });
-				expect(yield* getOverrides("ses-context")).toEqual({
-					contextWindow: "",
+				expect(yield* getOverrides("ses-variant")).toBeUndefined();
+				expect(yield* getOverrides("ses-context")).toBeUndefined();
+				expect(yield* getOverrides("ses-complete")).toEqual({
+					permissionMode: "full",
 				});
-				expect(yield* getModel("ses-complete")).toEqual({
-					modelID: "model",
-					providerID: "claude",
-				});
-				expect(yield* getVariant("ses-complete")).toBe("high");
-				expect(yield* getContextWindow("ses-complete")).toBe("1m");
-				expect(yield* getPermissionMode("ses-complete")).toBe("full");
 			}).pipe(
 				Effect.provide(
 					Layer.merge(

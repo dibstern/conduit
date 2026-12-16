@@ -105,10 +105,7 @@ import {
 	clearSession,
 	getDefaultPermissionMode,
 	OverridesStateTag,
-	setContextWindow,
-	setModel,
 	setPermissionMode,
-	setVariant,
 } from "./session-overrides-state.js";
 import {
 	loadServerSessionPick,
@@ -909,12 +906,6 @@ const makeServiceCreateSession = ({
 				),
 			);
 			engine.bindSession(session.id, instanceId);
-			yield* setModel(session.id, {
-				providerID: pick.model.providerId,
-				modelID: pick.model.modelId,
-			});
-			yield* setVariant(session.id, pick.effort);
-			yield* setContextWindow(session.id, pick.contextWindow);
 			yield* setPermissionMode(session.id, permissionMode);
 			return session;
 		}).pipe(

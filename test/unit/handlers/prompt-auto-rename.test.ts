@@ -1,7 +1,6 @@
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect, vi } from "vitest";
-import { setModel } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { SessionTitleService } from "../../../src/lib/domain/project-services/Services/session-title-service.js";
 import { handleMessage } from "../../../src/lib/handlers/prompt.js";
 import type { ClaudeEventPersistEffect } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
@@ -166,10 +165,6 @@ describe("prompt title generation", () => {
 			});
 
 			return Effect.gen(function* () {
-				yield* setModel("session-1", {
-					providerID: "claude",
-					modelID: "sonnet",
-				});
 				yield* handleMessage("client-1", {
 					text: "current prompt",
 					commandId: "cmd-auto-rename-current",

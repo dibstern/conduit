@@ -36,10 +36,11 @@ import {
 } from "../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
 	clearSession,
-	getModel,
+	getOverrides,
+	getPermissionMode,
 	makeOverridesStateLive,
 	OverridesStateTag,
-	setModel,
+	setPermissionMode,
 } from "../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import {
 	makePollerStateLive,
@@ -147,17 +148,11 @@ describe("Integration: Full Layer Composition", () => {
 
 	it.effect("Effect override state set/get/clear", () =>
 		Effect.gen(function* () {
-			const model = { providerID: "anthropic", modelID: "claude-4" };
+			yield* setPermissionMode("sess-1", "full");
+			expect(yield* getPermissionMode("sess-1")).toBe("full");
 
-			// Set model
-			yield* setModel("sess-1", model);
-			const got = yield* getModel("sess-1");
-			expect(got).toEqual(model);
-
-			// Clear session
 			yield* clearSession("sess-1");
-			const afterClear = yield* getModel("sess-1");
-			expect(afterClear).toBeUndefined();
+			expect(yield* getOverrides("sess-1")).toBeUndefined();
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 });

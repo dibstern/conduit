@@ -178,6 +178,11 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		reason:
 			"Conduit-owned context window settings, appended by the session settings module",
 	},
+	"session.agent_changed": {
+		produced: false,
+		reason:
+			"Conduit-owned agent setting, appended by the session settings module",
+	},
 	"session.settled": { produced: false, reason: "Conduit-owned triage state" },
 	"session.unsettled": {
 		produced: false,

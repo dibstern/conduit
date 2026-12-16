@@ -190,7 +190,7 @@ export const startProject = (options: {
 					log.warn(
 						`Could not restore session settings: ${formatErrorDetail(error)}`,
 					);
-					return { modelSettings: 0, permissionModes: 0 };
+					return { permissionModes: 0 };
 				}),
 			),
 		);
