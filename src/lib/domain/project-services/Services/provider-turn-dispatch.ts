@@ -319,9 +319,9 @@ const restoreFailedPlacement = (
 	failure?: { readonly message: string; readonly code: string },
 ) =>
 	Effect.gen(function* () {
-		// A Draft change belongs to its admission commit. Do not place an
+		// A joined write belongs to its admission commit. Do not place an
 		// unreserved fallback message with its refs outside that commit.
-		if (input.draftChange && runId === undefined)
+		if (input.alongside && runId === undefined)
 			return yield* new ProviderInstanceFailure({
 				providerId: driver ?? "conduit",
 				operation: "send_turn",
@@ -794,8 +794,8 @@ const dispatchEngineTurn = (
 					commandId: resolvedInput.commandId,
 					providerId,
 					input: sendTurnInput,
-					...(resolvedInput.draftChange
-						? { draftChange: resolvedInput.draftChange }
+					...(resolvedInput.alongside
+						? { alongside: resolvedInput.alongside }
 						: {}),
 					...(events.length > 0 ? { events } : {}),
 					onAccepted: Effect.gen(function* () {

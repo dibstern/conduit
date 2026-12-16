@@ -6,7 +6,6 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { AttachmentRef } from "../../contracts/attachment-ref.js";
 import type { KnownProviderDriverKind } from "../../contracts/provider-instance.js";
 import { sessionCreatedLineage } from "../../contracts/session-ref.js";
-import type { DraftChange } from "../../domain/project-services/Services/input-drafts.js";
 import {
 	resolveServerSessionPick,
 	sessionPickEvents,
@@ -30,7 +29,6 @@ import {
 import { boundProjectMismatch } from "./bind-event-store-effect.js";
 import {
 	type CommitAndSignalProject,
-	guardCurrentWrite,
 	makeUnboundCommitAndSignal,
 } from "./commit-and-signal.js";
 import {
@@ -85,7 +83,8 @@ export interface ClaudeEventPersistEffect {
 		options?: {
 			readonly publish?: boolean;
 			readonly projectId?: string;
-			readonly draftChange?: DraftChange;
+			/** Join the caller's commit; the caller owns publication. */
+			readonly project?: CommitAndSignalProject;
 		},
 	) => Effect.Effect<void, ClaudeEventPersistFailure>;
 
@@ -638,35 +637,32 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 			if (mismatch) return yield* mismatch;
 			if (events.length === 0) return;
 
-			yield* commitAndSignal.write(
-				(project) =>
-					Effect.gen(function* () {
-						yield* (options?.draftChange?.write ?? Effect.void).pipe(
-							Effect.provideService(SqlClient.SqlClient, sql),
+			const persist = (project: CommitAndSignalProject) =>
+				Effect.gen(function* () {
+					for (const sessionId of new Set(
+						events.map((event) => event.sessionId),
+					))
+						yield* requireSession(
+							sessionId,
+							"persistEvents",
+							"existing-session",
 						);
-						for (const sessionId of new Set(
-							events.map((event) => event.sessionId),
-						))
-							yield* requireSession(
-								sessionId,
-								"persistEvents",
-								"existing-session",
-							);
-						if (events.some((event) => event.type === "session.created")) {
-							// Project earlier deletions before checking a later creation,
-							// including the descendant markers the cascade appends.
-							for (const event of events) {
-								yield* requireLiveCreationRefs(event, "persistEvents");
-								yield* project(
-									yield* appendEvents([event], options?.projectId),
-								);
-							}
-						} else
-							yield* project(yield* appendEvents(events, options?.projectId));
-					}),
-				{ ...options, runnerId: runnerId ?? receipt?.runnerId },
-			);
-			yield* guardCurrentWrite(options?.draftChange?.publish ?? Effect.void);
+					if (events.some((event) => event.type === "session.created")) {
+						// Project earlier deletions before checking a later creation,
+						// including the descendant markers the cascade appends.
+						for (const event of events) {
+							yield* requireLiveCreationRefs(event, "persistEvents");
+							yield* project(yield* appendEvents([event], options?.projectId));
+						}
+					} else
+						yield* project(yield* appendEvents(events, options?.projectId));
+				});
+			yield* options?.project
+				? persist(options.project)
+				: commitAndSignal.write(persist, {
+						...options,
+						runnerId: runnerId ?? receipt?.runnerId,
+					});
 		}).pipe(
 			Effect.uninterruptible,
 			Effect.mapError(mapPersistError("persistEvents")),

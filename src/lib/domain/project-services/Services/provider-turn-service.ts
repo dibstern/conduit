@@ -31,6 +31,7 @@ import type { ReadQueryEffectTag } from "../../../persistence/effect/read-query-
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
 import type { CanonicalEvent } from "../../../persistence/events.js";
 import { ProviderInstanceFailure } from "../../../provider/errors.js";
+import type { SendTurnCommand } from "../../../provider/orchestration-engine.js";
 import { settleSessionRuns } from "../../../provider/session-run-settlement.js";
 import type { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import type { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
@@ -63,7 +64,8 @@ import type { SessionTitleServiceTag } from "./session-title-service.js";
 import type { SessionWorkspaceTag } from "./session-workspace.js";
 
 export interface ProviderTurnServiceSendInput {
-	readonly draftChange?: import("./input-drafts.js").DraftChange;
+	/** Another write to join the commit that accepts this send. */
+	readonly alongside?: SendTurnCommand["alongside"];
 	/** Continuation admission may already have resolved this immutable snapshot. */
 	readonly account?: Account;
 	readonly clientId: string;

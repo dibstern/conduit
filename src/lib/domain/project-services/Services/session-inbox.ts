@@ -34,21 +34,28 @@ import {
 	type InputSentPayload,
 	type SteerBlocker,
 } from "../../../contracts/stored-event.js";
-import {
+import type {
 	DraftAttachmentMissing,
-	type InputDraftKey,
+	InputDraftKey,
 } from "../../../contracts/ws-rpc.js";
 import { formatErrorDetail } from "../../../errors.js";
 import {
 	ClaudeEventPersistEffectTag,
 	type ClaudeEventPersistFailure,
 } from "../../../persistence/effect/claude-event-persist-effect.js";
+import {
+	type CommitAndSignalFailure,
+	type CommitAndSignalJoin,
+	type CommitAndSignalProject,
+	makeCommitAndSignal,
+} from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { readOwedRealignment } from "../../../persistence/effect/head-realignment.js";
 import { requeueFailedSteers } from "../../../persistence/effect/input-requeue-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { loadLedger } from "../../../persistence/effect/run-ledger-store.js";
 import {
+	type CanonicalEvent,
 	canonicalEvent,
 	type EventPayloadMap,
 } from "../../../persistence/events.js";
@@ -64,7 +71,7 @@ import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
 import { Usage } from "../../daemon/Services/usage.js";
 import { type Continuation, ContinuationTag } from "./continuation.js";
-import { type DraftChange, InputDraftsTag } from "./input-drafts.js";
+import { InputDraftsTag } from "./input-drafts.js";
 import {
 	type ProviderTurnService,
 	ProviderTurnServiceTag,
@@ -385,8 +392,12 @@ export type SessionInboxError =
 	| ProviderInstanceFailure
 	| AccountSwitchBusy
 	| ClaudeEventPersistFailure
+	| CommitAndSignalFailure
 	| SendTurnError
 	| Effect.Error<ReturnType<Continuation["requestContinuation"]>>;
+
+/** A draft write joining the commit that records its input. */
+type DraftJoin = CommitAndSignalJoin<DraftAttachmentMissing | SqlError>;
 
 export interface SessionInboxTarget {
 	readonly clientId: string;
@@ -410,6 +421,13 @@ export interface SessionInbox {
 		{ readonly handedOff: boolean } | { readonly refused: SteerBlocker },
 		SessionInboxError
 	>;
+	/** Admit an input inside the caller's commit, after that commit created its session; Submit's
+	 *  decision, without its handoff, which the drain after the commit makes. Returns what to run
+	 *  once the commit lands: the publication, then any reset request. A refused steer admits nothing. */
+	readonly admit: (
+		input: SessionInboxSubmitInput,
+		options: { readonly project: CommitAndSignalProject },
+	) => Effect.Effect<Effect.Effect<void, SessionInboxError>, SessionInboxError>;
 	/** Remove a queued input before it is sent; restoreTo returns its attachments, and its text with
 	 *  restoreText (the browser restores the text itself when the user takes the message back). */
 	readonly cancel: (
@@ -485,6 +503,7 @@ export const SessionInboxLive = Layer.effect(
 		// Queued and held inputs stay in pending_inputs (CONTRACT.md 5865, D57); only
 		// the per-session permit moves to the daemon.
 		const { serialised } = yield* DaemonTurns;
+		const commitAndSignal = yield* makeCommitAndSignal;
 
 		const readView = (sessionId: string, inputId?: string) =>
 			Effect.gen(function* () {
@@ -758,38 +777,59 @@ export const SessionInboxLive = Layer.effect(
 				return waits(yield* closeStatus);
 			});
 
+		const canonical = (sessionId: string, events: readonly InboxEvent[]) =>
+			Effect.map(
+				sql<{ provider: string }>`
+					SELECT provider FROM sessions WHERE id = ${sessionId}`,
+				([row]) => ({
+					provider: row?.provider,
+					events: events.map((event) =>
+						canonicalEvent(event.type, sessionId, event.data, {
+							...(row ? { provider: row.provider } : {}),
+						}),
+					),
+				}),
+			);
+
+		// One decision's writes inside a commit, its draft's first. No events, no writes.
+		const record =
+			(events: readonly CanonicalEvent[], draft?: DraftJoin) =>
+			(project: CommitAndSignalProject) =>
+				events.length === 0
+					? Effect.succeed(Effect.void)
+					: Effect.gen(function* () {
+							const publish = draft ? yield* draft(project) : Effect.void;
+							yield* persist.persistEvents(events, { project });
+							return publish;
+						});
+		const recordAlone = (
+			events: readonly CanonicalEvent[],
+			draft?: DraftJoin,
+		) =>
+			events.length === 0
+				? Effect.void
+				: commitAndSignal
+						.write(record(events, draft))
+						.pipe(Effect.flatten, Effect.uninterruptible);
+
 		const commit = (
 			sessionId: string,
 			decision: InboxDecision,
 			delivery: Pick<SessionInboxSubmitInput, "clientId">,
-			draftChange?: DraftChange,
+			draft?: DraftJoin,
 		) =>
 			Effect.gen(function* () {
 				if (decision._tag === "Rejected") return;
-				const [provider] = yield* sql<{ provider: string }>`
-					SELECT provider FROM sessions WHERE id = ${sessionId}`;
-				const events = decision.events.map((event) =>
-					canonicalEvent(event.type, sessionId, event.data, {
-						...(provider ? { provider: provider.provider } : {}),
-					}),
+				const { provider, events } = yield* canonical(
+					sessionId,
+					decision.events,
 				);
 				for (const event of decision.events)
 					if (event.type === "input.sent" || event.type === "input.cancelled")
 						stopIssued.delete(event.data.inputId);
 				const { handoff } = decision;
 				if (!handoff) {
-					if (events.length > 0)
-						yield* persist
-							.persistEvents(events, draftChange ? { draftChange } : undefined)
-							.pipe(
-								Effect.catchTag("ClaudeEventPersistEffectError", (error) =>
-									Effect.fail(
-										error.cause instanceof DraftAttachmentMissing
-											? error.cause
-											: error,
-									),
-								),
-							);
+					yield* recordAlone(events, draft);
 					const reserved = decision.events.find(
 						(event) => event.type === "input.interrupt_requested",
 					);
@@ -805,14 +845,12 @@ export const SessionInboxLive = Layer.effect(
 				// The send stays queued behind its close; Close now drains it, dismiss returns it.
 				if (
 					!decision.steer &&
-					(yield* closesFirst(sessionId, handoff, provider?.provider))
+					(yield* closesFirst(sessionId, handoff, provider))
 				) {
-					const kept = events.filter((event) => event.type !== "input.sent");
-					if (kept.length > 0)
-						yield* persist.persistEvents(
-							kept,
-							draftChange ? { draftChange } : undefined,
-						);
+					yield* recordAlone(
+						events.filter((event) => event.type !== "input.sent"),
+						draft,
+					);
 					return;
 				}
 				// input.sent commits with the handoff's send_turn outbox row.
@@ -837,7 +875,7 @@ export const SessionInboxLive = Layer.effect(
 							events.find((event) => event.type === "input.sent")?.eventId,
 						),
 						events,
-						...(draftChange ? { draftChange } : {}),
+						...(draft ? { alongside: draft } : {}),
 					})
 					.pipe(Effect.provideService(OverridesStateTag, overrides));
 				// An unplaced failed handoff remains queued. Record it once so it
@@ -852,7 +890,7 @@ export const SessionInboxLive = Layer.effect(
 				yield* persist.persistUserMessage(sessionId, request.text, {
 					messageId: handoff.inputId,
 					inputId: handoff.inputId,
-					...(provider ? { provider: provider.provider } : {}),
+					...(provider ? { provider } : {}),
 					...(request.images ? { images: request.images } : {}),
 					failure: { message: "This queued message could not be sent" },
 				});
@@ -888,6 +926,7 @@ export const SessionInboxLive = Layer.effect(
 							const request = view.queued.find(
 								(item) => item.inputId === target.inputId,
 							)?.request;
+							const { restoreTo } = target;
 							yield* commit(
 								target.sessionId,
 								decision,
@@ -897,14 +936,17 @@ export const SessionInboxLive = Layer.effect(
 									? DRAINED
 									: target,
 								command === "Cancel" &&
-									target.restoreTo &&
+									restoreTo &&
 									decision._tag === "Accepted"
-									? drafts.restoreChange(
-											target.restoreTo,
-											target.inputId,
-											request?.images ?? [],
-											target.restoreText ? request?.text : undefined,
-										)
+									? (project) =>
+											drafts.restore(
+												restoreTo,
+												target.inputId,
+												request?.images ?? [],
+												target.restoreText ? request?.text : undefined,
+												undefined,
+												{ project },
+											)
 									: undefined,
 							);
 							return decision;
@@ -1026,18 +1068,36 @@ export const SessionInboxLive = Layer.effect(
 			{ uninterruptible: "inherit" },
 		);
 
-		const submitHeld = (input: SessionInboxSubmitInput & { ahead?: boolean }) =>
+		// An input queued behind its account's known reset asks for that reset, after its commit.
+		const requestReset = (
+			sessionId: string,
+			view: InboxView,
+			decision: Extract<InboxDecision, { _tag: "Accepted" }>,
+		) =>
+			!decision.handoff &&
+			decision.events.length > 0 &&
+			view.usageResetsAt !== undefined &&
+			!view.scheduled &&
+			view.provider !== undefined
+				? continuation
+						.requestContinuation(sessionId, {
+							instanceId: view.provider,
+							expectedInstanceId: view.provider,
+							reason: "reset",
+							at: view.usageResetsAt,
+							onlyIfUnscheduled: true,
+						})
+						.pipe(Effect.provide(continuationContext))
+				: Effect.void;
+
+		// The request with its draft's attachments taken, and their hashes.
+		const takeDraft = (input: SessionInboxSubmitInput) =>
 			Effect.gen(function* () {
-				const view = yield* readView(input.sessionId, input.inputId);
-				if (view.known) return { _tag: "Accepted" as const, events: [] };
-				// Busy and approval-blocked inputs may never reach runner execution.
-				yield* admits(input.sessionId, view.provider);
-				const { refs, reviewContext, hashes } = input.draft
-					? yield* drafts.takeForSend(
-							input.draft.key,
-							input.draft.attachmentIds,
-						)
-					: { refs: [], reviewContext: "", hashes: [] };
+				if (!input.draft) return { request: input.request, hashes: [] };
+				const { refs, reviewContext, hashes } = yield* drafts.takeForSend(
+					input.draft.key,
+					input.draft.attachmentIds,
+				);
 				const request = {
 					...input.request,
 					...(refs.length > 0 && {
@@ -1049,6 +1109,23 @@ export const SessionInboxLive = Layer.effect(
 							.join("\n\n"),
 					}),
 				};
+				return { request, hashes };
+			});
+
+		// The one Submit decision, with the draft write that joins its commit.
+		const decideSubmit = (
+			input: SessionInboxSubmitInput & { ahead?: boolean },
+		) =>
+			Effect.gen(function* () {
+				const view = yield* readView(input.sessionId, input.inputId);
+				if (view.known)
+					return {
+						view,
+						decision: { _tag: "Accepted", events: [] } as InboxDecision,
+					};
+				// Busy and approval-blocked inputs may never reach runner execution.
+				yield* admits(input.sessionId, view.provider);
+				const { request, hashes } = yield* takeDraft(input);
 				const decision = decideInbox(input.sessionId, view, {
 					_tag: "Submit",
 					inputId: input.inputId,
@@ -1056,49 +1133,37 @@ export const SessionInboxLive = Layer.effect(
 					request,
 					...(input.ahead && { ahead: true }),
 				});
+				const { draft } = input;
 				// Submit is only refused as a steer: a known id is accepted.
-				if (decision._tag === "Rejected") return decision;
-				const draftChange = input.draft
-					? drafts.sendChange(
-							input.draft.key,
-							input.sessionId,
-							input.draft.text ?? input.request.text,
-							input.draft.attachmentIds,
-							hashes,
-						)
-					: undefined;
+				if (decision._tag === "Rejected" || !draft) return { view, decision };
+				const send: DraftJoin = (project) =>
+					drafts.send(
+						draft.key,
+						input.sessionId,
+						draft.text ?? input.request.text,
+						draft.attachmentIds,
+						hashes,
+						{ project },
+					);
+				return { view, decision, draft: send };
+			});
+
+		const submitHeld = (input: SessionInboxSubmitInput & { ahead?: boolean }) =>
+			Effect.gen(function* () {
+				const { view, decision, draft } = yield* decideSubmit(input);
+				if (view.known || decision._tag === "Rejected") return decision;
 				const delayMs =
 					process.env["NODE_ENV"] === "test"
 						? Number(process.env["CONDUIT_TEST_DRAFT_SEND_BEFORE_COMMIT_MS"])
 						: 0;
-				if (draftChange && Number.isFinite(delayMs) && delayMs > 0) {
+				if (draft && Number.isFinite(delayMs) && delayMs > 0) {
 					log.info(`draft-send-before-commit:${input.inputId}`);
 					yield* Effect.sleep(delayMs);
 				}
 				// A queued input handed off ahead of this one has no requesting client.
 				const own = decision.handoff?.inputId === input.inputId;
-				yield* commit(
-					input.sessionId,
-					decision,
-					own ? input : DRAINED,
-					draftChange,
-				);
-				if (
-					!decision.handoff &&
-					decision.events.length > 0 &&
-					view.usageResetsAt !== undefined &&
-					!view.scheduled &&
-					view.provider !== undefined
-				)
-					yield* continuation
-						.requestContinuation(input.sessionId, {
-							instanceId: view.provider,
-							expectedInstanceId: view.provider,
-							reason: "reset",
-							at: view.usageResetsAt,
-							onlyIfUnscheduled: true,
-						})
-						.pipe(Effect.provide(continuationContext));
+				yield* commit(input.sessionId, decision, own ? input : DRAINED, draft);
+				yield* requestReset(input.sessionId, view, decision);
 				return decision;
 			});
 
@@ -1123,6 +1188,24 @@ export const SessionInboxLive = Layer.effect(
 			});
 
 		return {
+			// No session permit: it precedes the commit permit the caller holds, and
+			// nothing else reaches a session before the commit that creates it lands.
+			admit: (input, { project }) =>
+				Effect.gen(function* () {
+					const { view, decision, draft } = yield* decideSubmit(input);
+					if (decision._tag === "Rejected") return Effect.void;
+					const { events } = yield* canonical(
+						input.sessionId,
+						decision.events.filter((event) => event.type !== "input.sent"),
+					);
+					const publish = yield* record(events, draft)(project);
+					return Effect.andThen(
+						publish,
+						serialised(input.sessionId)(
+							requestReset(input.sessionId, view, decision),
+						),
+					);
+				}),
 			withSession: (sessionId, effect) => serialised(sessionId)(effect),
 			landHeadMove: (sessionId, move) =>
 				serialised(sessionId)(landHeld(sessionId, move)),

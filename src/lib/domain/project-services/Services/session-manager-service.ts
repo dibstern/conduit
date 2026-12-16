@@ -12,6 +12,7 @@ import {
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import type { SessionDetail } from "../../../instance/sdk-types.js";
+import type { CommitAndSignalJoin } from "../../../persistence/effect/commit-and-signal.js";
 import {
 	type EventStoreEffect,
 	EventStoreEffectTag,
@@ -54,7 +55,6 @@ import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
 import { PersistenceProjectTag } from "../../persistence/Services/persistence-service.js";
 import { OpenCodeAPITag } from "../../provider/Services/opencode-api-service.js";
-import type { DraftChange } from "./input-drafts.js";
 import { InputDraftsTag } from "./input-drafts.js";
 import {
 	ConfigTag,
@@ -151,7 +151,8 @@ export interface CreateSessionOptions {
 	readonly directory?: string;
 	/** Reserved locally before a draft creates its workspace. */
 	readonly sessionId?: string;
-	readonly draftChange?: (sessionId: string) => DraftChange;
+	/** Another write to join the commit that appends session.created. */
+	readonly alongside?: (sessionId: string) => CommitAndSignalJoin<SqlError>;
 }
 
 export interface SetSessionSettledOptions {
@@ -181,7 +182,7 @@ const createLocalSession = (
 	reservedSessionId: string | undefined,
 	pick: TurnSettings,
 	permissionMode: SessionPermissionMode,
-	draftChange?: CreateSessionOptions["draftChange"],
+	alongside?: CreateSessionOptions["alongside"],
 ) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
@@ -202,7 +203,7 @@ const createLocalSession = (
 			{
 				pick,
 				upstreamAdapter: null,
-				...(draftChange ? { draftChange: draftChange(sessionId) } : {}),
+				...(alongside ? { alongside: alongside(sessionId) } : {}),
 			},
 		).pipe(
 			Effect.mapError(
@@ -825,7 +826,7 @@ const makeServiceCreateSession = ({
 							options?.sessionId,
 							pick,
 							permissionMode,
-							options?.draftChange,
+							options?.alongside,
 						);
 					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer) {
 						const config = yield* ConfigTag;
@@ -841,7 +842,7 @@ const makeServiceCreateSession = ({
 							options?.sessionId,
 							permissionMode,
 							directory,
-							options?.draftChange,
+							options?.alongside,
 						).pipe(Effect.provideService(OpenCodeAPITag, instanceApi));
 					}
 					return yield* new SessionManagerError({

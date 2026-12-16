@@ -1156,6 +1156,7 @@ export const PassThroughSessionInbox = Layer.effect(
 						Effect.as({ handedOff: true }),
 					),
 			// Nothing ever queues here, so nothing can be removed or sent now.
+			admit: () => Effect.succeed(Effect.void),
 			cancel: () => Effect.succeed("already_started" as const),
 			sendNow: () => Effect.succeed("already_started" as const),
 			steerDeclined: () => Effect.void,

@@ -116,6 +116,7 @@ import {
 	resolveDraftLaunchInput,
 } from "../../handlers/session-draft-prewarm.js";
 import { preWarmSession } from "../../handlers/session-prewarm.js";
+import type { CommitAndSignalProject } from "../../persistence/effect/commit-and-signal.js";
 import { readHead } from "../../persistence/effect/history-graph.js";
 import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.js";
 import { isPickRejection, PickRequired } from "../../provider/turn-settings.js";
@@ -713,15 +714,22 @@ export const sessionsHandlers = {
 						? {}
 						: {
 								draftId,
-								draftChange: (sessionId: string) => {
-									const change = inputDrafts.promotionChange(
-										{ draft: draftId },
-										sessionId,
-										request.draftText ?? "",
-									);
-									publishPromotion = change.publish;
-									return { write: change.write, publish: Effect.void };
-								},
+								// The promotion publishes once the session is saved, not at commit.
+								alongside:
+									(sessionId: string) => (project: CommitAndSignalProject) =>
+										inputDrafts
+											.promote(
+												{ draft: draftId },
+												sessionId,
+												request.draftText ?? "",
+												{ project },
+											)
+											.pipe(
+												Effect.map((publish) => {
+													publishPromotion = publish;
+													return Effect.void;
+												}),
+											),
 							}),
 				};
 				const project = yield* ConfigTag;

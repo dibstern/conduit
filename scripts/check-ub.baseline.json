@@ -419,7 +419,7 @@
 		},
 		"src/lib/domain/project-services/Services/session-command.ts": {
 			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
-			"lib.domain.project-services.Services.session-command.applySessionCommand": 50,
+			"lib.domain.project-services.Services.session-command.applySessionCommand": 46,
 			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
 			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 36,
 			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 111,
@@ -442,12 +442,11 @@
 		"src/lib/domain/project-services/Services/session-inbox.ts": {
 			"lib.domain.project-services.Services.session-inbox.act": 20,
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
-			"lib.domain.project-services.Services.session-inbox.commit": 30,
+			"lib.domain.project-services.Services.session-inbox.commit": 23,
 			"lib.domain.project-services.Services.session-inbox.decideInbox": 48,
 			"lib.domain.project-services.Services.session-inbox.readView": 34,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
-			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4,
-			"lib.domain.project-services.Services.session-inbox.submitHeld": 21
+			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
 		},
 		"src/lib/domain/project-services/Services/session-manager-service.ts": {
 			"lib.domain.project-services.Services.session-manager-service.deleteSession": 82,
@@ -1115,7 +1114,7 @@
 		},
 		"src/lib/persistence/effect/claude-event-persist-effect.ts": {
 			"lib.persistence.effect.claude-event-persist-effect.ensureClaudeSubagentSession": 23,
-			"lib.persistence.effect.claude-event-persist-effect.persistEvents": 17,
+			"lib.persistence.effect.claude-event-persist-effect.persistEvents": 13,
 			"lib.persistence.effect.claude-event-persist-effect.persistUserMessage": 53
 		},
 		"src/lib/persistence/effect/commit-and-signal.ts": {
@@ -1606,7 +1605,7 @@
 		"src/lib/provider/orchestration-engine.ts": {
 			"lib.provider.orchestration-engine.OrchestrationEngine.acceptStopEffect": 46,
 			"lib.provider.orchestration-engine.OrchestrationEngine.commandRuntimeEffect": 15,
-			"lib.provider.orchestration-engine.OrchestrationEngine.commitAcceptedSendTurn": 24,
+			"lib.provider.orchestration-engine.OrchestrationEngine.commitAcceptedSendTurn": 21,
 			"lib.provider.orchestration-engine.OrchestrationEngine.constructor": 16,
 			"lib.provider.orchestration-engine.OrchestrationEngine.dispatchEffect": 32,
 			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableControlEffect": 49,

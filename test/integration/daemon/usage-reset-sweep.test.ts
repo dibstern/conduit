@@ -346,6 +346,7 @@ const withSweep = <A, E, R>(
 			withSession: (_sessionId, admission) => permit.withPermits(1)(admission),
 			start: Effect.void,
 			submit: () => Effect.die("This fixture only sends continuations"),
+			admit: () => Effect.die("This fixture only sends continuations"),
 			cancel: () => Effect.die("This fixture only sends continuations"),
 			sendNow: () => Effect.die("This fixture only sends continuations"),
 		}),

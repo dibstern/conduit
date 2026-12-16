@@ -198,7 +198,7 @@ export interface SettlementTx {
 		driver: string,
 		inputId: string,
 	) => string | undefined;
-	readonly inputDrafts?: Pick<InputDrafts, "restoreChange">;
+	readonly inputDrafts?: Pick<InputDrafts, "restore">;
 	readonly afterCommit?: (effect: Effect.Effect<void>) => void;
 	readonly driverKind?: string;
 }

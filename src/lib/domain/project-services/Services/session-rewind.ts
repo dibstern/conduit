@@ -319,14 +319,14 @@ export const commitHeadMove = ({
 			);
 		yield* inbox.landHeadMove(sessionId, started.move);
 		if (started.inputs.length > 0) {
-			const restore = (yield* InputDraftsTag).restoreChange(
-				{ session: sessionId },
-				`rewind:${moveId}`,
-				[],
-				started.inputs.join("\n\n"),
+			yield* Effect.flatten(
+				(yield* InputDraftsTag).restore(
+					{ session: sessionId },
+					`rewind:${moveId}`,
+					[],
+					started.inputs.join("\n\n"),
+				),
 			);
-			yield* restore.write;
-			yield* restore.publish;
 		}
 		return { moveId };
 	});

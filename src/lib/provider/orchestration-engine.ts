@@ -32,7 +32,6 @@ import {
 	type SecretAnswers,
 } from "../domain/daemon/Services/secret-answers.js";
 import { PersistenceProjectTag } from "../domain/persistence/Services/persistence-service.js";
-import type { DraftChange } from "../domain/project-services/Services/input-drafts.js";
 import type { ProviderRuntimeIngestion } from "../domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { createLogger } from "../logger.js";
 import type { AttachmentStore } from "../persistence/attachment-store.js";
@@ -40,6 +39,8 @@ import type { ClaudeEventPersistEffect } from "../persistence/effect/claude-even
 import type {
 	CommitAndSignal,
 	CommitAndSignalFailure,
+	CommitAndSignalJoin,
+	CommitAndSignalProject,
 } from "../persistence/effect/commit-and-signal.js";
 import {
 	type EventStoreError,
@@ -120,7 +121,8 @@ class CommandPayloadSerializationFailed extends Data.TaggedError(
 }
 
 export interface SendTurnCommand {
-	readonly draftChange?: DraftChange;
+	/** Another write to join the commit that accepts this send. */
+	readonly alongside?: CommitAndSignalJoin<DraftAttachmentMissing | SqlError>;
 	readonly type: "send_turn";
 	readonly commandId: string;
 	readonly providerId: string;
@@ -1714,74 +1716,73 @@ export class OrchestrationEngine {
 		const traits = getProviderDriver(driver);
 		// The rewind range and request sequence share ingestion's write boundary:
 		// a backfill accepted before this write must be removed by this commit.
-		const commit = Effect.gen(function* () {
-			yield* (command.draftChange?.write ?? Effect.void).pipe(
-				Effect.provideService(SqlClient.SqlClient, durable.sql),
-			);
-			const realignment = command.input.continuation
-				? undefined
-				: yield* readOwedRealignment(durable.sql, command.input.sessionId);
-			const [maxRow] = yield* durable.sql<{ readonly m: number }>`
+		const commit = (project: CommitAndSignalProject) =>
+			Effect.gen(function* () {
+				const publish = command.alongside
+					? yield* command.alongside(project)
+					: Effect.void;
+				const realignment = command.input.continuation
+					? undefined
+					: yield* readOwedRealignment(durable.sql, command.input.sessionId);
+				const [maxRow] = yield* durable.sql<{ readonly m: number }>`
 					SELECT COALESCE(MAX(request_sequence), 0) AS m FROM provider_command_outbox`;
-			const requestSequence = (maxRow?.m ?? 0) + 1;
-			const {
-				eventSink: _eventSink,
-				abortSignal: _abortSignal,
-				history: _history,
-				shellEnv: _shellEnv,
-				shellConfig: _shellConfig,
-				account,
-				...payload
-			} = command.input;
-			const payloadJson = yield* Effect.try({
-				try: () =>
-					JSON.stringify({
-						...payload,
-						projectId: durable.projectId,
-						...(account ? { account: { ...account, env: undefined } } : {}),
-						...((traits?.supportsNativeResume ||
-							traits?.revertsConversationNatively) &&
-						realignment?.rewind
-							? { rewind: realignment.rewind }
-							: {}),
-						dispatchId,
-					}),
-				catch: (cause) =>
-					new CommandPayloadSerializationFailed({
-						commandId: command.commandId,
-						cause,
-					}),
+				const requestSequence = (maxRow?.m ?? 0) + 1;
+				const {
+					eventSink: _eventSink,
+					abortSignal: _abortSignal,
+					history: _history,
+					shellEnv: _shellEnv,
+					shellConfig: _shellConfig,
+					account,
+					...payload
+				} = command.input;
+				const payloadJson = yield* Effect.try({
+					try: () =>
+						JSON.stringify({
+							...payload,
+							projectId: durable.projectId,
+							...(account ? { account: { ...account, env: undefined } } : {}),
+							...((traits?.supportsNativeResume ||
+								traits?.revertsConversationNatively) &&
+							realignment?.rewind
+								? { rewind: realignment.rewind }
+								: {}),
+							dispatchId,
+						}),
+					catch: (cause) =>
+						new CommandPayloadSerializationFailed({
+							commandId: command.commandId,
+							cause,
+						}),
+				});
+				yield* project(
+					yield* durable.commit.commit(
+						decideDurableSendTurnCommand({
+							commandId: command.commandId,
+							sessionId: command.input.sessionId,
+							providerId: command.providerId,
+							fingerprintHash: fingerprintHashValue,
+							nowMs,
+							requestSequence,
+							payloadJson,
+							// A native revert confirms the removal itself, after it succeeds.
+							events: [
+								...(traits?.revertsConversationNatively && realignment?.rewind
+									? []
+									: (realignment?.events ?? [])),
+								...(command.events ?? []),
+							],
+						}),
+						durable.projectId,
+					),
+				);
+				return publish;
 			});
-			return yield* durable.commit.commit(
-				decideDurableSendTurnCommand({
-					commandId: command.commandId,
-					sessionId: command.input.sessionId,
-					providerId: command.providerId,
-					fingerprintHash: fingerprintHashValue,
-					nowMs,
-					requestSequence,
-					payloadJson,
-					// A native revert confirms the removal itself, after it succeeds.
-					events: [
-						...(traits?.revertsConversationNatively && realignment?.rewind
-							? []
-							: (realignment?.events ?? [])),
-						...(command.events ?? []),
-					],
-				}),
-				durable.projectId,
-			);
-		});
 		// Through the seam the events are projected in the same transaction and
 		// announced once it commits.
 		return durable
-			.write((project) => Effect.flatMap(commit, project), {
-				projectId: durable.projectId,
-			})
-			.pipe(
-				Effect.tap(() => command.draftChange?.publish ?? Effect.void),
-				Effect.uninterruptible,
-			);
+			.write(commit, { projectId: durable.projectId })
+			.pipe(Effect.flatten, Effect.uninterruptible);
 	}
 
 	private handleInlineSendTurnEffect(

@@ -247,6 +247,7 @@ const withContinuationAdmission = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
 			withSession: (_sessionId, admission) => permit.withPermits(1)(admission),
 			start: Effect.void,
 			submit: () => Effect.die("This fixture only dispatches continuations"),
+			admit: () => Effect.die("This fixture only dispatches continuations"),
 			cancel: () => Effect.die("This fixture only dispatches continuations"),
 			sendNow: () => Effect.die("This fixture only dispatches continuations"),
 		}),

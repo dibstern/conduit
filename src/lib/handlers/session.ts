@@ -224,7 +224,7 @@ export const createSessionForClient = <E = never>({
 	initializeWorkspace,
 	sessionId,
 	resolvedCreation,
-	draftChange,
+	alongside,
 	draftId,
 }: {
 	readonly clientId: string;
@@ -235,7 +235,7 @@ export const createSessionForClient = <E = never>({
 	readonly account?: Account;
 	readonly sessionId?: string;
 	readonly directory?: string;
-	readonly draftChange?: CreateSessionOptions["draftChange"];
+	readonly alongside?: CreateSessionOptions["alongside"];
 	readonly draftId?: string;
 	readonly resolvedCreation?: Effect.Success<
 		ReturnType<typeof resolveSessionCreation>
@@ -267,7 +267,7 @@ export const createSessionForClient = <E = never>({
 			pick,
 			permissionMode,
 			...(directory === undefined ? {} : { directory }),
-			...(draftChange === undefined ? {} : { draftChange }),
+			...(alongside === undefined ? {} : { alongside }),
 			...(sessionId === undefined ? {} : { sessionId }),
 		});
 

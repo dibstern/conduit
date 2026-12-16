@@ -837,6 +837,7 @@ describe("shared-store project scope", () => {
 		const inbox: SessionInboxTag["Service"] = {
 			withSession: (_session, effect) => effect,
 			submit: unused,
+			admit: unused,
 			cancel: unused,
 			sendNow: unused,
 			steerDeclined: unused,
@@ -1199,6 +1200,7 @@ describe("shared-store project scope", () => {
 						withSession: (_session, effect) => effect,
 						start: Effect.void,
 						submit: unexpected,
+						admit: unexpected,
 						cancel: unexpected,
 						sendNow: unexpected,
 						steerDeclined: unexpected,

@@ -65,7 +65,7 @@ const settleRunnerCommandReply = (
 			inputId: string,
 		) => string | undefined;
 		readonly retryAt?: number;
-		readonly inputDrafts?: Pick<InputDrafts, "restoreChange">;
+		readonly inputDrafts?: Pick<InputDrafts, "restore">;
 		readonly afterCommit?: (effect: Effect.Effect<void>) => void;
 		readonly driverKind?: string;
 		readonly processLost?: boolean;
@@ -192,15 +192,15 @@ const settleRunnerCommandReply = (
 				(!placement?.placed && !placement?.shown)) &&
 			!placement?.steering
 		) {
-			const change = options.inputDrafts.restoreChange(
+			const publish = yield* options.inputDrafts.restore(
 				{ session: row.session_id },
 				inputId,
 				payload.images ?? [],
 				payload.text ?? payload.prompt,
 				now,
+				{ project: options.project },
 			);
-			yield* change.write.pipe(Effect.provideService(SqlClient.SqlClient, sql));
-			options.afterCommit?.(change.publish);
+			options.afterCommit?.(publish);
 		}
 		const store = yield* makeEventStoreEffect.pipe(
 			Effect.provideService(SqlClient.SqlClient, sql),

@@ -151,6 +151,15 @@ export type CommitAndSignalProject = (
 ) => Effect.Effect<void, ProjectionRunnerError | SqlError>;
 
 /**
+ * Another module's write, run inside an owner's `write` body through the
+ * body's `project` handle. It returns its publication, which the owner runs
+ * once its write has committed.
+ */
+export type CommitAndSignalJoin<E> = (
+	project: CommitAndSignalProject,
+) => Effect.Effect<Effect.Effect<void>, E>;
+
+/**
  * Move read-model rows that no event produced, and announce the move.
  *
  * `apply` is handed the read-model version it must stamp onto every row it

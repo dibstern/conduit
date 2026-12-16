@@ -34,17 +34,16 @@ import {
 	REVIEW_MIME,
 } from "../../../persistence/attachment-store.js";
 import { inputDraftClaimMarker } from "../../../persistence/input-drafts.js";
+import type { ApplySessionCommandOptions } from "./session-command.js";
 
 export type { InputDraftKey } from "../../../contracts/ws-rpc.js";
 
-export interface DraftChange {
-	readonly write: Effect.Effect<
-		void,
-		DraftAttachmentMissing | SqlError,
-		SqlClient.SqlClient
-	>;
-	readonly publish: Effect.Effect<void>;
-}
+/**
+ * A draft write joins a caller's commit through `project`, the option Session
+ * Workspace's `record` takes, or runs in its own transaction. It returns the
+ * publication to run once that commit lands.
+ */
+type DraftJoin = Pick<ApplySessionCommandOptions, "project">;
 
 export interface InputDrafts {
 	readonly read: (
@@ -84,34 +83,37 @@ export interface InputDrafts {
 		key: InputDraftKey,
 		ids: readonly string[],
 	) => Effect.Effect<DraftSend, SqlError | DraftAttachmentMissing>;
-	readonly sendChange: (
+	readonly send: (
 		key: InputDraftKey,
 		sessionId: string,
 		text: string,
 		ids: readonly string[],
 		hashes: DraftSend["hashes"],
-	) => DraftChange;
+		options?: DraftJoin,
+	) => Effect.Effect<Effect.Effect<void>, DraftAttachmentMissing | SqlError>;
 	/**
 	 * Return a send's attachments, and with `text` a refused send's text ahead of
 	 * any newer session draft, to its composer; the push carries it as `restored`.
 	 */
-	readonly restoreChange: (
+	readonly restore: (
 		key: InputDraftKey,
 		inputId: string,
 		refs: readonly AttachmentRef[],
 		text?: string,
 		observedAt?: number,
-	) => DraftChange;
+		options?: DraftJoin,
+	) => Effect.Effect<Effect.Effect<void>, SqlError>;
 	readonly claim: (
 		draftId: string,
 		projectId: string,
 	) => Effect.Effect<boolean, SqlError>;
 	readonly releaseClaim: (draftId: string) => Effect.Effect<void, SqlError>;
-	readonly promotionChange: (
+	readonly promote: (
 		key: InputDraftKey,
 		sessionId: string,
 		text: string,
-	) => DraftChange;
+		options?: DraftJoin,
+	) => Effect.Effect<Effect.Effect<void>, SqlError>;
 	readonly demote: (
 		key: InputDraftKey,
 		sessionId: string,
@@ -235,6 +237,10 @@ export const makeInputDrafts: Effect.Effect<
 	// A snapshot cannot observe a committed promotion before its live publication.
 	const snapshotGate = yield* Semaphore.make(1);
 	let promotionFailureInjected = false;
+	const joinable = <A, E>(write: Effect.Effect<A, E>, options?: DraftJoin) =>
+		options?.project
+			? Effect.andThen(Effect.orDie(options.project([])), write)
+			: sql.withTransaction(write);
 	const readRow = (key: InputDraftKey) =>
 		sql<{
 			text: string;
@@ -582,45 +588,55 @@ export const makeInputDrafts: Effect.Effect<
 					hashes: rows.map((row) => row.hash),
 				})),
 			),
-		sendChange: (key, sessionId, text, ids, hashes) => ({
-			write: Effect.gen(function* () {
-				const { actualKey, rows } = yield* selectedAttachments(key, ids).pipe(
-					Effect.catchTag("SqlError", Effect.die),
-				);
-				const missing = ids.filter(
-					(_, index) => rows[index]?.hash !== hashes[index],
-				);
-				if (missing.length > 0)
-					return yield* new DraftAttachmentMissing({ ids: missing });
-				yield* sql`UPDATE input_drafts SET text = '', updated_at = ${Date.now()}
-					WHERE draft_key IN (${keyOf(key)}, ${keyOf(actualKey)}, ${sessionId}) AND text = ${text}`.pipe(
-					Effect.orDie,
-				);
-				for (const id of ids)
-					yield* sql`UPDATE draft_attachments SET state = 'sent', hash = NULL
-					WHERE id = ${id} AND draft_key = ${keyOf(actualKey)} AND state = 'live'`.pipe(
+		send: (key, sessionId, text, ids, hashes, options) =>
+			joinable(
+				Effect.gen(function* () {
+					const { actualKey, rows } = yield* selectedAttachments(key, ids).pipe(
+						Effect.catchTag("SqlError", Effect.die),
+					);
+					const missing = ids.filter(
+						(_, index) => rows[index]?.hash !== hashes[index],
+					);
+					if (missing.length > 0)
+						return yield* new DraftAttachmentMissing({ ids: missing });
+					yield* sql`UPDATE input_drafts SET text = '', updated_at = ${Date.now()}
+						WHERE draft_key IN (${keyOf(key)}, ${keyOf(actualKey)}, ${sessionId}) AND text = ${text}`.pipe(
 						Effect.orDie,
 					);
-			}),
-			publish: snapshotGate.withPermits(1)(
-				Effect.gen(function* () {
-					const actualKey = yield* resolveKey(key).pipe(Effect.orDie);
-					yield* publishDraft(key);
-					if (keyOf(actualKey) !== keyOf(key)) yield* publishDraft(actualKey);
-					if (sessionId !== keyOf(key) && sessionId !== keyOf(actualKey))
-						yield* publishDraft({ session: sessionId });
+					for (const id of ids)
+						yield* sql`UPDATE draft_attachments SET state = 'sent', hash = NULL
+						WHERE id = ${id} AND draft_key = ${keyOf(actualKey)} AND state = 'live'`.pipe(
+							Effect.orDie,
+						);
+					return snapshotGate.withPermits(1)(
+						Effect.gen(function* () {
+							const actualKey = yield* resolveKey(key).pipe(Effect.orDie);
+							yield* publishDraft(key);
+							if (keyOf(actualKey) !== keyOf(key))
+								yield* publishDraft(actualKey);
+							if (sessionId !== keyOf(key) && sessionId !== keyOf(actualKey))
+								yield* publishDraft({ session: sessionId });
+						}),
+					);
 				}),
+				options,
 			),
-		}),
-		restoreChange: (key, inputId, refs, text, observedAt = Date.now()) => {
-			let restored: string | undefined;
-			return {
-				write: Effect.gen(function* () {
+		restore: (key, inputId, refs, text, observedAt = Date.now(), options) =>
+			joinable(
+				Effect.gen(function* () {
+					const publish = (restored?: string) =>
+						snapshotGate.withPermits(1)(
+							Effect.flatMap(resolveKey(key).pipe(Effect.orDie), (actual) =>
+								publishDraft(actual, undefined, restored),
+							),
+						);
 					const actualKey = yield* resolveKey(key);
-					if (text !== undefined && "session" in actualKey) {
+					const restored =
+						text !== undefined && "session" in actualKey ? text : undefined;
+					if (restored !== undefined && "session" in actualKey) {
 						const rows =
 							yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
-							SELECT id, project_id, 'session', ${text}, ${observedAt}
+							SELECT id, project_id, 'session', ${restored}, ${observedAt}
 							FROM sessions WHERE id = ${actualKey.session}
 							ON CONFLICT (draft_key) DO UPDATE SET
 								text = excluded.text || CASE WHEN input_drafts.text != '' AND input_drafts.text != excluded.text
@@ -628,23 +644,14 @@ export const makeInputDrafts: Effect.Effect<
 								updated_at = excluded.updated_at
 							WHERE input_drafts.kind = 'session' AND input_drafts.promoted_session_id IS NULL
 							RETURNING draft_key`;
-						if (rows.length === 0) return;
-						restored = text;
+						if (rows.length === 0) return publish();
 					}
-					if (!(yield* ensureDraft(actualKey, undefined, observedAt))) return;
-					yield* restoreAttachments(actualKey, inputId, refs, observedAt);
+					if (yield* ensureDraft(actualKey, undefined, observedAt))
+						yield* restoreAttachments(actualKey, inputId, refs, observedAt);
+					return publish(restored);
 				}),
-				publish: snapshotGate.withPermits(1)(
-					Effect.gen(function* () {
-						yield* publishDraft(
-							yield* resolveKey(key).pipe(Effect.orDie),
-							undefined,
-							restored,
-						);
-					}),
-				),
-			};
-		},
+				options,
+			),
 		claim: (draftId, projectId) =>
 			sql<{ text: string }>`INSERT INTO input_drafts
 				(draft_key, project_id, kind, text, updated_at, promoted_session_id)
@@ -682,17 +689,15 @@ export const makeInputDrafts: Effect.Effect<
 					),
 					Effect.asVoid,
 				),
-		promotionChange: (key, sessionId, text) => {
-			let promoted = false;
-			return {
-				write: Effect.gen(function* () {
-					promoted = false;
+		promote: (key, sessionId, text, options) =>
+			joinable(
+				Effect.gen(function* () {
 					const [claimed] = yield* sql<{ draft_key: string }>`
 					SELECT draft_key FROM input_drafts WHERE draft_key = ${keyOf(key)} AND kind = 'draft'
 					AND promoted_session_id = ${inputDraftClaimMarker}`.pipe(
 						Effect.orDie,
 					);
-					if (!claimed) return;
+					if (!claimed) return Effect.void;
 					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
 					SELECT ${sessionId}, project_id, 'session', text, ${Date.now()} FROM input_drafts
 					WHERE draft_key = ${keyOf(key)}
@@ -717,20 +722,18 @@ export const makeInputDrafts: Effect.Effect<
 							new Error("Test Draft promotion write failure"),
 						);
 					}
-					promoted = true;
+					return snapshotGate.withPermits(1)(
+						Effect.gen(function* () {
+							yield* PubSub.publish(draftChanges, undefined);
+							yield* PubSub.publish(changes, {
+								key,
+								envelope: { _tag: "promoted", sessionId, text },
+							});
+						}),
+					);
 				}),
-				publish: snapshotGate.withPermits(1)(
-					Effect.gen(function* () {
-						if (!promoted) return;
-						yield* PubSub.publish(draftChanges, undefined);
-						yield* PubSub.publish(changes, {
-							key,
-							envelope: { _tag: "promoted", sessionId, text },
-						});
-					}),
-				),
-			};
-		},
+				options,
+			),
 		demote: (key, sessionId) =>
 			sql.withTransaction(
 				Effect.gen(function* () {

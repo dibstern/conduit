@@ -470,6 +470,7 @@ for (const scenario of [
 							),
 						start: Effect.void,
 						submit: () => Effect.die("This fixture only admits continuations"),
+						admit: () => Effect.die("This fixture only admits continuations"),
 						cancel: () => Effect.die("This fixture only admits continuations"),
 						sendNow: () => Effect.die("This fixture only admits continuations"),
 					}),

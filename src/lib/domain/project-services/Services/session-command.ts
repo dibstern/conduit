@@ -32,6 +32,7 @@ import { DEFAULT_CONFIG_DIR } from "../../../env.js";
 import type { OpenCodeAPI } from "../../../instance/opencode-api.js";
 import { ClaudeEventPersistEffectTag } from "../../../persistence/effect/claude-event-persist-effect.js";
 import {
+	type CommitAndSignalJoin,
 	type CommitAndSignalProject,
 	makeCommitAndSignal,
 } from "../../../persistence/effect/commit-and-signal.js";
@@ -79,7 +80,6 @@ import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-s
 import { OpenCodeSessionIds } from "../../daemon/Services/opencode-session-ids.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
 import { OpenCodeAPITag } from "../../provider/Services/opencode-api-service.js";
-import type { DraftChange } from "./input-drafts.js";
 import { OpenCodeSessionCreationGateTag } from "./opencode-runtime-ingress-service.js";
 import { ConfigTag, LoggerTag } from "./services.js";
 import { inheritRead, markSeen } from "./session-attention.js";
@@ -404,9 +404,12 @@ export type ApplySessionCommandOptions = {
 	 * end-session and named-instance cleanup into the command seam.
 	 */
 	readonly upstreamAdapter?: SessionUpstreamAdapter | null;
-} & ( // A joined commit's caller owns publication; Draft changes require this seam's commit.
-	| { readonly project: CommitAndSignalProject; readonly draftChange?: never }
-	| { readonly project?: undefined; readonly draftChange?: DraftChange }
+} & ( // A joined commit's caller owns publication; a joiner needs this seam's own commit.
+	| { readonly project: CommitAndSignalProject; readonly alongside?: never }
+	| {
+			readonly project?: undefined;
+			readonly alongside?: CommitAndSignalJoin<SqlError>;
+	  }
 );
 
 export const openCodeUpstreamAdapter = (
@@ -610,21 +613,21 @@ export const applySessionCommand = (
 			const write = (project: CommitAndSignalProject) =>
 				Effect.gen(function* () {
 					yield* project(yield* append);
-					yield* (options.draftChange?.write ?? Effect.void).pipe(
-						Effect.provideService(SqlClient.SqlClient, sql),
-					);
+					return options.alongside
+						? yield* options.alongside(project)
+						: Effect.void;
 				});
 			yield* Effect.gen(function* () {
-				yield* (
+				const publish = yield* (
 					options.beforeWrite !== undefined
 						? commitAndSignal.write((project) =>
 								Effect.gen(function* () {
 									applied = yield* options.beforeWrite ?? Effect.succeed(true);
-									if (applied) yield* write(project);
+									return applied ? yield* write(project) : Effect.void;
 								}),
 							)
 						: options.project
-							? Effect.flatMap(append, options.project)
+							? Effect.as(Effect.flatMap(append, options.project), Effect.void)
 							: commitAndSignal.write(write)
 				).pipe(
 					Effect.mapError(
@@ -635,7 +638,7 @@ export const applySessionCommand = (
 							}),
 					),
 				);
-				if (applied) yield* options.draftChange?.publish ?? Effect.void;
+				yield* publish;
 			}).pipe(Effect.uninterruptible);
 			if (!applied) return;
 		}
@@ -756,7 +759,7 @@ export const createOpenCodeSession = (
 	reservedSessionId?: string,
 	permissionMode?: SessionPermissionMode,
 	directory?: string,
-	draftChange?: (sessionId: string) => DraftChange,
+	alongside?: (sessionId: string) => CommitAndSignalJoin<SqlError>,
 ) =>
 	Effect.gen(function* () {
 		const api = yield* OpenCodeAPITag;
@@ -800,7 +803,7 @@ export const createOpenCodeSession = (
 				{
 					pick: settings,
 					...(directory === undefined ? {} : { nativeDirectory: directory }),
-					...(draftChange ? { draftChange: draftChange(session.id) } : {}),
+					...(alongside ? { alongside: alongside(session.id) } : {}),
 				},
 			);
 
