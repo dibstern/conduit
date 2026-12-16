@@ -362,12 +362,9 @@ export async function createDaemonProject(
 				Effect.runPromise(
 					verifyReplayParity(join(configDir, "events.db"), {
 						projectId: slug,
-						// Provider reconciliation sets completion outside the event log;
-						// replay clears it when rebuilding the read model.
 						ignoredColumns: [
 							"version",
 							"session_sidebar.row.version",
-							"sessions.history_complete",
 							// A child's drained wake event need not survive its ancestor.
 							// These read annotations are outside the log (ADR-0013).
 							"sessions.woken_at",

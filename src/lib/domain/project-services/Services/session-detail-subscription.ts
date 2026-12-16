@@ -129,17 +129,12 @@ export const subscribeSessionDetail = (options: {
 					: yield* directory
 							.resolve({ _tag: "Id", id: boundId })
 							.pipe(Effect.option, Effect.map(Option.getOrUndefined));
-			if (
-				sessionRow._tag === "Success" &&
-				sessionRow.success?.history_complete === 0
-			) {
-				if (getProviderDriver(account?.driver)?.runsOpenCodeServer) {
-					const ingress = yield* Effect.serviceOption(
-						OpenCodeHistoryReconcileTag,
-					);
-					if (ingress._tag === "Some")
-						yield* ingress.value.reconcileSession(options.sessionId);
-				}
+			if (getProviderDriver(account?.driver)?.runsOpenCodeServer) {
+				const ingress = yield* Effect.serviceOption(
+					OpenCodeHistoryReconcileTag,
+				);
+				if (ingress._tag === "Some")
+					yield* ingress.value.reconcileSession(options.sessionId);
 			}
 			const store = yield* readQuery.readStoreIdentity();
 			const point =

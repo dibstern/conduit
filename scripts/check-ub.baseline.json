@@ -370,9 +370,9 @@
 			"lib.domain.project-services.Services.goal-summary-service.makeGoalSummaryServiceLive": 37
 		},
 		"src/lib/domain/project-services/Services/opencode-runtime-ingress-service.ts": {
-			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.applyBackfill": 63,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.applyBackfill": 58,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.backfill": 37,
-			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ingestSessionEvent": 70,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ingestSessionEvent": 69,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.onReconnect": 13,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ownRunEvents": 59,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverCommands": 59,
@@ -428,7 +428,7 @@
 			"lib.domain.project-services.Services.session-command.sessionUpstreamAdapter": 11
 		},
 		"src/lib/domain/project-services/Services/session-detail-subscription.ts": {
-			"lib.domain.project-services.Services.session-detail-subscription.subscribeSessionDetail": 76
+			"lib.domain.project-services.Services.session-detail-subscription.subscribeSessionDetail": 73
 		},
 		"src/lib/domain/project-services/Services/session-detail-wire.ts": {
 			"lib.domain.project-services.Services.session-detail-wire.encodeSessionDetail": 17

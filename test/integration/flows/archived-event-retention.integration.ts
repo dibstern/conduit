@@ -448,11 +448,7 @@ describe("archived event retention through the daemon", () => {
 		const strict = await Effect.runPromise(
 			verifyReplayParity(flow.project.eventsDbPath, {
 				projectId: "integration-test",
-				ignoredColumns: [
-					"version",
-					"session_sidebar.row.version",
-					"sessions.history_complete",
-				],
+				ignoredColumns: ["version", "session_sidebar.row.version"],
 			}),
 		);
 		flow.scenario["parityWithoutWakeIgnores"] = strict;

@@ -520,15 +520,41 @@ export class EffectOpenCodeRuntimeIngress
 		return true;
 	}
 
-	private invalidateHistory(sessionId: string): Effect.Effect<void, SqlError> {
-		return this.withSql(
-			Effect.flatMap(
-				SqlClient.SqlClient,
-				(sql) =>
-					sql`UPDATE sessions SET history_complete = 0
-						WHERE id = ${sessionId} AND project_id = ${this.projectId}`,
+	/** The REST check's answer, as an event when it changes the session's, read inside the write. */
+	private historyReconciled(sessionId: string, complete: boolean) {
+		return this.sql<{ history_complete: number }>`
+			SELECT history_complete FROM sessions
+			WHERE id = ${sessionId} AND project_id = ${this.projectId}`.pipe(
+			Effect.map(([row]) =>
+				row && (row.history_complete === 1) !== complete
+					? [
+							canonicalEvent(
+								"session.history_reconciled",
+								sessionId,
+								{ complete },
+								{ provider: "opencode" },
+							),
+						]
+					: [],
 			),
+		);
+	}
+
+	/** History the stream may have moved past: recorded as an unanswered check. */
+	private invalidateHistory(sessionId: string) {
+		return this.withSql(
+			this.ingestion.ingestBatch([], {
+				publishToBrowser: false,
+				evidence: this.historyReconciled(sessionId, false),
+			}),
 		).pipe(Effect.asVoid);
+	}
+
+	private lastSequence(sessionId: string) {
+		return this.sql<{ sequence: number | null }>`
+			SELECT MAX(sequence) AS sequence FROM events WHERE session_id = ${sessionId}`.pipe(
+			Effect.map(([row]) => row?.sequence ?? null),
+		);
 	}
 
 	private refreshSyncedSession(
@@ -610,14 +636,6 @@ export class EffectOpenCodeRuntimeIngress
 		if (!fetchSessionMessages) return Effect.void;
 		return Effect.gen({ self: this }, function* () {
 			const historyRevision = this.historyRevisions.get(sessionId) ?? 0;
-			yield* this.withSql(
-				Effect.flatMap(
-					SqlClient.SqlClient,
-					(sql) =>
-						sql`UPDATE sessions SET history_complete = 0
-							WHERE id = ${sessionId} AND project_id = ${this.projectId}`,
-				),
-			);
 			const controller = new AbortController();
 			this.backfillControllers.set(sessionId, controller);
 			const rest = yield* this.backfillFetchPermits
@@ -747,14 +765,13 @@ export class EffectOpenCodeRuntimeIngress
 	): Effect.Effect<void, unknown> {
 		// A fork's seed is context, not history: it is neither stored nor counted.
 		const rest = fetched.filter(({ id }) => !isOpenCodeForkSeed(id));
+		const stale = () =>
+			this.stopped ||
+			this.sessionInstanceIds.get(sessionId) !== providerInstanceId ||
+			generation !== (this.reconnectGenerations.get(providerInstanceId) ?? 0) ||
+			historyRevision !== (this.historyRevisions.get(sessionId) ?? 0);
 		return Effect.gen({ self: this }, function* () {
-			if (
-				this.stopped ||
-				this.sessionInstanceIds.get(sessionId) !== providerInstanceId ||
-				generation !==
-					(this.reconnectGenerations.get(providerInstanceId) ?? 0) ||
-				historyRevision !== (this.historyRevisions.get(sessionId) ?? 0)
-			)
+			if (stale())
 				return yield* Effect.die(new Error("stale OpenCode REST backfill"));
 			const projected = yield* this.withSql(
 				Effect.flatMap(
@@ -871,6 +888,7 @@ export class EffectOpenCodeRuntimeIngress
 				});
 			}
 			let complete = false;
+			let checkedThrough: number | null = null;
 			yield* this.ingestBatch(events, {
 				publishToBrowser: false,
 				beforeCommit: this.withSql(
@@ -896,17 +914,8 @@ export class EffectOpenCodeRuntimeIngress
 									row.rest_digest !== null &&
 									digests.get(row.id) === row.rest_digest,
 							);
-						// This flag caches the REST reconciliation proof. Rebuilding the
-						// read model from events resets it to 0 until the next sighting.
-						yield* sql`UPDATE sessions SET history_complete = ${complete ? 1 : 0}
-							WHERE id = ${sessionId} AND project_id = ${this.projectId}`;
-						if (
-							this.stopped ||
-							this.sessionInstanceIds.get(sessionId) !== providerInstanceId ||
-							generation !==
-								(this.reconnectGenerations.get(providerInstanceId) ?? 0) ||
-							historyRevision !== (this.historyRevisions.get(sessionId) ?? 0)
-						) {
+						checkedThrough = yield* this.lastSequence(sessionId);
+						if (stale()) {
 							return yield* Effect.die(
 								new Error("stale OpenCode REST backfill"),
 							);
@@ -919,6 +928,17 @@ export class EffectOpenCodeRuntimeIngress
 					Number.MAX_SAFE_INTEGER,
 				),
 			);
+			// The check is recorded in a write of its own, so it holds only if no
+			// event for the session landed and no reconnect began in between.
+			yield* this.ingestion.ingestBatch([], {
+				publishToBrowser: false,
+				evidence: Effect.gen({ self: this }, function* () {
+					complete &&=
+						!stale() &&
+						(yield* this.lastSequence(sessionId)) === checkedThrough;
+					return yield* this.historyReconciled(sessionId, complete);
+				}),
+			});
 			if (
 				!this.stopped &&
 				this.sessionInstanceIds.get(sessionId) === providerInstanceId &&
@@ -1639,12 +1659,12 @@ export class EffectOpenCodeRuntimeIngress
 				return { ok: false, reason: "no-session" } as const;
 			}
 			// A turn conduit did not start writes no live message when the stream
-			// misses its message events, so a synced session rereads history once
-			// the turn settles.
+			// misses its message events, so a busy session withdraws its stored
+			// answer, even one an earlier process recorded, and rereads history
+			// once the turn settles.
 			if (
 				isSessionStatusEvent(event) &&
-				event.properties.status?.type === "busy" &&
-				this.syncedSessions.has(sessionId)
+				event.properties.status?.type === "busy"
 			)
 				yield* this.invalidateHistory(sessionId);
 			const translation = this.translator.forkSession(sessionId);
@@ -1809,12 +1829,17 @@ export class EffectOpenCodeRuntimeIngress
 					: undefined;
 			const ingestOptions = {
 				publishToBrowser: false,
-				...(translation.droppedRewrite
-					? { beforeCommit: this.invalidateHistory(sessionId) }
-					: {}),
-				...(startedProcess
-					? { evidence: this.processStarted(sessionId, startedProcess) }
-					: {}),
+				evidence: Effect.map(
+					Effect.all([
+						translation.droppedRewrite
+							? this.historyReconciled(sessionId, false)
+							: Effect.succeed([]),
+						startedProcess
+							? this.processStarted(sessionId, startedProcess)
+							: Effect.succeed([]),
+					]),
+					(all) => all.flat(),
+				),
 				afterCommit: Effect.gen({ self: this }, function* () {
 					if (startedProcess)
 						this.reportedProcesses.set(sessionId, startedProcess);
@@ -2017,12 +2042,20 @@ export class EffectOpenCodeRuntimeIngress
 					yield* this.sessionGate(sessionId).withPermits(1)(
 						Effect.gen({ self: this }, function* () {
 							if (this.sessionInstanceIds.get(sessionId) !== instanceId) return;
-							const rows = yield* sql<{
-								id: string;
-							}>`UPDATE sessions SET history_complete = 0
-								WHERE id = ${sessionId} AND project_id = ${this.projectId} RETURNING id`;
-							if (rows.length > 0)
+							if (yield* this.hasProjectedSession(sessionId)) {
+								// Missed events may have moved history; the backfill checks it again.
+								yield* this.invalidateHistory(sessionId).pipe(
+									Effect.catchCause((cause) =>
+										Effect.sync(() =>
+											this.log.warn("OpenCode history invalidation failed", {
+												sessionId,
+												error: Failure.renderCause(cause),
+											}),
+										),
+									),
+								);
 								yield* this.startBackfill(sessionId, instanceId);
+							}
 							// CONTRACT.md 9 "OpenCode adapter": the reporter reports to every session bound
 							// to the instance. A respawned process may send nothing for a session it bound
 							// before, so its start is reported here, retiring the old id (L1). Read as the
@@ -2108,13 +2141,20 @@ export class EffectOpenCodeRuntimeIngress
 				(sql) =>
 					sql<{
 						provider: string | null;
-					}>`SELECT provider FROM sessions
+						history_complete: number;
+					}>`SELECT provider, history_complete FROM sessions
 						WHERE id = ${sessionId} AND project_id = ${this.projectId}`,
 			),
 		).pipe(
 			Effect.flatMap((rows) => {
 				const instanceId = rows[0]?.provider;
-				if (!instanceId) return Effect.void;
+				// The stored answer counts once this process has checked it.
+				if (
+					!instanceId ||
+					(rows[0]?.history_complete === 1 &&
+						this.syncedSessions.has(sessionId))
+				)
+					return Effect.void;
 				this.rememberSessionInstance(sessionId, instanceId);
 				return this.startBackfill(sessionId, instanceId);
 			}),
@@ -2257,7 +2297,5 @@ export const makeEffectOpenCodeRuntimeIngress = (
 			...(retries._tag === "Some" ? { retryingOf: retries.value } : {}),
 		});
 		yield* ingress.recoverEffect();
-		// Reconciliation proof is valid only for the process that fetched REST.
-		yield* sql`UPDATE sessions SET history_complete = 0 WHERE project_id = ${projectId}`;
 		return ingress;
 	});

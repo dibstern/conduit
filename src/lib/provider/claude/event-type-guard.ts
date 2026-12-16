@@ -95,6 +95,10 @@ export const CLAUDE_EVENT_CLASSIFICATION = {
 		produced: false,
 		reason: "Conduit-owned cut committed at send admission or upstream removal",
 	},
+	"session.history_reconciled": {
+		produced: false,
+		reason: "OpenCode REST reconciliation; Claude keeps no provider history",
+	},
 	"head.move_started": {
 		produced: false,
 		reason: "Conduit-owned head move journal, with no Claude SDK mutation",

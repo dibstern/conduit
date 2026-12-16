@@ -48,7 +48,6 @@ const checkParity = (harness: DaemonProject) =>
 			ignoredColumns: [
 				"version",
 				"session_sidebar.row.version",
-				"sessions.history_complete",
 				"sessions.seen_version",
 				"sessions.unread",
 				"session_sidebar.row.session.unread",

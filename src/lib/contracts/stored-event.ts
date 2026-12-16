@@ -958,6 +958,11 @@ export const CanonicalEvents = {
 			moveId: Schema.optionalKey(Schema.String),
 		}),
 	),
+	// Whether the store held OpenCode's REST history at the last check. OpenCode ingress appends
+	// it when a check changes the answer, and false when the stream may have moved past it.
+	"session.history_reconciled": live(
+		Schema.Struct({ complete: Schema.Boolean }),
+	),
 	// 82tn.49, ADR-0014: a head move is journalled started, then moved; a start with no moved is a
 	// move in progress, which the inbox's admit reads. 82tn.51: `from` and `to` are the Head before
 	// and after (null is the empty root); a move without them landed through the rewind events.

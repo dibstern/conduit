@@ -34,11 +34,7 @@ describe("Replay parity through the daemon", () => {
 		harness = await createDaemonProject("chat-tool-call");
 		evidence = {
 			ticket: "conduit-test-hiuf.2",
-			ignoredProjectionColumns: [
-				"version",
-				"session_sidebar.row.version",
-				"sessions.history_complete",
-			],
+			ignoredProjectionColumns: ["version", "session_sidebar.row.version"],
 		};
 		const client = await harness.connectWsClient();
 		await client.waitForInitialState();

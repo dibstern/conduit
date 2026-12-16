@@ -5,8 +5,8 @@
  * (audit.md rows 79-87), written before the code:
  * 79/80 a project nothing has opened, or added while running, has no
  *    ingestion to land a provider event in;
- * 82 after a restart a cold project keeps the last process's OpenCode history
- *    proof, because only a project start cleared it;
+ * 82 retired by 5dwwx.23: the stored history answer is projected from events
+ *    and outlives a restart; only the ingress's in-memory check is per process;
  * 83 two projects sharing a folder share a translator's sessionless parts or
  *    write each other's rows;
  * 86 a project reopened while registered forgets a pending permission;
@@ -376,33 +376,6 @@ describe("82tn.16: each project's ingestion side lives with the project", () => 
 		await opened.stop();
 		evidence.observed = { alerts };
 		expect(alerts).toEqual(["unviewed"]);
-	});
-
-	it("clears a project's history proof on its first use after a restart", async () => {
-		const harness = start("restart");
-		const first = harness.boot();
-		await first.register("alpha");
-		const opened = await first.open("alpha");
-		await opened.run(
-			Effect.flatMap(ProviderRuntimeIngestionTag, (ingestion) =>
-				ingestion.ingest(created("s1")),
-			),
-		);
-		await opened.stop();
-		await first.sql(
-			(sql) => sql`UPDATE sessions SET history_complete = 1 WHERE id = 's1'`,
-		);
-		await first.stop();
-		const second = harness.boot();
-		await second.register("alpha");
-		await second.inProject("alpha", Effect.void);
-		const observed = {
-			rows: await second.sql(
-				(sql) => sql`SELECT id, history_complete FROM sessions`,
-			),
-		};
-		evidence.observed = observed;
-		expect(observed.rows).toEqual([{ id: "s1", history_complete: 0 }]);
 	});
 });
 

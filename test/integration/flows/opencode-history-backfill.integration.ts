@@ -552,7 +552,8 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 		stack = undefined;
 		mock.setExactResponse("GET", restPath, 200, [u1, a1, u2]);
 		stack = await startStack(mock, dbPath);
-		expect(await historyComplete(dbPath)).toBe(false);
+		// The stored answer outlives the process; the new one has not checked it.
+		expect(await historyComplete(dbPath)).toBe(true);
 		const client = new TestWsClient(
 			`ws://127.0.0.1:${stack.port}/rpc?p=iea-backfill&session=${SESSION_ID}`,
 		);
@@ -561,7 +562,10 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 			await client.subscribeFamily(SESSION_ID);
 			await client.viewSession(SESSION_ID, "iea-backfill");
 			await client.loadTranscriptSnapshot(SESSION_ID, "iea-backfill");
-			await waitFor(() => historyComplete(dbPath), "reconciliation after open");
+			await waitFor(
+				async () => (await projectedTexts(dbPath))["msg_u2"] !== undefined,
+				"reconciliation after open",
+			);
 			const history = await client.loadMoreHistory(
 				SESSION_ID,
 				undefined,
@@ -600,7 +604,7 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 		}
 	}, 60_000);
 
-	it("resets a named instance's persisted proof and reconciles through that instance on open", async () => {
+	it("rechecks a named instance's persisted answer through that instance on open", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "conduit-iea-named-restart-"));
 		const dbPath = join(dir, "events.db");
 		const restPath = `/session/${SESSION_ID}/message`;
@@ -643,7 +647,6 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 		);
 		mock.setExactResponse("GET", restPath, 200, [u1, a1]);
 		stack = await startStack(mock, dbPath);
-		expect(await historyComplete(dbPath)).toBe(false);
 		const client = new TestWsClient(
 			`ws://127.0.0.1:${stack.port}/rpc?p=iea-backfill&session=${SESSION_ID}`,
 		);
@@ -653,7 +656,7 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 			await client.viewSession(SESSION_ID, "iea-backfill");
 			await client.loadTranscriptSnapshot(SESSION_ID, "iea-backfill");
 			await waitFor(
-				() => historyComplete(dbPath),
+				async () => (await projectedTexts(dbPath))["msg_u2"] !== undefined,
 				"named instance reconciliation",
 			);
 			const history = await client.loadMoreHistory(
@@ -681,6 +684,37 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 		}
 	}, 60_000);
 
+	it("withdraws an earlier process's stored answer when the session turns busy", async () => {
+		const dbPath = join(
+			mkdtempSync(join(tmpdir(), "conduit-iea-busy-restart-")),
+			"events.db",
+		);
+		mock = new MockOpenCodeServer(loadOpenCodeRecording("chat-simple"));
+		await mock.start();
+		mock.setExactResponse("GET", `/session/${SESSION_ID}/message`, 200, [
+			u1,
+			a1,
+		]);
+		stack = await startStack(mock, dbPath);
+		mock.emitTestEvent("session.created", {
+			info: { id: SESSION_ID, title: "Existing session" },
+		});
+		await waitFor(() => historyComplete(dbPath), "initial reconciliation");
+		await stack.stop();
+		stack = undefined;
+		// No REST check can answer again, so only the busy event moves the column.
+		mock.setExactResponse("GET", `/session/${SESSION_ID}/message`, 500, {});
+		stack = await startStack(mock, dbPath);
+		mock.emitTestEvent("session.status", {
+			sessionID: SESSION_ID,
+			status: { type: "busy" },
+		});
+		await waitFor(
+			async () => !(await historyComplete(dbPath)),
+			"busy invalidation after restart",
+		);
+	});
+
 	it("reconciles a rebuilt completeness flag on the next session sighting", async () => {
 		const dbPath = join(
 			mkdtempSync(join(tmpdir(), "conduit-iea-rebuild-")),
@@ -699,7 +733,7 @@ describe("Integration: OpenCode history backfill on first sighting", () => {
 		await waitFor(() => historyComplete(dbPath), "initial reconciliation");
 		await stack.stop();
 		stack = undefined;
-		// Simulate the 0 produced by the replay test before restarting ingress.
+		// A stored 0 is an unanswered check, e.g. left by a crash mid-stream.
 		await readStore(
 			dbPath,
 			Effect.flatMap(

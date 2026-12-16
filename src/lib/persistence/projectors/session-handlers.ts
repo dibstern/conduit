@@ -240,6 +240,12 @@ export const sessionHandlers = {
 			params: [event.sessionId],
 		},
 	],
+	"session.history_reconciled": (event) => [
+		{
+			sql: "UPDATE sessions SET history_complete = ? WHERE id = ?",
+			params: [event.data.complete ? 1 : 0, event.sessionId],
+		},
+	],
 	"session.rewind_committed": (event) => [
 		{
 			sql: "UPDATE sessions SET updated_at = ? WHERE id = ?",
