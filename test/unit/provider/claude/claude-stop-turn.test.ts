@@ -21,7 +21,7 @@ describe("turn-only Stop interactions", () => {
 	it.each([
 		"Bash",
 		"AskUserQuestion",
-	])("settles %s and its foreground tool while retaining the query", async (toolName) => {
+	])("settles %s, leaving its foreground tool to its Run, while retaining the query", async (toolName) => {
 		const requested = await Effect.runPromise(Deferred.make<void>());
 		const query = createMockQuery([]);
 		const sink = createMockEventSink();
@@ -118,16 +118,12 @@ describe("turn-only Stop interactions", () => {
 						"Turn interrupted",
 						{ recoverQuestions: false },
 					);
+					// The open tool ends with its Run, not a completion (ADR-0017 4).
 					expect(
-						push.mock.calls
-							.filter(([event]) => event.type === "tool.completed")
-							.map(([event]) => event.data),
-					).toContainEqual(
-						expect.objectContaining({
-							partId: "foreground-tool",
-							fileChanges: [],
-						}),
-					);
+						push.mock.calls.filter(
+							([event]) => event.type === "tool.completed",
+						),
+					).toEqual([]);
 					expect(
 						push.mock.calls.filter(([event]) => event.type === "turn.error"),
 					).toEqual([]);

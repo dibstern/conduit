@@ -1536,8 +1536,10 @@ describe("Codex turns through the real daemon and detached runner", () => {
 		TIMEOUT * 2,
 	);
 
+	// conduit-test-819ve.27 (ADR-0017 4): the turn sends no completion for a card it leaves open,
+	// so the row ends with its Run and no outcome, never as a fake success.
 	it(
-		"settles unfinished thinking and generic cards before the turn completes",
+		"ends unfinished thinking before the turn completes and leaves an open card to its Run",
 		async () => {
 			const { fixture, browser, id } = await startTurn(
 				"open-items",
@@ -1558,14 +1560,24 @@ describe("Codex turns through the real daemon and detached runner", () => {
 			const terminal = events.findIndex(
 				({ type }) => type === "turn.completed",
 			);
-			const cardEnd = events.findIndex(({ type }) => type === "tool.completed");
 			const thinkingEnd = events.findIndex(
 				({ type }) => type === "thinking.end",
 			);
-			expect(cardEnd).toBeGreaterThan(-1);
 			expect(thinkingEnd).toBeGreaterThan(-1);
-			expect(cardEnd).toBeLessThan(terminal);
 			expect(thinkingEnd).toBeLessThan(terminal);
+			expect(events.map(({ type }) => type)).not.toContain("tool.completed");
+			const db = new Database(fixture.daemonStorePath(), { readonly: true });
+			try {
+				expect(
+					db
+						.prepare(
+							"SELECT p.status, p.ended_by AS endedBy FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool'",
+						)
+						.all(id),
+				).toEqual([{ status: null, endedBy: "run" }]);
+			} finally {
+				db.close();
+			}
 		},
 		TIMEOUT * 2,
 	);

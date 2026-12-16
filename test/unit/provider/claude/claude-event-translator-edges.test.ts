@@ -772,15 +772,7 @@ describe("ClaudeEventTranslator edges", () => {
 				input: expect.objectContaining({ description: "Audit", prompt: "Go" }),
 			},
 		]);
-		expect(dataOf("tool.completed")).toEqual([
-			{
-				messageId: "",
-				partId: "tu-agent",
-				result: null,
-				duration: 0,
-				fileChanges: [],
-			},
-		]);
+		expect(dataOf("tool.completed")).toEqual([]);
 		expect([...ctx.inFlightTools.keys()]).toEqual([1]);
 	});
 

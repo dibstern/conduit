@@ -733,32 +733,21 @@ export function settleCodexItems(
 	const events: ProviderRuntimeEvent[] = [];
 	const parts: ContentPart[] = [];
 	for (const part of state.parts) {
-		// A background terminal's row outlives its turn: its own completion or the Run Ledger
-		// ends it (82tn.45, CONTRACT.md 2817).
-		if (
-			part.kind === "tool" &&
-			(part.metadata["childSessionId"] ||
-				(!part.closed && part.metadata["providerTaskId"]))
-		) {
+		// A tool stays open past its turn: its own completion ends it, else its Run's end or the
+		// Run Ledger does (82tn.45, ADR-0017 4). Closing it here would let a later goal turn's
+		// snapshot report it completed.
+		if (part.kind === "tool") {
 			parts.push(part);
 			continue;
 		}
 		parts.push({ ...part, closed: true });
 		if (part.closed || part.kind === "text") continue;
-		const [updated, event] =
-			part.kind === "thinking"
-				? codexRuntimeEvent(
-						next,
-						"thinking.end",
-						{ messageId: state.messageId, partId: part.id },
-						part.itemId,
-					)
-				: codexRuntimeEvent(
-						next,
-						"tool.completed",
-						toolCompletion(part, state.messageId),
-						part.itemId,
-					);
+		const [updated, event] = codexRuntimeEvent(
+			next,
+			"thinking.end",
+			{ messageId: state.messageId, partId: part.id },
+			part.itemId,
+		);
 		next = updated;
 		events.push(event);
 	}

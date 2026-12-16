@@ -2773,7 +2773,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 										...task,
 										outcome: "interrupted",
 									});
-							yield* this.completeTurnToolsEffect(ctx, false);
+							// An open tool ends with its Run, not a completion (ADR-0017 4).
+							ctx.inFlightTools.clear();
 							yield* this.cancelInteractionsEffect(
 								ctx,
 								"Turn interrupted",
@@ -3694,33 +3695,6 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		});
 	}
 
-	/** Complete turn-scoped tools without changing query or background-task ownership. */
-	private completeTurnToolsEffect(
-		ctx: ClaudeSessionContext,
-		recoverQuestions: boolean,
-	): Effect.Effect<void> {
-		return Effect.gen(function* () {
-			for (const [, tool] of ctx.inFlightTools) {
-				if (recoverQuestions && tool.toolName === "AskUserQuestion") continue;
-				const event = claudeRuntimeEvent(
-					"tool.completed",
-					ctx.sessionId,
-					{
-						messageId:
-							ctx.activeAssistantMessageId ?? ctx.lastAssistantUuid ?? "",
-						partId: tool.itemId,
-						result: null,
-						duration: 0,
-						fileChanges: [],
-					},
-					ctx.toolRunIds?.get(tool.itemId),
-				);
-				if (ctx.eventSink) yield* ctx.eventSink.push(event).pipe(Effect.ignore);
-			}
-			ctx.inFlightTools.clear();
-		});
-	}
-
 	/** Denies open approvals and rejects open questions. */
 	private cancelInteractionsEffect(
 		ctx: ClaudeSessionContext,
@@ -3759,7 +3733,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	}
 
 	/**
-	 * Session disposal completes tools except recoverable questions, denies
+	 * Session disposal forgets open tools, which end with their Run, denies
 	 * pending approvals, closes the prompt queue and interrupts the SDK query.
 	 * Terminal state
 	 * belongs to the SDK stream or the confirmed process-exit path.
@@ -3774,7 +3748,7 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			if (ctx.stopped) return;
 			ctx.stopped = true;
 
-			yield* this.completeTurnToolsEffect(ctx, recoverQuestions);
+			ctx.inFlightTools.clear();
 
 			yield* this.cancelInteractionsEffect(ctx, reason, recoverQuestions);
 

@@ -149,7 +149,7 @@ describe("Codex Tool File Change", () => {
 		expect(events.at(-1)?.data).toHaveProperty("fileChanges", []);
 	});
 
-	it("does not claim unfinished writes when settling an interrupted tool", () => {
+	it("sends no completion, so claims no writes, when settling an unfinished tool", () => {
 		const [started] = apply(
 			initial,
 			"item/started",
@@ -165,7 +165,7 @@ describe("Codex Tool File Change", () => {
 			),
 		);
 		const [, events] = settleCodexItems(started);
-		expect(events.at(-1)?.data).toHaveProperty("fileChanges", []);
+		expect(events.map(({ type }) => type)).not.toContain("tool.completed");
 	});
 
 	it("retains typed changes in a transcript snapshot", () => {

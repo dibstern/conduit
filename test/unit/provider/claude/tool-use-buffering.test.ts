@@ -211,10 +211,8 @@ describe("ClaudeEventTranslator — tool_use buffering", () => {
 		expect(toolStarted).toHaveLength(1);
 		expect(dataOf(toolStarted[0])["toolName"]).toBe("Read");
 
-		// tool.completed should also be emitted for the interrupted tool
-		const toolCompleted = events.filter((e) => e.type === "tool.completed");
-		expect(toolCompleted).toHaveLength(1);
-		expect(dataOf(toolCompleted[0])["fileChanges"]).toEqual([]);
+		// The interrupted tool ends with its Run, not a completion (ADR-0017 4).
+		expect(events.map((e) => e.type)).not.toContain("tool.completed");
 	});
 
 	it("bufferedInput overrides non-empty initial block.input", async () => {

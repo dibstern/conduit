@@ -194,6 +194,50 @@ describe("Claude Stop on the Run Ledger, in the live order", () => {
 		proofs.push({ case: `cancel after start, ${order}`, sessionId, ...state });
 	});
 
+	// conduit-test-819ve.27 (ADR-0017 4): the recorded Stop without the Bash call's tool_result
+	// (27). The interrupt sends no completion for the open call, so its row ends with the Run and
+	// no outcome, never as a fake success.
+	it("ends a tool call the Stop leaves open with its Run, and no outcome", async () => {
+		const { fixture, browser } = await replay([
+			...lines(1, 25),
+			...lines(28, 30),
+		]);
+		const sessionId = await browser.createSession("Claude stop, tool open");
+		void browser.send(sessionId, "Alpha").catch(() => undefined);
+		// test-waits-allow polling: the replay holds at its recorded interrupt; only the store shows it.
+		await vi.waitFor(() => expect(prompted(fixture, "Alpha")).toBe(true), {
+			timeout: 10_000,
+		});
+		await fixture.requestRpc({
+			_tag: "CancelSession",
+			sessionId,
+			commandId: randomUUID(),
+		});
+		// test-waits-allow polling: the Run's end reaches only the store.
+		await vi.waitFor(
+			() => expect(read(fixture, sessionId).ends).toHaveLength(1),
+			{ timeout: 15_000 },
+		);
+		const db = new Database(fixture.daemonStorePath(), { readonly: true });
+		try {
+			const tools = db
+				.prepare(
+					"SELECT p.tool_name AS tool, p.status, p.ended_by AS endedBy FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool'",
+				)
+				.all(sessionId);
+			const completions = db
+				.prepare(
+					"SELECT count(*) AS n FROM events WHERE session_id = ? AND type = 'tool.completed'",
+				)
+				.get(sessionId);
+			proofs.push({ case: "stop with a tool open", sessionId, tools });
+			expect(tools).toEqual([{ tool: "Bash", status: null, endedBy: "run" }]);
+			expect(completions).toEqual({ n: 0 });
+		} finally {
+			db.close();
+		}
+	});
+
 	it("keeps both inputs an interrupt's receipt lists still queued, and ends their Run once at the merged result naming them", async () => {
 		// The live order with two steers: both queued (26 and a second), the interrupt (27-29),
 		// the stopped input's cancelled (30), both started (31 and a second), one merged turn

@@ -89,7 +89,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 	});
 
 	describe("shutdown()", () => {
-		it("leaves an in-flight question open while completing other tools", async () => {
+		it("leaves in-flight tools to end with their Run, and recovers questions", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const sink = {
 				...createMockEventSink(),
@@ -115,7 +115,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			const completed = (sink.push as ReturnType<typeof vi.fn>).mock.calls
 				.map(([event]) => event as CanonicalEvent)
 				.filter((event) => event.type === "tool.completed");
-			expect(completed.map((event) => event.data.partId)).toEqual(["tool-1"]);
+			expect(completed).toEqual([]);
 			expect(sink.cancelSessionInteractions).toHaveBeenCalledWith(
 				"Provider instance shutting down",
 				{ recoverQuestions: true },
@@ -731,7 +731,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			expect(ctx.stopped).toBe(true);
 		});
 
-		it("completes non-question tools via EventSink on End", async () => {
+		it("sends no completion for open tools on End", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const sink = createMockEventSink();
 			const ctx = makeFakeSessionContext("sess-1");
@@ -767,15 +767,8 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			const completedEvents = pushCalls.filter(
 				(call) => call[0].type === "tool.completed",
 			);
-			expect(completedEvents).toHaveLength(2);
-			expect(completedEvents[0]?.[0].data).toMatchObject({
-				partId: "tool-1",
-				result: null,
-			});
-			expect(completedEvents[1]?.[0].data).toMatchObject({
-				partId: "tool-2",
-				result: null,
-			});
+			expect(completedEvents).toEqual([]);
+			expect(ctx.inFlightTools.size).toBe(0);
 		});
 
 		it("leaves an in-flight turn pending after silent interrupt acknowledgement", async () => {

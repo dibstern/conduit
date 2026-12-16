@@ -2258,7 +2258,7 @@ export class ClaudeEventTranslator {
 	}
 
 	/** Flush any pendingStart tools (e.g. on stream interruption).
-	 *  Emits tool.started + tool.completed for each buffered tool. */
+	 *  Emits tool.started for each buffered tool; it ends with its Run (ADR-0017 4). */
 	flushPendingTools(
 		ctx: ClaudeSessionContext,
 	): Effect.Effect<void, EventSinkError> {
@@ -2272,16 +2272,6 @@ export class ClaudeEventTranslator {
 			for (const [index, tool] of ctx.inFlightTools) {
 				if (!tool.pendingStart) continue;
 				yield* this.pushBufferedToolStart(ctx, tool);
-				yield* this.push(
-					ctx,
-					makeProviderRuntimeEvent("tool.completed", ctx.sessionId, {
-						messageId: this.currentAssistantMessageId,
-						partId: tool.itemId,
-						result: null,
-						duration: 0,
-						fileChanges: [],
-					}),
-				);
 				ctx.inFlightTools.delete(index);
 			}
 		});
