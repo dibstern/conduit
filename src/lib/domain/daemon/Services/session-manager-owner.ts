@@ -1,12 +1,9 @@
-import { Context, Effect, Layer, Ref, Semaphore } from "effect";
+import { Context, Effect, Layer, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
 import { SessionManagerError } from "../../project-services/Services/session-manager-error.js";
 import {
-	emptySessionManagerState,
-	forgetSession,
 	makeSessionManagerCoordination,
 	type SessionManagerCoordination,
-	type SessionManagerState,
 } from "../../project-services/Services/session-manager-state.js";
 import {
 	type OwnerScopeClosedError,
@@ -15,11 +12,10 @@ import {
 } from "./owner-scopes.js";
 
 export interface ProjectSessionManager {
-	readonly state: Ref.Ref<SessionManagerState>;
 	readonly coordination: SessionManagerCoordination;
 }
 
-/** Each project's session manager state, held by the daemon so a reopened project keeps it. */
+/** Each project's session manager coordination, held by the daemon so a reopened project keeps it. */
 export class SessionManagerOwner extends Context.Service<
 	SessionManagerOwner,
 	{
@@ -50,7 +46,6 @@ export const SessionManagerOwnerLive = Layer.effect(
 						return yield* scope.acquire<ProjectSessionManager, never, never>(
 							Effect.acquireRelease(
 								Effect.gen(function* () {
-									const state = yield* Ref.make(emptySessionManagerState());
 									const held = new Set<string>();
 									const hold = (sessionId: string) =>
 										held.has(sessionId)
@@ -60,15 +55,7 @@ export const SessionManagerOwnerLive = Layer.effect(
 														scope.acquire<Set<string>, never, never>(
 															Effect.acquireRelease(
 																Effect.sync(() => held.add(sessionId)),
-																() =>
-																	Ref.update(
-																		state,
-																		forgetSession(sessionId),
-																	).pipe(
-																		Effect.andThen(
-																			Effect.sync(() => held.delete(sessionId)),
-																		),
-																	),
+																() => Effect.sync(() => held.delete(sessionId)),
 															),
 														),
 													),
@@ -97,7 +84,6 @@ export const SessionManagerOwnerLive = Layer.effect(
 													),
 												);
 									const created = {
-										state,
 										coordination: yield* makeSessionManagerCoordination(hold),
 									};
 									projects.set(projectId, created);

@@ -19,9 +19,7 @@ describe("agent selection state", () => {
 	it.effect("uses the switched agent when sending the next prompt", () => {
 		const api = makeMockOpenCodeAPI();
 		vi.mocked(api.session.prompt).mockResolvedValue(undefined);
-		const sessionManagerService = makeMockSessionManagerService({
-			recordMessageActivity: vi.fn(() => Effect.void),
-		});
+		const sessionManagerService = makeMockSessionManagerService();
 		const engine = withDispatchEffect({
 			dispatch: vi.fn(async () => ({
 				status: "completed",
@@ -80,9 +78,7 @@ describe("agent selection state", () => {
 	it.effect("uses the default agent when no session override exists", () => {
 		const api = makeMockOpenCodeAPI();
 		vi.mocked(api.session.prompt).mockResolvedValue(undefined);
-		const sessionManagerService = makeMockSessionManagerService({
-			recordMessageActivity: vi.fn(() => Effect.void),
-		});
+		const sessionManagerService = makeMockSessionManagerService();
 		const engine = withDispatchEffect({
 			dispatch: vi.fn(async () => ({
 				status: "completed",

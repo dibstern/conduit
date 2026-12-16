@@ -1283,11 +1283,8 @@ export const sessionsHandlers = {
 				const session = yield* forkSession(request.sessionId, {
 					side: { title: request.title, inputId: request.inputId },
 				});
-				// Refresh now rather than on the next projection burst: the side
-				// thread's first turn must not read as activity on its parent.
 				const sessionManager = yield* projectSessionManager;
 				yield* sessionManager.holdSession(session.id);
-				yield* sessionManager.refreshSessionLineage();
 				return session.id;
 			}).pipe(sideThreadStarts.withPermits(1));
 			// Idempotent per input id, so a retry re-admits only a lost prompt.

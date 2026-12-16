@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Option, Ref, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -18,7 +18,6 @@ import { ConfigTag } from "../../../src/lib/domain/project-services/Services/ser
 import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { subscribeSessionFamily } from "../../../src/lib/domain/project-services/Services/session-family-subscription.js";
 import { makeSessionListOperations } from "../../../src/lib/domain/project-services/Services/session-manager-list.js";
-import { emptySessionManagerState } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { subscribeShell } from "../../../src/lib/domain/project-services/Services/shell-subscription.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
@@ -316,7 +315,6 @@ describe("Session Rows read paths", () => {
 							overlay([sessionId]),
 						);
 						const operations = makeSessionListOperations({
-							stateRef: yield* Ref.make(emptySessionManagerState()),
 							readQuery,
 							sql,
 							accounts,

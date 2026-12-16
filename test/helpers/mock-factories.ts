@@ -117,9 +117,7 @@ import {
 } from "../../src/lib/domain/project-services/Services/session-manager-service.js";
 import {
 	makeSessionManagerCoordination,
-	makeSessionManagerStateLive,
 	SessionManagerCoordinationTag,
-	type SessionManagerState,
 } from "../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
 	makeOverridesStateLive,
@@ -486,14 +484,11 @@ export function makeMockSessionManagerService(
 		setSessionDiffBase: vi.fn(() => Effect.succeed(false)),
 		snoozeSession: vi.fn(() => Effect.succeed(false)),
 		unsnoozeSession: vi.fn(() => Effect.succeed(false)),
-		recordMessageActivity: vi.fn(() => Effect.void),
-		addToParentMap: vi.fn(() => Effect.void),
 		getSessionParentMap: vi.fn(() => Effect.succeed(new Map())),
 		incrementPendingQuestionCount: vi.fn(() => Effect.void),
 		decrementPendingQuestionCount: vi.fn(() => Effect.void),
 		setPendingQuestionCounts: vi.fn(() => Effect.void),
 		holdSession: vi.fn(() => Effect.succeed(true)),
-		refreshSessionLineage: vi.fn(() => Effect.void),
 		...overrides,
 	} as unknown as SessionManagerService;
 }
@@ -984,7 +979,6 @@ export function makeTestHandlerLayer(
 				Layer.provide(
 					Layer.mergeAll(
 						openCodeApiLayer,
-						makeSessionManagerStateLive(),
 						sessionWorkspaceLayer,
 						activityLayer,
 						Layer.succeed(LoggerTag)(log),
@@ -1085,7 +1079,6 @@ export function makeTestHandlerLayer(
  */
 export interface TestDaemonStateLayerOptions {
 	daemonState?: Partial<DaemonState>;
-	sessionManagerState?: Partial<SessionManagerState>;
 	instanceManagerConfig?: Partial<InstanceManagerConfig>;
 	rateLimiter?: { maxRequests: number; windowMs: number };
 }
@@ -1107,7 +1100,6 @@ export function makeTestDaemonStateLayer(
 ): Layer.Layer<any> {
 	return Layer.mergeAll(
 		makeDaemonStateLive(opts?.daemonState),
-		makeSessionManagerStateLive(opts?.sessionManagerState),
 		makePollerStateLive(),
 		makeInstanceManagerStateLive(opts?.instanceManagerConfig, [], {
 			launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -1124,7 +1116,7 @@ export function makeTestDaemonStateLayer(
  *
  * Useful for integration-style Effect tests that need both mock services
  * (OpenCodeAPI, WebSocketHandler, etc.) and real Effect state (Ref-backed
- * SessionManagerState, InstanceManagerState, etc.).
+ * InstanceManagerState, etc.).
  */
 export function makeTestFullLayer(
 	opts?: TestHandlerLayerOptions & TestDaemonStateLayerOptions,

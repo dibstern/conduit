@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, HashMap, Layer, PubSub, Scope } from "effect";
+import { Deferred, Effect, Exit, Layer, PubSub, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it, vi } from "vitest";
 import {
@@ -13,7 +13,6 @@ import {
 	LoggerTag,
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
 	makePollerPubSubLive,
 	makePollerStateLive,
@@ -42,9 +41,6 @@ const pollerLayer = (api: ReturnType<typeof makeMockOpenCodeAPI>) =>
 				makePollerPubSubLive(),
 				ProjectStatusSnapshotLive,
 				Layer.effect(SessionActivityTag, makeSessionActivity),
-				makeSessionManagerStateLive({
-					cachedParentMap: HashMap.make(["child", "parent"]),
-				}),
 			),
 		),
 	);

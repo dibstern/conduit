@@ -153,9 +153,6 @@ export const sendMessageToSession = (input: SendMessageToSessionInput) =>
 			`client=${clientId} session=${activeId} → ${text.slice(0, 80)}${text.length > 80 ? "…" : ""}`,
 		);
 
-		// Track message activity
-		yield* sessionManagerService.recordMessageActivity(activeId);
-
 		// The inbox records the session pick; dispatch re-reads the durable pick.
 		const request = yield* sessionInputRequest(activeId, text);
 		const inbox = yield* SessionInboxTag;

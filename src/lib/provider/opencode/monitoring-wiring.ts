@@ -74,7 +74,6 @@ interface SSEConnectionHealthLike {
 
 /** Narrowed Effect session service capabilities needed by monitoring wiring. */
 interface SessionServiceLike {
-	refreshSessionLineage(): Promise<void>;
 	getSessionParentMap(options?: {
 		readonly activityOnly?: boolean;
 	}): Map<string, string>;
@@ -509,21 +508,7 @@ export function wireMonitoring(
 		log: statusLog,
 	};
 
-	statusPoller.on("changed", async (statuses, statusesChanged) => {
-		if (!monitoringActive) return;
-
-		// A changed status set can carry a new session; the parent map read
-		// below must know it.
-		if (statusesChanged) {
-			try {
-				await sessionService.refreshSessionLineage();
-			} catch (err) {
-				statusLog.warn(
-					`Failed to refresh session lineage: ${err instanceof Error ? err.message : err}`,
-				);
-			}
-		}
-
+	statusPoller.on("changed", async (statuses) => {
 		if (!monitoringActive) return;
 
 		// Keep present idle candidates explicit; only missing statuses are deletions.
@@ -647,11 +632,12 @@ export const wireMonitoringEffect = (
 		};
 
 		const runFork = Effect.runForkWith(runtime);
-		// Ticks reduce in capture order. The lineage refresh before reduction is
-		// async, so a busy tick could otherwise reach reduction after the next idle
-		// one; dropping it as stale lost the busy period and its done alert.
+		// Ticks reduce in capture order. The provider and account lookups before
+		// reduction are async, so a busy tick could otherwise reach reduction after
+		// the next idle one; dropping it as stale lost the busy period and its done
+		// alert.
 		let previousReduction: Effect.Effect<void> = Effect.void;
-		yield* statusPoller.on("changed", (statuses, statusesChanged) => {
+		yield* statusPoller.on("changed", (statuses) => {
 			const reduction = Deferred.makeUnsafe<void>();
 			const afterPrevious = previousReduction;
 			previousReduction = Deferred.await(reduction);
@@ -672,20 +658,6 @@ export const wireMonitoringEffect = (
 								),
 						),
 					);
-
-					if (statusesChanged) {
-						yield* sessionService
-							.refreshSessionLineage()
-							.pipe(
-								Effect.catch((err) =>
-									Effect.sync(() =>
-										statusLog.warn(
-											`Failed to refresh session lineage: ${err instanceof Error ? err.message : err}`,
-										),
-									),
-								),
-							);
-					}
 
 					yield* afterPrevious;
 					if (!monitoringActive) return;

@@ -44,7 +44,6 @@ import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Se
 import { subscribeSessionFamily } from "../../../src/lib/domain/project-services/Services/session-family-subscription.js";
 import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import { deleteSession } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import { subscribeShell } from "../../../src/lib/domain/project-services/Services/shell-subscription.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -1102,7 +1101,6 @@ describe("subscribeShell", () => {
 					Layer.mergeAll(
 						makeShellTestLayer(),
 						Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-						makeSessionManagerStateLive(),
 					),
 					{ local: true },
 				),
@@ -1300,7 +1298,6 @@ describe("subscribeShell", () => {
 					Layer.mergeAll(
 						makeShellTestLayer(),
 						Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-						makeSessionManagerStateLive(),
 					),
 					{ local: true },
 				),
@@ -1359,7 +1356,6 @@ describe("subscribeShell", () => {
 					Layer.mergeAll(
 						makeShellTestLayer(),
 						Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-						makeSessionManagerStateLive(),
 					),
 					{ local: true },
 				),
@@ -1442,7 +1438,6 @@ describe("subscribeShell", () => {
 					Layer.mergeAll(
 						makeShellTestLayer(),
 						Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-						makeSessionManagerStateLive(),
 					),
 					{ local: true },
 				),

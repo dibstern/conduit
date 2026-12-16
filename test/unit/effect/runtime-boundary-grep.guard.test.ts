@@ -2014,12 +2014,6 @@ describe("Effect runtime boundary grep", () => {
 					"SessionManagerService must not fall back to the sync ReadQueryService bridge",
 			},
 			{
-				path: "src/lib/domain/project-services/Services/session-manager-state-operations.ts",
-				pattern: /\bReadQueryTag\b/,
-				reason:
-					"SessionManagerService must not fall back to the sync ReadQueryService bridge",
-			},
-			{
 				path: "src/lib/domain/project-services/Services/session-manager-permission-mode.ts",
 				pattern: /\bReadQueryTag\b/,
 				reason:
@@ -2176,7 +2170,7 @@ describe("Effect runtime boundary grep", () => {
 				path: "src/lib/domain/daemon/Layers/project-startup.ts",
 				pattern: /\bSessionManagerTag\b/,
 				reason:
-					"project startup should use SessionManagerServiceTag/SessionManagerStateTag instead of injecting a legacy SessionManager",
+					"project startup should use SessionManagerServiceTag instead of injecting a legacy SessionManager",
 			},
 			{
 				path: "src/lib/domain/project-services/Services/session-manager-service.ts",
@@ -2192,12 +2186,6 @@ describe("Effect runtime boundary grep", () => {
 			},
 			{
 				path: "src/lib/domain/project-services/Services/session-manager-triage.ts",
-				pattern: /\bSessionManagerTag\b/,
-				reason:
-					"SessionManagerServiceLive must not mirror state into the legacy SessionManager bridge",
-			},
-			{
-				path: "src/lib/domain/project-services/Services/session-manager-state-operations.ts",
 				pattern: /\bSessionManagerTag\b/,
 				reason:
 					"SessionManagerServiceLive must not mirror state into the legacy SessionManager bridge",

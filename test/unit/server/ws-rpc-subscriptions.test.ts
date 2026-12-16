@@ -25,7 +25,6 @@ import {
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { ProjectStatusSnapshotLive } from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
 import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
 	type DetailLengthMismatch,
 	decodeSessionDetail,
@@ -64,7 +63,6 @@ const makeLayer = () => {
 	const dependencies = Layer.mergeAll(
 		makeTestHandlerLayer({ persistenceLayer }),
 		persistence,
-		makeSessionManagerStateLive(),
 		DaemonEventBusLive,
 		ProjectStatusSnapshotLive,
 		Layer.effect(SessionActivityTag, makeSessionActivity),

@@ -109,7 +109,6 @@ function createHarness(
 		},
 		hasViewers,
 		sessionService: {
-			refreshSessionLineage: vi.fn(async () => {}),
 			getSessionParentMap: () => parentMap,
 		},
 		statusPoller: {
@@ -317,13 +316,14 @@ describe("wireMonitoring shutdown", () => {
 		harness.result.stopMonitoring();
 	});
 
-	it("holds later ticks until an earlier lineage refresh finishes", async () => {
-		let releaseRefresh: (() => void) | undefined;
-		const lineageRefresh = new Promise<void>((resolve) => {
-			releaseRefresh = resolve;
+	it("holds later ticks until an earlier provider lookup finishes", async () => {
+		let releaseLookup: (() => void) | undefined;
+		const lookup = new Promise<void>((resolve) => {
+			releaseLookup = resolve;
 		});
+		let ticks = 0;
 		const harness = await createEffectHarness(() =>
-			Effect.promise(() => lineageRefresh),
+			ticks++ === 0 ? Effect.promise(() => lookup) : Effect.void,
 		);
 		harness.result.setMonitoringState({
 			sessions: new Map([
@@ -336,7 +336,7 @@ describe("wireMonitoring shutdown", () => {
 		await flushPromises();
 		expect(harness.pollerEvents).toEqual([]);
 		expect(harness.alerts()).toEqual([]);
-		releaseRefresh?.();
+		releaseLookup?.();
 		await flushPromises();
 		expect(harness.pollerEvents).toEqual(["stop:s1"]);
 		expect(harness.alerts().map((alert) => alert.kind)).toEqual(["done"]);
@@ -628,8 +628,7 @@ describe("wireMonitoring shutdown", () => {
 	});
 
 	it("stops B and publishes its completion alert while A's seed never resolves", async () => {
-		const refreshSessionLineage = vi.fn(() => Effect.void);
-		const harness = await createEffectHarness(refreshSessionLineage);
+		const harness = await createEffectHarness();
 		harness.result.setMonitoringState({
 			sessions: new Map([
 				["A", { phase: "busy-sse-covered", busySince: 0, lastSSEAt: 0 }],
@@ -643,7 +642,6 @@ describe("wireMonitoring shutdown", () => {
 		await flushPromises();
 		expect(harness.pollerEvents).toEqual(["stop:B"]);
 		expect(harness.alerts().map((alert) => alert.kind)).toEqual(["done"]);
-		expect(refreshSessionLineage).toHaveBeenCalledOnce();
 		expect(harness.result.getMonitoringState().sessions.has("B")).toBe(false);
 		harness.result.stopMonitoring();
 	});
@@ -664,15 +662,15 @@ describe("wireMonitoring shutdown", () => {
 		harness.result.stopMonitoring();
 	});
 
-	it("reports done for a busy tick whose lineage refresh outlasts the next idle tick", async () => {
+	it("reports done for a busy tick whose provider lookup outlasts the next idle tick", async () => {
 		let releaseFirst: (() => void) | undefined;
 		const first = new Promise<void>((resolve) => {
 			releaseFirst = resolve;
 		});
-		const refreshSessionLineage = vi
+		const providerLookup = vi
 			.fn(() => Effect.void)
 			.mockImplementationOnce(() => Effect.promise(() => first));
-		const harness = await createEffectHarness(refreshSessionLineage);
+		const harness = await createEffectHarness(providerLookup);
 		harness.emitStatus({ s1: { type: "busy" } }, true);
 		await flushPromises();
 		harness.emitStatus({ s1: { type: "idle" } }, true);
@@ -830,7 +828,8 @@ describe("wireMonitoring shutdown", () => {
 });
 
 async function createEffectHarness(
-	refreshSessionLineage = () => Effect.void,
+	/** The async provider lookup each tick runs before it reduces. */
+	providerLookup: () => Effect.Effect<void> = () => Effect.void,
 	pushManager?: PushNotificationSender,
 	dbPath = ":memory:",
 	seedTurn = true,
@@ -855,7 +854,7 @@ async function createEffectHarness(
 	const unused = () => Effect.die("Unexpected service call");
 	const getSessionProviders = vi.fn<
 		SessionStatusPollerService["getSessionProviders"]
-	>(() => Effect.succeed(new Map()));
+	>(() => providerLookup().pipe(Effect.as(new Map())));
 	const layer = Layer.mergeAll(
 		Layer.succeed(AccountDirectory)(accountDirectory()),
 		Layer.succeed(AlertsTag)(alerts),
@@ -882,9 +881,6 @@ async function createEffectHarness(
 				setSessionPinned: unused,
 				snoozeSession: unused,
 				unsnoozeSession: unused,
-				recordMessageActivity: unused,
-				addToParentMap: unused,
-				refreshSessionLineage,
 				getSessionParentMap: () => Effect.succeed(new Map<string, string>()),
 			}),
 		),

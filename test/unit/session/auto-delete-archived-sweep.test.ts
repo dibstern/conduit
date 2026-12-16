@@ -43,7 +43,6 @@ import {
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -99,7 +98,6 @@ describe("archived tree retention", () => {
 						Layer.mergeAll(
 							persistence,
 							Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-							makeSessionManagerStateLive(),
 							Layer.succeed(OpenCodeAPITag)(api),
 							Layer.succeed(LoggerTag)(makeMockLogger()),
 							Layer.succeed(ConfigTag)(

@@ -29,7 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodePath } from "@effect/platform-node";
 import {
-	Context,
+	type Context,
 	Effect,
 	Exit,
 	HashMap,
@@ -55,7 +55,6 @@ import {
 	type SessionManagerService,
 	SessionManagerServiceTag,
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { SessionManagerStateTag } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { sdkDefaultClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
@@ -168,31 +167,6 @@ const start = async (scenario: string) => {
 		target: Opened,
 		use: Effect.Effect<A, E, ProjectParts | SessionManagerServiceTag>,
 	) => daemon.runPromise(Effect.provide(use, target.context));
-	const stateOf = async (target: Opened) =>
-		Context.get(target.context, SessionManagerStateTag);
-	const snapshot = async (target: Opened) => {
-		const state = await Effect.runPromise(Ref.get(await stateOf(target)));
-		return {
-			parents: Object.fromEntries(HashMap.toEntries(state.cachedParentMap)),
-			sideThreads: [...state.cachedSideThreadIds],
-			sessionCount: state.lastKnownSessionCount,
-		};
-	};
-	const seed = async (target: Opened, count: number) =>
-		Effect.runPromise(
-			Ref.update(await stateOf(target), (state) => ({
-				...state,
-				cachedParentMap: HashMap.set(state.cachedParentMap, "child", "parent"),
-				cachedSideThreadIds: new Set(["side"]),
-				lastKnownSessionCount: count,
-			})),
-		);
-	const activity = async (target: Opened) =>
-		Object.fromEntries(
-			HashMap.toEntries(
-				(await Effect.runPromise(Ref.get(await stateOf(target)))).lastMessageAt,
-			),
-		);
 	const sessions = (
 		target: Opened,
 		...rows: ReadonlyArray<{ id: string; parentId?: string }>
@@ -221,6 +195,10 @@ const start = async (scenario: string) => {
 				use(service.forProject(target.slug)),
 			),
 		);
+	const parents = async (target: Opened) =>
+		Object.fromEntries(
+			await manager(target, (service) => service.getSessionParentMap()),
+		);
 	/** "open" while the session's owner scope takes resources, else the close reason. */
 	const scopeOf = (sessionId: string) =>
 		daemon.runPromise(
@@ -242,61 +220,36 @@ const start = async (scenario: string) => {
 		daemonProject,
 		stop,
 		run,
-		snapshot,
-		seed,
-		activity,
 		sessions,
 		manager,
+		parents,
 		scopeOf,
 	};
 };
 
 describe("daemon-owned session manager state", () => {
-	it("keeps a project's manager state through a close and reopen and apart from other projects", async () => {
-		const daemon = await start("rebuild-keeps-state");
+	it("reads each project's lineage from its own rows, through a close and reopen", async () => {
+		const daemon = await start("lineage-from-rows");
 		await daemon.register("alpha");
 		await daemon.register("beta");
 		const alpha = await daemon.daemonProject("alpha");
 		const beta = await daemon.daemonProject("beta");
-		await daemon.seed(alpha, 7);
-		await daemon.seed(beta, 3);
+		await daemon.sessions(
+			alpha,
+			{ id: "alpha-root" },
+			{ id: "alpha-child", parentId: "alpha-root" },
+		);
+		await daemon.sessions(beta, { id: "beta-root" });
 		await daemon.stop(alpha);
 		const rebuilt = await daemon.daemonProject("alpha");
 		const observed = {
-			alphaAfterRebuild: await daemon.snapshot(rebuilt),
-			beta: await daemon.snapshot(beta),
+			alphaAfterRebuild: await daemon.parents(rebuilt),
+			beta: await daemon.parents(beta),
 		};
 		evidence.observed = observed;
 		expect(observed).toEqual({
-			alphaAfterRebuild: {
-				parents: { child: "parent" },
-				sideThreads: ["side"],
-				sessionCount: 7,
-			},
-			beta: {
-				parents: { child: "parent" },
-				sideThreads: ["side"],
-				sessionCount: 3,
-			},
-		});
-	});
-
-	it("drops a project's manager state when the project is removed", async () => {
-		const daemon = await start("remove-drops-state");
-		await daemon.register("alpha");
-		const alpha = await daemon.daemonProject("alpha");
-		await daemon.seed(alpha, 7);
-		await daemon.stop(alpha);
-		await daemon.daemon.runPromise(
-			Effect.flatMap(OwnerScopes, (owners) =>
-				owners.close({ kind: "project", projectId: "alpha" }, "remove"),
-			),
-		);
-		const readded = await daemon.daemonProject("alpha");
-		const observed = { alphaAfterRemove: await daemon.snapshot(readded) };
-		evidence.observed = observed;
-		expect(observed).toEqual({
-			alphaAfterRemove: { parents: {}, sideThreads: [], sessionCount: 0 },
+			alphaAfterRebuild: { "alpha-child": "alpha-root" },
+			beta: {},
 		});
 	});
 
@@ -331,30 +284,34 @@ describe("daemon-owned session manager state", () => {
 		expect([...results].sort()).toEqual([false, true]);
 	});
 
-	it("keeps a deleted session's late activity and parent edge out of the manager state", async () => {
+	it("drops a deleted session's parent edge and refuses to hold it again", async () => {
 		const daemon = await start("delete-fences-late-writes");
 		await daemon.register("alpha");
 		const alpha = await daemon.daemonProject("alpha");
-		await daemon.sessions(alpha, { id: "root" }, { id: "late" });
-		await daemon.manager(alpha, (service) =>
-			service.recordMessageActivity("late", 1_000),
+		await daemon.sessions(
+			alpha,
+			{ id: "root" },
+			{ id: "late", parentId: "root" },
 		);
+		const before = await daemon.parents(alpha);
 		const deleted = await daemon.manager(alpha, (service) =>
 			service.deleteSession("late", { keepWorktrees: true }),
 		);
-		await daemon.manager(alpha, (service) =>
-			Effect.all([
-				service.recordMessageActivity("late", 2_000),
-				service.addToParentMap("late", "root"),
-			]),
-		);
 		const observed = {
+			before,
 			deleted,
-			activity: await daemon.activity(alpha),
-			parents: (await daemon.snapshot(alpha)).parents,
+			heldAfterDelete: await daemon.manager(alpha, (service) =>
+				service.holdSession("late"),
+			),
+			parents: await daemon.parents(alpha),
 		};
 		evidence.observed = observed;
-		expect(observed).toEqual({ deleted: true, activity: {}, parents: {} });
+		expect(observed).toEqual({
+			before: { late: "root" },
+			deleted: true,
+			heldAfterDelete: false,
+			parents: {},
+		});
 	});
 
 	it("closes a deleted session's scope only after the delete commits and its provider cleanup ran", async () => {
@@ -417,23 +374,18 @@ describe("daemon-owned session manager state", () => {
 				Ref.update(registry, HashMap.remove("beta")),
 			),
 		);
-		const write = (sessionId: string) =>
+		const hold = (sessionId: string) =>
 			daemon.manager(alpha, (service) =>
 				service
-					.recordMessageActivity(sessionId, 1_000)
+					.holdSession(sessionId)
 					.pipe(Effect.exit, Effect.map(Exit.isSuccess)),
 			);
 		const observed = {
-			unborn: await write("unborn"),
-			stray: await write("stray"),
-			activity: await daemon.activity(alpha),
+			unborn: await hold("unborn"),
+			stray: await hold("stray"),
 		};
 		evidence.observed = observed;
-		expect(observed).toEqual({
-			unborn: true,
-			stray: false,
-			activity: { unborn: 1_000 },
-		});
+		expect(observed).toEqual({ unborn: true, stray: false });
 	});
 
 	it("closes every session a delete removes and none a declined delete keeps", async () => {

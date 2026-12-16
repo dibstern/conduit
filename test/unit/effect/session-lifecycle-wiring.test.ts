@@ -31,7 +31,6 @@ import {
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -169,7 +168,6 @@ function makeServiceLifecycleLayers<ROut, E, RIn>(
 		Layer.succeed(PollerManagerTag)(services.pollerManager as any),
 		Layer.succeed(StatusPollerTag)(services.statusPoller),
 		Layer.succeed(LoggerTag)(services.log),
-		makeSessionManagerStateLive(),
 		DaemonEventBusLive,
 		persistenceLayer,
 		Layer.succeed(OrchestrationEngineTag)(

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Context, Deferred, Effect, Exit, HashMap, Option, Ref } from "effect";
+import { Context, Deferred, Effect, Exit, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../account-directory.js";
@@ -73,19 +73,10 @@ import {
 import { SessionEventBusTag } from "./session-event-bus.js";
 import { SessionManagerError } from "./session-manager-error.js";
 import {
-	incrementLastKnownSessionCount,
 	makeSessionListOperations,
 	sessionExists,
 } from "./session-manager-list.js";
-import {
-	SessionManagerCoordinationTag,
-	SessionManagerStateTag,
-} from "./session-manager-state.js";
-import {
-	addToParentMap,
-	getSessionParentMap,
-	recordMessageActivity,
-} from "./session-manager-state-operations.js";
+import { SessionManagerCoordinationTag } from "./session-manager-state.js";
 import {
 	markSessionRead,
 	markSessionSeen,
@@ -239,7 +230,6 @@ export const deleteSession = (
 	closeCommandId: string = randomUUID(),
 ) =>
 	Effect.gen(function* () {
-		const stateRef = yield* SessionManagerStateTag;
 		const logOption = yield* Effect.serviceOption(LoggerTag);
 		const engineOption = yield* Effect.serviceOption(OrchestrationEngineTag);
 		const configOption = yield* Effect.serviceOption(ConfigTag);
@@ -250,7 +240,7 @@ export const deleteSession = (
 
 		const sessions =
 			readQueryOption._tag === "Some"
-				? (yield* readQueryOption.value
+				? yield* readQueryOption.value
 						.getSessionLineage({ projectIds: [projectId] })
 						.pipe(
 							Effect.mapError(
@@ -260,7 +250,7 @@ export const deleteSession = (
 										cause,
 									}),
 							),
-						)).rows
+						)
 				: [];
 		// The provider that owns the session is row-only state, never on the wire.
 		const row =
@@ -571,9 +561,6 @@ export const deleteSession = (
 				discard: true,
 			}).pipe(Effect.provideService(OverridesStateTag, overrides.value));
 
-		// The delete took the whole lineage, so the cache must forget the whole
-		// lineage: an edge naming a session that no longer exists would put a
-		// deleted grandchild back under a live root on the next list.
 		const drafts = yield* InputDraftsTag;
 		yield* Effect.forEach(deleted, (id) =>
 			drafts
@@ -584,23 +571,6 @@ export const deleteSession = (
 					),
 				),
 		);
-		yield* Ref.update(stateRef, (s) => {
-			const lastMessageAt = HashMap.remove(s.lastMessageAt, sessionId);
-
-			const cachedParentMap = HashMap.filter(
-				s.cachedParentMap,
-				(parent, child) => !deleted.has(parent) && !deleted.has(child),
-			);
-
-			return {
-				cachedParentMap,
-				cachedSideThreadIds: new Set(
-					[...s.cachedSideThreadIds].filter((id) => !deleted.has(id)),
-				),
-				lastMessageAt,
-				lastKnownSessionCount: Math.max(0, s.lastKnownSessionCount - 1),
-			};
-		});
 		// After the committed delete and its provider cleanup: closing first would
 		// interrupt cleanup the session's own resources depend on.
 		const owners = yield* Effect.serviceOption(OwnerScopes);
@@ -758,28 +728,18 @@ export interface SessionManagerService {
 		sessionId: string,
 	): Effect.Effect<void, SessionManagerError>;
 	/**
-	 * Open the session's owner scope and hold its manager state there. Create
-	 * does this itself; fork callers call it once the fork commits. False once
-	 * the session was deleted.
+	 * Open the session's owner scope. Create does this itself; fork callers
+	 * call it once the fork commits. False once the session was deleted.
 	 */
 	holdSession(sessionId: string): Effect.Effect<boolean, SessionManagerError>;
-	recordMessageActivity(
-		sessionId: string,
-		timestamp?: number,
-	): Effect.Effect<void, SessionManagerError>;
-	addToParentMap(
-		childId: string,
-		parentId: string,
-	): Effect.Effect<void, SessionManagerError>;
+	/**
+	 * Child-to-parent edges read from the session rows, which own lineage.
+	 * `activityOnly` leaves out Side Threads: activity and completion alerts
+	 * stop at them.
+	 */
 	getSessionParentMap(options?: {
 		readonly activityOnly?: boolean;
 	}): Effect.Effect<Map<string, string>, SessionManagerError>;
-	/**
-	 * Re-read session lineage into the parent map, side-thread set and session
-	 * count. Status propagation reads these caches, so
-	 * call it wherever a session or a parent edge may have appeared.
-	 */
-	refreshSessionLineage(): Effect.Effect<void, SessionManagerError>;
 }
 
 /**
@@ -788,7 +748,6 @@ export interface SessionManagerService {
  */
 export type ProjectSessionManagerParts =
 	| AccountDirectory
-	| SessionManagerStateTag
 	| SessionManagerCoordinationTag
 	| InputDraftsTag
 	| LoggerTag
@@ -921,7 +880,6 @@ const makeProjectSessionManager: Effect.Effect<
 	never,
 	ProjectSessionManagerParts
 > = Effect.gen(function* () {
-	const stateRef = yield* SessionManagerStateTag;
 	const log = yield* LoggerTag;
 	const eventBus = yield* DaemonEventBusTag;
 	const config = yield* ConfigTag;
@@ -966,9 +924,8 @@ const makeProjectSessionManager: Effect.Effect<
 					(cause) => new SessionManagerError({ operation, cause }),
 				),
 			);
-	const { serviceListSessions, refreshSessionLineage } =
+	const { serviceListSessions, getSessionParentMap } =
 		makeSessionListOperations({
-			stateRef,
 			readQuery,
 			sql,
 			accounts,
@@ -1046,9 +1003,6 @@ const makeProjectSessionManager: Effect.Effect<
 		createSession: (title, options) =>
 			Effect.gen(function* () {
 				const session = yield* createSessionWithServices(title, options);
-				yield* incrementLastKnownSessionCount().pipe(
-					Effect.provideService(SessionManagerStateTag, stateRef),
-				);
 				yield* publishSessionCreated(session.id).pipe(
 					Effect.provideService(DaemonEventBusTag, eventBus),
 				);
@@ -1096,7 +1050,6 @@ const makeProjectSessionManager: Effect.Effect<
 							Effect.provideService(AccountDirectory, accounts),
 							Effect.provideService(OrchestrationEngineTag, engine),
 							Effect.provideService(OpenCodeInstancesTag, instanceClients),
-							Effect.provideService(SessionManagerStateTag, stateRef),
 							Effect.provideService(ReadQueryEffectTag, readQuery),
 							Effect.provideService(EventStoreEffectTag, eventStore),
 							Effect.provideService(
@@ -1277,23 +1230,7 @@ const makeProjectSessionManager: Effect.Effect<
 				withSessionCommandServices(unsnoozeSession(sessionId)),
 			),
 		holdSession: hold,
-		recordMessageActivity: (sessionId, timestamp) =>
-			recordMessageActivity(sessionId, timestamp).pipe(
-				Effect.provideService(SessionManagerStateTag, stateRef),
-				Effect.when(hold(sessionId)),
-				Effect.asVoid,
-			),
-		addToParentMap: (childId, parentId) =>
-			addToParentMap(childId, parentId).pipe(
-				Effect.provideService(SessionManagerStateTag, stateRef),
-				Effect.when(hold(childId)),
-				Effect.asVoid,
-			),
-		getSessionParentMap: (options) =>
-			getSessionParentMap(options).pipe(
-				Effect.provideService(SessionManagerStateTag, stateRef),
-			),
-		refreshSessionLineage,
+		getSessionParentMap,
 	};
 	return service;
 });
@@ -1360,13 +1297,8 @@ export const makeSessionManagers = (
 				unsnoozeSession: (id) => run((s) => s.unsnoozeSession(id)),
 				markSessionUnread: (id) => run((s) => s.markSessionUnread(id)),
 				holdSession: (id) => run((s) => s.holdSession(id)),
-				recordMessageActivity: (id, timestamp) =>
-					run((s) => s.recordMessageActivity(id, timestamp)),
-				addToParentMap: (childId, parentId) =>
-					run((s) => s.addToParentMap(childId, parentId)),
 				getSessionParentMap: (options) =>
 					run((s) => s.getSessionParentMap(options)),
-				refreshSessionLineage: () => run((s) => s.refreshSessionLineage()),
 			};
 			services.set(projectId, service);
 			return service;

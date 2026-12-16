@@ -27,7 +27,6 @@ import {
 	type SessionEventBus,
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import {
 	ReadQueryEffectError,
@@ -120,7 +119,6 @@ const makeLayer = (options: {
 	WsRpcServerLayer.pipe(
 		Layer.provide(
 			Layer.mergeAll(
-				makeSessionManagerStateLive(),
 				// Session subscriptions resolve their owner before opening.
 				Layer.succeed(SessionDirectory)({
 					projectOf: () => Effect.succeed(Option.some("test-project")),
@@ -140,7 +138,7 @@ const makeLayer = (options: {
 					listSessionGitRefreshTargets: () => Effect.succeed([]),
 					getSessionSkillMessages: () => Effect.succeed([]),
 					getSessionsForReconciliation: () => Effect.succeed([]),
-					getSessionLineage: () => Effect.succeed({ rows: [], count: 0 }),
+					getSessionLineage: () => Effect.succeed([]),
 					countPendingApprovalsBySession: () => Effect.succeed([]),
 					readPendingApprovals: () => Effect.succeed({ rows: [], version: 0 }),
 					getSessionHistoryMetadata: () =>

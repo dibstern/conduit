@@ -37,7 +37,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import {
 	makePollerPubSubLive,
@@ -115,7 +114,6 @@ const makeStatusPollerLayer = (dbPath: string) => {
 			makePollerPubSubLive(),
 			ProjectStatusSnapshotLive,
 			Layer.effect(SessionActivityTag, makeSessionActivity),
-			makeSessionManagerStateLive(),
 			PendingInteractionServiceLive,
 		),
 	);

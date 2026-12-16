@@ -450,7 +450,7 @@
 			"lib.domain.project-services.Services.session-inbox.submitHeld": 21
 		},
 		"src/lib/domain/project-services/Services/session-manager-service.ts": {
-			"lib.domain.project-services.Services.session-manager-service.deleteSession": 83,
+			"lib.domain.project-services.Services.session-manager-service.deleteSession": 82,
 			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 22
 		},
 		"src/lib/domain/project-services/Services/session-manager-triage.ts": {
@@ -1559,8 +1559,8 @@
 		"src/lib/provider/opencode/monitoring-wiring.ts": {
 			"lib.provider.opencode.monitoring-wiring.executeMonitoringEffectsEffect": 14,
 			"lib.provider.opencode.monitoring-wiring.processAndApplyDoneEffect": 30,
-			"lib.provider.opencode.monitoring-wiring.wireMonitoring": 25,
-			"lib.provider.opencode.monitoring-wiring.wireMonitoringEffect": 14
+			"lib.provider.opencode.monitoring-wiring.wireMonitoring": 21,
+			"lib.provider.opencode.monitoring-wiring.wireMonitoringEffect": 12
 		},
 		"src/lib/provider/opencode/normalize-tool-input.ts": {
 			"lib.provider.opencode.normalize-tool-input.normalizeToolInput": 19
@@ -1591,7 +1591,7 @@
 			"lib.provider.opencode.sse-stream.SSEStream.consumeLoop": 27
 		},
 		"src/lib/provider/opencode/sse-wiring.ts": {
-			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 35,
+			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 29,
 			"lib.provider.opencode.sse-wiring.handleSSEEventEffect": 44,
 			"lib.provider.opencode.sse-wiring.pushAlert": 10,
 			"lib.provider.opencode.sse-wiring.sendPushForEventEffect": 24,

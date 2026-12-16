@@ -174,11 +174,11 @@ describe("cascaded session deletion markers", () => {
 		const { root, commit, reads, manager, bus } = await setup();
 		const child = "ses_delete_late_child";
 		const getLineage = reads.getSessionLineage;
-		let snapshotIds: string[] = [];
+		let snapshotIds: string[] | undefined;
 		vi.spyOn(reads, "getSessionLineage").mockImplementationOnce((options) =>
 			getLineage(options).pipe(
 				Effect.tap((snapshot) => {
-					snapshotIds = snapshot.rows.map((row) => row.id);
+					snapshotIds = snapshot.map((row) => row.id);
 					// Commit after reading the snapshot, before deleteSession can enter
 					// its write transaction. No timing or background ingress is involved.
 					return commit([created(child, root)]).pipe(Effect.orDie);
@@ -188,8 +188,8 @@ describe("cascaded session deletion markers", () => {
 		const published = vi.spyOn(bus, "publish");
 		const advances = vi.spyOn(bus, "publishAdvance");
 		await harness.run(manager.deleteSession(root));
-		expect(snapshotIds).toContain(root);
-		expect(snapshotIds).not.toContain(child);
+		// The snapshot ran, and saw no child of root yet.
+		expect(snapshotIds).toEqual([]);
 		await verifyDeletion(
 			"late-child",
 			root,

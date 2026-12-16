@@ -66,7 +66,6 @@ describe("WsRpcServerLayer input.submit", () => {
 				`${method} ${receipt === "uncommitted" ? "rejects an uncommitted input" : `acknowledges a ${receipt} input retry`} before preparing a quarantined session`,
 				() => {
 					const registry = new ProviderRegistry();
-					const recordMessageActivity = vi.fn(() => Effect.void);
 					return Effect.gen(function* () {
 						const provider = yield* makeRunnerProviderInstance(
 							{
@@ -158,7 +157,6 @@ describe("WsRpcServerLayer input.submit", () => {
 						}
 						expect(prepare).not.toHaveBeenCalled();
 						expect(put).not.toHaveBeenCalled();
-						expect(recordMessageActivity).not.toHaveBeenCalled();
 						expect(yield* pending.listPendingQuestions("thread")).toEqual([
 							question,
 						]);
@@ -205,9 +203,7 @@ describe("WsRpcServerLayer input.submit", () => {
 														]
 													: []),
 										],
-										sessionManagerService: makeMockSessionManagerService({
-											recordMessageActivity,
-										}),
+										sessionManagerService: makeMockSessionManagerService(),
 									}),
 								),
 							),
@@ -295,7 +291,6 @@ describe("WsRpcServerLayer input.submit", () => {
 			dispatchEffect,
 			getProviderForSessionEffect: () => Effect.succeed("opencode"),
 		});
-		const recordMessageActivity = vi.fn(() => Effect.void);
 
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;
@@ -314,7 +309,6 @@ describe("WsRpcServerLayer input.submit", () => {
 				sessionId: "session-1",
 				handedOff: true,
 			});
-			expect(recordMessageActivity).toHaveBeenCalledWith("session-1");
 			expect(dispatchEffect).toHaveBeenCalledWith(
 				expect.objectContaining({
 					type: "send_turn",
@@ -350,9 +344,7 @@ describe("WsRpcServerLayer input.submit", () => {
 									contextWindow: "",
 								}),
 							],
-							sessionManagerService: makeMockSessionManagerService({
-								recordMessageActivity,
-							}),
+							sessionManagerService: makeMockSessionManagerService(),
 						}),
 					),
 				),

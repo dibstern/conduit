@@ -20,7 +20,6 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -94,7 +93,6 @@ describe("automatic settlement sweep", () => {
 				Layer.provideMerge(standaloneSessionManagerLive, SessionWorkspaceLive),
 				Layer.mergeAll(
 					Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-					makeSessionManagerStateLive(),
 					Layer.succeed(OpenCodeAPITag)(openCodeApi),
 					loggerLayer,
 					configLayer,

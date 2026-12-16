@@ -1429,15 +1429,15 @@ describe("ReadQueryEffect session families", () => {
 				expect(yield* familyIds("grandchild")).toEqual(expected);
 				expect(yield* familyIds("root")).toEqual(expected);
 				expect(yield* familyIds("missing")).toEqual([]);
-				const lineage = yield* readQuery.getSessionLineage(scope);
-				expect(lineage.count).toBe(5);
-				expect(lineage.rows).toHaveLength(5);
-				expect(lineage.rows).toEqual(
+				// Lineage is the child edges only; roots and unrelated rows carry none.
+				expect(yield* readQuery.getSessionLineage(scope)).toEqual(
 					expect.arrayContaining([
-						{ id: "root", parent_id: null, unread: 0, side_thread: 0 },
-						{ id: "grandchild", parent_id: "child", unread: 0, side_thread: 0 },
+						{ id: "child", parent_id: "root", side_thread: 0 },
+						{ id: "grandchild", parent_id: "child", side_thread: 0 },
+						{ id: "sibling", parent_id: "root", side_thread: 0 },
 					]),
 				);
+				expect(yield* readQuery.getSessionLineage(scope)).toHaveLength(3);
 			}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
@@ -1472,10 +1472,7 @@ describe("ReadQueryEffect session families", () => {
 		Effect.gen(function* () {
 			yield* makeEffectSqlMigrator();
 			const readQuery = yield* makeReadQueryEffect;
-			expect(yield* readQuery.getSessionLineage(scope)).toEqual({
-				rows: [],
-				count: 0,
-			});
+			expect(yield* readQuery.getSessionLineage(scope)).toEqual([]);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 });

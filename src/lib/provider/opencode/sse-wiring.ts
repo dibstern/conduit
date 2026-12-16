@@ -436,13 +436,6 @@ const recordSSEEventStartEffect = (
 					context,
 				)
 			: undefined;
-		if (ingested?.ok === false && ingested.reason === "foreign-instance")
-			return ingested;
-
-		if (eventSessionId && event.type.startsWith("message.")) {
-			const sessionService = yield* projectSessionManager;
-			yield* sessionService.recordMessageActivity(eventSessionId, Date.now());
-		}
 		return ingested;
 	});
 
@@ -481,22 +474,6 @@ function opencodeModeCoversAsk(
 	return false;
 }
 
-const refreshLineageAfterUpdateEffect = (deps: SSEWiringDeps) =>
-	Effect.gen(function* () {
-		const sessionService = yield* projectSessionManager;
-		yield* sessionService
-			.refreshSessionLineage()
-			.pipe(
-				Effect.catch((err) =>
-					Effect.sync(() =>
-						deps.log.warn(
-							`Failed to refresh session lineage after session.updated: ${err}`,
-						),
-					),
-				),
-			);
-	});
-
 const handleSSEEventAfterPendingEffect = (
 	deps: SSEWiringDeps,
 	event: SSEEvent,
@@ -504,23 +481,6 @@ const handleSSEEventAfterPendingEffect = (
 ) =>
 	Effect.gen(function* () {
 		const { translator, hasViewers, pushManager, pipelineLog, log } = deps;
-
-		if (event.type === "session.updated") {
-			if (hasInfoWithSessionID(event.properties)) {
-				const info = event.properties.info;
-				const childId = info.sessionID ?? info.id;
-				const parentId =
-					typeof (info as Record<string, unknown>)["parentID"] === "string"
-						? ((info as Record<string, unknown>)["parentID"] as string)
-						: undefined;
-				if (childId && parentId) {
-					const sessionService = yield* projectSessionManager;
-					yield* sessionService.addToParentMap(childId, parentId);
-				}
-			}
-
-			yield* refreshLineageAfterUpdateEffect(deps);
-		}
 
 		if (isSessionErrorEvent(event)) {
 			const err = event.properties.error;
@@ -581,15 +541,13 @@ const handleSSEEventAfterPendingEffect = (
 				yield* Effect.sync(() => deps.onDoneProcessed?.(targetSessionId));
 			}
 
-			let parentMap = new Map<string, string>();
-			if (targetSessionId != null) {
-				const sessionService = yield* projectSessionManager;
-				parentMap = yield* sessionService.getSessionParentMap({
-					activityOnly: true,
-				});
-			}
+			// Only a done consults lineage, so streaming deltas read no rows.
 			const isSubagent =
-				targetSessionId != null && parentMap.has(targetSessionId);
+				targetSessionId != null &&
+				msg.type === "done" &&
+				(yield* (yield* projectSessionManager).getSessionParentMap({
+					activityOnly: true,
+				})).has(targetSessionId);
 			const notification = resolveNotifications(
 				msg,
 				pipeResult.route,

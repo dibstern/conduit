@@ -103,11 +103,13 @@ describe("handleSSEEventEffect", () => {
 		expect(dispatchEffect.mock.calls[1]).toEqual(dispatchEffect.mock.calls[0]);
 		expect(replyPermission).not.toHaveBeenCalled();
 	});
-	it("records message activity through SessionManagerServiceTag", async () => {
+	it("reads no lineage for a streaming delta", async () => {
 		const deps = createMockSSEWiringDeps();
 		const effectDeps = deps;
 		effectDeps satisfies SSEWiringDeps;
-		const recordMessageActivity = vi.fn(() => Effect.void);
+		const getSessionParentMap = vi.fn(() =>
+			Effect.succeed(new Map<string, string>()),
+		);
 		const translated: BrowserMessage = {
 			type: "delta",
 			sessionId: "session-1",
@@ -132,8 +134,7 @@ describe("handleSSEEventEffect", () => {
 						makeOverridesStateLive(),
 						Layer.succeed(SessionManagerServiceTag)(
 							mockSessionManagers({
-								recordMessageActivity,
-								getSessionParentMap: () => Effect.succeed(new Map()),
+								getSessionParentMap,
 							} as never),
 						),
 						Layer.succeed(ConfigTag)(makeMockConfig()),
@@ -143,10 +144,7 @@ describe("handleSSEEventEffect", () => {
 			),
 		);
 
-		expect(recordMessageActivity).toHaveBeenCalledWith(
-			"session-1",
-			expect.any(Number),
-		);
+		expect(getSessionParentMap).not.toHaveBeenCalled();
 	});
 
 	it("full mode replies once without recording a pending permission", async () => {

@@ -193,7 +193,7 @@ describe("session handler metadata", () => {
 			countSettledSessions: () => Effect.succeed(0),
 			listSessionGitRefreshTargets: vi.fn(() => Effect.succeed([])),
 			getSessionSkillMessages: vi.fn(() => Effect.succeed([])),
-			getSessionLineage: () => Effect.succeed({ rows: [], count: 0 }),
+			getSessionLineage: () => Effect.succeed([]),
 			countPendingApprovalsBySession: vi.fn(() => Effect.succeed([])),
 			readPendingApprovals: vi.fn(() =>
 				Effect.succeed({ rows: [], version: 0 }),

@@ -783,16 +783,11 @@ export interface ReadQueryEffect {
 		ReadQueryEffectError | SqlError
 	>;
 
-	readonly getSessionLineage: (scope: SessionScope) => Effect.Effect<
-		{
-			rows: readonly {
-				id: string;
-				parent_id: string | null;
-				unread: number;
-				side_thread: number;
-			}[];
-			count: number;
-		},
+	/** Every child session's parent edge: the session rows own lineage. */
+	readonly getSessionLineage: (
+		scope: SessionScope,
+	) => Effect.Effect<
+		readonly { id: string; parent_id: string; side_thread: number }[],
 		ReadQueryEffectError | SqlError
 	>;
 
@@ -1844,20 +1839,9 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		);
 
 	const getSessionLineage = (scope: SessionScope) =>
-		Effect.gen(function* () {
-			const rows = yield* sql<{
-				id: string;
-				parent_id: string | null;
-				unread: number;
-				side_thread: number;
-			}>`
-				SELECT id, parent_id, unread, side_thread FROM sessions
-				WHERE project_id IN ${sql.in(scope.projectIds)}`;
-			const counts = yield* sql<{ count: number }>`
-				SELECT COUNT(*) AS count FROM sessions
-				WHERE project_id IN ${sql.in(scope.projectIds)}`;
-			return { rows, count: counts[0]?.count ?? 0 };
-		}).pipe(
+		sql<{ id: string; parent_id: string; side_thread: number }>`
+			SELECT id, parent_id, side_thread FROM sessions
+			WHERE project_id IN ${sql.in(scope.projectIds)} AND parent_id IS NOT NULL`.pipe(
 			Effect.mapError(
 				(cause) =>
 					new ReadQueryEffectError({ operation: "getSessionLineage", cause }),

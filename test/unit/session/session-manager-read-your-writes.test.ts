@@ -24,7 +24,6 @@ import {
 	projectSessionManager,
 	type SessionManagerService,
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { makeSessionManagerStateLive } from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
 import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
@@ -52,11 +51,8 @@ type OperationsOutsideReadModelParity = keyof Pick<
 	SessionManagerService,
 	| "listSessions"
 	| "sessionExists"
-	| "recordMessageActivity"
-	| "addToParentMap"
 	| "holdSession"
 	| "getSessionParentMap"
-	| "refreshSessionLineage"
 	// Archive's read-model parity is covered by the real-daemon session-archive E2E.
 	| "setSessionArchived"
 	| "restoreSessionForSend"
@@ -299,7 +295,6 @@ describe("SessionManager read-your-writes parity", () => {
 					),
 					Layer.mergeAll(
 						Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-						makeSessionManagerStateLive(),
 						Layer.succeed(OpenCodeAPITag)(api),
 						loggerLayer,
 						configLayer,

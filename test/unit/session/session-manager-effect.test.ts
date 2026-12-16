@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
-import { Effect, HashMap, Layer, Option, Ref } from "effect";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { NO_OPENCODE_HEALTH } from "../../../src/lib/account-directory.js";
@@ -34,14 +34,6 @@ import {
 	deleteSession,
 	projectSessionManager,
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	makeSessionManagerStateLive,
-	SessionManagerStateTag,
-} from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
-import {
-	getSessionParentMap,
-	recordMessageActivity,
-} from "../../../src/lib/domain/project-services/Services/session-manager-state-operations.js";
 import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
 	getOverrides,
@@ -113,7 +105,6 @@ describe("SessionManager Effect", () => {
 						configuredClaudeConfigDir(join(configDir, "login")),
 						Effect.succeed(NO_OPENCODE_HEALTH),
 					),
-			makeSessionManagerStateLive(),
 			Layer.succeed(OpenCodeAPITag)(mockApi),
 			makePersistenceEffectLayer(":memory:", "test-project"),
 			configLayer,
@@ -163,81 +154,6 @@ describe("SessionManager Effect", () => {
 			),
 		);
 	};
-
-	it.effect("recordMessageActivity updates timestamp", () => {
-		const mockApi = makeMockApi();
-
-		return Effect.gen(function* () {
-			yield* recordMessageActivity("s1", 12345);
-			const ref = yield* SessionManagerStateTag;
-			const state = yield* Ref.get(ref);
-			const result = HashMap.get(state.lastMessageAt, "s1").pipe(
-				Option.getOrNull,
-			);
-
-			expect(result).toBe(12345);
-		}).pipe(Effect.provide(Layer.fresh(makeTestLayer(mockApi))));
-	});
-
-	it.effect(
-		"keeps Side Thread lineage while excluding its edge from activity and notifications",
-		() =>
-			Effect.gen(function* () {
-				const parents = new Map([
-					["side", "root"],
-					["agent", "side"],
-					["ordinary", "root"],
-				]);
-				const full = yield* getSessionParentMap();
-				const activity = yield* getSessionParentMap({ activityOnly: true });
-				expect(full).toEqual(parents);
-				expect(activity).toEqual(
-					new Map([
-						["agent", "side"],
-						["ordinary", "root"],
-					]),
-				);
-				expect(yield* getSessionParentMap()).toEqual(parents);
-			}).pipe(
-				Effect.provide(
-					makeSessionManagerStateLive({
-						cachedParentMap: HashMap.make(
-							["side", "root"],
-							["agent", "side"],
-							["ordinary", "root"],
-						),
-						cachedSideThreadIds: new Set(["side"]),
-					}),
-				),
-			),
-	);
-
-	it.effect("deleteSession clears session activity and parent mappings", () => {
-		const mockApi = makeMockApi();
-
-		return Effect.gen(function* () {
-			// Seed some state first
-			yield* recordMessageActivity("s1", 12345);
-			const ref = yield* SessionManagerStateTag;
-			yield* Ref.update(ref, (s) => ({
-				...s,
-				cachedParentMap: HashMap.make(["child1", "s1"]),
-			}));
-
-			// Delete
-			yield* deleteSession("s1").pipe(Effect.provide(InputDraftsLive));
-
-			const state = yield* Ref.get(ref);
-			const result = {
-				hasActivity: HashMap.has(state.lastMessageAt, "s1"),
-				// child1's parent was s1, so it should be removed from parent map
-				hasChildInParentMap: HashMap.has(state.cachedParentMap, "child1"),
-			};
-
-			expect(result.hasActivity).toBe(false);
-			expect(result.hasChildInParentMap).toBe(false);
-		}).pipe(Effect.provide(Layer.fresh(makeTestLayer(mockApi))));
-	});
 
 	it.effect(
 		"renames SQLite-backed Claude sessions through the event store",
@@ -616,7 +532,7 @@ describe("SessionManager Effect", () => {
 				),
 				readSessionTodos: vi.fn(() => Effect.succeed({ rows: [], version: 0 })),
 				readSessionList: vi.fn(() => Effect.succeed({ rows: [], version: 0 })),
-				getSessionLineage: () => Effect.succeed({ rows: [], count: 0 }),
+				getSessionLineage: () => Effect.succeed([]),
 				countPendingApprovalsBySession: vi.fn(() => Effect.succeed([])),
 				readPendingApprovals: vi.fn(() =>
 					Effect.succeed({ rows: [], version: 0 }),

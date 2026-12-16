@@ -8,11 +8,9 @@ import {
 	Effect,
 	Exit,
 	Fiber,
-	HashMap,
 	Layer,
 	Option,
 	PubSub,
-	Ref,
 	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
@@ -53,15 +51,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { listSessions } from "../../../src/lib/domain/project-services/Services/session-manager-list.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	makeSessionManagerStateLive,
-	SessionManagerStateTag,
-} from "../../../src/lib/domain/project-services/Services/session-manager-state.js";
-import {
-	addToParentMap,
-	getSessionParentMap,
-	recordMessageActivity,
-} from "../../../src/lib/domain/project-services/Services/session-manager-state-operations.js";
 import { renameSession } from "../../../src/lib/domain/project-services/Services/session-manager-triage.js";
 import {
 	makeOverridesStateLive,
@@ -205,15 +194,13 @@ function makeReadQueryEffect(
 		),
 		readSessionTodos: vi.fn(() => Effect.succeed({ rows: [], version: 0 })),
 		getSessionLineage: vi.fn(() =>
-			Effect.succeed({
-				rows: rows.map(({ id, parent_id, unread, side_thread }) => ({
-					id,
-					parent_id,
-					unread: unread ?? 0,
-					side_thread: side_thread ?? 0,
-				})),
-				count: rows.length,
-			}),
+			Effect.succeed(
+				rows.flatMap(({ id, parent_id, side_thread }) =>
+					parent_id == null
+						? []
+						: [{ id, parent_id, side_thread: side_thread ?? 0 }],
+				),
+			),
 		),
 		countPendingApprovalsBySession: vi.fn(() =>
 			Effect.succeed(pendingApprovalCounts),
@@ -417,7 +404,6 @@ describe("SessionManagerService", () => {
 				),
 				Layer.succeed(ReadQueryEffectTag)(readQuery),
 				Layer.succeed(LoggerTag)(makeMockLogger()),
-				makeSessionManagerStateLive(),
 				DaemonEventBusLive,
 			),
 		);
@@ -454,12 +440,6 @@ describe("SessionManagerService", () => {
 					makeOpenCodeInstancesStub({ opencode: api }),
 				),
 				Layer.succeed(LoggerTag)(makeMockLogger()),
-				makeSessionManagerStateLive({
-					cachedParentMap: HashMap.fromIterable([
-						["child-1", "parent-1"],
-						["grandchild-1", "child-1"],
-					]),
-				}),
 				DaemonEventBusLive,
 				makePersistenceEffectLayer(dbFile, "test-project"),
 			),
@@ -505,7 +485,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 				),
@@ -562,7 +541,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -627,7 +605,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -728,7 +705,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 				),
 			);
@@ -769,7 +745,6 @@ describe("SessionManagerService", () => {
 					requiredSessionServices,
 					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -848,7 +823,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
 					Layer.succeed(ConfigTag)(projectConfig),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -983,7 +957,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
 					Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -1075,7 +1048,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -1132,7 +1104,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					makeOverridesStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -1220,7 +1191,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(logger),
 					Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 					Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -1233,24 +1203,12 @@ describe("SessionManagerService", () => {
 					saveDaemonConfig(makeNamedOpenCodeDaemonConfig(), tmpDir),
 				);
 				const service = yield* projectSessionManager;
-				const stateRef = yield* SessionManagerStateTag;
-				yield* Ref.update(stateRef, (state) => ({
-					...state,
-					cachedParentMap: HashMap.set(
-						HashMap.set(state.cachedParentMap, sessionId, "parent"),
-						"child",
-						sessionId,
-					),
-					lastMessageAt: HashMap.set(state.lastMessageAt, sessionId, 123),
-					lastKnownSessionCount: 2,
-				}));
 				const sub = yield* subscribeToDaemonEvents;
 
 				const deleteExit = yield* Effect.exit(service.deleteSession(sessionId));
 				const eventStore = yield* EventStoreEffectTag;
 				const events = yield* eventStore.readAllBySession(sessionId);
 				const projected = readProjectedDeleteState(dbFile, sessionId);
-				const state = yield* Ref.get(stateRef);
 				const daemonEvent = (yield* PubSub.takeUpTo(sub, 1))[0] ?? null;
 
 				expect({
@@ -1260,11 +1218,6 @@ describe("SessionManagerService", () => {
 					dispatchCalls: dispatch.mock.calls.length,
 					providerDeleteCalls: vi.mocked(namedApi.session.delete).mock.calls
 						.length,
-					localStateCleared:
-						!HashMap.has(state.cachedParentMap, sessionId) &&
-						!HashMap.has(state.cachedParentMap, "child") &&
-						!HashMap.has(state.lastMessageAt, sessionId),
-					sessionCount: state.lastKnownSessionCount,
 					daemonEvent: daemonEvent?._tag,
 					warnings: vi.mocked(logger.warn).mock.calls.length,
 				}).toEqual({
@@ -1276,8 +1229,6 @@ describe("SessionManagerService", () => {
 					eventTypes: ["session.deleted", "session.provider_cleanup_failed"],
 					dispatchCalls: 1,
 					providerDeleteCalls: 1,
-					localStateCleared: true,
-					sessionCount: 1,
 					daemonEvent: "SessionDeleted",
 					warnings: 1,
 				});
@@ -1346,7 +1297,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(logger),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 					Layer.succeed(OrchestrationEngineTag)(engine),
@@ -1432,7 +1382,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					ProjectStatusSnapshotLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
@@ -1442,12 +1391,7 @@ describe("SessionManagerService", () => {
 
 			yield* Effect.gen(function* () {
 				const service = yield* projectSessionManager;
-				const stateRef = yield* SessionManagerStateTag;
 				const daemonEvents = yield* subscribeToDaemonEvents;
-				yield* Ref.update(stateRef, (state) => ({
-					...state,
-					lastKnownSessionCount: 2,
-				}));
 
 				const winner = yield* Effect.forkChild(
 					service.deleteSession(sessionId),
@@ -1465,7 +1409,6 @@ describe("SessionManagerService", () => {
 				];
 				const eventStore = yield* EventStoreEffectTag;
 				const persistedEvents = yield* eventStore.readAllBySession(sessionId);
-				const state = yield* Ref.get(stateRef);
 				const publishedEvents = yield* PubSub.takeUpTo(daemonEvents, Infinity);
 
 				expect(outcomes).toEqual([true, false]);
@@ -1479,7 +1422,6 @@ describe("SessionManagerService", () => {
 				).toHaveLength(0);
 				expect(dispatch).toHaveBeenCalledOnce();
 				expect(api.session.delete).toHaveBeenCalledOnce();
-				expect(state.lastKnownSessionCount).toBe(1);
 				expect(
 					Array.from(publishedEvents).filter(
 						(event) => event._tag === "SessionDeleted",
@@ -1536,7 +1478,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
 					Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 					Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -1644,7 +1585,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
 					Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 					Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -1723,7 +1663,6 @@ describe("SessionManagerService", () => {
 				),
 				Layer.succeed(LoggerTag)(makeMockLogger()),
 				Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-				makeSessionManagerStateLive(),
 				DaemonEventBusLive,
 				makePersistenceEffectLayer(dbFile, "test-project"),
 				Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -1785,7 +1724,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 					Layer.succeed(OrchestrationEngineTag)(engine),
@@ -1938,7 +1876,6 @@ describe("SessionManagerService", () => {
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
 					Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					persistenceLayer,
 					Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -2027,7 +1964,6 @@ describe("SessionManagerService", () => {
 						),
 						Layer.succeed(LoggerTag)(makeMockLogger()),
 						Layer.succeed(ConfigTag)(makeProjectServicesConfig(tmpDir)),
-						makeSessionManagerStateLive(),
 						DaemonEventBusLive,
 						makePersistenceEffectLayer(dbFile, "test-project"),
 						Layer.succeed(OpenCodeInstancesTag)(instanceClients),
@@ -2090,98 +2026,6 @@ describe("SessionManagerService", () => {
 		},
 	);
 
-	it.effect(
-		"live service keeps its last known session count current across list, create and delete",
-		() => {
-			const dbFile = join(
-				tmpdir(),
-				`conduit-session-manager-status-snapshot-${Date.now()}.sqlite`,
-			);
-			const api = makeMockOpenCodeAPI();
-			vi.spyOn(api.session, "list").mockResolvedValue([
-				{
-					id: "session-1",
-					projectID: "project-1",
-					directory: "/tmp/project",
-					title: "Session 1",
-					version: "1.0.0",
-					time: { created: 1, updated: 1 },
-				},
-				{
-					id: "session-2",
-					projectID: "project-1",
-					directory: "/tmp/project",
-					title: "Session 2",
-					version: "1.0.0",
-					time: { created: 2, updated: 2 },
-				},
-			]);
-			vi.spyOn(api.session, "create").mockResolvedValue({
-				id: "session-3",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "Session 3",
-				version: "1.0.0",
-				time: { created: 3, updated: 3 },
-			});
-			vi.spyOn(api.session, "delete").mockResolvedValue(undefined);
-			const layer = Layer.provideMerge(
-				standaloneSessionManagerLive,
-				Layer.mergeAll(
-					requiredSessionServices,
-					Layer.succeed(OpenCodeAPITag)(api),
-					Layer.succeed(OpenCodeInstancesTag)(
-						makeOpenCodeInstancesStub({ opencode: api }),
-					),
-					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
-					DaemonEventBusLive,
-					ProjectStatusSnapshotLive,
-					makePersistenceEffectLayer(dbFile, "test-project"),
-				),
-			);
-
-			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
-				const stateRef = yield* SessionManagerStateTag;
-				const runner = yield* ProjectionRunnerEffectTag;
-				yield* runner.markRecovered();
-				const commit = yield* makeCommitAndSignal;
-				yield* commit(
-					["session-1", "session-2"].map((id, index) =>
-						canonicalEvent("session.created", id, {
-							sessionId: id,
-							title: `Session ${index + 1}`,
-							provider: "opencode",
-							providerSessionId: id,
-						}),
-					),
-				);
-
-				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(0);
-				yield* service.listSessions();
-				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(2);
-
-				yield* service.createSession("Session 3", {
-					account: {
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("opencode"),
-						name: "OpenCode",
-					},
-					pick: openCodePick,
-				});
-				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(3);
-
-				yield* service.deleteSession("session-1");
-				expect((yield* Ref.get(stateRef)).lastKnownSessionCount).toBe(2);
-			}).pipe(
-				Effect.provide(Layer.fresh(layer)),
-				Effect.ensuring(Effect.sync(() => rmSync(dbFile, { force: true }))),
-			);
-		},
-	);
-
 	it.effect("renames a session through the provider API", () => {
 		const api = makeMockOpenCodeAPI();
 		const update = vi.spyOn(api.session, "update").mockResolvedValue(undefined);
@@ -2227,12 +2071,7 @@ describe("SessionManagerService", () => {
 			],
 			[{ session_id: "child-1", type: "question", pending_count: 2 }],
 		);
-		const layer = Layer.mergeAll(
-			Layer.succeed(ReadQueryEffectTag)(readQuery),
-			makeSessionManagerStateLive({
-				lastMessageAt: HashMap.fromIterable([["child-1", 100]]),
-			}),
-		);
+		const layer = Layer.mergeAll(Layer.succeed(ReadQueryEffectTag)(readQuery));
 
 		return Effect.gen(function* () {
 			// Busy is the session's active Run, as SessionActivity holds it (82tn.32.30).
@@ -2241,9 +2080,6 @@ describe("SessionManagerService", () => {
 				slug: "test-project",
 				folders: [tmpdir()],
 			});
-			const stateRef = yield* SessionManagerStateTag;
-			const state = yield* Ref.get(stateRef);
-
 			expect(sessions).toMatchObject([
 				{
 					id: "child-1",
@@ -2260,9 +2096,6 @@ describe("SessionManagerService", () => {
 					updatedAt: 30,
 					status: "idle",
 				},
-			]);
-			expect(Array.from(HashMap.toEntries(state.cachedParentMap))).toEqual([
-				["child-1", "root-1"],
 			]);
 		}).pipe(
 			Effect.provide(layer),
@@ -2292,7 +2125,6 @@ describe("SessionManagerService", () => {
 				makeOpenCodeInstancesStub({ opencode: api }),
 			),
 			Layer.succeed(ReadQueryEffectTag)(readQuery),
-			makeSessionManagerStateLive({}),
 		);
 
 		return Effect.gen(function* () {
@@ -2343,7 +2175,6 @@ describe("SessionManagerService", () => {
 				requiredSessionServices,
 				Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
 				Layer.succeed(LoggerTag)(makeMockLogger()),
-				makeSessionManagerStateLive(),
 				DaemonEventBusLive,
 				makePersistenceEffectLayer(dbFile, "test-project"),
 			),
@@ -2415,7 +2246,6 @@ describe("SessionManagerService", () => {
 					requiredSessionServices,
 					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 				),
@@ -2482,7 +2312,6 @@ describe("SessionManagerService", () => {
 						makeOpenCodeInstancesStub({ opencode: api }),
 					),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 				),
@@ -2596,7 +2425,6 @@ describe("SessionManagerService", () => {
 				requiredSessionServices,
 				Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
 				Layer.succeed(LoggerTag)(makeMockLogger()),
-				makeSessionManagerStateLive(),
 				DaemonEventBusLive,
 				makePersistenceEffectLayer(dbFile, "test-project"),
 			),
@@ -2668,7 +2496,7 @@ describe("SessionManagerService", () => {
 		);
 	});
 
-	it.effect("keeps the parent map when fetching roots only", () => {
+	it.effect("lists roots only straight from the read model", () => {
 		const api = makeMockOpenCodeAPI();
 		const readQuery = makeReadQueryEffect([
 			makeRow("root-1", { title: "Root", updated_at: 1 }),
@@ -2680,9 +2508,6 @@ describe("SessionManagerService", () => {
 				makeOpenCodeInstancesStub({ opencode: api }),
 			),
 			Layer.succeed(ReadQueryEffectTag)(readQuery),
-			makeSessionManagerStateLive({
-				cachedParentMap: HashMap.fromIterable([["child-1", "root-1"]]),
-			}),
 		);
 
 		return Effect.gen(function* () {
@@ -2691,12 +2516,6 @@ describe("SessionManagerService", () => {
 				{ roots: true },
 				{ slug: "test-project", folders: [tmpdir()] },
 			);
-			const stateRef = yield* SessionManagerStateTag;
-			const state = yield* Ref.get(stateRef);
-
-			expect(Array.from(HashMap.toEntries(state.cachedParentMap))).toEqual([
-				["child-1", "root-1"],
-			]);
 			const activity = yield* SessionActivityTag;
 			expect(readQuery.listSessionInfos).toHaveBeenCalledWith(
 				{ projectIds: [makeMockConfig().slug] },
@@ -2714,84 +2533,49 @@ describe("SessionManagerService", () => {
 		);
 	});
 
-	it.effect("exposes parent map reads and writes through service state", () => {
-		const layer = Layer.mergeAll(
-			makeSessionManagerStateLive(),
-			Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-			Layer.succeed(LoggerTag)(makeMockLogger()),
-			DaemonEventBusLive,
-		);
-
-		return Effect.gen(function* () {
-			yield* addToParentMap("child-1", "root-1");
-			let parentMap = yield* getSessionParentMap();
-			expect(Array.from(parentMap.entries())).toEqual([["child-1", "root-1"]]);
-
-			const service = yield* projectSessionManager;
-			yield* service.addToParentMap("child-2", "root-2");
-			parentMap = yield* service.getSessionParentMap();
-
-			expect(Array.from(parentMap.entries()).sort()).toEqual([
-				["child-1", "root-1"],
-				["child-2", "root-2"],
-			]);
-		}).pipe(
-			Effect.provide(standaloneSessionManagerLive),
-			Effect.provide(layer),
-			Effect.provide(requiredSessionServices, { local: true }),
-		);
-	});
-
-	it.effect("keeps message activity timestamps monotonic", () => {
-		const layer = makeSessionManagerStateLive();
-
-		return Effect.gen(function* () {
-			const stateRef = yield* SessionManagerStateTag;
-			yield* recordMessageActivity("s1", 200);
-			yield* recordMessageActivity("s1", 100);
-			yield* recordMessageActivity("s1", 300);
-			const state = yield* Ref.get(stateRef);
-
-			expect(HashMap.get(state.lastMessageAt, "s1")).toEqual(Option.some(300));
-		}).pipe(
-			Effect.provide(layer),
-			Effect.provide(requiredSessionServices, { local: true }),
-		);
-	});
-
-	it.effect("refreshes the lineage caches", () => {
-		const rows = [
-			makeRow("root"),
-			makeRow("child", { parent_id: "root" }),
-			makeRow("side", { parent_id: "root", side_thread: 1 }),
-		];
-		const readQuery = makeReadQueryEffect(rows);
-		const layer = Layer.mergeAll(
-			Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
-			Layer.succeed(ReadQueryEffectTag)(readQuery),
-			Layer.succeed(StatusPollerTag)(makeMockStatusPoller()),
-			Layer.succeed(LoggerTag)(makeMockLogger()),
-			makeSessionManagerStateLive(),
-			DaemonEventBusLive,
-			ProjectStatusSnapshotLive,
-		);
-		return Effect.gen(function* () {
-			const service = yield* projectSessionManager;
-			yield* service.refreshSessionLineage();
-			expect(readQuery.listSessionInfos).not.toHaveBeenCalled();
-			expect(readQuery.getSessionLineage).toHaveBeenCalledTimes(1);
-			const state = yield* Ref.get(yield* SessionManagerStateTag);
-			expect(state.lastKnownSessionCount).toBe(3);
-			expect(HashMap.get(state.cachedParentMap, "child")).toEqual(
-				Option.some("root"),
+	it.effect(
+		"reads lineage from the session rows written after it last looked",
+		() => {
+			const tmpDir = mkdtempSync(join(tmpdir(), "conduit-session-lineage-"));
+			const dbFile = join(tmpDir, "events.sqlite");
+			seedProjectedSessionBinding(dbFile, "root", "opencode");
+			const layer = Layer.provideMerge(
+				standaloneSessionManagerLive,
+				Layer.mergeAll(
+					requiredSessionServices,
+					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
+					Layer.succeed(LoggerTag)(makeMockLogger()),
+					DaemonEventBusLive,
+					makePersistenceEffectLayer(dbFile, "test-project"),
+				),
 			);
-			expect([...state.cachedSideThreadIds]).toEqual(["side"]);
-		}).pipe(
-			Effect.provide(standaloneSessionManagerLive),
-			Effect.provide(layer),
-			Effect.provide(requiredSessionServices, { local: true }),
-		);
-	});
+
+			return Effect.gen(function* () {
+				const service = yield* projectSessionManager;
+				expect([...(yield* service.getSessionParentMap())]).toEqual([]);
+				// A fork and a side thread land as rows after the manager first read
+				// lineage; no refresh call stands between the row and the next read.
+				seedProjectedSessionBinding(dbFile, "child", "opencode", "root");
+				seedProjectedSessionBinding(dbFile, "side", "opencode", "root");
+				const db = openFixtureDb(dbFile);
+				db.execute("UPDATE sessions SET project_id = 'test-project'", []);
+				db.execute("UPDATE sessions SET side_thread = 1 WHERE id = 'side'", []);
+				db.close();
+				expect([...(yield* service.getSessionParentMap())].sort()).toEqual([
+					["child", "root"],
+					["side", "root"],
+				]);
+				expect([
+					...(yield* service.getSessionParentMap({ activityOnly: true })),
+				]).toEqual([["child", "root"]]);
+			}).pipe(
+				Effect.provide(Layer.fresh(layer)),
+				Effect.ensuring(
+					Effect.sync(() => rmSync(tmpDir, { recursive: true, force: true })),
+				),
+			);
+		},
+	);
 
 	it.effect(
 		"live service lists the poller's busy as idle without an active Run",
@@ -2820,7 +2604,6 @@ describe("SessionManagerService", () => {
 								),
 							}),
 						),
-						makeSessionManagerStateLive(),
 						DaemonEventBusLive,
 					),
 				),
@@ -2862,7 +2645,6 @@ describe("snooze session commands", () => {
 					requiredSessionServices,
 					Layer.succeed(OpenCodeAPITag)(makeMockOpenCodeAPI()),
 					Layer.succeed(LoggerTag)(makeMockLogger()),
-					makeSessionManagerStateLive(),
 					DaemonEventBusLive,
 					makePersistenceEffectLayer(dbFile, "test-project"),
 				),

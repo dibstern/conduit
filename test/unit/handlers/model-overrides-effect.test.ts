@@ -143,9 +143,7 @@ describe("model handlers with Effect override state", () => {
 					},
 				],
 			});
-			const sessionManagerService = makeMockSessionManagerService({
-				recordMessageActivity: vi.fn(() => Effect.void),
-			});
+			const sessionManagerService = makeMockSessionManagerService();
 			const engine = withDispatchEffect({
 				getProviderForSessionEffect: vi.fn(() => Effect.succeed("opencode")),
 				dispatch: vi.fn(async () => ({

@@ -421,6 +421,5 @@ type _ExhaustiveCheck = {
 declare const _check: _ExhaustiveCheck;
 
 export { RateLimiterTag } from "../Layers/rate-limiter-layer.js";
-export { SessionManagerStateTag } from "./session-manager-state.js";
 export { OverridesStateTag } from "./session-overrides-state.js";
 export { PollerPubSubTag, PollerStateTag } from "./session-status-poller.js";

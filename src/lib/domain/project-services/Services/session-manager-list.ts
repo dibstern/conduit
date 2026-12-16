@@ -1,10 +1,9 @@
-import { type Context, Effect, HashMap, Ref } from "effect";
+import { type Context, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import {
 	type ReadQueryEffect,
 	ReadQueryEffectTag,
 } from "../../../persistence/effect/read-query-effect.js";
-import type { SessionRow } from "../../../persistence/read-model-types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
 	type SessionActivity,
@@ -19,72 +18,26 @@ import type {
 	ListSessionsOptions,
 	SessionManagerService,
 } from "./session-manager-service.js";
-import {
-	type SessionManagerState,
-	SessionManagerStateTag,
-} from "./session-manager-state.js";
 
-const sessionRowsParentMap = (
-	rows: readonly Pick<SessionRow, "id" | "parent_id">[],
-): HashMap.HashMap<string, string> => {
-	let parentMap = HashMap.empty<string, string>();
-	for (const row of rows) {
-		if (row.parent_id) {
-			parentMap = HashMap.set(parentMap, row.id, row.parent_id);
-		}
-	}
-	return parentMap;
-};
-
-export const incrementLastKnownSessionCount = () =>
-	Effect.gen(function* () {
-		const stateRef = yield* SessionManagerStateTag;
-		return yield* Ref.modify(stateRef, (state) => {
-			const nextCount = state.lastKnownSessionCount + 1;
-			return [
-				nextCount,
-				{
-					...state,
-					lastKnownSessionCount: nextCount,
-				},
-			];
-		});
-	});
-
-/**
- * Fetch the session list from the API.
- * Caches the child-to-parent map in state for subagent status propagation.
- */
+/** List the project's sessions from the store. */
 export const listSessions = (
 	projectSlug: string,
 	options: ListSessionsOptions | undefined,
 	scope: SessionRowsScope,
 ) =>
 	Effect.gen(function* () {
-		const stateRef = yield* SessionManagerStateTag;
-		const readQuery = yield* ReadQueryEffectTag;
 		const rows = yield* makeSessionRows(scope);
-		const [sessions, lineage] = yield* Effect.all([
-			rows.list({
+		return yield* rows
+			.list({
 				...(options?.roots !== undefined ? { roots: options.roots } : {}),
 				...(options?.limit !== undefined ? { limit: options.limit } : {}),
-			}),
-			readQuery.getSessionLineage({ projectIds: [scope.slug] }),
-		]).pipe(
-			Effect.mapError(
-				(cause) =>
-					new SessionManagerError({ operation: "listSessions", cause }),
-			),
-		);
-		yield* Ref.update(stateRef, (current) => ({
-			...current,
-			cachedParentMap: sessionRowsParentMap(lineage.rows),
-			cachedSideThreadIds: new Set(
-				lineage.rows.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
-			),
-			lastKnownSessionCount: lineage.count,
-		}));
-		return sessions;
+			})
+			.pipe(
+				Effect.mapError(
+					(cause) =>
+						new SessionManagerError({ operation: "listSessions", cause }),
+				),
+			);
 	}).pipe(
 		Effect.annotateLogs({ operation: "listSessions", projectSlug }),
 		Effect.withSpan("session.listSessions"),
@@ -109,7 +62,6 @@ export const sessionExists = (sessionId: string) =>
 	);
 
 export const makeSessionListOperations = ({
-	stateRef,
 	readQuery,
 	sql,
 	accounts,
@@ -117,7 +69,6 @@ export const makeSessionListOperations = ({
 	projectFolders,
 	projectSlug,
 }: {
-	stateRef: Ref.Ref<SessionManagerState>;
 	readQuery: ReadQueryEffect;
 	sql: SqlClient.SqlClient;
 	accounts: Context.Service.Shape<typeof AccountDirectory>;
@@ -126,46 +77,35 @@ export const makeSessionListOperations = ({
 	projectSlug: string;
 }) => {
 	const serviceListSessions = (options?: ListSessionsOptions) =>
-		Effect.gen(function* () {
-			const base = listSessions(projectSlug, options, {
-				slug: projectSlug,
-				folders: projectFolders,
-			}).pipe(
-				Effect.provideService(SessionManagerStateTag, stateRef),
-				Effect.provideService(SqlClient.SqlClient, sql),
-				Effect.provideService(AccountDirectory, accounts),
-			);
-			const withEffectRead = base.pipe(
-				Effect.provideService(ReadQueryEffectTag, readQuery),
-			);
-			return yield* withEffectRead.pipe(
-				Effect.provideService(SessionActivityTag, activity),
-			);
-		});
-	const refreshSessionLineage: SessionManagerService["refreshSessionLineage"] =
-		() =>
-			Effect.gen(function* () {
-				const lineage = yield* readQuery
-					.getSessionLineage({ projectIds: [projectSlug] })
-					.pipe(
-						Effect.mapError(
-							(cause) =>
-								new SessionManagerError({
-									operation: "refreshSessionLineage",
-									cause,
-								}),
-						),
-					);
-				yield* Ref.update(stateRef, (current) => ({
-					...current,
-					cachedParentMap: sessionRowsParentMap(lineage.rows),
-					cachedSideThreadIds: new Set(
-						lineage.rows.flatMap((row) =>
-							row.side_thread === 1 ? [row.id] : [],
+		listSessions(projectSlug, options, {
+			slug: projectSlug,
+			folders: projectFolders,
+		}).pipe(
+			Effect.provideService(SqlClient.SqlClient, sql),
+			Effect.provideService(AccountDirectory, accounts),
+			Effect.provideService(ReadQueryEffectTag, readQuery),
+			Effect.provideService(SessionActivityTag, activity),
+		);
+	/** Child-to-parent edges, read from the session rows at call time. */
+	const getSessionParentMap: SessionManagerService["getSessionParentMap"] = (
+		options,
+	) =>
+		readQuery.getSessionLineage({ projectIds: [projectSlug] }).pipe(
+			Effect.map(
+				(rows) =>
+					new Map(
+						rows.flatMap((row) =>
+							options?.activityOnly && row.side_thread === 1
+								? []
+								: [[row.id, row.parent_id] as const],
 						),
 					),
-					lastKnownSessionCount: lineage.count,
-				}));
-			});
-	return { serviceListSessions, refreshSessionLineage };
+			),
+			Effect.mapError(
+				(cause) =>
+					new SessionManagerError({ operation: "getSessionParentMap", cause }),
+			),
+			Effect.withSpan("session.getSessionParentMap"),
+		);
+	return { serviceListSessions, getSessionParentMap };
 };

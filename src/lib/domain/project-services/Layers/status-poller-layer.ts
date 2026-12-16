@@ -3,7 +3,6 @@ import {
 	type Cause,
 	Duration,
 	Effect,
-	HashMap,
 	Layer,
 	Option,
 	PubSub,
@@ -31,7 +30,6 @@ import {
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { ProjectStatusSnapshotTag } from "../Services/project-status-snapshot.js";
 import { ConfigTag, LoggerTag, StatusPollerTag } from "../Services/services.js";
-import { SessionManagerStateTag } from "../Services/session-manager-state.js";
 import {
 	DEFAULT_RECONCILIATION_INTERVAL_MS,
 	getCurrentStatuses,
@@ -176,7 +174,6 @@ export const StatusPollerLive: Layer.Layer<
 	| PollerStateTag
 	| ProjectStatusSnapshotTag
 	| SessionActivityTag
-	| SessionManagerStateTag
 	| ReadQueryEffectTag
 	| EventStoreEffectTag
 	| ProjectionRunnerEffectTag
@@ -189,7 +186,6 @@ export const StatusPollerLive: Layer.Layer<
 		const stateRef = yield* PollerStateTag;
 		const pubsub = yield* PollerPubSubTag;
 		const statusSnapshot = yield* ProjectStatusSnapshotTag;
-		const sessionState = yield* SessionManagerStateTag;
 		const readQuery = yield* ReadQueryEffectTag;
 		const eventStore = yield* EventStoreEffectTag;
 		const projectionRunner = yield* ProjectionRunnerEffectTag;
@@ -370,17 +366,20 @@ export const StatusPollerLive: Layer.Layer<
 			getSessionProviders: () => Ref.get(sessionProviders),
 			isProcessing: (sessionId) =>
 				Effect.gen(function* () {
-					const sessionSnapshot = yield* Ref.get(sessionState);
+					// Lineage is the session rows', read at call time: a fork or
+					// side thread counts the moment its row lands.
+					const lineage = yield* readQuery
+						.getSessionLineage({ projectIds: [eventStore.projectId] })
+						.pipe(Effect.orElseSucceed(() => []));
 					const parents = new Map(
-						HashMap.toEntries(sessionSnapshot.cachedParentMap),
+						lineage.map((row) => [row.id, row.parent_id]),
+					);
+					const sideThreadIds = new Set(
+						lineage.flatMap((row) => (row.side_thread === 1 ? [row.id] : [])),
 					);
 					if ((yield* Ref.get(stateRef)).initialized) {
 						return yield* pollerState(
-							isProcessing(
-								sessionId,
-								parents,
-								sessionSnapshot.cachedSideThreadIds,
-							),
+							isProcessing(sessionId, parents, sideThreadIds),
 						);
 					}
 					// The poller only runs alongside OpenCode and is empty until its
@@ -390,12 +389,7 @@ export const StatusPollerLive: Layer.Layer<
 					const statuses = yield* readStoredStatuses.pipe(
 						Effect.orElseSucceed(() => ({})),
 					);
-					return isBusyIn(
-						statuses,
-						sessionId,
-						parents,
-						sessionSnapshot.cachedSideThreadIds,
-					);
+					return isBusyIn(statuses, sessionId, parents, sideThreadIds);
 				}),
 			// Pre-status rendering activity belongs to the client session view.
 			markMessageActivity: () => Effect.void,

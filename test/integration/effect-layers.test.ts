@@ -29,11 +29,6 @@ import {
 	RateLimiterLive,
 	RateLimiterTag,
 } from "../../src/lib/domain/project-services/Layers/rate-limiter-layer.js";
-
-import {
-	makeSessionManagerStateLive,
-	SessionManagerStateTag,
-} from "../../src/lib/domain/project-services/Services/session-manager-state.js";
 import {
 	clearSession,
 	getOverrides,
@@ -51,7 +46,6 @@ import { makeDaemonRpcTestLayer } from "../helpers/daemon-rpc.js";
 /** All Effect-native state layers + mock Tags for imperative services. */
 const composedLayer = Layer.mergeAll(
 	makeDaemonStateLive(),
-	makeSessionManagerStateLive(),
 	makePollerStateLive(),
 	makeInstanceManagerStateLive(undefined, [], {
 		launchLogin: sdkDefaultClaudeConfigDir("/isolated-test-home/.claude"),
@@ -74,7 +68,6 @@ describe("Integration: Full Layer Composition", () => {
 	it.effect("all Tags resolve from composed Layer", () =>
 		Effect.gen(function* () {
 			const daemonState = yield* DaemonStateTag;
-			const sessionState = yield* SessionManagerStateTag;
 			const pollerState = yield* PollerStateTag;
 			const instanceState = yield* InstanceManagerStateTag;
 			const projectServices = yield* ProjectServices;
@@ -83,7 +76,6 @@ describe("Integration: Full Layer Composition", () => {
 			const overrides = yield* OverridesStateTag;
 
 			expect(daemonState).toBeDefined();
-			expect(sessionState).toBeDefined();
 			expect(pollerState).toBeDefined();
 			expect(instanceState).toBeDefined();
 			expect(projectServices).toBeDefined();

@@ -79,10 +79,7 @@ import {
 	makeSessionManagers,
 	SessionManagerServiceTag,
 } from "../../project-services/Services/session-manager-service.js";
-import {
-	SessionManagerCoordinationTag,
-	SessionManagerStateTag,
-} from "../../project-services/Services/session-manager-state.js";
+import { SessionManagerCoordinationTag } from "../../project-services/Services/session-manager-state.js";
 import type { OverridesStateTag } from "../../project-services/Services/session-overrides-state.js";
 import type { SessionSetupTag } from "../../project-services/Services/session-setup.js";
 import {
@@ -252,8 +249,6 @@ export const makeProjectServicesLive = (options: {
 							const existing = generations.get(projectId);
 							if (existing) return existing;
 							const project = yield* registered(projectId);
-							// The status poller reads the project's session manager state.
-							const manager = yield* managers.project(projectId);
 							const scope = yield* owners.projectScope(projectId);
 							return yield* scope.acquire<
 								Context.Context<ProjectGenerationParts>,
@@ -424,7 +419,6 @@ export const makeProjectServicesLive = (options: {
 														projectBase,
 														Context.pick(OpenCodeProjectStreams)(turnShared),
 														Context.make(ProjectStatusSnapshotTag, snapshot),
-														Context.make(SessionManagerStateTag, manager.state),
 														Option.isSome(statusCore)
 															? Context.make(
 																	StatusPollerCoreTag,
@@ -450,8 +444,8 @@ export const makeProjectServicesLive = (options: {
 										).pipe(Layer.provide(Layer.succeedContext(projectBase))),
 									);
 									// The project's reactors over its committed events: a completed
-									// handoff is recorded, and a projected session state refreshes
-									// lineage (t3code: server.ts:540-627, one reactor set per scope).
+									// handoff is recorded, and a projected session state flags git work
+									// (t3code: server.ts:540-627, one reactor set per scope).
 									const reactors = yield* Layer.build(
 										Layer.merge(
 											HandoffReceiptsLive,
@@ -549,7 +543,6 @@ export const makeProjectServicesLive = (options: {
 						Context.add(ConfigTag, projectConfig(project, daemon)),
 						Context.add(LoggerTag, log),
 						Context.add(OrchestrationEngineTag, engine),
-						Context.add(SessionManagerStateTag, manager.state),
 						Context.add(SessionManagerCoordinationTag, manager.coordination),
 						// Dismissals are the daemon's, keyed by session, as the project reads them.
 						Context.add(
