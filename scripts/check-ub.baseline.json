@@ -696,7 +696,7 @@
 			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
-			"lib.frontend.stores.selection.svelte.watchSelection": 72
+			"lib.frontend.stores.selection.svelte.watchSelection": 70
 		},
 		"src/lib/frontend/stores/server-status.svelte.ts": {
 			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10,

@@ -3,8 +3,9 @@ import { createOpencodeClient } from "@opencode-ai/sdk/v2/client";
 import { Cause, Deferred, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
-
+import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
+import { SessionWorkspaceLive } from "../../../src/lib/domain/project-services/Layers/session-workspace-layer.js";
 import { AlertsLive } from "../../../src/lib/domain/project-services/Services/alerts.js";
 import {
 	ConfigTag,
@@ -21,6 +22,7 @@ import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-que
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { filesHandlers } from "../../../src/lib/server/ws-rpc/files.js";
 import {
+	makeMockAccountDirectory,
 	makeMockConfig,
 	makeMockLogger,
 	makeOpenCodeInstancesStub,
@@ -56,6 +58,10 @@ vi.mock(
 			},
 		};
 	},
+);
+
+const sessionWorkspaceLive = SessionWorkspaceLive.pipe(
+	Layer.provide(Layer.succeed(AccountDirectory)(makeMockAccountDirectory())),
 );
 
 describe("file tree time limits", () => {
@@ -148,6 +154,7 @@ describe("file tree time limits", () => {
 						}),
 					),
 					Effect.provide(AlertsLive, { local: true }),
+					Effect.provide(sessionWorkspaceLive, { local: true }),
 					Effect.provide(
 						makePersistenceEffectLayer(":memory:", "private-project"),
 						{ local: true },
@@ -335,6 +342,7 @@ describe("file tree time limits", () => {
 					makeMockConfig({ slug: "private-project" }),
 				),
 				Effect.provide(AlertsLive, { local: true }),
+				Effect.provide(sessionWorkspaceLive, { local: true }),
 				Effect.provide(
 					makePersistenceEffectLayer(":memory:", "private-project"),
 					{ local: true },

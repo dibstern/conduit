@@ -22,7 +22,10 @@ import {
 } from "../../../persistence/effect/event-store-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../persistence/events.js";
-import { sessionFolders } from "../../../session/session-workspace.js";
+import {
+	sessionFolders,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
 import { AttachmentStoreTag } from "../../persistence/Services/attachment-store.js";
 import { PageBrowser } from "../Services/page-browser.js";
 import {
@@ -77,7 +80,7 @@ export const PageToolLive = Layer.effect(
 				: null;
 			const { workspaceRoot, directories } = sessionFolders(
 				[project.mainFolder, ...project.extraFolders],
-				workspace,
+				workspacePlacement({ workspace }),
 			);
 			return {
 				provider: session.provider,

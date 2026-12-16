@@ -26,7 +26,10 @@ import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-sign
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { stampSessionVersions } from "../../../persistence/effect/session-version.js";
 import { mapToolName } from "../../../provider/opencode/event-translator.js";
-import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
 import { numberTurnMessages } from "../../../turn-message-numbers.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { CategorySet } from "../../daemon/Services/category-set.js";
@@ -293,7 +296,10 @@ export const makeRecapServiceLive = (
 								)(workspaceJson);
 					return yield* makeClaudeOneShot({
 						configDir,
-						cwd: effectiveWorkingDirectory(config.projectDir, workspace),
+						cwd: effectiveWorkingDirectory(
+							config.projectDir,
+							workspacePlacement({ workspace }),
+						),
 						systemPrompt:
 							"You write short, factual summaries of coding-assistant turns with numbered citations.",
 						...(options.queryFactory

@@ -14,6 +14,7 @@ import {
 } from "../../../contracts/session-workspace.js";
 import { WorktreeBranchRenameError } from "../../../contracts/worktree.js";
 import * as Failure from "../../../effect/failure-classification.js";
+import { ConduitError } from "../../../errors.js";
 import { readWorktrees, realWorkspacePath } from "../../../git/worktrees.js";
 import {
 	type CommitAndSignalProject,
@@ -29,7 +30,11 @@ import {
 	type EventPayloadMap,
 } from "../../../persistence/events.js";
 import { readClaudeWorktreeState } from "../../../session/claude-worktree-state.js";
-import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
+import { readWorkspaceFolders } from "../../../session/workspace-directories.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { ProjectContext } from "../../daemon/Services/project-context.js";
 import { SessionGit } from "../../daemon/Services/session-git.js";
@@ -37,11 +42,48 @@ import { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
 import { ConfigTag } from "../Services/services.js";
 import { SessionCommandError } from "../Services/session-command.js";
 import {
+	inspectSessionWorktree,
 	type ResolvedWorkspaceTarget,
 	type SessionWorkspace,
 	SessionWorkspaceTag,
 } from "../Services/session-workspace.js";
 import { readSessionWorktreeOwnership } from "../Services/session-worktree-deletion.js";
+
+/** Read the latest recorded folders in the caller's project without a launch permit. */
+const resolveSessionRequestFolders: SessionWorkspace["folders"] = (sessionId) =>
+	Effect.gen(function* () {
+		const config = yield* ConfigTag;
+		const roots = [config.projectDir, ...(config.extraFolders ?? [])];
+		// A request naming no session reads the project's own folders.
+		if (sessionId === undefined)
+			return yield* readWorkspaceFolders(roots, { _tag: "Main" });
+		const session = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
+		if (!session)
+			return yield* Effect.fail(
+				new ConduitError(`Session ${sessionId} not found`, {
+					code: "SESSION_NOT_FOUND",
+				}),
+			);
+		const state =
+			session.workspace == null
+				? null
+				: yield* Schema.decodeUnknownEffect(
+						Schema.fromJsonString(SessionWorkspaceSchema),
+					)(session.workspace);
+		const workspaceMissing = yield* inspectSessionWorktree(
+			{ id: sessionId, workspace: state },
+			config,
+		);
+		const missingPaths = new Set(
+			workspaceMissing?.folders?.map(({ path }) => path) ??
+				(workspaceMissing ? [workspaceMissing.path] : []),
+		);
+		return yield* readWorkspaceFolders(
+			roots,
+			workspacePlacement({ workspace: state }),
+			missingPaths,
+		);
+	});
 
 export const SessionWorkspaceLive = Layer.effect(
 	SessionWorkspaceTag,
@@ -275,8 +317,10 @@ export const SessionWorkspaceLive = Layer.effect(
 									(cause === "missing" &&
 										path === mainFolder &&
 										previous?.origin === "existing" &&
-										effectiveWorkingDirectory(mainFolder, previous) !==
-											mainFolder) ||
+										effectiveWorkingDirectory(
+											mainFolder,
+											workspacePlacement({ workspace: previous }),
+										) !== mainFolder) ||
 									(cause === "user" &&
 										(row.workspace_hint === path ||
 											// Recovery of an owned launch stays in its original repository.
@@ -357,7 +401,10 @@ export const SessionWorkspaceLive = Layer.effect(
 				if (git._tag === "Some") {
 					yield* git.value.invalidate({ directory: normalized });
 					yield* git.value.invalidate({
-						directory: effectiveWorkingDirectory(mainFolder, workspace),
+						directory: effectiveWorkingDirectory(
+							mainFolder,
+							workspacePlacement({ workspace }),
+						),
 					});
 				}
 
@@ -386,8 +433,10 @@ export const SessionWorkspaceLive = Layer.effect(
 					if (
 						(!target.reset &&
 							!(target.origin === "conduit" && cause === "launch") &&
-							effectiveWorkingDirectory(mainFolder, previous) ===
-								target.path) ||
+							effectiveWorkingDirectory(
+								mainFolder,
+								workspacePlacement({ workspace: previous }),
+							) === target.path) ||
 						isDeepStrictEqual(worktrees, previous?.worktrees ?? {})
 					) {
 						// A successful declaration can acknowledge a user or missing move,
@@ -407,11 +456,16 @@ export const SessionWorkspaceLive = Layer.effect(
 						)
 							return target.path;
 					}
-					const directory = effectiveWorkingDirectory(mainFolder, {
-						cause,
-						worktrees,
-						origin: target.origin ?? "existing",
-					});
+					const directory = effectiveWorkingDirectory(
+						mainFolder,
+						workspacePlacement({
+							workspace: {
+								cause,
+								worktrees,
+								origin: target.origin ?? "existing",
+							},
+						}),
+					);
 					const path = yield* realWorkspacePath(directory).pipe(
 						Effect.orElseSucceed(() => directory),
 					);
@@ -459,7 +513,10 @@ export const SessionWorkspaceLive = Layer.effect(
 						workspace,
 						project: { mainFolder },
 					} = yield* readWorkspace(parentSessionId);
-					const path = effectiveWorkingDirectory(mainFolder, workspace);
+					const path = effectiveWorkingDirectory(
+						mainFolder,
+						workspacePlacement({ workspace }),
+					);
 					yield* writeWorkspace(
 						{
 							sessionId,
@@ -619,7 +676,10 @@ export const SessionWorkspaceLive = Layer.effect(
 									ORDER BY sequence DESC LIMIT 1`;
 								if (native?.directory) return native.directory;
 							}
-							return effectiveWorkingDirectory(mainFolder, workspace);
+							return effectiveWorkingDirectory(
+								mainFolder,
+								workspacePlacement({ workspace }),
+							);
 						}).pipe(
 							Effect.mapError(
 								(cause) =>
@@ -645,6 +705,7 @@ export const SessionWorkspaceLive = Layer.effect(
 				),
 			record,
 			inherit,
+			folders: resolveSessionRequestFolders,
 			move: (sessionId, path, cause, origin, projectFolder, ownership) =>
 				resolve(sessionId, path, cause, origin, projectFolder).pipe(
 					Effect.flatMap((target) =>

@@ -11,7 +11,10 @@ import {
 	type AutoSettleTurn,
 	sessionRowToAutoSettleFacts,
 } from "./auto-settle-policy.js";
-import { effectiveWorkingDirectory } from "./session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "./session-workspace.js";
 
 interface LatestTurnRow {
 	session_id: string;
@@ -86,9 +89,9 @@ export const readPersistedAutoSettleFacts = (
 					Schema.fromJsonString(SessionWorkspaceSchema),
 				)(row.workspace);
 				if (Option.isNone(workspace)) continue;
-				const directory = effectiveWorkingDirectory(
+				const directory: string = effectiveWorkingDirectory(
 					projectDir,
-					workspace.value,
+					workspacePlacement({ workspace: workspace.value }),
 				);
 				if (directory !== projectDir) directoryBySession.set(row.id, directory);
 			}

@@ -832,6 +832,7 @@ describe("shared-store project scope", () => {
 			inherit: unused,
 			resolve: unused,
 			record: unused,
+			folders: unused,
 			claudeWorktreeState: unused,
 		};
 		const inbox: SessionInboxTag["Service"] = {

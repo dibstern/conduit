@@ -31,7 +31,10 @@ import {
 	readPublishedSessionGit,
 } from "../../../persistence/effect/session-git-publication.js";
 import { readSessionWorktreeOwnershipSnapshot } from "../../../persistence/effect/session-worktree-ownership.js";
-import { sessionFolders } from "../../../session/session-workspace.js";
+import {
+	sessionFolders,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
 import {
 	WorkspaceDirectories,
 	workspaceDirectories,
@@ -542,7 +545,10 @@ export const makeSessionGit = Effect.gen(function* () {
 				);
 				const keys = [
 					...new Set(
-						sessionFolders(folders, workspace).directories.map((directory) =>
+						sessionFolders(
+							folders,
+							workspacePlacement({ workspace }),
+						).directories.map((directory) =>
 							workspaceDirectory(directory, workspace),
 						),
 					),
@@ -706,7 +712,7 @@ export const makeSessionGit = Effect.gen(function* () {
 											if (
 												sessionFolders(
 													project.value.project.folders,
-													workspace,
+													workspacePlacement({ workspace }),
 												).directories.some(
 													(directory) =>
 														workspaceDirectory(directory, workspace) ===

@@ -93,7 +93,7 @@
 	import { composerPickerState } from "../../stores/composer-picker.svelte.js";
 	import { composerModelSelectionTarget as modelTarget } from "../model/composer-model-selection-target.svelte.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
-	import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+	import { effectiveWorkingDirectory, workspacePlacement } from "../../../session/session-workspace.js";
 	import { buildAttachedMessage, parseAtReferences } from "../../utils/file-attach.js";
 	import { requestDraftPreWarm, requestSessionPreWarm } from "../../utils/session-prewarm.js";
 	import { planUsageWindows, usageForecastTime, usageWarning } from "../../utils/continuation.js";
@@ -269,7 +269,7 @@
 	});
 	const composerProjectSlug = $derived(currentSession ? currentSession.projectSlug : getDraftProject() ?? "");
 	const composerProject = $derived(projectState.projects.find((project) => project.slug === composerProjectSlug));
-	const composerDirectory = $derived(composerProject ? effectiveWorkingDirectory(composerProject.folders[0], currentSession?.workspace) : undefined);
+	const composerDirectory = $derived(composerProject ? effectiveWorkingDirectory(composerProject.folders[0], workspacePlacement(currentSession)) : undefined);
 	const accountId = $derived(composerAccountId(currentSession));
 	const composerInstance = $derived(getAvailableInstances().find((instance) => instance.id === accountId));
 	// Wait for accounts and session placement before showing settings. Catalog

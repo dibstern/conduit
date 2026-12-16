@@ -5,7 +5,7 @@ import {
 	ConfigTag,
 	LoggerTag,
 } from "../../domain/project-services/Services/services.js";
-import { resolveSessionRequestFolders } from "../../domain/project-services/Services/session-workspace.js";
+import { SessionWorkspaceTag } from "../../domain/project-services/Services/session-workspace.js";
 import { ToolContentServiceTag } from "../../domain/project-services/Services/tool-content-service.js";
 import * as Failure from "../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../errors.js";
@@ -54,9 +54,9 @@ export const filesHandlers = {
 		Effect.flatMap(ConfigTag, (config) =>
 			Effect.gen(function* () {
 				const startedAt = yield* Clock.currentTimeMillis;
-				const folders = yield* resolveSessionRequestFolders(
-					"sessionId" in request ? request.sessionId : undefined,
-				).pipe(Effect.timeoutOption(FILE_TREE_TIMEOUT_MS));
+				const folders = yield* (yield* SessionWorkspaceTag)
+					.folders("sessionId" in request ? request.sessionId : undefined)
+					.pipe(Effect.timeoutOption(FILE_TREE_TIMEOUT_MS));
 				if (Option.isNone(folders)) {
 					const log = yield* LoggerTag;
 					const elapsed = (yield* Clock.currentTimeMillis) - startedAt;

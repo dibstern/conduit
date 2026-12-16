@@ -17,7 +17,7 @@ import {
 	type SessionDiffSession,
 } from "../../domain/daemon/Services/session-diff.js";
 import { WorkingTreeEdits } from "../../domain/daemon/Services/working-tree-edits.js";
-import { resolveSessionRequestFolders } from "../../domain/project-services/Services/session-workspace.js";
+import { SessionWorkspaceTag } from "../../domain/project-services/Services/session-workspace.js";
 import { readSessionWorktreeOwnership } from "../../domain/project-services/Services/session-worktree-deletion.js";
 import { recordedOwnershipForFolder } from "../../persistence/effect/session-worktree-ownership.js";
 import { toolFileChanges } from "../../persistence/tool-wire-projection.js";
@@ -141,7 +141,9 @@ const scopeRecords = (sessionId: string, scope: SessionDiffScope) =>
  *  and a tool-call scope its changes, with its turn's capture when one claims a new file. */
 const sessionFolders = (sessionId: string, scope: SessionDiffScope) =>
 	Effect.gen(function* () {
-		const { effectiveFolders } = yield* resolveSessionRequestFolders(sessionId);
+		const { effectiveFolders } = yield* (yield* SessionWorkspaceTag).folders(
+			sessionId,
+		);
 		// Unreadable ownership only drops the launch base: the default branch stands in.
 		const owned =
 			scope.kind === "branch"

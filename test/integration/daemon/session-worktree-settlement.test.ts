@@ -17,7 +17,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_WORKTREE_CLEANUP } from "../../../src/lib/contracts/worktree.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
-import { effectiveWorkingDirectory } from "../../../src/lib/session/session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../../src/lib/session/session-workspace.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
@@ -241,7 +244,7 @@ describe("Worktree branch settlement through the built daemon", () => {
 				const session = row(rows, id);
 				const directory = effectiveWorkingDirectory(
 					fixture.projectDir,
-					session.workspace,
+					workspacePlacement(session),
 				);
 				const fullHead = git(directory, "rev-parse", "HEAD");
 				if (!heads.has(fullHead)) heads.set(fullHead, `<head:${heads.size}>`);

@@ -12,7 +12,11 @@ import {
 } from "../../contracts/worktree.js";
 import { ProjectRegistryTag } from "../../domain/daemon/Services/project-registry-service.js";
 import { labelProjectFolders } from "../../project-folders.js";
-import { sessionFolders } from "../../session/session-workspace.js";
+import {
+	type EffectiveFolder,
+	sessionFolders,
+	workspacePlacement,
+} from "../../session/session-workspace.js";
 import {
 	type CanonicalDirectory,
 	type WorkspaceDirectories,
@@ -99,9 +103,6 @@ type Publication = {
 	git: SessionGit | undefined;
 	workspaceMissing: WorkspaceMissing | undefined;
 };
-type SessionFolder = ReturnType<
-	typeof sessionFolders
->["effectiveFolders"][number];
 
 /** The folders of the session's project, when the daemon's registry holds it. */
 const registeredFolders = (projectId: string) =>
@@ -131,7 +132,7 @@ const rememberOwnedCheckouts = (
 
 /** Each folder's published git, and every shared folder even without one. */
 const folderStatuses = (
-	entries: readonly SessionFolder[],
+	entries: readonly EffectiveFolder[],
 	roots: readonly string[],
 	publicationOf: (directory: string) => Publication | undefined,
 ) => {
@@ -153,7 +154,7 @@ const folderStatuses = (
 
 /** The first missing folder's checkout, refused if any missing folder cannot be recreated. */
 const workspaceMissingOf = (
-	entries: readonly SessionFolder[],
+	entries: readonly EffectiveFolder[],
 	publicationOf: (directory: string) => Publication | undefined,
 ): WorkspaceMissing | undefined => {
 	const missing = entries.flatMap(({ root, directory }) => {
@@ -197,7 +198,7 @@ const sessionPublication = (
 		);
 		const { workspaceRoot, effectiveFolders, directories } = sessionFolders(
 			roots,
-			workspace,
+			workspacePlacement({ workspace }),
 		);
 		const publications = yield* readPublications(
 			directories,

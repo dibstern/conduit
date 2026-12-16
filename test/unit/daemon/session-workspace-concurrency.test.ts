@@ -16,10 +16,7 @@ import { makeWorktreeLive } from "../../../src/lib/domain/daemon/Layers/worktree
 import { WorktreeServiceTag } from "../../../src/lib/domain/daemon/Services/worktree-service.js";
 import { resolveSessionFolders } from "../../../src/lib/domain/project-services/Services/provider-turn-dispatch.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
-import {
-	resolveSessionRequestFolders,
-	SessionWorkspaceTag,
-} from "../../../src/lib/domain/project-services/Services/session-workspace.js";
+import { SessionWorkspaceTag } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import {
 	makeMockConfig,
@@ -108,7 +105,7 @@ describe("session workspace concurrency", () => {
 					client.GetFileTree({ sessionId: "existing" }),
 				);
 				const folders = yield* Effect.forkScoped(
-					resolveSessionRequestFolders("existing"),
+					(yield* SessionWorkspaceTag).folders("existing"),
 				);
 				const results = yield* Effect.all([
 					Fiber.join(tree),

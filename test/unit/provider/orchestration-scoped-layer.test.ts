@@ -82,6 +82,7 @@ describe("orchestration scoped layer", () => {
 							inherit: () => Effect.die("Unexpected workspace inheritance"),
 							resolve: () => Effect.die("Unexpected workspace resolution"),
 							record: () => Effect.die("Unexpected workspace recording"),
+							folders: () => Effect.die("Unexpected workspace folder read"),
 							claudeWorktreeState: () =>
 								Effect.die("Unexpected Claude workspace lookup"),
 						}),

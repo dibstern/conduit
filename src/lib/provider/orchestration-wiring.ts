@@ -10,7 +10,10 @@ import { ProjectContext } from "../domain/daemon/Services/project-context.js";
 import { PersistenceProjectTag } from "../domain/persistence/Services/persistence-service.js";
 import { OrchestrationEngineTag } from "../domain/project-services/Services/services.js";
 import { ReadQueryEffectTag } from "../persistence/effect/read-query-effect.js";
-import { effectiveSessionFolders } from "../session/session-workspace.js";
+import {
+	effectiveSessionFolders,
+	workspacePlacement,
+} from "../session/session-workspace.js";
 import { ProviderInstanceFailure } from "./errors.js";
 import { OpenCodeProviderInstance } from "./opencode-provider-instance.js";
 import type {
@@ -159,7 +162,8 @@ export const makeProviderCallContextResolver = (options: {
 							mainFolder,
 							...(project?.extraFolders ?? options.extraFolders ?? []),
 						],
-						workspace,
+						// A request outside a stored session has no recorded workspace, so it uses the project's own folders.
+						workspacePlacement({ workspace }),
 					)
 						.map(({ directory }) => directory)
 						.filter((directory) => directory !== workspaceRoot);

@@ -16,7 +16,10 @@ import {
 	type StoredEventRow,
 } from "../../../persistence/effect/stored-event-row.js";
 import { SessionWorkspaceChangedPayloadSchema } from "../../../persistence/events.js";
-import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
 import {
 	collectWorkspaceHintPaths,
 	resolveWorkspaceHint,
@@ -112,7 +115,11 @@ export const SessionWorkspaceHintReactorLive = Layer.effectDiscard(
 						? { ...decoded, cause: decoded.cause }
 						: undefined;
 				const directory =
-					recorded?.path ?? effectiveWorkingDirectory(projectDir, recorded);
+					recorded?.path ??
+					effectiveWorkingDirectory(
+						projectDir,
+						workspacePlacement({ workspace: recorded }),
+					);
 				const rows = yield* sql<StoredEventRow>`
 					SELECT project_id, sequence, event_id, session_id, stream_version,
 						type, data, metadata, provider, created_at FROM events
@@ -145,7 +152,11 @@ export const SessionWorkspaceHintReactorLive = Layer.effectDiscard(
 						if (!row) return;
 						const current = effectiveWorkingDirectory(
 							projectDir,
-							row.workspace ? decodeWorkspace(row.workspace) : undefined,
+							workspacePlacement({
+								workspace: row.workspace
+									? decodeWorkspace(row.workspace)
+									: null,
+							}),
 						);
 						// A user can accept/move during resolution. Do not restore a matching hint.
 						const hint =

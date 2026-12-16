@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DraftListItem, SessionInfo } from "../../types.js";
-	import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
+	import { effectiveWorkingDirectory, workspacePlacement } from "../../../session/session-workspace.js";
 	import { projectState } from "../../stores/project.svelte.js";
 	import type { SessionProjection } from "../../stores/session.svelte.js";
 	import { isSessionSnoozed, isSessionWoken, sessionState } from "../../stores/session.svelte.js";
@@ -126,7 +126,7 @@
 		{@const settled = s.pinnedAt == null && s.settledAt != null}
 		{@const snoozed = !settled && s.pinnedAt == null && isSessionSnoozed(s, sessionState.now)}
 		{@const primary = projectState.projects.find((project) => project.slug === s.projectSlug)?.folders[0]}
-		{@const workingDirectory = primary && effectiveWorkingDirectory(primary, s.workspace)}
+		{@const workingDirectory = primary && effectiveWorkingDirectory(primary, workspacePlacement(s))}
 		<SessionItem
 			session={s}
 			pinned={s.pinnedAt != null}

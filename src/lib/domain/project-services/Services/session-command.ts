@@ -696,9 +696,12 @@ export const applySessionCommand = (
 				const config = yield* Effect.serviceOption(ConfigTag);
 				// WorkspaceLive calls this command seam, so resolving through it here
 				// would create a service cycle. The captured row also survives deletion.
+				// With no row, upstream may still hold the session in the project's own folder.
 				const directory =
 					config._tag === "Some"
-						? storedWorkingDirectory(config.value.projectDir, row?.workspace)
+						? row === undefined
+							? config.value.projectDir
+							: storedWorkingDirectory(config.value.projectDir, row.workspace)
 						: undefined;
 				const sync =
 					options.upstreamAdapter === undefined &&

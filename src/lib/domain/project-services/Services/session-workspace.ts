@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { Context, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
 import {
 	type SessionWorkspace as RecordedWorkspace,
@@ -16,12 +17,18 @@ import {
 	WorktreeRecoveryError,
 } from "../../../contracts/worktree.js";
 import { ConduitError } from "../../../errors.js";
-import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
+import {
+	type ReadQueryEffectError,
+	ReadQueryEffectTag,
+} from "../../../persistence/effect/read-query-effect.js";
 import { readPublishedWorkspaceMissing } from "../../../persistence/effect/session-git-publication.js";
 import { recordedOwnershipForFolder } from "../../../persistence/effect/session-worktree-ownership.js";
 import { labelProjectFolders } from "../../../project-folders.js";
-import { effectiveWorkingDirectory } from "../../../session/session-workspace.js";
-import { readWorkspaceFolders } from "../../../session/workspace-directories.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
+import type { readWorkspaceFolders } from "../../../session/workspace-directories.js";
 import type { SessionInfo } from "../../../shared-types.js";
 import {
 	OpenCodeInstancesTag,
@@ -102,6 +109,17 @@ export interface SessionWorkspace {
 		cause: WorkspaceMoveCause,
 		options?: Pick<ApplySessionCommandOptions, "project">,
 	) => Effect.Effect<string, WorkspaceMoveError | SessionCommandError>;
+	/**
+	 * A request's folders, read without a launch permit: the named session's
+	 * Effective Folders, or the caller's project folders when it names none.
+	 */
+	readonly folders: (
+		sessionId: string | undefined,
+	) => Effect.Effect<
+		Effect.Success<ReturnType<typeof readWorkspaceFolders>>,
+		ConduitError | ReadQueryEffectError | SqlError | Schema.SchemaError,
+		ConfigTag | ReadQueryEffectTag
+	>;
 	/** A user move is pending until a matching startup or agent declaration acknowledges it. */
 	readonly claudeWorktreeState: (sessionId: string) => Effect.Effect<
 		{
@@ -129,41 +147,6 @@ export class SessionWorkspaceTag extends Context.Service<
 	SessionWorkspaceTag,
 	SessionWorkspace
 >()("SessionWorkspace") {}
-
-/** Read the latest recorded folders without acquiring a launch permit. */
-export const resolveSessionRequestFolders = (sessionId: string | undefined) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-		const roots = [config.projectDir, ...(config.extraFolders ?? [])];
-		if (sessionId === undefined)
-			return yield* readWorkspaceFolders(roots, null);
-		const session = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
-		if (!session)
-			return yield* Effect.fail(
-				new ConduitError(`Session ${sessionId} not found`, {
-					code: "SESSION_NOT_FOUND",
-				}),
-			);
-		const state =
-			session.workspace == null
-				? null
-				: yield* Schema.decodeUnknownEffect(
-						Schema.fromJsonString(SessionWorkspaceSchema),
-					)(session.workspace);
-		const workspaceMissing = yield* inspectSessionWorktree(
-			{ id: sessionId, workspace: state },
-			config,
-		);
-		const missingPaths = new Set(
-			workspaceMissing?.folders?.map(({ path }) => path) ??
-				(workspaceMissing ? [workspaceMissing.path] : []),
-		);
-		const folders = yield* readWorkspaceFolders(roots, state, missingPaths);
-		return {
-			...folders,
-			workspaceMissing,
-		};
-	});
 
 /**
  * Passive reads never start an instance or extend its idle grace, and a launched session has
@@ -223,13 +206,22 @@ export const recreateSessionWorktrees = (sessionId: string) =>
 			sessionId,
 			Effect.gen(function* () {
 				const row = yield* read.getSession(sessionId);
+				if (!row)
+					return yield* Effect.fail(
+						new ConduitError(`Session ${sessionId} not found`, {
+							code: "SESSION_NOT_FOUND",
+						}),
+					);
 				const state =
-					row?.workspace == null
+					row.workspace == null
 						? null
 						: yield* Schema.decodeUnknownEffect(
 								Schema.fromJsonString(SessionWorkspaceSchema),
 							)(row.workspace);
-				const directory = effectiveWorkingDirectory(config.projectDir, state);
+				const directory = effectiveWorkingDirectory(
+					config.projectDir,
+					workspacePlacement({ workspace: state }),
+				);
 				const folders =
 					state?.origin === "conduit" ? Object.entries(state.worktrees) : [];
 				if (folders.length === 0)
@@ -432,7 +424,10 @@ export const withSessionWorktreeStatus = (
 		const primaryMissing = workspaceMissing.folders.some(
 			({ path }) =>
 				path ===
-				effectiveWorkingDirectory(project.projectDir, session.workspace),
+				effectiveWorkingDirectory(
+					project.projectDir,
+					workspacePlacement(session),
+				),
 		);
 		return {
 			...base,

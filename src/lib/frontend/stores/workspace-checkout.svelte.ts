@@ -1,5 +1,8 @@
 import { labelProjectFolders } from "../../project-folders.js";
-import { effectiveWorkingDirectory } from "../../session/session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "../../session/session-workspace.js";
 import type { WorktreeInfo } from "../../shared-types.js";
 import { failureLine, toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
@@ -32,7 +35,7 @@ class WorkspaceCheckout {
 		this.project
 			? effectiveWorkingDirectory(
 					this.project.folders[0],
-					this.session?.workspace,
+					workspacePlacement(this.session),
 				)
 			: undefined,
 	);

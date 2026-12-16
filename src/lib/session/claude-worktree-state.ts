@@ -9,7 +9,10 @@ import type {
 	CanonicalEventType,
 	StoredEvent,
 } from "../contracts/stored-event.js";
-import { effectiveWorkingDirectory } from "./session-workspace.js";
+import {
+	effectiveWorkingDirectory,
+	workspacePlacement,
+} from "./session-workspace.js";
 
 export const CLAUDE_WORKTREE_EVENTS = new Set<CanonicalEventType>([
 	"tool.completed",
@@ -132,7 +135,10 @@ export const readClaudeWorktreeState = (
 					: undefined,
 				effectiveWorkingDirectory(
 					primary,
-					row?.workspace ? decodeWorkspace(row.workspace) : undefined,
+					// A session with no row has no move history, so nothing is pending in the project's folder.
+					workspacePlacement({
+						workspace: row?.workspace ? decodeWorkspace(row.workspace) : null,
+					}),
 				),
 			),
 		),

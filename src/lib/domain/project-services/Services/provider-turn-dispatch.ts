@@ -53,7 +53,10 @@ import {
 } from "../../../provider/turn-settings.js";
 import type { ModelInfo, SendTurnInput } from "../../../provider/types.js";
 import { delivers } from "../../../server/event-audiences.js";
-import { sessionFolders } from "../../../session/session-workspace.js";
+import {
+	sessionFolders,
+	workspacePlacement,
+} from "../../../session/session-workspace.js";
 import { workspaceFolderPresent } from "../../../session/workspace-directories.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { DaemonTurns } from "../../daemon/Services/daemon-turns.js";
@@ -126,7 +129,7 @@ export const resolveLaunchFolders = (
 		const config = yield* ConfigTag;
 		const folders = sessionFolders(
 			[config.projectDir, ...(config.extraFolders ?? [])],
-			state,
+			workspacePlacement({ workspace: state }),
 		);
 		const workspaceRoot = workingDirectory ?? folders.workspaceRoot;
 		const { effectiveFolders } = folders;
@@ -199,7 +202,7 @@ export const resolveSessionFolders = (
 					)(savedWorkspace);
 		let workspaceRoot = sessionFolders(
 			[config.projectDir, ...(config.extraFolders ?? [])],
-			state,
+			workspacePlacement({ workspace: state }),
 		).workspaceRoot;
 		const missing = yield* inspectSessionWorktree(
 			{ id: session.id, workspace: state },

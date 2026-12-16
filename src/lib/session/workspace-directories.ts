@@ -15,7 +15,7 @@ import type {
 	SessionWorktreeOwnership,
 } from "../contracts/session-workspace.js";
 import { ConduitError } from "../errors.js";
-import { sessionFolders } from "./session-workspace.js";
+import { type PlacedWorkspace, sessionFolders } from "./session-workspace.js";
 
 export type CanonicalDirectory = string & Brand.Brand<"CanonicalDirectory">;
 const directoryBrand = Brand.nominal<CanonicalDirectory>();
@@ -131,11 +131,11 @@ export const workspaceFolderPresent = (directory: string) =>
 /** Availability is an observation; it never repairs a workspace or emits alerts. */
 export const readWorkspaceFolders = (
 	folders: readonly string[],
-	workspace: SessionWorkspace | null | undefined,
+	placement: PlacedWorkspace,
 	unavailable: ReadonlySet<string> = new Set(),
 ) =>
 	Effect.gen(function* () {
-		const result = sessionFolders(folders, workspace);
+		const result = sessionFolders(folders, placement);
 		const presence = new Map(
 			yield* Effect.forEach(result.directories, (directory) =>
 				workspaceFolderPresent(directory).pipe(

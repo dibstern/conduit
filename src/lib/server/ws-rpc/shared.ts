@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { WsRpcError, type WsRpcGroup } from "../../contracts/ws-rpc.js";
-import { resolveSessionRequestFolders } from "../../domain/project-services/Services/session-workspace.js";
+import { SessionWorkspaceTag } from "../../domain/project-services/Services/session-workspace.js";
 
 export type WsRpcHandlerMap = Parameters<typeof WsRpcGroup.of>[0];
 
@@ -13,7 +13,7 @@ export const resolveSessionRequestDirectory = (
 ) =>
 	Effect.gen(function* () {
 		const { workspaceRoot, workspaceRootPresent, effectiveFolders } =
-			yield* resolveSessionRequestFolders(request.sessionId);
+			yield* (yield* SessionWorkspaceTag).folders(request.sessionId);
 		const directory =
 			request.root === undefined
 				? workspaceRoot

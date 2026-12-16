@@ -51,6 +51,7 @@ function openCodeSettingsLayer(client: OpenCodeAPI) {
 				resolve: () => Effect.die("unused"),
 				preview: () => Effect.die("unused"),
 				record: () => Effect.die("unused"),
+				folders: () => Effect.die("unused"),
 				claudeWorktreeState: () => Effect.die("unused"),
 				withLaunch: (_sessionId, effect) => effect,
 				withProjectLaunch: (effect) => effect,

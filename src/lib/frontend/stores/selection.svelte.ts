@@ -2,7 +2,6 @@
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { InputDraftKey } from "../../contracts/ws-rpc.js";
-import { effectiveWorkingDirectory } from "../../session/session-workspace.js";
 import { getIsConnected } from "../transport/connection-status.svelte.js";
 import { toastFailure } from "../transport/rpc-errors.js";
 import { WsRpcError } from "../transport/ws-rpc.js";
@@ -372,16 +371,11 @@ export function watchSelection(): () => void {
 			const folders =
 				projectState.projects.find((project) => project.slug === scope.project)
 					?.folders ?? [];
-			const directory = effectiveWorkingDirectory(
-				folders[0] ?? "",
-				session?.workspace,
-			);
 			return {
 				...scope,
 				key: JSON.stringify([
 					scope.project,
 					scope.sessionId,
-					directory,
 					folders,
 					session?.workspace,
 				]),

@@ -17,7 +17,6 @@ import { OpenCodeFileServiceTag } from "../../../src/lib/domain/project-services
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import {
 	makeSessionOpenCodeClient,
-	resolveSessionRequestFolders,
 	SessionWorkspaceTag,
 } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { filesHandlers } from "../../../src/lib/server/ws-rpc/files.js";
@@ -170,8 +169,7 @@ describe("read-only session workspace", () => {
 					expect(result.failure.message).toContain(path);
 				expect(yield* workspace.get("read-session")).toBe(path);
 				expect(
-					(yield* resolveSessionRequestFolders("read-session"))
-						.effectiveFolders,
+					(yield* workspace.folders("read-session")).effectiveFolders,
 				).toMatchObject([
 					{ root: fixture.repository, directory: path, present: false },
 				]);
