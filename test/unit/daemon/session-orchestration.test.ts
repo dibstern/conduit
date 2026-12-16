@@ -1,5 +1,7 @@
 import { describe, it } from "@effect/vitest";
-import { Context, Effect, HashMap, Layer, Option, Ref } from "effect";
+import { Context, Effect, Fiber, HashMap, Layer, Option, Ref } from "effect";
+import type { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
@@ -14,7 +16,10 @@ import {
 	ProjectServices,
 } from "../../../src/lib/domain/daemon/Services/project-services.js";
 import { ProviderAdapters } from "../../../src/lib/domain/daemon/Services/provider-adapters.js";
-import { SessionDirectory } from "../../../src/lib/domain/daemon/Services/session-directory.js";
+import {
+	makeSharedSessionDirectoryLive,
+	SessionDirectory,
+} from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import {
 	BrowserCommands,
 	type Caller,
@@ -27,13 +32,19 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import {
 	type OverridesState,
 	OverridesStateTag,
 	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
+import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { ThreadReadInput } from "../../../src/lib/provider/conduit-tools.js";
+import { readSessionState } from "../../../src/lib/session/session-state.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
+import { activeRunEvents } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAccountDirectory,
 	makeMockLogger,
@@ -73,6 +84,19 @@ import { partialFake } from "../../helpers/partial-fake.js";
 //   create and send commands, loses the model's vendor, the New worktree
 //   default or the base branch, or does not record who launched it; an unknown
 //   Project or model creates anything (16).
+// - Wait (md2y.4): a wait after an input reports idle before that input's Run
+//   has Ended: while it is queued, admitted but not started, running, or
+//   requeued after its Run failed, or from an earlier Run's end; an input the
+//   session never admitted is not refused with UnknownInput (7). Wait reports
+//   idle while a Hand-back is open, its own or a child session's (8). A
+//   permission prompt or an ExitPlanMode reads needs_answer, or an
+//   AskUserQuestion loses its questions or tool id (9). A wait outlives its
+//   timeout or the 300-second cap, or hangs once the session is deleted
+//   instead of failing with UnknownSession (10). A settled session is not
+//   answered at once; a change committed between the first read and the
+//   subscription is missed; the outcome is not the input's Run's; idle drops
+//   the latest Run's outcome; the cursor does not start at the input's
+//   message; a read token is refused.
 const entry = (
 	_tag: "Ready" | "Registering",
 	slug: string,
@@ -261,6 +285,7 @@ const page = {
 	nextCursor: "c2",
 };
 const fakes = Layer.mergeAll(
+	SessionEventBusLive,
 	registry,
 	Layer.succeed(AccountDirectory)(accounts),
 	Layer.succeed(DaemonSessionQueryServiceTag)(
@@ -699,5 +724,265 @@ describe("Session Orchestration", () => {
 				],
 			]);
 		}).pipe(provide),
+	);
+});
+
+describe("Session Orchestration wait", () => {
+	const sid = "ses_wait";
+	const opens = { count: 0 };
+	// The session's Project is the in-memory store each test commits to; the
+	// session directory reads it, as the daemon's does.
+	const storeProjects = Layer.effect(
+		ProjectServices,
+		Effect.map(Effect.context<SqlClient.SqlClient>(), (context) =>
+			partialFake<ProjectServices["Service"]>({
+				open: () =>
+					Effect.sync(() => {
+						opens.count += 1;
+						return context as Context.Context<ProjectParts>;
+					}),
+			}),
+		),
+	);
+	const provideStore = Effect.provide(
+		SessionOrchestrationLive.pipe(
+			Layer.provide(
+				Layer.mergeAll(storeProjects, makeSharedSessionDirectoryLive),
+			),
+			Layer.provideMerge(fakes),
+			Layer.provideMerge(makePersistenceEffectLayer(":memory:", "app")),
+		),
+	);
+	const created = (sessionId: string, parentId?: string) =>
+		canonicalEvent("session.created", sessionId, {
+			sessionId,
+			title: sessionId,
+			provider: "claude",
+			...(parentId ? { parentId } : {}),
+		});
+	// An input's admission, send and Run request, committed one at a time.
+	const admitted = (inputId: string) =>
+		activeRunEvents(sid, inputId).slice(0, 1);
+	const sent = (inputId: string) => activeRunEvents(sid, inputId).slice(1, 2);
+	const requested = (inputId: string) => activeRunEvents(sid, inputId).slice(2);
+	const ended = (inputId: string) =>
+		canonicalEvent(
+			"turn.completed",
+			sid,
+			{ messageId: "" },
+			{ provider: "claude", metadata: { runId: `${inputId}-run` } },
+		);
+	const read = (afterInputId?: string) =>
+		Effect.flatMap(SessionOrchestration, (orchestration) =>
+			orchestration.wait(reader, {
+				sessionId: sid,
+				timeoutSeconds: 0,
+				...(afterInputId ? { afterInputId } : {}),
+			}),
+		);
+	/** Forks a wait and returns once its first read ran: from then on it is listening. */
+	const forkWait = (input: {
+		afterInputId?: string;
+		timeoutSeconds?: number;
+	}) =>
+		Effect.gen(function* () {
+			const orchestration = yield* SessionOrchestration;
+			const before = opens.count;
+			const fiber = yield* orchestration
+				.wait(reader, { sessionId: sid, ...input })
+				.pipe(Effect.forkChild);
+			while (opens.count === before && fiber.pollUnsafe() === undefined)
+				yield* Effect.yieldNow;
+			return fiber;
+		});
+
+	it.effect(
+		"a wait after an input is running until that input's Run ends, then idle with its outcome, not an earlier Run's",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), ...admitted("u1")]);
+				expect(yield* read("u1")).toEqual({ state: "running" });
+				yield* commit(sent("u1"));
+				expect(yield* read("u1")).toEqual({ state: "running" });
+				yield* commit(requested("u1"));
+				expect(yield* read("u1")).toEqual({ state: "running" });
+				yield* commit([
+					ended("u1"),
+					canonicalEvent("message.created", sid, {
+						messageId: "msg_u1",
+						role: "user",
+						sessionId: sid,
+						inputId: "u1",
+					}),
+				]);
+				expect(yield* read("u1")).toEqual({
+					state: "idle",
+					runOutcome: "completed",
+					cursor: "msg_u1",
+				});
+
+				// u1's Run has ended; u2's has not, and the wait wakes when it does.
+				yield* commit(admitted("u2"));
+				expect(yield* read("u2")).toEqual({ state: "running" });
+				const waiting = yield* forkWait({ afterInputId: "u2" });
+				yield* commit([...sent("u2"), ...requested("u2")]);
+				expect(waiting.pollUnsafe()).toBeUndefined();
+				yield* commit([
+					canonicalEvent(
+						"turn.interrupted",
+						sid,
+						{ messageId: "" },
+						{ provider: "claude", metadata: { runId: "u2-run" } },
+					),
+				]);
+				// No message carries u2 yet, so no cursor.
+				expect(yield* Fiber.join(waiting)).toEqual({
+					state: "idle",
+					runOutcome: "interrupted",
+				});
+				// Without an input, the latest Run's outcome.
+				expect(yield* read()).toEqual({
+					state: "idle",
+					runOutcome: "interrupted",
+					cursor: "msg_u1",
+				});
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"an input the session never admitted fails with UnknownInput, an unknown session with UnknownSession",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([
+					created(sid),
+					canonicalEvent("message.created", sid, {
+						messageId: "msg_reply",
+						role: "assistant",
+						sessionId: sid,
+					}),
+				]);
+				// A message id is no input: only the tray or the Ledger admits one.
+				for (const inputId of ["never", "msg_reply"])
+					expect(yield* read(inputId).pipe(Effect.flip)).toMatchObject({
+						_tag: "UnknownInput",
+						sessionId: sid,
+						inputId,
+					});
+				// A session deleted after the directory found it reads as gone, never idle.
+				expect(yield* readSessionState("ses_none")).toBe("UnknownSession");
+				const orchestration = yield* SessionOrchestration;
+				expect(
+					yield* orchestration
+						.wait(reader, { sessionId: "ses_none" })
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "UnknownSession", sessionId: "ses_none" });
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"an open Hand-back, its own or a child's, is never idle: a permission prompt or ExitPlanMode needs approval, a question an answer",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([
+					created(sid),
+					created("ses_child", sid),
+					...activeRunEvents(sid, "u1"),
+					ended("u1"),
+				]);
+				const questions = [
+					{
+						question: "Continue?",
+						header: "Runner",
+						options: [{ label: "Continue", description: "Continue the turn" }],
+						multiSelect: false,
+					},
+				];
+				const waiting = yield* forkWait({});
+				expect(yield* Fiber.join(waiting)).toEqual({
+					state: "idle",
+					runOutcome: "completed",
+				});
+				yield* commit([
+					canonicalEvent("question.asked", "ses_child", {
+						id: "toolu_ask",
+						sessionId: "ses_child",
+						questions,
+					}),
+				]);
+				expect(yield* read("u1")).toEqual({
+					state: "needs_answer",
+					openQuestions: { toolId: "toolu_ask", questions },
+				});
+				yield* commit([
+					canonicalEvent("permission.asked", sid, {
+						id: "toolu_plan",
+						sessionId: sid,
+						toolName: "ExitPlanMode",
+						input: { plan: "Ship it" },
+					}),
+				]);
+				expect(yield* read()).toMatchObject({ state: "needs_approval" });
+				yield* commit([
+					canonicalEvent("question.resolved", "ses_child", {
+						id: "toolu_ask",
+						answers: {},
+					}),
+				]);
+				expect(yield* read()).toEqual({ state: "needs_approval" });
+				yield* commit([
+					canonicalEvent("permission.resolved", sid, {
+						id: "toolu_plan",
+						decision: "once",
+					}),
+					canonicalEvent("permission.asked", sid, {
+						id: "toolu_bash",
+						sessionId: sid,
+						toolName: "Bash",
+						input: { command: "ls" },
+					}),
+				]);
+				expect(yield* read()).toEqual({ state: "needs_approval" });
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"a wait answers running at its timeout, 60 seconds by default and never more than 300",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), ...activeRunEvents(sid, "u1")]);
+				for (const [timeoutSeconds, seconds] of [
+					[undefined, 60],
+					[3600, 300],
+				] as const) {
+					const waiting = yield* forkWait(
+						timeoutSeconds === undefined ? {} : { timeoutSeconds },
+					);
+					yield* TestClock.adjust(`${seconds - 1} seconds`);
+					expect(waiting.pollUnsafe()).toBeUndefined();
+					yield* TestClock.adjust("1 second");
+					expect(yield* Fiber.join(waiting)).toEqual({ state: "running" });
+				}
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"a wait fails with UnknownSession when the session is deleted while it waits",
+		() =>
+			Effect.gen(function* () {
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), ...activeRunEvents(sid, "u1")]);
+				const waiting = yield* forkWait({});
+				yield* commit([
+					canonicalEvent("session.deleted", sid, { sessionId: sid }),
+				]);
+				expect(yield* Fiber.join(waiting).pipe(Effect.flip)).toMatchObject({
+					_tag: "UnknownSession",
+					sessionId: sid,
+				});
+			}).pipe(provideStore),
 	);
 });

@@ -1,19 +1,36 @@
 import { createHash } from "node:crypto";
-import { Context, Data, Effect, Layer, Option, RcMap, Semaphore } from "effect";
+import {
+	Context,
+	Data,
+	Duration,
+	Effect,
+	Layer,
+	Option,
+	RcMap,
+	Semaphore,
+	Stream,
+} from "effect";
 import type { Rpc } from "effect/rpc";
+import type { SqlError } from "effect/sql/SqlError";
 import { type Account, AccountIdSchema } from "../../../contracts/account.js";
 import { McpTokenCeilingSchema } from "../../../contracts/mcp-access.js";
 import { PROVIDER_DRIVERS } from "../../../contracts/provider-instance.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
 import type { CreateSession, SubmitInput } from "../../../contracts/ws-rpc.js";
 import { connectedOpenCodeProviders } from "../../../handlers/model.js";
+import type { StoredEvent } from "../../../persistence/events.js";
 import type {
 	ThreadReadInput,
 	ThreadReadResult,
 } from "../../../provider/conduit-tools.js";
+import {
+	readSessionState,
+	type SessionState,
+	type SessionStateRead,
+	sessionStateOf,
+} from "../../../session/session-state.js";
 import type {
 	ProviderInfo,
-	SessionInfo,
 	SessionPermissionMode,
 } from "../../../shared-types.js";
 import {
@@ -26,6 +43,7 @@ import {
 	providerFromCatalog,
 } from "../../project-services/Services/model-catalog.js";
 import { OpenCodeModelServiceTag } from "../../project-services/Services/services.js";
+import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
 import { getPermissionMode } from "../../project-services/Services/session-overrides-state.js";
 import { AccountDirectory } from "./account-directory.js";
 import { allProjects, ProjectRegistryTag } from "./project-registry-service.js";
@@ -57,13 +75,6 @@ export interface OrchestratedProject {
 	readonly name: string;
 	readonly folders: readonly string[];
 }
-
-/** What a session waits on: a person's approval or answer, its Run, or nothing. */
-export type SessionState =
-	| "idle"
-	| "needs_answer"
-	| "needs_approval"
-	| "running";
 
 export type OrchestratedSession = {
 	readonly id: string;
@@ -107,6 +118,15 @@ export class UnknownSession extends Data.TaggedError("UnknownSession")<{
 }> {
 	override get message(): string {
 		return `No session "${this.sessionId}"`;
+	}
+}
+
+export class UnknownInput extends Data.TaggedError("UnknownInput")<{
+	readonly sessionId: string;
+	readonly inputId: string;
+}> {
+	override get message(): string {
+		return `Session "${this.sessionId}" never admitted input "${this.inputId}"`;
 	}
 }
 
@@ -249,21 +269,32 @@ export interface SessionOrchestrationService {
 		| Rpc.Error<typeof CreateSession>
 		| Rpc.Error<typeof SubmitInput>
 	>;
+	/**
+	 * Wait until the session needs a person or is idle, at most timeoutSeconds (default 60, at
+	 * most 300), then report its state; still running at the timeout. After an input, idle only
+	 * once that input's Run has ended. Any Caller may wait.
+	 */
+	readonly wait: (
+		caller: Caller,
+		input: {
+			readonly sessionId: string;
+			readonly afterInputId?: string | undefined;
+			readonly timeoutSeconds?: number | undefined;
+		},
+	) => Effect.Effect<
+		SessionStateRead,
+		| UnknownSession
+		| UnknownInput
+		| SessionDirectoryReadError
+		| ProjectServicesError
+		| SqlError
+	>;
 }
 
 export class SessionOrchestration extends Context.Service<
 	SessionOrchestration,
 	SessionOrchestrationService
 >()("SessionOrchestration") {}
-
-const stateOf = ({ activity }: SessionInfo): SessionState =>
-	activity?.needsYou === "approval"
-		? "needs_approval"
-		: activity?.needsYou === "reply"
-			? "needs_answer"
-			: activity?.foreground === "working"
-				? "running"
-				: "idle";
 
 /** Who launched, as launchedBy records it and launchedByMe compares it. */
 const launcherOf = (caller: Caller) =>
@@ -325,6 +356,7 @@ export const SessionOrchestrationLive = Layer.effect(
 		const projects = yield* ProjectServices;
 		const { readThread } = yield* ProviderAdapters;
 		const commands = yield* BrowserCommands;
+		const bus = yield* SessionEventBusTag;
 		// One launch per derived session id at a time, so a racing retry waits and then finds it.
 		const launches = yield* RcMap.make({
 			lookup: (_sessionId: string) => Semaphore.make(1),
@@ -456,7 +488,7 @@ export const SessionOrchestrationLive = Layer.effect(
 							(row): OrchestratedSession => ({
 								id: row.id,
 								title: row.title,
-								state: stateOf(row),
+								state: sessionStateOf(row.activity),
 								provider: row.accountId,
 								model: row.model?.model ?? null,
 								launchedBy: row.launchedBy ?? null,
@@ -522,6 +554,53 @@ export const SessionOrchestrationLive = Layer.effect(
 						),
 					);
 				}),
+			wait: (_caller, { sessionId, afterInputId, timeoutSeconds }) =>
+				Effect.scoped(
+					Effect.gen(function* () {
+						// Subscribed before the first read: a change committed after it wakes the wait.
+						const changes = yield* bus.subscribe();
+						const read = Effect.gen(function* () {
+							const slug = yield* directory.projectOf(sessionId);
+							if (Option.isNone(slug))
+								return yield* new UnknownSession({ sessionId });
+							const state = yield* readSessionState(
+								sessionId,
+								afterInputId,
+							).pipe(Effect.provide(yield* projects.open(slug.value)));
+							if (state === "UnknownSession")
+								return yield* new UnknownSession({ sessionId });
+							return state === "UnknownInput"
+								? yield* new UnknownInput({
+										sessionId,
+										inputId: afterInputId ?? "",
+									})
+								: state;
+						});
+						const first = yield* read;
+						if (first.state !== "running") return first;
+						// A descendant's prompt is the session's; deltas change no state.
+						const touches = ({ sessionId: id, type }: StoredEvent) =>
+							(id === sessionId && !type.endsWith(".delta")) ||
+							type.startsWith("permission.") ||
+							type.startsWith("question.");
+						const settled = yield* changes.pipe(
+							Stream.chunks,
+							Stream.filter((events) => events.some(touches)),
+							Stream.mapEffect(() => read),
+							Stream.filter(({ state }) => state !== "running"),
+							Stream.runHead,
+							Effect.timeoutOption(
+								Duration.seconds(
+									Math.min(Math.max(timeoutSeconds ?? 60, 0), 300),
+								),
+							),
+						);
+						// At the timeout, the latest state: still running, or gone.
+						return Option.isSome(settled) && Option.isSome(settled.value)
+							? settled.value.value
+							: yield* read;
+					}),
+				),
 		});
 	}),
 );

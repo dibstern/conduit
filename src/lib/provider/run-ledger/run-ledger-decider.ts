@@ -3595,3 +3595,22 @@ export function inputPlacement(
 			.filter((tx) => !tx.notSent && !claimOf(tx, claim)).length,
 	};
 }
+
+/**
+ * An admitted input's Run as a wait reads it: "unrun" before it has one, "open" until that Run
+ * ends, then its end; undefined for an input never admitted.
+ */
+export function inputRunEnd(
+	state: SessionLedgerState,
+	inputId: string,
+): "unrun" | "open" | Pick<RunEnded, "outcome" | "reason"> | undefined {
+	const book = bookOf(state);
+	const input = book.inputs.get(inputId);
+	if (input === undefined) return undefined;
+	const run = findRun(book, input.runId);
+	return run === undefined ? "unrun" : (run.ended ?? "open");
+}
+
+/** The latest Run's end; undefined before any Run and while the latest is open. */
+export const lastRunEnd = (state: SessionLedgerState) =>
+	bookOf(state).runs.at(-1)?.ended;

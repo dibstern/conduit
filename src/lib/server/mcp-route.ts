@@ -173,6 +173,29 @@ const makeServer = (
 		},
 		(input) => answer(orchestration.launch(caller, input), textReply),
 	);
+	server.registerTool(
+		"conduit_session_wait",
+		{
+			title: "Wait for a session",
+			description:
+				"Wait until a session stops running, then return its state: idle, needs_answer (an AskUserQuestion is open; openQuestions has its toolId and questions), needs_approval (a permission prompt or plan approval is open) or running (still working at the timeout). An idle session's runOutcome is completed, failed or interrupted. Pass afterInputId (the inputId from conduit_session_launch) to wait for that input's Run, not an earlier one. cursor is a conduit_session_read cursor at that input's message, or at the latest user message without afterInputId.",
+			inputSchema: {
+				sessionId: z.string(),
+				afterInputId: z
+					.string()
+					.optional()
+					.describe("Report idle only once this input's Run has ended."),
+				timeoutSeconds: z
+					.number()
+					.optional()
+					.describe(
+						"Seconds to wait before returning running, default 60. Values above 300 wait 300.",
+					),
+			},
+			annotations: { readOnlyHint: true },
+		},
+		(input) => answer(orchestration.wait(caller, input), textReply),
+	);
 	return server;
 };
 

@@ -86,6 +86,7 @@ describe("MCP tokens and /mcp", () => {
 				"conduit_session_list",
 				"conduit_session_read",
 				"conduit_session_launch",
+				"conduit_session_wait",
 			]);
 			const listed = await mcp.callTool("conduit_project_list");
 			expect(listed.isError).not.toBe(true);
