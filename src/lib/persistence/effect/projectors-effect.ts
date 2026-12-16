@@ -40,7 +40,7 @@ import { makeProviderStateEffect } from "./provider-state-effect.js";
 import { makeRunLedgerArm } from "./run-ledger-arm.js";
 import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
-import { stampToolRow } from "./tool-row-run.js";
+import { stampThinkingRun, stampToolRow } from "./tool-row-run.js";
 import { writeTranscriptNotice } from "./transcript-notice.js";
 
 export class ProjectionError extends Data.TaggedError("ProjectionError")<{
@@ -1304,12 +1304,14 @@ export const makeMessageProjector = defineProjector(() => ({
 					(id, session_id, role, text, is_streaming, created_at, updated_at, ordinal)
 					VALUES (${event.data.messageId}, ${event.sessionId}, 'assistant', '', 1, ${event.createdAt}, ${event.createdAt}, ${nextOrdinal(sql, event.sessionId)})`;
 
-				yield* sql`
+				const inserted = yield* sql`
 					INSERT INTO message_parts (id, message_id, type, text, status, sort_order, created_at, updated_at, version)
 					VALUES (${event.data.partId}, ${event.data.messageId}, 'thinking', '', 'running',
 						COALESCE((SELECT MAX(sort_order) + 1 FROM message_parts WHERE message_id = ${event.data.messageId}), 0),
 						${event.createdAt}, ${event.createdAt}, ${ctx.version})
-					ON CONFLICT (id) DO NOTHING`;
+					ON CONFLICT (id) DO NOTHING RETURNING id`;
+				if (inserted.length > 0)
+					yield* stampThinkingRun(event.sessionId, event.data.partId);
 
 				return ids(
 					yield* sql<{

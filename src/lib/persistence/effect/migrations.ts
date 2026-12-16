@@ -2345,6 +2345,24 @@ export const effectMigrationEntries = {
 		yield* sql`CREATE INDEX IF NOT EXISTS idx_messages_kind ON messages (kind, session_id)
 			WHERE kind IS NOT NULL`;
 	}),
+	// conduit-test-819ve.26: thinking now ends with its Run or its runner scope. A part from before
+	// it has no Run, so it reads them from a tool row of its message, or its subagent's Task row,
+	// that one of them ended after the part started. Its span keeps its last activity.
+	"0111_thinking_end_backfill": executeSqlStatements(`
+		UPDATE message_parts SET status = 'completed'
+		WHERE type = 'thinking' AND status = 'running' AND EXISTS (
+			SELECT 1 FROM message_parts t
+			WHERE t.type = 'tool' AND t.ended_by IN ('lost', 'run')
+				AND t.ended_at >= message_parts.created_at
+				AND (t.message_id = message_parts.message_id
+					OR (t.message_id IN (SELECT parent.id FROM messages own
+							JOIN sessions s ON s.id = own.session_id
+							JOIN messages parent ON parent.session_id = s.parent_id
+							WHERE own.id = message_parts.message_id)
+						AND json_valid(t.metadata)
+						AND json_extract(t.metadata, '$.childSessionId')
+							= (SELECT session_id FROM messages WHERE id = message_parts.message_id))));
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

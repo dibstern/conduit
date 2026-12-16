@@ -73,6 +73,20 @@ export const stampToolRow = (
 	});
 
 /**
+ * conduit-test-819ve.26: a thinking part just inserted takes its Run as a tool row does, so its
+ * Run's end or its runner scope's end closes it when nothing else does.
+ */
+export const stampThinkingRun = (sessionId: string, partId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const parent = yield* parentTask(sessionId);
+		yield* sql`UPDATE message_parts SET run_id = COALESCE(
+				(SELECT active_run_id FROM run_ledger_sessions WHERE session_id = ${sessionId}),
+				${parent.run_id})
+			WHERE id = ${partId}`;
+	});
+
+/**
  * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
  * progress or, without any, its start. A backgrounded row runs beside the Run by design, so it is
  * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in

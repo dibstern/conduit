@@ -894,6 +894,25 @@ const untouched: ProjectionTouch = {
 	collections: [],
 };
 
+/**
+ * conduit-test-819ve.26: thinking ends with its Run or its runner scope, a wake reply's opened
+ * after its provider Run ended included. Its span keeps its last activity.
+ */
+const endThinking = (runs: readonly string[], ctx: ProjectionContext) =>
+	Effect.gen(function* () {
+		if (runs.length === 0) return untouched;
+		const sql = yield* SqlClient.SqlClient;
+		const ended = yield* sql<{ message_id: string }>`
+			UPDATE message_parts SET status = 'completed', version = ${ctx.version}
+			WHERE type = 'thinking' AND status = 'running'
+				AND run_id IN (SELECT value FROM json_each(${JSON.stringify(runs)}))
+			RETURNING message_id`;
+		return yield* stampMessage(
+			[...new Set(ended.map(({ message_id }) => message_id))],
+			ctx,
+		);
+	});
+
 /** A function declaration: projectors-effect imports it while this module imports that one. */
 export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 	readonly handles: typeof HANDLES;
@@ -1264,12 +1283,20 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					ctx,
 				);
 				// 82tn.45: the Run's terminal classification ends its open foreground tool rows.
+				const thinking = yield* endThinking(
+					[
+						...decision.lost.flatMap(({ runs }) => runs),
+						...decision.ended.map(({ runId }) => runId),
+					],
+					ctx,
+				);
 				const endedRun = before.active?.runId;
 				return endedRun && endedRun !== view.active?.runId
 					? mergeTouches([
 							touch,
 							delisted,
 							lost,
+							thinking,
 							yield* stampMessage(
 								yield* endToolCalls(
 									{
@@ -1283,7 +1310,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 								ctx,
 							),
 						])
-					: mergeTouches([touch, delisted, lost]);
+					: mergeTouches([touch, delisted, lost, thinking]);
 			}),
 	};
 }

@@ -17,6 +17,9 @@
 //     transaction, or replays to a different end.
 // 16 (conduit-test-819ve.5). a runner's loss leaves a row of its label's Runs open on a provider
 //    with no task list, closes it as ended by the run, or reaches a row that started after it.
+// 17 (conduit-test-819ve.26). a thinking part opened after its Run ended stays running when its
+//    runner is lost, or a subagent's does; the loss closes a part a later runner opened; the
+//    backfill misses a stuck part, closes a later runner's, or is not idempotent.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -679,4 +682,123 @@ describe("Tool rows on the Run Ledger", () => {
 					}),
 				),
 		);
+
+	it.effect(
+		"thinking ends with its Run or its runner scope, a wake reply's after its Run ended included (17)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const thinking = (sessionId: string, partId: string, t: number) =>
+						canonicalEvent(
+							"thinking.start",
+							sessionId,
+							{ messageId: `m-${partId}`, partId },
+							at(t),
+						);
+					const process = (
+						type: "evidence.process_started" | "evidence.process_lost",
+						runnerId: string,
+						t: number,
+					) =>
+						canonicalEvent(
+							type,
+							"s1",
+							type === "evidence.process_started"
+								? { runnerId, label: `${runnerId}:1`, reattached: false }
+								: { runnerId, retiredAt: t },
+							at(t),
+						);
+					const sql = yield* SqlClient.SqlClient;
+					const parts = sql<{
+						id: string;
+						status: string;
+						run_id: string | null;
+						updated_at: number;
+						version: number;
+					}>`SELECT id, status, run_id, updated_at, version FROM message_parts
+						WHERE type = 'thinking' ORDER BY id`;
+					const status = Effect.map(parts, (all) =>
+						Object.fromEntries(all.map((part) => [part.id, part.status])),
+					);
+					yield* project([
+						created("s1"),
+						process("evidence.process_started", "rn", 1000),
+						...start("s1", "r1", 1001),
+						// The Run's end closes thinking its turn projector cannot reach.
+						thinking("s1", "fg", 1005),
+						toolStarted("s1", "fg-tool", 1006, "m-fg"),
+						end("s1", "r1", 1020),
+					]);
+					expect(yield* status).toEqual({ fg: "completed" });
+					expect(yield* row("fg-tool")).toMatchObject({ ended_by: "run" });
+					yield* project([
+						// A wake reply streams after its provider Run ended, and never ends its thinking.
+						canonicalEvent(
+							"evidence.turn_started",
+							"s1",
+							{ label: "rn:1", wakeTask: { taskId: "w1" } },
+							at(1024),
+						),
+						thinking("s1", "wake", 1025),
+						toolStarted("s1", "wake-tool", 1026, "m-wake"),
+						thinking("s1", "ended", 1027),
+						canonicalEvent(
+							"thinking.end",
+							"s1",
+							{ messageId: "m-ended", partId: "ended" },
+							at(1028),
+						),
+						// A subagent's thinking takes its Task row's Run.
+						created("c1", "s1"),
+						toolStarted("s1", "task", 1029),
+						toolRunning("s1", "task", { childSessionId: "c1" }, 1030),
+						thinking("c1", "sub", 1031),
+						// An input queued behind the wake reply ends neither its Run nor its runner.
+						...start("s1", "r2", 1032).slice(0, 3),
+					]);
+					const wakeRun = (yield* row("wake-tool"))?.run_id;
+					expect(wakeRun).toBeTruthy();
+					expect(
+						Object.fromEntries(
+							(yield* parts).map((part) => [part.id, part.run_id]),
+						),
+					).toEqual({ ended: wakeRun, fg: "r1", sub: wakeRun, wake: wakeRun });
+					expect(yield* status).toEqual({
+						ended: "completed",
+						fg: "completed",
+						sub: "running",
+						wake: "running",
+					});
+					const before = yield* parts;
+					yield* project([
+						process("evidence.process_lost", "rn", 1040),
+						process("evidence.process_started", "rn2", 1050),
+						thinking("s1", "late", 1055),
+					]);
+					const closed = {
+						ended: "completed",
+						fg: "completed",
+						late: "running",
+						sub: "completed",
+						wake: "completed",
+					};
+					expect(yield* status).toEqual(closed);
+					// The read model advances; the part's span still ends at its last activity.
+					const after = yield* parts;
+					for (const id of ["sub", "wake"]) {
+						const was = before.find((part) => part.id === id);
+						const now = after.find((part) => part.id === id);
+						expect(now?.version).toBeGreaterThan(was?.version ?? 0);
+						expect(now?.updated_at).toBe(was?.updated_at);
+					}
+					// A store from before the stamp: the backfill reads each end from the part's message
+					// or its subagent's Task row, idempotently, and leaves a later runner's open.
+					yield* sql`UPDATE message_parts SET status = 'running', run_id = NULL
+						WHERE id IN ('fg', 'sub', 'wake', 'late')`;
+					yield* effectMigrationEntries["0111_thinking_end_backfill"];
+					yield* effectMigrationEntries["0111_thinking_end_backfill"];
+					expect(yield* status).toEqual(closed);
+				}),
+			),
+	);
 });
