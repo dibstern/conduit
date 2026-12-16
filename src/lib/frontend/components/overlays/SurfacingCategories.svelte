@@ -15,7 +15,7 @@
 	import NumberStepper from "../ui/NumberStepper.svelte";
 	import SurfacingCategoryEditor from "./SurfacingCategoryEditor.svelte";
 	import SurfacingCategoryPreview from "./SurfacingCategoryPreview.svelte";
-	import { messageSurfacing } from "../../stores/message-surfacing.svelte.js";
+	import { replaceCategorySet } from "../../stores/message-surfacing.svelte.js";
 
 	let { onPageChange, active: visible = false, revision = 0 }: { onPageChange: (page: { title: string; back: () => void } | null) => void; active?: boolean; revision?: number } = $props();
 	let current = $state<CategorySet | null>(null);
@@ -113,8 +113,7 @@
 		saving = true;
 		error = "";
 		try {
-			current = await rpc("ReplaceCategorySet", { expectedVersion: current.version, nextSet: { categories: draft } });
-			messageSurfacing.categorySet = current;
+			current = await replaceCategorySet({ expectedVersion: current.version, nextSet: { categories: draft } });
 			draft = current.categories;
 		} catch (cause) {
 			if (Schema.is(CategorySetRejected)(cause) && cause.reason === "stale_version") {

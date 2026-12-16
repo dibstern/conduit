@@ -50,9 +50,9 @@ import {
 	sessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
 import {
-	messageSurfacing,
 	sessionSurfaceLevel,
 	setSessionSurfaceLevel,
+	showMessageSurfacing,
 } from "../../../src/lib/frontend/stores/message-surfacing.svelte.js";
 import { permissionsState } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { reveal } from "../../../src/lib/frontend/stores/reveal.svelte.js";
@@ -537,7 +537,7 @@ describe("Surfacing in primary and child transcripts", () => {
 			getItem: (key: string) => storage.get(key) ?? null,
 			setItem: (key: string, value: string) => storage.set(key, value),
 		});
-		messageSurfacing.status = activeStatus;
+		showMessageSurfacing({ status: activeStatus });
 		setSessionSurfaceLevel(parentId, null);
 		setSessionSurfaceLevel(childId, null);
 		seedSurfacing(parentId);
@@ -554,7 +554,7 @@ describe("Surfacing in primary and child transcripts", () => {
 	});
 
 	afterEach(() => {
-		messageSurfacing.status = { ...activeStatus, active: false };
+		showMessageSurfacing({ status: { ...activeStatus, active: false } });
 		setSessionSurfaceLevel(parentId, null);
 		setSessionSurfaceLevel(childId, null);
 		Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");

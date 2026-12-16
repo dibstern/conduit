@@ -4,7 +4,6 @@
 
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import type {
-	InputDraftKey,
 	SessionDetailEnvelope,
 	SessionDetailWindow,
 } from "../../contracts/ws-rpc.js";
@@ -17,12 +16,10 @@ import type {
 	SystemMessage,
 	SystemMessageVariant,
 	ToolMessage,
-	UserMessage,
 } from "../types.js";
 import { generateUuid } from "../utils/format.js";
 import { serverNow } from "./clock.svelte.js";
 import { discoveryState } from "./discovery.svelte.js";
-import { getCurrentRoute } from "./router.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
 import { refreshSessionSkills } from "./session-skills.svelte.js";
 
@@ -378,45 +375,9 @@ export function isLoading(): boolean {
 	return _isLoading;
 }
 
-export type LocalSend = {
-	/** Null while a draft's create is in flight: that draft's pane shows it. */
-	readonly sessionId: string | null;
-	readonly draftId?: string | undefined;
-	readonly message: UserMessage;
-	/** A draft's first send: it starts its session, so the pane begins with it. */
-	readonly opensSession: boolean;
-	/** That first send also creates a worktree on this account: the pane shows its launch rail. */
-	readonly worktreeLaunch?:
-		| { readonly accountId: string | undefined }
-		| undefined;
-};
-
-/** Sends shown from the click until the server places them, by input id.
- *  A user message otherwise appears only once the server places it. */
-export const localSends = new SvelteMap<string, LocalSend>();
-
-/** The sends to show in a pane: `null` names the shown draft. */
-export function localSendsIn(sessionId: string | null): LocalSend[] {
-	const route = getCurrentRoute();
-	const draftId =
-		sessionId === null && route.page === "chat" ? route.draftId : undefined;
-	return [...localSends.values()].filter(
-		(send) => send.sessionId === sessionId && send.draftId === draftId,
-	);
-}
-
 /** Why each draft's last send did not start a session, by draft id, as its
  *  SubscribeInputDraft feed reports it. Editing or sending the draft clears it. */
 export const launchErrors = new SvelteMap<string, string | undefined>();
-
-/** A draft's promotion carries its in-flight sends to the session, which the
- *  sender follows before the create replies. */
-export function moveDraftSends(key: InputDraftKey, sessionId: string): void {
-	if (!("draft" in key)) return;
-	for (const [inputId, send] of [...localSends])
-		if (send.sessionId === null && send.draftId === key.draft)
-			localSends.set(inputId, { ...send, sessionId, draftId: undefined });
-}
 
 // Compatibility exports for transport consumers and the build-reload contract.
 export {

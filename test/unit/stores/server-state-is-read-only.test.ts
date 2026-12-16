@@ -17,6 +17,7 @@ import {
 	discoveryState,
 	getAvailableInstances,
 } from "../../../src/lib/frontend/stores/discovery.svelte.js";
+import { messageSurfacing } from "../../../src/lib/frontend/stores/message-surfacing.svelte.js";
 import { sessionState } from "../../../src/lib/frontend/stores/session.svelte.js";
 import {
 	getScrollback,
@@ -89,6 +90,11 @@ describe("the server half of a store", () => {
 		if (scrollback.length > 0) {
 			// @ts-expect-error the scrollback buffer is the store's own array
 			scrollback[0] = "rewritten";
+		}
+
+		if (scrollback.length > 0) {
+			// @ts-expect-error a save goes through the store, past any older read
+			messageSurfacing.status = { ...messageSurfacing.status };
 		}
 	});
 });

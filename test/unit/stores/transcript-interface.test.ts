@@ -42,6 +42,10 @@ import {
 	transcriptStatus,
 	viewTranscript,
 } from "../../../src/lib/frontend/stores/transcript.svelte.js";
+import {
+	localSendsIn,
+	send,
+} from "../../../src/lib/frontend/stores/turn.svelte.js";
 import { detailRowsOf } from "../../helpers/detail-rows.js";
 import { makeRpcStream, makeRpcWire } from "../../helpers/rpc-wire.js";
 import type { StubTable } from "../../helpers/stub-ws-rpc.js";
@@ -403,6 +407,29 @@ describe("transcript feed interface", () => {
 		expect(getOrCreateSessionSlot("A").messages.messages).toMatchObject([
 			{ type: "user", text: "hello", uuid: "u1/user" },
 		]);
+	});
+
+	it("a placed send takes over from its local copy", async () => {
+		pageMock.rpc.mockReturnValue(new Promise(() => {}));
+		void send({
+			sessionId: "A",
+			inputId: "input-1",
+			text: "Hello",
+			delivery: "queue",
+		});
+		const shown = () =>
+			localSendsIn("A").some((sent) => sent.message.uuid === "input-1");
+		expect(shown()).toBe(true);
+		viewTranscript("project", "A");
+		await settled(() => requestFor(wire.requests, "A") !== undefined);
+		const request = requestFor(wire.requests, "A");
+		if (!request) throw new Error("missing request");
+		await wire.emit(
+			request,
+			snapshot([{ ...row("u1", "Hello"), inputId: "input-1" }], 1),
+		);
+		await wire.emit(request, { _tag: "synchronized" });
+		await settled(() => !shown());
 	});
 
 	it("restores the context bar from a projected completed result", async () => {

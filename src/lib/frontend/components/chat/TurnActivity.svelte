@@ -26,7 +26,7 @@
 	import { numberTurnMessages } from "../../../turn-message-numbers.js";
 	import { TurnRecapState } from "../../stores/turn-recap.svelte.js";
 	import SurfacingSummary from "./SurfacingSummary.svelte";
-	import { messageSurfacing, sessionJevEnabled } from "../../stores/message-surfacing.svelte.js";
+	import { messageSurfacing, sessionJevEnabled, updateMessageSurfacing } from "../../stores/message-surfacing.svelte.js";
 	import { createTurnPanel, landTurnTarget, type TurnPanelState } from "../../stores/turn-panel.svelte.js";
 	import { repositionWithoutController, turnTargetTop, turnHeadInset, type ScrollController } from "../../stores/scroll-controller.svelte.js";
 	import { findSession } from "../../stores/session.svelte.js";
@@ -409,8 +409,7 @@
 		summarySaving = true;
 		summarySettingsError = "";
 		try {
-			const status = await rpc("UpdateMessageSurfacing", { recap: patch });
-			messageSurfacing.status = status;
+			await updateMessageSurfacing({ recap: patch });
 		} catch (error) {
 			summarySettingsError = error instanceof Error ? error.message : String(error);
 		} finally { summarySaving = false; }

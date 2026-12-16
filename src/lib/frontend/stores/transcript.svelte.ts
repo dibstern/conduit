@@ -29,7 +29,6 @@ import {
 	createEmptySessionMessages,
 	getOrCreateSessionActivity,
 	getOrCreateSessionSlot,
-	localSends,
 	type PendingInput,
 	restoreContextFromMessages,
 	SessionMessages,
@@ -46,6 +45,7 @@ import type { ScrollController } from "./scroll-controller.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { sessionState } from "./session.svelte.js";
 import { refreshSessionSkills } from "./session-skills.svelte.js";
+import { retirePlacedSends } from "./turn.svelte.js";
 
 type ProjectRef = string;
 export type TranscriptEntry = NonNullable<SessionMessages["transcript"]>;
@@ -719,15 +719,13 @@ function install(
 function reconcileInputs(sessionId: string, entry: TranscriptEntry): void {
 	// The placed send, or its tray row, takes over from the local copy in the
 	// same frame.
-	for (const [inputId, send] of localSends)
-		if (
-			send.sessionId === sessionId &&
-			(entry.rows.some(
+	retirePlacedSends(
+		sessionId,
+		(inputId) =>
+			entry.rows.some(
 				(row) => row.role === "user" && row.inputId === inputId,
-			) ||
-				entry.pending.some((input) => input.inputId === inputId))
-		)
-			localSends.delete(inputId);
+			) || entry.pending.some((input) => input.inputId === inputId),
+	);
 }
 
 /**

@@ -3,7 +3,7 @@
 	import { Schema } from "effect";
 	import { CategorySetRejected, surfacingLevel, type CategorySet, type SurfacingFeedbackEntry } from "../../../contracts/category-set.js";
 	import type { CategoryTuningHunk, CategoryTuningScore, CategoryTuningProposal } from "../../../contracts/category-tuning.js";
-	import { messageSurfacing } from "../../stores/message-surfacing.svelte.js";
+	import { replaceCategorySet } from "../../stores/message-surfacing.svelte.js";
 	import { feedbackLedger, MARK_GLYPHS } from "../../stores/surfacing-feedback.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
@@ -179,8 +179,7 @@
 		saving = true;
 		proposalError = "";
 		try {
-			const set = await rpc("ReplaceCategorySet", { expectedVersion: proposal.baseVersion, nextSet: withTuningHunks(current, chosen) });
-			messageSurfacing.categorySet = set;
+			await replaceCategorySet({ expectedVersion: proposal.baseVersion, nextSet: withTuningHunks(current, chosen) });
 			dismiss();
 			notice = "Applied. The category set moved to the next version. Weight changes re-level at once; criteria changes apply from the next judged message.";
 			onApplied();

@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	getOrCreateSessionSlot,
 	getSessionPhase,
-	localSends,
 	sessionActivity,
 	sessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
+import { applyInputDraft } from "../../../src/lib/frontend/stores/input-draft.js";
 import { permissionsState } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import {
 	replaceRoute,
@@ -646,6 +646,54 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 	});
 
+	it.each([
+		{ _tag: "promoted", sessionId: "created", text: "Hello" },
+		{ _tag: "synchronized", attachments: [], promotedSessionId: "created" },
+	] as const)("a draft's promotion on $_tag carries its in-flight send into its session", async (envelope) => {
+		replaceRoute("/draft/draft-1?project=project-a");
+		await runtime.dispose();
+		let failCreate!: (error: Error) => void;
+		const createReceived = new Promise<void>((received) =>
+			serve({
+				CreateSession: () =>
+					new Promise((_, fail) => {
+						failCreate = fail;
+						received();
+					}),
+			}),
+		);
+		const sent = control.send({
+			draft: {
+				projectSlug: "project-a",
+				originId: "browser",
+				draftId: "draft-1",
+				permissionMode: "ask",
+			},
+			inputId: "draft-input",
+			text: "Hello",
+			delivery: "queue",
+		});
+		const shownIn = (sessionId: string | null) =>
+			control
+				.localSendsIn(sessionId)
+				.some((send) => send.message.uuid === "draft-input");
+		await createReceived;
+		expect(shownIn(null)).toBe(true);
+
+		// Another draft's promotion leaves this send on its draft.
+		applyInputDraft(envelope, { draft: "draft-2" });
+		expect(shownIn(null)).toBe(true);
+
+		// The sender follows the promotion before CreateSession replies.
+		applyInputDraft(envelope, { draft: "draft-1" });
+		expect(shownIn(null)).toBe(false);
+		expect(shownIn("created")).toBe(true);
+
+		failCreate(new Error("closed"));
+		await sent;
+		expect(shownIn("created")).toBe(false);
+	});
+
 	it("a draft's first send is one create that follows the placed session and works from its row", async () => {
 		openSessionForSetup(null);
 		replaceRoute("/new?project=project-a");
@@ -775,7 +823,9 @@ describe("turn control sends over the browser RPC wire", () => {
 		}));
 		const sent = request();
 		await received();
-		expect(localSends.has(inputId)).toBe(true);
+		expect(
+			control.localSendsIn("s").map((send) => send.message.uuid),
+		).toContain(inputId);
 		reply({ ok: true, sessionId: "s", handedOff: false });
 		await sent;
 		expect(control.turn().working).toBe(false);

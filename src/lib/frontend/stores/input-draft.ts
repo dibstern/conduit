@@ -6,11 +6,7 @@ import { getRuntime, runTransportEffect } from "../transport/runtime.js";
 import { WsRpcClients } from "../transport/shared-client.js";
 import { supervise } from "../transport/supervise.js";
 import type { InputDraftEnvelope } from "../transport/ws-rpc.js";
-import {
-	handleInputSyncReceived,
-	launchErrors,
-	moveDraftSends,
-} from "./chat.svelte.js";
+import { handleInputSyncReceived, launchErrors } from "./chat.svelte.js";
 import { isOwnBrowserClientId } from "./client-identity.js";
 import {
 	handleDraftPromoted,
@@ -18,6 +14,7 @@ import {
 	handleInputDraftStarted,
 } from "./composer-draft/runner.svelte.js";
 import { draftKeyId } from "./composer-draft/state.js";
+import { moveDraftSends } from "./turn.svelte.js";
 
 export const applyInputDraft = (
 	envelope: InputDraftEnvelope,

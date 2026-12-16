@@ -136,8 +136,11 @@ vi.mock(
 vi.mock("../../../src/lib/frontend/stores/chat.svelte.js", () => ({
 	chatState: { streaming: false, processing: false, messages: [] },
 	clearMessages: vi.fn(),
-	localSendsIn: () => [],
 	registerClearMessagesHook: vi.fn(),
+}));
+
+vi.mock("../../../src/lib/frontend/stores/turn.svelte.js", () => ({
+	localSendsIn: () => [],
 }));
 
 vi.mock("../../../src/lib/frontend/stores/transcript.svelte.js", async () => {

@@ -13,13 +13,13 @@
 	import type { ChatMessage, SystemMessage as SystemMessageType } from "../../types.js";
 	import {
 		consumeScrollRequest,
-		localSendsIn,
 		getSessionPhase,
 		isLlmActive,
 		isProcessing,
 		insertInputDraft,
 	} from "../../stores/chat.svelte.js";
 	import { findSession, rootBackgroundTasks, sessionState } from "../../stores/session.svelte.js";
+	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { getBrowserClientId } from "../../stores/client-identity.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";

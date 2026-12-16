@@ -595,7 +595,6 @@
 			"lib.frontend.stores.discovery.svelte.chooseSessionPick": 8,
 			"lib.frontend.stores.discovery.svelte.fillDraftDefault": 10,
 			"lib.frontend.stores.discovery.svelte.followSessionModelSettings": 17,
-			"lib.frontend.stores.discovery.svelte.followSessionPickChange": 9,
 			"lib.frontend.stores.discovery.svelte.getAvailableInstances": 14,
 			"lib.frontend.stores.discovery.svelte.getProviderGroupsForInstance": 10,
 			"lib.frontend.stores.discovery.svelte.handleModelList": 15,
@@ -641,7 +640,6 @@
 			"lib.frontend.stores.message-move.svelte.settle": 4
 		},
 		"src/lib/frontend/stores/message-surfacing.svelte.ts": {
-			"lib.frontend.stores.message-surfacing.svelte.loadMessageSurfacing": 6,
 			"lib.frontend.stores.message-surfacing.svelte.overrides": 11,
 			"lib.frontend.stores.message-surfacing.svelte.validLevel": 4
 		},
@@ -742,7 +740,6 @@
 			"lib.frontend.stores.transcript.svelte.applyTranscriptEnvelope": 35,
 			"lib.frontend.stores.transcript.svelte.deriveTranscriptMessages": 25,
 			"lib.frontend.stores.transcript.svelte.mergeSticky": 12,
-			"lib.frontend.stores.transcript.svelte.reconcileInputs": 6,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
 			"lib.frontend.stores.transcript.svelte.toHistoryPart": 15,
 			"lib.frontend.stores.transcript.svelte.transcriptView": 215,

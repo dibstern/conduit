@@ -11,6 +11,7 @@ import {
 	messageSurfacing,
 	sessionSurfaceLevel,
 	setSessionSurfaceLevel,
+	showMessageSurfacing,
 } from "../stores/message-surfacing.svelte.js";
 import { replaceRoute, routerState } from "../stores/router.svelte.js";
 import {
@@ -71,8 +72,7 @@ export function setupTurnStory({
 	setSessionSurfaceLevel(sessionId, null);
 	setTurnMinimised(sessionId, turn.id, null);
 	if (surfacing) {
-		messageSurfacing.status = surfacing.status;
-		messageSurfacing.categorySet = surfacing.categorySet;
+		showMessageSurfacing(surfacing);
 	}
 	openSessionForSetup(sessionId);
 	const previouslyWorking = getSessionPhase(sessionId) === "processing";
@@ -84,8 +84,10 @@ export function setupTurnStory({
 		else sessionMessages.delete(sessionId);
 		if (previousActivity) sessionActivity.set(sessionId, previousActivity);
 		else sessionActivity.delete(sessionId);
-		messageSurfacing.status = previousStatus;
-		messageSurfacing.categorySet = previousCategorySet;
+		showMessageSurfacing({
+			status: previousStatus,
+			categorySet: previousCategorySet,
+		});
 		setSessionSurfaceLevel(sessionId, previousLevel ?? null);
 		setTurnMinimised(sessionId, turn.id, previousMinimised ?? null);
 	};

@@ -5,6 +5,7 @@ import {
 import {
 	DEFAULT_MESSAGE_SURFACING_SETTINGS,
 	sessionJevEnabled as jevEnabledFor,
+	type MessageSurfacingPatch,
 	type MessageSurfacingStatus,
 } from "../../contracts/message-surfacing.js";
 import { rpc } from "../transport/ws-rpc-client.js";
@@ -36,7 +37,7 @@ function overrides(): Map<string, SurfaceLevel> {
 	return memory;
 }
 
-export const messageSurfacing = $state<{
+const state = $state<{
 	status: MessageSurfacingStatus;
 	categorySet: CategorySet;
 	revision: number;
@@ -51,41 +52,82 @@ export const messageSurfacing = $state<{
 	categorySet: DEFAULT_CATEGORY_SET,
 	revision: 0,
 });
+/** Read-only: every write goes through `showMessageSurfacing`. */
+export const messageSurfacing: Readonly<typeof state> = state;
 
 export const sessionJevEnabled = (
 	session: Parameters<typeof jevEnabledFor>[0],
 	status: MessageSurfacingStatus = messageSurfacing.status,
 ): boolean => jevEnabledFor(session, status);
 
-let loadVersion = 0;
+// Each field has its own version, so a save drops only the read of the field
+// it wrote and the other field still lands.
+let statusVersion = 0;
+let categorySetVersion = 0;
+/** The one writer: whatever it shows is newer than any read still in flight. */
+export function showMessageSurfacing(next: {
+	status?: MessageSurfacingStatus;
+	categorySet?: CategorySet;
+}): void {
+	if (next.status) {
+		statusVersion++;
+		state.status = next.status;
+	}
+	if (next.categorySet) {
+		categorySetVersion++;
+		state.categorySet = next.categorySet;
+	}
+}
+
 /** Reconnects fail closed; a partial or stale response cannot enable the UI. */
 export async function loadMessageSurfacing(): Promise<void> {
-	const version = ++loadVersion;
+	const statusAt = ++statusVersion;
+	const categorySetAt = ++categorySetVersion;
 	try {
 		const [status, categorySet] = await Promise.all([
 			rpc("GetMessageSurfacing", {}),
 			rpc("GetCategorySet", {}),
 		]);
-		if (version !== loadVersion) return;
-		messageSurfacing.categorySet = categorySet;
-		messageSurfacing.status = status;
-		if (status.key.source !== "none" && !status.key.rejected)
+		const statusCurrent = statusAt === statusVersion;
+		showMessageSurfacing({
+			...(statusCurrent && { status }),
+			...(categorySetAt === categorySetVersion && { categorySet }),
+		});
+		if (statusCurrent && status.key.source !== "none" && !status.key.rejected)
 			void loadSurfacingFeedback();
 	} catch {
-		if (version === loadVersion)
-			messageSurfacing.status = {
-				...messageSurfacing.status,
-				active: false,
-				summariesEnabled: false,
-				key: { source: "none", rejected: false },
-			};
+		if (statusAt === statusVersion)
+			showMessageSurfacing({
+				status: {
+					...state.status,
+					active: false,
+					summariesEnabled: false,
+					key: { source: "none", rejected: false },
+				},
+			});
 	}
+}
+
+export async function updateMessageSurfacing(
+	patch: MessageSurfacingPatch,
+): Promise<MessageSurfacingStatus> {
+	const status = await rpc("UpdateMessageSurfacing", patch);
+	showMessageSurfacing({ status });
+	return status;
+}
+
+export async function replaceCategorySet(
+	input: Parameters<typeof rpc<"ReplaceCategorySet">>[1],
+): Promise<CategorySet> {
+	const categorySet = await rpc("ReplaceCategorySet", input);
+	showMessageSurfacing({ categorySet });
+	return categorySet;
 }
 
 export function sessionSurfaceLevel(
 	sessionId: string | undefined,
 ): SurfaceLevel | undefined {
-	void messageSurfacing.revision;
+	void state.revision;
 	return sessionId ? overrides().get(sessionId) : undefined;
 }
 
@@ -98,7 +140,7 @@ export function setSessionSurfaceLevel(
 	if (level !== null) entries.set(sessionId, level);
 	while (entries.size > LIMIT)
 		entries.delete(entries.keys().next().value ?? "");
-	messageSurfacing.revision++;
+	state.revision++;
 	try {
 		localStorage.setItem(
 			STORAGE_KEY,
@@ -119,8 +161,6 @@ export async function makeSurfaceDefault(
 	sessionId: string,
 	level: SurfaceLevel,
 ): Promise<void> {
-	const status = await rpc("UpdateMessageSurfacing", { defaultLevel: level });
-	loadVersion++;
-	messageSurfacing.status = status;
+	await updateMessageSurfacing({ defaultLevel: level });
 	setSessionSurfaceLevel(sessionId, null);
 }

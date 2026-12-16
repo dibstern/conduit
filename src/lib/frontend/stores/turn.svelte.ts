@@ -21,7 +21,6 @@ import type { SessionInfo, UserMessage } from "../types.js";
 import {
 	getOrCreateSessionSlot,
 	getSessionPhase,
-	localSends,
 	sessionMessages,
 } from "./chat.svelte.js";
 import { getBrowserClientId } from "./client-identity.js";
@@ -38,6 +37,7 @@ import {
 } from "./instance.svelte.js";
 import { permissionsState } from "./permissions.svelte.js";
 import { getDraftProject, projectState } from "./project-state.svelte.js";
+import { getCurrentRoute } from "./router.svelte.js";
 import { selection } from "./selection.svelte.js";
 import { findSession, sessionState } from "./session.svelte.js";
 import { dismissToast, showToast, uiState } from "./ui.svelte.js";
@@ -332,6 +332,53 @@ async function submitted(
 	return {
 		kind: reply.handedOff && input.delivery !== "steer" ? "started" : "waiting",
 	};
+}
+
+type LocalSend = {
+	/** Null while a draft's create is in flight: that draft's pane shows it. */
+	readonly sessionId: string | null;
+	readonly draftId?: string | undefined;
+	readonly message: UserMessage;
+	/** A draft's first send: it starts its session, so the pane begins with it. */
+	readonly opensSession: boolean;
+	/** That first send also creates a worktree on this account: the pane shows its launch rail. */
+	readonly worktreeLaunch?:
+		| { readonly accountId: string | undefined }
+		| undefined;
+};
+
+/** Sends shown from the click until the server places them, by input id.
+ *  A user message otherwise appears only once the server places it. `send`
+ *  writes it, and `retirePlacedSends` once the server places one. */
+const localSends = new SvelteMap<string, LocalSend>();
+
+/** The sends to show in a pane: `null` names the shown draft. */
+export function localSendsIn(sessionId: string | null): LocalSend[] {
+	const route = getCurrentRoute();
+	const draftId =
+		sessionId === null && route.page === "chat" ? route.draftId : undefined;
+	return [...localSends.values()].filter(
+		(send) => send.sessionId === sessionId && send.draftId === draftId,
+	);
+}
+
+/** The placed send, or its tray row, takes over from the local copy. */
+export function retirePlacedSends(
+	sessionId: string,
+	placed: (inputId: string) => boolean,
+): void {
+	for (const [inputId, send] of localSends)
+		if (send.sessionId === sessionId && placed(inputId))
+			localSends.delete(inputId);
+}
+
+/** A draft's promotion carries its in-flight sends to the session, which the
+ *  sender follows before the create replies. */
+export function moveDraftSends(key: InputDraftKey, sessionId: string): void {
+	if (!("draft" in key)) return;
+	for (const [inputId, send] of [...localSends])
+		if (send.sessionId === null && send.draftId === key.draft)
+			localSends.set(inputId, { ...send, sessionId, draftId: undefined });
 }
 
 export async function send(input: SendInput): Promise<SendOutcome> {

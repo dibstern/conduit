@@ -3,7 +3,7 @@
 	import { onMount } from "svelte";
 	import type { MessageSurfacingPatch, MessageSurfacingStatus } from "../../../contracts/message-surfacing.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
-	import { messageSurfacing } from "../../stores/message-surfacing.svelte.js";
+	import { updateMessageSurfacing } from "../../stores/message-surfacing.svelte.js";
 	import { failureLine } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import Badge from "../ui/Badge.svelte";
@@ -63,8 +63,7 @@
 		error = "";
 		if (patch.apiKey !== undefined) apiKey = "";
 		try {
-			settings = await rpc("UpdateMessageSurfacing", patch);
-			messageSurfacing.status = settings;
+			settings = await updateMessageSurfacing(patch);
 			if (patch.apiKey !== undefined) replacing = false;
 		}
 		catch (cause) {

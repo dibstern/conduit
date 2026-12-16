@@ -45,7 +45,7 @@
 	import { avatarState, loadAvatar } from "../../stores/avatar.svelte.js";
 	import AvatarFirstRun from "../overlays/AvatarFirstRun.svelte";
 	import { getCurrentRoute, getCurrentSearchParams, routerState } from "../../stores/router.svelte.js";
-	import { localSendsIn } from "../../stores/chat.svelte.js";
+	import { localSendsIn } from "../../stores/turn.svelte.js";
 	import { terminalState, viewPtys } from "../../stores/terminal.svelte.js";
 	import { findSession, sessionState } from "../../stores/session.svelte.js";
 	import { drawSavedShell, followSessionList, sessionList, stopFollowingSessionList } from "../../stores/session-list.svelte.js";
