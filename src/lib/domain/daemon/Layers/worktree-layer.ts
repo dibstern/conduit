@@ -8,6 +8,7 @@ import {
 	readFile,
 	realpath,
 	rm,
+	rmdir,
 	writeFile,
 } from "node:fs/promises";
 import {
@@ -45,7 +46,9 @@ import { Subprocess, type SubprocessError } from "../Services/subprocess.js";
 import {
 	type CreatedWorktrees,
 	type LaunchStepReport,
+	type PlannedCheckout,
 	type WorktreeFolder,
+	type WorktreeIntent,
 	type WorktreeService,
 	WorktreeServiceTag,
 	type WorktreeSetupResult,
@@ -180,43 +183,34 @@ const fetchUpstream = (git: Git, source: string, branch: string) =>
 	});
 
 /**
- * With `fromOrigin`, starts each target from its base branch's fetched upstream
+ * With `fromOrigin`, starts each checkout from its base branch's fetched upstream
  * commit. A failed fetch keeps the local commit and warns; the launch goes on.
  */
-const startFromOrigin = <
-	T extends { commonDir: string; source: string; branch: string; head: string },
->(
+const startFromOrigin = (
 	git: Git,
-	targets: readonly T[],
+	checkouts: readonly PlannedCheckout[],
 	fromOrigin: boolean,
 	report: LaunchStepReport,
 ) =>
 	Effect.gen(function* () {
-		if (!fromOrigin) return targets;
+		if (!fromOrigin) return checkouts;
 		// The base names the fetch on the rail ("Fetching main…").
 		yield* report("fetch", {
 			status: "running",
-			...(targets[0] && { detail: targets[0].branch }),
+			...(checkouts[0] && { detail: checkouts[0].base }),
 		});
 		const failures: string[] = [];
-		// Folders sharing a repository fetch once, so they cannot start apart.
-		const fetched = new Map<string, string>();
-		const started: T[] = [];
-		for (const target of targets) {
-			const key = `${target.commonDir}\0${target.branch}`;
-			const head =
-				fetched.get(key) ??
-				(yield* fetchUpstream(git, target.source, target.branch).pipe(
-					Effect.catch((error) =>
-						Effect.sync(() => {
-							failures.push(error.message);
-							return target.head;
-						}),
-					),
-				));
-			fetched.set(key, head);
-			started.push({ ...target, head });
-		}
+		const started = yield* Effect.forEach(checkouts, (checkout) =>
+			fetchUpstream(git, checkout.folder, checkout.base).pipe(
+				Effect.map((head) => ({ ...checkout, head })),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						failures.push(error.message);
+						return checkout;
+					}),
+				),
+			),
+		);
 		yield* report(
 			"fetch",
 			failures.length === 0
@@ -318,6 +312,190 @@ const updateSubmodules = (
 				? { status: "done" }
 				: { status: "warning", detail: failures[0] },
 		);
+	});
+
+const filesystem = <A>(path: string, operation: () => Promise<A>) =>
+	Effect.tryPromise({
+		try: operation,
+		catch: (cause) =>
+			new WorktreeCreationError({
+				path,
+				reason: "git-failed",
+				message: `Could not prepare worktree path ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
+			}),
+	});
+
+/** The branch's reflog, newest first; empty once the branch is gone. */
+const branchReflog = (git: Git, folder: string, branchName: string) =>
+	git(folder, [
+		"log",
+		"-g",
+		"--ignore-missing",
+		"--format=%H%x09%gs",
+		`refs/heads/${branchName}`,
+		"--",
+	]).pipe(
+		Effect.map((log) =>
+			log
+				.split("\n")
+				.filter(Boolean)
+				.map((entry) => ({
+					commit: entry.slice(0, entry.indexOf("\t")),
+					message: entry.slice(entry.indexOf("\t") + 1),
+				})),
+		),
+	);
+
+/** Removes a checkout's Git registration, if it has one, then its directory. */
+const discardCheckout = (git: Git, folder: string, path: string) =>
+	Effect.gen(function* () {
+		const listed = yield* git(folder, [
+			"worktree",
+			"list",
+			"--porcelain",
+			"-z",
+		]);
+		if (listed.split("\0").includes(`worktree ${path}`))
+			yield* git(folder, [
+				"worktree",
+				"remove",
+				"--force",
+				"--force",
+				"--",
+				path,
+			]);
+		yield* filesystem(path, () => rm(path, { recursive: true, force: true }));
+	});
+
+/** Runs `remove` on each item, newest first and past failures, and reports every failure as one. */
+const removeEach = <A>(
+	items: readonly A[],
+	remove: (item: A) => Effect.Effect<void, WorktreeCreationError>,
+) =>
+	Effect.validate([...items].reverse(), remove).pipe(
+		Effect.mapError(
+			(errors) =>
+				new WorktreeCreationError({
+					path: errors[0].path,
+					reason: errors[0].reason,
+					message: errors.map((error) => error.message).join("; "),
+				}),
+		),
+		Effect.asVoid,
+		Effect.uninterruptible,
+	);
+
+/** Claims the checkout's directory, then creates its branch with the intent's creation marker. */
+const claimCheckout = (
+	git: Git,
+	intent: WorktreeIntent,
+	checkout: PlannedCheckout,
+) =>
+	Effect.gen(function* () {
+		yield* filesystem(dirname(checkout.path), () =>
+			mkdir(dirname(checkout.path), { recursive: true }),
+		);
+		// mkdir is the cross-instance ownership claim; Git accepts an existing empty directory.
+		yield* Effect.tryPromise({
+			try: () => mkdir(checkout.path),
+			catch: (cause) =>
+				new WorktreeCreationError({
+					path: checkout.path,
+					reason: hasCode(cause, "EEXIST") ? "target-exists" : "git-failed",
+					message: hasCode(cause, "EEXIST")
+						? `Worktree target already exists: ${checkout.path}`
+						: `Could not create worktree directory: ${String(cause)}`,
+				}),
+		});
+		// An empty expected old ref creates only when absent. Its reflog marker
+		// proves ownership if Git writes the ref before failure or timeout.
+		yield* git(checkout.folder, [
+			"update-ref",
+			"--create-reflog",
+			"-m",
+			intent.creationMarker,
+			`refs/heads/${intent.branchName}`,
+			checkout.head,
+			"",
+		]).pipe(
+			Effect.catch((failure) =>
+				Effect.gen(function* () {
+					const [latest] = yield* branchReflog(
+						git,
+						checkout.folder,
+						intent.branchName,
+					);
+					if (latest?.message === intent.creationMarker) return yield* failure;
+					const branches = yield* git(checkout.folder, [
+						"for-each-ref",
+						"--format=%(refname:lstrip=2)",
+						"refs/heads",
+					]);
+					return yield* branchConflicts(
+						new Set(branches.split("\n")),
+						intent.branchName,
+					)
+						? new WorktreeCreationError({
+								path: checkout.folder,
+								reason: "branch-exists",
+								message: `Worktree branch already exists: ${intent.branchName}`,
+							})
+						: failure;
+				}),
+			),
+		);
+	});
+
+/**
+ * Removes what exists of one planned checkout. The path is this launch's alone,
+ * so a worktree Git lists there on the intent's branch is this launch's, even
+ * once the branch is gone; otherwise only its empty claimed directory can be.
+ */
+const undoCheckout = (
+	git: Git,
+	intent: WorktreeIntent,
+	checkout: PlannedCheckout,
+) =>
+	Effect.gen(function* () {
+		const listed = yield* git(checkout.folder, [
+			"worktree",
+			"list",
+			"--porcelain",
+			"-z",
+		]);
+		const checkedOut = listed.split("\0\0").some((worktree) => {
+			const fields = worktree.split("\0");
+			return (
+				fields.includes(`worktree ${checkout.path}`) &&
+				fields.includes(`branch refs/heads/${intent.branchName}`)
+			);
+		});
+		if (checkedOut) yield* discardCheckout(git, checkout.folder, checkout.path);
+		else
+			yield* filesystem(checkout.path, () =>
+				rmdir(checkout.path).catch((cause: unknown) => {
+					// Missing is done; anything inside is someone else's.
+					if (
+						!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].some((code) =>
+							hasCode(cause, code),
+						)
+					)
+						throw cause;
+				}),
+			);
+		const [latest] = yield* branchReflog(
+			git,
+			checkout.folder,
+			intent.branchName,
+		);
+		// A branch moved since has newer entries; it is no longer this launch's to delete.
+		if (latest?.message === intent.creationMarker)
+			yield* git(checkout.folder, [
+				"update-ref",
+				"-d",
+				`refs/heads/${intent.branchName}`,
+				latest.commit,
+			]);
 	});
 
 /** Initialized submodules beneath a checkout, nested ones included, relative to it. */
@@ -682,16 +860,6 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 						),
 					);
 			};
-			const filesystem = <A>(path: string, operation: () => Promise<A>) =>
-				Effect.tryPromise({
-					try: operation,
-					catch: (cause) =>
-						new WorktreeCreationError({
-							path,
-							reason: "git-failed",
-							message: `Could not prepare worktree path ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
-						}),
-				});
 			const recoveryError = (
 				error: WorktreeCreationError | WorktreeRecoveryError,
 			) =>
@@ -1591,381 +1759,286 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 					),
 				);
 			const rollback: WorktreeService["rollback"] = (created) =>
-				Effect.validate([...created.ownership].reverse(), (owned) =>
-					Effect.gen(function* () {
-						const listed = yield* git(owned.folder, [
-							"worktree",
-							"list",
-							"--porcelain",
-							"-z",
-						]);
-						if (listed.split("\0").includes(`worktree ${owned.path}`))
-							yield* git(owned.folder, [
-								"worktree",
-								"remove",
-								"--force",
-								"--force",
-								"--",
-								owned.path,
-							]);
-						yield* filesystem(owned.path, () =>
-							rm(owned.path, { recursive: true, force: true }),
-						);
+				removeEach(created.ownership, (owned) =>
+					discardCheckout(git, owned.folder, owned.path).pipe(
 						// Compare the original commit so a ref changed by someone else is preserved.
-						yield* git(owned.folder, [
-							"update-ref",
-							"-d",
-							`refs/heads/${owned.branchName}`,
-							owned.head,
-						]);
-					}),
-				).pipe(
-					Effect.mapError(
-						(errors) =>
-							new WorktreeCreationError({
-								path: errors[0].path,
-								reason: errors[0].reason,
-								message: errors.map((error) => error.message).join("; "),
-							}),
+						Effect.andThen(
+							git(owned.folder, [
+								"update-ref",
+								"-d",
+								`refs/heads/${owned.branchName}`,
+								owned.head,
+							]),
+						),
 					),
-					Effect.asVoid,
-					Effect.uninterruptible,
 				);
-			const create: WorktreeService["create"] = (
+			const plan: WorktreeService["plan"] = (
 				folders,
 				baseBranches,
 				requestedBranch,
 				report = () => Effect.void,
 				fromOrigin = false,
 			) =>
-				Effect.uninterruptibleMask((restore) => {
-					let owned: CreatedWorktrees | undefined;
-					let reservedPath: string | undefined;
-					return Effect.gen(function* () {
-						if (!fromOrigin) yield* report("fetch", { status: "skipped" });
-						const discovered = yield* restore(
-							Effect.forEach(folders, (folder) =>
-								Effect.gen(function* () {
-									const baseBranch = baseBranches?.[folder.path];
-									const source = yield* filesystem(folder.path, () =>
-										realpath(folder.path),
-									);
-									const insideWorkTree = yield* git(source, [
-										"rev-parse",
-										"--is-inside-work-tree",
+				Effect.gen(function* () {
+					if (!fromOrigin) yield* report("fetch", { status: "skipped" });
+					const discovered = yield* Effect.forEach(folders, (folder) =>
+						Effect.gen(function* () {
+							const baseBranch = baseBranches?.[folder.path];
+							const source = yield* filesystem(folder.path, () =>
+								realpath(folder.path),
+							);
+							const insideWorkTree = yield* git(source, [
+								"rev-parse",
+								"--is-inside-work-tree",
+							]).pipe(
+								Effect.catchIf(
+									(error) => error.message.includes("not a git repository"),
+									() => Effect.succeed("false"),
+								),
+							);
+							if (insideWorkTree !== "true") {
+								if (baseBranch !== undefined)
+									return yield* new WorktreeCreationError({
+										path: folder.path,
+										reason: "unsupported-project",
+										message: "A worktree base requires a Git project folder.",
+									});
+								return undefined;
+							}
+							const rootPath = yield* git(source, [
+								"rev-parse",
+								"--show-toplevel",
+							]);
+							const root = yield* filesystem(rootPath, () =>
+								realpath(rootPath),
+							);
+							const commonPath = yield* git(source, [
+								"rev-parse",
+								"--path-format=absolute",
+								"--git-common-dir",
+							]);
+							const commonDir = yield* filesystem(commonPath, () =>
+								realpath(commonPath),
+							);
+							const currentBranch = yield* git(source, [
+								"branch",
+								"--show-current",
+							]);
+							if (!currentBranch && baseBranch === undefined)
+								return yield* new WorktreeCreationError({
+									path: folder.path,
+									reason: "detached-head",
+									message:
+										"The project folder has detached HEAD. Check out a branch before creating a worktree.",
+								});
+							// Snapshot the committed base. Staged, unstaged and untracked edits stay in source.
+							const head = yield* baseBranch === undefined
+								? git(source, ["rev-parse", "--verify", "HEAD^{commit}"])
+								: git(source, [
+										"show-ref",
+										"--verify",
+										"--hash",
+										`refs/heads/${baseBranch}`,
 									]).pipe(
-										Effect.catchIf(
-											(error) => error.message.includes("not a git repository"),
-											() => Effect.succeed("false"),
+										Effect.flatMap((ref) =>
+											git(source, ["rev-parse", "--verify", `${ref}^{commit}`]),
+										),
+										Effect.mapError(
+											() =>
+												new WorktreeCreationError({
+													path: folder.path,
+													reason: "invalid-branch",
+													message: `Local base branch does not exist or is invalid: ${baseBranch}`,
+												}),
 										),
 									);
-									if (insideWorkTree !== "true") {
-										if (baseBranch !== undefined)
-											return yield* new WorktreeCreationError({
-												path: folder.path,
-												reason: "unsupported-project",
-												message:
-													"A worktree base requires a Git project folder.",
-											});
-										return undefined;
-									}
-									const rootPath = yield* git(source, [
-										"rev-parse",
-										"--show-toplevel",
-									]);
-									const root = yield* filesystem(rootPath, () =>
-										realpath(rootPath),
-									);
-									const commonPath = yield* git(source, [
-										"rev-parse",
-										"--path-format=absolute",
-										"--git-common-dir",
-									]);
-									const commonDir = yield* filesystem(commonPath, () =>
-										realpath(commonPath),
-									);
-									const currentBranch = yield* git(source, [
-										"branch",
-										"--show-current",
-									]);
-									if (!currentBranch && baseBranch === undefined)
-										return yield* new WorktreeCreationError({
-											path: folder.path,
-											reason: "detached-head",
-											message:
-												"The project folder has detached HEAD. Check out a branch before creating a worktree.",
-										});
-									// Snapshot the committed base. Staged, unstaged and untracked edits stay in source.
-									const head = yield* baseBranch === undefined
-										? git(source, ["rev-parse", "--verify", "HEAD^{commit}"])
-										: git(source, [
-												"show-ref",
-												"--verify",
-												"--hash",
-												`refs/heads/${baseBranch}`,
-											]).pipe(
-												Effect.flatMap((ref) =>
-													git(source, [
-														"rev-parse",
-														"--verify",
-														`${ref}^{commit}`,
-													]),
-												),
-												Effect.mapError(
-													() =>
-														new WorktreeCreationError({
-															path: folder.path,
-															reason: "invalid-branch",
-															message: `Local base branch does not exist or is invalid: ${baseBranch}`,
-														}),
-												),
-											);
-									if (requestedBranch !== undefined) {
-										const valid = yield* git(source, [
-											"check-ref-format",
-											"--branch",
-											requestedBranch,
-										]).pipe(
-											Effect.mapError(
-												() =>
-													new WorktreeCreationError({
-														path: folder.path,
-														reason: "invalid-branch",
-														message: `Invalid worktree branch name: ${requestedBranch}`,
-													}),
-											),
-										);
-										if (valid !== requestedBranch)
-											return yield* new WorktreeCreationError({
+							if (requestedBranch !== undefined) {
+								const valid = yield* git(source, [
+									"check-ref-format",
+									"--branch",
+									requestedBranch,
+								]).pipe(
+									Effect.mapError(
+										() =>
+											new WorktreeCreationError({
 												path: folder.path,
 												reason: "invalid-branch",
 												message: `Invalid worktree branch name: ${requestedBranch}`,
-											});
-									}
-									const branches = new Set(
-										(yield* git(source, [
-											"for-each-ref",
-											"--format=%(refname:lstrip=2)",
-											"refs/heads",
-										])).split("\n"),
-									);
-									if (
-										requestedBranch !== undefined &&
-										branchConflicts(branches, requestedBranch)
-									)
-										return yield* new WorktreeCreationError({
-											path: folder.path,
-											reason: "branch-exists",
-											message: `Worktree branch already exists: ${requestedBranch}`,
-										});
-									const path = yield* Effect.try({
-										try: () => ownedWorktreePath(configDir, folder),
-										catch: (cause) =>
-											new WorktreeCreationError({
-												path: configDir,
-												reason: "git-failed",
-												message: `Could not resolve the worktrees root: ${String(cause)}`,
 											}),
-									});
-									return {
-										folder,
-										source,
-										root,
-										commonDir,
-										branch: baseBranch ?? currentBranch,
-										head,
-										branches,
-										path,
-									};
-								}),
-							),
-						);
-						// No ownership is held yet, so a slow fetch stays interruptible.
-						const targets = yield* restore(
-							startFromOrigin(
-								git,
-								discovered.filter((target) => target !== undefined),
-								fromOrigin,
-								report,
-							),
-						);
-						const first = targets[0];
-						if (!first)
-							return yield* new WorktreeCreationError({
-								path: folders[0]?.path ?? "",
-								reason: "unsupported-project",
-								message: "New worktree requires at least one Git folder.",
-							});
-						yield* report("branch", { status: "running" });
-						const label =
-							first.folder.sessionId
-								.replace(/[^a-zA-Z0-9-]/g, "-")
-								.replace(/^-+|-+$/g, "")
-								.slice(0, 12) || "new";
-						const allBranches = new Set(
-							targets.flatMap((target) => [...target.branches]),
-						);
-						let branchName =
-							requestedBranch ?? generatedBranchName(label, allBranches);
-						const checkouts = new Map<string, { path: string; head: string }>();
-						for (const target of targets) {
-							// Folders of one repository share its checkout; Git permits a branch
-							// to be checked out only once in the same common directory.
-							const checkout = checkouts.get(target.commonDir);
-							if (checkout && owned) {
-								if (checkout.head !== target.head)
+									),
+								);
+								if (valid !== requestedBranch)
 									return yield* new WorktreeCreationError({
-										path: target.folder.path,
-										reason: "unsupported-project",
-										message:
-											"Folders sharing a repository have different base commits. Choose matching checkouts before creating a worktree.",
+										path: folder.path,
+										reason: "invalid-branch",
+										message: `Invalid worktree branch name: ${requestedBranch}`,
 									});
-								owned = {
-									...owned,
-									worktrees: {
-										...owned.worktrees,
-										[target.folder.path]: join(
-											checkout.path,
-											relative(target.root, target.source),
-										),
-									},
-								};
-								continue;
 							}
-							yield* filesystem(dirname(target.path), () =>
-								mkdir(dirname(target.path), { recursive: true }),
+							const branches = new Set(
+								(yield* git(source, [
+									"for-each-ref",
+									"--format=%(refname:lstrip=2)",
+									"refs/heads",
+								])).split("\n"),
 							);
-							// mkdir is the cross-instance ownership claim; Git accepts an existing empty directory.
-							yield* Effect.tryPromise({
-								try: () => mkdir(target.path),
+							if (
+								requestedBranch !== undefined &&
+								branchConflicts(branches, requestedBranch)
+							)
+								return yield* new WorktreeCreationError({
+									path: folder.path,
+									reason: "branch-exists",
+									message: `Worktree branch already exists: ${requestedBranch}`,
+								});
+							const path = yield* Effect.try({
+								try: () => ownedWorktreePath(configDir, folder),
 								catch: (cause) =>
 									new WorktreeCreationError({
-										path: target.path,
-										reason: hasCode(cause, "EEXIST")
-											? "target-exists"
-											: "git-failed",
-										message: hasCode(cause, "EEXIST")
-											? `Worktree target already exists: ${target.path}`
-											: `Could not create worktree directory: ${String(cause)}`,
+										path: configDir,
+										reason: "git-failed",
+										message: `Could not resolve the worktrees root: ${String(cause)}`,
 									}),
 							});
-							reservedPath = target.path;
-							const creationMarker = `conduit: created session worktree ${randomUUID()}`;
-							for (;;) {
-								const created: CreatedWorktrees = {
-									branchName,
-									worktrees: {
-										...owned?.worktrees,
-										[target.folder.path]: join(
-											target.path,
-											relative(target.root, target.source),
-										),
-									},
-									ownership: [
-										...(owned?.ownership ?? []),
-										{
-											folder: target.source,
-											path: target.path,
-											branchName,
-											head: target.head,
-										},
-									],
-								};
-								// An empty expected old ref creates only when absent. Its reflog marker
-								// proves ownership if Git writes the ref before failure or timeout.
-								const result = yield* Effect.result(
-									git(target.source, [
-										"update-ref",
-										"--create-reflog",
-										"-m",
-										creationMarker,
-										`refs/heads/${branchName}`,
-										target.head,
-										"",
-									]),
-								);
-								if (Result.isSuccess(result)) {
-									owned = created;
-									reservedPath = undefined;
-									checkouts.set(target.commonDir, {
-										path: target.path,
-										head: target.head,
-									});
-									break;
-								}
-								const branches = new Set(
-									(yield* git(target.source, [
-										"for-each-ref",
-										"--format=%(refname:lstrip=2)",
-										"refs/heads",
-									])).split("\n"),
-								);
-								if (branches.has(branchName)) {
-									const reflog = yield* git(target.source, [
-										"reflog",
-										"show",
-										"--format=%gs",
-										"-1",
-										`refs/heads/${branchName}`,
-									]);
-									if (reflog === creationMarker) {
-										owned = created;
-										reservedPath = undefined;
-										return yield* result.failure;
-									}
-								}
-								if (!branchConflicts(branches, branchName))
-									return yield* result.failure;
-								if (requestedBranch !== undefined || owned !== undefined)
-									return yield* new WorktreeCreationError({
-										path: target.folder.path,
-										reason: "branch-exists",
-										message: `Worktree branch already exists: ${branchName}`,
-									});
-								for (const branch of branches) allBranches.add(branch);
-								branchName = generatedBranchName(label, allBranches);
-							}
-						}
-						if (!owned)
-							return yield* Effect.die(
-								new Error("No worktrees created for discovered Git folders"),
-							);
+							return {
+								folder,
+								source,
+								root,
+								commonDir,
+								branch: baseBranch ?? currentBranch,
+								head,
+								branches,
+								path,
+							};
+						}),
+					);
+					const targets = discovered.filter((target) => target !== undefined);
+					const first = targets[0];
+					if (!first)
+						return yield* new WorktreeCreationError({
+							path: folders[0]?.path ?? "",
+							reason: "unsupported-project",
+							message: "New worktree requires at least one Git folder.",
+						});
+					const label =
+						first.folder.sessionId
+							.replace(/[^a-zA-Z0-9-]/g, "-")
+							.replace(/^-+|-+$/g, "")
+							.slice(0, 12) || "new";
+					const branchName =
+						requestedBranch ??
+						generatedBranchName(
+							label,
+							new Set(targets.flatMap((target) => [...target.branches])),
+						);
+					const checkouts = new Map<string, PlannedCheckout>();
+					const worktrees: Record<string, string> = {};
+					for (const target of targets) {
+						// Folders of one repository share its checkout; Git permits a branch
+						// to be checked out only once in the same common directory.
+						const checkout = checkouts.get(target.commonDir) ?? {
+							folder: target.source,
+							path: target.path,
+							base: target.branch,
+							head: target.head,
+						};
+						if (checkout.head !== target.head)
+							return yield* new WorktreeCreationError({
+								path: target.folder.path,
+								reason: "unsupported-project",
+								message:
+									"Folders sharing a repository have different base commits. Choose matching checkouts before creating a worktree.",
+							});
+						checkouts.set(target.commonDir, checkout);
+						worktrees[target.folder.path] = join(
+							checkout.path,
+							relative(target.root, target.source),
+						);
+					}
+					// Anything already at a target, even an empty folder, is someone else's.
+					for (const { path } of checkouts.values())
+						if (
+							yield* Effect.promise(() =>
+								lstat(path).then(
+									() => true,
+									() => false,
+								),
+							)
+						)
+							return yield* new WorktreeCreationError({
+								path,
+								reason: "target-exists",
+								message: `Worktree target already exists: ${path}`,
+							});
+					return {
+						branchName,
+						creationMarker: `conduit: created session worktree ${randomUUID()}`,
+						fromOrigin,
+						worktrees,
+						checkouts: [...checkouts.values()],
+					};
+				});
+			const undo: WorktreeService["undo"] = (intent) =>
+				removeEach(intent.checkouts, (checkout) =>
+					undoCheckout(git, intent, checkout),
+				);
+			const materialize: WorktreeService["materialize"] = (
+				intent,
+				report = () => Effect.void,
+			) =>
+				Effect.uninterruptibleMask((restore) =>
+					Effect.gen(function* () {
+						// Nothing is claimed yet, so a slow fetch stays interruptible.
+						const checkouts = yield* restore(
+							startFromOrigin(git, intent.checkouts, intent.fromOrigin, report),
+						);
+						yield* report("branch", { status: "running" });
+						for (const checkout of checkouts)
+							yield* claimCheckout(git, intent, checkout);
 						yield* report("branch", { status: "done" });
+						const ownership = checkouts.map(({ folder, path, head }) => ({
+							folder,
+							path,
+							branchName: intent.branchName,
+							head,
+						}));
 						// Every branch exists before any checkout, so each step reports once across folders.
-						// Rollback removes a branch whose checkout was never added.
-						yield* checkOut(git, owned.ownership, report);
-						yield* updateSubmodules(git, owned.ownership, report);
+						yield* checkOut(git, ownership, report);
+						yield* updateSubmodules(git, ownership, report);
 						// Observe pending interruption before transferring all ownership to the caller.
-						return yield* restore(Effect.succeed(owned));
+						return yield* restore(
+							Effect.succeed({
+								branchName: intent.branchName,
+								worktrees: intent.worktrees,
+								ownership,
+							}),
+						);
 					}).pipe(
 						Effect.catchCause((cause) => {
-							const path = reservedPath;
-							const cleanup = Effect.validate(
-								[
-									owned ? rollback(owned) : Effect.void,
-									path
-										? filesystem(path, () =>
-												rm(path, { recursive: true, force: true }),
-											).pipe(Effect.asVoid)
-										: Effect.void,
-								],
-								(operation) => operation,
-							);
 							const failure = Failure.firstFailure(cause);
-							return cleanup.pipe(
+							return undo(intent).pipe(
 								Effect.mapError(
-									(errors) =>
+									(error) =>
 										new WorktreeCreationError({
-											path: errors[0].path,
-											reason: errors[0].reason,
-											message: `${failure._tag === "Some" ? failure.value.message : Failure.renderCause(cause)}. Worktree rollback failed: ${errors.map((error) => error.message).join("; ")}`,
+											path: error.path,
+											reason: error.reason,
+											message: `${failure._tag === "Some" ? failure.value.message : Failure.renderCause(cause)}. Worktree rollback failed: ${error.message}`,
 										}),
 								),
 								Effect.andThen(Effect.failCause(cause)),
 							);
 						}),
-					);
-				});
+					),
+				);
+			const create: WorktreeService["create"] = (
+				folders,
+				baseBranches,
+				branchName,
+				report,
+				fromOrigin,
+			) =>
+				plan(folders, baseBranches, branchName, report, fromOrigin).pipe(
+					Effect.flatMap((intent) => materialize(intent, report)),
+				);
 			const held = join(worktreesRoot(configDir), ".held");
 			const heldFile = (created: CreatedWorktrees) =>
 				join(
@@ -2024,6 +2097,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				runSetup,
 				inspectCheckoutCleanup: inspectCheckout,
 				removeCheckout,
+				plan,
+				materialize,
+				undo,
 				create,
 				rollback,
 				hold,

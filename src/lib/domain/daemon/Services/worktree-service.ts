@@ -25,6 +25,29 @@ export interface CreatedWorktrees {
 	readonly ownership: readonly SessionWorktreeOwnership[];
 }
 
+/** One repository's checkout in a planned launch, on the intent's new branch. */
+export interface PlannedCheckout {
+	/** The real path of the first project folder in this repository; Git runs here. */
+	readonly folder: string;
+	/** The owned directory the checkout goes in. */
+	readonly path: string;
+	/** The local branch the checkout starts from. */
+	readonly base: string;
+	/** `base`'s local commit when planned; with `fromOrigin`, its fetched upstream replaces it. */
+	readonly head: string;
+}
+
+/** Everything a worktree launch will claim, known before Git writes anything. Plain data. */
+export interface WorktreeIntent {
+	readonly branchName: string;
+	/** The branch's first reflog message. It proves, even after a restart, that this launch made the branch. */
+	readonly creationMarker: string;
+	readonly fromOrigin: boolean;
+	/** Each requested Git folder's path in its new checkout. */
+	readonly worktrees: Readonly<Record<string, string>>;
+	readonly checkouts: readonly PlannedCheckout[];
+}
+
 /** A launch step's new state; `detail` may be any length, the tracker clamps it. */
 export type LaunchStepUpdate = Pick<
 	LaunchStep,
@@ -121,6 +144,26 @@ export interface WorktreeService {
 			readonly recordedBranch?: string;
 		}[],
 	) => Effect.Effect<void, WorktreeRecoveryError>;
+	/** Reads only: names the branch and paths `create` would claim. Fails as `create` does on bases, branch names and occupied paths. */
+	readonly plan: (
+		folders: readonly WorktreeFolder[],
+		baseBranches?: Readonly<Record<string, string>>,
+		branchName?: string,
+		report?: LaunchStepReport,
+		fromOrigin?: boolean,
+	) => Effect.Effect<WorktreeIntent, WorktreeCreationError>;
+	/** Writes a planned launch's branches and checkouts. Failure undoes the intent. */
+	readonly materialize: (
+		intent: WorktreeIntent,
+		report?: LaunchStepReport,
+	) => Effect.Effect<CreatedWorktrees, WorktreeCreationError>;
+	/**
+	 * Removes whatever part of `intent` exists, from the intent alone, so it may run again
+	 * or after a restart. A branch is deleted only while its newest reflog entry is the creation marker.
+	 */
+	readonly undo: (
+		intent: WorktreeIntent,
+	) => Effect.Effect<void, WorktreeCreationError>;
 	/** One branch in every git folder; optional bases name local branches. Non-git folders stay in place. Failure rolls back all ownership. */
 	readonly create: (
 		folders: readonly WorktreeFolder[],

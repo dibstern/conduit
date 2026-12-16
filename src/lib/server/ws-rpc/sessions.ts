@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Clock, Effect, Exit, Option, Schema, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
@@ -37,7 +37,11 @@ import { LaunchProgressTracker } from "../../domain/daemon/Services/launch-progr
 import { SessionActivityTag } from "../../domain/daemon/Services/session-activity.js";
 import { SessionGit } from "../../domain/daemon/Services/session-git.js";
 import { Usage } from "../../domain/daemon/Services/usage.js";
-import { WorktreeServiceTag } from "../../domain/daemon/Services/worktree-service.js";
+import * as WorkspacePreparation from "../../domain/daemon/Services/workspace-preparation.js";
+import {
+	type LaunchStepReport,
+	WorktreeServiceTag,
+} from "../../domain/daemon/Services/worktree-service.js";
 import { PersistenceProjectTag } from "../../domain/persistence/Services/persistence-service.js";
 import {
 	ContinuationTag,
@@ -737,25 +741,27 @@ export const sessionsHandlers = {
 							reason: "unsupported-provider",
 						});
 					const sessionId = createLocalSessionId();
-					const folder = join(project.projectDir, sessionId);
+					const intent = yield* WorkspacePreparation.reserveScratch(
+						project.projectDir,
+						sessionId,
+					);
 					const session = yield* workspace.withLaunch(
 						sessionId,
 						Effect.uninterruptibleMask((restore) =>
 							Effect.gen(function* () {
-								// Not recursive: an existing folder is never shared.
-								yield* Effect.try(() => mkdirSync(folder));
+								yield* WorkspacePreparation.materialize(intent);
 								return yield* restore(
 									createSessionForClient({
 										...options,
 										sessionId,
-										directory: folder,
+										directory: intent.directory,
 										// Recorded, not moved: the folder is Conduit's, so there is no Git to check.
 										initializeWorkspace: (id: string) =>
 											workspace
 												.record(
 													id,
 													{
-														path: folder,
+														path: intent.directory,
 														projectFolder: project.projectDir,
 														reset: false,
 														provider: account.id,
@@ -767,9 +773,9 @@ export const sessionsHandlers = {
 									}),
 								).pipe(
 									Effect.catchCause((cause) =>
-										Effect.sync(() =>
-											rmSync(folder, { recursive: true, force: true }),
-										).pipe(Effect.andThen(Effect.failCause(cause))),
+										WorkspacePreparation.undo(intent).pipe(
+											Effect.andThen(Effect.failCause(cause)),
+										),
 									),
 								);
 							}),
@@ -791,7 +797,6 @@ export const sessionsHandlers = {
 							path: config.projectDir,
 							reason: "unsupported-provider",
 						});
-					const worktrees = yield* WorktreeServiceTag;
 					const sessionId = createLocalSessionId();
 					const startedAt = yield* Clock.currentTimeMillis;
 					// The browser watches this attempt's Git steps until the session exists.
@@ -801,45 +806,42 @@ export const sessionsHandlers = {
 							? { launchId: request.launchId, tracker: tracker.value }
 							: undefined;
 					if (progress) yield* progress.tracker.begin(progress.launchId);
+					const report: LaunchStepReport | undefined =
+						progress &&
+						((step, update) =>
+							progress.tracker.step(progress.launchId, step, update));
 					const session = yield* workspace
 						.withLaunch(
 							sessionId,
 							Effect.uninterruptibleMask((restore) =>
 								Effect.gen(function* () {
 									// The id belongs to this launch, but no session exists until Git succeeds.
-									const created = yield* restore(
-										worktrees.create(
-											[config.projectDir, ...(config.extraFolders ?? [])].map(
-												(folder) => ({
-													path: folder,
-													projectSlug: config.slug,
-													sessionId,
-												}),
-											),
-											request.worktreeBase === undefined
-												? undefined
-												: { [config.projectDir]: request.worktreeBase },
-											undefined,
-											progress &&
-												((step, update) =>
-													progress.tracker.step(
-														progress.launchId,
-														step,
-														update,
-													)),
-											request.worktreeFromOrigin,
+									const intent = yield* restore(
+										WorkspacePreparation.reserveNewWorktree(
+											{
+												projectSlug: config.slug,
+												sessionId,
+												folders: [
+													config.projectDir,
+													...(config.extraFolders ?? []),
+												],
+												base: request.worktreeBase,
+												fromOrigin: request.worktreeFromOrigin,
+											},
+											report,
 										),
+									);
+									const ownership = yield* restore(
+										WorkspacePreparation.materialize(intent, report),
 									);
 									const session = yield* restore(
 										createSessionForClient({
 											...options,
 											sessionId,
-											directory:
-												created.worktrees[config.projectDir] ??
-												config.projectDir,
+											directory: intent.directory,
 											initializeWorkspace: (id: string) =>
 												Effect.forEach(
-													Object.entries(created.worktrees),
+													Object.entries(intent.worktree.worktrees),
 													([folder, path], index) =>
 														workspace.move(
 															id,
@@ -848,7 +850,7 @@ export const sessionsHandlers = {
 															"conduit",
 															folder,
 															index === 0
-																? created.ownership.map((owned) => ({
+																? ownership.map((owned) => ({
 																		...owned,
 																		startedAt,
 																	}))
@@ -859,17 +861,14 @@ export const sessionsHandlers = {
 										}),
 									).pipe(
 										Effect.catchCause((cause) =>
-											worktrees
-												.rollback(created)
-												.pipe(Effect.andThen(Effect.failCause(cause))),
+											WorkspacePreparation.undo(intent).pipe(
+												Effect.andThen(Effect.failCause(cause)),
+											),
 										),
 									);
 									const setup = yield* Effect.serviceOption(SessionSetupTag);
 									if (setup._tag === "Some")
-										yield* setup.value.start(
-											session.id,
-											created.worktrees[config.projectDir] ?? config.projectDir,
-										);
+										yield* setup.value.start(session.id, intent.directory);
 									return session;
 								}),
 							),
@@ -920,31 +919,42 @@ export const sessionsHandlers = {
 						const sessionId =
 							reservedSessionId ??
 							(path === undefined ? undefined : createLocalSessionId());
-						const create = createSessionForClient({
-							...options,
-							...(sessionId === undefined ? {} : { sessionId }),
-							...(path === undefined
-								? {}
-								: {
-										directory: path,
+						const intent =
+							path === undefined
+								? yield* WorkspacePreparation.reserveLocal()
+								: yield* WorkspacePreparation.reserveExisting(path);
+						const create = WorkspacePreparation.materialize(intent).pipe(
+							Effect.andThen(
+								createSessionForClient({
+									...options,
+									...(sessionId === undefined ? {} : { sessionId }),
+									...(intent.kind === "existing" && {
+										directory: intent.directory,
 										initializeWorkspace: (sessionId: string) =>
 											workspace
-												.move(sessionId, path, "launch")
+												.move(sessionId, intent.directory, "launch")
 												.pipe(Effect.asVoid),
 									}),
-						});
+								}),
+							),
+						);
 						return yield* restore(
 							path === undefined || sessionId === undefined
 								? create
 								: workspace.withLaunch(sessionId, create),
 						).pipe(
 							Effect.onError(() =>
-								reservedSessionId && drafts._tag === "Some"
-									? drafts.value.discardSession(
-											reservedSessionId,
-											...(reservedCall ? ([reservedCall] as const) : []),
-										)
-									: Effect.void,
+								WorkspacePreparation.undo(intent).pipe(
+									Effect.ignore,
+									Effect.andThen(
+										reservedSessionId && drafts._tag === "Some"
+											? drafts.value.discardSession(
+													reservedSessionId,
+													...(reservedCall ? ([reservedCall] as const) : []),
+												)
+											: Effect.void,
+									),
+								),
 							),
 						);
 					}),

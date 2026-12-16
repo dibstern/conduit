@@ -90,10 +90,10 @@ describe("session workspace concurrency", () => {
 				WorktreeServiceTag,
 				Effect.map(WorktreeServiceTag, (service) => ({
 					...service,
-					create: (...args: Parameters<typeof service.create>) =>
+					materialize: (...args: Parameters<typeof service.materialize>) =>
 						Deferred.succeed(creating, undefined).pipe(
 							Effect.andThen(Deferred.await(release)),
-							Effect.andThen(service.create(...args)),
+							Effect.andThen(service.materialize(...args)),
 						),
 				})),
 			).pipe(Layer.provide(makeWorktreeLive(fixture.configDir)));
