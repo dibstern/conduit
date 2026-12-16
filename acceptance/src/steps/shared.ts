@@ -41,6 +41,8 @@ export async function settleTransitions(page: Page): Promise<void> {
 	await page.evaluate(async () => {
 		// A transition replaced mid-flight rejects `finished`; wait on its successor instead.
 		for (let round = 0; round < 10; round += 1) {
+			// A glide can start on the next frame, as a sheet growing out of its control does.
+			await new Promise((resolve) => requestAnimationFrame(resolve));
 			const moving = document
 				.getAnimations()
 				.filter(
