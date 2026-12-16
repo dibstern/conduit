@@ -11,6 +11,9 @@
 // can't close the tab; a pinch doesn't zoom the page, or zooms it about some other point; once zoomed,
 // a tap lands off its target or a pan moves the page by the wrong amount; the page won't zoom back out;
 // on a slow link, as through a Tailscale relay, frames queue up and a tap shows on the phone seconds late.
+// A pan at an iPhone's touch rate queues scroll steps faster than the page takes them, so the page keeps
+// scrolling for seconds after the finger lifts. A touch sent through CDP takes about 50ms to land, too slow
+// to model a finger, so that pan's steps go straight onto the phone's stream at Safari's 60 a second.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -38,6 +41,8 @@ const ARTIFACTS = resolve("test-results/browser-devices");
 const SLOW_LINK = 250;
 /** How long a tap may take to show on the phone over the slow link. */
 const SLOW_TAP_MS = 1_000;
+/** How long after the finger lifts a pan's scroll may land on the page. */
+const PAN_LANDS_MS = 400;
 
 // A tall page with two fields, a counter and a textarea, logging its state home on every change.
 const PAGE = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Devices</title>
@@ -513,8 +518,12 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 	let link = Number.POSITIVE_INFINITY;
 	let linkFreeAt = 0;
 	const slowFrames: number[] = [];
+	/** The full view's stream to the daemon, for sending what the phone would. */
+	let fullViewStream: { send: (message: string) => void } | undefined;
 	await phone.routeWebSocket(/viewer=full/, (socket) => {
-		socket.connectToServer().onMessage((message) => {
+		const server = socket.connectToServer();
+		fullViewStream = server;
+		server.onMessage((message) => {
 			const now = Date.now();
 			const bytes = Buffer.byteLength(message);
 			linkFreeAt = Math.max(linkFreeAt, now) + bytes / link;
@@ -784,6 +793,90 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 			);
 			await expect.poll(() => latest().zoom).toBeLessThan(1.02);
 			return { zoom: latest().zoom };
+		},
+	);
+
+	await check(
+		"full view on a slow link: a fast pan's scroll stops as the finger lifts",
+		phoneOnly,
+		async () => {
+			const box = await phoneFrame.boundingBox();
+			if (!box) throw new Error("No frame shown");
+			// The page back at its top, so the pan has room to scroll it.
+			await finger(
+				{ x: box.x + box.width / 2, y: box.y + box.height * 0.2 },
+				box.height * 0.7,
+			);
+			await expect.poll(() => latest().scrollY).toBe(0);
+			await phone.evaluate(() => {
+				const shown: number[] = [];
+				Object.assign(window, { __shown: shown });
+				const frame = document.querySelector("[data-testid=browser-frame]");
+				if (frame)
+					new MutationObserver(() => shown.push(Date.now())).observe(frame, {
+						attributeFilter: ["src"],
+					});
+			});
+			const stream = fullViewStream;
+			if (!stream) throw new Error("No full view stream");
+			const { innerWidth, innerHeight } = latest();
+			const [distance, steps] = [200, 50];
+			link = SLOW_LINK;
+			try {
+				const began = Date.now();
+				for (let step = 1; step <= steps; step++) {
+					stream.send(
+						JSON.stringify({
+							_tag: "wheel",
+							x: innerWidth / 2,
+							y: innerHeight / 2,
+							deltaX: 0,
+							deltaY: distance / steps,
+							modifiers: { alt: false, ctrl: false, meta: false, shift: false },
+						}),
+					);
+					// test-waits-allow real-wait: Safari reports a moving finger every 16ms.
+					await phone.waitForTimeout(
+						Math.max(0, began + step * 16 - Date.now()),
+					);
+				}
+				const liftedAt = Date.now();
+				await expect
+					.poll(() => near(latest().scrollY, distance, 0.05), {
+						timeout: 15_000,
+					})
+					.toBe(true);
+				// test-waits-allow real-wait: frames of a scroll still landing show within this window.
+				await phone.waitForTimeout(1_000);
+				const shown = await phone.evaluate(
+					() => (window as unknown as { __shown: number[] }).__shown,
+				);
+				const detail = {
+					panMs: liftedAt - began,
+					distance,
+					moved: latest().scrollY,
+					// The page reports its scroll 80ms after the last scroll event.
+					landedMs: Math.round(latest().at - 80 - liftedAt),
+					shownMs: (shown.at(-1) ?? liftedAt) - liftedAt,
+					framesShown: shown.length,
+				};
+				expect(detail.landedMs, JSON.stringify(detail)).toBeLessThan(
+					PAN_LANDS_MS,
+				);
+				expect(detail.shownMs, JSON.stringify(detail)).toBeLessThan(
+					SLOW_TAP_MS,
+				);
+				return detail;
+			} finally {
+				link = Number.POSITIVE_INFINITY;
+				linkFreeAt = 0;
+				// Back at the top, where the dock's checks expect the page.
+				await finger(
+					{ x: box.x + box.width / 2, y: box.y + box.height * 0.2 },
+					box.height * 0.7,
+				);
+				await expect.poll(() => latest().scrollY).toBe(0);
+			}
 		},
 	);
 

@@ -6,6 +6,7 @@ import type { Duplex } from "node:stream";
 import {
 	Data,
 	Effect,
+	Equal,
 	FiberSet,
 	Match,
 	Option,
@@ -31,6 +32,8 @@ const MAX_UP_BYTES = 1024 * 1024;
 // dropped, and a dropped copy is answered empty so the viewer never waits on it.
 const MAX_WAITING_INPUT = 256;
 const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
+
+type ViewerInput = Exclude<BrowserStreamUp, { _tag: "shown" }>;
 
 const answerDropped = (ws: WebSocket, message: BrowserStreamUp) => {
 	if (message._tag === "copy") ws.send(NOTHING_COPIED);
@@ -73,11 +76,33 @@ const attachQuery = (url: string) =>
 		),
 	);
 
+/**
+ * Wheels that waited back to back for the page, as one at the latest point.
+ * The page takes a wheel in about 50ms and a phone's pan sends one every 16ms,
+ * so a pan sent step by step would keep scrolling for seconds after it lifts.
+ */
+export const mergeWheels = (waiting: ReadonlyArray<ViewerInput>) =>
+	waiting.reduce<ReadonlyArray<ViewerInput>>((merged, message) => {
+		const last = merged.at(-1);
+		return last?._tag === "wheel" &&
+			message._tag === "wheel" &&
+			Equal.equals(last.modifiers, message.modifiers)
+			? [
+					...merged.slice(0, -1),
+					{
+						...message,
+						deltaX: last.deltaX + message.deltaX,
+						deltaY: last.deltaY + message.deltaY,
+					},
+				]
+			: [...merged, message];
+	}, []);
+
 /** Hands what a viewer sent to its tab; each copy gets its own answer, in order, not a slot a newer one replaces. */
 const receive = (
 	ws: WebSocket,
 	watching: BrowserTabViewer,
-	message: Exclude<BrowserStreamUp, { _tag: "shown" }>,
+	message: ViewerInput,
 ) =>
 	message._tag === "copy"
 		? Effect.flatMap(watching.copy, (text) =>
@@ -92,10 +117,7 @@ const serve = (
 ) =>
 	Effect.gen(function* () {
 		// Listening before attaching keeps what the viewer sends on open.
-		const inbox =
-			yield* Queue.dropping<Exclude<BrowserStreamUp, { _tag: "shown" }>>(
-				MAX_WAITING_INPUT,
-			);
+		const inbox = yield* Queue.dropping<ViewerInput>(MAX_WAITING_INPUT);
 		// Word that a frame showed waits apart from input, which a busy page holds
 		// up, so the next frame never waits on it.
 		const shown = yield* Queue.sliding<void>(1);
@@ -133,8 +155,12 @@ const serve = (
 			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(
 				Stream.runForEach(watching.down, (message) => send(ws, message)),
-				Stream.runForEach(Stream.fromQueue(inbox), (message) =>
-					receive(ws, watching, message),
+				Stream.runForEachArray(Stream.fromQueue(inbox), (waiting) =>
+					Effect.forEach(
+						mergeWheels(waiting),
+						(message) => receive(ws, watching, message),
+						{ discard: true },
+					),
 				),
 			).pipe(Effect.ignore),
 		);
