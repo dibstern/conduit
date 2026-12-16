@@ -29,6 +29,7 @@ import { wireSSEConsumerEffect } from "../../../provider/opencode/sse-wiring.js"
 import { getOrchestrationLayer } from "../../../provider/orchestration-wiring.js";
 import { runningRunnerCommands } from "../../../provider/runner/runner-recovery.js";
 import type { PushNotificationSender } from "../../../server/push.js";
+import type { GoalResend } from "../../../session/session-goals.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
 import { PersistenceProjectTag } from "../../persistence/Services/persistence-service.js";
 import { makeReadOpenCodeMessages } from "../../project-services/Layers/project-ingestion-layer.js";
@@ -95,12 +96,15 @@ export const startProject = (options: {
 		const run = yield* FiberSet.runtime(yield* FiberSet.make())<
 			SessionManagerServiceTag | Effect.Services<typeof makeCommitAndSignal>
 		>();
-		const onBackgroundWorkChanged = (sessionId: string) => {
+		const onBackgroundWorkChanged = (
+			sessionId: string,
+			resends: readonly GoalResend[] = [],
+		) => {
 			run(
 				Effect.gen(function* () {
 					// 8.6: recovery's resends reach the ledger as the browser's goal actions do; a
 					// re-read (8.5) carries no action and answers no pending one.
-					for (const { id, action } of activity.goals.takeResends(sessionId))
+					for (const { id, action } of resends)
 						yield* orchestration.engine
 							.dispatchEffect({
 								type: "native_command",

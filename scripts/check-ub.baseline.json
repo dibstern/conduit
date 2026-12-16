@@ -168,7 +168,7 @@
 			"lib.domain.daemon.Layers.project-startup.startProject": 29
 		},
 		"src/lib/domain/daemon/Layers/provider-adapters-layer.ts": {
-			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 111
+			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 109
 		},
 		"src/lib/domain/daemon/Layers/session-diff-layer.ts": {
 			"lib.domain.daemon.Layers.session-diff-layer.blob": 3,
@@ -1916,7 +1916,7 @@
 		},
 		"src/lib/session/session-goals.ts": {
 			"lib.session.session-goals.confirmedOf": 7,
-			"lib.session.session-goals.makeSessionGoals": 31
+			"lib.session.session-goals.makeSessionGoals": 29
 		},
 		"src/lib/session/session-skills.ts": {
 			"lib.session.session-skills.collectSessionSkillLoads": 20

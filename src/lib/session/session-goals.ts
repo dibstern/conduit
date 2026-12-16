@@ -32,12 +32,15 @@ const confirmedOf = (facts: SessionGoalChangedPayload): ConfirmedGoal | null =>
 				? null
 				: { tag: "Cleared" };
 
+/** A send recovery owes the Run Ledger: an action resent, or a native re-read with none (8.5, 8.6). */
+export type GoalResend = { readonly id: string; readonly action?: GoalAction };
+
 /**
  * Each session's goal tracker (CONTRACT.md 8.1): the action the browser asked for, the provider's
  * confirmations, and the Run Ledger's view of each action's send, from which the phase is derived.
  * In memory; at startup the daemon rebuilds each pending action from the store (82tn.32.44).
- * Queued sends are recovery's resends and, where the provider reads its goal natively (Codex's
- * thread/goal/get), the re-read an unconfirmed action takes (8.5); a re-read carries no action.
+ * Recovery's resends and, where the provider reads its goal natively (Codex's thread/goal/get),
+ * the re-read an unconfirmed action takes (8.5) are returned for dispatch, never held here.
  */
 export function makeSessionGoals() {
 	const sessions = new Map<
@@ -51,16 +54,6 @@ export function makeSessionGoals() {
 			readonly nativeReads: boolean;
 		}
 	>();
-	/** Sends queued under new ids until the project dispatches them. */
-	const resends = new Map<string, { id: string; action?: GoalAction }[]>();
-	const queue = (sessionId: string, action?: GoalAction) => {
-		const id = randomUUID();
-		resends.set(sessionId, [
-			...(resends.get(sessionId) ?? []),
-			{ id, ...(action ? { action } : {}) },
-		]);
-		return id;
-	};
 	const entryOf = (sessionId: string) =>
 		sessions.get(sessionId) ?? {
 			goal: NO_GOAL,
@@ -118,10 +111,16 @@ export function makeSessionGoals() {
 		 * action was sent, recovery resends it first under a new id unless the confirmed status
 		 * already matches (8.4, 8.6). CONTRACT.md 8.6 (2939) reconciles the transcript first; here
 		 * the confirmed status is the latest applied read, and later reads still apply by order.
+		 * Returns the resends, under new ids, for the caller to dispatch to the ledger.
 		 */
-		sends: (sessionId: string, sends: readonly NativeCommandView[]) =>
-			// A queued resend counts as a move, so the project is woken to dispatch it.
-			update(sessionId, (entry) => {
+		sends: (sessionId: string, sends: readonly NativeCommandView[]) => {
+			const resends: GoalResend[] = [];
+			const resend = (action?: GoalAction) => {
+				const id = randomUUID();
+				resends.push({ id, ...(action ? { action } : {}) });
+				return id;
+			};
+			const moved = update(sessionId, (entry) => {
 				const { pending } = entry.goal;
 				const tagOf = (views: readonly NativeCommandView[]) =>
 					pending.tag === "Pending"
@@ -133,7 +132,7 @@ export function makeSessionGoals() {
 					tagOf(sends) === "Unconfirmed" &&
 					tagOf(entry.sends) !== "Unconfirmed"
 				)
-					queue(sessionId);
+					resend();
 				const died =
 					pending.tag === "Pending" &&
 					sends.some(
@@ -143,23 +142,20 @@ export function makeSessionGoals() {
 							send.code === "process_lost",
 					);
 				if (!died) return { ...entry, sends };
-				const { goal, resend } = recoverGoal(entry.goal);
-				if (resend === undefined) return { ...entry, goal, sends };
+				const { goal, resend: recovered } = recoverGoal(entry.goal);
+				if (recovered === undefined) return { ...entry, goal, sends };
 				return {
 					...entry,
 					goal: requestGoalAction(
 						goal,
-						queue(sessionId, resend.action),
-						resend.action,
+						resend(recovered.action),
+						recovered.action,
 					),
 					sends,
 				};
-			}) || resends.has(sessionId),
-		/** Takes the resends recovery queued for a session. */
-		takeResends(sessionId: string) {
-			const taken = resends.get(sessionId) ?? [];
-			resends.delete(sessionId);
-			return taken;
+			});
+			// A resend counts as a move, so the project is woken to dispatch it.
+			return { moved: moved || resends.length > 0, resends };
 		},
 		/** Follow the ingested events; returns the sessions whose phase moved. */
 		observe(events: readonly CanonicalEvent[]): string[] {

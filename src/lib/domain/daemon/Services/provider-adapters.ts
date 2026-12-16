@@ -15,6 +15,7 @@ import type {
 import type { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
 import type { ProviderRegistry } from "../../../provider/provider-registry.js";
 import type { ProcessTable } from "../../../provider/runner/process-table.js";
+import type { GoalResend } from "../../../session/session-goals.js";
 import type { PersistenceProjectTag } from "../../persistence/Services/persistence-service.js";
 import type { InputDraftsTag } from "../../project-services/Services/input-drafts.js";
 import type { PendingInteractionServiceTag } from "../../project-services/Services/pending-interaction-service.js";
@@ -69,7 +70,10 @@ export class ProviderAdapters extends Context.Service<
 		readonly registerProject: (
 			projectId: string,
 			context: Context.Context<ProviderAdapterProjectContext>,
-			onBackgroundWorkChanged?: (sessionId: string) => void,
+			onBackgroundWorkChanged?: (
+				sessionId: string,
+				resends?: readonly GoalResend[],
+			) => void,
 			ownsPendingSend?: OrchestrationEngine["ownsPendingSend"],
 			/** Launches a session's provider for a native command (1xjj0). */
 			preWarm?: (sessionId: string) => Effect.Effect<void, unknown>,

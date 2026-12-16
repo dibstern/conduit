@@ -510,8 +510,11 @@ export const makeSessionActivity: Effect.Effect<SessionActivity> = Effect.gen(
 				phaseOf: goals.phaseOf,
 				request: announce(goals.request),
 				drop: announce(goals.drop),
-				sends: announce(goals.sends),
-				takeResends: goals.takeResends,
+				sends: (sessionId, views) => {
+					const sent = goals.sends(sessionId, views);
+					if (sent.moved) changed(sessionId);
+					return sent;
+				},
 				observe: (events) => {
 					const moved = goals.observe(events);
 					for (const sessionId of moved) changed(sessionId);

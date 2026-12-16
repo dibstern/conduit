@@ -46,13 +46,13 @@ describe("session goals for Codex (82tn.32.27)", () => {
 		const goals = makeSessionGoals();
 		goals.request("s1", "pause-1", { kind: "pause" }, true);
 		const unconfirmed = [{ commandId: "pause-1", tag: "Unconfirmed" } as const];
-		expect(goals.sends("s1", unconfirmed)).toBe(true);
-		const [read, ...rest] = goals.takeResends("s1");
+		const { moved, resends } = goals.sends("s1", unconfirmed);
+		expect(moved).toBe(true);
+		const [read, ...rest] = resends;
 		expect(rest).toEqual([]);
 		expect(read).toEqual({ id: expect.any(String) });
 		expect(read?.id).not.toBe("pause-1");
-		goals.sends("s1", unconfirmed);
-		expect(goals.takeResends("s1")).toEqual([]);
+		expect(goals.sends("s1", unconfirmed).resends).toEqual([]);
 		// A read already Paused or Limited settles it instead (codex-goals integration, audit 8).
 		goals.observe([
 			canonicalEvent("session.goal_changed", "s1", { sessionId: "s1", goal }),
@@ -67,7 +67,8 @@ describe("session goals for Codex (82tn.32.27)", () => {
 	it("no re-read for a provider whose goal cannot be read natively", () => {
 		const goals = makeSessionGoals();
 		goals.request("s1", "clear-1", { kind: "clear" });
-		goals.sends("s1", [{ commandId: "clear-1", tag: "Unconfirmed" }]);
-		expect(goals.takeResends("s1")).toEqual([]);
+		expect(
+			goals.sends("s1", [{ commandId: "clear-1", tag: "Unconfirmed" }]).resends,
+		).toEqual([]);
 	});
 });

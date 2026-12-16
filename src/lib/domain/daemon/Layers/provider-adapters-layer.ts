@@ -60,6 +60,7 @@ import {
 	type RunnerRecoveryDependencies,
 } from "../../../provider/runner/runner-provider-instance.js";
 import { discoverRunners } from "../../../provider/runner/runner-registry.js";
+import type { GoalResend } from "../../../session/session-goals.js";
 import type { ProjectServicesConfig } from "../../../types.js";
 import { PortWatcher } from "../../persistence/Services/port-watcher.js";
 import { InputDraftsTag } from "../../project-services/Services/input-drafts.js";
@@ -97,6 +98,28 @@ const browserToolsOf = (
 			browserTools: makeBrowserToolCalls({ tabs, enabled }),
 		}),
 	});
+
+/**
+ * Wakes a session's project, which dispatches the goal tracker's resends to the Run Ledger (8.6).
+ * With no project to dispatch them nothing will answer them, so the tracker drops them.
+ */
+const wakeProject = (
+	project:
+		| {
+				readonly onBackgroundWorkChanged?: (
+					sessionId: string,
+					resends?: readonly GoalResend[],
+				) => void;
+		  }
+		| undefined,
+	sessionId: string,
+	resends: readonly GoalResend[],
+	drop: (sessionId: string, id: string) => unknown,
+) => {
+	if (project?.onBackgroundWorkChanged)
+		return project.onBackgroundWorkChanged(sessionId, resends);
+	for (const { id } of resends) drop(sessionId, id);
+};
 
 export const makeProviderAdaptersLive = (
 	configDir: string,
@@ -153,7 +176,10 @@ export const makeProviderAdaptersLive = (
 				{
 					readonly context: Context.Context<ProviderAdapterProjectContext>;
 					ready: boolean;
-					readonly onBackgroundWorkChanged?: (sessionId: string) => void;
+					readonly onBackgroundWorkChanged?: (
+						sessionId: string,
+						resends?: readonly GoalResend[],
+					) => void;
 					readonly preWarm?: (
 						sessionId: string,
 					) => Effect.Effect<void, unknown>;
@@ -361,13 +387,19 @@ export const makeProviderAdaptersLive = (
 			const onLedgerNativeCommands: Parameters<
 				NonNullable<ReturnType<typeof ledgerNativeCommandsWakes.get>>["add"]
 			>[0] = (sessionId, commands) => {
-				if (activity.goals.sends(sessionId, commands)) announce(sessionId);
+				const { moved, resends } = activity.goals.sends(sessionId, commands);
+				if (moved) announce(sessionId, resends);
 			};
-			const announce = (sessionId: string) =>
+			const announce = (
+				sessionId: string,
+				resends: readonly GoalResend[] = [],
+			) =>
 				runBackground(
 					projectContext(sessionId).pipe(
 						Effect.tap((project) =>
-							Effect.sync(() => project?.onBackgroundWorkChanged?.(sessionId)),
+							Effect.sync(() =>
+								wakeProject(project, sessionId, resends, activity.goals.drop),
+							),
 						),
 						Effect.catch((cause) =>
 							Effect.logWarning("Could not announce background work", cause),
@@ -421,8 +453,10 @@ export const makeProviderAdaptersLive = (
 							),
 							PROVIDER_DRIVERS[driver].nativeGoalPause,
 						);
-						activity.goals.sends(session_id, commands);
-						announce(session_id);
+						announce(
+							session_id,
+							activity.goals.sends(session_id, commands).resends,
+						);
 					}
 				}).pipe(
 					Effect.catch((cause) =>
