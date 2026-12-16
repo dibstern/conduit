@@ -30,6 +30,7 @@ import {
 	chatState,
 	clearMessages,
 	inputSyncState,
+	launchErrors,
 	type SessionActivity,
 	type SessionMessages,
 } from "../../../src/lib/frontend/stores/chat.svelte.js";
@@ -113,6 +114,25 @@ describe("input draft follower", () => {
 			key: { session: "s1" },
 			text: "other tab draft",
 		});
+	});
+
+	it("shows a draft's launch error until its feed drops it", () => {
+		applyInputDraft(
+			{
+				_tag: "synchronized",
+				attachments: [],
+				text: "fix it",
+				launchError: "branch already exists",
+			},
+			{ draft: "d1" },
+		);
+		expect(launchErrors.get("d1")).toBe("branch already exists");
+
+		applyInputDraft(
+			{ _tag: "draft", attachments: [], text: "fix it now", from: "tab-b" },
+			{ draft: "d1" },
+		);
+		expect(launchErrors.get("d1")).toBeUndefined();
 	});
 
 	it("passes the restored fragment to the composer", () => {

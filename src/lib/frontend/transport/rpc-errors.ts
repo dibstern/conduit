@@ -18,13 +18,7 @@ export const copy: {
 	DeleteNeedsConfirm: (error) => error.message,
 	DraftAttachmentMissing: (error) => error.message,
 	DraftAttachmentRejected: (error) => error.message,
-	WorkspaceMoveError: (error) =>
-		({
-			missing: "That worktree no longer exists.",
-			"not-a-worktree": "That folder is not a git worktree.",
-			"other-repository": "That worktree belongs to another repository.",
-			"unsupported-provider": "This provider does not support worktrees.",
-		})[error.reason],
+	WorkspaceMoveError: (error) => error.message,
 	WorktreeCreationError: (error) => error.message,
 	WorktreeBranchRenameError: (error) => `${error.folder}: ${error.message}`,
 	WorktreeRecoveryError: (error) => error.message,

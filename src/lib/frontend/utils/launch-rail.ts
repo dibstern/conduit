@@ -126,8 +126,6 @@ export function launchRail(launch: {
 	readonly script?: string | undefined;
 	/** When the server placed the launching message: the agent has it. */
 	readonly handoffAt?: number | undefined;
-	/** CreateSession failed: the worktree was not made. */
-	readonly failed?: { readonly error: string } | undefined;
 }): LaunchRail {
 	const { startedAt, readyAt, progress, setup, handoffAt } = launch;
 	const ready = readyAt !== undefined || progress?.phase === "done";
@@ -144,7 +142,6 @@ export function launchRail(launch: {
 		),
 	);
 	const gitFailure =
-		launch.failed?.error ??
 		gitSteps.find((step) => step.status === "failed")?.detail ??
 		(progress?.phase === "failed"
 			? "Could not create the worktree"

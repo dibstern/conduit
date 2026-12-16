@@ -768,7 +768,7 @@
 		},
 		"src/lib/frontend/stores/turn.svelte.ts": {
 			"lib.frontend.stores.turn.svelte.predictsHandoff": 16,
-			"lib.frontend.stores.turn.svelte.send": 37,
+			"lib.frontend.stores.turn.svelte.send": 36,
 			"lib.frontend.stores.turn.svelte.stop": 27,
 			"lib.frontend.stores.turn.svelte.turn": 22
 		},
@@ -921,7 +921,7 @@
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {
-			"lib.frontend.utils.launch-rail.launchRail": 27
+			"lib.frontend.utils.launch-rail.launchRail": 25
 		},
 		"src/lib/frontend/utils/links.ts": {
 			"lib.frontend.utils.links.localLinkTarget": 6

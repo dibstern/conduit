@@ -107,7 +107,11 @@ export interface InputDrafts {
 		draftId: string,
 		projectId: string,
 	) => Effect.Effect<boolean, SqlError>;
-	readonly releaseClaim: (draftId: string) => Effect.Effect<void, SqlError>;
+	/** Hands the draft back to its composer, with why its send did not start a session. */
+	readonly releaseClaim: (
+		draftId: string,
+		launchError?: string,
+	) => Effect.Effect<void, SqlError>;
 	readonly promote: (
 		key: InputDraftKey,
 		sessionId: string,
@@ -246,7 +250,8 @@ export const makeInputDrafts: Effect.Effect<
 			text: string;
 			project_id: string;
 			promoted_session_id: string | null;
-		}>`SELECT text, project_id, promoted_session_id FROM input_drafts
+			launch_error: string | null;
+		}>`SELECT text, project_id, promoted_session_id, launch_error FROM input_drafts
 			WHERE draft_key = ${keyOf(key)} AND kind = ${kindOf(key)}`.pipe(
 			Effect.map((rows) => rows[0]),
 		);
@@ -318,7 +323,7 @@ export const makeInputDrafts: Effect.Effect<
 			}
 			return (yield* readRow(key)) !== undefined;
 		});
-	const publishDraft = (key: InputDraftKey, from?: string, restored?: string) =>
+	const publishDraft = (key: InputDraftKey, restored?: string) =>
 		Effect.gen(function* () {
 			const row = yield* readRow(key).pipe(Effect.orDie);
 			const liveAttachments = yield* snapshotAttachments(key).pipe(
@@ -330,9 +335,9 @@ export const makeInputDrafts: Effect.Effect<
 					_tag: "draft",
 					text: row?.text ?? "",
 					attachments: liveAttachments,
-					...(from === undefined ? {} : { from }),
 					...(restored === undefined ? {} : { restored }),
 					...("draft" in key && row ? { projectId: row.project_id } : {}),
+					...(row?.launch_error ? { launchError: row.launch_error } : {}),
 				},
 			});
 			if ("draft" in key) yield* PubSub.publish(draftChanges, undefined);
@@ -394,9 +399,11 @@ export const makeInputDrafts: Effect.Effect<
 				return result;
 			}),
 		);
-	const readDrafts = sql<DraftListItem>`SELECT draft_key AS draftId,
+	const readDrafts = sql<
+		Omit<DraftListItem, "launchError"> & { launchError: string | null }
+	>`SELECT draft_key AS draftId,
 		project_id AS projectSlug, substr(text, 1, 160) AS firstLine,
-		updated_at AS updatedAt,
+		updated_at AS updatedAt, launch_error AS launchError,
 		(SELECT COUNT(*) FROM draft_attachments attachment JOIN attachment_blobs blob ON blob.hash = attachment.hash
 			WHERE attachment.draft_key = input_drafts.draft_key AND attachment.state = 'live' AND blob.mime LIKE 'image/%') AS imageCount,
 		(SELECT COUNT(*) FROM draft_attachments attachment JOIN attachment_blobs blob ON blob.hash = attachment.hash
@@ -405,10 +412,13 @@ export const makeInputDrafts: Effect.Effect<
 		WHERE kind = 'draft' AND ${sql.literal(hasDraftContent)} AND promoted_session_id IS NULL
 		ORDER BY updated_at DESC, draft_key ASC`.pipe(
 		Effect.map((rows) =>
-			rows.map((row) => ({
-				...row,
-				firstLine: row.firstLine.split(/[\r\n]/, 1)[0] ?? "",
-			})),
+			rows.map(
+				({ launchError, ...row }): DraftListItem => ({
+					...row,
+					firstLine: row.firstLine.split(/[\r\n]/, 1)[0] ?? "",
+					...(launchError === null ? {} : { launchError }),
+				}),
+			),
 		),
 	);
 
@@ -472,7 +482,8 @@ export const makeInputDrafts: Effect.Effect<
 										const cleared = yield* sql<{
 											draft_key: string;
 										}>`UPDATE input_drafts
-											SET text = '', updated_at = ${Date.now()}
+											SET text = '', updated_at = ${Date.now()},
+												launch_error = CASE WHEN text = '' THEN launch_error END
 											WHERE draft_key = ${key.draft} AND kind = 'draft'
 											AND promoted_session_id IS NULL RETURNING draft_key`;
 										const blocked = yield* sql<{ draft_key: string }>`
@@ -490,7 +501,9 @@ export const makeInputDrafts: Effect.Effect<
 							VALUES (${key.draft}, ${projectId}, 'draft', ${text}, ${Date.now()})
 							ON CONFLICT (draft_key) DO UPDATE SET
 								project_id = excluded.project_id, text = excluded.text,
-								updated_at = excluded.updated_at
+								updated_at = excluded.updated_at,
+								launch_error = CASE WHEN input_drafts.text = excluded.text
+									THEN input_drafts.launch_error END
 							WHERE input_drafts.kind = 'draft'
 							AND input_drafts.promoted_session_id IS NULL
 							RETURNING draft_key`.pipe(
@@ -514,6 +527,11 @@ export const makeInputDrafts: Effect.Effect<
 				}
 				yield* snapshotGate.withPermits(1)(
 					Effect.gen(function* () {
+						// Read inside the gate: an edit that cleared the error since must not see it republished.
+						const row =
+							"draft" in key
+								? yield* readRow(key).pipe(Effect.orDie)
+								: undefined;
 						yield* PubSub.publish(changes, {
 							key,
 							envelope: {
@@ -524,6 +542,7 @@ export const makeInputDrafts: Effect.Effect<
 								...("draft" in key && projectId !== undefined
 									? { projectId }
 									: {}),
+								...(row?.launch_error ? { launchError: row.launch_error } : {}),
 							},
 						});
 					}),
@@ -627,7 +646,7 @@ export const makeInputDrafts: Effect.Effect<
 					const publish = (restored?: string) =>
 						snapshotGate.withPermits(1)(
 							Effect.flatMap(resolveKey(key).pipe(Effect.orDie), (actual) =>
-								publishDraft(actual, undefined, restored),
+								publishDraft(actual, restored),
 							),
 						);
 					const actualKey = yield* resolveKey(key);
@@ -653,20 +672,40 @@ export const makeInputDrafts: Effect.Effect<
 				options,
 			),
 		claim: (draftId, projectId) =>
-			sql<{ text: string }>`INSERT INTO input_drafts
-				(draft_key, project_id, kind, text, updated_at, promoted_session_id)
-				VALUES (${draftId}, ${projectId}, 'draft', '', ${Date.now()}, ${inputDraftClaimMarker})
-				ON CONFLICT (draft_key) DO UPDATE SET promoted_session_id = ${inputDraftClaimMarker}
-				WHERE input_drafts.kind = 'draft' AND input_drafts.promoted_session_id IS NULL
-				RETURNING text`.pipe(
-				Effect.tap((rows) =>
-					rows.length > 0
-						? PubSub.publish(draftChanges, undefined)
-						: Effect.void,
+			sql
+				.withTransaction(
+					Effect.gen(function* () {
+						const claimed = yield* sql<{
+							text: string;
+						}>`INSERT INTO input_drafts
+							(draft_key, project_id, kind, text, updated_at, promoted_session_id)
+							VALUES (${draftId}, ${projectId}, 'draft', '', ${Date.now()}, ${inputDraftClaimMarker})
+							ON CONFLICT (draft_key) DO UPDATE SET promoted_session_id = ${inputDraftClaimMarker}
+							WHERE input_drafts.kind = 'draft' AND input_drafts.promoted_session_id IS NULL
+							RETURNING text`;
+						if (claimed.length === 0) return "taken" as const;
+						// A new send retires the last send's error on every client.
+						const cleared = yield* sql<{
+							draft_key: string;
+						}>`UPDATE input_drafts
+							SET launch_error = NULL
+							WHERE draft_key = ${draftId} AND launch_error IS NOT NULL RETURNING draft_key`;
+						return cleared.length > 0
+							? ("cleared" as const)
+							: ("claimed" as const);
+					}),
+				)
+				.pipe(
+					Effect.tap((claim) =>
+						claim === "cleared"
+							? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
+							: claim === "claimed"
+								? PubSub.publish(draftChanges, undefined)
+								: Effect.void,
+					),
+					Effect.map((claim) => claim !== "taken"),
 				),
-				Effect.map((rows) => rows.length > 0),
-			),
-		releaseClaim: (draftId) =>
+		releaseClaim: (draftId, launchError) =>
 			sql
 				.withTransaction(
 					Effect.gen(function* () {
@@ -678,14 +717,23 @@ export const makeInputDrafts: Effect.Effect<
 						RETURNING draft_key`;
 						const released = yield* sql<{
 							draft_key: string;
-						}>`UPDATE input_drafts SET promoted_session_id = NULL
+						}>`UPDATE input_drafts
+						SET promoted_session_id = NULL, launch_error = ${launchError ?? null}
 						WHERE draft_key = ${draftId} AND promoted_session_id = ${inputDraftClaimMarker} RETURNING draft_key`;
-						return deleted.length > 0 || released.length > 0;
+						return released.length > 0 && launchError !== undefined
+							? "failed"
+							: deleted.length > 0 || released.length > 0
+								? "released"
+								: "unclaimed";
 					}),
 				)
 				.pipe(
-					Effect.flatMap((changed) =>
-						changed ? PubSub.publish(draftChanges, undefined) : Effect.void,
+					Effect.flatMap((release) =>
+						release === "failed"
+							? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
+							: release === "released"
+								? PubSub.publish(draftChanges, undefined)
+								: Effect.void,
 					),
 					Effect.asVoid,
 				),
@@ -798,6 +846,9 @@ export const makeInputDrafts: Effect.Effect<
 									...(promotedSessionId === undefined
 										? {}
 										: { promotedSessionId }),
+									...(promotedSessionId === undefined && row?.launch_error
+										? { launchError: row.launch_error }
+										: {}),
 								}),
 								live,
 							);

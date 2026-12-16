@@ -14,11 +14,10 @@ import {
 	type InputDraftKey,
 } from "../../contracts/ws-rpc.js";
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
-import { failureLine, toastFailure } from "../transport/rpc-errors.js";
+import { toastFailure } from "../transport/rpc-errors.js";
 import { rpc } from "../transport/ws-rpc-client.js";
 import type { UserMessage } from "../types.js";
 import {
-	failedLaunches,
 	getOrCreateSessionSlot,
 	getSessionPhase,
 	localSends,
@@ -293,7 +292,6 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			creating = true;
 			const draftId = from?.draftId;
 			creatingDrafts.add(draftId);
-			failedLaunches.delete(draftId);
 			localSends.set(inputId, {
 				sessionId: null,
 				draftId,
@@ -350,22 +348,18 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		const worktreeFailed =
 			Schema.is(WorktreeCreationError)(error) ||
 			Schema.is(WorkspaceMoveError)(error);
-		// The draft's pane keeps the launch rail, failed at its first step, in place of a toast.
-		if (creating && worktreeLaunch && worktreeFailed) {
-			failedLaunches.set(from?.draftId, {
-				accountId: worktreeLaunch.accountId,
-				startedAt: message.createdAt,
-				error: failureLine(error, "Could not create the worktree"),
-			});
-			// A sender still on that draft sees the rail; one who left gets the toast too.
-			const shown = selection.scope;
-			if (
-				shown?.sessionId === null &&
-				shown.project === from?.project &&
-				shown.draftId === from?.draftId
-			)
-				return { kind: "failed" };
-		}
+		// CreateSession saves the failure on the draft, which shows it on every
+		// client. A sender still on the draft sees a worktree failure there alone.
+		const shown = selection.scope;
+		if (
+			creating &&
+			worktreeLaunch &&
+			worktreeFailed &&
+			shown?.sessionId === null &&
+			shown.project === from?.project &&
+			shown.draftId === from?.draftId
+		)
+			return { kind: "failed" };
 		toastFailure(
 			"sideThread" in input
 				? "Failed to start Side Thread"

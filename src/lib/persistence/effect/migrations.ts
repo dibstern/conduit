@@ -2370,6 +2370,11 @@ export const effectMigrationEntries = {
 		"launched_by",
 		"ALTER TABLE sessions ADD COLUMN launched_by TEXT",
 	),
+	"0113_input_drafts_launch_error": runAddColumnMigrationIfMissing(
+		"input_drafts",
+		"launch_error",
+		"ALTER TABLE input_drafts ADD COLUMN launch_error TEXT",
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -72,6 +72,7 @@ it.effect(
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -121,6 +122,7 @@ it.effect(
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -249,6 +251,7 @@ it.effect(
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -821,6 +824,7 @@ const expectedNames = [
 	"messages_kind_cause",
 	"thinking_end_backfill",
 	"sessions_launched_by",
+	"input_drafts_launch_error",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -899,6 +903,7 @@ it.effect(
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -978,6 +983,7 @@ describe("Effect migration lineage", () => {
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1071,7 +1077,7 @@ describe("Effect migration lineage", () => {
 						const entries = {
 							...effectMigrationEntries,
 							...(migrationPath === "gap"
-								? { "0113_test_marker": Effect.void }
+								? { "0114_test_marker": Effect.void }
 								: {}),
 						};
 						yield* makeEffectSqlMigrator(entries);
@@ -1156,6 +1162,7 @@ describe("Effect migration lineage", () => {
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1221,6 +1228,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1389,6 +1397,7 @@ describe("Effect migration lineage", () => {
 					110,
 					111,
 					112,
+					113,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
@@ -1553,8 +1562,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 112", () => {
-		expect(migrationEntries).toHaveLength(112);
+	it("registers the contiguous production chain from 1 through 113", () => {
+		expect(migrationEntries).toHaveLength(113);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -1783,6 +1792,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -1916,6 +1926,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2028,6 +2039,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2114,6 +2126,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -2745,6 +2758,7 @@ describe("Effect migration lineage", () => {
 				[110, "messages_kind_cause"],
 				[111, "thinking_end_backfill"],
 				[112, "sessions_launched_by"],
+				[113, "input_drafts_launch_error"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -2894,6 +2908,7 @@ describe("Effect migration lineage", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				const rows = yield* sql<{
 					id: string;

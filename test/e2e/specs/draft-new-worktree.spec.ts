@@ -644,11 +644,9 @@ for (const mode of [
 			);
 			await page.locator("#input").fill("Keep this draft");
 			await press(page.locator("#send"));
-			await expect(
-				page.getByText("Could not create worktree: simulated Git failure", {
-					exact: true,
-				}),
-			).toBeVisible();
+			await expect(page.getByTestId("composer-launch-error")).toHaveText(
+				"Not started. Could not create worktree: simulated Git failure",
+			);
 			await expect(page.locator("#input")).toHaveValue("Keep this draft");
 			await expect(page.getByTestId("draft-start-chip")).toHaveText(
 				"New worktree",

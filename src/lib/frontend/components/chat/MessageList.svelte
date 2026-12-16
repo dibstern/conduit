@@ -14,7 +14,6 @@
 	import {
 		consumeScrollRequest,
 		localSendsIn,
-		failedLaunchIn,
 		getSessionPhase,
 		isLlmActive,
 		isProcessing,
@@ -319,8 +318,6 @@
 	// hands it to the agent. That needs the session's start loaded, so its first turn is the launch.
 	const launch = $derived(primary && view.window.kind === "latest" && !chat.historyHasMore ? activeSession?.launch : undefined);
 	const launchSend = $derived(localSends.find((send) => send.worktreeLaunch));
-	// A draft whose worktree could not be made keeps its rail, failed, until the next edit or send.
-	const failedLaunch = $derived(primary && view.window.kind === "latest" ? failedLaunchIn(sessionState.currentId) : undefined);
 	// The rail shows the setup script, so its notice leaves the transcript once the rail has a message to sit under.
 	const setupNotice = $derived(
 		launch && (launchSend || chat.messages.some((message) => message.type === "user"))
@@ -330,10 +327,10 @@
 	const turns = $derived(projectTurns(setupNotice ? chat.messages.filter((message) => message !== setupNotice) : chat.messages, windowProcessing));
 	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
 	// The agent the launch hands to; a draft has no session to name it yet.
-	const launchDriver = $derived(getInstanceById(launchSend?.worktreeLaunch?.accountId ?? failedLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver);
+	const launchDriver = $derived(getInstanceById(launchSend?.worktreeLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver);
 	const launchState = $derived.by(() => {
-		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt ?? failedLaunch?.startedAt;
-		if (startedAt === undefined || (!launchTurn && !launchSend && !failedLaunch)) return undefined;
+		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt;
+		if (startedAt === undefined || (!launchTurn && !launchSend)) return undefined;
 		// A launch's Git frames sit under its draft, then its session too.
 		const route = getCurrentRoute();
 		const launchKey = sessionState.currentId ?? (route.page === "chat" ? route.draftId : undefined);
@@ -350,7 +347,6 @@
 			script: script || undefined,
 			// The server places the launching message as it hands the turn to the agent.
 			handoffAt: launchTurn?.user?.createdAt,
-			failed: failedLaunch,
 		});
 	});
 	// Where the conversation branched, by the message each fork starts at (82tn.51); refetched when
@@ -786,9 +782,6 @@
 			<LaunchRail rail={launchState} providerId={launchDriver} />
 		{/if}
 	{/each}
-	{#if failedLaunch && launchState}
-		<LaunchRail rail={launchState} providerId={launchDriver} />
-	{/if}
 	{#if !launchState && (localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0))}
 		<TurnOpening opening="sending" {providerId} />
 	{/if}

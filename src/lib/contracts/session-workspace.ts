@@ -91,4 +91,13 @@ export class WorkspaceMoveError extends Schema.TaggedError<WorkspaceMoveError>()
 			"unsupported-provider",
 		]),
 	},
-) {}
+) {
+	get message(): string {
+		return {
+			missing: "That worktree no longer exists.",
+			"not-a-worktree": "That folder is not a git worktree.",
+			"other-repository": "That worktree belongs to another repository.",
+			"unsupported-provider": "This provider does not support worktrees.",
+		}[this.reason];
+	}
+}

@@ -76,6 +76,7 @@ describe("Schema Migration", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -172,6 +173,7 @@ describe("Schema Migration", () => {
 					[110, "messages_kind_cause"],
 					[111, "thinking_end_backfill"],
 					[112, "sessions_launched_by"],
+					[113, "input_drafts_launch_error"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -260,10 +262,15 @@ describe("Schema Migration", () => {
 				"text",
 				"updated_at",
 				"promoted_session_id",
+				"launch_error",
 			]);
-			expect(
-				draftColumns.find(({ name }) => name === "promoted_session_id"),
-			).toMatchObject({ type: "TEXT", notnull: 0, dflt_value: null, pk: 0 });
+			for (const column of ["promoted_session_id", "launch_error"])
+				expect(draftColumns.find(({ name }) => name === column)).toMatchObject({
+					type: "TEXT",
+					notnull: 0,
+					dflt_value: null,
+					pk: 0,
+				});
 		}).pipe(Effect.provide(migratedStore, { local: true })),
 	);
 

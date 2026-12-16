@@ -169,7 +169,6 @@ export const WorktreeFailed: Story = {
 				{ id: "checkout", status: "pending" },
 				{ id: "submodules", status: "pending" },
 			]),
-			failed: { error: "Could not create the worktree: branch already exists" },
 		}),
 	},
 };

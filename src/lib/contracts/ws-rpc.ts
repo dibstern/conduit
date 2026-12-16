@@ -4636,6 +4636,8 @@ const InputDraftEnvelopeSchema = Schema.Union([
 		projectId: Schema.optional(Schema.String),
 		/** A durable retirement marker; promoted draft text is never replayed. */
 		promotedSessionId: Schema.optional(NonEmptyString),
+		/** Why the draft's last send did not start a session. */
+		launchError: Schema.optional(Schema.String),
 	}),
 	Schema.TaggedStruct("draft", {
 		text: Schema.String,
@@ -4645,6 +4647,7 @@ const InputDraftEnvelopeSchema = Schema.Union([
 		projectId: Schema.optional(Schema.String),
 		/** The writer's SyncInputDraft originId; that tab drops its own echo. */
 		from: Schema.optional(Schema.String),
+		launchError: Schema.optional(Schema.String),
 	}),
 	Schema.TaggedStruct("promoted", {
 		sessionId: NonEmptyString,
@@ -4671,6 +4674,7 @@ export const DraftListItemSchema = Schema.Struct({
 	updatedAt: Schema.Number,
 	imageCount: Schema.Number,
 	fileCount: Schema.Number,
+	launchError: Schema.optional(Schema.String),
 });
 export type DraftListItem = typeof DraftListItemSchema.Type;
 

@@ -213,10 +213,12 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 		name: "assert session creation cause in composer toast",
 		match: /^an error toast contains (.+)$/,
 		run: async ({ world, match }) => {
+			// The composer's launch-error strip is an alert too and can carry the same text.
 			const toast = world.page
-				.getByRole("alert")
+				.getByTestId("toast")
 				.filter({ hasText: match[1] ?? "" });
 			await expect(toast).toBeVisible();
+			await expect(toast).toHaveAttribute("role", "alert");
 			await expect(toast).toHaveAttribute("aria-live", "assertive");
 		},
 	},

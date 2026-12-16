@@ -46,7 +46,7 @@
 	import PastePreview from "../chat/PastePreview.svelte";
 	import PendingInputTray from "./PendingInputTray.svelte";
 	import { openSideThreads } from "../session/side-threads.svelte.js";
-	import { currentChat, failedLaunches, getSessionPhase, isProcessing, registerInputDraft } from "../../stores/chat.svelte.js";
+	import { currentChat, getSessionPhase, isProcessing, launchErrors, registerInputDraft } from "../../stores/chat.svelte.js";
 	import { watchLaunchProgress } from "../../stores/launch-progress.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
@@ -660,8 +660,6 @@
 			cursorPos = referenceEditor.selection().start;
 		}
 		composerDraft.edited();
-		// Editing a draft whose worktree failed starts it over, so its failed rail goes.
-		if (sessionState.currentId === null) failedLaunches.delete(draftId);
 		void tick().then(revealCaret);
 		steerRefusal = null;
 		dismissedRefusal = turnControl.refusal;
@@ -1446,6 +1444,13 @@
 				<Icon name="info" size={14} class="shrink-0 text-status-amber" />
 				<span class="flex-1 min-w-0"><b class="font-semibold text-status-amber">Not steered.</b> {STEER_REFUSALS[visibleRefusal.reason]}</span>
 				<Button variant="ghost" size="content" tone="muted" hoverFill="none" iconOnly icon="x" iconSize={12} ariaLabel="Dismiss" class="size-5 shrink-0" onclick={() => { steerRefusal = null; dismissedRefusal = turnControl.refusal; }} />
+			</ComposerStrip>
+		{/if}
+
+		{#if sessionState.currentId === null && draftId && launchErrors.get(draftId)}
+			<ComposerStrip tone="risk" role="alert" data-testid="composer-launch-error" class="flex items-center gap-[8px]">
+				<Icon name="circle-alert" size={16} class="shrink-0 text-error" />
+				<span class="min-w-0 flex-1 [overflow-wrap:anywhere]"><b class="font-semibold text-error">Not started.</b> {launchErrors.get(draftId)}</span>
 			</ComposerStrip>
 		{/if}
 

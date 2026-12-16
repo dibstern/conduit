@@ -210,7 +210,11 @@ export class RpcMockControl {
 	private sessionTodosSequence = 0;
 	private readonly inputDrafts = new Map<
 		string,
-		{ readonly text: string; readonly projectId?: string }
+		{
+			readonly text: string;
+			readonly projectId?: string;
+			readonly launchError?: string;
+		}
 	>();
 	private readonly draftAttachments = new Map<
 		string,
@@ -504,17 +508,35 @@ export class RpcMockControl {
 				this.promotedDrafts.has(typedKey.draft))
 		)
 			return;
+		const kept = this.inputDrafts.get(id);
+		const stored = {
+			text: draft.text,
+			...(draft.projectId !== undefined && { projectId: draft.projectId }),
+			...(kept?.launchError !== undefined &&
+				kept.text === draft.text && { launchError: kept.launchError }),
+		};
 		if (
 			draft.text === "" &&
 			"draft" in typedKey &&
 			!this.draftAttachments.get(id)?.length
 		)
 			this.inputDrafts.delete(id);
-		else
-			this.inputDrafts.set(id, {
-				text: draft.text,
-				...(draft.projectId !== undefined && { projectId: draft.projectId }),
-			});
+		else this.inputDrafts.set(id, stored);
+		this.publishInputDraft(id, {
+			...stored,
+			...(draft.from !== undefined && { from: draft.from }),
+		});
+	}
+
+	private publishInputDraft(
+		id: string,
+		draft: {
+			readonly text: string;
+			readonly from?: string;
+			readonly projectId?: string;
+			readonly launchError?: string;
+		},
+	): void {
 		if (this.hasStream("SubscribeInputDraft", id))
 			this.sendChunk(
 				"SubscribeInputDraft",
@@ -647,10 +669,31 @@ export class RpcMockControl {
 		if (this.draftClaims.has(draftId) || this.promotedDrafts.has(draftId))
 			throw new DraftAlreadySent({ draftId });
 		this.draftClaims.add(draftId);
+		if (this.inputDrafts.get(draftKeyId({ draft: draftId }))?.launchError)
+			this.settleInputDraftLaunchError(draftId, undefined);
 	}
 
-	releaseInputDraftClaim(draftId: string): void {
+	releaseInputDraftClaim(draftId: string, launchError?: string): void {
 		this.draftClaims.delete(draftId);
+		if (launchError !== undefined)
+			this.settleInputDraftLaunchError(draftId, launchError);
+	}
+
+	private settleInputDraftLaunchError(
+		draftId: string,
+		launchError: string | undefined,
+	): void {
+		const id = draftKeyId({ draft: draftId });
+		const kept = this.inputDrafts.get(id);
+		// The server deletes an empty claimed draft, and its error with it.
+		if (!kept) return;
+		const { launchError: _previous, ...draft } = kept;
+		const stored = {
+			...draft,
+			...(launchError !== undefined && { launchError }),
+		};
+		this.inputDrafts.set(id, stored);
+		this.publishInputDraft(id, stored);
 	}
 
 	/** Publish another device's successful draft send and retain its tombstone. */
@@ -1293,7 +1336,16 @@ function socketTable(
 				try {
 					response = await stub(payload);
 				} catch (error) {
-					if (draftId) control.releaseInputDraftClaim(draftId);
+					// A lost claim is not this send's failure, so the draft keeps no error.
+					if (draftId)
+						control.releaseInputDraftClaim(
+							draftId,
+							error instanceof DraftAlreadySent
+								? undefined
+								: error instanceof Error
+									? error.message
+									: String(error),
+						);
 					throw error;
 				}
 				const value = checkedReply(rpc._tag, () => {

@@ -1002,9 +1002,14 @@ export const sessionsHandlers = {
 						return yield* new DraftAlreadySent({ draftId });
 					}
 					const session = yield* restore(create).pipe(
-						Effect.onError(() =>
+						Effect.onError((cause) =>
 							inputDrafts
-								.releaseClaim(draftId)
+								.releaseClaim(
+									draftId,
+									Failure.isInterruptedOnly(cause)
+										? undefined
+										: formatErrorDetail(Failure.squashCause(cause)),
+								)
 								.pipe(
 									Effect.catch((cause) =>
 										Effect.logError(

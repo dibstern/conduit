@@ -111,6 +111,49 @@ describe("SubscribeInputDraft", () => {
 			}).pipe(Effect.provide(makeLayer(), { local: true })),
 	);
 
+	it.effect(
+		"a failed launch's error reaches every follower of the draft until the next send",
+		() =>
+			Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const key = { draft: "failed-launch" };
+				const follow = Effect.gen(function* () {
+					const queue = yield* Queue.unbounded<InputDraftEnvelope>();
+					yield* Stream.runForEach(drafts.subscribe(key), (envelope) =>
+						Queue.offer(queue, envelope),
+					).pipe(Effect.forkScoped);
+					return queue;
+				});
+				yield* drafts.write(key, "fix the bug", undefined, "test-project");
+				const sender = yield* follow;
+				yield* Queue.take(sender);
+				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
+				yield* drafts.releaseClaim(key.draft, "branch already exists");
+				const draft = {
+					_tag: "draft",
+					text: "fix the bug",
+					attachments: [],
+					projectId: "test-project",
+				};
+				expect(yield* Queue.take(sender)).toEqual({
+					...draft,
+					launchError: "branch already exists",
+				});
+				expect(yield* Queue.take(yield* follow)).toMatchObject({
+					_tag: "synchronized",
+					text: "fix the bug",
+					launchError: "branch already exists",
+				});
+				expect(
+					Option.getOrThrow(yield* drafts.listDrafts().pipe(Stream.runHead)),
+				).toMatchObject([
+					{ draftId: key.draft, launchError: "branch already exists" },
+				]);
+				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
+				expect(yield* Queue.take(sender)).toEqual(draft);
+			}).pipe(Effect.provide(makeLayer(), { local: true })),
+	);
+
 	it.effect("EA22 ownership lookup errors reach the RPC client", () =>
 		Effect.gen(function* () {
 			const client = yield* RpcTest.makeClient(WsRpcGroup);
