@@ -716,11 +716,6 @@ export const makeContinuation = Effect.gen(function* () {
 							if (!continued) return;
 							if (continued.switched) {
 								const engine = yield* OrchestrationEngineTag;
-								// The durable binding is projected by provider_changed; replace
-								// the engine's transient binding from the previous send too.
-								yield* Effect.sync(() =>
-									engine.bindSession(sessionId, account.id),
-								);
 								// Same-driver account switches rebind on the next send. The
 								// process adapter negotiates query reuse with the live runner;
 								// older runners still drain and restart at that boundary.

@@ -147,7 +147,6 @@ describe("model handlers with Effect override state", () => {
 				recordMessageActivity: vi.fn(() => Effect.void),
 			});
 			const engine = withDispatchEffect({
-				bindSession: vi.fn(),
 				getProviderForSessionEffect: vi.fn(() => Effect.succeed("opencode")),
 				dispatch: vi.fn(async () => ({
 					status: "completed",

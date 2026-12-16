@@ -152,17 +152,6 @@ export const savedVariantFor = (
 		};
 	});
 
-const shouldBindOpenCodeSessionOnModelSwitch = (sessionId: string) =>
-	Effect.gen(function* () {
-		const readQuery = yield* ReadQueryEffectTag;
-
-		const rowResult = yield* Effect.result(readQuery.getSession(sessionId));
-		if (rowResult._tag === "Failure") return true;
-
-		const row = rowResult.success;
-		return !row || getProviderDriver(row.provider)?.runsOpenCodeServer === true;
-	});
-
 // OpenCode's amazon-bedrock catalog lists each model once per inference-profile
 // scope (bare id, us., eu., apac., global.). Collapse them into one entry with
 // routingOptions (value = full model id). Global is the default: it is the only
@@ -732,14 +721,6 @@ export const switchModelForSession = (input: SwitchModelInput) =>
 			sessionId,
 			variant: validVariant,
 		});
-		const engine = yield* OrchestrationEngineTag;
-		if (PROVIDER_DRIVERS[account.driver].usesLocalSessions) {
-			engine.bindSession(sessionId, account.id);
-		} else if (yield* shouldBindOpenCodeSessionOnModelSwitch(sessionId)) {
-			engine.bindSession(sessionId, account.id);
-		} else {
-			engine.unbindSession(sessionId);
-		}
 		yield* applyLiveSessionSettings(sessionId);
 
 		log.info(

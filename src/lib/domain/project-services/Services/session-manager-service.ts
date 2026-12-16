@@ -26,7 +26,6 @@ import {
 } from "../../../persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 import { SESSION_SUBTREE_SQL } from "../../../persistence/projectors/session-handlers.js";
-import type { OrchestrationEngine } from "../../../provider/orchestration-engine.js";
 import { removeRunnerSessionSends } from "../../../provider/runner/runner-send-journal.js";
 import {
 	isPickRejection,
@@ -401,7 +400,6 @@ export const deleteSession = (
 							...(capturedCall ? { call: capturedCall } : {}),
 							...(account ? { account } : {}),
 							...(confirmed === undefined ? {} : { confirmed }),
-							unbind: true,
 						}),
 					),
 				);
@@ -825,7 +823,6 @@ export class SessionManagerServiceTag extends Context.Service<
 >()("SessionManagerService") {}
 
 const makeServiceCreateSession = ({
-	engine,
 	accounts,
 	instanceClients,
 	readQuery,
@@ -833,7 +830,6 @@ const makeServiceCreateSession = ({
 	projectionRunner,
 	sql,
 }: {
-	engine: OrchestrationEngine;
 	accounts: Context.Service.Shape<typeof AccountDirectory>;
 	instanceClients: OpenCodeInstances;
 	readQuery: ReadQueryEffect;
@@ -905,7 +901,6 @@ const makeServiceCreateSession = ({
 						new SessionManagerError({ operation: "createSession", cause }),
 				),
 			);
-			engine.bindSession(session.id, instanceId);
 			yield* setPermissionMode(session.id, permissionMode);
 			return session;
 		}).pipe(
@@ -982,7 +977,6 @@ const makeProjectSessionManager: Effect.Effect<
 			projectSlug: config.slug,
 		});
 	const serviceCreateSession = makeServiceCreateSession({
-		engine,
 		accounts,
 		instanceClients,
 		readQuery,

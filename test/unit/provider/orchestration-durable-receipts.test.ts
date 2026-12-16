@@ -53,6 +53,7 @@ import {
 import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProjectShellEnvResolver } from "../../../src/lib/provider/project-shell-env.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
+import type { ProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import { makeRecoveredEventSink } from "../../../src/lib/provider/runner/runner-event-sink.js";
 import { createRunnerPermissionReplies } from "../../../src/lib/provider/runner/runner-receipts.js";
 import type {
@@ -63,6 +64,7 @@ import type {
 } from "../../../src/lib/provider/types.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import { createMockEventSink } from "../../helpers/mock-sdk.js";
+import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 const reviewEvidence: Record<string, unknown> = {};
 afterAll(() => {
@@ -228,9 +230,15 @@ function makeDurableOptions(fixture: {
 	});
 }
 
+const sessionOnOpencode = new TestSessionBindings().bind(
+	"session-1",
+	"opencode",
+);
+
 function makeEngine(
 	instance: ProviderInstance,
 	fixture: Parameters<typeof makeDurableOptions>[0],
+	sessionBindingReadModel?: ProviderSessionBindingReadModel,
 ) {
 	return Effect.map(
 		makeDurableOptions(fixture),
@@ -238,6 +246,7 @@ function makeEngine(
 			new OrchestrationEngine({
 				registry: new ProviderRegistry([instance]),
 				durableCommands,
+				...(sessionBindingReadModel ? { sessionBindingReadModel } : {}),
 			}),
 	);
 }
@@ -397,8 +406,7 @@ describe("OrchestrationEngine durable controls", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				const instance = makeStubInstance("opencode");
-				const engine = yield* makeEngine(instance, { sql });
-				engine.bindSession("session-1", "opencode");
+				const engine = yield* makeEngine(instance, { sql }, sessionOnOpencode);
 				const commit = yield* makeCommitAndSignal;
 				const requested = (runId: string) =>
 					canonicalEvent(
@@ -433,6 +441,7 @@ describe("OrchestrationEngine durable controls", () => {
 				const sql = yield* SqlClient.SqlClient;
 				const options = yield* makeDurableOptions({ sql });
 				const engine = new OrchestrationEngine({
+					sessionBindingReadModel: sessionOnOpencode,
 					registry: new ProviderRegistry([makeStubInstance("opencode")]),
 					durableCommands: {
 						...options,
@@ -453,7 +462,6 @@ describe("OrchestrationEngine durable controls", () => {
 							),
 					},
 				});
-				engine.bindSession("session-1", "opencode");
 				yield* (yield* makeCommitAndSignal)([
 					canonicalEvent(
 						"run.requested",
@@ -582,8 +590,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const command = controlCommand(kind);
 					yield* engine.dispatchEffect(command);
@@ -606,10 +617,16 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const firstEngine = yield* makeEngine(instance, { sql });
-					const secondEngine = yield* makeEngine(instance, { sql });
-					firstEngine.bindSession("session-1", "opencode");
-					secondEngine.bindSession("session-1", "opencode");
+					const firstEngine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
+					const secondEngine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const entered = yield* Deferred.make<void>();
 					const release = yield* Deferred.make<void>();
@@ -667,8 +684,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const started = yield* Deferred.make<void>();
 					const release = yield* Deferred.make<void>();
@@ -786,8 +806,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const before =
 						yield* sql`SELECT sequence, type FROM events ORDER BY sequence`;
@@ -819,16 +842,22 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const command = controlCommand(kind);
 					yield* engine.dispatchEffect(command);
 					const receipts = yield* sql`SELECT * FROM command_receipts`;
 					const events =
 						yield* sql`SELECT sequence, type FROM events ORDER BY sequence`;
-					const restarted = yield* makeEngine(instance, { sql });
-					restarted.bindSession("session-1", "opencode");
+					const restarted = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* restarted.dispatchEffect(command);
 					expect(controlProvider(instance, kind)).toHaveBeenCalledOnce();
 					expect(yield* sql`SELECT * FROM command_receipts`).toEqual(receipts);
@@ -844,8 +873,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const command = controlCommand(kind);
 					yield* engine.dispatchEffect(command);
@@ -870,8 +902,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const entered = yield* Deferred.make<void>();
 					const release = yield* Deferred.make<void>();
@@ -905,8 +940,11 @@ describe("OrchestrationEngine durable controls", () => {
 					yield* Deferred.succeed(release, undefined);
 					yield* TestClock.adjust("1 second");
 					const first = yield* Fiber.join(duplicate);
-					const restarted = yield* makeEngine(instance, { sql });
-					restarted.bindSession("session-1", "opencode");
+					const restarted = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					const replay = yield* Effect.result(
 						restarted.dispatchEffect(command),
 					);
@@ -932,8 +970,11 @@ describe("OrchestrationEngine durable controls", () => {
 					Effect.gen(function* () {
 						const sql = yield* SqlClient.SqlClient;
 						const instance = makeStubInstance("opencode");
-						const engine = yield* makeEngine(instance, { sql });
-						engine.bindSession("session-1", "opencode");
+						const engine = yield* makeEngine(
+							instance,
+							{ sql },
+							sessionOnOpencode,
+						);
 						yield* seedControlPrompts();
 						const started = yield* Deferred.make<void>();
 						const release = yield* Deferred.make<void>();
@@ -972,8 +1013,11 @@ describe("OrchestrationEngine durable controls", () => {
 							"side_effect_completed",
 						);
 						expect(controlProvider(instance, kind)).toHaveBeenCalledOnce();
-						const restarted = yield* makeEngine(instance, { sql });
-						restarted.bindSession("session-1", "opencode");
+						const restarted = yield* makeEngine(
+							instance,
+							{ sql },
+							sessionOnOpencode,
+						);
 						const replay = yield* Effect.result(
 							restarted.dispatchEffect(command),
 						);
@@ -985,40 +1029,31 @@ describe("OrchestrationEngine durable controls", () => {
 		}
 	}
 
-	it.effect(
-		"an interrupted end waiter keeps its binding until delivery is acknowledged",
-		() =>
-			Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const instance = makeStubInstance("opencode");
-				const engine = yield* makeEngine(instance, { sql });
-				engine.bindSession("session-1", "opencode");
-				const entered = yield* Deferred.make<void>();
-				const release = yield* Deferred.make<void>();
-				vi.mocked(instance.endSessionEffect).mockImplementation(() =>
-					Deferred.succeed(entered, undefined).pipe(
-						Effect.andThen(Deferred.await(release)),
-					),
-				);
-				const command = { ...controlCommand("end_session"), unbind: true };
-				const waiter = yield* Effect.forkChild(engine.dispatchEffect(command));
-				yield* Deferred.await(entered);
-				yield* Fiber.interrupt(waiter);
-				const bindingBeforeAcknowledgement =
-					yield* engine.getProviderForSessionEffect("session-1");
-				yield* Deferred.succeed(release, undefined);
-				const replay = yield* Effect.forkChild(
-					Effect.result(engine.dispatchEffect(command)),
-				);
-				yield* TestClock.adjust("1 second");
-				const result = yield* Fiber.join(replay);
-				expect(bindingBeforeAcknowledgement).toBe("opencode");
-				expect(result._tag).toBe("Success");
-				expect(
-					yield* engine.getProviderForSessionEffect("session-1"),
-				).toBeUndefined();
-				expect(instance.endSessionEffect).toHaveBeenCalledOnce();
-			}).pipe(Effect.provide(makeFixtureLayer())),
+	it.effect("an interrupted end waiter's replay delivers once", () =>
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			const instance = makeStubInstance("opencode");
+			const engine = yield* makeEngine(instance, { sql }, sessionOnOpencode);
+			const entered = yield* Deferred.make<void>();
+			const release = yield* Deferred.make<void>();
+			vi.mocked(instance.endSessionEffect).mockImplementation(() =>
+				Deferred.succeed(entered, undefined).pipe(
+					Effect.andThen(Deferred.await(release)),
+				),
+			);
+			const command = controlCommand("end_session");
+			const waiter = yield* Effect.forkChild(engine.dispatchEffect(command));
+			yield* Deferred.await(entered);
+			yield* Fiber.interrupt(waiter);
+			yield* Deferred.succeed(release, undefined);
+			const replay = yield* Effect.forkChild(
+				Effect.result(engine.dispatchEffect(command)),
+			);
+			yield* TestClock.adjust("1 second");
+			const result = yield* Fiber.join(replay);
+			expect(result._tag).toBe("Success");
+			expect(instance.endSessionEffect).toHaveBeenCalledOnce();
+		}).pipe(Effect.provide(makeFixtureLayer())),
 	);
 
 	it.effect(
@@ -1027,8 +1062,7 @@ describe("OrchestrationEngine durable controls", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				const instance = makeStubInstance("opencode");
-				const engine = yield* makeEngine(instance, { sql });
-				engine.bindSession("session-1", "opencode");
+				const engine = yield* makeEngine(instance, { sql }, sessionOnOpencode);
 				const entered = yield* Deferred.make<void>();
 				const calls: string[] = [];
 				vi.mocked(instance.interruptTurnEffect).mockImplementation(() =>
@@ -1063,8 +1097,11 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const engine = yield* makeEngine(instance, { sql });
-					engine.bindSession("session-1", "opencode");
+					const engine = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const [clock] = yield* sql<{
 						next_event: number;
@@ -1097,28 +1134,6 @@ describe("OrchestrationEngine durable controls", () => {
 		);
 	}
 
-	it.effect(
-		"replaying an acknowledged end does not unbind a newer binding for the same provider",
-		() =>
-			Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const instance = makeStubInstance("opencode");
-				const engine = yield* makeEngine(instance, { sql });
-				engine.bindSession("session-1", "opencode");
-				const command = {
-					...controlCommand("end_session", "retire-old-binding"),
-					unbind: true,
-				};
-				yield* engine.dispatchEffect(command);
-				engine.bindSession("session-1", "opencode");
-				yield* engine.dispatchEffect(command);
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"opencode",
-				);
-				expect(instance.endSessionEffect).toHaveBeenCalledOnce();
-			}).pipe(Effect.provide(makeFixtureLayer())),
-	);
-
 	for (const kind of ["resolve_permission", "resolve_question"] as const) {
 		for (const waiter of ["accepting", "duplicate"] as const) {
 			it.effect(
@@ -1127,8 +1142,11 @@ describe("OrchestrationEngine durable controls", () => {
 					Effect.gen(function* () {
 						const sql = yield* SqlClient.SqlClient;
 						const instance = makeStubInstance("opencode");
-						const engine = yield* makeEngine(instance, { sql });
-						engine.bindSession("session-1", "opencode");
+						const engine = yield* makeEngine(
+							instance,
+							{ sql },
+							sessionOnOpencode,
+						);
 						yield* seedControlPrompts();
 						const entered = yield* Deferred.make<void>();
 						const release = yield* Deferred.make<void>();
@@ -1175,8 +1193,11 @@ describe("OrchestrationEngine durable controls", () => {
 							"side_effect_completed",
 						);
 						expect(controlProvider(instance, kind)).toHaveBeenCalledOnce();
-						const restarted = yield* makeEngine(instance, { sql });
-						restarted.bindSession("session-1", "opencode");
+						const restarted = yield* makeEngine(
+							instance,
+							{ sql },
+							sessionOnOpencode,
+						);
 						const replay = yield* Effect.result(
 							restarted.dispatchEffect(command),
 						);
@@ -1219,10 +1240,10 @@ describe("OrchestrationEngine durable controls", () => {
 						),
 					});
 				const engine = new OrchestrationEngine({
+					sessionBindingReadModel: sessionOnOpencode,
 					registry: new ProviderRegistry([instance]),
 					durableCommands: { ...options, write },
 				});
-				engine.bindSession("session-1", "opencode");
 				const command = controlCommand(
 					"interrupt_turn",
 					"detach-at-claim-boundary",
@@ -1234,8 +1255,11 @@ describe("OrchestrationEngine durable controls", () => {
 				yield* TestClock.adjust("1 millis");
 				yield* Deferred.succeed(releaseClaim, undefined);
 				yield* Fiber.join(interrupting);
-				const restarted = yield* makeEngine(instance, { sql });
-				restarted.bindSession("session-1", "opencode");
+				const restarted = yield* makeEngine(
+					instance,
+					{ sql },
+					sessionOnOpencode,
+				);
 				const replaying = yield* Effect.forkChild(
 					Effect.result(
 						restarted.dispatchEffect(command).pipe(Effect.timeout("1 second")),
@@ -1258,10 +1282,12 @@ describe("OrchestrationEngine durable controls", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const instance = makeStubInstance("opencode");
-					const first = yield* makeEngine(instance, { sql });
-					const second = yield* makeEngine(instance, { sql });
-					first.bindSession("session-1", "opencode");
-					second.bindSession("session-1", "opencode");
+					const first = yield* makeEngine(instance, { sql }, sessionOnOpencode);
+					const second = yield* makeEngine(
+						instance,
+						{ sql },
+						sessionOnOpencode,
+					);
 					yield* seedControlPrompts();
 					const results = yield* Effect.all(
 						[
@@ -1561,8 +1587,13 @@ describe("OrchestrationEngine durable receipts", () => {
 						};
 						const claude = makeStubInstance("claude");
 						const cursor = makeStubInstance("cursor");
+						const bindings = new TestSessionBindings().bind(
+							"session-1",
+							accountA.id,
+						);
 						const engine = new OrchestrationEngine({
 							registry: new ProviderRegistry([claude, cursor]),
+							sessionBindingReadModel: bindings,
 							durableCommands: yield* makeDurableOptions({ sql }),
 							resolveCallContext: (request) =>
 								Effect.succeed({
@@ -1574,7 +1605,6 @@ describe("OrchestrationEngine durable receipts", () => {
 									shellEnv: {},
 								}),
 						});
-						engine.bindSession("session-1", accountA.id);
 						for (const [sequence, runId, status, account, workspaceRoot] of [
 							[1, "run-a", "running", accountA, "/running-a"],
 							[2, "run-b", "pending", accountB, "/pending-b"],
@@ -1590,7 +1620,7 @@ describe("OrchestrationEngine durable receipts", () => {
 							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
 						VALUES (${sequence}, ${`send-${runId}`}, 'test-project', 'session-1', ${account.driver}, 'send_turn', ${payload}, ${runId}, ${status}, 0, 1000, 1000)`;
 						}
-						engine.bindSession("session-1", accountB.id);
+						bindings.bind("session-1", accountB.id);
 						yield* engine.dispatchEffect({
 							type: "end_session",
 							commandId: "end-rebound-session",
@@ -1667,8 +1697,13 @@ describe("OrchestrationEngine durable receipts", () => {
 							id: "control-account",
 						});
 						const instance = makeStubInstance("cursor");
+						const bindings = new TestSessionBindings().bind(
+							"session-1",
+							account.id,
+						);
 						const engine = new OrchestrationEngine({
 							registry: new ProviderRegistry([instance]),
+							sessionBindingReadModel: bindings,
 							accountDirectory: directory,
 							durableCommands: yield* makeDurableOptions({ sql }),
 							resolveCallContext: (request) =>
@@ -1698,7 +1733,6 @@ describe("OrchestrationEngine durable receipts", () => {
 									),
 								),
 						});
-						engine.bindSession("session-1", account.id);
 						yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('control-run', 'session-1', 'running', 1000)`;
 						const payload = JSON.stringify({
 							projectId: "test-project",
@@ -1875,7 +1909,7 @@ describe("OrchestrationEngine durable receipts", () => {
 							expect(row.payload_json).not.toContain("synthetic-fallback-key");
 						}
 						if (fallback) {
-							engine.bindSession("session-1", "control-fallback");
+							bindings.bind("session-1", "control-fallback");
 							const nextAccount = yield* directory.resolve({
 								_tag: "Id",
 								id: "control-fallback",
@@ -1931,6 +1965,7 @@ describe("OrchestrationEngine durable receipts", () => {
 						name: "B",
 					};
 					const engine = new OrchestrationEngine({
+						sessionBindingReadModel: sessionOnOpencode,
 						registry: new ProviderRegistry([instance]),
 						durableCommands,
 						resolveCallContext: (request) =>
@@ -1943,7 +1978,6 @@ describe("OrchestrationEngine durable receipts", () => {
 								shellEnv: {},
 							}),
 					});
-					engine.bindSession("session-1", "opencode");
 					for (const [sequence, runId, status, account, directory, inputId] of [
 						[1, "run-a", "running", accountA, "/running-a", "input-a"],
 						[2, "run-b", "pending", accountB, "/pending-b", "input-b"],

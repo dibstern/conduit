@@ -13,6 +13,7 @@ import {
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
 import { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
+import { SqliteProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import type { ProviderCapabilities } from "../../../src/lib/provider/types.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import {
@@ -55,13 +56,15 @@ const runTest = <E>(
 		const readQueryEffect = yield* makeReadQueryEffect;
 		const engine = new OrchestrationEngine({
 			registry: new ProviderRegistry(),
+			sessionBindingReadModel: new SqliteProviderSessionBindingReadModel(sql),
 		});
 		const provider = options.provider ?? "claude";
 		for (const id of ["session", "subagent", "fork"]) {
 			yield* sql`INSERT INTO sessions
 				(id, provider, title, status, created_at, updated_at)
 				VALUES (${id}, ${provider}, 'Test', 'idle', 1, 1)`;
-			engine.bindSession(id, provider);
+			yield* sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at)
+				VALUES (${`${id}:initial`}, ${id}, ${provider}, 'active', 1)`;
 		}
 		const discover = vi
 			.spyOn(engine, "dispatchEffect")

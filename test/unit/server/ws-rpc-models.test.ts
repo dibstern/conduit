@@ -123,10 +123,13 @@ describe("WsRpcServerLayer GetModels", () => {
 						},
 					],
 				})),
+				getProviderForSessionEffect: (sessionId: string) =>
+					Effect.succeed(
+						["drift", "match", "window", "unknown"].includes(sessionId)
+							? "claude"
+							: undefined,
+					),
 			});
-			for (const sessionId of ["drift", "match", "window", "unknown"]) {
-				orchestrationEngine.bindSession(sessionId, "claude");
-			}
 			const readQuery = makeReadQuery((sessionId) =>
 				Effect.succeed(
 					sessionId === "drift"
@@ -317,9 +320,13 @@ describe("WsRpcServerLayer GetModels", () => {
 						},
 					],
 				})),
+				getProviderForSessionEffect: (sessionId: string) =>
+					Effect.succeed(
+						["match-session", "drift-session"].includes(sessionId)
+							? "claude"
+							: undefined,
+					),
 			});
-			orchestrationEngine.bindSession("match-session", "claude");
-			orchestrationEngine.bindSession("drift-session", "claude");
 
 			return Effect.gen(function* () {
 				const persist = yield* ClaudeEventPersistEffectTag;
@@ -841,8 +848,9 @@ describe("WsRpcServerLayer GetModels", () => {
 					models: [{ id: "claude-sonnet", name: "Claude Sonnet" }],
 					agents: [],
 				})),
+				getProviderForSessionEffect: (sessionId: string) =>
+					Effect.succeed(sessionId === "session-1" ? "claude" : undefined),
 			});
-			orchestrationEngine.bindSession("session-1", "claude");
 
 			return Effect.gen(function* () {
 				const client = yield* rpcClient;

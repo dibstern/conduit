@@ -108,11 +108,6 @@ describe("Provider wiring with Claude provider instance", () => {
 		// queryFactory was invoked once
 		expect(queryFactory).toHaveBeenCalledTimes(1);
 
-		// Session binding was established
-		expect(
-			Effect.runSync(engine.getProviderForSessionEffect("e2e-session-1")),
-		).toBe("claude");
-
 		// EventSink received events (at minimum session.status + turn.completed)
 		expect(sink.push).toHaveBeenCalled();
 	});

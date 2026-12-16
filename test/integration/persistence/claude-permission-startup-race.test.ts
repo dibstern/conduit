@@ -60,6 +60,7 @@ import {
 	makeOpenCodeInstancesStub,
 	makeTestSessionActivityLayer,
 } from "../../helpers/mock-factories.js";
+import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 const sessionId = "recovered-session";
 const processId = "live-recovered-runner";
@@ -308,6 +309,10 @@ describe("Claude permission ownership during startup cleanup", () => {
 					).bootstrap();
 					return new OrchestrationEngine({
 						registry,
+						sessionBindingReadModel: new TestSessionBindings().bind(
+							sessionId,
+							"claude",
+						),
 						durableCommands: {
 							sql: state.sql,
 							ingestion,
@@ -320,7 +325,6 @@ describe("Claude permission ownership during startup cleanup", () => {
 					});
 				}),
 			);
-			engine.bindSession(sessionId, "claude");
 			const answer = handlePermissionResponse("browser", {
 				requestId: PermissionId.make(approval.id),
 				decision: "allow",

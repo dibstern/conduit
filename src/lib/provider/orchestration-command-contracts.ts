@@ -149,7 +149,6 @@ export const ProviderControlPayloadSchema = Schema.Union([
 		retireRunIds: Schema.optionalKey(Schema.Array(Schema.String)),
 		targetProviderId: Schema.optionalKey(Schema.String),
 		account: Schema.optionalKey(AccountSchema),
-		unbind: Schema.optionalKey(Schema.Boolean),
 		confirmed: Schema.optionalKey(Schema.Number),
 	}),
 	Schema.Struct({

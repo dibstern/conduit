@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect, Result as Either, Semaphore, Stream } from "effect";
+import { SqlClient } from "effect/sql";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import {
 	accountsStateFromInstances,
@@ -50,6 +51,7 @@ import {
 	ProviderRegistry,
 	ProviderRegistryTag,
 } from "../../../src/lib/provider/provider-registry.js";
+import { SqliteProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import { makeTestContinuation } from "../../helpers/daemon-turns.js";
 import {
 	makeMockLogger,
@@ -204,7 +206,6 @@ for (const scenario of [
 					cutOffMessageId: "u1",
 				}),
 			]);
-			engine.bindSession("s1", "deleted-claude");
 			yield* previewContinuation("s1", targetAccount);
 			if (scenario.changeDefault === "after-preview")
 				yield* directory.apply({ _tag: "SetDefault", id: "spare" });
@@ -262,7 +263,11 @@ for (const scenario of [
 				expect(holds).toEqual(["s1"]);
 				expect(admittedSessions).toEqual(["s1", "s1"]);
 				expect(binding).toBe("work");
-				expect(yield* engine.getProviderForSessionEffect("s1")).toBe("work");
+				expect(
+					yield* new SqliteProviderSessionBindingReadModel(
+						yield* SqlClient.SqlClient,
+					).getProviderForSession("s1"),
+				).toBe("work");
 				expect(sends).toEqual([
 					{ accountId: "work", folder: join(root, "work"), sessionId: "s1" },
 				]);

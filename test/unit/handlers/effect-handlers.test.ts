@@ -155,6 +155,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { makeBaseSendTurnInput } from "../../helpers/mock-sdk.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 const seedSessionPick = (
 	sessionId: string,
@@ -414,7 +415,6 @@ describe("reloadProviderSessionForClient", () => {
 		const log = mockLogger();
 		const engine = withDispatchEffect({
 			dispatch: vi.fn(async () => ({ models: [] })),
-			bindSession: vi.fn(),
 			getProviderForSessionEffect: () => Effect.succeed("opencode"),
 		});
 		const client = makeHandlerOpenCodeAPI({
@@ -806,7 +806,6 @@ describe("switchModelForSession", () => {
 		const config = mockConfig();
 		const engine = withDispatchEffect({
 			dispatch: vi.fn(async () => ({ models: [] })),
-			bindSession: vi.fn(),
 		});
 		const client = makeHandlerOpenCodeAPI({
 			provider: {
@@ -849,8 +848,6 @@ describe("switchModelForSession", () => {
 			const config = mockConfig();
 			const engine = withDispatchEffect({
 				dispatch: vi.fn(async () => ({ models: [] })),
-				bindSession: vi.fn(),
-				unbindSession: vi.fn(),
 			});
 			const client = makeHandlerOpenCodeAPI({
 				provider: {
@@ -959,13 +956,6 @@ describe("switchModelForSession", () => {
 
 				expect(client.provider.list).toHaveBeenCalledOnce();
 				expect(client.session.create).not.toHaveBeenCalled();
-				expect(engine.bindSession).not.toHaveBeenCalledWith(
-					"ses-local-placeholder",
-					"opencode",
-				);
-				expect(engine.unbindSession).toHaveBeenCalledWith(
-					"ses-local-placeholder",
-				);
 				expect(yield* readSessionPick("ses-local-placeholder")).toMatchObject({
 					model_provider: "opencode",
 					model_id: "big-pickle",
@@ -994,7 +984,6 @@ describe("switchModelForSession", () => {
 					},
 				],
 			})),
-			bindSession: vi.fn(),
 		});
 		const client = makeHandlerOpenCodeAPI({
 			provider: {
@@ -1784,7 +1773,7 @@ describe("handlePermissionResponse", () => {
 	);
 
 	it.effect(
-		"does not fall back to OpenCode permission reply while the first Claude turn is still in flight",
+		"does not fall back to OpenCode permission reply while a Claude turn is in flight",
 		() =>
 			Effect.gen(function* () {
 				const log = mockLogger();
@@ -1835,7 +1824,13 @@ describe("handlePermissionResponse", () => {
 				};
 				const registry = new ProviderRegistry();
 				registry.registerInstance(instance);
-				const engine = new OrchestrationEngine({ registry });
+				const engine = new OrchestrationEngine({
+					registry,
+					sessionBindingReadModel: new TestSessionBindings().bind(
+						"session-claude-in-flight",
+						"claude",
+					),
+				});
 
 				const layer = Layer.mergeAll(
 					Layer.succeed(OpenCodeAPITag)(client),
@@ -3483,7 +3478,6 @@ describe("handleMessage", () => {
 			} satisfies ReadQueryEffect;
 			const engine = withDispatchEffect({
 				getProviderForSessionEffect: vi.fn(() => Effect.succeed(undefined)),
-				bindSession: vi.fn(),
 				dispatch: vi.fn(async () => ({
 					status: "completed",
 					cost: 0,
@@ -3527,7 +3521,6 @@ describe("handleMessage", () => {
 				yield* flushDispatchContinuation();
 				expect(dispatchedSessionId).toBe("ses-local-placeholder");
 				expect(serviceCreateSession).not.toHaveBeenCalled();
-				expect(engine.bindSession).not.toHaveBeenCalled();
 				expect(activity.selectedSession("test-project", "client-1")).toBe(
 					"ses-local-placeholder",
 				);

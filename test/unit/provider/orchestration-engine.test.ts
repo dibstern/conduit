@@ -10,6 +10,7 @@ import {
 	OpenCodeAccountSchema,
 } from "../../../src/lib/contracts/account.js";
 import { makeTestClaudeProviderInstance } from "../../helpers/claude-provider-instance.js";
+import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 // Mock the logger module so we can spy on log.error calls
 const { mockLogError } = vi.hoisted(() => ({
@@ -169,12 +170,17 @@ describe("OrchestrationEngine", () => {
 	let registry: ProviderRegistry;
 	let engine: OrchestrationEngine;
 	let opencode: ReturnType<typeof makeStubInstance>;
+	let bindings: TestSessionBindings;
 
 	beforeEach(() => {
 		registry = new ProviderRegistry();
 		opencode = makeStubInstance("opencode");
 		registry.registerInstance(opencode);
-		engine = new OrchestrationEngine({ registry });
+		bindings = new TestSessionBindings();
+		engine = new OrchestrationEngine({
+			registry,
+			sessionBindingReadModel: bindings,
+		});
 	});
 
 	it("passes context to discovery and untargeted controls, leaving unresolved prompts without context", async () => {
@@ -195,8 +201,8 @@ describe("OrchestrationEngine", () => {
 		engine = new OrchestrationEngine({
 			registry,
 			resolveCallContext: () => Effect.succeed(call),
+			sessionBindingReadModel: bindings.bind("s1", "opencode"),
 		});
-		engine.bindSession("s1", "opencode");
 		await dispatch(engine, {
 			type: "discover",
 			providerId: "opencode",
@@ -271,9 +277,6 @@ describe("OrchestrationEngine", () => {
 				command.input,
 			);
 			expect(result).toMatchObject({ status: "completed" });
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s1"))).toBe(
-				"opencode",
-			);
 		});
 
 		it("throws for unknown provider", async () => {
@@ -299,39 +302,12 @@ describe("OrchestrationEngine", () => {
 				"No provider instance registered for provider: unknown",
 			);
 		});
-
-		it("records session-to-provider binding", async () => {
-			await dispatch(engine, {
-				type: "send_turn",
-				commandId: "cmd-bind-session",
-				providerId: "opencode",
-				input: {
-					sessionId: "s1",
-					inputId: "t1",
-					prompt: "hello",
-					history: [],
-					providerState: {},
-					model: {
-						providerId: "anthropic",
-						modelId: "claude-sonnet",
-					},
-					workspaceRoot: "/tmp",
-					extraFolders: [],
-					eventSink: makeStubEventSink(),
-					abortSignal: new AbortController().signal,
-				},
-			});
-
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s1"))).toBe(
-				"opencode",
-			);
-		});
 	});
 
 	describe("dispatch: interrupt_turn", () => {
 		it("routes interrupt to the correct instance", async () => {
 			// Establish binding first
-			engine.bindSession("s1", "opencode");
+			bindings.bind("s1", "opencode");
 
 			await dispatch(engine, {
 				type: "interrupt_turn",
@@ -359,7 +335,7 @@ describe("OrchestrationEngine", () => {
 
 	describe("dispatch: resolve_permission", () => {
 		it("routes permission resolution to the correct instance", async () => {
-			engine.bindSession("s1", "opencode");
+			bindings.bind("s1", "opencode");
 
 			await dispatch(engine, {
 				type: "resolve_permission",
@@ -379,7 +355,7 @@ describe("OrchestrationEngine", () => {
 
 	describe("dispatch: resolve_question", () => {
 		it("routes question resolution to the correct instance", async () => {
-			engine.bindSession("s1", "opencode");
+			bindings.bind("s1", "opencode");
 
 			await dispatch(engine, {
 				type: "resolve_question",
@@ -446,91 +422,13 @@ describe("OrchestrationEngine", () => {
 				commandId: "cmd-end-session-targeted",
 				sessionId: "s-targeted",
 				targetProviderId: "opencode",
-				unbind: true,
 			});
 
 			expect(opencode.endSessionEffect).toHaveBeenCalledWith("s-targeted");
-			expect(
-				await Effect.runPromise(
-					engine.getProviderForSessionEffect("s-targeted"),
-				),
-			).toBeUndefined();
-		});
-
-		it("preserves a newer same-provider binding installed during targeted endSession", async () => {
-			engine.bindSession("s-rebound", "opencode");
-			opencode.endSessionEffect.mockReturnValueOnce(
-				Effect.sync(() => engine.bindSession("s-rebound", "opencode")),
-			);
-
-			await dispatch(engine, {
-				type: "end_session",
-				commandId: "cmd-end-session-rebound",
-				sessionId: "s-rebound",
-				targetProviderId: "opencode",
-				unbind: true,
-			});
-
-			expect(
-				await Effect.runPromise(
-					engine.getProviderForSessionEffect("s-rebound"),
-				),
-			).toBe("opencode");
-		});
-
-		it("clears its targeted binding when provider cleanup fails", async () => {
-			opencode.endSessionEffect.mockReturnValueOnce(
-				Effect.fail(
-					new ProviderInstanceFailure({
-						providerId: "opencode",
-						operation: "endSession",
-						cause: new Error("provider instance boom"),
-					}),
-				),
-			);
-			engine.bindSession("s-target-error", "opencode");
-
-			await expect(
-				dispatch(engine, {
-					type: "end_session",
-					commandId: "cmd-end-session-target-error",
-					sessionId: "s-target-error",
-					targetProviderId: "opencode",
-					unbind: true,
-				}),
-			).rejects.toThrow("provider instance boom");
-
-			expect(
-				await Effect.runPromise(
-					engine.getProviderForSessionEffect("s-target-error"),
-				),
-			).toBeUndefined();
-		});
-
-		it("clears its targeted binding when provider resolution fails", async () => {
-			engine.bindSession("s-missing-target", "missing-provider");
-
-			await expect(
-				dispatch(engine, {
-					type: "end_session",
-					commandId: "cmd-end-session-missing-target",
-					sessionId: "s-missing-target",
-					targetProviderId: "missing-provider",
-					unbind: true,
-				}),
-			).rejects.toThrow(
-				"No provider instance registered for provider: missing-provider",
-			);
-
-			expect(
-				await Effect.runPromise(
-					engine.getProviderForSessionEffect("s-missing-target"),
-				),
-			).toBeUndefined();
 		});
 
 		it("routes endSession to the bound provider", async () => {
-			engine.bindSession("s-end-1", "opencode");
+			bindings.bind("s-end-1", "opencode");
 
 			await dispatch(engine, {
 				type: "end_session",
@@ -551,36 +449,7 @@ describe("OrchestrationEngine", () => {
 			expect(opencode.endSessionEffect).not.toHaveBeenCalled();
 		});
 
-		it("preserves the binding when unbind is omitted", async () => {
-			engine.bindSession("s-keep", "opencode");
-
-			await dispatch(engine, {
-				type: "end_session",
-				commandId: "cmd-end-session-keep",
-				sessionId: "s-keep",
-			});
-
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s-keep"))).toBe(
-				"opencode",
-			);
-		});
-
-		it("removes the binding when unbind: true is set", async () => {
-			engine.bindSession("s-drop", "opencode");
-
-			await dispatch(engine, {
-				type: "end_session",
-				commandId: "cmd-end-session-drop",
-				sessionId: "s-drop",
-				unbind: true,
-			});
-
-			expect(
-				Effect.runSync(engine.getProviderForSessionEffect("s-drop")),
-			).toBeUndefined();
-		});
-
-		it("propagates provider instance errors and preserves binding", async () => {
+		it("propagates provider instance errors", async () => {
 			opencode.endSessionEffect.mockReturnValueOnce(
 				Effect.fail(
 					new ProviderInstanceFailure({
@@ -590,7 +459,7 @@ describe("OrchestrationEngine", () => {
 					}),
 				),
 			);
-			engine.bindSession("s-err", "opencode");
+			bindings.bind("s-err", "opencode");
 
 			await expect(
 				dispatch(engine, {
@@ -599,61 +468,6 @@ describe("OrchestrationEngine", () => {
 					sessionId: "s-err",
 				}),
 			).rejects.toThrow("provider instance boom");
-
-			// Binding should be preserved when endSession throws
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s-err"))).toBe(
-				"opencode",
-			);
-		});
-	});
-
-	describe("session binding", () => {
-		it("bindSession creates a session-to-provider mapping", () => {
-			engine.bindSession("s1", "opencode");
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s1"))).toBe(
-				"opencode",
-			);
-		});
-
-		it("unbindSession removes the mapping", () => {
-			engine.bindSession("s1", "opencode");
-			engine.unbindSession("s1");
-			expect(
-				Effect.runSync(engine.getProviderForSessionEffect("s1")),
-			).toBeUndefined();
-		});
-
-		it("getProviderForSession returns undefined for unbound session", () => {
-			expect(
-				Effect.runSync(engine.getProviderForSessionEffect("unknown")),
-			).toBeUndefined();
-		});
-
-		it("rebinding a session to a different provider updates the mapping", () => {
-			const claude = makeStubInstance("claude");
-			registry.registerInstance(claude);
-
-			engine.bindSession("s1", "opencode");
-			engine.bindSession("s1", "claude");
-			expect(Effect.runSync(engine.getProviderForSessionEffect("s1"))).toBe(
-				"claude",
-			);
-		});
-
-		it("listBoundSessions returns all bound sessions", () => {
-			engine.bindSession("s1", "opencode");
-			engine.bindSession("s2", "claude");
-
-			const sessions = Effect.runSync(
-				engine.listBoundSessionsEffect({ projectIds: ["test-project"] }),
-			);
-			expect(sessions).toHaveLength(2);
-			expect(sessions).toEqual(
-				expect.arrayContaining([
-					{ sessionId: "s1", providerId: "opencode" },
-					{ sessionId: "s2", providerId: "claude" },
-				]),
-			);
 		});
 	});
 
@@ -690,7 +504,7 @@ describe("OrchestrationEngine", () => {
 		});
 
 		it("rejects interrupt_turn without commandId before provider side effects", async () => {
-			engine.bindSession("s1", "opencode");
+			bindings.bind("s1", "opencode");
 			const getInstanceEffect = vi.spyOn(registry, "getInstanceEffect");
 
 			await expect(
@@ -740,7 +554,7 @@ describe("OrchestrationEngine", () => {
 			commandType,
 			providerMethod,
 		}) => {
-			engine.bindSession("s1", "opencode");
+			bindings.bind("s1", "opencode");
 
 			await expect(
 				dispatch(engine, command as unknown as OrchestrationCommand),
@@ -823,25 +637,6 @@ describe("OrchestrationEngine", () => {
 
 			expect(shutdownSpy).not.toHaveBeenCalled();
 		});
-
-		it("clears session bindings", async () => {
-			engine.bindSession("s1", "opencode");
-			engine.bindSession("s2", "opencode");
-
-			await Effect.runPromise(engine.shutdownEffect());
-
-			expect(
-				Effect.runSync(engine.getProviderForSessionEffect("s1")),
-			).toBeUndefined();
-			expect(
-				Effect.runSync(engine.getProviderForSessionEffect("s2")),
-			).toBeUndefined();
-			expect(
-				Effect.runSync(
-					engine.listBoundSessionsEffect({ projectIds: ["test-project"] }),
-				),
-			).toEqual([]);
-		});
 	});
 
 	// These tests use a real ClaudeProviderInstance with an injected queryFactory
@@ -896,42 +691,6 @@ describe("OrchestrationEngine", () => {
 			expect(result.tokens.input).toBe(100);
 			expect(result.tokens.output).toBe(50);
 			expect(queryFactory).toHaveBeenCalledTimes(1);
-		});
-
-		it("session binding persists after sendTurn", async () => {
-			const resultMsg = makeSuccessResult();
-			const mockQuery = createMockQuery([resultMsg]);
-			const queryFactory = vi.fn(() => mockQuery);
-
-			const claudeRegistry = new ProviderRegistry();
-			const instance = makeTestClaudeProviderInstance({
-				queryFactory,
-			});
-			claudeRegistry.registerInstance(instance);
-
-			const claudeEngine = new OrchestrationEngine({
-				registry: claudeRegistry,
-			});
-
-			const sink = createMockEventSink();
-			await dispatch(claudeEngine, {
-				type: "send_turn",
-				commandId: "cmd-claude-bind",
-				providerId: "claude",
-				input: makeBaseSendTurnInput({
-					sessionId: "int-session-bind",
-					inputId: "int-turn-1",
-					workspaceRoot: claudeWorkspace,
-					model: { providerId: "claude", modelId: "sonnet" },
-					eventSink: sink,
-				}),
-			});
-
-			expect(
-				Effect.runSync(
-					claudeEngine.getProviderForSessionEffect("int-session-bind"),
-				),
-			).toBe("claude");
 		});
 
 		it("error propagation: queryFactory throws → TurnResult has status error", async () => {
@@ -998,9 +757,7 @@ describe("OrchestrationEngine", () => {
 			expect(result.error?.message).toContain("SDK connection failed");
 		});
 
-		it("sendTurn that throws does NOT leave stale session binding", async () => {
-			// A throwing sendTurn should not create a binding — the session is
-			// not viable at the provider. This tests the fix for C3 (stale binding).
+		it("propagates a failed sendTurn", async () => {
 			const throwingInstance = makeStubInstance("thrower");
 			throwingInstance.sendTurnEffect.mockReturnValue(
 				Effect.fail(
@@ -1036,14 +793,9 @@ describe("OrchestrationEngine", () => {
 					},
 				}),
 			).rejects.toThrow("Provider instance crash");
-
-			// Binding should NOT exist after a thrown error
-			expect(
-				Effect.runSync(throwingEngine.getProviderForSessionEffect("s-crash")),
-			).toBeUndefined();
 		});
 
-		it("sendTurnEffect synchronous throw does NOT leave stale early binding", async () => {
+		it("propagates a synchronous sendTurnEffect throw", async () => {
 			const throwingInstance = makeStubInstance("sync-thrower");
 			throwingInstance.sendTurnEffect.mockImplementation(() => {
 				throw new Error("Provider instance sync crash");
@@ -1073,82 +825,6 @@ describe("OrchestrationEngine", () => {
 					},
 				}),
 			).rejects.toThrow("Provider instance sync crash");
-
-			expect(
-				Effect.runSync(
-					throwingEngine.getProviderForSessionEffect("s-sync-crash"),
-				),
-			).toBeUndefined();
-		});
-
-		it("sendTurn returning error TurnResult still binds session (session exists at provider)", async () => {
-			// When sendTurn resolves with an error TurnResult (not throws),
-			// the session IS bound — the provider has the session, it just errored.
-			// biome-ignore lint/correctness/useYield: intentionally throws before yielding
-			const throwingGen = (async function* () {
-				throw new Error("Immediate failure");
-			})();
-			const throwingQuery = Object.assign(throwingGen, {
-				interrupt: vi.fn(async () => {}),
-				close: vi.fn(),
-				setModel: vi.fn(async () => {}),
-				setPermissionMode: vi.fn(async () => {}),
-				streamInput: vi.fn(async () => {}),
-				setMaxThinkingTokens: vi.fn(async () => {}),
-				applyFlagSettings: vi.fn(async () => {}),
-				initializationResult: vi.fn(async () => ({})),
-				supportedCommands: vi.fn(async () => []),
-				supportedModels: vi.fn(async () => []),
-				supportedAgents: vi.fn(async () => []),
-				mcpServerStatus: vi.fn(async () => []),
-				getContextUsage: vi.fn(async () => ({})),
-				reloadPlugins: vi.fn(async () => ({})),
-				accountInfo: vi.fn(async () => ({})),
-				rewindFiles: vi.fn(async () => ({ canRewind: false })),
-				seedReadState: vi.fn(async () => {}),
-				reconnectMcpServer: vi.fn(async () => {}),
-				toggleMcpServer: vi.fn(async () => {}),
-				setMcpServers: vi.fn(async () => ({})),
-				stopTask: vi.fn(async () => {}),
-				next: throwingGen.next.bind(throwingGen),
-				return: throwingGen.return.bind(throwingGen),
-				throw: throwingGen.throw.bind(throwingGen),
-				[Symbol.asyncIterator]: () => throwingGen,
-			}) as unknown as import("../../../src/lib/provider/claude/types.js").Query;
-
-			const queryFactory = vi.fn(() => throwingQuery);
-
-			const claudeRegistry = new ProviderRegistry();
-			const instance = makeTestClaudeProviderInstance({
-				queryFactory,
-			});
-			claudeRegistry.registerInstance(instance);
-
-			const claudeEngine = new OrchestrationEngine({
-				registry: claudeRegistry,
-			});
-
-			const sink = createMockEventSink();
-			const result = await dispatch(claudeEngine, {
-				type: "send_turn",
-				commandId: "cmd-claude-erred-result",
-				providerId: "claude",
-				input: makeBaseSendTurnInput({
-					sessionId: "int-session-erred",
-					inputId: "int-turn-erred",
-					workspaceRoot: claudeWorkspace,
-					model: { providerId: "claude", modelId: "sonnet" },
-					eventSink: sink,
-				}),
-			});
-
-			// Error TurnResult (not thrown) — binding should exist
-			expect(result.status).toBe("error");
-			expect(
-				Effect.runSync(
-					claudeEngine.getProviderForSessionEffect("int-session-erred"),
-				),
-			).toBe("claude");
 		});
 	});
 
@@ -1171,8 +847,13 @@ describe("OrchestrationEngine", () => {
 
 			const reg = new ProviderRegistry();
 			reg.registerInstance(failing);
-			const eng = new OrchestrationEngine({ registry: reg });
-			eng.bindSession("s-err", "opencode");
+			const eng = new OrchestrationEngine({
+				registry: reg,
+				sessionBindingReadModel: new TestSessionBindings().bind(
+					"s-err",
+					"opencode",
+				),
+			});
 
 			await expect(
 				dispatch(eng, {
@@ -1204,8 +885,13 @@ describe("OrchestrationEngine", () => {
 
 			const reg = new ProviderRegistry();
 			reg.registerInstance(failing);
-			const eng = new OrchestrationEngine({ registry: reg });
-			eng.bindSession("s-perm", "opencode");
+			const eng = new OrchestrationEngine({
+				registry: reg,
+				sessionBindingReadModel: new TestSessionBindings().bind(
+					"s-perm",
+					"opencode",
+				),
+			});
 
 			await expect(
 				dispatch(eng, {

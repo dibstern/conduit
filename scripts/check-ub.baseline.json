@@ -390,7 +390,7 @@
 			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 183
 		},
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
-			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 31,
+			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 28,
 			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 10,
 			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 47,
 			"lib.domain.project-services.Services.provider-turn-dispatch.resolveLaunchFolders": 8,
@@ -1005,7 +1005,7 @@
 			"lib.handlers.model.getModelsResponse": 134,
 			"lib.handlers.model.groupGeoRoutingModels": 16,
 			"lib.handlers.model.setTitleGenerationGlobally": 9,
-			"lib.handlers.model.switchModelForSession": 14,
+			"lib.handlers.model.switchModelForSession": 12,
 			"lib.handlers.model.switchVariantForSession": 16
 		},
 		"src/lib/handlers/permissions.ts": {
@@ -1611,9 +1611,9 @@
 			"lib.provider.orchestration-engine.OrchestrationEngine.commitAcceptedSendTurn": 24,
 			"lib.provider.orchestration-engine.OrchestrationEngine.constructor": 16,
 			"lib.provider.orchestration-engine.OrchestrationEngine.dispatchEffect": 32,
-			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableControlEffect": 52,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableControlEffect": 49,
 			"lib.provider.orchestration-engine.OrchestrationEngine.handleDurableSendTurnEffect": 17,
-			"lib.provider.orchestration-engine.OrchestrationEngine.handleEndSessionEffect": 12,
+			"lib.provider.orchestration-engine.OrchestrationEngine.handleEndSessionEffect": 11,
 			"lib.provider.orchestration-engine.OrchestrationEngine.handleNativeCommandEffect": 3,
 			"lib.provider.orchestration-engine.OrchestrationEngine.ownsPendingSend": 3,
 			"lib.provider.orchestration-engine.OrchestrationEngine.prepareProjectRecovery": 3,
@@ -2043,7 +2043,6 @@
 		"src/lib/frontend/utils/tool-summarizers/skill.ts <-> src/lib/frontend/utils/tool-summarizers/web-search.ts": 1,
 		"src/lib/frontend/utils/tool-summarizers/web-fetch.ts <-> src/lib/provider/opencode/normalize-tool-input.ts": 1,
 		"src/lib/frontend/utils/turns.ts <-> src/lib/frontend/utils/turns.ts": 1,
-		"src/lib/handlers/model.ts <-> src/lib/handlers/session.ts": 1,
 		"src/lib/logger.ts <-> src/lib/logger.ts": 1,
 		"src/lib/page-tool/prepare-page.ts <-> src/lib/session/workspace-directories.ts": 1,
 		"src/lib/persistence/inbox-run-status-query.ts <-> src/lib/provider/codex/codex-native-history.ts": 1,
@@ -2062,7 +2061,6 @@
 		"src/lib/provider/orchestration-command-commit.ts <-> src/lib/provider/orchestration-read-model.ts": 1,
 		"src/lib/provider/orchestration-command-fingerprint.ts <-> src/lib/provider/orchestration-command-fingerprint.ts": 1,
 		"src/lib/provider/provider-runtime-event-to-domain.ts <-> src/lib/provider/provider-runtime-event-to-domain.ts": 3,
-		"src/lib/provider/provider-session-binding-read-model.ts <-> src/lib/provider/provider-session-binding-read-model.ts": 2,
 		"src/lib/provider/runner/runner-protocol.ts <-> src/lib/provider/runner/runner-protocol.ts": 1,
 		"src/lib/provider/runner/runner-provider-instance.ts <-> src/lib/provider/runner/runner-provider-instance.ts": 1,
 		"src/lib/provider/runner/runner-receipts.ts <-> src/lib/provider/runner/runner-receipts.ts": 1,

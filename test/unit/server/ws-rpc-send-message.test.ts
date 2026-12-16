@@ -291,8 +291,10 @@ describe("WsRpcServerLayer input.submit", () => {
 				// The engine commits the handoff, then the turn runs on.
 				Effect.andThen(command.onAccepted ?? Effect.void, Effect.never),
 		);
-		const engine = withDispatchEffect({ dispatchEffect });
-		engine.bindSession("session-1", "opencode");
+		const engine = withDispatchEffect({
+			dispatchEffect,
+			getProviderForSessionEffect: () => Effect.succeed("opencode"),
+		});
 		const recordMessageActivity = vi.fn(() => Effect.void);
 
 		return Effect.gen(function* () {
@@ -365,8 +367,10 @@ describe("WsRpcServerLayer input.submit", () => {
 				// The engine commits the handoff, then the turn runs on.
 				Effect.andThen(command.onAccepted ?? Effect.void, Effect.never),
 		);
-		const engine = withDispatchEffect({ dispatchEffect });
-		engine.bindSession("session-1", "opencode");
+		const engine = withDispatchEffect({
+			dispatchEffect,
+			getProviderForSessionEffect: () => Effect.succeed("opencode"),
+		});
 
 		return Effect.gen(function* () {
 			const client = yield* rpcClient;

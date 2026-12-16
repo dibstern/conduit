@@ -42,7 +42,6 @@ describe("WsRpcServerLayer SwitchModel", () => {
 				],
 			})) as typeof api.provider.list;
 			const orchestrationEngine = withDispatchEffect({
-				bindSession: vi.fn(),
 				dispatch: vi.fn(async () => ({ models: [] })),
 			});
 			const configDir = mkdtempSync(join(tmpdir(), "conduit-rpc-model-"));
@@ -79,10 +78,6 @@ describe("WsRpcServerLayer SwitchModel", () => {
 					model_id: "gpt-4",
 					variant: "fast",
 				});
-				expect(orchestrationEngine.bindSession).toHaveBeenCalledWith(
-					"session-1",
-					"opencode",
-				);
 				const committed = yield* (yield* EventStoreEffectTag).readAllBySession(
 					"session-1",
 				);

@@ -15,6 +15,7 @@ import { CommandReadModelRepository } from "../../src/lib/provider/orchestration
 import { ProviderRegistry } from "../../src/lib/provider/provider-registry.js";
 import type { ProviderInstance } from "../../src/lib/provider/types.js";
 import { partialFake } from "./partial-fake.js";
+import { TestSessionBindings } from "./session-bindings.js";
 
 export function withDispatchEffect<T extends object>(
 	engine: T,
@@ -28,30 +29,16 @@ export function withDispatchEffect<T extends object>(
 		resolveCallContextEffect?: OrchestrationEngine["resolveCallContextEffect"];
 		preparePreWarmSessionEffect?: OrchestrationEngine["preparePreWarmSessionEffect"];
 		resolveSessionCallContextEffect?: OrchestrationEngine["resolveSessionCallContextEffect"];
-		bindSession?: (sessionId: string, providerId: string) => void;
-		unbindSession?: (sessionId: string) => void;
 	};
-	const bindings = new Map<string, string>();
 	mutable.resolveCallContextEffect ??= vi.fn(() => Effect.succeed(undefined));
 	mutable.preparePreWarmSessionEffect ??= (_sessionId, preparation) =>
 		preparation;
 	mutable.resolveSessionCallContextEffect ??= vi.fn(() =>
 		Effect.succeed(undefined),
 	);
-	const originalGetProviderForSession =
-		mutable.getProviderForSessionEffect?.bind(mutable);
-	mutable.getProviderForSessionEffect = vi.fn((sessionId: string) => {
-		const boundProviderId = bindings.get(sessionId);
-		return boundProviderId !== undefined || !originalGetProviderForSession
-			? Effect.succeed(boundProviderId)
-			: originalGetProviderForSession(sessionId);
-	});
-	mutable.bindSession = vi.fn((sessionId: string, providerId: string) => {
-		bindings.set(sessionId, providerId);
-	});
-	mutable.unbindSession = vi.fn((sessionId: string) => {
-		bindings.delete(sessionId);
-	});
+	mutable.getProviderForSessionEffect ??= vi.fn(() =>
+		Effect.succeed(undefined),
+	);
 	if (!mutable.dispatchEffect && mutable.dispatch) {
 		mutable.dispatchEffect = vi.fn((command: unknown) =>
 			Effect.tryPromise(() => Promise.resolve(mutable.dispatch?.(command))),
@@ -100,6 +87,10 @@ export const withDurableStopAcceptance = (engine: OrchestrationEngine) =>
 						),
 					),
 					accountDirectory: directory,
+					sessionBindingReadModel: new TestSessionBindings().bind(
+						input.sessionId,
+						providerId,
+					),
 					durableCommands: {
 						sql,
 						projectKey: "test-project",
@@ -113,7 +104,6 @@ export const withDurableStopAcceptance = (engine: OrchestrationEngine) =>
 						generateId: () => "unused-stop-id",
 					},
 				});
-				acceptedBy.bindSession(input.sessionId, providerId);
 				return yield* acceptedBy
 					.acceptStopEffect(input)
 					.pipe(Effect.ensuring(acceptedBy.shutdownEffect()));

@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import {
@@ -90,58 +90,53 @@ function seedProjectedSessionBinding(
 }
 
 describe("OrchestrationEngine dispatchEffect", () => {
-	// A fallback account must choose the driver without rewriting the historical
-	// binding or re-resolving an admitted account against a changed registry.
-	it.effect(
-		"routes a carried account while preserving the historical binding",
-		() =>
-			Effect.gen(function* () {
-				const registry = new ProviderRegistry();
-				const instance = makeStubInstance("claude");
-				registry.registerInstance(instance);
-				const accountDirectory = makeAccountDirectory(
-					Effect.succeed(
-						accountsStateFromInstances(
-							[],
-							configuredClaudeConfigDir("/tmp/g4zp-test-default"),
-						),
+	// A fallback account must choose the driver without re-resolving an admitted
+	// account against a changed registry.
+	it.effect("routes a carried account without re-resolving it", () =>
+		Effect.gen(function* () {
+			const registry = new ProviderRegistry();
+			const instance = makeStubInstance("claude");
+			registry.registerInstance(instance);
+			const accountDirectory = makeAccountDirectory(
+				Effect.succeed(
+					accountsStateFromInstances(
+						[],
+						configuredClaudeConfigDir("/tmp/g4zp-test-default"),
 					),
-					Effect.succeed(NO_OPENCODE_HEALTH),
-				);
-				const resolveAccount = vi.spyOn(accountDirectory, "resolve");
-				const engine = new OrchestrationEngine({ registry, accountDirectory });
-				const account = {
-					id: AccountIdSchema.make("current-account"),
-					name: "Current account",
-					driver: "claude" as const,
-					folder: configuredClaudeConfigDir("/tmp/test-claude-account"),
-					usageEligible: true,
-				};
-				const command: SendTurnCommand = {
-					...sendTurnCommand(),
-					providerId: "removed-account",
-					input: {
-						...sendTurnCommand().input,
-						instanceId: "current-account",
-						account,
-					},
-				};
-
-				expect(yield* engine.dispatchEffect(command)).toMatchObject({
-					status: "completed",
-				});
-				expect(instance.sendTurnEffect).toHaveBeenCalledWith(command.input);
-				yield* engine.dispatchEffect({
-					type: "discover",
-					providerId: account.id,
+				),
+				Effect.succeed(NO_OPENCODE_HEALTH),
+			);
+			const resolveAccount = vi.spyOn(accountDirectory, "resolve");
+			const engine = new OrchestrationEngine({ registry, accountDirectory });
+			const account = {
+				id: AccountIdSchema.make("current-account"),
+				name: "Current account",
+				driver: "claude" as const,
+				folder: configuredClaudeConfigDir("/tmp/test-claude-account"),
+				usageEligible: true,
+			};
+			const command: SendTurnCommand = {
+				...sendTurnCommand(),
+				providerId: "removed-account",
+				input: {
+					...sendTurnCommand().input,
+					instanceId: "current-account",
 					account,
-				});
-				expect(instance.discoverEffect).toHaveBeenCalledOnce();
-				expect(resolveAccount).not.toHaveBeenCalled();
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"removed-account",
-				);
-			}),
+				},
+			};
+
+			expect(yield* engine.dispatchEffect(command)).toMatchObject({
+				status: "completed",
+			});
+			expect(instance.sendTurnEffect).toHaveBeenCalledWith(command.input);
+			yield* engine.dispatchEffect({
+				type: "discover",
+				providerId: account.id,
+				account,
+			});
+			expect(instance.discoverEffect).toHaveBeenCalledOnce();
+			expect(resolveAccount).not.toHaveBeenCalled();
+		}),
 	);
 
 	it.effect(
@@ -242,9 +237,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 
 				expect(result).toMatchObject({ status: "completed" });
 				expect(instance.sendTurnEffect).toHaveBeenCalledTimes(1);
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"opencode",
-				);
 			}),
 	);
 
@@ -298,9 +290,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 
 				expect(result).toMatchObject({ status: "completed" });
 				expect(instance.sendTurnEffect).toHaveBeenCalledWith(command.input);
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"work-claude",
-				);
 			}),
 	);
 
@@ -354,9 +343,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 
 				expect(result).toMatchObject({ status: "completed" });
 				expect(instance.sendTurnEffect).toHaveBeenCalledWith(command.input);
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"work-opencode",
-				);
 			}),
 	);
 
@@ -407,51 +393,6 @@ describe("OrchestrationEngine dispatchEffect", () => {
 					},
 				});
 				expect(openCodeInstance.sendTurnEffect).not.toHaveBeenCalled();
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					undefined,
-				);
-			}),
-	);
-
-	it.effect(
-		"binds a first provider turn while sendTurn is still in flight",
-		() =>
-			Effect.gen(function* () {
-				const registry = new ProviderRegistry();
-				const engine = new OrchestrationEngine({ registry });
-				const sendStarted = yield* Deferred.make<void>();
-				const releaseSend = yield* Deferred.make<void>();
-				const instance = makeStubInstance("claude");
-				instance.sendTurnEffect.mockReturnValue(
-					Effect.gen(function* () {
-						yield* Deferred.succeed(sendStarted, undefined);
-						yield* Deferred.await(releaseSend);
-						return {
-							status: "completed" as const,
-							cost: 0,
-							tokens: { input: 1, output: 1 },
-							durationMs: 1,
-							providerStateUpdates: [],
-						};
-					}),
-				);
-				registry.registerInstance(instance);
-
-				const fiber = yield* Effect.forkChild(
-					engine.dispatchEffect({
-						...sendTurnCommand(),
-						commandId: "cmd-bind-in-flight",
-						providerId: "claude",
-					}),
-				);
-				yield* Deferred.await(sendStarted);
-
-				expect(yield* engine.getProviderForSessionEffect("session-1")).toBe(
-					"claude",
-				);
-
-				yield* Deferred.succeed(releaseSend, undefined);
-				yield* Fiber.join(fiber);
 			}),
 	);
 });

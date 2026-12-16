@@ -45,6 +45,7 @@ import type {
 	ProviderCommandStoreFailure,
 } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
+import { SqliteProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
 import type {
 	ProviderInstance,
 	TurnResult,
@@ -118,6 +119,8 @@ describe("durable control outbox scheduling", () => {
 				Effect.provideService(EventStoreEffectTag, store),
 			);
 			yield* sql`INSERT OR IGNORE INTO sessions (id, project_id, provider, created_at, updated_at) VALUES (${sessionId}, ${projectId}, ${instance.providerId}, 1000, 1000)`;
+			// What session.created projects: the session's active provider binding.
+			yield* sql`INSERT OR IGNORE INTO session_providers (id, session_id, provider, status, activated_at) VALUES (${`${sessionId}:initial`}, ${sessionId}, ${instance.providerId}, 'active', 1000)`;
 			const snapshot = yield* new CommandReadModelRepository(
 				sql,
 				projectId,
@@ -126,6 +129,7 @@ describe("durable control outbox scheduling", () => {
 			const result = new OrchestrationEngine({
 				...engineOptions,
 				registry: new ProviderRegistry([instance]),
+				sessionBindingReadModel: new SqliteProviderSessionBindingReadModel(sql),
 				durableCommands: {
 					...(projectGate ? { projectGate } : {}),
 					sql,
@@ -137,7 +141,6 @@ describe("durable control outbox scheduling", () => {
 					write: wrapWrite ? wrapWrite(commit.write) : commit.write,
 				},
 			});
-			result.bindSession(sessionId, instance.providerId);
 			return result;
 		});
 	}
@@ -419,7 +422,7 @@ describe("durable control outbox scheduling", () => {
 							: {},
 					);
 					if (runnerState === "named-account")
-						accepting.bindSession("control-session", "named-claude-account");
+						yield* sql`UPDATE session_providers SET provider = 'named-claude-account' WHERE session_id = 'control-session'`;
 					yield* Effect.addFinalizer(() => accepting.shutdownEffect());
 					yield* sql.unsafe(
 						"CREATE TABLE control_terminals (command_id TEXT, status TEXT)",
@@ -2544,7 +2547,6 @@ describe("durable control outbox scheduling", () => {
 					commandId: "delete-cleanup",
 					sessionId: "control-session",
 					targetProviderId: "opencode",
-					unbind: true,
 				});
 				expect(instance.endSessionEffect).toHaveBeenCalledExactlyOnceWith(
 					"control-session",
@@ -2876,7 +2878,7 @@ describe("durable control outbox scheduling", () => {
 				const accepting = yield* engine(instance);
 				const draining = yield* engine(instance);
 				yield* sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES ('fault-session', 'control-project', 'opencode', 1000, 1000)`;
-				accepting.bindSession("fault-session", "opencode");
+				yield* sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at) VALUES ('fault-session:initial', 'fault-session', 'opencode', 'active', 1000)`;
 				yield* sql`CREATE TRIGGER hold_control_claim BEFORE UPDATE OF status ON provider_command_outbox WHEN NEW.command_id = 'fault-control' AND NEW.status = 'running' BEGIN SELECT RAISE(IGNORE); END`;
 				const original = yield* Effect.forkChild(
 					accepting.dispatchEffect({

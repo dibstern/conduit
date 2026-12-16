@@ -30,9 +30,8 @@ describe("agent selection state", () => {
 				durationMs: 0,
 				providerStateUpdates: [],
 			})),
+			getProviderForSessionEffect: () => Effect.succeed("opencode"),
 		});
-
-		engine.bindSession("session-1", "opencode");
 
 		return Effect.gen(function* () {
 			const agentService = yield* AgentServiceTag;
@@ -92,9 +91,8 @@ describe("agent selection state", () => {
 				durationMs: 0,
 				providerStateUpdates: [],
 			})),
+			getProviderForSessionEffect: () => Effect.succeed("opencode"),
 		});
-
-		engine.bindSession("session-1", "opencode");
 
 		return Effect.gen(function* () {
 			yield* setDefaultAgent("plan");

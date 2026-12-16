@@ -54,6 +54,7 @@ import {
 	ProviderRegistry,
 	ProviderRegistryTag,
 } from "../../../../src/lib/provider/provider-registry.js";
+import { SqliteProviderSessionBindingReadModel } from "../../../../src/lib/provider/provider-session-binding-read-model.js";
 import type { PreWarmSessionInput } from "../../../../src/lib/provider/types.js";
 import { makeTestContinuation } from "../../../helpers/daemon-turns.js";
 import { activeRunEvents } from "../../../helpers/ledger-tasks.js";
@@ -523,7 +524,6 @@ for (const boundId of ["claude-sdk", "unknown-account", "opencode"] as const) {
 				shutdownEffect: () => Effect.void,
 			},
 		]);
-		const engine = new OrchestrationEngine({ registry });
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const commit = yield* makeCommitAndSignal;
@@ -547,8 +547,17 @@ for (const boundId of ["claude-sdk", "unknown-account", "opencode"] as const) {
 						}),
 					},
 				]);
-				engine.bindSession("s1", boundId);
-				const result = yield* preWarmSession("s1").pipe(Effect.result);
+				// session.created projected the binding; the engine reads that row.
+				const engine = new OrchestrationEngine({
+					registry,
+					sessionBindingReadModel: new SqliteProviderSessionBindingReadModel(
+						yield* SqlClient.SqlClient,
+					),
+				});
+				const result = yield* preWarmSession("s1").pipe(
+					Effect.provideService(OrchestrationEngineTag, engine),
+					Effect.result,
+				);
 				if (boundId === "unknown-account") {
 					expect(result._tag).toBe("Failure");
 					if (result._tag === "Failure") {
@@ -574,7 +583,6 @@ for (const boundId of ["claude-sdk", "unknown-account", "opencode"] as const) {
 				Effect.provideService(LoggerTag, makeMockLogger()),
 				Effect.provide(AlertsLive),
 				Effect.provideService(ProviderRegistryTag, registry),
-				Effect.provideService(OrchestrationEngineTag, engine),
 				Effect.provideService(AgentServiceTag, {
 					getActiveAgent: () => Effect.succeed(undefined),
 					listAgents: () => Effect.die("Prewarm must not discover agents"),

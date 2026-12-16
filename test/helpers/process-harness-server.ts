@@ -1320,10 +1320,7 @@ async function main(): Promise<void> {
 					if (command.type === "end_session")
 						appendFileSync(
 							join(root, "end-session-commands.ndjson"),
-							`${JSON.stringify({
-								sessionId: command.sessionId,
-								unbind: command.unbind ?? false,
-							})}\n`,
+							`${JSON.stringify({ sessionId: command.sessionId })}\n`,
 						);
 					return dispatch.call(this, command);
 				});

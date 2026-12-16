@@ -22,7 +22,6 @@ import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { type Account, AccountSchema } from "../contracts/account.js";
-import type { SessionScope } from "../contracts/session-scope.js";
 import type { ProviderStopSnapshot } from "../contracts/stored-event.js";
 import { DraftAttachmentMissing } from "../contracts/ws-rpc.js";
 import { DEFAULT_AUTO_SETTLE_AFTER_DAYS } from "../daemon/config-persistence.js";
@@ -89,7 +88,7 @@ import {
 } from "./orchestration-side-effect-reactor.js";
 import type { ProviderRegistry } from "./provider-registry.js";
 import {
-	InMemoryProviderSessionBindingReadModel,
+	noProviderSessionBindings,
 	type ProviderSessionBindingReadModel,
 } from "./provider-session-binding-read-model.js";
 import { resolveTurnImages } from "./resolve-turn-images.js";
@@ -191,8 +190,6 @@ export interface EndSessionCommand {
 	readonly account?: Account;
 	/** Ephemeral context captured before deletion removes session ownership. */
 	readonly call?: ProviderCall;
-	/** Default false -- keep binding. Set true to also unbind. */
-	readonly unbind?: boolean;
 	/**
 	 * 8.4: the snapshot entry the user confirmed this step at; the gate lets it go unasked while
 	 * that is still the latest snapshot.
@@ -221,11 +218,6 @@ export type OrchestrationCommand =
 
 // biome-ignore lint/suspicious/noConfusingVoidType: void is needed in the command result union.
 export type OrchestrationResult = TurnResult | ProviderCapabilities | void;
-
-export interface SessionBinding {
-	readonly sessionId: string;
-	readonly providerId: string;
-}
 
 /**
  * Durable command store wiring. When supplied, the engine treats durable
@@ -392,8 +384,7 @@ export class OrchestrationEngine {
 		this.attachmentStore = options.attachmentStore;
 		this.secretAnswers = options.secretAnswers;
 		this.sessionBindingReadModel =
-			options.sessionBindingReadModel ??
-			new InMemoryProviderSessionBindingReadModel();
+			options.sessionBindingReadModel ?? noProviderSessionBindings;
 		this.accountDirectory = options.accountDirectory;
 		this.resolveCallContext = options.resolveCallContext;
 		this.autoSettleAfterDays = options.autoSettleAfterDays;
@@ -1315,10 +1306,6 @@ export class OrchestrationEngine {
 						}),
 				});
 				const hash = controlFingerprintHash(payload);
-				const targetBindingRevision =
-					yield* this.sessionBindingReadModel.getBindingRevision(
-						command.sessionId,
-					);
 				let registered = false;
 				const acceptance = yield* durable
 					.write(
@@ -1529,21 +1516,9 @@ export class OrchestrationEngine {
 							: Effect.fail(error),
 					),
 				);
-				const owned =
-					command.type === "end_session" && command.unbind && newlyAccepted
-						? delivery.pipe(
-								Effect.ensuring(
-									this.sessionBindingReadModel.unbindSessionIfBoundTo(
-										command.sessionId,
-										providerId,
-										targetBindingRevision,
-									),
-								),
-							)
-						: delivery;
 				// Accepted controls belong to the engine. Request interruption only
 				// detaches this waiter, including while provider delivery is in flight.
-				const worker = yield* Effect.forkIn(owned, this.commandScope);
+				const worker = yield* Effect.forkIn(delivery, this.commandScope);
 				return yield* restore(Fiber.join(worker));
 			}),
 		);
@@ -1692,14 +1667,6 @@ export class OrchestrationEngine {
 				),
 			);
 
-			// Bind the session so follow-up commands route to this provider,
-			// matching the inline path.
-			yield* Effect.sync(() =>
-				this.sessionBindingReadModel.bindSession(
-					command.input.sessionId,
-					command.providerId,
-				),
-			);
 			yield* command.onAccepted ?? Effect.void;
 
 			// The reactor is the single provider executor: it performs the call
@@ -1842,26 +1809,6 @@ export class OrchestrationEngine {
 				),
 			);
 
-			const previousProviderId =
-				yield* this.sessionBindingReadModel.getProviderForSession(
-					command.input.sessionId,
-				);
-			const restorePreviousBinding = Effect.sync(() => {
-				if (previousProviderId) {
-					this.sessionBindingReadModel.bindSession(
-						command.input.sessionId,
-						previousProviderId,
-					);
-				} else {
-					this.sessionBindingReadModel.unbindSession(command.input.sessionId);
-				}
-			});
-			yield* Effect.sync(() =>
-				this.sessionBindingReadModel.bindSession(
-					command.input.sessionId,
-					command.providerId,
-				),
-			);
 			const input = yield* resolveTurnImages(
 				command.input,
 				this.attachmentStore,
@@ -1877,7 +1824,6 @@ export class OrchestrationEngine {
 							cause,
 						}),
 				),
-				Effect.tapError(() => restorePreviousBinding),
 			);
 			const sendEffect = yield* Effect.try({
 				try: () => instance.sendTurnEffect(input),
@@ -1887,11 +1833,8 @@ export class OrchestrationEngine {
 						operation: "sendTurn",
 						cause,
 					}),
-			}).pipe(Effect.tapError(() => restorePreviousBinding));
-			const result = yield* sendEffect.pipe(
-				Effect.tapError(() => restorePreviousBinding),
-			);
-			return result;
+			});
+			return yield* sendEffect;
 		});
 	}
 
@@ -2087,10 +2030,6 @@ export class OrchestrationEngine {
 	): Effect.Effect<void, OrchestrationError> {
 		return Effect.gen({ self: this }, function* () {
 			yield* this.cancelPreWarmPreparationEffect(command.sessionId);
-			const targetBindingRevision =
-				yield* this.sessionBindingReadModel.getBindingRevision(
-					command.sessionId,
-				);
 			const providerId =
 				command.targetProviderId ??
 				(yield* this.sessionBindingReadModel.getProviderForSession(
@@ -2104,67 +2043,40 @@ export class OrchestrationEngine {
 				);
 				return;
 			}
-			const endSession = Effect.gen({ self: this }, function* () {
-				const call =
-					command.call ??
-					(yield* this.resolveSessionCallContextEffect(
-						command.sessionId,
-						command.account,
-						{
-							includeSettledForProviderId:
-								command.targetProviderId ?? command.account?.id ?? providerId,
-							...(command.targetProviderId
-								? { providerId: command.targetProviderId }
-								: {}),
-						},
-					));
-				const instance = yield* this.getProviderInstanceEffect(
-					providerId,
-					call?.account ?? command.account,
-				);
-				yield* Effect.sync(() =>
-					log.info(
-						`Dispatching endSession: session=${command.sessionId} provider=${providerId}`,
-					),
-				);
-				return yield* instance
-					.endSessionEffect(
-						command.sessionId,
-						...(call ? ([call] as const) : []),
-					)
-					.pipe(
-						Effect.tapError((error) =>
-							Effect.sync(() =>
-								log.error(
-									`endSession failed: session=${command.sessionId} provider=${providerId}: ${error.message}`,
-								),
+			const call =
+				command.call ??
+				(yield* this.resolveSessionCallContextEffect(
+					command.sessionId,
+					command.account,
+					{
+						includeSettledForProviderId:
+							command.targetProviderId ?? command.account?.id ?? providerId,
+						...(command.targetProviderId
+							? { providerId: command.targetProviderId }
+							: {}),
+					},
+				));
+			const instance = yield* this.getProviderInstanceEffect(
+				providerId,
+				call?.account ?? command.account,
+			);
+			yield* Effect.sync(() =>
+				log.info(
+					`Dispatching endSession: session=${command.sessionId} provider=${providerId}`,
+				),
+			);
+			return yield* instance
+				.endSessionEffect(command.sessionId, ...(call ? ([call] as const) : []))
+				.pipe(
+					Effect.tapError((error) =>
+						Effect.sync(() =>
+							log.error(
+								`endSession failed: session=${command.sessionId} provider=${providerId}: ${error.message}`,
 							),
 						),
-					);
-			});
-			if (command.unbind) {
-				return yield* endSession.pipe(
-					Effect.ensuring(
-						this.sessionBindingReadModel.unbindSessionIfBoundTo(
-							command.sessionId,
-							providerId,
-							targetBindingRevision,
-						),
 					),
 				);
-			}
-			yield* endSession;
 		});
-	}
-
-	/** Bind a session to a provider. */
-	bindSession(sessionId: string, providerId: string): void {
-		this.sessionBindingReadModel.bindSession(sessionId, providerId);
-	}
-
-	/** Unbind a session from its provider. */
-	unbindSession(sessionId: string): void {
-		this.sessionBindingReadModel.unbindSession(sessionId);
 	}
 
 	/** Get the provider ID for a session, or undefined if not bound. */
@@ -2172,13 +2084,6 @@ export class OrchestrationEngine {
 		sessionId: string,
 	): Effect.Effect<string | undefined> {
 		return this.sessionBindingReadModel.getProviderForSession(sessionId);
-	}
-
-	/** List all bound sessions with their provider IDs. */
-	listBoundSessionsEffect(
-		scope: SessionScope,
-	): Effect.Effect<SessionBinding[]> {
-		return this.sessionBindingReadModel.listBoundSessions(scope);
 	}
 
 	/**
@@ -2227,10 +2132,7 @@ export class OrchestrationEngine {
 				this.cancelPreWarmPreparationEffect(sessionId),
 			);
 			yield* Scope.close(this.commandScope, Exit.void);
-			yield* Effect.sync(() => {
-				this.sessionBindingReadModel.clearTransientBindings();
-				this.inFlightCommands.clear();
-			});
+			yield* Effect.sync(() => this.inFlightCommands.clear());
 		});
 	}
 

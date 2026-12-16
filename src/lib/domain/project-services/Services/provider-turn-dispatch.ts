@@ -307,21 +307,6 @@ const loadClaudeHistoryMetadata = (sessionId: string) =>
 		return undefined;
 	});
 
-const hasNewerHandoff = (
-	input: ProviderTurnServiceSendInput,
-	sql: SqlClient.SqlClient,
-) => {
-	const handoff = input.events?.find((event) => event.type === "input.sent");
-	return handoff
-		? sql`SELECT 1 FROM events WHERE session_id = ${input.sessionId}
-		AND type = 'input.sent' AND sequence > (SELECT sequence FROM events
-			WHERE event_id = ${handoff.eventId}) LIMIT 1`.pipe(
-				Effect.map((rows) => rows.length > 0),
-				Effect.orElseSucceed(() => true),
-			)
-		: Effect.succeed(false);
-};
-
 /**
  * Restore a failed delivery's placement or queue position. The durable receipt
  * already owns ordinary provider failure; transport/commit failures still need
@@ -766,28 +751,6 @@ const dispatchEngineTurn = (
 		);
 		const config = yield* ConfigTag;
 		const readQuery = yield* ReadQueryEffectTag;
-		const previousProviderId =
-			yield* orchestrationEngine.getProviderForSessionEffect(
-				resolvedInput.sessionId,
-			);
-		const restorePreviousBinding = Effect.gen(function* () {
-			// Steers share the running turn's binding. A later handoff owns any
-			// binding change made while an earlier dispatch unwinds.
-			if (resolvedInput.steer) return;
-			const sql = yield* SqlClient.SqlClient;
-			if (yield* hasNewerHandoff(resolvedInput, sql)) return;
-			if (previousProviderId) {
-				orchestrationEngine.bindSession(
-					resolvedInput.sessionId,
-					previousProviderId,
-				);
-			} else {
-				orchestrationEngine.unbindSession(resolvedInput.sessionId);
-			}
-		});
-		yield* Effect.sync(() =>
-			orchestrationEngine.bindSession(resolvedInput.sessionId, providerId),
-		);
 
 		// Resolved once the engine commits the handoff, or once the dispatch ends
 		// without committing it. The caller waits on it so a submit behind this
@@ -863,25 +826,18 @@ const dispatchEngineTurn = (
 			),
 			Effect.catch((error) =>
 				error instanceof DraftAttachmentMissing
-					? restorePreviousBinding.pipe(
-							Effect.andThen(Deferred.fail(accepted, error)),
-							Effect.asVoid,
-						)
-					: restorePreviousBinding.pipe(
-							Effect.andThen(
-								handleDispatchFailure(
-									dispatchedInput,
-									error,
-									driver,
-									reservedRunId,
-								),
-							),
+					? Deferred.fail(accepted, error).pipe(Effect.asVoid)
+					: handleDispatchFailure(
+							dispatchedInput,
+							error,
+							driver,
+							reservedRunId,
 						),
 			),
 			Effect.onInterrupt(() =>
 				Effect.logWarning("Turn dispatch interrupted", {
 					sessionId: resolvedInput.sessionId,
-				}).pipe(Effect.andThen(restorePreviousBinding)),
+				}),
 			),
 			Effect.catchTag("ProviderInstanceFailure", (error) =>
 				Deferred.fail(accepted, error).pipe(Effect.asVoid),

@@ -618,7 +618,6 @@ describe("SessionManagerService", () => {
 			const engine = new OrchestrationEngine({
 				registry: new ProviderRegistry(),
 			});
-			const bindSession = vi.spyOn(engine, "bindSession");
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -694,10 +693,6 @@ describe("SessionManagerService", () => {
 					title: "OpenCode Session",
 					directory: tmpdir(),
 				});
-				expect(bindSession).toHaveBeenCalledWith(
-					"opencode-session",
-					"opencode",
-				);
 				expect(sessions).toEqual([
 					expect.objectContaining({
 						id: "opencode-session",
@@ -1128,7 +1123,6 @@ describe("SessionManagerService", () => {
 			const engine = new OrchestrationEngine({
 				registry: new ProviderRegistry(),
 			});
-			const bindSession = vi.spyOn(engine, "bindSession");
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -1161,7 +1155,6 @@ describe("SessionManagerService", () => {
 					}),
 				});
 				expect(api.session.create).not.toHaveBeenCalled();
-				expect(bindSession).not.toHaveBeenCalled();
 				expect(yield* service.listSessions()).toEqual([]);
 			}).pipe(
 				Effect.provide(Layer.fresh(layer)),
@@ -1212,8 +1205,10 @@ describe("SessionManagerService", () => {
 					Effect.andThen(Effect.fail(new Error("orchestration unavailable"))),
 				),
 			);
-			const engine = withDispatchEffect({ dispatchEffect: dispatch });
-			engine.bindSession(sessionId, "work-oc");
+			const engine = withDispatchEffect({
+				dispatchEffect: dispatch,
+				getProviderForSessionEffect: () => Effect.succeed("work-oc"),
+			});
 			const logger = makeMockLogger();
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
@@ -1337,8 +1332,10 @@ describe("SessionManagerService", () => {
 			const dispatch = vi.fn(async () => {
 				dispatchObservations.push(readTombstoneFirstState(dbFile, sessionId));
 			});
-			const engine = withDispatchEffect({ dispatch });
-			engine.bindSession(sessionId, "opencode");
+			const engine = withDispatchEffect({
+				dispatch,
+				getProviderForSessionEffect: () => Effect.succeed("opencode"),
+			});
 			const logger = makeMockLogger();
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
@@ -1373,7 +1370,6 @@ describe("SessionManagerService", () => {
 					sessionId,
 					targetProviderId: "opencode",
 					account: capturedAccount,
-					unbind: true,
 				});
 				expect(api.session.delete).toHaveBeenCalledOnce();
 				expect(api.session.delete).toHaveBeenCalledWith(sessionId);
@@ -1423,11 +1419,10 @@ describe("SessionManagerService", () => {
 				),
 			);
 			const dispatch = vi.fn(() => Effect.void);
-			const engine = withDispatchEffect({ dispatchEffect: dispatch });
-			engine.bindSession(sessionId, "opencode");
-			dispatch.mockImplementation(() =>
-				Effect.sync(() => engine.unbindSession(sessionId)),
-			);
+			const engine = withDispatchEffect({
+				dispatchEffect: dispatch,
+				getProviderForSessionEffect: () => Effect.succeed("opencode"),
+			});
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -1527,8 +1522,10 @@ describe("SessionManagerService", () => {
 				stop: () => Effect.void,
 			} satisfies OpenCodeInstances;
 			const dispatch = vi.fn(async () => undefined);
-			const engine = withDispatchEffect({ dispatch });
-			engine.bindSession(sessionId, "work-oc");
+			const engine = withDispatchEffect({
+				dispatch,
+				getProviderForSessionEffect: () => Effect.succeed("work-oc"),
+			});
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -1635,8 +1632,8 @@ describe("SessionManagerService", () => {
 			} satisfies OpenCodeInstances;
 			const engine = withDispatchEffect({
 				dispatch: vi.fn(async () => undefined),
+				getProviderForSessionEffect: () => Effect.succeed("work-oc"),
 			});
-			engine.bindSession(sessionId, "work-oc");
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -1714,8 +1711,8 @@ describe("SessionManagerService", () => {
 		} satisfies OpenCodeInstances;
 		const engine = withDispatchEffect({
 			dispatch: vi.fn(async () => undefined),
+			getProviderForSessionEffect: () => Effect.succeed("work-oc"),
 		});
-		engine.bindSession(sessionId, "work-oc");
 		const layer = Layer.provideMerge(
 			standaloneSessionManagerLive,
 			Layer.mergeAll(
@@ -1775,8 +1772,10 @@ describe("SessionManagerService", () => {
 			const dispatch = vi.fn(async () => {
 				dispatchObservations.push(readTombstoneFirstState(dbFile, sessionId));
 			});
-			const engine = withDispatchEffect({ dispatch });
-			engine.bindSession(sessionId, "claude");
+			const engine = withDispatchEffect({
+				dispatch,
+				getProviderForSessionEffect: () => Effect.succeed("claude"),
+			});
 			const layer = Layer.provideMerge(
 				standaloneSessionManagerLive,
 				Layer.mergeAll(
@@ -1816,7 +1815,6 @@ describe("SessionManagerService", () => {
 					sessionId,
 					targetProviderId: "claude",
 					account: capturedAccount,
-					unbind: true,
 				});
 				expect(api.session.delete).not.toHaveBeenCalled();
 				expect(events.map((event) => event.type)).toEqual(["session.deleted"]);
@@ -1997,9 +1995,10 @@ describe("SessionManagerService", () => {
 					Effect.andThen(Effect.never),
 				);
 				const dispatchEffect = vi.fn(() => neverSettles);
-				const engine = withDispatchEffect({ dispatchEffect });
-				engine.bindSession(sessionId, "work-oc");
-				const bindSession = vi.spyOn(engine, "bindSession").mockClear();
+				const engine = withDispatchEffect({
+					dispatchEffect,
+					getProviderForSessionEffect: () => Effect.succeed("work-oc"),
+				});
 				const api = makeMockOpenCodeAPI();
 				const deleteStarted = yield* Deferred.make<void>();
 				const use = vi.fn(() =>
@@ -2045,7 +2044,6 @@ describe("SessionManagerService", () => {
 						service.deleteSession(sessionId),
 					);
 					yield* Deferred.await(cleanupStarted);
-					engine.bindSession(sessionId, "claude");
 					yield* TestClock.adjust("1999 millis");
 					expect(
 						Option.isNone(
@@ -2083,11 +2081,6 @@ describe("SessionManagerService", () => {
 					expect(receipt?.data.reason).toBe(
 						"end_session: timed out after 2s; cleanup: timed out after 2s",
 					);
-					expect(yield* engine.getProviderForSessionEffect(sessionId)).toBe(
-						"claude",
-					);
-					expect(bindSession).toHaveBeenCalledOnce();
-					expect(bindSession).toHaveBeenCalledWith(sessionId, "claude");
 				}).pipe(Effect.provide(Layer.fresh(layer)));
 			}).pipe(
 				Effect.ensuring(

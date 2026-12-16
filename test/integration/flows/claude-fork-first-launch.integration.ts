@@ -28,7 +28,6 @@ import {
 	defaultDaemonConfig,
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
-import { OrchestrationEngineTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
@@ -282,10 +281,6 @@ describe("Integration: Claude forks at first launch", () => {
 
 	async function preWarm(sessionId: string) {
 		if (!harness) throw new Error("Missing daemon project");
-		(await harness.run(OrchestrationEngineTag)).bindSession(
-			sessionId,
-			"claude",
-		);
 		await harness.run(
 			selectSessionModel(sessionId, {
 				providerID: "claude",

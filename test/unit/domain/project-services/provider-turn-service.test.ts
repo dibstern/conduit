@@ -154,6 +154,7 @@ import { withDurableStopAcceptance } from "../../../helpers/orchestration-engine
 import { partialFake } from "../../../helpers/partial-fake.js";
 import { providerRuntimeEvent } from "../../../helpers/provider-runtime-event.js";
 import { ProviderTurnServiceLive } from "../../../helpers/provider-turns.js";
+import { TestSessionBindings } from "../../../helpers/session-bindings.js";
 
 const completedTurn = (overrides?: Partial<TurnResult>): TurnResult => ({
 	status: "completed",
@@ -390,17 +391,10 @@ const makeEngine = (input?: {
 	const dispatchEffect =
 		input?.dispatchEffect ??
 		vi.fn(() => Effect.succeed(input?.result ?? completedTurn()));
-	let providerId: string | undefined = input?.providerId;
 	return {
 		resolveCallContextEffect: () => Effect.succeed(undefined),
 		resolveSessionCallContextEffect: () => Effect.succeed(undefined),
-		getProviderForSessionEffect: vi.fn(() => Effect.succeed(providerId)),
-		bindSession: vi.fn((_sessionId: string, nextProviderId: string) => {
-			providerId = nextProviderId;
-		}),
-		unbindSession: vi.fn(() => {
-			providerId = undefined;
-		}),
+		getProviderForSessionEffect: vi.fn(() => Effect.succeed(input?.providerId)),
 		dispatchEffect,
 	} as unknown as OrchestrationEngine;
 };
@@ -656,8 +650,13 @@ describe("ProviderTurnService", () => {
 								),
 						});
 						let sequence = 0;
+						const bindings = new TestSessionBindings().bind(
+							"session-1",
+							account.id,
+						);
 						const engine = new OrchestrationEngine({
 							registry: new ProviderRegistry([instance]),
+							sessionBindingReadModel: bindings,
 							accountDirectory,
 							durableCommands: {
 								sql,
@@ -729,7 +728,7 @@ describe("ProviderTurnService", () => {
 								updates: { configDir: account.folder.path, env: account.env },
 							});
 							if (mode === "rebound" || mode === "other-driver") {
-								engine.bindSession("session-1", "steering-fallback");
+								bindings.bind("session-1", "steering-fallback");
 								yield* sql`UPDATE sessions SET provider = 'steering-fallback' WHERE id = 'session-1'`;
 							}
 							yield* service.sendTurn(
@@ -2320,7 +2319,6 @@ describe("ProviderTurnService", () => {
 				);
 				expect(persist.persistEvents).not.toHaveBeenCalled();
 				expect(persist.persistEvent).not.toHaveBeenCalled();
-				expect(engine.bindSession).not.toHaveBeenCalled();
 				expect(engine.dispatchEffect).not.toHaveBeenCalled();
 				expect(ingestion.ingestBatch).not.toHaveBeenCalled();
 			}).pipe(Effect.provide(layer));
@@ -2749,8 +2747,14 @@ describe("ProviderTurnService", () => {
 			return Effect.gen(function* () {
 				const attachmentStore = yield* makeAttachmentStore;
 				const images = yield* Effect.forEach(imageUrls, attachmentStore.put);
-				inlineEngine = new OrchestrationEngine({ registry, attachmentStore });
-				inlineEngine.bindSession("session-1", "opencode");
+				inlineEngine = new OrchestrationEngine({
+					registry,
+					attachmentStore,
+					sessionBindingReadModel: new TestSessionBindings().bind(
+						"session-1",
+						"opencode",
+					),
+				});
 				yield* sendTurn({
 					commandId: "cmd-error",
 					text: "",
@@ -3888,7 +3892,7 @@ describe("ProviderTurnService", () => {
 	);
 
 	it.effect(
-		"interrupts a first Claude turn while engine dispatch is still in flight",
+		"interrupts a Claude turn while engine dispatch is still in flight",
 		() =>
 			Effect.gen(function* () {
 				const sendStarted = yield* Deferred.make<void>();
@@ -3925,7 +3929,13 @@ describe("ProviderTurnService", () => {
 				};
 				const registry = new ProviderRegistry();
 				registry.registerInstance(instance);
-				const engine = new OrchestrationEngine({ registry });
+				const engine = new OrchestrationEngine({
+					registry,
+					sessionBindingReadModel: new TestSessionBindings().bind(
+						"session-1",
+						"claude",
+					),
+				});
 				const api = partialFake<OpenCodeAPI>({
 					session: partialFake<OpenCodeAPI["session"]>({
 						abort: vi.fn(async () => undefined),
@@ -3955,25 +3965,11 @@ describe("ProviderTurnService", () => {
 		"interrupts a first Claude turn immediately after send returns before dispatch starts",
 		() =>
 			Effect.gen(function* () {
-				let boundProviderId: string | undefined;
 				const dispatchEffect = vi.fn((command) => {
 					if (command.type === "interrupt_turn") return Effect.void;
 					return Effect.succeed(completedTurn());
 				}) as unknown as OrchestrationEngine["dispatchEffect"];
-				const engine = {
-					resolveCallContextEffect: () => Effect.succeed(undefined),
-					resolveSessionCallContextEffect: () => Effect.succeed(undefined),
-					getProviderForSessionEffect: vi.fn(() =>
-						Effect.succeed(boundProviderId),
-					),
-					bindSession: vi.fn((_sessionId: string, providerId: string) => {
-						boundProviderId = providerId;
-					}),
-					unbindSession: vi.fn(() => {
-						boundProviderId = undefined;
-					}),
-					dispatchEffect,
-				} as unknown as OrchestrationEngine;
+				const engine = makeEngine({ providerId: "claude", dispatchEffect });
 				const api = partialFake<OpenCodeAPI>({
 					session: partialFake<OpenCodeAPI["session"]>({
 						abort: vi.fn(async () => undefined),
@@ -4018,7 +4014,6 @@ describe("ProviderTurnService", () => {
 			Effect.gen(function* () {
 				const sendStarted = yield* Deferred.make<void>();
 				const releaseSend = yield* Deferred.make<void>();
-				let boundProviderId: string | undefined;
 				const dispatchEffect = vi.fn((command) => {
 					if (command.type !== "send_turn") return Effect.void;
 					return Effect.gen(function* () {
@@ -4028,20 +4023,7 @@ describe("ProviderTurnService", () => {
 						return yield* Effect.fail(new Error("late send failure"));
 					});
 				}) as unknown as OrchestrationEngine["dispatchEffect"];
-				const engine = {
-					resolveCallContextEffect: () => Effect.succeed(undefined),
-					resolveSessionCallContextEffect: () => Effect.succeed(undefined),
-					getProviderForSessionEffect: vi.fn(() =>
-						Effect.succeed(boundProviderId),
-					),
-					bindSession: vi.fn((_sessionId: string, providerId: string) => {
-						boundProviderId = providerId;
-					}),
-					unbindSession: vi.fn(() => {
-						boundProviderId = undefined;
-					}),
-					dispatchEffect,
-				} as unknown as OrchestrationEngine;
+				const engine = makeEngine({ providerId: "claude", dispatchEffect });
 				const { layer, ingestion } = serviceLayer({ engine });
 
 				yield* Effect.gen(function* () {

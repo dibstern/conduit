@@ -3,7 +3,7 @@
  * - Settled idle agents remain live, or checkout removal runs before stop ends.
  * - Settling interrupts foreground turns or live background work.
  * - Turn/background completion does not request another cleanup run.
- * - Off disables agent stops, or stops unbind the provider conversation.
+ * - Off disables agent stops.
  * - A message racing stop is lost, forks its conversation, or uses a dying runner.
  * - Unsettling starts an agent, or cleanup ends sessions without live agents.
  * - An ending, stopping, or idle-exiting runner reads as dead before OS exit.
@@ -260,10 +260,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 					.trim()
 					.split("\n")
 					.filter(Boolean)
-					.map(
-						(line) =>
-							JSON.parse(line) as { sessionId: string; unbind: boolean },
-					)
+					.map((line) => JSON.parse(line) as { sessionId: string })
 					.filter(
 						(command) =>
 							sessionId === undefined || command.sessionId === sessionId,
@@ -401,7 +398,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			timeout: 15_000,
 		});
 		expect(stopCommands(fixture, session.sessionId)).toEqual([
-			{ sessionId: session.sessionId, unbind: false },
+			{ sessionId: session.sessionId },
 		]);
 		await browser.close();
 	}, 90_000);
@@ -445,7 +442,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			),
 		).toBe(true);
 		expect(stopCommands(fixture, session.sessionId)).toEqual([
-			{ sessionId: session.sessionId, unbind: false },
+			{ sessionId: session.sessionId },
 		]);
 		await browser.close();
 	}, 90_000);
@@ -505,7 +502,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			db.close();
 		}
 		expect(stopCommands(fixture, session.sessionId)).toEqual([
-			{ sessionId: session.sessionId, unbind: false },
+			{ sessionId: session.sessionId },
 		]);
 		await browser.close();
 	}, 90_000);
@@ -544,7 +541,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			providerConversationId: before.providerConversationId,
 		});
 		const commands = stopCommands(fixture, session.sessionId);
-		expect(commands).toEqual([{ sessionId: session.sessionId, unbind: false }]);
+		expect(commands).toEqual([{ sessionId: session.sessionId }]);
 		const browser = await fixture.connect(session.sessionId);
 		const prompt = "after-settle-stop";
 		expect(
@@ -659,7 +656,7 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 			).toBe(before.providerConversationId);
 			await sweep("message racing stop finished");
 			expect(stopCommands(fixture, session.sessionId)).toEqual([
-				{ sessionId: session.sessionId, unbind: false },
+				{ sessionId: session.sessionId },
 			]);
 		} finally {
 			rmSync(hold, { force: true });

@@ -24,6 +24,7 @@ import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js
 import type { ProviderInstance } from "../../../src/lib/provider/types.js";
 import { PermissionId } from "../../../src/lib/shared-types.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
+import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 const evidence: Record<string, unknown>[] = [];
 afterAll(() => {
@@ -90,6 +91,10 @@ const makeEngine = (
 		};
 		const engine = new OrchestrationEngine({
 			registry: new ProviderRegistry([instance]),
+			sessionBindingReadModel: new TestSessionBindings().bind(
+				"session-1",
+				"claude",
+			),
 			durableCommands: {
 				sql,
 				snapshot: yield* new CommandReadModelRepository(
@@ -104,7 +109,6 @@ const makeEngine = (
 			},
 		});
 		yield* Effect.addFinalizer(() => engine.shutdownEffect());
-		engine.bindSession("session-1", "claude");
 		return engine;
 	});
 

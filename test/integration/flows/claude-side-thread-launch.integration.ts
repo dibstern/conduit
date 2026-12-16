@@ -9,7 +9,6 @@ import {
 	defaultDaemonConfig,
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
-import { OrchestrationEngineTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
@@ -164,11 +163,6 @@ describe("Integration: Claude Side Thread launch fence", () => {
 			reservedId = side.id;
 			expect(await run(getPermissionMode(side.id))).toBe("ask");
 			if (changedPermissions) await run(setPermissionMode(side.id, "full"));
-			// This reserved session has not reached send dispatch's transient binding.
-			(await harness.run(OrchestrationEngineTag)).bindSession(
-				side.id,
-				"claude",
-			);
 			await run(
 				selectSessionModel(side.id, {
 					providerID: "claude",
