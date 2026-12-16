@@ -667,11 +667,12 @@ export const applySessionCommand = (
 			}
 		}
 
+		// Without the caller's adapter only a rename syncs. A delete always brings
+		// SessionManager's, which reads hasNative before the row is gone.
 		yield* Effect.gen(function* () {
 			const account =
 				options.upstreamAdapter === undefined &&
-				(command.type === "session.renamed" ||
-					command.type === "session.deleted")
+				command.type === "session.renamed"
 					? yield* (yield* AccountDirectory).resolve(
 							row === undefined
 								? { _tag: "DriverDefault", driver: "opencode" }
@@ -681,8 +682,7 @@ export const applySessionCommand = (
 			const adapter =
 				options.upstreamAdapter !== undefined
 					? options.upstreamAdapter
-					: command.type === "session.renamed" ||
-							command.type === "session.deleted"
+					: command.type === "session.renamed"
 						? yield* sessionUpstreamAdapter(
 								account?.driver ?? "opencode",
 								undefined,
@@ -693,8 +693,7 @@ export const applySessionCommand = (
 				const instances = yield* Effect.serviceOption(OpenCodeInstancesTag);
 				const config = yield* Effect.serviceOption(ConfigTag);
 				// WorkspaceLive calls this command seam, so resolving through it here
-				// would create a service cycle. The captured row also survives deletion.
-				// With no row, upstream may still hold the session in the project's own folder.
+				// would create a service cycle. With no row, upstream may still hold the session in the project's own folder.
 				const directory =
 					config._tag === "Some"
 						? row === undefined
@@ -703,8 +702,7 @@ export const applySessionCommand = (
 						: undefined;
 				const sync =
 					options.upstreamAdapter === undefined &&
-					(command.type === "session.renamed" ||
-						command.type === "session.deleted") &&
+					command.type === "session.renamed" &&
 					account !== undefined &&
 					PROVIDER_DRIVERS[account.driver].runsOpenCodeServer &&
 					instances._tag === "Some"

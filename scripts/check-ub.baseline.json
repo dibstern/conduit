@@ -419,7 +419,7 @@
 		},
 		"src/lib/domain/project-services/Services/session-command.ts": {
 			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
-			"lib.domain.project-services.Services.session-command.applySessionCommand": 45,
+			"lib.domain.project-services.Services.session-command.applySessionCommand": 42,
 			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
 			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 36,
 			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 111,

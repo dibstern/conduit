@@ -333,13 +333,14 @@ describe("applySessionCommand", () => {
 					yield* seedSession("ses-opencode", "opencode");
 
 					yield* applySessionCommand({
-						type: "session.deleted",
-						data: { sessionId: "ses-opencode" },
+						type: "session.renamed",
+						data: { sessionId: "ses-opencode", title: "Renamed" },
 					});
 
-					expect(yield* eventTypes).toEqual(["session.deleted"]);
-					expect(yield* sessionIds).toEqual([]);
-					expect(api.session.delete).toHaveBeenCalledWith("ses-opencode");
+					expect(yield* eventTypes).toEqual(["session.renamed"]);
+					expect(api.session.update).toHaveBeenCalledWith("ses-opencode", {
+						title: "Renamed",
+					});
 				}),
 			),
 	);
@@ -350,14 +351,14 @@ describe("applySessionCommand", () => {
 				yield* seedSession("ses-claude", "claude-sdk");
 
 				yield* applySessionCommand({
-					type: "session.deleted",
-					data: { sessionId: "ses-claude" },
+					type: "session.renamed",
+					data: { sessionId: "ses-claude", title: "Renamed" },
 				});
 
-				expect(yield* sessionIds).toEqual([]);
+				expect(yield* eventTypes).toEqual(["session.renamed"]);
 				// The Claude Agent SDK has no session registry, so there is nothing to
-				// tell — and telling OpenCode would delete an unrelated session.
-				expect(api.session.delete).not.toHaveBeenCalled();
+				// tell — and telling OpenCode would rename an unrelated session.
+				expect(api.session.update).not.toHaveBeenCalled();
 			}),
 		),
 	);
@@ -399,19 +400,22 @@ describe("applySessionCommand", () => {
 		withHarness(({ api, log }) =>
 			Effect.gen(function* () {
 				yield* seedSession("ses-opencode", "opencode");
-				api.session.delete.mockRejectedValueOnce(new Error("upstream down"));
+				api.session.update.mockRejectedValueOnce(new Error("upstream down"));
 
 				yield* applySessionCommand({
-					type: "session.deleted",
-					data: { sessionId: "ses-opencode" },
+					type: "session.renamed",
+					data: { sessionId: "ses-opencode", title: "Renamed" },
 				});
 
-				// The local write is authoritative: the session is gone regardless.
-				expect(yield* sessionIds).toEqual([]);
+				// The local write is authoritative: the rename stands regardless.
+				const reads = yield* makeReadQueryEffect;
+				expect((yield* reads.getSession("ses-opencode"))?.title).toBe(
+					"Renamed",
+				);
 				expect(log.warn).toHaveBeenCalledWith(
 					"Upstream session sync failed",
 					expect.objectContaining({
-						operation: "session.deleted",
+						operation: "session.renamed",
 						sessionId: "ses-opencode",
 					}),
 				);
@@ -611,13 +615,15 @@ describe("applySessionCommand", () => {
 				yield* runner.markRecovered();
 
 				yield* applySessionCommand({
-					type: "session.deleted",
-					data: { sessionId: "ses-unknown" },
+					type: "session.renamed",
+					data: { sessionId: "ses-unknown", title: "Renamed" },
 				});
 
 				// Nothing to record locally, but upstream may still be holding it.
 				expect(yield* eventTypes).toEqual([]);
-				expect(api.session.delete).toHaveBeenCalledWith("ses-unknown");
+				expect(api.session.update).toHaveBeenCalledWith("ses-unknown", {
+					title: "Renamed",
+				});
 			}),
 		),
 	);
