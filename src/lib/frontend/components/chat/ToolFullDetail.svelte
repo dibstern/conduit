@@ -107,7 +107,7 @@
 			full = {
 				...whole,
 				...(detail.input && { input: detail.input.value }),
-				...(detail.output && !tool.isError && { result: detail.output.text }),
+				...(detail.output && tool.status !== "error" && { result: detail.output.text }),
 				...(detail.fileChanges !== undefined && { fileChanges: detail.fileChanges }),
 			};
 		}, fail);

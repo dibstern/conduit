@@ -447,7 +447,7 @@ export function toolSubject(tool: ToolMessage): string {
 	const progress = tool.metadata?.["progress"];
 	if (
 		tool.result === undefined &&
-		tool.outcome !== "failed" &&
+		tool.status !== "error" &&
 		typeof tool.metadata?.["cursorToolType"] === "string" &&
 		typeof progress === "string" &&
 		progress

@@ -985,7 +985,6 @@ const finishedShell: ToolMessage = {
 	name: "Bash",
 	input: { tool: "Bash", command: "pnpm test:unit --run" },
 	status: "completed",
-	outcome: "succeeded",
 	metadata: { providerTaskId: "story-shell", backgrounded: true },
 };
 
@@ -999,7 +998,6 @@ const finishedTask = {
 					? {
 							...part,
 							status: "completed" as const,
-							outcome: "succeeded" as const,
 							metadata: {
 								providerTaskId: "story-agent",
 								sessionId: "story-child",

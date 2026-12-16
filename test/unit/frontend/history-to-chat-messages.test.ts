@@ -233,7 +233,6 @@ describe("historyToChatMessages: tool calls", () => {
 			name: "Read",
 			status: "completed",
 			result: "file contents here",
-			isError: false,
 		});
 	});
 
@@ -262,7 +261,6 @@ describe("historyToChatMessages: tool calls", () => {
 			name: "Bash",
 			status: "error",
 			result: "Command failed with exit code 1",
-			isError: true,
 		});
 	});
 
@@ -533,7 +531,7 @@ describe("historyToChatMessages: edge cases", () => {
 		expect(result).toEqual([]);
 	});
 
-	it("handles tool part with pending status", () => {
+	it("reads a tool ended with no outcome of its own as ended, beside what ended it", () => {
 		const messages = [
 			assistantMsg("m1", [
 				{
@@ -541,16 +539,14 @@ describe("historyToChatMessages: edge cases", () => {
 					type: "tool",
 					tool: "Bash",
 					callID: "c1",
-					state: { status: "pending" },
+					state: { endedBy: "run" },
 				},
 			]),
 		];
-		const result = historyToChatMessages(messages);
-		const toolMsgs = result.filter((m) => m.type === "tool");
-		expect(toolMsgs[0]).toMatchObject({
-			status: "completed",
-		});
-		// In history, "pending" tools should show as completed since the session is over
+		const [tool] = historyToChatMessages(messages).filter(
+			(m) => m.type === "tool",
+		);
+		expect(tool).toMatchObject({ status: "ended", endedBy: "run" });
 	});
 
 	it("generates unique UUIDs for each ChatMessage", () => {

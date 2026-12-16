@@ -83,7 +83,7 @@ export const CodexFailed: Story = {
 	args: {
 		message: {
 			...mockToolSubagentCompleted,
-			outcome: "failed",
+			status: "error",
 			input: {
 				tool: "Task",
 				description: "Inspect the patch",

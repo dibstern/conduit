@@ -80,7 +80,6 @@ function tool(
 	opts: {
 		createdAt?: number;
 		status?: ToolMessage["status"];
-		outcome?: ToolMessage["outcome"];
 		result?: string;
 	} = {},
 ): ToolMessage {
@@ -93,7 +92,6 @@ function tool(
 		input,
 		status: opts.status ?? "completed",
 		...(opts.createdAt !== undefined ? { createdAt: opts.createdAt } : {}),
-		...(opts.outcome !== undefined ? { outcome: opts.outcome } : {}),
 		...(opts.result !== undefined ? { result: opts.result } : {}),
 	};
 }

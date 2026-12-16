@@ -190,12 +190,12 @@
 		return parsed.some((answers) => answers.length > 0) ? parsed : null;
 	});
 
-	// An interrupted turn (Stop, or a message sent instead of answering) completes
-	// the tool with no result, so "completed" alone does not mean answered.
+	// An interrupted turn (Stop, or a message sent instead of answering) ends the
+	// tool with no outcome, and "completed" alone does not mean answered either.
 	const isAnswered = $derived(
-		message.status === "completed" && !message.isError && (questionAnswer !== null || parsedAnswers !== null),
+		message.status === "completed" && (questionAnswer !== null || parsedAnswers !== null),
 	);
-	const isUnanswered = $derived(message.status === "completed" && !isAnswered);
+	const isUnanswered = $derived((message.status === "completed" || message.status === "ended") && !isAnswered);
 	const isSkipped = $derived(message.status === "error" && /dismiss|skip|reject|declin/i.test(message.result ?? ""));
 	const running = $derived(!isAsync && message.status === "running");
 	const duration = $derived(message.createdAt === undefined || (!running && message.endedAt === undefined) ? undefined : Math.max(0, (message.endedAt ?? clock.now) - message.createdAt));
@@ -215,7 +215,7 @@
 		<span class="question-tool-argument min-w-0 flex-1 truncate font-mono text-mono-code text-text-dimmer">{questionData?.[0]?.question ?? "Input required"}</span>
 		{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 		{#if running}<ConduitMark size={16} variant="running" />
-		{:else if !isSkipped && (message.status === "error" || message.isError)}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
+		{:else if !isSkipped && message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 	</div>
 {#if isQuestionActive && questionRequest}
 	<QuestionCard request={questionRequest} inline synthetic={pendingQuestionRequest === null} />
@@ -267,7 +267,7 @@
 		>
 			{#if isAnswered}
 				<span class="tool-subtitle-text">Answered ✓</span>
-			{:else if isAsync && (message.status === "completed" || message.status === "error")}
+			{:else if isAsync && message.status !== "running"}
 				<span class="tool-subtitle-text not-italic">Dismissed</span>
 			{:else if isUnanswered}
 				<span class="tool-subtitle-text not-italic">Not answered</span>

@@ -181,15 +181,14 @@ export interface ToolMessage {
 	name: string;
 	/** Tool input parameters — stored for tools that need rich rendering (e.g. task/subagent). */
 	input?: unknown;
-	/** The server's row: running exactly while it has no end time, else its outcome. */
-	status: "running" | "completed" | "error" | "stopped";
-	outcome?: "succeeded" | "failed";
+	/** The server's row: running exactly while it has no end time, else its
+	 *  outcome, or `ended` when something else ended it first. */
+	status: "running" | "completed" | "error" | "stopped" | "ended";
 	/** What ended the tool other than its own outcome. */
 	endedBy?: ToolEndedBy;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;
-	isError?: boolean;
 	/** Set while `input` or `result` is a preview: each cut field's full size.
 	 *  Expanding the tool loads the rest. */
 	preview?: ToolPreview;

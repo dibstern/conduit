@@ -114,9 +114,10 @@ export function turnTasks(
 
 // A launch's own outcome is its status.
 function launchOutcome(tool: ToolMessage): LaunchOutcome | undefined {
-	if (tool.status === "stopped") return "stopped";
-	if (tool.outcome === "failed") return "failed";
-	return tool.outcome === "succeeded" ? "completed" : undefined;
+	if (tool.status === "error") return "failed";
+	return tool.status === "completed" || tool.status === "stopped"
+		? tool.status
+		: undefined;
 }
 
 function launchedTask(

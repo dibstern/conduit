@@ -46,7 +46,7 @@
 	<div class="shell-command"><span>{#each tokens as token}<span class="shell-token {token.kind}">{token.text}</span>{/each}</span><Button variant="ghost" size="content" tone="muted" hoverFill="text" iconOnly icon={copied ? "check" : "copy"} iconSize={14} ariaLabel={copied ? "Copied!" : "Copy command"} title={copied ? "Copied!" : "Copy command"} class="absolute top-[8px] right-[8px] size-[24px] rounded-[6px]" onclick={copyCommand} /></div>
 	{#if result.output}
 		<div class="shell-output-zone">
-			<div class="shell-output" class:clipped={!showAll} class:faded={!showAll && overflowing} class:text-error={tool.isError || tool.status === "error"} bind:this={outputElement}>{result.output}</div>
+			<div class="shell-output" class:clipped={!showAll} class:faded={!showAll && overflowing} class:text-error={tool.status === "error"} bind:this={outputElement}>{result.output}</div>
 			{#if overflowing && !showAll}<Button variant="ghost" size="content" tone="accent" hoverFill="none" class="mt-[4px] text-[12px] font-sans font-medium" onclick={() => { showAll = true; }}>Show all output</Button>{/if}
 		</div>
 	{/if}

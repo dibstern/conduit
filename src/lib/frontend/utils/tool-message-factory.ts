@@ -11,12 +11,10 @@ export interface ToolMessageInit {
 	id: string;
 	name: string;
 	status: ToolMessage["status"];
-	outcome?: NonNullable<ToolMessage["outcome"]>;
 	endedBy?: NonNullable<ToolMessage["endedBy"]>;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;
-	isError?: boolean;
 	input?: unknown;
 	metadata?: Record<string, unknown>;
 	messageId?: string;
@@ -27,12 +25,10 @@ export interface ToolMessageInit {
 
 /** Optional fields, in the order they appear on the message. */
 const OPTIONAL_FIELDS = [
-	"outcome",
 	"endedBy",
 	"fileChanges",
 	"presentation",
 	"result",
-	"isError",
 	"input",
 	"metadata",
 	"messageId",

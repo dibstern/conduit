@@ -7,7 +7,7 @@
 	let { turn, bill }: { turn: Turn; bill: TurnEconomics } = $props();
 	const parts = $derived(turn.segments.flatMap((segment) => segment.activity));
 	const skills = $derived(parts.flatMap((part) => part.type === "tool" && part.name === "Skill" ? [part] : []));
-	const notable = $derived(parts.filter((part) => part.type === "system" || (part.type === "tool" && (part.status === "error" || part.isError))));
+	const notable = $derived(parts.filter((part) => part.type === "system" || (part.type === "tool" && part.status === "error")));
 	const start = $derived(turn.user?.createdAt ?? parts[0]?.createdAt ?? 0);
 </script>
 

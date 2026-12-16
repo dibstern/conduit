@@ -24,7 +24,7 @@
 	const tabIndex = $derived(tabs.findIndex((tab) => tab.tabId === visit.tabId));
 	const tab = $derived(tabs[tabIndex]);
 	const current = $derived(tab?.visitId === visit.visitId);
-	const failed = $derived(visit.steps.some(({ tool }) => tool.outcome === "failed"));
+	const failed = $derived(visit.steps.some(({ tool }) => tool.status === "error"));
 	const sessionDriver = $derived(getSessionDriver(sessionId ?? ""));
 	const agent = $derived(getProviderPresentation(sessionDriver)?.label ?? "The agent");
 	const page = $derived(current && tab ? bare(tab.url) : visit.steps.map(({ tool }) => target(args(tool))).find(Boolean) ?? "the page");
@@ -148,7 +148,7 @@
 					{#each visit.steps as { tool } (tool.uuid)}
 						{@const line = step(tool)}
 						<li data-testid="browser-visit-step" class="visit-step">
-							<span class="mt-[2px] {tool.outcome === 'failed' ? 'text-error' : 'text-text-muted'}"><Icon name={tool.outcome === "failed" ? "circle-alert" : line.icon} size={12} /></span>
+							<span class="mt-[2px] {tool.status === 'error' ? 'text-error' : 'text-text-muted'}"><Icon name={tool.status === "error" ? "circle-alert" : line.icon} size={12} /></span>
 							<div class="min-w-0">{line.label}{#if line.detail}<span class="visit-value">{line.detail}</span>{/if}</div>
 						</li>
 					{/each}

@@ -51,12 +51,10 @@ describe("segmentAppearance", () => {
 	});
 
 	it("reads a failed tool as failed, even while live (2)", () => {
-		expect(
-			segmentAppearance(
-				resultless({ outcome: "failed", status: "running" }),
-				true,
-			),
-		).toEqual({ tone: "fail", running: false });
+		expect(segmentAppearance(resultless({ status: "error" }), true)).toEqual({
+			tone: "fail",
+			running: false,
+		});
 	});
 
 	it("breathes exactly while the server holds the step open (3)", () => {

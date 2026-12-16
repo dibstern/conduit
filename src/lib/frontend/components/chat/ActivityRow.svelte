@@ -127,9 +127,9 @@
 {:else if part.type === "tool"}
 	{@const stopped = part.status === "stopped"}
 	<!-- Ended with no outcome of its own: what ended it is all there is to say. -->
-	{@const endedLabel = part.endedBy && !stopped && part.outcome === undefined ? ENDED_BY_LABEL[part.endedBy] : undefined}
+	{@const endedLabel = part.endedBy && part.status === "ended" ? ENDED_BY_LABEL[part.endedBy] : undefined}
 	{@const running = part.status === "running"}
-	{@const failed = part.outcome === "failed"}
+	{@const failed = part.status === "error"}
 	{@const movedToBackground = part.metadata?.['movedToBackground'] === true}
 	{@const isSkill = part.name === "Skill"}
 	{@const verb = isSkill ? "Skill" : movedToBackground ? "Moved to background" : running && !launch ? "Running" : toolVerb(part, running ? "present" : "past")}
@@ -148,7 +148,6 @@
 		data-part={part.uuid}
 		data-tool-id={part.id}
 		data-tool-status={part.status}
-		data-tool-outcome={part.outcome}
 		data-tool-ended-by={part.endedBy}
 		data-launch-state={launch?.state.kind === "finished" ? launch.state.outcome : launch?.state.kind}
 	>
@@ -263,7 +262,7 @@
 						<ShellToolDetail {tool} command={fullCommand ?? ""} />
 					{:else}
 					<div
-						class="tool-result my-[4px] py-[8px] px-[10px] font-mono text-mono-xs leading-[1.6] whitespace-pre-wrap break-all bg-code-bg rounded-[6px] max-h-[300px] overflow-y-auto {tool.outcome === 'failed' ? 'text-error' : 'text-text-secondary'}"
+						class="tool-result my-[4px] py-[8px] px-[10px] font-mono text-mono-xs leading-[1.6] whitespace-pre-wrap break-all bg-code-bg rounded-[6px] max-h-[300px] overflow-y-auto {tool.status === 'error' ? 'text-error' : 'text-text-secondary'}"
 					>{#if fullCommand}<span class="text-text-muted">$ {fullCommand}</span>{#if tool.result}{"\n\n"}{/if}{/if}{tool.result ?? ""}</div>
 					{/if}
 				{/snippet}

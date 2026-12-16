@@ -80,7 +80,7 @@
 
 	// Shown only while running, or once the server ended it any way but done.
 	const subtitleText = $derived(
-		message.outcome === "failed"
+		message.status === "error"
 			? "Error"
 			: message.status === "stopped"
 				? "Stopped"
@@ -112,7 +112,7 @@
 		<span class="subagent-link flex-1 min-w-0 truncate font-mono text-mono-code text-text-dimmer select-text">{agentDescription}</span>
 		{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 		{#if running}<ConduitMark size={16} variant="running" />
-		{:else if message.outcome === "failed"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
+		{:else if message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 
 		<!-- Navigate arrow (only when session is available) -->
 		{#if subagentSessionId}
@@ -127,7 +127,7 @@
 		</div>
 	{/if}
 
-	{#if running || message.outcome === "failed" || message.status === "stopped" || message.endedBy !== undefined}
+	{#if running || message.status === "error" || message.status === "stopped" || message.endedBy !== undefined}
 	<div
 		class="tool-subtitle pb-[3px] pl-[22px] text-[12px] text-text-dimmer"
 	>

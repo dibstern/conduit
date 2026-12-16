@@ -56,12 +56,11 @@ afterEach(cleanup);
 
 describe("ActivityRow task actions", () => {
 	it.each([
-		{ outcome: "failed", status: "completed", isError: false, failed: true },
-		{ outcome: "succeeded", status: "error", isError: true, failed: false },
-	] as const)("uses $outcome for its failure presentation", ({
-		outcome,
+		{ status: "error", failed: true },
+		{ status: "completed", failed: false },
+		{ status: "ended", failed: false },
+	] as const)("shows status $status as failed: $failed", ({
 		status,
-		isError,
 		failed,
 	}) => {
 		const { container } = render(ActivityRow, {
@@ -70,9 +69,7 @@ describe("ActivityRow task actions", () => {
 				part: {
 					...agent,
 					name: "Bash",
-					outcome,
 					status,
-					isError,
 					metadata: {},
 				},
 			},

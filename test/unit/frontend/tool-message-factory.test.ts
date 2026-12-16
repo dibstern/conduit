@@ -35,7 +35,6 @@ describe("createToolMessage", () => {
 			name: "Read",
 			status: "completed",
 			result: "file contents here",
-			isError: false,
 			input: { filePath: "/foo.ts" },
 			metadata: { sessionId: "ses_child001" },
 			messageId: "msg-123",
@@ -49,7 +48,6 @@ describe("createToolMessage", () => {
 			name: "Read",
 			status: "completed",
 			result: "file contents here",
-			isError: false,
 			input: { filePath: "/foo.ts" },
 			metadata: { sessionId: "ses_child001" },
 			messageId: "msg-123",
@@ -63,7 +61,6 @@ describe("createToolMessage", () => {
 			name: "Bash",
 			status: "error",
 			result: "Command failed with exit code 1",
-			isError: true,
 		};
 		const result = createToolMessage(init);
 
@@ -71,7 +68,6 @@ describe("createToolMessage", () => {
 			type: "tool",
 			status: "error",
 			result: "Command failed with exit code 1",
-			isError: true,
 		});
 	});
 
@@ -110,26 +106,11 @@ describe("createToolMessage", () => {
 			"status",
 		]);
 		expect(result).not.toHaveProperty("result");
-		expect(result).not.toHaveProperty("isError");
 		expect(result).not.toHaveProperty("input");
 		expect(result).not.toHaveProperty("metadata");
 		expect(result).not.toHaveProperty("messageId");
 		expect(result).not.toHaveProperty("isTruncated");
 		expect(result).not.toHaveProperty("fullContentLength");
-	});
-
-	it("omits result when not provided but includes isError when provided", () => {
-		const init: ToolMessageInit = {
-			uuid: "uuid-6",
-			id: "call-6",
-			name: "Bash",
-			status: "completed",
-			isError: false,
-		};
-		const result = createToolMessage(init);
-
-		expect(result).not.toHaveProperty("result");
-		expect(result.isError).toBe(false);
 	});
 
 	it("copies every defined optional field in one fixed order, and nothing else", () => {
@@ -140,11 +121,9 @@ describe("createToolMessage", () => {
 			messageId: "msg-8",
 			metadata: { k: "v" },
 			input: null,
-			isError: true,
 			result: "",
 			presentation: { exitCode: 1 },
 			fileChanges: [],
-			outcome: "failed",
 			status: "error",
 			name: "Bash",
 			id: "call-8",
@@ -159,11 +138,9 @@ describe("createToolMessage", () => {
 			["id", "call-8"],
 			["name", "Bash"],
 			["status", "error"],
-			["outcome", "failed"],
 			["fileChanges", []],
 			["presentation", { exitCode: 1 }],
 			["result", ""],
-			["isError", true],
 			["input", null],
 			["metadata", { k: "v" }],
 			["messageId", "msg-8"],

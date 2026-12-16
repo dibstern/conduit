@@ -1411,5 +1411,17 @@
 	"src/lib/frontend/components/ui/SessionRow.svelte :: grid-cols-[44px_minmax(0,1fr)_auto]": "conduit-test-0yj2v: SessionRow is a flex row whose body stacks its own lines, so it no longer needs a column template per select mode.",
 	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: checking": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open.",
 	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: grayscale": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open.",
-	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: opacity-50": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open."
+	"src/lib/frontend/components/chat/TurnTasksTab.svelte :: opacity-50": "conduit-test-819ve.8: the Tasks tab no longer greys rows while the server re-checks its list; a row runs exactly while the server holds its step open.",
+	"src/lib/frontend/components/chat/ActivityRow.svelte :: failed": {
+		"renamedTo": "error",
+		"reason": "conduit-test-69dvo: a tool's failure is its status (error), no longer a separate outcome field, so the class condition reads the status."
+	},
+	"src/lib/frontend/components/chat/ActivityRow.svelte :: tool.outcome": {
+		"renamedTo": "tool.status",
+		"reason": "conduit-test-69dvo: a tool's failure is its status (error), no longer a separate outcome field, so the class condition reads the status."
+	},
+	"src/lib/frontend/components/chat/BrowserVisitRow.svelte :: tool.outcome": {
+		"renamedTo": "tool.status",
+		"reason": "conduit-test-69dvo: a tool's failure is its status (error), no longer a separate outcome field, so the class condition reads the status."
+	}
 }

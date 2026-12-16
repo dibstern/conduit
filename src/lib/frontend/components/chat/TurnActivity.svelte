@@ -535,7 +535,7 @@
 	// that finishes on screen, or whose cut result arrives, is fetched too.
 	const toLoad = $derived(
 		tools
-			.filter(({ status }) => status === "completed" || status === "error")
+			.filter(({ status }) => status === "completed" || status === "error" || status === "ended")
 			.map((tool) => `${tool.id}:${shownCut(tool)}`)
 			.join(),
 	);

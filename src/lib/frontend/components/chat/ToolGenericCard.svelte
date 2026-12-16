@@ -46,7 +46,7 @@
 						: "Done",
 	);
 
-	const resultErrorClass = $derived(message.isError ? "text-error" : "text-text-secondary");
+	const resultErrorClass = $derived(message.status === "error" ? "text-error" : "text-text-secondary");
 
 	// Tool input summary (subtitle + tags)
 	const toolSummary = $derived(
@@ -100,7 +100,7 @@
 	{/if}
 	{#if duration !== undefined}<time class="ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{fmtDuration(duration)}</time>{/if}
 	{#if running}<ConduitMark size={16} variant="running" />
-	{:else if message.status === "error" || message.isError}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
+	{:else if message.status === "error"}<span class="shrink-0 text-error"><Icon name="circle-alert" size={12} /></span>{/if}
 	</Disclosure>
 
 	{#if message.status !== 'completed' || message.endedBy !== undefined}

@@ -57,11 +57,8 @@ const step = (
 		status: "running",
 		metadata: rest,
 		...fields,
-		...(outcome === "completed" && {
-			status: "completed",
-			outcome: "succeeded",
-		}),
-		...(outcome === "failed" && { status: "error", outcome: "failed" }),
+		...(outcome === "completed" && { status: "completed" }),
+		...(outcome === "failed" && { status: "error" }),
 		...(outcome === "stopped" && { status: "stopped" }),
 	};
 };
@@ -150,7 +147,7 @@ describe("a background task's state", () => {
 
 	it("reads the server's end over the list until an outcome arrives (17, 18)", () => {
 		const lost = turnTasks(
-			turnOf([agent("a", {}, { status: "completed", endedBy: "lost" })]),
+			turnOf([agent("a", {}, { status: "ended", endedBy: "lost" })]),
 			lists([task("a")]),
 		);
 		const ended = lost.byId.get("a");
@@ -159,7 +156,10 @@ describe("a background task's state", () => {
 		expect(lost.groups).toEqual([]);
 		expect(lost.finished.map((t) => t.id)).toEqual(["a"]);
 		expect(
-			only(turnOf([agent("a", {}, { endedBy: "delisted" })]), lists()).state,
+			only(
+				turnOf([agent("a", {}, { status: "ended", endedBy: "delisted" })]),
+				lists(),
+			).state,
 		).toEqual({ kind: "ended", by: "delisted" });
 		expect(
 			only(
@@ -185,8 +185,8 @@ describe("a foreground subagent", () => {
 		});
 		expect(groupsOf(turnOf([fg()]), lists())).toEqual([["subagent", ["fg"]]]);
 		const ends = [
-			[{ status: "completed", outcome: "succeeded" }, "completed"],
-			[{ status: "error", outcome: "failed" }, "failed"],
+			[{ status: "completed" }, "completed"],
+			[{ status: "error" }, "failed"],
 			[{ status: "stopped" }, "stopped"],
 		] as const;
 		for (const [fields, outcome] of ends)
@@ -195,8 +195,7 @@ describe("a foreground subagent", () => {
 				outcome,
 			});
 		expect(
-			only(turnOf([fg({ status: "completed", endedBy: "run" })]), lists())
-				.state,
+			only(turnOf([fg({ status: "ended", endedBy: "run" })]), lists()).state,
 		).toEqual({ kind: "ended", by: "run" });
 	});
 

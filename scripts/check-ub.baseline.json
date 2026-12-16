@@ -822,7 +822,7 @@
 			"lib.frontend.stories.turn-controls.tabName": 3
 		},
 		"src/lib/frontend/stories/turn-fixtures.ts": {
-			"lib.frontend.stories.turn-fixtures.tool": 8
+			"lib.frontend.stories.turn-fixtures.tool": 5
 		},
 		"src/lib/frontend/stories/turn-setup.ts": {
 			"lib.frontend.stories.turn-setup.setupTurnStory": 12
@@ -917,7 +917,7 @@
 			"lib.frontend.utils.fork-split.splitAtForkPoint": 34
 		},
 		"src/lib/frontend/utils/history-logic.ts": {
-			"lib.frontend.utils.history-logic.convertAssistantParts": 124,
+			"lib.frontend.utils.history-logic.convertAssistantParts": 119,
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {

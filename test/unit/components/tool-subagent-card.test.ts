@@ -16,12 +16,11 @@ describe("ToolSubagentCard", () => {
 	});
 
 	it.each([
-		{ outcome: "failed", status: "completed", isError: false, failed: true },
-		{ outcome: "succeeded", status: "error", isError: true, failed: false },
-	] as const)("uses $outcome for its failure icon", ({
-		outcome,
+		{ status: "error", failed: true },
+		{ status: "completed", failed: false },
+		{ status: "ended", failed: false },
+	] as const)("shows a failure icon for status $status: $failed", ({
 		status,
-		isError,
 		failed,
 	}) => {
 		const message: ToolMessage = {
@@ -29,9 +28,7 @@ describe("ToolSubagentCard", () => {
 			uuid: "message/tool",
 			id: "tool",
 			name: "Task",
-			outcome,
 			status,
-			isError,
 		};
 		const { container } = render(ToolSubagentCard, { props: { message } });
 		expect(container.querySelector(".text-error") !== null).toBe(failed);

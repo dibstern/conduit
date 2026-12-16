@@ -1685,7 +1685,6 @@ describe("MessageProjector", () => {
 				id: "tool1",
 				name: "Task",
 				status: "completed",
-				outcome: "succeeded",
 				input: { tool: "Task", description: "Audit", prompt: "Go" },
 				metadata,
 			});

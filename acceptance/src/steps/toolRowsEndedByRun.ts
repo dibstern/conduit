@@ -88,8 +88,8 @@ export const toolRowsEndedByRunHandlers: StepHandler[] = [
 			if (match[2] === undefined) await expect(ending).toHaveCount(0);
 			else await expect(ending).toHaveText(match[2]);
 			if (match[3])
-				await expect(row).not.toHaveAttribute("data-tool-outcome", "failed");
-			else await expect(row).toHaveAttribute("data-tool-outcome", "failed");
+				await expect(row).not.toHaveAttribute("data-tool-status", "error");
+			else await expect(row).toHaveAttribute("data-tool-status", "error");
 		},
 	},
 ];

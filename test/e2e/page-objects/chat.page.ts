@@ -94,10 +94,10 @@ export class ChatPage {
 		return tool;
 	}
 
-	/** Wait for a tool to reach a terminal state (completed or error) */
+	/** Wait for a tool to end: with an outcome (completed or error), or without one */
 	async waitForToolCompleted(timeout = 60_000): Promise<void> {
 		const completed = this.page.locator(
-			'.tool-item[data-tool-status="completed"], .tool-item[data-tool-status="error"]',
+			'.tool-item[data-tool-status="completed"], .tool-item[data-tool-status="error"], .tool-item[data-tool-status="ended"]',
 		);
 		await completed.first().waitFor({ state: "visible", timeout });
 	}

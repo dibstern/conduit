@@ -96,7 +96,7 @@ export function segmentAppearance(
 		return { tone: "live", running: true };
 	if (part.type !== "tool")
 		return { tone: partStyle(part).tone, running: false };
-	if (part.outcome === "failed") return { tone: "fail", running: false };
+	if (part.status === "error") return { tone: "fail", running: false };
 	if (part.status === "running") return { tone: "live", running: true };
 	return { tone: toolStyle(part).tone, running: false };
 }

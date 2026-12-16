@@ -123,11 +123,14 @@ export function getAssistantText(msg: HistoryMessage | undefined): string {
 }
 
 /** The server's status for the tool's row: running exactly while it has no end
- *  time. An end with no outcome of its own reads completed beside its `endedBy`. */
+ *  time. An end with no outcome of its own reads ended beside its `endedBy`. */
 function rowStatus(status: string | undefined): ToolMessage["status"] {
-	return status === "running" || status === "error" || status === "stopped"
+	return status === "running" ||
+		status === "completed" ||
+		status === "error" ||
+		status === "stopped"
 		? status
-		: "completed";
+		: "ended";
 }
 
 /**
@@ -243,13 +246,8 @@ function convertAssistantParts(
 			}
 			case "tool": {
 				const state = part.state;
-				const outcome =
-					state?.status === "error"
-						? "failed"
-						: state?.status === "completed"
-							? "succeeded"
-							: undefined;
-				const isError = outcome === "failed";
+				const status = rowStatus(state?.status);
+				const isError = status === "error";
 				const inputValue = state?.input?.value;
 				const toolInput =
 					inputValue != null &&
@@ -286,8 +284,7 @@ function convertAssistantParts(
 						uuid,
 						id: part.callID ?? part.id,
 						name: mapToolName(rawToolName),
-						status: rowStatus(state?.status),
-						...(outcome !== undefined && { outcome }),
+						status,
 						...(state?.endedBy !== undefined && { endedBy: state.endedBy }),
 						...(state?.fileChanges !== undefined && {
 							fileChanges: state.fileChanges,
@@ -297,7 +294,6 @@ function convertAssistantParts(
 						}),
 						...(toolResult != null && { result: toolResult }),
 						...(Object.keys(preview).length > 0 && { preview }),
-						isError,
 						...(toolInput !== undefined && { input: toolInput }),
 						...(toolMetadata !== undefined && { metadata: toolMetadata }),
 						...(partCreatedAt != null && { createdAt: partCreatedAt }),

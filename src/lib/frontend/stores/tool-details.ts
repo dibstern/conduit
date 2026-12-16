@@ -197,7 +197,8 @@ export function makeToolDetails(
 				const chosen = [...next.tools.values()].filter((tool) => {
 					const bytes = fullBytes(tool);
 					if (
-						(tool.status !== "completed" && tool.status !== "error") ||
+						tool.status === "running" ||
+						tool.status === "stopped" ||
 						shownCut(tool) === undefined ||
 						view.spent + bytes > PREFETCH_BYTES_PER_VIEW ||
 						kept.has(toolKey(next.session, tool.id)) ||
