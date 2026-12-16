@@ -1,5 +1,6 @@
 import {
 	createHash,
+	createHmac,
 	randomBytes,
 	randomUUID,
 	timingSafeEqual,
@@ -35,16 +36,33 @@ export class McpAccessError extends Data.TaggedError("McpAccessError")<{
 }> {}
 
 export interface McpAccessService {
-	/** Mints a token and returns its secret, which is never stored. */
+	/**
+	 * Mints a token and returns its secret, which is never stored, and, when it
+	 * has a webhook, the webhook's signing secret, which is.
+	 */
 	readonly create: (
-		token: Pick<McpToken, "name" | "access" | "ceiling">,
-	) => Effect.Effect<string, McpAccessError>;
+		token: Pick<McpToken, "name" | "access" | "ceiling" | "webhookUrl">,
+	) => Effect.Effect<
+		{ readonly token: string; readonly webhookSecret?: string | undefined },
+		McpAccessError
+	>;
 	readonly list: Effect.Effect<readonly McpToken[]>;
 	readonly revoke: (name: string) => Effect.Effect<void, McpAccessError>;
 	/** The live token a bearer secret names, stamped as used; none for an unknown or revoked one. */
 	readonly authenticate: (
 		secret: string,
 	) => Effect.Effect<Option.Option<McpToken>>;
+	/**
+	 * Where to POST a webhook body for the token minted at `createdAt`, and the
+	 * body's `X-Conduit-Signature`: none once that token is revoked. The signing
+	 * secret never leaves this service.
+	 */
+	readonly signWebhook: (
+		token: Pick<McpToken, "name" | "createdAt">,
+		body: string,
+	) => Effect.Effect<
+		Option.Option<{ readonly url: string; readonly signature: string }>
+	>;
 }
 
 /** The single owner of MCP tokens: it alone reads and writes the token file. */
@@ -56,6 +74,8 @@ const StoredTokenSchema = Schema.Struct({
 	...McpTokenSchema.fields,
 	/** SHA-256 of the secret, hex. */
 	hash: Schema.String.pipe(Schema.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+	/** Signs webhook bodies; set with webhookUrl. */
+	webhookSecret: Schema.optional(Schema.String),
 });
 type StoredToken = typeof StoredTokenSchema.Type;
 const TokenFileSchema = Schema.fromJsonString(
@@ -65,33 +85,60 @@ const TokenFileSchema = Schema.fromJsonString(
 const hashSecret = (secret: string) =>
 	createHash("sha256").update(secret).digest();
 
-const withoutHash = ({ hash: _hash, ...token }: StoredToken): McpToken => token;
+const newSecret = () => randomBytes(32).toString("base64url");
+
+const withoutSecrets = ({
+	hash: _hash,
+	webhookSecret: _webhookSecret,
+	...token
+}: StoredToken): McpToken => token;
+
+const signWebhook = (
+	tokens: readonly StoredToken[],
+	{ name, createdAt }: Pick<McpToken, "name" | "createdAt">,
+	body: string,
+) => {
+	const { webhookUrl, webhookSecret } =
+		tokens.find(
+			(token) => token.name === name && token.createdAt === createdAt,
+		) ?? {};
+	return webhookUrl === undefined || webhookSecret === undefined
+		? Option.none()
+		: Option.some({
+				url: webhookUrl,
+				signature: `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`,
+			});
+};
+
+/** The saved tokens, none before the first save; tightens the file's permissions. */
+const readTokens = (directory: string, filename: string) =>
+	Effect.tryPromise({
+		try: async (): Promise<readonly StoredToken[]> => {
+			let content: string;
+			try {
+				content = await readFile(filename, "utf8");
+			} catch (error) {
+				if (
+					error instanceof Error &&
+					"code" in error &&
+					error.code === "ENOENT"
+				)
+					return [];
+				throw error;
+			}
+			await chmod(directory, 0o700);
+			await chmod(filename, 0o600);
+			return Schema.decodeUnknownSync(TokenFileSchema)(content).tokens;
+		},
+		catch: () => new McpAccessError({ message: "Could not load MCP tokens" }),
+	});
 
 export const makeMcpAccess = (configDir: string) =>
 	Effect.gen(function* () {
 		const directory = join(configDir, "credentials");
 		const filename = join(directory, "mcp-tokens.json");
 		const lock = yield* Semaphore.make(1);
-		let tokens: readonly StoredToken[] = yield* Effect.tryPromise({
-			try: async () => {
-				let content: string;
-				try {
-					content = await readFile(filename, "utf8");
-				} catch (error) {
-					if (
-						error instanceof Error &&
-						"code" in error &&
-						error.code === "ENOENT"
-					)
-						return [];
-					throw error;
-				}
-				await chmod(directory, 0o700);
-				await chmod(filename, 0o600);
-				return Schema.decodeUnknownSync(TokenFileSchema)(content).tokens;
-			},
-			catch: () => new McpAccessError({ message: "Could not load MCP tokens" }),
-		});
+		let tokens = yield* readTokens(directory, filename);
 		// Uninterruptible so an interrupted caller cannot release the lock while
 		// its write is still in flight and later overwrite a newer save.
 		const save = (next: readonly StoredToken[]) =>
@@ -128,19 +175,22 @@ export const makeMcpAccess = (configDir: string) =>
 							return yield* new McpAccessError({
 								message: `An MCP token named "${token.name}" already exists`,
 							});
-						const secret = randomBytes(32).toString("base64url");
+						const secret = newSecret();
+						const webhookSecret =
+							token.webhookUrl === undefined ? undefined : newSecret();
 						yield* save([
 							...tokens,
 							{
 								...token,
 								hash: hashSecret(secret).toString("hex"),
+								webhookSecret,
 								createdAt: yield* Clock.currentTimeMillis,
 							},
 						]);
-						return secret;
+						return { token: secret, webhookSecret };
 					}),
 				),
-			list: Effect.sync(() => tokens.map(withoutHash)),
+			list: Effect.sync(() => tokens.map(withoutSecrets)),
 			revoke: (name) =>
 				lock.withPermits(1)(
 					Effect.suspend(() =>
@@ -168,9 +218,11 @@ export const makeMcpAccess = (configDir: string) =>
 								Effect.logWarning("Could not record MCP token use", error),
 							),
 						);
-						return Option.some(withoutHash(used));
+						return Option.some(withoutSecrets(used));
 					}),
 				),
+			signWebhook: (minted, body) =>
+				Effect.sync(() => signWebhook(tokens, minted, body)),
 		});
 	});
 

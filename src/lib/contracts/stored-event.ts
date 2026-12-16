@@ -932,6 +932,8 @@ export const CanonicalEvents = {
 			),
 			/** Who launched it through MCP: a token's name or the launching session's id (md2y.3). */
 			launchedBy: Schema.optional(Schema.String),
+			/** false when that MCP launch asked for no webhook; absent means notify (md2y.6). */
+			notify: Schema.optional(Schema.Boolean),
 			/** Set only by Session Launch; older launches derive it on projection. */
 			launch: Schema.optionalKey(
 				Schema.Struct({

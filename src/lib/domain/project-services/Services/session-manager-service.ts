@@ -176,6 +176,8 @@ export interface CreateSessionOptions {
 	) => CommitAndSignalJoin<SqlError | DraftAlreadySent>;
 	/** The MCP caller that launched it, recorded on session.created. */
 	readonly launchedBy?: string | undefined;
+	/** false when that MCP launch asked for no webhook, recorded on session.created. */
+	readonly notify?: boolean | undefined;
 }
 
 export interface SetSessionSettledOptions {
@@ -206,7 +208,7 @@ const createLocalSession = (
 	pick: TurnSettings,
 	permissionMode: SessionPermissionMode,
 	alongside?: CreateSessionOptions["alongside"],
-	launchedBy?: string,
+	launch: Pick<CreateSessionOptions, "launchedBy" | "notify"> = {},
 	/** An OpenCode session's folder: its first turn creates the native session there. */
 	nativeDirectory?: string,
 ) =>
@@ -230,7 +232,8 @@ const createLocalSession = (
 					provider,
 					permissionMode,
 					...(nativeDirectory !== undefined && { driver: account.driver }),
-					launchedBy,
+					launchedBy: launch.launchedBy,
+					notify: launch.notify,
 				},
 			},
 			{
@@ -856,7 +859,7 @@ const makeServiceCreateSession = ({
 				return yield* new ModelNotInCatalog({ harness, ...pick.model });
 			const permissionMode =
 				options?.permissionMode ?? (yield* getDefaultPermissionMode());
-			const { sessionId, alongside, launchedBy }: CreateSessionOptions =
+			const { sessionId, alongside, launchedBy, notify }: CreateSessionOptions =
 				options ?? {};
 			const session = yield* Effect.scoped(
 				Effect.gen(function* () {
@@ -868,7 +871,7 @@ const makeServiceCreateSession = ({
 							pick,
 							permissionMode,
 							alongside,
-							launchedBy,
+							{ launchedBy, notify },
 						);
 					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer)
 						return yield* createLocalSession(
@@ -878,7 +881,7 @@ const makeServiceCreateSession = ({
 							pick,
 							permissionMode,
 							alongside,
-							launchedBy,
+							{ launchedBy, notify },
 							options?.directory ?? (yield* ConfigTag).projectDir,
 						);
 					return yield* new SessionManagerError({

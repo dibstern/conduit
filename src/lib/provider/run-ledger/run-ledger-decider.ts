@@ -3596,6 +3596,14 @@ export function inputPlacement(
 	};
 }
 
+/** An ended Run: its id, which names the end, and how it ended. */
+type EndedRun = Pick<RunEnded, "outcome" | "reason"> & {
+	readonly runId: string;
+};
+
+const endOf = (run: Run): EndedRun | undefined =>
+	run.ended && { runId: run.runId, ...run.ended };
+
 /**
  * An admitted input's Run as a wait reads it: "unrun" before it has one, "open" until that Run
  * ends, then its end; undefined for an input never admitted.
@@ -3603,14 +3611,16 @@ export function inputPlacement(
 export function inputRunEnd(
 	state: SessionLedgerState,
 	inputId: string,
-): "unrun" | "open" | Pick<RunEnded, "outcome" | "reason"> | undefined {
+): "unrun" | "open" | EndedRun | undefined {
 	const book = bookOf(state);
 	const input = book.inputs.get(inputId);
 	if (input === undefined) return undefined;
 	const run = findRun(book, input.runId);
-	return run === undefined ? "unrun" : (run.ended ?? "open");
+	return run === undefined ? "unrun" : (endOf(run) ?? "open");
 }
 
 /** The latest Run's end; undefined before any Run and while the latest is open. */
-export const lastRunEnd = (state: SessionLedgerState) =>
-	bookOf(state).runs.at(-1)?.ended;
+export const lastRunEnd = (state: SessionLedgerState) => {
+	const run = bookOf(state).runs.at(-1);
+	return run && endOf(run);
+};

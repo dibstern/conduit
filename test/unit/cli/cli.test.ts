@@ -1405,6 +1405,7 @@ describe("T21: HELP_TEXT documents all parseArgs flags (and vice versa)", () => 
 		"--name",
 		"--access",
 		"--ceiling",
+		"--webhook-url",
 		"--foreground",
 		"--status",
 		"--stop",

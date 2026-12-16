@@ -10,9 +10,16 @@ import { formatErrorDetail } from "../lib/errors.js";
 import type { CommandContext } from "./cli-command-handlers.js";
 
 const USAGE = `Usage:
-  conduit mcp token create --name <name> --access read|drive --ceiling ask|acceptEdits|auto|full
+  conduit mcp token create --name <name> --access read|drive --ceiling ask|acceptEdits|auto|full [--webhook-url <url>]
   conduit mcp token list
   conduit mcp token revoke <name>
+
+With --webhook-url (http or https), conduit POSTs JSON to the URL when a
+session the token launched becomes idle, needs_answer or needs_approval:
+{ eventId, kind, sessionId, projectSlug, token, title, runOutcome (idle only) }.
+A retry resends the same eventId. Each POST carries
+X-Conduit-Signature: sha256=<hex HMAC-SHA256 of the exact body bytes>, keyed
+with the webhook secret printed once at create.
 `;
 
 /** The RPC that `conduit mcp token <action> ...` asks for, or undefined when the arguments do not parse. */
@@ -29,12 +36,15 @@ function parseTokenRequest(argv: readonly string[]) {
 						name: { type: "string" },
 						access: { type: "string" },
 						ceiling: { type: "string" },
+						"webhook-url": { type: "string" },
 					},
 				});
+				const { "webhook-url": webhookUrl, ...flags } = values;
 				return Option.getOrUndefined(
 					Schema.decodeUnknownOption(CreateMcpToken.payloadSchema)({
 						_tag: "CreateMcpToken",
-						...values,
+						...flags,
+						webhookUrl,
 					}),
 				);
 			} catch {
@@ -57,22 +67,29 @@ function parseTokenRequest(argv: readonly string[]) {
 	}
 }
 
-/** Sends the request and renders its reply. A created token is printed alone, the only time it is shown. */
+/**
+ * Sends the request and renders its reply. A created token is printed alone,
+ * the only time it is shown, followed by its webhook secret when it has one.
+ */
 async function sendTokenRequest(
 	rpcSend: SendRPC,
 	request: NonNullable<ReturnType<typeof parseTokenRequest>>,
 ): Promise<string> {
 	switch (request._tag) {
-		case "CreateMcpToken":
-			return `${(await rpcSend(request)).token}\n`;
+		case "CreateMcpToken": {
+			const { token, webhookSecret } = await rpcSend(request);
+			return webhookSecret === undefined
+				? `${token}\n`
+				: `${token}\nwebhook secret: ${webhookSecret}\n`;
+		}
 		case "ListMcpTokens": {
 			const { tokens } = await rpcSend(request);
 			return tokens.length === 0
 				? "No MCP tokens.\n"
 				: tokens
 						.map(
-							({ name, access, ceiling, lastUsedAt }) =>
-								`${name}  ${access}  ${ceiling}  ${lastUsedAt === undefined ? "never" : new Date(lastUsedAt).toISOString()}\n`,
+							({ name, access, ceiling, lastUsedAt, webhookUrl }) =>
+								`${name}  ${access}  ${ceiling}  ${lastUsedAt === undefined ? "never" : new Date(lastUsedAt).toISOString()}${webhookUrl === undefined ? "" : `  ${webhookUrl}`}\n`,
 						)
 						.join("");
 		}

@@ -166,9 +166,14 @@ const readAutoSettleOutlook = (sessionId: string) =>
 		);
 	});
 
-/** Set by an MCP launch around CreateSession: the session id it derived and its launcher. */
+/** Set by an MCP launch around CreateSession: the session id it derived, its launcher and whether its webhook fires. */
 export const McpLaunch = Context.Reference<
-	{ readonly sessionId: string; readonly launchedBy: string } | undefined
+	| {
+			readonly sessionId: string;
+			readonly launchedBy: string;
+			readonly notify?: boolean | undefined;
+	  }
+	| undefined
 >("McpLaunch", { defaultValue: () => undefined });
 
 export const sessionsHandlers = {
@@ -725,7 +730,10 @@ export const sessionsHandlers = {
 					account,
 					...(mcpLaunch === undefined
 						? {}
-						: { launchedBy: mcpLaunch.launchedBy }),
+						: {
+								launchedBy: mcpLaunch.launchedBy,
+								notify: mcpLaunch.notify,
+							}),
 					...(request.title != null ? { title: request.title } : {}),
 					...(request.model != null ? { model: request.model } : {}),
 					permissionMode: request.permissionMode,

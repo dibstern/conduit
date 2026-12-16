@@ -58,6 +58,18 @@ type RunProgress = {
 };
 
 /**
+ * Which sessions' state a committed event can change. A prompt's (permission.* or question.*) is
+ * its session's and every ancestor's, since a descendant's prompt is theirs; a delta changes none;
+ * any other event, its own session's.
+ */
+export const stateReachOf = (type: string): "lineage" | "session" | "none" =>
+	type.startsWith("permission.") || type.startsWith("question.")
+		? "lineage"
+		: type.endsWith(".delta")
+			? "none"
+			: "session";
+
+/**
  * The session list's roll-up: the active Run and the open prompts of the session's whole family. A
  * Codex async question is answered by a later message and pauses nothing, so it is no prompt.
  */
@@ -81,6 +93,7 @@ const readFamilyState = (
 			const questions = prompts.filter(({ type }) => type === "question");
 			const [oldest] = questions;
 			return {
+				approvalId: prompts.find(({ type }) => type !== "question")?.id,
 				base: sessionStateOf(
 					deriveSessionActivity({
 						...(active ? { run: { origin: active.origin } } : {}),
@@ -183,13 +196,29 @@ const settle = (
 		: { state };
 };
 
+/** What names the session's entering its state; see readSessionTransition. */
+const enteredOf = (
+	{ state, openQuestions }: SessionStateRead,
+	approvalId: string | undefined,
+	{ end }: RunProgress,
+) => {
+	switch (state) {
+		case "needs_approval":
+			return approvalId;
+		case "needs_answer":
+			return openQuestions?.toolId;
+		case "idle":
+			return typeof end === "object" ? end.runId : undefined;
+		default:
+			return undefined;
+	}
+};
+
 /**
- * The session's state, read in one transaction from the Run Ledger, the session's and its
- * descendants' open prompts, and the inbox tray. With an input, the session is running until that
- * input's Run has ended; "UnknownInput" when the session never admitted it, "UnknownSession" once
- * it is deleted.
+ * The state and what names the session's entering it: the ended Run's id when idle, the open
+ * prompt's tool id when it needs a person; none while running or before any Run has ended.
  */
-export const readSessionState = (sessionId: string, afterInputId?: string) =>
+const readState = (sessionId: string, afterInputId?: string) =>
 	Effect.flatMap(SqlClient.SqlClient, (sql) =>
 		sql.withTransaction(
 			Effect.gen(function* () {
@@ -197,7 +226,7 @@ export const readSessionState = (sessionId: string, afterInputId?: string) =>
 					yield* sql`SELECT 1 FROM sessions WHERE id = ${sessionId}`;
 				if (!session) return "UnknownSession" as const;
 				const ledger = (yield* loadLedger(sessionId))?.state;
-				const { base, ...openQuestions } = yield* readFamilyState(
+				const { base, approvalId, ...openQuestions } = yield* readFamilyState(
 					sql,
 					sessionId,
 					ledger,
@@ -207,11 +236,33 @@ export const readSessionState = (sessionId: string, afterInputId?: string) =>
 						? yield* readLatestProgress(sql, sessionId, ledger)
 						: yield* readInputProgress(sql, sessionId, ledger, afterInputId);
 				if (progress === "UnknownInput") return progress;
-				return {
+				const read = {
 					...settle(base, progress),
 					...openQuestions,
 					...(progress.cursor === undefined ? {} : { cursor: progress.cursor }),
 				} satisfies SessionStateRead;
+				return { read, entered: enteredOf(read, approvalId, progress) };
 			}),
 		),
+	);
+
+/**
+ * The session's state, read in one transaction from the Run Ledger, the session's and its
+ * descendants' open prompts, and the inbox tray. With an input, the session is running until that
+ * input's Run has ended; "UnknownInput" when the session never admitted it, "UnknownSession" once
+ * it is deleted.
+ */
+export const readSessionState = (sessionId: string, afterInputId?: string) =>
+	Effect.map(readState(sessionId, afterInputId), (state) =>
+		typeof state === "string" ? state : state.read,
+	);
+
+/**
+ * The session's state as readSessionState reads it without an input, with `entered`: what names
+ * its entering that state, the same on every read until the state changes. Undefined once the
+ * session is deleted; `entered` is undefined while running and before any Run has ended.
+ */
+export const readSessionTransition = (sessionId: string) =>
+	Effect.map(readState(sessionId), (state) =>
+		typeof state === "string" ? undefined : state,
 	);

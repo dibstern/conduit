@@ -35,6 +35,7 @@ import {
 	type SessionState,
 	type SessionStateRead,
 	sessionStateOf,
+	stateReachOf,
 } from "../../../session/session-state.js";
 import type {
 	ProviderInfo,
@@ -219,7 +220,7 @@ export type LaunchInput = {
 	/** The New worktree's base branch. */
 	readonly baseBranch?: string | undefined;
 	readonly title?: string | undefined;
-	/** Accepted for md2y.6's webhooks, which act on it. */
+	/** false keeps the launching token's webhook quiet for this session; recorded on session.created. */
 	readonly notify?: boolean | undefined;
 	/** The Caller's key for this launch: a retry with it returns the same ids. */
 	readonly clientRequestId: string;
@@ -233,10 +234,14 @@ export type LaunchInput = {
 export class BrowserCommands extends Context.Service<
 	BrowserCommands,
 	{
-		/** CreateSession, with the session's id chosen and its launcher recorded. */
+		/** CreateSession, with the session's id chosen and its launcher and notify recorded. */
 		readonly createSession: (
 			request: Rpc.Payload<typeof CreateSession>,
-			launch: { readonly sessionId: string; readonly launchedBy: string },
+			launch: {
+				readonly sessionId: string;
+				readonly launchedBy: string;
+				readonly notify?: boolean | undefined;
+			},
 		) => Effect.Effect<
 			Rpc.Success<typeof CreateSession>,
 			Rpc.Error<typeof CreateSession>
@@ -419,11 +424,11 @@ const launcherOf = (caller: Caller) =>
 /** The originId a launch's browser commands carry, which the rate limiter keys on. */
 const originOf = (caller: Caller) => `mcp:${caller.kind}:${launcherOf(caller)}`;
 
-const sha256 = (text: string) =>
+export const sha256 = (text: string) =>
 	createHash("sha256").update(text).digest("hex");
 
 /** A UUID's shape, as the browser's input and command ids have. */
-const uuidOf = (hex: string) =>
+export const uuidOf = (hex: string) =>
 	[
 		hex.slice(0, 8),
 		hex.slice(8, 12),
@@ -613,7 +618,7 @@ export const SessionOrchestrationLive = Layer.effect(
 						worktreeBase: input.baseBranch,
 						title: input.title,
 					},
-					{ sessionId, launchedBy: launcherOf(caller) },
+					{ sessionId, launchedBy: launcherOf(caller), notify: input.notify },
 				);
 			});
 
@@ -750,11 +755,13 @@ export const SessionOrchestrationLive = Layer.effect(
 						});
 						const first = yield* read;
 						if (first.state !== "running") return first;
-						// A descendant's prompt is the session's; deltas change no state.
-						const touches = ({ sessionId: id, type }: StoredEvent) =>
-							(id === sessionId && !type.endsWith(".delta")) ||
-							type.startsWith("permission.") ||
-							type.startsWith("question.");
+						// Any session's prompt may be a descendant's, which is this session's.
+						const touches = ({ sessionId: id, type }: StoredEvent) => {
+							const reach = stateReachOf(type);
+							return (
+								reach === "lineage" || (reach === "session" && id === sessionId)
+							);
+						};
 						const settled = yield* changes.pipe(
 							Stream.chunks,
 							Stream.filter((events) => events.some(touches)),

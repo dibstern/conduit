@@ -270,6 +270,7 @@ export const createSessionForClient = <E = never>({
 	alongside,
 	draftId,
 	launchedBy,
+	notify,
 }: {
 	readonly clientId: string;
 	readonly title?: string;
@@ -283,6 +284,8 @@ export const createSessionForClient = <E = never>({
 	readonly draftId?: string;
 	/** The MCP caller that launched it, recorded on session.created. */
 	readonly launchedBy?: string;
+	/** false when that MCP launch asked for no webhook. */
+	readonly notify?: boolean | undefined;
 	readonly resolvedCreation?: Effect.Success<
 		ReturnType<typeof resolveSessionCreation>
 	>;
@@ -316,6 +319,7 @@ export const createSessionForClient = <E = never>({
 			...(alongside === undefined ? {} : { alongside }),
 			...(sessionId === undefined ? {} : { sessionId }),
 			launchedBy,
+			notify,
 		});
 
 		return yield* Effect.uninterruptibleMask((restore) =>

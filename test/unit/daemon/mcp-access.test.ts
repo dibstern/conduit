@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
 	mkdtempSync,
 	readFileSync,
@@ -24,7 +25,8 @@ import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 // secret reaches disk; the token file is readable by others; a duplicate name
 // replaces a live token; revoking an unknown name reports success; tokens or
 // lastUsedAt are lost across a restart; a corrupt file loads as "no tokens";
-// a browser, rather than the CLI socket, manages tokens.
+// a browser, rather than the CLI socket, manages tokens; a webhook secret is
+// listed, or lost across a restart.
 const directories: string[] = [];
 const directory = () => {
 	const dir = mkdtempSync("/tmp/mcp-access-");
@@ -42,7 +44,7 @@ describe("MCP Access", () => {
 	it.effect("authenticates only a live token's secret", () =>
 		Effect.gen(function* () {
 			const access = yield* makeMcpAccess(directory());
-			const secret = yield* access.create(bot);
+			const { token: secret } = yield* access.create(bot);
 			expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
 			yield* TestClock.adjust("1 second");
@@ -67,7 +69,7 @@ describe("MCP Access", () => {
 		Effect.gen(function* () {
 			const dir = directory();
 			const access = yield* makeMcpAccess(dir);
-			const secret = yield* access.create(bot);
+			const { token: secret } = yield* access.create(bot);
 			yield* TestClock.adjust("1 second");
 			yield* access.authenticate(secret);
 
@@ -84,10 +86,46 @@ describe("MCP Access", () => {
 		}),
 	);
 
+	it.effect(
+		"lists a webhook's URL but never its secret, and signs with it after a restart",
+		() =>
+			Effect.gen(function* () {
+				const dir = directory();
+				const webhookUrl = "https://bot.example.com/hook";
+				const { webhookSecret } = yield* (yield* makeMcpAccess(dir)).create({
+					...bot,
+					webhookUrl,
+				});
+				expect(webhookSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+				const restarted = yield* makeMcpAccess(dir);
+				expect(yield* restarted.list).toEqual([
+					{ ...bot, webhookUrl, createdAt: 0 },
+				]);
+				const signed = yield* restarted.signWebhook(
+					{ name: "bot", createdAt: 0 },
+					"{}",
+				);
+				expect(Option.getOrThrow(signed)).toEqual({
+					url: webhookUrl,
+					signature: `sha256=${createHmac("sha256", webhookSecret ?? "")
+						.update("{}")
+						.digest("hex")}`,
+				});
+				// A token without a webhook, or a same-named one minted later, signs nothing.
+				yield* restarted.revoke("bot");
+				yield* restarted.create(bot);
+				expect(
+					Option.isNone(
+						yield* restarted.signWebhook({ name: "bot", createdAt: 0 }, "{}"),
+					),
+				).toBe(true);
+			}),
+	);
+
 	it.effect("refuses a duplicate name and an unknown revoke", () =>
 		Effect.gen(function* () {
 			const access = yield* makeMcpAccess(directory());
-			const secret = yield* access.create(bot);
+			const { token: secret } = yield* access.create(bot);
 			const duplicate = yield* Effect.exit(
 				access.create({ ...bot, access: "read" }),
 			);

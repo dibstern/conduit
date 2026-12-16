@@ -1352,12 +1352,8 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							: new WsRpcError({ message: formatErrorDetail(error) }),
 					),
 				),
-			CreateMcpToken: ({ name, access, ceiling }) =>
-				fromCli(
-					Effect.map(mcpAccess.create({ name, access, ceiling }), (token) => ({
-						token,
-					})),
-				),
+			CreateMcpToken: ({ name, access, ceiling, webhookUrl }) =>
+				fromCli(mcpAccess.create({ name, access, ceiling, webhookUrl })),
 			ListMcpTokens: () =>
 				fromCli(Effect.map(mcpAccess.list, (tokens) => ({ tokens }))),
 			RevokeMcpToken: ({ name }) =>

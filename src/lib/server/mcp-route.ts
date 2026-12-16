@@ -164,7 +164,12 @@ const makeServer = (
 				workspace: z.enum(["worktree", "local"]).optional(),
 				baseBranch: z.string().optional(),
 				title: z.string().optional(),
-				notify: z.boolean().optional(),
+				notify: z
+					.boolean()
+					.optional()
+					.describe(
+						"false: no webhook for this session. Otherwise, if your token has a webhook, it receives a POST each time the session becomes idle, needs_answer or needs_approval: JSON { eventId, kind, sessionId, projectSlug, token, runOutcome (idle only), title }, signed in X-Conduit-Signature as sha256=<hex HMAC-SHA256 of the exact body bytes> with the webhook secret. A retry repeats the eventId.",
+					),
 				clientRequestId: z
 					.string()
 					.min(1)

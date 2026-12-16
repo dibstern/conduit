@@ -39,6 +39,7 @@ import {
 	McpTokenAccessSchema,
 	McpTokenCeilingSchema,
 	McpTokenSchema,
+	McpWebhookUrlSchema,
 } from "./mcp-access.js";
 import { type ProjectColor, ProjectColorSchema } from "./project-color.js";
 import {
@@ -3560,14 +3561,18 @@ export const MarkServer = Rpc.make("MarkServer", {
 	error: WsRpcError,
 });
 
-/** `conduit mcp token create`: the secret is returned here once and never again. */
+/** `conduit mcp token create`: the secrets are returned here once and never again. */
 export const CreateMcpToken = Rpc.make("CreateMcpToken", {
 	payload: Schema.TaggedStruct("CreateMcpToken", {
 		name: NonEmptyString,
 		access: McpTokenAccessSchema,
 		ceiling: McpTokenCeilingSchema,
+		webhookUrl: Schema.optional(McpWebhookUrlSchema),
 	}),
-	success: Schema.Struct({ token: Schema.String }),
+	success: Schema.Struct({
+		token: Schema.String,
+		webhookSecret: Schema.optional(Schema.String),
+	}),
 	error: WsRpcError,
 });
 

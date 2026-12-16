@@ -383,8 +383,9 @@ Commands:
   doctor                Check registered projects' shell env and tools locally
   server mark <port> --serving|--awaited
                         From an agent's shell: declare a server the session runs
-  mcp token create --name <name> --access read|drive --ceiling ask|acceptEdits|auto|full
-                        Mint an MCP bearer token; it is printed once
+  mcp token create --name <name> --access read|drive --ceiling ask|acceptEdits|auto|full [--webhook-url <url>]
+                        Mint an MCP bearer token; it is printed once, with the
+                        webhook's signing secret (see conduit mcp for the format)
   mcp token list        List MCP tokens
   mcp token revoke <name>
                         Revoke an MCP token

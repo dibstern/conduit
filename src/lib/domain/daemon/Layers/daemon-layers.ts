@@ -165,6 +165,7 @@ import {
 	KeepAwakeLive,
 	keepAwakeCommandPrepare,
 } from "./keep-awake-layer.js";
+import { McpWebhooksLive } from "./mcp-webhooks-layer.js";
 import { MessageSurfacingSettingsLive } from "./message-surfacing-settings-layer.js";
 import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
 import { OwnerScopesLive } from "./owner-scopes-layer.js";
@@ -1085,6 +1086,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const scopedFibers = Layer.mergeAll(
 		DaemonRpcServerLive,
 		AskAlertsLive,
+		McpWebhooksLive,
 		reactors,
 		AutoSettleLive(),
 		WorktreeCleanupLive(),
