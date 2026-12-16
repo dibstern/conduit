@@ -1051,6 +1051,9 @@ test.describe("OpenCode attachment ingress", () => {
 			MANAGED_OPENCODE_ACCOUNT_ID,
 			"opencode",
 		);
+		// The first turn creates the native session; before it, OpenCode has no
+		// history to backfill.
+		await browser.send(sessionId, "first", 60_000);
 		const created = Date.now();
 		const messageId = "snapshot-image-user";
 		const history = (name: string) => [
