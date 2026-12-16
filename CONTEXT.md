@@ -443,12 +443,25 @@ _Avoid_: system message, which names the browser's rendering of one.
 ## Tool Call
 
 A **tool call** is one tool invocation, recorded only by its existing tool row
-in the `message_parts` projection. The row carries the Run id, the folder, real
-start and end times and, inside a subagent, the parent tool call. It is open
+in the `message_parts` projection. The row carries the Run id, the folder,
+start and end times on the Server Clock and, inside a subagent, the parent tool
+call. How long it ran is end (or now) minus start, worked out on read; no
+stored duration (ADR-0018). It is open
 while its row is running; a background tool stays open while the Run Ledger
 reports its task live. It owns no lifecycle and records no file writes: Run
 state and busy belong to the Run Ledger, and file restore never reads it.
 _Avoid_: Execution Span, Tool Span, a separate span table.
+
+## Server Clock
+
+The **Server Clock** is the daemon host's wall clock, which stamps every time
+conduit stores. The one exception is a tool row a snapshot creates: it takes
+its start and end from the same provider part, the only evidence for history.
+A row a live event started keeps both ends on the Server Clock. The browser
+never compares a stored time with its own `Date.now()`: its clock store
+measures an offset to the Server Clock on each connect and whenever the page
+becomes visible, and every timer reads that store's `now` (ADR-0018).
+_Avoid_: provider clock, browser clock, for anything compared with a stored time.
 
 ## Page Tool
 
