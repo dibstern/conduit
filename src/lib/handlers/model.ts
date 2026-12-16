@@ -36,6 +36,7 @@ import {
 	ConfigTag,
 	LoggerTag,
 	OpenCodeModelServiceTag,
+	type OpenCodeProviderList,
 	OrchestrationEngineTag,
 } from "../domain/project-services/Services/services.js";
 import {
@@ -222,6 +223,47 @@ export function groupGeoRoutingModels<T extends { id: string; name: string }>(
 		});
 	}
 	return result;
+}
+
+const openCodeModel = (
+	m: NonNullable<OpenCodeProviderList["providers"][number]["models"]>[number],
+	provider: string,
+) => {
+	const variants = modelParameterChoices(m).offered();
+	return {
+		id: m.id,
+		name: m.name || m.id,
+		provider,
+		...(m.limit && { limit: { ...m.limit } }),
+		...(variants.length > 0 && { variants: [...variants] }),
+	};
+};
+
+/** OpenCode's connected vendors with their models, as the model picker lists them. */
+export function connectedOpenCodeProviders(
+	listed: Pick<OpenCodeProviderList, "providers" | "connected">,
+	instanceId?: string,
+): ProviderInfo[] {
+	const connected = new Set(listed.connected);
+	return listed.providers
+		.filter((p) => connected.has(p.id) || connected.has(p.name))
+		.map((p) => {
+			const providerId = p.id || p.name;
+			const models = (p.models ?? []).map((m) => openCodeModel(m, providerId));
+			return {
+				id: providerId,
+				...(instanceId === undefined ? {} : { instanceId }),
+				name: p.name || p.id,
+				configured: true,
+				// Provider catalogs arrive in arbitrary order; sort for the picker.
+				models: (providerId === "amazon-bedrock"
+					? groupGeoRoutingModels(models)
+					: models
+				).sort((a, b) =>
+					a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+				),
+			};
+		});
 }
 
 export const getModelsResponse = (
@@ -411,32 +453,11 @@ export const getModelsResponse = (
 								});
 						}),
 					);
-				const connectedSet = new Set(openCodeProviderResult.success.connected);
 				providers.push(
-					...openCodeProviderResult.success.providers
-						.map((p) => {
-							const providerId = p.id || p.name || "";
-							const models = (p.models ?? []).map((m) => ({
-								id: m.id,
-								name: m.name || m.id,
-								provider: providerId,
-								...(m.limit && { limit: { ...m.limit } }),
-								...(modelParameterChoices(m).offered().length > 0 && {
-									variants: [...modelParameterChoices(m).offered()],
-								}),
-							}));
-							return {
-								id: providerId,
-								...(instanceId === undefined ? {} : { instanceId }),
-								name: p.name || p.id || "",
-								configured: connectedSet.has(p.id) || connectedSet.has(p.name),
-								models:
-									providerId === "amazon-bedrock"
-										? groupGeoRoutingModels(models)
-										: models,
-							};
-						})
-						.filter((p) => p.configured),
+					...connectedOpenCodeProviders(
+						openCodeProviderResult.success,
+						instanceId,
+					),
 				);
 			} else {
 				if (input.requireCatalog)
@@ -445,13 +466,6 @@ export const getModelsResponse = (
 					`OpenCode provider discovery failed during model refresh: ${formatErrorDetail(openCodeProviderResult.failure)}`,
 				);
 			}
-		}
-
-		// Provider catalogs arrive in arbitrary order; sort for the picker.
-		for (const provider of providers) {
-			provider.models.sort((a, b) =>
-				a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-			);
 		}
 
 		const fallbackModel = activeId

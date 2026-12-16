@@ -1001,7 +1001,7 @@
 		},
 		"src/lib/handlers/model.ts": {
 			"lib.handlers.model.applyLiveSessionSettings": 12,
-			"lib.handlers.model.getModelsResponse": 134,
+			"lib.handlers.model.getModelsResponse": 122,
 			"lib.handlers.model.groupGeoRoutingModels": 16,
 			"lib.handlers.model.setTitleGenerationGlobally": 9,
 			"lib.handlers.model.switchModelForSession": 12,

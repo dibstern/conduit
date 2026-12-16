@@ -30,7 +30,7 @@ import {
 	type ProjectParts,
 	ProjectServices,
 } from "../../../src/lib/domain/daemon/Services/project-services.js";
-import { SessionOrchestrationLive } from "../../../src/lib/domain/daemon/Services/session-orchestration.js";
+import { SessionOrchestration } from "../../../src/lib/domain/daemon/Services/session-orchestration.js";
 import {
 	type ProjectSettings,
 	ProjectSettingsTag,
@@ -58,6 +58,7 @@ import type {
 } from "../../../src/lib/server/push.js";
 import type { ConnectionHealth } from "../../../src/lib/types.js";
 import { makeDaemonStoreTestLayer } from "../../helpers/daemon-rpc.js";
+import { partialFake } from "../../helpers/partial-fake.js";
 
 /** The stub push layer has no subscribed devices, so nothing is delivered. */
 const noDevices: PushDeliveryReport = {
@@ -203,7 +204,10 @@ const makeDaemonRouterLayer = (
 		Layer.provideMerge(
 			Layer.mergeAll(
 				Layer.effect(McpAccess, makeMcpAccess(staticDir)),
-				SessionOrchestrationLive,
+				// No test here calls a tool.
+				Layer.succeed(SessionOrchestration)(
+					partialFake<SessionOrchestration["Service"]>({}),
+				),
 			),
 		),
 		Layer.provideMerge(

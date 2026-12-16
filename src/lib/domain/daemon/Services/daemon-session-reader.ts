@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { Data, Effect, Exit, Layer, Option } from "effect";
+import { Context, Data, Effect, Exit, Layer, Option } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Failure from "../../../effect/failure-classification.js";
 import type { PersistenceStore } from "../../../persistence/effect/live.js";
@@ -25,9 +25,13 @@ import type {
 	SessionInfo,
 } from "../../../shared-types.js";
 import type { StoredProject } from "../../../types.js";
+import { DaemonSessionQueryServiceTag } from "../../project-services/Services/daemon-session-query-service.js";
 import type { AccountDirectory } from "./account-directory.js";
 import { DaemonStoreAvailability } from "./daemon-store-availability.js";
-import { projectReadDatabase } from "./project-read-database.js";
+import {
+	persistenceStoreContext,
+	projectReadDatabase,
+} from "./project-read-database.js";
 import {
 	allProjects,
 	type ProjectRegistryTag,
@@ -436,3 +440,22 @@ export const resolveDaemonOpenCodeSession = (
 		}
 		return match;
 	}).pipe(Effect.withSpan("daemonSessions.resolveOpenCode"));
+
+/** Every project's session lists over the daemon store, for project RPCs and /mcp. */
+export const DaemonSessionQueryLive = Layer.effect(
+	DaemonSessionQueryServiceTag,
+	Effect.gen(function* () {
+		const store = Context.merge(
+			yield* Effect.context<
+				ProjectRegistryTag | AccountDirectory | SessionActivityTag
+			>(),
+			yield* persistenceStoreContext,
+		);
+		return DaemonSessionQueryServiceTag.of({
+			list: (options) =>
+				listDaemonSessions(options).pipe(Effect.provide(store)),
+			listArchived: (options) =>
+				listArchivedSessions(options).pipe(Effect.provide(store)),
+		});
+	}),
+);

@@ -80,7 +80,12 @@ describe("MCP tokens and /mcp", () => {
 		const mcp = await connectMcp(fixture.baseUrl, token, exchanges);
 		try {
 			const { tools } = await mcp.listTools();
-			expect(tools.map((tool) => tool.name)).toEqual(["conduit_project_list"]);
+			expect(tools.map((tool) => tool.name)).toEqual([
+				"conduit_project_list",
+				"conduit_capabilities",
+				"conduit_session_list",
+				"conduit_session_read",
+			]);
 			const listed = await mcp.callTool("conduit_project_list");
 			expect(listed.isError).not.toBe(true);
 			expect(listed.structuredContent).toEqual({

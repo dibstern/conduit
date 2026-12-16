@@ -106,6 +106,7 @@ import {
 	DaemonEventBusLive,
 	DaemonEventBusTag,
 } from "../Services/daemon-pubsub.js";
+import { DaemonSessionQueryLive } from "../Services/daemon-session-reader.js";
 import { DaemonSettings } from "../Services/daemon-settings.js";
 import { makeDaemonStateLive } from "../Services/daemon-state.js";
 import { DaemonTurnsLive } from "../Services/daemon-turns.js";
@@ -893,7 +894,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		MessageSurfacingSettingsLive,
 		LaunchProgressTrackerLive,
 		McpAccessLive,
-		SessionOrchestrationLive,
 	).pipe(Layer.provideMerge(withProviderAdapters));
 	const withSessionGit = Layer.unwrap(
 		Effect.gen(function* () {
@@ -1006,8 +1006,13 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		claudeSdk: options.claudeSdk,
 		pollerTimings: options.pollerTimings,
 	}).pipe(Layer.provideMerge(withOrchestration));
-	const withKeepAwake = KeepAwakeFollowerLive.pipe(
+	// /mcp reads sessions through the daemon store and opens their projects.
+	const withSessionOrchestration = SessionOrchestrationLive.pipe(
+		Layer.provideMerge(DaemonSessionQueryLive),
 		Layer.provideMerge(withProjectServices),
+	);
+	const withKeepAwake = KeepAwakeFollowerLive.pipe(
+		Layer.provideMerge(withSessionOrchestration),
 	);
 	const withDaemonControl = DaemonHandleLive.pipe(
 		Layer.provideMerge(withKeepAwake),

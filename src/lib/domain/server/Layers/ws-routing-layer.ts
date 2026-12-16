@@ -19,17 +19,11 @@ import type {
 import { makeRoutedWsRpcWebSocketHandler } from "../../../server/ws-rpc-handler.js";
 import { ShutdownSignalTag } from "../../daemon/Layers/daemon-layers.js";
 import { DaemonWsRpcHandlersTag } from "../../daemon/Layers/daemon-ws-rpc-layer.js";
-import type { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { DaemonConfigFile } from "../../daemon/Services/daemon-config-file.js";
 import { DaemonOrchestration } from "../../daemon/Services/daemon-orchestration.js";
 import { DaemonEventBusTag } from "../../daemon/Services/daemon-pubsub.js";
-import {
-	listArchivedSessions,
-	listDaemonSessions,
-} from "../../daemon/Services/daemon-session-reader.js";
 import { DaemonSettings } from "../../daemon/Services/daemon-settings.js";
 import type { DaemonStateTag } from "../../daemon/Services/daemon-state.js";
-import { persistenceStoreContext } from "../../daemon/Services/project-read-database.js";
 import {
 	getProject,
 	markError,
@@ -43,17 +37,13 @@ import {
 	ProjectServices,
 } from "../../daemon/Services/project-services.js";
 import { ProviderAdapters } from "../../daemon/Services/provider-adapters.js";
-import type { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import type { SessionDirectory } from "../../daemon/Services/session-directory.js";
 import type { Usage } from "../../daemon/Services/usage.js";
 import type { UserAvatar } from "../../daemon/Services/user-avatar.js";
 import type { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
 import type { RateLimiterTag } from "../../project-services/Layers/rate-limiter-layer.js";
 import type { AlertsTag } from "../../project-services/Services/alerts.js";
-import {
-	DaemonSessionQueryServiceError,
-	DaemonSessionQueryServiceTag,
-} from "../../project-services/Services/daemon-session-query-service.js";
+import type { DaemonSessionQueryServiceTag } from "../../project-services/Services/daemon-session-query-service.js";
 import { DraftPreWarmTag } from "../../project-services/Services/draft-prewarm.js";
 import { InstanceManagementServiceLive } from "../../project-services/Services/instance-management-service.js";
 import { ProjectManagementServiceLive } from "../../project-services/Services/project-management-service.js";
@@ -124,14 +114,6 @@ export const ProjectRpcContextsLive = Layer.effect(
 		const projects = yield* ProjectServices;
 		const { registry } = yield* ProviderAdapters;
 		const { drafts } = yield* DaemonOrchestration;
-		const store = Context.merge(
-			yield* Effect.context<
-				ProjectRegistryTag | AccountDirectory | SessionActivityTag
-			>(),
-			yield* persistenceStoreContext,
-		);
-		const queryError = (cause: unknown) =>
-			new DaemonSessionQueryServiceError({ cause });
 		// Project, instance and scan RPCs are the daemon handlers'; these refuse.
 		const refusing = yield* Layer.build(
 			Layer.mergeAll(
@@ -151,24 +133,13 @@ export const ProjectRpcContextsLive = Layer.effect(
 				| AlertsTag
 				| RateLimiterTag
 				| SessionManagerServiceTag
+				// Deleting a worktree asks which sessions in other projects still use it.
+				| DaemonSessionQueryServiceTag
 			>(),
 			refusing,
 		).pipe(
 			Context.add(ProviderRegistryTag, registry),
 			Context.add(DraftPreWarmTag, drafts),
-			// Deleting a worktree asks which sessions in other projects still use it.
-			Context.add(DaemonSessionQueryServiceTag, {
-				list: (options) =>
-					listDaemonSessions(options).pipe(
-						Effect.provide(store),
-						Effect.mapError(queryError),
-					),
-				listArchived: (options) =>
-					listArchivedSessions(options).pipe(
-						Effect.provide(store),
-						Effect.mapError(queryError),
-					),
-			}),
 		);
 		const unavailable = (slug: string, cause: unknown) =>
 			new WsRpcError({

@@ -73,7 +73,8 @@ const catalogModel = (model: ModelInfo, driver: Harness) => {
 	};
 };
 
-const providerFromCatalog = (
+/** One account's catalog as the browser's model picker shows it. */
+export const providerFromCatalog = (
 	models: readonly ModelInfo[],
 	driver: Harness,
 ): ProviderInfo => ({
