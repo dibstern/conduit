@@ -90,8 +90,16 @@ export type LedgerCommand =
 	| { readonly verb: "observe"; readonly observation: Observation }
 	| { readonly verb: "control"; readonly control: Control }
 	| { readonly verb: "settle"; readonly settlement: Settlement }
-	/** D64: an activity event folded only while a model notice is outstanding, to withdraw it. */
-	| { readonly verb: "activity" };
+	/**
+	 * D64: an activity event folded only while a notice is outstanding, to withdraw it: `tool` for
+	 * the session's tool event, its row and whether it ended; `subagent` for an event of the
+	 * session's subagent, the child on the path to it (5dwwx.32.3).
+	 */
+	| {
+			readonly verb: "activity";
+			readonly tool?: { readonly id: string; readonly ended: boolean };
+			readonly subagent?: string;
+	  };
 
 export type Observation =
 	/** A kind the send cannot produce is Rejected at decide (3.4); SendToken carries no kind. */
@@ -367,6 +375,8 @@ export interface QuietTool {
 	readonly name: string;
 	readonly startedAt: number;
 	readonly quietSince: number;
+	/** The subagent session a Task row names (5dwwx.5); its progress is the row's (5dwwx.32.3). */
+	readonly subagent?: string;
 }
 
 export type Settlement =

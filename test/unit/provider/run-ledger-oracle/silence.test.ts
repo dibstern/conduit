@@ -26,6 +26,10 @@
  * 14. Stacked: a second model notice leaves the first shown.
  * 15. Stopped: the Run's end, or activity after it, withdraws the notice.
  * 16. Forgotten: a re-arm (late fire, answer) or a restart loses the outstanding notice.
+ * Tool notices (5dwwx.32.3):
+ * 17. Crossed: a parallel tool's progress or end, or activity naming no tool, withdraws a tool notice.
+ * 18. Pinged: a Task row's own progress withdraws its notice, or its subagent's progress does not.
+ * 19. Drift: the decider and the reference withdraw different notices for one activity.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -93,6 +97,10 @@ const silences = (decision: ReturnType<typeof step>) =>
 const withdrawn = (decision: ReturnType<typeof step>) =>
 	decision.tag === "Accepted" ? decision.withdrawn : [];
 const activity = (d: Driver, at?: number) => step(d, { verb: "activity" }, at);
+const toolActivity = (d: Driver, id: string, ended: boolean) =>
+	step(d, { verb: "activity", tool: { id, ended } });
+const subagentActivity = (d: Driver, subagent: string) =>
+	step(d, { verb: "activity", subagent });
 const askQuestion = (d: Driver, token: SendToken, interactionId: string) =>
 	observe(d, token, {
 		kind: "interaction_requested",
@@ -308,6 +316,48 @@ describe.each(providers)("%s silence deadline (D64)", (provider) => {
 		expect(withdrawn(activity(d))).toEqual([]);
 	});
 
+	it("a tool notice is withdrawn by its own tool's progress or end, never by a parallel tool or other activity", () => {
+		const { d } = silent();
+		const start = d.now;
+		const reading = { tools: [tool("a", start), tool("b", start)] };
+		expect(
+			fireUntil(d, start + silence.toolMs + 1, () => reading).flatMap(
+				({ silences }) => silences,
+			),
+		).toHaveLength(2);
+		// 17: a ping, the model's activity or a parallel tool's start names no noticed tool.
+		expect(withdrawn(activity(d))).toEqual([]);
+		expect(withdrawn(toolActivity(d, "c", true))).toEqual([]);
+		const [b, ...more] = withdrawn(toolActivity(d, "b", false));
+		expect(b).toMatch(/^silence-\d+-1$/);
+		expect(more).toEqual([]);
+		expect(withdrawn(toolActivity(d, "b", true))).toEqual([]);
+		expect(withdrawn(toolActivity(d, "a", true))).toEqual([
+			b?.replace(/-1$/, "-0"),
+		]);
+	});
+
+	it("a Task notice is withdrawn by its subagent's progress or its own end, not its own progress", () => {
+		const { d } = silent();
+		const start = d.now;
+		const reading = {
+			tools: [
+				{ ...tool("t1", start), subagent: "child-1" },
+				{ ...tool("t2", start), subagent: "child-2" },
+			],
+		};
+		fireUntil(d, start + silence.toolMs + 1, () => reading);
+		// 18: Claude's ping on the Task row, and another subagent's progress.
+		expect(withdrawn(toolActivity(d, "t1", false))).toEqual([]);
+		expect(withdrawn(subagentActivity(d, "child-3"))).toEqual([]);
+		expect(withdrawn(subagentActivity(d, "child-1"))).toEqual([
+			expect.stringMatching(/^silence-\d+-0$/),
+		]);
+		expect(withdrawn(toolActivity(d, "t2", true))).toEqual([
+			expect.stringMatching(/^silence-\d+-1$/),
+		]);
+	});
+
 	it("a log decided without policy.silence has no silence deadline", () => {
 		const d = new Driver(provider, "decider");
 		running(d);
@@ -381,8 +431,8 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 				}[] = [];
 				let started = 0;
 				let floor = start;
-				// The model notice the trace has not yet seen withdrawn (13, 14).
-				let outstanding = false;
+				// The notices the trace has not yet seen withdrawn, by "model" or tool id (13, 14, 17).
+				const shown = new Set<string>();
 				const gone = new Set<string>();
 				const withdraws = (
 					decided: ReturnType<typeof step>,
@@ -395,13 +445,18 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 						gone.add(id);
 					}
 				};
-				const counted = () => {
+				const counted = (tool?: { id: string; ended: boolean }) => {
 					now++;
-					withdraws(
-						both((d) => activity(d, now)),
-						outstanding ? 1 : 0,
+					const keys = ["model", ...(tool ? [tool.id] : [])].filter((key) =>
+						shown.has(key),
 					);
-					outstanding = false;
+					withdraws(
+						both((d) =>
+							step(d, { verb: "activity", ...(tool ? { tool } : {}) }, now),
+						),
+						keys.length,
+					); // 19
+					for (const key of keys) shown.delete(key);
 					lastActivity = now;
 					quietSince = Math.max(quietSince, now);
 					fresh = true;
@@ -455,14 +510,14 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 							if (open === undefined) break;
 							open.quietSince = now;
 							open.fresh = true;
-							counted();
+							counted({ id: open.toolId, ended: false });
 							break;
 						}
 						case "toolEnd": {
 							const closed = tools[next.pick % Math.max(tools.length, 1)];
 							if (closed === undefined) break;
 							tools = tools.filter((open) => open !== closed);
-							counted();
+							counted({ id: closed.toolId, ended: true });
 							break;
 						}
 						case "ask":
@@ -504,9 +559,11 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 								break;
 							}
 							if (noticed.length > 0) expect(waiting).toBe(false); // 3
-							const model = noticed.some(({ subject }) => subject === "model");
-							withdraws(decided, model && outstanding ? 1 : 0); // 14
-							outstanding ||= model;
+							const keys = noticed.map((notice) =>
+								notice.subject === "model" ? "model" : notice.tool.toolId,
+							);
+							withdraws(decided, keys.filter((key) => shown.has(key)).length); // 14
+							for (const key of keys) shown.add(key);
 							for (const notice of noticed) {
 								if (notice.subject === "model") {
 									expect(tools).toEqual([]); // 9

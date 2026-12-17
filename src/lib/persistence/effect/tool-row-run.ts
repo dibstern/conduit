@@ -174,7 +174,9 @@ export const stampThinkingRun = (sessionId: string, partId: string) =>
 export const quietTools = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		return yield* sql<QuietTool & { subagent: string | null }>`
+		return yield* sql<
+			Omit<QuietTool, "subagent"> & { subagent: string | null }
+		>`
 			SELECT p.id AS toolId, COALESCE(p.tool_name, 'Tool') AS name,
 				COALESCE(p.started_at, p.created_at) AS startedAt,
 				COALESCE(p.last_progress_at, p.started_at, p.created_at) AS quietSince,

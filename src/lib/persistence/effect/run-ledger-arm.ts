@@ -397,11 +397,12 @@ const silenceReading = (event: StoredEvent) =>
 			),
 		);
 		const tools = (yield* quietTools(event.sessionId)).map(
-			({ subagent, ...tool }) => {
-				const since = subagent === null ? undefined : progress.get(subagent);
+			({ subagent, ...tool }): QuietTool => {
+				if (subagent === null) return tool;
+				const since = progress.get(subagent);
 				return since === undefined
-					? tool
-					: { ...tool, quietSince: Math.max(tool.startedAt, since) };
+					? { ...tool, subagent }
+					: { ...tool, subagent, quietSince: Math.max(tool.startedAt, since) };
 			},
 		);
 		return {
@@ -1036,28 +1037,85 @@ const ledgerFor = (event: StoredEvent) =>
 		return yield* loadLedger(event.sessionId);
 	});
 
-/** D64 withdrawal: activity no other command folds withdraws an outstanding notice. */
+/** D64 withdrawal: activity no other command folds withdraws an outstanding notice; a tool's names it. */
 const ledgerCommandFor = (event: StoredEvent, ledger: Ledger) =>
 	Effect.map(
 		commandFor(event, ledger.provider, ledger.state),
 		(command): LedgerCommand | undefined =>
 			command ??
-			(activity.has(event.type) && ledger.row?.noticeOutstanding
-				? { verb: "activity" }
-				: undefined),
+			(!activity.has(event.type) || !ledger.row?.noticeOutstanding
+				? undefined
+				: event.type === "tool.started" ||
+						event.type === "tool.running" ||
+						event.type === "tool.completed"
+					? {
+							verb: "activity",
+							tool: {
+								id: event.data.partId,
+								ended: event.type === "tool.completed",
+							},
+						}
+					: { verb: "activity" }),
 	);
 
 /** D64 withdrawal: the arm alone stamps a withdrawn notice, with the fact that decided it. */
-const stampWithdrawn = (event: StoredEvent, ids: readonly string[]) =>
+const stampWithdrawn = (
+	sessionId: string,
+	event: StoredEvent,
+	ids: readonly string[],
+) =>
 	Effect.gen(function* () {
 		if (ids.length === 0) return [];
 		const sql = yield* SqlClient.SqlClient;
 		const rows = yield* sql<{ id: string }>`UPDATE messages
 			SET withdrawn_sequence = ${event.sequence}
-			WHERE session_id = ${event.sessionId} AND withdrawn_sequence IS NULL
+			WHERE session_id = ${sessionId} AND withdrawn_sequence IS NULL
 				AND id IN ${sql.in(ids)}
 			RETURNING id`;
 		return rows.map(({ id }) => id);
+	});
+
+/**
+ * D64 (5dwwx.32.3): a subagent's progress, any activity but a ping, is activity for every
+ * session above it, naming the child on the path to each. Only a session whose row says a notice
+ * is outstanding loads its ledger, so a subagent's events cost one walk up its parents.
+ */
+const withdrawAbove = (event: StoredEvent, ctx: ProjectionContext) =>
+	Effect.gen(function* () {
+		if (!activity.has(event.type) || event.type === "provider.alive")
+			return untouched;
+		const sql = yield* SqlClient.SqlClient;
+		const above = yield* sql<{ session_id: string; subagent: string }>`
+			WITH RECURSIVE up(id, subagent) AS (
+				SELECT parent_id, id FROM sessions
+					WHERE id = ${event.sessionId} AND side_thread = 0 AND parent_id IS NOT NULL
+				UNION SELECT s.parent_id, s.id FROM up JOIN sessions s ON s.id = up.id
+					WHERE s.side_thread = 0 AND s.parent_id IS NOT NULL)
+			SELECT r.session_id, up.subagent FROM up
+				JOIN run_ledger_sessions r ON r.session_id = up.id AND r.notice_outstanding = 1`;
+		return yield* Effect.forEach(above, ({ session_id, subagent }) =>
+			Effect.gen(function* () {
+				const ledger = yield* loadLedger(session_id);
+				if (!ledger || event.sequence <= ledger.eventSequence) return [];
+				// Activity mints no id and issues no effect, so the walk runs none.
+				const decision = decide(
+					ledger.state,
+					{ verb: "activity", subagent },
+					{
+						now: event.createdAt,
+						sequence: event.sequence,
+						newId: () => `${event.sequence}.${session_id}`,
+						policy: RUN_LEDGER_POLICY,
+					},
+				);
+				if (decision.tag === "Rejected" || decision.events.length === 0)
+					return [];
+				yield* commitLedger(session_id, ledger, decision, {
+					event: event.sequence,
+				});
+				return yield* stampWithdrawn(session_id, event, decision.withdrawn);
+			}),
+		).pipe(Effect.flatMap((ids) => stampMessage(ids.flat(), ctx)));
 	});
 
 const untouched: ProjectionTouch = {
@@ -1314,7 +1372,11 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
-				const withdrawn = yield* stampWithdrawn(event, decision.withdrawn);
+				const withdrawn = yield* stampWithdrawn(
+					event.sessionId,
+					event,
+					decision.withdrawn,
+				);
 				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(
 					[
@@ -1493,6 +1555,10 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 							),
 						])
 					: mergeTouches([touch, delisted, lost, thinking]);
-			}),
+			}).pipe(
+				Effect.zipWith(withdrawAbove(event, ctx), (own, above) =>
+					mergeTouches([own, above]),
+				),
+			),
 	};
 }

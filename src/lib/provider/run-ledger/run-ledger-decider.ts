@@ -771,40 +771,80 @@ function fireSilence(
 }
 
 type Notices = NonNullable<Exec["silence"]>["notices"];
+type Notice = NonNullable<Notices>[number];
+type Activity = Extract<LedgerCommand, { readonly verb: "activity" }>;
 
-/** D64: notices each due since the last check; a new model notice withdraws the outstanding one. */
+/** D64: the notice a silence posts; its id is the arm's row for it (writeTranscriptNotice). */
+const noticeOf = (silence: Silence, id: string): Notice =>
+	silence.subject === "model"
+		? { subject: "model", id }
+		: {
+				subject: "tool",
+				id,
+				toolId: silence.tool.toolId,
+				...(silence.tool.subagent === undefined
+					? {}
+					: { subagent: silence.tool.subagent }),
+			};
+
+/** D64: notices of one subject, the model or one tool, show at most one at a time. */
+const sameSubject = (a: Notice, b: Notice) =>
+	a.subject === "model"
+		? b.subject === "model"
+		: b.subject === "tool" && a.toolId === b.toolId;
+
+/**
+ * D64 (5dwwx.32.3): any activity withdraws a model notice. A tool notice goes on its own tool's
+ * end or progress; a Task's own progress is only a ping, so its subagent's progress stands in.
+ */
+const withdraws = (notice: Notice, activity: Activity) =>
+	notice.subject === "model" ||
+	(notice.subagent !== undefined && activity.subagent === notice.subagent) ||
+	(activity.tool?.id === notice.toolId &&
+		(activity.tool.ended || notice.subagent === undefined));
+
+/** D64: notices each due since the last check; a new notice withdraws the outstanding one of its subject. */
 function noticeDues(
 	dues: readonly { readonly at: number; readonly silence: Silence }[],
 	silence: NonNullable<Exec["silence"]>,
 	now: number,
 	step: Step,
 ): Notices {
-	let notices = silence.notices;
+	let notices = silence.notices ?? [];
 	for (const due of dues) {
 		if (due.at <= silence.checkedAt || due.at > now) continue;
-		// The arm's row for it is silence-<sequence>-<its index on the decision> (writeTranscriptNotice).
-		const id = `silence-${step.sequence}-${step.silences.length}`;
+		const notice = noticeOf(
+			due.silence,
+			`silence-${step.sequence}-${step.silences.length}`,
+		);
 		step.silences.push(due.silence);
-		if (due.silence.subject !== "model") continue;
-		// Stacked notices show at most one.
-		step.withdrawn.push(...(notices ?? []).map((notice) => notice.id));
-		notices = [{ subject: "model", id }];
+		for (const shown of notices)
+			if (sameSubject(shown, notice)) step.withdrawn.push(shown.id);
+		notices = [
+			...notices.filter((shown) => !sameSubject(shown, notice)),
+			notice,
+		];
 	}
-	return notices;
+	return notices.length > 0 ? notices : undefined;
 }
 
-/** D64: activity withdraws every outstanding notice of a Launched Run; a Run's end withdraws none. */
-function withdrawNotices(book: Book, step: Step): Outcome {
+/** D64: activity withdraws the outstanding notices of a Launched Run it reaches; a Run's end withdraws none. */
+function withdrawNotices(book: Book, step: Step, activity: Activity): Outcome {
 	let withdrew = false;
 	for (const run of book.runs) {
 		const silence = run.exec.silence;
-		if (run.phase !== "Launched" || !silence?.notices?.length) continue;
-		step.withdrawn.push(...silence.notices.map((notice) => notice.id));
-		const { notices: _, ...kept } = silence;
-		run.exec.silence = kept;
+		if (run.phase !== "Launched" || !silence?.notices) continue;
+		const kept = silence.notices.filter(
+			(notice) => !withdraws(notice, activity),
+		);
+		if (kept.length === silence.notices.length) continue;
+		for (const notice of silence.notices)
+			if (withdraws(notice, activity)) step.withdrawn.push(notice.id);
+		const { notices: _, ...rest } = silence;
+		run.exec.silence = kept.length > 0 ? { ...rest, notices: kept } : rest;
 		withdrew = true;
 	}
-	return withdrew ? changed : noop("no notice outstanding");
+	return withdrew ? changed : noop("no notice of this activity outstanding");
 }
 
 /** 3.7: every open deadline with its firing, in deadline then opening order. */
@@ -3194,7 +3234,7 @@ function dispatch(
 		case "control":
 			return control(book, entry, step, command.control);
 		case "activity":
-			return withdrawNotices(book, step);
+			return withdrawNotices(book, step, command);
 		case "settle":
 			return settle(book, entry, step, command.settlement);
 	}

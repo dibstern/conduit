@@ -29,10 +29,16 @@
 // 20. a second model notice leaves the first shown;
 // 21. a notice the ledger never tracked (written before this change) is withdrawn;
 // 22. activity with no notice outstanding writes the ledger.
+// Tool notices (5dwwx.32.3):
+// 23. a tool's own output or end leaves its notice shown;
+// 24. a parallel tool's output, a ping or provider.alive withdraws it;
+// 25. a Task row's own tool.running (Claude's ping) withdraws it, or its subagent's progress does not;
+// 26. a replay from scratch withdraws differently.
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
 // test-results/5dwwx-5-run-ledger-subagent-silence.json, and the withdrawals' to
-// test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json.
+// test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json, and the tool notices' to
+// test-results/5dwwx-32-3-run-ledger-tool-notice-withdrawn.json.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,6 +77,7 @@ const artifact: { held?: unknown; codex?: unknown; restart?: unknown } = {};
 let toolArtifact: unknown;
 let subagentArtifact: unknown;
 let withdrawnArtifact: unknown;
+let toolWithdrawnArtifact: unknown;
 
 afterAll(() => {
 	mkdirSync("test-results", { recursive: true });
@@ -89,6 +96,10 @@ afterAll(() => {
 	writeFileSync(
 		"test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json",
 		`${JSON.stringify(withdrawnArtifact, null, 2)}\n`,
+	);
+	writeFileSync(
+		"test-results/5dwwx-32-3-run-ledger-tool-notice-withdrawn.json",
+		`${JSON.stringify(toolWithdrawnArtifact, null, 2)}\n`,
 	);
 });
 
@@ -1090,6 +1101,153 @@ describe("Run Ledger silence deadline (D64)", () => {
 							live.notices.filter(({ id }) => id !== "silence-legacy"),
 						);
 						expect(replayed.activityEntries).toEqual(live.activityEntries);
+					}),
+				),
+			),
+	);
+	it.effect(
+		"withdraws a tool notice by its own tool's output or end, or a Task's by its subagent's progress, never by other activity, and replays the same",
+		() =>
+			inTempDir((file) =>
+				Effect.gen(function* () {
+					const rows = Effect.gen(function* () {
+						const sql = yield* SqlClient.SqlClient;
+						return {
+							notices: yield* sql<{
+								id: string;
+								session: string;
+								at: number;
+								by: string | null;
+								bySession: string | null;
+								byAt: number | null;
+							}>`SELECT m.id, m.session_id AS session, m.created_at AS at, e.type AS by,
+									e.session_id AS bySession, e.created_at AS byAt
+								FROM messages m LEFT JOIN events e ON e.sequence = m.withdrawn_sequence
+								WHERE m.id LIKE 'silence-%' ORDER BY m.created_at, m.session_id`,
+							// 24: an activity event that folded an entry would show here.
+							activityEntries: yield* sql<{
+								type: string;
+							}>`SELECT e.type FROM run_ledger_entries r JOIN events e ON e.sequence = r.event_sequence
+								WHERE e.type IN ('message.created', 'text.delta', 'provider.alive',
+									'tool.started', 'tool.running', 'tool.completed')`,
+						};
+					});
+					const alive = (sessionId: string, at: number) =>
+						[
+							at,
+							[
+								canonicalEvent(
+									"provider.alive",
+									sessionId,
+									{},
+									{ createdAt: at, provider: "claude" },
+								),
+							],
+						] as const;
+					const { rows: live, events } = yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							yield* play(
+								commit,
+								[
+									// 23: Codex streams output; the tool's next output withdraws its notice.
+									[1000, running("codex", 1000, "codex")],
+									bash("codex", "make", T(1000), "started"),
+									bash("codex", "make", T(1000) + 31 * MINUTE, "output"),
+									// 23, 24: Claude shares no output; pings pass, the tool's end withdraws.
+									[2000, running("claude", 2000, "claude")],
+									bash("claude", "make", T(2000), "started"),
+									alive("claude", T(2000) + 31 * MINUTE),
+									alive("claude", T(2000) + 33 * MINUTE),
+									bash("claude", "make", T(2000) + 35 * MINUTE, "completed"),
+									// 24: the busy tool's output never withdraws the quiet one's notice.
+									[3000, running("parallel", 3000)],
+									bash("parallel", "quiet", T(3000), "started"),
+									bash("parallel", "busy", T(3000) + 1, "started"),
+									...[10, 20, 30, 33].map((m) =>
+										bash("parallel", "busy", T(3000) + m * MINUTE, "output"),
+									),
+									bash("parallel", "quiet", T(3000) + 36 * MINUTE, "completed"),
+									// 25: Claude's ping on the Task row and provider.alive pass; the subagent's
+									// next line withdraws the Task's notice.
+									[4000, running("task", 4000, "claude")],
+									task("task", "task-child", T(4000), "linked"),
+									task("task", "task-child", T(4000) + 31 * MINUTE, "pinged"),
+									alive("task-child", T(4000) + 32 * MINUTE),
+									alive("task", T(4000) + 33 * MINUTE),
+									said("task-child", T(4000) + 34 * MINUTE),
+								],
+								T(4000) + 40 * MINUTE,
+							);
+							return {
+								rows: yield* rows,
+								events: yield* (yield* EventStoreEffectTag).readFromSequence(0),
+							};
+						}),
+					);
+					// 26: the same events appended and replayed from scratch on a second file.
+					const replayed = yield* Effect.gen(function* () {
+						const store = yield* EventStoreEffectTag;
+						yield* store.appendBatch(
+							events.filter(
+								(event): event is (typeof events)[number] & CanonicalEvent =>
+									CanonicalEvents[event.type].status === "live",
+							),
+						);
+						yield* (yield* ProjectionRunnerEffectTag).recover();
+						return yield* rows;
+					}).pipe(
+						Effect.provide(
+							makePersistenceEffectLayer(`${file}.replay`, "test-project"),
+						),
+					);
+					return { live, replayed };
+				}),
+			).pipe(
+				Effect.tap(({ live, replayed }) =>
+					Effect.sync(() => {
+						toolWithdrawnArtifact = live;
+						expect(
+							live.notices.map(({ id: _id, ...notice }) => notice),
+						).toEqual([
+							{
+								session: "codex",
+								at: T(1000) + 30 * MINUTE,
+								by: "tool.running",
+								bySession: "codex",
+								byAt: T(1000) + 31 * MINUTE,
+							},
+							{
+								session: "claude",
+								at: T(2000) + 30 * MINUTE,
+								by: "tool.completed",
+								bySession: "claude",
+								byAt: T(2000) + 35 * MINUTE,
+							},
+							{
+								session: "parallel",
+								at: T(3000) + 30 * MINUTE,
+								by: "tool.completed",
+								bySession: "parallel",
+								byAt: T(3000) + 36 * MINUTE,
+							},
+							{
+								session: "task",
+								at: T(4000) + 30 * MINUTE,
+								by: "message.created",
+								bySession: "task-child",
+								byAt: T(4000) + 34 * MINUTE,
+							},
+						]);
+						// 24: only the four withdrawing events wrote the ledger.
+						expect(live.activityEntries.map(({ type }) => type).sort()).toEqual(
+							[
+								"message.created",
+								"tool.completed",
+								"tool.completed",
+								"tool.running",
+							],
+						);
+						expect(replayed).toEqual(live);
 					}),
 				),
 			),

@@ -151,8 +151,8 @@ interface Exec {
 	endedBy?: "process_lost" | "session_ended" | "forced" | undefined;
 	settle?: { at: number; readonly opened: number } | undefined;
 	/**
-	 * D64: counts from floor; each due in (checkedAt, now] is noticed once. `notices`: the row ids of
-	 * its model notices not yet withdrawn.
+	 * D64: counts from floor; each due in (checkedAt, now] is noticed once. `notices`: its notices
+	 * not yet withdrawn, by row id; a tool's names its tool (no toolId: the model's) and subagent.
 	 */
 	silence?:
 		| {
@@ -160,7 +160,7 @@ interface Exec {
 				checkedAt: number;
 				at: number;
 				opened: number;
-				notices: string[];
+				notices: { id: string; toolId?: string; subagent?: string }[];
 		  }
 		| undefined;
 	settleExpired: boolean;
@@ -2618,11 +2618,22 @@ function checkSilence(
 		if (silence.checkedAt < due && due <= step.now) {
 			const id = `silence-${step.sequence}-${step.silences.length}`;
 			step.silences.push(notice);
-			// D64: a later model notice replaces the one still shown.
-			if (notice.subject === "model") {
-				step.withdrawn.push(...silence.notices);
-				silence.notices = [id];
-			}
+			// D64: a later notice of the model, or of one tool, replaces the one still shown.
+			const toolId = notice.subject === "tool" ? notice.tool.toolId : undefined;
+			const subagent =
+				notice.subject === "tool" ? notice.tool.subagent : undefined;
+			const replaced = silence.notices.filter(
+				(shown) => shown.toolId === toolId,
+			);
+			step.withdrawn.push(...replaced.map((shown) => shown.id));
+			silence.notices = [
+				...silence.notices.filter((shown) => !replaced.includes(shown)),
+				{
+					id,
+					...(toolId === undefined ? {} : { toolId }),
+					...(subagent === undefined ? {} : { subagent }),
+				},
+			];
 		}
 		if (due > step.now) next = Math.min(next ?? due, due);
 	}
@@ -3092,13 +3103,25 @@ function apply(world: World, command: LedgerCommand, step: Step): Outcome {
 		case "settle":
 			return settle(world, step, command.settlement);
 		case "activity": {
-			// D64: activity withdraws the notices of Launched Runs; an Ended Run keeps its own.
-			const shown = world.runs.filter(
-				(run) => run.phase === "Launched" && run.exec.silence?.notices.length,
-			);
-			for (const run of shown)
-				step.withdrawn.push(...(run.exec.silence?.notices.splice(0) ?? []));
-			return shown.length > 0 ? { tag: "Changed" } : { tag: "Noop" };
+			// D64: activity withdraws the model notices of Launched Runs, and a tool's when it is that
+			// tool's end, its progress (a Task's: its subagent's progress); an Ended Run keeps its own.
+			const { tool, subagent } = command;
+			const reached = (notice: { toolId?: string; subagent?: string }) =>
+				notice.toolId === undefined ||
+				(notice.subagent === undefined
+					? tool?.id === notice.toolId
+					: notice.subagent === subagent ||
+						(tool?.id === notice.toolId && tool.ended));
+			let withdrew = false;
+			for (const run of world.runs) {
+				const silence = run.exec.silence;
+				if (run.phase !== "Launched" || silence === undefined) continue;
+				const gone = silence.notices.filter(reached);
+				step.withdrawn.push(...gone.map((notice) => notice.id));
+				silence.notices = silence.notices.filter((notice) => !reached(notice));
+				withdrew ||= gone.length > 0;
+			}
+			return withdrew ? { tag: "Changed" } : { tag: "Noop" };
 		}
 	}
 }

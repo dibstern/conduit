@@ -823,6 +823,24 @@ For a runner-held send these chains are never stored: they are a view over the h
   only to withdraw it; an event the arm already folds as another command withdraws nothing, and
   the next activity does. `message.created` is activity, so a user's steer into a live Run withdraws
   the model notice, as it holds the 2 minutes off.
+  5. Tool notices (`conduit-test-5dwwx.32.3`): a tool notice is outstanding too, as
+  `{subject: "tool", id, toolId, subagent?}`, `subagent` being the session its row named when
+  noticed. Its own tool withdraws it, never the session's other activity: the row's end
+  (`tool.completed` naming `toolId`); the row's progress (`tool.running` naming `toolId`) when it
+  names no subagent; and, when it names one, that subagent's progress. So a parallel tool,
+  `provider.alive` and a Task row's own `tool.running` (for Claude, a ping) never withdraw it. A new
+  notice of the same tool withdraws the outstanding one. A model notice is still withdrawn by any
+  activity, a subagent's progress included, since a subagent's activity is its parent's. The
+  `activity` command says what the event was: `tool: {id, ended}` for a tool event of the session,
+  `subagent` for an event of a subagent's session. A row closed by its Run's end withdraws nothing,
+  as the Run's end withdraws nothing.
+  A subagent's progress reaches its parent's ledger: on an activity event other than
+  `provider.alive` in a session with a parent, the arm walks `parent_id` up (side threads aside, as
+  the reading does) to the sessions whose row says a notice is outstanding, and folds into each
+  `activity` naming as `subagent` that session's child on the path. It walks on every such event,
+  not only while a notice names that child: the row says only that some notice is outstanding, and
+  the decider decides which notice the progress withdraws. With nothing outstanding up the chain
+  the walk is a primary-key read per ancestor, and no ledger loads.
 - **Label work and the stop (L6).** A label (`runnerId:querySeq`) has work while a fence member
   addressed under it may still act (3.5, section 9) or its wake execution is outstanding (8.3).
   Label work has no clock: it ends by its own evidence (3.5, 8.3) or coverage (L1, 3.4), as main
@@ -6874,6 +6892,17 @@ was lost on restart, kept no record of a pending interaction and could not be re
 | Withdraw at the next silence check | rejected: after a notice the check is dormant, so a stale notice could stay 30 minutes |
 | The browser compares the notice's time with later activity | rejected: restates the server's rule in the browser |
 | Delete the notice row | rejected: the browser cannot be told to remove a row, and the record of the stall is lost |
+
+- Tool notices (bead `conduit-test-5dwwx.32.3`): a tool notice is withdrawn by its own tool's
+  progress or end, or a Task's by its subagent's progress, and the ledger folds a subagent's
+  progress into its ancestors' ledgers while one has a notice outstanding.
+
+| Option | Verdict |
+|---|---|
+| **The activity names its tool or subagent; the decider matches it to the notice** | **chosen**: the ledger alone decides which notice leaves |
+| Withdraw every notice on any activity, as for the model | rejected: a parallel tool or a ping would hide a hung tool's notice |
+| The Run's end withdraws the notices of the rows it closes | rejected: Stop keeps its notice, as for the model |
+| Walk to the parent only while a notice names that child, from a column naming the children | rejected: a second copy of ledger state in the row, for a saving of a primary-key read |
 
 <!-- src: bead conduit-test-5dwwx.32 (hybrid pull design) -->
 
