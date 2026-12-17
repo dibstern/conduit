@@ -16,6 +16,7 @@ import {
 	evolve,
 	initialSessionLedgerState,
 	type LedgerEvent,
+	ledgerNoticed,
 	recordsEvent,
 	resolvedInteractionIds,
 	type SessionLedgerState,
@@ -40,6 +41,8 @@ export interface LedgerRow {
 	readonly state: "Quiescent" | "Open";
 	readonly alarmAt: number | null;
 	readonly activeRunId: string | null;
+	/** D64: a model silence notice is outstanding, so the arm folds the session's activity. */
+	readonly noticeOutstanding: boolean;
 }
 
 const pending = (interaction: LedgerView["interactions"][number]) =>
@@ -57,6 +60,7 @@ const mayAct = (view: LedgerView) =>
 
 /** Open while anything may act or an alarm is due; Quiescent otherwise. */
 export const ledgerRow = (
+	state: SessionLedgerState,
 	view: LedgerView,
 	alarmAt: number | undefined,
 ): LedgerRow =>
@@ -65,8 +69,14 @@ export const ledgerRow = (
 				state: "Open",
 				alarmAt: alarmAt ?? null,
 				activeRunId: view.active?.runId ?? null,
+				noticeOutstanding: ledgerNoticed(state),
 			}
-		: { state: "Quiescent", alarmAt: null, activeRunId: null };
+		: {
+				state: "Quiescent",
+				alarmAt: null,
+				activeRunId: null,
+				noticeOutstanding: false,
+			};
 
 export interface Ledger {
 	readonly provider: ProviderKind;
@@ -112,9 +122,11 @@ export const loadLedger = (
 			state: LedgerRow["state"];
 			alarm_at: number | null;
 			active_run_id: string | null;
+			notice_outstanding: number;
 			event_sequence: number;
 			entry_seq: number;
-		}>`SELECT provider, state, alarm_at, active_run_id, event_sequence, entry_seq
+		}>`SELECT provider, state, alarm_at, active_run_id, notice_outstanding, event_sequence,
+				entry_seq
 			FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
 		const provider = row?.provider ?? (yield* providerOf(sessionId));
 		if (!provider) return undefined;
@@ -149,6 +161,7 @@ export const loadLedger = (
 				state: row.state,
 				alarmAt: row.alarm_at,
 				activeRunId: row.active_run_id,
+				noticeOutstanding: row.notice_outstanding === 1,
 			},
 		};
 	});
@@ -213,15 +226,17 @@ export const commitLedger = (
 		}
 		const row =
 			changes.length > 0 || !ledger.row
-				? ledgerRow(view, decision.alarmAt)
+				? ledgerRow(state, view, decision.alarmAt)
 				: ledger.row;
 		const eventSequence = "event" in cause ? cause.event : ledger.eventSequence;
 		yield* sql`INSERT INTO run_ledger_sessions
-			(session_id, provider, state, alarm_at, active_run_id, event_sequence, entry_seq)
+			(session_id, provider, state, alarm_at, active_run_id, notice_outstanding, event_sequence,
+				entry_seq)
 			VALUES (${sessionId}, ${ledger.provider}, ${row.state}, ${row.alarmAt},
-				${row.activeRunId}, ${eventSequence}, ${entrySeq})
+				${row.activeRunId}, ${row.noticeOutstanding ? 1 : 0}, ${eventSequence}, ${entrySeq})
 			ON CONFLICT (session_id) DO UPDATE SET state = excluded.state,
 				alarm_at = excluded.alarm_at, active_run_id = excluded.active_run_id,
+				notice_outstanding = excluded.notice_outstanding,
 				event_sequence = excluded.event_sequence, entry_seq = excluded.entry_seq`;
 		return {
 			ledger: {

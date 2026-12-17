@@ -1852,6 +1852,8 @@ describe("Effect Session Projector (via ProjectionRunner)", () => {
 					"turn",
 					"provider",
 					"approval",
+					// It folds tool.started too, to withdraw a silence notice (D64).
+					"run-ledger",
 				]) {
 					yield* cursors.upsert(name, latestSeq);
 				}

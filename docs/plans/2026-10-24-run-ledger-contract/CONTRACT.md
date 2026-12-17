@@ -807,7 +807,21 @@ For a runner-held send these chains are never stored: they are a view over the h
      `at = now + dormantMs`. So when the last open tool ends after its notice, the model's notice
      can come up to `dormantMs` late; accepted.
   Each due posts at most once; the arm owns the notice's wording and writes it keyed by the alarm's
-  sequence. Activity is never written to the ledger: the event log owns when it happened.
+  sequence and the silence's place on the decision, row `silence-<sequence>-<index>`.
+  4. Withdrawal (`conduit-test-5dwwx.32.2`): a model notice is outstanding on its execution
+  (`silence.notices`, each `{subject, id}`) until it is withdrawn or the Run stops being Launched.
+  Re-arming (late fire, an interaction leaving Pending) keeps the set; a new execution starts
+  without one. A new model notice withdraws the outstanding one, so stacked notices show at most
+  one. The `activity` command withdraws every outstanding model notice of a Launched Run. Each
+  withdrawal is carried on the decision (`withdrawn`, the row ids); the arm stamps the row with
+  `withdrawn_sequence`, the sequence of the event that decided it, and is that column's only
+  writer. A Run's end, Stop included, withdraws nothing, so Stop keeps its notice.
+  The ledger never records when activity happened: the event log owns that. The arm folds an
+  activity event (its classification above) as `activity` only while the session's row says a
+  notice is outstanding (`notice_outstanding`, derived from the records like `active_run_id`), and
+  only to withdraw it; an event the arm already folds as another command withdraws nothing, and
+  the next activity does. `message.created` is activity, so a user's steer into a live Run withdraws
+  the model notice, as it holds the 2 minutes off.
 - **Label work and the stop (L6).** A label (`runnerId:querySeq`) has work while a fence member
   addressed under it may still act (3.5, section 9) or its wake execution is outstanding (8.3).
   Label work has no clock: it ends by its own evidence (3.5, 8.3) or coverage (L1, 3.4), as main
@@ -6839,6 +6853,19 @@ was lost on restart, kept no record of a pending interaction and could not be re
 | **Pull: the alarm reads the log's last activity** | **chosen**: the log stays the one owner of when activity happened |
 | Push: the arm records activity on the ledger, throttled | rejected: a second interpreter of the log, and the throttle made notices late |
 | Keep main's timer | rejected: lost on restart, and the in-memory copy the single-owner rule forbids |
+
+- Withdrawal (bead `conduit-test-5dwwx.32.2`, design on `conduit-test-mhzk4`): a model notice
+  is withdrawn by its Run's next activity or by the Run's next model notice, and the browser drops a
+  withdrawn notice. It amends "Activity is never written to the ledger": an activity event writes
+  the ledger only while a notice is outstanding, and only to withdraw it. Until then the arm
+  reads the session's row, not its records, so an activity event costs one indexed read.
+
+| Option | Verdict |
+|---|---|
+| **The ledger withdraws; the arm stamps the row** | **chosen**: one owner decides, live and replay agree |
+| Withdraw at the next silence check | rejected: after a notice the check is dormant, so a stale notice could stay 30 minutes |
+| The browser compares the notice's time with later activity | rejected: restates the server's rule in the browser |
+| Delete the notice row | rejected: the browser cannot be told to remove a row, and the record of the stall is lost |
 
 <!-- src: bead conduit-test-5dwwx.32 (hybrid pull design) -->
 

@@ -2074,7 +2074,8 @@ export const effectMigrationEntries = {
 				UNIQUE (session_id, kind, key)
 			);
 		`);
-		for (const column of ["event_sequence", "entry_seq"])
+		// notice_outstanding is 0112's: the conversion below commits through today's commitLedger.
+		for (const column of ["event_sequence", "entry_seq", "notice_outstanding"])
 			yield* runAddColumnMigrationIfMissing(
 				"run_ledger_sessions",
 				column,
@@ -2466,6 +2467,20 @@ export const effectMigrationEntries = {
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`UPDATE input_drafts SET promoted_session_id = NULL
 			WHERE promoted_session_id = ':input-draft-claim:'`;
+	}),
+	// conduit-test-5dwwx.32.2: a model silence notice its Run's later activity withdrew, and the
+	// ledger row that says one is outstanding, so the arm folds activity only then.
+	"0120_silence_notice_withdrawal": Effect.gen(function* () {
+		yield* runAddColumnMigrationIfMissing(
+			"messages",
+			"withdrawn_sequence",
+			"ALTER TABLE messages ADD COLUMN withdrawn_sequence INTEGER",
+		);
+		yield* runAddColumnMigrationIfMissing(
+			"run_ledger_sessions",
+			"notice_outstanding",
+			"ALTER TABLE run_ledger_sessions ADD COLUMN notice_outstanding INTEGER NOT NULL DEFAULT 0",
+		);
 	}),
 } satisfies Record<
 	string,

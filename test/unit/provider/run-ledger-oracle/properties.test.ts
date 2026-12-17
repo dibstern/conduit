@@ -1112,6 +1112,7 @@ function fixture(
 			delisted: [],
 			lost: [],
 			silences: [],
+			withdrawn: [],
 			...(alarmAt === undefined ? {} : { alarmAt }),
 		}),
 		evolve: (state) => state,

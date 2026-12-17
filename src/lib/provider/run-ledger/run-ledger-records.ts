@@ -187,7 +187,8 @@ const Exec = Schema.Struct({
 	settle: optional(At),
 	/**
 	 * D64: the silence deadline of a Launched Run: `floor`, where silence counts from; `checkedAt`,
-	 * the last check, so each due posts once; `at` and `opened`, as any deadline.
+	 * the last check, so each due posts once; `at` and `opened`, as any deadline; `notices`, the
+	 * outstanding notices by row id, until activity or the next notice withdraws them.
 	 */
 	silence: optional(
 		Schema.Struct({
@@ -195,6 +196,14 @@ const Exec = Schema.Struct({
 			checkedAt: Schema.Number,
 			at: Schema.Number,
 			opened: Schema.Number,
+			notices: optional(
+				list(
+					Schema.Struct({
+						subject: Schema.Literal("model"),
+						id: Schema.String,
+					}),
+				),
+			),
 		}),
 	),
 	fold: list(FoldItem),

@@ -21,6 +21,11 @@
  * 11. Missed: a tool that resumes and hangs again, or one started during the dormant cadence, is
  *     never noticed; or the model's 2 minutes do not count from the last tool's close.
  * 12. Unnamed: a tool notice that does not name the tool and its times.
+ * Withdrawal (5dwwx.32.2):
+ * 13. Kept: activity after a model notice leaves it outstanding, or withdraws it twice.
+ * 14. Stacked: a second model notice leaves the first shown.
+ * 15. Stopped: the Run's end, or activity after it, withdraws the notice.
+ * 16. Forgotten: a re-arm (late fire, answer) or a restart loses the outstanding notice.
  */
 import fc from "fast-check";
 import { assert, describe, expect, it } from "vitest";
@@ -30,7 +35,7 @@ import type {
 	SilenceReading,
 } from "../../../../src/lib/provider/run-ledger/run-ledger-model.js";
 import { policy } from "./harness.js";
-import { Driver, fire, observe, running, step } from "./scenarios.js";
+import { Driver, fire, observe, running, step, terminal } from "./scenarios.js";
 
 const silence = {
 	modelMs: 120_000,
@@ -85,6 +90,9 @@ const fireUntil = (
 };
 const silences = (decision: ReturnType<typeof step>) =>
 	decision.tag === "Accepted" ? decision.silences : [];
+const withdrawn = (decision: ReturnType<typeof step>) =>
+	decision.tag === "Accepted" ? decision.withdrawn : [];
+const activity = (d: Driver, at?: number) => step(d, { verb: "activity" }, at);
 const askQuestion = (d: Driver, token: SendToken, interactionId: string) =>
 	observe(d, token, {
 		kind: "interaction_requested",
@@ -261,6 +269,45 @@ describe.each(providers)("%s silence deadline (D64)", (provider) => {
 		]);
 	});
 
+	it("activity withdraws the outstanding model notice once; with none it writes nothing", () => {
+		const { d } = silent();
+		const quiet = activity(d);
+		expect(withdrawn(quiet)).toEqual([]);
+		expect(quiet.events).toEqual([]);
+		fire(d);
+		d.restart(); // 16
+		const [notice, ...more] = withdrawn(activity(d));
+		expect(notice).toMatch(/^silence-\d+-0$/);
+		expect(more).toEqual([]);
+		const again = activity(d);
+		expect(withdrawn(again)).toEqual([]);
+		expect(again.events).toEqual([]);
+	});
+
+	it("a second model notice withdraws the first, and keeps itself outstanding through a re-arm", () => {
+		const { d, token } = silent();
+		fire(d);
+		askQuestion(d, token, "q1");
+		answer(d, "q1", d.now + silence.modelMs);
+		const second = fire(d);
+		const [first] = withdrawn(second);
+		expect(first).toMatch(/^silence-\d+-0$/);
+		expect(silences(second)).toHaveLength(1);
+		// 16: a late fire re-arms and posts nothing, and the second stays outstanding.
+		const woke = (d.alarmAt ?? assert.fail("no deadline")) + silence.lateMs + 1;
+		expect(silences(alarm(d, woke))).toEqual([]);
+		const [last] = withdrawn(activity(d));
+		expect(last).toMatch(/^silence-\d+-0$/);
+		expect(last).not.toBe(first);
+	});
+
+	it("the Run's end keeps its notice, and later activity withdraws nothing", () => {
+		const { d, runId } = silent();
+		fire(d);
+		expect(withdrawn(terminal(d, runId))).toEqual([]);
+		expect(withdrawn(activity(d))).toEqual([]);
+	});
+
 	it("a log decided without policy.silence has no silence deadline", () => {
 		const d = new Driver(provider, "decider");
 		running(d);
@@ -334,7 +381,27 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 				}[] = [];
 				let started = 0;
 				let floor = start;
+				// The model notice the trace has not yet seen withdrawn (13, 14).
+				let outstanding = false;
+				const gone = new Set<string>();
+				const withdraws = (
+					decided: ReturnType<typeof step>,
+					expected: number,
+				) => {
+					const ids = withdrawn(decided);
+					expect(ids).toHaveLength(expected);
+					for (const id of ids) {
+						expect(gone.has(id)).toBe(false);
+						gone.add(id);
+					}
+				};
 				const counted = () => {
+					now++;
+					withdraws(
+						both((d) => activity(d, now)),
+						outstanding ? 1 : 0,
+					);
+					outstanding = false;
 					lastActivity = now;
 					quietSince = Math.max(quietSince, now);
 					fresh = true;
@@ -361,6 +428,7 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 					const expected = run(ref);
 					const actual = run(dec);
 					expect(silences(actual)).toEqual(silences(expected));
+					expect(withdrawn(actual)).toEqual(withdrawn(expected));
 					expect(dec.alarmAt).toEqual(ref.alarmAt);
 					return expected;
 				};
@@ -431,10 +499,14 @@ describe.each(providers)("%s generated silence traces (D64)", (provider) => {
 							if (now > due + silence.lateMs) {
 								// 4: a late fire posts nothing and counts afresh from now.
 								expect(noticed).toEqual([]);
+								withdraws(decided, 0); // 16
 								recount();
 								break;
 							}
 							if (noticed.length > 0) expect(waiting).toBe(false); // 3
+							const model = noticed.some(({ subject }) => subject === "model");
+							withdraws(decided, model && outstanding ? 1 : 0); // 14
+							outstanding ||= model;
 							for (const notice of noticed) {
 								if (notice.subject === "model") {
 									expect(tools).toEqual([]); // 9

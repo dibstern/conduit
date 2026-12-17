@@ -128,6 +128,7 @@ export class Driver implements CoverageReader {
 					delisted: [],
 					lost: [],
 					silences: [],
+					withdrawn: [],
 				},
 				this,
 			);

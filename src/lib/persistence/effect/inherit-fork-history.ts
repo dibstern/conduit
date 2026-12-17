@@ -148,7 +148,7 @@ export const inheritForkHistory = (
 			 last_applied_seq, created_at, updated_at, context_window, version,
 			 is_backfilled, rest_digest, rest_event_id, rest_payload, parent_id,
 			 finish, error, input_id, steered, context_tokens, completed_at, is_human_sent,
-			 ordinal, history_node_id, kind, cause_sequence)
+			 ordinal, history_node_id, kind, cause_sequence, withdrawn_sequence)
 			SELECT m.id || ${suffix}, ${event.sessionId},
 				(SELECT t.id FROM turns t WHERE t.id = m.turn_id || ${suffix}
 					AND (m.role != 'user' OR EXISTS (SELECT 1 FROM retained a
@@ -162,7 +162,7 @@ export const inheritForkHistory = (
 				m.context_tokens, m.completed_at, 0,
 				-- The source's write order, so the child reads the same history
 				-- and its own messages number on from it.
-				m.ordinal, m.history_node_id, m.kind, m.cause_sequence
+				m.ordinal, m.history_node_id, m.kind, m.cause_sequence, m.withdrawn_sequence
 			FROM retained m ORDER BY m.ordinal, m.created_at, m.id
 			ON CONFLICT (id) DO NOTHING`;
 		// 82tn.50: the fork starts from a node: it keeps the copied rows' nodes and their Head.

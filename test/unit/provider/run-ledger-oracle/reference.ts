@@ -40,6 +40,7 @@ export interface ReferenceEntry {
 	readonly now: number;
 	readonly policy: DecideContext["policy"];
 	readonly ids: readonly string[];
+	readonly sequence: number;
 }
 export interface ReferenceState {
 	readonly sessionId: string;
@@ -149,9 +150,18 @@ interface Exec {
 	endEvidence: boolean;
 	endedBy?: "process_lost" | "session_ended" | "forced" | undefined;
 	settle?: { at: number; readonly opened: number } | undefined;
-	/** D64: counts from floor; each due in (checkedAt, now] is noticed once. */
+	/**
+	 * D64: counts from floor; each due in (checkedAt, now] is noticed once. `notices`: the row ids of
+	 * its model notices not yet withdrawn.
+	 */
 	silence?:
-		| { floor: number; checkedAt: number; at: number; opened: number }
+		| {
+				floor: number;
+				checkedAt: number;
+				at: number;
+				opened: number;
+				notices: string[];
+		  }
 		| undefined;
 	settleExpired: boolean;
 	readonly fold: FoldItem[];
@@ -303,6 +313,8 @@ interface Step {
 	readonly ended: RunEnded[];
 	readonly delisted: string[];
 	readonly silences: Silence[];
+	readonly withdrawn: string[];
+	readonly sequence: number;
 }
 
 type Outcome =
@@ -870,7 +882,12 @@ function launch(world: World, step: Step, run: Run): void {
 }
 
 /** D64 (3.7): a Launched Run's silence counts from now, its checks kept. */
-function armSilence(world: World, step: Step, run: Run): void {
+function armSilence(
+	world: World,
+	step: Step,
+	run: Run,
+	notices = run.exec.silence?.notices ?? [],
+): void {
 	const policy = step.policy.silence;
 	if (policy === undefined) return;
 	run.exec.silence = {
@@ -878,6 +895,7 @@ function armSilence(world: World, step: Step, run: Run): void {
 		checkedAt: run.exec.silence?.checkedAt ?? step.now,
 		at: step.now + policy.modelMs,
 		opened: world.step,
+		notices,
 	};
 }
 
@@ -2597,7 +2615,15 @@ function checkSilence(
 				];
 	let next: number | undefined;
 	for (const [due, notice] of owed) {
-		if (silence.checkedAt < due && due <= step.now) step.silences.push(notice);
+		if (silence.checkedAt < due && due <= step.now) {
+			const id = `silence-${step.sequence}-${step.silences.length}`;
+			step.silences.push(notice);
+			// D64: a later model notice replaces the one still shown.
+			if (notice.subject === "model") {
+				step.withdrawn.push(...silence.notices);
+				silence.notices = [id];
+			}
+		}
 		if (due > step.now) next = Math.min(next ?? due, due);
 	}
 	silence.checkedAt = step.now;
@@ -2660,7 +2686,7 @@ function deadlines(world: World, step: Step): Due[] {
 				fire: (reading) => {
 					if (step.now > silence.at + policy.lateMs) {
 						run.exec.silence = undefined;
-						armSilence(world, step, run);
+						armSilence(world, step, run, silence.notices);
 						return;
 					}
 					checkSilence(world, step, run, silence, policy, reading);
@@ -3065,6 +3091,15 @@ function apply(world: World, command: LedgerCommand, step: Step): Outcome {
 			return control(world, step, command.control);
 		case "settle":
 			return settle(world, step, command.settlement);
+		case "activity": {
+			// D64: activity withdraws the notices of Launched Runs; an Ended Run keeps its own.
+			const shown = world.runs.filter(
+				(run) => run.phase === "Launched" && run.exec.silence?.notices.length,
+			);
+			for (const run of shown)
+				step.withdrawn.push(...(run.exec.silence?.notices.splice(0) ?? []));
+			return shown.length > 0 ? { tag: "Changed" } : { tag: "Noop" };
+		}
 	}
 }
 
@@ -3113,6 +3148,8 @@ function run(
 		ended: [],
 		delisted: [],
 		silences: [],
+		withdrawn: [],
+		sequence: entry.sequence,
 	};
 	const waited = waitsOnUser(world);
 	const outcome = apply(world, entry.command, step);
@@ -3158,7 +3195,13 @@ export function decide(
 	const prior = worldOf(state);
 	const world = structuredClone(prior);
 	const ids: string[] = [];
-	const entry = { command, now: ctx.now, policy: ctx.policy, ids };
+	const entry = {
+		command,
+		now: ctx.now,
+		policy: ctx.policy,
+		ids,
+		sequence: ctx.sequence,
+	};
 	const { outcome, step } = run(world, entry, () => {
 		const id = ctx.newId();
 		ids.push(id);
@@ -3173,6 +3216,7 @@ export function decide(
 		ended: step.ended,
 		delisted: step.delisted,
 		silences: step.silences,
+		withdrawn: step.withdrawn,
 		lost:
 			outcome.tag === "Changed"
 				? [...world.lostDecided]

@@ -566,6 +566,12 @@ export function wireSteps(trace: Trace, provider: WireProvider): WireStep[] {
 					why: "main has no escalation command",
 				};
 			}
+			case "activity":
+				return {
+					kind: "unwired",
+					what: "activity",
+					why: "the arm folds a stored activity event as it; no wire frame names it (D64)",
+				};
 			case "settle": {
 				const settlement = command.settlement;
 				if (settlement.kind === "process_started" && !started) {

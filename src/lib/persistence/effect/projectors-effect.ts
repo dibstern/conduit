@@ -2879,8 +2879,6 @@ export const UNPROJECTED: UnprojectedReasons<Unhandled> = {
 		"Turn diffs read the event itself; the Folder Timeline ref is its projection",
 	"folder_timeline.evicted":
 		"Folder Timeline reads the event itself to answer whether history is pruned",
-	"provider.alive":
-		"The Run Ledger's silence reading reads the event itself when its alarm fires (D64)",
 };
 
 /**

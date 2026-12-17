@@ -64,6 +64,7 @@ export const convertLegacyLedgers = Effect.gen(function* () {
 					state: session.state,
 					alarmAt: session.alarm_at,
 					activeRunId: session.active_run_id,
+					noticeOutstanding: false,
 				},
 			},
 			{
@@ -110,6 +111,7 @@ export const convertLegacyLedgers = Effect.gen(function* () {
 			// As the arm decides it: ids from the event's sequence.
 			const decision = decide(joined, command, {
 				now: event.createdAt,
+				sequence: event.sequence,
 				newId: () => `${event.sequence}.${minted++}`,
 				policy: RUN_LEDGER_POLICY,
 			});

@@ -79,6 +79,7 @@ it.effect(
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -135,6 +136,7 @@ it.effect(
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -183,6 +185,7 @@ it.effect(
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
 			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
@@ -339,6 +342,7 @@ it.effect(
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -918,6 +922,7 @@ const expectedNames = [
 	"input_drafts_returned",
 	"outbox_settled_transmission",
 	"input_drafts_release_claims",
+	"silence_notice_withdrawal",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -1003,6 +1008,7 @@ it.effect(
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -1089,6 +1095,7 @@ describe("Effect migration lineage", () => {
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1274,6 +1281,7 @@ describe("Effect migration lineage", () => {
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1346,6 +1354,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1922,6 +1931,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -2062,6 +2072,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2181,6 +2192,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2274,6 +2286,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -2912,6 +2925,7 @@ describe("Effect migration lineage", () => {
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -3068,6 +3082,7 @@ describe("Effect migration lineage", () => {
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
 					[119, "input_drafts_release_claims"],
+					[120, "silence_notice_withdrawal"],
 				]);
 				const rows = yield* sql<{
 					id: string;

@@ -133,6 +133,9 @@ interface Step {
 	readonly delisted: string[];
 	/** D64: the silences this decision noticed. */
 	readonly silences: Silence[];
+	/** D64: the notice row ids this decision withdrew; ids are minted from `sequence`. */
+	readonly withdrawn: string[];
+	readonly sequence: number;
 }
 
 type Outcome =
@@ -746,13 +749,13 @@ function fireSilence(
 	}
 	// A fire past its tolerance follows a sleep: it posts nothing and counts afresh.
 	if (now > silence.at + policy.lateMs) {
-		run.exec.silence = silenceFrom(book, fact).silence;
+		run.exec.silence = silenceFrom(book, fact, {
+			notices: silence.notices,
+		}).silence;
 		return;
 	}
 	const dues = silenceDues(run.runId, silence.floor, reading, policy);
-	for (const due of dues)
-		if (due.at > silence.checkedAt && due.at <= now)
-			step.silences.push(due.silence);
+	const notices = noticeDues(dues, silence, now, step);
 	// The earliest due still ahead, checked at least every modelMs; none ahead is the dormant cadence.
 	const ahead = Math.min(...dues.map(({ at }) => at).filter((at) => at > now));
 	run.exec.silence = {
@@ -763,7 +766,45 @@ function fireSilence(
 				? now + policy.dormantMs
 				: Math.min(ahead, now + policy.modelMs),
 		opened: book.entry,
+		...(notices === undefined ? {} : { notices }),
 	};
+}
+
+type Notices = NonNullable<Exec["silence"]>["notices"];
+
+/** D64: notices each due since the last check; a new model notice withdraws the outstanding one. */
+function noticeDues(
+	dues: readonly { readonly at: number; readonly silence: Silence }[],
+	silence: NonNullable<Exec["silence"]>,
+	now: number,
+	step: Step,
+): Notices {
+	let notices = silence.notices;
+	for (const due of dues) {
+		if (due.at <= silence.checkedAt || due.at > now) continue;
+		// The arm's row for it is silence-<sequence>-<its index on the decision> (writeTranscriptNotice).
+		const id = `silence-${step.sequence}-${step.silences.length}`;
+		step.silences.push(due.silence);
+		if (due.silence.subject !== "model") continue;
+		// Stacked notices show at most one.
+		step.withdrawn.push(...(notices ?? []).map((notice) => notice.id));
+		notices = [{ subject: "model", id }];
+	}
+	return notices;
+}
+
+/** D64: activity withdraws every outstanding notice of a Launched Run; a Run's end withdraws none. */
+function withdrawNotices(book: Book, step: Step): Outcome {
+	let withdrew = false;
+	for (const run of book.runs) {
+		const silence = run.exec.silence;
+		if (run.phase !== "Launched" || !silence?.notices?.length) continue;
+		step.withdrawn.push(...silence.notices.map((notice) => notice.id));
+		const { notices: _, ...kept } = silence;
+		run.exec.silence = kept;
+		withdrew = true;
+	}
+	return withdrew ? changed : noop("no notice outstanding");
 }
 
 /** 3.7: every open deadline with its firing, in deadline then opening order. */
@@ -1212,20 +1253,21 @@ function launch(book: Book, fact: Fact, run: Run): void {
 	run.exec = { ...newExec(run.exec.n + 1), ...silenceFrom(book, fact) };
 }
 
-/** D64: a silence deadline counting from `checkedAt`, when the policy has one. */
+/** D64: a silence deadline counting from now, keeping a re-armed one's checks and outstanding notices. */
 function silenceFrom(
 	book: Book,
 	fact: Fact,
-	checkedAt?: number,
+	kept: { readonly checkedAt?: number; readonly notices?: Notices } = {},
 ): Pick<Exec, "silence"> {
 	const policy = fact.policy.silence;
 	if (policy === undefined) return {};
 	return {
 		silence: {
 			floor: fact.now,
-			checkedAt: checkedAt ?? fact.now,
+			checkedAt: kept.checkedAt ?? fact.now,
 			at: fact.now + policy.modelMs,
 			opened: book.entry,
+			...(kept.notices === undefined ? {} : { notices: kept.notices }),
 		},
 	};
 }
@@ -1235,11 +1277,7 @@ function restartSilence(book: Book, fact: Fact, waited: boolean): void {
 	if (!waited || awaitingUser(book)) return;
 	for (const run of book.runs)
 		if (run.phase === "Launched" && run.exec.silence !== undefined)
-			run.exec.silence = silenceFrom(
-				book,
-				fact,
-				run.exec.silence.checkedAt,
-			).silence;
+			run.exec.silence = silenceFrom(book, fact, run.exec.silence).silence;
 }
 
 /** 3.10: an interaction waits on the user until an answer is delivered and not refused. */
@@ -3090,18 +3128,32 @@ function apply(book: Book, entry: Entry, step: Step): Outcome {
 				book.inputs.set(command.inputId, { delivery: command.delivery });
 				return changed;
 			}
-			const outcome =
-				command.verb === "observe"
-					? observe(book, entry, step, command.observation)
-					: command.verb === "control"
-						? control(book, entry, step, command.control)
-						: settle(book, entry, step, command.settlement);
+			const outcome = dispatch(book, entry, step, command);
 			if (outcome.tag === "Changed") {
 				oweNativeSessionProbe(book, entry, step);
 				restartSilence(book, entry, waited);
 			}
 			return outcome;
 		}
+	}
+}
+
+/** A command past admission, to the transition that decides it. */
+function dispatch(
+	book: Book,
+	entry: Fact,
+	step: Step,
+	command: Exclude<LedgerCommand, { readonly verb: "admit" }>,
+): Outcome {
+	switch (command.verb) {
+		case "observe":
+			return observe(book, entry, step, command.observation);
+		case "control":
+			return control(book, entry, step, command.control);
+		case "activity":
+			return withdrawNotices(book, step);
+		case "settle":
+			return settle(book, entry, step, command.settlement);
 	}
 }
 
@@ -3216,6 +3268,8 @@ export function decide(
 		effects: [],
 		delisted: [],
 		silences: [],
+		withdrawn: [],
+		sequence: ctx.sequence,
 	};
 	const fact: Entry = {
 		kind: "fact",
@@ -3236,6 +3290,7 @@ export function decide(
 			delisted: [],
 			lost: [],
 			silences: [],
+			withdrawn: [],
 			...alarm(read(book).alarmAt),
 			...(recorded.diagnostic === undefined
 				? {}
@@ -3281,6 +3336,7 @@ export function decide(
 				runs: labelRuns(current, label).map(({ runId }) => runId),
 			})),
 		silences: step.silences,
+		withdrawn: step.withdrawn,
 		...alarm(read(current).alarmAt),
 	};
 }
@@ -3318,6 +3374,9 @@ const legacyStep = (entry: Entry): Step => {
 		effects: [],
 		delisted: [],
 		silences: [],
+		withdrawn: [],
+		// The legacy log predates silence notices.
+		sequence: 0,
 	};
 };
 
@@ -3439,6 +3498,12 @@ function activeView(book: Book, run: Run): ActiveRunView {
 /** The earliest deadline (3.7): the alarm decide hands the store's index row for this state. */
 export const ledgerAlarmAt = (state: SessionLedgerState) =>
 	read(bookOf(state)).alarmAt;
+
+/** D64: a Launched Run has a notice outstanding, so the arm folds activity to withdraw it. */
+export const ledgerNoticed = (state: SessionLedgerState) =>
+	bookOf(state).runs.some(
+		(run) => run.phase === "Launched" && !!run.exec.silence?.notices?.length,
+	);
 
 export function viewLedger(state: SessionLedgerState): LedgerView {
 	const book = bookOf(state);

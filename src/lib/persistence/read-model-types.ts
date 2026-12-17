@@ -127,6 +127,8 @@ export interface MessageRow {
 	kind?: "notice" | "turn_error" | "compaction" | "setup" | null;
 	/** The sequence of the event a notice, turn error or compaction row is keyed on. */
 	cause_sequence?: number | null;
+	/** The sequence of the event that withdrew a model silence notice (5dwwx.32.2); the arm writes it. */
+	withdrawn_sequence?: number | null;
 	input_id?: string | null;
 	steered?: number;
 	rest_digest?: string | null;

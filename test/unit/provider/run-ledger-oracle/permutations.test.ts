@@ -124,6 +124,7 @@ function run(
 		const ids: string[] = [];
 		const decision = implementation.decide(state, rename(step.command, toRun), {
 			now,
+			sequence: position + 1,
 			policy,
 			newId: () => {
 				const id = `reference:${++serial}`;

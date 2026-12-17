@@ -135,6 +135,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "turn_id": null,
       "updated_at": 1789508753985,
       "version": 1,
+      "withdrawn_sequence": null,
     },
     {
       "cause_sequence": null,
@@ -170,6 +171,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "turn_id": null,
       "updated_at": 1789523099007,
       "version": 1,
+      "withdrawn_sequence": null,
     },
     {
       "cause_sequence": null,
@@ -205,6 +207,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "turn_id": null,
       "updated_at": 1789524324664,
       "version": 1,
+      "withdrawn_sequence": null,
     },
     {
       "cause_sequence": null,
@@ -240,6 +243,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "turn_id": null,
       "updated_at": 1789525745828,
       "version": 1,
+      "withdrawn_sequence": null,
     },
   ],
   "pending_approvals": [],

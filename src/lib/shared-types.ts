@@ -743,6 +743,8 @@ export interface HistoryMessage {
 	inputId?: string;
 	/** A user message the provider read mid-turn, closing the turn it joined. */
 	steered?: boolean;
+	/** A notice its Run's later activity withdrew (D64): the browser shows nothing for it. */
+	withdrawn?: boolean;
 	parts?: HistoryMessagePart[];
 	time?: { created?: number; completed?: number };
 	/** Cost in dollars — present on assistant messages from REST API. */

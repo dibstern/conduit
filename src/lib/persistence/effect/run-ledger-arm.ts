@@ -56,6 +56,7 @@ import {
 import {
 	commitLedger,
 	createLedgerSession,
+	type Ledger,
 	loadLedger,
 } from "./run-ledger-store.js";
 import { stampSessionVersions } from "./session-version.js";
@@ -90,7 +91,8 @@ export const RUN_LEDGER_POLICY: DecideContext["policy"] = {
 
 /**
  * D64: the stored events that show a run is working. The latest createdAt before an alarm, across
- * the session and its subagents (5dwwx.5), is its silence reading.
+ * the session and its subagents (5dwwx.5), is its silence reading. While a model notice is
+ * outstanding, one no other command folds is folded as `activity`, to withdraw it (5dwwx.32.2).
  */
 const ACTIVITY_TYPES = [
 	"message.created",
@@ -976,7 +978,7 @@ const ledgerEffect = (effect: RunEffect) =>
 		? effect
 		: undefined;
 
-const HANDLES = [
+const FOLDED = [
 	"session.created",
 	"input.sent",
 	"run.requested",
@@ -1014,6 +1016,46 @@ const HANDLES = [
 	"question.asked",
 	"question.resolved",
 ] as const;
+const folded = new Set<string>(FOLDED);
+const activity = new Set<string>(ACTIVITY_TYPES);
+const HANDLES = [...new Set([...FOLDED, ...ACTIVITY_TYPES])];
+
+/** The ledger an event folds into; D64: activity loads it only while its row says a notice is outstanding. */
+const ledgerFor = (event: StoredEvent) =>
+	Effect.gen(function* () {
+		if (!folded.has(event.type)) {
+			const sql = yield* SqlClient.SqlClient;
+			const [outstanding] = yield* sql<{ hit: number }>`
+				SELECT 1 AS hit FROM run_ledger_sessions
+				WHERE session_id = ${event.sessionId} AND notice_outstanding = 1`;
+			if (!outstanding) return undefined;
+		}
+		return yield* loadLedger(event.sessionId);
+	});
+
+/** D64 withdrawal: activity no other command folds withdraws an outstanding notice. */
+const ledgerCommandFor = (event: StoredEvent, ledger: Ledger) =>
+	Effect.map(
+		commandFor(event, ledger.provider, ledger.state),
+		(command): LedgerCommand | undefined =>
+			command ??
+			(activity.has(event.type) && ledger.row?.noticeOutstanding
+				? { verb: "activity" }
+				: undefined),
+	);
+
+/** D64 withdrawal: the arm alone stamps a withdrawn notice, with the fact that decided it. */
+const stampWithdrawn = (event: StoredEvent, ids: readonly string[]) =>
+	Effect.gen(function* () {
+		if (ids.length === 0) return [];
+		const sql = yield* SqlClient.SqlClient;
+		const rows = yield* sql<{ id: string }>`UPDATE messages
+			SET withdrawn_sequence = ${event.sequence}
+			WHERE session_id = ${event.sessionId} AND withdrawn_sequence IS NULL
+				AND id IN ${sql.in(ids)}
+			RETURNING id`;
+		return rows.map(({ id }) => id);
+	});
 
 const untouched: ProjectionTouch = {
 	sessionIds: [],
@@ -1119,13 +1161,14 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					return untouched;
 				}
 				yield* writeOutcomeRow(event.projectId, event, ctx);
-				const ledger = yield* loadLedger(event.sessionId);
+				const ledger = yield* ledgerFor(event);
 				if (!ledger || event.sequence <= ledger.eventSequence) return untouched;
-				const command = yield* commandFor(event, ledger.provider, ledger.state);
+				const command = yield* ledgerCommandFor(event, ledger);
 				if (!command) return untouched;
 				let minted = 0;
 				const decision = decide(ledger.state, command, {
 					now: event.createdAt,
+					sequence: event.sequence,
 					// 3.4: ids from the folded event's sequence, so a replay mints the same ones.
 					newId: () => `${event.sequence}.${minted++}`,
 					policy: RUN_LEDGER_POLICY,
@@ -1268,14 +1311,18 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						silenceNote(event, ledger.provider, silence, index),
 					)),
 				);
+				const withdrawn = yield* stampWithdrawn(event, decision.withdrawn);
 				// Before the seal: a notice from the fact that ended a Run is that Run's last word.
 				const noticed = yield* stampMessage(
-					(yield* Effect.forEach(notes, (note) =>
-						writeTranscriptNotice(event, note, {
-							version: ctx.version,
-							runWasOpen: before.active !== undefined,
-						}),
-					)).flat(),
+					[
+						...(yield* Effect.forEach(notes, (note) =>
+							writeTranscriptNotice(event, note, {
+								version: ctx.version,
+								runWasOpen: before.active !== undefined,
+							}),
+						)).flat(),
+						...withdrawn,
+					],
 					ctx,
 				);
 				if (event.type === "evidence.tasks_snapshot")

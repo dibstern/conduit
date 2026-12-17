@@ -425,7 +425,9 @@ export function historyToChatMessages(
 	uuidFor?: (messageId: string, partId: string) => string,
 	cache?: HistoryConversionCache,
 ): ChatMessage[] {
-	return messages.flatMap((msg) => {
+	// D64: a notice its Run's later activity withdrew is no longer news.
+	const shown = messages.filter((msg) => !msg.withdrawn);
+	return shown.flatMap((msg) => {
 		const result: ChatMessage[] = [];
 		const createdAt = msg.time?.created;
 		const previousOrder = cache?.messageOrders.get(msg.id);

@@ -29,6 +29,7 @@ describe("Run Ledger public model", () => {
 		const newId = vi.fn(() => "unused");
 		const ctx: DecideContext = {
 			now: 100,
+			sequence: 1,
 			newId,
 			policy: { settleMs: 7_000, probeMs: 10, nativeCommandMs: 30 },
 		};
@@ -216,6 +217,7 @@ describe("Run Ledger public model", () => {
 		} as const;
 		const admitted = decide(initial, command, {
 			now: 100,
+			sequence: 1,
 			newId: () => `id-${++minted}`,
 			policy,
 		});

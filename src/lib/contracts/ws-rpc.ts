@@ -484,6 +484,8 @@ export const HistoryMessageSchema = Schema.Struct({
 	isBackfilled: Schema.optional(Schema.Boolean),
 	inputId: Schema.optional(Schema.String),
 	steered: Schema.optional(Schema.Boolean),
+	/** A notice its Run's later activity withdrew (D64). */
+	withdrawn: Schema.optionalKey(Schema.Boolean),
 	text: Schema.optional(Schema.String),
 	parts: Schema.optional(Schema.Array(HistoryMessagePartSchema)),
 	time: Schema.optional(

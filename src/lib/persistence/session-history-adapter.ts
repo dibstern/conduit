@@ -21,6 +21,14 @@ import type { HistoryMessage, HistoryMessagePart } from "../shared-types.js";
 import type { MessagePartRow, MessageWithParts } from "./read-model-types.js";
 import { projectTool, toolFileChanges } from "./tool-wire-projection.js";
 
+/** A row's flags, each present only when set; `withdrawn` hides a notice (D64). */
+const rowFlags = (row: MessageWithParts) => ({
+	...(row.is_backfilled === 1 ? { isBackfilled: true } : {}),
+	...(row.input_id ? { inputId: row.input_id } : {}),
+	...(row.steered === 1 ? { steered: true } : {}),
+	...(row.withdrawn_sequence != null ? { withdrawn: true } : {}),
+});
+
 function snapshotRowToHistory(
 	row: MessageWithParts,
 ): HistoryMessage | undefined {
@@ -95,10 +103,8 @@ function snapshotRowToHistory(
 		...(row.context_tokens != null
 			? { contextTokens: row.context_tokens }
 			: {}),
-		...(row.is_backfilled === 1 ? { isBackfilled: true } : {}),
+		...rowFlags(row),
 		...(row.turnCost !== undefined ? { turnCost: row.turnCost } : {}),
-		...(row.input_id ? { inputId: row.input_id } : {}),
-		...(row.steered === 1 ? { steered: true } : {}),
 		...(row.role === "user" && row.turnTiming
 			? { turnTiming: row.turnTiming }
 			: {}),
@@ -543,9 +549,7 @@ export function messageRowsToHistory(
 			ordinal: row.ordinal,
 			role: row.role as "user" | "assistant",
 			...(row.turn_id == null ? {} : { turnId: row.turn_id }),
-			...(row.is_backfilled === 1 ? { isBackfilled: true } : {}),
-			...(row.input_id ? { inputId: row.input_id } : {}),
-			...(row.steered === 1 ? { steered: true } : {}),
+			...rowFlags(row),
 			time: {
 				created: row.created_at,
 				completed: row.completed_at ?? row.updated_at,

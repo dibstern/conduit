@@ -84,6 +84,7 @@ import { settingsGeneralHandlers } from "./steps/settingsGeneral.js";
 import { settingsSurfacingHandlers } from "./steps/settingsSurfacing.js";
 import { settleConfirmHandlers } from "./steps/settleConfirm.js";
 import { sideThreadsHandlers } from "./steps/sideThreads.js";
+import { silenceNoticeHandlers } from "./steps/silenceNotice.js";
 import { stuckStopHandlers } from "./steps/stuckStop.js";
 import { surfacingCardHandlers } from "./steps/surfacingCard.js";
 import { surfacingMarksHandlers } from "./steps/surfacingMarks.js";
@@ -185,6 +186,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnUsageHandlers,
 	...turnHoverHandlers,
 	...turnOpeningHandlers,
+	...silenceNoticeHandlers,
 	...surfacingMarksHandlers,
 	...surfacingMinimiseHandlers,
 	...surfacingRecapHandlers,

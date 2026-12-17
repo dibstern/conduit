@@ -68,6 +68,7 @@ export interface StepResult {
 	readonly delisted: readonly string[];
 	readonly lost: readonly ScopeEnded[];
 	readonly silences: readonly Silence[];
+	readonly withdrawn: readonly string[];
 	readonly alarmAt?: number;
 	readonly diagnostic?: string;
 }
@@ -108,6 +109,7 @@ export function driver<State, Entry>(
 	);
 	const entries: Entry[] = [];
 	let serial = 0;
+	let sequence = 0;
 	let alarmAt: number | undefined;
 	let lastEventCount = 0;
 	const view = () => implementation.viewLedger(state);
@@ -126,6 +128,7 @@ export function driver<State, Entry>(
 				now,
 				policy: stepPolicy,
 				newId: () => `${prefix}:${++serial}`,
+				sequence: ++sequence,
 			});
 			if (before)
 				assert.deepEqual(view(), before, "decide must not mutate its input");
@@ -264,6 +267,7 @@ export class TraceDriver {
 						delisted: [],
 						lost: [],
 						silences: [],
+						withdrawn: [],
 					};
 		this.log.push(...result.effects);
 		this.coverage.recordShapes(command, before, after, result, this);
@@ -653,6 +657,11 @@ export class DifferentialTrace {
 			this.actualNames.normalize(actual.silences),
 			this.expectedNames.normalize(expected.silences),
 			"silences noticed (D64)",
+		);
+		assert.deepEqual(
+			actual.withdrawn,
+			expected.withdrawn,
+			"notices withdrawn (D64)",
 		);
 		assert.deepEqual(
 			this.actualNames.normalize(this.actual.view()),

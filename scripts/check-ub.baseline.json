@@ -1175,9 +1175,9 @@
 		},
 		"src/lib/persistence/session-history-adapter.ts": {
 			"lib.persistence.session-history-adapter.browserMetadata": 17,
-			"lib.persistence.session-history-adapter.messageRowsToHistory": 28,
+			"lib.persistence.session-history-adapter.messageRowsToHistory": 25,
 			"lib.persistence.session-history-adapter.partRowToHistoryPart": 53,
-			"lib.persistence.session-history-adapter.snapshotRowToHistory": 37
+			"lib.persistence.session-history-adapter.snapshotRowToHistory": 34
 		},
 		"src/lib/project-draft.ts": {
 			"lib.project-draft.check": 3,
@@ -1650,7 +1650,7 @@
 		"src/lib/provider/run-ledger/run-ledger-decider.ts": {
 			"lib.provider.run-ledger.run-ledger-decider.activeView": 18,
 			"lib.provider.run-ledger.run-ledger-decider.addressAt": 13,
-			"lib.provider.run-ledger.run-ledger-decider.apply": 29,
+			"lib.provider.run-ledger.run-ledger-decider.apply": 27,
 			"lib.provider.run-ledger.run-ledger-decider.commit": 37,
 			"lib.provider.run-ledger.run-ledger-decider.control": 28,
 			"lib.provider.run-ledger.run-ledger-decider.copyBook": 11,

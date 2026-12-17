@@ -89,7 +89,9 @@ export type LedgerCommand =
 	  }
 	| { readonly verb: "observe"; readonly observation: Observation }
 	| { readonly verb: "control"; readonly control: Control }
-	| { readonly verb: "settle"; readonly settlement: Settlement };
+	| { readonly verb: "settle"; readonly settlement: Settlement }
+	/** D64: an activity event folded only while a model notice is outstanding, to withdraw it. */
+	| { readonly verb: "activity" };
 
 export type Observation =
 	/** A kind the send cannot produce is Rejected at decide (3.4); SendToken carries no kind. */
@@ -472,6 +474,8 @@ export interface DecideContext {
 	 * never repeats.
 	 */
 	readonly newId: () => string;
+	/** The folded event's sequence: a silence notice's row id is minted from it (D64). */
+	readonly sequence: number;
 	readonly policy: {
 		readonly settleMs: number;
 		readonly probeMs: number;
@@ -554,6 +558,8 @@ export type Decision<Event> =
 			readonly lost: readonly ScopeEnded[];
 			/** D64: each silence this decision's alarm noticed, at most once per due. */
 			readonly silences: readonly Silence[];
+			/** D64: the row ids of the silence notices this decision withdrew. */
+			readonly withdrawn: readonly string[];
 			readonly alarmAt?: number;
 			readonly diagnostic?: string;
 	  }

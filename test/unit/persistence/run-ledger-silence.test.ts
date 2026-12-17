@@ -23,9 +23,16 @@
 // Every provider's asks (5dwwx.46):
 // 16. a Codex permission does not pause the deadline, or its answer does not end the pause;
 // 17. a Codex async question, which no process waits on, pauses it.
+// Withdrawal (5dwwx.32.2):
+// 18. activity after a model notice leaves it shown, or a replay from scratch withdraws differently;
+// 19. a Stop, or activity after the Run ended, withdraws the notice;
+// 20. a second model notice leaves the first shown;
+// 21. a notice the ledger never tracked (written before this change) is withdrawn;
+// 22. activity with no notice outstanding writes the ledger.
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
-// test-results/5dwwx-5-run-ledger-subagent-silence.json.
+// test-results/5dwwx-5-run-ledger-subagent-silence.json, and the withdrawals' to
+// test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,13 +41,17 @@ import { Clock, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { afterAll, expect } from "vitest";
-import type { CanonicalEvent } from "../../../src/lib/contracts/stored-event.js";
+import {
+	type CanonicalEvent,
+	CanonicalEvents,
+} from "../../../src/lib/contracts/stored-event.js";
 import { makeRunLedgerSchedulerLive } from "../../../src/lib/domain/persistence/Services/run-ledger-scheduler.js";
 import {
 	type CommitAndSignal,
 	makeCommitAndSignal,
 } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
+	EventStoreEffectTag,
 	makeUnboundEventStoreEffect,
 	UnboundEventStoreEffectTag,
 } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -48,6 +59,7 @@ import {
 	makePersistenceEffectLayer,
 	type PersistenceEffectContext,
 } from "../../../src/lib/persistence/effect/live.js";
+import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 
@@ -58,6 +70,7 @@ const MINUTE = 60_000;
 const artifact: { held?: unknown; codex?: unknown; restart?: unknown } = {};
 let toolArtifact: unknown;
 let subagentArtifact: unknown;
+let withdrawnArtifact: unknown;
 
 afterAll(() => {
 	mkdirSync("test-results", { recursive: true });
@@ -72,6 +85,10 @@ afterAll(() => {
 	writeFileSync(
 		"test-results/5dwwx-5-run-ledger-subagent-silence.json",
 		`${JSON.stringify(subagentArtifact, null, 2)}\n`,
+	);
+	writeFileSync(
+		"test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json",
+		`${JSON.stringify(withdrawnArtifact, null, 2)}\n`,
 	);
 });
 
@@ -886,6 +903,192 @@ describe("Run Ledger silence deadline (D64)", () => {
 						expect(of("side")).toEqual([
 							{ at: 5003 + 2 * MINUTE, text: MODEL },
 						]);
+					}),
+				),
+			),
+	);
+	it.effect(
+		"withdraws a model notice at its Run's next activity or next notice, keeps it through Stop, and replays the same",
+		() =>
+			inTempDir((file) =>
+				Effect.gen(function* () {
+					const rows = Effect.gen(function* () {
+						const sql = yield* SqlClient.SqlClient;
+						return {
+							notices: yield* sql<{
+								id: string;
+								session: string;
+								at: number;
+								by: string | null;
+								byAt: number | null;
+							}>`SELECT m.id, m.session_id AS session, m.created_at AS at, e.type AS by,
+									e.created_at AS byAt
+								FROM messages m LEFT JOIN events e ON e.sequence = m.withdrawn_sequence
+								WHERE m.id LIKE 'silence-%' ORDER BY m.created_at, m.session_id`,
+							activityEntries: (yield* observed).activityEntries,
+						};
+					});
+					const stoppedRun = { runId: "run-stopped" };
+					const { rows: live, events } = yield* open(file, (commit) =>
+						Effect.gen(function* () {
+							const script = [
+								[1000, running("resumed", 1000)],
+								said("resumed", 1003 + 3 * MINUTE),
+								[2000, running("alive", 2000, "claude")],
+								[
+									2003 + 3 * MINUTE,
+									[
+										canonicalEvent(
+											"provider.alive",
+											"alive",
+											{},
+											{ createdAt: 2003 + 3 * MINUTE, provider: "claude" },
+										),
+									],
+								],
+								[3000, running("stopped", 3000, "claude")],
+								[
+									3003 + 3 * MINUTE,
+									[
+										canonicalEvent(
+											"turn.interrupted",
+											"stopped",
+											{ messageId: "m-stopped" },
+											{
+												createdAt: 3003 + 3 * MINUTE,
+												metadata: stoppedRun,
+												provider: "claude",
+											},
+										),
+									],
+								],
+								said("stopped", 3003 + 4 * MINUTE),
+								[4000, running("stacked", 4000)],
+								[
+									4003 + 3 * MINUTE,
+									[
+										canonicalEvent(
+											"evidence.process_started",
+											"stacked",
+											{
+												runnerId: "rn-stacked",
+												label: "rn-stacked:1",
+												reattached: false,
+											},
+											{ createdAt: 4003 + 3 * MINUTE },
+										),
+										canonicalEvent(
+											"permission.asked",
+											"stacked",
+											{
+												id: "perm-stacked",
+												sessionId: "stacked",
+												toolName: "bash",
+												input: { command: "ls" },
+											},
+											{ createdAt: 4003 + 3 * MINUTE },
+										),
+									],
+								],
+								[
+									4000 + 10 * MINUTE,
+									[
+										canonicalEvent(
+											"permission.resolved",
+											"stacked",
+											{ id: "perm-stacked", decision: "once" },
+											{ createdAt: 4000 + 10 * MINUTE },
+										),
+									],
+								],
+							] as const;
+							yield* play(commit, script, 2.5 * MINUTE);
+							// 21: a notice posted before the ledger tracked its notices.
+							const sql = yield* SqlClient.SqlClient;
+							yield* sql`INSERT INTO messages
+								(id, session_id, role, text, is_streaming, created_at, updated_at, version, ordinal, kind)
+								VALUES ('silence-legacy', 'resumed', 'assistant', '', 0, ${2.5 * MINUTE},
+									${2.5 * MINUTE}, 0, 100, 'notice')`;
+							yield* play(
+								commit,
+								script.filter(([at]) => at > 2.5 * MINUTE),
+								15 * MINUTE,
+							);
+							return {
+								rows: yield* rows,
+								events: yield* (yield* EventStoreEffectTag).readFromSequence(0),
+							};
+						}),
+					);
+					// 18: the same events appended and replayed from scratch on a second file.
+					const replayed = yield* Effect.gen(function* () {
+						const store = yield* EventStoreEffectTag;
+						yield* store.appendBatch(
+							events.filter(
+								(event): event is (typeof events)[number] & CanonicalEvent =>
+									CanonicalEvents[event.type].status === "live",
+							),
+						);
+						yield* (yield* ProjectionRunnerEffectTag).recover();
+						return yield* rows;
+					}).pipe(
+						Effect.provide(
+							makePersistenceEffectLayer(`${file}.replay`, "test-project"),
+						),
+					);
+					return { live, replayed };
+				}),
+			).pipe(
+				Effect.tap(({ live, replayed }) =>
+					Effect.sync(() => {
+						withdrawnArtifact = live;
+						expect(
+							live.notices.map(({ id: _id, ...notice }) => notice),
+						).toEqual([
+							// 18: the Run's next activity, by the fold of message.created and of a heartbeat.
+							{
+								session: "resumed",
+								at: 1003 + 2 * MINUTE,
+								by: "message.created",
+								byAt: 1003 + 3 * MINUTE,
+							},
+							{
+								session: "alive",
+								at: 2003 + 2 * MINUTE,
+								by: "provider.alive",
+								byAt: 2003 + 3 * MINUTE,
+							},
+							// 19: Stop keeps the notice; activity after the Run ended does not withdraw it.
+							{
+								session: "stopped",
+								at: 3003 + 2 * MINUTE,
+								by: null,
+								byAt: null,
+							},
+							// 20: the second notice's alarm withdraws the first.
+							{
+								session: "stacked",
+								at: 4003 + 2 * MINUTE,
+								by: "evidence.alarm_fired",
+								byAt: 4000 + 12 * MINUTE,
+							},
+							// 21: untouched by the activity that withdrew the tracked notice.
+							{ session: "resumed", at: 2.5 * MINUTE, by: null, byAt: null },
+							{
+								session: "stacked",
+								at: 4000 + 12 * MINUTE,
+								by: null,
+								byAt: null,
+							},
+						]);
+						// 22: only the two withdrawing activity events wrote the ledger.
+						expect(live.activityEntries.map(({ type }) => type).sort()).toEqual(
+							["message.created", "provider.alive"],
+						);
+						expect(replayed.notices).toEqual(
+							live.notices.filter(({ id }) => id !== "silence-legacy"),
+						);
+						expect(replayed.activityEntries).toEqual(live.activityEntries);
 					}),
 				),
 			),
