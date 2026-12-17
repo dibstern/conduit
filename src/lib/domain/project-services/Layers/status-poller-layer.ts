@@ -211,7 +211,7 @@ export const StatusPollerLive: Layer.Layer<
 			new Map(),
 		);
 		// 8.1 (2734): a session is busy while the ledger holds its active Run; the row's status is not
-		// read. An error row keeps its error, which no reader counts as busy.
+		// read (5dwwx.36).
 		const readProjectedStatuses = (
 			working: (sessionId: string) => boolean = (sessionId) =>
 				activity.background.activityOf(sessionId, {
@@ -220,7 +220,7 @@ export const StatusPollerLive: Layer.Layer<
 				}).foreground === "working",
 		): Effect.Effect<Record<string, SessionStatus>, unknown> =>
 			Effect.gen(function* () {
-				const rows = yield* readQuery.getAllSessionStatusesWithProviders({
+				const rows = yield* readQuery.listSessionProviders({
 					projectIds: [eventStore.projectId],
 				});
 				yield* Ref.set(
@@ -230,13 +230,7 @@ export const StatusPollerLive: Layer.Layer<
 				return Object.fromEntries(
 					rows.map((row): [string, SessionStatus] => [
 						row.id,
-						{
-							type: working(row.id)
-								? "busy"
-								: row.status === "error"
-									? "error"
-									: "idle",
-						} as SessionStatus,
+						{ type: working(row.id) ? "busy" : "idle" },
 					]),
 				);
 			});

@@ -513,12 +513,11 @@ describe("SessionManager Effect", () => {
 			const readQuery: ReadQueryEffect = {
 				listPendingClaudeQuestionTools: () => Effect.succeed([]),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 				getSession: vi.fn(() => Effect.fail(readQueryFailure)),
 				getSessionFamilyRoot: vi.fn(() => Effect.fail(readQueryFailure)),
 				getGoalDetails: () =>
 					Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),

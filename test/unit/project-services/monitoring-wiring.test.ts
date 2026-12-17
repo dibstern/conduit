@@ -816,7 +816,7 @@ async function createEffectHarness(
 					const readQuery = yield* ReadQueryEffectTag;
 					getSessionProviders.mockImplementation(() =>
 						readQuery
-							.getAllSessionStatusesWithProviders({
+							.listSessionProviders({
 								projectIds: ["test-project"],
 							})
 							.pipe(

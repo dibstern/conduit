@@ -67,8 +67,13 @@ it.effect(
 					{ metadata: { runId: "reservation" } },
 				),
 			]);
-			// The row's status; the list reads working from the activity view (82tn.32.30).
-			expect(yield* read.getSessionStatus("reserved")).toBe("busy");
+			// The projector's stored status, which no server code reads (5dwwx.36); the list reads
+			// working from the activity view (82tn.32.30).
+			const storedStatus = sql<{ status: string }>`
+				SELECT status FROM sessions WHERE id = 'reserved'`.pipe(
+				Effect.map(([row]) => row?.status),
+			);
+			expect(yield* storedStatus).toBe("busy");
 			expect(yield* sql`SELECT status, started_at FROM provider_runs`).toEqual([
 				{ status: "pending", started_at: null },
 			]);
@@ -110,7 +115,7 @@ it.effect(
 					{ metadata: { runId: "reservation" } },
 				),
 			]);
-			expect(yield* read.getSessionStatus("reserved")).toBe("idle");
+			expect(yield* storedStatus).toBe("idle");
 			expect(yield* sql`SELECT status, started_at FROM provider_runs`).toEqual([
 				{ status: "error", started_at: null },
 			]);
@@ -120,7 +125,7 @@ it.effect(
 					inputId: "fresh-input",
 				}),
 			]);
-			expect(yield* read.getSessionStatus("reserved")).toBe("busy");
+			expect(yield* storedStatus).toBe("busy");
 			yield* commit([
 				canonicalEvent("run.requested", "reserved", {
 					runId: "waiting",
@@ -133,7 +138,7 @@ it.effect(
 					{ provider: "claude", metadata: { runId: "fresh" } },
 				),
 			]);
-			expect(yield* read.getSessionStatus("reserved")).toBe("busy");
+			expect(yield* storedStatus).toBe("busy");
 			yield* commit([
 				canonicalEvent(
 					"turn.completed",
@@ -142,7 +147,7 @@ it.effect(
 					{ provider: "claude", metadata: { runId: "waiting" } },
 				),
 			]);
-			expect(yield* read.getSessionStatus("reserved")).toBe("idle");
+			expect(yield* storedStatus).toBe("idle");
 		}).pipe(
 			Effect.provide(makePersistenceEffectLayer(":memory:", "test-project"), {
 				local: true,
@@ -1368,19 +1373,7 @@ describe("ReadQueryEffect session lookups", () => {
 			);
 		},
 	);
-	it.effect("reads one session's status", () =>
-		Effect.gen(function* () {
-			yield* makeEffectSqlMigrator();
-			yield* seedSession("s1", { status: "idle" });
-			yield* seedSession("s2", { status: "busy" });
-			const readQuery = yield* makeReadQueryEffect;
-
-			expect(yield* readQuery.getSessionStatus("s2")).toBe("busy");
-			expect(yield* readQuery.getSessionStatus("nonexistent")).toBeUndefined();
-		}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-
-	it.effect("reads every session's status alongside its provider", () =>
+	it.effect("reads every session's provider", () =>
 		Effect.gen(function* () {
 			yield* makeEffectSqlMigrator();
 			const sql = yield* SqlClient.SqlClient;
@@ -1390,12 +1383,10 @@ describe("ReadQueryEffect session lookups", () => {
 					('unknown-1', 'unknown', 'Unknown', 'idle', 3, 3)`;
 			yield* sql`UPDATE sessions SET project_id = 'test-project' WHERE project_id IS NULL`;
 			const readQuery = yield* makeReadQueryEffect;
-			expect(
-				yield* readQuery.getAllSessionStatusesWithProviders(scope),
-			).toEqual([
-				{ id: "opencode-1", status: "busy", provider: "opencode" },
-				{ id: "claude-1", status: "busy", provider: "claude" },
-				{ id: "unknown-1", status: "idle", provider: "unknown" },
+			expect(yield* readQuery.listSessionProviders(scope)).toEqual([
+				{ id: "opencode-1", provider: "opencode" },
+				{ id: "claude-1", provider: "claude" },
+				{ id: "unknown-1", provider: "unknown" },
 			]);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);

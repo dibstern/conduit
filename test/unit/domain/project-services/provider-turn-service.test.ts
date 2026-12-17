@@ -280,7 +280,6 @@ const makeReadQuery = (
 ): ReadQueryEffect => ({
 	listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 	readToolDetails: vi.fn(() => Effect.succeed([])),
-	getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 	getSessionFamilyRoot: () => Effect.succeed(undefined),
 	getSession: vi.fn(() =>
 		Effect.succeed(
@@ -298,7 +297,7 @@ const makeReadQuery = (
 		),
 	),
 	getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-	getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+	listSessionProviders: vi.fn(() => Effect.succeed([])),
 	getSessionsForReconciliation: () => Effect.succeed([]),
 	listSessions: vi.fn(() => Effect.succeed([])),
 	listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -675,10 +674,12 @@ describe("ProviderTurnService", () => {
 								defaultInput({ commandId: "running-input" }),
 							);
 							const first = yield* Deferred.await(running);
-							const runningStatus =
-								yield* (yield* ReadQueryEffectTag).getSessionStatus(
-									"session-1",
-								);
+							// The first turn's open run record, which the ledger's busy follows (5dwwx.36).
+							const runningStatus = (yield* (yield* SqlClient.SqlClient)`
+								SELECT 1 FROM provider_runs WHERE session_id = 'session-1'
+									AND status IN ('pending', 'running')`).length
+								? "busy"
+								: "idle";
 							if (mode === "removed") {
 								const state = yield* accountDirectory.apply({
 									_tag: "Remove",

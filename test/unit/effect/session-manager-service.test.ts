@@ -146,14 +146,13 @@ function makeReadQueryEffect(
 	return {
 		listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 		readToolDetails: vi.fn(() => Effect.succeed([])),
-		getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 		getSessionFamilyRoot: () => Effect.succeed(undefined),
 		getSession: vi.fn((sessionId: string) =>
 			Effect.succeed(rows.find((row) => row.id === sessionId)),
 		),
 		getGoalDetails: () =>
 			Effect.succeed({ checks: [], tokensSinceStart: null }),
-		getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+		listSessionProviders: vi.fn(() => Effect.succeed([])),
 		getSessionsForReconciliation: () => Effect.succeed([]),
 		listSessions: vi.fn(() => Effect.succeed(rows)),
 		listSessionGitRefreshTargets: vi.fn(() => Effect.succeed([])),

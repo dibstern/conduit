@@ -156,7 +156,6 @@ describe("session handler metadata", () => {
 		return {
 			listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 			readToolDetails: vi.fn(() => Effect.succeed([])),
-			getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 			getSessionFamilyRoot: vi.fn(() => Effect.succeed(undefined)),
 			getSession: vi.fn(() =>
 				Effect.succeed({
@@ -185,7 +184,7 @@ describe("session handler metadata", () => {
 			),
 			getGoalDetails: () =>
 				Effect.succeed({ checks: [], tokensSinceStart: null }),
-			getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+			listSessionProviders: vi.fn(() => Effect.succeed([])),
 			getSessionsForReconciliation: () => Effect.succeed([]),
 			listSessions: vi.fn(() => Effect.succeed([])),
 			listSessionInfos: vi.fn(() => Effect.succeed([])),

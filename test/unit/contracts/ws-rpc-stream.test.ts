@@ -125,12 +125,11 @@ const makeLayer = (options: {
 				}),
 				Layer.succeed(ReadQueryEffectTag)({
 					readToolDetails: () => Effect.succeed([]),
-					getSessionStatus: () => Effect.succeed(undefined),
 					getSessionFamilyRoot: () => Effect.succeed(undefined),
 					getSession: () => Effect.succeed(undefined),
 					getGoalDetails: () =>
 						Effect.succeed({ checks: [], tokensSinceStart: null }),
-					getAllSessionStatusesWithProviders: () => Effect.succeed([]),
+					listSessionProviders: () => Effect.succeed([]),
 					listSessions: () => Effect.succeed([]),
 					listPendingClaudeQuestionTools: () => Effect.succeed([]),
 					listSessionInfos: () => Effect.succeed([]),

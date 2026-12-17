@@ -713,10 +713,6 @@ export interface ReadQueryEffect {
 		toolIds: readonly string[],
 	) => Effect.Effect<readonly ToolDetail[], ReadQueryEffectError | SqlError>;
 
-	readonly getSessionStatus: (
-		sessionId: string,
-	) => Effect.Effect<string | undefined, ReadQueryEffectError | SqlError>;
-
 	readonly getSession: (
 		sessionId: string,
 	) => Effect.Effect<SessionRow | undefined, ReadQueryEffectError | SqlError>;
@@ -730,10 +726,11 @@ export interface ReadQueryEffect {
 		sessionId: string,
 	) => Effect.Effect<GoalDetails, ReadQueryEffectError | SqlError>;
 
-	readonly getAllSessionStatusesWithProviders: (
+	/** Each session's provider; busy is the Run Ledger's, never read here (5dwwx.36). */
+	readonly listSessionProviders: (
 		scope: SessionScope,
 	) => Effect.Effect<
-		readonly Pick<SessionRow, "id" | "status" | "provider">[],
+		readonly Pick<SessionRow, "id" | "provider">[],
 		ReadQueryEffectError | SqlError
 	>;
 
@@ -1290,7 +1287,7 @@ type FamilyRow = {
 	unread: number;
 	side_thread: number;
 };
-type FamilyMember = FamilyRow & { status: string; version: number };
+type FamilyMember = FamilyRow & { version: number };
 type PendingCounts = ReturnType<typeof pendingApprovalCountsByType>;
 type StoredSidebarRow = {
 	session_id: string;
@@ -1688,17 +1685,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				),
 			);
 
-	const readStatusRow = firstRow(
-		"getSessionStatus",
-		(sessionId) => sql<{ status: string }>`
-			SELECT status FROM sessions WHERE id = ${sessionId}`,
-	);
-
-	const getSessionStatus = (
-		sessionId: string,
-	): Effect.Effect<string | undefined, ReadQueryEffectError | SqlError> =>
-		readStatusRow(sessionId).pipe(Effect.map((row) => row?.status));
-
 	const getSession: ReadQueryEffect["getSession"] = firstRow(
 		"getSession",
 		(sessionId) => sql<SessionRow>`
@@ -1717,14 +1703,14 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			),
 		);
 
-	const getAllSessionStatusesWithProviders = (scope: SessionScope) =>
-		sql<Pick<SessionRow, "id" | "status" | "provider">>`
-			SELECT id, status, provider FROM sessions
+	const listSessionProviders = (scope: SessionScope) =>
+		sql<Pick<SessionRow, "id" | "provider">>`
+			SELECT id, provider FROM sessions
 			WHERE project_id IN ${sql.in(scope.projectIds)}`.pipe(
 			Effect.mapError(
 				(cause) =>
 					new ReadQueryEffectError({
-						operation: "getAllSessionStatusesWithProviders",
+						operation: "listSessionProviders",
 						cause,
 					}),
 			),
@@ -1940,7 +1926,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				sql<{
 					id: string;
 					parent_id: string | null;
-					status: string;
 					unread: number;
 					side_thread: number;
 					project_id: string | null;
@@ -1950,7 +1935,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 						UNION
 						SELECT child.id FROM sessions child JOIN family ON child.parent_id = family.id
 					)
-					SELECT id, parent_id, status, unread, side_thread, project_id FROM sessions JOIN family USING (id)`,
+					SELECT id, parent_id, unread, side_thread, project_id FROM sessions JOIN family USING (id)`,
 				countPendingApprovalsBySession(scope, projectIds),
 			]).pipe(
 				Effect.mapError((cause) =>
@@ -3204,11 +3189,10 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 
 	return {
 		readToolDetails,
-		getSessionStatus,
 		getSession,
 		getSessionFamilyRoot,
 		getGoalDetails,
-		getAllSessionStatusesWithProviders,
+		listSessionProviders,
 		listSessions,
 		countSettledSessions,
 		listSessionInfos,

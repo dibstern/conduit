@@ -33,7 +33,6 @@ import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { EventStoreError } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
-import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
@@ -1528,9 +1527,6 @@ describe("OrchestrationEngine durable receipts", () => {
 						runs: yield* sql`SELECT status FROM provider_runs`,
 						turns: yield* sql`SELECT state FROM turns`,
 						inbox: yield* sql`SELECT state FROM pending_inputs`,
-						sessionStatus: yield* (yield* ReadQueryEffectTag).getSessionStatus(
-							"session-1",
-						),
 						errors: yield* sql<{
 							text: string;
 						}>`SELECT text FROM message_parts WHERE type = 'error'`,
@@ -1558,7 +1554,6 @@ describe("OrchestrationEngine durable receipts", () => {
 						);
 					expect.soft(observed.turns).toEqual([{ state: "error" }]);
 					expect.soft(observed.inbox).toEqual([{ state: "removed" }]);
-					expect.soft(observed.sessionStatus).not.toBe("busy");
 					expect
 						.soft(observed.errors)
 						.toContainEqual({ text: expect.stringContaining(account.id) });

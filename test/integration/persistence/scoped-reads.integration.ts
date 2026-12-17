@@ -393,9 +393,9 @@ describe("Scope-filtered reads over one store-wide version space", () => {
 						children,
 					],
 					[
-						"getAllSessionStatusesWithProviders",
+						"listSessionProviders",
 						read
-							.getAllSessionStatusesWithProviders(scope)
+							.listSessionProviders(scope)
 							.pipe(Effect.map((rows) => rows.map((row) => row.id))),
 						all,
 					],

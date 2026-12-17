@@ -32,7 +32,7 @@ const encodeRow = Schema.encodeSync(Schema.fromJsonString(SidebarRowSchema));
 /** What a family member contributes to its root's row. */
 export type FamilyMember = Pick<
 	SessionRow,
-	"id" | "parent_id" | "side_thread" | "unread" | "status" | "project_id"
+	"id" | "parent_id" | "side_thread" | "unread" | "project_id"
 >;
 
 /**
@@ -113,7 +113,7 @@ const readFamilies = (
 			AND parent_id IS NULL`,
 		// Early migrations run this before sessions.project_id exists.
 		sql<FamilyMember>`
-			SELECT id, parent_id, side_thread, unread, status
+			SELECT id, parent_id, side_thread, unread
 			${projectIds === undefined ? sql.literal("") : sql`, project_id`} FROM sessions
 			WHERE root_id IN (SELECT value FROM json_each(${roots}))`,
 		sql<PendingApprovalCountRow>`

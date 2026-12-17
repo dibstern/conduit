@@ -878,7 +878,6 @@ describe("switchModelForSession", () => {
 			const readQuery = {
 				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed("idle")),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
 					Effect.succeed({
@@ -905,7 +904,7 @@ describe("switchModelForSession", () => {
 					}),
 				),
 				getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -2282,7 +2281,6 @@ describe("handleNewSession", () => {
 			const readQuery = {
 				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed("idle")),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
 					Effect.succeed({
@@ -2309,7 +2307,7 @@ describe("handleNewSession", () => {
 					}),
 				),
 				getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -2386,7 +2384,6 @@ describe("handleNewSession", () => {
 			const readQuery = {
 				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed("processing")),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
 					Effect.succeed({
@@ -2413,7 +2410,7 @@ describe("handleNewSession", () => {
 					}),
 				),
 				getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -2659,7 +2656,6 @@ describe("loadMoreHistoryForSession", () => {
 		const readQuery = {
 			listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 			readToolDetails: vi.fn(() => Effect.succeed([])),
-			getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 			getSessionFamilyRoot: () => Effect.succeed(undefined),
 			getSession: vi.fn(() =>
 				Effect.succeed({
@@ -2686,7 +2682,7 @@ describe("loadMoreHistoryForSession", () => {
 				}),
 			),
 			getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-			getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+			listSessionProviders: vi.fn(() => Effect.succeed([])),
 			getSessionsForReconciliation: () => Effect.succeed([]),
 			listSessions: vi.fn(() => Effect.succeed([])),
 			listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -3171,7 +3167,6 @@ describe("handleMessage", () => {
 			const readQuery = {
 				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed(undefined)),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() => Effect.succeed({
 					id: "session-1", provider: "claude", provider_sid: null, version: 0,
@@ -3182,7 +3177,7 @@ describe("handleMessage", () => {
 					model_id: "sonnet", model_provider: "claude", variant: "", context_window: "",
 				})),
 				getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),
@@ -3414,7 +3409,6 @@ describe("handleMessage", () => {
 			const readQuery = {
 				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
-				getSessionStatus: vi.fn(() => Effect.succeed("idle")),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
 					Effect.succeed({
@@ -3441,7 +3435,7 @@ describe("handleMessage", () => {
 					}),
 				),
 				getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
-				getAllSessionStatusesWithProviders: vi.fn(() => Effect.succeed([])),
+				listSessionProviders: vi.fn(() => Effect.succeed([])),
 				getSessionsForReconciliation: () => Effect.succeed([]),
 				listSessions: vi.fn(() => Effect.succeed([])),
 				listSessionInfos: vi.fn(() => Effect.succeed([])),
