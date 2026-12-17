@@ -1,0 +1,768 @@
+// How a phone scroll of a Browser Tab's full view feels on a slow link, as through a Tailscale relay
+// (6zn97.32): what the phone draws under a moving finger, read after each of its screen refreshes.
+// The page is a ruler: stripe columns spell each 8px row's position in Gray code, so a blurred stripe
+// reads as a neighbouring row, never a far one, and a screen area with no page on it reads as blank.
+//
+// Failure cases: the content trails the finger; it keeps going the old way after the finger turns; a
+// flick stops dead as the finger lifts, so a long page takes many swipes; dragging into content the phone
+// hasn't been sent shows blank. The check must not pass on a broken setup either: the ruler must read
+// true at rest and the page must really scroll before the measurement counts.
+//
+// It runs through today's frame stream, which fails it, so it is marked as expected to fail until the
+// phone follows the finger itself (6zn97.32.4).
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { Effect } from "effect";
+import sharp from "sharp";
+import {
+	codexModels,
+	rows,
+	signedInCodexDiscoveryTrace,
+	usageTraceRoute,
+} from "../../helpers/codex-app-server.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
+import { expect, test } from "../helpers/process-harness-fixture.js";
+import { AppPage } from "../page-objects/app.page.js";
+
+const TIMEOUT = 90_000;
+const ARTIFACTS = resolve("test-results/browser-scroll");
+/** The slow link's pace, 2 Mbit/s, in bytes a millisecond. */
+const SLOW_LINK = 250;
+/** The slow link's round trip, as measured on the user's Tailscale. */
+const ROUND_TRIP_MS = 43;
+/** One ruler row, in page pixels, and how many rows the ruler has (11 Gray-code bits). */
+const ROW = 8;
+const ROWS = 2_048;
+/** Where the page starts, with room to scroll both ways. */
+const START = 6_000;
+
+// Pass marks: what the phone must draw once it follows the finger itself.
+/** How far the content under the finger may stray from where it was grabbed, in screen pixels (90th percentile). */
+const GAP_PX = 24;
+/** How soon after the finger turns the content must turn with it. */
+const REVERSAL_MS = 200;
+/** How much of an iPhone's glide a flick must carry after the finger lifts. */
+const FLICK_CARRY = 0.5;
+/** How much of the screen may show blank while dragging into content not yet seen. */
+const BLANK_SHARE = 0.15;
+/** An iPhone's scroll deceleration a millisecond, which sets its glide. */
+const IOS_DECELERATION = 0.998;
+
+const BITS = Math.log2(ROWS);
+/** Column `k` from the right is bit `k` of the row's Gray code, white for 1: 2^k rows dark, 2^(k+1) light, 2^k dark. */
+const bitColumn = (k: number) =>
+	`<div style="background: repeating-linear-gradient(#000 0 ${2 ** k * ROW}px, #fff 0 ${3 * 2 ** k * ROW}px, #000 0 ${4 * 2 ** k * ROW}px)"></div>`;
+// A dark guard column, the row's bits, and a light guard column: a screen area that isn't the page fails the guards.
+const RULER = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ruler</title>
+<style>html { scrollbar-width: none } body { margin: 0; display: flex; height: ${ROWS * ROW}px } body > div { flex: 1 }</style>
+<div style="background: #000"></div>${Array.from({ length: BITS }, (_, i) => bitColumn(BITS - 1 - i)).join("")}<div style="background: #fff"></div>
+<script>
+const report = () => fetch("/log?s=" + encodeURIComponent(JSON.stringify({ at: performance.timeOrigin + performance.now(), scrollY, innerWidth, innerHeight })));
+let settle;
+const settled = () => { clearTimeout(settle); settle = setTimeout(report, 80); };
+addEventListener("scroll", settled);
+addEventListener("resize", settled);
+addEventListener("load", () => { scrollTo(0, ${START}); report(); });
+</script>`;
+const CELLS = BITS + 2;
+/** The session's dev server: serves the ruler and logs the page's reports. */
+const DEV_SERVER = `const fs = require("node:fs");
+const server = require("node:http").createServer((req, res) => {
+	const url = new URL(req.url, "http://localhost");
+	if (url.pathname === "/log") {
+		fs.appendFileSync(process.env.LOG, url.searchParams.get("s") + "\\n");
+		return res.end();
+	}
+	res.setHeader("content-type", "text/html");
+	res.end(fs.readFileSync(process.env.PAGE, "utf8"));
+});
+server.listen(0, "127.0.0.1", () => console.log(JSON.stringify({ pid: process.pid, port: server.address().port })));`;
+
+type PageState = {
+	at: number;
+	scrollY: number;
+	innerWidth: number;
+	innerHeight: number;
+};
+/** What the phone drew after one refresh. Page positions are in page pixels. */
+type Sample = {
+	at: number;
+	finger: number;
+	down: boolean;
+	/** The page position drawn at the surface's top, or null when no row reads. */
+	top: number | null;
+	/** The page position drawn under the finger. */
+	under: number | null;
+	/** The share of the frame's area that reads as no page at all. */
+	blank: number;
+};
+type Touch = { at: number; y: number; type: string };
+
+/**
+ * Installed in the phone: after each refresh, reads the ruler rows the full view draws from whatever
+ * pictures it holds, painted in order as the screen paints them.
+ */
+function sampleDrawnRows({
+	cells,
+	row,
+	scale,
+	frame,
+}: {
+	cells: number;
+	row: number;
+	scale: number;
+	frame: { top: number; height: number };
+}) {
+	const surface = document.querySelector("[data-testid=browser-surface]");
+	if (!surface) throw new Error("No full view");
+	const strip = document.createElement("canvas");
+	const context = strip.getContext("2d", { willReadFrequently: true });
+	if (!context) throw new Error("No canvas");
+	const samples: Sample[] = [];
+	const touches: Touch[] = [];
+	let finger = { y: 0, down: false };
+	const note = (event: PointerEvent) => {
+		if (event.pointerType !== "touch") return;
+		finger = {
+			y: event.clientY,
+			down: event.type === "pointerdown" || event.type === "pointermove",
+		};
+		touches.push({
+			at: performance.timeOrigin + event.timeStamp,
+			y: event.clientY,
+			type: event.type,
+		});
+	};
+	for (const type of [
+		"pointerdown",
+		"pointermove",
+		"pointerup",
+		"pointercancel",
+	])
+		addEventListener(type, note as EventListener, { capture: true });
+	const median = (values: number[]) =>
+		values.length === 0
+			? null
+			: (values.sort((a, b) => a - b)[values.length >> 1] ?? null);
+	const sample = () => {
+		const box = surface.getBoundingClientRect();
+		const height = Math.round(box.height);
+		strip.width = cells;
+		strip.height = height;
+		for (const source of surface.querySelectorAll<
+			HTMLImageElement | HTMLCanvasElement
+		>("img, canvas")) {
+			// An image still decoding: the screen keeps the last picture, so this refresh tells nothing new.
+			if (
+				source instanceof HTMLImageElement &&
+				!(source.complete && source.naturalWidth > 0)
+			)
+				return;
+			const rect = source.getBoundingClientRect();
+			if (
+				rect.width === 0 ||
+				!source.checkVisibility({
+					opacityProperty: true,
+					visibilityProperty: true,
+				})
+			)
+				continue;
+			const [width, tall] =
+				source instanceof HTMLImageElement
+					? [source.naturalWidth, source.naturalHeight]
+					: [source.width, source.height];
+			for (let cell = 0; cell < cells; cell++)
+				context.drawImage(
+					source,
+					((cell + 0.5) / cells) * width,
+					0,
+					1,
+					tall,
+					cell,
+					rect.top - box.top,
+					1,
+					rect.height,
+				);
+		}
+		const pixels = context.getImageData(0, 0, cells, height).data;
+		const light = (y: number, cell: number) => {
+			const i = (y * cells + cell) * 4;
+			return (
+				(((pixels[i] ?? 0) * 299 +
+					(pixels[i + 1] ?? 0) * 587 +
+					(pixels[i + 2] ?? 0) * 114) /
+					1000) *
+				((pixels[i + 3] ?? 0) / 255)
+			);
+		};
+		const tops: number[] = [];
+		const unders: number[] = [];
+		let blank = 0;
+		let read = 0;
+		for (
+			let y = Math.max(0, Math.round(frame.top));
+			y < Math.min(height, frame.top + frame.height);
+			y += 4
+		) {
+			read++;
+			if (light(y, 0) > 64 || light(y, cells - 1) < 192) {
+				blank++;
+				continue;
+			}
+			let gray = 0;
+			for (let cell = 1; cell < cells - 1; cell++)
+				gray = (gray << 1) | (light(y, cell) > 128 ? 1 : 0);
+			let index = gray;
+			for (let shift = 1; shift < 16; shift <<= 1) index ^= index >> shift;
+			const page = (index + 0.5) * row;
+			const screen = box.top + y + 0.5;
+			tops.push(page - (screen - box.top) / scale);
+			if (Math.abs(screen - finger.y) <= 16)
+				unders.push(page + (finger.y - screen) / scale);
+		}
+		samples.push({
+			at: performance.timeOrigin + performance.now(),
+			finger: finger.y,
+			down: finger.down,
+			top: median(tops),
+			under: median(unders),
+			blank: read === 0 ? 1 : blank / read,
+		});
+	};
+	// A message posted from a frame's callbacks arrives after that frame has painted.
+	const after = new MessageChannel();
+	after.port1.onmessage = sample;
+	const refresh = () => {
+		after.port2.postMessage(0);
+		requestAnimationFrame(refresh);
+	};
+	requestAnimationFrame(refresh);
+	Object.assign(window, { __scroll: { samples, touches } });
+}
+
+test.use({
+	startHarness: false,
+	harnessOptions: { logLevel: "warn" },
+	actionTimeout: 10_000,
+});
+
+let executable = "";
+let devServer: number | undefined;
+test.beforeAll(async () => {
+	// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+	test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+	executable = await installPageBrowser();
+});
+
+test.afterEach(() => {
+	try {
+		if (devServer) process.kill(devServer, "SIGKILL");
+	} catch {}
+	devServer = undefined;
+});
+
+test("a phone scroll on a slow link: the content stays under the finger, turns with it, glides after a flick and never shows blank", async ({
+	harness,
+	browser,
+}) => {
+	// test-waits-allow timeout-override: a daemon start, a slow first frame, two gestures and their settling.
+	test.setTimeout(240_000);
+	mkdirSync(ARTIFACTS, { recursive: true });
+
+	const pagePath = join(harness.root, "ruler.html");
+	writeFileSync(pagePath, RULER);
+	const serverLog = join(ARTIFACTS, "page.jsonl");
+	writeFileSync(serverLog, "");
+	/** The page's latest report of where it is. */
+	const latest = () => {
+		const last = rows<PageState>(serverLog).reduce<PageState | undefined>(
+			(newest, row) => (newest && newest.at > row.at ? newest : row),
+			undefined,
+		);
+		if (!last) throw new Error("The page has reported nothing");
+		return last;
+	};
+
+	const configPath = join(harness.configDir, "daemon.json");
+	writeFileSync(
+		configPath,
+		JSON.stringify({
+			...JSON.parse(readFileSync(configPath, "utf8")),
+			pageBrowserPath: executable,
+			browserTools: true,
+		}),
+	);
+	const tracePath = join(harness.root, "codex-replay.jsonl");
+	writeFileSync(
+		tracePath,
+		`${signedInCodexDiscoveryTrace()
+			.map((row) => JSON.stringify(row))
+			.join("\n")}\n`,
+	);
+	const mapPath = join(harness.root, "codex-trace-map.json");
+	writeFileSync(
+		mapPath,
+		JSON.stringify({
+			"*": usageTraceRoute(join(ARTIFACTS, "usage-capture.jsonl")),
+		}),
+	);
+	await harness.restart({
+		startupTimeoutMs: TIMEOUT,
+		runnerStartupTimeoutMs: TIMEOUT,
+		serviceEnvironment: {
+			CONDUIT_PORT_WATCH_INTERVAL_MS: "200",
+			CONDUIT_PORT_WATCH_HOLD_MS: "0",
+			CONDUIT_CODEX_APP_SERVER_TRACE: tracePath,
+			CONDUIT_TEST_CODEX_TRACE_MAP: mapPath,
+		},
+	});
+	const control = await harness.connect();
+	await control.followSessions();
+	control.followInstances();
+	const account = await control.waitFor(
+		(frame) =>
+			frame["type"] === "instances" &&
+			Array.isArray(frame["instances"]) &&
+			frame["instances"].some(
+				(instance: { driver: string }) => instance.driver === "codex",
+			),
+	);
+	const codexId = (
+		account["instances"] as readonly { id: string; driver: string }[]
+	).find(({ driver }) => driver === "codex")?.id;
+	if (!codexId) throw new Error("No Codex account");
+	await codexModels(control, codexId);
+	const sessionId = await control.createSession("Scroll", codexId, "codex", {
+		modelId: "gpt-6.1-sol",
+		contextWindow: "",
+		permissionMode: "plan",
+	});
+	// The session's dev server, started as the agent's shell would start it: the Browser only opens those.
+	const env: NodeJS.ProcessEnv = {
+		...process.env,
+		SERVER: DEV_SERVER,
+		LOG: serverLog,
+		PAGE: pagePath,
+		CONDUIT_SESSION_ID: sessionId,
+	};
+	delete env["CODEX_THREAD_ID"];
+	delete env["CONDUIT_OPENCODE_SESSION_ID"];
+	const shell = spawn(
+		"/bin/sh",
+		["-c", `"${process.execPath}" -e "$SERVER" &`],
+		{ env, detached: true, stdio: ["ignore", "pipe", "inherit"] },
+	);
+	const { value } = await createInterface({
+		input: shell.stdout ?? process.stdin,
+	})
+		[Symbol.asyncIterator]()
+		.next();
+	const { pid, port }: { pid: number; port: number } = JSON.parse(
+		String(value),
+	);
+	devServer = pid;
+	await control.waitFor(
+		(frame) =>
+			frame["type"] === "session_row" &&
+			frame["id"] === sessionId &&
+			((frame["servers"] ?? []) as readonly { port: number }[]).some(
+				(server) => server.port === port,
+			),
+	);
+	await Effect.runPromise(
+		control.rpc.OpenBrowserTab({
+			sessionId,
+			target: { _tag: "server", port },
+		}),
+	);
+
+	// The phone, its full view's stream on the slow link: what the link can't carry yet waits its turn.
+	const phoneContext = await browser.newContext({
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true,
+	});
+	const phone = await phoneContext.newPage();
+	const link = { freeAt: 0, messages: 0, bytes: 0 };
+	await phone.routeWebSocket(/viewer=full/, (socket) => {
+		const daemon = socket.connectToServer();
+		daemon.onMessage((message) => {
+			const now = Date.now();
+			const bytes = Buffer.byteLength(message);
+			link.freeAt = Math.max(link.freeAt, now) + bytes / SLOW_LINK;
+			link.messages++;
+			link.bytes += bytes;
+			setTimeout(
+				() => socket.send(message),
+				link.freeAt - now + ROUND_TRIP_MS / 2,
+			);
+		});
+		socket.onMessage((message) =>
+			setTimeout(() => daemon.send(message), ROUND_TRIP_MS / 2),
+		);
+	});
+	await new AppPage(phone).goto(
+		`${harness.baseUrl}/s/${sessionId}?p=process-test`,
+	);
+	await phone.getByTestId("session-bar-island-overflow").click();
+	await phone.getByTestId("overflow-view-browser").click();
+	const frame = phone.getByTestId("browser-frame");
+	const surface = phone.getByTestId("browser-surface");
+	// The page fills the phone's full view and sits where it started, and the phone draws it at that
+	// size: until a picture at the new size lands, the frame keeps the old one's shape.
+	await expect
+		.poll(
+			async () => {
+				const [box, drawn] = await Promise.all([
+					surface.boundingBox(),
+					frame.boundingBox(),
+				]);
+				const state =
+					rows<PageState>(serverLog).length > 0 ? latest() : undefined;
+				return (
+					!!state &&
+					!!box &&
+					!!drawn &&
+					Math.abs(state.innerWidth - box.width) <= 2 &&
+					Math.abs(
+						drawn.height / drawn.width - state.innerHeight / state.innerWidth,
+					) < 0.01 &&
+					state.scrollY === START
+				);
+			},
+			{ timeout: TIMEOUT },
+		)
+		.toBe(true);
+	const rest = async () => {
+		const [frameBox, surfaceBox] = await Promise.all([
+			frame.boundingBox(),
+			surface.boundingBox(),
+		]);
+		if (!frameBox || !surfaceBox) throw new Error("No frame shown");
+		return {
+			frameBox,
+			surfaceBox,
+			scale: frameBox.width / latest().innerWidth,
+		};
+	};
+	let { frameBox, surfaceBox, scale } = await rest();
+	await phone.evaluate(sampleDrawnRows, {
+		cells: CELLS,
+		row: ROW,
+		scale,
+		frame: { top: frameBox.y - surfaceBox.y, height: frameBox.height },
+	});
+	const recorded = () =>
+		phone.evaluate(
+			() =>
+				(
+					window as unknown as {
+						__scroll: { samples: Sample[]; touches: Touch[] };
+					}
+				).__scroll,
+		);
+	/** The page position the phone draws at the surface's top, once a picture of `scrollY` shows. */
+	const drawnTop = async (scrollY: number) => {
+		const expected = scrollY - (frameBox.y - surfaceBox.y) / scale;
+		await expect
+			.poll(
+				async () => {
+					const { samples } = await recorded();
+					const last = samples.at(-1);
+					// Off: what the phone last drew, to tell a stale picture from a misread one.
+					return last?.top != null && Math.abs(last.top - expected) <= ROW
+						? "drawn"
+						: JSON.stringify({ expected, samples: samples.length, last });
+				},
+				{ timeout: TIMEOUT },
+			)
+			.toBe("drawn");
+		return expected;
+	};
+	// The ruler reads true at rest.
+	await drawnTop(START);
+
+	// The filmstrip: what the phone shows, as it shows it.
+	const cdp = await phoneContext.newCDPSession(phone);
+	const film: { at: number; jpeg: Buffer }[] = [];
+	cdp.on("Page.screencastFrame", ({ data, metadata, sessionId: id }) => {
+		film.push({
+			at: (metadata.timestamp ?? 0) * 1000,
+			jpeg: Buffer.from(data, "base64"),
+		});
+		void cdp.send("Page.screencastFrameAck", { sessionId: id }).catch(() => {});
+	});
+	await cdp.send("Page.startScreencast", {
+		format: "jpeg",
+		quality: 70,
+		maxWidth: 393,
+		maxHeight: 852,
+	});
+
+	/**
+	 * One finger at `x`, through `path`'s points (milliseconds from touching down, screen y) a move
+	 * every 16ms, as Safari reports a moving finger, and lifted at the last point. Moves aren't awaited
+	 * one by one: a CDP touch takes ~50ms to be acknowledged, while Chromium delivers it at once.
+	 */
+	const swipe = async (
+		x: number,
+		path: readonly (readonly [number, number])[],
+	) => {
+		const [[, y0] = [0, 0]] = path;
+		const end = path.at(-1)?.[0] ?? 0;
+		const at = (ms: number) => {
+			const next = path.findIndex(([t]) => t >= ms);
+			const [t1, y1] = path[next] ?? [end, y0];
+			const [t0, from] = path[next - 1] ?? [t1, y1];
+			return t1 === t0 ? y1 : from + ((y1 - from) * (ms - t0)) / (t1 - t0);
+		};
+		const began = Date.now();
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchStart",
+			touchPoints: [{ x, y: y0 }],
+		});
+		const moves: Promise<unknown>[] = [];
+		let last = y0;
+		// Ends with a move to the last point, so the finger lifts where the path ends.
+		for (let ms = 16; ms < end + 16; ms += 16) {
+			const t = Math.min(ms, end);
+			// test-waits-allow real-wait: a finger moves in real time.
+			await phone.waitForTimeout(Math.max(0, began + t - Date.now()));
+			const y = at(t);
+			if (y === last) continue;
+			last = y;
+			moves.push(
+				cdp.send("Input.dispatchTouchEvent", {
+					type: "touchMove",
+					touchPoints: [{ x, y }],
+				}),
+			);
+		}
+		await Promise.all(moves);
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: "touchEnd",
+			touchPoints: [],
+		});
+	};
+
+	const x = frameBox.x + frameBox.width / 2;
+	const dragFrom = frameBox.y + frameBox.height * 0.75;
+	// A slow drag up into content below, a hold, then down and straight back up.
+	const DRAG = { slowEnd: 1_200, holdEnd: 1_800, turn: 2_200, end: 2_600 };
+	const dragTop = await drawnTop(START);
+	await swipe(x, [
+		[0, dragFrom],
+		[DRAG.slowEnd, dragFrom - 300],
+		[DRAG.holdEnd, dragFrom - 300],
+		[DRAG.turn, dragFrom - 100],
+		[DRAG.end, dragFrom - 300],
+	]);
+	// test-waits-allow real-wait: the drag's last frames land.
+	await phone.waitForTimeout(1_500);
+	// The page really scrolled: it ends 300px on, where the finger left it.
+	await expect
+		.poll(() => latest().scrollY, { timeout: 10_000 })
+		.toBeGreaterThan(START + 200);
+	const afterDrag = latest().scrollY;
+
+	// A flick: 240px at one pace in 120ms, then the finger lifts at that pace.
+	const FLICK = { px: 240, ms: 120 };
+	const flickFrom = frameBox.y + frameBox.height * 0.7;
+	const flickTop = await drawnTop(afterDrag);
+	await swipe(x, [
+		[0, flickFrom],
+		[FLICK.ms, flickFrom - FLICK.px],
+	]);
+	// test-waits-allow real-wait: an iPhone's glide from this flick lasts about two seconds.
+	await phone.waitForTimeout(3_000);
+	await cdp.send("Page.stopScreencast");
+	const { samples, touches } = await recorded();
+	({ frameBox, surfaceBox, scale } = await rest());
+
+	// The two gestures, by when the phone saw each finger land and lift.
+	const downs = touches.filter(({ type }) => type === "pointerdown");
+	const ups = touches.filter(({ type }) => type === "pointerup");
+	const [drag, flick] = [0, 1].map((i) => ({
+		down: downs[i]?.at ?? Number.NaN,
+		up: ups[i]?.at ?? Number.NaN,
+	}));
+	if (!drag || !flick || Number.isNaN(flick.up))
+		throw new Error(`The phone saw ${downs.length} touches land`);
+	const during = (from: number, to: number) =>
+		samples.filter(({ at }) => at >= from && at <= to);
+	const percentile = (values: number[], p: number) =>
+		values.length === 0
+			? Number.NaN
+			: (values.sort((a, b) => a - b)[
+					Math.min(values.length - 1, Math.floor(values.length * p))
+				] ?? Number.NaN);
+	const round = (value: number) => Math.round(value * 10) / 10;
+
+	// Finger to content: how far what's under the finger strays from the row it grabbed.
+	const grabbed = dragTop + (dragFrom - surfaceBox.y) / scale;
+	const gaps = during(drag.down, drag.up)
+		.filter((sample) => sample.down && sample.under != null)
+		.map((sample) => Math.abs(grabbed - (sample.under ?? 0)) * scale);
+	// Reversal: from the finger's turn until the content moves a row back its way.
+	const turnAt = drag.down + DRAG.turn;
+	let lowest = Number.POSITIVE_INFINITY;
+	const turned = during(turnAt, drag.up + 1_500).find(({ at, top }) => {
+		if (top == null) return false;
+		lowest = Math.min(lowest, top);
+		return top >= lowest + ROW && at > turnAt;
+	});
+	// Flick carry: how far the content glides past where the finger left it, against an iPhone's glide.
+	const liftSpeed = FLICK.px / FLICK.ms;
+	const settled = during(flick.up + 2_500, flick.up + 3_000)
+		.map(({ top }) => top)
+		.filter((top): top is number => top != null);
+	const carryPx = (percentile(settled, 0.5) - flickTop) * scale - FLICK.px;
+	const glidePx = (liftSpeed * IOS_DECELERATION) / (1 - IOS_DECELERATION);
+	// Blank edge: the share of the frame showing no page while dragging into content below.
+	const dragging = during(drag.down, drag.down + DRAG.slowEnd);
+	const refreshes = samples
+		.slice(1)
+		.map((sample, i) => sample.at - (samples[i]?.at ?? sample.at));
+
+	const metrics = {
+		bead: "conduit-test-6zn97.32.2",
+		link: {
+			kBps: SLOW_LINK,
+			roundTripMs: ROUND_TRIP_MS,
+			messages: link.messages,
+			meanMessageKB: round(link.bytes / link.messages / 1000),
+		},
+		refreshMs: {
+			p50: round(percentile(refreshes, 0.5)),
+			p90: round(percentile(refreshes, 0.9)),
+		},
+		samples: samples.length,
+		scale: round(scale),
+		gapPx: {
+			p50: round(percentile(gaps, 0.5)),
+			p90: round(percentile(gaps, 0.9)),
+			max: round(percentile(gaps, 1)),
+			samples: gaps.length,
+		},
+		reversalMs: turned ? Math.round(turned.at - turnAt) : null,
+		flick: {
+			liftSpeedPxPerMs: round(liftSpeed),
+			carryPx: round(carryPx),
+			iosGlidePx: round(glidePx),
+		},
+		blankShare:
+			Math.round(
+				(dragging.reduce((sum, { blank }) => sum + blank, 0) /
+					dragging.length) *
+					100,
+			) / 100,
+		marks: {
+			gapPx: GAP_PX,
+			reversalMs: REVERSAL_MS,
+			flickCarry: FLICK_CARRY,
+			blankShare: BLANK_SHARE,
+		},
+	};
+	writeFileSync(
+		join(ARTIFACTS, "metrics.json"),
+		`${JSON.stringify({ ...metrics, trace: { samples, touches } }, null, 2)}\n`,
+	);
+
+	// The filmstrip: every 150ms of each gesture, red where the finger is, blue where its grabbed row is drawn.
+	const thumb = { width: 131, height: 284 };
+	const ratio = thumb.width / 393;
+	const strips = [
+		{ from: drag.down - 100, to: drag.up + 600, grabbed },
+		{
+			from: flick.down - 100,
+			to: flick.up + 2_000,
+			grabbed: flickTop + (flickFrom - surfaceBox.y) / scale,
+		},
+	];
+	const tiles: sharp.OverlayOptions[] = [];
+	let columns = 0;
+	for (const [rowIndex, strip] of strips.entries()) {
+		const picks: { at: number; jpeg: Buffer }[] = [];
+		for (let at = strip.from; at <= strip.to; at += 150) {
+			const shown = film.filter((shot) => shot.at <= at).at(-1);
+			if (shown) picks.push({ at, jpeg: shown.jpeg });
+		}
+		columns = Math.max(columns, picks.length);
+		for (const [column, pick] of picks.entries()) {
+			const near = samples.filter(({ at }) => at <= pick.at).at(-1);
+			// The finger as the phone last saw it, off the picture once lifted.
+			const touch = touches.filter(({ at }) => at <= pick.at).at(-1);
+			const fingerY =
+				touch && touch.type !== "pointerup" ? touch.y * ratio : null;
+			const grabbedY =
+				near?.top != null
+					? (surfaceBox.y + (strip.grabbed - near.top) * scale) * ratio
+					: null;
+			const line = (y: number | null, style: string) =>
+				y == null
+					? ""
+					: `<line x1="0" x2="${thumb.width}" y1="${18 + y}" y2="${18 + y}" stroke-width="2" ${style}/>`;
+			const left = column * (thumb.width + 4);
+			const top = rowIndex * (thumb.height + 22);
+			tiles.push(
+				{
+					input: await sharp(pick.jpeg)
+						.resize(thumb.width, thumb.height)
+						.toBuffer(),
+					left,
+					top: top + 18,
+				},
+				{
+					input: Buffer.from(
+						`<svg width="${thumb.width}" height="${thumb.height + 18}" xmlns="http://www.w3.org/2000/svg">
+<text x="2" y="13" font-family="Helvetica" font-size="12">${Math.round(pick.at - strip.from - 100)}ms</text>
+${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharray="4 3"')}</svg>`,
+					),
+					left,
+					top,
+				},
+			);
+		}
+	}
+	await sharp({
+		create: {
+			width: Math.max(1, columns * (thumb.width + 4)),
+			height: strips.length * (thumb.height + 22),
+			channels: 3,
+			background: "#fff",
+		},
+	})
+		.composite(tiles)
+		.png()
+		.toFile(join(ARTIFACTS, "filmstrip.png"));
+	await phoneContext.close();
+
+	// The measurement is sound: the flick really scrolled the page, and the drag was seen throughout.
+	expect(latest().scrollY, "the flick scrolled the page").toBeGreaterThan(
+		afterDrag + 200,
+	);
+	expect(gaps.length, "refreshes read during the drag").toBeGreaterThan(10);
+	expect(
+		settled.length,
+		"refreshes read after the flick settled",
+	).toBeGreaterThan(0);
+
+	// Today the phone only shows frames as they come down the link.
+	test.fail(true, "Until the phone follows the finger itself (6zn97.32.4)");
+	const missed = [
+		metrics.gapPx.p90 > GAP_PX &&
+			`finger-to-content gap ${metrics.gapPx.p90}px > ${GAP_PX}px`,
+		(metrics.reversalMs ?? Number.POSITIVE_INFINITY) > REVERSAL_MS &&
+			`reversal ${metrics.reversalMs}ms > ${REVERSAL_MS}ms`,
+		!(carryPx >= FLICK_CARRY * glidePx) &&
+			`flick carry ${metrics.flick.carryPx}px < ${FLICK_CARRY} of ${metrics.flick.iosGlidePx}px`,
+		metrics.blankShare > BLANK_SHARE &&
+			`blank ${metrics.blankShare} > ${BLANK_SHARE}`,
+	].filter(Boolean);
+	expect(missed, JSON.stringify(metrics)).toEqual([]);
+});
