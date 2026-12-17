@@ -565,6 +565,7 @@ describe("Claude turn economics through SQLite persistence", () => {
 				const sql = yield* SqlClient.SqlClient;
 				// Recreate the ledger prefix before completion boundaries were added.
 				yield* sql`ALTER TABLE messages DROP COLUMN completed_at`;
+				yield* sql`ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'idle'`;
 				yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 47`;
 				expect(yield* makeEffectSqlMigrator()).toEqual([
 					[47, "messages_completed_at"],
@@ -644,6 +645,7 @@ describe("Claude turn economics through SQLite persistence", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(yield* makeEffectSqlMigrator()).toEqual([]);
 			}),

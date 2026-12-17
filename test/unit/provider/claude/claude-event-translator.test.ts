@@ -660,15 +660,8 @@ describe("ClaudeEventTranslator", () => {
 		const harness = makeEffectProjectionHarness();
 		try {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				[
-					"sess-thinking-snapshot",
-					"claude",
-					"Test",
-					"idle",
-					Date.now(),
-					Date.now(),
-				],
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				["sess-thinking-snapshot", "claude", "Test", Date.now(), Date.now()],
 			);
 			const projectSink = createProjectEventSink({
 				sessionId: "sess-thinking-snapshot",
@@ -733,15 +726,8 @@ describe("ClaudeEventTranslator", () => {
 		const harness = makeEffectProjectionHarness();
 		try {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				[
-					"sess-context-window",
-					"claude",
-					"Test",
-					"idle",
-					Date.now(),
-					Date.now(),
-				],
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				["sess-context-window", "claude", "Test", Date.now(), Date.now()],
 			);
 			const projectSink = createProjectEventSink({
 				sessionId: "sess-context-window",

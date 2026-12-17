@@ -2597,6 +2597,17 @@ export const effectMigrationEntries = {
 			'$.ended_at', lost.at, '$.ended_by', 'lost', '$.updated_at', lost.at)
 		FROM lost WHERE source_table = 'message_parts' AND row_key = lost.id;
 	`),
+	// 5dwwx.38: busy/idle is read from the Run Ledger (and a subagent child's open Run), so the
+	// stored copy goes. SQLite drops no indexed column, so its index goes first.
+	"0124_sessions_drop_status": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`DROP INDEX IF EXISTS idx_sessions_project_status`;
+		const columns = yield* sql<{
+			name: string;
+		}>`PRAGMA table_info(sessions)`;
+		if (columns.some(({ name }) => name === "status"))
+			yield* sql`ALTER TABLE sessions DROP COLUMN status`;
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

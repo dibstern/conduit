@@ -16,6 +16,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const cases = [
 	{ provider: "claude", survives: true, echoed: true },
@@ -103,7 +104,7 @@ function snapshot(fixture: ProcessHarness, sessionId: string, prompt: string) {
 			.all(sessionId) as Array<{ id: string; state: string }>;
 		// Read the inbox's durable run status, including an unacknowledged send.
 		const facts = db
-			.prepare(`SELECT status,
+			.prepare(`SELECT ${RUN_STATUS} AS status,
 			EXISTS (SELECT 1 FROM provider_runs WHERE session_id = @id
 				AND status IN ('pending', 'running')) AS run_busy,
 			EXISTS (SELECT 1 FROM provider_command_outbox outbox

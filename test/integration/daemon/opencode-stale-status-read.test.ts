@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 function ledger(harness: ProcessHarness, sessionId: string) {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
@@ -15,7 +16,9 @@ function ledger(harness: ProcessHarness, sessionId: string) {
 				({ value }) => value,
 			);
 		return {
-			status: column("SELECT status AS value FROM sessions WHERE id = ?")[0],
+			status: column(
+				`SELECT ${RUN_STATUS} AS value FROM sessions WHERE id = ?`,
+			)[0],
 			queued: column(
 				"SELECT input_id AS value FROM pending_inputs WHERE session_id = ? AND state = 'queued' ORDER BY admitted_at",
 			),

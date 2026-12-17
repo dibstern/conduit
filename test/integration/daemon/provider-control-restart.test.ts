@@ -11,6 +11,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 describe("durable controls across daemon replacement", () => {
 	const harnesses: ProcessHarness[] = [];
@@ -336,11 +337,9 @@ describe("durable controls across daemon replacement", () => {
 			await vi.waitFor(
 				() => {
 					expect(ends()).toEqual([settledEnd]);
-					expect(
-						db
-							.prepare("SELECT status FROM sessions WHERE id = ?")
-							.get(sessionId),
-					).toEqual({ status: "idle" });
+					expect(db.prepare(RUN_STATUS_OF_SESSION).get(sessionId)).toEqual({
+						status: "idle",
+					});
 					expect(
 						db
 							.prepare(

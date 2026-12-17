@@ -66,13 +66,6 @@ it.effect(
 					{ metadata: { runId: "reservation" } },
 				),
 			]);
-			// The projector's stored status, which no server code reads (5dwwx.36); the list reads
-			// working from the activity view (82tn.32.30).
-			const storedStatus = sql<{ status: string }>`
-				SELECT status FROM sessions WHERE id = 'reserved'`.pipe(
-				Effect.map(([row]) => row?.status),
-			);
-			expect(yield* storedStatus).toBe("busy");
 			expect(yield* sql`SELECT status, started_at FROM provider_runs`).toEqual([
 				{ status: "pending", started_at: null },
 			]);
@@ -114,7 +107,6 @@ it.effect(
 					{ metadata: { runId: "reservation" } },
 				),
 			]);
-			expect(yield* storedStatus).toBe("idle");
 			expect(yield* sql`SELECT status, started_at FROM provider_runs`).toEqual([
 				{ status: "error", started_at: null },
 			]);
@@ -124,7 +116,6 @@ it.effect(
 					inputId: "fresh-input",
 				}),
 			]);
-			expect(yield* storedStatus).toBe("busy");
 			yield* commit([
 				canonicalEvent("run.requested", "reserved", {
 					runId: "waiting",
@@ -137,7 +128,12 @@ it.effect(
 					{ provider: "claude", metadata: { runId: "fresh" } },
 				),
 			]);
-			expect(yield* storedStatus).toBe("busy");
+			expect(
+				yield* sql`SELECT id, status FROM provider_runs WHERE id IN ('fresh', 'waiting') ORDER BY id`,
+			).toEqual([
+				{ id: "fresh", status: "completed" },
+				{ id: "waiting", status: "pending" },
+			]);
 			yield* commit([
 				canonicalEvent(
 					"turn.completed",
@@ -146,7 +142,12 @@ it.effect(
 					{ provider: "claude", metadata: { runId: "waiting" } },
 				),
 			]);
-			expect(yield* storedStatus).toBe("idle");
+			expect(
+				yield* sql`SELECT id, status FROM provider_runs WHERE id IN ('fresh', 'waiting') ORDER BY id`,
+			).toEqual([
+				{ id: "fresh", status: "completed" },
+				{ id: "waiting", status: "completed" },
+			]);
 		}).pipe(
 			Effect.provide(makePersistenceEffectLayer(":memory:", "test-project"), {
 				local: true,
@@ -634,8 +635,6 @@ describe("typed session row derivations", () => {
 				yield* seedSession("monitor");
 				yield* seedSession("agent", { parentId: "monitor" });
 				yield* seedSession("foreground", { parentId: "monitor" });
-				const sql = yield* SqlClient.SqlClient;
-				yield* sql`UPDATE sessions SET status = 'busy' WHERE id = 'agent'`;
 				const tasks = [
 					{
 						id: "agent-1",
@@ -654,8 +653,6 @@ describe("typed session row derivations", () => {
 					["busy", "idle", "working"],
 					["retry", "idle", "working"],
 				] as const) {
-					yield* sql`UPDATE sessions SET status = ${status} WHERE id = 'monitor'`;
-					yield* sql`UPDATE sessions SET status = ${siblingStatus} WHERE id = 'foreground'`;
 					yield* projectSidebar();
 					// Each busy session's Run, as SessionActivity reads it (82tn.32.30).
 					const options = {
@@ -718,10 +715,9 @@ describe("typed session row derivations", () => {
 				) => sessionRowsToSessionInfoList([value], options)[0]?.attention;
 				expect(attention(unread)).toBe("done-unread");
 				expect(attention({ ...unread, unread: 0 })).toBe("idle");
-				// Working is the activity view's answer, never the row's status (82tn.32.30).
+				// Working is the activity view's answer (82tn.32.30).
 				const running = activityFrom({ running: ["priority"] });
 				expect(attention(unread, { activityOf: running })).toBe("working");
-				expect(attention({ ...unread, status: "busy" })).toBe("done-unread");
 				expect(
 					attention(
 						{ ...unread, last_turn_error_at: 5 },
@@ -730,13 +726,13 @@ describe("typed session row derivations", () => {
 				).toBe("error");
 				expect(
 					attention(
-						{ ...unread, status: "busy", last_turn_error_at: 5 },
+						{ ...unread, last_turn_error_at: 5 },
 						{ pendingQuestionCounts: new Map([["priority", 1]]) },
 					),
 				).toBe("needs-reply");
 				expect(
 					attention(
-						{ ...unread, status: "busy", last_turn_error_at: 5 },
+						{ ...unread, last_turn_error_at: 5 },
 						{
 							pendingQuestionCounts: new Map([["priority", 1]]),
 							pendingPermissionCounts: new Map([["priority", 1]]),
@@ -906,7 +902,7 @@ describe("typed session row derivations", () => {
 				// The root's own monitoring remains visible; only descendant monitoring is blocked.
 				expect(monitoring?.attention).toBe("monitoring");
 				const readQuery = yield* makeReadQueryEffect;
-				yield* sql`UPDATE sessions SET status = 'busy', last_turn_end_version = 1 WHERE id = 'side'`;
+				yield* sql`UPDATE sessions SET last_turn_end_version = 1 WHERE id = 'side'`;
 				expect(
 					(yield* readQuery.listSessionInfos(scope, { roots: true }))[0]
 						?.attention,
@@ -1103,7 +1099,6 @@ function seedSession(
 	sessionId: string,
 	options: {
 		title?: string;
-		status?: string;
 		updatedAt?: number;
 		parentId?: string;
 	} = {},
@@ -1112,13 +1107,12 @@ function seedSession(
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`
 			INSERT INTO sessions
-			(id, project_id, provider, title, status, parent_id, created_at, updated_at)
+			(id, project_id, provider, title, parent_id, created_at, updated_at)
 			VALUES (
 				${sessionId},
 				'test-project',
 				'claude',
 				${options.title ?? "Test"},
-				${options.status ?? "idle"},
 				${options.parentId ?? null},
 				${options.updatedAt ?? 1},
 				${options.updatedAt ?? 1}
@@ -1376,15 +1370,19 @@ describe("ReadQueryEffect session lookups", () => {
 		Effect.gen(function* () {
 			yield* makeEffectSqlMigrator();
 			const sql = yield* SqlClient.SqlClient;
-			yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-				VALUES ('opencode-1', 'opencode', 'OpenCode', 'busy', 1, 1),
-					('claude-1', 'claude', 'Claude', 'busy', 2, 2),
-					('unknown-1', 'unknown', 'Unknown', 'idle', 3, 3)`;
+			yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('opencode-1', 'opencode', 'OpenCode', 1, 1),
+					('claude-1', 'claude', 'Claude', 2, 2),
+					('unknown-1', 'unknown', 'Unknown', 3, 3)`;
 			yield* sql`UPDATE sessions SET project_id = 'test-project' WHERE project_id IS NULL`;
 			const readQuery = yield* makeReadQueryEffect;
-			expect(yield* readQuery.listSessionProviders(scope)).toEqual([
-				{ id: "opencode-1", provider: "opencode" },
+			expect(
+				[...(yield* readQuery.listSessionProviders(scope))].sort((a, b) =>
+					a.id.localeCompare(b.id),
+				),
+			).toEqual([
 				{ id: "claude-1", provider: "claude" },
+				{ id: "opencode-1", provider: "opencode" },
 				{ id: "unknown-1", provider: "unknown" },
 			]);
 		}).pipe(Effect.provide(testLayer, { local: true })),
@@ -1469,17 +1467,17 @@ describe("ReadQueryEffect session families", () => {
 
 describe("auto-archive facts", () => {
 	it.effect(
-		"a family the ledger says may act has pending work; a stale busy row does not (82tn.32.30)",
+		"a family the ledger says may act has pending work; a quiescent one does not (82tn.32.30)",
 		() =>
 			Effect.gen(function* () {
 				yield* makeEffectSqlMigrator();
 				const sql = yield* SqlClient.SqlClient;
-				for (const [root, child, status, state] of [
-					["open-root", "open-child", "idle", "Open"],
-					["stale-root", "stale-child", "busy", "Quiescent"],
+				for (const [root, child, state] of [
+					["open-root", "open-child", "Open"],
+					["stale-root", "stale-child", "Quiescent"],
 				] as const) {
 					yield* seedSession(root);
-					yield* seedSession(child, { status, parentId: root });
+					yield* seedSession(child, { parentId: root });
 					yield* sql`UPDATE sessions SET root_id = ${root}, settled_at = 1 WHERE id IN (${root}, ${child})`;
 					yield* sql`INSERT INTO run_ledger_sessions (session_id, provider, state)
 						VALUES (${child}, 'claude', ${state})`;
@@ -2212,9 +2210,9 @@ describe("ReadQueryEffect session list reads", () => {
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`
 			INSERT INTO sessions
-			(id, provider, title, status, parent_id, fork_point_event,
+			(id, provider, title, parent_id, fork_point_event,
 			 created_at, updated_at)
-			VALUES ('child', 'claude', 'Forked', 'busy', 'root', 'msg_9', 5, 9)`;
+			VALUES ('child', 'claude', 'Forked', 'root', 'msg_9', 5, 9)`;
 	});
 
 	it.effect("reads sessions in the wire shape, not the row shape", () =>
@@ -2254,11 +2252,11 @@ describe("ReadQueryEffect session list reads", () => {
 				// `noisy` has been seen up to its last turn end; `quiet` never has.
 				yield* sql`
 				INSERT INTO sessions
-				(id, provider, title, status, created_at, updated_at,
+				(id, provider, title, created_at, updated_at,
 				 last_turn_end_version, seen_version)
 				VALUES
-				('noisy', 'claude', 'Noisy', 'idle', 1, 9, 4, 4),
-				('quiet', 'claude', 'Quiet', 'idle', 1, 9, 4, NULL)`;
+				('noisy', 'claude', 'Noisy', 1, 9, 4, 4),
+				('quiet', 'claude', 'Quiet', 1, 9, 4, NULL)`;
 				yield* sql`
 				INSERT INTO pending_approvals
 				(id, session_id, type, status, created_at)

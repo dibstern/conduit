@@ -31,8 +31,8 @@ const seedSession = (
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`
 			INSERT INTO sessions
-			(id, project_id, provider, title, status, workspace, settled_at, created_at, updated_at)
-			VALUES (${id}, ${options.projectId ?? "test-project"}, 'claude', ${id}, 'idle',
+			(id, project_id, provider, title, workspace, settled_at, created_at, updated_at)
+			VALUES (${id}, ${options.projectId ?? "test-project"}, 'claude', ${id},
 				${options.workspace === undefined ? null : JSON.stringify(options.workspace)},
 				${options.settledAt ?? null}, 1, ${options.updatedAt ?? 1})`;
 	});

@@ -226,7 +226,7 @@ export interface FileEntry {
 	modified?: number | undefined;
 }
 
-/** The `sessions` projection's lifecycle status, as the row stores it. */
+/** A session's lifecycle status on the wire, derived from its Runs (5dwwx.38). */
 export const SessionStatusSchema = Schema.Literals([
 	"idle",
 	"busy",

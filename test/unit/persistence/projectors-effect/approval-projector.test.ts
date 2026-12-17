@@ -66,8 +66,8 @@ describe("ApprovalProjector", () => {
 
 		// Pre-insert a session so FK constraints don't block inserts
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			["s1", "opencode", "Test", "idle", now, now],
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+			["s1", "opencode", "Test", now, now],
 		);
 	});
 

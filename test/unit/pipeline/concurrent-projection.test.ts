@@ -23,8 +23,8 @@ describe("Concurrent projection — interleaved sessions", () => {
 
 	async function seedSession(sessionId: string): Promise<void> {
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			[sessionId, "claude", "Test", "idle", NOW, NOW],
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+			[sessionId, "claude", "Test", NOW, NOW],
 		);
 	}
 

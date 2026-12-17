@@ -23,6 +23,7 @@ import {
 import { makeRoutedWsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: quiet SSE loss leaves cached health reporting connected, restart
 // exhaustion leaves Settings unhealthy, and managed stop strands busy rows or
@@ -196,9 +197,9 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			try {
 				return (
-					db
-						.prepare("SELECT status FROM sessions WHERE id = ?")
-						.get(sessionId) as { status: string } | undefined
+					db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
+						| { status: string }
+						| undefined
 				)?.status;
 			} finally {
 				db.close();
@@ -284,7 +285,7 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 		});
 		try {
 			const beforeStop = beforeStopDb
-				.prepare("SELECT status FROM sessions WHERE id = ?")
+				.prepare(RUN_STATUS_OF_SESSION)
 				.get(sessionId);
 			evidence["beforeStop"] = beforeStop;
 			expect(beforeStop).toEqual({ status: "busy" });
@@ -362,9 +363,9 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 		);
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
-			const persisted = db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string } | undefined;
+			const persisted = db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
+				| { status: string }
+				| undefined;
 			evidence["persistedAfterNewBusy"] = persisted;
 			expect(persisted?.status).toBe("busy");
 		} finally {
@@ -536,9 +537,9 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 						ids.map((id) => [
 							id,
 							(
-								db
-									.prepare("SELECT status FROM sessions WHERE id = ?")
-									.get(id) as { status: string } | undefined
+								db.prepare(RUN_STATUS_OF_SESSION).get(id) as
+									| { status: string }
+									| undefined
 							)?.status,
 						]),
 					),

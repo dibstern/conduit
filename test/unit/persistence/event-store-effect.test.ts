@@ -14,9 +14,9 @@ const setup = Effect.gen(function* () {
 	yield* makeEffectSqlMigrator();
 	const sql = yield* SqlClient.SqlClient;
 	yield* sql`
-		INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-		VALUES ('owned', 'p1', 'claude', 'Owned', 'idle', 1, 1),
-			('unstamped', NULL, 'claude', 'Unstamped', 'idle', 1, 1)`;
+		INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+		VALUES ('owned', 'p1', 'claude', 'Owned', 1, 1),
+			('unstamped', NULL, 'claude', 'Unstamped', 1, 1)`;
 	return yield* makeUnboundEventStoreEffect;
 });
 

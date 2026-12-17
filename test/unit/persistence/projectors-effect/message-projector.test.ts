@@ -124,8 +124,8 @@ describe("MessageProjector", () => {
 
 		// Pre-insert a session so FK constraints don't block inserts
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			["s1", "opencode", "Test", "idle", Date.now(), Date.now()],
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+			["s1", "opencode", "Test", Date.now(), Date.now()],
 		);
 	});
 
@@ -2629,8 +2629,8 @@ describe("MessageProjector", () => {
 		it("does not mix messages across sessions", async () => {
 			// Pre-insert a second session
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				["s2", "opencode", "Session 2", "idle", Date.now(), Date.now()],
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				["s2", "opencode", "Session 2", Date.now(), Date.now()],
 			);
 
 			// Message in session s1

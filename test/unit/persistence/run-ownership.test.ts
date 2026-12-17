@@ -16,7 +16,7 @@ describe("run terminal ownership", () => {
 	it("leaves unowned signals unplaced and closes only member inputs of the terminal run once", async () => {
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'claude', 'test', 'idle', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s', 'claude', 'test', 1, 1)",
 		);
 		let sequence = 0;
 		const project = async (type: string, data: object, runId?: string) => {
@@ -139,7 +139,7 @@ describe("run terminal ownership", () => {
 	it("marks a seen session unread when its ended run wakes into another turn", async () => {
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'claude', 'test', 'idle', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s', 'claude', 'test', 1, 1)",
 		);
 		const facts: Array<[string, object]> = [
 			[
@@ -183,19 +183,12 @@ describe("run terminal ownership", () => {
 				{ messageId: "m2", sessionId: "s", role: "assistant" },
 			],
 		]);
-		expect(
-			await harness.query("SELECT status FROM sessions WHERE id = 's'"),
-		).toEqual([{ status: "busy" }]);
 		await project(8, [["turn.completed", { messageId: "m2" }]]);
 		expect(
 			await harness.query(
 				"SELECT last_turn_end_version, unread FROM sessions WHERE id = 's'",
 			),
 		).toEqual([{ last_turn_end_version: 8, unread: 1 }]);
-		await project(9, [["session.status", { sessionId: "s", status: "idle" }]]);
-		expect(
-			await harness.query("SELECT status FROM sessions WHERE id = 's'"),
-		).toEqual([{ status: "idle" }]);
 	});
 	it.each([
 		"pending",
@@ -203,7 +196,7 @@ describe("run terminal ownership", () => {
 	])("keeps wake cleanup idle from clearing a newer %s run", async (status) => {
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'claude', 'test', 'busy', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s', 'claude', 'test', 1, 1)",
 		);
 		await harness.query(
 			"INSERT INTO provider_runs (id, session_id, status, requested_at, completed_at) VALUES ('ended', 's', 'completed', 1, 2)",
@@ -227,9 +220,6 @@ describe("run terminal ownership", () => {
 			} as StoredEvent,
 		]);
 		expect(
-			await harness.query("SELECT status FROM sessions WHERE id = 's'"),
-		).toEqual([{ status: "busy" }]);
-		expect(
 			await harness.query(
 				"SELECT status FROM provider_runs WHERE id = 'newer'",
 			),
@@ -240,7 +230,7 @@ describe("run terminal ownership", () => {
 	it("keeps an ended OpenCode run's late busy from sticking the session busy", async () => {
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('oc', 'opencode', 'test', 'idle', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('oc', 'opencode', 'test', 1, 1)",
 		);
 		const facts: Array<[string, object]> = [
 			[
@@ -271,13 +261,13 @@ describe("run terminal ownership", () => {
 			),
 		);
 		expect(
-			await harness.query("SELECT status FROM sessions WHERE id = 'oc'"),
-		).toEqual([{ status: "idle" }]);
+			await harness.query("SELECT status FROM provider_runs WHERE id = 'r1'"),
+		).toEqual([{ status: "completed" }]);
 	});
 	it("places a delayed acceptance on its already-ended run without touching a newer run", async () => {
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('late', 'opencode', 'test', 'idle', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('late', 'opencode', 'test', 1, 1)",
 		);
 		const facts = [
 			{

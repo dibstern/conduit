@@ -66,8 +66,8 @@ interface Seed {
 const seed = (rows: readonly Seed[]) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`INSERT OR IGNORE INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-			VALUES ('s1', 'test-project', 'claude', 's1', 'idle', 1, 1)`;
+		yield* sql`INSERT OR IGNORE INTO sessions (id, project_id, provider, title, created_at, updated_at)
+			VALUES ('s1', 'test-project', 'claude', 's1', 1, 1)`;
 		yield* sql`INSERT OR IGNORE INTO messages (id, session_id, role, text, created_at, updated_at)
 			VALUES ('m1', 's1', 'assistant', '', 1, 1), ('m2', 's1', 'assistant', '', 1, 1)`;
 		for (const [order, row] of rows.entries())
@@ -238,9 +238,9 @@ describe("Delisted", () => {
 		await run(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at, parent_id)
-					VALUES ('child', 'test-project', 'claude', 'child', 'idle', 1, 1, 's1'),
-						('other', 'test-project', 'codex', 'other', 'idle', 1, 1, NULL)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at, parent_id)
+					VALUES ('child', 'test-project', 'claude', 'child', 1, 1, 's1'),
+						('other', 'test-project', 'codex', 'other', 1, 1, NULL)`;
 				yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
 					VALUES ('mChild', 'child', 'assistant', '', 1, 1), ('mOther', 'other', 'assistant', '', 1, 1)`;
 			}),
@@ -400,8 +400,8 @@ describe("Forked", () => {
 	// Session `f` forked from s1; inheritance copied each row into m1_f with no end of its own.
 	const fork = Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-			VALUES ('f', 'test-project', 'claude', 'f', 'idle', 1, 1)`;
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+			VALUES ('f', 'test-project', 'claude', 'f', 1, 1)`;
 		yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
 			VALUES ('m1_f', 'f', 'assistant', '', 1, 1)`;
 	});
@@ -464,8 +464,8 @@ describe("Forked", () => {
 				yield* fork;
 				yield* seed([{ id: "open_f", message: "m1_f" }]);
 				yield* end(forked);
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-					VALUES ('g', 'test-project', 'claude', 'g', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+					VALUES ('g', 'test-project', 'claude', 'g', 1, 1)`;
 				yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
 					VALUES ('m1_f_g', 'g', 'assistant', '', 1, 1)`;
 				yield* seed([{ id: "open_f_g", message: "m1_f_g" }]);

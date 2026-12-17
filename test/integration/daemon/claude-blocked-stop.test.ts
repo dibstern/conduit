@@ -10,6 +10,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 function sdkProof(harness: ProcessHarness): ProcessMark[] {
 	return readFileSync(join(harness.root, "sdk-proof.ndjson"), "utf8")
@@ -20,7 +21,7 @@ function sdkProof(harness: ProcessHarness): ProcessMark[] {
 }
 
 function sessionStatus(db: Database.Database, sessionId: string) {
-	return db.prepare("SELECT status FROM sessions WHERE id = ?").get(sessionId);
+	return db.prepare(RUN_STATUS_OF_SESSION).get(sessionId);
 }
 
 // Failures: Stop misses the runner's input, canUseTool never settles, cleanup

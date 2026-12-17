@@ -56,6 +56,7 @@ import {
 	makeOpenCodeInstancesStub,
 } from "../../helpers/mock-factories.js";
 import { providerRuntimeEvent } from "../../helpers/provider-runtime-event.js";
+import { REPORTED_STATUS } from "../../helpers/run-status.js";
 import { makeSSEEvent } from "../../helpers/sse-factories.js";
 
 interface MockOpenCode {
@@ -365,8 +366,8 @@ describe("Daemon Effect OpenCode runtime ingress", () => {
 			const owners = await run(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-						VALUES ('foreign-owner', 'claude', 'Foreign', 'idle', 1, 1, 'another-project')`;
+					yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+						VALUES ('foreign-owner', 'claude', 'Foreign', 1, 1, 'another-project')`;
 					const directory = yield* SessionDirectory;
 					return yield* Effect.all(
 						["sess-1", "foreign-owner", "missing"].map(directory.projectOf),
@@ -504,7 +505,6 @@ describe("Daemon Effect OpenCode runtime ingress", () => {
 			const result = await project.run(program);
 			expect(result.row).toMatchObject({
 				provider: "opencode",
-				status: "busy",
 				workspace: null,
 			});
 			expect(result.events.map(({ type }) => type)).toContain("session.status");
@@ -800,11 +800,14 @@ it.each([
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					return {
-						sessions: yield* sql<{
+						sessions: yield* sql.unsafe<{
 							id: string;
 							provider: string;
 							status: string;
-						}>`SELECT id, provider, status FROM sessions WHERE id IN ${sql.in(rows.map((row) => row.id))} ORDER BY id`,
+						}>(
+							`SELECT id, provider, ${REPORTED_STATUS} AS status FROM sessions WHERE id IN (${rows.map(() => "?").join(", ")}) ORDER BY id`,
+							rows.map((row) => row.id),
+						),
 						pending: yield* sql<{ type: string; status: string }>`
 							SELECT type, status FROM pending_approvals ORDER BY type`,
 						completed: yield* sql<{ count: number }>`

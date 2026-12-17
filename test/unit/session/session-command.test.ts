@@ -173,8 +173,8 @@ describe("applySessionCommand", () => {
 			yield* runner.markRecovered();
 			yield* sql`
 				INSERT INTO sessions
-					(id, provider, title, status, model_provider, model_id, variant, context_window, created_at, updated_at)
-				VALUES (${sessionId}, ${provider}, 'Doomed', 'idle',
+					(id, provider, title, model_provider, model_id, variant, context_window, created_at, updated_at)
+				VALUES (${sessionId}, ${provider}, 'Doomed',
 					${provider === "opencode" ? "openai" : "claude"},
 					${provider === "opencode" ? "gpt-5" : "sonnet"}, 'high', '', 1000, 1000)`;
 		});

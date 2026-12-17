@@ -11,7 +11,6 @@ export interface SessionRow {
 	provider: string;
 	provider_sid: string | null;
 	title: string;
-	status: string;
 	history_complete?: number;
 	parent_id: string | null;
 	forked_from?: string | null;

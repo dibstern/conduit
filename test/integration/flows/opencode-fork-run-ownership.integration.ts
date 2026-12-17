@@ -11,6 +11,7 @@ import {
 	createDaemonProject,
 	type DaemonProject,
 } from "../../helpers/in-process-daemon.js";
+import { RUN_STATUS, RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 import { TestWsClient } from "../helpers/test-ws-client.js";
 
 // Native fork copies arrive before the fork HTTP response. They are history,
@@ -288,9 +289,9 @@ it.each([
 				.prepare("SELECT status FROM provider_runs WHERE session_id = ?")
 				.all(sideId),
 		).toEqual([{ status: approval ? "running" : "completed" }]);
-		expect(
-			db.prepare("SELECT status FROM sessions WHERE id = ?").get(parentId),
-		).toEqual({ status: "idle" });
+		expect(db.prepare(RUN_STATUS_OF_SESSION).get(parentId)).toEqual({
+			status: "idle",
+		});
 		expect(
 			db
 				.prepare("SELECT status FROM provider_runs WHERE session_id = ?")
@@ -322,7 +323,7 @@ it.each([
 					{
 						sessions: db
 							.prepare(
-								"SELECT id, fork_point_event, fork_point_timestamp, status FROM sessions",
+								`SELECT id, fork_point_event, fork_point_timestamp, ${RUN_STATUS} AS status FROM sessions`,
 							)
 							.all(),
 						runs: db.prepare("SELECT * FROM provider_runs").all(),

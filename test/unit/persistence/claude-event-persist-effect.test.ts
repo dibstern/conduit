@@ -533,8 +533,8 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				const deletedId = deadRef === "child" ? childId : parentId;
 				if (deadRef === "child") {
 					yield* sql`INSERT INTO sessions
-						(id, project_id, provider, provider_sid, parent_id, title, status, created_at, updated_at)
-						VALUES (${childId}, 'test-project', 'claude', 'sdk-child', ${parentId}, 'Stale child', 'idle', 1, 1)`;
+						(id, project_id, provider, provider_sid, parent_id, title, created_at, updated_at)
+						VALUES (${childId}, 'test-project', 'claude', 'sdk-child', ${parentId}, 'Stale child', 1, 1)`;
 				}
 				// Leave the row stale to prove the marker is the death authority.
 				yield* eventStore.append(
@@ -857,9 +857,9 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				yield* projectionRunner.recover();
 				yield* sql`
 				INSERT INTO sessions (
-					id, project_id, provider, provider_sid, title, status, created_at, updated_at
+					id, project_id, provider, provider_sid, title, created_at, updated_at
 				) VALUES (
-					${sessionId}, 'test-project', 'opencode', ${sessionId}, 'OpenCode Session', 'idle', 1, 1
+					${sessionId}, 'test-project', 'opencode', ${sessionId}, 'OpenCode Session', 1, 1
 				)`;
 				const delayedCreation = yield* eventStore.append(
 					canonicalEvent(
@@ -974,9 +974,9 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				const persist = yield* ClaudeEventPersistEffectTag;
 				yield* sql`
 					INSERT INTO sessions (
-						id, provider, provider_sid, title, status, created_at, updated_at
+						id, provider, provider_sid, title, created_at, updated_at
 					) VALUES (
-						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 'idle', 1, 1
+						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 1, 1
 					)`;
 
 				const result = yield* Effect.result(
@@ -1018,9 +1018,9 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				const persist = yield* ClaudeEventPersistEffectTag;
 				yield* sql`
 					INSERT INTO sessions (
-						id, provider, provider_sid, title, status, created_at, updated_at
+						id, provider, provider_sid, title, created_at, updated_at
 					) VALUES (
-						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 'idle', 1, 1
+						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 1, 1
 					)`;
 
 				const result = yield* Effect.result(

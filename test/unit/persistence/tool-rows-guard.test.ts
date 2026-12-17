@@ -14,11 +14,6 @@ const ledger = [
 	"persistence/effect/run-ledger-arm.ts",
 	"persistence/effect/tool-call-end.ts",
 ];
-// Known before 82tn.45, left as found (reported gap): when a parent's Run ends, the session
-// projector idles child sessions reached through the parent's open foreground Task rows.
-const known = [
-	"persistence/projectors/session-handlers.ts:settleOpenSubagents",
-];
 
 const openToolRows =
 	/message_parts[\s\S]*(status\s+IN\s*\(\s*'started'|status\s+IS\s+NOT\s+'completed'|ended_at\s+IS\s+NULL)/i;
@@ -70,14 +65,15 @@ function violations(file: string, source: string): string[] {
 }
 
 describe("tool rows never settle busy or a run outside the Run Ledger", () => {
-	it("finds only the known path", () => {
+	it("finds no path", () => {
 		const found = sourceFiles(root)
 			.map((file) => relative(root, file))
 			.filter((file) => !ledger.some((owned) => file.startsWith(owned)))
 			.flatMap((file) =>
 				violations(file, readFileSync(join(root, file), "utf8")),
 			);
-		expect(found).toEqual(known);
+		// The one known path, the foreground-children idle cascade, went with sessions.status (5dwwx.38).
+		expect(found).toEqual([]);
 	});
 
 	it("catches a split template and a plain string, and passes plain row reads", () => {

@@ -8,6 +8,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 // Failure cases: prompts asked while the stream was down are lost, one
 // project's prompt leaks into another, a reconnect re-delivers a prompt once
@@ -83,7 +84,9 @@ describe("OpenCode Instances recovery and reconciliation", () => {
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
 			const row = db
-				.prepare("SELECT status FROM sessions WHERE id = ? AND project_id = ?")
+				.prepare(
+					`SELECT ${RUN_STATUS} AS status FROM sessions WHERE id = ? AND project_id = ?`,
+				)
 				.get(sessionId, slug) as { status: string } | undefined;
 			return row?.status;
 		} finally {

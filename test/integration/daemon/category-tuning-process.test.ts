@@ -70,7 +70,7 @@ it(
 				await store.runPromise(
 					Effect.gen(function* () {
 						const sql = yield* SqlClient.SqlClient;
-						yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at, history_complete) VALUES ('tuning-session','process-test','claude','Feedback proof','idle',1,1,1)`;
+						yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at, history_complete) VALUES ('tuning-session','process-test','claude','Feedback proof',1,1,1)`;
 						yield* sql`INSERT INTO turns (id,session_id,state,user_message_id,requested_at) VALUES ('tuning-turn','tuning-session','completed','tuning-request',1)`;
 						yield* sql`INSERT INTO messages (id,session_id,turn_id,role,text,created_at,updated_at) VALUES ('tuning-request','tuning-session','tuning-turn','user','Fix the queue regression',1,1), ('tuning-message','tuning-session','tuning-turn','assistant','The queue wastes a scan.',2,2)`;
 						for (let n = 1; n <= 56; n++) {

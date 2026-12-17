@@ -47,7 +47,7 @@ describe("TurnProjector", () => {
 		if (!projector) throw new Error("Turn projector not found");
 		harness = makeEffectProjectionHarness([projector]);
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s1', 'claude', 'Test', 'idle', ?, ?)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s1', 'claude', 'Test', ?, ?)",
 			[now, now],
 		);
 	});
@@ -142,98 +142,6 @@ describe("TurnProjector", () => {
 				cost: null,
 			});
 		}
-	});
-
-	// An unaccepted steer has no foreground children; its failure cannot idle
-	// another run's Task subtree, while that subtree's own failure still must.
-	it.each([
-		"turn.error",
-		"turn.interrupted",
-	] as const)("keeps active subagents busy when an unrelated pending reservation receives %s", async (terminal) => {
-		await harness.dispose();
-		harness = makeEffectProjectionHarness();
-		for (const sessionId of ["s1", "child", "grandchild", "background"]) {
-			await project(
-				"session.created",
-				{ sessionId, title: sessionId, provider: "claude" },
-				{ sessionId },
-			);
-			if (sessionId !== "s1")
-				await project(
-					"session.status",
-					{ sessionId, status: "busy" },
-					{ sessionId },
-				);
-		}
-		await reserve("active", "u1");
-		await input("u1", "active");
-		await accept("u1", "active");
-		await project(
-			"message.created",
-			{ messageId: "a1", role: "assistant", sessionId: "s1", parentID: "u1" },
-			{ runId: "active" },
-		);
-		await project(
-			"message.created",
-			{ messageId: "child-answer", role: "assistant", sessionId: "child" },
-			{ sessionId: "child" },
-		);
-		for (const [sessionId, messageId, partId, childSessionId, backgrounded] of [
-			["s1", "a1", "task", "child", false],
-			["s1", "a1", "background-task", "background", true],
-			["child", "child-answer", "nested-task", "grandchild", false],
-		] as const) {
-			await project(
-				"tool.started",
-				{
-					messageId,
-					partId,
-					callId: partId,
-					toolName: "Task",
-					input: { tool: "Task", description: "Child task", prompt: "Work" },
-				},
-				{ sessionId },
-			);
-			await project(
-				"tool.running",
-				{ messageId, partId, metadata: { childSessionId, backgrounded } },
-				{ sessionId },
-			);
-		}
-		await reserve("pending", "u2");
-		if (terminal === "turn.error") await input("u2", "pending");
-		await project(
-			terminal,
-			terminal === "turn.error"
-				? { messageId: "", error: "before intake" }
-				: { messageId: "" },
-			{ runId: "pending" },
-		);
-		expect(
-			await harness.query(
-				"SELECT id, status FROM sessions WHERE id <> 's1' ORDER BY id",
-			),
-		).toEqual([
-			{ id: "background", status: "busy" },
-			{ id: "child", status: "busy" },
-			{ id: "grandchild", status: "busy" },
-		]);
-		await project(
-			terminal,
-			terminal === "turn.error"
-				? { messageId: "a1", error: "active failed" }
-				: { messageId: "a1" },
-			{ runId: "active" },
-		);
-		expect(
-			await harness.query(
-				"SELECT id, status FROM sessions WHERE id <> 's1' ORDER BY id",
-			),
-		).toEqual([
-			{ id: "background", status: "busy" },
-			{ id: "child", status: "idle" },
-			{ id: "grandchild", status: "idle" },
-		]);
 	});
 
 	it("leaves placed input pending until its provider accepts it", async () => {
@@ -570,7 +478,7 @@ describe("turn membership through provider ingestion", () => {
 		sequence = 0;
 		harness = makeEffectProjectionHarness();
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s1', 'claude', 'Test', 'idle', 1, 1)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s1', 'claude', 'Test', 1, 1)",
 		);
 	});
 

@@ -46,8 +46,8 @@ function fixture() {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			for (const { slug } of projects)
-				yield* sql`INSERT INTO sessions (id, provider, provider_sid, title, status, created_at, updated_at, project_id)
-				VALUES (${`ses_${slug}`}, 'opencode', 'shared-provider-id', ${slug}, 'idle', 1, 1, ${slug})`;
+				yield* sql`INSERT INTO sessions (id, provider, provider_sid, title, created_at, updated_at, project_id)
+				VALUES (${`ses_${slug}`}, 'opencode', 'shared-provider-id', ${slug}, 1, 1, ${slug})`;
 		}),
 	);
 
@@ -116,7 +116,7 @@ it.effect(
 					stamp(() =>
 						Effect.gen(function* () {
 							const sql = yield* SqlClient.SqlClient;
-							yield* sql`INSERT INTO sessions (id, provider, title, status, parent_id, created_at, updated_at, project_id) VALUES ('child', 'claude', 'Child', 'idle', 'parent', 1, 1, 'b')`;
+							yield* sql`INSERT INTO sessions (id, provider, title, parent_id, created_at, updated_at, project_id) VALUES ('child', 'claude', 'Child', 'parent', 1, 1, 'b')`;
 							return ["child"];
 						}),
 					),
@@ -127,7 +127,7 @@ it.effect(
 						stamp(() =>
 							Effect.gen(function* () {
 								const sql = yield* SqlClient.SqlClient;
-								yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id) VALUES ('rolled-back', 'claude', 'Bad', 'idle', 1, 1, 'b')`;
+								yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id) VALUES ('rolled-back', 'claude', 'Bad', 1, 1, 'b')`;
 								return ["rolled-back"];
 							}),
 						).pipe(Effect.andThen(Effect.fail("rollback"))),

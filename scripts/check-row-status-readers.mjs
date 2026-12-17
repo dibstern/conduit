@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // 82tn.32.30: what a session is doing is one read-only view (CONTRACT.md 8.1, SessionActivity).
-// Only the projectors, which write the row's status, and the view may read a busy or retry
-// status. Everything else reads the session's activity. A reader listed below is either a
-// provider-event reader (it reads what a provider reported, not the row) or a view reader; an
-// entry that no longer matches must be removed.
+// No row stores a busy or retry status (5dwwx.38), and only the view may read one. Everything
+// else reads the session's activity. A reader listed below is either a provider-event reader (it
+// reads what a provider reported) or a view reader; an entry that no longer matches must be
+// removed.
 import { readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
@@ -11,10 +11,9 @@ const reader =
 	/(?:[!=]==?\s*["'](?:busy|retry)["'])|(?:["'](?:busy|retry)["']\s*[!=]==?)|case\s+["'](?:busy|retry)["']|IN\s*\(\s*'(?:busy|retry)'|status\s*=\s*'(?:busy|retry)'|session-busy(?:\.js)?["']/;
 
 const allowed = {
-	// The projectors and the view.
-	"src/lib/persistence/projectors/session-handlers.ts": "projector",
-	"src/lib/persistence/effect/projectors-effect.ts": "projector",
-	// Provider-event readers: the status a provider reported, before any row exists.
+	// Provider-event readers: the status a provider reported.
+	"src/lib/persistence/projectors/session-handlers.ts": "event",
+	"src/lib/persistence/effect/projectors-effect.ts": "event",
 	"src/lib/provider/opencode/opencode-runtime-event-translator.ts": "event",
 	"src/lib/provider/provider-runtime-event-to-domain.ts": "event",
 	"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts":

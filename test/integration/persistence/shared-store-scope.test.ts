@@ -1094,7 +1094,7 @@ describe("shared-store project scope", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'completed' WHERE project_key = ${A}`;
-					yield* sql`UPDATE sessions SET last_message_at = NULL, status = 'idle' WHERE project_id = ${A}`;
+					yield* sql`UPDATE sessions SET last_message_at = NULL WHERE project_id = ${A}`;
 				}),
 			);
 			const negative = await store.runtime.runPromise(read(A));

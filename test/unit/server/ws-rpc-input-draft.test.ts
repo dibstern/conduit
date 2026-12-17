@@ -138,9 +138,9 @@ describe("SubscribeInputDraft", () => {
 			const { client, subscribe } = yield* open;
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO sessions
-				(id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'test-project', 'opencode', 'Session 1', 'idle', 1, 1),
-				       ('s2', 'test-project', 'opencode', 'Session 2', 'idle', 1, 1)`;
+				(id, project_id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'test-project', 'opencode', 'Session 1', 1, 1),
+				       ('s2', 'test-project', 'opencode', 'Session 2', 1, 1)`;
 			const tabA = yield* subscribe("s1");
 			const tabB = yield* subscribe("s1");
 			const elsewhere = yield* subscribe("s2");
@@ -167,8 +167,8 @@ describe("SubscribeInputDraft", () => {
 			const { client, subscribe } = yield* open;
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO sessions
-				(id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+				(id, project_id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'test-project', 'opencode', 'Session', 1, 1)`;
 			const q = yield* subscribe("s1");
 
 			yield* client.SyncInputDraft({
@@ -189,8 +189,8 @@ describe("SubscribeInputDraft", () => {
 			const { client, subscribe } = yield* open;
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO sessions
-				(id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+				(id, project_id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'test-project', 'opencode', 'Session', 1, 1)`;
 			yield* client.SyncInputDraft({
 				key: { session: "s1" },
 				text: "typed before the tab subscribed",

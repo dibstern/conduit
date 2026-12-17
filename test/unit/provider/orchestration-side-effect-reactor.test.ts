@@ -1235,9 +1235,9 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				const events = yield* EventStoreEffectTag;
 				yield* sql`
-					INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-					VALUES ('session-1', 'test-project', 'work-claude', 'Work', 'idle', 1, 1),
-						('session-2', 'test-project', 'personal', 'Other', 'idle', 1, 1)`;
+					INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+					VALUES ('session-1', 'test-project', 'work-claude', 'Work', 1, 1),
+						('session-2', 'test-project', 'personal', 'Other', 1, 1)`;
 				yield* events.appendBatch([
 					canonicalEvent("session.created", "session-2", {
 						sessionId: "session-2",

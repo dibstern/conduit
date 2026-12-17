@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: daemon startup, project opening or browser attach spawning or probing
 // OpenCode, the first OpenCode session spawning twice or not at all, a
@@ -92,9 +93,9 @@ describe("Managed OpenCode starts on first use", () => {
 	function persistedStatus(fixture: ProcessHarness, sessionId: string) {
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
-			const row = db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string } | undefined;
+			const row = db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
+				| { status: string }
+				| undefined;
 			return row?.status;
 		} finally {
 			db.close();

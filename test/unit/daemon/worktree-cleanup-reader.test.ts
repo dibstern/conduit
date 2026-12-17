@@ -39,8 +39,8 @@ it("only discovers existing owned checkouts whose enabled rules could match", as
 					if (id !== "missing") mkdirSync(path);
 					if (id !== "deleted")
 						yield* sql`INSERT INTO sessions
-					(id, project_id, provider, title, status, created_at, updated_at, last_message_at, settled_at)
-					VALUES (${id}, ${project.slug}, 'claude', ${id}, 'idle', ${old}, ${old},
+					(id, project_id, provider, title, created_at, updated_at, last_message_at, settled_at)
+					VALUES (${id}, ${project.slug}, 'claude', ${id}, ${old}, ${old},
 					${id === "idle" ? now : old}, ${id === "settled" ? now : id === "old" ? old : null})`;
 					yield* sql`INSERT INTO events (event_id, project_id, session_id, stream_version, type, data, provider, created_at)
 					VALUES (${id}, ${project.slug}, ${id}, 1, 'session.workspace_changed', ${JSON.stringify({ cause: "launch", origin: id === "external" ? "external" : "conduit", worktrees: { [project.folders[0]]: path } })}, 'claude', ${old})`;

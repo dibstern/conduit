@@ -24,6 +24,7 @@ import {
 import { claudeSdk } from "../../helpers/fake-claude-process-sdk.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import { createMockQuery, makeErrorResult } from "../../helpers/mock-sdk.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 it("stops and pushes after ten live stuck verdicts, restarting the count after user input and progress", async () => {
 	const root = mkdtempSync(join(tmpdir(), "conduit-goal-stuck-stop-"));
@@ -159,9 +160,9 @@ it("stops and pushes after ten live stuck verdicts, restarting the count after u
 			const [row] = await run(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					return yield* sql<{
+					return yield* sql.unsafe<{
 						status: string;
-					}>`SELECT status FROM sessions WHERE id = ${sessionId}`;
+					}>(RUN_STATUS_OF_SESSION, [sessionId]);
 				}),
 			);
 			expect(row?.status).toBe("idle");

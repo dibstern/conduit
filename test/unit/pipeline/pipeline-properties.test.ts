@@ -137,8 +137,8 @@ async function seedSession(
 	sessionId: string,
 ): Promise<void> {
 	await harness.query(
-		"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-		[sessionId, "claude", "Test", "idle", 1_000_000_000_000, 1_000_000_000_000],
+		"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+		[sessionId, "claude", "Test", 1_000_000_000_000, 1_000_000_000_000],
 	);
 }
 

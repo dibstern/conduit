@@ -16,8 +16,8 @@ describe("isSessionDeleted", () => {
 			]);
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO sessions
-				(id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('dead-id', 'test-project', 'claude', 'Stale', 'idle', 1, 1)`;
+				(id, project_id, provider, title, created_at, updated_at)
+				VALUES ('dead-id', 'test-project', 'claude', 'Stale', 1, 1)`;
 			expect(yield* isSessionDeleted("dead-id")).toBe(true);
 		}).pipe(
 			Effect.provide(makePersistenceEffectLayer(":memory:", "test-project")),

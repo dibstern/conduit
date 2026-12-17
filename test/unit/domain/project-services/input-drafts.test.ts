@@ -35,8 +35,8 @@ describe("InputDrafts.addAttachment", () => {
 			Effect.gen(function* () {
 				const drafts = yield* InputDraftsTag;
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'test-project', 'claude', 'Session', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'test-project', 'claude', 'Session', 1, 1)`;
 				const key = { session: "s1" };
 				const first = yield* drafts.addAttachment(key, "one", PNG, "one.png");
 				expect(first).toMatchObject({

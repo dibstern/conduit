@@ -23,6 +23,7 @@ import {
 } from "../../../src/lib/session/session-workspace.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const gitOverrides = [
 	"GIT_DIR",
@@ -88,7 +89,7 @@ describe("Worktree branch settlement through the built daemon", () => {
 					if (task.result?.errors?.length)
 						evidence["settleFacts"] = db
 							.prepare(
-								"SELECT id, status, settled_at, auto_settle_disabled_at, unread, unsettled_at, last_message_at, (SELECT MAX(created_at) FROM messages WHERE messages.session_id = sessions.id AND role = 'user') AS latest_user_at, (SELECT state FROM turns WHERE turns.session_id = sessions.id ORDER BY requested_at DESC LIMIT 1) AS latest_turn FROM sessions WHERE parent_id IS NULL",
+								`SELECT id, ${RUN_STATUS} AS status, settled_at, auto_settle_disabled_at, unread, unsettled_at, last_message_at, (SELECT MAX(created_at) FROM messages WHERE messages.session_id = sessions.id AND role = 'user') AS latest_user_at, (SELECT state FROM turns WHERE turns.session_id = sessions.id ORDER BY requested_at DESC LIMIT 1) AS latest_turn FROM sessions WHERE parent_id IS NULL`,
 							)
 							.all();
 					evidence["lifecycle"] = db

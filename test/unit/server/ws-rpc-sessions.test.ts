@@ -233,8 +233,8 @@ describe("WsRpcServerLayer ListSessions", () => {
 			const client = yield* rpcClient;
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO sessions
-				(id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('session-1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+				(id, project_id, provider, title, created_at, updated_at)
+				VALUES ('session-1', 'test-project', 'opencode', 'Session', 1, 1)`;
 			yield* client.SyncInputDraft({
 				key: { session: "session-1" },
 				text: "saved draft",

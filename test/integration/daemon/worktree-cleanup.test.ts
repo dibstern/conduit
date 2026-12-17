@@ -716,7 +716,7 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 			db.prepare(
 				"INSERT OR REPLACE INTO run_ledger_sessions (session_id, provider, state) VALUES (?, 'claude', 'Open')",
 			).run(session.id);
-			const kept = await sweep("ledger Open, row idle");
+			const kept = await sweep("ledger Open");
 			expect(kept.kept).toContainEqual({
 				projectSlug: "process-test",
 				sessionId: session.id,
@@ -726,10 +726,7 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 			db.prepare(
 				"UPDATE run_ledger_sessions SET state = 'Quiescent' WHERE session_id = ?",
 			).run(session.id);
-			db.prepare("UPDATE sessions SET status = 'busy' WHERE id = ?").run(
-				session.id,
-			);
-			const removed = await sweep("ledger Quiescent, row busy");
+			const removed = await sweep("ledger Quiescent");
 			expect(
 				removed.removed.some(({ sessionId }) => sessionId === session.id),
 			).toBe(true);

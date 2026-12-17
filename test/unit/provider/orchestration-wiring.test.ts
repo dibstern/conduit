@@ -149,7 +149,7 @@ function seedProjectedSessionBinding(sessionId: string, providerId: string) {
 	const now = 1_735_689_600_000;
 	return Effect.flatMap(SqlClient.SqlClient, (sql) =>
 		Effect.all([
-			sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (${sessionId}, ${providerId}, ${"Persisted session"}, ${"idle"}, ${now}, ${now})`,
+			sql`INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (${sessionId}, ${providerId}, ${"Persisted session"}, ${now}, ${now})`,
 			sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at) VALUES (${`${sessionId}:initial`}, ${sessionId}, ${providerId}, 'active', ${now})`,
 		]),
 	);

@@ -61,7 +61,7 @@ describe("message surfacing", () => {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			// Replies written z then a at one time; a later prompt at that time.
-			yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Surfacing', 'busy', 1, 1)`;
+			yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Surfacing', 1, 1)`;
 			yield* sql`INSERT INTO turns (id, session_id, state, requested_at) VALUES ('turn', 's', 'running', 1)`;
 			yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at, ordinal) VALUES
 				('user-1', 's', NULL, 'user', 'Fix the issue', 1, 1, 1),

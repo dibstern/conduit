@@ -19,6 +19,7 @@
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Page, TestInfo } from "@playwright/test";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { gotoApp } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -294,7 +295,7 @@ test.describe("Claude launching rows", () => {
 				try {
 					return db
 						.prepare(
-							"SELECT status FROM sessions WHERE parent_id = ? ORDER BY id",
+							`SELECT ${RUN_STATUS} AS status FROM sessions WHERE parent_id = ? ORDER BY id`,
 						)
 						.all(sessionId)
 						.map((row) => String(row["status"]));

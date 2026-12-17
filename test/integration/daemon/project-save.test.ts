@@ -21,6 +21,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const socket = (harness: ProcessHarness) =>
 	join(harness.configDir, "relay.sock");
@@ -43,9 +44,9 @@ function persistedTurn(harness: ProcessHarness, sessionId: string) {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			turns: db
 				.prepare(
 					"SELECT state FROM turns WHERE session_id = ? ORDER BY requested_at",

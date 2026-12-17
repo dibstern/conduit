@@ -1035,13 +1035,10 @@ describe("daemon shared-store startup", () => {
 					]);
 				}
 				await runtime.runPromise(
-					Effect.flatMap(SqlClient.SqlClient, (sql) =>
-						sql`UPDATE run_ledger_sessions SET state = 'Quiescent' WHERE session_id = 'alpha-session'`.pipe(
-							// A busy row the ledger calls quiet is not running.
-							Effect.andThen(
-								sql`UPDATE sessions SET status = 'busy' WHERE project_id = 'alpha'`,
-							),
-						),
+					Effect.flatMap(
+						SqlClient.SqlClient,
+						(sql) =>
+							sql`UPDATE run_ledger_sessions SET state = 'Quiescent' WHERE session_id = 'alpha-session'`,
 					),
 				);
 				expect(
@@ -1052,7 +1049,7 @@ describe("daemon shared-store startup", () => {
 				expect(
 					await runtime.runPromise(countRunningProjectSessions(projects[0])),
 				).toBe(0);
-				// Auto-settle pauses on the ledger row too: alpha's busy row settles, beta's Open row waits.
+				// Auto-settle pauses on the ledger row too: alpha's quiet row settles, beta's Open row waits.
 				expect(
 					await Promise.all(
 						projects.map((own) =>
@@ -1063,12 +1060,9 @@ describe("daemon shared-store startup", () => {
 					),
 				).toEqual([true, false]);
 				await runtime.runPromise(
-					Effect.flatMap(SqlClient.SqlClient, (sql) =>
-						sql`UPDATE sessions SET status = 'idle'`.pipe(
-							Effect.andThen(
-								sql`UPDATE run_ledger_sessions SET state = 'Quiescent'`,
-							),
-						),
+					Effect.flatMap(
+						SqlClient.SqlClient,
+						(sql) => sql`UPDATE run_ledger_sessions SET state = 'Quiescent'`,
 					),
 				);
 				for (const own of projects)

@@ -21,14 +21,15 @@ import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 function inbox(harness: ProcessHarness, sessionId: string) {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			inputs: db
 				.prepare(
 					"SELECT input_id, state FROM pending_inputs WHERE session_id = ? ORDER BY admitted_at, rowid",

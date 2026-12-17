@@ -279,8 +279,8 @@ describe("DaemonHandleTag", () => {
 					["second", 4],
 				] as const) {
 					for (let i = 0; i < count; i++) {
-						yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-							VALUES (${`${slug}-${i}`}, 'opencode', 'Session', 'idle', 1, 1, ${slug})`;
+						yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+							VALUES (${`${slug}-${i}`}, 'opencode', 'Session', 1, 1, ${slug})`;
 					}
 				}
 

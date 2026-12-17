@@ -21,6 +21,7 @@ import {
 	makeProductionProcessTable,
 	sameProcess,
 } from "../../../src/lib/provider/runner/process-table.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const cleanupProcesses = makeProductionProcessTable();
 
@@ -48,9 +49,9 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 	});
 	try {
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			turns: db
 				.prepare(
 					"SELECT state, user_message_id, assistant_message_id FROM turns WHERE session_id = ? ORDER BY requested_at",

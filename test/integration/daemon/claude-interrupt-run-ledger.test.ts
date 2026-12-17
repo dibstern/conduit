@@ -18,6 +18,7 @@ import Database from "better-sqlite3";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const TRACE = "stop-with-steer-pending";
 // stop-with-steer-pending.jsonl: a Stop during a tool call with one steer queued (line 26),
@@ -44,9 +45,9 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	try {
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY rowid",

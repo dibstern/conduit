@@ -83,6 +83,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -231,6 +232,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -269,7 +271,7 @@ it.effect(
 		Effect.gen(function* () {
 			yield* makeEffectSqlMigrator(prefix(114));
 			const sql = yield* SqlClient.SqlClient;
-			yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'claude', 'T', 'idle', 1, 1)`;
+			yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s', 'claude', 'T', 1, 1)`;
 			yield* sql`INSERT INTO messages (id, session_id, role, created_at, updated_at) VALUES ('m', 's', 'assistant', 1, 1)`;
 			yield* sql`INSERT INTO message_parts (id, message_id, type, duration, sort_order, created_at, updated_at, started_at, ended_at)
 				VALUES ('p', 'm', 'tool', 150, 0, 1, 1, 100, 250)`;
@@ -283,6 +285,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
 			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
@@ -329,6 +332,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(
 				yield* sql`SELECT draft_key, promoted_session_id FROM input_drafts ORDER BY draft_key`,
@@ -337,6 +341,31 @@ it.effect(
 				{ draft_key: "sent", promoted_session_id: "ses_sent" },
 			]);
 		}).pipe(Effect.provide(makeFileSqlLayer())),
+);
+
+// 5dwwx.38: busy/idle is the Run Ledger's, read at read time; the stored copy and its index go.
+it.effect("drops the stored session status and keeps the row, twice over", () =>
+	Effect.gen(function* () {
+		yield* makeEffectSqlMigrator(prefix(123));
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
+				VALUES ('s', 'p', 'claude', 'Kept', 'busy', 1, 2)`;
+		expect(yield* makeEffectSqlMigrator()).toEqual([
+			[124, "sessions_drop_status"],
+		]);
+		yield* effectMigrationEntries["0124_sessions_drop_status"];
+		expect(
+			(yield* sql<{ name: string }>`PRAGMA table_info(sessions)`).map(
+				({ name }) => name,
+			),
+		).not.toContain("status");
+		expect(
+			yield* sql`SELECT name FROM sqlite_master WHERE name = 'idx_sessions_project_status'`,
+		).toEqual([]);
+		expect(yield* sql`SELECT id, title, updated_at FROM sessions`).toEqual([
+			{ id: "s", title: "Kept", updated_at: 2 },
+		]);
+	}).pipe(Effect.provide(makeFileSqlLayer())),
 );
 
 it.effect(
@@ -447,6 +476,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -1030,6 +1060,7 @@ const expectedNames = [
 	"tool_row_background",
 	"outbox_running_derived",
 	"tool_row_lost_backfill_off_head",
+	"sessions_drop_status",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -1119,6 +1150,7 @@ it.effect(
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -1209,6 +1241,7 @@ describe("Effect migration lineage", () => {
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1398,6 +1431,7 @@ describe("Effect migration lineage", () => {
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1474,6 +1508,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1653,9 +1688,10 @@ describe("Effect migration lineage", () => {
 					121,
 					122,
 					123,
+					124,
 				]);
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
-					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, workspace_hint, workspace_hint_sequence)
+					VALUES ('main-database', 'claude', 'Preserved', 1, 1, '/repo/worktree', 123)`;
 				yield* sql`INSERT INTO messages (id, session_id, role, created_at, updated_at)
 					VALUES ('main-message', 'main-database', 'assistant', 1, 2)`;
 
@@ -1817,8 +1853,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 123", () => {
-		expect(migrationEntries).toHaveLength(123);
+	it("registers the contiguous production chain from 1 through 124", () => {
+		expect(migrationEntries).toHaveLength(124);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -1840,8 +1876,8 @@ describe("Effect migration lineage", () => {
 						name,
 					})),
 				);
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-					VALUES ('already-migrated', 'claude', 'Preserved', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('already-migrated', 'claude', 'Preserved', 1, 1)`;
 				yield* sql`INSERT INTO messages (id, session_id, role, created_at, updated_at, context_tokens, completed_at)
 					VALUES ('kept-message', 'already-migrated', 'assistant', 1, 2, 123456, 2)`;
 				const events = [
@@ -2058,6 +2094,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -2124,8 +2161,8 @@ describe("Effect migration lineage", () => {
 					),
 				);
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-					VALUES ('kept-hint', 'claude', 'Preserved', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('kept-hint', 'claude', 'Preserved', 1, 1)`;
 				expect(yield* makeEffectSqlMigrator()).toEqual([
 					[49, "sessions_workspace_hint"],
 					[50, "sessions_pending_rewind"],
@@ -2202,6 +2239,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2246,8 +2284,8 @@ describe("Effect migration lineage", () => {
 					),
 				);
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-				VALUES ('kept-workspace', 'claude', 'Preserved', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('kept-workspace', 'claude', 'Preserved', 1, 1)`;
 				expect(yield* makeEffectSqlMigrator()).toEqual([
 					[48, "sessions_claude_worktree_state"],
 					[49, "sessions_workspace_hint"],
@@ -2325,6 +2363,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2368,8 +2407,8 @@ describe("Effect migration lineage", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* makeEffectSqlMigrator(prefix(93));
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-					VALUES ('s', 'claude', 'Kept', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('s', 'claude', 'Kept', 1, 1)`;
 				yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at, ordinal)
 					VALUES ('u', 's', 'user', 'hello', 1, 1, 1), ('a', 's', 'assistant', 'hi', 2, 2, 2)`;
 				const graph = Effect.gen(function* () {
@@ -2422,6 +2461,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -3064,6 +3104,7 @@ describe("Effect migration lineage", () => {
 				[121, "tool_row_background"],
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -3224,6 +3265,7 @@ describe("Effect migration lineage", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				const rows = yield* sql<{
 					id: string;

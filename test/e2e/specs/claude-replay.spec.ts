@@ -11,6 +11,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { readNativeThread } from "../../helpers/native-thread.js";
+import { RUN_STATUS, RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -1371,7 +1372,7 @@ test.describe("Claude replay lane", () => {
 								steer: b,
 								row: turnEndDb
 									.prepare(
-										"SELECT id, status, last_turn_end_version, last_turn_end_input_id FROM sessions WHERE id = ?",
+										`SELECT id, ${RUN_STATUS} AS status, last_turn_end_version, last_turn_end_input_id FROM sessions WHERE id = ?`,
 									)
 									.get(s.sessionId),
 							},
@@ -1914,7 +1915,7 @@ test.describe("Claude replay lane", () => {
 				const idle = () =>
 					queryDb<{ status: string }>(
 						s.dbPath,
-						"SELECT status FROM sessions WHERE id = ?",
+						RUN_STATUS_OF_SESSION,
 						s.sessionId,
 					)[0]?.status;
 				await s.app.sendMessage("Run sleep 8 in the background");

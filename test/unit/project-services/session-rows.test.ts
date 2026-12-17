@@ -63,8 +63,8 @@ describe("Session Rows read paths", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					const readQuery = yield* ReadQueryEffectTag;
-					yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, settled_at, created_at, updated_at)
-						VALUES ('settled', 'project', 'opencode', 'Settled', 'idle', 100, 1, 1)`;
+					yield* sql`INSERT INTO sessions (id, project_id, provider, title, settled_at, created_at, updated_at)
+						VALUES ('settled', 'project', 'opencode', 'Settled', 100, 1, 1)`;
 					const project = { slug: "project", folders: ["/tmp"] as const };
 					const rows = yield* makeSessionRows(
 						scope === "project" ? project : { projects: () => [project] },

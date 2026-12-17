@@ -47,7 +47,7 @@ describe("a stopped send placed after its Run's end", () => {
 		const harness = makeEffectProjectionHarness();
 		harnesses.push(harness);
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'opencode', 'test', 'idle', 0, 0)",
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES ('s', 'opencode', 'test', 0, 0)",
 		);
 		const stored = events(facts);
 		if (batch) await harness.reproject(stored);

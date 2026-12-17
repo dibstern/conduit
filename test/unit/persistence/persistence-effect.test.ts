@@ -409,6 +409,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 121, name: "tool_row_background" },
 				{ migration_id: 122, name: "outbox_running_derived" },
 				{ migration_id: 123, name: "tool_row_lost_backfill_off_head" },
+				{ migration_id: 124, name: "sessions_drop_status" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

@@ -324,98 +324,90 @@ it.effect(
 	},
 );
 
-// A confirmed process exit ends every outstanding reservation, even when the
-// session shell was already idle. It never declares an unobserved success.
-for (const shellStatus of ["busy", "idle"] as const) {
-	it.effect(
-		`interrupts all outstanding runs on confirmed instance exit with ${shellStatus} shell`,
-		() => {
-			const persistence = makePersistenceEffectLayer(
-				":memory:",
-				"test-project",
-			);
-			return Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const ingress = yield* makeEffectOpenCodeRuntimeIngress(
-					createSilentLogger(),
-				);
-				const commit = yield* makeCommitAndSignal;
-				yield* commit([
-					canonicalEvent("session.created", "s", {
-						sessionId: "s",
-						provider: "opencode",
-						title: "Exit",
-					}),
-					canonicalEvent(
-						"run.requested",
-						"s",
-						{
-							runId: "accepted",
-							inputId: "u",
-						},
-						{ metadata: { runId: "accepted" } },
-					),
-					canonicalEvent(
-						"message.created",
-						"s",
-						{
-							sessionId: "s",
-							messageId: "u",
-							role: "user",
-						},
-						{ metadata: { runId: "accepted" } },
-					),
-					canonicalEvent(
-						"run.started",
-						"s",
-						{ inputId: "u", requestedRunId: "accepted" },
-						{ metadata: { runId: "accepted" } },
-					),
-					canonicalEvent(
-						"run.requested",
-						"s",
-						{ runId: "reserved", inputId: "queued" },
-						{ metadata: { runId: "reserved" } },
-					),
-				]);
-				yield* sql`UPDATE sessions SET status = ${shellStatus} WHERE id = 's'`;
-				yield* ingress.onInstanceStopped("opencode", () => false);
-				expect(
-					yield* sql`SELECT status FROM provider_runs ORDER BY id`,
-				).toEqual([{ status: "running" }, { status: "pending" }]);
-				yield* ingress.onInstanceStopped("opencode", () => true);
-				expect(
-					yield* sql`SELECT id, status FROM provider_runs ORDER BY id`,
-				).toEqual([
-					{ id: "accepted", status: "interrupted" },
-					{ id: "reserved", status: "interrupted" },
-				]);
-				expect(
-					yield* sql`SELECT state FROM turns WHERE run_id = 'accepted'`,
-				).toEqual([{ state: "interrupted" }]);
-				const terminals =
-					yield* sql`SELECT json_extract(metadata, '$.runId') AS run_id,
-				json_extract(data, '$.reason') AS reason FROM events WHERE type = 'turn.interrupted' ORDER BY run_id`;
-				expect(terminals).toEqual([
-					{ run_id: "accepted", reason: "OpenCode instance stopped" },
-					{ run_id: "reserved", reason: "OpenCode instance stopped" },
-				]);
-				yield* ingress.onInstanceStopped("opencode", () => true);
-				expect(
-					yield* sql`SELECT COUNT(*) AS count FROM events WHERE type = 'turn.interrupted'`,
-				).toEqual([{ count: 2 }]);
-				ingress.shutdown();
-			}).pipe(
-				Effect.provide(
-					Layer.merge(
-						persistence,
-						ProviderRuntimeIngestionLive.pipe(Layer.provide(persistence)),
-					),
-				),
-			);
-		},
+// A confirmed process exit ends every outstanding reservation. It never
+// declares an unobserved success.
+it.effect("interrupts all outstanding runs on confirmed instance exit", () => {
+	const persistence = makePersistenceEffectLayer(":memory:", "test-project");
+	return Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const ingress = yield* makeEffectOpenCodeRuntimeIngress(
+			createSilentLogger(),
+		);
+		const commit = yield* makeCommitAndSignal;
+		yield* commit([
+			canonicalEvent("session.created", "s", {
+				sessionId: "s",
+				provider: "opencode",
+				title: "Exit",
+			}),
+			canonicalEvent(
+				"run.requested",
+				"s",
+				{
+					runId: "accepted",
+					inputId: "u",
+				},
+				{ metadata: { runId: "accepted" } },
+			),
+			canonicalEvent(
+				"message.created",
+				"s",
+				{
+					sessionId: "s",
+					messageId: "u",
+					role: "user",
+				},
+				{ metadata: { runId: "accepted" } },
+			),
+			canonicalEvent(
+				"run.started",
+				"s",
+				{ inputId: "u", requestedRunId: "accepted" },
+				{ metadata: { runId: "accepted" } },
+			),
+			canonicalEvent(
+				"run.requested",
+				"s",
+				{ runId: "reserved", inputId: "queued" },
+				{ metadata: { runId: "reserved" } },
+			),
+		]);
+		yield* ingress.onInstanceStopped("opencode", () => false);
+		expect(yield* sql`SELECT status FROM provider_runs ORDER BY id`).toEqual([
+			{ status: "running" },
+			{ status: "pending" },
+		]);
+		yield* ingress.onInstanceStopped("opencode", () => true);
+		expect(
+			yield* sql`SELECT id, status FROM provider_runs ORDER BY id`,
+		).toEqual([
+			{ id: "accepted", status: "interrupted" },
+			{ id: "reserved", status: "interrupted" },
+		]);
+		expect(
+			yield* sql`SELECT state FROM turns WHERE run_id = 'accepted'`,
+		).toEqual([{ state: "interrupted" }]);
+		const terminals =
+			yield* sql`SELECT json_extract(metadata, '$.runId') AS run_id,
+			json_extract(data, '$.reason') AS reason FROM events WHERE type = 'turn.interrupted' ORDER BY run_id`;
+		expect(terminals).toEqual([
+			{ run_id: "accepted", reason: "OpenCode instance stopped" },
+			{ run_id: "reserved", reason: "OpenCode instance stopped" },
+		]);
+		yield* ingress.onInstanceStopped("opencode", () => true);
+		expect(
+			yield* sql`SELECT COUNT(*) AS count FROM events WHERE type = 'turn.interrupted'`,
+		).toEqual([{ count: 2 }]);
+		ingress.shutdown();
+	}).pipe(
+		Effect.provide(
+			Layer.merge(
+				persistence,
+				ProviderRuntimeIngestionLive.pipe(Layer.provide(persistence)),
+			),
+		),
 	);
-}
+});
 
 // A missing directory-scoped status is not proof of idle. Outstanding accepted
 // local runs still need reconciliation when their command already completed.

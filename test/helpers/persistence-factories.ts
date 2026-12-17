@@ -173,7 +173,6 @@ export function makeStored<T extends CanonicalEvent["type"]>(
 export interface SessionSeedOpts {
 	provider?: string;
 	title?: string;
-	status?: string;
 	parentId?: string;
 	forkPointEvent?: string;
 	createdAt?: number;
@@ -219,8 +218,8 @@ export const seedPermissionMode = (
 ) =>
 	Effect.flatMap(SqlClient.SqlClient, (sql) =>
 		sql`
-			INSERT INTO sessions (id, provider, title, status, permission_mode, created_at, updated_at)
-			VALUES (${sessionId}, 'opencode', 'Test Session', 'idle', ${mode}, ${FIXED_TEST_TIMESTAMP}, ${FIXED_TEST_TIMESTAMP})
+			INSERT INTO sessions (id, provider, title, permission_mode, created_at, updated_at)
+			VALUES (${sessionId}, 'opencode', 'Test Session', ${mode}, ${FIXED_TEST_TIMESTAMP}, ${FIXED_TEST_TIMESTAMP})
 			ON CONFLICT(id) DO UPDATE SET permission_mode = excluded.permission_mode`.pipe(
 			Effect.asVoid,
 		),
@@ -242,13 +241,12 @@ export function createTestHarness(): TestHarness {
 	const seedSession: TestHarness["seedSession"] = (id, opts) => {
 		const now = opts?.createdAt ?? FIXED_TEST_TIMESTAMP;
 		return execute(
-			`INSERT INTO sessions (id, provider, title, status, parent_id, fork_point_event, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO sessions (id, provider, title, parent_id, fork_point_event, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			[
 				id,
 				opts?.provider ?? "opencode",
 				opts?.title ?? "Test Session",
-				opts?.status ?? "idle",
 				opts?.parentId ?? null,
 				opts?.forkPointEvent ?? null,
 				now,

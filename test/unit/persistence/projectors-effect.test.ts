@@ -481,10 +481,9 @@ function readSessionProjectionSnapshot(sessionId: string) {
 			provider: string;
 			provider_sid: string | null;
 			title: string;
-			status: string;
 			parent_id: string | null;
 			last_message_at: number | null;
-		}>`SELECT id, provider, provider_sid, title, status, parent_id, last_message_at
+		}>`SELECT id, provider, provider_sid, title, parent_id, last_message_at
 			FROM sessions WHERE id = ${sessionId} ORDER BY id`;
 		const messages = yield* sql<{
 			id: string;
@@ -545,8 +544,8 @@ function readSessionProjectionSnapshot(sessionId: string) {
 function seedSession(sessionId: string, createdAt: number = FIXED_TS) {
 	return Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-			VALUES (${sessionId}, 'test-project', 'opencode', 'Test Session', 'idle', ${createdAt}, ${createdAt})`;
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+			VALUES (${sessionId}, 'test-project', 'opencode', 'Test Session', ${createdAt}, ${createdAt})`;
 	});
 }
 
@@ -1756,10 +1755,8 @@ describe("Effect Session Projector (via ProjectionRunner)", () => {
 				const rows = yield* sql<{
 					id: string;
 					title: string;
-					status: string;
-				}>`SELECT id, title, status FROM sessions WHERE id = 's1'`;
+				}>`SELECT id, title FROM sessions WHERE id = 's1'`;
 				expect(rows[0]?.title).toBe("Test Session");
-				expect(rows[0]?.status).toBe("idle");
 			}),
 		));
 
@@ -1776,7 +1773,6 @@ describe("Effect Session Projector (via ProjectionRunner)", () => {
 						project_id,
 						provider,
 						title,
-						status,
 						created_at,
 						updated_at
 					)
@@ -1785,7 +1781,6 @@ describe("Effect Session Projector (via ProjectionRunner)", () => {
 						${"test-project"},
 						${"work-oc"},
 						${"Untitled"},
-						${"idle"},
 						${FIXED_TS},
 						${FIXED_TS}
 					)`;
@@ -1952,27 +1947,6 @@ describe("Effect Session Projector (via ProjectionRunner)", () => {
 					parent_id: "parent-session",
 					provider_sid: "sdk-subagent-1",
 				});
-			}),
-		));
-
-	it("session.status updates the session status", () =>
-		runTest(
-			Effect.gen(function* () {
-				const sql = yield* SqlClient.SqlClient;
-				const store = yield* EventStoreEffectTag;
-				const runner = yield* ProjectionRunnerEffectTag;
-				yield* runner.markRecovered();
-
-				yield* seedSession("s1");
-				const e1 = yield* store.append(makeSessionCreated("s1"));
-				yield* runner.projectEvent(e1);
-				const e2 = yield* store.append(makeSessionStatus("s1", "busy"));
-				yield* runner.projectEvent(e2);
-
-				const rows = yield* sql<{
-					status: string;
-				}>`SELECT status FROM sessions WHERE id = 's1'`;
-				expect(rows[0]?.status).toBe("busy");
 			}),
 		));
 
@@ -3187,7 +3161,6 @@ describe("ProjectionRunnerEffect", () => {
 				provider: "opencode",
 				provider_sid: null,
 				title: "Second",
-				status: "idle",
 				parent_id: null,
 				last_message_at: null,
 			},
@@ -3383,9 +3356,8 @@ describe("ProjectionRunnerEffect", () => {
 
 				const first = yield* runner.recover();
 				const firstSession = yield* sql<{
-					status: string;
 					title: string;
-				}>`SELECT status, title FROM sessions WHERE id = 's-paged'`;
+				}>`SELECT title FROM sessions WHERE id = 's-paged'`;
 				const firstCursors = yield* sql<{
 					projector_name: string;
 					last_applied_seq: number;
@@ -3398,9 +3370,7 @@ describe("ProjectionRunnerEffect", () => {
 					// session.created, which stores the session's driver (3.3, 82tn.32.41).
 					totalReplayed: 1503,
 				});
-				expect(firstSession).toEqual([
-					{ status: "busy", title: "Test Session" },
-				]);
+				expect(firstSession).toEqual([{ title: "Test Session" }]);
 				expect(firstCursors).toEqual([
 					{ projector_name: "approval", last_applied_seq: 501 },
 					{ projector_name: "input", last_applied_seq: 501 },
@@ -3414,17 +3384,14 @@ describe("ProjectionRunnerEffect", () => {
 
 				const second = yield* runner.recover();
 				const secondSession = yield* sql<{
-					status: string;
 					title: string;
-				}>`SELECT status, title FROM sessions WHERE id = 's-paged'`;
+				}>`SELECT title FROM sessions WHERE id = 's-paged'`;
 				expect(second).toMatchObject({
 					startCursor: 501,
 					endCursor: 502,
 					totalReplayed: 1,
 				});
-				expect(secondSession).toEqual([
-					{ status: "busy", title: "Appended mid-replay" },
-				]);
+				expect(secondSession).toEqual([{ title: "Appended mid-replay" }]);
 			}),
 		));
 
@@ -3823,7 +3790,7 @@ describe("ProjectionRunnerEffect", () => {
 			project: (event) =>
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					yield* sql`UPDATE sessions SET status = 'busy' WHERE id = ${event.sessionId}`;
+					yield* sql`UPDATE sessions SET model_id = 'projected' WHERE id = ${event.sessionId}`;
 					return { sessionIds: [], collections: [] };
 				}),
 		};
@@ -3839,11 +3806,11 @@ describe("ProjectionRunnerEffect", () => {
 				}
 				expect((yield* runner.recover()).totalReplayed).toBe(6);
 				expect(
-					yield* sql`SELECT id, title, status FROM sessions ORDER BY id`,
+					yield* sql`SELECT id, title, model_id FROM sessions ORDER BY id`,
 				).toEqual([
-					{ id: "s-replay-1", title: "projected", status: "busy" },
-					{ id: "s-replay-2", title: "Test Session", status: "busy" },
-					{ id: "s-replay-3", title: "projected", status: "busy" },
+					{ id: "s-replay-1", title: "projected", model_id: "projected" },
+					{ id: "s-replay-2", title: "Test Session", model_id: "projected" },
+					{ id: "s-replay-3", title: "projected", model_id: "projected" },
 				]);
 				expect(
 					yield* sql`SELECT projector_name, event_sequence FROM projection_failures`,

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Page, TestInfo } from "@playwright/test";
 import type { BackgroundTask } from "../../../src/lib/shared-types.js";
 import { isRecord } from "../../../src/lib/utils.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
@@ -563,9 +564,7 @@ test.describe("Claude ended stream task liveness", () => {
 					readOnly: true,
 				});
 				try {
-					return db
-						.prepare("SELECT status FROM sessions WHERE id = ?")
-						.get(siblingId)?.["status"];
+					return db.prepare(RUN_STATUS_OF_SESSION).get(siblingId)?.["status"];
 				} finally {
 					db.close();
 				}

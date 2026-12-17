@@ -171,8 +171,8 @@ describe("SessionManager Effect", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* runner.markRecovered();
 				yield* sql`
-					INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-					VALUES (${sessionId}, 'test-project', 'claude', 'Claude Session', 'idle', 1000, 1000)`;
+					INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+					VALUES (${sessionId}, 'test-project', 'claude', 'Claude Session', 1000, 1000)`;
 
 				const created = yield* store.append(
 					canonicalEvent(
@@ -269,8 +269,8 @@ describe("SessionManager Effect", () => {
 			const sql = yield* SqlClient.SqlClient;
 			yield* runner.markRecovered();
 			yield* sql`
-				INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-				VALUES (${sessionId}, 'test-project', 'claude', 'Claude Session', 'idle', 1000, 1000)`;
+				INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+				VALUES (${sessionId}, 'test-project', 'claude', 'Claude Session', 1000, 1000)`;
 
 			const result = yield* Effect.result(
 				service.renameSession(sessionId, "Useful title"),
@@ -345,8 +345,8 @@ describe("SessionManager Effect", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* runner.markRecovered();
 				yield* sql`
-					INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-					VALUES (${sessionId}, 'test-project', 'work-claude', 'Claude Session', 'idle', 1000, 1000)`;
+					INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+					VALUES (${sessionId}, 'test-project', 'work-claude', 'Claude Session', 1000, 1000)`;
 
 				const created = yield* store.append(
 					canonicalEvent(
@@ -422,8 +422,8 @@ describe("SessionManager Effect", () => {
 				const store = yield* EventStoreEffectTag;
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`
-					INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-					VALUES (${sessionId}, 'test-project', 'opencode', 'OpenCode Session', 'idle', 1000, 1000)`;
+					INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+					VALUES (${sessionId}, 'test-project', 'opencode', 'OpenCode Session', 1000, 1000)`;
 
 				yield* service.renameSession(sessionId, "API title");
 
@@ -530,8 +530,8 @@ describe("SessionManager Effect", () => {
 				const sessionId = "ses-permission-mode";
 				yield* runner.markRecovered();
 				yield* sql`
-				INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-				VALUES (${sessionId}, 'test-project', 'claude', 'Permission session', 'idle', 1000, 1000)`;
+				INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+				VALUES (${sessionId}, 'test-project', 'claude', 'Permission session', 1000, 1000)`;
 
 				yield* persistSessionPermissionMode(sessionId, "full");
 
@@ -562,11 +562,11 @@ describe("SessionManager Effect", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`
 					INSERT INTO sessions (
-						id, project_id, provider, title, status, permission_mode, created_at, updated_at
+						id, project_id, provider, title, permission_mode, created_at, updated_at
 					) VALUES
-						('ses-auto', 'test-project', 'claude', 'Auto', 'idle', 'auto', 1000, 1000),
-						('ses-default', 'test-project', 'claude', 'Default', 'idle', NULL, 1000, 1000),
-						('ses-invalid', 'test-project', 'claude', 'Invalid', 'idle', 'broken', 1000, 1000)`;
+						('ses-auto', 'test-project', 'claude', 'Auto', 'auto', 1000, 1000),
+						('ses-default', 'test-project', 'claude', 'Default', NULL, 1000, 1000),
+						('ses-invalid', 'test-project', 'claude', 'Invalid', 'broken', 1000, 1000)`;
 				yield* setDefaultPermissionMode("plan");
 				expect(yield* getPermissionMode("ses-auto")).toBe("auto");
 				expect(yield* getPermissionMode("ses-default")).toBe("plan");
@@ -632,6 +632,7 @@ describe("SessionManager Effect", () => {
 					// Reopen as a pre-repair store, with durable events still unprojected.
 					yield* sql`DROP TABLE session_pick_backfill`;
 					yield* sql`DROP TABLE session_pick_backfill_state`;
+					yield* sql`ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'idle'`;
 					yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 57`;
 				}).pipe(Effect.provide(layer()));
 				yield* Effect.gen(function* () {
@@ -729,8 +730,8 @@ describe("SessionManager Effect", () => {
 				yield* runner.markRecovered();
 				yield* sql`
 					INSERT INTO sessions (
-						id, provider, title, status, created_at, updated_at, project_id
-					) VALUES ('ses-doomed', 'claude', 'Doomed', 'idle', 1000, 1000, 'test-project')`;
+						id, provider, title, created_at, updated_at, project_id
+					) VALUES ('ses-doomed', 'claude', 'Doomed', 1000, 1000, 'test-project')`;
 
 				const before = yield* listSessions("test-project", undefined, {
 					slug: "test-project",
@@ -769,10 +770,10 @@ describe("SessionManager Effect", () => {
 				yield* runner.markRecovered();
 				yield* sql`
 				INSERT INTO sessions (
-					id, project_id, provider, title, status, parent_id, created_at, updated_at
+					id, project_id, provider, title, parent_id, created_at, updated_at
 				) VALUES
-					('ses-parent', 'test-project', 'claude', 'Parent', 'idle', NULL, 1000, 1000),
-					('ses-child', 'test-project', 'claude', 'Subagent', 'idle', 'ses-parent', 1000, 1000)`;
+					('ses-parent', 'test-project', 'claude', 'Parent', NULL, 1000, 1000),
+					('ses-child', 'test-project', 'claude', 'Subagent', 'ses-parent', 1000, 1000)`;
 
 				yield* deleteSession("ses-parent").pipe(
 					Effect.provide(InputDraftsLive),

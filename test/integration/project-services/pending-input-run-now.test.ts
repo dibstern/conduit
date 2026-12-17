@@ -83,6 +83,7 @@ import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js"
 import { makeTestOrchestrationRuntimeLayer as makeOrchestrationRuntimeLayer } from "../../helpers/provider-adapters.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
 import { ProviderTurnServiceLive } from "../../helpers/provider-turns.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { makeSSEEvent } from "../../helpers/sse-factories.js";
 
 const commandOutboxEvidence: Record<string, unknown>[] = [];
@@ -680,8 +681,10 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 										yield* sql`SELECT sequence, type, data, metadata FROM events WHERE session_id = ${sessionId} ORDER BY sequence`;
 								evidence["finalErrors"] =
 									yield* sql`SELECT type, data FROM events WHERE session_id = ${sessionId} AND type = 'turn.error'`;
-								evidence["finalSession"] =
-									yield* sql`SELECT status, limit_recovery FROM sessions WHERE id = ${sessionId}`;
+								evidence["finalSession"] = yield* sql.unsafe(
+									`SELECT ${RUN_STATUS} AS status, limit_recovery FROM sessions WHERE id = ?`,
+									[sessionId],
+								);
 								evidence["resumeEvents"] =
 									yield* sql`SELECT type, data FROM events WHERE session_id = ${sessionId}
 										AND type IN ('session.resumed', 'session.resume_scheduled', 'session.resume_cancelled')`;

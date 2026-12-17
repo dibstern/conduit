@@ -11,6 +11,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 function persisted(harness: ProcessHarness, sessionId: string) {
 	const db = new Database(harness.daemonStorePath(), {
@@ -37,9 +38,9 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 			)
 			.all(sessionId) as Array<{ command_id: string; status: string }>;
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			turns: db
 				.prepare(
 					"SELECT state, assistant_message_id FROM turns WHERE session_id = ?",

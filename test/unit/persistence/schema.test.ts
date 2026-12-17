@@ -87,6 +87,7 @@ describe("Schema Migration", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -194,6 +195,7 @@ describe("Schema Migration", () => {
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
+					[124, "sessions_drop_status"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -607,11 +609,6 @@ describe("Schema Migration", () => {
 				{ name: "idx_sessions_forked_from", table: "sessions", unique: false },
 				{ name: "idx_sessions_parent", table: "sessions", unique: false },
 				{
-					name: "idx_sessions_project_status",
-					table: "sessions",
-					unique: false,
-				},
-				{
 					name: "idx_sessions_project_updated",
 					table: "sessions",
 					unique: false,
@@ -687,8 +684,8 @@ describe("Schema Migration", () => {
 	it.effect("enforces unique event_id", () =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
-			yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'opencode', 'Test', 'idle', ${T}, ${T})`;
+			yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'opencode', 'Test', ${T}, ${T})`;
 			yield* sql`INSERT INTO events (event_id, session_id, stream_version, type, data, provider, created_at)
 				VALUES ('evt-1', 's1', 0, 'session.created', '{}', 'opencode', ${T})`;
 			const duplicate = yield* Effect.result(
@@ -704,8 +701,8 @@ describe("Schema Migration", () => {
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'opencode', 'Test', 'idle', ${T}, ${T})`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'opencode', 'Test', ${T}, ${T})`;
 				yield* sql`INSERT INTO events (event_id, session_id, stream_version, type, data, provider, created_at)
 				VALUES ('evt-1', 's1', 0, 'session.created', '{}', 'opencode', ${T})`;
 				const conflict = yield* Effect.result(
@@ -779,8 +776,8 @@ describe("Schema Migration", () => {
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-				VALUES ('s1', 'opencode', 'Test', 'idle', ${T}, ${T})`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+				VALUES ('s1', 'opencode', 'Test', ${T}, ${T})`;
 				yield* sql`INSERT INTO events (event_id, session_id, stream_version, type, data, provider, created_at)
 				VALUES ('evt-1', 's1', 0, 'session.created', '{}', 'opencode', ${T})`;
 				const deleted = yield* Effect.result(

@@ -61,8 +61,8 @@ describe("MessageProjector resilience", () => {
 		seq = 0;
 		for (const sessionId of [SESSION_A, SESSION_B]) {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				[sessionId, "claude", "Test", "idle", NOW, NOW],
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				[sessionId, "claude", "Test", NOW, NOW],
 			);
 		}
 	});

@@ -48,13 +48,11 @@ import {
 	decodeClaudeWorktreeState,
 	projectClaudeWorktreeState,
 } from "../../session/claude-worktree-state.js";
-import {
-	type CanonicalEventType,
-	type EventPayloadMap,
-	type LiveEventType,
-	marksBackground,
-	type StoredEvent,
-	settlesToolOutcome,
+import type {
+	CanonicalEventType,
+	EventPayloadMap,
+	LiveEventType,
+	StoredEvent,
 } from "../events.js";
 
 export function isHumanSentMessage(
@@ -178,46 +176,6 @@ function wakeSession(
 	};
 }
 
-// Claude ownership emits child status, while Task tool parts provide a fallback
-// through metadata.childSessionId (conduit-test-zbct). OpenCode children emit
-// their own session.status and
-// name the child under `sessionId`, so none of this touches them. Parts are
-// read before the message projector applies the same event, and corrupt
-// metadata reads as no child rather than failing the projection.
-const PART_CHILD =
-	"CASE WHEN json_valid(p.metadata) THEN json_extract(p.metadata, '$.childSessionId') END";
-const PART_BACKGROUND_RUNNING = "p.ended_at IS NULL AND p.background = 1";
-
-// A parent turn that is interrupted or fails leaves its foreground Task parts
-// open. Background tasks keep running until their own outcome arrives.
-function settleOpenSubagents(
-	parentSessionId: string,
-	createdAt: number,
-	runId: string | undefined,
-): SessionStatement {
-	return {
-		sql: `WITH RECURSIVE foreground(id) AS (
-				SELECT ? UNION
-				SELECT ${PART_CHILD} FROM foreground f
-				JOIN messages m ON m.session_id = f.id
-				JOIN message_parts p ON p.message_id = m.id
-				WHERE p.type = 'tool' AND p.ended_at IS NULL
-				AND (f.id <> ? OR m.turn_id IN (
-					SELECT id FROM turns WHERE session_id = ? AND run_id = ?))
-				AND ${PART_CHILD} IS NOT NULL AND NOT (${PART_BACKGROUND_RUNNING}))
-			UPDATE sessions SET status = 'idle', updated_at = ?
-			WHERE status IN ('busy', 'retry') AND id <> ? AND id IN (SELECT id FROM foreground)`,
-		params: [
-			parentSessionId,
-			parentSessionId,
-			parentSessionId,
-			runId ?? null,
-			createdAt,
-			parentSessionId,
-		],
-	};
-}
-
 function isAutoTitleRename(event: StoredEvent): boolean {
 	return event.metadata.source === AUTO_TITLE_SOURCE;
 }
@@ -320,8 +278,8 @@ export const sessionHandlers = {
 		// last: OpenCode ingress can seed the native parentID after the Fork.
 		return [
 			{
-				sql: `INSERT INTO sessions (id, project_id, provider, provider_sid, title, status, parent_id, forked_from, fork_point_event, side_thread, permission_mode, launched_by, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?)
+				sql: `INSERT INTO sessions (id, project_id, provider, provider_sid, title, parent_id, forked_from, fork_point_event, side_thread, permission_mode, launched_by, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT (id) DO UPDATE SET
 					     -- Claim an unowned row, but never move a session to another project.
 					     project_id = COALESCE(NULLIF(sessions.project_id, ''), excluded.project_id),
@@ -592,21 +550,16 @@ export const sessionHandlers = {
 		];
 	},
 
-	"session.status": (event) => {
-		// Run completion records activity; repeated idle does not.
-		const startsNewWork =
-			event.data.status === "busy" || event.data.status === "retry";
-		return [
-			{
-				sql: startsNewWork
-					? "UPDATE sessions SET status = ?, updated_at = ?, last_turn_error_at = NULL WHERE id = ?"
-					: event.data.status === "idle"
-						? "UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? AND status <> 'idle'"
-						: "UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?",
-				params: [event.data.status, event.createdAt, event.data.sessionId],
-			},
-		];
-	},
+	// 5dwwx.38: busy/idle is the Run Ledger's; a busy report only records new work.
+	"session.status": (event) =>
+		event.data.status === "busy" || event.data.status === "retry"
+			? [
+					{
+						sql: "UPDATE sessions SET updated_at = ?, last_turn_error_at = NULL WHERE id = ?",
+						params: [event.createdAt, event.data.sessionId],
+					},
+				]
+			: [],
 
 	"session.provider_changed": (event) => {
 		return [
@@ -782,85 +735,10 @@ export const sessionHandlers = {
 		},
 	],
 
-	// Below version 3, task outcomes ride `tool.running` and settle background
-	// children; from 3 the task's `tool.completed` does (ADR-0017). Only the
-	// first attach to an open part starts a child; repeated links cannot reopen
-	// a settled child. Runners older than the `outcome` stamp report only the
-	// raw task status, and they outlive daemon upgrades, so a terminal status
-	// settles too.
-	"tool.running": (event) => {
-		const child = event.data.metadata?.["childSessionId"];
-		const outcome = settlesToolOutcome(event.metadata)
-			? undefined
-			: (event.data.metadata?.["outcome"] ?? event.data.metadata?.["status"]);
-		if (
-			outcome === "completed" ||
-			outcome === "failed" ||
-			outcome === "stopped" ||
-			outcome === "killed"
-		)
-			return [
-				{
-					sql: `UPDATE sessions SET status = 'idle', updated_at = ?
-						WHERE status IN ('busy', 'retry') AND id = COALESCE(?,
-							(SELECT ${PART_CHILD} FROM message_parts p WHERE p.id = ?))`,
-					params: [
-						event.createdAt,
-						typeof child === "string" ? child : null,
-						event.data.partId,
-					],
-				},
-			];
-		if (marksBackground(event.data))
-			return [
-				{
-					sql: `UPDATE sessions SET status = 'busy', updated_at = ?
-						WHERE id = COALESCE(?, (SELECT ${PART_CHILD} FROM message_parts p WHERE p.id = ?))
-						AND status <> 'busy' AND NOT EXISTS (
-							SELECT 1 FROM message_parts p WHERE p.id = ? AND p.ended_at IS NOT NULL)`,
-					params: [
-						event.createdAt,
-						typeof child === "string" ? child : null,
-						event.data.partId,
-						event.data.partId,
-					],
-				},
-			];
-		if (typeof child !== "string") return [];
-		return [
-			{
-				sql: `UPDATE sessions SET status = 'busy', updated_at = ?
-					WHERE id = ? AND status <> 'busy' AND NOT EXISTS (
-						SELECT 1 FROM message_parts p WHERE p.id = ?
-						AND (p.ended_at IS NOT NULL OR ${PART_CHILD} IS NOT NULL))`,
-				params: [event.createdAt, child, event.data.partId],
-			},
-		];
-	},
-	// Completion rarely repeats the child id, so fall back to the one the part
-	// already holds. Below version 3 a backgrounded launch receipt also arrives
-	// as a completion, so a running background part keeps its child busy; from
-	// 3 a completion is always the tool's end.
-	"tool.completed": (event) => {
-		const child = event.data.metadata?.["childSessionId"];
-		const ends = settlesToolOutcome(event.metadata);
-		return [
-			{
-				sql: `UPDATE sessions SET status = 'idle', updated_at = ?
-					WHERE status IN ('busy', 'retry') AND id = COALESCE(?,
-						(SELECT ${PART_CHILD} FROM message_parts p WHERE p.id = ?))
-					AND (? OR NOT EXISTS (SELECT 1 FROM message_parts p
-						WHERE p.id = ? AND (${PART_BACKGROUND_RUNNING})))`,
-				params: [
-					event.createdAt,
-					typeof child === "string" ? child : null,
-					event.data.partId,
-					ends ? 1 : 0,
-					event.data.partId,
-				],
-			},
-		];
-	},
+	// No write of their own: the session projector still reads them for Claude
+	// worktree state and a Fork's inherited turn end.
+	"tool.completed": () => [],
+	"turn.interrupted": () => [],
 	"turn.completed": (event) =>
 		event.provider === "opencode" && event.metadata.runId
 			? []
@@ -871,10 +749,6 @@ export const sessionHandlers = {
 		...(event.data.code === "steer-declined"
 			? []
 			: [wakeSession(event.sessionId, event.createdAt, "error")]),
-		settleOpenSubagents(event.sessionId, event.createdAt, event.metadata.runId),
-	],
-	"turn.interrupted": (event) => [
-		settleOpenSubagents(event.sessionId, event.createdAt, event.metadata.runId),
 	],
 	"permission.asked": (event) => [
 		wakeSession(event.data.sessionId, event.createdAt, "approval"),

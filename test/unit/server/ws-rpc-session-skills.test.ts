@@ -61,8 +61,8 @@ const runTest = <E>(
 		const provider = options.provider ?? "claude";
 		for (const id of ["session", "subagent", "fork"]) {
 			yield* sql`INSERT INTO sessions
-				(id, provider, title, status, created_at, updated_at)
-				VALUES (${id}, ${provider}, 'Test', 'idle', 1, 1)`;
+				(id, provider, title, created_at, updated_at)
+				VALUES (${id}, ${provider}, 'Test', 1, 1)`;
 			yield* sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at)
 				VALUES (${`${id}:initial`}, ${id}, ${provider}, 'active', 1)`;
 		}

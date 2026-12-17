@@ -21,6 +21,7 @@
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Locator, Page, TestInfo } from "@playwright/test";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { gotoApp } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -149,7 +150,9 @@ function recorder(
 			const db = new DatabaseSync(eventsDbPath, { readOnly: true });
 			try {
 				const sessions = db
-					.prepare("SELECT id, parent_id, side_thread, status FROM sessions")
+					.prepare(
+						`SELECT id, parent_id, side_thread, ${RUN_STATUS} AS status FROM sessions`,
+					)
 					.all();
 				const statuses = db
 					.prepare(

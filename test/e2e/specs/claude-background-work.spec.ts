@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Effect } from "effect";
 import { responseChunks } from "../../helpers/fake-claude-process-sdk.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { test as processTest } from "../helpers/process-harness-fixture.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -57,10 +58,10 @@ processTest.describe("Claude background work", () => {
 				try {
 					const row = db
 						.prepare(
-							`SELECT status,
-						 (SELECT COUNT(*) FROM events WHERE session_id = s.id AND type IN ('turn.completed', 'message.completed')) AS completedSegments,
-						 (SELECT COUNT(*) FROM events WHERE session_id = s.id AND type = 'turn.completed') AS terminals
-						 FROM sessions s WHERE id = ?`,
+							`SELECT ${RUN_STATUS} AS status,
+						 (SELECT COUNT(*) FROM events WHERE session_id = sessions.id AND type IN ('turn.completed', 'message.completed')) AS completedSegments,
+						 (SELECT COUNT(*) FROM events WHERE session_id = sessions.id AND type = 'turn.completed') AS terminals
+						 FROM sessions WHERE id = ?`,
 						)
 						.get(sessionId);
 					return {

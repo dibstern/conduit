@@ -6,6 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { loadOpenCodeRecording } from "../helpers/recorded-loader.js";
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -26,7 +27,7 @@ function storedSession(dbPath: string, id: string) {
 	try {
 		return db
 			.prepare(
-				"SELECT status, last_turn_end_version, last_turn_end_input_id FROM sessions WHERE id = ?",
+				`SELECT ${RUN_STATUS} AS status, last_turn_end_version, last_turn_end_input_id FROM sessions WHERE id = ?`,
 			)
 			.get(id) as {
 			status: string;

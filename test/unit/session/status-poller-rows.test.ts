@@ -47,10 +47,10 @@ const pollerLayer = (api: ReturnType<typeof makeMockOpenCodeAPI>) =>
 
 const insertParentAndBusyChild = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-		VALUES ('parent', 'opencode', 'Parent', 'idle', 1, 1, 'test-project')`;
-	yield* sql`INSERT INTO sessions (id, provider, title, status, parent_id, created_at, updated_at, project_id)
-		VALUES ('child', 'opencode', 'Child', 'busy', 'parent', 2, 2, 'test-project')`;
+	yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+		VALUES ('parent', 'opencode', 'Parent', 1, 1, 'test-project')`;
+	yield* sql`INSERT INTO sessions (id, provider, title, parent_id, created_at, updated_at, project_id)
+		VALUES ('child', 'opencode', 'Child', 'parent', 2, 2, 'test-project')`;
 });
 
 // The poller only runs when OpenCode is reachable. After a restart without it,
@@ -61,11 +61,11 @@ it("a poller that never started reads busy from the store's ledger, not the row'
 		Effect.scoped(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-					VALUES ('parent', 'opencode', 'Parent', 'idle', 1, 1, 'test-project'),
-						('stale', 'opencode', 'Stale', 'busy', 3, 3, 'test-project')`;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, parent_id, created_at, updated_at, project_id)
-					VALUES ('child', 'opencode', 'Child', 'idle', 'parent', 2, 2, 'test-project')`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+					VALUES ('parent', 'opencode', 'Parent', 1, 1, 'test-project'),
+						('stale', 'opencode', 'Stale', 3, 3, 'test-project')`;
+				yield* sql`INSERT INTO sessions (id, provider, title, parent_id, created_at, updated_at, project_id)
+					VALUES ('child', 'opencode', 'Child', 'parent', 2, 2, 'test-project')`;
 				yield* (yield* makeCommitAndSignal)(activeRunEvents("child"));
 				const poller = yield* StatusPollerTag;
 				expect(yield* poller.isProcessing("child")).toBe(true);
@@ -85,9 +85,9 @@ it("keeps Claude status observation and exposes ownership separately", async () 
 		Effect.scoped(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-					VALUES ('opencode-1', 'opencode', 'OpenCode', 'busy', 1, 1, 'test-project'),
-						('claude-1', 'claude', 'Claude', 'busy', 2, 2, 'test-project')`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+					VALUES ('opencode-1', 'opencode', 'OpenCode', 1, 1, 'test-project'),
+						('claude-1', 'claude', 'Claude', 2, 2, 'test-project')`;
 				// 82tn.32.30: the row's busy is not read; the ledger's active Run, as the view holds it, is.
 				publishRun((yield* SessionActivityTag).background, "claude-1");
 				const poller = yield* StatusPollerTag;

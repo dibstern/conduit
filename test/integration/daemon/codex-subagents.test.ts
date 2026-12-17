@@ -24,6 +24,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const TIMEOUT = 90_000;
 const MODEL = "gpt-6.1-sol";
@@ -48,7 +49,7 @@ function sessions(fixture: ProcessHarness) {
 					status: string;
 				}
 			>(
-				"SELECT id, parent_id, provider, provider_sid, status FROM sessions WHERE project_id = 'process-test'",
+				`SELECT id, parent_id, provider, provider_sid, ${RUN_STATUS} AS status FROM sessions WHERE project_id = 'process-test'`,
 			)
 			.all();
 	} finally {

@@ -129,7 +129,7 @@ const fixture = (
 };
 const seed = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Find the regression', 'idle', 1, 1)`;
+	yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Find the regression', 1, 1)`;
 	yield* sql`INSERT INTO turns (id, session_id, state, user_message_id, requested_at) VALUES ('t', 's', 'completed', 'u', 1)`;
 	yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at) VALUES ('u', 's', 't', 'user', 'Find the latency regression', 1, 1), ('m', 's', 't', 'assistant', 'The queue causes the delay', 2, 2)`;
 	for (let n = 1; n <= 56; n++) {

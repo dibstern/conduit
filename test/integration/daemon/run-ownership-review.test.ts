@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Each session's first turn only creates its OpenCode session (cjak5.4), so the
 // run, turn and send it leaves are skipped and every check reads the external run.
@@ -13,9 +14,9 @@ function ledger(fixture: ProcessHarness, sessionId: string) {
 	const db = new Database(fixture.daemonStorePath(), { readonly: true });
 	try {
 		return {
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string },
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as {
+				status: string;
+			},
 			runs: db
 				.prepare(
 					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY requested_at, rowid LIMIT -1 OFFSET 1",

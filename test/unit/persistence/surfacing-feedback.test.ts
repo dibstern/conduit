@@ -34,7 +34,7 @@ import { makeDaemonRpcTestLayer } from "../../helpers/daemon-rpc.js";
 
 const seed = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Marks', 'idle', 1, 1), ('foreign', 'other-project', 'claude', 'Other', 'idle', 1, 1)`;
+	yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 'Marks', 1, 1), ('foreign', 'other-project', 'claude', 'Other', 1, 1)`;
 	yield* sql`INSERT INTO turns (id, session_id, state, requested_at, assistant_message_id) VALUES ('t', 's', 'completed', 1, 'final')`;
 	yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at) VALUES ('m', 's', 't', 'assistant', 'Finding', 1, 1), ('final', 's', 't', 'assistant', 'Done', 2, 2), ('user', 's', 't', 'user', 'Hello', 1, 1), ('fm', 'foreign', NULL, 'assistant', 'Foreign', 1, 1)`;
 	yield* sql`INSERT INTO message_parts (id, message_id, type, text, sort_order, created_at, updated_at, surfacing_ordinal, surfacing_probabilities) VALUES ('p', 'm', 'text', 'Finding', 0, 1, 1, 1, '{"finding":0.9,"routine":0.1}'), ('final-p', 'final', 'text', 'Done', 0, 1, 1, NULL, NULL), ('user-p', 'user', 'text', 'Hello', 0, 1, 1, NULL, NULL), ('foreign-p', 'fm', 'text', 'Foreign', 0, 1, 1, 1, '{"ask":1}'), ('tool-p', 'm', 'tool', '', 1, 1, 1, NULL, NULL)`;
@@ -382,7 +382,7 @@ it("counts the whole session through daemon RPC without changing its verdicts", 
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`UPDATE messages SET created_at = 10000 WHERE id = 'final'`;
 				yield* sql`UPDATE message_parts SET surfacing_probabilities = '{"ask":1}' WHERE id IN ('final-p', 'user-p', 'tool-p')`;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('other', 'test-project', 'claude', 'Other session', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('other', 'test-project', 'claude', 'Other session', 1, 1)`;
 				yield* sql`INSERT INTO turns (id, session_id, state, requested_at) VALUES ('other-t', 'other', 'completed', 1), ('foreign-t', 'foreign', 'completed', 1)`;
 				yield* sql`UPDATE messages SET turn_id = 'foreign-t' WHERE id = 'fm'`;
 				const verdicts = [

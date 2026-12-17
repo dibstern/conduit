@@ -710,9 +710,6 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 							WHERE type = 'turn.error' AND json_extract(data, '$.code') = 'stop_unconfirmed'`,
 					).toEqual([{ run_id: "original-run" }]);
 					expect(
-						yield* sql`SELECT status FROM sessions WHERE id = 'session-1'`,
-					).toEqual([{ status: "busy" }]);
-					expect(
 						yield* sql`SELECT command_id, status FROM provider_command_outbox WHERE effect_type = 'send_turn' ORDER BY request_sequence`,
 					).toEqual([
 						{ command_id: "original", status: "failed" },

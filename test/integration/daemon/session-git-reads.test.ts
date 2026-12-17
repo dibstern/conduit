@@ -150,8 +150,8 @@ describe("session git publication through daemon RPC reads", () => {
 							}),
 						],
 					] as const) {
-						yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, root_id, workspace, created_at, updated_at, version)
-					VALUES (${id}, ${projectId}, 'opencode', ${id}, 'idle', ${id}, ${workspace}, 1, 1, 71)`;
+						yield* sql`INSERT INTO sessions (id, project_id, provider, title, root_id, workspace, created_at, updated_at, version)
+					VALUES (${id}, ${projectId}, 'opencode', ${id}, ${id}, ${workspace}, 1, 1, 71)`;
 					}
 					for (const directory of [main, cold])
 						yield* sql`INSERT INTO session_git_published (directory, git) VALUES (${directory}, ${JSON.stringify(published)})`;

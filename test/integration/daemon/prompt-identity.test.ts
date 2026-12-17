@@ -11,6 +11,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 type Browser = Awaited<ReturnType<ProcessHarness["connect"]>>;
 type PromptRow = {
@@ -31,7 +32,7 @@ function rows(harness: ProcessHarness): PromptRow[] {
 	try {
 		return db
 			.prepare(
-				"SELECT pa.id, pa.session_id, pa.type, pa.status, pa.provider_process_id, pa.provider_request_id, pa.decision, s.status AS session_status FROM pending_approvals pa JOIN sessions s ON s.id = pa.session_id ORDER BY s.created_at, s.rowid, pa.created_at, pa.rowid",
+				`SELECT pa.id, pa.session_id, pa.type, pa.status, pa.provider_process_id, pa.provider_request_id, pa.decision, ${RUN_STATUS} AS session_status FROM pending_approvals pa JOIN sessions ON sessions.id = pa.session_id ORDER BY sessions.created_at, sessions.rowid, pa.created_at, pa.rowid`,
 			)
 			.all() as PromptRow[];
 	} finally {
@@ -93,12 +94,12 @@ function inboxState(harness: ProcessHarness) {
 					turn: string | null;
 					in_flight: number;
 				}
-			>(`SELECT s.id AS session_id, s.status,
-			(SELECT COUNT(*) FROM pending_approvals WHERE session_id = s.id AND status = 'pending') AS prompts,
-			(SELECT COUNT(*) FROM pending_inputs WHERE session_id = s.id AND state = 'queued') AS queued,
-			(SELECT state FROM turns WHERE session_id = s.id ORDER BY requested_at DESC, rowid DESC LIMIT 1) AS turn,
-			(SELECT COUNT(*) FROM provider_command_outbox WHERE session_id = s.id AND status IN ('pending', 'running', 'retryable_failed')) AS in_flight
-			FROM sessions s ORDER BY s.created_at, s.rowid`)
+			>(`SELECT sessions.id AS session_id, ${RUN_STATUS} AS status,
+			(SELECT COUNT(*) FROM pending_approvals WHERE session_id = sessions.id AND status = 'pending') AS prompts,
+			(SELECT COUNT(*) FROM pending_inputs WHERE session_id = sessions.id AND state = 'queued') AS queued,
+			(SELECT state FROM turns WHERE session_id = sessions.id ORDER BY requested_at DESC, rowid DESC LIMIT 1) AS turn,
+			(SELECT COUNT(*) FROM provider_command_outbox WHERE session_id = sessions.id AND status IN ('pending', 'running', 'retryable_failed')) AS in_flight
+			FROM sessions ORDER BY sessions.created_at, sessions.rowid`)
 			.all();
 	} finally {
 		db.close();

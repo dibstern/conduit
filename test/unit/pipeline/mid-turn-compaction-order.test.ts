@@ -22,8 +22,8 @@ describe("mid-turn compaction on reload", () => {
 		harness = makeEffectProjectionHarness();
 		seq = 0;
 		await harness.query(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-			[SESSION_ID, "claude", "Test", "idle", NOW, NOW],
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+			[SESSION_ID, "claude", "Test", NOW, NOW],
 		);
 	});
 

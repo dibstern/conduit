@@ -9,6 +9,7 @@ import type {
 import type { SessionDetailEnvelope } from "../../../src/lib/contracts/ws-rpc.js";
 import type { Envelope } from "../../../src/lib/domain/project-services/Services/read-model-subscription.js";
 import type { SessionInfo } from "../../../src/lib/shared-types.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import type { ReplayHarness } from "../helpers/e2e-harness.js";
 import { expect, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
@@ -86,7 +87,7 @@ function storedFacts(dbPath: string) {
 		return {
 			sessions: db
 				.prepare(
-					"SELECT id, status, parent_id, side_thread FROM sessions ORDER BY id",
+					`SELECT id, ${RUN_STATUS} AS status, parent_id, side_thread FROM sessions ORDER BY id`,
 				)
 				.all(),
 			turns: db

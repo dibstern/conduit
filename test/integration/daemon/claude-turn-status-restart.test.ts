@@ -10,6 +10,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const capabilityModels = ["sonnet", "claude-sonnet-4"].map((id) => ({
 	id,
@@ -40,7 +41,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 		return {
 			session: db
 				.prepare(
-					"SELECT status, last_turn_end_input_id FROM sessions WHERE id = ?",
+					`SELECT ${RUN_STATUS} AS status, last_turn_end_input_id FROM sessions WHERE id = ?`,
 				)
 				.get(sessionId) as {
 				status: string;

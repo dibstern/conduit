@@ -211,7 +211,8 @@ describe("EffectOpenCodeRuntimeIngress", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				return yield* sql<{ status: string }>`
-					SELECT status FROM sessions WHERE id = ${SESSION_ID}`;
+					SELECT json_extract(data, '$.status') AS status FROM events
+					WHERE session_id = ${SESSION_ID} AND type = 'session.status'`;
 			}),
 		);
 		expect(rows).toEqual([{ status: "busy" }]);

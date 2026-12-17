@@ -137,12 +137,12 @@ const makeProjectStore = (
 			const sql = yield* SqlClient.SqlClient;
 			for (const session of sessions) {
 				yield* sql`INSERT INTO sessions (
-					id, project_id, provider, title, status, parent_id, last_message_at,
+					id, project_id, provider, title, parent_id, last_message_at,
 					last_turn_end_version, seen_version, settled_at,
 					pinned_at, snoozed_at, snoozed_until, woken_at, woken_reason,
 					created_at, updated_at
 				) VALUES (
-					${session.id}, ${projectId}, 'opencode', ${session.title}, ${session.status ?? "idle"},
+					${session.id}, ${projectId}, 'opencode', ${session.title},
 					${session.parentId ?? null}, ${session.lastMessageAt ?? null},
 					${session.lastTurnEndVersion ?? null},
 					${session.seenVersion ?? null}, ${session.settledAt ?? null},
@@ -243,8 +243,8 @@ describe("listDaemonSessions", () => {
 						Effect.andThen(
 							Effect.gen(function* () {
 								const sql = yield* SqlClient.SqlClient;
-								yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-								VALUES ('legacy-session', 'opencode', 'Legacy', 'idle', 1, 1)`;
+								yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at)
+								VALUES ('legacy-session', 'opencode', 'Legacy', 1, 1)`;
 							}),
 						),
 						Effect.provide(SqliteClient.layer({ filename })),

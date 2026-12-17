@@ -97,9 +97,6 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 			{ status: "side_effect_requested" },
 		]);
 		expect(
-			await harness.query("SELECT status FROM sessions WHERE id = 's'"),
-		).toEqual([{ status: "busy" }]);
-		expect(
 			await harness.query(
 				"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
 			),
@@ -166,7 +163,6 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 			harness.query("SELECT state, completed_at FROM turns"),
 			harness.query("SELECT status FROM provider_command_outbox"),
 			harness.query("SELECT status FROM command_receipts"),
-			harness.query("SELECT status FROM sessions WHERE id = 's'"),
 			harness.query(
 				"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
 			),
@@ -204,7 +200,6 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 				harness.query("SELECT state, completed_at FROM turns"),
 				harness.query("SELECT status FROM provider_command_outbox"),
 				harness.query("SELECT status FROM command_receipts"),
-				harness.query("SELECT status FROM sessions WHERE id = 's'"),
 				harness.query(
 					"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
 				),

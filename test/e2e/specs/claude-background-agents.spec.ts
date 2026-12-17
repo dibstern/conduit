@@ -18,6 +18,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { expect, gotoApp, test } from "../helpers/replay-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 import { ChatPage } from "../page-objects/chat.page.js";
@@ -153,7 +154,7 @@ for (const transcriptOnlySubagents of [false, true]) {
 					try {
 						const childRows = db
 							.prepare(
-								"SELECT id, title, status, provider_sid AS sid, (SELECT COUNT(*) FROM events WHERE session_id = s.id) AS events FROM sessions s WHERE parent_id = ? ORDER BY created_at",
+								`SELECT id, title, ${RUN_STATUS} AS status, provider_sid AS sid, (SELECT COUNT(*) FROM events WHERE session_id = sessions.id) AS events FROM sessions WHERE parent_id = ? ORDER BY created_at`,
 							)
 							.all(parentId)
 							.map((row) => ({

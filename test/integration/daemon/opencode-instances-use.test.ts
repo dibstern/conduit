@@ -15,6 +15,7 @@ import {
 	type ProcessBrowser,
 	ProcessHarness,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: a project receiving another instance's events, a prompt
 // reaching the wrong instance, and `use` on an unreachable instance hanging
@@ -596,9 +597,9 @@ describe("OpenCode Instances use", () => {
 		await vi.waitFor(() => {
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			try {
-				expect(
-					db.prepare("SELECT status FROM sessions WHERE id = ?").get(sessionB),
-				).toEqual({ status: "busy" });
+				expect(db.prepare(RUN_STATUS_OF_SESSION).get(sessionB)).toEqual({
+					status: "busy",
+				});
 			} finally {
 				db.close();
 			}

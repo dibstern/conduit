@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Browser, Page, TestInfo, WebSocketRoute } from "@playwright/test";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 import { createSession, type ReplayHarness } from "../helpers/e2e-harness.js";
 import {
 	expect,
@@ -241,7 +242,9 @@ async function attachSendState(
 		path,
 		JSON.stringify(
 			{
-				session: rows("SELECT id, status, provider FROM sessions WHERE id = ?"),
+				session: rows(
+					`SELECT id, ${RUN_STATUS} AS status, provider FROM sessions WHERE id = ?`,
+				),
 				pendingInputs: rows(
 					"SELECT input_id, text, state, admitted_at FROM pending_inputs WHERE session_id = ? ORDER BY admitted_at",
 				),

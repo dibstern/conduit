@@ -101,7 +101,6 @@ function makeRow(id: string, overrides?: Partial<SessionRow>): SessionRow {
 		provider: "opencode",
 		provider_sid: null,
 		title: "Untitled",
-		status: "idle",
 		parent_id: null,
 		fork_point_event: null,
 		last_message_at: null,
@@ -275,16 +274,8 @@ function seedProjectedSessionBinding(
 		// These tests exercise deletion, not cleanup of pre-event-store rows.
 		const now = 1_800_000_000_000;
 		db.execute(
-			"INSERT INTO sessions (id, provider, title, status, created_at, updated_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			[
-				sessionId,
-				providerId,
-				"Persisted session",
-				"idle",
-				now,
-				now,
-				parentId ?? null,
-			],
+			"INSERT INTO sessions (id, provider, title, created_at, updated_at, parent_id) VALUES (?, ?, ?, ?, ?, ?)",
+			[sessionId, providerId, "Persisted session", now, now, parentId ?? null],
 		);
 		db.execute(
 			"INSERT INTO session_providers (id, session_id, provider, status, activated_at) VALUES (?, ?, ?, 'active', ?)",
@@ -1418,7 +1409,6 @@ describe("SessionManagerService", () => {
 		const readQuery = makeReadQueryEffect([
 			makeRow("forked-1", {
 				title: "Forked",
-				status: "idle",
 				created_at: 100,
 				updated_at: 300,
 				parent_id: "parent-1",
@@ -1495,8 +1485,8 @@ describe("SessionManagerService", () => {
 			yield* projectionRunner.markRecovered();
 			yield* sql`
 					INSERT INTO sessions
-					(id, project_id, provider, title, status, created_at, updated_at)
-					VALUES ('session-1', 'test-project', 'opencode', 'Warm session', 'idle', 1, 1)`;
+					(id, project_id, provider, title, created_at, updated_at)
+					VALUES ('session-1', 'test-project', 'opencode', 'Warm session', 1, 1)`;
 
 			const questionAsked = yield* store.append(
 				canonicalEvent(
@@ -1971,7 +1961,7 @@ describe("snooze session commands", () => {
 				const sql = yield* SqlClient.SqlClient;
 				const store = yield* EventStoreEffectTag;
 				const service = yield* projectSessionManager;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 1, 1)`;
 				if (reason === "pinned")
 					yield* sql`UPDATE sessions SET pinned_at = 2 WHERE id = 's1'`;
 				if (reason === "settled")
@@ -2003,7 +1993,7 @@ describe("snooze session commands", () => {
 			const sql = yield* SqlClient.SqlClient;
 			const store = yield* EventStoreEffectTag;
 			const service = yield* projectSessionManager;
-			yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+			yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 1, 1)`;
 			const firstUntil = Date.now() + 60_000;
 			expect(yield* service.snoozeSession("s1", firstUntil)).toBe(true);
 			expect(yield* service.snoozeSession("s1", firstUntil)).toBe(false);
@@ -2027,7 +2017,7 @@ describe("snooze session commands", () => {
 				const sql = yield* SqlClient.SqlClient;
 				const store = yield* EventStoreEffectTag;
 				const service = yield* projectSessionManager;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('s1', 'test-project', 'opencode', 'Session', 1, 1)`;
 				yield* service.snoozeSession("s1", null);
 				if (action === "settle")
 					yield* service.setSessionSettled("s1", { settled: true });

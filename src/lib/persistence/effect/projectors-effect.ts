@@ -2051,7 +2051,7 @@ export const makeTurnProjector = defineProjector(() => ({
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at)
 					VALUES (${event.data.runId}, ${event.sessionId}, 'pending', ${event.createdAt})
 					ON CONFLICT (id) DO NOTHING`;
-				yield* sql`UPDATE sessions SET status = 'busy', last_turn_error_at = NULL
+				yield* sql`UPDATE sessions SET last_turn_error_at = NULL
 					WHERE id = ${event.sessionId} AND EXISTS (
 						SELECT 1 FROM provider_runs WHERE id = ${event.data.runId}
 							AND session_id = ${event.sessionId} AND status IN ('pending', 'running'))`;
@@ -2412,10 +2412,6 @@ export const makeTurnProjector = defineProjector(() => ({
 				}>`UPDATE provider_runs SET status = ${terminal}, completed_at = ${event.createdAt}
 					WHERE id = ${runId} AND session_id = ${event.sessionId} AND status IN ('pending', 'running') RETURNING id`;
 				if (!ended.length) return { sessions: [], messages: [] };
-				yield* sql`UPDATE sessions SET status = CASE WHEN EXISTS (
-					SELECT 1 FROM provider_runs WHERE session_id = ${event.sessionId}
-						AND status IN ('pending', 'running')) THEN 'busy' ELSE 'idle' END
-					WHERE id = ${event.sessionId}`;
 				// Only a run transition with placed members advances the browser's
 				// completion boundary; an unplaced refusal cannot erase another end.
 				yield* sql`UPDATE sessions SET updated_at = ${event.createdAt},

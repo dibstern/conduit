@@ -237,7 +237,7 @@ export const inheritForkHistory = (
 					AND m.turn_id = t.id AND m.role = 'assistant' AND m.completed_at IS NOT NULL))
 			ORDER BY t.completed_at DESC, t.requested_at DESC, t.id DESC LIMIT 1
 		)
-			UPDATE sessions SET status = 'idle', updated_at = ${event.createdAt},
+			UPDATE sessions SET updated_at = ${event.createdAt},
 				history_complete = 0, last_user_message_at = NULL,
 				last_message_at = (SELECT MAX(created_at) FROM retained WHERE kind IS NULL),
 				last_turn_end_version = (SELECT ${event.streamVersion} FROM ended),

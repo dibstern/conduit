@@ -57,8 +57,8 @@ describe("automatic settlement sweep", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				for (const [id, directory] of directories) {
-					yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, workspace, last_message_at, created_at, updated_at)
-						VALUES (${id}, 'test-project', 'claude', ${id}, 'idle', ${JSON.stringify({ cause: "user", origin: "existing", worktrees: { [projectDir]: directory } })}, ${now}, ${now - 1_000}, ${now})`;
+					yield* sql`INSERT INTO sessions (id, project_id, provider, title, workspace, last_message_at, created_at, updated_at)
+						VALUES (${id}, 'test-project', 'claude', ${id}, ${JSON.stringify({ cause: "user", origin: "existing", worktrees: { [projectDir]: directory } })}, ${now}, ${now - 1_000}, ${now})`;
 					yield* sql`INSERT INTO session_git_published (directory, git) VALUES (${directory}, ${JSON.stringify(id === "merged" ? { merged: true, mergedAt: now - 500 } : { merged: false })})`;
 				}
 				expect(

@@ -522,9 +522,9 @@ describe("SessionLifecycleWiringLive", () => {
 				const service = yield* projectSessionManager;
 				yield* sql`
 					INSERT INTO sessions (
-						id, provider, provider_sid, title, status, created_at, updated_at
+						id, provider, provider_sid, title, created_at, updated_at
 					) VALUES (
-						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 'idle', 1, 1
+						${sessionId}, 'opencode', ${sessionId}, 'Legacy raw seed', 1, 1
 					)`;
 				const didDelete = yield* service
 					.deleteSession(sessionId)

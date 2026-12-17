@@ -15,6 +15,7 @@ import {
 } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: an idle OpenCode never stopping, or stopping while a session
 // is busy or a prompt is pending; an idle stop leaving supervisor or descendant
@@ -160,9 +161,9 @@ describe("Managed OpenCode stops when idle", () => {
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
 			return {
-				session: db
-					.prepare("SELECT status FROM sessions WHERE id = ?")
-					.get(sessionId) as { status: string } | undefined,
+				session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
+					| { status: string }
+					| undefined,
 				pending: db
 					.prepare(
 						"SELECT id, type FROM pending_approvals WHERE session_id = ? AND status = 'pending'",

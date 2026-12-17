@@ -3,8 +3,7 @@
 // 1. a cross-project refresh rolls up a member, or an approval, from an unregistered project;
 // 2. a cross-project refresh touches a family with no foreign member, or an unchanged one
 //    moves the read frontier;
-// 3. a root whose only Run is a retained steer is not marked onlyRetainedSteers, or is marked
-//    only while its row's stored status says busy (5dwwx.35);
+// 3. a root whose only Run is a retained steer is not marked onlyRetainedSteers;
 // 4. an archived root keeps its row instead of leaving a tombstone.
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { describe, it } from "@effect/vitest";
@@ -27,19 +26,18 @@ type Session = {
 	project?: string;
 	parent?: string;
 	root?: string;
-	status?: string;
 	archived?: number;
 };
 
 const insertSession = (
 	id: string,
-	{ project = "a", parent, root = id, status = "idle", archived }: Session = {},
+	{ project = "a", parent, root = id, archived }: Session = {},
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`INSERT INTO sessions (id, provider, project_id, parent_id, root_id, status,
+		yield* sql`INSERT INTO sessions (id, provider, project_id, parent_id, root_id,
 			archived_at, created_at, updated_at) VALUES (${id}, 'claude', ${project},
-			${parent ?? null}, ${root}, ${status}, ${archived ?? null}, 1, 2)`;
+			${parent ?? null}, ${root}, ${archived ?? null}, 1, 2)`;
 	});
 
 const sidebar = Effect.gen(function* () {
@@ -121,37 +119,35 @@ describe("refreshCrossProjectSidebar", () => {
 });
 
 describe("refreshSidebar", () => {
-	it.effect(
-		"marks a root whose only Run is a retained steer, whatever its row's status",
-		() =>
-			migrated(
-				Effect.gen(function* () {
-					const sql = yield* SqlClient.SqlClient;
-					yield* insertSession("r");
-					yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at)
+	it.effect("marks a root whose only Run is a retained steer", () =>
+		migrated(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* insertSession("r");
+				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at)
 						VALUES ('run', 'r', 'pending', 1)`;
-					yield* sql`INSERT INTO pending_inputs (input_id, session_id, text, request, state,
+				yield* sql`INSERT INTO pending_inputs (input_id, session_id, text, request, state,
 						admitted_at, version) VALUES ('input', 'r', 'hi', '{}', 'steering', 1, 1)`;
 					yield* sql`INSERT INTO provider_command_outbox (command_id, project_key, session_id,
 						provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at, run_id)
 						VALUES ('input', 'a', 'r', 'claude', 'send_turn', '{}', 'running', 1, 1, 'run')`;
 
-					yield* refreshSidebar(["r"], 5);
-					expect(yield* sidebar).toEqual([
-						{
-							session_id: "r",
-							version: 5,
-							members: '["r"]',
-							questions: null,
-							retained: 1,
-						},
-					]);
+				yield* refreshSidebar(["r"], 5);
+				expect(yield* sidebar).toEqual([
+					{
+						session_id: "r",
+						version: 5,
+						members: '["r"]',
+						questions: null,
+						retained: 1,
+					},
+				]);
 
-					yield* sql`UPDATE provider_runs SET status = 'running'`;
-					yield* refreshSidebar(["r"], 6);
-					expect((yield* sidebar)[0]?.retained).toBeNull();
-				}),
-			),
+				yield* sql`UPDATE provider_runs SET status = 'running'`;
+				yield* refreshSidebar(["r"], 6);
+				expect((yield* sidebar)[0]?.retained).toBeNull();
+			}),
+		),
 	);
 
 	it.effect("leaves a tombstone for an archived root", () =>

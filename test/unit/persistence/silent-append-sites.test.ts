@@ -204,8 +204,8 @@ it("persistSessionPermissionMode advances the version of the session it edits", 
 					yield* (yield* ProjectionRunnerEffectTag).recover();
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`
-						INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-						VALUES ('permissioned', 'test-project', 'claude', 'Permissioned', 'idle', 1000, 1000)`;
+						INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+						VALUES ('permissioned', 'test-project', 'claude', 'Permissioned', 1000, 1000)`;
 					expect(yield* versionOf("permissioned")).toBe(0);
 
 					const announced = yield* announcedDuring(
@@ -266,8 +266,8 @@ it("the auto-title rename advances the version of the session it renames", async
 					yield* (yield* ProjectionRunnerEffectTag).recover();
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`
-						INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-						VALUES ('titled', 'test-project', 'claude', 'Claude Session', 'idle', 1000, 1000)`;
+						INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+						VALUES ('titled', 'test-project', 'claude', 'Claude Session', 1000, 1000)`;
 					expect(yield* versionOf("titled")).toBe(0);
 
 					const titles = yield* SessionTitleServiceTag;

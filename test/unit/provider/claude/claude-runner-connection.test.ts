@@ -111,8 +111,8 @@ async function fixture(
 	);
 	const sql = await runtime.runPromise(SqlClient.SqlClient);
 	await runtime.runPromise(sql`INSERT INTO sessions
-		(id, provider, title, status, created_at, updated_at)
-		VALUES ('session', 'claude', 'Runner session', 'idle', 0, 0)`);
+		(id, provider, title, created_at, updated_at)
+		VALUES ('session', 'claude', 'Runner session', 0, 0)`);
 	const ingestion = await runtime.runPromise(ProviderRuntimeIngestionTag);
 	const receipts = await runtime.runPromise(makeRunnerReceiptStore(sql));
 	const authority = await runtime.runPromise(makeRunnerAuthority(receipts));

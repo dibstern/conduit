@@ -6,6 +6,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { expect } from "vitest";
 import { LEDGER_ENDS_SQL } from "./run-ledger-log.js";
+import { RUN_STATUS_OF_SESSION } from "./run-status.js";
 
 export const CELLS = "test-results/82tn-32-14-crash-matrix/cells";
 
@@ -36,9 +37,7 @@ const read = (storePath: string, sessionId: string) => {
 			turns: all<{ state: string }>(
 				"SELECT state FROM turns WHERE session_id = ?",
 			).map(({ state }) => state),
-			sessionStatus: all<{ status: string }>(
-				"SELECT status FROM sessions WHERE id = ?",
-			)[0]?.status,
+			sessionStatus: all<{ status: string }>(RUN_STATUS_OF_SESSION)[0]?.status,
 			steering: all<{ inputId: string }>(
 				"SELECT input_id AS inputId FROM pending_inputs WHERE session_id = ? AND state = 'steering'",
 			),

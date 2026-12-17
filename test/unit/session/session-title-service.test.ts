@@ -134,8 +134,8 @@ const seedSessionRow = (sessionId = "session-1") =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`
-			INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-			VALUES (${sessionId}, 'claude', 'Claude Session', 'idle', 1000, 1000)`;
+			INSERT INTO sessions (id, provider, title, created_at, updated_at)
+			VALUES (${sessionId}, 'claude', 'Claude Session', 1000, 1000)`;
 	});
 
 const getSessionTitle = (sessionId = "session-1") =>
@@ -859,8 +859,8 @@ describe("SessionTitleService", () => {
 			yield* Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`
-					INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-					VALUES ('session-1', 'opencode', 'Untitled', 'idle', 1000, 1000)`;
+					INSERT INTO sessions (id, provider, title, created_at, updated_at)
+					VALUES ('session-1', 'opencode', 'Untitled', 1000, 1000)`;
 				const service = yield* SessionTitleServiceTag;
 				yield* service.titleFromMessage({
 					sessionId: "session-1",

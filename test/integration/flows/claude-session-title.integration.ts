@@ -116,8 +116,8 @@ const seedSessionRow = (input: {
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		yield* sql`
-			INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-			VALUES (${input.sessionId}, 'claude-sdk', ${input.title}, 'idle', ${input.createdAt}, ${input.createdAt})`;
+			INSERT INTO sessions (id, provider, title, created_at, updated_at)
+			VALUES (${input.sessionId}, 'claude-sdk', ${input.title}, ${input.createdAt}, ${input.createdAt})`;
 	});
 
 const appendProjectedSessionCreated = (input: {

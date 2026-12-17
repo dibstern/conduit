@@ -166,9 +166,9 @@ const seedSessionPick = (
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const provider = modelProvider === "claude" ? "claude" : "opencode";
-		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at,
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at,
 			model_id, model_provider, variant, context_window)
-			VALUES (${sessionId}, 'test-project', ${provider}, 'Session', 'idle', 0, 0, ${modelId}, ${modelProvider}, '', ${contextWindow})
+			VALUES (${sessionId}, 'test-project', ${provider}, 'Session', 0, 0, ${modelId}, ${modelProvider}, '', ${contextWindow})
 			ON CONFLICT(id) DO UPDATE SET provider = ${provider}, model_id = ${modelId},
 			model_provider = ${modelProvider}, variant = '', context_window = ${contextWindow}`;
 	});

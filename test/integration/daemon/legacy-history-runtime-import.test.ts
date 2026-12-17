@@ -303,11 +303,11 @@ describe("legacy history added after daemon startup", () => {
 			mkdirSync(liveFolder);
 			await fixture.save(liveFolder);
 			await runtime.runPromise(sql`INSERT INTO sessions
-				(id, project_id, provider, root_id, parent_id, forked_from, status, created_at, updated_at)
+				(id, project_id, provider, root_id, parent_id, forked_from, created_at, updated_at)
 				VALUES
-				('fork-source', 'live-project', 'claude', 'fork-source', NULL, NULL, 'idle', 1, 1),
-				('existing-fork', 'live-project', 'claude', 'existing-fork', NULL, 'fork-source', 'idle', 1, 1),
-				('removed-child', 'removed-project', 'claude', 'existing-fork', 'existing-fork', NULL, 'busy', 1, 1)`);
+				('fork-source', 'live-project', 'claude', 'fork-source', NULL, NULL, 1, 1),
+				('existing-fork', 'live-project', 'claude', 'existing-fork', NULL, 'fork-source', 1, 1),
+				('removed-child', 'removed-project', 'claude', 'existing-fork', 'existing-fork', NULL, 1, 1)`);
 			await runtime.runPromise(
 				Effect.gen(function* () {
 					const events = yield* makeUnboundEventStoreEffect;

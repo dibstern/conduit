@@ -54,7 +54,6 @@ interface SessionRow {
 	provider: string;
 	provider_sid: string | null;
 	title: string;
-	status: string;
 	parent_id: string | null;
 	fork_point_event: string | null;
 	last_message_at: number | null;
@@ -761,7 +760,6 @@ describe("SessionProjector", () => {
 			expect(row?.id).toBe("s1");
 			expect(row?.provider).toBe("opencode");
 			expect(row?.title).toBe("Hello World");
-			expect(row?.status).toBe("idle");
 			expect(row?.created_at).toBe(event.createdAt);
 			expect(row?.updated_at).toBe(event.createdAt);
 		});
@@ -946,7 +944,7 @@ describe("SessionProjector", () => {
 		it.each([
 			"busy",
 			"retry",
-		] as const)("updates status to %s and clears the last turn error", async (statusValue) => {
+		] as const)("a %s report records new work and clears the last turn error", async (statusValue) => {
 			const created = makeStored(
 				"session.created",
 				"s1",
@@ -986,7 +984,6 @@ describe("SessionProjector", () => {
 				"SELECT * FROM sessions WHERE id = ?",
 				["s1"],
 			);
-			expect(row?.status).toBe(statusValue);
 			expect(row?.updated_at).toBe(now + 500);
 			expect(row?.last_turn_error_at).toBeNull();
 		});
@@ -1217,7 +1214,6 @@ describe("SessionProjector", () => {
 			);
 			expect(row?.title).toBe(originalTitle);
 			// A terminal leaves the session idle when no other run is open.
-			expect(row?.status).toBe("idle");
 			expect(row?.updated_at).toBe(now + 5000);
 			expect(row?.last_turn_error_at).toBeNull();
 		});
@@ -1320,50 +1316,6 @@ describe("SessionProjector", () => {
 			expect(row?.last_message_at).toBe(now + 300);
 			expect(row?.last_turn_error_at).toBeNull();
 		});
-	});
-
-	// Runners built before the translator stamped `outcome` still report a
-	// terminal task status; without settling on it the child stays busy forever.
-	it.each([
-		"completed",
-		"failed",
-		"stopped",
-		"killed",
-	])("tool.running settles a busy child on a terminal task status %s without an outcome", async (taskStatus) => {
-		await project(
-			makeStored(
-				"session.created",
-				"child",
-				{ sessionId: "child", title: "Child", provider: "claude" },
-				1,
-			),
-		);
-		await project(
-			makeStored(
-				"session.status",
-				"child",
-				{ sessionId: "child", status: "busy" },
-				2,
-			),
-		);
-		await project(
-			makeStored(
-				"tool.running",
-				"s1",
-				{
-					messageId: "m1",
-					partId: "tool1",
-					metadata: { childSessionId: "child", status: taskStatus },
-				},
-				3,
-			),
-		);
-
-		const row = await queryOne<SessionRow>(
-			"SELECT * FROM sessions WHERE id = ?",
-			["child"],
-		);
-		expect(row?.status).toBe("idle");
 	});
 
 	it("ignores event types it does not handle", async () => {

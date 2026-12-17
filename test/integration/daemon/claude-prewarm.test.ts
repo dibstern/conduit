@@ -27,6 +27,7 @@ import {
 	ProcessHarness,
 	responseChunks,
 } from "../../helpers/process-harness.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 // Failure cases: duplicate warm requests, premature readiness, a synthetic
 // prompt, lost first-send/approval events, initialization failure, a send racing
@@ -39,9 +40,9 @@ function durableCounts(harness: ProcessHarness, sessionId: string) {
 	});
 	try {
 		return {
-			status: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId) as { status: string } | undefined,
+			status: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
+				| { status: string }
+				| undefined,
 			events: db
 				.prepare(
 					"SELECT type, COUNT(*) AS count FROM events WHERE session_id = ? GROUP BY type ORDER BY type",

@@ -98,7 +98,7 @@ const layer = (
 };
 const seed = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
-	yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('session-1', 'test-project', 'claude', 'Test', 'idle', 1, 1)`;
+	yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('session-1', 'test-project', 'claude', 'Test', 1, 1)`;
 	yield* sql`INSERT INTO turns (id, session_id, state, user_message_id, requested_at) VALUES ('user-1', 'session-1', 'running', 'user-1', 1)`;
 	yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at) VALUES ('user-1', 'session-1', 'user-1', 'user', 'Fix the issue', 1, 1)`;
 	yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at) VALUES ('assistant-1', 'session-1', 'user-1', 'assistant', 'Update 1 Update 2 Final response', 2, 2)`;
@@ -746,7 +746,7 @@ describe("RecapService persisted versions", () => {
 			return Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				// Two replies at one time, written z then a: id order is reversed.
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at) VALUES ('session-1', 'test-project', 'claude', 'Test', 'idle', 1, 1)`;
+				yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES ('session-1', 'test-project', 'claude', 'Test', 1, 1)`;
 				yield* sql`INSERT INTO turns (id, session_id, state, user_message_id, requested_at) VALUES ('user-1', 'session-1', 'completed', 'user-1', 1)`;
 				yield* sql`INSERT INTO messages (id, session_id, turn_id, role, text, created_at, updated_at, ordinal) VALUES
 					('user-1', 'session-1', 'user-1', 'user', 'Fix the issue', 1, 1, 1),

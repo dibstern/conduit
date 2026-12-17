@@ -13,8 +13,8 @@ const setup = Effect.gen(function* () {
 	yield* makeEffectSqlMigrator();
 	const sql = yield* SqlClient.SqlClient;
 	yield* sql`
-		INSERT INTO sessions (id, provider, title, status, created_at, updated_at)
-		VALUES ('s1', 'claude', 'Test', 'idle', 1, 1), ('s2', 'claude', 'Test', 'idle', 1, 1)`;
+		INSERT INTO sessions (id, provider, title, created_at, updated_at)
+		VALUES ('s1', 'claude', 'Test', 1, 1), ('s2', 'claude', 'Test', 1, 1)`;
 	return yield* makeProviderStateEffect.pipe(
 		Effect.provideService(PersistenceProjectTag, { projectId: "test-project" }),
 	);

@@ -229,8 +229,8 @@ describe("Claude subagent transcripts and session establishment", () => {
 		const sessionId = "child-session";
 		try {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-				[sessionId, "claude", "Child", "idle", 1, 1],
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				[sessionId, "claude", "Child", 1, 1],
 			);
 			for (const text of ["", "", "Visible", "Visible"]) {
 				const stage = stageSessionMessagesToEvents({
@@ -622,8 +622,8 @@ describe("Claude subagent transcripts and session establishment", () => {
 						title: "Preexisting Agent",
 					};
 					yield* sql`
-						INSERT INTO sessions (id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
-						VALUES (${preexisting.childSessionId}, 'claude', ${preexisting.providerSessionId}, 'Untitled', 'idle', ${preexisting.parentSessionId}, 1, 1)`;
+						INSERT INTO sessions (id, provider, provider_sid, title, parent_id, created_at, updated_at)
+						VALUES (${preexisting.childSessionId}, 'claude', ${preexisting.providerSessionId}, 'Untitled', ${preexisting.parentSessionId}, 1, 1)`;
 					yield* persist.ensureClaudeSubagentSession(preexisting);
 
 					const concurrent = {
@@ -917,9 +917,9 @@ describe("Claude subagent transcripts and session establishment", () => {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`
 						INSERT INTO sessions (
-							id, provider, provider_sid, title, status, parent_id, created_at, updated_at
+							id, provider, provider_sid, title, parent_id, created_at, updated_at
 						) VALUES (
-							'conflicting-child', 'opencode', 'upstream-child', 'Existing', 'idle', 'parent-session', 1, 1
+							'conflicting-child', 'opencode', 'upstream-child', 'Existing', 'parent-session', 1, 1
 						)`;
 					const persist = yield* ClaudeEventPersistEffectTag;
 					const outcome = yield* Effect.result(

@@ -138,8 +138,8 @@ const sessionFixture = () => {
 				"opencode",
 				"unknown",
 			]) {
-				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-				VALUES (${accountId}, 'opencode', ${accountId}, 'idle', 1, 1, ${project.slug})`;
+				yield* sql`INSERT INTO sessions (id, provider, title, created_at, updated_at, project_id)
+				VALUES (${accountId}, 'opencode', ${accountId}, 1, 1, ${project.slug})`;
 				yield* sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at)
 				VALUES (${`binding-${accountId}`}, ${accountId}, ${accountId}, 'active', 1)`;
 			}

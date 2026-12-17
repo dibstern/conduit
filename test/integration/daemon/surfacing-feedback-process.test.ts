@@ -29,7 +29,7 @@ it(
 				await runtime.runPromise(
 					Effect.gen(function* () {
 						const sql = yield* SqlClient.SqlClient;
-						yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at, history_complete) VALUES ('mark-session','process-test','claude','Feedback restart','idle',1,1,1)`;
+						yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at, history_complete) VALUES ('mark-session','process-test','claude','Feedback restart',1,1,1)`;
 						yield* sql`INSERT INTO turns (id,session_id,state,requested_at) VALUES ('mark-turn','mark-session','completed',1)`;
 						yield* sql`INSERT INTO messages (id,session_id,turn_id,role,text,created_at,updated_at) VALUES ('mark-message','mark-session','mark-turn','assistant','The query wastes a scan.',1,1)`;
 						yield* sql`INSERT INTO message_parts (id,message_id,type,text,sort_order,created_at,updated_at,surfacing_ordinal,surfacing_probabilities) VALUES ('mark-part','mark-message','text','The query wastes a scan.',0,1,1,1,'{"finding":0.9,"routine":0.1}')`;

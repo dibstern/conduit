@@ -45,6 +45,11 @@ function rewindToMain(dbPath: string, sessionId: string, state: MainReadState) {
 		for (const column of ["read_at", "marked_unread_at"])
 			if (!columns.has(column))
 				db.exec(`ALTER TABLE sessions ADD COLUMN ${column} INTEGER`);
+		// Main's sessions still stored a status, which a rerun migration indexes.
+		if (!columns.has("status"))
+			db.exec(
+				"ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'idle'",
+			);
 		// Rewinding the ledger must also remove objects from later migrations
 		// that do not have an idempotent column guard when they run again.
 		db.exec("DROP INDEX IF EXISTS idx_message_tombstones_session_version");

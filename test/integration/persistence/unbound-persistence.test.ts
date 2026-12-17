@@ -223,8 +223,8 @@ describe.each([
 											stamp((version) =>
 												sql<{
 													id: string;
-												}>`INSERT INTO sessions (id, project_id, provider, provider_sid, title, status, created_at, updated_at, version)
-								VALUES (${sessionId}, ${projectId ?? "alpha"}, 'claude', ${sessionId}, 'Direct', 'idle', 1, 1, ${version}) RETURNING id`.pipe(
+												}>`INSERT INTO sessions (id, project_id, provider, provider_sid, title, created_at, updated_at, version)
+								VALUES (${sessionId}, ${projectId ?? "alpha"}, 'claude', ${sessionId}, 'Direct', 1, 1, ${version}) RETURNING id`.pipe(
 													Effect.map((rows) => rows.map((row) => row.id)),
 												),
 											),
@@ -416,8 +416,8 @@ describe("unbound daemon persistence", () => {
 								(yield* state.nativeThread(projectId, "claude"))?.projectId,
 							).toBe(projectId);
 							if (projectId === "beta")
-								yield* sql`INSERT INTO sessions (id, provider, provider_sid, title, status, parent_id, created_at, updated_at)
-									VALUES ('beta-child', 'claude', 'beta-child-native', 'Unstamped child', 'idle', 'beta', 1, 1)`;
+								yield* sql`INSERT INTO sessions (id, provider, provider_sid, title, parent_id, created_at, updated_at)
+									VALUES ('beta-child', 'claude', 'beta-child-native', 'Unstamped child', 'beta', 1, 1)`;
 							yield* claude.ensureClaudeSubagentSession({
 								childSessionId: `${projectId}-child`,
 								parentSessionId: projectId,

@@ -14,6 +14,7 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { rewindTo } from "../../helpers/head-moves.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 const EVIDENCE = "test-results/opencode-id-map/opencode-id-map.json";
 const SEND_TIMEOUT = 120_000;
@@ -175,7 +176,7 @@ describe("a Conduit session whose OpenCode session has another id", () => {
 			try {
 				const row = db
 					.prepare(
-						"SELECT provider_sid AS native, status, history_complete AS historyComplete FROM sessions WHERE id = ?",
+						`SELECT provider_sid AS native, ${RUN_STATUS} AS status, history_complete AS historyComplete FROM sessions WHERE id = ?`,
 					)
 					.get(sessionId) as
 					| { native: string | null; status: string; historyComplete: number }

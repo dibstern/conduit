@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
 import { loadOpenCodeRecording } from "../../e2e/helpers/recorded-loader.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const artifactDirectory =
 	process.env["CONDUIT_TEST_ARTIFACT_DIR"] ??
@@ -143,9 +144,9 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 			}),
 		);
 		expect(run().status).toBe("running");
-		expect(
-			db.prepare("SELECT status FROM sessions WHERE id = ?").get(sessionId),
-		).toEqual({ status: "busy" });
+		expect(db.prepare(RUN_STATUS_OF_SESSION).get(sessionId)).toEqual({
+			status: "busy",
+		});
 		expect(outbox().status).toBe("running");
 		expect(
 			db
@@ -154,9 +155,7 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 		).toEqual({ status: "side_effect_requested" });
 		const afterStop = {
 			run: run().status,
-			session: db
-				.prepare("SELECT status FROM sessions WHERE id = ?")
-				.get(sessionId),
+			session: db.prepare(RUN_STATUS_OF_SESSION).get(sessionId),
 			accepted: run().started_at !== null,
 			outbox: outbox().status,
 			receipt: db

@@ -59,8 +59,8 @@ const makeProjectStore = (
 		Effect.flatMap(
 			SqlClient.SqlClient,
 			(sql) => sql`INSERT INTO sessions (
-				id, provider, title, status, created_at, updated_at, project_id
-			) VALUES (${sessionId}, 'opencode', ${sessionId}, 'idle', 1, 1, ${slug})`,
+				id, provider, title, created_at, updated_at, project_id
+			) VALUES (${sessionId}, 'opencode', ${sessionId}, 1, 1, ${slug})`,
 		),
 	);
 };

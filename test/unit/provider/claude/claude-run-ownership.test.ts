@@ -46,7 +46,7 @@ describe("Claude accepted run ownership", () => {
 			.map((line) => decodeClaudeSDKMessage(JSON.parse(line)) as SDKMessage);
 		const harness = makeEffectProjectionHarness();
 		const events: ProviderRuntimeEvent[] = [];
-		// The sidebar's status while each turn is still running, wake-ups included.
+		// The status the provider last reported while each turn is still running, wake-ups included.
 		const statusBeforeEnd: unknown[] = [];
 		const sink = createMockEventSink();
 		sink.push = (event) =>
@@ -55,7 +55,7 @@ describe("Claude accepted run ownership", () => {
 					if (event.type === "turn.completed" && event.sessionId === sessionId)
 						statusBeforeEnd.push(
 							...(await harness.query(
-								"SELECT status FROM sessions WHERE id = ?",
+								"SELECT json_extract(data, '$.status') AS status FROM events WHERE session_id = ? AND type = 'session.status' ORDER BY sequence DESC LIMIT 1",
 								[sessionId],
 							)),
 						);
@@ -270,10 +270,11 @@ describe("Claude accepted run ownership", () => {
 			);
 			if (!queuedInput)
 				expect(
-					await harness.query("SELECT status FROM sessions WHERE id = ?", [
-						sessionId,
-					]),
-				).toEqual([{ status: "idle" }]);
+					await harness.query(
+						"SELECT COUNT(*) AS open FROM provider_runs WHERE session_id = ? AND status IN ('pending', 'running')",
+						[sessionId],
+					),
+				).toEqual([{ open: 0 }]);
 			if (queuedInput) {
 				expect(
 					await harness.query(
@@ -685,7 +686,7 @@ describe("Claude accepted run ownership", () => {
 			);
 		try {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, 'claude', 'Pre-intake result', 'idle', 1, 1)",
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, 'claude', 'Pre-intake result', 1, 1)",
 				[sessionId],
 			);
 			await harness.query(
@@ -954,7 +955,7 @@ describe("Claude accepted run ownership", () => {
 			);
 		try {
 			await harness.query(
-				"INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES (?, 'claude', 'Queued handoff', 'idle', 1, 1)",
+				"INSERT INTO sessions (id, provider, title, created_at, updated_at) VALUES (?, 'claude', 'Queued handoff', 1, 1)",
 				[sessionId],
 			);
 			for (const index of [0, 1] as const) {
