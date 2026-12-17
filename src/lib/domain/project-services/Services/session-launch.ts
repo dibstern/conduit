@@ -395,34 +395,50 @@ const prepareFolder = (
 				.pipe(Effect.flatMap(project)),
 		);
 		const ownership = yield* WorkspacePreparation.materialize(intent, report);
-		const recorded: ReadonlyArray<ResolvedWorkspaceTarget> =
-			intent.kind === "existing"
-				? [yield* workspace.resolve(sessionId, intent.directory, "launch")]
-				: intent.kind === "scratch"
-					? // Recorded, not resolved: the folder is Conduit's, so there is no Git to check.
-						[
-							{
-								path: intent.directory,
-								projectFolder: config.projectDir,
-								reset: false,
-								provider: plan.account.id,
-								origin: "existing",
-							},
-						]
-					: (yield* Effect.forEach(
-							Object.entries(intent.worktree.worktrees),
-							([folder, path]) =>
-								workspace.resolve(sessionId, path, "launch", "conduit", folder),
-						)).map((target, index) =>
-							index === 0 ? { ...target, ownership } : target,
-						);
-		// Its gate stands before the ready commit wakes the drain, so the first turn waits for it.
-		const setup = yield* Effect.serviceOption(SessionSetupTag);
-		if (intent.kind === "new-worktree" && Option.isSome(setup))
-			yield* setup.value.start(sessionId, intent.directory);
-		const ready = yield* workspace.withLaunch(
-			sessionId,
-			commit.write((project) => commitReady(sessionId, recorded, project)),
+		const ready = yield* Effect.gen(function* () {
+			const recorded: ReadonlyArray<ResolvedWorkspaceTarget> =
+				intent.kind === "existing"
+					? [yield* workspace.resolve(sessionId, intent.directory, "launch")]
+					: intent.kind === "scratch"
+						? // Recorded, not resolved: the folder is Conduit's, so there is no Git to check.
+							[
+								{
+									path: intent.directory,
+									projectFolder: config.projectDir,
+									reset: false,
+									provider: plan.account.id,
+									origin: "existing",
+								},
+							]
+						: (yield* Effect.forEach(
+								Object.entries(intent.worktree.worktrees),
+								([folder, path]) =>
+									workspace.resolve(
+										sessionId,
+										path,
+										"launch",
+										"conduit",
+										folder,
+									),
+							)).map((target, index) =>
+								index === 0 ? { ...target, ownership } : target,
+							);
+			// Its gate stands before the ready commit wakes the drain, so the first turn waits for it.
+			const setup = yield* Effect.serviceOption(SessionSetupTag);
+			if (intent.kind === "new-worktree" && Option.isSome(setup))
+				yield* setup.value.start(sessionId, intent.directory);
+			return yield* workspace.withLaunch(
+				sessionId,
+				commit.write((project) => commitReady(sessionId, recorded, project)),
+			);
+		}).pipe(
+			// Resolving reads the session's row, so a delete before the ready commit fails it, and
+			// the failure's ending finds nothing preparing to undo.
+			Effect.catch((error) =>
+				Effect.flatMap(isPreparing(sessionId), (preparing) =>
+					preparing ? Effect.fail(error) : Effect.succeed(false),
+				),
+			),
 		);
 		// Deleted while it prepared by a delete that did not stop it: nothing else owns the folder.
 		if (!ready) return yield* WorkspacePreparation.undo(intent);

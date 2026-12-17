@@ -103,14 +103,20 @@ describe("a launch that prepares its folder", () => {
 	const context = worktreeFixture();
 	const gate = () => join(context.fixture, "gate");
 	const reached = () => join(context.fixture, "reached");
-	/** Git that stops at its first write until the gate opens, and says when it got there. */
+	const checkedOut = () => join(context.fixture, "checked-out");
+	/**
+	 * Git that stops at its first write until the gate opens, and says when it got there and when
+	 * it has made the worktree.
+	 */
 	const gatedGit = () =>
-		context.gitWrapper(`if (args.includes("update-ref") || (args.includes("worktree") && args.includes("add"))) {
+		context.gitWrapper(`const add = args.includes("worktree") && args.includes("add");
+if (args.includes("update-ref") || add) {
 	writeFileSync(${JSON.stringify(reached())}, "");
 	const { existsSync } = require("node:fs");
 	while (!existsSync(${JSON.stringify(gate())})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 }
 ${context.runRealGit}
+if (add) writeFileSync(${JSON.stringify(checkedOut())}, "");
 process.exit(result.status ?? 1);`);
 	/** Git whose worktree add writes the checkout then reports failure, and which can remove nothing. */
 	const unremovableGit = () =>
@@ -393,8 +399,9 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				expect(yield* Fiber.join(lookup)).toEqual(
 					new SessionGone({ sessionId }),
 				);
-				// The launch finds its session gone at ready, and undoes its worktree.
+				// The launch finds its session gone once Git has made the worktree, and undoes it.
 				writeFileSync(gate(), "");
+				yield* eventually(Effect.sync(() => existsSync(checkedOut())));
 				yield* eventually(
 					Effect.sync(
 						() =>
