@@ -43,6 +43,7 @@ import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
 import {
 	creditFamily,
+	creditFamilyOutput,
 	stampThinkingRun,
 	stampToolRow,
 } from "./tool-row-run.js";
@@ -1322,11 +1323,18 @@ export const makeMessageProjector = defineProjector(() => ({
 						metadata = COALESCE(excluded.metadata, message_parts.metadata),
 						updated_at = excluded.updated_at, version = excluded.version`;
 
-				return ids(
-					yield* sql<{ id: string }>`
+				return [
+					...ids(
+						yield* sql<{ id: string }>`
 						UPDATE messages SET text = text || ${event.data.text}, last_applied_seq = ${event.sequence}, updated_at = ${event.createdAt} WHERE id = ${event.data.messageId}
 						RETURNING id`,
-				);
+					),
+					...(yield* creditFamilyOutput(
+						event.sessionId,
+						event.createdAt,
+						ctx.version,
+					)),
+				];
 			}
 
 			if (isEventType(event, "thinking.start")) {
@@ -1344,11 +1352,18 @@ export const makeMessageProjector = defineProjector(() => ({
 				if (inserted.length > 0)
 					yield* stampThinkingRun(event.sessionId, event.data.partId);
 
-				return ids(
-					yield* sql<{
-						id: string;
-					}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
-				);
+				return [
+					...ids(
+						yield* sql<{
+							id: string;
+						}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
+					),
+					...(yield* creditFamilyOutput(
+						event.sessionId,
+						event.createdAt,
+						ctx.version,
+					)),
+				];
 			}
 
 			if (isEventType(event, "thinking.delta")) {
@@ -1378,11 +1393,18 @@ export const makeMessageProjector = defineProjector(() => ({
 						text = message_parts.text || excluded.text,
 						updated_at = excluded.updated_at, version = excluded.version`;
 
-				return ids(
-					yield* sql<{
-						id: string;
-					}>`UPDATE messages SET last_applied_seq = ${event.sequence}, updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
-				);
+				return [
+					...ids(
+						yield* sql<{
+							id: string;
+						}>`UPDATE messages SET last_applied_seq = ${event.sequence}, updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
+					),
+					...(yield* creditFamilyOutput(
+						event.sessionId,
+						event.createdAt,
+						ctx.version,
+					)),
+				];
 			}
 
 			if (isEventType(event, "thinking.end")) {

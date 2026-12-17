@@ -26,6 +26,9 @@
 //    from its pings.
 // 19 (conduit-test-5dwwx.32.6). an OpenCode subagent's step finds no Task, since OpenCode's task
 //    tool names its child under `sessionId`, not `childSessionId`.
+// 20 (conduit-test-5dwwx.32.7). a subagent writing or thinking at length leaves its Task's
+//    family progress stale, so the card reads quiet; or each delta rewrites the Task and
+//    re-stamps its message; or the text is named as the family's step.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -588,6 +591,73 @@ describe("Tool rows on the Run Ledger", () => {
 							start: 1031,
 						});
 					}
+				}),
+			),
+	);
+
+	it.effect(
+		"credits a subagent's text and thinking to its open ancestor Tasks at most every 30s, not as a step (20)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const task1 = sql<{
+						family_step_id: string | null;
+						family_progress_at: number | null;
+					}>`SELECT family_step_id, family_progress_at FROM message_parts WHERE id = 'task1'`.pipe(
+						Effect.map(([found]) => found),
+					);
+					const messageVersion = sql<{ version: number }>`
+						SELECT version FROM messages WHERE id = 'm-s1'`.pipe(
+						Effect.map(([found]) => found?.version),
+					);
+					const output = (type: "text.delta" | "thinking.delta", t: number) =>
+						canonicalEvent(
+							type,
+							"c1",
+							{ messageId: "m-c1-out", partId: `${type}-c1`, text: "more " },
+							at(t),
+						);
+					yield* project([
+						created("s1"),
+						created("c1", "s1"),
+						...start("s1", "r1", 1001, "/work/a"),
+						toolStarted("s1", "task1", 1010),
+						toolRunning("s1", "task1", { childSessionId: "c1" }, 1011),
+						toolStarted("c1", "grep", 1012),
+						toolCompleted("c1", "grep", "found", 1013),
+					]);
+					const before = yield* messageVersion;
+					// Within 30s of the family's last progress a delta writes nothing.
+					yield* project([output("text.delta", 20_000)]);
+					expect(yield* task1).toEqual({
+						family_step_id: "grep",
+						family_progress_at: 1013,
+					});
+					expect(yield* messageVersion).toBe(before);
+					yield* project([
+						output("text.delta", 40_000),
+						output("text.delta", 50_000),
+					]);
+					expect(yield* task1).toEqual({
+						family_step_id: "grep",
+						family_progress_at: 40_000,
+					});
+					expect(yield* messageVersion).toBeGreaterThan(before ?? 0);
+					yield* project([
+						canonicalEvent(
+							"thinking.start",
+							"c1",
+							{ messageId: "m-c1-think", partId: "think-c1" },
+							at(70_000),
+						),
+						output("thinking.delta", 80_000),
+						output("thinking.delta", 101_000),
+					]);
+					expect(yield* task1).toEqual({
+						family_step_id: "grep",
+						family_progress_at: 101_000,
+					});
 				}),
 			),
 	);

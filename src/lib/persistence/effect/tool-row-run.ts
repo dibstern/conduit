@@ -76,6 +76,34 @@ export const stampToolRow = (
 			WHERE id = ${event.data.partId}`;
 	});
 
+/** Credits `at` to the open Task `taskId` and each open Task above it, naming `stepId` as their
+ *  newest step if given, and passing over a Task with family progress after `staleBefore`. */
+const creditTasks = (
+	taskId: string,
+	at: number,
+	version: number,
+	{
+		stepId,
+		staleBefore,
+	}: { stepId: string | null; staleBefore: number | null },
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const written = yield* sql<{ message_id: string }>`
+			WITH RECURSIVE ancestors(id) AS (
+				SELECT ${taskId}
+				UNION SELECT p.parent_tool_id FROM message_parts p JOIN ancestors a ON p.id = a.id
+			)
+			UPDATE message_parts
+			SET family_progress_at = MAX(COALESCE(family_progress_at, 0), ${at}),
+				family_step_id = COALESCE(${stepId}, family_step_id),
+				version = ${version}
+			WHERE id IN (SELECT id FROM ancestors) AND ended_at IS NULL
+				AND (${staleBefore} IS NULL OR COALESCE(family_progress_at, 0) <= ${staleBefore})
+			RETURNING message_id`;
+		return written.map((row) => row.message_id);
+	});
+
 /**
  * 5dwwx.32.4: a subagent's step, started at `at`, or its progress, is progress for every open Task
  * row above it, so a Task card dates its quiet from its whole family and names its newest step. A
@@ -89,18 +117,37 @@ export const creditFamily = (
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const written = yield* sql<{ message_id: string }>`
-			WITH RECURSIVE ancestors(id) AS (
-				SELECT parent_tool_id FROM message_parts WHERE id = ${partId}
-				UNION SELECT p.parent_tool_id FROM message_parts p JOIN ancestors a ON p.id = a.id
-			)
-			UPDATE message_parts
-			SET family_progress_at = MAX(COALESCE(family_progress_at, 0), ${at}),
-				family_step_id = CASE WHEN ${step ? 1 : 0} THEN ${partId} ELSE family_step_id END,
-				version = ${version}
-			WHERE id IN (SELECT id FROM ancestors) AND ended_at IS NULL
-			RETURNING message_id`;
-		return written.map((row) => row.message_id);
+		const [own] = yield* sql<{ parent_tool_id: string | null }>`
+			SELECT parent_tool_id FROM message_parts WHERE id = ${partId}`;
+		return own?.parent_tool_id
+			? yield* creditTasks(own.parent_tool_id, at, version, {
+					stepId: step ? partId : null,
+					staleBefore: null,
+				})
+			: [];
+	});
+
+/** The card reads quiet in whole minutes, so output crediting its family this often never does. */
+const OUTPUT_CREDIT_MS = 30_000;
+
+/**
+ * 5dwwx.32.7: a subagent's text or thinking, at `at`, is progress for every open Task row above it,
+ * though not a step to name. A stream credits a Task only once its family has been quiet for
+ * OUTPUT_CREDIT_MS, so it rewrites the Task and re-stamps its message twice a minute, not per delta.
+ */
+export const creditFamilyOutput = (
+	sessionId: string,
+	at: number,
+	version: number,
+) =>
+	Effect.gen(function* () {
+		const task = yield* parentTask(sessionId);
+		return task.id === null
+			? []
+			: yield* creditTasks(task.id, at, version, {
+					stepId: null,
+					staleBefore: at - OUTPUT_CREDIT_MS,
+				});
 	});
 
 /**

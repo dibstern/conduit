@@ -6,13 +6,14 @@ import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
 
 /** The running step, as the server sends its tool row: a start, a last
  *  progress once it has printed, and an end once it has ended. A subagent's
- *  row names its child's search, which is also its family's last progress. */
+ *  row names its child's latest search; its progress is its family's latest,
+ *  which the child's writing also advances. */
 type Step = {
 	command: string;
 	start: number;
 	progress?: number;
 	end?: number;
-	childSearch?: string;
+	childSearch?: { pattern: string; start: number };
 };
 
 const steps = new WeakMap<Page, Step>();
@@ -74,21 +75,20 @@ function sendTurn(page: Page, step: Step): void {
 												subagentType: "Explore",
 											},
 							},
-							...(step.childSearch !== undefined &&
-								step.progress !== undefined && {
-									latestStep: {
-										tool: "Grep",
-										input: {
-											_tag: "whole",
-											value: {
-												tool: "Grep",
-												pattern: step.childSearch,
-												path: "src/lib",
-											},
+							...(step.childSearch !== undefined && {
+								latestStep: {
+									tool: "Grep",
+									input: {
+										_tag: "whole",
+										value: {
+											tool: "Grep",
+											pattern: step.childSearch.pattern,
+											path: "src/lib",
 										},
-										start: step.progress,
 									},
-								}),
+									start: step.childSearch.start,
+								},
+							}),
 							time: {
 								start: step.start,
 								...(step.progress === undefined
@@ -136,15 +136,18 @@ export const toolLiveTimerHandlers: StepHandler[] = [
 	{
 		name: "seed a live turn with one running subagent",
 		match:
-			/^the live turn's "(.+)" subagent started (\d+) seconds ago, and its child began searching "(.+)" (\d+) seconds ago$/,
+			/^the live turn's "(.+)" subagent started (\d+) seconds ago, its child began searching "(.+)" (\d+) seconds ago, and the child last wrote (\d+) seconds ago$/,
 		run: async ({ world, match }) => {
 			const now = await world.page.evaluate(() => Date.now());
 			setSessionRowStatus(world.page, sessionIdOf(world.page), "busy");
 			sendTurn(world.page, {
 				command: match[1] ?? "",
 				start: now - Number(match[2]) * 1000,
-				progress: now - Number(match[4]) * 1000,
-				childSearch: match[3] ?? "",
+				progress: now - Number(match[5]) * 1000,
+				childSearch: {
+					pattern: match[3] ?? "",
+					start: now - Number(match[4]) * 1000,
+				},
 			});
 			await expect(
 				world.page.locator("#messages .turn-activity-toggle").first(),
