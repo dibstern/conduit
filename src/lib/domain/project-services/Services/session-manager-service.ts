@@ -1,55 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { Context, Deferred, Effect, Exit, Option } from "effect";
 import { SqlClient } from "effect/sql";
-import type { SqlError } from "effect/sql/SqlError";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../account-directory.js";
 import type { Account } from "../../../contracts/account.js";
-import { AccountUnroutable } from "../../../contracts/limit-recovery.js";
 import {
 	getProviderDriver,
 	PROVIDER_DRIVERS,
 } from "../../../contracts/provider-instance.js";
-import { LAUNCHED_SOURCE } from "../../../contracts/session-workspace.js";
 import type { SessionDeletedPayload } from "../../../contracts/stored-event.js";
-import type { DraftAlreadySent } from "../../../contracts/ws-rpc.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
-import type { SessionDetail } from "../../../instance/sdk-types.js";
-import type {
-	CommitAndSignalJoin,
-	CommitAndSignalProject,
-} from "../../../persistence/effect/commit-and-signal.js";
-import {
-	type EventStoreEffect,
-	EventStoreEffectTag,
-} from "../../../persistence/effect/event-store-effect.js";
-import {
-	type ProjectionRunnerEffect,
-	ProjectionRunnerEffectTag,
-} from "../../../persistence/effect/projection-runner-effect.js";
-import {
-	type ReadQueryEffect,
-	ReadQueryEffectTag,
-} from "../../../persistence/effect/read-query-effect.js";
+import type { CommitAndSignalProject } from "../../../persistence/effect/commit-and-signal.js";
+import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
+import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
+import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { canonicalEvent } from "../../../persistence/events.js";
 import { SESSION_SUBTREE_SQL } from "../../../persistence/projectors/session-handlers.js";
 import { removeRunnerSessionSends } from "../../../provider/runner/runner-send-journal.js";
-import {
-	isPickRejection,
-	ModelNotInCatalog,
-	type PickRejection,
-	PickRequired,
-	type TurnSettings,
-} from "../../../provider/turn-settings.js";
 import { archiveIdleSessions } from "../../../session/auto-archive-sweep.js";
 import { deleteArchivedSessions } from "../../../session/auto-delete-archived-sweep.js";
 import { settleIdleSessions } from "../../../session/auto-settle-sweep.js";
-import type { SessionPermissionMode } from "../../../shared-types.js";
 import type { SessionInfo } from "../../../types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import {
 	DaemonEventBusTag,
-	publishSessionCreated,
 	publishSessionDeleted,
 } from "../../daemon/Services/daemon-pubsub.js";
 import { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instances-service.js";
@@ -59,15 +33,9 @@ import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { EventRetentionSchedulerTag } from "../../persistence/Services/event-retention-scheduler.js";
 import { PersistenceProjectTag } from "../../persistence/Services/persistence-service.js";
 import { InputDraftsTag } from "./input-drafts.js";
-import {
-	ConfigTag,
-	LoggerTag,
-	OpenCodeModelServiceTag,
-	OrchestrationEngineTag,
-} from "./services.js";
+import { ConfigTag, LoggerTag, OrchestrationEngineTag } from "./services.js";
 import {
 	applySessionCommand,
-	normalizeSessionTitle,
 	type SessionCommand,
 	type SessionUpstreamAdapter,
 	sessionUpstreamAdapter,
@@ -93,14 +61,7 @@ import {
 	snoozeSession,
 	unsnoozeSession,
 } from "./session-manager-triage.js";
-import {
-	getDefaultPermissionMode,
-	OverridesStateTag,
-} from "./session-overrides-state.js";
-import {
-	loadServerSessionPick,
-	resolveSessionCreationInstance,
-} from "./session-pick.js";
+import { OverridesStateTag } from "./session-overrides-state.js";
 import { SessionWorkspaceTag } from "./session-workspace.js";
 
 const PROVIDER_CLEANUP_TIMEOUT = "2 seconds";
@@ -163,24 +124,6 @@ export type ListSessionsOptions = {
 	roots?: boolean;
 };
 
-export interface CreateSessionOptions {
-	readonly account?: Account;
-	readonly pick?: TurnSettings;
-	readonly permissionMode?: SessionPermissionMode;
-	readonly sourceSessionId?: string;
-	readonly directory?: string;
-	/** Reserved locally before a draft creates its workspace. */
-	readonly sessionId?: string;
-	/** Another write to join the commit that appends session.created. */
-	readonly alongside?: (
-		sessionId: string,
-	) => CommitAndSignalJoin<SqlError | DraftAlreadySent>;
-	/** The MCP caller that launched it, recorded on session.created. */
-	readonly launchedBy?: string | undefined;
-	/** false when that MCP launch asked for no webhook, recorded on session.created. */
-	readonly notify?: boolean | undefined;
-}
-
 export interface SetSessionSettledOptions {
 	readonly settled: boolean;
 	readonly automatic?: boolean;
@@ -196,71 +139,8 @@ export type SetSessionArchivedOptions =
 			readonly now: number;
 	  };
 
-/**
- * Create a new session via the API.
- */
 export const createLocalSessionId = (): string =>
 	`ses_${randomUUID().replaceAll("-", "")}`;
-
-const createLocalSession = (
-	title: string | undefined,
-	account: Account,
-	reservedSessionId: string | undefined,
-	pick: TurnSettings,
-	permissionMode: SessionPermissionMode,
-	alongside?: CreateSessionOptions["alongside"],
-	launch: Pick<CreateSessionOptions, "launchedBy" | "notify"> = {},
-	/** An OpenCode session's folder: its first turn creates the native session there. */
-	nativeDirectory?: string,
-) =>
-	Effect.gen(function* () {
-		const config = yield* ConfigTag;
-
-		const provider = account.id;
-		const sessionId = reservedSessionId ?? createLocalSessionId();
-		const now = Date.now();
-		const sessionTitle = normalizeSessionTitle(title);
-
-		// The id is chosen here rather than upstream, so creation is one command:
-		// the seam appends session.created and the projector's upsert is what
-		// brings the sessions row into being.
-		yield* applySessionCommand(
-			{
-				type: "session.created",
-				data: {
-					sessionId,
-					title: sessionTitle,
-					provider,
-					permissionMode,
-					...(nativeDirectory !== undefined && { driver: account.driver }),
-					launchedBy: launch.launchedBy,
-					notify: launch.notify,
-				},
-			},
-			{
-				pick,
-				source: LAUNCHED_SOURCE,
-				...(nativeDirectory !== undefined && { nativeDirectory }),
-				upstreamAdapter: null,
-				...(alongside ? { alongside: alongside(sessionId) } : {}),
-			},
-		).pipe(
-			Effect.mapError(
-				(cause) =>
-					new SessionManagerError({ operation: "createLocalSession", cause }),
-			),
-		);
-
-		return {
-			id: sessionId,
-			projectID: "",
-			directory: nativeDirectory ?? config.projectDir,
-			title: sessionTitle,
-			version: "",
-			time: { created: now, updated: now },
-			providerID: provider,
-		} satisfies SessionDetail;
-	}).pipe(Effect.withSpan("session.createLocalSession"));
 
 /** Delete a session locally, then best-effort upstream, and clear associated state. */
 export const deleteSession = (
@@ -693,13 +573,6 @@ export interface SessionManagerService {
 		options?: ListSessionsOptions,
 	): Effect.Effect<SessionInfo[], SessionManagerError>;
 	sessionExists(sessionId: string): Effect.Effect<boolean, SessionManagerError>;
-	createSession(
-		title?: string,
-		options?: CreateSessionOptions,
-	): Effect.Effect<
-		SessionDetail,
-		SessionManagerError | PickRejection | AccountUnroutable
-	>;
 	deleteSession(
 		sessionId: string,
 		options?: {
@@ -839,93 +712,6 @@ export class SessionManagerServiceTag extends Context.Service<
 	SessionManagers
 >()("SessionManagerService") {}
 
-const makeServiceCreateSession = ({
-	accounts,
-	readQuery,
-	eventStore,
-	projectionRunner,
-	sql,
-}: {
-	accounts: Context.Service.Shape<typeof AccountDirectory>;
-	readQuery: ReadQueryEffect;
-	eventStore: EventStoreEffect;
-	projectionRunner: ProjectionRunnerEffect;
-	sql: SqlClient.SqlClient;
-}) => {
-	const serviceCreateSession = (
-		title?: string,
-		options?: CreateSessionOptions,
-	) =>
-		Effect.gen(function* () {
-			const { account, instanceId, harness } =
-				yield* resolveSessionCreationInstance(options).pipe(
-					Effect.provideService(AccountDirectory, accounts),
-				);
-			const source = options?.sourceSessionId
-				? yield* readQuery.getSession(options.sourceSessionId)
-				: undefined;
-			if (options?.sourceSessionId && !source) return yield* new PickRequired();
-			const pick =
-				options?.pick ??
-				(yield* loadServerSessionPick(harness, instanceId, source));
-			if (pick.harness !== harness)
-				return yield* new ModelNotInCatalog({ harness, ...pick.model });
-			const permissionMode =
-				options?.permissionMode ?? (yield* getDefaultPermissionMode());
-			const { sessionId, alongside, launchedBy, notify }: CreateSessionOptions =
-				options ?? {};
-			const session = yield* Effect.scoped(
-				Effect.gen(function* () {
-					if (PROVIDER_DRIVERS[account.driver].usesLocalSessions)
-						return yield* createLocalSession(
-							title,
-							account,
-							sessionId,
-							pick,
-							permissionMode,
-							alongside,
-							{ launchedBy, notify },
-						);
-					if (PROVIDER_DRIVERS[account.driver].runsOpenCodeServer)
-						return yield* createLocalSession(
-							title,
-							account,
-							sessionId,
-							pick,
-							permissionMode,
-							alongside,
-							{ launchedBy, notify },
-							options?.directory ?? (yield* ConfigTag).projectDir,
-						);
-					return yield* new SessionManagerError({
-						operation: "createSession",
-						cause: `Driver "${account.driver}" does not support session creation`,
-					});
-				}),
-			).pipe(
-				Effect.provideService(AccountDirectory, accounts),
-				Effect.provideService(ReadQueryEffectTag, readQuery),
-				Effect.provideService(EventStoreEffectTag, eventStore),
-				Effect.provideService(ProjectionRunnerEffectTag, projectionRunner),
-				Effect.provideService(SqlClient.SqlClient, sql),
-				Effect.mapError(
-					(cause) =>
-						new SessionManagerError({ operation: "createSession", cause }),
-				),
-			);
-			return session;
-		}).pipe(
-			Effect.mapError((cause) =>
-				isPickRejection(cause) ||
-				cause instanceof AccountUnroutable ||
-				cause instanceof SessionManagerError
-					? cause
-					: new SessionManagerError({ operation: "createSession", cause }),
-			),
-		);
-	return serviceCreateSession;
-};
-
 /** One project's operations over the parts its services lent. Holds no state of its own. */
 const makeProjectSessionManager: Effect.Effect<
 	SessionManagerService,
@@ -948,7 +734,6 @@ const makeProjectSessionManager: Effect.Effect<
 	const workspace = yield* SessionWorkspaceTag;
 	// The archive sweep deletes through the daemon's service, as any caller does.
 	const managers = yield* SessionManagerServiceTag;
-	const modelService = yield* Effect.serviceOption(OpenCodeModelServiceTag);
 	// Captured here, not read at call time: the auto-settle sweep calls in from
 	// a daemon fiber that lacks the project's bus, and a commit without it
 	// never reaches the sidebar's shell subscription.
@@ -985,33 +770,6 @@ const makeProjectSessionManager: Effect.Effect<
 			projectFolders: [config.projectDir, ...(config.extraFolders ?? [])],
 			projectSlug: config.slug,
 		});
-	const serviceCreateSession = makeServiceCreateSession({
-		accounts,
-		readQuery,
-		eventStore,
-		projectionRunner,
-		sql,
-	});
-	const createSessionWithServices = (
-		title?: string,
-		options?: CreateSessionOptions,
-	) => {
-		const create = serviceCreateSession(title, options).pipe(
-			// A new session's owner scope opens with it.
-			Effect.tap((session) => hold(session.id)),
-			Effect.provideService(AccountDirectory, accounts),
-			Effect.provideService(ConfigTag, config),
-			Effect.provideService(LoggerTag, log),
-			Effect.provideService(OrchestrationEngineTag, engine),
-			Effect.provideService(OverridesStateTag, overrides),
-		);
-		return modelService._tag === "Some"
-			? create.pipe(
-					Effect.provideService(OpenCodeModelServiceTag, modelService.value),
-				)
-			: create;
-	};
-
 	const withSessionCommandServices = <A, E>(
 		effect: Effect.Effect<
 			A,
@@ -1051,14 +809,6 @@ const makeProjectSessionManager: Effect.Effect<
 			sessionExists(sessionId).pipe(
 				Effect.provideService(ReadQueryEffectTag, readQuery),
 			),
-		createSession: (title, options) =>
-			Effect.gen(function* () {
-				const session = yield* createSessionWithServices(title, options);
-				yield* publishSessionCreated(session.id).pipe(
-					Effect.provideService(DaemonEventBusTag, eventBus),
-				);
-				return session;
-			}),
 		deleteSession: (sessionId, options) =>
 			Effect.gen(function* () {
 				const completion = yield* Deferred.make<void, SessionManagerError>();
@@ -1336,8 +1086,6 @@ export const makeSessionManagers = (
 			const service: SessionManagerService = {
 				listSessions: (options) => run((s) => s.listSessions(options)),
 				sessionExists: (id) => run((s) => s.sessionExists(id)),
-				createSession: (title, options) =>
-					run((s) => s.createSession(title, options)),
 				deleteSession: (id, options) =>
 					run((s) => s.deleteSession(id, options)),
 				deleteArchivedSessions: (windowMs, now) =>

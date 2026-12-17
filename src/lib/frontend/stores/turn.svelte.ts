@@ -69,7 +69,7 @@ type SendInput = {
 } & (
 	| { readonly sessionId: string }
 	| {
-			readonly draft: Parameters<typeof rpc<"CreateSession">>[1];
+			readonly draft: CreateSessionRequest & { readonly draftId: string };
 			readonly onCreated?: (sessionId: string) => void;
 	  }
 	| {
@@ -269,34 +269,11 @@ function submitInput(
 				text: input.text,
 				inputId,
 				delivery: input.delivery,
-				...("draft" in input
-					? { draftKey: { session: sessionId } }
-					: input.draftKey
-						? { draftKey: input.draftKey }
-						: {}),
+				...(input.draftKey ? { draftKey: input.draftKey } : {}),
 				...composerFields(input),
 			}).then(resolve, reject);
 		}),
 	);
-}
-
-/** A saved draft launches: the CreateSession that makes the session admits its first message in the same commit. */
-function draftLaunch(
-	input: SendInput,
-	inputId: string,
-): CreateSessionRequest | undefined {
-	if (!("draft" in input)) return undefined;
-	const { draft } = input;
-	if (draft.draftId === undefined) return undefined;
-	return {
-		...draft,
-		firstMessage: {
-			inputId,
-			text: input.text,
-			...(input.draftText !== undefined && { draftText: input.draftText }),
-			...(input.attachmentIds && { attachmentIds: input.attachmentIds }),
-		},
-	};
 }
 
 /** A launch's first message is already admitted: its turn starts unless the account waits for a reset. */
@@ -315,8 +292,6 @@ async function submitted(
 	sessionId: string,
 	from: typeof selection.scope,
 ): Promise<SendOutcome> {
-	const sentFrom =
-		"draft" in input && from ? { project: from.project, sessionId } : from;
 	const reply = await submitInput(sessionId, inputId, input);
 	if (!reply.ok) {
 		localSends.delete(inputId);
@@ -327,7 +302,7 @@ async function submitted(
 		const shown = localSends.get(inputId);
 		if (shown)
 			localSends.set(inputId, { ...shown, sessionId: reply.sessionId });
-		selection.follow(sentFrom, reply.sessionId, "replace");
+		selection.follow(from, reply.sessionId, "replace");
 	}
 	return {
 		kind: reply.handedOff && input.delivery !== "steer" ? "started" : "waiting",
@@ -391,7 +366,6 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			? { accountId: input.draft.instanceId }
 			: undefined;
 	const message = userMessage(inputId, input.text, input.attachments);
-	const launch = draftLaunch(input, inputId);
 	try {
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {
@@ -419,7 +393,18 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 				worktreeLaunch,
 			});
 			try {
-				const created = await rpc("CreateSession", launch ?? input.draft);
+				// The CreateSession that makes the session admits its first message in the same commit.
+				const created = await rpc("CreateSession", {
+					...input.draft,
+					firstMessage: {
+						inputId,
+						text: input.text,
+						...(input.draftText !== undefined && {
+							draftText: input.draftText,
+						}),
+						...(input.attachmentIds && { attachmentIds: input.attachmentIds }),
+					},
+				});
 				sessionId = created.sessionId;
 			} finally {
 				creatingDrafts.delete(draftId);
@@ -440,10 +425,9 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		if ("draft" in input) {
 			selection.place(sessionId, input.draft.projectSlug);
 			input.onCreated?.(sessionId);
+			return launched(input.draft);
 		}
-		return await (launch
-			? launched(launch)
-			: submitted(input, inputId, sessionId, from));
+		return await submitted(input, inputId, sessionId, from);
 	} catch (error) {
 		localSends.delete(inputId);
 		if (Schema.is(DraftAttachmentMissing)(error))

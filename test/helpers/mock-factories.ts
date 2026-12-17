@@ -470,7 +470,6 @@ export function makeMockSessionManagerService(
 				{ id: "s1", title: "Session 1", updatedAt: 0, messageCount: 0 },
 			]),
 		),
-		createSession: vi.fn(() => Effect.succeed({ id: "session-new" })),
 		deleteSession: vi.fn(() => Effect.succeed(true)),
 		renameSession: vi.fn(() => Effect.void),
 		markSessionRead: vi.fn(() => Effect.void),

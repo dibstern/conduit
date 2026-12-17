@@ -933,7 +933,7 @@
 		if (!sentFromSessionId && creatingDrafts.has(draftId)) return false;
 		if (!sentFromSessionId) creatingDrafts.add(draftId);
 		try {
-			let draft: Parameters<typeof rpc<"CreateSession">>[1] | undefined;
+			let draft: (Parameters<typeof rpc<"CreateSession">>[1] & { readonly draftId: string }) | undefined;
 			if (!sentFromSessionId) {
 				if (!projectSlug) {
 					showToast("No active project", { variant: "error" });
@@ -979,7 +979,7 @@
 				sendingAttachmentIds = attachmentIds;
 			}
 			const pick = getDraftPick();
-			if (draft?.newWorktree && draft.draftId && pick) launchedDrafts.set(draft.draftId, { pick, worktreeBase: draft.worktreeBase ?? null, worktreeFromOrigin: draft.worktreeFromOrigin === true });
+			if (draft?.newWorktree && pick) launchedDrafts.set(draft.draftId, { pick, worktreeBase: draft.worktreeBase ?? null, worktreeFromOrigin: draft.worktreeFromOrigin === true });
 			const destination = draft ? {
 				draft,
 				onCreated: (sessionId: string) => {

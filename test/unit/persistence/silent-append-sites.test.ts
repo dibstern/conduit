@@ -19,6 +19,7 @@ import { Effect, Layer, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
+import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import {
 	ConfigTag,
 	LoggerTag,
@@ -27,6 +28,7 @@ import {
 	makeSessionEventBusLive,
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import { launch } from "../../../src/lib/domain/project-services/Services/session-launch.js";
 import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
@@ -82,6 +84,27 @@ const announcedDuring = <A, E, R>(action: Effect.Effect<A, E, R>) =>
 		return [...seen].flatMap((advance) => [...advance.sessionIds]);
 	});
 
+/** A local Claude session launched the way the composer launches one. */
+const launchLocal = (title: string) =>
+	Effect.gen(function* () {
+		return yield* launch({
+			kind: "local",
+			originId: "client",
+			title,
+			account: yield* (yield* AccountDirectory).resolve({
+				_tag: "DriverDefault",
+				driver: "claude",
+			}),
+			pick: {
+				harness: "claude",
+				model: { providerId: "claude", modelId: "sonnet" },
+				effort: "high",
+				contextWindow: "200k",
+			},
+			permissionMode: "ask",
+		});
+	});
+
 const withTempDb = async (body: (dbPath: string) => Promise<void>) => {
 	const dir = mkdtempSync(join(tmpdir(), "conduit-silent-append-"));
 	try {
@@ -96,6 +119,7 @@ it("local session creation advances its row version and announces its session", 
 		const bus = makeSessionEventBusLive();
 		const layer = Layer.mergeAll(
 			bus,
+			DaemonEventBusLive,
 			makeTestHandlerLayer({
 				api: makeMockOpenCodeAPI(),
 				persistenceLayer: makePersistenceEffectLayer(
@@ -110,30 +134,15 @@ it("local session creation advances its row version and announces its session", 
 			Effect.scoped(
 				Effect.gen(function* () {
 					yield* (yield* ProjectionRunnerEffectTag).recover();
-					const manager = yield* projectSessionManager;
 					let sessionId = "";
 					const announced = yield* announcedDuring(
-						manager
-							.createSession("Local session", {
-								account: yield* (yield* AccountDirectory).resolve({
-									_tag: "DriverDefault",
-									driver: "claude",
+						launchLocal("Local session").pipe(
+							Effect.tap((launched) =>
+								Effect.sync(() => {
+									sessionId = launched.sessionId;
 								}),
-								pick: {
-									harness: "claude",
-									model: { providerId: "claude", modelId: "sonnet" },
-									effort: "high",
-									contextWindow: "200k",
-								},
-							})
-							.pipe(
-								Effect.tap((session) =>
-									Effect.sync(() => {
-										expect(session.providerID).toBe("claude");
-										sessionId = session.id;
-									}),
-								),
 							),
+						),
 					);
 					expect(yield* versionOf(sessionId)).toBeGreaterThan(0);
 					expect(announced).toContain(sessionId);
@@ -148,6 +157,7 @@ it("session-manager rename advances its row version and announces its session", 
 		const bus = makeSessionEventBusLive();
 		const layer = Layer.mergeAll(
 			bus,
+			DaemonEventBusLive,
 			makeTestHandlerLayer({
 				api: makeMockOpenCodeAPI(),
 				persistenceLayer: makePersistenceEffectLayer(
@@ -163,34 +173,22 @@ it("session-manager rename advances its row version and announces its session", 
 				Effect.gen(function* () {
 					yield* (yield* ProjectionRunnerEffectTag).recover();
 					const manager = yield* projectSessionManager;
-					const session = yield* manager.createSession("Before rename", {
-						account: yield* (yield* AccountDirectory).resolve({
-							_tag: "DriverDefault",
-							driver: "claude",
-						}),
-						pick: {
-							harness: "claude",
-							model: { providerId: "claude", modelId: "sonnet" },
-							effort: "high",
-							contextWindow: "200k",
-						},
-					});
-					expect(session.providerID).toBe("claude");
-					const before = yield* versionOf(session.id);
+					const { sessionId } = yield* launchLocal("Before rename");
+					const before = yield* versionOf(sessionId);
 					if (before === undefined)
 						throw new Error("Created session is missing");
 					expect(before).toBeGreaterThan(0);
 
 					const announced = yield* announcedDuring(
-						manager.renameSession(session.id, "After rename"),
+						manager.renameSession(sessionId, "After rename"),
 					);
 
 					const sql = yield* SqlClient.SqlClient;
 					expect(
-						yield* sql`SELECT title FROM sessions WHERE id = ${session.id}`,
+						yield* sql`SELECT title FROM sessions WHERE id = ${sessionId}`,
 					).toEqual([{ title: "After rename" }]);
-					expect(yield* versionOf(session.id)).toBeGreaterThan(before);
-					expect(announced).toContain(session.id);
+					expect(yield* versionOf(sessionId)).toBeGreaterThan(before);
+					expect(announced).toContain(sessionId);
 				}).pipe(Effect.provide(layer, { local: true }), Effect.orDie),
 			),
 		);

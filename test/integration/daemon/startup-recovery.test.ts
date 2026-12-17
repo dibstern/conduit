@@ -7,9 +7,11 @@ import { join } from "node:path";
 import { Effect, Option, PubSub, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it, vi } from "vitest";
+import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import type { OpenCodeInstanceEvent } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import { ProviderAdapters } from "../../../src/lib/domain/daemon/Services/provider-adapters.js";
 import { OrchestrationEngineTag } from "../../../src/lib/domain/project-services/Services/services.js";
+import { launch } from "../../../src/lib/domain/project-services/Services/session-launch.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
@@ -82,17 +84,24 @@ it("recovers historical sessions before startup can create a live session", asyn
 		(project) =>
 			project.run(
 				Effect.gen(function* () {
-					const manager = yield* projectSessionManager;
-					const live = yield* manager.createSession("Live", {
+					const live = yield* launch({
+						kind: "local",
+						originId: "client",
+						title: "Live",
+						account: yield* (yield* AccountDirectory).resolve({
+							_tag: "DriverDefault",
+							driver: "claude",
+						}),
 						pick: {
 							harness: "claude",
 							model: { providerId: "claude", modelId: "sonnet" },
 							effort: "",
 							contextWindow: "",
 						},
+						permissionMode: "ask",
 					});
-					const rows = yield* manager.listSessions();
-					return { liveId: live.id, ids: rows.map((row) => row.id) };
+					const rows = yield* (yield* projectSessionManager).listSessions();
+					return { liveId: live.sessionId, ids: rows.map((row) => row.id) };
 				}),
 			),
 	);

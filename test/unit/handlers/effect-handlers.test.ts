@@ -3294,20 +3294,7 @@ describe("handleMessage", () => {
 		"rejects a session with no stored pick rather than materializing OpenCode",
 		() => {
 			const log = mockLogger();
-			const serviceCreateSession = vi.fn(() =>
-				Effect.succeed({
-					id: "ses-opencode-created",
-					projectID: "project-1",
-					directory: "/tmp/project",
-					title: "Untitled",
-					version: "1.0.0",
-					time: { created: 100, updated: 100 },
-					providerID: "opencode",
-				}),
-			);
-			const sessionManagerService = makeMockSessionManagerService({
-				createSession: serviceCreateSession,
-			});
+			const sessionManagerService = makeMockSessionManagerService();
 			const config = mockConfig();
 			const client = makeHandlerOpenCodeAPI();
 			const readQuery = {
@@ -3411,7 +3398,6 @@ describe("handleMessage", () => {
 				});
 				yield* flushDispatchContinuation();
 				expect(dispatchedSessionId).toBe("ses-local-placeholder");
-				expect(serviceCreateSession).not.toHaveBeenCalled();
 				expect(activity.selectedSession("test-project", "client-1")).toBe(
 					"ses-local-placeholder",
 				);

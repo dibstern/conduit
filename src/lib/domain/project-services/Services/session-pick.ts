@@ -1,6 +1,5 @@
 import { Effect, Result } from "effect";
 import { SqlClient } from "effect/sql";
-import type { Account } from "../../../contracts/account.js";
 import { PROVIDER_DRIVERS } from "../../../contracts/provider-instance.js";
 import { loadGlobalSettings } from "../../../daemon/global-settings.js";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
@@ -24,20 +23,6 @@ import type { ModelInfo } from "../../../provider/types.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { loadModelCatalog } from "./model-catalog.js";
 import { ConfigTag, OpenCodeModelServiceTag } from "./services.js";
-
-/** Creation and validation use the same provider instance, never the model namespace. */
-export const resolveSessionCreationInstance = (options?: {
-	readonly account?: Account;
-}) =>
-	Effect.gen(function* () {
-		const account =
-			options?.account ??
-			(yield* (yield* AccountDirectory).resolve({
-				_tag: "DriverDefault",
-				driver: "claude",
-			}));
-		return { account, instanceId: account.id, harness: account.driver };
-	});
 
 export const storedSessionPick = (
 	row:

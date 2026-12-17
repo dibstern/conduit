@@ -742,7 +742,6 @@ async function createEffectHarness(
 				holdSession: unused,
 				sessionExists: unused,
 				listSessions: unused,
-				createSession: unused,
 				deleteSession: unused,
 				deleteArchivedSessions: unused,
 				settleIdleSessions: unused,

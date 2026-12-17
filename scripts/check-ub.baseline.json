@@ -416,7 +416,7 @@
 		},
 		"src/lib/domain/project-services/Services/session-command.ts": {
 			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
-			"lib.domain.project-services.Services.session-command.applySessionCommand": 42,
+			"lib.domain.project-services.Services.session-command.applySessionCommand": 41,
 			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
 			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 34,
 			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 110,
@@ -446,8 +446,7 @@
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
 		},
 		"src/lib/domain/project-services/Services/session-manager-service.ts": {
-			"lib.domain.project-services.Services.session-manager-service.deleteSession": 81,
-			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 19
+			"lib.domain.project-services.Services.session-manager-service.deleteSession": 81
 		},
 		"src/lib/domain/project-services/Services/session-manager-triage.ts": {
 			"lib.domain.project-services.Services.session-manager-triage.setSessionArchived": 9,

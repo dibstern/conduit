@@ -5,7 +5,6 @@ import { describe, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
-import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { OpenCodeInstancesTag } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
@@ -26,7 +25,6 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { OpenCodeAPITag } from "../../../src/lib/domain/provider/Services/opencode-api-service.js";
-import type { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
@@ -73,7 +71,6 @@ type ReadModelMutation = Exclude<
 >;
 
 interface ParityContext {
-	readonly api: OpenCodeAPI;
 	readonly service: SessionManagerService;
 	readonly readQuery: ReadQueryEffect;
 	readonly seedSession: (
@@ -89,40 +86,6 @@ interface ParityCase {
 }
 
 const READ_MODEL_PARITY_CASES: Record<ReadModelMutation, ParityCase> = {
-	createSession: {
-		run: ({ api, service, readQuery }) =>
-			Effect.gen(function* () {
-				const created = yield* service.createSession(
-					"Created through service",
-					{
-						account: {
-							driver: "opencode",
-							usageEligible: false,
-							id: AccountIdSchema.make("opencode"),
-							name: "OpenCode",
-						},
-						pick: {
-							harness: "opencode",
-							model: { providerId: "openai", modelId: "gpt-4" },
-							effort: "high",
-							contextWindow: "",
-						},
-					},
-				);
-
-				// Conduit picks the id; the first turn creates the native session.
-				expect(api.session.create).not.toHaveBeenCalled();
-				expect(yield* service.listSessions()).toEqual([
-					expect.objectContaining({ id: created.id, title: created.title }),
-				]);
-				expect(yield* readQuery.getSession(created.id)).toMatchObject({
-					model_id: "gpt-4",
-					model_provider: "openai",
-					variant: "high",
-					context_window: "",
-				});
-			}),
-	},
 	deleteSession: {
 		run: ({ service, readQuery, seedSession }) =>
 			Effect.gen(function* () {
@@ -370,7 +333,7 @@ describe("SessionManager read-your-writes parity", () => {
 							}
 						});
 
-					const context = { api, service, readQuery, seedSession };
+					const context = { service, readQuery, seedSession };
 					if (parityCase.expectedFailure === undefined) {
 						yield* parityCase.run(context);
 						return;

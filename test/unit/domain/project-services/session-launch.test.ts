@@ -5,10 +5,10 @@
 // send starts a second session; the first message loses the session's model pick; another
 // composer on the draft is told of the promotion before the session exists; a launch reads as
 // preparing once ready, or ready before; a launch recorded before session.created carried one
-// stops projecting.
+// stops projecting; the daemon announces the session other than once.
 
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Layer, Option, PubSub, Queue, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import { LAUNCHED_SOURCE } from "../../../../src/lib/contracts/session-workspace.js";
@@ -18,7 +18,10 @@ import {
 	type InputDraftEnvelope,
 } from "../../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
-import { DaemonEventBusLive } from "../../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	DaemonEventBusLive,
+	subscribeToDaemonEvents,
+} from "../../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
 import { ContinuationTag } from "../../../../src/lib/domain/project-services/Services/continuation.js";
 import { DraftPreWarmTag } from "../../../../src/lib/domain/project-services/Services/draft-prewarm.js";
@@ -174,7 +177,11 @@ describe("a local launch", () => {
 		() =>
 			Effect.gen(function* () {
 				const feed = yield* draftFeed;
+				const daemonEvents = yield* subscribeToDaemonEvents;
 				const { sessionId } = yield* launch(yield* plan);
+				expect(yield* PubSub.takeUpTo(daemonEvents, 2)).toEqual([
+					expect.objectContaining({ _tag: "SessionCreated", sessionId }),
+				]);
 				expect(yield* Queue.take(feed)).toEqual({
 					_tag: "promoted",
 					sessionId,

@@ -14,7 +14,6 @@ import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/sess
 import { GoalSummaryServiceTag } from "../../../src/lib/domain/project-services/Services/goal-summary-service.js";
 import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
-import { SessionManagerError } from "../../../src/lib/domain/project-services/Services/session-manager-error.js";
 import type { SessionDetail } from "../../../src/lib/instance/sdk-types.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
 import {
@@ -199,14 +198,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 	it.effect(
 		"rejects a worktree base without a new worktree before creating a session",
 		() => {
-			const createSession = vi.fn(() =>
-				Effect.fail(
-					new SessionManagerError({
-						operation: "createSession",
-						cause: new Error("Must not create"),
-					}),
-				),
-			);
 			return Effect.gen(function* () {
 				const client = yield* rpcClient;
 				const result = yield* Effect.result(
@@ -226,18 +217,11 @@ describe("WsRpcServerLayer ListSessions", () => {
 						),
 					},
 				});
-				expect(createSession).not.toHaveBeenCalled();
+				const sql = yield* SqlClient.SqlClient;
+				expect(yield* sql`SELECT id FROM sessions`).toEqual([]);
 			}).pipe(
 				Effect.provide(
-					WsRpcServerLayer.pipe(
-						Layer.provideMerge(
-							makeTestHandlerLayer({
-								sessionManagerService: makeMockSessionManagerService({
-									createSession,
-								}),
-							}),
-						),
-					),
+					WsRpcServerLayer.pipe(Layer.provideMerge(makeTestHandlerLayer())),
 					{ local: true },
 				),
 			);

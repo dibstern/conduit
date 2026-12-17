@@ -9,9 +9,10 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, it, vi } from "vitest";
 import { decodeClaudeSDKMessage } from "../../../src/lib/contracts/providers/claude-agent-sdk.js";
+import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
 import { ProviderTurnServiceTag } from "../../../src/lib/domain/project-services/Services/provider-turn-service.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
-import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
+import { launch } from "../../../src/lib/domain/project-services/Services/session-launch.js";
 import { notificationContent } from "../../../src/lib/notification-content.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
@@ -205,14 +206,22 @@ it("stops and pushes after ten live stuck verdicts, restarting the count after u
 	try {
 		await run(
 			Effect.gen(function* () {
-				yield* (yield* projectSessionManager).createSession("Stuck goal", {
+				yield* launch({
+					kind: "local",
+					originId: "client",
 					sessionId,
+					title: "Stuck goal",
+					account: yield* (yield* AccountDirectory).resolve({
+						_tag: "DriverDefault",
+						driver: "claude",
+					}),
 					pick: {
 						harness: "claude",
 						model: { providerId: "claude", modelId: "claude-sonnet-4-6" },
 						effort: "",
 						contextWindow: "",
 					},
+					permissionMode: "ask",
 				});
 			}),
 		);

@@ -13,7 +13,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { type Cause, type Context, Data, Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
 import {
 	SessionBusy,
@@ -28,13 +27,10 @@ import {
 	type AutoTitleSource,
 	UNTITLED_SESSION_TITLE,
 } from "../../../contracts/session-title.js";
-import type { LAUNCHED_SOURCE } from "../../../contracts/session-workspace.js";
-import type { DraftAlreadySent } from "../../../contracts/ws-rpc.js";
 import { DEFAULT_CONFIG_DIR } from "../../../env.js";
 import type { OpenCodeAPI } from "../../../instance/opencode-api.js";
 import { ClaudeEventPersistEffectTag } from "../../../persistence/effect/claude-event-persist-effect.js";
 import {
-	type CommitAndSignalJoin,
 	type CommitAndSignalProject,
 	makeCommitAndSignal,
 } from "../../../persistence/effect/commit-and-signal.js";
@@ -390,7 +386,7 @@ export interface SessionUpstreamAdapter {
 export type ApplySessionCommandOptions = {
 	/** A new session's pick, or a cross-driver switch's target pick (ad4c). */
 	readonly pick?: TurnSettings;
-	readonly source?: AutoTitleSource | typeof LAUNCHED_SOURCE;
+	readonly source?: AutoTitleSource;
 	/**
 	 * The directory a created session was made in. Its workspace is recorded in
 	 * a later commit, and readers between the two resolve this, not the root.
@@ -409,13 +405,9 @@ export type ApplySessionCommandOptions = {
 	 * end-session and named-instance cleanup into the command seam.
 	 */
 	readonly upstreamAdapter?: SessionUpstreamAdapter | null;
-} & ( // A joined commit's caller owns publication; a joiner needs this seam's own commit.
-	| { readonly project: CommitAndSignalProject; readonly alongside?: never }
-	| {
-			readonly project?: undefined;
-			readonly alongside?: CommitAndSignalJoin<SqlError | DraftAlreadySent>;
-	  }
-);
+	/** Join the caller's commit, whose owner publishes it. */
+	readonly project?: CommitAndSignalProject;
+};
 
 export const openCodeUpstreamAdapter = (
 	api: OpenCodeAPI,
@@ -612,37 +604,30 @@ export const applySessionCommand = (
 				return yield* eventStore.appendBatch(events);
 			});
 			const write = (project: CommitAndSignalProject) =>
-				Effect.gen(function* () {
-					yield* project(yield* append);
-					return options.alongside
-						? yield* options.alongside(project)
-						: Effect.void;
-				});
-			yield* Effect.gen(function* () {
-				const publish = yield* (
-					options.beforeWrite !== undefined
-						? commitAndSignal.write((project) =>
-								Effect.gen(function* () {
-									applied = options.beforeWrite
-										? yield* options.beforeWrite(project)
-										: true;
-									return applied ? yield* write(project) : Effect.void;
-								}),
-							)
-						: options.project
-							? Effect.as(Effect.flatMap(append, options.project), Effect.void)
-							: commitAndSignal.write(write)
-				).pipe(
-					Effect.mapError(
-						(cause) =>
-							new SessionCommandError({
-								operation: `${command.type}.commit`,
-								cause,
+				Effect.flatMap(append, project);
+			yield* (
+				options.beforeWrite !== undefined
+					? commitAndSignal.write((project) =>
+							Effect.gen(function* () {
+								applied = options.beforeWrite
+									? yield* options.beforeWrite(project)
+									: true;
+								if (applied) yield* write(project);
 							}),
-					),
-				);
-				yield* publish;
-			}).pipe(Effect.uninterruptible);
+						)
+					: options.project
+						? write(options.project)
+						: commitAndSignal.write(write)
+			).pipe(
+				Effect.mapError(
+					(cause) =>
+						new SessionCommandError({
+							operation: `${command.type}.commit`,
+							cause,
+						}),
+				),
+				Effect.uninterruptible,
+			);
 			if (!applied) return;
 		}
 

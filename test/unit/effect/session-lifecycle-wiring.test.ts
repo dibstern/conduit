@@ -6,6 +6,7 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, PubSub } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
+import type { Account } from "../../../src/lib/contracts/account.js";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { makePinoLoggerLive } from "../../../src/lib/domain/daemon/Layers/pino-logger-layer.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -22,6 +23,9 @@ import {
 	makeSessionActivity,
 	SessionActivityTag,
 } from "../../../src/lib/domain/daemon/Services/session-activity.js";
+import { WorktreeServiceTag } from "../../../src/lib/domain/daemon/Services/worktree-service.js";
+import { AgentServiceTag } from "../../../src/lib/domain/project-services/Services/agent-service.js";
+import { InputDraftsTag } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
 import { ProjectStatusSnapshotLive } from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
 import {
 	ConfigTag,
@@ -30,6 +34,8 @@ import {
 	PollerManagerTag,
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
+import { launch } from "../../../src/lib/domain/project-services/Services/session-launch.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
@@ -47,6 +53,7 @@ import {
 } from "../../../src/lib/provider/opencode/session-lifecycle-wiring.js";
 import { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
+import type { TurnSettings } from "../../../src/lib/provider/turn-settings.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
@@ -217,6 +224,40 @@ function makeDurableServiceLifecycleTestLayer(
 	return Layer.provideMerge(serviceLayer, baseLayer);
 }
 
+const openCodeAccount = {
+	driver: "opencode",
+	usageEligible: false,
+	id: AccountIdSchema.make("opencode"),
+	name: "OpenCode",
+} satisfies Account;
+
+const openCodePick = {
+	harness: "opencode",
+	model: { providerId: "openai", modelId: "gpt-4" },
+	effort: "",
+	contextWindow: "",
+} satisfies TurnSettings;
+
+const launchLocal = (title: string, account: Account, pick: TurnSettings) =>
+	launch({
+		kind: "local",
+		originId: "client",
+		title,
+		account,
+		pick,
+		permissionMode: "ask",
+	}).pipe(
+		// A local launch without a draft or first message touches none of these.
+		Effect.provide(
+			Layer.mergeAll(
+				Layer.mock(AgentServiceTag, {}),
+				Layer.mock(InputDraftsTag, {}),
+				Layer.mock(SessionInboxTag, {}),
+				Layer.mock(WorktreeServiceTag, {}),
+			),
+		),
+	);
+
 function makePinoSpies() {
 	return {
 		debug: vi.fn(),
@@ -270,20 +311,20 @@ describe("SessionLifecycleWiringLive", () => {
 			} satisfies OpenCodeInstances;
 
 			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
 				yield* flushSubscribers;
-				yield* service.createSession("Claude", {
-					account: yield* (yield* AccountDirectory).resolve({
+				yield* launchLocal(
+					"Claude",
+					yield* (yield* AccountDirectory).resolve({
 						_tag: "DriverDefault",
 						driver: "claude",
 					}),
-					pick: {
+					{
 						harness: "claude",
 						model: { providerId: "claude", modelId: "opus" },
 						effort: "high",
 						contextWindow: "200k",
 					},
-				});
+				);
 				yield* waitForAssertion(() =>
 					expect(instances.ifRunning).toHaveBeenCalledOnce(),
 				);
@@ -293,20 +334,7 @@ describe("SessionLifecycleWiringLive", () => {
 				expect(api.session.messages).not.toHaveBeenCalled();
 				expect(services.pollerManager.startPolling).not.toHaveBeenCalled();
 
-				yield* service.createSession("OpenCode", {
-					account: {
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("opencode"),
-						name: "OpenCode",
-					},
-					pick: {
-						harness: "opencode",
-						model: { providerId: "openai", modelId: "gpt-4" },
-						effort: "",
-						contextWindow: "",
-					},
-				});
+				yield* launchLocal("OpenCode", openCodeAccount, openCodePick);
 				yield* waitForAssertion(() =>
 					expect(instances.ifRunning).toHaveBeenCalledTimes(2),
 				);
@@ -365,7 +393,7 @@ describe("SessionLifecycleWiringLive", () => {
 	);
 
 	it.live(
-		"SessionManagerServiceLive createSession drives lifecycle wiring without SessionEventBridgeLive",
+		"a launched session drives lifecycle wiring without SessionEventBridgeLive",
 		() => {
 			const services = makeMockServices();
 			const deps = makeMockDeps();
@@ -380,36 +408,26 @@ describe("SessionLifecycleWiringLive", () => {
 			]);
 
 			return Effect.gen(function* () {
-				const service = yield* projectSessionManager;
 				yield* flushSubscribers;
-				const session = yield* service.createSession("Service Created", {
-					account: {
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("opencode"),
-						name: "OpenCode",
-					},
-					pick: {
-						harness: "opencode",
-						model: { providerId: "openai", modelId: "gpt-4" },
-						effort: "",
-						contextWindow: "",
-					},
-				});
+				const { sessionId } = yield* launchLocal(
+					"Service Created",
+					openCodeAccount,
+					openCodePick,
+				);
 				yield* waitForAssertion(() =>
 					expect(services.pollerManager.startPolling).toHaveBeenCalled(),
 				);
 
 				// Conduit picks the id; the first turn creates the native session.
 				expect(api.session.create).not.toHaveBeenCalled();
-				expect(api.session.messages).toHaveBeenCalledWith(session.id);
-				expect(deps.translator.reset).toHaveBeenCalledWith(session.id);
+				expect(api.session.messages).toHaveBeenCalledWith(sessionId);
+				expect(deps.translator.reset).toHaveBeenCalledWith(sessionId);
 				expect(deps.translator.rebuildStateFromHistory).toHaveBeenCalledWith(
-					session.id,
+					sessionId,
 					expect.any(Array),
 				);
 				expect(services.pollerManager.startPolling).toHaveBeenCalledWith(
-					session.id,
+					sessionId,
 					expect.any(Array),
 				);
 			}).pipe(

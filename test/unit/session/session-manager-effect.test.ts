@@ -6,7 +6,6 @@ import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, vi } from "vitest";
 import { NO_OPENCODE_HEALTH } from "../../../src/lib/account-directory.js";
-import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import {
 	AccountDirectory,
@@ -399,60 +398,6 @@ describe("SessionManager Effect", () => {
 				expect(events).toEqual([]);
 				expect(mockApi.session.update).toHaveBeenCalledWith(sessionId, {
 					title: "API title",
-				});
-			}).pipe(
-				Effect.provide(layer),
-				Effect.ensuring(
-					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
-				),
-			);
-		},
-	);
-
-	it.effect(
-		"records an OpenCode-created session as a canonical event, not just a row",
-		() => {
-			const mockApi = makeMockApi();
-			const dir = mkdtempSync(join(tmpdir(), "conduit-create-event-"));
-			const filename = join(dir, "events.db");
-			const layer = makeLiveServiceLayer(mockApi, filename);
-
-			return Effect.gen(function* () {
-				const store = yield* EventStoreEffectTag;
-				const readQuery = yield* ReadQueryEffectTag;
-				const service = yield* projectSessionManager;
-
-				const session = yield* service.createSession("New", {
-					account: {
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("opencode"),
-						name: "OpenCode",
-					},
-					pick: {
-						harness: "opencode",
-						model: { providerId: "openai", modelId: "gpt-4" },
-						effort: "high",
-						contextWindow: "",
-					},
-				});
-
-				// conduit-test-48mo.1: create used to INSERT the sessions row directly
-				// and append nothing, so a read model rebuilt from the event store lost
-				// every OpenCode-backed session.
-				const events = yield* store.readBySession(session.id);
-				expect(events.map((e) => e.type)).toEqual([
-					"session.created",
-					"session.model_changed",
-					"session.variant_changed",
-					"session.context_window_changed",
-				]);
-				expect(yield* readQuery.getSession(session.id)).toMatchObject({
-					provider: "opencode",
-					model_id: "gpt-4",
-					model_provider: "openai",
-					variant: "high",
-					context_window: "",
 				});
 			}).pipe(
 				Effect.provide(layer),
