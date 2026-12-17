@@ -43,3 +43,22 @@ Examples:
   | phone    | Claude   | 252     | 130     | 130   | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet          |
   | desktop  | OpenCode | 252     | 130     | 130   | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | opencode-quiet |
   | desktop  | OpenCode | 252     | 130     | 20    | 4m 12s  | shows no quiet time    | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | writing        |
+
+Scenario Outline: A running step held on a permission ask reads waiting, not quiet, until the ask is answered
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the <harness> harness
+  And the page's clock is paused
+  And the live turn's "pnpm test:all" step started 252 seconds ago and last printed 252 seconds ago
+  And the "pnpm test:all" step is waiting on a permission ask
+  When I open the turn's steps
+  Then the running "pnpm test:all" step reads "4m 12s" and reads waiting
+  And the messages region visually matches tool-live-timer-<baseline> at 98 percent
+  When the "pnpm test:all" step's permission ask is answered
+  Then the running "pnpm test:all" step reads "4m 12s" and <after>
+
+Examples:
+  | viewport | harness  | after                  | baseline                |
+  | desktop  | OpenCode | reads quiet "quiet 4m" | waiting                 |
+  | desktop  | Claude   | shows no quiet time    | waiting-silent-provider |
+  | phone    | OpenCode | reads quiet "quiet 4m" | waiting                 |

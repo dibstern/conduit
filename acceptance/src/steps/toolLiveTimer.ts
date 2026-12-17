@@ -2,7 +2,11 @@ import { expect, type Page } from "@playwright/test";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
 import { sessionIdOf } from "./launchingRows.js";
-import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
+import {
+	requireDaemonControl,
+	requireRpcControl,
+	setSessionRowStatus,
+} from "./shared.js";
 
 /** The running step, as the server sends its tool row: a start, a last
  *  progress once it has printed, and an end once it has ended. A subagent's
@@ -17,6 +21,9 @@ type Step = {
 };
 
 const steps = new WeakMap<Page, Step>();
+
+/** The permission ask holding the running step, by its approvals-feed id. */
+const askId = "live-timer-ask";
 
 const rowOf = (page: Page, command: string) =>
 	page
@@ -155,6 +162,37 @@ export const toolLiveTimerHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "hold the running step on a permission ask",
+		match: /^the "(.+)" step is waiting on a permission ask$/,
+		run: async ({ world, match }) => {
+			const rpc = requireRpcControl(world.page);
+			await expect.poll(() => rpc.hasStream("SubscribeApprovals")).toBe(true);
+			rpc.sendChunk("SubscribeApprovals", [
+				{
+					_tag: "upsert",
+					sequence: 1,
+					item: {
+						_tag: "permission",
+						sessionId: sessionIdOf(world.page),
+						requestId: askId,
+						toolUseId: "call-live-timer",
+						toolName: "Bash",
+						toolInput: { command: match[1] ?? "" },
+					},
+				},
+			]);
+		},
+	},
+	{
+		name: "answer the running step's permission ask",
+		match: /^the "(.+)" step's permission ask is answered$/,
+		run: ({ world }) => {
+			requireRpcControl(world.page).sendChunk("SubscribeApprovals", [
+				{ _tag: "remove", id: askId, sequence: 2 },
+			]);
+		},
+	},
+	{
 		name: "assert a subagent's latest step",
 		match: /^the "(.+)" subagent's latest step reads "(.+)"$/,
 		run: async ({ world, match }) => {
@@ -185,7 +223,7 @@ export const toolLiveTimerHandlers: StepHandler[] = [
 	{
 		name: "assert a step's time and quiet time",
 		match:
-			/^the (running|ended) "(.+)" step reads "(.+)" and (?:shows no quiet time|reads (amber )?quiet "(.+)")$/,
+			/^the (running|ended) "(.+)" step reads "(.+)" and (?:shows no quiet time|reads (amber )?quiet "(.+)"|(reads waiting))$/,
 		run: async ({ world, match }) => {
 			const row = rowOf(world.page, match[2] ?? "");
 			await expect(row).toHaveAttribute(
@@ -193,6 +231,9 @@ export const toolLiveTimerHandlers: StepHandler[] = [
 				match[1] === "running" ? "running" : "completed",
 			);
 			await expect(row.locator(".activity-time")).toHaveText(match[3] ?? "");
+			const waiting = row.locator(".tool-waiting");
+			if (match[6]) await expect(waiting).toHaveText("waiting");
+			else await expect(waiting).toHaveCount(0);
 			const quiet = row.locator(".tool-quiet");
 			if (match[5] === undefined) return await expect(quiet).toHaveCount(0);
 			await expect(quiet).toHaveText(match[5]);

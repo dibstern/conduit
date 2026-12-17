@@ -21,6 +21,7 @@
 	} from "../../utils/turns.js";
 	import { isSubagentToolName, subagentSessionId } from "../../utils/subagent-tools.js";
 	import { clock } from "../../stores/clock.svelte.js";
+	import { permissionsState } from "../../stores/permissions.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { selection } from "../../stores/selection.svelte.js";
@@ -103,7 +104,9 @@
 	// quiet after a minute with no progress, only where its provider streams
 	// output: otherwise quiet would just repeat its time. A subagent's own
 	// progress is pings, so it reads quiet from its family's newest step's
-	// progress, once the server has named one.
+	// progress, once the server has named one. A step held on a pending
+	// permission ask waits on the user, not its output, so it reads waiting.
+	// (A question is a hand-back row, drawn by ToolItem, not here.)
 	const runningClock = $derived.by(() => {
 		if (part.type !== "tool" || part.status !== "running" || launch || part.createdAt === undefined) return undefined;
 		const now = clock.now;
@@ -118,6 +121,7 @@
 		const step = part.latestStep;
 		return {
 			elapsed: seconds(part.createdAt),
+			waiting: permissionsState.pendingPermissions.some((ask) => ask.toolUseId === part.id),
 			quietMinutes: quiet >= 1 ? quiet : undefined,
 			step: step && { label: `${toolVerb(step, "present")} ${toolSubject(step)}`.trim(), age: seconds(step.createdAt ?? now) },
 		};
@@ -242,7 +246,9 @@
 					<!-- The time and quiet time never wrap: the subject truncates first. -->
 					<span class="ml-auto flex shrink-0 items-center gap-[6px] whitespace-nowrap font-mono text-mono-time text-text-dimmer">
 						<time class="activity-time">{runningClock.elapsed}</time>
-						{#if runningClock.quietMinutes !== undefined && runningClock.quietMinutes >= 60}
+						{#if runningClock.waiting}
+							<span>·</span><span class="tool-waiting">waiting</span>
+						{:else if runningClock.quietMinutes !== undefined && runningClock.quietMinutes >= 60}
 							<Badge variant="warning" size="xs" shape="pill" class="tool-quiet font-mono">quiet {runningClock.quietMinutes}m</Badge>
 						{:else if runningClock.quietMinutes !== undefined}
 							<span>·</span><span class="tool-quiet">quiet {runningClock.quietMinutes}m</span>
