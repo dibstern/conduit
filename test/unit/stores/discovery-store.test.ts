@@ -26,7 +26,6 @@ import {
 	handleHarnessDefaults,
 	handleModelInfo,
 	handleModelList,
-	handlePermissionModeInfo,
 	selectInstance,
 } from "../../../src/lib/frontend/stores/discovery.svelte.js";
 import {
@@ -34,7 +33,10 @@ import {
 	clearInstanceState,
 } from "../../../src/lib/frontend/stores/instance.svelte.js";
 import { applyProjectSetting } from "../../../src/lib/frontend/stores/project-settings.js";
-import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
+import {
+	openSessionForSetup,
+	setSessionPermissionModeForSetup,
+} from "../../../src/lib/frontend/stories/session-setup.js";
 import type { GetModelsResponse } from "../../../src/lib/frontend/transport/ws-rpc.js";
 import type {
 	AgentInfo,
@@ -584,7 +586,6 @@ describe("applyGetModelsResponse", () => {
 		expect(discoveryState.availableContextWindowOptions).toEqual([
 			{ value: "200k", label: "200K", isDefault: true },
 		]);
-		expect(discoveryState.permissionMode).toBe("acceptEdits");
 		expect(discoveryState.modelExecution).toEqual(response.modelExecution);
 
 		applyGetModelsResponse({ projectSlug: "project-a", providers: [] });
@@ -592,10 +593,10 @@ describe("applyGetModelsResponse", () => {
 	});
 });
 
-describe("handlePermissionModeInfo", () => {
-	it("sets the session permission mode", () => {
+describe("the session permission mode", () => {
+	it("reads from the session row", () => {
 		openSessionForSetup("session-permission", "project-a");
-		handlePermissionModeInfo({ mode: "auto" });
+		setSessionPermissionModeForSetup("session-permission", "auto");
 		expect(discoveryState.permissionMode).toBe("auto");
 	});
 });
@@ -614,7 +615,7 @@ describe("an undo only undoes its own choice", () => {
 		);
 	});
 	it("leaves a newer choice alone when an older request fails", () => {
-		handlePermissionModeInfo({ mode: "full" });
+		setSessionPermissionModeForSetup("session-undo", "full");
 
 		const undoA = choosePermissionMode("acceptEdits");
 		choosePermissionMode("ask"); // the user clicks again while A is in flight
@@ -624,7 +625,7 @@ describe("an undo only undoes its own choice", () => {
 	});
 
 	it("drops its own choice, falling back to the server's value", () => {
-		handlePermissionModeInfo({ mode: "full" });
+		setSessionPermissionModeForSetup("session-undo", "full");
 
 		const undo = choosePermissionMode("acceptEdits");
 		expect(discoveryState.permissionMode).toBe("acceptEdits");
@@ -635,7 +636,7 @@ describe("an undo only undoes its own choice", () => {
 
 	it("leaves a server update that landed meanwhile alone", () => {
 		const undo = choosePermissionMode("acceptEdits");
-		handlePermissionModeInfo({ mode: "plan" });
+		setSessionPermissionModeForSetup("session-undo", "plan");
 		undo();
 
 		expect(discoveryState.permissionMode).toBe("plan");
@@ -659,7 +660,7 @@ describe("an undo only undoes its own choice", () => {
 	// on a value an earlier failing request also asked for is a normal way to
 	// use a dropdown, and it must not hand that earlier request the field.
 	it("keeps a re-chosen mode when the first request for it fails", () => {
-		handlePermissionModeInfo({ mode: "full" });
+		setSessionPermissionModeForSetup("session-undo", "full");
 
 		const undoA = choosePermissionMode("acceptEdits");
 		choosePermissionMode("ask");

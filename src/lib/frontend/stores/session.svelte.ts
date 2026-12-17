@@ -38,7 +38,6 @@ import { handleDraftReturned } from "./composer-draft/runner.svelte.js";
 import {
 	clearDraftSelection,
 	followSessionModelSettings,
-	handlePermissionModeInfo,
 	refreshCatalogs,
 } from "./discovery.svelte.js";
 import { goalDetails } from "./goal.svelte.js";
@@ -518,12 +517,6 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 		viewed !== previous
 	) {
 		followSessionModelSettings(viewed, previous);
-		if (
-			viewed.archivedAt != null &&
-			viewed.permissionMode !== undefined &&
-			viewed.permissionMode !== previous?.permissionMode
-		)
-			handlePermissionModeInfo({ mode: viewed.permissionMode });
 	}
 	familyApplied = next;
 	if (change._tag === "remove" && change.deleted === true) {

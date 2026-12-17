@@ -19,12 +19,14 @@ import {
 	getDraftPick,
 	getEffectiveInstanceId,
 	handleModelList,
-	handlePermissionModeInfo,
 	selectInstance,
 } from "../../../src/lib/frontend/stores/discovery.svelte.js";
 import { applyInstanceListResponse } from "../../../src/lib/frontend/stores/instance.svelte.js";
 import { applyProjectSetting } from "../../../src/lib/frontend/stores/project-settings.js";
-import { openSessionForSetup } from "../../../src/lib/frontend/stories/session-setup.js";
+import {
+	openSessionForSetup,
+	setSessionPermissionModeForSetup,
+} from "../../../src/lib/frontend/stories/session-setup.js";
 import type { GetModelsResponse } from "../../../src/lib/frontend/transport/ws-rpc.js";
 
 beforeEach(() => {
@@ -281,7 +283,7 @@ describe("project-settings dispatch", () => {
 
 	it("applies a defaultPermissionMode fact without changing the session mode", () => {
 		openSessionForSetup("current-session", "project-a");
-		handlePermissionModeInfo({ mode: "acceptEdits" });
+		setSessionPermissionModeForSetup("current-session", "acceptEdits");
 
 		applyProjectSetting({
 			_tag: "defaultPermissionMode",

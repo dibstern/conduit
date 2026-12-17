@@ -169,14 +169,15 @@ export const approvals: ComposerSetting<ApprovalOption> = {
 		if (!value) return;
 		// Re-assert even unchanged modes: a daemon restart can reset its mode.
 		const mode = value.mode;
-		const undo = choosePermissionMode(mode);
+		const settle = choosePermissionMode(mode);
 		const projectSlug = selection.scope?.project;
 		const sessionId = sessionState.currentId;
 		if (!projectSlug || !sessionId) return;
+		// A settled click hands back to the session row, which the server wrote before replying.
 		switchSetting(
 			"approvals",
-			undo,
-			() => rpc("SwitchPermissionMode", { sessionId, mode }),
+			settle,
+			() => rpc("SwitchPermissionMode", { sessionId, mode }).then(settle),
 			`Couldn't switch approval mode to "${value.label}"`,
 		);
 	},

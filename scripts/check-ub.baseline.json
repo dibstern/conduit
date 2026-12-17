@@ -587,14 +587,14 @@
 		},
 		"src/lib/frontend/stores/discovery.svelte.ts": {
 			"lib.frontend.stores.discovery.svelte.accountRefForSelection": 9,
-			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 42,
+			"lib.frontend.stores.discovery.svelte.applyGetModelsResponse": 40,
 			"lib.frontend.stores.discovery.svelte.buildAgentTooltip": 3,
 			"lib.frontend.stores.discovery.svelte.catalogScope": 13,
 			"lib.frontend.stores.discovery.svelte.chooseAgent": 4,
 			"lib.frontend.stores.discovery.svelte.chooseContextWindow": 5,
 			"lib.frontend.stores.discovery.svelte.chooseModel": 17,
 			"lib.frontend.stores.discovery.svelte.chooseSessionPick": 8,
-			"lib.frontend.stores.discovery.svelte.fillDraftDefault": 11,
+			"lib.frontend.stores.discovery.svelte.fillDraftDefault": 10,
 			"lib.frontend.stores.discovery.svelte.followSessionModelSettings": 17,
 			"lib.frontend.stores.discovery.svelte.followSessionPickChange": 9,
 			"lib.frontend.stores.discovery.svelte.getAvailableInstances": 14,
@@ -602,7 +602,7 @@
 			"lib.frontend.stores.discovery.svelte.handleModelList": 15,
 			"lib.frontend.stores.discovery.svelte.loadModelCatalog": 5,
 			"lib.frontend.stores.discovery.svelte.providersFromGetModelsResponse": 14,
-			"lib.frontend.stores.discovery.svelte.selectInstance": 17,
+			"lib.frontend.stores.discovery.svelte.selectInstance": 15,
 			"lib.frontend.stores.discovery.svelte.setDraftModel": 23,
 			"lib.frontend.stores.discovery.svelte.viewDraftModels": 25,
 			"lib.frontend.stores.discovery.svelte.watchCatalogs": 20
@@ -713,7 +713,7 @@
 			"lib.frontend.stores.session-view.svelte.noteSessionChanged": 13
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
-			"lib.frontend.stores.session.svelte.applyFamilyChange": 29,
+			"lib.frontend.stores.session.svelte.applyFamilyChange": 25,
 			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.runSearchPage": 11,
@@ -841,7 +841,7 @@
 			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
 		},
 		"src/lib/frontend/transport/session-subscription.svelte.ts": {
-			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 17
+			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 14
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 15,

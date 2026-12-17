@@ -10,7 +10,11 @@ import { expect, test } from "@playwright/test";
 import type { GetModelsResponse } from "../../../src/lib/contracts/ws-rpc.js";
 import type { MockMessage } from "../fixtures/mockup-state.js";
 import { openPickerRoot } from "../helpers/model-picker.js";
-import { mockWsRpc, type RpcMockControl } from "../helpers/rpc-mock.js";
+import {
+	mockWsRpc,
+	type RpcMockControl,
+	sendMockShellRowPatch,
+} from "../helpers/rpc-mock.js";
 import { mockDaemonWebSocket, type WsMockControl } from "../helpers/ws-mock.js";
 
 type Page = import("@playwright/test").Page;
@@ -124,7 +128,7 @@ const unboundInit: MockMessage[] = [
 interface PermissionModeHarness {
 	readonly project: WsMockControl;
 	readonly rpc: RpcMockControl;
-	/** Server-side mode store (sessionId → mode), like OverridesState. */
+	/** Every mode the server was asked to switch to (sessionId → mode). */
 	readonly serverModes: Map<
 		string,
 		NonNullable<GetModelsResponse["permissionMode"]>
@@ -170,8 +174,12 @@ async function setup(
 				handedOff: true,
 			}),
 			ViewSession: () => ({ ok: true }),
+			// Like the server, a switch lands on the session row before it replies.
 			SwitchPermissionMode: (params) => {
 				serverModes.set(params["sessionId"], params["mode"]);
+				sendMockShellRowPatch(page, params["sessionId"], () => ({
+					permissionMode: params["mode"],
+				}));
 				return { projectSlug: "myapp", mode: params["mode"] };
 			},
 			GetAgents: () => ({
@@ -294,6 +302,40 @@ test.describe("Permission mode with a bound session", () => {
 		// only" on screen and a session that is now editing files.
 		serverModes.set("sess-pm-001", "ask");
 		reportMode(rpc, "ask", "claude");
+		await expect(pill(page)).toHaveAccessibleName(
+			"Permissions: Ask before edits. Open options",
+		);
+	});
+
+	test("the pill reads the session row, not a catalog read", async ({
+		page,
+	}) => {
+		const { rpc } = await setup(page, boundInit);
+		await page
+			.locator(".connect-overlay")
+			.waitFor({ state: "hidden", timeout: 10_000 });
+		await expect(pill(page)).toHaveAccessibleName(
+			"Permissions: Ask before edits. Open options",
+		);
+
+		// A session read that disagrees with the row must not move the pill. The
+		// same read moves the effort badge, which marks the reply applied.
+		const readModels = rpc.catalogStubs().GetModels;
+		rpc.setStubs({
+			GetModels: async (params) => ({
+				...(await readModels(params)),
+				...("sessionId" in params
+					? {
+							permissionMode: "full",
+							variant: { variant: "high", variants: ["high"] },
+						}
+					: { permissionMode: "ask" }),
+			}),
+		});
+		rpc.setModelState({});
+		await expect(page.locator("[data-testid='variant-badge']")).toContainText(
+			"High",
+		);
 		await expect(pill(page)).toHaveAccessibleName(
 			"Permissions: Ask before edits. Open options",
 		);

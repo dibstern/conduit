@@ -1,5 +1,8 @@
 import type { SessionGoalChangedPayload } from "../../contracts/stored-event.js";
-import type { SessionActivityView } from "../../shared-types.js";
+import type {
+	SessionActivityView,
+	SessionPermissionMode,
+} from "../../shared-types.js";
 import { replaceRoute } from "../stores/router.svelte.js";
 import { selection } from "../stores/selection.svelte.js";
 import {
@@ -42,18 +45,34 @@ export function openSessionForSetup(
 	selection.open(sessionId);
 }
 
-/** Set or clear a shell session's goal for test or story setup, on the row it is read from. */
-export function setSessionGoalForSetup(
+/** Rewrite one shell session row for test or story setup. */
+function editShellRowForSetup(
 	sessionId: string,
-	goalState: SessionGoalChangedPayload | undefined,
+	edit: (row: SessionInfo) => SessionInfo,
 ): void {
 	applySessionChange({
 		_tag: "snapshot",
 		sequence: 0,
 		rows: [...sessionState.liveSessions.values()].map((row) =>
-			row.id === sessionId ? { ...row, goalState } : row,
+			row.id === sessionId ? edit(row) : row,
 		),
 	});
+}
+
+/** Set or clear a shell session's goal for test or story setup, on the row it is read from. */
+export function setSessionGoalForSetup(
+	sessionId: string,
+	goalState: SessionGoalChangedPayload | undefined,
+): void {
+	editShellRowForSetup(sessionId, (row) => ({ ...row, goalState }));
+}
+
+/** Set a shell session's permission mode for test or story setup, on the row it is read from. */
+export function setSessionPermissionModeForSetup(
+	sessionId: string,
+	permissionMode: SessionPermissionMode,
+): void {
+	editShellRowForSetup(sessionId, (row) => ({ ...row, permissionMode }));
 }
 
 /** A row's activity while its foreground Run is working. */

@@ -203,7 +203,6 @@ const serverDiscovery = $state({
 	availableVariants: [] as string[],
 	currentContextWindow: "" as string,
 	availableContextWindowOptions: [] as ReadonlyArray<ContextWindowOption>,
-	permissionMode: "ask" as SessionPermissionMode,
 	defaultPermissionMode: "ask" as SessionPermissionMode,
 	defaultSessionMode: "local" as DefaultSessionMode,
 	/** Global hide-list keys: model `<providerId>/<modelId>`. */
@@ -228,12 +227,7 @@ const emptyModels = () => ({
 	variant: undefined as GetModelsResponse["variant"],
 	contextWindow: undefined as GetModelsResponse["contextWindow"],
 	modelExecution: null as GetModelsResponse["modelExecution"] | null,
-	permissionMode: undefined as SessionPermissionMode | undefined,
 	hiddenModels: undefined as string[] | undefined,
-	permissionChoice: null as {
-		value: SessionPermissionMode;
-		click: symbol;
-	} | null,
 });
 const emptyAgents = () => ({
 	filledAtIssue: 0,
@@ -486,15 +480,19 @@ interface DraftPick {
 const draft = $state<{
 	instanceId: string | null;
 	driver: ProviderDriverKind | null;
-	permissionMode: SessionPermissionMode;
-}>({ instanceId: null, driver: null, permissionMode: "ask" });
+	/** A draft without a chosen mode follows the configured default. */
+	permissionMode: SessionPermissionMode | null;
+}>({ instanceId: null, driver: null, permissionMode: null });
+// The session row owns a session's mode; this holds only clicks whose switch is in flight.
+const permissionClicks = $state<
+	Record<string, { value: SessionPermissionMode; click: symbol }>
+>({});
 const draftModels = $state<Record<string, DraftPick["model"] | null>>({});
 const draftModel = $derived(draftModels[catalogScope().key] ?? null);
 // Snapshot listeners run after the effective account, and therefore its key, changes.
 let draftModelKey: string | undefined;
 /** Draft keys holding a model carried from another account before their catalogue loaded. */
 const unverifiedCarries = new Set<string>();
-let draftPermissionChosen = $state(false);
 /** Like the permission mode, an untouched draft pick follows the server default. */
 let draftPickChosen = false;
 /** Only an explicit account pick pins the draft's account; a model pick moves with it. */
@@ -916,13 +914,13 @@ export const discoveryState = {
 		return draftModel?.contextWindow ?? "";
 	},
 	get permissionMode(): SessionPermissionMode {
-		return sessionState.currentId
-			? (modelsFor().permissionChoice?.value ??
-					modelsFor().permissionMode ??
-					serverDiscovery.permissionMode)
-			: draftPermissionChosen
-				? draft.permissionMode
-				: (modelsFor().permissionMode ?? draft.permissionMode);
+		const sessionId = sessionState.currentId;
+		return (
+			(sessionId
+				? (permissionClicks[sessionId]?.value ??
+					findSession(sessionId)?.permissionMode)
+				: draft.permissionMode) ?? serverDiscovery.defaultPermissionMode
+		);
 	},
 	get defaultModelId(): string {
 		return choice.defaultModelId ?? serverDiscovery.defaultModelId;
@@ -1240,8 +1238,6 @@ function fillDraftDefault(): void {
 		catalog,
 	);
 	if (Result.isFailure(resolved)) return;
-	if (!draftPermissionChosen)
-		draft.permissionMode = serverDiscovery.defaultPermissionMode;
 	setDraftModel(
 		defaults.pick,
 		defaults.pick.effort,
@@ -1352,12 +1348,15 @@ export function selectInstance(selection: InstanceSelection): void {
 	draft.driver = driver;
 	draftModelKey = catalogScope().key;
 	draftModels[draftModelKey] = null;
-	if (
-		driver !== null &&
-		!getDriverTraits(driver)?.permissionModes.includes(draft.permissionMode)
-	)
-		draft.permissionMode = "ask";
+	if (driver !== null) keepDraftPermissionModeOffered(driver);
 	fillDraftDefault();
+}
+
+/** A draft's mode, chosen or defaulted, must be one its new harness offers. */
+function keepDraftPermissionModeOffered(driver: ProviderDriverKind): void {
+	const mode = draft.permissionMode ?? serverDiscovery.defaultPermissionMode;
+	if (!getDriverTraits(driver)?.permissionModes.includes(mode))
+		draft.permissionMode = "ask";
 }
 
 /** A failed launch hands its draft back with the pick it was sent with; an unread catalogue revalidates it. */
@@ -1366,7 +1365,6 @@ export function restoreDraftPick(pick: Immutable<DraftPick>): void {
 	draft.instanceId = pick.instanceId;
 	draft.driver = draftDriver(pick.instanceId);
 	draft.permissionMode = pick.permissionMode;
-	draftPermissionChosen = true;
 	draftPickChosen = true;
 	draftModelKey = scope.key;
 	draftModels[scope.key] = { ...pick.model };
@@ -1380,8 +1378,7 @@ export function clearDraftSelection(): void {
 	draftModelKey = undefined;
 	draft.instanceId = null;
 	draft.driver = null;
-	draft.permissionMode = serverDiscovery.defaultPermissionMode;
-	draftPermissionChosen = false;
+	draft.permissionMode = null;
 	draftPickChosen = false;
 	draftAccountChosen = false;
 }
@@ -1636,10 +1633,6 @@ export function applyGetModelsResponse(
 		modelExecution: response.modelExecution
 			? { ...response.modelExecution }
 			: null,
-		permissionMode: response.permissionMode ?? previous.permissionMode,
-		permissionChoice: response.permissionMode
-			? null
-			: previous.permissionChoice,
 		hiddenModels: response.hiddenModels
 			? [...response.hiddenModels]
 			: previous.hiddenModels,
@@ -1816,18 +1809,6 @@ export function followSessionModelSettings(
 	refreshSessionPick(sessionId);
 }
 
-export function handlePermissionModeInfo(msg: {
-	readonly mode: SessionPermissionMode;
-}): void {
-	serverDiscovery.permissionMode = msg.mode;
-	const scope = catalogScope();
-	modelCatalogs[scope.key] = {
-		...modelsFor(scope),
-		permissionMode: msg.mode,
-		permissionChoice: null,
-	};
-}
-
 export function handleVisibilityInfo(msg: {
 	readonly hiddenModels: readonly string[];
 	readonly hiddenAgents: readonly string[];
@@ -1959,21 +1940,18 @@ export function chooseContextWindow(contextWindow: string): UndoChoice {
 	return () => {};
 }
 
+/** A session's click shows until its switch settles; the returned callback settles it. */
 export function choosePermissionMode(mode: SessionPermissionMode): UndoChoice {
-	if (!sessionState.currentId) {
+	const sessionId = sessionState.currentId;
+	if (!sessionId) {
 		draft.permissionMode = mode;
-		draftPermissionChosen = true;
 		return () => {};
 	}
-	const key = catalogScope().key;
 	const click = Symbol();
-	modelCatalogs[key] = {
-		...modelsFor(),
-		permissionChoice: { value: mode, click },
-	};
+	permissionClicks[sessionId] = { value: mode, click };
 	return () => {
-		const entry = modelCatalogs[key];
-		if (entry?.permissionChoice?.click === click) entry.permissionChoice = null;
+		if (permissionClicks[sessionId]?.click === click)
+			delete permissionClicks[sessionId];
 	};
 }
 
@@ -2049,7 +2027,6 @@ export function applyHiddenEntriesSet(
 export function applyDefaultPermissionMode(mode: SessionPermissionMode): void {
 	serverDiscovery.defaultPermissionMode = mode;
 	choice.defaultPermissionMode = null;
-	if (!draftModel && !draftPermissionChosen) draft.permissionMode = mode;
 }
 
 export function applyDefaultSessionMode(mode: DefaultSessionMode): void {
@@ -2059,6 +2036,7 @@ export function applyDefaultSessionMode(mode: DefaultSessionMode): void {
 /** Clear all discovery state (test and story reset). */
 export function clearDiscoveryState(): void {
 	for (const id of Object.keys(sessionPicks)) delete sessionPicks[id];
+	for (const id of Object.keys(permissionClicks)) delete permissionClicks[id];
 	for (const key of Object.keys(modelCatalogs)) delete modelCatalogs[key];
 	for (const project of Object.keys(accountModelCatalogs))
 		delete accountModelCatalogs[project];
@@ -2077,7 +2055,6 @@ export function clearDiscoveryState(): void {
 	serverDiscovery.availableVariants = [];
 	serverDiscovery.currentContextWindow = "";
 	serverDiscovery.availableContextWindowOptions = [];
-	serverDiscovery.permissionMode = "ask";
 	serverDiscovery.defaultPermissionMode = "ask";
 	serverDiscovery.hiddenModels = [];
 	serverDiscovery.hiddenAgents = [];

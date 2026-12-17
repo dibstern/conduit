@@ -13,10 +13,7 @@ import {
 	followSessionRetry,
 	followSessionTurn,
 } from "../stores/chat.svelte.js";
-import {
-	followSessionModelSettings,
-	handlePermissionModeInfo,
-} from "../stores/discovery.svelte.js";
+import { followSessionModelSettings } from "../stores/discovery.svelte.js";
 import { followSessionResumes } from "../stores/handoff-review.svelte.js";
 import { applyShellProjects } from "../stores/project.svelte.js";
 import type { SavedShell } from "../stores/saved-shell.js";
@@ -113,17 +110,11 @@ export function applySessionChange(change: ShellEnvelope): void {
 	if (change._tag === "synchronized") transportFailureSince = null;
 	const next = reduce(applied, change, identify);
 	if (next === applied) return;
-	// The viewed session's approval mode and model settings follow its row, so
-	// a switch made in another tab, or by the provider, lands in this tab's pickers.
+	// The viewed session's model settings follow its row, so a switch made in
+	// another tab, or by the provider, lands in this tab's pickers.
 	const followViewedSession = (row: SessionInfo) => {
 		if (row.id !== sessionState.currentId) return;
-		const previous = applied.rows.get(row.id);
-		if (
-			row.permissionMode !== undefined &&
-			row.permissionMode !== previous?.permissionMode
-		)
-			handlePermissionModeInfo({ mode: row.permissionMode });
-		followSessionModelSettings(row, previous);
+		followSessionModelSettings(row, applied.rows.get(row.id));
 	};
 	if (change._tag === "upsert") {
 		followViewedSession(change.item);

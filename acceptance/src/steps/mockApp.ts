@@ -20,7 +20,10 @@ import {
 	unboundInitMessages,
 } from "../../../test/e2e/fixtures/mockup-state.js";
 import { mockDetailPage } from "../../../test/e2e/helpers/detail-projection-mock.js";
-import { mockWsRpc } from "../../../test/e2e/helpers/rpc-mock.js";
+import {
+	mockWsRpc,
+	sendMockShellRowPatch,
+} from "../../../test/e2e/helpers/rpc-mock.js";
 import { mockDaemonWebSocket } from "../../../test/e2e/helpers/ws-mock.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
@@ -743,10 +746,13 @@ export const mockAppHandlers: StepHandler[] = [
 						content:
 							"---\nname: paged-skill\ndescription: A navigation fixture\n---\n# Skill instructions\n\nReview the earlier runs before continuing.\n",
 					}),
-					SwitchPermissionMode: async (payload) => ({
-						projectSlug: "myapp",
-						mode: payload["mode"],
-					}),
+					// Like the server, a switch lands on the session row before it replies.
+					SwitchPermissionMode: async (payload) => {
+						sendMockShellRowPatch(page, String(payload["sessionId"]), () => ({
+							permissionMode: payload["mode"],
+						}));
+						return { projectSlug: "myapp", mode: payload["mode"] };
+					},
 					SwitchVariant: async (payload) => {
 						if (rejectedEffortSwitches.delete(page)) {
 							throw new WsRpcError({
