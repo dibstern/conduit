@@ -6,6 +6,7 @@ import {
 	Fiber,
 	Layer,
 	Option,
+	Predicate,
 	Queue,
 	type Scope,
 	Stream,
@@ -397,6 +398,17 @@ export type DaemonRpcHandlers = {
 	readonly sessionCreated: (projectSlug: string) => Effect.Effect<void>;
 };
 
+/** The session a routed payload names: its sessionId, or the session its draft key belongs to. */
+const sessionOfPayload = (payload: object) =>
+	Predicate.hasProperty(payload, "sessionId") &&
+	Predicate.isString(payload.sessionId)
+		? { id: payload.sessionId, byDraftKey: false }
+		: Predicate.hasProperty(payload, "key") &&
+				Predicate.hasProperty(payload.key, "session") &&
+				Predicate.isString(payload.key.session)
+			? { id: payload.key.session, byDraftKey: true }
+			: undefined;
+
 export const makeRoutedWsRpcServerLayer = <
 	D extends DaemonRpcHandlers | undefined = undefined,
 >(
@@ -408,18 +420,13 @@ export const makeRoutedWsRpcServerLayer = <
 			const directory = yield* SessionDirectory;
 			const projectSlugFor = (payload: object) =>
 				Effect.gen(function* () {
-					const key = "key" in payload ? payload.key : undefined;
-					const sessionId =
-						"sessionId" in payload && typeof payload.sessionId === "string"
-							? payload.sessionId
-							: typeof key === "object" &&
-									key !== null &&
-									"session" in key &&
-									typeof key.session === "string"
-								? key.session
-								: undefined;
-					if (sessionId !== undefined) {
-						const owner = yield* directory.projectOf(sessionId).pipe(
+					const session = sessionOfPayload(payload);
+					const slug =
+						"projectSlug" in payload && typeof payload.projectSlug === "string"
+							? payload.projectSlug
+							: undefined;
+					if (session !== undefined) {
+						const owner = yield* directory.projectOf(session.id).pipe(
 							Failure.mapEffectFailures(
 								(error) =>
 									new WsRpcError({
@@ -427,17 +434,16 @@ export const makeRoutedWsRpcServerLayer = <
 									}),
 							),
 						);
-						if (Option.isNone(owner))
+						if (Option.isSome(owner)) return owner.value;
+						// A draft write keyed by a session that has ended goes to the project it names,
+						// whose drafts hand it to the draft a failed launch returned to, or drop it.
+						if (!session.byDraftKey || slug === undefined)
 							return yield* new WsRpcError({
 								code: "unknown-session",
-								message: `Unknown session: ${sessionId}`,
+								message: `Unknown session: ${session.id}`,
 							});
-						return owner.value;
+						return slug;
 					}
-					const slug =
-						"projectSlug" in payload && typeof payload.projectSlug === "string"
-							? payload.projectSlug
-							: undefined;
 					if (slug === undefined)
 						return yield* new WsRpcError({
 							message: "projectSlug is required",

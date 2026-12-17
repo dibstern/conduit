@@ -2444,6 +2444,16 @@ export const effectMigrationEntries = {
 			"ALTER TABLE message_parts ADD COLUMN family_progress_at INTEGER",
 		);
 	}),
+	// cjak5.25: a draft a failed launch returned to names that session and the text the hand-back
+	// put ahead of the session's, so what reaches the session after its ending lands in the draft.
+	"0117_input_drafts_returned": Effect.gen(function* () {
+		for (const column of ["returned_from", "returned_text"])
+			yield* runAddColumnMigrationIfMissing(
+				"input_drafts",
+				column,
+				`ALTER TABLE input_drafts ADD COLUMN ${column} TEXT`,
+			);
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

@@ -22,7 +22,7 @@ const cannotHoldRefs = {
 	history_nodes: "session_id id parent_id run_id",
 	history_off_head: "session_id node_id source_table row_key",
 	input_drafts:
-		"draft_key project_id kind text promoted_session_id launch_error",
+		"draft_key project_id kind text promoted_session_id launch_error returned_from returned_text",
 	message_part_read_state: "session_id part_id",
 	message_part_tombstones: "session_id message_id part_id",
 	message_parts:

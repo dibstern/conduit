@@ -1087,3 +1087,107 @@ test(
 		expect(clickToRowMs).toBeLessThan(CLICK_TO_ROW_BUDGET_MS);
 	},
 );
+
+test("a launch that fails takes the text and upload its preparing composer still had in flight to the draft", async ({
+	harness,
+	page,
+}) => {
+	const gate = gateOf(harness);
+	const repo = gatedRepository(harness.projectDir, gate);
+	repo.git(
+		"config",
+		"filter.gate.smudge",
+		`while [ ! -e '${gate}' ]; do sleep 0.05; done; grep -q fail '${gate}' && exit 1; cat`,
+	);
+	repo.git("config", "filter.gate.required", "true");
+	await harness.restart();
+	// Held session writes reach the server only after the failure has ended the session.
+	const wire = { holdFor: "", held: [] as { tag: string; send: () => void }[] };
+	await page.routeWebSocket(/\/rpc$/, (client) => {
+		const server = client.connectToServer();
+		client.onMessage((message) => {
+			const frame = JSON.parse(message.toString()) as {
+				tag?: string;
+				payload?: { key?: { session?: string } };
+			};
+			const send = () => server.send(message);
+			if (
+				wire.holdFor !== "" &&
+				frame.payload?.key?.session === wire.holdFor &&
+				(frame.tag === "SyncInputDraft" || frame.tag === "AddDraftAttachment")
+			)
+				wire.held.push({ tag: frame.tag, send });
+			else send();
+		});
+		server.onMessage((message) => client.send(message));
+	});
+	const launch = await launchToGate(harness, page, "process-test", repo);
+	await expect(page).toHaveURL(new RegExp(`/s/${launch.sessionId}(?:[?#]|$)`));
+
+	const app = new AppPage(page);
+	const chips = page.locator("#image-preview .paste-thumb");
+	const typed = "Then run the tests";
+	await app.input.fill(typed);
+	await expect
+		.poll(() =>
+			withStore(harness, (db) =>
+				db
+					.prepare("SELECT text FROM input_drafts WHERE draft_key = ?")
+					.get(launch.sessionId),
+			),
+		)
+		.toEqual({ text: typed });
+	wire.holdFor = launch.sessionId;
+	const tail = " and the lint";
+	await app.input.fill(`${typed}${tail}`);
+	await page
+		.locator("input[type=file]")
+		.last()
+		.setInputFiles({ name: "late.png", mimeType: "image/png", buffer: bytes });
+	await expect
+		.poll(() => [...new Set(wire.held.map(({ tag }) => tag))].sort())
+		.toEqual(["AddDraftAttachment", "SyncInputDraft"]);
+
+	writeFileSync(gate, "fail");
+	await expect(page).toHaveURL(
+		new RegExp(`/draft/${launch.draftId}(?:[?#]|$)`),
+	);
+	await expect(app.input).toHaveValue(`${launch.text}\n\n${typed}`);
+	await expect(chips).toHaveCount(1);
+	wire.holdFor = "";
+	for (const { send } of wire.held.splice(0)) send();
+
+	const returned = `${launch.text}\n\n${typed}${tail}`;
+	await expect(app.input).toHaveValue(returned);
+	await expect(chips).toHaveCount(2);
+	await expect(page.getByTestId("composer-launch-error")).toBeVisible();
+	const draft = () =>
+		withStore(harness, (db) => ({
+			...db
+				.prepare(
+					"SELECT text, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ?",
+				)
+				.get(launch.draftId),
+			attachments: db
+				.prepare(
+					"SELECT name FROM draft_attachments WHERE draft_key = ? AND state = 'live' ORDER BY position",
+				)
+				.all(launch.draftId),
+		}));
+	await expect.poll(draft).toEqual({
+		text: returned,
+		failed: 1,
+		attachments: [{ name: "launch.png" }, { name: "late.png" }],
+	});
+	expect(endingsOf(harness, [launch]).deleted).toEqual([
+		[
+			{
+				cause: "launch-failed",
+				returnedTo: launch.draftId,
+				at: expect.any(Number),
+			},
+		],
+	]);
+
+	record("inFlightWhilePreparing", { launch, typed, tail, draft: draft() });
+});

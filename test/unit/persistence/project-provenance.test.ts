@@ -167,6 +167,7 @@ describe("Bound project provenance", () => {
 			"0114_sessions_launch",
 			"0115_tool_row_drop_duration",
 			"0116_tool_row_family_step",
+			"0117_input_drafts_returned",
 		]);
 	});
 

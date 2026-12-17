@@ -80,6 +80,7 @@ describe("Schema Migration", () => {
 					[114, "sessions_launch"],
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
+					[117, "input_drafts_returned"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -180,6 +181,7 @@ describe("Schema Migration", () => {
 					[114, "sessions_launch"],
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
+					[117, "input_drafts_returned"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -269,8 +271,15 @@ describe("Schema Migration", () => {
 				"updated_at",
 				"promoted_session_id",
 				"launch_error",
+				"returned_from",
+				"returned_text",
 			]);
-			for (const column of ["promoted_session_id", "launch_error"])
+			for (const column of [
+				"promoted_session_id",
+				"launch_error",
+				"returned_from",
+				"returned_text",
+			])
 				expect(draftColumns.find(({ name }) => name === column)).toMatchObject({
 					type: "TEXT",
 					notnull: 0,

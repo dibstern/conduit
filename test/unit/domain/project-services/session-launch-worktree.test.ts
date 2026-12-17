@@ -21,6 +21,9 @@
 //   being told.
 // cjak5.24: attachments added to that composer go with the session when its launch fails, lose
 //   their bytes, or crowd out the first message's own.
+// cjak5.25: text or an upload that reaches the failed session after its ending is dropped, lands
+//   ahead of the first message, takes the error with it, or overwrites an edit made to the draft
+//   since; a removal that arrives late leaves the attachment in the draft.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -620,8 +623,8 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 						JOIN attachment_blobs blob ON blob.hash = attachment.hash
 						WHERE attachment.draft_key = ${draftId} ORDER BY attachment.position`,
 				).toEqual([
-					{ id: "typed-image", state: "live", stored: 1 },
 					{ id: "first:0", state: "live", stored: 1 },
+					{ id: "typed-image", state: "live", stored: 1 },
 				]);
 				expect(
 					yield* takeUntil(feed, (told) => told._tag === "draft"),
@@ -629,11 +632,144 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					_tag: "draft",
 					text: returned,
 					attachments: [
-						{ id: "typed-image", name: "typed.png" },
 						{ id: "first:0", name: "one.png" },
+						{ id: "typed-image", name: "typed.png" },
 					],
 				});
 				expect(context.repositoryState()).toEqual(before);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"what reaches a failed launch's session after its ending goes to the draft it returned to, until the draft is edited",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const failNow = Deferred.makeUnsafe<void>();
+			const failing = Deferred.await(failNow).pipe(
+				Effect.andThen(Effect.die("setup failed")),
+			);
+			return Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const sql = yield* SqlClient.SqlClient;
+				const feed = yield* draftFeed;
+				const { sessionId } = yield* launch(yield* plan());
+				const session = { session: sessionId };
+				yield* Deferred.await(settingUp);
+				yield* drafts.write(session, "and check", undefined, undefined);
+				yield* drafts.addAttachment(
+					session,
+					"typed-image",
+					PNG,
+					"typed.png",
+					undefined,
+				);
+				// A removal that overtook its upload leaves the id ended.
+				yield* drafts.removeAttachment(session, "overtaken-image", undefined);
+				yield* Deferred.succeed(failNow, undefined);
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				yield* takeUntil(
+					feed,
+					(told) => told._tag === "draft" && told.text === "hello\n\nand check",
+				);
+
+				// The composer's unsynced tail, an upload and a removal, as the RPCs reach the server.
+				const returned = "hello\n\nand check the tests";
+				yield* drafts.write(
+					session,
+					"and check the tests",
+					"client",
+					undefined,
+				);
+				expect(
+					yield* drafts.addAttachment(
+						session,
+						"late-image",
+						PNG,
+						"late.png",
+						undefined,
+					),
+				).toMatchObject({ attachment: { id: "late-image", name: "late.png" } });
+				expect(
+					yield* drafts.addAttachment(
+						session,
+						"overtaken-image",
+						PNG,
+						"overtaken.png",
+						undefined,
+					),
+				).toEqual({ ended: "removed" });
+				yield* drafts.removeAttachment(session, "typed-image", undefined);
+				expect(
+					yield* sql`SELECT text, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([{ text: returned, failed: 1 }]);
+				expect(
+					yield* sql`SELECT attachment.id, blob.size > 0 AS stored FROM draft_attachments attachment
+						JOIN attachment_blobs blob ON blob.hash = attachment.hash
+						WHERE attachment.draft_key = ${draftId} AND attachment.state = 'live'`,
+				).toEqual([{ id: "late-image", stored: 1 }]);
+				// No origin: the client that typed it has not seen the merge either.
+				const told = yield* takeUntil(
+					feed,
+					(told) => told._tag === "draft" && told.text === returned,
+				);
+				expect(told).not.toHaveProperty("from");
+				expect(told).toMatchObject({ launchError: expect.any(String) });
+
+				const edited = `${returned}!`;
+				yield* drafts.write({ draft: draftId }, edited, "client", project);
+				yield* drafts.write(session, "stale", "client", undefined);
+				expect(
+					yield* sql`SELECT text FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([{ text: edited }]);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"an upload bound for a failed launch's session lands in the draft it returned to after the draft is cleared",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const failNow = Deferred.makeUnsafe<void>();
+			const failing = Deferred.await(failNow).pipe(
+				Effect.andThen(Effect.die("setup failed")),
+			);
+			return Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const { sessionId } = yield* launch(yield* plan());
+				yield* Deferred.await(settingUp);
+				yield* Deferred.succeed(failNow, undefined);
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				yield* drafts.write({ draft: draftId }, "", "client", project);
+				expect(
+					yield* drafts.addAttachment(
+						{ session: sessionId },
+						"late-image",
+						PNG,
+						"late.png",
+						undefined,
+					),
+				).toMatchObject({ attachment: { id: "late-image" } });
 			}).pipe(
 				Effect.provide(
 					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
@@ -672,8 +808,12 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					yield* sql`SELECT text, promoted_session_id, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
 				).toEqual([{ text: "hello", promoted_session_id: null, failed: 1 }]);
 				expect(
-					yield* sql`SELECT id, state FROM draft_attachments WHERE draft_key = ${draftId}`,
-				).toEqual([{ id: "first:0", state: "live" }]);
+					yield* sql`SELECT id, state FROM draft_attachments WHERE draft_key = ${draftId} ORDER BY id`,
+				).toEqual([
+					{ id: "first:0", state: "live" },
+					// The sent id comes back ended, so a late Add of it stays out.
+					{ id: "image-1", state: "sent" },
+				]);
 				// The deletion names the draft it handed back, so every view on the session follows it there.
 				expect(
 					yield* sql`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,

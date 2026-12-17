@@ -1869,7 +1869,7 @@
 			"lib.server.ws-rpc-handler.WsRpcWebSocketHandler.onConnection": 16
 		},
 		"src/lib/server/ws-rpc.ts": {
-			"lib.server.ws-rpc.makeRoutedWsRpcServerLayer": 30
+			"lib.server.ws-rpc.makeRoutedWsRpcServerLayer": 25
 		},
 		"src/lib/server/ws-rpc/conversation.ts": {
 			"lib.server.ws-rpc.conversation.goalPause": 3

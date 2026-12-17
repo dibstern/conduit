@@ -288,6 +288,14 @@ export const makeInputDrafts: Effect.Effect<
 	const resolveKey = (key: InputDraftKey) =>
 		Effect.gen(function* () {
 			const row = yield* readRow(key);
+			if ("session" in key && row === undefined) {
+				// A failed launch's session sends what reaches it after its ending to the draft it returned to.
+				const [returned] = yield* sql<{
+					draft_key: string;
+				}>`SELECT draft_key FROM input_drafts
+					WHERE returned_from = ${key.session} AND kind = 'draft' AND promoted_session_id IS NULL`;
+				if (returned) return { draft: returned.draft_key };
+			}
 			return "draft" in key &&
 				row?.promoted_session_id != null &&
 				row.promoted_session_id !== inputDraftClaimMarker
@@ -320,6 +328,7 @@ export const makeInputDrafts: Effect.Effect<
 	// Ids derive from the input, so restoring the same refusal twice adds nothing.
 	// A ref whose blob is gone restores nothing: OR IGNORE does not cover the
 	// blob foreign key, and a failed send's settlement must not roll back on it.
+	// They go ahead of the composer's, as restored text does, so each is placed first, last ref first.
 	const restoreAttachments = (
 		key: InputDraftKey,
 		inputId: string,
@@ -327,12 +336,12 @@ export const makeInputDrafts: Effect.Effect<
 		observedAt = Date.now(),
 	) =>
 		Effect.forEach(
-			refs,
-			(ref, index) =>
+			[...refs.entries()].reverse(),
+			([index, ref]) =>
 				sql`INSERT OR IGNORE INTO draft_attachments
 				(id, draft_key, position, name, hash, state, created_at)
 				SELECT ${`${inputId}:${index}`}, ${keyOf(key)},
-				(SELECT COALESCE(MAX(position), -1) + 1 FROM draft_attachments WHERE draft_key = ${keyOf(key)}),
+				(SELECT COALESCE(MIN(position), 0) - 1 FROM draft_attachments WHERE draft_key = ${keyOf(key)}),
 				${ref.name ?? null}, blob.hash, 'live', ${observedAt}
 				FROM attachment_blobs blob WHERE blob.hash = ${ref.attachmentHash}`,
 			{ discard: true },
@@ -371,6 +380,30 @@ export const makeInputDrafts: Effect.Effect<
 				},
 			});
 			if ("draft" in key) yield* PubSub.publish(draftChanges, undefined);
+		});
+	// Text that reaches a failed launch's session after its ending goes in the draft it returned
+	// to, behind what the hand-back put there, until that draft's text is edited.
+	const forwardToReturned = (session: string, text: string) =>
+		Effect.gen(function* () {
+			const [returned] = yield* sql<{ draft_key: string }>`UPDATE input_drafts
+				SET text = CASE WHEN returned_text = '' THEN ${text}
+					ELSE returned_text || CASE WHEN ${text} != '' AND ${text} != returned_text
+						THEN '\n\n' || ${text} ELSE '' END END,
+					updated_at = ${Date.now()}
+				WHERE returned_from = ${session} AND kind = 'draft'
+				AND promoted_session_id IS NULL AND returned_text IS NOT NULL
+				RETURNING draft_key`.pipe(
+				Effect.catch((cause) =>
+					Effect.logError(
+						`Could not store input draft ${session} in its returned draft: ${cause}`,
+					).pipe(Effect.as([])),
+				),
+			);
+			if (returned)
+				yield* snapshotGate.withPermits(1)(
+					publishDraft({ draft: returned.draft_key }),
+				);
+			return returned !== undefined;
 		});
 	const selectedAttachments = (key: InputDraftKey, ids: readonly string[]) =>
 		Effect.gen(function* () {
@@ -484,36 +517,45 @@ export const makeInputDrafts: Effect.Effect<
 				} else if ("session" in key) {
 					// One statement resolves ownership and writes without the event commit
 					// permit. A deleted session cannot recreate its draft through a late sync.
-					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
+					const stored =
+						yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
 					SELECT id, project_id, 'session', ${text}, ${Date.now()}
 					FROM sessions WHERE id = ${key.session}
 					ON CONFLICT (draft_key) DO UPDATE SET
 						project_id = excluded.project_id, kind = excluded.kind,
 						text = excluded.text, updated_at = excluded.updated_at
-					WHERE input_drafts.promoted_session_id IS NULL`.pipe(
-						Effect.catch((cause) =>
-							Effect.logError(
-								`Could not store input draft ${key.session}: ${cause}`,
+					WHERE input_drafts.promoted_session_id IS NULL
+					RETURNING draft_key`.pipe(
+							Effect.catch((cause) =>
+								Effect.logError(
+									`Could not store input draft ${key.session}: ${cause}`,
+								).pipe(Effect.as(undefined)),
 							),
-						),
-					);
+						);
+					if (
+						stored?.length === 0 &&
+						(yield* forwardToReturned(key.session, text))
+					)
+						return;
 				} else if (projectId !== undefined) {
 					const stored = yield* (
 						text === ""
 							? sql.withTransaction(
 									Effect.gen(function* () {
+										// A draft a failed launch returned to stays, so uploads still bound for its session land.
 										const deleted = yield* sql<{
 											draft_key: string;
 										}>`DELETE FROM input_drafts
 											WHERE draft_key = ${key.draft} AND kind = 'draft'
-											AND promoted_session_id IS NULL
+											AND promoted_session_id IS NULL AND returned_from IS NULL
 											AND NOT EXISTS (SELECT 1 FROM draft_attachments WHERE draft_key = input_drafts.draft_key)
 											RETURNING draft_key`;
 										const cleared = yield* sql<{
 											draft_key: string;
 										}>`UPDATE input_drafts
 											SET text = '', updated_at = ${Date.now()},
-												launch_error = CASE WHEN text = '' THEN launch_error END
+												launch_error = CASE WHEN text = '' THEN launch_error END,
+												returned_text = CASE WHEN text = '' THEN returned_text END
 											WHERE draft_key = ${key.draft} AND kind = 'draft'
 											AND promoted_session_id IS NULL RETURNING draft_key`;
 										const blocked = yield* sql<{ draft_key: string }>`
@@ -533,7 +575,9 @@ export const makeInputDrafts: Effect.Effect<
 								project_id = excluded.project_id, text = excluded.text,
 								updated_at = excluded.updated_at,
 								launch_error = CASE WHEN input_drafts.text = excluded.text
-									THEN input_drafts.launch_error END
+									THEN input_drafts.launch_error END,
+								returned_text = CASE WHEN input_drafts.text = excluded.text
+									THEN input_drafts.returned_text END
 							WHERE input_drafts.kind = 'draft'
 							AND input_drafts.promoted_session_id IS NULL
 							RETURNING draft_key`.pipe(
@@ -688,6 +732,8 @@ export const makeInputDrafts: Effect.Effect<
 						"draft" in actualKey &&
 						(yield* sql`UPDATE input_drafts
 							SET text = ${text} || CASE WHEN text != '' AND text != ${text} THEN '\n\n' || text ELSE '' END,
+								returned_text = CASE WHEN returned_text IS NOT NULL THEN ${text} || CASE
+									WHEN returned_text != '' AND returned_text != ${text} THEN '\n\n' || returned_text ELSE '' END END,
 								updated_at = ${observedAt}
 							WHERE draft_key = ${actualKey.draft} AND kind = 'draft' AND promoted_session_id IS NULL
 							RETURNING draft_key`).length > 0;
@@ -813,7 +859,8 @@ export const makeInputDrafts: Effect.Effect<
 					// Move all states, including removed/sent ids, so a late Add stays ended.
 					yield* sql`UPDATE draft_attachments SET draft_key = ${sessionId}
 					WHERE draft_key = ${keyOf(key)}`.pipe(Effect.orDie);
-					yield* sql`UPDATE input_drafts SET promoted_session_id = ${sessionId}, text = '', updated_at = ${Date.now()}
+					yield* sql`UPDATE input_drafts SET promoted_session_id = ${sessionId}, text = '',
+						returned_from = NULL, returned_text = NULL, updated_at = ${Date.now()}
 					WHERE draft_key = ${keyOf(key)}`.pipe(Effect.orDie);
 					// One-shot, after the writes: the harness proves the whole create rolls back.
 					if (
@@ -858,12 +905,14 @@ export const makeInputDrafts: Effect.Effect<
 				Effect.gen(function* () {
 					const returned = yield* sql<{ draft_key: string }>`UPDATE input_drafts
 						SET text = COALESCE((SELECT text FROM input_drafts WHERE draft_key = ${sessionId} AND kind = 'session'), text),
-						promoted_session_id = NULL, launch_error = ${launchError}, updated_at = ${Date.now()}
+						promoted_session_id = NULL, launch_error = ${launchError},
+						returned_from = ${sessionId}, returned_text = '', updated_at = ${Date.now()}
 						WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id = ${sessionId}
 						RETURNING draft_key`;
 					if (returned.length === 0) return Effect.void;
+					// Move all states, including removed/sent ids, so a late Add stays ended.
 					yield* sql`UPDATE draft_attachments SET draft_key = ${draftId}
-						WHERE draft_key = ${sessionId} AND state = 'live'`;
+						WHERE draft_key = ${sessionId}`;
 					return snapshotGate.withPermits(1)(publishDraft({ draft: draftId }));
 				}),
 				options,
