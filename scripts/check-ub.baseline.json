@@ -713,7 +713,7 @@
 			"lib.frontend.stores.session-view.svelte.noteSessionChanged": 13
 		},
 		"src/lib/frontend/stores/session.svelte.ts": {
-			"lib.frontend.stores.session.svelte.applyFamilyChange": 25,
+			"lib.frontend.stores.session.svelte.applyFamilyChange": 21,
 			"lib.frontend.stores.session.svelte.getSettledSessionCount": 13,
 			"lib.frontend.stores.session.svelte.groupSessionsByAttention": 18,
 			"lib.frontend.stores.session.svelte.runSearchPage": 11,
@@ -841,7 +841,7 @@
 			"lib.frontend.transport.session-detail-wire.decodeSessionDetail": 19
 		},
 		"src/lib/frontend/transport/session-subscription.svelte.ts": {
-			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 13
+			"lib.frontend.transport.session-subscription.svelte.applySessionChange": 10
 		},
 		"src/lib/frontend/transport/shared-client.ts": {
 			"lib.frontend.transport.shared-client.connectWebSocket": 15,
