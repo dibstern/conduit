@@ -19,6 +19,7 @@ import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effe
 import { canonicalEvent } from "../../../../src/lib/persistence/events.js";
 import { openCodeInputMessageId } from "../../../../src/lib/provider/opencode/opencode-input-message-id.js";
 import { OpenCodeProviderInstance } from "../../../../src/lib/provider/opencode-provider-instance.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import { runningRunnerCommands } from "../../../../src/lib/provider/runner/runner-recovery.js";
 import { ProviderRuntimeIngestionLive } from "../../../helpers/daemon-turns.js";
 import {
@@ -185,7 +186,7 @@ it.effect(
 				yield* sql`SELECT status FROM provider_command_outbox WHERE command_id = 'input'`,
 			).toEqual([{ status: "failed" }]);
 			expect(
-				yield* sql`SELECT status FROM command_receipts WHERE command_id = 'input'`,
+				yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'input'`,
 			).toEqual([{ status: "side_effect_failed" }]);
 			expect(
 				yield* sql`SELECT state, run_id FROM turns WHERE user_message_id = 'input'`,

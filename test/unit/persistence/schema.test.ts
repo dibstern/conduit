@@ -88,6 +88,7 @@ describe("Schema Migration", () => {
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
 					[124, "sessions_drop_status"],
+					[125, "outbox_command_latest"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -196,6 +197,7 @@ describe("Schema Migration", () => {
 					[122, "outbox_running_derived"],
 					[123, "tool_row_lost_backfill_off_head"],
 					[124, "sessions_drop_status"],
+					[125, "outbox_command_latest"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -524,6 +526,11 @@ describe("Schema Migration", () => {
 				{
 					name: "idx_pending_inputs_session_version",
 					table: "pending_inputs",
+					unique: false,
+				},
+				{
+					name: "idx_provider_command_outbox_command",
+					table: "provider_command_outbox",
 					unique: false,
 				},
 				{

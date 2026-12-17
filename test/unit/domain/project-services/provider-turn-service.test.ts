@@ -115,7 +115,10 @@ import {
 	OrchestrationEngine,
 	type SendTurnCommand,
 } from "../../../../src/lib/provider/orchestration-engine.js";
-import { CommandReadModelRepository } from "../../../../src/lib/provider/orchestration-read-model.js";
+import {
+	COMMAND_RECEIPTS_AS_READ,
+	CommandReadModelRepository,
+} from "../../../../src/lib/provider/orchestration-read-model.js";
 import {
 	ProviderRegistry,
 	ProviderRegistryTag,
@@ -783,7 +786,7 @@ describe("ProviderTurnService", () => {
 							yield* Deferred.succeed(release, undefined);
 							yield* Deferred.await(ended);
 							expect(
-								yield* sql`SELECT status FROM command_receipts ORDER BY command_id`,
+								yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 							).toEqual([
 								{ status: "side_effect_completed" },
 								{ status: "side_effect_completed" },
@@ -1212,7 +1215,7 @@ describe("ProviderTurnService", () => {
 						yield* sql`SELECT status FROM provider_command_outbox WHERE effect_type = 'send_turn' ORDER BY command_id`,
 					).toEqual([{ status: "running" }, { status: "failed" }]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
 					).toEqual([
 						{ status: "side_effect_requested" },
 						{ status: "side_effect_failed" },
@@ -1307,7 +1310,7 @@ describe("ProviderTurnService", () => {
 						yield* sql`SELECT status FROM provider_command_outbox WHERE effect_type = 'send_turn'`,
 					).toEqual([{ status: "running" }]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id <> 'cmd-interrupt-default'`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id <> 'cmd-interrupt-default'`,
 					).toEqual([{ status: "side_effect_requested" }]);
 					expect(
 						yield* sql`SELECT type FROM events WHERE type IN ('turn.error', 'turn.interrupted')`,
@@ -1490,7 +1493,7 @@ describe("ProviderTurnService", () => {
 							yield* sql`SELECT state, started_at FROM turns WHERE id = 'queued-steer'`,
 						).toEqual([]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'queued-steer'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'queued-steer'`,
 						).toEqual([{ status: "side_effect_requested" }]);
 						yield* commit([
 							canonicalEvent(
@@ -1527,7 +1530,7 @@ describe("ProviderTurnService", () => {
 							{ id: "run-queued-steer", status: "completed" },
 						]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'queued-steer'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'queued-steer'`,
 						).toEqual([{ status: "side_effect_completed" }]);
 						expect(
 							yield* (yield* ReadQueryEffectTag).readInboxState("session-1"),
@@ -1645,7 +1648,7 @@ describe("ProviderTurnService", () => {
 							yield* sql`SELECT state, started_at FROM turns WHERE id = 'queued-steer'`,
 						).toEqual([]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'queued-steer'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'queued-steer'`,
 						).toEqual([{ status: "side_effect_requested" }]);
 						// Real placement/intake makes B stoppable; its own terminal settles it once.
 						yield* commit([
@@ -1683,7 +1686,7 @@ describe("ProviderTurnService", () => {
 							yield* sql`SELECT status FROM provider_runs WHERE id = 'run-queued-steer'`,
 						).toEqual([{ status: "completed" }]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'queued-steer'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'queued-steer'`,
 						).toEqual([{ status: "side_effect_completed" }]);
 						expect(
 							yield* sql`SELECT COUNT(*) AS n FROM events WHERE type IN ('turn.completed', 'turn.error', 'turn.interrupted') AND json_extract(metadata, '$.runId') = 'run-queued-steer'`,
@@ -1896,7 +1899,7 @@ describe("ProviderTurnService", () => {
 							{ command_id: "fresh-input", status: "running" },
 						]);
 						expect(
-							yield* sql`SELECT command_id, status FROM command_receipts WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
+							yield* sql`SELECT command_id, status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
 						).toEqual([
 							{ command_id: "active-input", status: "side_effect_failed" },
 							{ command_id: "fresh-input", status: "side_effect_requested" },
@@ -3089,7 +3092,7 @@ describe("ProviderTurnService", () => {
 							: [{ status: "error" }],
 					);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id <> 'cmd-interrupt-default'`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id <> 'cmd-interrupt-default'`,
 					).toEqual([{ status: "side_effect_failed" }]);
 					if (replay) {
 						yield* sql`DELETE FROM provider_command_outbox`;
@@ -3389,7 +3392,7 @@ describe("ProviderTurnService", () => {
 							yield* sql`SELECT state, started_at FROM turns WHERE id = 'indeterminate-b'`,
 						).toEqual([{ state: "completed", started_at: expect.any(Number) }]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'indeterminate-b'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'indeterminate-b'`,
 						).toEqual([{ status: "side_effect_completed" }]);
 						expect(
 							yield* (yield* ReadQueryEffectTag).readInboxState("session-1"),
@@ -3418,7 +3421,7 @@ describe("ProviderTurnService", () => {
 						{ status: "failed", error_code: "interrupted" },
 					]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id <> 'cmd-interrupt-default' ORDER BY command_id`,
 					).toEqual([
 						{ status: "side_effect_failed" },
 						{ status: "side_effect_failed" },

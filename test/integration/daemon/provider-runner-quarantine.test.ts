@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import {
 	ProcessHarness,
@@ -90,7 +91,7 @@ describe("durable controls on retired runners", () => {
 					expect(
 						store
 							.prepare(
-								"SELECT status, error_code, error FROM command_receipts WHERE command_id = ?",
+								`SELECT status, error_code, error FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 							)
 							.get(control.command_id),
 					).toEqual({
@@ -186,7 +187,7 @@ describe("durable controls on retired runners", () => {
 				.all(sessionId);
 			evidence["receipts"] = store
 				.prepare(
-					"SELECT command_id, status, error_code, error FROM command_receipts WHERE session_id = ?",
+					`SELECT command_id, status, error_code, error FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ?`,
 				)
 				.all(sessionId);
 			evidence["passed"] = true;

@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderControlPayloadSchema } from "../../../src/lib/provider/orchestration-command-contracts.js";
 import { controlFingerprintHash } from "../../../src/lib/provider/orchestration-command-fingerprint.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -67,9 +68,6 @@ describe("durable controls across daemon replacement", () => {
 				db.prepare(
 					"UPDATE provider_command_outbox SET recorded_status = 'pending' WHERE command_id = ?",
 				).run(commandId);
-				db.prepare(
-					"UPDATE command_receipts SET status = 'side_effect_requested' WHERE command_id = ?",
-				).run(commandId);
 			}
 			await harness.restart();
 			const restored = await harness.connect(sessionId);
@@ -100,7 +98,7 @@ describe("durable controls across daemon replacement", () => {
 					expect(
 						db
 							.prepare(
-								"SELECT fingerprint_hash, status FROM command_receipts WHERE command_id = ?",
+								`SELECT fingerprint_hash, status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 							)
 							.get(commandId),
 					).toEqual({
@@ -165,7 +163,7 @@ describe("durable controls across daemon replacement", () => {
 						.all(sessionId),
 					receipt: db
 						.prepare(
-							"SELECT fingerprint_hash, status FROM command_receipts WHERE command_id = ?",
+							`SELECT fingerprint_hash, status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 						)
 						.get(commandId),
 					runs: db
@@ -236,7 +234,7 @@ describe("durable controls across daemon replacement", () => {
 			const ends = () =>
 				db
 					.prepare(
-						"SELECT outbox.command_id, outbox.provider_process_id, outbox.status, outbox.attempt_count, outbox.error_code, receipt.status AS receipt_status, receipt.error_code AS receipt_error FROM provider_command_outbox outbox JOIN command_receipts receipt ON receipt.command_id = outbox.command_id AND receipt.project_key = outbox.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'end_session'",
+						`SELECT outbox.command_id, outbox.provider_process_id, outbox.status, outbox.attempt_count, outbox.error_code, receipt.status AS receipt_status, receipt.error_code AS receipt_error FROM provider_command_outbox outbox JOIN ${COMMAND_RECEIPTS_AS_READ} receipt ON receipt.command_id = outbox.command_id AND receipt.project_key = outbox.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'end_session'`,
 					)
 					.all(sessionId) as Array<{
 					command_id: string;
@@ -526,7 +524,7 @@ describe("durable controls across daemon replacement", () => {
 							.all(sessionId),
 						receipts: db
 							.prepare(
-								"SELECT command_id, status, error_code FROM command_receipts WHERE session_id = ?",
+								`SELECT command_id, status, error_code FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ?`,
 							)
 							.all(sessionId),
 						process: harness.proof(),
@@ -548,7 +546,7 @@ describe("durable controls across daemon replacement", () => {
 							.all(sessionId),
 						receipts: db
 							.prepare(
-								"SELECT command_id, status, error_code, error FROM command_receipts WHERE session_id = ?",
+								`SELECT command_id, status, error_code, error FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ?`,
 							)
 							.all(sessionId),
 						prompts: db

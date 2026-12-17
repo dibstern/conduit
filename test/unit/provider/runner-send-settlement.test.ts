@@ -44,6 +44,7 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type { ProcessRunnerDriver } from "../../../src/lib/provider/runner/process-runner-types.js";
@@ -2380,7 +2381,8 @@ for (const stale of ["claim", "transmission"] as const)
 							}),
 						]);
 					}
-					const before = yield* f.sql`SELECT status FROM command_receipts`;
+					const before =
+						yield* f.sql`SELECT status FROM ${f.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`;
 					yield* f.sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at) VALUES ('s', 'test-project', 'session', 'newer draft', 1)`;
 					const attachment = f.attachments[0];
 					if (!attachment?.onCommandReply)
@@ -2402,9 +2404,9 @@ for (const stale of ["claim", "transmission"] as const)
 					expect(yield* f.sql`SELECT status FROM provider_runs`).toEqual([
 						{ status: "pending" },
 					]);
-					expect(yield* f.sql`SELECT status FROM command_receipts`).toEqual(
-						before,
-					);
+					expect(
+						yield* f.sql`SELECT status FROM ${f.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual(before);
 					expect(
 						yield* f.sql`SELECT value FROM provider_state WHERE key = 'stale-write'`,
 					).toEqual([]);
@@ -2879,9 +2881,9 @@ for (const source of ["adoption", "retained reply", "reactor reply"] as const)
 					expect(
 						yield* f.sql`SELECT value FROM provider_state WHERE key = 'atomic-state'`,
 					).toEqual([]);
-					expect(yield* f.sql`SELECT status FROM command_receipts`).toEqual([
-						{ status: "side_effect_requested" },
-					]);
+					expect(
+						yield* f.sql`SELECT status FROM ${f.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([{ status: "side_effect_requested" }]);
 					expect(
 						yield* f.sql`SELECT text FROM input_drafts WHERE draft_key = 's'`,
 					).toEqual([]);
@@ -3529,7 +3531,7 @@ it.effect(
 					yield* f.sql`SELECT status, error_code FROM provider_command_outbox`,
 				).toEqual([{ status: "running", error_code: null }]);
 				expect(
-					yield* f.sql`SELECT status, error_code FROM command_receipts`,
+					yield* f.sql`SELECT status, error_code FROM ${f.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 				).toEqual([{ status: "side_effect_requested", error_code: null }]);
 				expect(
 					yield* f.sql`SELECT type FROM events WHERE type IN ('turn.completed', 'turn.error', 'turn.interrupted')`,
@@ -3918,9 +3920,9 @@ for (const stale of ["claim", "transmission"] as const)
 					expect(
 						yield* f.sql`SELECT status FROM provider_command_outbox`,
 					).toEqual([{ status: "running" }]);
-					expect(yield* f.sql`SELECT status FROM command_receipts`).toEqual([
-						{ status: "side_effect_requested" },
-					]);
+					expect(
+						yield* f.sql`SELECT status FROM ${f.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([{ status: "side_effect_requested" }]);
 					expect(
 						yield* f.sql`SELECT input_id FROM messages WHERE role = 'user'`,
 					).toEqual([]);

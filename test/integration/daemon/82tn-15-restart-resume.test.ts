@@ -30,6 +30,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	type ProcessBrowser,
@@ -79,7 +80,7 @@ function store(fixture: ProcessHarness, sessionId: string) {
 			sends: db
 				.prepare(`SELECT o.command_id, o.status, o.error_code, r.status AS receipt
 					FROM provider_command_outbox o
-					LEFT JOIN command_receipts r ON r.command_id = o.command_id
+					LEFT JOIN ${COMMAND_RECEIPTS_AS_READ} r ON r.command_id = o.command_id
 					WHERE o.session_id = ? AND o.effect_type = 'send_turn'
 					ORDER BY o.request_sequence`)
 				.all(sessionId) as Array<{

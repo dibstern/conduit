@@ -2608,6 +2608,11 @@ export const effectMigrationEntries = {
 		if (columns.some(({ name }) => name === "status"))
 			yield* sql`ALTER TABLE sessions DROP COLUMN status`;
 	}),
+	// 5dwwx.42: a receipt reads its side-effect status from its command's latest outbox row.
+	"0125_outbox_command_latest": executeSqlStatements(`
+		CREATE INDEX IF NOT EXISTS idx_provider_command_outbox_command
+			ON provider_command_outbox (command_id, project_key, request_sequence);
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

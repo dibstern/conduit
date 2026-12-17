@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeRunnerSocket } from "../../../src/lib/provider/claude/claude-runner-protocol.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { currentSendToken } from "../../../src/lib/provider/runner/runner-protocol.js";
 import type { SessionTurn } from "../../../src/lib/provider/runner/session-runner.js";
 import { proveCrashMatrixCell } from "../../helpers/crash-matrix-cell.js";
@@ -56,7 +57,7 @@ function stored(harness: ProcessHarness, sessionId: string) {
 			}>,
 			receipts: db
 				.prepare(
-					"SELECT receipt.status FROM command_receipts receipt JOIN provider_command_outbox outbox ON outbox.command_id = receipt.command_id AND outbox.project_key = receipt.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'send_turn' ORDER BY outbox.request_sequence",
+					`SELECT receipt.status FROM ${COMMAND_RECEIPTS_AS_READ} receipt JOIN provider_command_outbox outbox ON outbox.command_id = receipt.command_id AND outbox.project_key = receipt.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'send_turn' ORDER BY outbox.request_sequence`,
 				)
 				.all(sessionId) as Array<{ status: string }>,
 			indeterminate: db

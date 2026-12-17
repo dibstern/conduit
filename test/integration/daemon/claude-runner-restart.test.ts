@@ -27,6 +27,7 @@ const cleanupProcesses = makeProductionProcessTable();
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeRunnerSocket } from "../../../src/lib/provider/claude/claude-runner-protocol.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	currentSendToken,
 	type RunnerHello,
@@ -86,7 +87,7 @@ function persisted(harness: ProcessHarness, sessionId: string) {
 				.map(({ outcome }) => ({ outcome })),
 			commands: db
 				.prepare(
-					"SELECT o.command_id, o.run_id, o.status, r.status AS receipt_status FROM provider_command_outbox o LEFT JOIN command_receipts r ON r.command_id = o.command_id WHERE o.session_id = ? AND o.effect_type = 'send_turn' ORDER BY o.request_sequence",
+					`SELECT o.command_id, o.run_id, o.status, r.status AS receipt_status FROM provider_command_outbox o LEFT JOIN ${COMMAND_RECEIPTS_AS_READ} r ON r.command_id = o.command_id WHERE o.session_id = ? AND o.effect_type = 'send_turn' ORDER BY o.request_sequence`,
 				)
 				.all(sessionId) as Array<{
 				command_id: string;

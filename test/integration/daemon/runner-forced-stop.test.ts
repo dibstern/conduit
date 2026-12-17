@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { Effect, Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	makeProductionProcessTable,
 	makePsProcessAdapter,
@@ -338,7 +339,7 @@ function runnerRuns(harness: ProcessHarness, runnerId: string) {
 					command.command_id, command.status AS command_status, receipt.status AS receipt_status, turn.state AS turn_state
 				FROM provider_runs run
 				LEFT JOIN provider_command_outbox command ON command.run_id = run.id AND command.effect_type = 'send_turn'
-				LEFT JOIN command_receipts receipt ON receipt.command_id = command.command_id
+				LEFT JOIN ${COMMAND_RECEIPTS_AS_READ} receipt ON receipt.command_id = command.command_id
 				LEFT JOIN turns turn ON turn.run_id = run.id
 				WHERE run.runner_id = ? ORDER BY run.requested_at, run.id`,
 			)

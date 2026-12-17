@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { loadOpenCodeRecording } from "../../e2e/helpers/recorded-loader.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
 import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
@@ -150,7 +151,9 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 		expect(outbox().status).toBe("running");
 		expect(
 			db
-				.prepare("SELECT status FROM command_receipts WHERE command_id = ?")
+				.prepare(
+					`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
+				)
 				.get(inputId),
 		).toEqual({ status: "side_effect_requested" });
 		const afterStop = {
@@ -159,7 +162,9 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 			accepted: run().started_at !== null,
 			outbox: outbox().status,
 			receipt: db
-				.prepare("SELECT status FROM command_receipts WHERE command_id = ?")
+				.prepare(
+					`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
+				)
 				.get(inputId),
 		};
 		project.mock.injectSSEEvents([
@@ -172,7 +177,9 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 		expect(outbox().status).toBe("completed");
 		expect(
 			db
-				.prepare("SELECT status FROM command_receipts WHERE command_id = ?")
+				.prepare(
+					`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
+				)
 				.get(inputId),
 		).toEqual({ status: "side_effect_completed" });
 		expect(
@@ -193,7 +200,7 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 						outbox: outbox().status,
 						receipt: db
 							.prepare(
-								"SELECT status FROM command_receipts WHERE command_id = ?",
+								`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 							)
 							.get(inputId),
 					},

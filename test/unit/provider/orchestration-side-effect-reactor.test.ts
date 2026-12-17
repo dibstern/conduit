@@ -36,6 +36,7 @@ import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-que
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	ProviderSideEffectReactor,
 	type ProviderSideEffectReactorOptions,
@@ -167,9 +168,9 @@ describe("ProviderSideEffectReactor", () => {
 				expect(
 					yield* sql`SELECT status, error_code, attempt_count FROM provider_command_outbox`,
 				).toEqual([{ status: "running", error_code: null, attempt_count: 1 }]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_requested" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_requested" }]);
 				expect(
 					yield* sql`SELECT status, started_at FROM provider_runs`,
 				).toEqual([{ status: "pending", started_at: null }]);
@@ -266,9 +267,9 @@ describe("ProviderSideEffectReactor", () => {
 						expect(
 							yield* sql`SELECT error_code FROM provider_command_outbox`,
 						).toEqual([{ error_code: null }]);
-						expect(yield* sql`SELECT error_code FROM command_receipts`).toEqual(
-							[{ error_code: null }],
-						);
+						expect(
+							yield* sql`SELECT error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+						).toEqual([{ error_code: null }]);
 						yield* (yield* ProviderRuntimeIngestionTag).ingest({
 							eventId: "held-run-completed",
 							type: "turn.completed",
@@ -337,9 +338,9 @@ describe("ProviderSideEffectReactor", () => {
 				expect(
 					yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
 				).toEqual([{ status: "failed", attempt_count: 1 }]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_failed" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_failed" }]);
 				expect(
 					yield* sql`SELECT type FROM message_parts ORDER BY type`,
 				).toEqual([{ type: "error" }, { type: "file" }, { type: "text" }]);
@@ -419,7 +420,6 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
 				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 1, error_code = 'delivery_indeterminate'`;
-				yield* sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate'`;
 				yield* seedSendTurnOutbox(sql, {
 					commandId: "cmd-c",
 					requestSequence: 11,
@@ -505,7 +505,7 @@ describe("ProviderSideEffectReactor", () => {
 							yield* sql`SELECT status, error_code FROM provider_command_outbox`,
 						).toEqual([{ status: "failed", error_code: "interrupted" }]);
 						expect(
-							yield* sql`SELECT status, error_code FROM command_receipts`,
+							yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 						).toEqual([
 							{ status: "side_effect_failed", error_code: "interrupted" },
 						]);
@@ -765,7 +765,9 @@ describe("ProviderSideEffectReactor", () => {
 						terminal === "turn.completed" ? "completed" : "error",
 					);
 					expect(signal.aborted).toBe(false);
-					expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
+					expect(
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([
 						{
 							status:
 								terminal === "turn.completed"
@@ -885,7 +887,7 @@ describe("ProviderSideEffectReactor", () => {
 				expect(
 					yield* sql`SELECT outbox.status AS outbox_status, outbox.error_code,
 				receipt.status AS receipt_status, receipt.error_code AS receipt_error_code
-				FROM provider_command_outbox outbox JOIN command_receipts receipt ON receipt.command_id = outbox.command_id`,
+				FROM provider_command_outbox outbox JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ON receipt.command_id = outbox.command_id`,
 				).toEqual([
 					{
 						outbox_status: "failed",
@@ -1172,7 +1174,7 @@ describe("ProviderSideEffectReactor", () => {
 			).toEqual({ status: "completed", attempt_count: 1 });
 			expect(
 				(yield* sql.unsafe<{ status: string }>(
-					"SELECT status FROM command_receipts WHERE command_id = ?",
+					`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 					["cmd-1"],
 				))[0],
 			).toEqual({ status: "side_effect_completed" });
@@ -1480,8 +1482,8 @@ describe("ProviderSideEffectReactor", () => {
 			}).pipe(Effect.provide(reactorTestLayer)),
 	);
 
-	// A direct waiter must not bypass backoff, and a failed claim must escape
-	// the drain so its scheduler can log and delay instead of hot-looping.
+	// A direct waiter must not bypass backoff: it reads the send's retryable
+	// failure as its durable outcome instead of claiming the retry early.
 	it.effect("does not let runCommand claim a retry before its deadline", () =>
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
@@ -1724,7 +1726,7 @@ describe("ProviderSideEffectReactor", () => {
 					expect(runs[1]).not.toBe(runs[0]);
 					yield* Deferred.await(started);
 					expect(
-						yield* sql`SELECT status, error_code FROM command_receipts WHERE command_id = 'cmd-1'`,
+						yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'cmd-1'`,
 					).toEqual([{ status: "side_effect_requested", error_code: null }]);
 					expect(
 						yield* sql`SELECT run_id FROM provider_command_outbox WHERE request_sequence = 10`,
@@ -1918,12 +1920,8 @@ describe("ProviderSideEffectReactor", () => {
 				// Simulate a concurrent executor that already claimed the row and
 				// completed the command between this fiber's SELECT and markRunning.
 				yield* sql.unsafe(
-					"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'completed' WHERE request_sequence = ?",
 					[10],
-				);
-				yield* sql.unsafe(
-					"UPDATE command_receipts SET status = 'side_effect_completed' WHERE command_id = ?",
-					["cmd-1"],
 				);
 				const reactor = yield* makeReactor({
 					registry: new ProviderRegistry([makeProvider(sendTurn)]),
@@ -1997,8 +1995,8 @@ describe("ProviderSideEffectReactor", () => {
 				).toBe(true);
 
 				yield* sql.unsafe(
-					"UPDATE command_receipts SET status = 'side_effect_completed' WHERE command_id = ?",
-					["cmd-1"],
+					"UPDATE provider_command_outbox SET recorded_status = 'completed' WHERE request_sequence = ?",
+					[10],
 				);
 				yield* TestClock.adjust("100 millis");
 
@@ -2045,17 +2043,9 @@ describe("ProviderSideEffectReactor", () => {
 						),
 					).toBe(true);
 
-					yield* sql.withTransaction(
-						Effect.all([
-							sql.unsafe(
-								"UPDATE provider_command_outbox SET recorded_status = ?, error_code = ? WHERE request_sequence = ?",
-								[outboxStatus, errorCode, requestSequence],
-							),
-							sql.unsafe(
-								"UPDATE command_receipts SET status = 'side_effect_failed', error_code = ? WHERE command_id = ?",
-								[errorCode, commandId],
-							),
-						]),
+					yield* sql.unsafe(
+						"UPDATE provider_command_outbox SET recorded_status = ?, error_code = ? WHERE request_sequence = ?",
+						[outboxStatus, errorCode, requestSequence],
 					);
 					yield* TestClock.adjust("100 millis");
 
@@ -2205,12 +2195,12 @@ describe("ProviderSideEffectReactor", () => {
 			}).pipe(Effect.provide(reactorTestLayer)),
 	);
 
-	// Terminal append, run projection, and receipt writes can each fail. A failed
+	// Terminal append, run projection, and outbox settlement can each fail. A failed
 	// transaction must retain the running claim for recovery, with no half-ended run.
 	for (const failureAt of [
 		"terminal",
 		"projection",
-		"receipt",
+		"settlement",
 		"none",
 	] as const) {
 		it.effect(`settles a failed run atomically when ${failureAt} fails`, () =>
@@ -2227,9 +2217,9 @@ describe("ProviderSideEffectReactor", () => {
 				if (failureAt === "projection")
 					yield* sql`CREATE TRIGGER fail_projection BEFORE UPDATE OF status ON provider_runs
 						WHEN NEW.status = 'error' BEGIN SELECT RAISE(ABORT, 'projection failed'); END`;
-				if (failureAt === "receipt")
-					yield* sql`CREATE TRIGGER fail_receipt BEFORE UPDATE OF status ON command_receipts
-						WHEN NEW.status = 'side_effect_failed' BEGIN SELECT RAISE(ABORT, 'receipt failed'); END`;
+				if (failureAt === "settlement")
+					yield* sql`CREATE TRIGGER fail_settlement BEFORE UPDATE OF recorded_status ON provider_command_outbox
+						WHEN NEW.recorded_status = 'failed' BEGIN SELECT RAISE(ABORT, 'settlement failed'); END`;
 				const reactor = yield* makeReactor({
 					registry: new ProviderRegistry(),
 				});
@@ -2239,7 +2229,9 @@ describe("ProviderSideEffectReactor", () => {
 				expect(yield* sql`SELECT status FROM provider_command_outbox`).toEqual([
 					{ status: committed ? "failed" : "running" },
 				]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([
 					{
 						status: committed ? "side_effect_failed" : "side_effect_requested",
 					},

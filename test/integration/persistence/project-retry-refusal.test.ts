@@ -12,6 +12,7 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { DurableCommandCommitRepository } from "../../../src/lib/provider/orchestration-command-commit.js";
 import { decideDurableSendTurnCommand } from "../../../src/lib/provider/orchestration-decider.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
@@ -145,8 +146,8 @@ it.each(
 								{ status: "retryable_failed", error_code: "network_error" },
 							]);
 							yield* sql.unsafe("CREATE TABLE refusals (command_id TEXT)");
-							yield* sql.unsafe(`CREATE TRIGGER count_refusals AFTER UPDATE ON command_receipts
-							WHEN NEW.error_code IN ('project_inactive', 'project_unavailable')
+							yield* sql.unsafe(`CREATE TRIGGER count_refusals AFTER UPDATE ON provider_command_outbox
+							WHEN NEW.error_code IN ('project_inactive', 'project_unavailable') AND NEW.error_code IS NOT OLD.error_code
 							BEGIN INSERT INTO refusals VALUES (NEW.command_id); END`);
 						}
 						const reactor = new ProviderSideEffectReactor({
@@ -166,7 +167,7 @@ it.each(
 								error_code: string | null;
 								error: string | null;
 								updated_at: number;
-							}>`SELECT status, error_code, error, updated_at FROM command_receipts`,
+							}>`SELECT status, error_code, error, updated_at FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 							refusals: yield* sql`SELECT command_id FROM refusals`,
 							runs: yield* sql`SELECT status FROM provider_runs ORDER BY rowid`,
 							messages: yield* sql`SELECT id FROM messages WHERE role = 'user'`,

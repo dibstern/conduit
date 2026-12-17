@@ -42,6 +42,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { LEDGER_EFFECT_TYPES } from "../../../../src/lib/persistence/effect/run-ledger-arm.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import type { landedUnitRows } from "../../../../src/lib/provider/run-ledger/run-ledger-unit-rows.js";
 import { writeTraceArtifact } from "./harness.js";
 import {
@@ -100,6 +101,12 @@ const sourceAtR2 = (unit: string): string =>
 		.replace(
 			/(UPDATE provider_command_outbox\s+SET )status = /g,
 			"$1settled_transmission = attempt_count, recorded_status = ",
+		)
+		// 5dwwx.42 derived a receipt's side-effect status from its command's outbox row, so no
+		// projector moves the stored status any more: R2's receipt read reads the receipt as derived.
+		.replace(
+			"command.effect_type, run.status AS run_status FROM command_receipts receipt",
+			`command.effect_type, run.status AS run_status FROM ${COMMAND_RECEIPTS_AS_READ} receipt`,
 		);
 
 interface Difference {

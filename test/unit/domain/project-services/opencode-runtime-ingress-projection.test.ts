@@ -44,6 +44,7 @@ import {
 	createEventId,
 } from "../../../../src/lib/persistence/events.js";
 import { openCodeInputMessageId } from "../../../../src/lib/provider/opencode/opencode-input-message-id.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderRuntimeIngestionLive } from "../../../helpers/daemon-turns.js";
 import { makeSSEEvent } from "../../../helpers/sse-factories.js";
 
@@ -378,7 +379,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 						yield* sql`SELECT r.status AS run_status, o.status AS command_status,
 							c.status AS receipt_status FROM provider_runs r
 							JOIN provider_command_outbox o ON o.run_id = r.id
-							JOIN command_receipts c ON c.command_id = o.command_id WHERE r.id = 'run-a'`,
+							JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} c ON c.command_id = o.command_id WHERE r.id = 'run-a'`,
 				};
 			}),
 		);

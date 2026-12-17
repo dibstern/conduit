@@ -50,6 +50,7 @@ import {
 } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type {
@@ -382,7 +383,7 @@ describe("Run Ledger 2.1 unit rows (25scs)", () => {
 						},
 					]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id = 'u1'`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'u1'`,
 					).toEqual([{ status: "side_effect_failed" }]);
 					const view = yield* loadLedgerView("s1");
 					expect(view?.active).toBeUndefined();

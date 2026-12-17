@@ -10,6 +10,7 @@ import {
 	DurableCommandCommitRepository,
 } from "../../../src/lib/provider/orchestration-command-commit.js";
 import type { ProviderControlPayload } from "../../../src/lib/provider/orchestration-command-contracts.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 
 function commitInput(
@@ -259,7 +260,8 @@ describe("DurableCommandCommitRepository", () => {
 					})),
 				});
 				const before = JSON.stringify({
-					receipts: yield* sql`SELECT * FROM command_receipts`,
+					receipts:
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 					outbox: yield* sql`SELECT * FROM provider_command_outbox`,
 				});
 				const result = yield* Effect.result(
@@ -268,7 +270,8 @@ describe("DurableCommandCommitRepository", () => {
 				expect(result._tag).toBe("Failure");
 				expect(
 					JSON.stringify({
-						receipts: yield* sql`SELECT * FROM command_receipts`,
+						receipts:
+							yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 						outbox: yield* sql`SELECT * FROM provider_command_outbox`,
 					}),
 				).toBe(before);
@@ -297,7 +300,9 @@ describe("DurableCommandCommitRepository", () => {
 				expect(
 					JSON.stringify(yield* sql`SELECT * FROM provider_command_outbox`),
 				).toBe(before);
-				expect(yield* sql`SELECT * FROM command_receipts`).toEqual([]);
+				expect(
+					yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([]);
 				expect(yield* sql`SELECT * FROM events`).toEqual([]);
 			}),
 		),
@@ -312,7 +317,7 @@ describe("DurableCommandCommitRepository", () => {
 
 					expect(stored).toHaveLength(2);
 					expect(
-						yield* sql`SELECT status, fingerprint_hash FROM command_receipts WHERE command_id = ${"cmd-1"}`,
+						yield* sql`SELECT status, fingerprint_hash FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${"cmd-1"}`,
 					).toEqual([
 						{ status: "side_effect_requested", fingerprint_hash: "sha256:abc" },
 					]);
@@ -357,7 +362,9 @@ describe("DurableCommandCommitRepository", () => {
 							SELECT request_sequence, status FROM provider_command_outbox
 							WHERE command_id = ${"cmd-1"} ORDER BY request_sequence`,
 					).toEqual([{ request_sequence: 1, status: "running" }]);
-					expect(yield* sql`SELECT * FROM command_receipts`).toEqual([]);
+					expect(
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([]);
 					expect(yield* sql`SELECT * FROM events`).toEqual([]);
 				}),
 			),
@@ -374,7 +381,9 @@ describe("DurableCommandCommitRepository", () => {
 
 				expect(result._tag).toBe("Failure");
 				expect(yield* sql`SELECT * FROM events`).toEqual([]);
-				expect(yield* sql`SELECT * FROM command_receipts`).toEqual([]);
+				expect(
+					yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([]);
 				expect(yield* sql`SELECT * FROM provider_command_outbox`).toEqual([]);
 				expect(yield* sql`SELECT * FROM provider_command_meta`).toEqual([]);
 			}),
@@ -392,7 +401,9 @@ describe("DurableCommandCommitRepository", () => {
 
 				expect(result._tag).toBe("Failure");
 				expect(yield* sql`SELECT * FROM events`).toEqual([]);
-				expect(yield* sql`SELECT * FROM command_receipts`).toEqual([]);
+				expect(
+					yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([]);
 				expect(yield* sql`SELECT * FROM provider_command_outbox`).toEqual([]);
 			}),
 		),

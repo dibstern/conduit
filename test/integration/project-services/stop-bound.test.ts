@@ -45,6 +45,7 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { inboxRunStatusQuery } from "../../../src/lib/persistence/inbox-run-status-query.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { getOrchestrationLayer } from "../../../src/lib/provider/orchestration-wiring.js";
 import {
 	DaemonTurnsOrOwn,
@@ -385,7 +386,7 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 						},
 					]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id = 'stop-original'`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'stop-original'`,
 					).toEqual([{ status: "side_effect_requested" }]);
 					expect(api.session.prompt).toHaveBeenCalledOnce();
 					expect(turns.turnFences("session-1").stopping).toBe(true);
@@ -401,7 +402,7 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 						WHERE command_id = 'original'`,
 					).toEqual([{ status: "failed", error_code: "stop_unconfirmed" }]);
 					expect(
-						yield* sql`SELECT status, error_code FROM command_receipts
+						yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
 						WHERE command_id = 'original'`,
 					).toEqual([
 						{ status: "side_effect_failed", error_code: "stop_unconfirmed" },
@@ -472,8 +473,8 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 						{ status: "error", started_at: null },
 					]);
 					expect(
-						yield* sql`SELECT command_id, status, error_code FROM command_receipts
-						WHERE command_id IN ('original', 'replacement') ORDER BY rowid`,
+						yield* sql`SELECT command_id, status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
+						WHERE command_id IN ('original', 'replacement') ORDER BY accepted_sequence`,
 					).toEqual([
 						{
 							command_id: "original",
@@ -600,7 +601,7 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 						},
 					]);
 					expect(
-						yield* sql`SELECT status, error_code, json_extract(error, '$.causeMessage') AS reason FROM command_receipts WHERE command_id = 'stop-replaced-process'`,
+						yield* sql`SELECT status, error_code, json_extract(error, '$.causeMessage') AS reason FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'stop-replaced-process'`,
 					).toEqual([
 						{
 							status: "side_effect_failed",

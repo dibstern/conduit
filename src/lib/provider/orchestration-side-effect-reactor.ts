@@ -86,6 +86,7 @@ import type {
 	OrchestrationEngine,
 	ProviderCallRequest,
 } from "./orchestration-engine.js";
+import { COMMAND_RECEIPTS_AS_READ } from "./orchestration-read-model.js";
 import { toEventSinkError } from "./project-event-sink.js";
 import type { ProviderRegistry } from "./provider-registry.js";
 import { resolveTurnImages } from "./resolve-turn-images.js";
@@ -1099,9 +1100,6 @@ export class ProviderSideEffectReactor {
 							)
 						)`;
 							if (marked.length && row.run_id) {
-								yield* this.options
-									.sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate'
-						WHERE command_id = ${row.command_id} AND project_key = ${row.project_key} AND status = 'side_effect_requested'`;
 								yield* stamp((version) =>
 									stampSessionVersions(
 										this.options.sql,
@@ -2789,7 +2787,7 @@ export class ProviderSideEffectReactor {
 			readonly run_status: string | null;
 			readonly effect_type: string | null;
 			readonly error: string | null;
-		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, run.status AS run_status FROM command_receipts receipt
+		}>`SELECT receipt.status, receipt.error_code, receipt.error, command.effect_type, run.status AS run_status FROM ${this.options.sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
 			LEFT JOIN provider_command_outbox command ON command.command_id = receipt.command_id
 				AND command.project_key = receipt.project_key AND command.request_sequence = (
 					SELECT MAX(request_sequence) FROM provider_command_outbox WHERE command_id = receipt.command_id AND project_key = receipt.project_key)
@@ -2861,19 +2859,11 @@ export class ProviderSideEffectReactor {
 		row: ProviderCommandOutboxRow,
 		updatedAt: number,
 	): Effect.Effect<void, ProviderCommandStoreFailure> {
-		const { sql } = this.options;
 		return this.options
 			.write((project) =>
-				Effect.gen({ self: this }, function* () {
-					yield* sql`
-					UPDATE command_receipts
-					SET status = 'side_effect_completed', updated_at = ${updatedAt}
-					WHERE command_id = ${row.command_id}
-						AND project_key = ${row.project_key}`;
-					yield* this.appendInWrite(project, row.project_key, [
-						controlOutcome(row, { tag: "succeeded" }, updatedAt),
-					]);
-				}),
+				this.appendInWrite(project, row.project_key, [
+					controlOutcome(row, { tag: "succeeded" }, updatedAt),
+				]),
 			)
 			.pipe(Effect.mapError(storeFailure("markCompleted")));
 	}
@@ -2984,8 +2974,8 @@ export class ProviderSideEffectReactor {
 					AND attempt_count = ${row.attempt_count}`;
 						if (held) {
 							yield* this.options
-								.sql`UPDATE command_receipts SET status = ${retryable ? "side_effect_requested" : failure ? "side_effect_failed" : "side_effect_completed"}, error_code = ${errorCode}, error = ${errorJson}, updated_at = ${updatedAt}
-				WHERE command_id = ${row.command_id} AND project_key = ${row.project_key} AND status = 'side_effect_requested'`;
+								.sql`UPDATE command_receipts SET error = ${errorJson}, updated_at = ${updatedAt}
+				WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}`;
 							const current = reopened
 								? yield* this.options
 										.sql`SELECT id FROM pending_approvals WHERE id = ${reopened.event.data.id} AND session_id = ${row.session_id} AND provider_process_id = ${row.provider_process_id} AND status = 'resolved' AND version = ${reopened.version}`
@@ -3367,19 +3357,17 @@ export class ProviderSideEffectReactor {
 						)
 							return;
 						yield* this.options
-							.sql`UPDATE command_receipts SET status = 'side_effect_failed',
-					error_code = ${code}, error = ${JSON.stringify({
-						_tag: failure._tag,
-						providerId: row.provider_id,
-						operation: row.effect_type,
-						code,
-						causeMessage:
-							failure.cause instanceof Error
-								? failure.cause.message
-								: String(failure.cause),
-					})}, updated_at = ${now}
-					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}
-						AND status IN ('side_effect_requested', 'side_effect_failed')`;
+							.sql`UPDATE command_receipts SET error = ${JSON.stringify({
+							_tag: failure._tag,
+							providerId: row.provider_id,
+							operation: row.effect_type,
+							code,
+							causeMessage:
+								failure.cause instanceof Error
+									? failure.cause.message
+									: String(failure.cause),
+						})}, updated_at = ${now}
+					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}`;
 						if (unstarted) {
 							const store = yield* makeEventStoreEffect.pipe(
 								Effect.provideService(SqlClient.SqlClient, this.options.sql),
@@ -3478,26 +3466,18 @@ export class ProviderSideEffectReactor {
 		const nextAttemptAt = retryable
 			? updatedAt + Duration.toMillis(retryBackoff(row.attempt_count))
 			: null;
-		const { sql } = this.options;
 		return this.options
 			.write((project) =>
-				Effect.gen({ self: this }, function* () {
-					yield* sql`
-					UPDATE command_receipts
-					SET status = 'side_effect_failed', error_code = ${errorCode}, updated_at = ${updatedAt}
-					WHERE command_id = ${row.command_id}
-						AND project_key = ${row.project_key}`;
-					// A control row's failure, reported as its effect_outcome (3.4, 3.12).
-					yield* this.appendInWrite(project, row.project_key, [
-						controlOutcome(
-							row,
-							nextAttemptAt === null
-								? { tag: "permanent", code: errorCode }
-								: { tag: "retryable", retryAt: nextAttemptAt, code: errorCode },
-							updatedAt,
-						),
-					]);
-				}),
+				// A control row's failure, reported as its effect_outcome (3.4, 3.12).
+				this.appendInWrite(project, row.project_key, [
+					controlOutcome(
+						row,
+						nextAttemptAt === null
+							? { tag: "permanent", code: errorCode }
+							: { tag: "retryable", retryAt: nextAttemptAt, code: errorCode },
+						updatedAt,
+					),
+				]),
 			)
 			.pipe(Effect.mapError(storeFailure("markFailed")));
 	}

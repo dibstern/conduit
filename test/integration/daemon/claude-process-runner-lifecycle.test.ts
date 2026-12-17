@@ -20,6 +20,7 @@ import { accountsStateFromInstances } from "../../../src/lib/account-directory.j
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { ClaudeRunnerSocket } from "../../../src/lib/provider/claude/claude-runner-protocol.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
 import {
 	RUNNER_PROTOCOL_VERSION,
@@ -67,7 +68,7 @@ function snapshot(harness: ProcessHarness, sessionId: string) {
 				.all(sessionId),
 			ends: db
 				.prepare(
-					"SELECT outbox.command_id, outbox.provider_process_id, outbox.status, outbox.attempt_count, receipt.status AS receipt_status FROM provider_command_outbox outbox JOIN command_receipts receipt ON receipt.command_id = outbox.command_id AND receipt.project_key = outbox.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'end_session' ORDER BY outbox.request_sequence",
+					`SELECT outbox.command_id, outbox.provider_process_id, outbox.status, outbox.attempt_count, receipt.status AS receipt_status FROM provider_command_outbox outbox JOIN ${COMMAND_RECEIPTS_AS_READ} receipt ON receipt.command_id = outbox.command_id AND receipt.project_key = outbox.project_key WHERE outbox.session_id = ? AND outbox.effect_type = 'end_session' ORDER BY outbox.request_sequence`,
 				)
 				.all(sessionId) as Array<{
 				command_id: string;
@@ -92,7 +93,7 @@ function snapshot(harness: ProcessHarness, sessionId: string) {
 			).map((row) => row.run_id),
 			receipts: db
 				.prepare(
-					"SELECT receipt.status FROM command_receipts receipt JOIN provider_command_outbox outbox ON outbox.command_id = receipt.command_id WHERE outbox.session_id = ? AND outbox.effect_type = 'send_turn' ORDER BY outbox.request_sequence",
+					`SELECT receipt.status FROM ${COMMAND_RECEIPTS_AS_READ} receipt JOIN provider_command_outbox outbox ON outbox.command_id = receipt.command_id WHERE outbox.session_id = ? AND outbox.effect_type = 'send_turn' ORDER BY outbox.request_sequence`,
 				)
 				.all(sessionId),
 			approvals: db

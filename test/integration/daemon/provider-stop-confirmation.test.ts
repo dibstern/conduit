@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderStopSnapshot } from "../../../src/lib/contracts/stored-event.js";
 import { ProviderControlPayloadSchema } from "../../../src/lib/provider/orchestration-command-contracts.js";
 import { controlFingerprintHash } from "../../../src/lib/provider/orchestration-command-fingerprint.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
 
@@ -200,7 +201,9 @@ describe("Stop waits for provider confirmation", () => {
 			await Promise.all([stop, secondStop]);
 			expect(
 				db
-					.prepare("SELECT status FROM command_receipts WHERE command_id = ?")
+					.prepare(
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
+					)
 					.get(commandId),
 			).toEqual({ status: "side_effect_completed" });
 			void browser
@@ -494,7 +497,7 @@ describe("Stop waits for provider confirmation", () => {
 			expect(
 				db
 					.prepare(
-						"SELECT command_id, status FROM command_receipts WHERE command_id IN (?, ?) ORDER BY command_id",
+						`SELECT command_id, status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id IN (?, ?) ORDER BY command_id`,
 					)
 					.all(commandId, `${commandId}:retire`),
 			).toEqual([
@@ -568,7 +571,7 @@ describe("Stop waits for provider confirmation", () => {
 					.all(sessionId),
 				receipts: db
 					.prepare(
-						"SELECT command_id, status, error_code, error FROM command_receipts WHERE session_id = ?",
+						`SELECT command_id, status, error_code, error FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ?`,
 					)
 					.all(sessionId),
 				events: db

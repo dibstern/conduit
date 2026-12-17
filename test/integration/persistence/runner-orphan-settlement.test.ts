@@ -10,6 +10,7 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import { makeRunnerReceiptStore } from "../../../src/lib/provider/runner/runner-receipts.js";
@@ -204,7 +205,8 @@ it.each([
 						ownedAfter: reactor.ownsPendingSend("session", "command", 1, 1),
 						commands:
 							yield* sql`SELECT status, attempt_count, error_code FROM provider_command_outbox`,
-						receipts: yield* sql`SELECT status FROM command_receipts`,
+						receipts:
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 						runs: yield* sql`SELECT status FROM provider_runs`,
 						terminals:
 							yield* sql`SELECT type FROM events WHERE type IN ('turn.error', 'turn.completed')`,

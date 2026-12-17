@@ -11,12 +11,12 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import {
 	effectMigrationEntries,
 	makeEffectSqlMigrator,
 } from "../../../src/lib/persistence/effect/migrations.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { sendToken } from "../../../src/lib/provider/runner/runner-protocol.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
@@ -41,7 +41,7 @@ function provenance(fixture: ProcessHarness, slug: string) {
 				.all(slug),
 			receipts: db
 				.prepare(`SELECT command_type, status, project_key, COUNT(*) AS count
-				FROM command_receipts WHERE project_key = ? GROUP BY command_type, status, project_key
+				FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE project_key = ? GROUP BY command_type, status, project_key
 				ORDER BY command_type, status, project_key`)
 				.all(slug),
 			tables: tables.map((table) => ({

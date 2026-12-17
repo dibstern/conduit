@@ -11,6 +11,7 @@ import { settleOutboxRow } from "../../persistence/effect/run-ledger-arm.js";
 import { stampSessionVersions } from "../../persistence/effect/session-version.js";
 import { isRecord } from "../../utils.js";
 import { isClaudeResumeRefused } from "../event-sink-errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../orchestration-read-model.js";
 import { translateProviderRuntimeEventToDomain } from "../provider-runtime-event-to-domain.js";
 import type { TurnResult } from "../types.js";
 import type { runningRunnerCommands } from "./runner-recovery.js";
@@ -112,13 +113,14 @@ const settleRunnerCommandReply = (
 		// An undecodable payload still settles; it only skips the payload's duties.
 		const payload =
 			payloadResult?._tag === "Success" ? payloadResult.success : undefined;
-		// Receipt and terminal stay in this caller-owned transaction.
+		// Receipt and terminal stay in this caller-owned transaction; the terminal ends the row after.
 		yield* sql`UPDATE command_receipts
 			SET error = ${failure ? JSON.stringify(failure) : result?.error ? JSON.stringify(result.error) : null}
 			WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}
-				AND status = 'side_effect_requested'
 				AND ${row.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
-					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})`;
+					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})
+				AND (SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt
+					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}) = 'side_effect_requested'`;
 		const inputId = payload
 			? payload.continuation === true
 				? (payload.commandId ?? row.command_id)
@@ -343,7 +345,7 @@ export const settleDirectSend = (
 			outcome === "succeeded"
 				? undefined
 				: (terminal.error?.code ?? terminal.status);
-		const ended = yield* settleOutboxRow(
+		yield* settleOutboxRow(
 			tx.sql,
 			{
 				projectId: row.project_key,
@@ -362,13 +364,6 @@ export const settleDirectSend = (
 			},
 			observedAt,
 		);
-		if (ended)
-			yield* tx.sql`UPDATE command_receipts
-			SET status = ${outcome === "succeeded" ? "side_effect_completed" : "side_effect_failed"},
-				error_code = ${code ?? null},
-				updated_at = ${observedAt} WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}
-				AND ${row.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
-					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})`;
 		yield* tx.stamp((version) =>
 			stampSessionVersions(tx.sql, [row.session_id], version),
 		);

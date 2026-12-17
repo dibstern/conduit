@@ -21,6 +21,7 @@ import {
 } from "../../../src/lib/persistence/effect/live.js";
 import { makeRetireReplacedProcessPrompts } from "../../../src/lib/persistence/effect/retire-pending-prompts.js";
 import { makeClaudeProviderRuntime } from "../../../src/lib/provider/claude/claude-provider-runtime.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { makeProductionProcessTable } from "../../../src/lib/provider/runner/process-table.js";
 import { settleUnclaimedRunnerCommands } from "../../../src/lib/provider/runner/runner-recovery.js";
 import * as runnerRegistry from "../../../src/lib/provider/runner/runner-registry.js";
@@ -311,7 +312,7 @@ it.each([
 			.all(sessionA);
 		const receiptsA = db
 			.prepare(
-				"SELECT status FROM command_receipts WHERE session_id = ? AND command_type = 'send_turn'",
+				`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ? AND command_type = 'send_turn'`,
 			)
 			.all(sessionA);
 		expect(completedA).toEqual([{ status: exits ? "failed" : "completed" }]);

@@ -278,7 +278,7 @@ export interface OutboxRowEnd {
  * only on the row's current transmission while the row is unended, and a retryable lands once per
  * transmission, so a stale or duplicate end writes nothing. A final end still ends a row
  * retryable at its transmission: a refusal ends the command, not a transmission. It reads back
- * whether it wrote, so a caller writes the receipt only for a row it ended.
+ * whether it wrote. The command's receipt reads its status from this row (COMMAND_RECEIPTS_AS_READ).
  */
 export const settleOutboxRow = (
 	sql: SqlClient.SqlClient,
@@ -315,7 +315,7 @@ export const settleOutboxRow = (
 /**
  * 5dwwx.39, .40: the arm alone writes a control row's outcome, in the write that folds it, and a
  * direct send's delivery_indeterminate marker, which ends nothing. Send rows end by their
- * settlers, which write the receipt the same write. The reactor runs it for an event it drops
+ * settlers. The reactor runs it for an event it drops
  * because the session is gone, so no row outlives its session running.
  */
 export const writeOutcomeRow = (

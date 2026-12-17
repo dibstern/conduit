@@ -15,10 +15,10 @@ import Database from "better-sqlite3";
 import { Result as Either } from "effect";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/account.js";
-
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { inspectManagedOpenCodeProcess } from "../../../src/lib/instance/managed-opencode-process.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	prepareRunnerDirectory,
 	registerRunner,
@@ -746,7 +746,7 @@ describe("foreground conduit serve", () => {
 						.all(sessionId) as Array<{ state: string }>,
 					commands: db
 						.prepare(
-							"SELECT o.command_id, o.status, r.status AS receipt_status FROM provider_command_outbox o LEFT JOIN command_receipts r ON r.command_id = o.command_id WHERE o.session_id = ? AND o.effect_type = 'send_turn' ORDER BY o.request_sequence",
+							`SELECT o.command_id, o.status, r.status AS receipt_status FROM provider_command_outbox o LEFT JOIN ${COMMAND_RECEIPTS_AS_READ} r ON r.command_id = o.command_id WHERE o.session_id = ? AND o.effect_type = 'send_turn' ORDER BY o.request_sequence`,
 						)
 						.all(sessionId) as Array<{
 						command_id: string;

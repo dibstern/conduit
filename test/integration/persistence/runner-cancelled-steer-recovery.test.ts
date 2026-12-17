@@ -12,12 +12,14 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import { makeRunnerReceiptStore } from "../../../src/lib/provider/runner/runner-receipts.js";
 import { settleUnclaimedRunnerCommands } from "../../../src/lib/provider/runner/runner-recovery.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import { providerRuntimeEvent } from "../../helpers/provider-runtime-event.js";
+import { recordReceiptReadings } from "../../helpers/receipt-readings.js";
 
 const scenarios: Record<string, unknown>[] = [];
 afterAll(() => {
@@ -377,9 +379,9 @@ it.each(
 				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at)
 						VALUES(1,'input','project','session',${driver},'send_turn',${JSON.stringify({ sessionId: "session", inputId: "input", prompt: "Native steer", workspaceRoot: "/tmp/project", extraFolders: [], providerState: {} })},'run','running',1,1,1)`;
 				yield* sql.unsafe("CREATE TABLE receipt_settlements (command_id TEXT)");
-				yield* sql.unsafe(`CREATE TRIGGER count_settlements AFTER UPDATE ON command_receipts
-					WHEN NEW.status = 'side_effect_failed'
-					BEGIN INSERT INTO receipt_settlements VALUES (NEW.command_id); END`);
+				yield* sql.unsafe(
+					recordReceiptReadings("receipt_settlements", ["side_effect_failed"]),
+				);
 				const registry = new ProviderRegistry([
 					{
 						providerId: driver,
@@ -407,6 +409,8 @@ it.each(
 				if (placement === "user-cancelled") {
 					// An explicit Stop cancels for interruption, not project refusal.
 					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'cancelled', error_code = 'interrupted' WHERE command_id = 'input'`;
+					// The receipt reads that row, so the Stop reads as a settlement; only recovery's count.
+					yield* sql`DELETE FROM receipt_settlements`;
 				}
 				const recover = (claimed: ReadonlySet<string>) =>
 					settleUnclaimedRunnerCommands(
@@ -464,7 +468,7 @@ it.each(
 							commands:
 								yield* sql`SELECT status,error_code FROM provider_command_outbox`,
 							receipts:
-								yield* sql`SELECT status,error_code FROM command_receipts`,
+								yield* sql`SELECT status,error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 							settlements:
 								yield* sql`SELECT command_id FROM receipt_settlements`,
 							runs: yield* sql`SELECT status FROM provider_runs`,

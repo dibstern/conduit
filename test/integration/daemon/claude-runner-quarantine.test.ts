@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	RUNNER_PROTOCOL_VERSION,
 	RunnerSocket,
@@ -44,7 +45,7 @@ function ownership(harness: ProcessHarness, sessionId: string) {
 				.all(sessionId),
 			receipts: db
 				.prepare(
-					"SELECT command_id, status FROM command_receipts WHERE session_id = ? ORDER BY command_id",
+					`SELECT command_id, status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ? ORDER BY command_id`,
 				)
 				.all(sessionId),
 			inputs: db

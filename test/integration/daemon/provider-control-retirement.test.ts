@@ -10,6 +10,7 @@ import { makeRetireReplacedProcessPrompts } from "../../../src/lib/persistence/e
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
 import { backfillLegacyControlAnswers } from "../../../src/lib/provider/legacy-control-outbox.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type { TurnResult } from "../../../src/lib/provider/types.js";
@@ -256,7 +257,7 @@ describe("provider process control retirement", () => {
 					})),
 				);
 				expect(
-					yield* sql`SELECT command_id, status, error_code, error FROM command_receipts WHERE command_id IN ('pending', 'running', 'retrying') ORDER BY command_id`,
+					yield* sql`SELECT command_id, status, error_code, error FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id IN ('pending', 'running', 'retrying') ORDER BY command_id`,
 				).toEqual(
 					["pending", "retrying", "running"].map((id) => ({
 						command_id: id,
@@ -317,9 +318,9 @@ describe("provider process control retirement", () => {
 				expect(yield* sql`SELECT status FROM provider_command_outbox`).toEqual([
 					{ status: "pending" },
 				]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_requested" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_requested" }]);
 				expect(yield* sql`SELECT status FROM pending_approvals`).toEqual([
 					{ status: "pending" },
 				]);
@@ -375,7 +376,7 @@ describe("provider process control retirement", () => {
 					{ id: "run:running", status: "running" },
 				]);
 				expect(
-					yield* sql`SELECT status, error_code FROM command_receipts ORDER BY command_id`,
+					yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 				).toEqual([
 					{ status: "side_effect_failed", error_code: "project_inactive" },
 					{ status: "side_effect_requested", error_code: null },
@@ -669,7 +670,7 @@ describe("provider process control retirement", () => {
 					},
 				]);
 				expect(
-					yield* sql`SELECT status FROM command_receipts ORDER BY command_id`,
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 				).toEqual([
 					{ status: "side_effect_requested" },
 					{ status: "side_effect_requested" },

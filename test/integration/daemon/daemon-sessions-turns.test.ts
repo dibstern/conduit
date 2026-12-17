@@ -13,7 +13,9 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { recordReceiptReadings } from "../../helpers/receipt-readings.js";
 
 const gitOverrides = [
 	"GIT_DIR",
@@ -79,9 +81,7 @@ function countTransitions(path: string) {
 			CREATE TRIGGER count_engine_claim AFTER UPDATE OF attempt_count ON provider_command_outbox
 			WHEN NEW.attempt_count > OLD.attempt_count
 			BEGIN INSERT INTO engine_claims VALUES (NEW.command_id); END;
-			CREATE TRIGGER count_engine_terminal_receipt AFTER UPDATE OF status ON command_receipts
-			WHEN NEW.status IN ('side_effect_completed', 'side_effect_failed') AND OLD.status <> NEW.status
-			BEGIN INSERT INTO engine_terminal_receipts VALUES (NEW.command_id); END;`);
+			${recordReceiptReadings("engine_terminal_receipts", ["side_effect_completed", "side_effect_failed"])}`);
 	} finally {
 		db.close();
 	}
@@ -98,7 +98,7 @@ function ledger(path: string, sessionIds: readonly string[]) {
 				receipt.status AS receipt_status,
 				(SELECT COUNT(*) FROM engine_terminal_receipts WHERE command_id = command.command_id) AS terminal_receipts
 				FROM provider_command_outbox command
-				LEFT JOIN command_receipts receipt ON receipt.command_id = command.command_id
+				LEFT JOIN ${COMMAND_RECEIPTS_AS_READ} receipt ON receipt.command_id = command.command_id
 				WHERE command.session_id IN (?, ?) ORDER BY command.request_sequence`,
 			)
 			.all(...sessionIds) as Array<{

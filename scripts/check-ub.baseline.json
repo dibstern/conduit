@@ -1122,7 +1122,7 @@
 		},
 		"src/lib/persistence/effect/projectors-effect.ts": {
 			"lib.persistence.effect.projectors-effect.runTerminalStatus": 11,
-			"lib.persistence.effect.projectors-effect.settleRunCommands": 13
+			"lib.persistence.effect.projectors-effect.settleRunCommands": 12
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
 			"lib.persistence.effect.run-ledger-arm.commandFor": 104,
@@ -1614,7 +1614,7 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.parseSendTurnPayload": 10,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.readFailedControlPrompt": 48,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordControlOutcome": 37,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordControlOutcome": 35,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordSendReply": 44,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.refuseProjectCommand": 42,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runLedgerEffect": 34,
@@ -1820,7 +1820,7 @@
 		},
 		"src/lib/provider/runner/send-settlement-outbox.ts": {
 			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
-			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 15,
+			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 12,
 			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 74,
 			"lib.provider.runner.send-settlement-outbox.settleSend": 15
 		},

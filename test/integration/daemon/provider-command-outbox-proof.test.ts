@@ -4,6 +4,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
 
@@ -200,7 +201,9 @@ describe("command outbox crash proof through the real daemon and stub SDK", () =
 			expect(record["nativeCallsBeforeCrash"]).toBe(accepted ? 1 : 0);
 			expect(
 				db
-					.prepare("SELECT status FROM command_receipts WHERE command_id = ?")
+					.prepare(
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
+					)
 					.get(target.command_id),
 			).toEqual({ status: "side_effect_requested" });
 			// Runners outlive a daemon SIGKILL by design: a still-live runner is
@@ -278,7 +281,7 @@ describe("command outbox crash proof through the real daemon and stub SDK", () =
 				.all(sessionId);
 			record["receipts"] = db
 				.prepare(
-					"SELECT command_id, status, error_code FROM command_receipts WHERE session_id = ?",
+					`SELECT command_id, status, error_code FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE session_id = ?`,
 				)
 				.all(sessionId);
 			record["runs"] = db

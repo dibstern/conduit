@@ -49,7 +49,10 @@ import {
 	type ResolveQuestionCommand,
 	type SendTurnCommand,
 } from "../../../src/lib/provider/orchestration-engine.js";
-import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
+import {
+	COMMAND_RECEIPTS_AS_READ,
+	CommandReadModelRepository,
+} from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProjectShellEnvResolver } from "../../../src/lib/provider/project-shell-env.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type { ProviderSessionBindingReadModel } from "../../../src/lib/provider/provider-session-binding-read-model.js";
@@ -270,7 +273,7 @@ function receiptRow(sql: SqlClient.SqlClient, commandId: string) {
 		readonly status: string;
 		readonly fingerprint_hash: string | null;
 		readonly updated_at: number | null;
-	}>`SELECT status, fingerprint_hash, updated_at FROM command_receipts WHERE command_id = ${commandId}`.pipe(
+	}>`SELECT status, fingerprint_hash, updated_at FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${commandId}`.pipe(
 		Effect.map((rows) => rows[0]),
 	);
 }
@@ -485,7 +488,7 @@ describe("OrchestrationEngine durable controls", () => {
 					yield* sql`SELECT status FROM provider_command_outbox WHERE command_id = 'c1-pending'`,
 				).toEqual([{ status: "pending" }]);
 				expect(
-					yield* sql`SELECT COUNT(*) AS n FROM command_receipts WHERE command_id = 'c1-failed-stop'`,
+					yield* sql`SELECT COUNT(*) AS n FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'c1-failed-stop'`,
 				).toEqual([{ n: 0 }]);
 				expect(
 					yield* sql`SELECT COUNT(*) AS n FROM events WHERE type IN ('interrupt.requested', 'turn.interrupted')`,
@@ -677,7 +680,7 @@ describe("OrchestrationEngine durable controls", () => {
 					);
 					yield* Deferred.await(entered);
 					const receipt =
-						yield* sql`SELECT * FROM command_receipts WHERE command_id = ${command.commandId}`;
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${command.commandId}`;
 					const duplicate = yield* Effect.forkChild(
 						secondEngine.dispatchEffect(command),
 					);
@@ -698,7 +701,7 @@ describe("OrchestrationEngine durable controls", () => {
 					expect(duplicate.pollUnsafe()).toBeUndefined();
 					expect(controlProvider(instance, kind)).toHaveBeenCalledOnce();
 					expect(
-						yield* sql`SELECT * FROM command_receipts WHERE command_id = ${command.commandId}`,
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${command.commandId}`,
 					).toEqual(receipt);
 					yield* Deferred.succeed(release, undefined);
 					yield* Fiber.join(first);
@@ -794,7 +797,7 @@ describe("OrchestrationEngine durable controls", () => {
 						payload_json: string;
 					}>`
 					SELECT events.type, receipt.status, outbox.effect_type, outbox.provider_process_id, outbox.run_id, outbox.payload_json
-					FROM command_receipts AS receipt JOIN provider_command_outbox AS outbox USING (command_id)
+					FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} AS receipt JOIN provider_command_outbox AS outbox USING (command_id)
 					JOIN events ON json_extract(events.metadata, '$.commandId') = receipt.command_id
 					WHERE receipt.command_id = ${command.commandId}`;
 					expect(rows).toHaveLength(1);
@@ -886,7 +889,8 @@ describe("OrchestrationEngine durable controls", () => {
 					yield* seedControlPrompts();
 					const command = controlCommand(kind);
 					yield* engine.dispatchEffect(command);
-					const receipts = yield* sql`SELECT * FROM command_receipts`;
+					const receipts =
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`;
 					const events =
 						yield* sql`SELECT sequence, type FROM events ORDER BY sequence`;
 					const restarted = yield* makeEngine(
@@ -896,7 +900,9 @@ describe("OrchestrationEngine durable controls", () => {
 					);
 					yield* restarted.dispatchEffect(command);
 					expect(controlProvider(instance, kind)).toHaveBeenCalledOnce();
-					expect(yield* sql`SELECT * FROM command_receipts`).toEqual(receipts);
+					expect(
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual(receipts);
 					expect(
 						yield* sql`SELECT sequence, type FROM events ORDER BY sequence`,
 					).toEqual(events);
@@ -1560,7 +1566,8 @@ describe("OrchestrationEngine durable receipts", () => {
 						launches: instance.sendTurnEffect.mock.calls.length,
 						outbox:
 							yield* sql`SELECT status, attempt_count, next_attempt_at FROM provider_command_outbox`,
-						receipts: yield* sql`SELECT status FROM command_receipts`,
+						receipts:
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 						runs: yield* sql`SELECT status FROM provider_runs`,
 						turns: yield* sql`SELECT state FROM turns`,
 						inbox: yield* sql`SELECT state FROM pending_inputs`,
@@ -2270,7 +2277,6 @@ describe("OrchestrationEngine durable receipts", () => {
 								Effect.gen(function* () {
 									// Inject the reconciler's existing fact at this reader/admission seam.
 									yield* sql`UPDATE provider_command_outbox SET error_code = 'delivery_indeterminate' WHERE run_id = ${input.runId} AND status = 'running'`;
-									yield* sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate' WHERE command_id IN (SELECT command_id FROM provider_command_outbox WHERE run_id = ${input.runId} AND status = 'running')`;
 									yield* stamp((version) =>
 										sql<{
 											id: string;
@@ -2331,7 +2337,6 @@ describe("OrchestrationEngine durable receipts", () => {
 								Effect.gen(function* () {
 									// C1 leaves this durable fact to Settle; the fake provider has no runner.
 									yield* sql`UPDATE provider_command_outbox SET error_code = 'delivery_indeterminate' WHERE run_id = ${input.runId} AND status = 'running'`;
-									yield* sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate' WHERE command_id IN (SELECT command_id FROM provider_command_outbox WHERE run_id = ${input.runId} AND status = 'running')`;
 									yield* stamp((version) =>
 										sql<{
 											id: string;
@@ -2516,7 +2521,8 @@ describe("OrchestrationEngine durable receipts", () => {
 			) VALUES (1, ${command.commandId}, 'project-b', 'session-b', 'opencode',
 				'send_turn', '{}', 'pending', 0, 1000, 1000)`;
 			const before = JSON.stringify({
-				receipts: yield* sql`SELECT * FROM command_receipts`,
+				receipts:
+					yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 				outbox: yield* sql`SELECT * FROM provider_command_outbox`,
 			});
 			const instance = makeStubInstance("opencode");
@@ -2525,7 +2531,8 @@ describe("OrchestrationEngine durable receipts", () => {
 			expect(result._tag).toBe("Failure");
 			expect(
 				JSON.stringify({
-					receipts: yield* sql`SELECT * FROM command_receipts`,
+					receipts:
+						yield* sql`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 					outbox: yield* sql`SELECT * FROM provider_command_outbox`,
 				}),
 			).toBe(before);

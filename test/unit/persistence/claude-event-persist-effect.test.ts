@@ -20,6 +20,7 @@ import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/p
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { sendPreparedClaudeTurn } from "../../../src/lib/provider/claude/prepare-turn.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 
 describe("ClaudeEventPersistEffect session lifecycle", () => {
 	for (const terminal of [
@@ -142,7 +143,9 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				expect(yield* sql`SELECT status FROM provider_command_outbox`).toEqual([
 					{ status: status === "completed" ? "completed" : "failed" },
 				]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([
 					{
 						status:
 							status === "completed"
@@ -366,9 +369,9 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 					expect(
 						yield* sql`SELECT status FROM provider_command_outbox`,
 					).toEqual([{ status: "failed" }]);
-					expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-						{ status: "side_effect_failed" },
-					]);
+					expect(
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([{ status: "side_effect_failed" }]);
 					expect(
 						yield* sql`SELECT type FROM events WHERE type IN ('run.requested', 'message.created', 'turn.error') ORDER BY sequence`,
 					).toEqual([

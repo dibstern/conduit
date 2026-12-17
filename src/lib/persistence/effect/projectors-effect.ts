@@ -1992,12 +1992,6 @@ function settleRunCommands(
 				},
 				event.createdAt,
 			);
-			yield* sql`UPDATE command_receipts
-				SET status = ${status === "completed" ? "side_effect_completed" : "side_effect_failed"},
-					error_code = ${code}, updated_at = ${event.createdAt}
-				WHERE command_id = ${command.command_id} AND project_key = ${command.project_key}
-					AND ${command.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
-						WHERE command_id = ${command.command_id} AND project_key = ${command.project_key})`;
 		}
 	});
 }
@@ -2055,11 +2049,6 @@ export const makeTurnProjector = defineProjector(() => ({
 					WHERE id = ${event.sessionId} AND EXISTS (
 						SELECT 1 FROM provider_runs WHERE id = ${event.data.runId}
 							AND session_id = ${event.sessionId} AND status IN ('pending', 'running'))`;
-				yield* sql`UPDATE command_receipts SET status = 'side_effect_requested', error_code = NULL, updated_at = ${event.createdAt}
-					WHERE (command_id, project_key) IN (
-						SELECT command_id, project_key FROM provider_command_outbox WHERE run_id = ${event.data.runId}
-							AND session_id = ${event.sessionId} AND status = 'running'
-							AND EXISTS (SELECT 1 FROM provider_runs WHERE id = ${event.data.runId} AND status = 'pending'))`;
 				return { sessions: [event.sessionId], messages: [] };
 			}
 			const runId = event.metadata.runId;

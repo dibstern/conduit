@@ -17,7 +17,9 @@ import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { DurableCommandCommitRepository } from "../../../src/lib/provider/orchestration-command-commit.js";
 import { decideDurableSendTurnCommand } from "../../../src/lib/provider/orchestration-decider.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
+import { recordReceiptReadings } from "../../helpers/receipt-readings.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
 
 interface Observation {
@@ -121,9 +123,7 @@ describe("one daemon orchestration engine", () => {
 			CREATE TRIGGER count_engine_claim AFTER UPDATE OF attempt_count ON provider_command_outbox
 			WHEN NEW.attempt_count > OLD.attempt_count
 			BEGIN INSERT INTO engine_claims VALUES (NEW.command_id); END;
-			CREATE TRIGGER count_engine_terminal_receipt AFTER UPDATE OF status ON command_receipts
-			WHEN NEW.status IN ('side_effect_completed', 'side_effect_failed') AND OLD.status <> NEW.status
-			BEGIN INSERT INTO engine_terminal_receipts VALUES (NEW.command_id); END;`);
+			${recordReceiptReadings("engine_terminal_receipts", ["side_effect_completed", "side_effect_failed"])}`);
 	}
 
 	function outcomes(db: Database.Database, commandIds: string[]) {
@@ -136,7 +136,7 @@ describe("one daemon orchestration engine", () => {
 			(SELECT COUNT(*) FROM command_receipts WHERE command_id = command.command_id) AS receipt_count,
 			receipt.status AS receipt_status, receipt.error_code AS receipt_error_code,
 			(SELECT COUNT(*) FROM engine_terminal_receipts WHERE command_id = command.command_id) AS terminal_receipt_count
-			FROM provider_command_outbox command JOIN command_receipts receipt
+			FROM provider_command_outbox command JOIN ${COMMAND_RECEIPTS_AS_READ} receipt
 			ON receipt.command_id = command.command_id WHERE command.command_id = ?`);
 		return commandIds.map((id) => query.get(id));
 	}
@@ -469,7 +469,7 @@ describe("one daemon orchestration engine", () => {
 				(SELECT COUNT(*) FROM events WHERE type = 'turn.error'
 					AND json_extract(metadata, '$.runId') = run.id) AS errors
 				FROM provider_command_outbox command JOIN provider_runs run ON run.id = command.run_id
-				JOIN command_receipts receipt ON receipt.command_id = command.command_id
+				JOIN ${COMMAND_RECEIPTS_AS_READ} receipt ON receipt.command_id = command.command_id
 				WHERE command.request_sequence IN (101, 103, 105) ORDER BY command.request_sequence`)
 					.all();
 			expect(reservations()).toEqual(

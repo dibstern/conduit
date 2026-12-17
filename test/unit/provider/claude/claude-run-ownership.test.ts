@@ -7,6 +7,7 @@ import type { ProviderRuntimeEvent } from "../../../../src/lib/contracts/provide
 import { makeClaudeSessionRunner } from "../../../../src/lib/provider/claude/claude-provider-runtime.js";
 import type { SDKMessage } from "../../../../src/lib/provider/claude/types.js";
 import { EventSinkIngestionError } from "../../../../src/lib/provider/event-sink-errors.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import { isRecord } from "../../../../src/lib/utils.js";
 import { makeTestClaudeProviderInstance } from "../../../helpers/claude-provider-instance.js";
 import { makeEffectProjectionHarness } from "../../../helpers/effect-projection-harness.js";
@@ -284,7 +285,7 @@ describe("Claude accepted run ownership", () => {
 				).toEqual([{ status: "pending", started_at: null, joined_into: null }]);
 				expect(
 					await harness.query(
-						"SELECT status FROM command_receipts WHERE command_id = ?",
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 						[nextInputId],
 					),
 				).toEqual([{ status: "side_effect_requested" }]);
@@ -300,7 +301,7 @@ describe("Claude accepted run ownership", () => {
 				);
 				expect(
 					await harness.query(
-						"SELECT status FROM command_receipts WHERE command_id = ?",
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = ?`,
 						[nextInputId],
 					),
 				).toEqual([{ status: "side_effect_completed" }]);
@@ -498,7 +499,7 @@ describe("Claude accepted run ownership", () => {
 			await vi.waitFor(async () =>
 				expect(
 					await harness.query(
-						"SELECT status FROM command_receipts ORDER BY rowid",
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt ORDER BY accepted_sequence`,
 					),
 				).toEqual([
 					{ status: "side_effect_failed" },
@@ -754,7 +755,7 @@ describe("Claude accepted run ownership", () => {
 			).toEqual([{ status: commandStatus }]);
 			expect(
 				await harness.query(
-					"SELECT status FROM command_receipts WHERE command_id = 'command'",
+					`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = 'command'`,
 				),
 			).toEqual([{ status: receiptStatus }]);
 			const events = await harness.storedEvents(sessionId);
@@ -808,7 +809,7 @@ describe("Claude accepted run ownership", () => {
 				).toEqual([{ status: commandStatus }]);
 				expect(
 					await harness.query(
-						"SELECT status FROM command_receipts WHERE command_id = 'other-command'",
+						`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt WHERE command_id = 'other-command'`,
 					),
 				).toEqual([{ status: receiptStatus }]);
 			}

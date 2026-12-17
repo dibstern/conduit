@@ -21,6 +21,7 @@ import { inboxRunStatusQuery } from "../../../../src/lib/persistence/inbox-run-s
 import { openCodeInputMessageId } from "../../../../src/lib/provider/opencode/opencode-input-message-id.js";
 import { OpenCodeRuntimeEventTranslator } from "../../../../src/lib/provider/opencode/opencode-runtime-event-translator.js";
 import { OpenCodeProviderInstance } from "../../../../src/lib/provider/opencode-provider-instance.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../../src/lib/provider/provider-registry.js";
 import { makeTestProviderRuntimeIngestionLive } from "../../../helpers/daemon-turns.js";
@@ -207,7 +208,7 @@ it.live(
 				yield* sql`SELECT r.status, r.started_at IS NOT NULL AS accepted, o.status AS command_status,
 				c.status AS receipt_status FROM provider_runs r
 				JOIN provider_command_outbox o ON o.run_id = r.id
-				JOIN command_receipts c ON c.command_id = o.command_id WHERE r.id = 'run-b'`,
+				JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} c ON c.command_id = o.command_id WHERE r.id = 'run-b'`,
 			).toEqual([
 				{
 					status: "running",
@@ -237,7 +238,7 @@ it.live(
 			expect(
 				yield* sql`SELECT r.id, r.status, o.status AS command_status, c.status AS receipt_status
 				FROM provider_runs r JOIN provider_command_outbox o ON o.run_id = r.id
-				JOIN command_receipts c ON c.command_id = o.command_id ORDER BY r.id`,
+				JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} c ON c.command_id = o.command_id ORDER BY r.id`,
 			).toEqual(
 				["a", "b"].map((id) => ({
 					id: `run-${id}`,
@@ -358,9 +359,9 @@ it.live(
 			expect(yield* sql`SELECT status FROM provider_command_outbox`).toEqual([
 				{ status: "completed" },
 			]);
-			expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-				{ status: "side_effect_completed" },
-			]);
+			expect(
+				yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+			).toEqual([{ status: "side_effect_completed" }]);
 			ingress.shutdown();
 		}).pipe(Effect.provide(fixtureLayer())),
 );
@@ -448,7 +449,7 @@ it.live("an unrelated native echo never accepts an indeterminate send", () =>
 			yield* sql`SELECT data FROM events WHERE type = 'evidence.delivery_indeterminate'`,
 		).toEqual([{ data: JSON.stringify({ runId: "run-a", commandId: "a" }) }]);
 		expect(
-			yield* sql`SELECT status FROM command_receipts WHERE command_id = 'a'`,
+			yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'a'`,
 		).toEqual([{ status: "side_effect_requested" }]);
 		expect(
 			yield* sql`SELECT type FROM events WHERE type = 'run.started' AND json_extract(data, '$.inputId') = 'a'`,
@@ -467,7 +468,7 @@ it.live("an unrelated native echo never accepts an indeterminate send", () =>
 			yield* sql`SELECT status FROM provider_command_outbox WHERE command_id = 'a'`,
 		).toEqual([{ status: "completed" }]);
 		expect(
-			yield* sql`SELECT status FROM command_receipts WHERE command_id = 'a'`,
+			yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'a'`,
 		).toEqual([{ status: "side_effect_completed" }]);
 		expect(client.session.prompt).toHaveBeenCalledOnce();
 		ingress.shutdown();
@@ -603,9 +604,9 @@ for (const scenario of [
 						{ input: "a", command: "running", reservation: "running" },
 					]);
 					expect(a.pollUnsafe()).toBeUndefined();
-					expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-						{ status: "side_effect_requested" },
-					]);
+					expect(
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([{ status: "side_effect_requested" }]);
 					expect(yield* sql`SELECT state FROM turns`).toEqual([
 						{ state: "running" },
 					]);
@@ -658,7 +659,7 @@ for (const scenario of [
 						{ input: "b", command: "completed", reservation: "joined" },
 					]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts ORDER BY command_id`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 					).toEqual([
 						{ status: "side_effect_completed" },
 						{ status: "side_effect_completed" },
@@ -718,7 +719,7 @@ for (const scenario of [
 							beforeCommit: Effect.gen(function* () {
 								expect(yield* state()).toEqual(endedState);
 								expect(
-									yield* sql`SELECT command_id, status FROM command_receipts ORDER BY command_id`,
+									yield* sql`SELECT command_id, status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 								).toEqual([
 									{ command_id: "a", status: "side_effect_completed" },
 									{ command_id: "b", status: "side_effect_failed" },
@@ -937,9 +938,9 @@ for (const confirmedStop of [false, true]) {
 				expect(yield* sql`SELECT status FROM provider_runs`).toEqual([
 					{ status: "pending" },
 				]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_requested" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_requested" }]);
 				expect(send.pollUnsafe()).toBeUndefined();
 				expect(
 					yield* sql`SELECT status, error_code FROM provider_command_outbox`,

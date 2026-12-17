@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { discoverRunners } from "../../../src/lib/provider/runner/runner-registry.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
@@ -134,7 +135,7 @@ it.each([
 					.prepare(
 						`SELECT command.project_key, command.status, command.attempt_count, command.error_code,
 							receipt.status AS receipt_status, receipt.error_code AS receipt_error_code
-						FROM provider_command_outbox command JOIN command_receipts receipt USING (command_id)
+						FROM provider_command_outbox command JOIN ${COMMAND_RECEIPTS_AS_READ} receipt USING (command_id)
 						WHERE command.command_id = ?`,
 					)
 					.get(commandId);

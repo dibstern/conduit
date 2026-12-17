@@ -57,6 +57,7 @@ import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/clau
 import type { SDKMessage } from "../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../src/lib/provider/event-sink-errors.js";
 import type { SSEEvent } from "../../../src/lib/provider/opencode/opencode-events.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { getOrchestrationLayer } from "../../../src/lib/provider/orchestration-wiring.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import {
@@ -672,7 +673,7 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 								evidence["finalTurns"] =
 									yield* sql`SELECT user_message_id, run_id, state FROM turns WHERE session_id = ${sessionId} ORDER BY rowid`;
 								evidence["finalCommands"] =
-									yield* sql`SELECT command_id, status FROM command_receipts WHERE session_id = ${sessionId}`;
+									yield* sql`SELECT command_id, status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE session_id = ${sessionId}`;
 								evidence["finalControls"] =
 									yield* sql`SELECT command_id, effect_type, provider_process_id, status, error_code,
 										json_extract(payload_json, '$.stop') AS stop_snapshot
@@ -939,7 +940,7 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 								expect(sent).toEqual(["running"]);
 								yield* Effect.sync(() => releaseRegistration.resolve());
 								yield* sql`SELECT 1 FROM provider_command_outbox control
-									JOIN command_receipts receipt ON receipt.command_id = control.command_id
+									JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ON receipt.command_id = control.command_id
 									WHERE control.session_id = ${sessionId} AND control.effect_type = 'interrupt_turn'
 									AND control.status = 'completed' AND receipt.status = 'side_effect_completed'`.pipe(
 									Effect.delay("1 millis"),

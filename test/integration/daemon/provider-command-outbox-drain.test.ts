@@ -39,7 +39,10 @@ import {
 	type OrchestrationEngineOptions,
 	type SendTurnCommand,
 } from "../../../src/lib/provider/orchestration-engine.js";
-import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
+import {
+	COMMAND_RECEIPTS_AS_READ,
+	CommandReadModelRepository,
+} from "../../../src/lib/provider/orchestration-read-model.js";
 import type {
 	ProjectGate,
 	ProviderCommandStoreFailure,
@@ -296,7 +299,7 @@ describe("durable control outbox scheduling", () => {
 					reply();
 					yield* Fiber.join(drain);
 					expect(
-						yield* sql`SELECT status, error_code FROM command_receipts`,
+						yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 					).toEqual([{ status: "side_effect_completed", error_code: null }]);
 					expect(yield* sql`SELECT status FROM pending_approvals`).toEqual([
 						{ status: "resolved" },
@@ -485,7 +488,7 @@ describe("durable control outbox scheduling", () => {
 							: { _tag: "Success" },
 					);
 					const settled =
-						yield* sql`SELECT status, error_code, error, updated_at FROM command_receipts WHERE command_id = 'deadline-answer'`;
+						yield* sql`SELECT status, error_code, error, updated_at FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'deadline-answer'`;
 					expect(settled).toMatchObject([
 						{
 							status: timeout ? "side_effect_failed" : "side_effect_completed",
@@ -508,7 +511,7 @@ describe("durable control outbox scheduling", () => {
 							: { _tag: "Success" },
 					);
 					expect(
-						yield* sql`SELECT status, error_code, error, updated_at FROM command_receipts WHERE command_id = 'deadline-answer'`,
+						yield* sql`SELECT status, error_code, error, updated_at FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'deadline-answer'`,
 					).toEqual(settled);
 					expect(
 						yield* sql`SELECT command_id, status FROM provider_command_outbox ORDER BY request_sequence`,
@@ -549,7 +552,7 @@ describe("durable control outbox scheduling", () => {
 							{ status: "resolved" },
 						]);
 						expect(
-							yield* sql`SELECT status FROM command_receipts WHERE command_id = 'fresh-answer'`,
+							yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'fresh-answer'`,
 						).toEqual([{ status: "side_effect_completed" }]);
 					} else if (timeout) {
 						expect(
@@ -672,7 +675,7 @@ describe("durable control outbox scheduling", () => {
 				const rows =
 					yield* sql`SELECT command.status, command.attempt_count, run.status AS run_status,
 				run.started_at, receipt.status AS receipt_status FROM provider_command_outbox command
-				JOIN provider_runs run ON run.id = command.run_id JOIN command_receipts receipt ON receipt.command_id = command.command_id
+				JOIN provider_runs run ON run.id = command.run_id JOIN ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ON receipt.command_id = command.command_id
 				WHERE command.request_sequence = 2`;
 				expect(rows).toEqual([
 					{
@@ -1291,9 +1294,9 @@ describe("durable control outbox scheduling", () => {
 					expect(
 						yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
 					).toEqual([{ status: "running", attempt_count: 5 }]);
-					expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-						{ status: "side_effect_requested" },
-					]);
+					expect(
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+					).toEqual([{ status: "side_effect_requested" }]);
 					expect(yield* sql`SELECT status FROM pending_approvals`).toEqual([
 						{ status: "resolved" },
 					]);
@@ -1312,9 +1315,9 @@ describe("durable control outbox scheduling", () => {
 				expect(
 					yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
 				).toEqual([{ status: "failed", attempt_count: 5 }]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_failed" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_failed" }]);
 				expect(yield* sql`SELECT status FROM pending_approvals`).toEqual([
 					{ status: state === "consumed" ? "resolved" : "pending" },
 				]);
@@ -1415,7 +1418,7 @@ describe("durable control outbox scheduling", () => {
 				expect(api.session.abort).not.toHaveBeenCalled();
 				if (rollback)
 					yield* sql.unsafe(
-						`CREATE TRIGGER interrupt_outcome BEFORE UPDATE ON command_receipts WHEN NEW.command_id = 'live-fifth-answer' AND NEW.status = 'side_effect_completed' BEGIN SELECT RAISE(ABORT, 'outcome rollback'); END`,
+						`CREATE TRIGGER interrupt_outcome BEFORE UPDATE ON provider_command_outbox WHEN NEW.command_id = 'live-fifth-answer' AND NEW.recorded_status = 'completed' BEGIN SELECT RAISE(ABORT, 'outcome rollback'); END`,
 					);
 				release();
 				yield* Fiber.join(delivery);
@@ -1424,7 +1427,7 @@ describe("durable control outbox scheduling", () => {
 						yield* sql`SELECT status, attempt_count FROM provider_command_outbox WHERE command_id = ${command.commandId}`,
 					).toEqual([{ status: "running", attempt_count: 5 }]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id = ${command.commandId}`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${command.commandId}`,
 					).toEqual([{ status: "side_effect_requested" }]);
 					expect(api.session.abort).not.toHaveBeenCalled();
 					yield* sql.unsafe("DROP TRIGGER interrupt_outcome");
@@ -1443,7 +1446,7 @@ describe("durable control outbox scheduling", () => {
 					{ status: "completed", attempt_count: 1 },
 				]);
 				expect(
-					yield* sql`SELECT status FROM command_receipts WHERE command_id = ${command.commandId}`,
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = ${command.commandId}`,
 				).toEqual([
 					{ status: rollback ? "side_effect_failed" : "side_effect_completed" },
 				]);
@@ -1597,7 +1600,7 @@ describe("durable control outbox scheduling", () => {
 					},
 				]);
 				expect(
-					yield* sql`SELECT status, error FROM command_receipts WHERE command_id = 'bad-answer'`,
+					yield* sql`SELECT status, error FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'bad-answer'`,
 				).toEqual([
 					{
 						status: "side_effect_failed",
@@ -1638,7 +1641,7 @@ describe("durable control outbox scheduling", () => {
 						yield* sql`SELECT status FROM pending_approvals WHERE id = 'bad-card'`,
 					).toEqual([{ status: "resolved" }]);
 					expect(
-						yield* sql`SELECT status FROM command_receipts WHERE command_id = 'corrected-answer'`,
+						yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'corrected-answer'`,
 					).toEqual([{ status: "side_effect_completed" }]);
 					expect(
 						yield* sql`SELECT type FROM events WHERE json_extract(metadata, '$.source') = 'conduit.control-reconciliation'`,
@@ -1749,7 +1752,7 @@ describe("durable control outbox scheduling", () => {
 					},
 				]);
 				expect(
-					yield* sql`SELECT status, error FROM command_receipts WHERE command_id = 'bounded-answer'`,
+					yield* sql`SELECT status, error FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'bounded-answer'`,
 				).toEqual([
 					{
 						status: "side_effect_failed",
@@ -1877,7 +1880,7 @@ describe("durable control outbox scheduling", () => {
 					},
 				]);
 				expect(
-					yield* sql`SELECT status, error FROM command_receipts WHERE command_id = 'bad-answer'`,
+					yield* sql`SELECT status, error FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'bad-answer'`,
 				).toEqual([
 					{
 						status: "side_effect_failed",
@@ -2025,7 +2028,7 @@ describe("durable control outbox scheduling", () => {
 					{ status: "resolved" },
 				]);
 				expect(
-					yield* sql`SELECT command_id, status FROM command_receipts ORDER BY command_id`,
+					yield* sql`SELECT command_id, status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt ORDER BY command_id`,
 				).toEqual([
 					{ command_id: "end_session", status: "side_effect_completed" },
 					{ command_id: "exhausted-answer", status: "side_effect_failed" },
@@ -2115,7 +2118,7 @@ describe("durable control outbox scheduling", () => {
 					{ command_id: "later-stop", status: "completed", attempt_count: 1 },
 				]);
 				expect(
-					yield* sql`SELECT status, error FROM command_receipts WHERE command_id = 'unreachable-answer'`,
+					yield* sql`SELECT status, error FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'unreachable-answer'`,
 				).toEqual([
 					{
 						status: "side_effect_failed",
@@ -2190,7 +2193,7 @@ describe("durable control outbox scheduling", () => {
 					{ command_id: "active-stop", status: "completed", error_code: null },
 				]);
 				expect(
-					yield* sql`SELECT status, error_code FROM command_receipts WHERE command_id = 'inactive-head'`,
+					yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'inactive-head'`,
 				).toEqual([
 					{ status: "side_effect_failed", error_code: "project_inactive" },
 				]);
@@ -2283,9 +2286,9 @@ describe("durable control outbox scheduling", () => {
 						next_attempt_at: 2000,
 					},
 				]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_requested" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_requested" }]);
 				expect(yield* sql`SELECT status FROM pending_approvals`).toEqual([
 					{ status: "resolved" },
 				]);
@@ -2300,7 +2303,7 @@ describe("durable control outbox scheduling", () => {
 					yield* sql`SELECT status, attempt_count FROM provider_command_outbox`,
 				).toEqual([{ status: "completed", attempt_count: 2 }]);
 				expect(
-					yield* sql`SELECT status, error_code FROM command_receipts`,
+					yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 				).toEqual([{ status: "side_effect_completed", error_code: null }]);
 				if (kind === "permission")
 					expect(instance.resolvePermissionEffect.mock.calls[1]).toEqual([
@@ -3065,7 +3068,7 @@ describe("durable control outbox scheduling", () => {
 					},
 				]);
 				expect(
-					yield* sql`SELECT status FROM command_receipts WHERE command_id = 'background-owned-control'`,
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt WHERE command_id = 'background-owned-control'`,
 				).toEqual([{ status: "side_effect_completed" }]);
 			}).pipe(Effect.scoped, Effect.provide(fixture())),
 		);

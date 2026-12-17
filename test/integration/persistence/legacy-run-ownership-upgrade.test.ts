@@ -26,6 +26,7 @@ import {
 	canonicalEvent,
 	createEventId,
 } from "../../../src/lib/persistence/events.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	runningRunnerCommands,
 	settleUnclaimedRunnerCommands,
@@ -257,7 +258,7 @@ it.each([
 					},
 				]);
 				expect(
-					yield* sql`SELECT status, error_code FROM command_receipts`,
+					yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 				).toEqual([
 					{
 						status: succeeded ? "side_effect_completed" : "side_effect_failed",

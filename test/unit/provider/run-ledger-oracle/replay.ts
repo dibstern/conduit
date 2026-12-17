@@ -64,6 +64,7 @@ import type { SDKMessage } from "../../../../src/lib/provider/claude/types.js";
 import { ClaudeBoundaryError } from "../../../../src/lib/provider/event-sink-errors.js";
 import type { SSEEvent } from "../../../../src/lib/provider/opencode/opencode-events.js";
 import { inputIdFromOpenCodeMessageId } from "../../../../src/lib/provider/opencode/opencode-input-message-id.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../../src/lib/provider/orchestration-read-model.js";
 import { getOrchestrationLayer } from "../../../../src/lib/provider/orchestration-wiring.js";
 import { WsRpcServerLayer } from "../../../../src/lib/server/ws-rpc.js";
 import {
@@ -745,10 +746,16 @@ export function replayTrace(
 					SELECT sequence, session_id, type, data, metadata, provider FROM events
 					WHERE sequence > ${seen} ORDER BY sequence`.pipe(Effect.orDie);
 				seen = Number(events.at(-1)?.["sequence"] ?? seen);
+				// A receipt reads its side-effect status from its command's outbox row (5dwwx.42).
 				const rows = yield* Effect.forEach(mainTables, (table) =>
-					sql<
-						Record<string, unknown>
-					>`SELECT * FROM ${sql(table)} ORDER BY rowid`.pipe(
+					(table === "command_receipts"
+						? sql<
+								Record<string, unknown>
+							>`SELECT * FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} ORDER BY accepted_sequence`
+						: sql<
+								Record<string, unknown>
+							>`SELECT * FROM ${sql(table)} ORDER BY rowid`
+					).pipe(
 						Effect.orDie,
 						Effect.map((found) => [table, found] as const),
 					),

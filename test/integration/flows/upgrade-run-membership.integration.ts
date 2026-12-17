@@ -17,6 +17,7 @@ import {
 	makeEffectSqlMigrator,
 } from "../../../src/lib/persistence/effect/migrations.js";
 import { ReadQueryEffectTag } from "../../../src/lib/persistence/effect/read-query-effect.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import { runnerFailure } from "../../../src/lib/provider/runner/runner-protocol.js";
 import {
 	runningRunnerCommands,
@@ -76,7 +77,8 @@ const outcome = Effect.gen(function* () {
 		turns: yield* sql`SELECT state, run_id, started_at FROM turns`,
 		runs: yield* sql`SELECT status FROM provider_runs`,
 		commands: yield* sql`SELECT status FROM provider_command_outbox`,
-		receipts: yield* sql`SELECT status FROM command_receipts`,
+		receipts:
+			yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
 		queue: yield* sql`SELECT input_id, state FROM pending_inputs`,
 		inbox: yield* (yield* ReadQueryEffectTag).readInboxState("s"),
 	};

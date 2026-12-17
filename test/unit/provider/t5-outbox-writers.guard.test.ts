@@ -122,33 +122,34 @@ const writerName = (node: ts.Node): string => {
 	return "<module>";
 };
 
-/** Every SQL text that writes provider_command_outbox, with its writer and verb. */
-const outboxWrites = sources.flatMap((file) => {
-	const source = readFileSync(file, "utf8");
-	if (!source.includes("provider_command_outbox")) return [];
-	const parsed = ts.createSourceFile(
-		file,
-		source,
-		ts.ScriptTarget.Latest,
-		true,
-	);
-	return nodes(parsed).flatMap((node) => {
-		if (
-			!ts.isTemplateExpression(node) &&
-			!ts.isNoSubstitutionTemplateLiteral(node) &&
-			!ts.isStringLiteral(node)
-		)
-			return [];
-		const sql = node.getText(parsed);
-		const verb =
-			/\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM|UPDATE)\s+provider_command_outbox\b/.exec(
-				sql,
-			)?.[1];
-		return verb
-			? [{ site: `${relative(root, file)}#${writerName(node)}`, sql, verb }]
-			: [];
+/** Every SQL text that writes `table`, with its writer and verb. */
+const writesOf = (table: string) =>
+	sources.flatMap((file) => {
+		const source = readFileSync(file, "utf8");
+		if (!source.includes(table)) return [];
+		const parsed = ts.createSourceFile(
+			file,
+			source,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		return nodes(parsed).flatMap((node) => {
+			if (
+				!ts.isTemplateExpression(node) &&
+				!ts.isNoSubstitutionTemplateLiteral(node) &&
+				!ts.isStringLiteral(node)
+			)
+				return [];
+			const sql = node.getText(parsed);
+			const verb = new RegExp(
+				`\\b(INSERT(?:\\s+OR\\s+\\w+)?\\s+INTO|DELETE\\s+FROM|UPDATE)\\s+${table}\\b`,
+			).exec(sql)?.[1];
+			return verb
+				? [{ site: `${relative(root, file)}#${writerName(node)}`, sql, verb }]
+				: [];
+		});
 	});
-});
+const outboxWrites = writesOf("provider_command_outbox");
 
 /** Every SQL text that writes outbox status, as `path#writer: from -> to`. */
 const statusWrites = outboxWrites.flatMap(({ site, sql, verb }) => {
@@ -173,6 +174,18 @@ const outcomeColumnWrites = outboxWrites.flatMap(({ site, sql, verb }) => {
 	);
 	return columns.length > 0 ? [`${site}: ${columns.join(",")}`] : [];
 });
+
+/** Every SQL text that writes a receipt's status or error_code, as `path#writer: verb`. */
+const receiptStatusWrites = writesOf("command_receipts").flatMap(
+	({ site, sql, verb }) => {
+		const written = verb.startsWith("INSERT")
+			? /\b(status|error_code)\b/.test(
+					sql.slice(0, sql.search(/\b(VALUES|SELECT)\b/)),
+				)
+			: verb === "UPDATE" && /(?:\bSET|,)\s*(status|error_code)\s*=/.test(sql);
+		return written ? [`${site}: ${verb}`] : [];
+	},
+);
 
 describe("T5-writers", () => {
 	it("pins every outbox status writer's from and to statuses (CONTRACT.md 3.12)", () => {
@@ -231,6 +244,15 @@ describe("T5-writers", () => {
 		expect(statusWrites.filter((write) => / -> .*running/.test(write))).toEqual(
 			[],
 		);
+	});
+
+	it("leaves receipt status to the command commit; side-effect status reads the outbox (5dwwx.42)", () => {
+		// The commit stores the command's disposition as it accepts it. Once the command has an
+		// outbox row, readers take status and error_code from its latest (COMMAND_RECEIPTS_AS_READ),
+		// whose one writer is the arm; the receipt keeps only its error JSON.
+		expect(receiptStatusWrites).toEqual([
+			"src/lib/provider/orchestration-command-commit.ts#recordReceipt: INSERT INTO",
+		]);
 	});
 
 	it("keeps the ledger core free of main's write modules", () => {

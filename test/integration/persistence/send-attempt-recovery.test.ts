@@ -10,7 +10,10 @@ import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { ProviderInstanceFailure } from "../../../src/lib/provider/errors.js";
 import { OrchestrationEngine } from "../../../src/lib/provider/orchestration-engine.js";
-import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
+import {
+	COMMAND_RECEIPTS_AS_READ,
+	CommandReadModelRepository,
+} from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderSideEffectReactor } from "../../../src/lib/provider/orchestration-side-effect-reactor.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import { makeRunnerReceiptStore } from "../../../src/lib/provider/runner/runner-receipts.js";
@@ -126,9 +129,9 @@ it.each([
 				// A claimed send is never refused, even once its project is removed
 				// (CONTRACT 3.11, 1053-1108); runner loss ends it.
 				expect(released).toEqual([{ ...claimed[0], error_code: null }]);
-				expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-					{ status: "side_effect_requested" },
-				]);
+				expect(
+					yield* sql`SELECT status FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`,
+				).toEqual([{ status: "side_effect_requested" }]);
 				yield* Fiber.join(worker).pipe(Effect.timeout("1 second"));
 				expect(
 					yield* sql`SELECT type FROM events WHERE type = 'turn.error'`,
@@ -194,7 +197,7 @@ it.each([
 					},
 				]);
 				const receipts =
-					yield* sql`SELECT status, error_code FROM command_receipts`;
+					yield* sql`SELECT status, error_code FROM ${sql.literal(COMMAND_RECEIPTS_AS_READ)} receipt`;
 				expect(receipts).toEqual([
 					{
 						status:

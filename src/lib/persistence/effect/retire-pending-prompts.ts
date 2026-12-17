@@ -243,8 +243,7 @@ export const makeRetireReplacedProcessPrompts = Effect.gen(function* () {
 							now,
 						);
 						if (!ended) continue;
-						yield* client`UPDATE command_receipts SET status = 'side_effect_failed', error_code = 'provider_process_gone',
-						error = ${JSON.stringify({ _tag: "ProviderInstanceFailure", providerId: command.provider_id, operation: command.effect_type, code: "provider_process_gone", causeMessage: "The target provider process is no longer available" })}, updated_at = ${now}
+						yield* client`UPDATE command_receipts SET error = ${JSON.stringify({ _tag: "ProviderInstanceFailure", providerId: command.provider_id, operation: command.effect_type, code: "provider_process_gone", causeMessage: "The target provider process is no longer available" })}, updated_at = ${now}
 						WHERE project_key = ${projectId} AND command_id = ${command.command_id}`;
 						outcomes.push(
 							endedRowOutcome({

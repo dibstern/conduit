@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { historyToChatMessages } from "../../../src/lib/frontend/utils/history-logic.js";
 import { messageRowsToHistory } from "../../../src/lib/persistence/session-history-adapter.js";
+import { COMMAND_RECEIPTS_AS_READ } from "../../../src/lib/provider/orchestration-read-model.js";
 import {
 	type EffectProjectionHarness,
 	makeEffectProjectionHarness,
@@ -93,9 +94,11 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 		expect(
 			await harness.query("SELECT status FROM provider_command_outbox"),
 		).toEqual([{ status: "running" }]);
-		expect(await harness.query("SELECT status FROM command_receipts")).toEqual([
-			{ status: "side_effect_requested" },
-		]);
+		expect(
+			await harness.query(
+				`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt`,
+			),
+		).toEqual([{ status: "side_effect_requested" }]);
 		expect(
 			await harness.query(
 				"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
@@ -162,7 +165,7 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 			harness.query("SELECT status, completed_at FROM provider_runs"),
 			harness.query("SELECT state, completed_at FROM turns"),
 			harness.query("SELECT status FROM provider_command_outbox"),
-			harness.query("SELECT status FROM command_receipts"),
+			harness.query(`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt`),
 			harness.query(
 				"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
 			),
@@ -199,7 +202,7 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 				harness.query("SELECT status, completed_at FROM provider_runs"),
 				harness.query("SELECT state, completed_at FROM turns"),
 				harness.query("SELECT status FROM provider_command_outbox"),
-				harness.query("SELECT status FROM command_receipts"),
+				harness.query(`SELECT status FROM ${COMMAND_RECEIPTS_AS_READ} receipt`),
 				harness.query(
 					"SELECT is_streaming FROM messages WHERE id = 'assistant-a'",
 				),
