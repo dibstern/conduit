@@ -8,6 +8,11 @@
  * - It stopped while Git was checking out: the worktree is registered and
  *   locked "initializing", and its folder is half written. A plain
  *   `worktree remove` refuses it.
+ * - It stopped after Git registered the worktree, before Git set its HEAD:
+ *   Git lists it with HEAD 0000, detached and locked "initializing", and even
+ *   `worktree remove --force --force` refuses it as not a repository. Its
+ *   folder holds only Git's `.git` file. `git worktree prune` would also
+ *   remove other worktrees' stale entries, which are not this launch's.
  * - It finished: the whole worktree and its branch are left behind.
  * - Undo already ran: deleting the branch again fails, removing the worktree
  *   again fails, so a second undo would report an error. Anything missing
@@ -26,7 +31,13 @@
  *   would be needed. Reserve must only read, and an invalid base fails there.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
@@ -94,6 +105,49 @@ describe("Workspace Preparation undo for a new worktree", () => {
 	};
 	const branchExists = (ref: string) =>
 		git("for-each-ref", "--format=%(refname)", ref) === ref;
+	/** Claims and branches like materialize, then SIGKILLs `worktree add` once something it runs prints "gate held". */
+	const killWorktreeAddWhenHeld = async (
+		{ intent, checkout }: Awaited<ReturnType<typeof reserved>>,
+		hooksPath: string,
+	) => {
+		mkdirSync(checkout.path, { recursive: true });
+		writeBranch(intent, checkout.head);
+		const child = spawn(
+			context.actualGit,
+			[
+				"-c",
+				`core.hooksPath=${hooksPath}`,
+				"worktree",
+				"add",
+				"--",
+				checkout.path,
+				intent.worktree.branchName,
+			],
+			{
+				cwd: context.repository,
+				detached: true,
+				stdio: ["ignore", "ignore", "pipe"],
+			},
+		);
+		const exited = new Promise((resolve) => child.once("exit", resolve));
+		await new Promise<void>((resolve, reject) => {
+			let stderr = "";
+			child.stderr?.on("data", (chunk) => {
+				stderr += chunk;
+				if (stderr.includes("gate held")) resolve();
+			});
+			child.once("exit", () =>
+				reject(new Error(`Git finished before the gate: ${stderr}`)),
+			);
+		});
+		expect(git("worktree", "list", "--porcelain")).toContain(
+			`worktree ${checkout.path}\n`,
+		);
+		expect(existsSync(join(checkout.path, ".git"))).toBe(true);
+		if (child.pid === undefined) throw new Error("Git did not start");
+		process.kill(-child.pid, "SIGKILL");
+		await exited;
+	};
 
 	it("reserve reads only, and an invalid base fails there", async () => {
 		const before = repositoryState();
@@ -137,51 +191,30 @@ describe("Workspace Preparation undo for a new worktree", () => {
 		},
 		{
 			state: "worktree registered mid-checkout",
-			reach: async ({
-				intent,
-				checkout,
-			}: Awaited<ReturnType<typeof reserved>>) => {
-				mkdirSync(checkout.path, { recursive: true });
-				writeBranch(intent, checkout.head);
-				// The smudge filter holds Git inside its checkout until the test kills it.
-				const child = spawn(
-					context.actualGit,
-					[
-						"-c",
-						"core.hooksPath=/dev/null",
-						"worktree",
-						"add",
-						"--",
-						checkout.path,
-						intent.worktree.branchName,
-					],
-					{
-						cwd: context.repository,
-						detached: true,
-						stdio: ["ignore", "ignore", "pipe"],
-					},
-				);
-				const exited = new Promise((resolve) => child.once("exit", resolve));
-				await new Promise<void>((resolve, reject) => {
-					let stderr = "";
-					child.stderr?.on("data", (chunk) => {
-						stderr += chunk;
-						if (stderr.includes("gate held")) resolve();
-					});
-					child.once("exit", () =>
-						reject(new Error(`Git finished before the gate: ${stderr}`)),
-					);
-				});
+			reach: async (prepared: Awaited<ReturnType<typeof reserved>>) => {
+				// The smudge filter holds Git inside its checkout, as Conduit runs it.
+				await killWorktreeAddWhenHeld(prepared, "/dev/null");
 				expect(git("worktree", "list", "--porcelain")).toContain(
-					`worktree ${checkout.path}\n`,
+					`worktree ${prepared.checkout.path}\nHEAD ${prepared.checkout.head}\nbranch ${prepared.ref}\nlocked initializing\n`,
 				);
-				expect(existsSync(join(checkout.path, ".git"))).toBe(true);
-				if (child.pid === undefined) throw new Error("Git did not start");
-				process.kill(-child.pid, "SIGKILL");
-				await exited;
+			},
+		},
+		{
+			state: "worktree registered before Git set its HEAD",
+			reach: async (prepared: Awaited<ReturnType<typeof reserved>>) => {
+				// Conduit's Git runs no hooks; this one holds Git just before its first ref write, HEAD.
+				const hooks = join(context.fixture, "hooks");
+				mkdirSync(hooks);
+				writeFileSync(
+					join(hooks, "reference-transaction"),
+					"#!/bin/sh\necho gate held >&2\nexec sleep 600\n",
+					{ mode: 0o755 },
+				);
+				await killWorktreeAddWhenHeld(prepared, hooks);
 				expect(git("worktree", "list", "--porcelain")).toContain(
-					"locked initializing",
+					`worktree ${prepared.checkout.path}\nHEAD ${"0".repeat(40)}\ndetached\nlocked initializing\n`,
 				);
+				expect(readdirSync(prepared.checkout.path)).toEqual([".git"]);
 			},
 		},
 		{
@@ -208,6 +241,10 @@ describe("Workspace Preparation undo for a new worktree", () => {
 		state,
 		reach,
 	}) => {
+		// Another worktree's stale entry, which `git worktree prune` would remove.
+		const elsewhere = join(context.fixture, "elsewhere");
+		git("worktree", "add", "-q", "--detach", elsewhere);
+		rmSync(elsewhere, { recursive: true });
 		if (state === "worktree registered mid-checkout") {
 			writeFileSync(
 				join(context.repository, ".gitattributes"),

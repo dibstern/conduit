@@ -450,12 +450,52 @@ const claimCheckout = (
 	});
 
 /**
+ * Removes the registration of a worktree Git was stopped from adding before it
+ * set HEAD, which `worktree remove` refuses as no repository: the admin entries
+ * whose gitdir names the folder's `.git` file, and that file while it links
+ * back to one of them. `worktree prune` would also remove other worktrees'
+ * stale entries.
+ */
+const unregisterUnstarted = (git: Git, folder: string, path: string) =>
+	git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).pipe(
+		Effect.flatMap((commonDir) =>
+			filesystem(path, async () => {
+				const admin = join(await realpath(commonDir), "worktrees");
+				const gitFile = join(path, ".git");
+				// Under worktree.useRelativePaths, each link is relative to the folder holding it.
+				const link = (from: string, file: string) =>
+					readFile(join(from, file), "utf8").then(
+						(text) => resolve(from, text.replace(/^gitdir: /, "").trim()),
+						() => undefined,
+					);
+				const entries: string[] = [];
+				for (const id of await readdir(admin))
+					if ((await link(join(admin, id), "gitdir")) === gitFile)
+						entries.push(join(admin, id));
+				// Missing after an interrupted undo; linking elsewhere, another checkout's.
+				const linked = await link(path, ".git");
+				if (linked !== undefined && entries.includes(linked)) await rm(gitFile);
+				for (const entry of entries) {
+					// Git lists an entry while its gitdir lasts, so it goes last and a retry finds the rest.
+					for (const name of await readdir(entry))
+						if (name !== "gitdir")
+							await rm(join(entry, name), { recursive: true, force: true });
+					await rm(entry, { recursive: true, force: true });
+				}
+			}),
+		),
+	);
+
+/**
  * Removes what exists of one planned checkout. The path is this launch's alone,
  * so a worktree Git lists there on the intent's branch is this launch's, even
- * once the branch is gone; otherwise only its empty claimed directory can be.
+ * once the branch is gone. So is one listed there with no HEAD, if the path is
+ * Conduit's: Git was stopped before checking anything out. Otherwise only its
+ * empty claimed directory can be.
  */
 const undoCheckout = (
 	git: Git,
+	configDir: string,
 	intent: WorktreeIntent,
 	checkout: PlannedCheckout,
 ) =>
@@ -466,15 +506,21 @@ const undoCheckout = (
 			"--porcelain",
 			"-z",
 		]);
-		const checkedOut = listed.split("\0\0").some((worktree) => {
-			const fields = worktree.split("\0");
-			return (
-				fields.includes(`worktree ${checkout.path}`) &&
-				fields.includes(`branch refs/heads/${intent.branchName}`)
-			);
-		});
-		if (checkedOut) yield* discardCheckout(git, checkout.folder, checkout.path);
-		else
+		const fields =
+			listed
+				.split("\0\0")
+				.map((worktree) => worktree.split("\0"))
+				.find((worktree) => worktree.includes(`worktree ${checkout.path}`)) ??
+			[];
+		if (fields.includes(`branch refs/heads/${intent.branchName}`))
+			yield* discardCheckout(git, checkout.folder, checkout.path);
+		else {
+			if (
+				fields.some((field) => /^HEAD 0+$/.test(field)) &&
+				fields.includes("detached") &&
+				isConduitWorktreePath(configDir, checkout.path)
+			)
+				yield* unregisterUnstarted(git, checkout.folder, checkout.path);
 			yield* filesystem(checkout.path, () =>
 				rmdir(checkout.path).catch((cause: unknown) => {
 					// Missing is done; anything inside is someone else's.
@@ -486,6 +532,7 @@ const undoCheckout = (
 						throw cause;
 				}),
 			);
+		}
 		const [latest] = yield* branchReflog(
 			git,
 			checkout.folder,
@@ -1982,7 +2029,7 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 				});
 			const undo: WorktreeService["undo"] = (intent) =>
 				removeEach(intent.checkouts, (checkout) =>
-					undoCheckout(git, intent, checkout),
+					undoCheckout(git, configDir, intent, checkout),
 				);
 			const materialize: WorktreeService["materialize"] = (
 				intent,
