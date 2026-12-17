@@ -228,6 +228,7 @@ it.effect(
 				VALUES ('claimed', 'p', 'draft', 'hi', 1, ':input-draft-claim:'), ('sent', 'p', 'draft', '', 1, 'ses_sent')`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([
 				[119, "input_drafts_release_claims"],
+				[120, "silence_notice_withdrawal"],
 			]);
 			expect(
 				yield* sql`SELECT draft_key, promoted_session_id FROM input_drafts ORDER BY draft_key`,
@@ -1530,6 +1531,7 @@ describe("Effect migration lineage", () => {
 					117,
 					118,
 					119,
+					120,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
@@ -1694,8 +1696,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 119", () => {
-		expect(migrationEntries).toHaveLength(119);
+	it("registers the contiguous production chain from 1 through 120", () => {
+		expect(migrationEntries).toHaveLength(120);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
