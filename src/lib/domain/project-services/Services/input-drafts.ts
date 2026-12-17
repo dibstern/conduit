@@ -141,7 +141,10 @@ export interface InputDrafts {
 		key: InputDraftKey,
 		sessionId: string,
 	) => Effect.Effect<void, SqlError>;
-	/** Hand a failed launch's draft back from its session, saving why. */
+	/**
+	 * Hand a failed launch's draft back from its session, with the text typed into the session's
+	 * composer, saving why. Queued inputs restored after it land ahead of that text.
+	 */
 	readonly unpromote: (
 		draftId: string,
 		sessionId: string,
@@ -853,7 +856,8 @@ export const makeInputDrafts: Effect.Effect<
 			joinable(
 				Effect.gen(function* () {
 					const returned = yield* sql<{ draft_key: string }>`UPDATE input_drafts
-						SET promoted_session_id = NULL, launch_error = ${launchError}, updated_at = ${Date.now()}
+						SET text = COALESCE((SELECT text FROM input_drafts WHERE draft_key = ${sessionId} AND kind = 'session'), text),
+						promoted_session_id = NULL, launch_error = ${launchError}, updated_at = ${Date.now()}
 						WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id = ${sessionId}
 						RETURNING draft_key`;
 					if (returned.length === 0) return Effect.void;

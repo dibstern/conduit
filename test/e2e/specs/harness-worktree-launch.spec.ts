@@ -913,3 +913,66 @@ test("deleting a preparing session stops its launch and leaves no draft, worktre
 		},
 	});
 });
+
+test("a launch that fails returns what was typed into its preparing session to the draft, after the first message", async ({
+	harness,
+	page,
+}) => {
+	const gate = gateOf(harness);
+	const repo = gatedRepository(harness.projectDir, gate);
+	// Opened with "fail", the gate fails the checkout, and with it the launch.
+	repo.git(
+		"config",
+		"filter.gate.smudge",
+		`while [ ! -e '${gate}' ]; do sleep 0.05; done; grep -q fail '${gate}' && exit 1; cat`,
+	);
+	repo.git("config", "filter.gate.required", "true");
+	await harness.restart();
+	const before = repo.state();
+	const launch = await launchToGate(harness, page, "process-test", repo);
+	await expect(page).toHaveURL(new RegExp(`/s/${launch.sessionId}(?:[?#]|$)`));
+
+	const app = new AppPage(page);
+	const typed = "Then run the tests";
+	await app.input.fill(typed);
+	const sessionDraft = () =>
+		withStore(harness, (db) =>
+			db
+				.prepare("SELECT text FROM input_drafts WHERE draft_key = ?")
+				.get(launch.sessionId),
+		);
+	await expect.poll(sessionDraft).toEqual({ text: typed });
+
+	writeFileSync(gate, "fail");
+	const returned = `${launch.text}\n\n${typed}`;
+	await expect(page).toHaveURL(
+		new RegExp(`/draft/${launch.draftId}(?:[?#]|$)`),
+	);
+	await expect(page.getByTestId("composer-launch-error")).toBeVisible();
+	await expect(app.input).toHaveValue(returned);
+	const ended = endingsOf(harness, [launch]);
+	expect(ended).toEqual({
+		preparing: [],
+		deleted: [
+			[
+				{
+					cause: "launch-failed",
+					returnedTo: launch.draftId,
+					at: expect.any(Number),
+				},
+			],
+		],
+		drafts: [
+			{
+				text: returned,
+				launch_error: expect.any(String),
+				promoted_session_id: null,
+				attachments: 1,
+			},
+		],
+	});
+	expect(sessionDraft()).toBeUndefined();
+	expect(repo.state()).toEqual(before);
+
+	record("typedWhilePreparing", { launch, typed, ended, ...repo.state() });
+});

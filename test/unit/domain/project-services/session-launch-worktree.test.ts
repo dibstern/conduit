@@ -16,6 +16,9 @@
 // cjak5.10: a user delete of a preparing session interrupts it after Git and before ready, so
 //   nothing undoes the worktree and its branch; or the deletion hands the draft back; or the
 //   delete's caller leaving mid-cancel, or a failure ending racing it, undoes the cancel.
+// cjak5.22: text typed into the preparing session's composer goes with the session when its
+//   launch fails, lands ahead of the first message, or reaches the draft without its clients
+//   being told.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -547,6 +550,47 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				expect(
 					yield* sql`SELECT draft_key FROM input_drafts WHERE draft_key = ${draftId}`,
 				).toEqual([]);
+				expect(context.repositoryState()).toEqual(before);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a failed launch returns what was typed into its preparing session to the draft, after the first message",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const failNow = Deferred.makeUnsafe<void>();
+			const failing = Deferred.await(failNow).pipe(
+				Effect.andThen(Effect.die("setup failed")),
+			);
+			const typed = "and check the tests";
+			return Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const sql = yield* SqlClient.SqlClient;
+				const feed = yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				yield* Deferred.await(settingUp);
+				yield* drafts.write({ session: sessionId }, typed, undefined, project);
+				yield* Deferred.succeed(failNow, undefined);
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				const returned = `hello\n\n${typed}`;
+				expect(
+					yield* sql`SELECT text, promoted_session_id, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([{ text: returned, promoted_session_id: null, failed: 1 }]);
+				expect(
+					yield* takeUntil(feed, (told) => told._tag === "draft"),
+				).toMatchObject({ _tag: "draft", text: returned });
 				expect(context.repositoryState()).toEqual(before);
 			}).pipe(
 				Effect.provide(
