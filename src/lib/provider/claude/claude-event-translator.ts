@@ -599,8 +599,8 @@ function knownTaskLinks(known: ClaudeSubagentTaskContext | undefined): {
 }
 
 /** The task's parent chain, nearest first, stopping at a cycle. */
-function taskAncestors(
-	ctx: ClaudeSessionContext,
+export function taskAncestors(
+	ctx: Pick<ClaudeSessionContext, "subagentTasks">,
 	taskId: string,
 	parentTaskId: string | undefined,
 ): string[] {

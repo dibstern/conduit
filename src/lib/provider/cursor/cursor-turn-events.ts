@@ -764,6 +764,12 @@ export class CursorTurnEvents {
 				},
 			};
 			this.children.set(callId, child);
+			// The child's work is its own Run, so it reads busy until finishChild ends it.
+			events.runId = createEventId();
+			yield* events.push("run.started", {
+				inputId: events.messageId,
+				requestedRunId: events.runId,
+			});
 			yield* events.push("session.status", {
 				sessionId: childSessionId,
 				status: "busy",

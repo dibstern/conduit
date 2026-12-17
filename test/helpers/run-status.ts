@@ -15,8 +15,8 @@ export const RUN_STATUS_OF_SESSION = `SELECT ${RUN_STATUS} AS status FROM sessio
 
 /**
  * The status the provider last reported for the `sessions` row in scope: its latest session.status
- * event. For sessions whose work opens no Run conduit tracks (a Cursor background child, an OpenCode
- * turn seen only as a busy report), this is what the provider said, not conduit's busy.
+ * event. For sessions whose work opens no Run conduit tracks (an OpenCode turn seen only as a busy
+ * report), this is what the provider said, not conduit's busy.
  */
 export const REPORTED_STATUS = `(SELECT json_extract(reported.data, '$.status') FROM events reported
 	WHERE reported.session_id = sessions.id AND reported.type = 'session.status'

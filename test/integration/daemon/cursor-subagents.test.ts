@@ -9,7 +9,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessHarness } from "../../helpers/process-harness.js";
-import { REPORTED_STATUS } from "../../helpers/run-status.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 interface TraceRow {
 	kind?: string;
@@ -64,7 +64,7 @@ function snapshot(harness: ProcessHarness) {
 						status: string;
 					}
 				>(
-					`SELECT id, parent_id, provider, provider_sid, model_id, ${REPORTED_STATUS} AS status FROM sessions WHERE project_id = 'process-test'`,
+					`SELECT id, parent_id, provider, provider_sid, model_id, ${RUN_STATUS} AS status FROM sessions WHERE project_id = 'process-test'`,
 				)
 				.all(),
 			turns: db

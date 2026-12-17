@@ -120,8 +120,6 @@ test.describe("Claude subagent child status", () => {
 		harness,
 	}, testInfo) => {
 		test.setTimeout(90_000);
-		// conduit-test-5dwwx.56: the parent's turn end leaves the child's Run open, so it reads busy.
-		test.fail();
 		const db = harness.eventsDbPath;
 		const parentId = await startHeldSubagent(page, appUrl, db);
 		const whileRunning = childStatuses(db, parentId);
@@ -132,6 +130,10 @@ test.describe("Claude subagent child status", () => {
 		await expect
 			.poll(() => countEvents(db, parentId, "turn.interrupted"))
 			.toBe(1);
+		// The child's Run ends just after its parent's, in the same delivery.
+		await expect
+			.poll(() => childStatuses(db, parentId))
+			.toEqual([{ id: whileRunning[0]?.id, status: "idle" }]);
 		const afterInterrupt = childStatuses(db, parentId);
 		await testInfo.attach("child-status.json", {
 			body: JSON.stringify(
@@ -141,9 +143,6 @@ test.describe("Claude subagent child status", () => {
 			),
 			contentType: "application/json",
 		});
-		expect(afterInterrupt).toEqual([
-			{ id: whileRunning[0]?.id, status: "idle" },
-		]);
 	});
 });
 
@@ -165,8 +164,6 @@ test.describe("Claude subagent child status on a failed parent turn", () => {
 		harness,
 	}, testInfo) => {
 		test.setTimeout(90_000);
-		// conduit-test-5dwwx.56: the parent's turn end leaves the child's Run open, so it reads busy.
-		test.fail();
 		const db = harness.eventsDbPath;
 		const app = new AppPage(page);
 		await app.goto(appUrl);
@@ -177,6 +174,10 @@ test.describe("Claude subagent child status on a failed parent turn", () => {
 
 		await expect.poll(() => countEvents(db, parentId, "turn.error")).toBe(1);
 		await new ChatPage(page).waitForStreamingComplete();
+		// The child's Run ends just after its parent's, in the same delivery.
+		await expect
+			.poll(() => childStatuses(db, parentId).map(({ status }) => status))
+			.toEqual(["idle"]);
 		const afterError = childStatuses(db, parentId);
 		const tools = toolEvents(db, parentId);
 		await testInfo.attach("child-status.json", {
@@ -186,6 +187,5 @@ test.describe("Claude subagent child status on a failed parent turn", () => {
 		// The Task part never completed, and its child once ran.
 		expect(tools.some((e) => e.type === "tool.completed")).toBe(false);
 		expect(tools.some((e) => e.child === afterError[0]?.id)).toBe(true);
-		expect(afterError).toEqual([{ id: afterError[0]?.id, status: "idle" }]);
 	});
 });

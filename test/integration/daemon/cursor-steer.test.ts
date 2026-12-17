@@ -9,7 +9,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessHarness } from "../../helpers/process-harness.js";
-import { REPORTED_STATUS } from "../../helpers/run-status.js";
+import { RUN_STATUS } from "../../helpers/run-status.js";
 
 interface TraceRow {
 	kind?: string;
@@ -127,7 +127,7 @@ function snapshot(harness: ProcessHarness, id: string) {
 						woken_reason: string | null;
 					}
 				>(
-					`SELECT id, parent_id, ${REPORTED_STATUS} AS status, last_turn_end_input_id, woken_reason FROM sessions`,
+					`SELECT id, parent_id, ${RUN_STATUS} AS status, last_turn_end_input_id, woken_reason FROM sessions`,
 				)
 				.all(),
 		};

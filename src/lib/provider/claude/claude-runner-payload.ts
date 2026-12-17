@@ -102,6 +102,7 @@ import {
 	decideClaudeMessageOwnershipEffect,
 	endClaudeMessageOwnershipEffect,
 	finalReadClaudeSubagentFeedEffect,
+	settleForegroundSubagentRunsEffect,
 	startClaudeSubagentFeedEffect,
 } from "./claude-message-ownership-runtime.js";
 import { ClaudePermissionBridge } from "./claude-permission-bridge.js";
@@ -188,6 +189,7 @@ import type {
 	Query,
 	SDKMessage,
 	Options as SDKOptions,
+	SDKResultMessage,
 	SDKUserMessage,
 } from "./types.js";
 
@@ -2842,16 +2844,11 @@ class ClaudeRunnerPayload implements RunnerPayload {
 						);
 						if (endsCurrentRun)
 							this.deps.onTurnStateChanged?.(ctx.sessionId, false);
-						// 8.3: a wake ended by its result carries that result's outcome, as the
-						// translator reads it (interrupted, error, else completed).
-						yield* this.endWakeEffect(
-							ctx,
-							isInterruptedResult(message, ctx.interruptRequested)
-								? { outcome: "interrupted" }
-								: message.subtype !== "success" || message.is_error
-									? { outcome: "error", code: "provider_error" }
-									: { outcome: "completed" },
-						);
+						// 8.3: a wake ended by its result carries that result's outcome.
+						const ending = resultEnding(message, ctx.interruptRequested);
+						yield* this.endWakeEffect(ctx, ending);
+						if (endsCurrentRun && ending.outcome !== "completed")
+							yield* settleForegroundSubagentRunsEffect(this.deps, ctx);
 						yield* settleUnacceptedResultEffect(
 							this.stateRef,
 							ctx,
@@ -3985,4 +3982,18 @@ class ClaudeRunnerPayload implements RunnerPayload {
 	protected getPermissionBridge(): ClaudePermissionBridge {
 		return this.permissionBridge;
 	}
+}
+
+/** A result's outcome, as the translator reads it: interrupted, error, else completed. */
+function resultEnding(
+	result: SDKResultMessage,
+	interruptRequested: boolean | undefined,
+): NonNullable<
+	ProviderRuntimeEventPayloadMap["evidence.turn_ended"]["result"]
+> {
+	if (isInterruptedResult(result, interruptRequested))
+		return { outcome: "interrupted" };
+	return result.subtype !== "success" || result.is_error
+		? { outcome: "error", code: "provider_error" }
+		: { outcome: "completed" };
 }

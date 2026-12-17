@@ -17,6 +17,7 @@ import {
 	claudeTaskUpdatedMetadata,
 	claudeToolProgressMetadata,
 	isBackgroundLaunch,
+	taskAncestors,
 } from "./claude-event-translator.js";
 import type {
 	ClaudeOwnershipDecision,
@@ -958,6 +959,29 @@ function settleClaudeSubagentRunsEffect(
 			{ concurrency: 2, discard: true },
 		);
 	}).pipe(Effect.uninterruptible);
+}
+
+/** A parent turn that ends interrupted or failed ends its foreground Tasks, so their children's
+ *  runs end with it. A background task, and any task it started, runs on to its own report. */
+export function settleForegroundSubagentRunsEffect(
+	deps: SubagentDeps,
+	ctx: ClaudeSessionContext,
+): Effect.Effect<void> {
+	const tasks = ctx.subagentTasks;
+	const children = [...(tasks ?? [])].flatMap(([taskId, task]) =>
+		task.childSessionId &&
+		![taskId, ...taskAncestors(ctx, taskId, task.parentTaskId)].some(
+			(id) => tasks?.get(id)?.background,
+		)
+			? [task.childSessionId]
+			: [],
+	);
+	return Effect.forEach(
+		children,
+		(childSessionId) =>
+			settleClaudeSubagentRunsEffect(deps, ctx, childSessionId),
+		{ discard: true },
+	);
 }
 
 export function finalReadClaudeSubagentFeedEffect(
