@@ -1774,7 +1774,7 @@
 		},
 		"src/lib/provider/runner/runner-recovery.ts": {
 			"lib.provider.runner.runner-recovery.runningRunnerCommands": 11,
-			"lib.provider.runner.runner-recovery.settleRunnerCommand": 12,
+			"lib.provider.runner.runner-recovery.settleRunnerCommand": 4,
 			"lib.provider.runner.runner-recovery.settleUnclaimedRunnerCommands": 52
 		},
 		"src/lib/provider/runner/runner-registry.ts": {
@@ -1835,7 +1835,7 @@
 		"src/lib/provider/runner/send-settlement-outbox.ts": {
 			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
 			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 18,
-			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 76,
+			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 75,
 			"lib.provider.runner.send-settlement-outbox.settleSend": 15
 		},
 		"src/lib/provider/runner/send-settlement.ts": {
