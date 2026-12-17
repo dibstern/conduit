@@ -51,9 +51,11 @@ sender's connection alone.
    leftover paths for the existing post-delete cleanup.
 6. **Recovery runs at daemon startup.** Every Preparing session, in every
    project, goes through the ending routine with "Conduit restarted while
-   preparing this session".
+   preparing this session", before the servers accept a request. Graceful
+   shutdown runs the same pass after they stop.
 7. **The launch is owned by the session.** Preparation runs in the session's
-   Owner Scope, so closing the session or the project interrupts it. Title
+   Owner Scope, so closing the session or the project interrupts it, even
+   mid-checkout: Git is killed and the claim rolled back. Title
    generation starts when the first message is admitted, so it runs while the
    worktree is built.
 

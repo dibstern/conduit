@@ -168,6 +168,7 @@ import {
 	KeepAwakeLive,
 	keepAwakeCommandPrepare,
 } from "./keep-awake-layer.js";
+import { LaunchRecoveryLive } from "./launch-recovery-layer.js";
 import { McpWebhooksLive } from "./mcp-webhooks-layer.js";
 import { MessageSurfacingSettingsLive } from "./message-surfacing-settings-layer.js";
 import { OpenCodeInstancesLive } from "./opencode-instances-layer.js";
@@ -1041,6 +1042,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const withDaemonControl = DaemonHandleLive.pipe(
 		Layer.provideMerge(withKeepAwake),
 	);
+	// Before the servers start and after they stop, so no request sees a launch it ends.
+	const withLaunchRecovery = LaunchRecoveryLive.pipe(
+		Layer.provideMerge(withDaemonControl),
+	);
 
 	// Tier 3: Servers (imperative lifecycle)
 	const httpRequestHandler = makeDaemonHttpRouterLive(options.staticDir);
@@ -1053,7 +1058,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 
 	const tailscale = TailscaleServeLive.pipe(
 		Layer.provideMerge(http),
-		Layer.provideMerge(withDaemonControl),
+		Layer.provideMerge(withLaunchRecovery),
 	);
 	const servers = OnboardingServerLive(options.staticDir).pipe(
 		Layer.provideMerge(tailscale),

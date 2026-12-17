@@ -2004,8 +2004,9 @@ if [ -n "$1" ] && command -v "$1" >/dev/null 2>&1; then exec "$1" -lc "$2"; else
 							head,
 						}));
 						// Every branch exists before any checkout, so each step reports once across folders.
-						yield* checkOut(git, ownership, report);
-						yield* updateSubmodules(git, ownership, report);
+						// Git's long steps stay interruptible: a stop kills Git, and the rollback below undoes the claim.
+						yield* restore(checkOut(git, ownership, report));
+						yield* restore(updateSubmodules(git, ownership, report));
 						// Observe pending interruption before transferring all ownership to the caller.
 						return yield* restore(
 							Effect.succeed({

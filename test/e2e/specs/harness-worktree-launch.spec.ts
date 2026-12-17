@@ -31,12 +31,12 @@ const record = (scenario: string, evidence: Record<string, unknown>) => {
 	writeFileSync(ARTIFACT, `${JSON.stringify(artifact, null, 2)}\n`);
 };
 
-function repository(harness: ProcessHarness) {
+function repository(folder: string) {
 	const env = { ...process.env };
 	for (const name of Object.keys(env))
 		if (name.startsWith("GIT_")) delete env[name];
 	const git = (...args: string[]) =>
-		execFileSync("git", ["-C", harness.projectDir, ...args], {
+		execFileSync("git", ["-C", folder, ...args], {
 			env,
 			encoding: "utf8",
 		});
@@ -61,6 +61,29 @@ function repository(harness: ProcessHarness) {
 		}),
 	};
 }
+
+const gateOf = (harness: ProcessHarness) => join(harness.root, "gate-open");
+
+/** A repository whose checkout of gated.txt waits for the gate file, holding a launch in Preparing. */
+function gatedRepository(folder: string, gate: string) {
+	const repo = repository(folder);
+	writeFileSync(join(folder, ".gitattributes"), "gated.txt filter=gate\n");
+	writeFileSync(join(folder, "gated.txt"), "gated\n");
+	writeFileSync(join(folder, "README.md"), "main\n");
+	repo.git("add", ".");
+	repo.commit("-m", "Initial commit");
+	repo.git(
+		"config",
+		"filter.gate.smudge",
+		`while [ ! -e '${gate}' ]; do sleep 0.05; done; cat`,
+	);
+	return repo;
+}
+
+// A failed scenario must not leave Git checkouts waiting on its gate.
+test.afterEach(({ harness }) => {
+	if (existsSync(harness.root)) writeFileSync(gateOf(harness), "");
+});
 
 function withStore<A>(
 	harness: ProcessHarness,
@@ -150,22 +173,8 @@ test("a new worktree send shows its preparing session on every client at once, s
 	page,
 	browser,
 }, testInfo) => {
-	const repo = repository(harness);
-	// Git's checkout of gated.txt waits for this file, holding the launch in Preparing.
-	const gate = join(harness.root, "gate-open");
-	writeFileSync(
-		join(harness.projectDir, ".gitattributes"),
-		"gated.txt filter=gate\n",
-	);
-	writeFileSync(join(harness.projectDir, "gated.txt"), "gated\n");
-	writeFileSync(join(harness.projectDir, "README.md"), "main\n");
-	repo.git("add", ".");
-	repo.commit("-m", "Initial commit");
-	repo.git(
-		"config",
-		"filter.gate.smudge",
-		`while [ ! -e '${gate}' ]; do sleep 0.05; done; cat`,
-	);
+	const gate = gateOf(harness);
+	const repo = gatedRepository(harness.projectDir, gate);
 	// An edit in the project's own checkout, which the session's diff must not show.
 	writeFileSync(join(harness.projectDir, "README.md"), "main checkout edit\n");
 	await harness.restart();
@@ -357,7 +366,7 @@ test("a bad base branch returns the preparing session to its draft on every clie
 	page,
 	browser,
 }, testInfo) => {
-	const repo = repository(harness);
+	const repo = repository(harness.projectDir);
 	repo.commit("--allow-empty", "-m", "Initial commit");
 	repo.git("branch", "doomed-base");
 	await harness.restart();
@@ -507,4 +516,271 @@ test("a bad base branch returns the preparing session to its draft on every clie
 		...repo.state(),
 		shots,
 	});
+});
+
+const RESTARTED = "Conduit restarted while preparing this session";
+
+/** Sends a draft with an image into a new worktree of `projectSlug`, and waits for Git to hold it at the gate. */
+async function launchToGate(
+	harness: ProcessHarness,
+	page: Page,
+	projectSlug: string,
+	repo: ReturnType<typeof repository>,
+) {
+	const rpc = await harness.connect();
+	const draftId = randomUUID();
+	const text = `Prepare a worktree of ${projectSlug}`;
+	await Effect.runPromise(
+		rpc.rpc.AddDraftAttachment({
+			key: { draft: draftId },
+			id: randomUUID(),
+			name: "launch.png",
+			mime: "image/png",
+			dataUrl: `data:image/png;base64,${bytes.toString("base64")}`,
+			projectSlug,
+		}),
+	);
+	await Effect.runPromise(
+		rpc.rpc.SyncInputDraft({
+			key: { draft: draftId },
+			text,
+			projectSlug,
+			originId: rpc.originId,
+		}),
+	);
+	const app = new AppPage(page);
+	await app.goto(`${harness.baseUrl}/draft/${draftId}?p=${projectSlug}`);
+	await expect(app.input).toHaveValue(text);
+	await chooseNewWorktree(page);
+	await app.sendBtn.click();
+	const preparing = () =>
+		withStore(harness, (db) =>
+			db
+				.prepare(
+					"SELECT id FROM sessions WHERE project_id = ? AND launch_started_at IS NOT NULL AND launch_ready_at IS NULL",
+				)
+				.all(projectSlug)
+				.map((row) => String(row["id"])),
+		);
+	await expect.poll(preparing).toHaveLength(1);
+	const [sessionId = ""] = preparing();
+	const directory = String(launchOf(harness, sessionId).directory);
+	// Git lists the worktree once it checks out, and the checkout waits at the gate.
+	await expect
+		.poll(() => repo.state().worktrees, { timeout: 30_000 })
+		.toContain(`worktree ${directory}`);
+	return { projectSlug, draftId, text, sessionId, directory };
+}
+
+type Launch = Awaited<ReturnType<typeof launchToGate>>;
+
+/** What the store holds of these launches: none still preparing, each deletion, each draft. */
+const endingsOf = (harness: ProcessHarness, launches: readonly Launch[]) =>
+	withStore(harness, (db) => ({
+		preparing: db
+			.prepare(
+				"SELECT id FROM sessions WHERE launch_started_at IS NOT NULL AND launch_ready_at IS NULL",
+			)
+			.all(),
+		deleted: launches.map(({ sessionId }) =>
+			db
+				.prepare(
+					"SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo, created_at AS at FROM events WHERE session_id = ? AND type = 'session.deleted'",
+				)
+				.all(sessionId),
+		),
+		drafts: launches.map(({ draftId }) => ({
+			...db
+				.prepare(
+					"SELECT text, launch_error, promoted_session_id FROM input_drafts WHERE draft_key = ?",
+				)
+				.get(draftId),
+			attachments: db
+				.prepare(
+					"SELECT COUNT(*) AS count FROM draft_attachments WHERE draft_key = ? AND state = 'live'",
+				)
+				.get(draftId)?.["count"],
+		})),
+	}));
+
+const expectEnded = (
+	endings: ReturnType<typeof endingsOf>,
+	launches: readonly Launch[],
+) => {
+	expect(endings.preparing).toEqual([]);
+	expect(endings.deleted).toEqual(
+		launches.map(({ draftId }) => [
+			{ cause: "launch-failed", returnedTo: draftId, at: expect.any(Number) },
+		]),
+	);
+	expect(endings.drafts).toEqual(
+		launches.map(({ text }) => ({
+			text,
+			launch_error: RESTARTED,
+			promoted_session_id: null,
+			attachments: 1,
+		})),
+	);
+};
+
+/** The process groups of Git checkouts into `directories`: each holds Git and the filter it runs. */
+const processes = () =>
+	execFileSync("ps", ["-axww", "-o", "pid=,pgid=,command="], {
+		encoding: "utf8",
+	})
+		.split("\n")
+		.flatMap((line) => {
+			const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+			return match
+				? [
+						{
+							pid: Number(match[1]),
+							pgid: Number(match[2]),
+							command: String(match[3]),
+						},
+					]
+				: [];
+		});
+const checkoutGroups = (directories: readonly string[]) =>
+	new Set(
+		processes()
+			.filter(({ command }) =>
+				directories.some((directory) =>
+					command.includes(`worktree add -- ${directory} `),
+				),
+			)
+			.map(({ pgid }) => pgid),
+	);
+const inGroups = (groups: ReadonlySet<number>) =>
+	processes().filter(({ pgid }) => groups.has(pgid));
+
+/** Where the launch's Git work could show: its worktree and branch, and its folder. */
+const leftovers = (
+	repos: readonly ReturnType<typeof repository>[],
+	launches: readonly Launch[],
+) =>
+	launches.map(({ directory }, index) => ({
+		...repos[index]?.state(),
+		folderExists: existsSync(directory),
+	}));
+
+/** When the first request the server accepts at `url` was sent. */
+async function firstAcceptedRequest(url: string) {
+	let sentAt = 0;
+	await expect
+		.poll(
+			() => {
+				sentAt = Date.now();
+				return fetch(url).then(
+					() => true,
+					() => false,
+				);
+			},
+			{ intervals: [10], timeout: 60_000 },
+		)
+		.toBe(true);
+	return sentAt;
+}
+
+const cleanRepository = (launch: Launch) => ({
+	worktrees: expect.not.stringContaining(launch.directory),
+	branches: "refs/heads/main\n",
+	folderExists: false,
+});
+
+test("a daemon killed while launches prepare ends them in every project before it serves, and no worktree comes back", async ({
+	harness,
+	page,
+}) => {
+	const gate = gateOf(harness);
+	const otherFolder = join(harness.root, "project-b");
+	mkdirSync(otherFolder);
+	const repos = [
+		gatedRepository(harness.projectDir, gate),
+		gatedRepository(otherFolder, gate),
+	] as const;
+	await harness.restart();
+	const { savedSlug } = await harness.requestRpc({
+		_tag: "SaveProject",
+		folders: [otherFolder],
+		title: "project-b",
+	});
+	const launches = [
+		await launchToGate(harness, page, "process-test", repos[0]),
+		await launchToGate(harness, page, savedSlug, repos[1]),
+	];
+	const directories = launches.map(({ directory }) => directory);
+	const groups = checkoutGroups(directories);
+	expect(groups.size).toBe(2);
+
+	await harness.kill();
+	const orphaned = inGroups(groups);
+	// The restart reuses the port, so the first request it accepts is the one this loop sends.
+	const restarted = harness.restart({ keepPort: true });
+	const firstAccepted = await firstAcceptedRequest(`${harness.baseUrl}/health`);
+	const atFirstRequest = endingsOf(harness, launches);
+	const leftAtFirstRequest = leftovers(repos, launches);
+	await restarted;
+	expectEnded(atFirstRequest, launches);
+	for (const [index, deleted] of atFirstRequest.deleted.entries())
+		expect(
+			deleted[0]?.["at"],
+			`${launches[index]?.projectSlug} ended before the first request`,
+		).toBeLessThanOrEqual(firstAccepted);
+	expect(leftAtFirstRequest).toEqual(launches.map(cleanRepository));
+
+	// Git left running by the killed daemon finishes its checkout once the gate opens.
+	writeFileSync(gate, "");
+	await expect.poll(() => inGroups(groups), { timeout: 30_000 }).toEqual([]);
+	const afterGate = leftovers(repos, launches);
+	expect(afterGate).toEqual(launches.map(cleanRepository));
+
+	// The project the probe opened shows its draft back with the error.
+	const [first] = launches;
+	const app = new AppPage(page);
+	await app.goto(
+		`${harness.baseUrl}/draft/${first?.draftId}?p=${first?.projectSlug}`,
+	);
+	await expect(app.input).toHaveValue(first?.text ?? "");
+	await expect(page.getByTestId("composer-launch-error")).toContainText(
+		RESTARTED,
+	);
+
+	record("killedMidLaunch", {
+		launches,
+		orphanedAfterKill: orphaned,
+		firstAccepted,
+		atFirstRequest,
+		leftAtFirstRequest,
+		afterGate,
+	});
+});
+
+test("a daemon stopped while a launch prepares ends it, so the next start has no preparing row and the draft is back", async ({
+	harness,
+	page,
+}) => {
+	const repo = gatedRepository(harness.projectDir, gateOf(harness));
+	await harness.restart();
+	const launch = await launchToGate(harness, page, "process-test", repo);
+	const groups = checkoutGroups([launch.directory]);
+
+	await harness.terminate();
+	const atStop = endingsOf(harness, [launch]);
+	expectEnded(atStop, [launch]);
+	const leftAtStop = leftovers([repo], [launch]);
+	expect(leftAtStop).toEqual([cleanRepository(launch)]);
+	const running = inGroups(groups);
+	expect(running).toEqual([]);
+
+	await harness.restart();
+	expect(endingsOf(harness, [launch])).toEqual(atStop);
+	const app = new AppPage(page);
+	await app.goto(`${harness.baseUrl}/draft/${launch.draftId}?p=process-test`);
+	await expect(app.input).toHaveValue(launch.text);
+	await expect(page.getByTestId("composer-launch-error")).toContainText(
+		RESTARTED,
+	);
+
+	record("stoppedMidLaunch", { launch, atStop, leftAtStop, running });
 });
