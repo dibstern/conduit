@@ -11,13 +11,13 @@ export interface SessionManagerCoordination {
 		Deferred.Deferred<void, SessionManagerError>
 	>;
 	/**
-	 * Open the session's owner scope. False once the session's scope closed
+	 * Open the session's owner scope. A no-op once the session's scope closed
 	 * (it was deleted). Fails when the scope cannot open for any reason but a
 	 * missing row.
 	 */
 	readonly hold: (
 		sessionId: string,
-	) => Effect.Effect<boolean, SessionManagerError>;
+	) => Effect.Effect<void, SessionManagerError>;
 }
 
 export class SessionManagerCoordinationTag extends Context.Service<
@@ -27,7 +27,7 @@ export class SessionManagerCoordinationTag extends Context.Service<
 
 /** Without a daemon owner every write lands, as in a standalone test harness. */
 export const makeSessionManagerCoordination = (
-	hold: SessionManagerCoordination["hold"] = () => Effect.succeed(true),
+	hold: SessionManagerCoordination["hold"] = () => Effect.void,
 ) =>
 	Effect.map(
 		Semaphore.make(1),

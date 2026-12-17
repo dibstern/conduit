@@ -49,7 +49,7 @@ export const SessionManagerOwnerLive = Layer.effect(
 									const held = new Set<string>();
 									const hold = (sessionId: string) =>
 										held.has(sessionId)
-											? Effect.succeed(true)
+											? Effect.void
 											: owners.sessionScope(sessionId).pipe(
 													Effect.flatMap((scope) =>
 														scope.acquire<Set<string>, never, never>(
@@ -59,9 +59,11 @@ export const SessionManagerOwnerLive = Layer.effect(
 															),
 														),
 													),
-													Effect.as(true),
-													Effect.catchTag("OwnerScopeClosedError", () =>
-														Effect.succeed(false),
+													Effect.asVoid,
+													// Deleted since it committed: nothing left to hold.
+													Effect.catchTag(
+														"OwnerScopeClosedError",
+														() => Effect.void,
 													),
 													// No row yet: write as an open project would. Anything else fails the write.
 													Effect.catchTag(
@@ -70,7 +72,7 @@ export const SessionManagerOwnerLive = Layer.effect(
 															sql`SELECT 1 FROM sessions WHERE id = ${sessionId}`.pipe(
 																Effect.flatMap((rows) =>
 																	rows.length === 0
-																		? Effect.succeed(true)
+																		? Effect.void
 																		: Effect.fail(error),
 																),
 															),

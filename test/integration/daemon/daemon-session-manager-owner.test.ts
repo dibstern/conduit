@@ -284,7 +284,7 @@ describe("daemon-owned session manager state", () => {
 		expect([...results].sort()).toEqual([false, true]);
 	});
 
-	it("drops a deleted session's parent edge and refuses to hold it again", async () => {
+	it("drops a deleted session's parent edge, and holding it again leaves its scope closed", async () => {
 		const daemon = await start("delete-fences-late-writes");
 		await daemon.register("alpha");
 		const alpha = await daemon.daemonProject("alpha");
@@ -300,16 +300,20 @@ describe("daemon-owned session manager state", () => {
 		const observed = {
 			before,
 			deleted,
-			heldAfterDelete: await daemon.manager(alpha, (service) =>
-				service.holdSession("late"),
+			holdAfterDelete: await daemon.manager(alpha, (service) =>
+				service
+					.holdSession("late")
+					.pipe(Effect.exit, Effect.map(Exit.isSuccess)),
 			),
+			scope: await daemon.scopeOf("late"),
 			parents: await daemon.parents(alpha),
 		};
 		evidence.observed = observed;
 		expect(observed).toEqual({
 			before: { late: "root" },
 			deleted: true,
-			heldAfterDelete: false,
+			holdAfterDelete: true,
+			scope: "remove",
 			parents: {},
 		});
 	});

@@ -787,9 +787,9 @@ export interface SessionManagerService {
 	): Effect.Effect<void, SessionManagerError>;
 	/**
 	 * Open the session's owner scope. Create does this itself; fork callers
-	 * call it once the fork commits. False once the session was deleted.
+	 * call it once the fork commits. A no-op once the session was deleted.
 	 */
-	holdSession(sessionId: string): Effect.Effect<boolean, SessionManagerError>;
+	holdSession(sessionId: string): Effect.Effect<void, SessionManagerError>;
 	/**
 	 * Child-to-parent edges read from the session rows, which own lineage.
 	 * `activityOnly` leaves out Side Threads: activity and completion alerts

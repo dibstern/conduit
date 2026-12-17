@@ -489,7 +489,7 @@ export function makeMockSessionManagerService(
 		incrementPendingQuestionCount: vi.fn(() => Effect.void),
 		decrementPendingQuestionCount: vi.fn(() => Effect.void),
 		setPendingQuestionCounts: vi.fn(() => Effect.void),
-		holdSession: vi.fn(() => Effect.succeed(true)),
+		holdSession: vi.fn(() => Effect.void),
 		...overrides,
 	} as unknown as SessionManagerService;
 }
