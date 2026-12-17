@@ -364,17 +364,8 @@ describe("OpenCode rewind through the daemon", () => {
 					).n,
 				};
 			};
-			// Opening the session starts its first REST reconcile, which snapshots
-			// all 200 rows whenever it lands; let it land before the counted window.
-			await vi.waitFor(
-				() =>
-					expect(
-						db
-							.prepare("SELECT history_complete FROM sessions WHERE id = ?")
-							.get(sessionId),
-					).toEqual({ history_complete: 1 }),
-				{ timeout: 10_000 },
-			);
+			// The seeded session has had no turn, so OpenCode has no native session
+			// for it and opening it snapshots no REST rows into the counted window (cjak5.4).
 			let previousVersion = writes().version;
 			// 82tn.51: each rewind lands at once, so the next cut must still be on the Head.
 			for (const cut of [196, 190, 180]) {

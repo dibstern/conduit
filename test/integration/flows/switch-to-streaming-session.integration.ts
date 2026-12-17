@@ -7,8 +7,6 @@ import {
 describe("Integration: Switch to Streaming Session", () => {
 	let harness: DaemonProject;
 
-	// No resetQueues() here: project startup already consumed the recording's
-	// first POST /session, and re-arming it would hand Session B that same id.
 	beforeAll(async () => {
 		harness = await createDaemonProject();
 	}, 30_000);

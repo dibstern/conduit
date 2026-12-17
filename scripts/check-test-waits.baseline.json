@@ -1277,7 +1277,7 @@
 		"timeout-override": 1
 	},
 	"test/integration/flows/session-rewind.integration.ts": {
-		"polling": 11,
+		"polling": 10,
 		"timeout-override": 2
 	},
 	"test/integration/flows/session-visibility-repro.integration.ts": {

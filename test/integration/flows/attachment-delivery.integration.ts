@@ -135,22 +135,21 @@ describe("Integration: attachment delivery through the daemon", () => {
 				)
 			)
 				return json([]);
-			if (pathname === "/session") {
-				if (request.method === "POST") {
-					const id = randomUUID();
-					const session = {
-						id,
-						projectID: "attachment-delivery",
-						directory: root,
-						title: "Attachments",
-						version: "1",
-						time: { created: Date.now(), updated: Date.now() },
-					};
-					sessions[id] = session;
-					return json(session);
-				}
-				return json(Object.values(sessions));
+			// The first turn creates the native session under Conduit's id (cjak5.4).
+			if (pathname === "/api/session" && request.method === "POST") {
+				const { id } = (await request.json()) as { id: string };
+				const session = {
+					id,
+					projectID: "attachment-delivery",
+					directory: root,
+					title: "Attachments",
+					version: "1",
+					time: { created: Date.now(), updated: Date.now() },
+				};
+				sessions[id] = session;
+				return json(session);
 			}
+			if (pathname === "/session") return json(Object.values(sessions));
 			const prompt = /^\/session\/([^/]+)\/prompt_async$/.exec(pathname);
 			if (prompt && request.method === "POST") {
 				openCodeReceived.push((await request.json()) as { parts: unknown[] });
