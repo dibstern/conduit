@@ -741,8 +741,8 @@ export const makeInputDrafts: Effect.Effect<
 					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
 					SELECT ${keyOf(key)}, project_id, 'draft', '', ${Date.now()} FROM sessions WHERE id = ${sessionId}
 					ON CONFLICT (draft_key) DO NOTHING`.pipe(Effect.orDie);
-					const [unsent] = yield* sql<{ draft_key: string }>`
-					SELECT draft_key FROM input_drafts WHERE draft_key = ${keyOf(key)} AND kind = 'draft'
+					const [unsent] = yield* sql<{ project_id: string }>`
+					SELECT project_id FROM input_drafts WHERE draft_key = ${keyOf(key)} AND kind = 'draft'
 					AND promoted_session_id IS NULL`.pipe(Effect.orDie);
 					if (!unsent)
 						return yield* new DraftAlreadySent({ draftId: keyOf(key) });
@@ -763,7 +763,12 @@ export const makeInputDrafts: Effect.Effect<
 							yield* PubSub.publish(draftChanges, undefined);
 							yield* PubSub.publish(changes, {
 								key,
-								envelope: { _tag: "promoted", sessionId, text },
+								envelope: {
+									_tag: "promoted",
+									sessionId,
+									projectSlug: unsent.project_id,
+									text,
+								},
 							});
 						}),
 					);

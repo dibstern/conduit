@@ -151,9 +151,10 @@ export const selection = {
 		else params.delete(DRAFT_PROJECT_PARAM);
 		replaceRoute(`/draft/${route.draftId}${params.size ? `?${params}` : "?"}`);
 	},
-	/** Records a session's project before its row arrives, without moving any view. */
+	/** Records a session's project before its row arrives, without moving any view or reviving a deleted one. */
 	place(sessionId: string, project: string): void {
-		placement.set(sessionId, { project });
+		if (placement.get(sessionId) !== "deleted")
+			placement.set(sessionId, { project });
 	},
 	follow(
 		from: typeof scope,

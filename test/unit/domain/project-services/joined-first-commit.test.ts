@@ -155,6 +155,7 @@ describe("a session's first commit", () => {
 				expect(yield* Queue.take(feed)).toEqual({
 					_tag: "promoted",
 					sessionId: input.sessionId,
+					projectSlug: "test-project",
 					text: "hello",
 				});
 				expect(yield* stored).toEqual({

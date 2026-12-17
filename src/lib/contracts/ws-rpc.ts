@@ -4689,6 +4689,8 @@ const InputDraftEnvelopeSchema = Schema.Union([
 	}),
 	Schema.TaggedStruct("promoted", {
 		sessionId: NonEmptyString,
+		/** The session's project; its row can trail the promotion. */
+		projectSlug: NonEmptyString,
 		text: Schema.String,
 	}),
 ]);

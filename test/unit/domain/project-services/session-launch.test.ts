@@ -185,6 +185,7 @@ describe("a local launch", () => {
 				expect(yield* Queue.take(feed)).toEqual({
 					_tag: "promoted",
 					sessionId,
+					projectSlug: "test-project",
 					text: "hello",
 				});
 				expect(yield* stored).toEqual({

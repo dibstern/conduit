@@ -376,7 +376,12 @@ for (const failure of ["AccountUnroutable", "DraftAlreadySent"] as const)
 		);
 		await capture(page, testInfo, "create-refusal-screen");
 		if (failure === "DraftAlreadySent") {
-			rpc.promoteInputDraft(String(create.payload["draftId"]), target, draft);
+			rpc.promoteInputDraft(
+				String(create.payload["draftId"]),
+				target,
+				projectSlug,
+				draft,
+			);
 			await expect(page).toHaveURL(new RegExp(`/s/${target}$`));
 			await capture(page, testInfo, "create-refusal-followed-promotion");
 		}

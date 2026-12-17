@@ -725,14 +725,19 @@ export class RpcMockControl {
 	}
 
 	/** Publish another device's successful draft send and retain its tombstone. */
-	promoteInputDraft(draftId: string, sessionId: string, text: string): void {
+	promoteInputDraft(
+		draftId: string,
+		sessionId: string,
+		projectSlug: string,
+		text: string,
+	): void {
 		this.promotedDrafts.set(draftId, sessionId);
 		const id = draftKeyId({ draft: draftId });
 		this.inputDrafts.delete(id);
 		if (this.hasStream("SubscribeInputDraft", id))
 			this.sendChunk(
 				"SubscribeInputDraft",
-				[{ _tag: "promoted", sessionId, text }],
+				[{ _tag: "promoted", sessionId, projectSlug, text }],
 				id,
 			);
 	}
@@ -1428,6 +1433,7 @@ function socketTable(
 					control.promoteInputDraft(
 						draftId,
 						value["sessionId"],
+						String(payload["projectSlug"]),
 						typeof payload["draftText"] === "string"
 							? payload["draftText"]
 							: "",

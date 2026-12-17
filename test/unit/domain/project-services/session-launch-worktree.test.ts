@@ -311,6 +311,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				expect(yield* Queue.take(feed)).toEqual({
 					_tag: "promoted",
 					sessionId,
+					projectSlug: "test-project",
 					text: "hello",
 				});
 				yield* eventually(Effect.sync(() => existsSync(reached())));

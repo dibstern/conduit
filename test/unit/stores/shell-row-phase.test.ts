@@ -647,7 +647,12 @@ describe("turn control sends over the browser RPC wire", () => {
 	});
 
 	it.each([
-		{ _tag: "promoted", sessionId: "created", text: "Hello" },
+		{
+			_tag: "promoted",
+			sessionId: "created",
+			projectSlug: "project-a",
+			text: "Hello",
+		},
 		{ _tag: "synchronized", attachments: [], promotedSessionId: "created" },
 	] as const)("a draft's promotion on $_tag carries its in-flight send into its session", async (envelope) => {
 		replaceRoute("/draft/draft-1?project=project-a");

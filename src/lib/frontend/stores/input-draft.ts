@@ -14,6 +14,7 @@ import {
 	handleInputDraftStarted,
 } from "./composer-draft/runner.svelte.js";
 import { draftKeyId } from "./composer-draft/state.js";
+import { selection } from "./selection.svelte.js";
 import { moveDraftSends } from "./turn.svelte.js";
 
 export const applyInputDraft = (
@@ -21,6 +22,9 @@ export const applyInputDraft = (
 	key: InputDraftKey,
 ): void => {
 	if (envelope._tag === "promoted") {
+		// The session's row can trail its promotion: a view following it must not
+		// resolve an id that a failed launch has already deleted.
+		selection.place(envelope.sessionId, envelope.projectSlug);
 		moveDraftSends(key, envelope.sessionId);
 		handleDraftPromoted(key, envelope.sessionId, envelope.text);
 		return;

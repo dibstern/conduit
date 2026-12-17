@@ -2,6 +2,7 @@
 import { ManagedRuntime, Stream } from "effect";
 import { flushSync, tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import { getSessionCommands } from "../../../src/lib/frontend/components/session/session-commands.js";
 import type { SavedTranscript } from "../../../src/lib/frontend/stores/saved-transcripts.js";
 import { initSWMessageListener } from "../../../src/lib/frontend/stores/ws-notifications.js";
@@ -53,6 +54,7 @@ import {
 	watchCatalogs,
 } from "../../../src/lib/frontend/stores/discovery.svelte.js";
 import { fileTreeState } from "../../../src/lib/frontend/stores/file-tree.svelte.js";
+import { applyInputDraft } from "../../../src/lib/frontend/stores/input-draft.js";
 import {
 	applyInstanceListResponse,
 	instanceState,
@@ -916,6 +918,42 @@ describe("session selection at the browser RPC wire", () => {
 		await settle();
 		expect(routerState.path).toBe("/draft/draft-1");
 		expect(new URLSearchParams(routerState.search).get("project")).toBe("A");
+		expect(routerState.sessionNotFound).toBe(false);
+	});
+	it.each([
+		"after",
+		"before",
+	])("a view following a promotion lands on the draft its failed launch hands back, deleted %s the promotion arrives", async (deletion) => {
+		table.ResolveSession = () => {
+			throw new WsRpcError({
+				message: "Unknown session: launched",
+				code: "unknown-session",
+			});
+		};
+		start();
+		replaceRoute("/draft/draft-1?project=A");
+		await settle();
+		const deleted = () =>
+			applySessionRemoved("launched", {
+				returnedTo: "draft-1",
+				projectSlug: "A",
+			});
+		if (deletion === "before") deleted();
+		// The promotion beats the session's row, and the view follows it there.
+		applyInputDraft(
+			{
+				_tag: "promoted",
+				sessionId: "launched",
+				projectSlug: "A",
+				text: "hi",
+			},
+			{ draft: "draft-1" },
+		);
+		replaceRoute("/s/launched");
+		await settle();
+		if (deletion === "after") deleted();
+		await settle();
+		expect(routerState.path).toBe("/draft/draft-1");
 		expect(routerState.sessionNotFound).toBe(false);
 	});
 	it("sends one view after placement and keeps the current route when an earlier view completes", async () => {
