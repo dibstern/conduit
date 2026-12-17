@@ -669,7 +669,7 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 					yield* persist.persistEvents(ownedInput("original"));
 					yield* sql`INSERT INTO provider_command_outbox (
 					request_sequence, command_id, project_key, session_id, provider_id,
-					effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at
+					effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at
 				) VALUES (1, 'original', 'test-project', 'session-1', 'opencode',
 					'send_turn', '{"inputId":"original"}', 'original-run', 'running', 1, 1, 1)`;
 					const ingestBatch = ingestion.ingestBatch;
@@ -680,7 +680,7 @@ describe("Stop bound through SQLite ingestion and durable dispatch", () => {
 								Effect.orDie,
 								Effect.andThen(sql`INSERT INTO provider_command_outbox (
 							request_sequence, command_id, project_key, session_id, provider_id,
-							effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at
+							effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at
 						) VALUES ((SELECT COALESCE(MAX(request_sequence), 0) + 1 FROM provider_command_outbox), 'continuation', 'test-project', 'session-1', 'opencode',
 							'send_turn', '{"inputId":"continuation"}', 'continuation-run', 'running', 1, 1, 1)`),
 								Effect.andThen(ingestBatch(events, options)),

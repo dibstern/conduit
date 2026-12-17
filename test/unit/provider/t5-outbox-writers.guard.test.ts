@@ -69,9 +69,12 @@ const guard = (sql: string) => {
 	return found.length === 0 ? "any" : [...new Set(found)].join(",");
 };
 
-/** The status assignment's expression, read to its depth-0 comma. */
+/**
+ * The status assignment's expression, read to its depth-0 comma. 5dwwx.41: status is generated
+ * from recorded_status and the transmissions, so a write names recorded_status.
+ */
 const assignment = (sql: string) => {
-	const match = /(?:\bSET|,)\s*status\s*=\s*/.exec(sql);
+	const match = /(?:\bSET|,)\s*(?:recorded_)?status\s*=\s*/.exec(sql);
 	if (!match) return undefined;
 	let depth = 0;
 	let end = match.index + match[0].length;
@@ -156,7 +159,7 @@ const statusWrites = outboxWrites.flatMap(({ site, sql, verb }) => {
 		return [`${site}: new -> ${statusesIn(values).join(",") || "<dynamic>"}`];
 	}
 	const target = assignment(sql);
-	if (target === undefined || target === "status") return [];
+	if (target === undefined || /^(recorded_)?status$/.test(target)) return [];
 	return [
 		`${site}: ${guard(sql)} -> ${statusesIn(target).join(",") || "<dynamic>"}`,
 	];
@@ -178,9 +181,8 @@ describe("T5-writers", () => {
 				// The command commit replaces an open row with a fresh pending one.
 				"src/lib/provider/orchestration-command-commit.ts#recordOutboxRequest: new -> pending",
 				"src/lib/provider/orchestration-command-commit.ts#recordOutboxRequest: pending,retryable_failed -> deleted",
-				// markRunning is the only writer of running.
-				"src/lib/provider/orchestration-side-effect-reactor.ts#markRunning: pending,retryable_failed -> running",
-				"src/lib/provider/orchestration-side-effect-reactor.ts#prepareRecovery: running -> pending",
+				// 5dwwx.41: no one writes running. The claim is a lease (attempt_count, lease_owner) and
+				// running is derived from it, and a restart's lost claim is reclaimed, not requeued.
 				// 5dwwx.39, .40: one writer ends every row, the arm's, as it folds a control's outcome
 				// and for each send's settler (run terminal, Turn Settlement, Stop, refusal). Stop and
 				// retirement end rows, never delete them.
@@ -192,10 +194,13 @@ describe("T5-writers", () => {
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: pending -> held",
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: held -> pending",
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: held -> cancelled",
-				// Outside the machine (3.12): the two migration-time deletes.
+				// Outside the machine (3.12): the two migration-time deletes, and 0122's one rewrite of a
+				// stored running row to pending, whose unsettled transmission reads running again.
 				"src/lib/persistence/effect/migrations.ts#runPurgeBackgroundShellSessionsMigration: any -> deleted",
 				"src/lib/persistence/effect/migrations.ts#runPurgeLegacySkeletonSessionsMigration: any -> deleted",
-				// runner-recovery's lock (SET status = status) writes no status, so it is not listed.
+				"src/lib/persistence/effect/migrations.ts#runAddColumnMigrationIfMissing(argument 2): pending,running,retryable_failed -> pending",
+				// runner-recovery's lock (SET recorded_status = recorded_status) writes no status, so it
+				// is not listed.
 			].sort(),
 		);
 	});
@@ -203,15 +208,28 @@ describe("T5-writers", () => {
 	it("leaves error_code and next_attempt_at to the arm but for the claim (5dwwx.40)", () => {
 		expect(outcomeColumnWrites.sort()).toEqual(
 			[
-				// The claim and the startup requeue clear the last transmission's outcome;
-				// 5dwwx.41 makes them a lease.
+				// The claim clears the last transmission's outcome as it opens the next.
 				"src/lib/provider/orchestration-side-effect-reactor.ts#markRunning: error_code,next_attempt_at",
-				"src/lib/provider/orchestration-side-effect-reactor.ts#prepareRecovery: next_attempt_at",
 				"src/lib/persistence/effect/run-ledger-arm.ts#settleOutboxRow: error_code,next_attempt_at",
 				// The arm's end_session drop (confirm_dropped) and its delivery_indeterminate marker.
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: error_code",
 				"src/lib/persistence/effect/run-ledger-arm.ts#writeOutcomeRow: error_code",
 			].sort(),
+		);
+	});
+
+	it("leaves status to the arm but for row creation, and no one writes running (5dwwx.41)", () => {
+		expect(
+			statusWrites.filter(
+				(write) =>
+					!write.startsWith("src/lib/persistence/effect/run-ledger-arm.ts#") &&
+					!write.startsWith("src/lib/persistence/effect/migrations.ts#") &&
+					!write.includes(": new -> ") &&
+					!write.endsWith(" -> deleted"),
+			),
+		).toEqual([]);
+		expect(statusWrites.filter((write) => / -> .*running/.test(write))).toEqual(
+			[],
 		);
 	});
 

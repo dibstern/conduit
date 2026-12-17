@@ -123,7 +123,7 @@ it.live(
 						),
 					]);
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-					provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (${sequence}, ${inputId}, 'test-project', 's', 'opencode', 'send_turn',
 					${`run-${inputId}`}, '{}', 'running', 1, ${sequence}, ${sequence})`;
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
@@ -339,7 +339,7 @@ it.live(
 				),
 			]);
 			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-			provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'a', 'test-project', 's', 'opencode', 'send_turn', 'run-a', '{}', 'running', 1, 3, 3)`;
 			yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
 			VALUES ('a', 's', 'test-project', 'side_effect_requested', 3, 3)`;
@@ -406,7 +406,7 @@ it.live("an unrelated native echo never accepts an indeterminate send", () =>
 			),
 		]);
 		yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-			provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'a', 'test-project', 's', 'opencode', 'send_turn', 'run-a',
 			${JSON.stringify({ sessionId: "s", inputId: "a", prompt: "a", history: [], providerState: {}, workspaceRoot: "/tmp/project", extraFolders: [] })},
 			'pending', 0, 1, 1)`;
@@ -528,7 +528,7 @@ for (const scenario of [
 							),
 						]);
 						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-				provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+				provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (${sequence}, ${inputId}, 'test-project', 's', 'opencode', 'send_turn',
 				${runId}, ${JSON.stringify({ sessionId: "s", inputId, prompt: inputId, history: [], providerState: {}, workspaceRoot: "/tmp/project", extraFolders: [] })},
 				'pending', 0, ${sequence}, ${sequence})`;
@@ -881,7 +881,7 @@ for (const confirmedStop of [false, true]) {
 					),
 				]);
 				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-			provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'a', 'test-project', 's', 'opencode', 'send_turn', 'run-a',
 			${JSON.stringify({ sessionId: "s", inputId: "a", prompt: "a", history: [], providerState: {}, workspaceRoot: "/tmp/project", extraFolders: [] })},
 			'pending', 0, 1, 1)`;

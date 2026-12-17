@@ -400,7 +400,7 @@ describe("subscribeShell", () => {
 					]);
 					yield* write.write((_, stamp) =>
 						Effect.gen(function* () {
-							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'steer', 'test-project', ${SID}, 'claude', 'send_turn', 'steer-run', '{}', 'running', 1, 1, 1)`;
 							yield* stamp((version) =>
 								sql<{

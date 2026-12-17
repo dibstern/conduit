@@ -43,9 +43,9 @@ it("an empty Stop resumes an unused input in a fresh cohort without native abort
 		);
 		await client.viewSession(sessionId);
 		const inputId = randomUUID();
-		db.exec(`CREATE TRIGGER hold_claim BEFORE UPDATE OF status
+		db.exec(`CREATE TRIGGER hold_claim BEFORE UPDATE OF attempt_count
 			ON provider_command_outbox WHEN NEW.command_id = '${inputId}'
-			AND NEW.status = 'running' BEGIN SELECT RAISE(IGNORE); END`);
+			AND NEW.attempt_count > OLD.attempt_count BEGIN SELECT RAISE(IGNORE); END`);
 		await client.sendMessage("Resume C after Stop", {
 			commandId: inputId,
 			sessionId,

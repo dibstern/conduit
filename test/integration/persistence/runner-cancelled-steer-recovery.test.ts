@@ -119,7 +119,7 @@ it.each([
 						),
 					]);
 					yield* sql`INSERT INTO command_receipts(command_id,project_key,session_id,status,created_at) VALUES(${inputId},'project','session','side_effect_failed',1)`;
-					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,error_code,attempt_count,requested_at,updated_at)
+					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,error_code,attempt_count,requested_at,updated_at)
 					VALUES(${index + 1},${inputId},'project','session','claude','send_turn',${JSON.stringify({ sessionId: "session", inputId, prompt: inputId, workspaceRoot: "/tmp/project", extraFolders: [], providerState: {}, history: [], configDir: configuredClaudeConfigDir(join(root, "claude")), folderSource: "account" })},${runId},'running',NULL,1,1,1)`;
 				}
 				// A release of every held send before any delivery unlaunches the Run back to Queued; its
@@ -374,7 +374,7 @@ it.each(
 					);
 				}
 				yield* sql`INSERT INTO command_receipts(command_id,project_key,session_id,status,created_at) VALUES('input','project','session','side_effect_requested',1)`;
-				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,attempt_count,requested_at,updated_at)
+				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at)
 						VALUES(1,'input','project','session',${driver},'send_turn',${JSON.stringify({ sessionId: "session", inputId: "input", prompt: "Native steer", workspaceRoot: "/tmp/project", extraFolders: [], providerState: {} })},'run','running',1,1,1)`;
 				yield* sql.unsafe("CREATE TABLE receipt_settlements (command_id TEXT)");
 				yield* sql.unsafe(`CREATE TRIGGER count_settlements AFTER UPDATE ON command_receipts
@@ -406,7 +406,7 @@ it.each(
 				yield* reactor.drain();
 				if (placement === "user-cancelled") {
 					// An explicit Stop cancels for interruption, not project refusal.
-					yield* sql`UPDATE provider_command_outbox SET status = 'cancelled', error_code = 'interrupted' WHERE command_id = 'input'`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'cancelled', error_code = 'interrupted' WHERE command_id = 'input'`;
 				}
 				const recover = (claimed: ReadonlySet<string>) =>
 					settleUnclaimedRunnerCommands(
@@ -491,7 +491,7 @@ it.each(
 				if (placement === "unplaced") {
 					// The write that returns the send to the outbox must fail recovery, not be swallowed.
 					yield* sql.unsafe(`CREATE TRIGGER fail_requeue BEFORE UPDATE ON provider_command_outbox
-						WHEN NEW.status = 'retryable_failed'
+						WHEN NEW.recorded_status = 'retryable_failed'
 						BEGIN SELECT RAISE(ABORT, 'requeue persistence failed'); END`);
 					const failed = yield* Effect.result(recover(new Set()));
 					expect(failed._tag).toBe("Failure");

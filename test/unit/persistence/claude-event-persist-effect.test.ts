@@ -67,7 +67,7 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 					VALUES ('handoff', 'claude.heldCatchUp:personal', '0')`;
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 					VALUES ('handoff-command', 'handoff', 'side_effect_requested', 1, 'send_turn', 'test-project', 'hash', 1, 1, 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'handoff-command', 'test-project', 'handoff', 'claude', 'send_turn', ${JSON.stringify({ handoff })}, 'handoff-run', 'running', 1, 1, 1)`;
 				yield* commit([
 					canonicalEvent(
@@ -205,7 +205,7 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 				]);
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 				VALUES ('handoff-race-command', 'handoff-race', 'side_effect_completed', 1, 'send_turn', 'test-project', 'hash', 1, 1, 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'handoff-race-command', 'test-project', 'handoff-race', 'claude', 'send_turn', '{}', 'completed', 1, 1, 1)`;
 				const withTransaction = sql.withTransaction;
 				// A command's status changes before this append acquires its transaction.
@@ -213,7 +213,7 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 					.spyOn(sql, "withTransaction")
 					.mockImplementation((body) =>
 						withTransaction(
-							sql`UPDATE provider_command_outbox SET status = 'failed' WHERE command_id = 'handoff-race-command'`.pipe(
+							sql`UPDATE provider_command_outbox SET recorded_status = 'failed' WHERE command_id = 'handoff-race-command'`.pipe(
 								Effect.andThen(body),
 							),
 						),
@@ -326,7 +326,7 @@ describe("ClaudeEventPersistEffect session lifecycle", () => {
 					]);
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 						VALUES ('failed-input', 'failed-send', 'side_effect_requested', 1, 'send_turn', 'test-project', 'hash', 1, 1, 1)`;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (1, 'failed-input', 'test-project', 'failed-send', 'claude', 'send_turn', '{}', 'failed-run', 'running', 1, 1, 1)`;
 					if (echoBeforeFailure) {
 						yield* commit([

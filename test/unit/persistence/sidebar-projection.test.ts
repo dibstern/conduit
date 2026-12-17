@@ -133,7 +133,7 @@ describe("refreshSidebar", () => {
 					yield* sql`INSERT INTO pending_inputs (input_id, session_id, text, request, state,
 						admitted_at, version) VALUES ('input', 'r', 'hi', '{}', 'steering', 1, 1)`;
 					yield* sql`INSERT INTO provider_command_outbox (command_id, project_key, session_id,
-						provider_id, effect_type, payload_json, status, requested_at, updated_at, run_id)
+						provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at, run_id)
 						VALUES ('input', 'a', 'r', 'claude', 'send_turn', '{}', 'running', 1, 1, 'run')`;
 
 					yield* refreshSidebar(["r"], 5);

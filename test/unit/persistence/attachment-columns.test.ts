@@ -41,7 +41,7 @@ const cannotHoldRefs = {
 		"project_key session_id interaction_id turn_id kind status tombstone_reason",
 	provider_command_meta: "project_key",
 	provider_command_outbox:
-		"command_id project_key session_id provider_id effect_type status error_code run_id provider_process_id",
+		"command_id project_key session_id provider_id effect_type recorded_status lease_owner error_code run_id provider_process_id",
 	provider_command_sessions:
 		"project_key session_id provider_id provider_kind provider_session_id status active_turn_id tombstone_reason",
 	provider_command_tombstones:

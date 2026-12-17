@@ -118,8 +118,8 @@ describe("one daemon orchestration engine", () => {
 	function countTransitions(db: Database.Database) {
 		db.exec(`CREATE TABLE engine_claims (command_id TEXT NOT NULL);
 			CREATE TABLE engine_terminal_receipts (command_id TEXT NOT NULL);
-			CREATE TRIGGER count_engine_claim AFTER UPDATE OF status ON provider_command_outbox
-			WHEN NEW.status = 'running' AND OLD.status <> 'running'
+			CREATE TRIGGER count_engine_claim AFTER UPDATE OF attempt_count ON provider_command_outbox
+			WHEN NEW.attempt_count > OLD.attempt_count
 			BEGIN INSERT INTO engine_claims VALUES (NEW.command_id); END;
 			CREATE TRIGGER count_engine_terminal_receipt AFTER UPDATE OF status ON command_receipts
 			WHEN NEW.status IN ('side_effect_completed', 'side_effect_failed') AND OLD.status <> NEW.status
@@ -350,8 +350,8 @@ describe("one daemon orchestration engine", () => {
 				registered.savedSlug,
 			);
 			const sessionC = await c.createSession("Runtime project C");
-			db.exec(`CREATE TRIGGER hold_runtime_send BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.session_id = '${sessionC}' AND NEW.effect_type = 'send_turn' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_runtime_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.session_id = '${sessionC}' AND NEW.effect_type = 'send_turn' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const runtimeId = await submit(c, sessionC, "Runtime project drained");
 			commands.push(runtimeId);
@@ -449,7 +449,7 @@ describe("one daemon orchestration engine", () => {
 								.pipe(Effect.flatMap(project)),
 						);
 					yield* reserve();
-					yield* sql`UPDATE provider_command_outbox SET status = 'failed', attempt_count = 1 WHERE command_id = ${sessionId}`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'failed', attempt_count = 1 WHERE command_id = ${sessionId}`;
 					yield* sql`UPDATE provider_runs SET status = 'error', completed_at = 2 WHERE session_id = ${sessionId}`;
 					yield* reserve();
 				}
@@ -744,8 +744,8 @@ describe("one daemon orchestration engine", () => {
 		try {
 			countTransitions(db);
 			if (!started)
-				db.exec(`CREATE TRIGGER hold_retained_send BEFORE UPDATE OF status ON provider_command_outbox
-					WHEN NEW.session_id = '${sessionId}' AND NEW.status = 'running'
+				db.exec(`CREATE TRIGGER hold_retained_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+					WHEN NEW.session_id = '${sessionId}' AND NEW.attempt_count > OLD.attempt_count
 					BEGIN SELECT RAISE(IGNORE); END`);
 			const id = await submit(browser, sessionId, prompt);
 			if (started) {
@@ -1045,8 +1045,8 @@ describe("one daemon orchestration engine", () => {
 		const db = new Database(fixture.daemonStorePath());
 		try {
 			countTransitions(db);
-			db.exec(`CREATE TRIGGER hold_gap_send BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.session_id = '${sessionA}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_gap_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.session_id = '${sessionA}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const pending = await submit(
 				a,
@@ -1088,7 +1088,7 @@ describe("one daemon orchestration engine", () => {
 					db.prepare(
 						"INSERT INTO command_receipts (command_id, project_key, session_id, status, created_at) VALUES (?, ?, ?, 'side_effect_requested', 1)",
 					).run(id, project, session);
-					db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+					db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 						VALUES (?, ?, ?, ?, 'opencode', 'interrupt_turn', ?, 'gap-shared-process', 'pending', 1, 1)`).run(
 						index - 2,
 						id,
@@ -1334,8 +1334,8 @@ describe("one daemon orchestration engine", () => {
 			countTransitions(db);
 			for (let round = 0; round < (replacement === "twice" ? 2 : 1); round++) {
 				if (existsSync(accountEntered)) unlinkSync(accountEntered);
-				db.exec(`CREATE TRIGGER hold_attachment_send BEFORE UPDATE OF status ON provider_command_outbox
-					WHEN NEW.session_id = '${sessionId}' AND NEW.status = 'running'
+				db.exec(`CREATE TRIGGER hold_attachment_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+					WHEN NEW.session_id = '${sessionId}' AND NEW.attempt_count > OLD.attempt_count
 					BEGIN SELECT RAISE(IGNORE); END`);
 				const prompt = `Retained pending prompt ${round}`;
 				const id = await submit(
@@ -2144,8 +2144,8 @@ describe("one daemon orchestration engine", () => {
 		const db = new Database(fixture.daemonStorePath());
 		try {
 			countTransitions(db);
-			db.exec(`CREATE TRIGGER hold_claimed_send BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.session_id = '${sessionA}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_claimed_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.session_id = '${sessionA}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const id = await submit(
 				a,
@@ -2263,7 +2263,7 @@ describe("one daemon orchestration engine", () => {
 					yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at) VALUES (${sessionId}, 'late-project', 'opencode', 'Imported controls', 1, 1)`;
 					for (const [index, id] of ids.entries()) {
 						yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at) VALUES (${id}, ${sessionId}, 'late-project', 'side_effect_requested', 1)`;
-						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, attempt_count, requested_at, updated_at)
+						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (${index + 1}, ${id}, 'late-project', ${sessionId}, 'opencode', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId, providerProcessId: "imported-old-process" })}, 'imported-old-process', ${index === 0 ? "running" : "pending"}, ${index === 0 ? 1 : 0}, 1, 1)`;
 					}
 				}).pipe(
@@ -2477,8 +2477,8 @@ describe("one daemon orchestration engine", () => {
 		const db = new Database(fixture.daemonStorePath());
 		try {
 			countTransitions(db);
-			db.exec(`CREATE TRIGGER hold_engine_send BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type = 'send_turn' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_engine_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.effect_type = 'send_turn' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const [availableId, unavailableId] = await Promise.all([
 				submit(a, sessionA, "Available pending command"),
@@ -2495,7 +2495,7 @@ describe("one daemon orchestration engine", () => {
 			db.prepare(
 				"INSERT INTO command_receipts (command_id, project_key, session_id, status, created_at) VALUES (?, 'project-b', ?, 'side_effect_requested', 1)",
 			).run(controlId, sessionB);
-			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 				VALUES (-1, ?, 'project-b', ?, 'opencode', 'interrupt_turn', ?, 'unavailable-process', 'pending', 1, 1)`).run(
 				controlId,
 				sessionB,
@@ -2625,8 +2625,8 @@ describe("one daemon orchestration engine", () => {
 					).toBe(true),
 				{ timeout: 15_000 },
 			);
-			db.exec(`CREATE TRIGGER hold_engine_control BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type <> 'send_turn' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_engine_control BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.effect_type <> 'send_turn' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const inactiveId = randomUUID();
 			const activeId = randomUUID();
@@ -2662,7 +2662,7 @@ describe("one daemon orchestration engine", () => {
 				inactiveId,
 				sessionB,
 			);
-			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 				VALUES (-1, ?, 'project-b', ?, ?, 'interrupt_turn', ?, ?, 'pending', 1, 1)`).run(
 				inactiveId,
 				sessionB,
@@ -2713,7 +2713,7 @@ describe("one daemon orchestration engine", () => {
 				retainedId,
 				inactiveId,
 			);
-			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+			db.prepare(`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 				SELECT -2, ?, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, 'pending', requested_at, updated_at
 				FROM provider_command_outbox WHERE command_id = ?`).run(
 				retainedId,

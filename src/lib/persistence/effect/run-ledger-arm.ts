@@ -293,7 +293,7 @@ export const settleOutboxRow = (
 	const retryable = end.status === "retryable_failed";
 	// The statuses are literals so T5-writers reads the targets; a ledger effect's row never
 	// comes due on main's retry clock.
-	return sql`UPDATE provider_command_outbox SET status = CASE ${end.status}
+	return sql`UPDATE provider_command_outbox SET recorded_status = CASE ${end.status}
 			WHEN 'completed' THEN 'completed' WHEN 'retryable_failed' THEN 'retryable_failed'
 			WHEN 'failed' THEN 'failed' ELSE 'cancelled' END,
 		error_code = ${end.code ?? null},
@@ -1429,7 +1429,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						const written = yield* sql<{ command_id: string }>`
 							INSERT OR IGNORE INTO provider_command_outbox (
 								request_sequence, command_id, project_key, session_id, provider_id,
-								effect_type, payload_json, run_id, provider_process_id, status, attempt_count,
+								effect_type, payload_json, run_id, provider_process_id, recorded_status, attempt_count,
 								requested_at, updated_at)
 							SELECT COALESCE(MAX(request_sequence), 0) + 1,
 								${`ledger:${runId ?? "session"}:${effect.kind}:${issued.token}`},
@@ -1468,15 +1468,15 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					for (const end of ends) {
 						const step = endSessionStep(state, end.command_id);
 						if (end.status === "pending" && step === "held")
-							yield* sql`UPDATE provider_command_outbox SET status = 'held', updated_at = ${event.createdAt}
+							yield* sql`UPDATE provider_command_outbox SET recorded_status = 'held', updated_at = ${event.createdAt}
 								WHERE command_id = ${end.command_id} AND status = 'pending'`;
 						else if (end.status === "held" && step === "issued") {
-							yield* sql`UPDATE provider_command_outbox SET status = 'pending', updated_at = ${event.createdAt}
+							yield* sql`UPDATE provider_command_outbox SET recorded_status = 'pending', updated_at = ${event.createdAt}
 								WHERE command_id = ${end.command_id} AND status = 'held'`;
 							wakeAfterCommit(sql, fenceWakeKey, ledgerFenceWakes);
 						} else if (end.status === "held" && step === "none")
 							yield* sql`UPDATE provider_command_outbox
-								SET status = 'cancelled', error_code = 'confirm_dropped', updated_at = ${event.createdAt}
+								SET recorded_status = 'cancelled', error_code = 'confirm_dropped', updated_at = ${event.createdAt}
 								WHERE command_id = ${end.command_id} AND status = 'held'`;
 					}
 				}

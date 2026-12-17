@@ -75,7 +75,7 @@ it.each([
 						),
 						folderSource: "account",
 					});
-					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,attempt_count,requested_at,updated_at)
+					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at)
 					VALUES(1,'command','project','session','claude','send_turn',${payload},'run',${overlap === "executing" ? "pending" : "running"},${overlap === "executing" ? 0 : 1},1,1)`;
 					const entered = yield* Deferred.make<void>();
 					const release = yield* Deferred.make<void>();
@@ -324,7 +324,7 @@ it.each([
 					),
 				]);
 				yield* sql`INSERT INTO command_receipts (command_id, project_key, session_id, status, created_at) VALUES ('command', 'project', 'session', 'side_effect_requested', 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'command', 'project', 'session', 'claude', 'send_turn', '{"inputId":"input"}', 'run', 'running', 1, 1, 1)`;
 				let claimedAfterSnapshot = false;
 				yield* settleUnclaimedRunnerCommands(
@@ -339,9 +339,9 @@ it.each([
 							if (change === "retry")
 								yield* sql`UPDATE provider_command_outbox SET attempt_count = 2 WHERE command_id = 'command'`;
 							if (change === "requeue" || change === "replaced-row")
-								yield* sql`UPDATE provider_command_outbox SET status = 'pending' WHERE command_id = 'command'`;
+								yield* sql`UPDATE provider_command_outbox SET recorded_status = 'pending', settled_transmission = attempt_count WHERE command_id = 'command'`;
 							if (change === "replaced-row")
-								yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+								yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 								VALUES (2, 'command', 'project', 'session', 'claude', 'send_turn', '{"inputId":"other-input"}', 'running', 1, 2, 2)`;
 							yield* ingestion.ingestBatch(
 								[

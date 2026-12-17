@@ -328,7 +328,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 				]);
 				yield* sql`INSERT INTO provider_command_outbox
 						(request_sequence, command_id, project_key, session_id, provider_id,
-						effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+						effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (1, 'a', 'test-project', ${SESSION_ID}, 'opencode',
 						'send_turn', 'run-a', '{}', 'running', 1, 1, 1)`;
 				yield* sql`INSERT INTO command_receipts
@@ -961,7 +961,7 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('owned-run', ${SESSION_ID}, 'pending', 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (1, 'owned-input', 'test-project', ${SESSION_ID}, 'opencode', 'send_turn', 'owned-run', '{}', 'running', 1, 1)`;
 			}),
 		);

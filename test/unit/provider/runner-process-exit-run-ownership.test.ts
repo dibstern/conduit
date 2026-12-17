@@ -285,7 +285,7 @@ it("preserves an unaccepted reservation when idle exit retries on a replacement"
 			yield* sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES ('s', 'test-project', 'claude', 1, 1)`;
 			yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('retry-run', 's', 'pending', 1)`;
 			yield* sql`INSERT INTO provider_command_outbox
-			(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'retry-input', 'test-project', 's', 'claude', 'send_turn', 'retry-run', '{"inputId":"retry-input"}', 'running', 1, 1, 1)`;
 			const driver: ProcessRunnerDriver = {
 				driverKind: "claude",
@@ -681,7 +681,7 @@ for (const [joined, pendingCompletion, childOnly = false] of [
 							),
 						]);
 					yield* sql`INSERT INTO provider_command_outbox
-				(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+				(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'old-command', 'test-project', 's', 'claude', 'send_turn',
 					${reservation}, '{"inputId":"old-command"}', ${childOnly ? "completed" : "running"}, 1, 1, 1),
 				(2, 'future-command', 'test-project', 's', 'claude', 'send_turn',
@@ -938,7 +938,7 @@ effectIt.effect(
 				yield* sql`INSERT INTO messages (id, session_id, turn_id, input_id, role, text, created_at, updated_at)
 					VALUES ('source-input', 's', 'source-turn', 'source-input', 'user', 'source', 1, 1)`;
 				yield* sql`INSERT INTO provider_command_outbox
-					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'source-command', 'test-project', 's', ${accountA.id}, 'send_turn', 'source-run', '{"inputId":"source-input"}', 'completed', 1, 1, 2)`;
 				const driver: ProcessRunnerDriver = {
 					driverKind: "claude",

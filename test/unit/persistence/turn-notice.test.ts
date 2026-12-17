@@ -25,7 +25,7 @@ describe("turn.notice through durable ingestion and transcript reload", () => {
 			"INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('run-a', 's', 'pending', 1)",
 		);
 		await harness.query(`INSERT INTO provider_command_outbox
-			(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'a', 'test-project', 's', 'claude', 'send_turn', 'run-a', '{}', 'running', 1, 1, 1)`);
 		await harness.query(
 			"INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at) VALUES ('a', 's', 'test-project', 'side_effect_requested', 1, 1)",

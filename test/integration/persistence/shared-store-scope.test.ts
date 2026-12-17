@@ -418,7 +418,7 @@ async function fixture() {
 					// Status transitions normally come from a live runner. No provider is
 					// launched in this fixture; these model its crash-time durable state.
 					if (kind !== "pending")
-						yield* sql`UPDATE provider_command_outbox SET status = ${kind === "retry" ? "retryable_failed" : "running"}, next_attempt_at = ${kind === "retry" ? 1000 : null}, attempt_count = 1 WHERE command_id = ${commandId}`;
+						yield* sql`UPDATE provider_command_outbox SET recorded_status = ${kind === "retry" ? "retryable_failed" : "pending"}, next_attempt_at = ${kind === "retry" ? 1000 : null}, attempt_count = 1, settled_transmission = ${kind === "retry" ? 1 : null} WHERE command_id = ${commandId}`;
 				}
 			}
 			yield* sql`UPDATE session_pick_backfill_state SET initialized = 1 WHERE singleton = 1`;
@@ -577,7 +577,7 @@ describe("shared-store project scope", () => {
 							]),
 						);
 					}
-					yield* sql`UPDATE provider_command_outbox SET status = 'failed', error_code = 'runner_stopped'
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'failed', error_code = 'runner_stopped'
 						WHERE command_id = ${commandId} AND attempt_count = 1`;
 					for (let repeat = 0; repeat < 2; repeat++)
 						yield* settleRunnerCommand(sql, B);
@@ -1093,7 +1093,7 @@ describe("shared-store project scope", () => {
 			await store.runtime.runPromise(
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
-					yield* sql`UPDATE provider_command_outbox SET status = 'completed' WHERE project_key = ${A}`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'completed' WHERE project_key = ${A}`;
 					yield* sql`UPDATE sessions SET last_message_at = NULL, status = 'idle' WHERE project_id = ${A}`;
 				}),
 			);

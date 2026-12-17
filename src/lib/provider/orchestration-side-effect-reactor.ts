@@ -351,6 +351,17 @@ const controlOutcome = (
 
 /** 4.8: the cap, 5 transmissions per send or control effect. */
 const maxControlAttempts = 5;
+
+/**
+ * 5dwwx.41: a control whose transmission an earlier executor claimed and never settled, which a
+ * daemon restart or a project's reopen leaves behind: a project has one live executor, so every
+ * lease but its own is dead. Its claim takes it again under the same command id, so surviving
+ * runners deduplicate delivery, and it holds no session lane meanwhile. A send's lost claim is
+ * runner recovery's.
+ */
+const reclaimableControl = (row: string, lease: string) =>
+	`(${row}.status = 'running' AND ${row}.effect_type <> 'send_turn'
+		AND ${row}.attempt_count < ${maxControlAttempts} AND ${row}.lease_owner IS NOT '${lease}')`;
 const runnerControlReplyGraceMs = 5000;
 const maxControlRetryAfterMs = 30_000;
 const defaultOutcomePollInterval: Duration.Input = Duration.millis(500);
@@ -386,6 +397,8 @@ export class ProviderSideEffectReactor {
 	/** A Stop's recall of a direct send by its Run, while its executor runs (82tn.32.51). */
 	private readonly sendRecalls = new Map<string, AbortController>();
 	private recoveryPrepared = false;
+	/** 5dwwx.41: names every claim this executor takes. */
+	private readonly lease = randomUUID();
 	private ledgerWakeRegistered = false;
 
 	registerControl(commandId: string, call?: ProviderCall): void {
@@ -449,19 +462,12 @@ export class ProviderSideEffectReactor {
 			yield* backfillLegacyControlAnswers(
 				projectId === undefined ? this.options : { ...this.options, projectId },
 			).pipe(Effect.mapError(storeFailure("backfillLegacyAnswers")));
-			// Replay keeps the command id so surviving runners deduplicate delivery.
-			yield* this.options
-				.write(
-					() => this.options.sql`
-				UPDATE provider_command_outbox SET status = 'pending', next_attempt_at = NULL
-				WHERE (${projectId ?? null} IS NULL OR project_key = ${projectId ?? null})
-					AND effect_type <> 'send_turn' AND status = 'running'
-					AND attempt_count < ${maxControlAttempts}
-					AND command_id NOT IN ${this.options.sql.in([...new Set([...this.acceptedControls.keys(), ...this.executingControls])])}
-			`,
-				)
-				.pipe(Effect.mapError(storeFailure("recoverControls")));
 		});
+	}
+
+	/** `row` is a control an earlier executor left running. */
+	private reclaimable(row: string) {
+		return this.options.sql.literal(reclaimableControl(row, this.lease));
 	}
 
 	drain(
@@ -482,7 +488,8 @@ export class ProviderSideEffectReactor {
 						effect_type, payload_json, run_id, provider_process_id, attempt_count, status, requested_at
 					FROM provider_command_outbox AS candidate
 					WHERE (${this.options.projectId ?? null} IS NULL OR project_key = ${this.options.projectId ?? null})
-						AND status = 'pending' AND effect_type IN ${this.options.sql.in(LEDGER_EFFECT_TYPES)}
+						AND (status = 'pending' OR ${this.reclaimable("candidate")})
+						AND effect_type IN ${this.options.sql.in(LEDGER_EFFECT_TYPES)}
 						AND ${this.options.sql.literal(PROBE_AFTER_ABORT)}
 					ORDER BY request_sequence
 				`.pipe(
@@ -659,7 +666,8 @@ export class ProviderSideEffectReactor {
 								AND earlier.request_sequence < candidate.request_sequence)
 							OR ((candidate.effect_type = 'send_turn' OR candidate.provider_process_id IS NULL)
 								AND earlier.project_key = candidate.project_key AND earlier.session_id = candidate.session_id
-								AND (earlier.request_sequence < candidate.request_sequence OR earlier.status = 'running')))
+								AND (earlier.request_sequence < candidate.request_sequence
+									OR (earlier.status = 'running' AND NOT ${this.reclaimable("earlier")}))))
 					)`.pipe(Effect.mapError(storeFailure("scheduleRetry")));
 				const due = next?.due ?? undefined;
 				if (due === this.retryWake?.due) return;
@@ -1575,7 +1583,7 @@ export class ProviderSideEffectReactor {
 			FROM provider_command_outbox AS candidate
 			WHERE (${this.options.projectId ?? null} IS NULL OR project_key = ${this.options.projectId ?? null})
 				AND (${sessionId ?? null} IS NULL OR session_id = ${sessionId ?? null})
-				AND (status = 'pending'
+				AND (status = 'pending' OR ${this.reclaimable("candidate")}
 					OR (status = 'retryable_failed' AND next_attempt_at <= ${nowMs})
 					OR (status = 'running' AND effect_type <> 'send_turn' AND attempt_count >= ${maxControlAttempts}
 						AND command_id NOT IN ${this.options.sql.in([...this.executingControls])}))
@@ -1590,7 +1598,8 @@ export class ProviderSideEffectReactor {
 							AND earlier.request_sequence < candidate.request_sequence)
 						OR ((candidate.effect_type = 'send_turn' OR candidate.provider_process_id IS NULL)
 							AND earlier.project_key = candidate.project_key AND earlier.session_id = candidate.session_id
-							AND (earlier.request_sequence < candidate.request_sequence OR earlier.status = 'running')))
+							AND (earlier.request_sequence < candidate.request_sequence
+								OR (earlier.status = 'running' AND NOT ${this.reclaimable("earlier")}))))
 				))
 			ORDER BY request_sequence
 			`.pipe(
@@ -1826,7 +1835,7 @@ export class ProviderSideEffectReactor {
 								maxControlAttempts;
 					}
 					const [claimed] = yield* this.options.sql<ProviderCommandOutboxRow>`
-				UPDATE provider_command_outbox SET status = 'running',
+				UPDATE provider_command_outbox SET lease_owner = ${this.lease},
 					attempt_count = attempt_count + 1, error_code = NULL, next_attempt_at = NULL, updated_at = ${updatedAt},
 					run_id = CASE WHEN effect_type = 'send_turn' AND NOT EXISTS (
 						SELECT 1 FROM provider_runs WHERE id = provider_command_outbox.run_id
@@ -1847,7 +1856,8 @@ export class ProviderSideEffectReactor {
 							AND prior.request_sequence < provider_command_outbox.request_sequence
 							AND prior.status IN ('pending', 'running', 'retryable_failed')
 					))
-					AND (status = 'pending' OR (status = 'retryable_failed' AND next_attempt_at <= ${updatedAt}))
+					AND (status = 'pending' OR (status = 'retryable_failed' AND next_attempt_at <= ${updatedAt})
+						OR ${this.reclaimable("provider_command_outbox")})
 				RETURNING request_sequence, command_id, project_key, session_id, provider_id,
 					effect_type, payload_json, run_id, provider_process_id, attempt_count, status, requested_at`;
 					if (claimed?.run_id && (claimed.run_id === runId || relaunch)) {

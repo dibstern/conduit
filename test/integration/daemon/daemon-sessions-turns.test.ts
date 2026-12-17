@@ -76,8 +76,8 @@ function countTransitions(path: string) {
 	try {
 		db.exec(`CREATE TABLE engine_claims (command_id TEXT NOT NULL);
 			CREATE TABLE engine_terminal_receipts (command_id TEXT NOT NULL);
-			CREATE TRIGGER count_engine_claim AFTER UPDATE OF status ON provider_command_outbox
-			WHEN NEW.status = 'running' AND OLD.status <> 'running'
+			CREATE TRIGGER count_engine_claim AFTER UPDATE OF attempt_count ON provider_command_outbox
+			WHEN NEW.attempt_count > OLD.attempt_count
 			BEGIN INSERT INTO engine_claims VALUES (NEW.command_id); END;
 			CREATE TRIGGER count_engine_terminal_receipt AFTER UPDATE OF status ON command_receipts
 			WHEN NEW.status IN ('side_effect_completed', 'side_effect_failed') AND OLD.status <> NEW.status

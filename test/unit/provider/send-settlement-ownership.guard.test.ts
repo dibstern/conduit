@@ -260,7 +260,7 @@ describe("send settlement ownership", () => {
 		const writers = readdirSync(join(root, "src/lib/provider/runner")).filter(
 			(name) =>
 				name.endsWith(".ts") &&
-				/UPDATE\s+provider_command_outbox\b(?!\s+SET\s+status\s*=\s*status\s)/.test(
+				/UPDATE\s+provider_command_outbox\b(?!\s+SET\s+recorded_status\s*=\s*recorded_status\s)/.test(
 					readFileSync(join(root, "src/lib/provider/runner", name), "utf8"),
 				),
 		);

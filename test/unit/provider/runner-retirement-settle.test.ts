@@ -83,7 +83,7 @@ const settle = (
 		]);
 		// A sendless owner, such as a wake run, held by the runner.
 		yield* sql`UPDATE provider_runs SET runner_id = ${runnerId}, status = 'running' WHERE id = 'owner'`;
-		yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{"prompt":"text"}', 'run', 'running', 1, 1, 1)`;
+		yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{"prompt":"text"}', 'run', 'running', 1, 1, 1)`;
 		const ingestion = yield* ProviderRuntimeIngestionTag;
 		const lifecycle = makeRunnerRunLifecycle({
 			sql,
@@ -206,7 +206,7 @@ const settle = (
 					{ provider: "claude", metadata: { runId: "steer-run" } },
 				),
 			]);
-			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{"prompt":"steer"}', 'steer-run', 'running', 1, 1, 1)`;
+			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{"prompt":"steer"}', 'steer-run', 'running', 1, 1, 1)`;
 			yield* sql`UPDATE provider_runs SET status = 'joined', joined_into = 'run' WHERE id = 'steer-run'`;
 			expect(
 				yield* lifecycle.holdRun({

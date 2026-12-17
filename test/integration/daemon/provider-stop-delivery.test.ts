@@ -37,8 +37,8 @@ describe("Stop delivery preserves its captured cohort", () => {
 		const commandId = randomUUID();
 		let passed = false;
 		try {
-			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			await Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId }),
@@ -152,8 +152,8 @@ describe("Stop delivery preserves its captured cohort", () => {
 		const steerId = randomUUID();
 		let passed = false;
 		try {
-			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			await Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId }),
@@ -284,8 +284,8 @@ describe("Stop delivery preserves its captured cohort", () => {
 					).toEqual([{ status: "completed" }]),
 				{ timeout: 15_000 },
 			);
-			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_empty_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			await Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId }),
@@ -471,8 +471,8 @@ describe("Stop delivery preserves its captured cohort", () => {
 					}),
 				),
 			).toMatchObject({ ok: true, handedOff: true });
-			db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}:retire' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}:retire' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			// A Stop of the runner enters Escalating as the reconciler sends shutdown.
 			db.exec(`CREATE TABLE runner_stops (runner_id TEXT, stop_reason TEXT);
@@ -649,8 +649,8 @@ describe("Stop delivery preserves its captured cohort", () => {
 			db.exec(`CREATE TRIGGER delay_terminal_projection BEFORE UPDATE OF status ON provider_runs
 				WHEN NEW.id = '${original.id}' AND NEW.status = 'completed'
 				BEGIN SELECT RAISE(IGNORE); END`);
-			db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}:retire' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}:retire' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			// A Stop of the runner enters Escalating as the reconciler sends shutdown.
 			db.exec(`CREATE TABLE runner_stops (runner_id TEXT, stop_reason TEXT);

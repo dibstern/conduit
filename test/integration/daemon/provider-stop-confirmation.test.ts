@@ -394,9 +394,9 @@ describe("Stop waits for provider confirmation", () => {
 		let passed = false;
 		try {
 			db.exec(`CREATE TABLE control_terminals (command_id TEXT, status TEXT);
-				CREATE TRIGGER record_control_terminal AFTER UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type <> 'send_turn' AND NEW.status IN ('completed', 'failed', 'cancelled')
-				BEGIN INSERT INTO control_terminals VALUES (NEW.command_id, NEW.status); END`);
+				CREATE TRIGGER record_control_terminal AFTER UPDATE OF recorded_status ON provider_command_outbox
+				WHEN NEW.effect_type <> 'send_turn' AND NEW.recorded_status IN ('completed', 'failed', 'cancelled')
+				BEGIN INSERT INTO control_terminals VALUES (NEW.command_id, NEW.recorded_status); END`);
 			// Retirement stops the runner through one requestStop; the reconciler
 			// sends shutdown as the row enters Escalating, which survives pruning.
 			db.exec(`CREATE TABLE runner_stops (runner_id TEXT, stop_reason TEXT);
@@ -634,8 +634,8 @@ describe("Stop waits for provider confirmation", () => {
 				WHEN NEW.stop_state = 'Escalating' AND OLD.stop_state <> 'Escalating'
 				BEGIN INSERT INTO runner_stops VALUES (NEW.runner_id, NEW.stop_reason); END`);
 			if (retirementQueued)
-				db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF status ON provider_command_outbox
-					WHEN NEW.command_id = '${commandId}:retire' AND NEW.status = 'running'
+				db.exec(`CREATE TRIGGER hold_retirement BEFORE UPDATE OF attempt_count ON provider_command_outbox
+					WHEN NEW.command_id = '${commandId}:retire' AND NEW.attempt_count > OLD.attempt_count
 					BEGIN SELECT RAISE(IGNORE); END`);
 			const stop = Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId }),

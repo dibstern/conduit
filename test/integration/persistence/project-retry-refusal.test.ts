@@ -97,7 +97,7 @@ it.each(
 									)
 									.pipe(Effect.flatMap(project)),
 							);
-							yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 1`;
+							yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 1`;
 							const [command] = yield* sql<{
 								run_id: string;
 							}>`SELECT run_id FROM provider_command_outbox`;

@@ -36,8 +36,8 @@ describe("durable controls across daemon replacement", () => {
 		let passed = false;
 		try {
 			if (pending)
-				db.exec(`CREATE TRIGGER hold_legacy_stop BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.command_id = '${commandId}' AND NEW.status = 'running'
+				db.exec(`CREATE TRIGGER hold_legacy_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.command_id = '${commandId}' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			await Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId }),
@@ -64,7 +64,7 @@ describe("durable controls across daemon replacement", () => {
 			).run(commandId);
 			if (pending) {
 				db.prepare(
-					"UPDATE provider_command_outbox SET status = 'pending' WHERE command_id = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'pending' WHERE command_id = ?",
 				).run(commandId);
 				db.prepare(
 					"UPDATE command_receipts SET status = 'side_effect_requested' WHERE command_id = ?",
@@ -217,9 +217,9 @@ describe("durable controls across daemon replacement", () => {
 			// Retain either an undelivered intent or an End whose runner has exited
 			// before the daemon can record its outcome. For the replacement case,
 			// also defer startup retirement until its new turn is already running.
-			db.exec(`CREATE TRIGGER hold_end BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type = 'end_session' AND (NEW.status = '${delivered ? "completed" : "running"}'
-					OR (${Number(replaced)} = 1 AND NEW.status = 'cancelled'))
+			db.exec(`CREATE TRIGGER hold_end BEFORE UPDATE ON provider_command_outbox
+				WHEN NEW.effect_type = 'end_session' AND (${delivered ? "NEW.recorded_status = 'completed'" : "NEW.attempt_count > OLD.attempt_count"}
+					OR (${Number(replaced)} = 1 AND NEW.recorded_status = 'cancelled'))
 				BEGIN SELECT RAISE(IGNORE); END`);
 			// End stops its runner through one requestStop; the reconciler sends
 			// shutdown as the row enters Escalating, which survives pruning here.
@@ -421,8 +421,8 @@ describe("durable controls across daemon replacement", () => {
 		const db = new Database(harness.daemonStorePath());
 		try {
 			// Stop on either side of delivery while retaining the committed command.
-			db.exec(`CREATE TRIGGER hold_control BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type = 'resolve_permission' AND NEW.status = '${claimed ? "completed" : "running"}'
+			db.exec(`CREATE TRIGGER hold_control BEFORE UPDATE ON provider_command_outbox
+				WHEN NEW.effect_type = 'resolve_permission' AND ${claimed ? "NEW.recorded_status = 'completed'" : "NEW.attempt_count > OLD.attempt_count"}
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const answer = browser
 				.answerApproval(request, "allow_always")

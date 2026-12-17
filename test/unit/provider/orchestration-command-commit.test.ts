@@ -284,7 +284,7 @@ describe("DurableCommandCommitRepository", () => {
 			Effect.gen(function* () {
 				yield* sql`INSERT INTO provider_command_outbox (
 					request_sequence, command_id, project_key, session_id, provider_id,
-					effect_type, payload_json, status, attempt_count, requested_at, updated_at
+					effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at
 				) VALUES (1, 'cmd-1', 'project-b', 'session-b', 'claude',
 					'send_turn', '{}', 'pending', 0, 1000, 1000)`;
 				const before = JSON.stringify(
@@ -338,7 +338,7 @@ describe("DurableCommandCommitRepository", () => {
 					yield* sql`
 						INSERT INTO provider_command_outbox (
 							request_sequence, command_id, project_key, session_id, provider_id,
-							effect_type, payload_json, status, attempt_count, requested_at, updated_at
+							effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at
 						) VALUES (1, 'cmd-1', 'test-project', 'session-1', 'claude',
 							'send_turn', '{}', 'running', 1, 1000, 1000)`;
 

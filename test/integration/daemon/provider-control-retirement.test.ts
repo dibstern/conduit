@@ -32,7 +32,7 @@ describe("provider process control retirement", () => {
 					VALUES ('permission', 'session', 'permission', 'pending', 1, 'dead-process')`;
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, project_key)
 					VALUES ('control', 'session', 'side_effect_requested', 1, 'project')`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 					VALUES (1, 'control', 'project', 'session', 'claude', 'end_session', ${JSON.stringify({ type: "end_session", sessionId: "session", providerProcessId: "dead-process" })}, 'dead-process', 'pending', 1, 1)`;
 				const options = {
 					sql,
@@ -108,7 +108,7 @@ describe("provider process control retirement", () => {
 				]);
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, project_key)
 					VALUES ('steer', 'session', 'side_effect_requested', 1, 'project')`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 					VALUES (1, 'steer', 'project', 'session', 'opencode', 'send_turn', ${JSON.stringify({ sessionId: "session", inputId: "steer", prompt: "Next", history: [], providerState: {}, workspaceRoot: "/repo", extraFolders: [] })}, 'pending', 1, 1)`;
 				const registry = new ProviderRegistry([
 					{
@@ -240,7 +240,7 @@ describe("provider process control retirement", () => {
 				for (const [index, item] of cases.entries()) {
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, project_key)
 						VALUES (${item.id}, ${item.session}, 'side_effect_requested', 1, ${item.project})`;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at, next_attempt_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at, next_attempt_at)
 						VALUES (${index + 1}, ${item.id}, ${item.project}, ${item.session}, 'claude', ${item.type}, '{}', ${item.process}, ${item.status}, 1, 1, 5000)`;
 				}
 				const retire = yield* makeRetireReplacedProcessPrompts;
@@ -305,7 +305,7 @@ describe("provider process control retirement", () => {
 				yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, created_at, provider_process_id)
 					VALUES ('prompt', 'session', 'permission', 'pending', 1, 'old-process')`;
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, project_key) VALUES ('control', 'session', 'side_effect_requested', 1, 'project')`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 					VALUES (1, 'control', 'project', 'session', 'claude', 'end_session', '{}', 'old-process', 'pending', 1, 1)`;
 				yield* sql`CREATE TRIGGER refuse_resolution BEFORE INSERT ON events WHEN NEW.type = 'permission.resolved'
 					BEGIN SELECT RAISE(FAIL, 'resolution not committed'); END`;
@@ -351,7 +351,7 @@ describe("provider process control retirement", () => {
 						VALUES (${`command:${status}`}, ${status}, 'side_effect_requested', 1, 'project')`;
 					// A started send has a current outbox claim. A preceding run's
 					// projection alone cannot claim a pending retry on its behalf.
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (${index + 1}, ${`command:${status}`}, 'project', ${status}, 'claude', 'send_turn', '{}', ${`run:${status}`}, ${status}, ${index}, 1, 1)`;
 				}
 				const reactor = new ProviderSideEffectReactor({
@@ -414,7 +414,7 @@ describe("provider process control retirement", () => {
 					),
 				]);
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, project_key) VALUES ('send', 'session', 'side_effect_requested', 1, 'project')`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1, 1)`;
 				let registered = false;
 				let alive = true;

@@ -380,7 +380,7 @@ export const settleUnclaimedRunnerCommands = <E>(
 					// Acquire the write lock and compare the snapshot in the same
 					// ingestion transaction that would append the orphan terminal.
 					const [current] =
-						yield* sql`UPDATE provider_command_outbox SET status = status
+						yield* sql`UPDATE provider_command_outbox SET recorded_status = recorded_status
 						WHERE request_sequence = ${row.request_sequence}
 							AND project_key = ${row.project_key} AND command_id = ${row.command_id}
 							AND session_id = ${row.session_id} AND status = ${row.status}

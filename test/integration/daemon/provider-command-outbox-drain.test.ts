@@ -427,9 +427,9 @@ describe("durable control outbox scheduling", () => {
 					yield* sql.unsafe(
 						"CREATE TABLE control_terminals (command_id TEXT, status TEXT)",
 					);
-					yield* sql.unsafe(`CREATE TRIGGER record_control_terminal AFTER UPDATE OF status ON provider_command_outbox
-						WHEN NEW.status IN ('completed', 'failed', 'cancelled')
-						BEGIN INSERT INTO control_terminals VALUES (NEW.command_id, NEW.status); END`);
+					yield* sql.unsafe(`CREATE TRIGGER record_control_terminal AFTER UPDATE OF recorded_status ON provider_command_outbox
+						WHEN NEW.recorded_status IN ('completed', 'failed', 'cancelled')
+						BEGIN INSERT INTO control_terminals VALUES (NEW.command_id, NEW.recorded_status); END`);
 					yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, provider_process_id, provider_request_id, created_at) VALUES ('card', 'control-session', ${kind}, 'pending', 'shared-process', 'native-answer', 1)`;
 					const command = {
 						commandId: "deadline-answer",
@@ -643,12 +643,12 @@ describe("durable control outbox scheduling", () => {
 							.pipe(Effect.flatMap(project)),
 					);
 					if (sequence === 1) {
-						yield* sql`UPDATE provider_command_outbox SET status = 'failed', attempt_count = 1`;
+						yield* sql`UPDATE provider_command_outbox SET recorded_status = 'failed', attempt_count = 1`;
 						yield* sql`UPDATE provider_runs SET status = 'error', completed_at = 2`;
 					}
 				}
 				if (claimed)
-					yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 2 WHERE request_sequence = 2`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 2 WHERE request_sequence = 2`;
 				const orchestration = new OrchestrationEngine({
 					registry: new ProviderRegistry([instance]),
 					durableCommands: {
@@ -711,8 +711,8 @@ describe("durable control outbox scheduling", () => {
 				const instance = provider(sendTurn);
 				yield* sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES ('control-session', 'control-project', 'opencode', 1, 1)`;
 				yield* sql`INSERT INTO command_receipts (command_id, project_key, session_id, status, created_at) VALUES ('retry', 'control-project', 'control-session', 'side_effect_requested', 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
-				VALUES (1, 'retry', 'control-project', 'control-session', 'opencode', 'send_turn', ${JSON.stringify({ sessionId: "control-session", inputId: "retry", prompt: "Readiness race", workspaceRoot: "/tmp", extraFolders: [], providerState: {} })}, 'pending', 1, 1, 1)`;
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, settled_transmission, requested_at, updated_at)
+				VALUES (1, 'retry', 'control-project', 'control-session', 'opencode', 'send_turn', ${JSON.stringify({ sessionId: "control-session", inputId: "retry", prompt: "Readiness race", workspaceRoot: "/tmp", extraFolders: [], providerState: {} })}, 'pending', 1, 1, 1, 1)`;
 				let checks = 0;
 				let ready = false;
 				const orchestration = new OrchestrationEngine({
@@ -1283,7 +1283,7 @@ describe("durable control outbox scheduling", () => {
 					}),
 				);
 				if (state === "reopen-rollback") {
-					yield* sql`UPDATE provider_command_outbox SET attempt_count = 4, next_attempt_at = 0`;
+					yield* sql`UPDATE provider_command_outbox SET attempt_count = 4, settled_transmission = 4, next_attempt_at = 0`;
 					yield* sql.unsafe(
 						`CREATE TRIGGER interrupt_reopen BEFORE UPDATE ON pending_approvals WHEN OLD.status = 'resolved' AND NEW.status = 'pending' BEGIN SELECT RAISE(ABORT, 'crash during reopen'); END`,
 					);
@@ -1302,7 +1302,7 @@ describe("durable control outbox scheduling", () => {
 					).toEqual([]);
 					yield* sql.unsafe("DROP TRIGGER interrupt_reopen");
 				} else {
-					yield* sql`UPDATE provider_command_outbox SET status = ${state === "consumed" ? "running" : state}, attempt_count = 5, next_attempt_at = 0`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = ${state === "consumed" || state === "running" ? "pending" : state}, attempt_count = 5, settled_transmission = ${state === "consumed" || state === "running" ? 4 : 5}, next_attempt_at = 0`;
 				}
 				const delivered = vi.mocked(api.permission.reply).mock.calls.length;
 				const restarted = yield* engine(instance);
@@ -1385,7 +1385,7 @@ describe("durable control outbox scheduling", () => {
 					providerProcessId: "shared-process",
 				};
 				yield* Effect.result(accepting.dispatchEffect(command));
-				yield* sql`UPDATE provider_command_outbox SET attempt_count = 4, next_attempt_at = 0`;
+				yield* sql`UPDATE provider_command_outbox SET attempt_count = 4, settled_transmission = 4, next_attempt_at = 0`;
 				const executor =
 					origin === "recovered" ? yield* engine(instance) : accepting;
 				const delivery = yield* Effect.forkChild(executor.drainSideEffects());
@@ -2172,7 +2172,7 @@ describe("durable control outbox scheduling", () => {
 					[2, "active-stop", "control-project", "control-session", "pending"],
 				] as const) {
 					yield* sql`INSERT INTO command_receipts (command_id, command_type, project_key, session_id, status, fingerprint_hash, fingerprint_version, created_at, updated_at) VALUES (${commandId}, 'interrupt_turn', ${projectId}, ${sessionId}, 'side_effect_requested', 'fixture', 2, 1, 1)`;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at) VALUES (${sequence}, ${commandId}, ${projectId}, ${sessionId}, 'opencode', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId, providerProcessId: "shared-process" })}, 'shared-process', ${state}, 1, 1)`;
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at) VALUES (${sequence}, ${commandId}, ${projectId}, ${sessionId}, 'opencode', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId, providerProcessId: "shared-process" })}, 'shared-process', ${state}, 1, 1)`;
 				}
 				const drain = orchestration.drainSideEffects();
 				yield* drain;
@@ -2412,7 +2412,7 @@ describe("durable control outbox scheduling", () => {
 					[2, "retained-send", "send_turn"],
 				] as const) {
 					yield* sql`INSERT INTO command_receipts (command_id, command_type, project_key, session_id, status, fingerprint_hash, fingerprint_version, created_at, updated_at) VALUES (${commandId}, ${effectType}, 'removed-project', 'retained-session', 'side_effect_requested', 'fixture', 2, 1, 1)`;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at) VALUES (${sequence}, ${commandId}, 'removed-project', 'retained-session', 'opencode', ${effectType}, ${effectType === "send_turn" ? JSON.stringify({ sessionId: "retained-session", inputId: commandId, prompt: "Retained", workspaceRoot: "/tmp", extraFolders: [], providerState: {} }) : "{}"}, 'shared-process', 'pending', 1, 1)`;
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at) VALUES (${sequence}, ${commandId}, 'removed-project', 'retained-session', 'opencode', ${effectType}, ${effectType === "send_turn" ? JSON.stringify({ sessionId: "retained-session", inputId: commandId, prompt: "Retained", workspaceRoot: "/tmp", extraFolders: [], providerState: {} }) : "{}"}, 'shared-process', 'pending', 1, 1)`;
 				}
 				yield* orchestration.drainSideEffects();
 				expect(
@@ -2581,7 +2581,7 @@ describe("durable control outbox scheduling", () => {
 				const orchestration = yield* engine(instance);
 				yield* sql`INSERT INTO pending_approvals (id, session_id, type, status, provider_process_id, provider_request_id, created_at) VALUES ('unrelated-live-prompt', 'control-session', 'permission', 'pending', 'another-live-process', '0', 1)`;
 				yield* sql`INSERT INTO command_receipts (command_id, command_type, project_key, session_id, status, fingerprint_hash, fingerprint_version, created_at, updated_at) VALUES ('old-stop', 'interrupt_turn', 'control-project', 'control-session', 'side_effect_requested', 'legacy', 2, 1, 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, status, requested_at, updated_at) VALUES (1, 'old-stop', 'control-project', 'control-session', 'opencode', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "control-session", providerProcessId: processId })}, ${processId}, 'pending', 1, 1)`;
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status, requested_at, updated_at) VALUES (1, 'old-stop', 'control-project', 'control-session', 'opencode', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "control-session", providerProcessId: processId })}, ${processId}, 'pending', 1, 1)`;
 				yield* orchestration.drainSideEffects();
 				expect(
 					yield* sql`SELECT status, error_code FROM provider_command_outbox WHERE command_id = 'old-stop'`,
@@ -2879,7 +2879,7 @@ describe("durable control outbox scheduling", () => {
 				const draining = yield* engine(instance);
 				yield* sql`INSERT INTO sessions (id, project_id, provider, created_at, updated_at) VALUES ('fault-session', 'control-project', 'opencode', 1000, 1000)`;
 				yield* sql`INSERT INTO session_providers (id, session_id, provider, status, activated_at) VALUES ('fault-session:initial', 'fault-session', 'opencode', 'active', 1000)`;
-				yield* sql`CREATE TRIGGER hold_control_claim BEFORE UPDATE OF status ON provider_command_outbox WHEN NEW.command_id = 'fault-control' AND NEW.status = 'running' BEGIN SELECT RAISE(IGNORE); END`;
+				yield* sql`CREATE TRIGGER hold_control_claim BEFORE UPDATE OF attempt_count ON provider_command_outbox WHEN NEW.command_id = 'fault-control' AND NEW.attempt_count > OLD.attempt_count BEGIN SELECT RAISE(IGNORE); END`;
 				const original = yield* Effect.forkChild(
 					accepting.dispatchEffect({
 						...send(),
@@ -2903,7 +2903,7 @@ describe("durable control outbox scheduling", () => {
 					yield* sql`SELECT status FROM provider_command_outbox WHERE command_id = 'fault-control'`,
 				).toEqual([{ status: "pending" }]);
 				yield* sql`DROP TRIGGER hold_control_claim`;
-				yield* sql`CREATE TRIGGER fail_control_claim BEFORE UPDATE OF status ON provider_command_outbox WHEN NEW.command_id = 'fault-control' AND NEW.status = 'running' BEGIN SELECT RAISE(ABORT, 'injected control claim store failure'); END`;
+				yield* sql`CREATE TRIGGER fail_control_claim BEFORE UPDATE OF attempt_count ON provider_command_outbox WHEN NEW.command_id = 'fault-control' AND NEW.attempt_count > OLD.attempt_count BEGIN SELECT RAISE(ABORT, 'injected control claim store failure'); END`;
 				const drain = yield* Effect.forkChild(
 					Effect.result(draining.drainSideEffects()),
 				);
@@ -3130,9 +3130,9 @@ describe("provider command outbox drain", () => {
 		try {
 			// Pause after the daemon's durable commit, before a provider can run.
 			// Killing this process leaves its real receipt and payload pending.
-			db.exec(`CREATE TRIGGER hold_outbox_claim BEFORE UPDATE OF status
+			db.exec(`CREATE TRIGGER hold_outbox_claim BEFORE UPDATE OF attempt_count
 				ON provider_command_outbox WHEN NEW.command_id = '${inputId}'
-				AND NEW.status = 'running' BEGIN SELECT RAISE(IGNORE); END`);
+				AND NEW.attempt_count > OLD.attempt_count BEGIN SELECT RAISE(IGNORE); END`);
 		} finally {
 			db.close();
 		}
@@ -3265,8 +3265,8 @@ describe("provider command outbox drain", () => {
 		const { fixture, inputId, prompt } = await leavePending();
 		const db = new Database(fixture.daemonStorePath());
 		try {
-			db.prepare(`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = ? WHERE command_id = ?`).run(
+			db.prepare(`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = ? WHERE command_id = ?`).run(
 				Date.now() + 60_000,
 				inputId,
 			);
@@ -3317,9 +3317,9 @@ describe("provider command outbox drain", () => {
 		const { fixture, inputId, prompt } = await leavePending();
 		const db = new Database(fixture.daemonStorePath());
 		try {
-			db.exec(`CREATE TRIGGER fail_outbox_claim BEFORE UPDATE OF status
+			db.exec(`CREATE TRIGGER fail_outbox_claim BEFORE UPDATE OF attempt_count
 				ON provider_command_outbox WHEN NEW.command_id = '${inputId}'
-				AND NEW.status = 'running'
+				AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(FAIL, 'injected outbox store failure'); END`);
 		} finally {
 			db.close();
@@ -3489,9 +3489,9 @@ describe("provider command outbox drain", () => {
 				);
 				db.prepare(`INSERT INTO provider_command_outbox
 					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json,
-					status, attempt_count, next_attempt_at, requested_at, updated_at)
+					recorded_status, attempt_count, settled_transmission, next_attempt_at, requested_at, updated_at)
 					SELECT (SELECT MAX(request_sequence) + 1 FROM provider_command_outbox), ?, project_key, ?, provider_id,
-					effect_type, ?, ?, ?, ?, ?, requested_at, updated_at FROM provider_command_outbox WHERE command_id = ?`).run(
+					effect_type, ?, ?, ?, ?, ?, ?, requested_at, updated_at FROM provider_command_outbox WHERE command_id = ?`).run(
 					id,
 					targetSession,
 					runId,
@@ -3503,6 +3503,7 @@ describe("provider command outbox drain", () => {
 					}),
 					retry ? "retryable_failed" : "pending",
 					retry ? 1 : 0,
+					retry ? 1 : null,
 					retry ? Date.now() + 60_000 : null,
 					inputId,
 				);

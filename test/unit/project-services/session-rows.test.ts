@@ -170,7 +170,7 @@ describe("Session Rows read paths", () => {
 							{ provider, metadata: { runId: "steer" } },
 						),
 					]);
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'b', 'project', ${sessionId}, ${provider}, 'send_turn', 'steer', '{}', 'running', 1, 1, 1)`;
 					// 82tn.32.30: busy, and so Stop, follow the view's active Run; these facts skip the arm.
 					publishRun((yield* SessionActivityTag).background, sessionId);

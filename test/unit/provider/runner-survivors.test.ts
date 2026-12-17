@@ -326,7 +326,7 @@ const reserveOwnerSend = (input: PreparedSessionTurn) =>
 				yield* sql`INSERT INTO command_receipts (command_id, project_key, session_id, status, command_type, side_effect_sequence, created_at, updated_at)
 					VALUES (${input.inputId}, 'test-project', ${input.sessionId}, 'side_effect_requested', 'send_turn', ${sequence}, 1, 1)
 					ON CONFLICT (command_id) DO UPDATE SET status = 'side_effect_requested', side_effect_sequence = excluded.side_effect_sequence`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 					VALUES (${sequence}, ${input.inputId}, 'test-project', ${input.sessionId}, 'claude', 'send_turn', ${JSON.stringify({ ...reserved, folderSource: input.folderSource ?? "account" })}, 'running', ${reserved.commandAttempt}, 1, 1, ${input.runId})`;
 			}),
 		);
@@ -2066,10 +2066,10 @@ for (const first of ["send", "Stop"] as const)
 						prompt: "racing-run",
 						history: [],
 					});
-					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'input-racing-run', 'test-project', 's', 'claude', 'send_turn', 'racing-run', ${payload}, 'running', 1, 1, 1)`;
 					if (first === "Stop")
-						yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+						yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (2, 'stop-racing-run', 'test-project', 's', 'claude', 'end_session', '{"type":"end_session","sessionId":"s","commandId":"stop-racing-run","stop":{"owners":[{"runId":"racing-run"}],"targets":[],"retained":[]}}', 'running', 1, 2, 2)`;
 					const writer = yield* makeCommitAndSignal;
 					const entered = yield* Deferred.make<void>();
@@ -3490,7 +3490,7 @@ for (const crossDirectory of [false, true])
 					});
 					// The holder is the one copy of which runs a runner owns (CONTRACT.md 6.5).
 					yield* f.sql`INSERT INTO provider_runs (id, session_id, status, requested_at, started_at, runner_id, held_transmission) VALUES ('old-run', 's', 'running', 1, 1, ${older.runnerId}, 1), ('new-run', 's', 'running', 2, 2, ${newer.runnerId}, 1)`;
-					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, provider_process_id, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, provider_process_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'old-command', 'test-project', 's', 'claude', 'send_turn', 'old-run', NULL, '{}', 'running', 1, 1, 1), (2, 'new-command', 'test-project', 's', 'claude', 'send_turn', 'new-run', NULL, '{}', 'running', 1, 2, 2)`;
 					yield* f.sql`UPDATE claude_runner_cursors SET role = 'candidate', sequence = 1 WHERE runner_id = ${older.runnerId}`;
 					yield* f.sql`UPDATE claude_runner_cursors SET role = 'serving', sequence = 1 WHERE runner_id = ${newer.runnerId}`;
@@ -3876,7 +3876,7 @@ it.effect(
 				// A pre-ledger send with no run of its own. The hello leaves out a send
 				// whose journal record the runner cannot read, so its absence proves
 				// nothing about delivery (CONTRACT C3).
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, provider_process_id, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, provider_process_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'legacy-command', 'test-project', 's', 'claude', 'send_turn', NULL, NULL, '{}', 'running', 1, 1, 1)`;
 				f.connect.mockImplementation((options) =>
 					Effect.gen(function* () {
@@ -4379,7 +4379,7 @@ const continuationFixture = (
 		const seed = (runId: string, commandId = "send") =>
 			Effect.gen(function* () {
 				yield* f.sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES (${runId}, 's', 'pending', 1)`;
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 			VALUES (${++sequence}, ${commandId}, 'test-project', 's', 'claude', 'send_turn', ${JSON.stringify({ ...input, inputId: commandId, prompt: commandId, history: [], folderSource: "account", commandAttempt: 1 })}, 'running', 1, 1, 1, ${runId})`;
 			});
 		const dispatch = (

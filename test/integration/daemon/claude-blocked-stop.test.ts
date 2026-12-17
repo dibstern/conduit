@@ -274,8 +274,8 @@ describe("Stop releases a Claude turn awaiting user input", () => {
 		const db = new Database(active.daemonStorePath());
 		const oldCommandId = randomUUID();
 		try {
-			db.exec(`CREATE TRIGGER hold_idle_stop BEFORE UPDATE OF status ON provider_command_outbox
-					WHEN NEW.command_id = '${oldCommandId}' AND NEW.status = 'running'
+			db.exec(`CREATE TRIGGER hold_idle_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+					WHEN NEW.command_id = '${oldCommandId}' AND NEW.attempt_count > OLD.attempt_count
 					BEGIN SELECT RAISE(IGNORE); END`);
 			await Effect.runPromise(
 				browser.rpc.CancelSession({ sessionId, commandId: oldCommandId }),

@@ -386,7 +386,7 @@ describe("ProviderSideEffectReactor", () => {
 					yield* sql`UPDATE provider_command_outbox SET payload_json = json_set(payload_json, '$.continuation', json_object('cutOffMessageId', 'cut-off'))`;
 					if (retry) {
 						yield* sql`UPDATE provider_runs SET status = 'error', completed_at = 1000 WHERE id = 'reserved-run'`;
-						yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed', attempt_count = 1, next_attempt_at = 0`;
+						yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed', attempt_count = 1, settled_transmission = 1, next_attempt_at = 0`;
 					}
 					expect(
 						yield* sql`SELECT run_id, state FROM turns WHERE id = 'cut-off'`,
@@ -418,7 +418,7 @@ describe("ProviderSideEffectReactor", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
-				yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 1, error_code = 'delivery_indeterminate'`;
+				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 1, error_code = 'delivery_indeterminate'`;
 				yield* sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate'`;
 				yield* seedSendTurnOutbox(sql, {
 					commandId: "cmd-c",
@@ -935,8 +935,8 @@ describe("ProviderSideEffectReactor", () => {
 						VALUES (${sessionId}, 'test-project', 'claude', 1, 1)`;
 					yield* sql`UPDATE provider_runs SET session_id = ${sessionId} WHERE id = ${`run:${commandId}`}`;
 				}
-				yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = 1000 WHERE command_id = 'other'`;
+				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = 1000 WHERE command_id = 'other'`;
 				const reactor = yield* makeReactor({
 					registry: new ProviderRegistry([
 						makeProvider((input) =>
@@ -971,8 +971,8 @@ describe("ProviderSideEffectReactor", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
-				yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = 1000`;
+				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = 1000`;
 				let reads = 0;
 				const sendTurn = vi.fn(() => Effect.succeed(completedTurn));
 				const reactor = yield* makeReactor({
@@ -1011,8 +1011,8 @@ describe("ProviderSideEffectReactor", () => {
 						VALUES (${sessionId}, 'test-project', 'claude', 1, 1)`;
 					yield* sql`UPDATE provider_runs SET session_id = ${sessionId} WHERE id = ${`run:${commandId}`}`;
 				}
-				yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = 1000 WHERE command_id = 'other'`;
+				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = 1000 WHERE command_id = 'other'`;
 				const reactor = yield* makeReactor({
 					registry: new ProviderRegistry([
 						makeProvider((input) =>
@@ -1048,8 +1048,8 @@ describe("ProviderSideEffectReactor", () => {
 				commandId: "second",
 				requestSequence: 20,
 			});
-			yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = 1000 WHERE command_id = 'first'`;
+			yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = 1000 WHERE command_id = 'first'`;
 			const sendTurn = vi.fn((_input: ResolvedSendTurnInput) =>
 				Effect.succeed(completedTurn),
 			);
@@ -1486,8 +1486,8 @@ describe("ProviderSideEffectReactor", () => {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			yield* seedSendTurnOutbox(sql);
-			yield* sql`UPDATE provider_command_outbox SET status = 'retryable_failed',
-				attempt_count = 1, next_attempt_at = 1000`;
+			yield* sql`UPDATE provider_command_outbox SET recorded_status = 'retryable_failed',
+				attempt_count = 1, settled_transmission = 1, next_attempt_at = 1000`;
 			const sendTurn = vi.fn((_input: ResolvedSendTurnInput) =>
 				Effect.succeed(completedTurn),
 			);
@@ -1520,7 +1520,7 @@ describe("ProviderSideEffectReactor", () => {
 				] as const)
 					yield* seedSendTurnOutbox(sql, { commandId, requestSequence });
 				yield* sql`UPDATE provider_command_outbox SET payload_json = json_set(payload_json, '$.inputId', command_id)`;
-				yield* sql`UPDATE provider_command_outbox SET status = 'running' WHERE command_id = 'old'`;
+				yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running' WHERE command_id = 'old'`;
 				const release = yield* Deferred.make<void>();
 				const sendTurn = vi.fn((_input: ResolvedSendTurnInput) =>
 					Deferred.await(release).pipe(Effect.as(completedTurn)),
@@ -1603,8 +1603,8 @@ describe("ProviderSideEffectReactor", () => {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			yield* seedSendTurnOutbox(sql);
-			yield* sql.unsafe(`CREATE TRIGGER fail_claim BEFORE UPDATE OF status
-				ON provider_command_outbox WHEN NEW.status = 'running'
+			yield* sql.unsafe(`CREATE TRIGGER fail_claim BEFORE UPDATE OF attempt_count
+				ON provider_command_outbox
 				BEGIN SELECT RAISE(FAIL, 'claim failed'); END`);
 			const sendTurn = vi.fn((_input: ResolvedSendTurnInput) =>
 				Effect.succeed(completedTurn),
@@ -1918,7 +1918,7 @@ describe("ProviderSideEffectReactor", () => {
 				// Simulate a concurrent executor that already claimed the row and
 				// completed the command between this fiber's SELECT and markRunning.
 				yield* sql.unsafe(
-					"UPDATE provider_command_outbox SET status = 'running' WHERE request_sequence = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
 					[10],
 				);
 				yield* sql.unsafe(
@@ -1968,7 +1968,7 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
 				yield* sql.unsafe(
-					"UPDATE provider_command_outbox SET status = 'running' WHERE request_sequence = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
 					[10],
 				);
 				const reactor = yield* makeReactor({
@@ -2031,7 +2031,7 @@ describe("ProviderSideEffectReactor", () => {
 					const errorCode = `winner_${outboxStatus}`;
 					yield* seedSendTurnOutbox(sql, { commandId, requestSequence });
 					yield* sql.unsafe(
-						"UPDATE provider_command_outbox SET status = 'running' WHERE request_sequence = ?",
+						"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
 						[requestSequence],
 					);
 
@@ -2048,7 +2048,7 @@ describe("ProviderSideEffectReactor", () => {
 					yield* sql.withTransaction(
 						Effect.all([
 							sql.unsafe(
-								"UPDATE provider_command_outbox SET status = ?, error_code = ? WHERE request_sequence = ?",
+								"UPDATE provider_command_outbox SET recorded_status = ?, error_code = ? WHERE request_sequence = ?",
 								[outboxStatus, errorCode, requestSequence],
 							),
 							sql.unsafe(
@@ -2074,7 +2074,7 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
 				yield* sql.unsafe(
-					"UPDATE provider_command_outbox SET status = 'running' WHERE request_sequence = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
 					[10],
 				);
 				const reactor = yield* makeReactor({
@@ -2119,7 +2119,7 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql);
 				yield* sql.unsafe(
-					"UPDATE provider_command_outbox SET status = 'running' WHERE request_sequence = ?",
+					"UPDATE provider_command_outbox SET recorded_status = 'running' WHERE request_sequence = ?",
 					[10],
 				);
 				const reactor = yield* makeReactor({
@@ -2427,7 +2427,7 @@ describe("ProviderSideEffectReactor", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* seedSendTurnOutbox(sql, { requestSequence: 11 });
 				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
-					session_id, provider_id, effect_type, payload_json, provider_process_id, status,
+					session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status,
 					attempt_count, requested_at, updated_at)
 					VALUES (10, 'kill', 'test-project', 'session-1', 'claude', 'end_session',
 						${JSON.stringify({ type: "end_session", sessionId: "session-1", providerProcessId: "p1" })},
@@ -2481,7 +2481,7 @@ describe("ProviderSideEffectReactor", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
-					session_id, provider_id, effect_type, payload_json, provider_process_id, status,
+					session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status,
 					attempt_count, requested_at, updated_at)
 					VALUES (10, 'stop', 'test-project', 'session-1', 'claude', 'interrupt_turn',
 						${JSON.stringify({
@@ -2536,7 +2536,7 @@ describe("ProviderSideEffectReactor", () => {
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
-				session_id, provider_id, effect_type, payload_json, provider_process_id, status,
+				session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status,
 				attempt_count, requested_at, updated_at)
 				VALUES (10, 'stop', 'test-project', 'session-1', 'claude', 'interrupt_turn',
 					${JSON.stringify({
@@ -2572,6 +2572,60 @@ describe("ProviderSideEffectReactor", () => {
 				}).pipe(Effect.provide(reactorTestLayer)),
 		);
 
+	// How it could fail (5dwwx.41): a control a dead boot claimed reads running with no restart
+	// requeue, so nothing claims it again and it holds its session's lane; or this executor takes
+	// its own live claim a second time.
+	it.effect(
+		"reclaims a control another executor's claim left unsettled, and holds its lane while its own claim runs",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				for (const [sequence, command, attempts, lease] of [
+					[10, "stop", 1, "dead-executor"],
+					[11, "next-stop", 0, null],
+				] as const)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
+					session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status,
+					attempt_count, settled_transmission, lease_owner, requested_at, updated_at)
+					VALUES (${sequence}, ${command}, 'test-project', 'session-1', 'claude', 'interrupt_turn',
+						${JSON.stringify({ type: "interrupt_turn", sessionId: "session-1", providerProcessId: "p1", turnIds: ["t"] })},
+						'p1', 'pending', ${attempts}, 0, ${lease}, 1000, 1000)`;
+				const entered = yield* Deferred.make<void>();
+				const release = yield* Deferred.make<void>();
+				const interruptTurnEffect = vi.fn(() =>
+					Deferred.succeed(entered, undefined).pipe(
+						Effect.andThen(Deferred.await(release)),
+					),
+				);
+				const reactor = yield* makeReactor({
+					registry: new ProviderRegistry([
+						{
+							...makeProvider(() => Effect.succeed(completedTurn)),
+							interruptTurnEffect,
+						},
+					]),
+				});
+				const first = yield* Effect.forkChild(reactor.runOnce());
+				yield* Deferred.await(entered);
+				yield* reactor.runOnce();
+				expect(interruptTurnEffect).toHaveBeenCalledOnce();
+				expect(
+					yield* sql`SELECT status, attempt_count FROM provider_command_outbox ORDER BY request_sequence`,
+				).toEqual([
+					{ status: "running", attempt_count: 2 },
+					{ status: "pending", attempt_count: 0 },
+				]);
+				yield* Deferred.succeed(release, undefined);
+				yield* Fiber.join(first);
+				expect(
+					yield* sql`SELECT status, attempt_count, settled_transmission FROM provider_command_outbox
+						WHERE request_sequence = 10`,
+				).toEqual([
+					{ status: "completed", attempt_count: 2, settled_transmission: 2 },
+				]);
+			}).pipe(Effect.provide(reactorTestLayer)),
+	);
+
 	// How it could fail (5dwwx.39): the arm writes a control row's outcome as it folds it, and an
 	// outcome for a deleted session is never appended, so its row stays running and every drain
 	// past the attempt cap reselects it.
@@ -2579,7 +2633,7 @@ describe("ProviderSideEffectReactor", () => {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
-				session_id, provider_id, effect_type, payload_json, provider_process_id, status,
+				session_id, provider_id, effect_type, payload_json, provider_process_id, recorded_status,
 				attempt_count, requested_at, updated_at)
 				VALUES (10, 'stop', 'test-project', 'deleted-session', 'claude', 'interrupt_turn',
 					${JSON.stringify({ type: "interrupt_turn", sessionId: "deleted-session", providerProcessId: "p1" })},
@@ -2673,7 +2727,7 @@ function seedSendTurnOutbox(
 		sql.unsafe(
 			`INSERT INTO provider_command_outbox (
 			request_sequence, command_id, project_key, session_id, provider_id,
-			effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at
+			effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
 			[
 				requestSequence,

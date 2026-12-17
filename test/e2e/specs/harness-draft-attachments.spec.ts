@@ -252,8 +252,8 @@ test("runtime registration imports a legacy inline image and renders it through 
 function holdClaims(harness: ProcessHarness, sessionId: string): void {
 	withStore(harness, (db) => {
 		// This same SQL checkpoint is used by daemon-orchestration-engine tests.
-		db.exec(`CREATE TRIGGER hold_attachment_send BEFORE UPDATE OF status ON provider_command_outbox
-			WHEN NEW.session_id = '${sessionId.replaceAll("'", "''")}' AND NEW.status = 'running'
+		db.exec(`CREATE TRIGGER hold_attachment_send BEFORE UPDATE OF attempt_count ON provider_command_outbox
+			WHEN NEW.session_id = '${sessionId.replaceAll("'", "''")}' AND NEW.attempt_count > OLD.attempt_count
 			BEGIN SELECT RAISE(IGNORE); END`);
 	});
 }

@@ -64,7 +64,7 @@ const harness = Effect.gen(function* () {
 			{ provider: "claude", metadata: { runId: "run" } },
 		),
 	]);
-	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
+	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 	const lifecycle = makeRunnerRunLifecycle({
 		sql,
 		commit,
@@ -197,7 +197,7 @@ it.effect(
 					"serving",
 				);
 				// The user Stop's durable interrupt control is committed before its Stop.
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at) VALUES (2, 'stop', 'project', 'session', 'claude', 'interrupt_turn', '{"stop":{"owners":[{"runId":"run"}]}}', 'running', 1, 1)`;
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at) VALUES (2, 'stop', 'project', 'session', 'claude', 'interrupt_turn', '{"stop":{"owners":[{"runId":"run"}]}}', 'running', 1, 1)`;
 				f.fault.down = true;
 				const stopping = yield* f.reconciler
 					.requestStop(target("runner", 123), { _tag: "Explicit" })
@@ -975,7 +975,7 @@ it.effect(
 						{ provider: "claude", metadata: { runId: "steer-run" } },
 					),
 				]);
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{}', 'steer-run', 'running', 1, 1)`;
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{}', 'steer-run', 'running', 1, 1)`;
 				yield* f.lifecycle.holdRun({
 					sessionId: "session",
 					runId: "run",

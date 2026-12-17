@@ -145,7 +145,7 @@ describe.each([
 								{ key: "cursor", value: "original" },
 							]);
 							if (operation === "persistHandoffDelivered")
-								yield* sql`INSERT INTO provider_command_outbox (command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+								yield* sql`INSERT INTO provider_command_outbox (command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 									VALUES (${`${sessionId}-command`}, ${projectId}, ${sessionId}, 'claude', 'send_turn', '{}', 'completed', 1, 1, 1)`;
 						});
 					const verifyWritten = (sessionId: string, projectId: string) =>

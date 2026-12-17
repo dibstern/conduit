@@ -164,7 +164,7 @@ it.effect(
 				),
 			]);
 			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id,
-			effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+			effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'input', 'test-project', 's', 'opencode', 'send_turn',
 			'r', '{"inputId":"input"}', 'running', 1, 1, 1)`;
 			yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
@@ -464,7 +464,7 @@ for (const origin of ["native", "completed-command"] as const) {
 					]);
 					if (origin === "completed-command")
 						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id,
-						effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+						effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (1, 'input', 'test-project', 's', 'opencode', 'send_turn',
 						'r', '{"inputId":"input"}', 'completed', 1, 1, 1)`;
 					yield* ingress.recoverObservedRuns(() =>
@@ -651,7 +651,7 @@ for (const state of [
 					: []),
 			]);
 			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id,
-				effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+				effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'input-1', 'test-project', 's', 'opencode', 'send_turn',
 				'r1', '{"inputId":"input-1"}', 'running', 1, 1, 1)`;
 			const commands = yield* runningRunnerCommands(

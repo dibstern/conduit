@@ -927,7 +927,7 @@ describe("ProviderTurnService", () => {
 									),
 								]);
 								yield* sql`INSERT INTO provider_command_outbox
-							(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+							(request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 							VALUES (1, ${inputId}, 'test-project', 'session-1', ${driver}, 'send_turn',
 								'reserved-run', '{"inputId":"cmd-send-default"}', 'running', 1, 1, 1)`;
 								yield* command.onAccepted ?? Effect.void;
@@ -1047,7 +1047,7 @@ describe("ProviderTurnService", () => {
 					},
 				};
 				yield* sql`INSERT INTO provider_command_outbox
-					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, payload_json, status, attempt_count, requested_at, updated_at)
+					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (100, ${commandId}, 'test-project', 'session-1', 'claude', 'interrupt_turn', 'original-process', ${JSON.stringify(payload)}, 'running', 1, 1, 1)`;
 			});
 		const confirmProcessLoss = (
@@ -1132,7 +1132,7 @@ describe("ProviderTurnService", () => {
 						: []),
 				]);
 				yield* sql`INSERT INTO provider_command_outbox
-					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					(request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (${sequence}, ${inputId}, 'test-project', 'session-1', 'claude', 'send_turn', 'original-process', ${runId},
 						${JSON.stringify({ inputId })}, 'running', 1, 1, 1)`;
 				yield* sql`INSERT INTO command_receipts
@@ -1172,7 +1172,7 @@ describe("ProviderTurnService", () => {
 					]);
 					yield* seedClaimedRun("unclaimed-input", 2, false);
 					const sql = yield* SqlClient.SqlClient;
-					yield* sql`UPDATE provider_command_outbox SET status = 'pending', attempt_count = 0 WHERE command_id = 'unclaimed-input'`;
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'pending', attempt_count = 0 WHERE command_id = 'unclaimed-input'`;
 					const lifts = yield* service.fenceLifts;
 					const stopping = yield* Effect.forkChild(
 						interruptTurn().pipe(Effect.flip),
@@ -3041,7 +3041,7 @@ describe("ProviderTurnService", () => {
 								{ metadata: { runId: "native-run" } },
 							),
 						]);
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'retry', 'test-project', 'session-1', 'opencode', 'send_turn', 'retry-run', '{}', 'running', 1, 1, 1)`;
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
 				VALUES ('retry', 'session-1', 'test-project', 'side_effect_requested', 1, 1)`;
@@ -3156,7 +3156,7 @@ describe("ProviderTurnService", () => {
 							{ metadata: { runId } },
 						),
 					]);
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (${index + 1}, ${inputId}, 'test-project', 'session-1', 'opencode', 'send_turn', ${runId}, '{}', 'pending', 0, 1, 1)`;
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)
 					VALUES (${inputId}, 'session-1', 'test-project', 'side_effect_requested', 1, 1)`;
@@ -3273,7 +3273,7 @@ describe("ProviderTurnService", () => {
 								: []),
 						]);
 						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-						provider_id, effect_type, run_id, payload_json, status, error_code, attempt_count, requested_at, updated_at)
+						provider_id, effect_type, run_id, payload_json, recorded_status, error_code, attempt_count, requested_at, updated_at)
 						VALUES (${index + 1}, ${inputId}, 'test-project', 'session-1', ${providerId}, 'send_turn', ${runId}, '{}',
 						${index === 2 ? "pending" : "running"}, ${index === 1 && indeterminate ? "delivery_indeterminate" : null}, ${index === 2 ? 0 : 1}, 1, 1)`;
 						yield* sql`INSERT INTO command_receipts (command_id, session_id, project_key, status, created_at, updated_at)

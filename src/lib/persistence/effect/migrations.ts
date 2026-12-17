@@ -2503,6 +2503,35 @@ export const effectMigrationEntries = {
 			WHERE source_table = 'message_parts' AND json_valid(row_json);
 		`);
 	}),
+	// 5dwwx.41: a claim is a lease, attempt_count and lease_owner, and writes no status. status is
+	// derived: a row is running while its latest transmission is unsettled. The stored column keeps
+	// what the arm and row creation write. Rows the claim left running read running again; every
+	// other open row's transmissions are settled. A running row with no unsettled transmission,
+	// which predates attempt counts, keeps its stored running.
+	"0122_outbox_running_derived": runAddColumnMigrationIfMissing(
+		"provider_command_outbox",
+		"recorded_status",
+		`
+		DROP INDEX IF EXISTS idx_provider_command_outbox_status;
+		DROP INDEX IF EXISTS idx_provider_command_outbox_process;
+		ALTER TABLE provider_command_outbox RENAME COLUMN status TO recorded_status;
+		UPDATE provider_command_outbox SET settled_transmission = attempt_count
+			WHERE recorded_status IN ('pending', 'retryable_failed', 'held')
+				AND attempt_count > COALESCE(settled_transmission, 0);
+		UPDATE provider_command_outbox SET recorded_status = 'pending'
+			WHERE recorded_status = 'running' AND attempt_count > COALESCE(settled_transmission, 0);
+		ALTER TABLE provider_command_outbox ADD COLUMN lease_owner TEXT;
+		ALTER TABLE provider_command_outbox ADD COLUMN status TEXT GENERATED ALWAYS AS (
+			CASE WHEN recorded_status IN ('pending', 'retryable_failed')
+				AND attempt_count > COALESCE(settled_transmission, 0)
+			THEN 'running' ELSE recorded_status END) VIRTUAL;
+		CREATE INDEX idx_provider_command_outbox_status
+			ON provider_command_outbox (status, request_sequence);
+		CREATE INDEX idx_provider_command_outbox_process
+			ON provider_command_outbox (provider_process_id, request_sequence)
+			WHERE effect_type <> 'send_turn' AND status IN ('pending', 'running', 'retryable_failed');
+	`,
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

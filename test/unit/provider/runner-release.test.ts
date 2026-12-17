@@ -165,7 +165,7 @@ for (const cached of ["missing", "candidate"])
 							"serving",
 						);
 					}
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 					yield* lifecycle.holdRun({
 						sessionId: "session",
 						runId: "run",
@@ -215,7 +215,7 @@ it.effect("a rolled-back hold leaves no current hold", () =>
 				{ sessionId: "session", pid: 123, startTime: "started" },
 				"serving",
 			);
-			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
+			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 			const current = new Set<number>();
 			// The body succeeds, then a later statement in its transaction fails.
 			const write: CommitAndSignal["write"] = (body, writeOptions) =>

@@ -253,7 +253,7 @@ describe("retained child sidebar roll-up", () => {
 							]),
 						);
 						yield* sql`INSERT INTO provider_command_outbox
-							(command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+							(command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 							VALUES ('failed-steer', 'retained', 'child', 'opencode', 'send_turn', '{}', 'failed', 1, 1)`;
 						const sessionVersions = sql`SELECT id, version FROM sessions ORDER BY id`;
 						const beforeRefresh = yield* sessionVersions;

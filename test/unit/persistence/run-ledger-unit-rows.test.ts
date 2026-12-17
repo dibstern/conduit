@@ -138,7 +138,7 @@ const seedSend = (
 			VALUES (${inputId}, 's1', 'side_effect_requested', 1003, 'send_turn', 'test-project',
 				'sha256:abc', 1, ${sequence}, 1003)`,
 		sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-			provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+			provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (${sequence}, ${inputId}, 'test-project', 's1', ${provider}, 'send_turn', ${JSON.stringify(
 				{
 					sessionId: "s1",
@@ -242,7 +242,7 @@ const steered = (provider: string, end: readonly CanonicalEvent[]) => [
 /** u2's send failed with `code`, as main's settlement leaves it. */
 const failSteer = (sql: SqlClient.SqlClient, provider: string, code: string) =>
 	sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-		provider_id, effect_type, payload_json, run_id, status, attempt_count, error_code, requested_at, updated_at)
+		provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, error_code, requested_at, updated_at)
 		VALUES (2, 'u2', 'test-project', 's1', ${provider}, 'send_turn', '{}', 'r2', 'failed', 1, ${code}, 1008, 1009)`;
 
 /** A run's end: main's `turn.error` with `code` (a runner failure's `runner_stopped`, a retire's `provider_failure`). */
@@ -310,7 +310,7 @@ describe("Run Ledger 2.1 unit rows (25scs)", () => {
 					yield* seedSend(sql, "claude");
 					yield* reactor.drain();
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
-						session_id, provider_id, effect_type, provider_process_id, payload_json, status,
+						session_id, provider_id, effect_type, provider_process_id, payload_json, recorded_status,
 						attempt_count, requested_at, updated_at)
 						VALUES (2, 'stop', 'test-project', 's1', 'claude', 'interrupt_turn', 'rn', '{}',
 							'pending', 0, 1004, 1004)`;

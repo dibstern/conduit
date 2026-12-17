@@ -33,7 +33,7 @@ const setup = Effect.gen(function* () {
 	]);
 	const receipts = yield* makeRunnerReceiptStore(sql);
 	yield* receipts.register("runner", { sessionId: "session" }, "serving");
-	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 		VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 	const persist = yield* makeClaudeEventPersistEffect;
 	const drafts = yield* makeInputDrafts;
@@ -143,7 +143,7 @@ describe("total run gate", () => {
 			Effect.gen(function* () {
 				const { sql, lifecycle } = yield* setup;
 				yield* sql`UPDATE provider_command_outbox SET payload_json = '{"prompt":"text to place","inputId":"send"}' WHERE command_id = 'send'`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (2, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"run"}]}}', 'completed', 2, 2)`;
 				expect(
 					yield* lifecycle.holdRun({

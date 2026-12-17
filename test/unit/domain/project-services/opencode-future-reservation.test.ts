@@ -90,9 +90,10 @@ for (const signal of ["idle", "error", "stop"] as const) {
 						),
 					]);
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-					provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at)
+					provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, settled_transmission, requested_at, updated_at)
 					VALUES (1, 'input-b', 'test-project', 's', 'opencode', 'send_turn',
-					'run-b', '{"inputId":"input-b"}', ${commandStatus}, 1, 1, 1)`;
+					'run-b', '{"inputId":"input-b"}', ${commandStatus === "running" ? "pending" : commandStatus}, 1,
+					${commandStatus === "running" ? null : 1}, 1, 1)`;
 					if (signal === "stop")
 						yield* ingress.onInstanceStopped("opencode", () => true);
 					else

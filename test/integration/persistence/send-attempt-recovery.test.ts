@@ -68,7 +68,7 @@ it.each([
 					folderSource: "account",
 				});
 				yield* sql`INSERT INTO command_receipts(command_id,project_key,session_id,status,created_at) VALUES('command','project','session','side_effect_requested',1)`;
-				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,attempt_count,requested_at,updated_at) VALUES(1,'command','project','session','claude','send_turn',${payload},'run','pending',0,1,1)`;
+				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at) VALUES(1,'command','project','session','claude','send_turn',${payload},'run','pending',0,1,1)`;
 				const entered = yield* Deferred.make<void>();
 				const detach = yield* Deferred.make<void>();
 				let removed = false;
@@ -271,7 +271,7 @@ it.each([
 						providerState: {},
 					};
 					yield* sql`INSERT INTO command_receipts(command_id,project_key,session_id,status,created_at) VALUES('command','project','session','side_effect_requested',1)`;
-					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,attempt_count,requested_at,updated_at) VALUES(1,'command','project','session','claude','send_turn',${JSON.stringify(payload)},'run','pending',0,1,1)`;
+					yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at) VALUES(1,'command','project','session','claude','send_turn',${JSON.stringify(payload)},'run','pending',0,1,1)`;
 					const releases = yield* Effect.forEach(
 						Array.from({ length: attempts }),
 						() => Deferred.make<void>(),

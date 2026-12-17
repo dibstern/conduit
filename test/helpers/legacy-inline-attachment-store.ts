@@ -123,7 +123,7 @@ export async function createLegacyInlineAttachmentStore(
 			"cancelled",
 		].entries())
 			db.prepare(`INSERT INTO provider_command_outbox
-				(request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+				(request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (?, ?, ?, ?, 'claude', 'send_turn', ?, ?, 1100, 1100)`).run(
 				index + 1,
 				`${sessionId}_command_${index}`,

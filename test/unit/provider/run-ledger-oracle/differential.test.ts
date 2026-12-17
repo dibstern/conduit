@@ -89,6 +89,17 @@ const sourceAtR2 = (unit: string): string =>
 		.replace(
 			"input.steer ? Effect.void : clearProcessingTimeout(input.sessionId)",
 			"Effect.void",
+		)
+		// 5dwwx.41 derived an outbox row's status: R2's claim, which stored running, now only
+		// adds the transmission, and R2's ending writes record the status with that transmission
+		// settled, so each row reads what R2 stored.
+		.replace(
+			"UPDATE provider_command_outbox SET status = 'running',",
+			"UPDATE provider_command_outbox SET recorded_status = recorded_status,",
+		)
+		.replace(
+			/(UPDATE provider_command_outbox\s+SET )status = /g,
+			"$1settled_transmission = attempt_count, recorded_status = ",
 		);
 
 interface Difference {
@@ -201,7 +212,7 @@ const masks: readonly Mask[] = [
 	{
 		row: 215,
 		explains:
-			"the evidence events, which main's projectors ignore, the event sequence they take from the native thread's delivered-through cursor, and the transmission the arm records on a row as it folds its effect_outcome (5dwwx.39)",
+			"the evidence events, which main's projectors ignore, the event sequence they take from the native thread's delivered-through cursor, and the transmission the arm records on a row as it folds its effect_outcome (5dwwx.39) and the lease a claim names, which R2 never took (5dwwx.41)",
 		mask: (step) => ({
 			...step,
 			events: step.events.filter(
@@ -210,7 +221,8 @@ const masks: readonly Mask[] = [
 			rows: JSON.parse(
 				JSON.stringify(step.rows)
 					.replace(/(deliveredThrough[\\"]*:)\d+/g, "$1-1")
-					.replace(/("settled_transmission":)\d+/g, "$1null"),
+					.replace(/("settled_transmission":)\d+/g, "$1null")
+					.replace(/("lease_owner":)"[^"]*"/g, "$1null"),
 			),
 		}),
 	},
@@ -277,6 +289,9 @@ beforeAll(async () => {
 	for (const unit of units)
 		writeFileSync(join(scratch, unit), sourceAtR2(unit));
 	expect(sourceAtR2(units[0])).not.toContain("LegacySendKey.prove");
+	expect(sourceAtR2(units[0])).not.toMatch(
+		/UPDATE provider_command_outbox\s+SET status\b/,
+	);
 	for (const unit of units)
 		expect(sourceAtR2(unit)).not.toMatch(
 			/clearProcessingTimeout|import \{ PROCESSING_TIMEOUT_DURATION/,

@@ -349,7 +349,7 @@ describe("h0x3p: a send the gate holds brings its project back once", () => {
 					slugs,
 					(slug, index) => sql`INSERT INTO provider_command_outbox
 						(request_sequence, command_id, project_key, session_id, provider_id, effect_type,
-							payload_json, status, next_attempt_at, requested_at, updated_at)
+							payload_json, recorded_status, next_attempt_at, requested_at, updated_at)
 						VALUES (${index + 1}, ${`waiting-${index}`}, ${slug}, ${`session-${slug}`}, 'claude',
 							'interrupt_turn', '{}', 'retryable_failed', ${Date.now() + 3_600_000}, 1, 1)`,
 					{ discard: true },

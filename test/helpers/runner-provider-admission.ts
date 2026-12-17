@@ -72,7 +72,7 @@ export const reserveTestRun = <
 					yield* sql.value`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 			VALUES (${input.inputId}, ${input.sessionId}, 'side_effect_requested', 1, 'send_turn', ${projectId}, 'sha256:runner-admission-fixture', 1, ${sequence}, 1)
 			ON CONFLICT (command_id) DO UPDATE SET status = 'side_effect_requested', side_effect_sequence = excluded.side_effect_sequence`;
-					yield* sql.value`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+					yield* sql.value`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (${sequence}, ${input.inputId}, ${projectId}, ${input.sessionId}, ${providerId}, 'send_turn', ${JSON.stringify(reserved)}, ${runId}, 'running', ${commandAttempt}, 1, 1)`;
 				}),
 			)

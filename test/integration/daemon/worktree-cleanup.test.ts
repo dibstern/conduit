@@ -675,7 +675,7 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 			// A future retry is not dispatched by the fixture's background reactor.
 			db.prepare(`INSERT INTO provider_command_outbox
 					(request_sequence, command_id, project_key, session_id, provider_id,
-					effect_type, payload_json, status, next_attempt_at, requested_at, updated_at)
+					effect_type, payload_json, recorded_status, next_attempt_at, requested_at, updated_at)
 					VALUES (-1, 'cleanup-handoff', ?, ?, 'claude', 'send_turn', '{}', ?, ?, ?, ?)`).run(
 				// Admission keys durable commands by project slug.
 				"process-test",

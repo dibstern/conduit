@@ -38,7 +38,7 @@ const setup = Effect.gen(function* () {
 		{ sessionId: "session", pid: 100, startTime: "start" },
 		"serving",
 	);
-	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 		VALUES (0, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 0, 0)`;
 	const lifecycle = makeRunnerRunLifecycle({
 		sql,
@@ -61,10 +61,10 @@ describe("durable run holder", () => {
 						yield* commit([requested("joined")]);
 						yield* sql`DELETE FROM provider_command_outbox`;
 						yield* sql`UPDATE provider_runs SET joined_into = 'run', status = 'joined' WHERE id = 'joined'`;
-						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 							VALUES (1, 'owner-send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 						if (covered)
-							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 								VALUES (2, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"run"}]}}', 'completed', 2, 2)`;
 						expect(
 							yield* Effect.result(
@@ -91,7 +91,7 @@ describe("durable run holder", () => {
 			Effect.gen(function* () {
 				const { sql, lifecycle } = yield* setup;
 				yield* sql`DELETE FROM provider_command_outbox`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 					VALUES (1, 'active-send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1),
 						(2, 'historical-send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'completed', 2, 2),
 						(3, 'pending-send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'pending', 3, 3)`;
@@ -201,9 +201,9 @@ describe("durable run holder", () => {
 			Effect.gen(function* () {
 				const { sql, lifecycle } = yield* setup;
 				yield* sql`UPDATE claude_runner_cursors SET retired_at = 1`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (1, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"run"}]} }', 'completed', 1, 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 					VALUES (2, 'send', 'project', 'session', 'claude', 'send_turn', '{"prompt":"hello"}', 'run', 'running', 1, 1)`;
 				for (let n = 0; n < 2; n++)
 					expect(
@@ -240,7 +240,7 @@ describe("durable run holder", () => {
 				runId: "run",
 				commandId: "send",
 			});
-			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (1, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"run"}]} }', 'completed', 1, 1)`;
 			expect(
 				yield* lifecycle.holdRun({
@@ -347,7 +347,7 @@ describe("durable run holder", () => {
 						),
 					]);
 				}
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 					VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{"prompt":"hello"}', 'run-5', 'running', 1, 1)`;
 				yield* sql`UPDATE claude_runner_cursors SET retired_at = 1`;
 				expect(
@@ -531,7 +531,7 @@ describe("durable run holder", () => {
 				const { sql, commit, lifecycle } = yield* setup;
 				yield* sql`UPDATE claude_runner_cursors SET runner_id = 'old'`;
 				yield* sql`DELETE FROM provider_command_outbox`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at, run_id)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at, run_id)
 					VALUES (1, 'owner-send', 'project', 'session', 'claude', 'send_turn', '{}', 'running', 1, 1, 'run')`;
 				yield* lifecycle.holdRun({
 					sessionId: "session",
@@ -539,7 +539,7 @@ describe("durable run holder", () => {
 					commandId: "owner-send",
 				});
 				yield* commit([requested("joined")]);
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{}', 'joined', 'running', 2, 2)`;
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) VALUES (2, 'steer', 'project', 'session', 'claude', 'send_turn', '{}', 'joined', 'running', 2, 2)`;
 				yield* sql`UPDATE claude_runner_cursors SET runner_id = 'new'`;
 				yield* lifecycle.holdRun({
 					sessionId: "session",
@@ -613,7 +613,7 @@ describe("durable run holder", () => {
 					commandId: "send",
 				});
 				yield* commit([requested("joined")]);
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 					VALUES (1, 'steer', 'project', 'session', 'claude', 'send_turn', '{}', 'joined', 'running', 1, 1)`;
 				yield* sql`UPDATE provider_runs SET joined_into = 'run', status = 'joined' WHERE id = 'joined'`;
 				const hold = lifecycle.holdRun({
@@ -792,7 +792,7 @@ describe("durable run holder", () => {
 					]);
 					yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 				VALUES ('steer', 's', 'side_effect_requested', 1, 'send_turn', 'project', 'sha256:steer', 1, 1, 1)`;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'steer', 'project', 's', 'cursor', 'send_turn', '{}', 'run:steer', 'running', 1, 1, 1)`;
 					// Five holds the runner returned unsent: the cap counts each.
 					for (let transmission = 1; transmission <= 5; transmission++)

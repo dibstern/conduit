@@ -105,7 +105,7 @@ it.each([
 		);
 		db.prepare(`INSERT INTO provider_command_outbox
 			(request_sequence, command_id, project_key, session_id, provider_id, effect_type,
-			 payload_json, provider_process_id, status, requested_at, updated_at)
+			 payload_json, provider_process_id, recorded_status, requested_at, updated_at)
 			VALUES ((SELECT COALESCE(MAX(request_sequence), 0) + 1 FROM provider_command_outbox),
 			 ?, 'process-test', ?, 'claude', 'end_session', ?, ?, 'pending', ?, ?)`).run(
 			commandId,
@@ -213,7 +213,7 @@ it.each([
 		).run(sessionId);
 		db.prepare(`INSERT INTO provider_command_outbox
 			(request_sequence, command_id, project_key, session_id, provider_id, effect_type,
-			 payload_json, provider_process_id, status, attempt_count, requested_at, updated_at)
+			 payload_json, provider_process_id, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES ((SELECT COALESCE(MAX(request_sequence), 0) + 1 FROM provider_command_outbox),
 			 ?, ?, ?, 'claude', 'end_session', ?, ?, ?, ?, ?, ?)`).run(
 			commandId,

@@ -465,7 +465,7 @@ it.effect(
 					undefined,
 					(_accountId, work) => work,
 				);
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, 'retained', 'test-project', 's', 'account', 'send_turn', '{}', 'running', 0, 1, 1)`;
 				f.replayLoss.armed = true;
 				const recovery = yield* Effect.forkChild(f.manager.recoverEffect);
@@ -638,7 +638,7 @@ const sendScopeFixture = (
 										VALUES (${commandId}, ${input.sessionId}, 'side_effect_requested', 1, 'send_turn', 'test-project', 'sha256:send-scope', 1, ${sequence}, 1)
 										ON CONFLICT (command_id) DO UPDATE SET status = 'side_effect_requested'`;
 										yield* f.sql`DELETE FROM provider_command_outbox WHERE command_id = ${commandId}`;
-										yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+										yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 										VALUES (${sequence}, ${commandId}, 'test-project', ${input.sessionId}, ${input.account?.id ?? driverKind}, 'send_turn', ${JSON.stringify({ ...input, runId })}, 'running', ${input.commandAttempt ?? 0}, 1, 1, ${runId})`;
 									}),
 								)
@@ -748,7 +748,7 @@ const sendScopeFixture = (
 					const [next] = yield* f.sql<{
 						sequence: number;
 					}>`SELECT COALESCE(MAX(request_sequence), 0) + 1 AS sequence FROM provider_command_outbox`;
-					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 				VALUES (${next?.sequence ?? 1}, ${`stop:${owners.map(({ runId }) => runId).join(":")}`}, 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners, turnIds: owners.map(({ runId }) => runId), deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`;
 				}),
 			),
@@ -997,10 +997,10 @@ const s7Fixture = (
 				yield* f.sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES (${input.runId}, 's', 'pending', 1)`;
 				yield* f.sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 				VALUES (${commandId}, 's', 'side_effect_requested', 1, 'send_turn', 'test-project', 'sha256:s7', 1, ${sequence}, 1)`;
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 				VALUES (${sequence}, ${commandId}, 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'running', ${attempt}, 1, 1, ${input.runId})`;
 				if (attempt === 0)
-					yield* f.sql`UPDATE provider_command_outbox SET status = 'pending' WHERE command_id = ${commandId}`;
+					yield* f.sql`UPDATE provider_command_outbox SET recorded_status = 'pending' WHERE command_id = ${commandId}`;
 				// Attempt zero is a queued successor that has never been transmitted;
 				// an unheld send went out under its claim's token, with no run.dispatched.
 				if (attempt > 0 && transmission === "held")
@@ -1355,7 +1355,7 @@ it.effect(
 			Effect.gen(function* () {
 				const f = yield* s7Fixture();
 				yield* f.seed("live", 1, 0);
-				yield* f.sql`UPDATE provider_command_outbox SET status = 'pending'`;
+				yield* f.sql`UPDATE provider_command_outbox SET recorded_status = 'pending'`;
 				const entered = yield* Deferred.make<void>();
 				const release = yield* Deferred.make<void>();
 				vi.spyOn(f.instance, "sendTurnEffect").mockImplementation(() =>
@@ -1427,7 +1427,7 @@ it.effect(
 					"serving",
 				);
 				const input = yield* f.seed("live", 1, 0);
-				yield* f.sql`UPDATE provider_command_outbox SET status = 'pending'`;
+				yield* f.sql`UPDATE provider_command_outbox SET recorded_status = 'pending'`;
 				const prior = Option.getOrThrow(
 					yield* f.instance.admitSendEffect(
 						{
@@ -1514,7 +1514,7 @@ it.effect(
 						: Effect.succeed("served" as const),
 				);
 				yield* f.seed("settling", 1, 0);
-				yield* f.sql`UPDATE provider_command_outbox SET status = 'pending'`;
+				yield* f.sql`UPDATE provider_command_outbox SET recorded_status = 'pending'`;
 				vi.spyOn(f.instance, "sendTurnEffect").mockImplementation(() =>
 					Effect.sync(() => {
 						deliveryFailed = true;
@@ -2268,7 +2268,7 @@ it.effect(
 					prompt: "steer",
 					history: [],
 				};
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 					VALUES (2, 'steer', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'running', 1, 1, 1, 'run:steer')`;
 				f.replacementGate.hold = true;
 				const steering = yield* Effect.forkChild(
@@ -2798,7 +2798,7 @@ it.effect(
 						Effect.andThen(work),
 					),
 				);
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'retained', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(f.input)}, 'running', 0, 1, 1)`;
 				const firstReplay = yield* Deferred.make<void>();
 				const connect = vi.mocked(f.driver.connect).getMockImplementation();
@@ -3345,7 +3345,7 @@ it.effect(
 			Effect.gen(function* () {
 				const f = yield* sendScopeFixture();
 				const input = { ...f.input, prompt: "adopted", history: [] };
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at) VALUES (1, 'retained', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'running', 0, 1, 1)`;
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (1, 'retained', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'running', 0, 1, 1)`;
 				yield* f.instance.recoverProjectContextsEffect(() =>
 					Effect.succeed(undefined),
 				);
@@ -3421,7 +3421,7 @@ it.effect(
 				};
 				yield* f.sql`INSERT INTO turns (id, session_id, state, user_message_id, requested_at, run_id) VALUES ('old-adopted-turn', 's', 'interrupted', 'old-adopted-input', 1, 'old-run')`;
 				yield* f.sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('adopted-active-run', 's', 'running', 1)`;
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id)
 	VALUES (1, 'intake-completed', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'completed', 0, 1, 1, 'adopted-active-run')`;
 				const connect = vi.mocked(f.driver.connect).getMockImplementation();
 				if (!connect) return yield* Effect.die("missing connection");
@@ -3470,7 +3470,7 @@ it.effect(
 			Effect.gen(function* () {
 				const f = yield* sendScopeFixture(undefined, undefined, "cursor");
 				const input = { ...f.input, prompt: "adopted", history: [] };
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 		VALUES (1, 'adopted-command', 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(input)}, 'running', 0, 1, 1)`;
 				const connect = vi.mocked(f.driver.connect).getMockImplementation();
 				if (!connect) return yield* Effect.die("missing connection");
@@ -4454,7 +4454,7 @@ for (const cleanupFailure of ["deadline", "unavailable services"] as const)
 							{ metadata: { runId: "old-run" } },
 						),
 					]);
-					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at) VALUES (1, 'old-command', 'test-project', 's', 'test-claude', 'send_turn', '{"inputId":"old-input"}', 'old-run', 'running', 1, 1, 1)`;
+					yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at) VALUES (1, 'old-command', 'test-project', 's', 'test-claude', 'send_turn', '{"inputId":"old-input"}', 'old-run', 'running', 1, 1, 1)`;
 					yield* makeRunnerRunLifecycle({
 						sql: f.sql,
 						commit,
@@ -4704,7 +4704,7 @@ it.effect(
 					return yield* Effect.fail(runnerFailure("test", "No old attachment"));
 				yield* f.sql`INSERT INTO pending_approvals (id, session_id, type, status, provider_process_id, created_at)
 			VALUES ('old-prompt', 's', 'permission', 'pending', ${old.runnerId}, 1), ('new-prompt', 's', 'question', 'pending', 'new-owner', 2)`;
-				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, payload_json, status, attempt_count, requested_at, updated_at)
+				yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, provider_process_id, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 			VALUES (1, 'current-end', 'test-project', 's', 'claude', 'end_session', ${old.runnerId}, '{}', 'running', 1, 1, 1),
 			(2, 'old-answer', 'test-project', 's', 'claude', 'reply_permission', ${old.runnerId}, '{}', 'pending', 0, 2, 2),
 			(3, 'new-answer', 'test-project', 's', 'claude', 'reply_permission', 'new-owner', '{}', 'pending', 0, 3, 3)`;
@@ -5710,7 +5710,7 @@ for (const interleaving of ["replacement", "retirement", "pending"] as const) {
 								const owners = yield* f.sql<{
 									runId: string;
 								}>`SELECT id AS runId FROM provider_runs WHERE session_id = 's' AND status IN ('pending', 'running')`;
-								yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+								yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 									VALUES ((SELECT COALESCE(MAX(request_sequence), 0) + 1 FROM provider_command_outbox), 'stop:pending', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners, turnIds: owners.map(({ runId }) => runId), deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`;
 							}),
 						);
@@ -6091,7 +6091,7 @@ for (const order of [
 						yield* f.reactor.runOnce();
 					}
 					if (order === "startup") {
-						yield* f.sql`UPDATE provider_command_outbox SET status = 'failed', error_code = 'provider_error'`;
+						yield* f.sql`UPDATE provider_command_outbox SET recorded_status = 'failed', error_code = 'provider_error'`;
 						yield* f.sql`UPDATE provider_runs SET status = 'error', completed_at = 2`;
 					} else {
 						yield* native();
@@ -6302,7 +6302,7 @@ for (const failure of ["attachment_missing", "account_unavailable"] as const)
 					// Keep provider_id='account': driver discovery must select the row
 					// before the missing payload account is classified permanently.
 					yield* f.sql`UPDATE provider_command_outbox
-						SET status = 'running', attempt_count = 1,
+						SET recorded_status = 'running', attempt_count = 1,
 							payload_json = ${JSON.stringify(payload)}
 						WHERE command_id = ${commandId}`;
 					const prepare = vi.spyOn(f.driver, "prepareStoredTurnEffect");

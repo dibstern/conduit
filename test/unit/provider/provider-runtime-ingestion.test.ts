@@ -92,7 +92,7 @@ const setupRunSettlement = Effect.gen(function* () {
 		{ sessionId: "settlement-session" },
 		"serving",
 	);
-	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at) SELECT 1, 'input', project_id, 'settlement-session', 'claude', 'send_turn', '{}', 'held-run', 'running', 1, 1 FROM sessions WHERE id = 'settlement-session'`;
+	yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at) SELECT 1, 'input', project_id, 'settlement-session', 'claude', 'send_turn', '{}', 'held-run', 'running', 1, 1 FROM sessions WHERE id = 'settlement-session'`;
 	yield* makeRunnerRunLifecycle({
 		sql,
 		commit,

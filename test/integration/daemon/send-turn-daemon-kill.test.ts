@@ -602,7 +602,7 @@ describe("a send claimed before daemon SIGKILL", () => {
 						VALUES ('foreign-input', 'foreign-session', 'foreign steer', '{}', 'steering', 1, 1);
 						INSERT INTO events (event_id, session_id, stream_version, type, data, provider, created_at, project_id)
 						VALUES ('foreign-sent', 'foreign-session', 1, 'input.sent', '{"inputId":"foreign-input","sessionId":"foreign-session","steer":true}', 'conduit', 1, 'another-project');
-						INSERT INTO provider_command_outbox (command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at)
+						INSERT INTO provider_command_outbox (command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at)
 						VALUES ('foreign-input', 'another-project', 'foreign-session', 'opencode', 'send_turn', '{}', 'failed', 1, 1);
 					`);
 				} finally {
@@ -1124,7 +1124,7 @@ describe("a send claimed before daemon SIGKILL", () => {
 			// and stale session busy survived the crash. No other turn is open.
 			db.prepare(`INSERT INTO provider_command_outbox
 				(command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json,
-				status, attempt_count, requested_at, updated_at)
+				recorded_status, attempt_count, requested_at, updated_at)
 				SELECT ?, project_key, session_id, provider_id, effect_type, run_id, payload_json, ?,
 				attempt_count, requested_at, updated_at FROM provider_command_outbox WHERE session_id = ?`).run(
 				randomUUID(),

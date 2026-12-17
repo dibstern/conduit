@@ -299,7 +299,8 @@ export class DurableCommandCommitRepository {
 		updatedAt: number,
 	): Effect.Effect<CanonicalEvent | undefined, SqlError | Error> {
 		// Recommit replaces idle rows while retaining their reservation. A live
-		// executor keeps its exclusive claim; terminal rows remain history.
+		// executor keeps its exclusive claim; terminal rows remain history. The fresh row's carried
+		// transmissions are all settled, so it reads pending, not running (5dwwx.41).
 		return Effect.gen({ self: this }, function* () {
 			const [running] = yield* this.sql<{
 				readonly n: number;
@@ -324,6 +325,7 @@ export class DurableCommandCommitRepository {
 				request.effectType === "send_turn"
 					? (running?.run_id ?? randomUUID())
 					: null;
+			const attempts = running?.attempt_count ?? 0;
 			yield* this.sql`
 				DELETE FROM provider_command_outbox
 				WHERE command_id = ${request.commandId}
@@ -332,11 +334,11 @@ export class DurableCommandCommitRepository {
 			yield* this.sql`
 				INSERT INTO provider_command_outbox (
 					request_sequence, command_id, project_key, session_id, provider_id,
-					effect_type, payload_json, run_id, provider_process_id, status, attempt_count, requested_at, updated_at
+					effect_type, payload_json, run_id, provider_process_id, recorded_status, attempt_count, settled_transmission, requested_at, updated_at
 				) VALUES (
 					${request.requestSequence}, ${request.commandId}, ${request.projectKey},
 					${request.sessionId}, ${request.providerId}, ${request.effectType},
-					${request.payloadJson}, ${runId}, ${request.providerProcessId ?? null}, 'pending', ${running?.attempt_count ?? 0}, ${updatedAt}, ${updatedAt}
+					${request.payloadJson}, ${runId}, ${request.providerProcessId ?? null}, 'pending', ${attempts}, ${attempts}, ${updatedAt}, ${updatedAt}
 				)`;
 			if (!runId || running?.run_id) return;
 			const payload = yield* Effect.try({

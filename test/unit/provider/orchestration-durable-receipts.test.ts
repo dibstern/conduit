@@ -469,7 +469,7 @@ describe("OrchestrationEngine durable controls", () => {
 						{ provider: "opencode", metadata: { runId: "pending" } },
 					),
 				]);
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 				VALUES (1, 'c1-pending', 'test-project', 'session-1', 'opencode', 'send_turn', '{}', 'pending', 'pending', 1, 1)`;
 				const result = yield* Effect.result(
 					engine.acceptStopEffect({
@@ -512,7 +512,7 @@ describe("OrchestrationEngine durable controls", () => {
 						{ provider: "opencode", metadata: { runId: "waiting" } },
 					),
 				]);
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, settled_transmission, error_code, next_attempt_at, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, settled_transmission, error_code, next_attempt_at, requested_at, updated_at)
 				VALUES (1, 'waiting', 'test-project', 'session-1', 'opencode', 'send_turn', '{}', 'waiting', 'retryable_failed', 1, 1, 'provider_busy', 5, 1, 1)`;
 				yield* engine.acceptStopEffect({
 					commandId: "stop-waiting",
@@ -1144,7 +1144,7 @@ describe("OrchestrationEngine durable controls", () => {
 					}>`SELECT COALESCE(MAX(sequence), 0) + 1 AS next_event FROM events`;
 					const nextEvent = clock?.next_event ?? 1;
 					const previousRequest = sparse ? 1000 : nextEvent;
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (${previousRequest}, 'imported-completed-send', 'test-project', 'session-1', 'opencode', 'send_turn', '{}', 'completed', 1, 800, 900)`;
 					const command = controlCommand(
 						"interrupt_turn",
@@ -1649,7 +1649,7 @@ describe("OrchestrationEngine durable receipts", () => {
 								workspaceRoot,
 								extraFolders: [],
 							});
-							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (${sequence}, ${`send-${runId}`}, 'test-project', 'session-1', ${account.driver}, 'send_turn', ${payload}, ${runId}, ${status}, 0, 1000, 1000)`;
 						}
 						bindings.bind("session-1", accountB.id);
@@ -1773,7 +1773,7 @@ describe("OrchestrationEngine durable receipts", () => {
 							workspaceRoot: "/tmp/82tn9-project",
 							extraFolders: ["/tmp/82tn9-extra"],
 						});
-						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 				VALUES (1, 'control-send', 'test-project', 'session-1', 'cursor', 'send_turn', ${payload}, 'control-run', 'running', 0, 1000, 1000)`;
 						yield* (yield* makeCommitAndSignal)([
 							canonicalEvent(
@@ -2026,7 +2026,7 @@ describe("OrchestrationEngine durable receipts", () => {
 								? { continuation: { cutOffMessageId: "input-a" } }
 								: {}),
 						});
-						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (${sequence}, ${`send-${runId}`}, 'test-project', 'session-1', 'opencode', 'send_turn', ${payload}, ${runId}, ${status}, 0, 1000, 1000)`;
 					}
 					yield* (yield* makeCommitAndSignal)([
@@ -2512,7 +2512,7 @@ describe("OrchestrationEngine durable receipts", () => {
 				'side_effect_requested', 1000, ${hash}, 2, 1000)`;
 			yield* sql`INSERT INTO provider_command_outbox (
 				request_sequence, command_id, project_key, session_id, provider_id,
-				effect_type, payload_json, status, attempt_count, requested_at, updated_at
+				effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at
 			) VALUES (1, ${command.commandId}, 'project-b', 'session-b', 'opencode',
 				'send_turn', '{}', 'pending', 0, 1000, 1000)`;
 			const before = JSON.stringify({
@@ -2915,7 +2915,7 @@ describe("OrchestrationEngine durable receipts", () => {
 					...payload
 				} = command.input;
 				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id,
-					provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+					provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 					VALUES (1, ${command.commandId}, 'test-project', 'session-1', 'opencode', 'send_turn',
 					${JSON.stringify({ ...payload, dispatchId: "disp-1" })}, 'orphaned-run', 'pending', 0, 1000, 1000)`;
 				const instance = makeStubInstance("opencode");

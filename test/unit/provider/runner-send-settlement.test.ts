@@ -380,7 +380,7 @@ const s7Fixture = (driverKind: "claude" | "cursor" = "cursor") =>
 				};
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES (${turn.runId}, 's', 'pending', 1)`;
 				yield* sql`INSERT INTO command_receipts (command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at) VALUES (${commandId}, 's', 'side_effect_requested', 1, 'send_turn', 'test-project', 'sha256:settlement', 1, ${sequence}, 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id) VALUES (${sequence}, ${commandId}, 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(turn)}, ${attempt === 0 ? "pending" : "running"}, ${attempt}, 1, 1, ${turn.runId})`;
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at, run_id) VALUES (${sequence}, ${commandId}, 'test-project', 's', 'account', 'send_turn', ${JSON.stringify(turn)}, ${attempt === 0 ? "pending" : "running"}, ${attempt}, 1, 1, ${turn.runId})`;
 				if (attempt > 0 && transmission !== "unheld")
 					yield* commit([
 						canonicalEvent(
@@ -1058,7 +1058,7 @@ for (const outcome of ["terminal", "covered"] as const)
 						]);
 					else
 						yield* f.commit.write(() =>
-							f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at) VALUES (3, 'cover-ready', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:ready-head" }], turnIds: ["ready-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
+							f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at) VALUES (3, 'cover-ready', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:ready-head" }], turnIds: ["ready-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
 								Effect.asVoid,
 							),
 						);
@@ -1511,7 +1511,7 @@ for (const outcome of ["terminal", "covered"] as const)
 						]);
 					else
 						yield* f.commit.write(() =>
-							f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at) VALUES (3, 'cover-clean', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:clean-head" }], turnIds: ["clean-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
+							f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at) VALUES (3, 'cover-clean', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:clean-head" }], turnIds: ["clean-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
 								Effect.asVoid,
 							),
 						);
@@ -1716,7 +1716,7 @@ for (const outcome of ["delivered", "terminal", "covered"] as const)
 							]);
 						else
 							yield* f.commit.write(() =>
-								f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, requested_at, updated_at) VALUES (3, 'cover-park', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:park-head" }], turnIds: ["park-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
+								f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, requested_at, updated_at) VALUES (3, 'cover-park', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ type: "interrupt_turn", sessionId: "s", stop: { owners: [{ runId: "run:park-head" }], turnIds: ["park-head"], deadlineAt: 3000, runnerBacked: true, retainedSteers: false } })}, 'completed', 1, 1)`.pipe(
 									Effect.asVoid,
 								),
 							);
@@ -2972,7 +2972,7 @@ for (const gate of ["Covered", "Exhausted"] as const)
 					yield* f.seed("gate", 1, 0);
 					yield* f.recover;
 					if (gate === "Covered")
-						yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at) VALUES (2, 'stop', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ stop: { owners: [{ runId: "run:gate" }] } })}, 'completed', 1, 1, 1)`;
+						yield* f.sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (2, 'stop', 'test-project', 's', 'account', 'interrupt_turn', ${JSON.stringify({ stop: { owners: [{ runId: "run:gate" }] } })}, 'completed', 1, 1, 1)`;
 					else
 						for (let transmission = 1; transmission <= 5; transmission++) {
 							const runId = `prior:${transmission}`;

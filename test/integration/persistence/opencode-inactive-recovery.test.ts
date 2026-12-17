@@ -81,7 +81,7 @@ it.each([
 					workspaceRoot: "/isolated-project",
 					extraFolders: [],
 				});
-				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,attempt_count,requested_at,updated_at)
+				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,attempt_count,requested_at,updated_at)
 					VALUES(1,'command','project','session','opencode','send_turn',${payload},'run','running',1,1,1)`;
 				const reactor = new ProviderSideEffectReactor({
 					sql,
@@ -154,7 +154,7 @@ it.each([
 					Effect.gen(function* () {
 						providerProbes++;
 						if (scenario === "new-attempt")
-							yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 2 WHERE command_id = 'command'`;
+							yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 2 WHERE command_id = 'command'`;
 						if (deferred && scenario === "busy-then-stopped")
 							return { session: { type: "busy" as const } };
 						if (deferred && scenario === "unavailable-then-stopped") return;
@@ -246,7 +246,7 @@ it("keeps refused sends out of every runner candidate snapshot", async () => {
 						inputId: "input",
 					}),
 				]);
-				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,status,error_code,attempt_count,requested_at,updated_at)
+				yield* sql`INSERT INTO provider_command_outbox(request_sequence,command_id,project_key,session_id,provider_id,effect_type,payload_json,run_id,recorded_status,error_code,attempt_count,requested_at,updated_at)
 					VALUES(1,'command','project','session','claude','send_turn','{"inputId":"input"}','run','cancelled','project_inactive',1,1,1)`;
 				const driverForAccount = (id: string) => id;
 				const defaults = yield* runningRunnerCommands(

@@ -96,7 +96,7 @@ it.each([
 						(command_id, session_id, status, created_at, command_type, project_key, fingerprint_hash, fingerprint_version, side_effect_sequence, updated_at)
 						VALUES ('send', ${sessionId}, 'side_effect_requested', 1, 'send_turn', 'test-project', 'hash', 1, 1, 1)`;
 					yield* sql`INSERT INTO provider_command_outbox
-						(request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, requested_at, updated_at)
+						(request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (1, 'send', 'test-project', ${sessionId}, 'test-claude', 'send_turn', ${JSON.stringify({ sessionId, inputId: "input", text: "prompt" })}, 'run', 'running', 1, 1, 1)`;
 					let recoveryLookups = 0;
 					const recoveryForSession =

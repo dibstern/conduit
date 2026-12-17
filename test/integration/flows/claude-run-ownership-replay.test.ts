@@ -356,8 +356,8 @@ describe("Claude run ownership through an in-process replay daemon", () => {
 		try {
 			if (action === "stop") {
 				// Admit Stop before the result, but deliver it only after completion.
-				db.exec(`CREATE TRIGGER hold_stop BEFORE UPDATE OF status ON provider_command_outbox
-						WHEN NEW.effect_type = 'interrupt_turn' AND NEW.status = 'running'
+				db.exec(`CREATE TRIGGER hold_stop BEFORE UPDATE OF attempt_count ON provider_command_outbox
+						WHEN NEW.effect_type = 'interrupt_turn' AND NEW.attempt_count > OLD.attempt_count
 						BEGIN SELECT RAISE(IGNORE); END`);
 				const stop = rpc(fixture, (client) =>
 					client.CancelSession({ sessionId, commandId: randomUUID() }),

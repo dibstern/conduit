@@ -49,7 +49,7 @@ describe("Stop coverage", () => {
 						runnerBacked: true,
 						retainedSteers: false,
 					};
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 						VALUES (1, 'M1', 'project', 'session', 'claude', 'send_turn', '{}', 'R1', 'running', 1, 1)`;
 					yield* repository.commitControl({
 						commandId: "stop",
@@ -65,7 +65,7 @@ describe("Stop coverage", () => {
 							stop: snapshot,
 						},
 					});
-					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 						VALUES (3, 'M2', 'project', 'session', 'claude', 'send_turn', '{}', 'R2', 'running', 3, 3)`;
 					yield* repository.commitControl({
 						commandId: control,
@@ -121,7 +121,7 @@ describe("Stop coverage", () => {
 		Effect.gen(function* () {
 			const sql = yield* SqlClient.SqlClient;
 			yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('run', 'session', 'pending', 1)`;
-			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 				VALUES (1, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"run"}]}}', NULL, 'completed', 1, 1),
 				(2, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1)`;
 			expect(yield* stopCovers(sql, "session", "run")).toBe(true);
@@ -135,7 +135,7 @@ describe("Stop coverage", () => {
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at, joined_into)
 				VALUES ('owner', 'session', 'running', 1, NULL), ('later-steer', 'session', 'pending', 1, 'owner')`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 				VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'later-steer', 'running', 1, 1),
 				(2, 'stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[{"runId":"owner"}]}}', NULL, 'completed', 1, 1)`;
 				expect(yield* stopCovers(sql, "session", "owner")).toBe(true);
@@ -150,7 +150,7 @@ describe("Stop coverage", () => {
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at) VALUES ('run', 'session', 'running', 1)`;
-				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, requested_at, updated_at)
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, recorded_status, requested_at, updated_at)
 				VALUES (1, 'send', 'project', 'session', 'claude', 'send_turn', '{}', 'run', 'running', 1, 1),
 				(2, 'old-stop', 'project', 'session', 'claude', 'end_session', '{}', NULL, 'completed', 1, 1),
 				(3, 'new-stop', 'project', 'session', 'claude', 'end_session', '{"stop":{"owners":[]}}', NULL, 'completed', 1, 1)`;

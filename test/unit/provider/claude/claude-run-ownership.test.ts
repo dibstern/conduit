@@ -164,7 +164,7 @@ describe("Claude accepted run ownership", () => {
 					[nextInputId, sessionId],
 				);
 				await harness.query(
-					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at) VALUES (1, ?, 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 2, 2)",
+					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (1, ?, 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 2, 2)",
 					[nextInputId, sessionId, nextRunId],
 				);
 				next = send(nextInputId, nextRunId);
@@ -429,7 +429,7 @@ describe("Claude accepted run ownership", () => {
 					[inputId, sessionId],
 				);
 				await harness.query(
-					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at) VALUES (?, ?, 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
+					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (?, ?, 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
 					[index + 1, inputId, sessionId, `run-${index}`],
 				);
 			}
@@ -705,7 +705,7 @@ describe("Claude accepted run ownership", () => {
 				[sessionId],
 			);
 			await harness.query(
-				"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at) VALUES (2, 'command', 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
+				"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (2, 'command', 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
 				[sessionId, runId],
 			);
 			let otherSend: ReturnType<typeof send> | undefined;
@@ -727,7 +727,7 @@ describe("Claude accepted run ownership", () => {
 					[sessionId],
 				);
 				await harness.query(
-					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, status, attempt_count, requested_at, updated_at) VALUES (1, 'other-command', 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
+					"INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, run_id, payload_json, recorded_status, attempt_count, requested_at, updated_at) VALUES (1, 'other-command', 'test-project', ?, 'claude', 'send_turn', ?, '{}', 'running', 1, 1, 1)",
 					[sessionId, activeRunId],
 				);
 				otherSend = send(activeInputId, activeRunId);

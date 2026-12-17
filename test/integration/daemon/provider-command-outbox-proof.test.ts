@@ -120,8 +120,8 @@ describe("command outbox crash proof through the real daemon and stub SDK", () =
 		else await send;
 		const db = new Database(harness.daemonStorePath());
 		try {
-			db.exec(`CREATE TRIGGER hold_control BEFORE UPDATE OF status ON provider_command_outbox
-					WHEN NEW.effect_type = '${kind}' AND NEW.status = '${accepted ? "completed" : "running"}'
+			db.exec(`CREATE TRIGGER hold_control BEFORE UPDATE ON provider_command_outbox
+					WHEN NEW.effect_type = '${kind}' AND ${accepted ? "NEW.recorded_status = 'completed'" : "NEW.attempt_count > OLD.attempt_count"}
 					BEGIN SELECT RAISE(IGNORE); END`);
 			// End stops its runner through one requestStop; the reconciler sends
 			// shutdown as the row enters Escalating, which survives pruning here.

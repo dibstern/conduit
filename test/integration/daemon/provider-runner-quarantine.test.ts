@@ -32,8 +32,8 @@ describe("durable controls on retired runners", () => {
 			);
 			db = new Database(harness.daemonStorePath());
 			const store = db;
-			store.exec(`CREATE TRIGGER hold_control BEFORE UPDATE OF status ON provider_command_outbox
-				WHEN NEW.effect_type = 'resolve_permission' AND NEW.status = 'running'
+			store.exec(`CREATE TRIGGER hold_control BEFORE UPDATE OF attempt_count ON provider_command_outbox
+				WHEN NEW.effect_type = 'resolve_permission' AND NEW.attempt_count > OLD.attempt_count
 				BEGIN SELECT RAISE(IGNORE); END`);
 			const answer = browser
 				.answerApproval(request, "allow")

@@ -741,7 +741,7 @@ describe("Run Ledger arm", () => {
 							// A running send holds the session lane (8).
 							yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
 								project_key, session_id, provider_id, effect_type, payload_json, run_id,
-								provider_process_id, status, attempt_count, requested_at, updated_at)
+								provider_process_id, recorded_status, attempt_count, requested_at, updated_at)
 								VALUES (1, 'send', 'test-project', 's1', 'opencode', 'send_turn', '{}', 'r1',
 									NULL, 'running', 1, 1003, 1003)`;
 							const reactor = new ProviderSideEffectReactor({
@@ -1006,7 +1006,7 @@ describe("Run Ledger arm", () => {
 							const control = (index: number) =>
 								sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
 									project_key, session_id, provider_id, effect_type, payload_json, run_id,
-									provider_process_id, status, attempt_count, requested_at, updated_at)
+									provider_process_id, recorded_status, attempt_count, requested_at, updated_at)
 									VALUES (${100 + index}, ${`c${index + 1}`}, ${index === 1 ? "gone" : "test-project"},
 										${`s${index + 1}`}, 'opencode', 'interrupt_turn',
 										${JSON.stringify({ type: "interrupt_turn", sessionId: `s${index + 1}`, providerProcessId: "p1", stop: null })},
@@ -1189,7 +1189,7 @@ describe("Run Ledger arm", () => {
 					const control = (commandId: string, requestSequence: number) =>
 						sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
 							project_key, session_id, provider_id, effect_type, payload_json, run_id,
-							provider_process_id, status, attempt_count, requested_at, updated_at)
+							provider_process_id, recorded_status, attempt_count, requested_at, updated_at)
 							VALUES (${requestSequence}, ${commandId}, 'test-project', 's1',
 								'opencode', 'resolve_permission',
 								${JSON.stringify({ type: "resolve_permission", sessionId: "s1", images: ["a"] })},
@@ -1243,7 +1243,7 @@ describe("Run Ledger arm", () => {
 					yield* outcome("c1", 0, { tag: "permanent", code: "late" }, 2200);
 					expect(yield* row("c1")).toEqual(retrying);
 					// The retry's claim is the executor's; transmission 1's late success is stale.
-					yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 2
+					yield* sql`UPDATE provider_command_outbox SET recorded_status = 'running', attempt_count = 2
 						WHERE command_id = 'c1'`;
 					yield* outcome("c1", 1, { tag: "succeeded" }, 2300);
 					expect((yield* row("c1"))?.status).toBe("running");
@@ -1325,7 +1325,7 @@ describe("Run Ledger arm", () => {
 					const commandId = `c${index}`;
 					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
 						project_key, session_id, provider_id, effect_type, payload_json, run_id,
-						status, attempt_count, requested_at, updated_at)
+						recorded_status, attempt_count, requested_at, updated_at)
 						VALUES (${100 + index}, ${commandId}, 'test-project', 's1', 'opencode',
 							${effectType}, ${JSON.stringify({ type: effectType, token })}, 'r1',
 							'running', 1, 1010, 1010)`;
