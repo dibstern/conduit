@@ -22,7 +22,13 @@
 //   scrolled by your wheel never brings small moving frames and a sharp still
 //   after, or an animating page never settles sharp;
 // - a page built for another stream format gets frames it can't read instead
-//   of BROWSER_STREAM_STALE.
+//   of BROWSER_STREAM_STALE;
+// - the scroll map names the wrong region or bands for a page, an inner panel,
+//   a fixed header and footer or a stuck header, counts a hidden, see-through,
+//   full-screen, contained or unstuck element as a band, or the page can see
+//   it or the frames' reads (events, mutations, its own geometry getters);
+// - a frame doesn't say how far its region scrolls, or a panel's frames don't
+//   carry the panel's scroll once your wheel moves it.
 // Writes test-results/6zn97-7-tab-stream/report.json and captured frames.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -63,7 +69,7 @@ const report: Record<string, unknown> = {
 	platform: `${process.platform}-${process.arch}`,
 };
 let executable = "";
-let server: ReturnType<typeof spawn> | undefined;
+const servers: ReturnType<typeof spawn>[] = [];
 
 // A field to type into, and a canvas of noise so every frame is new and large.
 const FIXTURE = `<!doctype html><title>Stream fixture</title>
@@ -84,18 +90,81 @@ const draw = () => {
 requestAnimationFrame(draw);
 </script>`;
 
-// The session's Server: the fixture, and a second page to navigate to.
+// Counts, from load on, what the page could see of the scroll map's reads: the
+// events and mutations they might cause and its own geometry getters. The
+// fields watcher reads visualViewport in the page itself, so that goes uncounted.
+const COUNT_READS = `const counts = { events: 0, mutations: 0, reads: 0 };
+globalThis.counts = counts;
+for (const type of ["scroll", "resize", "wheel"]) addEventListener(type, () => { counts.events += 1; }, true);
+for (const type of ["scroll", "resize"]) visualViewport.addEventListener(type, () => { counts.events += 1; });
+addEventListener("load", () => new MutationObserver((records) => { counts.mutations += records.length; })
+	.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }));
+for (const name of ["scrollTop", "scrollLeft", "scrollHeight", "clientHeight", "clientWidth", "clientTop", "clientLeft"]) {
+	const { get } = Object.getOwnPropertyDescriptor(Element.prototype, name);
+	Object.defineProperty(Element.prototype, name, { get() { counts.reads += 1; return get.call(this); } });
+}
+for (const [target, name] of [[Element.prototype, "getBoundingClientRect"], [globalThis, "getComputedStyle"]]) {
+	const read = target[name];
+	target[name] = function (...args) { counts.reads += 1; return read.apply(this, args); };
+}`;
+
+// Scroll map pages: a spinner keeps frames coming, so each frame's read runs.
+const scrollPage = (
+	style: string,
+	body: string,
+) => `<!doctype html><title>Scroll map</title>
+<style>html{scrollbar-width:none}body{margin:0}.spin{display:block;width:20px;height:20px;background:#08f;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}.tall{height:3000px}${style}</style>
+<script>${COUNT_READS}</script>${body}`;
+
+const SCROLL_PAGES: Record<string, string> = {
+	"/page": scrollPage("", `<div class="tall"><i class="spin"></i></div>`),
+	// A header and footer pinned over the page. Hidden, see-through, full-screen
+	// and contained fixed elements are no bands.
+	"/fixed": scrollPage(
+		`.fixed{position:fixed;left:0;width:100%}header{top:0;height:50px;background:#f0f}footer{bottom:0;height:40px;background:#0f0}
+.hidden{top:100px;height:30px;visibility:hidden}.clear{top:200px;height:30px;opacity:0}.gone{top:300px;height:30px;display:none}
+.overlay{inset:0;height:100%;pointer-events:none;background:rgb(0 0 0/.05)}.inside{top:10px;left:10px;width:20px;height:20px}`,
+		`<header class="fixed"><b class="fixed inside"></b></header><div class="fixed hidden"></div><div class="fixed clear"></div>
+<div class="fixed gone"></div><div class="fixed overlay"></div><div class="tall"><i class="spin"></i></div><footer class="fixed"></footer>`,
+	),
+	// A header stuck at the top, and a sticky element further down that isn't stuck yet.
+	"/sticky": scrollPage(
+		`.sticky{position:sticky;top:0;height:60px;background:#ff0}`,
+		`<div class="sticky"></div><i class="spin"></i><div class="tall"><div style="height:1000px"></div><div class="sticky"></div></div>`,
+	),
+	// The page can't scroll; an inner panel under a fixed header does, with a
+	// heading stuck to its top. A smaller panel inside it, and its own stuck
+	// heading, are neither the region nor a band.
+	"/panel": scrollPage(
+		`html,body{height:100%;overflow:hidden}header{position:fixed;top:0;left:0;right:0;height:56px;background:#f0f}
+main{position:absolute;top:56px;bottom:0;left:0;right:0;overflow-y:auto;scrollbar-width:none}
+h2{position:sticky;top:0;height:30px;margin:0;background:#0ff}.row{height:50px}
+aside{height:50px;width:100px;overflow-y:auto}aside h3{position:sticky;top:0;height:10px;margin:0}`,
+		`<header></header><main><h2></h2><div class="row"><i class="spin"></i></div>
+<div class="row"><aside><h3></h3><div style="height:200px"></div></aside></div>
+${'<div class="row"></div>'.repeat(58)}</main>`,
+	),
+};
+
+// The session's Server: the fixture, a second page to navigate to and the scroll map pages.
 const SERVER = `require("node:http").createServer((req, res) => {
 	res.setHeader("content-type", "text/html");
-	res.end(req.url === "/two" ? "<title>Second</title>second" : process.env.FIXTURE);
+	res.end(req.url === "/two" ? "<title>Second</title>second" : JSON.parse(process.env.PAGES)[req.url] ?? process.env.FIXTURE);
 }).listen(0, "127.0.0.1", function () { console.log(this.address().port); });`;
 
 /** Starts the fixture inside `sessionId`; resolves to its port once it listens. */
 const startServer = async (sessionId: string) => {
-	server = spawn(process.execPath, ["-e", SERVER], {
-		env: { ...process.env, FIXTURE, CONDUIT_SESSION_ID: sessionId },
+	const server = spawn(process.execPath, ["-e", SERVER], {
+		env: {
+			...process.env,
+			FIXTURE,
+			PAGES: JSON.stringify(SCROLL_PAGES),
+			CONDUIT_SESSION_ID: sessionId,
+		},
 		stdio: ["ignore", "pipe", "inherit"],
 	});
+	servers.push(server);
 	const [line] = (await once(
 		createInterface({ input: server.stdout ?? process.stdin }),
 		"line",
@@ -109,7 +178,8 @@ beforeAll(async () => {
 }, PAGE_BROWSER_INSTALL_TIMEOUT_MS);
 
 afterAll(() => {
-	if (server?.exitCode === null) server.kill("SIGKILL");
+	for (const server of servers)
+		if (server.exitCode === null) server.kill("SIGKILL");
 	mkdirSync(REPORTS, { recursive: true });
 	writeFileSync(
 		join(REPORTS, "report.json"),
@@ -1021,4 +1091,229 @@ describe("Browser tab stream", () => {
 			await project.stop();
 		}
 	});
+
+	// test-waits-allow timeout-override: four real page loads, each read once it settles, then a wheel that settles sharp.
+	it("maps where each page scrolls, unseen by it, and frames carry the region's scroll and end", async () => {
+		process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"] = "1000";
+		process.env["CONDUIT_PORT_WATCH_HOLD_MS"] = "0";
+		const project = await createDaemonProject("chat-simple", {
+			pageBrowserPath: executable,
+		}).finally(() => {
+			delete process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"];
+			delete process.env["CONDUIT_PORT_WATCH_HOLD_MS"];
+		});
+		try {
+			const user = await project.connectWsClient();
+			await user.waitForInitialState();
+			const sessionId = user.getActiveSessionId() ?? "";
+			const serverPort = await startServer(sessionId);
+			await project.run(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const activity = yield* SessionActivityTag;
+						const changes = yield* activity.subscribe;
+						const ours = () =>
+							activity.background.ports().get(serverPort) === sessionId;
+						if (!ours())
+							yield* Stream.runDrain(changes.pipe(Stream.takeUntil(ours)));
+					}),
+				),
+			);
+			const tabId = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId,
+						target: { _tag: "server", port: serverPort },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const page: Page = await project.run(
+				BrowserTabs.use((tabs) => tabs.page(tabId)),
+			);
+			const viewer = await watch(project.port, tabId, "full");
+			const { width, height } = await viewer.seen(is("frame"));
+			type Frame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+			const byTop = (bands: readonly { readonly y: number }[]) =>
+				[...bands].sort((a, b) => a.y - b.y);
+
+			/** Loads a scroll map page; its settled map, a frame of that map, and what the page saw. */
+			const load = async (path: string) => {
+				const from = viewer.received.length;
+				await page.goto(`http://localhost:${serverPort}${path}`);
+				// Frames after the load carry the new document's epoch; a map of the
+				// page before can still land after `from`, and is older.
+				const loaded = await viewer.seen(is("frame"), viewer.received.length);
+				const map = await viewer.seen(
+					(
+						message,
+					): message is Extract<BrowserStreamDown, { _tag: "scrollMap" }> =>
+						message._tag === "scrollMap" && message.epoch >= loaded.epoch,
+					from,
+				);
+				// A frame carries the end its region's last read found: none until a
+				// new region's first read lands, and one that can predate layout
+				// while loading, so judge the fifth frame to carry one.
+				const after = viewer.received.length;
+				const ended = () =>
+					viewer
+						.frames(after)
+						.map(({ message }) => message)
+						.filter(
+							(message): message is Frame =>
+								message._tag === "frame" && message.maxScrollY !== undefined,
+						);
+				await viewer.seen(
+					(message): message is Frame =>
+						message._tag === "frame" && ended().length >= 5,
+					after,
+				);
+				const framed = ended()[4];
+				expect(framed?.epoch).toBe(map.epoch);
+				const seen = await page.evaluate(() => ({
+					...(globalThis as unknown as { counts: object }).counts,
+					region: "__conduitRegion" in globalThis,
+				}));
+				const result = {
+					map: { ...map, bands: byTop(map.bands) },
+					maxScrollY: framed?.maxScrollY,
+					seen,
+				};
+				report["scrollMap"] = {
+					...(report["scrollMap"] as object | undefined),
+					[path]: result,
+				};
+				return result;
+			};
+			const unseen = { events: 0, mutations: 0, reads: 0, region: false };
+			const whole = { x: 0, y: 0, width, height };
+
+			const plain = await load("/page");
+			expect(plain).toEqual({
+				map: { ...plain.map, scroller: "page", region: whole, bands: [] },
+				maxScrollY: 3000 - height,
+				seen: unseen,
+			});
+
+			const fixed = await load("/fixed");
+			expect(fixed).toEqual({
+				map: {
+					...fixed.map,
+					scroller: "page",
+					region: whole,
+					bands: [
+						{ x: 0, y: 0, width, height: 50 },
+						{ x: 0, y: height - 40, width, height: 40 },
+					],
+				},
+				maxScrollY: 3000 - height,
+				seen: unseen,
+			});
+
+			const sticky = await load("/sticky");
+			expect(sticky).toEqual({
+				map: {
+					...sticky.map,
+					scroller: "page",
+					region: whole,
+					bands: [{ x: 0, y: 0, width, height: 60 }],
+				},
+				maxScrollY: 60 + 20 + 3000 - height,
+				seen: unseen,
+			});
+
+			const panel = await load("/panel");
+			const panelHeight = height - 56;
+			expect(panel).toEqual({
+				map: {
+					...panel.map,
+					scroller: "panel",
+					region: { x: 0, y: 56, width, height: panelHeight },
+					bands: [{ x: 0, y: 56, width, height: 30 }],
+				},
+				maxScrollY: 30 + 60 * 50 - panelHeight,
+				seen: unseen,
+			});
+			// The counters catch a read in the page, so their zeros mean something.
+			const control = await page.evaluate(() => {
+				void document.querySelector("main")?.scrollTop;
+				return (globalThis as unknown as { counts: { reads: number } }).counts
+					.reads;
+			});
+			expect(control).toBe(1);
+
+			// Your wheel scrolls the panel, and its frames say so as it moves and once it settles.
+			const entry = (
+				await listWhere(user, (tabs) => tabs.some((tab) => tab.tabId === tabId))
+			).find((tab) => tab.tabId === tabId);
+			await user.rpcCall((rpc) =>
+				rpc.SetBrowserDriver({
+					tabId,
+					driver: "user",
+					epoch: entry?.driverEpoch ?? 0,
+				}),
+			);
+			await listWhere(user, (tabs) =>
+				tabs.some((tab) => tab.tabId === tabId && tab.driver === "user"),
+			);
+			const wheelFrom = viewer.received.length;
+			const centre = { x: width / 2, y: 56 + panelHeight / 2 };
+			const none = { alt: false, ctrl: false, meta: false, shift: false };
+			for (let step = 0; step < 12; step++) {
+				viewer.send({
+					_tag: "wheel",
+					...centre,
+					deltaX: 0,
+					deltaY: 40,
+					modifiers: none,
+				});
+				viewer.send({
+					_tag: "pointer",
+					kind: "move",
+					...centre,
+					button: "none",
+					clickCount: 0,
+					modifiers: none,
+				});
+			}
+			const moving = await viewer.seen(
+				(message): message is Frame =>
+					message._tag === "frame" && message.tier === "moving",
+				wheelFrom,
+			);
+			await viewer.seen(
+				(message): message is Frame =>
+					message._tag === "frame" &&
+					message.tier === "sharp" &&
+					message.seq > moving.seq,
+				wheelFrom,
+			);
+			const scrollTop = await page.evaluate(
+				() => document.querySelector("main")?.scrollTop ?? 0,
+			);
+			const settled = await viewer.seen(
+				(message): message is Frame =>
+					message._tag === "frame" && message.scrollY === scrollTop,
+				wheelFrom,
+			);
+			const movingScrolls = viewer
+				.frames(wheelFrom)
+				.map(({ message }) => message)
+				.filter(
+					(message): message is Frame =>
+						message._tag === "frame" && message.tier === "moving",
+				)
+				.map((message) => message.scrollY);
+			report["scrollMapWheel"] = {
+				scrollTop,
+				settled: { seq: settled.seq, epoch: settled.epoch },
+				movingScrolls,
+			};
+			expect(scrollTop).toBeGreaterThan(0);
+			expect(settled.epoch).toBe(panel.map.epoch);
+			expect(Math.max(...movingScrolls)).toBeGreaterThan(0);
+			await viewer.close();
+		} finally {
+			await project.stop();
+		}
+	}, 60_000);
 });

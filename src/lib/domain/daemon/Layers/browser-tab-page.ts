@@ -2,7 +2,7 @@
 // your input, and the focused field. The functions handed to `evaluate` run
 // inside the page, so they close over nothing in this module.
 
-import { Clock, Effect, Match, Option, Queue } from "effect";
+import { Clock, Data, Effect, Match, Option, Queue } from "effect";
 import type {
 	CDPSession,
 	ElementHandle,
@@ -135,11 +135,11 @@ export const recast = async (cdp: CDPSession, cast: Screencast | undefined) => {
 	if (cast !== undefined) await cdp.send("Page.startScreencast", cast);
 };
 
-/** A screencast frame, with where it shows the page. */
+/** A screencast frame, with where it shows the page and when it was drawn, in ms since the epoch. */
 export type CastFrame = Pick<
 	BrowserFrameHeader,
 	"width" | "height" | "zoom" | "scrollX" | "scrollY"
-> & { readonly data: Uint8Array };
+> & { readonly data: Uint8Array; readonly at: number };
 
 /** Acknowledges each frame as it arrives, so Chromium keeps casting. */
 export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
@@ -147,6 +147,10 @@ export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
 		cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
 		emit({
 			data: Buffer.from(data, "base64"),
+			at:
+				metadata.timestamp === undefined
+					? Date.now()
+					: metadata.timestamp * 1000,
 			width: Math.round(metadata.deviceWidth),
 			height: Math.round(metadata.deviceHeight),
 			zoom: metadata.pageScaleFactor,
@@ -154,6 +158,153 @@ export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
 			scrollY: metadata.scrollOffsetY,
 		});
 	});
+
+/** Makes a world in the page's top frame that the page can't see into, to read its layout from. */
+export const unseenWorld = async (cdp: CDPSession) => {
+	const { frameTree } = await cdp.send("Page.getFrameTree");
+	const { executionContextId } = await cdp.send("Page.createIsolatedWorld", {
+		frameId: frameTree.frame.id,
+		worldName: "conduit-scroll-map",
+	});
+	return executionContextId;
+};
+
+/** One of the scripts below threw in the page. */
+class UnseenReadFailed extends Data.TaggedError("UnseenReadFailed")<{
+	readonly text: string;
+}> {}
+
+/** Runs one of the scripts below in `world`; they are ours, and the page can't reach into it. */
+export const readIn = async <A>(
+	cdp: CDPSession,
+	world: number,
+	expression: string,
+): Promise<A> => {
+	const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", {
+		expression,
+		contextId: world,
+		returnByValue: true,
+		awaitPromise: true,
+	});
+	if (exceptionDetails !== undefined)
+		throw new UnseenReadFailed({ text: exceptionDetails.text });
+	return result.value;
+};
+
+/** Where the page scrolls, as READ_SCROLL_MAP reads it; `changed` when the region isn't the last one read. */
+export type ScrollMapRead = Omit<
+	Extract<BrowserStreamDown, { _tag: "scrollMap" }>,
+	"_tag" | "epoch"
+> & { readonly changed: boolean };
+
+/**
+ * Reads where the page scrolls: the page itself, or else the inner panel that
+ * shows the most, and the fixed or stuck bands over it. It keeps the region
+ * for READ_REGION. Everything is in frame pixels: within the pinch-zoomed
+ * view, scaled by its zoom. A band taller than half the region is an overlay,
+ * not a band.
+ */
+export const READ_SCROLL_MAP = `(() => {
+	const { offsetLeft, offsetTop, width: viewWidth, height: viewHeight, scale } = visualViewport;
+	const html = document.documentElement;
+	const body = document.body;
+	const page = document.scrollingElement ?? html;
+	const view = { left: offsetLeft, top: offsetTop, right: offsetLeft + viewWidth, bottom: offsetTop + viewHeight };
+	const clip = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+	const shows = (box) => box.right - box.left >= 1 && box.bottom - box.top >= 1;
+	const area = (box) => shows(box) ? (box.right - box.left) * (box.bottom - box.top) : 0;
+	const within = (inner, outer) => inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom;
+	const toFrame = (box) => ({ x: Math.round((box.left - offsetLeft) * scale), y: Math.round((box.top - offsetTop) * scale), width: Math.round((box.right - box.left) * scale), height: Math.round((box.bottom - box.top) * scale) });
+	const boxOf = (element) => {
+		const { left, top, right, bottom } = element.getBoundingClientRect();
+		return { left, top, right, bottom };
+	};
+	const hides = (overflow) => overflow === "hidden" || overflow === "clip";
+	const rootOverflow = getComputedStyle(html).overflowY;
+	const viewportOverflow = rootOverflow === "visible" && body ? getComputedStyle(body).overflowY : rootOverflow;
+	const pageScrolls = page.scrollHeight - page.clientHeight >= 1 && !hides(viewportOverflow);
+	const panels = [];
+	const pinned = [];
+	const walker = document.createTreeWalker(html, NodeFilter.SHOW_ELEMENT, {
+		acceptNode: (node) => getComputedStyle(node).display === "none" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+	});
+	for (let element = walker.nextNode(); element; element = walker.nextNode()) {
+		const style = getComputedStyle(element);
+		if (style.position === "fixed" || style.position === "sticky") pinned.push({ element, style });
+		if (!pageScrolls && ["auto", "scroll", "overlay"].includes(style.overflowY) && element.scrollHeight - element.clientHeight >= 1) panels.push(element);
+	}
+	let panel;
+	let most = 0;
+	for (const element of panels) {
+		const seen = area(clip(boxOf(element), view));
+		if (seen > most) [panel, most] = [element, seen];
+	}
+	const region = panel ?? page;
+	const changed = (globalThis.__conduitRegion ?? page) !== region;
+	globalThis.__conduitRegion = region;
+	const port = panel ? (() => {
+		const { left, top } = panel.getBoundingClientRect();
+		const x = left + panel.clientLeft;
+		const y = top + panel.clientTop;
+		return { left: x, top: y, right: x + panel.clientWidth, bottom: y + panel.clientHeight };
+	})() : { left: 0, top: 0, right: html.clientWidth, bottom: html.clientHeight };
+	// A sticky element sticks within its nearest ancestor that clips, or the page.
+	const scrollsWith = (element) => {
+		for (let up = element.parentElement; up && up !== html && up !== body; up = up.parentElement) {
+			const { overflowX, overflowY } = getComputedStyle(up);
+			if (overflowX !== "visible" || overflowY !== "visible") return up;
+		}
+		return page;
+	};
+	const near = (a, b) => Math.abs(a - b) <= 1;
+	const stuck = (box, style) =>
+		near(box.top, port.top + Number.parseFloat(style.top)) || near(box.bottom, port.bottom - Number.parseFloat(style.bottom));
+	const boxes = [];
+	for (const { element, style } of pinned) {
+		if (style.visibility !== "visible" || style.opacity === "0") continue;
+		const own = boxOf(element);
+		if (style.position === "sticky" && (scrollsWith(element) !== region || !stuck(own, style))) continue;
+		const box = clip(clip(own, port), view);
+		if (shows(box) && box.bottom - box.top <= (port.bottom - port.top) / 2) boxes.push(box);
+	}
+	// A band inside another adds nothing; of two alike, the first stays.
+	const bands = boxes
+		.filter((box, at) => !boxes.some((other, by) => by !== at && within(box, other) && !(within(other, box) && by > at)))
+		.slice(0, 16)
+		.map(toFrame);
+	return { changed, scroller: panel ? "panel" : "page", region: toFrame(clip(port, view)), bands };
+})()`;
+
+/**
+ * A Region, or null once the panel READ_SCROLL_MAP chose has left the page. It
+ * reads in the next animation frame: until then a panel's scroll trails what
+ * the frames drawn before it show, by as much as the last wheel step.
+ */
+export const READ_REGION = `new Promise((answer) => {
+	const read = () => {
+		const page = document.scrollingElement;
+		const region = globalThis.__conduitRegion ?? page;
+		if (!region?.isConnected) return answer(null);
+		const end = region === page ? region.scrollHeight - visualViewport.height : region.scrollHeight - region.clientHeight;
+		answer({ maxScrollY: Math.max(0, end), at: performance.timeOrigin + performance.now(), ...(region === page ? {} : { panel: { scrollX: region.scrollLeft, scrollY: region.scrollTop } }) });
+	};
+	requestAnimationFrame(read);
+	// A page that stopped drawing still answers.
+	setTimeout(read, 1000);
+})`;
+
+/**
+ * How far the scroll region scrolls and when it was read, in ms since the
+ * epoch, with a panel's scroll: the page's comes with its frames.
+ */
+export type Region = {
+	readonly maxScrollY: number;
+	readonly at: number;
+	readonly panel?: { readonly scrollX: number; readonly scrollY: number };
+};
+
+/** What READ_REGION reads. */
+export type RegionRead = Region | null;
 
 type Modifiers = Extract<BrowserStreamUp, { _tag: "pointer" }>["modifiers"];
 

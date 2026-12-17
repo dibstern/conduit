@@ -278,8 +278,44 @@
 		context.imageSmoothingQuality = "high";
 		context.setTransform(width / newest.width, 0, 0, height / newest.height, 0, 0);
 		context.clearRect(0, 0, newest.width, newest.height);
+		const map = slots.scrollMap?.epoch === newest.epoch ? slots.scrollMap : undefined;
 		// Older pictures only fill what the newest leaves uncovered, so a view on the newest draws it alone.
-		for (const tile of view === newest.scrollY ? [newest] : tiles) context.drawImage(tile.picture, 0, tile.scrollY - view, tile.width, tile.height);
+		if (view === newest.scrollY || !map) {
+			for (const tile of view === newest.scrollY ? [newest] : tiles) context.drawImage(tile.picture, 0, tile.scrollY - view, tile.width, tile.height);
+			return;
+		}
+		// Only the region moves: the page around it and the bands over it hold still where the newest has them.
+		const { region, bands } = map;
+		context.drawImage(newest.picture, 0, 0, newest.width, newest.height);
+		context.clearRect(region.x, region.y, region.width, region.height);
+		context.save();
+		context.beginPath();
+		context.rect(region.x, region.y, region.width, region.height);
+		context.clip();
+		for (const tile of tiles) {
+			const by = tile.scrollY - view;
+			context.save();
+			// Each picture gives only its own region, moved with it, less its own bands, which are left to the newest.
+			// Bands are cut one at a time: in one evenodd path, two that overlap would keep their overlap.
+			context.beginPath();
+			context.rect(region.x, region.y + by, region.width, region.height);
+			context.clip();
+			for (const band of bands) {
+				context.beginPath();
+				context.rect(region.x, region.y + by, region.width, region.height);
+				context.rect(band.x, band.y + by, band.width, band.height);
+				context.clip("evenodd");
+			}
+			context.drawImage(tile.picture, 0, by, tile.width, tile.height);
+			context.restore();
+		}
+		context.restore();
+		context.save();
+		context.beginPath();
+		for (const band of bands) context.rect(band.x, band.y, band.width, band.height);
+		context.clip();
+		context.drawImage(newest.picture, 0, 0, newest.width, newest.height);
+		context.restore();
 	}
 
 	/** The event's point on the page, or none off the frame unless `clamp` pulls it to the frame's edge. */
@@ -311,8 +347,11 @@
 		event.preventDefault();
 		const at = { clientX: event.clientX, clientY: event.clientY };
 		if (!touch) {
-			// A zoomed page pans inside its frame, which the follower can't draw ahead.
-			const follows = frame?.zoom === 1;
+			// A zoomed page pans inside its frame, which the follower can't draw ahead, and only the region scrolls.
+			const map = slots.scrollMap?.epoch === frame?.epoch ? slots.scrollMap : undefined;
+			const point = pagePoint(at);
+			const inRegion = !map || (point !== undefined && within(point, map.region));
+			const follows = frame?.zoom === 1 && inRegion;
 			touch = { pointerId: event.pointerId, startX: at.clientX, startY: at.clientY, lastX: at.clientX, lastY: at.clientY, panned: false, follows, caught: follows && follower.press(event.timeStamp, at.clientY / scale) };
 			wheelAt = pagePoint(at, true) ?? wheelAt;
 		} else if (!pinch) {
@@ -322,6 +361,9 @@
 		} else return;
 		surface?.setPointerCapture(event.pointerId);
 	}
+
+	const within = (point: { x: number; y: number }, rect: { x: number; y: number; width: number; height: number }) =>
+		point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y && point.y < rect.y + rect.height;
 
 	const distance = (a: ScreenPoint, b: ScreenPoint) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
@@ -381,8 +423,10 @@
 		}
 		const point = panned || caught ? undefined : pagePoint(event);
 		if (!point || !viewer || !frame) return;
-		// The tap lands where you saw it, which is off the newest frame while the view eases back to it.
-		const y = point.y + (follows ? view - frame.scrollY : 0);
+		// The tap lands where you saw it, which is off the newest frame while the view eases back to it, but for the bands, which hold still.
+		const map = slots.scrollMap?.epoch === frame.epoch ? slots.scrollMap : undefined;
+		const pinned = map?.bands.some((band) => within(point, band)) ?? false;
+		const y = point.y + (follows && !pinned ? view - frame.scrollY : 0);
 		if (tabId) pageTapY.set(tabId, y);
 		viewer.tap(point.x, y);
 		// iOS raises the keyboard only for focus inside a gesture, so a tap on a field focuses before the page says it did.

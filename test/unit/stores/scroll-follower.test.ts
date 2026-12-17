@@ -1,5 +1,5 @@
 // conduit-test-6zn97.32.4: replays a recorded finger trace (the headline E2E check's drag,
-// hold, turn and flick, from test-results/browser-scroll/metrics.json) through the scroll
+// hold, turn and flick, from test-results/browser-scroll/page/metrics.json) through the scroll
 // follower against a simulated page that applies wheel steps and returns frames late, the
 // way the streamed tab does. Failure modes, written before the follower:
 // 1. Drift: steps are re-derived from the finger, so the page ends somewhere the view isn't.
@@ -24,6 +24,22 @@
 //     off with the refused steps, so the steps fall short of the pan by a refresh's worth.
 // 16. Refused twice before a late frame: the second write-off replaces the first, so the
 //     view falls back behind the page when the frame lands.
+// conduit-test-6zn97.32.5: frames now say where the page ends. Failure modes, written before
+// the follower learns it:
+// 17. Known end: steps still go past it and only a refusal stops them, so the view runs
+//     past the end and eases back: a bounce at the bottom.
+// 18. Bottom rubber band: a drag past the end tracks the finger 1:1 instead of stretching,
+//     or steps the page past the end.
+// 19. Lift past the bottom: the view stays stretched, or eases back somewhere other than
+//     the end.
+// 20. Glide into the bottom: it runs past the end and snaps back, or stays busy after.
+// 21. The page grows (content loads in): the old end stays and the page can't scroll on.
+// 22. No end known yet: the bottom must still be caught as a refusal, as before.
+// 23. Dock at the end: the crop can't pan the frame's hidden part once the page is at its
+//     end, or the steps it sends there are wasted.
+// 24. Two clocks: a frame is seen at the main thread's now, but a refresh runs on its
+//     frame's start, which a busy phone leaves well behind. An ease a late frame starts
+//     looks to that refresh as if it has not begun, and runs past its start.
 import { describe, expect, it } from "vitest";
 import {
 	keepTile,
@@ -50,6 +66,8 @@ const FLICK_START = FLICK[0] as Touch;
 
 interface Page {
 	scroll: number;
+	/** Where the page ends; frames say so when `knows` is set. */
+	end: number;
 	epoch: number;
 	zoom: number;
 }
@@ -80,8 +98,12 @@ function replay(
 		end?: number;
 		predict?: boolean;
 		slack?: number;
+		/** Frames say where the page ends. */
+		knows?: boolean;
 		/** Ms between frames: a busy phone or link sees them hundreds of ms apart. */
 		every?: number;
+		/** Ms a refresh's time trails the frames': it runs on its frame's start. */
+		lag?: number;
 		at?: Record<number, (run: Run) => void>;
 	},
 ): Run {
@@ -90,9 +112,10 @@ function replay(
 		end = Number.POSITIVE_INFINITY,
 		slack = 0,
 		every = FRAME_MS,
+		lag = 0,
 	} = options;
 	const follower = new ScrollFollower({ predict: options.predict ?? true });
-	const page: Page = { scroll: start, epoch: 0, zoom: 1 };
+	const page: Page = { scroll: start, end, epoch: 0, zoom: 1 };
 	const run: Run = { follower, page, refreshes: [], pressed: [] };
 	const wheels: { at: number; delta: number }[] = [];
 	const frames: { at: number; frame: Page }[] = [];
@@ -106,6 +129,7 @@ function replay(
 				epoch: frame.epoch,
 				zoom: frame.zoom,
 				height: HEIGHT,
+				...(options.knows ? { maxScrollY: frame.end } : {}),
 			},
 			slack,
 		);
@@ -114,7 +138,7 @@ function replay(
 	let refreshAt = 0;
 	for (let at = 0; at <= options.until; at++) {
 		for (const wheel of wheels.filter((w) => w.at === at))
-			page.scroll = Math.min(end, Math.max(0, page.scroll + wheel.delta));
+			page.scroll = Math.min(page.end, Math.max(0, page.scroll + wheel.delta));
 		options.at?.[at]?.(run);
 		if (at % every === 0) frames.push({ at: at + DOWN_MS, frame: { ...page } });
 		for (const due of frames.filter((f) => f.at === at)) show(at, due.frame);
@@ -125,7 +149,7 @@ function replay(
 		}
 		if (at < refreshAt) continue;
 		refreshAt += REFRESH_MS;
-		const { view, step } = follower.tick(at);
+		const { view, step } = follower.tick(at - lag);
 		if (step !== 0) wheels.push({ at: at + UP_MS, delta: step });
 		run.refreshes.push({ at, view, step, real, page: page.scroll });
 	}
@@ -221,6 +245,24 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 			Math.abs(settled.page - (1000 + y0 - (DRAG.at(-1) as Touch).y)),
 		).toBeLessThan(1);
 		expect(Math.abs(settled.view - settled.page)).toBeLessThan(1);
+	});
+
+	it("eases between the finger and the page when refreshes run on an older clock than frames (12, 24)", () => {
+		const run = replay(DRAG, { until: 4000, every: 450, lag: 50 });
+		const y0 = DRAG_START.y;
+		for (const { at, view, real } of between(
+			run,
+			DRAG_START.at,
+			(DRAG.at(-1) as Touch).at,
+		)) {
+			const finger = 1000 + y0 - fingerAt(DRAG, at);
+			expect({
+				at,
+				outside:
+					view < Math.min(finger, real) - 1 ||
+					view > Math.max(finger, real) + 1,
+			}).toEqual({ at, outside: false });
+		}
 	});
 
 	it("lifts a push past the page's bottom without flinging it back up (4, 13)", () => {
@@ -328,7 +370,7 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 		expect((run.refreshes.at(-1) as Refresh).page).toBe(0);
 	});
 
-	it("catches the page's bottom as a refused scroll and stops the glide there (4, 6)", () => {
+	it("catches the page's bottom as a refused scroll and stops the glide there, when no end is known (4, 6, 22)", () => {
 		const run = replay(shifted(FLICK, -FLICK_START.at), {
 			start: 0,
 			end: 400,
@@ -383,6 +425,69 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 	});
 });
 
+describe("the scroll follower at the end the frames give", () => {
+	/** The finger pushes the page down at 1px/ms for `by` px, holds, and lifts at `lift`. */
+	const push = (by: number, lift: number): Touch[] => [
+		{ at: 0, y: 900, type: "down" },
+		...Array.from({ length: Math.ceil(lift / 8) - 1 }, (_, i) => ({
+			at: 8 * (i + 1),
+			y: 900 - Math.min(by, 8 * (i + 1)),
+			type: "move" as const,
+		})),
+		{ at: lift, y: 900 - by, type: "up" },
+	];
+
+	it("glides into the bottom and stops there, never drawing past it (17, 20)", () => {
+		const run = replay(shifted(FLICK, -FLICK_START.at), {
+			start: 0,
+			end: 400,
+			knows: true,
+			until: 3000,
+		});
+		expect(Math.max(...run.refreshes.map((r) => r.view))).toBe(400);
+		expect(steps(run.refreshes)).toBe(400);
+		expect((run.refreshes.at(-1) as Refresh).page).toBe(400);
+		expect(run.follower.busy).toBe(false);
+	});
+
+	it("stretches a drag past the bottom, steps only to it, and eases back on the lift (17, 18, 19)", () => {
+		const run = replay(push(600, 700), {
+			start: 0,
+			end: 400,
+			knows: true,
+			until: 1500,
+		});
+		// 200px past the end stretches iOS's band to about 97px.
+		const pulled = lastBefore(run, 699).view;
+		expect(pulled).toBeGreaterThan(450);
+		expect(pulled).toBeLessThan(500);
+		expect(run.refreshes.every((r) => r.page <= 400)).toBe(true);
+		expect(steps(run.refreshes)).toBe(400);
+		const after = between(run, 700, 1500).map((r) => r.view);
+		expect(
+			after.every((v, i) => i === 0 || v <= (after[i - 1] as number)),
+		).toBe(true);
+		expect(after.at(-1)).toBe(400);
+		expect(run.follower.busy).toBe(false);
+	});
+
+	it("scrolls on once the page grows past the end it had (21)", () => {
+		const run = replay([...push(300, 400), ...shifted(push(300, 400), 2000)], {
+			start: 0,
+			end: 200,
+			knows: true,
+			until: 3500,
+			at: {
+				1000: ({ page }) => {
+					page.end = 2000;
+				},
+			},
+		});
+		expect(lastBefore(run, 1999).page).toBe(200);
+		expect((run.refreshes.at(-1) as Refresh).page).toBe(500);
+	});
+});
+
 describe("the scroll follower panning the dock", () => {
 	const SLACK = 200;
 	const pan = (by: number): Touch[] => [
@@ -404,6 +509,19 @@ describe("the scroll follower panning the dock", () => {
 		});
 		expect(steps(run.refreshes)).toBe(0);
 		expect((run.refreshes.at(-1) as Refresh).view).toBe(120);
+	});
+
+	it("pans its crop to the frame's bottom on a page at its end, sending no steps (23)", () => {
+		const run = replay(pan(300), {
+			start: 0,
+			end: 0,
+			knows: true,
+			predict: false,
+			slack: SLACK,
+			until: 2000,
+		});
+		expect(steps(run.refreshes)).toBe(0);
+		expect((run.refreshes.at(-1) as Refresh).view).toBe(SLACK);
 	});
 
 	it("scrolls the page only by what the crop can't cover, and never draws past the frame (10)", () => {

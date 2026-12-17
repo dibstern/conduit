@@ -222,10 +222,12 @@ export type SelectMenu = typeof SelectMenu.Type;
  * What a screencast frame says about itself. `seq` counts the tab's frames.
  * `width` and `height` are the viewport it was taken at, and `zoom` the page's
  * pinch zoom: frame pixels per page pixel, which every point and distance a
- * viewer sends is divided by. `scrollX` and `scrollY` are where the page had
- * scrolled to, in page pixels, and `epoch` changes when the page lays out
- * afresh: a navigation or a new viewport size. `tier` is `moving` for the
- * smaller, rougher frames sent while the page moves, `sharp` otherwise.
+ * viewer sends is divided by. `scrollX` and `scrollY` are where the scroll
+ * region had scrolled to, in page pixels: the page, or the inner panel the
+ * scroll map names. `maxScrollY` is how far it can scroll, when known. `epoch`
+ * changes when the page lays out afresh: a navigation, a new viewport size or
+ * a new scroll region. `tier` is `moving` for the smaller, rougher frames sent
+ * while the page moves, `sharp` otherwise.
  */
 export const BrowserFrameHeader = Schema.Struct({
 	seq: NonNegativeInt,
@@ -234,6 +236,7 @@ export const BrowserFrameHeader = Schema.Struct({
 	zoom: Schema.Finite,
 	scrollX: Schema.Finite,
 	scrollY: Schema.Finite,
+	maxScrollY: Schema.optionalKey(Schema.Finite),
 	epoch: NonNegativeInt,
 	tier: Schema.Literals(["moving", "sharp"]),
 });
@@ -276,6 +279,18 @@ export const BrowserStreamDown = Schema.Union([
 	 * keyboard, before the page can report what the tap focused.
 	 */
 	Schema.TaggedStruct("fields", { rects: PageFields }),
+	/**
+	 * Where the page scrolls, read once it settles, in frame pixels, for the
+	 * frames of the same epoch: the region that scrolls (the page, or the
+	 * largest inner panel when the page itself can't) and the fixed or stuck
+	 * bands over it, which hold still while it moves.
+	 */
+	Schema.TaggedStruct("scrollMap", {
+		epoch: NonNegativeInt,
+		scroller: Schema.Literals(["page", "panel"]),
+		region: Rect,
+		bands: Schema.Array(Rect),
+	}),
 	Schema.TaggedStruct("selectMenu", { menu: Schema.NullOr(SelectMenu) }),
 	Schema.TaggedStruct("dialog", { dialog: Schema.NullOr(PageDialog) }),
 	/** The page's selection, in answer to a copy request. */

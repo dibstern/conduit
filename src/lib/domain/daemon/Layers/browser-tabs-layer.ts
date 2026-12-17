@@ -104,16 +104,23 @@ import {
 	onFrames,
 	type PageInput,
 	pageNavigation,
+	READ_REGION,
+	READ_SCROLL_MAP,
 	type RecentRefusals,
+	type Region,
+	type RegionRead,
+	readIn,
 	recast,
 	refusalOf,
 	rememberRefusals,
 	type Screencast,
+	type ScrollMapRead,
 	SELECT_BINDING,
 	screencastFor,
 	selectedText,
 	selectOptions,
 	shownUrl,
+	unseenWorld,
 	viewportSize,
 	WATCH_FIELDS,
 	WATCH_FOCUS,
@@ -187,6 +194,18 @@ interface Tab {
 		readonly scrollY: number;
 		readonly zoom: number;
 	};
+	// A world in the page that the page can't see into, made once per document.
+	world: Promise<number> | undefined;
+	// The scroll region's last read, until the region or the document changes.
+	region: Option.Option<Region>;
+	// The region read that arriving frames share, so a busy page has one at a time.
+	reading: Promise<Option.Option<Region>> | undefined;
+	// Each frame's send, in the order the frames came.
+	framing: Promise<void>;
+	// Reads the scroll map one at a time.
+	readonly mapping: Semaphore.Semaphore;
+	// Set while a region gone from the page has a fresh map on its way.
+	remapping: boolean;
 	// Each full viewer's size, the newest report last.
 	readonly sizes: Map<
 		ViewerSlots,
@@ -702,6 +721,12 @@ const addTab = (
 			// Until a full viewer reports its size, Fill is the size the tab opened at.
 			fill: Option.getOrUndefined(Option.fromNullishOr(page.viewportSize())),
 			place: { scrollX: 0, scrollY: 0, zoom: 1 },
+			world: undefined,
+			region: Option.none(),
+			reading: undefined,
+			framing: Promise.resolve(),
+			mapping: yield* Semaphore.make(1),
+			remapping: false,
 			sizes: new Map(),
 			refused: undefined,
 			diagnostics: noDiagnostics(),
@@ -713,16 +738,20 @@ const addTab = (
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
 		tab.cdp.then(
-			(cdp) => onFrames(cdp, (frame) => streamFrame(tab, frame)),
+			(cdp) => onFrames(cdp, (frame) => streamFrame(r, tab, frame)),
 			() => {},
 		);
 		r.run(
 			Effect.raceFirst(
 				watchMotion(tab.moves, (tier) =>
-					Effect.suspend(() => {
-						tab.tier = tier;
-						return recastFor(tab);
-					}),
+					// Once the page settles, the sharp frames come with its map.
+					Effect.andThen(
+						Effect.when(mapScroll(tab), Effect.succeed(tier === "sharp")),
+						Effect.suspend(() => {
+							tab.tier = tier;
+							return recastFor(tab);
+						}),
+					),
 				),
 				Deferred.await(tab.gone),
 			),
@@ -731,11 +760,16 @@ const addTab = (
 		page.on("framenavigated", (frame) => {
 			frameLeft(tab, frame);
 			if (frame !== page.mainFrame()) return;
+			tab.world = undefined;
+			tab.region = Option.none();
 			tab.epoch += 1;
 			r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("framedetached", (frame) => frameLeft(tab, frame));
-		page.on("load", () => r.run(refresh(r, tabId, page)));
+		page.on("load", () => {
+			r.run(refresh(r, tabId, page));
+			r.run(mapScroll(tab));
+		});
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
 		page.on("request", (request) => r.run(signInLeft(r, tab, request)));
 		page.on("response", (response) => r.run(signInAsked(r, tab, response)));
@@ -747,26 +781,160 @@ const addTab = (
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
 				Effect.andThen(refresh(r, tabId, page)),
+				Effect.andThen(mapScroll(tab)),
 			),
 		);
 		yield* publish(r);
 		return opened;
 	});
 
+// How long a frame waits on its region's read. A read answers on the page's
+// next animation frame, which a loaded machine delays well past 100ms; a frame
+// sent before it says where the region was a frame ago. A page too busy to
+// answer sooner gets the last read, so its frames never queue behind it.
+const REGION_WAIT_MS = 250;
+
+/** Runs one of the scroll map's scripts where the page can't see it. */
+const readUnseen = async <A>(tab: Tab, expression: string) => {
+	const cdp = await tab.cdp;
+	const world = (tab.world ??= unseenWorld(cdp));
+	return world
+		.then((id) => readIn<A>(cdp, id, expression))
+		.catch((error: unknown) => {
+			if (tab.world === world) tab.world = undefined;
+			throw error;
+		});
+};
+
+// A hung page never answers, and must not hold up the next map or settling sharp.
+const MAP_WAIT_MS = 1_000;
+
+/** Reads where the page scrolls and tells the viewers; a new region starts a new epoch. */
+const mapScroll = (tab: Tab) =>
+	tab.mapping.withPermits(1)(
+		Effect.suspend(() => {
+			const epoch = tab.epoch;
+			return Effect.tryPromise(() =>
+				readUnseen<ScrollMapRead>(tab, READ_SCROLL_MAP),
+			).pipe(
+				Effect.timeout(MAP_WAIT_MS),
+				// A map read across a new epoch is of the layout before it, and every new epoch maps afresh.
+				Effect.filterOrFail(() => tab.epoch === epoch),
+				Effect.flatMap(({ changed, ...map }) => {
+					if (changed) {
+						tab.epoch += 1;
+						tab.region = Option.none();
+					}
+					broadcast(tab, { _tag: "scrollMap", epoch: tab.epoch, ...map });
+					return Effect.when(castAgain(tab), Effect.succeed(changed));
+				}),
+				Effect.ignore,
+			);
+		}),
+	);
+
+/**
+ * The region as read after `at`: the last read if it is, else the read under
+ * way or a new one, so a busy page has one read at a time.
+ */
+const readRegion = (
+	r: Registry,
+	tab: Tab,
+	at: number,
+): Promise<Tab["region"]> =>
+	Option.exists(tab.region, (region) => region.at > at)
+		? Promise.resolve(tab.region)
+		: (tab.reading ??= startRead(r, tab).finally(() => {
+				tab.reading = undefined;
+			}));
+
+// A read that lands after a new epoch began is of the region before, and is dropped.
+const startRead = (r: Registry, tab: Tab) => {
+	const epoch = tab.epoch;
+	return readUnseen<RegionRead>(tab, READ_REGION).then(
+		(read) => (tab.epoch === epoch ? keepRegion(r, tab, read) : tab.region),
+		() => tab.region,
+	);
+};
+
+// A region gone from the page asks for a fresh map.
+const keepRegion = (r: Registry, tab: Tab, read: RegionRead) => {
+	tab.region = Option.fromNullishOr(read);
+	if (read === null) remap(r, tab);
+	return tab.region;
+};
+
+// One map at a time, however many frames find the region gone.
+const remap = (r: Registry, tab: Tab) => {
+	if (tab.remapping) return;
+	tab.remapping = true;
+	r.run(
+		mapScroll(tab).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					tab.remapping = false;
+				}),
+			),
+		),
+	);
+};
+
+// A frame says where its region had scrolled: the page's scroll comes with the
+// frame, a panel's from the first read of the region after the frame was drawn,
+// which the frame waits on briefly. A later read may already show the next
+// wheel step. Every frame reads, so how far a page scrolls stays fresh. The
+// layer's runner keeps the wait, so a closed layer leaves no timer behind.
+const regionAt = (
+	r: Registry,
+	tab: Tab,
+	at: number,
+): Promise<Tab["region"]> => {
+	const read = readRegion(r, tab, at).then(() => readRegion(r, tab, at));
+	return Option.exists(tab.region, ({ panel }) => panel === undefined)
+		? Promise.resolve(tab.region)
+		: new Promise((done) => {
+				r.run(
+					Effect.promise(() => read).pipe(
+						Effect.timeoutOrElse({
+							duration: REGION_WAIT_MS,
+							orElse: () => Effect.sync(() => tab.region),
+						}),
+						Effect.map(done),
+					),
+				);
+			});
+};
+
+// A frame that waited past a new epoch shows the layout before it, and is dropped.
+const streamFrame = (r: Registry, tab: Tab, { at, ...frame }: CastFrame) => {
+	const epoch = tab.epoch;
+	const region = regionAt(r, tab, at);
+	tab.framing = tab.framing.then(async () => {
+		const header = Option.match(await region, {
+			onNone: () => frame,
+			onSome: ({ maxScrollY, panel }) => ({ ...frame, maxScrollY, ...panel }),
+		});
+		if (tab.epoch === epoch) sendFrame(tab, header);
+	});
+};
+
 // Frames alone can't say the page moves: an animating page sends them nonstop
 // and must still settle sharp, so only a frame that scrolled or zoomed it counts.
-const streamFrame = (tab: Tab, frame: CastFrame) => {
+const sendFrame = (
+	tab: Tab,
+	header: Omit<CastFrame, "at"> & { readonly maxScrollY?: number },
+) => {
 	const place = {
-		scrollX: frame.scrollX,
-		scrollY: frame.scrollY,
-		zoom: frame.zoom,
+		scrollX: header.scrollX,
+		scrollY: header.scrollY,
+		zoom: header.zoom,
 	};
 	if (!Equal.equals(place, tab.place)) Queue.offerUnsafe(tab.moves, undefined);
 	tab.place = place;
 	tab.seq += 1;
 	broadcast(tab, {
 		_tag: "frame",
-		...frame,
+		...header,
 		seq: tab.seq,
 		epoch: tab.epoch,
 		tier: tab.tier,
@@ -1167,9 +1335,16 @@ const applyViewport = (r: Registry, tab: Tab) =>
 						Effect.andThen(
 							Effect.sync(() => {
 								tab.epoch += 1;
+								tab.region = Option.none();
 							}),
 						),
 						Effect.andThen(castAgain(tab)),
+						// Forked: a dialog holds the read, and the change must not wait on it.
+						Effect.andThen(
+							Effect.sync(() => {
+								r.run(mapScroll(tab));
+							}),
+						),
 					),
 				);
 	});

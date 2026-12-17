@@ -36,9 +36,17 @@ const IDLE: Gesture = { kind: "idle" };
 const clamp = (value: number, min: number, max: number) =>
 	Math.min(max, Math.max(min, value));
 
-/** iOS's rubber band: where the view sits for a target pulled past the top. */
-const band = (target: number, height: number) =>
-	target >= 0 ? target : -(1 - 1 / ((-target * BAND) / height + 1)) * height;
+/** iOS's rubber band: how far the view goes for a target pulled `over` past an end. */
+const stretch = (over: number, height: number) =>
+	(1 - 1 / ((over * BAND) / height + 1)) * height;
+
+/** Where the view sits for a target, stretched past either end. */
+const band = (target: number, end: number, height: number) =>
+	target < 0
+		? -stretch(-target, height)
+		: target > end
+			? end + stretch(target - end, height)
+			: target;
 
 /**
  * Moves the streamed page with the finger at once, ahead of the frames that show it, and
@@ -63,6 +71,8 @@ export class ScrollFollower {
 	#real = 0;
 	#slack = 0;
 	#height = 0;
+	/** How far the page scrolls, once a frame says. */
+	#end = Number.POSITIVE_INFINITY;
 	#layout = "";
 	#movedAt = 0;
 	/** The way the last step went. */
@@ -106,8 +116,8 @@ export class ScrollFollower {
 		if (drag.kind !== "drag") return;
 		const target = drag.scroll + drag.y - y;
 		drag.lastY = y;
-		// Only a view drawn ahead can show the rubber band; otherwise pin the top.
-		this.#target = this.#following ? target : Math.max(0, target);
+		// Only a view drawn ahead can show the rubber band; otherwise pin the ends.
+		this.#target = this.#following ? target : clamp(target, 0, this.#last());
 		if (this.#target !== target) this.#regrab();
 		drag.samples = [
 			...drag.samples.filter((sample) => sample.at >= at - LIFT_SPEED_MS),
@@ -119,9 +129,10 @@ export class ScrollFollower {
 		const drag = this.#gesture;
 		if (drag.kind !== "drag") return;
 		this.#gesture = IDLE;
-		if (this.#target < 0) {
+		const rest = clamp(this.#target, 0, this.#last());
+		if (rest !== this.#target) {
 			this.#settle(at, () => {
-				this.#target = 0;
+				this.#target = rest;
 			});
 			return;
 		}
@@ -154,11 +165,15 @@ export class ScrollFollower {
 	/** A frame is now drawn. A new layout or zoom drops the shift at once. */
 	seen(
 		at: number,
-		frame: Pick<BrowserFrameHeader, "scrollY" | "height" | "epoch" | "zoom">,
+		frame: Pick<
+			BrowserFrameHeader,
+			"scrollY" | "maxScrollY" | "height" | "epoch" | "zoom"
+		>,
 		slack = 0,
 	): void {
 		this.#slack = slack;
 		this.#height = frame.height;
+		this.#end = frame.maxScrollY ?? Number.POSITIVE_INFINITY;
 		const layout = `${frame.epoch}@${frame.zoom}`;
 		if (layout !== this.#layout) {
 			this.#layout = layout;
@@ -178,9 +193,10 @@ export class ScrollFollower {
 	tick(at: number): { view: number; step: number } {
 		this.#glide(at);
 		this.#watch(at);
-		const wanted = Math.max(
-			0,
+		const wanted = clamp(
 			clamp(this.#asked, this.#target - this.#slack, this.#target),
+			0,
+			this.#end,
 		);
 		const step = Math.round(wanted - this.#asked);
 		this.#asked += step;
@@ -193,11 +209,17 @@ export class ScrollFollower {
 		const glide = this.#gesture;
 		if (glide.kind !== "glide") return;
 		const decay = GLIDE_DECAY ** (at - glide.at);
-		this.#target = Math.max(
-			0,
+		const last = this.#last();
+		this.#target = clamp(
 			glide.from + (glide.speed * (1 - decay)) / -Math.log(GLIDE_DECAY),
+			0,
+			last,
 		);
-		if (this.#target === 0 || Math.abs(glide.speed) * decay < GLIDE_REST)
+		if (
+			this.#target === 0 ||
+			this.#target === last ||
+			Math.abs(glide.speed) * decay < GLIDE_REST
+		)
 			this.#gesture = IDLE;
 	}
 
@@ -283,15 +305,21 @@ export class ScrollFollower {
 		drag.samples = [];
 	}
 
+	/** The furthest the view goes: the page's end, and the dock's crop below it. */
+	#last(): number {
+		return this.#end + this.#slack;
+	}
+
 	#base(): number {
 		return this.#following
-			? band(this.#target, this.#height)
+			? band(this.#target, this.#last(), this.#height)
 			: clamp(this.#target, this.#real, this.#real + this.#slack);
 	}
 
 	/** The page scroll to draw now: `tick` sends the steps toward it at the next refresh. */
 	view(at: number): number {
-		const left = 1 - Math.min(1, (at - this.#ease.at) / EASE_MS);
+		// A refresh's time is its frame's start, which can be older than an ease a frame began.
+		const left = 1 - Math.min(1, Math.max(0, (at - this.#ease.at) / EASE_MS));
 		return this.#base() + this.#ease.by * left ** 3;
 	}
 }
