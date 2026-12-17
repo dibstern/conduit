@@ -328,9 +328,11 @@
 	const launchTurn = $derived(launch ? turns.find((turn) => turn.user) : undefined);
 	// The agent the launch hands to; a draft has no session to name it yet.
 	const launchDriver = $derived(getInstanceById(launchSend?.worktreeLaunch?.accountId ?? activeSession?.accountId ?? "")?.driver);
+	// A preparing session holds its first message in the queue, so after a reload the rail stands alone.
+	const preparing = $derived(launch !== undefined && launch.readyAt === undefined);
 	const launchState = $derived.by(() => {
 		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt;
-		if (startedAt === undefined || (!launchTurn && !launchSend)) return undefined;
+		if (startedAt === undefined || (!launchTurn && !launchSend && !preparing)) return undefined;
 		// A launch's Git frames sit under its draft, then its session too.
 		const route = getCurrentRoute();
 		const launchKey = sessionState.currentId ?? (route.page === "chat" ? route.draftId : undefined);
@@ -782,6 +784,9 @@
 			<LaunchRail rail={launchState} providerId={launchDriver} />
 		{/if}
 	{/each}
+	{#if launchState && !launchTurn && !launchSend}
+		<LaunchRail rail={launchState} providerId={launchDriver} />
+	{/if}
 	{#if !launchState && (localSends.length > 0 || (windowProcessing && chat.loadLifecycle === "ready" && turns.length === 0))}
 		<TurnOpening opening="sending" {providerId} />
 	{/if}

@@ -25,7 +25,8 @@ import {
 // 2. an older frame replaces a newer one;
 // 3. the subscription outlives the finished launch;
 // 4. a relaunch still shows the last attempt, or drops an outcome it heard first;
-// 5. without a final frame, the watch never ends after CreateSession answers.
+// 5. without a final frame, the watch never ends after CreateSession answers;
+// 6. a session made, the watch ends when CreateSession answers, not when its preparation does.
 
 const progress = (
 	sequence: number,
@@ -153,5 +154,24 @@ describe("launch progress feed", () => {
 		vi.advanceTimersByTime(5_000);
 		vi.useRealTimers();
 		expect(await interrupts.nth(2)).toBe(String(subscriptions()[2]?.id));
+	});
+
+	it("follows a preparing session's launch past CreateSession's answer", async () => {
+		const release = watchLaunchProgress("draft-1", "launch-1");
+		const feed = await feeds.nth(0);
+		vi.useFakeTimers({ toFake: ["setTimeout"] });
+		release("session-1");
+		release();
+		vi.advanceTimersByTime(5_000);
+		vi.useRealTimers();
+
+		await Effect.runPromise(
+			feed.emit(progress(7, "running"), progress(8, "done")),
+		);
+		expect(await interrupts.nth(0)).toBe(String(subscriptions()[0]?.id));
+		expect(launchProgress.get("session-1")).toMatchObject({
+			sequence: 8,
+			phase: "done",
+		});
 	});
 });

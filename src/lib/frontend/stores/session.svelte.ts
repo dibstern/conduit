@@ -34,6 +34,7 @@ import {
 	sessionMessages,
 } from "./chat.svelte.js";
 import { correctedNow, serverNow } from "./clock.svelte.js";
+import { handleDraftReturned } from "./composer-draft/runner.svelte.js";
 import {
 	clearDraftSelection,
 	followSessionModelSettings,
@@ -196,13 +197,25 @@ export const sessionState = {
 	},
 };
 
-/** A deletion owns only its id; selection follows the tombstone. */
-export function leaveDeletedSession(id: string): void {
+/**
+ * A deletion owns only its id; selection follows the tombstone. A failed launch's tombstone
+ * names the draft it handed back, which its views follow instead.
+ */
+export function leaveDeletedSession(
+	change: Extract<Change<SessionInfo>, { _tag: "remove" }>,
+): void {
+	const { id, returnedTo, projectSlug } = change;
 	if (clientSession.searchResults)
 		clientSession.searchResults = clientSession.searchResults.filter(
 			(row) => row.id !== id,
 		);
-	markSessionDeleted(id);
+	if (returnedTo) handleDraftReturned({ session: id }, returnedTo);
+	markSessionDeleted(
+		id,
+		returnedTo && projectSlug
+			? { draftId: returnedTo, project: projectSlug }
+			: undefined,
+	);
 }
 
 /**
@@ -507,7 +520,7 @@ export function applyFamilyChange(change: Change<SessionInfo>): void {
 	}
 	familyApplied = next;
 	if (change._tag === "remove" && change.deleted === true) {
-		leaveDeletedSession(change.id);
+		leaveDeletedSession(change);
 		clearSessionChatState(change.id);
 		deleteTurn(change.id);
 	}

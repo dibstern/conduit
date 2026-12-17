@@ -13,6 +13,7 @@ import {
 	OpenCodeFileServiceLive,
 	OpenCodeFileServiceTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { getFileTreeEntries } from "../../../src/lib/handlers/files.js";
 import { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -155,6 +156,7 @@ describe("file tree time limits", () => {
 					),
 					Effect.provide(AlertsLive, { local: true }),
 					Effect.provide(sessionWorkspaceLive, { local: true }),
+					Effect.provide(SessionEventBusLive, { local: true }),
 					Effect.provide(
 						makePersistenceEffectLayer(":memory:", "private-project"),
 						{ local: true },
@@ -343,6 +345,7 @@ describe("file tree time limits", () => {
 				),
 				Effect.provide(AlertsLive, { local: true }),
 				Effect.provide(sessionWorkspaceLive, { local: true }),
+				Effect.provide(SessionEventBusLive, { local: true }),
 				Effect.provide(
 					makePersistenceEffectLayer(":memory:", "private-project"),
 					{ local: true },

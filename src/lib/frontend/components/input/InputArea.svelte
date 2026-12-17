@@ -63,6 +63,7 @@
 		getDraftPick,
 		getSessionPick,
 		getModelDisplayName,
+		restoreDraftPick,
 		toProviderCommands,
 	} from "../../stores/discovery.svelte.js";
 	import {
@@ -78,7 +79,7 @@
 	import { permissionsState } from "../../stores/permissions.svelte.js";
 	import { getCurrentRoute, getCurrentSessionId } from "../../stores/router.svelte.js";
 	import { connectionState } from "../../transport/connection-status.svelte.js";
-	import { createComposerDraft } from "../../stores/composer-draft/runner.svelte.js";
+	import { createComposerDraft, draftReturns } from "../../stores/composer-draft/runner.svelte.js";
 	import { draftKeyId } from "../../stores/composer-draft/state.js";
 	import { fade } from "svelte/transition";
 	import { getDraftProject, projectState } from "../../stores/project.svelte.js";
@@ -136,6 +137,23 @@
 		draftWorktreeBase = null;
 		draftWorktreeFromOrigin = false;
 		draftModeChosen = false;
+	});
+	/** How each new worktree launch this browser sent was starting, by draft. */
+	const launchedDrafts = new Map<string, { pick: NonNullable<ReturnType<typeof getDraftPick>>; worktreeBase: string | null; worktreeFromOrigin: boolean }>();
+	$effect(() => {
+		const returned = draftReturns.last;
+		const launched = returned && launchedDrafts.get(returned.draftId);
+		if (!returned || !launched) return;
+		launchedDrafts.delete(returned.draftId);
+		// A failed launch hands its draft back; once the view has moved there, it starts as it was sent.
+		void tick().then(() => {
+			if (draftId !== returned.draftId || sessionState.currentId) return;
+			draftModeChosen = true;
+			draftNewWorktree = true;
+			draftWorktreeBase = launched.worktreeBase;
+			draftWorktreeFromOrigin = launched.worktreeFromOrigin;
+			restoreDraftPick(launched.pick);
+		});
 	});
 	$effect(() => {
 		sessionModeContext;
@@ -968,9 +986,11 @@
 				cursorPos = 0;
 				sendingAttachmentIds = attachmentIds;
 			}
-			// A new worktree streams this attempt's Git steps until CreateSession answers.
+			// A new worktree streams this attempt's Git steps while its session prepares.
 			const launchId = draft?.newWorktree && draft.draftId ? crypto.randomUUID() : undefined;
 			const releaseLaunchProgress = launchId && draft?.draftId ? watchLaunchProgress(draft.draftId, launchId) : undefined;
+			const pick = getDraftPick();
+			if (launchId && draft?.draftId && pick) launchedDrafts.set(draft.draftId, { pick, worktreeBase: draft.worktreeBase ?? null, worktreeFromOrigin: draft.worktreeFromOrigin === true });
 			const destination = draft ? {
 				draft: launchId ? { ...draft, launchId } : draft,
 				onCreated: (sessionId: string) => {
@@ -991,6 +1011,8 @@
 			}).finally(() => releaseLaunchProgress?.());
 			const sentToSessionId = sentFromSessionId ?? createdSessionId;
 			if (outcome.kind === "failed" || outcome.kind === "refused") {
+				// No session was made, so the draft never left this view.
+				if (draft?.draftId && !createdSessionId) launchedDrafts.delete(draft.draftId);
 				if (composerDraft.sendFailed(unsentDraft, sentToSessionId, textOverride === undefined, outcome.kind === "failed" && outcome.alreadySent === true)) {
 					cursorPos = composerDraft.text.length;
 				}

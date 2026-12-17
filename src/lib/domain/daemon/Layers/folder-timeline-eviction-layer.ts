@@ -121,15 +121,16 @@ export const FolderTimelineEvictionLive = Layer.effect(
 						data: { sessionId: candidate.id, reason },
 					},
 					{
-						beforeWrite: Effect.gen(function* () {
-							const [row] = yield* sql<{ settled_at: number | null }>`
+						beforeWrite: () =>
+							Effect.gen(function* () {
+								const [row] = yield* sql<{ settled_at: number | null }>`
 								SELECT settled_at FROM sessions WHERE id = ${candidate.id}`;
-							applied =
-								row !== undefined &&
-								(reason === "merged" || row.settled_at !== null) &&
-								!(yield* mayAct(candidate.id));
-							return applied;
-						}),
+								applied =
+									row !== undefined &&
+									(reason === "merged" || row.settled_at !== null) &&
+									!(yield* mayAct(candidate.id));
+								return applied;
+							}),
 					},
 				).pipe(
 					Effect.provideService(

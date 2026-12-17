@@ -116,6 +116,7 @@ export type DraftEvent =
 			sessionId: string;
 			freshDraftId: string;
 	  }
+	| { _tag: "Returned"; key: InputDraftKey; draftId: string }
 	| {
 			_tag: "SyncSucceeded";
 			key: InputDraftKey;
@@ -317,6 +318,44 @@ function clear(state: DraftState): [DraftState, DraftCommand[]] {
 					]
 				: []),
 		],
+	];
+}
+/** The draft is live again, so its text shows; selection moves the view to it. */
+function returned(
+	state: DraftState,
+	event: Extract<DraftEvent, { _tag: "Returned" }>,
+	id: string | null,
+): [DraftState, DraftCommand[]] {
+	const promoted = new Map(state.promoted);
+	promoted.delete(draftKeyId({ draft: event.draftId }));
+	const next = { ...state, promoted };
+	return [next, draftKeyId(event.key) === id ? [{ _tag: "CancelSync" }] : []];
+}
+
+function discarded(
+	state: DraftState,
+	key: InputDraftKey,
+	id: string | null,
+): [DraftState, DraftCommand[]] {
+	const discardedId = draftKeyId(key);
+	const drafts = new Map(state.drafts);
+	const reloadBases = new Map(state.reloadBases);
+	drafts.delete(discardedId);
+	reloadBases.delete(discardedId);
+	if (discardedId !== id) return [{ ...state, drafts, reloadBases }, []];
+	return [
+		{
+			...state,
+			drafts,
+			reloadBases,
+			text: "",
+			acked: "",
+			sendPick: undefined,
+			pending: false,
+			throttled: false,
+			snapshot: state.snapshot === "waiting" ? "overlapped" : state.snapshot,
+		},
+		[{ _tag: "CancelSync" }],
 	];
 }
 /** Unknown reads preserve text; unsent edits reject ordinary live text. Reload snapshots
@@ -695,6 +734,8 @@ export function step(
 				],
 			];
 		}
+		case "Returned":
+			return returned(state, event, id);
 		case "SyncFailed":
 			return [state, []];
 		case "KeySwitched": {
@@ -809,29 +850,8 @@ export function step(
 			];
 		case "Cleared":
 			return clear(state);
-		case "Discarded": {
-			const discardedId = draftKeyId(event.key);
-			const drafts = new Map(state.drafts);
-			const reloadBases = new Map(state.reloadBases);
-			drafts.delete(discardedId);
-			reloadBases.delete(discardedId);
-			if (discardedId !== id) return [{ ...state, drafts, reloadBases }, []];
-			return [
-				{
-					...state,
-					drafts,
-					reloadBases,
-					text: "",
-					acked: "",
-					sendPick: undefined,
-					pending: false,
-					throttled: false,
-					snapshot:
-						state.snapshot === "waiting" ? "overlapped" : state.snapshot,
-				},
-				[{ _tag: "CancelSync" }],
-			];
-		}
+		case "Discarded":
+			return discarded(state, event.key, id);
 		case "SendStarted": {
 			const inFlight = new Map(state.inFlight);
 			if (id) inFlight.set(id, [...(inFlight.get(id) ?? []), state.text]);

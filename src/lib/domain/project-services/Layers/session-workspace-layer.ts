@@ -1,6 +1,14 @@
 import { relative, resolve as resolvePath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { Effect, Layer, Result, Schema, Semaphore } from "effect";
+import {
+	Effect,
+	Layer,
+	Option,
+	Result,
+	Schema,
+	Semaphore,
+	Stream,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import type { Account } from "../../../contracts/account.js";
 import {
@@ -41,13 +49,53 @@ import { SessionGit } from "../../daemon/Services/session-git.js";
 import { WorktreeServiceTag } from "../../daemon/Services/worktree-service.js";
 import { ConfigTag } from "../Services/services.js";
 import { SessionCommandError } from "../Services/session-command.js";
+import { SessionEventBusTag } from "../Services/session-event-bus.js";
 import {
 	inspectSessionWorktree,
 	type ResolvedWorkspaceTarget,
+	SessionGone,
 	type SessionWorkspace,
 	SessionWorkspaceTag,
 } from "../Services/session-workspace.js";
 import { readSessionWorktreeOwnership } from "../Services/session-worktree-deletion.js";
+
+const preparing = (session: {
+	readonly launch_started_at?: number | null;
+	readonly launch_ready_at?: number | null;
+}) => session.launch_started_at != null && session.launch_ready_at == null;
+
+/** The session's row once its launch is ready, re-read on each advance that names it. */
+const readyRow = (sessionId: string) =>
+	Effect.scoped(
+		Effect.gen(function* () {
+			const read = yield* ReadQueryEffectTag;
+			// Subscribe before the first read, so the ready commit cannot land unseen between them.
+			const advances = yield* (yield* SessionEventBusTag).subscribeAdvances();
+			const session = yield* read.getSession(sessionId);
+			if (!session)
+				return yield* Effect.fail(
+					new ConduitError(`Session ${sessionId} not found`, {
+						code: "SESSION_NOT_FOUND",
+					}),
+				);
+			if (!preparing(session)) return session;
+			const settled = yield* advances.pipe(
+				Stream.filter(
+					(advance) =>
+						advance.dropped === true ||
+						(advance.sessionIds.length === 0 &&
+							advance.removedSessionIds.length === 0) ||
+						advance.sessionIds.includes(sessionId) ||
+						advance.removedSessionIds.includes(sessionId),
+				),
+				Stream.mapEffect(() => read.getSession(sessionId)),
+				Stream.filter((row) => row === undefined || !preparing(row)),
+				Stream.runHead,
+			);
+			const ready = Option.getOrUndefined(settled);
+			return ready ?? (yield* new SessionGone({ sessionId }));
+		}),
+	);
 
 /** Read the latest recorded folders in the caller's project without a launch permit. */
 const resolveSessionRequestFolders: SessionWorkspace["folders"] = (sessionId) =>
@@ -57,13 +105,7 @@ const resolveSessionRequestFolders: SessionWorkspace["folders"] = (sessionId) =>
 		// A request naming no session reads the project's own folders.
 		if (sessionId === undefined)
 			return yield* readWorkspaceFolders(roots, { _tag: "Main" });
-		const session = yield* (yield* ReadQueryEffectTag).getSession(sessionId);
-		if (!session)
-			return yield* Effect.fail(
-				new ConduitError(`Session ${sessionId} not found`, {
-					code: "SESSION_NOT_FOUND",
-				}),
-			);
+		const session = yield* readyRow(sessionId);
 		const state =
 			session.workspace == null
 				? null

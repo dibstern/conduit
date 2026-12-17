@@ -39,6 +39,7 @@ export const inputSyncState = $state({
 				| "SubscriptionStarted"
 				| "Promoted"
 				| "Retired"
+				| "Returned"
 				| "Discarded";
 		}
 	> | null,
@@ -110,6 +111,16 @@ export function handleDraftRetired(
 		sessionId,
 		freshDraftId: crypto.randomUUID(),
 	};
+	inputSyncEvents.push(inputSyncState.received);
+}
+/** The draft a failed launch last handed back: a new object per hand-back, so each one is seen. */
+export const draftReturns = $state({
+	last: null as { draftId: string } | null,
+});
+/** A failed launch hands its first message back to the draft it came from. */
+export function handleDraftReturned(key: InputDraftKey, draftId: string): void {
+	draftReturns.last = { draftId };
+	inputSyncState.received = { _tag: "Returned", key, draftId };
 	inputSyncEvents.push(inputSyncState.received);
 }
 /** Explicit sidebar discard also clears pending local edits for this key. */

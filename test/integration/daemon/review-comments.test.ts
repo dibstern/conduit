@@ -59,7 +59,7 @@ function repositoryBytes(gitDir: string) {
 }
 
 const reviewsIn = (envelope: InputDraftEnvelope | undefined) =>
-	envelope && envelope._tag !== "promoted"
+	envelope && "attachments" in envelope
 		? envelope.attachments.flatMap((item) =>
 				item.review ? [{ id: item.id, review: item.review }] : [],
 			)

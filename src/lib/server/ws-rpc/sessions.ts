@@ -764,43 +764,58 @@ export const sessionsHandlers = {
 				const project = yield* ConfigTag;
 				if (
 					draftId &&
-					!request.newWorktree &&
 					path === undefined &&
 					project.slug !== SCRATCH_PROJECT_SLUG
 				) {
 					const { pick } =
 						resolvedCreation ??
 						(yield* resolveSessionCreation({ ...request, account }));
-					const { sessionId } = yield* launch({
-						kind: "local",
+					const base = {
 						originId: request.originId,
 						...(request.title != null && { title: request.title }),
 						account,
 						pick,
 						permissionMode: request.permissionMode,
-						draft: {
-							id: draftId,
-							text: request.draftText ?? "",
-							...(launchKey !== undefined && { launchKey }),
-							...(draftLaunch?.projectId !== undefined &&
-								draftLaunch.shellEnv !== undefined && {
-									prewarmCall: {
-										...draftLaunch,
-										projectId: draftLaunch.projectId,
-										shellEnv: draftLaunch.shellEnv,
-										shellConfig: draftLaunch.shellConfig,
-									},
-								}),
-						},
 						...(request.firstMessage && { firstMessage: request.firstMessage }),
-					});
+					};
+					const { sessionId } = yield* launch(
+						request.newWorktree
+							? {
+									...base,
+									kind: "new-worktree",
+									worktree: {
+										base: request.worktreeBase,
+										fromOrigin: request.worktreeFromOrigin,
+									},
+									launchId: request.launchId,
+									draft: { id: draftId, text: request.draftText ?? "" },
+								}
+							: {
+									...base,
+									kind: "local",
+									draft: {
+										id: draftId,
+										text: request.draftText ?? "",
+										...(launchKey !== undefined && { launchKey }),
+										...(draftLaunch?.projectId !== undefined &&
+											draftLaunch.shellEnv !== undefined && {
+												prewarmCall: {
+													...draftLaunch,
+													projectId: draftLaunch.projectId,
+													shellEnv: draftLaunch.shellEnv,
+													shellConfig: draftLaunch.shellConfig,
+												},
+											}),
+									},
+								},
+					);
 					if (request.model?.variant !== undefined)
 						yield* rememberEffort(request.originId, sessionId, pick);
 					return { projectSlug: request.projectSlug, sessionId };
 				}
 				if (request.firstMessage !== undefined)
 					return yield* new WsRpcError({
-						message: "Only a local launch from a draft sends a first message.",
+						message: "Only a launch from a draft sends a first message.",
 					});
 				if (project.slug === SCRATCH_PROJECT_SLUG) {
 					yield* takeReservation;
@@ -1075,42 +1090,41 @@ export const sessionsHandlers = {
 							return yield* new DraftLaunchFailed({ draftId, message: error });
 						return yield* Effect.failCause(cause);
 					});
-			// A local launch refuses a draft already sent in its own commit; the others claim it first.
-			const session =
-				inProject && !request.newWorktree
-					? yield* inputDrafts.failLaunch(draftId).pipe(
-							// It never claims the draft, so it retires the last send's error on every client itself.
-							Effect.catch(logDraftError),
-							Effect.andThen(create),
-							Effect.catchCause(
-								failOnDraft((error) => inputDrafts.failLaunch(draftId, error)),
-							),
-						)
-					: yield* Effect.uninterruptibleMask((restore) =>
-							Effect.gen(function* () {
-								const claimed = yield* inputDrafts.claim(draftId, config.slug);
-								if (!claimed) {
-									// The loser's prewarmed session would otherwise linger until its TTL.
-									const prewarm = yield* Effect.serviceOption(DraftPreWarmTag);
-									if (prewarm._tag === "Some")
-										yield* prewarm.value.take(
-											request.originId,
-											draftId,
-											undefined,
-										);
-									return yield* new DraftAlreadySent({ draftId });
-								}
-								const session = yield* restore(create).pipe(
-									Effect.catchCause(
-										failOnDraft((error) =>
-											inputDrafts.releaseClaim(draftId, error),
-										),
+			// A launch refuses a draft already sent in its own commit; the others claim it first.
+			const session = inProject
+				? yield* inputDrafts.failLaunch(draftId).pipe(
+						// It never claims the draft, so it retires the last send's error on every client itself.
+						Effect.catch(logDraftError),
+						Effect.andThen(create),
+						Effect.catchCause(
+							failOnDraft((error) => inputDrafts.failLaunch(draftId, error)),
+						),
+					)
+				: yield* Effect.uninterruptibleMask((restore) =>
+						Effect.gen(function* () {
+							const claimed = yield* inputDrafts.claim(draftId, config.slug);
+							if (!claimed) {
+								// The loser's prewarmed session would otherwise linger until its TTL.
+								const prewarm = yield* Effect.serviceOption(DraftPreWarmTag);
+								if (prewarm._tag === "Some")
+									yield* prewarm.value.take(
+										request.originId,
+										draftId,
+										undefined,
+									);
+								return yield* new DraftAlreadySent({ draftId });
+							}
+							const session = yield* restore(create).pipe(
+								Effect.catchCause(
+									failOnDraft((error) =>
+										inputDrafts.releaseClaim(draftId, error),
 									),
-								);
-								yield* publishPromotion;
-								return session;
-							}),
-						);
+								),
+							);
+							yield* publishPromotion;
+							return session;
+						}),
+					);
 			if (inProject)
 				yield* Effect.try(() =>
 					saveGlobalSettings(

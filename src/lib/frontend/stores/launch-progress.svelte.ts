@@ -19,7 +19,7 @@ type Watch = {
 };
 const watches = new Map<string, Watch>();
 
-/** The final frame rides the control socket and can trail CreateSession's answer. */
+/** A refused create can still trail a frame over the control socket. */
 const FINAL_FRAME_GRACE_MS = 5_000;
 
 /** Show a frame unless it is older; true once the launch has finished. */
@@ -44,8 +44,10 @@ const end = (draftId: string, watch: Watch | undefined) => {
 /**
  * Follow one launch attempt, named by the launchId sent on CreateSession, from
  * a clean slate until it finishes. Call the returned release with the session
- * once it exists, or bare when CreateSession fails: the watch then ends shortly
- * even if no final frame arrives. A new watch for the same draft replaces the old one.
+ * once it exists, which keeps the watch until the preparing session's final
+ * frame, and bare once CreateSession answers: with no session made, the watch
+ * then ends shortly even if no final frame arrives. A new watch for the same
+ * draft replaces the old one.
  */
 export function watchLaunchProgress(
 	draftId: string,
@@ -76,10 +78,14 @@ export function watchLaunchProgress(
 		);
 	});
 	return (sessionId) => {
+		if (!sessionId) {
+			if (!watch.sessionId)
+				setTimeout(() => end(draftId, watch), FINAL_FRAME_GRACE_MS);
+			return;
+		}
+		watch.sessionId = sessionId;
 		// The final frame often lands first, so the session takes what is shown.
 		const shown = launchProgress.get(draftId);
-		if (sessionId) watch.sessionId = sessionId;
-		if (sessionId && shown) launchProgress.set(sessionId, shown);
-		setTimeout(() => end(draftId, watch), FINAL_FRAME_GRACE_MS);
+		if (shown) launchProgress.set(sessionId, shown);
 	};
 }

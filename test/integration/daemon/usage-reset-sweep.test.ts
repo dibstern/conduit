@@ -347,6 +347,7 @@ const withSweep = <A, E, R>(
 			start: Effect.void,
 			submit: () => Effect.die("This fixture only sends continuations"),
 			admit: () => Effect.die("This fixture only sends continuations"),
+			returnQueued: () => Effect.die("This fixture only sends continuations"),
 			cancel: () => Effect.die("This fixture only sends continuations"),
 			sendNow: () => Effect.die("This fixture only sends continuations"),
 		}),

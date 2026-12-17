@@ -54,7 +54,7 @@ const prewarm = (reserved?: string): Prewarm => ({
 	discarded: [],
 });
 
-const layer = (warm: Prewarm = prewarm()) =>
+const layer = (warm: Prewarm = prewarm(), titles: unknown[] = []) =>
 	SessionInboxLive.pipe(
 		Layer.provide(DaemonTurnsOrOwn),
 		Layer.provideMerge(
@@ -64,6 +64,12 @@ const layer = (warm: Prewarm = prewarm()) =>
 						":memory:",
 						"test-project",
 					),
+					sessionTitleService: {
+						titleFromMessage: (input) =>
+							Effect.sync(() => {
+								titles.push(input);
+							}),
+					},
 				}),
 				DaemonEventBusLive,
 				Layer.succeed(SessionEventBusTag, {
@@ -254,7 +260,7 @@ describe("a local launch", () => {
 	it.effect("of a draft another send has claimed is refused with no row", () =>
 		Effect.gen(function* () {
 			yield* draftFeed;
-			// A new-worktree launch holds the draft while it prepares its worktree.
+			// A scratch or existing-worktree launch holds the draft while it prepares.
 			expect(
 				yield* (yield* InputDraftsTag).claim(draftId, "test-project"),
 			).toBe(true);
@@ -263,6 +269,31 @@ describe("a local launch", () => {
 			expect(refused).toEqual(new DraftAlreadySent({ draftId }));
 			expect(yield* stored).toEqual(before);
 		}).pipe(Effect.provide(layer(), { local: true })),
+	);
+
+	it.effect(
+		"asks for a title from its first message only while the title is a placeholder",
+		() => {
+			const titles: unknown[] = [];
+			return Effect.gen(function* () {
+				yield* draftFeed;
+				const { title: _, ...untitled } = yield* plan;
+				const { sessionId } = yield* launch(untitled);
+				expect(titles).toEqual([{ sessionId, message: "hello" }]);
+				yield* (yield* InputDraftsTag).write(
+					{ draft: "titled" },
+					"hi",
+					undefined,
+					"test-project",
+				);
+				yield* launch({
+					...(yield* plan),
+					draft: { id: "titled", text: "hi" },
+					firstMessage: { inputId: "titled-first", text: "hi" },
+				});
+				expect(titles).toHaveLength(1);
+			}).pipe(Effect.provide(layer(prewarm(), titles), { local: true }));
+		},
 	);
 
 	it.effect("sent twice with one input id starts one session", () =>

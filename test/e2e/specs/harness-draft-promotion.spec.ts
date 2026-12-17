@@ -1,21 +1,19 @@
 // conduit-test-mryl.5: Draft Session promotion, observed through the process
 // harness, browser, provider bytes and durable attachment catalogue.
 
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as SqliteNode from "@effect/sql-sqlite-node/SqliteClient";
 import type { Page } from "@playwright/test";
-import { Cause, Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Layer, Option, Queue, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type {
 	InputDraftEnvelope,
 	InputDraftKey,
 } from "../../../src/lib/contracts/ws-rpc.js";
-import { makeAttachmentStore } from "../../../src/lib/persistence/attachment-store.js";
 import { inputDraftClaimMarker } from "../../../src/lib/persistence/input-drafts.js";
 import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
 import type {
@@ -81,7 +79,7 @@ async function snapshot(browser: ProcessBrowser, key: InputDraftKey) {
 				.pipe(Stream.runHead, Effect.timeout("10 seconds")),
 		),
 	);
-	if (envelope._tag === "promoted")
+	if (!("attachments" in envelope))
 		throw new Error("Expected a Draft snapshot");
 	return envelope;
 }
@@ -131,7 +129,6 @@ function create(
 	text: string,
 	options: {
 		worktreePath?: string;
-		newWorktree?: boolean;
 		instanceId?: typeof AccountIdSchema.Type;
 		firstMessage?: {
 			inputId: string;
@@ -736,207 +733,6 @@ test.describe(() => {
 		report["deliveries"] = await delivered(harness, inputId);
 		report["source"] = storedDraft(harness, draftId);
 	});
-});
-
-test("workspace setup failure compensates promotion, deletes the session and worktree, and retries by reference", async ({
-	harness,
-	report,
-}) => {
-	const draftId = randomUUID();
-	const gitEnv = { ...process.env };
-	for (const name of [
-		"GIT_DIR",
-		"GIT_INDEX_FILE",
-		"GIT_WORK_TREE",
-		"GIT_COMMON_DIR",
-	])
-		delete gitEnv[name];
-	const git = (...args: string[]) =>
-		execFileSync("git", ["-C", harness.projectDir, ...args], {
-			env: gitEnv,
-			encoding: "utf8",
-		});
-	git("init", "-b", "main");
-	git(
-		"-c",
-		"user.name=Draft test",
-		"-c",
-		"user.email=draft@example.test",
-		"-c",
-		"core.hooksPath=/dev/null",
-		"commit",
-		"--allow-empty",
-		"-m",
-		"Initial commit",
-	);
-	await harness.terminate();
-	await harness.restart({
-		serviceEnvironment: { CONDUIT_TEST_DRAFT_WORKSPACE_FAILURE: draftId },
-	});
-	const browser = await harness.connect();
-	const id = await add(browser, draftId);
-	const removed = await add(browser, draftId);
-	await Effect.runPromise(
-		browser.rpc.RemoveDraftAttachment({
-			key: { draft: draftId },
-			id: removed,
-			projectSlug: "process-test",
-		}),
-	);
-	const text = "restore Draft when workspace setup fails";
-	await sync(browser, draftId, text);
-	const before = storedDraft(harness, draftId);
-	const sessionsBefore = withStore(harness, (db) =>
-		db.prepare("SELECT id FROM sessions ORDER BY id").all(),
-	);
-	const worktreesBefore = git("worktree", "list", "--porcelain");
-	const branchesBefore = git(
-		"for-each-ref",
-		"--format=%(refname)",
-		"refs/heads",
-	);
-	const envelopes: InputDraftEnvelope[] = [];
-	const failure = await Effect.runPromise(
-		Effect.scoped(
-			Effect.gen(function* () {
-				const queue = yield* Queue.unbounded<InputDraftEnvelope>();
-				yield* browser.rpc
-					.SubscribeInputDraft({ key: { draft: draftId } })
-					.pipe(
-						Stream.runForEach((envelope) => {
-							envelopes.push(envelope);
-							return Queue.offer(queue, envelope);
-						}),
-						Effect.forkScoped,
-					);
-				expect(yield* Queue.take(queue)).toMatchObject({
-					_tag: "synchronized",
-					text,
-					attachments: [{ id, hash }],
-				});
-				const failure = yield* create(browser, draftId, text, {
-					newWorktree: true,
-				}).pipe(Effect.exit);
-				// A later write on the same stream is a delivery barrier for earlier envelopes.
-				yield* browser.rpc.SyncInputDraft({
-					key: { draft: draftId },
-					text,
-					projectSlug: "process-test",
-					originId: browser.originId,
-				});
-				let received = yield* Queue.take(queue);
-				while (received._tag !== "draft" || received.from !== browser.originId)
-					received = yield* Queue.take(queue);
-				return failure;
-			}),
-		).pipe(Effect.timeout("30 seconds")),
-	);
-	expect(failure._tag).toBe("Failure");
-	// The draft shows the failure on every client, so the sender is told it does.
-	const shown = envelopes.find(
-		(envelope) =>
-			envelope._tag === "draft" && envelope.launchError !== undefined,
-	);
-	if (failure._tag === "Failure")
-		expect(Cause.findErrorOption(failure.cause)).toMatchObject({
-			_tag: "Some",
-			value: {
-				_tag: "DraftLaunchFailed",
-				draftId,
-				message:
-					shown?._tag === "draft" ? shown.launchError : "no draft envelope",
-			},
-		});
-	expect(harness.logTail).toContain("Test Draft workspace setup failure");
-	expect(envelopes.filter((envelope) => envelope._tag === "promoted")).toEqual(
-		[],
-	);
-	expect(storedDraft(harness, draftId)).toEqual(before);
-	expect(
-		withStore(harness, (db) =>
-			db.prepare("SELECT id FROM sessions ORDER BY id").all(),
-		),
-	).toEqual(sessionsBefore);
-	// Retention may reclaim the deleted session's history at any time; its
-	// session.deleted event keeps the launch ownership as durable evidence.
-	const deleted = withStore(harness, (db) =>
-		db
-			.prepare(
-				"SELECT json_extract(data, '$.sessionId') AS sessionId, json_extract(data, '$.worktreeOwnership') AS ownership FROM events WHERE type = 'session.deleted' ORDER BY sequence DESC LIMIT 1",
-			)
-			.get(),
-	);
-	if (
-		typeof deleted?.["sessionId"] !== "string" ||
-		typeof deleted["ownership"] !== "string"
-	)
-		throw new Error("Missing deleted launch workspace");
-	const failedSessionId = deleted["sessionId"];
-	expect(storedDraft(harness, failedSessionId)).toEqual({
-		draft: undefined,
-		attachments: [],
-	});
-	const ownership = JSON.parse(deleted["ownership"]) as {
-		readonly _tag: string;
-		readonly ownership?: readonly { readonly path: string }[];
-	};
-	expect(ownership._tag).toBe("Owned");
-	const paths = (ownership.ownership ?? []).map(({ path }) => path);
-	expect(paths.length).toBeGreaterThan(0);
-	for (const path of paths) expect(existsSync(path)).toBe(false);
-	expect(git("worktree", "list", "--porcelain")).toBe(worktreesBefore);
-	expect(git("for-each-ref", "--format=%(refname)", "refs/heads")).toBe(
-		branchesBefore,
-	);
-	expect(
-		(await listed(browser)).find((draft) => draft.draftId === draftId),
-	).toMatchObject({ firstLine: text, imageCount: 1 });
-	expect(await snapshot(browser, { draft: draftId })).toMatchObject({
-		text,
-		attachments: [{ id, hash }],
-	});
-	const catalogue = await Effect.runPromise(
-		Effect.all({
-			violations: assertAttachmentCatalogue,
-			blob: Effect.flatMap(makeAttachmentStore, (store) => store.get(hash)),
-		}).pipe(
-			Effect.provide(
-				SqliteNode.layer({
-					filename: harness.daemonStorePath(),
-					readonly: true,
-				}).pipe(Layer.provide(Reactivity.layer)),
-			),
-			Effect.scoped,
-		),
-	);
-	expect(catalogue.violations).toEqual([]);
-	expect(Buffer.from(catalogue.blob.bytes)).toEqual(bytes);
-	const { sessionId } = await Effect.runPromise(
-		create(browser, draftId, text, { newWorktree: true }),
-	);
-	expect(await snapshot(browser, { session: sessionId })).toMatchObject({
-		text,
-		attachments: [{ id, hash }],
-	});
-	const inputId = randomUUID();
-	await Effect.runPromise(
-		browser.rpc["input.submit"]({
-			sessionId,
-			inputId,
-			text,
-			draftText: text,
-			draftKey: { session: sessionId },
-			attachmentIds: [id],
-			delivery: "queue",
-		}),
-	);
-	report["failure"] = failure;
-	report["failedSessionId"] = failedSessionId;
-	report["removedWorktrees"] = paths;
-	report["envelopesBeforeRetry"] = envelopes;
-	report["restoredDraft"] = before;
-	report["restoredBlobHash"] = hash;
-	report["deliveries"] = await delivered(harness, inputId);
 });
 
 // conduit-test-cjak5.6: a local send is one CreateSession whose first commit

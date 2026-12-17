@@ -1061,6 +1061,59 @@ describe("subscribeShell", () => {
 	);
 
 	it.effect(
+		"a resumed Shell is told which draft a failed launch's deleted session returned to",
+		() =>
+			Effect.gen(function* () {
+				yield* recoverProjections;
+				yield* commit([sessionCreated("shell-returned")]);
+				const config = yield* ConfigTag;
+				const projects = Stream.succeed({
+					_tag: "projects" as const,
+					projects: [
+						{
+							slug: config.slug,
+							title: "Test",
+							folders: [config.projectDir] as const,
+						},
+					],
+				});
+				const initial = yield* subscribeDaemonShell({}, projects).pipe(
+					Stream.take(3),
+					Stream.runCollect,
+				);
+				const snapshot = initial[1];
+				if (snapshot?._tag !== "snapshot" || snapshot.resumePoint === undefined)
+					return yield* Effect.die("expected resumable snapshot");
+				yield* commit([
+					canonicalEvent(
+						"session.deleted",
+						"shell-returned",
+						{
+							sessionId: "shell-returned",
+							cause: "launch-failed",
+							returnedTo: "draft-1",
+						},
+						{ provider: "claude", createdAt: at() },
+					),
+				]);
+				const resumed = yield* subscribeDaemonShell(
+					{
+						resumeFromSequence: snapshot.sequence,
+						resumeBase: { sequence: snapshot.sequence },
+						resumePoint: snapshot.resumePoint,
+					},
+					projects,
+				).pipe(Stream.take(3), Stream.runCollect);
+				expect(resumed[1]).toMatchObject({
+					_tag: "remove",
+					id: "shell-returned",
+					deleted: true,
+					returnedTo: "draft-1",
+				});
+			}).pipe(Effect.provide(makeShellTestLayer(), { local: true })),
+	);
+
+	it.effect(
 		"resume after a parent deletion is told both it and its child are deleted",
 		() =>
 			Effect.gen(function* () {

@@ -392,7 +392,7 @@
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
 			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 28,
 			"lib.domain.project-services.Services.provider-turn-dispatch.handleDispatchFailure": 10,
-			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 47,
+			"lib.domain.project-services.Services.provider-turn-dispatch.prepareEngineTurnInput": 44,
 			"lib.domain.project-services.Services.provider-turn-dispatch.resolveLaunchFolders": 8,
 			"lib.domain.project-services.Services.provider-turn-dispatch.resolveSessionFolders": 33,
 			"lib.domain.project-services.Services.provider-turn-dispatch.restoreFailedPlacement": 27,
@@ -443,7 +443,7 @@
 			"lib.domain.project-services.Services.session-inbox.act": 20,
 			"lib.domain.project-services.Services.session-inbox.closesFirst": 17,
 			"lib.domain.project-services.Services.session-inbox.commit": 23,
-			"lib.domain.project-services.Services.session-inbox.decideInbox": 48,
+			"lib.domain.project-services.Services.session-inbox.decideInbox": 47,
 			"lib.domain.project-services.Services.session-inbox.readView": 33,
 			"lib.domain.project-services.Services.session-inbox.steerBlocker": 14,
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
@@ -578,7 +578,7 @@
 		},
 		"src/lib/frontend/stores/composer-draft/state.ts": {
 			"lib.frontend.stores.composer-draft.state.clear": 7,
-			"lib.frontend.stores.composer-draft.state.step": 243
+			"lib.frontend.stores.composer-draft.state.step": 242
 		},
 		"src/lib/frontend/stores/composer-preferences.svelte.ts": {
 			"lib.frontend.stores.composer-preferences.svelte.readPreferences": 14
@@ -695,7 +695,7 @@
 			"lib.frontend.stores.scroll-controller.svelte.turnTargetTop": 14
 		},
 		"src/lib/frontend/stores/selection.svelte.ts": {
-			"lib.frontend.stores.selection.svelte.watchSelection": 70
+			"lib.frontend.stores.selection.svelte.watchSelection": 69
 		},
 		"src/lib/frontend/stores/server-status.svelte.ts": {
 			"lib.frontend.stores.server-status.svelte.applyServerStatus": 10,
@@ -1030,7 +1030,7 @@
 			"lib.handlers.session-prewarm.preWarmSession": 34
 		},
 		"src/lib/handlers/session.ts": {
-			"lib.handlers.session.createSessionForClient": 19,
+			"lib.handlers.session.createSessionForClient": 13,
 			"lib.handlers.session.deleteSessionForClient": 17,
 			"lib.handlers.session.forkSessionForClient": 21,
 			"lib.handlers.session.setSessionArchivedForClient": 3,

@@ -103,8 +103,17 @@ export function applySessionUpsert(row: Row): void {
 	});
 }
 
-export function applySessionRemoved(id: string): void {
-	applyFeedChange({ _tag: "remove", sequence: ++sequence, id, deleted: true });
+export function applySessionRemoved(
+	id: string,
+	returned?: { readonly returnedTo: string; readonly projectSlug: string },
+): void {
+	applyFeedChange({
+		_tag: "remove",
+		sequence: ++sequence,
+		id,
+		deleted: true,
+		...returned,
+	});
 }
 
 /** A fresh family feed: its snapshot, then `synchronized`. */

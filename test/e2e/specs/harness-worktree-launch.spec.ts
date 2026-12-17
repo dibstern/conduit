@@ -1,0 +1,510 @@
+// conduit-test-cjak5.7: a new-worktree send shows its Preparing session at once
+// on every client and becomes ready in place, or returns to its draft.
+
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import * as SqliteNode from "@effect/sql-sqlite-node/SqliteClient";
+import type { Page } from "@playwright/test";
+import { Effect, Layer } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
+import type { ProcessHarness } from "../../helpers/process-harness.js";
+import { claudeModels, pickClaudeModel } from "../helpers/draft-model.js";
+import { expect, test } from "../helpers/process-harness-fixture.js";
+import { AppPage } from "../page-objects/app.page.js";
+
+test.use({
+	startHarness: false,
+	harnessOptions: { restartProof: true, capabilityModels: claudeModels },
+});
+// Both scenarios write one artifact, so they run in order in one worker.
+test.describe.configure({ mode: "serial" });
+
+const ARTIFACT = "test-results/conduit-test-cjak5.7-launch.json";
+const artifact: Record<string, unknown> = { bead: "conduit-test-cjak5.7" };
+const record = (scenario: string, evidence: Record<string, unknown>) => {
+	artifact[scenario] = evidence;
+	mkdirSync(dirname(ARTIFACT), { recursive: true });
+	writeFileSync(ARTIFACT, `${JSON.stringify(artifact, null, 2)}\n`);
+};
+
+function repository(harness: ProcessHarness) {
+	const env = { ...process.env };
+	for (const name of Object.keys(env))
+		if (name.startsWith("GIT_")) delete env[name];
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", harness.projectDir, ...args], {
+			env,
+			encoding: "utf8",
+		});
+	git("init", "-b", "main");
+	return {
+		git,
+		commit: (...args: string[]) =>
+			git(
+				"-c",
+				"user.name=Launch test",
+				"-c",
+				"user.email=launch@example.test",
+				"-c",
+				"core.hooksPath=/dev/null",
+				"commit",
+				"-q",
+				...args,
+			),
+		state: () => ({
+			worktrees: git("worktree", "list", "--porcelain"),
+			branches: git("for-each-ref", "--format=%(refname)", "refs/heads"),
+		}),
+	};
+}
+
+function withStore<A>(
+	harness: ProcessHarness,
+	read: (db: DatabaseSync) => A,
+): A {
+	const db = new DatabaseSync(harness.daemonStorePath(), { timeout: 5_000 });
+	try {
+		return read(db);
+	} finally {
+		db.close();
+	}
+}
+
+const launchOf = (harness: ProcessHarness, sessionId: string) =>
+	withStore(harness, (db) => ({
+		row: db
+			.prepare(
+				"SELECT launch_kind, launch_started_at, launch_ready_at FROM sessions WHERE id = ?",
+			)
+			.get(sessionId),
+		events: db
+			.prepare("SELECT type FROM events WHERE session_id = ? ORDER BY sequence")
+			.all(sessionId)
+			.map((event) => String(event["type"])),
+		directory: db
+			.prepare(
+				"SELECT json_extract(data, '$.intent.directory') AS directory FROM events WHERE session_id = ? AND type = 'session.launch_reserved' ORDER BY sequence DESC LIMIT 1",
+			)
+			.get(sessionId)?.["directory"],
+	}));
+
+const sessionRows = (page: Page) =>
+	page.locator("#session-list .session-item[data-session-id]");
+const draftRow = (page: Page, draftId: string) =>
+	page.locator(`[data-testid="draft-row"][data-draft-id="${draftId}"]`);
+
+/** Times the send click and the first session row in the page's own clock. */
+async function timeLaunch(page: Page) {
+	await page.evaluate(() => {
+		const times: { click?: number; row?: number; rowSeen: boolean } = {
+			rowSeen: false,
+		};
+		Object.assign(window, { launchTimes: times });
+		document.addEventListener(
+			"click",
+			() => {
+				times.click ??= performance.now();
+			},
+			{ capture: true },
+		);
+		new MutationObserver(() => {
+			if (
+				document.querySelector("#session-list .session-item[data-session-id]")
+			) {
+				times.rowSeen = true;
+				if (times.click !== undefined) times.row ??= performance.now();
+			}
+		}).observe(document.body, { childList: true, subtree: true });
+	});
+	return () =>
+		page.evaluate(
+			() =>
+				(
+					window as unknown as {
+						launchTimes: { click?: number; row?: number; rowSeen: boolean };
+					}
+				).launchTimes,
+		);
+}
+
+async function chooseNewWorktree(page: Page, base?: string) {
+	await pickClaudeModel(page);
+	await page.getByTestId("draft-start-chip").click();
+	await page
+		.getByRole("menuitem", { name: "New worktree", exact: true })
+		.click();
+	if (base === undefined) return;
+	await page.getByTestId("draft-base-branch-chip").click();
+	await page.getByRole("menuitemradio", { name: base, exact: true }).click();
+	await expect(page.getByTestId("draft-base-branch-chip")).toHaveText(
+		`from ${base}`,
+	);
+}
+
+test("a new worktree send shows its preparing session on every client at once, survives a reload, and becomes ready in place", async ({
+	harness,
+	page,
+	browser,
+}, testInfo) => {
+	const repo = repository(harness);
+	// Git's checkout of gated.txt waits for this file, holding the launch in Preparing.
+	const gate = join(harness.root, "gate-open");
+	writeFileSync(
+		join(harness.projectDir, ".gitattributes"),
+		"gated.txt filter=gate\n",
+	);
+	writeFileSync(join(harness.projectDir, "gated.txt"), "gated\n");
+	writeFileSync(join(harness.projectDir, "README.md"), "main\n");
+	repo.git("add", ".");
+	repo.commit("-m", "Initial commit");
+	repo.git(
+		"config",
+		"filter.gate.smudge",
+		`while [ ! -e '${gate}' ]; do sleep 0.05; done; cat`,
+	);
+	// An edit in the project's own checkout, which the session's diff must not show.
+	writeFileSync(join(harness.projectDir, "README.md"), "main checkout edit\n");
+	await harness.restart();
+
+	const rpc = await harness.connect();
+	const draftId = randomUUID();
+	const text = "Work in a worktree of your own";
+	await Effect.runPromise(
+		rpc.rpc.SyncInputDraft({
+			key: { draft: draftId },
+			text,
+			projectSlug: "process-test",
+			originId: rpc.originId,
+		}),
+	);
+	const route = `${harness.baseUrl}/draft/${draftId}?p=process-test`;
+	const otherContext = await browser.newContext({
+		viewport: page.viewportSize(),
+	});
+	const other = await otherContext.newPage();
+	const sender = new AppPage(page);
+	const watcher = new AppPage(other);
+	await sender.goto(route);
+	await watcher.goto(route);
+	await expect(sender.input).toHaveValue(text);
+	await expect(watcher.input).toHaveValue(text);
+	await chooseNewWorktree(page);
+	const shots: Record<string, string> = {};
+	const shoot = async (name: string, target: Page) => {
+		const path = testInfo.outputPath(`${name}.png`);
+		await target.screenshot({ path, animations: "disabled" });
+		shots[name] = path;
+	};
+
+	const times = await timeLaunch(page);
+	await sender.sendBtn.click();
+	// The row and the move off the draft come from the launch's first commit, before Git finishes.
+	for (const view of [page, other]) {
+		await expect(sessionRows(view)).toHaveCount(1);
+		await expect(draftRow(view, draftId)).toHaveCount(0);
+	}
+	const launched = await times();
+	const sessionId = String(
+		await sessionRows(page).first().getAttribute("data-session-id"),
+	);
+	const sessionPath = new RegExp(`/s/${sessionId}(?:[?#]|$)`);
+	for (const view of [page, other]) await expect(view).toHaveURL(sessionPath);
+	expect(existsSync(gate)).toBe(false);
+	const preparing = launchOf(harness, sessionId);
+	expect(preparing.row).toMatchObject({
+		launch_kind: "new-worktree",
+		launch_ready_at: null,
+	});
+	expect(preparing.events).toContain("session.launch_reserved");
+	expect(preparing.events).not.toContain("session.launch_ready");
+	const directory = String(preparing.directory);
+	expect(directory).not.toBe(harness.projectDir);
+	for (const view of [page, other])
+		await expect(view.getByTestId("launch-rail")).toBeVisible();
+	await shoot("preparing-sender", page);
+	await shoot("preparing-watcher", other);
+
+	// A reload while Preparing keeps the row, the rail and the queued first message.
+	await other.reload();
+	await expect(sessionRows(other)).toHaveCount(1);
+	await expect(other.getByTestId("launch-rail")).toBeVisible();
+	await expect(other.getByTestId("pending-input-text")).toHaveText(text);
+	await shoot("preparing-after-reload", other);
+
+	// A terminal and a diff asked for while Preparing wait for the worktree.
+	const terminal = Effect.runPromise(
+		rpc.rpc.CreatePty({ originId: rpc.originId, sessionId }),
+	);
+	const diff = Effect.runPromise(
+		rpc.rpc.SessionDiffList({ sessionId, scope: { kind: "unstaged" } }),
+	);
+	const cursor = rpc.frames.length;
+	expect(launchOf(harness, sessionId).row).toMatchObject({
+		launch_ready_at: null,
+	});
+
+	writeFileSync(gate, "");
+	await expect
+		.poll(() => launchOf(harness, sessionId).events, { timeout: 60_000 })
+		.toContain("session.launch_ready");
+	for (const view of [page, other]) {
+		await expect(view).toHaveURL(sessionPath);
+		await expect(sessionRows(view)).toHaveCount(1);
+		await expect(sessionRows(view).first()).toHaveAttribute(
+			"data-session-id",
+			sessionId,
+		);
+		await expect(view.locator(".msg-user")).toContainText(text);
+	}
+	// The first turn runs in the worktree.
+	await expect
+		.poll(
+			() =>
+				harness.marks.flatMap((mark) =>
+					mark.kind === "query" && mark.runnerSessionId === sessionId
+						? [(JSON.parse(mark.optionsJson) as { cwd?: string }).cwd]
+						: [],
+				),
+			{ timeout: 60_000 },
+		)
+		.toContain(directory);
+
+	await terminal;
+	const upsert = await rpc.waitFor(
+		(frame) => frame["type"] === "pty" && frame["_tag"] === "upsert",
+		cursor,
+	);
+	const ptyId = String((upsert["item"] as { id: string }).id);
+	await rpc.inputPty(ptyId, "pwd\n");
+	await rpc.waitFor(
+		(frame) =>
+			frame["type"] === "pty" &&
+			frame["_tag"] === "output" &&
+			frame["ptyId"] === ptyId &&
+			String(frame["data"]).includes(directory),
+		cursor,
+	);
+	// The diff runs Git in the worktree: the project checkout's edit is not in it, the worktree's is.
+	const listing = await diff;
+	expect(listing.folders).toEqual([
+		expect.objectContaining({ folder: harness.projectDir, files: [] }),
+	]);
+	writeFileSync(join(directory, "README.md"), "worktree edit\n");
+	const edited = await Effect.runPromise(
+		rpc.rpc.SessionDiffList({ sessionId, scope: { kind: "unstaged" } }),
+	);
+	expect(edited.folders).toEqual([
+		expect.objectContaining({
+			folder: harness.projectDir,
+			files: [expect.objectContaining({ path: "README.md" })],
+		}),
+	]);
+	expect(readFileSync(join(directory, "gated.txt"), "utf8")).toBe("gated\n");
+	await shoot("ready-sender", page);
+	await shoot("ready-watcher", other);
+	await otherContext.close();
+
+	record("gateHeld", {
+		sessionId,
+		directory,
+		clickToRowMs:
+			launched.click !== undefined && launched.row !== undefined
+				? launched.row - launched.click
+				: null,
+		eventsWhilePreparing: preparing.events,
+		eventsAfterReady: launchOf(harness, sessionId).events,
+		diffWhilePreparing: listing.folders,
+		diffAfterWorktreeEdit: edited.folders,
+		...repo.state(),
+		shots,
+	});
+});
+
+const bytes = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+	"base64",
+);
+
+/** The images the provider received for one input. */
+function providerImages(harness: ProcessHarness, inputId: string) {
+	const path = join(harness.root, "sdk-proof.ndjson");
+	if (!existsSync(path)) return [];
+	return readFileSync(path, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line): Record<string, unknown> => JSON.parse(line))
+		.filter(
+			(mark) => mark["kind"] === "input-content" && mark["inputId"] === inputId,
+		)
+		.flatMap((mark) =>
+			Array.isArray(mark["content"]) ? (mark["content"] as unknown[]) : [],
+		)
+		.filter(
+			(block) =>
+				typeof block === "object" &&
+				block !== null &&
+				"type" in block &&
+				block.type === "image",
+		);
+}
+
+test("a bad base branch returns the preparing session to its draft on every client, and an edit and a resend start it", async ({
+	harness,
+	page,
+	browser,
+}, testInfo) => {
+	const repo = repository(harness);
+	repo.commit("--allow-empty", "-m", "Initial commit");
+	repo.git("branch", "doomed-base");
+	await harness.restart();
+
+	const rpc = await harness.connect();
+	const draftId = randomUUID();
+	const text = "Start from a branch that is about to vanish";
+	await Effect.runPromise(
+		rpc.rpc.AddDraftAttachment({
+			key: { draft: draftId },
+			id: randomUUID(),
+			name: "launch.png",
+			mime: "image/png",
+			dataUrl: `data:image/png;base64,${bytes.toString("base64")}`,
+			projectSlug: "process-test",
+		}),
+	);
+	await Effect.runPromise(
+		rpc.rpc.SyncInputDraft({
+			key: { draft: draftId },
+			text,
+			projectSlug: "process-test",
+			originId: rpc.originId,
+		}),
+	);
+	const route = `${harness.baseUrl}/draft/${draftId}?p=process-test`;
+	const otherContext = await browser.newContext({
+		viewport: page.viewportSize(),
+	});
+	const other = await otherContext.newPage();
+	const sender = new AppPage(page);
+	const watcher = new AppPage(other);
+	const chips = (view: Page) => view.locator("#image-preview .paste-thumb");
+	const launchError = (view: Page) => view.getByTestId("composer-launch-error");
+	const draftPath = new RegExp(`/draft/${draftId}(?:[?#]|$)`);
+	await sender.goto(route);
+	await watcher.goto(route);
+	for (const view of [page, other]) await expect(chips(view)).toHaveCount(1);
+	await chooseNewWorktree(page, "doomed-base");
+	const shots: Record<string, string> = {};
+	const shoot = async (name: string, target: Page) => {
+		const path = testInfo.outputPath(`${name}.png`);
+		await target.screenshot({ path, animations: "disabled" });
+		shots[name] = path;
+	};
+
+	// The base vanishes after the pick, so the launch fails at its Git step.
+	repo.git("branch", "-D", "doomed-base");
+	const before = repo.state();
+	const watched = await timeLaunch(other);
+	await sender.sendBtn.click();
+	const error = "Local base branch does not exist or is invalid: doomed-base";
+	for (const [view, app] of [
+		[page, sender],
+		[other, watcher],
+	] as const) {
+		await expect(launchError(view)).toContainText(error);
+		await expect(view).toHaveURL(draftPath);
+		await expect(app.input).toHaveValue(text);
+		await expect(chips(view)).toHaveCount(1);
+		await expect(draftRow(view, draftId)).toHaveCount(1);
+		await expect(sessionRows(view)).toHaveCount(0);
+	}
+	const watcherTimes = await watched();
+	const failed = withStore(harness, (db) => ({
+		sessions: db.prepare("SELECT id FROM sessions").all(),
+		deleted: db
+			.prepare(
+				"SELECT session_id AS sessionId, json_extract(data, '$.cause') AS cause FROM events WHERE type = 'session.deleted'",
+			)
+			.all(),
+		draft: db
+			.prepare(
+				"SELECT text, launch_error, promoted_session_id FROM input_drafts WHERE draft_key = ?",
+			)
+			.get(draftId),
+	}));
+	expect(failed.sessions).toEqual([]);
+	expect(failed.deleted).toEqual([
+		{ sessionId: expect.any(String), cause: "launch-failed" },
+	]);
+	expect(failed.draft).toEqual({
+		text,
+		launch_error: error,
+		promoted_session_id: null,
+	});
+	expect(repo.state()).toEqual(before);
+	await shoot("failed-sender", page);
+	await shoot("failed-watcher", other);
+
+	// An edit in the browser that did not send clears the error everywhere.
+	await watcher.input.fill(`${text} now`);
+	for (const view of [page, other])
+		await expect(launchError(view)).toHaveCount(0);
+	await expect(sender.input).toHaveValue(`${text} now`);
+
+	// Sending again starts it, with its image, once the base exists.
+	repo.git("branch", "doomed-base");
+	await sender.sendBtn.click();
+	await expect(page).not.toHaveURL(draftPath);
+	await expect(page).toHaveURL(/\/s\/[^/?]+/);
+	const sessionId = String(
+		await sessionRows(page).first().getAttribute("data-session-id"),
+	);
+	await expect
+		.poll(() => launchOf(harness, sessionId).events, { timeout: 60_000 })
+		.toContain("session.launch_ready");
+	for (const view of [page, other])
+		await expect(view.locator(".msg-user")).toContainText(`${text} now`);
+	const inputId = String(
+		withStore(harness, (db) =>
+			db
+				.prepare(
+					"SELECT json_extract(data, '$.inputId') AS inputId FROM events WHERE session_id = ? AND type = 'input.admitted'",
+				)
+				.get(sessionId),
+		)?.["inputId"],
+	);
+	await expect
+		.poll(() => providerImages(harness, inputId), { timeout: 30_000 })
+		.toHaveLength(1);
+	const catalogue = await Effect.runPromise(
+		assertAttachmentCatalogue.pipe(
+			Effect.provide(
+				SqliteNode.layer({
+					filename: harness.daemonStorePath(),
+					readonly: true,
+				}).pipe(Layer.provide(Reactivity.layer)),
+			),
+			Effect.scoped,
+		),
+	);
+	expect(catalogue).toEqual([]);
+	await shoot("resent-sender", page);
+	await otherContext.close();
+
+	record("badBase", {
+		error,
+		failed,
+		watcherSawPreparingRow: watcherTimes.rowSeen,
+		resentSessionId: sessionId,
+		eventsAfterResend: launchOf(harness, sessionId).events,
+		imageHash: createHash("sha256")
+			.update("image/png\0")
+			.update(bytes)
+			.digest("hex"),
+		...repo.state(),
+		shots,
+	});
+});

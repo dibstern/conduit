@@ -52,6 +52,7 @@ import {
 import {
 	makeMockLogger,
 	makeMockOpenCodeAPI,
+	NoSessionTitles,
 } from "../../helpers/mock-factories.js";
 import { usageReading } from "../../helpers/usage.js";
 
@@ -124,7 +125,10 @@ const heldMessageFixture = Effect.gen(function* () {
 	const makeInbox = Effect.gen(function* () {
 		const continuation = yield* makeTestContinuation;
 		const context = yield* Layer.build(
-			SessionInboxLive.pipe(Layer.provide(DaemonTurnsOrOwn)),
+			SessionInboxLive.pipe(
+				Layer.provide(DaemonTurnsOrOwn),
+				Layer.provide(NoSessionTitles),
+			),
 		).pipe(
 			Effect.provide(InputDraftsLive),
 			Effect.provideService(ContinuationTag, continuation),

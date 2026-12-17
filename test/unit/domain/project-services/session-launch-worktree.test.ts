@@ -1,0 +1,471 @@
+// cjak5.7: a new-worktree launch shows its session at once and becomes ready in place, with real
+// SQLite and real Git. Failure modes, written before the code:
+// - The row waits for Git, or Git writes before the launch's reservation is recorded, so a crash
+//   leaves a branch nobody can prove is the launch's.
+// - The first message, or a message sent while preparing, starts a turn before the worktree
+//   exists, through Submit, Drain, a held submit or a take-for-send; or it is never sent once
+//   ready, or is sent in the main checkout.
+// - The folder lookup answers with the main checkout while preparing, or waits forever when the
+//   session is deleted first.
+// - Ready is recorded without the workspace, or apart from it.
+// - A failed launch leaves its row, keeps its draft promoted, loses the first message's text or
+//   attachments, saves no error, or leaves the branch or checkout behind; a resend from the
+//   restored draft is refused as already sent.
+// - An undo that fails forgets the checkout it could not remove.
+// - The title waits for the first turn.
+
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it } from "@effect/vitest";
+import {
+	Deferred,
+	Effect,
+	Fiber,
+	Layer,
+	Queue,
+	Schedule,
+	Stream,
+} from "effect";
+import { SqlClient } from "effect/sql";
+import { expect } from "vitest";
+import type { InputDraftEnvelope } from "../../../../src/lib/contracts/ws-rpc.js";
+import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
+import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
+import { DaemonEventBusLive } from "../../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
+import { ContinuationTag } from "../../../../src/lib/domain/project-services/Services/continuation.js";
+import { DraftPreWarmTag } from "../../../../src/lib/domain/project-services/Services/draft-prewarm.js";
+import { InputDraftsTag } from "../../../../src/lib/domain/project-services/Services/input-drafts.js";
+import { ProviderTurnServiceTag } from "../../../../src/lib/domain/project-services/Services/provider-turn-service.js";
+import type { ConfigTag } from "../../../../src/lib/domain/project-services/Services/services.js";
+import type { SessionEventBusTag } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import { SessionEventBusLive } from "../../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import {
+	SessionInboxLive,
+	SessionInboxTag,
+} from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
+import {
+	launch,
+	type NewWorktreeLaunchPlan,
+} from "../../../../src/lib/domain/project-services/Services/session-launch.js";
+import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-services/Services/session-manager-service.js";
+import {
+	SessionGone,
+	SessionWorkspaceTag,
+} from "../../../../src/lib/domain/project-services/Services/session-workspace.js";
+import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
+import type { ReadQueryEffectTag } from "../../../../src/lib/persistence/effect/read-query-effect.js";
+import { DaemonTurnsOrOwn } from "../../../helpers/daemon-turns.js";
+import {
+	makeMockConfig,
+	makeTestHandlerLayer,
+} from "../../../helpers/mock-factories.js";
+import { worktreeFixture } from "../../daemon/worktree-service-fixture.js";
+
+const PNG =
+	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
+const draftId = "launch-draft";
+const project = "test-project";
+
+interface Recorded {
+	readonly titles: unknown[];
+	/** Each turn handed off, with the folder its session resolved to when it was sent. */
+	readonly sends: { text: string; root: string }[];
+}
+
+describe("a new-worktree launch", () => {
+	const context = worktreeFixture();
+	const gate = () => join(context.fixture, "gate");
+	const reached = () => join(context.fixture, "reached");
+	/** Git that stops at its first write until the gate opens, and says when it got there. */
+	const gatedGit = () =>
+		context.gitWrapper(`if (args.includes("update-ref") || (args.includes("worktree") && args.includes("add"))) {
+	writeFileSync(${JSON.stringify(reached())}, "");
+	const { existsSync } = require("node:fs");
+	while (!existsSync(${JSON.stringify(gate())})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+${context.runRealGit}
+process.exit(result.status ?? 1);`);
+	/** Git whose worktree add writes the checkout then reports failure, and which can remove nothing. */
+	const unremovableGit = () =>
+		context.gitWrapper(`const add = args.includes("worktree") && args.includes("add");
+const remove = (args.includes("worktree") && args.includes("remove")) || (args.includes("update-ref") && args.includes("-d"));
+if (remove) process.exit(1);
+${context.runRealGit}
+process.exit(add ? 1 : (result.status ?? 1));`);
+
+	const layer = (recorded: Recorded, gitExecutable?: string) => {
+		const base = Layer.mergeAll(
+			makeTestHandlerLayer({
+				persistenceLayer: makePersistenceEffectLayer(":memory:", project),
+				config: makeMockConfig({
+					projectDir: context.repository,
+					configDir: context.configDir,
+				}),
+				sessionTitleService: {
+					titleFromMessage: (input) =>
+						Effect.sync(() => {
+							recorded.titles.push(input);
+						}),
+				},
+			}),
+			DaemonEventBusLive,
+			Layer.succeed(Usage, {
+				readings: Stream.empty,
+				latest: () => Effect.succeed(undefined),
+				refresh: (_options) => Effect.succeed([]),
+				turnEnded: () => Effect.void,
+				pickFailover: () => Effect.succeed(undefined),
+			}),
+			Layer.succeed(ContinuationTag, {
+				requestContinuation: () => Effect.void,
+				intakeLimit: () => Effect.succeed(false),
+				dismissCutOff: () => Effect.void,
+				cancelContinuation: () => Effect.void,
+				sweepDueContinuations: () => Effect.void,
+				queueLimitPolicy: () => Effect.void,
+				applyLimitPolicy: () => Effect.void,
+			}),
+			Layer.succeed(DraftPreWarmTag, {
+				discardDraft: () => Effect.void,
+				discardProject: () => Effect.void,
+				discardSession: () => Effect.void,
+				warmDirectory: () => Effect.void,
+				warm: () => Effect.void,
+				take: () => Effect.succeed(undefined),
+			}),
+		);
+		// A turn resolves its folders before it runs, as the provider turn service does.
+		const turns = Layer.effect(
+			ProviderTurnServiceTag,
+			Effect.gen(function* () {
+				const workspace = yield* SessionWorkspaceTag;
+				const services = yield* Effect.context<
+					ConfigTag | ReadQueryEffectTag | SessionEventBusTag
+				>();
+				return {
+					holdUserTurnsForAccountSwitch: () => Effect.void,
+					prepareTurnSession: () => Effect.succeed("claude"),
+					turnFences: () => ({ stopping: false, switching: false }),
+					fenceLifts: Effect.succeed(Stream.never),
+					beginStop: () => Effect.succeed(Effect.void),
+					sendTurn: (input) =>
+						workspace.folders(input.sessionId).pipe(
+							Effect.flatMap(({ workspaceRoot }) =>
+								Effect.sync(() => {
+									recorded.sends.push({
+										text: input.text,
+										root: workspaceRoot,
+									});
+								}),
+							),
+							Effect.provide(services),
+							Effect.orDie,
+						),
+				};
+			}),
+		);
+		return SessionInboxLive.pipe(
+			Layer.provide(DaemonTurnsOrOwn),
+			Layer.provideMerge(turns),
+			Layer.provideMerge(base),
+			Layer.provideMerge(
+				Layer.mergeAll(
+					SessionEventBusLive,
+					makeWorktreeLive(context.configDir, {
+						...(gitExecutable && { gitExecutable }),
+						gitTimeoutMs: 60_000,
+						checkoutTimeoutMs: 60_000,
+					}),
+				),
+			),
+		);
+	};
+
+	const plan = (
+		worktree: NewWorktreeLaunchPlan["worktree"] = {},
+		attachmentIds: readonly string[] = [],
+	) =>
+		Effect.gen(function* () {
+			const { accounts } = yield* (yield* AccountDirectory).snapshot;
+			const account = accounts.find((candidate) => candidate.id === "claude");
+			if (account === undefined) return yield* Effect.die("no claude account");
+			return {
+				kind: "new-worktree",
+				originId: "client",
+				account,
+				pick: {
+					harness: "claude",
+					model: { providerId: "claude", modelId: "claude-sonnet-4-7" },
+					effort: "high",
+					contextWindow: "",
+				},
+				permissionMode: "ask",
+				worktree,
+				draft: { id: draftId, text: "hello" },
+				firstMessage: { inputId: "first", text: "hello", attachmentIds },
+			} satisfies NewWorktreeLaunchPlan;
+		});
+
+	/** A draft holding the first message, and feeds of what its composers and the session's are told. */
+	const draftFeed = Effect.gen(function* () {
+		const drafts = yield* InputDraftsTag;
+		yield* drafts.write({ draft: draftId }, "hello", undefined, project);
+		const feed = yield* Queue.unbounded<InputDraftEnvelope>();
+		yield* Stream.runForEach(drafts.subscribe({ draft: draftId }), (envelope) =>
+			Queue.offer(feed, envelope),
+		).pipe(Effect.forkScoped);
+		yield* Queue.take(feed);
+		return feed;
+	});
+
+	const eventually = <R>(ready: Effect.Effect<boolean, unknown, R>) =>
+		ready.pipe(
+			Effect.flatMap((done) => (done ? Effect.void : Effect.fail("not yet"))),
+			Effect.retry(Schedule.spaced("20 millis")),
+			Effect.timeout("90 seconds"),
+			Effect.orDie,
+		);
+
+	const takeUntil = <A>(
+		queue: Queue.Dequeue<A>,
+		found: (value: A) => boolean,
+	) =>
+		Queue.take(queue).pipe(
+			Effect.repeat({ until: found }),
+			Effect.timeout("30 seconds"),
+			Effect.orDie,
+		);
+
+	const rows = (sessionId: string) =>
+		Effect.flatMap(
+			SqlClient.SqlClient,
+			(sql) =>
+				sql<{
+					launch_kind: string;
+					started: number;
+					ready: number;
+				}>`SELECT launch_kind, launch_started_at IS NOT NULL AS started, launch_ready_at IS NOT NULL AS ready FROM sessions WHERE id = ${sessionId}`,
+		);
+
+	const eventTypes = (sessionId: string) =>
+		Effect.flatMap(SqlClient.SqlClient, (sql) =>
+			sql<{
+				type: string;
+			}>`SELECT type FROM events WHERE session_id = ${sessionId} ORDER BY sequence`.pipe(
+				Effect.map((events) => events.map(({ type }) => type)),
+			),
+		);
+
+	it.live(
+		"shows its preparing session at once, holds every message, and becomes ready in place in the worktree",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const inbox = yield* SessionInboxTag;
+				const workspace = yield* SessionWorkspaceTag;
+				yield* inbox.start;
+				const feed = yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				// The session and the promotion are there before Git has written anything.
+				expect(yield* rows(sessionId)).toEqual([
+					{ launch_kind: "new-worktree", started: 1, ready: 0 },
+				]);
+				expect(yield* Queue.take(feed)).toEqual({
+					_tag: "promoted",
+					sessionId,
+					text: "hello",
+				});
+				yield* eventually(Effect.sync(() => existsSync(reached())));
+				expect(yield* eventTypes(sessionId)).toContain(
+					"session.launch_reserved",
+				);
+				expect(context.repositoryState()).toEqual(before);
+				// The title is asked for from the first message while the launch prepares.
+				expect(recorded.titles).toEqual([{ sessionId, message: "hello" }]);
+
+				// Submit, its take-for-send, and SendNow all hold while preparing.
+				expect(
+					yield* inbox.submit({
+						clientId: "client",
+						sessionId,
+						inputId: "second",
+						delivery: "steer",
+						request: { text: "second" },
+						draft: { key: { session: sessionId }, attachmentIds: [] },
+					}),
+				).toEqual({ handedOff: false });
+				expect(
+					yield* inbox.sendNow({
+						clientId: "client",
+						sessionId,
+						inputId: "first",
+					}),
+				).toBe("accepted");
+				const folders = yield* Deferred.make<string>();
+				yield* workspace.folders(sessionId).pipe(
+					Effect.flatMap(({ workspaceRoot }) =>
+						Deferred.succeed(folders, workspaceRoot),
+					),
+					Effect.forkScoped,
+				);
+				yield* Effect.sleep("150 millis");
+				expect(recorded.sends).toEqual([]);
+				expect(yield* Deferred.isDone(folders)).toBe(false);
+
+				writeFileSync(gate(), "");
+				const directory = yield* Deferred.await(folders);
+				expect(directory).not.toBe(context.repository);
+				expect(existsSync(join(directory, "tracked.txt"))).toBe(true);
+				yield* eventually(Effect.sync(() => recorded.sends.length > 0));
+				expect(recorded.sends[0]).toEqual({ text: "hello", root: directory });
+				expect(yield* rows(sessionId)).toEqual([
+					{ launch_kind: "new-worktree", started: 1, ready: 1 },
+				]);
+				// The reservation precedes Git; the workspace and ready commit together.
+				const types = yield* eventTypes(sessionId);
+				expect(types.slice(0, 6)).toEqual([
+					"session.created",
+					"session.model_changed",
+					"session.variant_changed",
+					"session.context_window_changed",
+					"input.admitted",
+					"session.launch_reserved",
+				]);
+				const ready = types.indexOf("session.launch_ready");
+				expect(types[ready - 1]).toBe("session.workspace_changed");
+			}).pipe(
+				Effect.provide(layer(recorded, gatedGit()), { local: true }),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"fails a folder lookup with SessionGone when the session is deleted while it waits",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const workspace = yield* SessionWorkspaceTag;
+				yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				yield* eventually(Effect.sync(() => existsSync(reached())));
+				const lookup = yield* workspace
+					.folders(sessionId)
+					.pipe(Effect.flip, Effect.forkScoped);
+				yield* Effect.sleep("100 millis");
+				yield* (yield* SessionManagerServiceTag)
+					.forProject(project)
+					.deleteSession(sessionId, { cause: "user" });
+				expect(yield* Fiber.join(lookup)).toEqual(
+					new SessionGone({ sessionId }),
+				);
+				// The launch finds its session gone at ready, and undoes its worktree.
+				writeFileSync(gate(), "");
+				yield* eventually(
+					Effect.sync(
+						() =>
+							JSON.stringify(context.repositoryState()) ===
+							JSON.stringify(before),
+					),
+				);
+			}).pipe(
+				Effect.provide(layer(recorded, gatedGit()), { local: true }),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"with a bad base removes the session and returns the first message, its attachments and the error to the draft",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const sql = yield* SqlClient.SqlClient;
+				const feed = yield* draftFeed;
+				yield* drafts.addAttachment(
+					{ draft: draftId },
+					"image-1",
+					PNG,
+					"one.png",
+					project,
+				);
+				yield* Queue.take(feed);
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(
+					yield* plan({ base: "no-such-branch" }, ["image-1"]),
+				);
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				expect(
+					yield* sql`SELECT text, promoted_session_id, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([{ text: "hello", promoted_session_id: null, failed: 1 }]);
+				expect(
+					yield* sql`SELECT id, state FROM draft_attachments WHERE draft_key = ${draftId}`,
+				).toEqual([{ id: "first:0", state: "live" }]);
+				// The deletion names the draft it handed back, so every view on the session follows it there.
+				expect(
+					yield* sql`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,
+				).toEqual([{ cause: "launch-failed", returnedTo: draftId }]);
+				expect(yield* eventTypes(sessionId)).not.toContain(
+					"session.launch_reserved",
+				);
+				// Every client hears the hand-back once the delete has committed.
+				expect(
+					yield* takeUntil(feed, (told) => told._tag === "draft"),
+				).toMatchObject({
+					_tag: "draft",
+					text: "hello",
+					launchError: expect.stringContaining("no-such-branch"),
+				});
+				expect(context.repositoryState()).toEqual(before);
+				expect(recorded.sends).toEqual([]);
+
+				// The restored draft sends again.
+				const { sessionId: again } = yield* launch({
+					...(yield* plan()),
+					firstMessage: { inputId: "retry", text: "hello" },
+				});
+				expect(again).not.toBe(sessionId);
+				yield* eventually(
+					Effect.map(rows(again), (found) => found[0]?.ready === 1),
+				);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"records the checkout an undo could not remove on the deletion, for the cleanup after it",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* draftFeed;
+				const { sessionId } = yield* launch(yield* plan());
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				// Retention frees the session's own events; its deletion marker stays.
+				const [deleted] = yield* sql<{
+					cause: string;
+					paths: string;
+				}>`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.worktreeOwnership.discoveryPaths') AS paths FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`;
+				expect(deleted?.cause).toBe("launch-failed");
+				const paths: string[] = JSON.parse(deleted?.paths ?? "[]");
+				expect(paths).toHaveLength(1);
+				expect(paths.every((path) => existsSync(path))).toBe(true);
+			}).pipe(
+				Effect.provide(layer(recorded, unremovableGit()), { local: true }),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+});

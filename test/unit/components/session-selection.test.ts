@@ -901,6 +901,23 @@ describe("session selection at the browser RPC wire", () => {
 		expect(todoState.items).toEqual([]);
 		expect(currentChat().contextPercent).toBe(0);
 	});
+	it("a session deleted with its draft handed back follows to that draft, not the next session", async () => {
+		seedSessions([
+			{ id: "other", title: "Other", projectSlug: "A" },
+			{ id: "preparing", title: "Preparing", projectSlug: "A" },
+		]);
+		start();
+		module.selection.open("preparing");
+		await settle();
+		applySessionRemoved("preparing", {
+			returnedTo: "draft-1",
+			projectSlug: "A",
+		});
+		await settle();
+		expect(routerState.path).toBe("/draft/draft-1");
+		expect(new URLSearchParams(routerState.search).get("project")).toBe("A");
+		expect(routerState.sessionNotFound).toBe(false);
+	});
 	it("sends one view after placement and keeps the current route when an earlier view completes", async () => {
 		const pending = deferred<{ projectSlug: string | null }>();
 		const draft = deferred<{ ok: true }>();

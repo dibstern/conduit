@@ -1147,6 +1147,8 @@ export const CanonicalEvents = {
 			cause: Schema.optionalKey(
 				Schema.Literals(["user", "launch-failed", "retention"]),
 			),
+			/** The draft a failed launch handed back in this commit; views on the session follow it there. */
+			returnedTo: Schema.optionalKey(Schema.String),
 		}),
 	),
 	"session.forked": live(

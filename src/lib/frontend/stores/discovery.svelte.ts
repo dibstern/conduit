@@ -1360,6 +1360,19 @@ export function selectInstance(selection: InstanceSelection): void {
 	fillDraftDefault();
 }
 
+/** A failed launch hands its draft back with the pick it was sent with; an unread catalogue revalidates it. */
+export function restoreDraftPick(pick: Immutable<DraftPick>): void {
+	const scope = catalogScope(null, pick.instanceId);
+	draft.instanceId = pick.instanceId;
+	draft.driver = draftDriver(pick.instanceId);
+	draft.permissionMode = pick.permissionMode;
+	draftPermissionChosen = true;
+	draftPickChosen = true;
+	draftModelKey = scope.key;
+	draftModels[scope.key] = { ...pick.model };
+	if (!modelsFor(scope).loaded) unverifiedCarries.add(scope.key);
+}
+
 /** A created or viewed session consumes the draft's harness and model picks. */
 export function clearDraftSelection(): void {
 	for (const key of Object.keys(draftModels)) delete draftModels[key];

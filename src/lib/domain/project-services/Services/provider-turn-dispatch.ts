@@ -20,7 +20,6 @@ import {
 	type ProviderDriverTraits,
 } from "../../../contracts/provider-instance.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../contracts/scratch-project.js";
-import { isPlaceholderTitle } from "../../../contracts/session-title.js";
 import {
 	type SessionWorkspace,
 	SessionWorkspaceSchema,
@@ -84,7 +83,6 @@ import {
 } from "./session-overrides-state.js";
 import { storedSessionPick } from "./session-pick.js";
 import { SessionSetupTag } from "./session-setup.js";
-import { SessionTitleServiceTag } from "./session-title-service.js";
 import {
 	inspectSessionWorktree,
 	recreateSessionWorktrees,
@@ -640,17 +638,6 @@ const prepareEngineTurnInput = (
 				);
 		}
 		const inputId = resolvedInput.commandId;
-		if (
-			sessionRow &&
-			!resolvedInput.continuation &&
-			isPlaceholderTitle(sessionRow.title)
-		) {
-			const titleService = yield* SessionTitleServiceTag;
-			yield* titleService.titleFromMessage({
-				sessionId: resolvedInput.sessionId,
-				message: resolvedInput.text,
-			});
-		}
 
 		const providerStateEffect = yield* ProviderStateEffectTag;
 		const providerState = yield* providerStateEffect.getState(

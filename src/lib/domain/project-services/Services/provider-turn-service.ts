@@ -60,7 +60,6 @@ import { LoggerTag, OrchestrationEngineTag } from "./services.js";
 import { SessionInboxTag } from "./session-inbox.js";
 import type { SessionManagerServiceTag } from "./session-manager-service.js";
 import type { OverridesStateTag } from "./session-overrides-state.js";
-import type { SessionTitleServiceTag } from "./session-title-service.js";
 import type { SessionWorkspaceTag } from "./session-workspace.js";
 
 export interface ProviderTurnServiceSendInput {
@@ -186,7 +185,6 @@ export type ProviderTurnParts =
 	| ProviderRuntimeIngestionTag
 	| AlertsTag
 	| ProviderStateEffectTag
-	| SessionTitleServiceTag
 	| DaemonTurns
 	| SqlClient.SqlClient
 	| EventStoreEffectTag

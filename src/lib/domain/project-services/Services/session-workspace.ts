@@ -1,6 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { Context, Effect, Option, Schema } from "effect";
+import { Context, Data, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Account } from "../../../contracts/account.js";
@@ -42,7 +42,17 @@ import type {
 	ApplySessionCommandOptions,
 	SessionCommandError,
 } from "./session-command.js";
+import type { SessionEventBusTag } from "./session-event-bus.js";
 import { readSessionWorktreeOwnership } from "./session-worktree-deletion.js";
+
+/** The session was deleted while a folder lookup waited for its launch to be ready. */
+export class SessionGone extends Data.TaggedError("SessionGone")<{
+	readonly sessionId: string;
+}> {
+	override get message() {
+		return `Session ${this.sessionId} was deleted before its folder was ready`;
+	}
+}
 
 export interface SessionWorkspace {
 	/** Resolve an existing workspace before a draft has a persisted session. */
@@ -112,13 +122,19 @@ export interface SessionWorkspace {
 	/**
 	 * A request's folders, read without a launch permit: the named session's
 	 * Effective Folders, or the caller's project folders when it names none.
+	 * A preparing session has no Effective Folders yet, so this waits until its
+	 * launch is ready, and fails with SessionGone if the session is deleted first.
 	 */
 	readonly folders: (
 		sessionId: string | undefined,
 	) => Effect.Effect<
 		Effect.Success<ReturnType<typeof readWorkspaceFolders>>,
-		ConduitError | ReadQueryEffectError | SqlError | Schema.SchemaError,
-		ConfigTag | ReadQueryEffectTag
+		| ConduitError
+		| SessionGone
+		| ReadQueryEffectError
+		| SqlError
+		| Schema.SchemaError,
+		ConfigTag | ReadQueryEffectTag | SessionEventBusTag
 	>;
 	/** A user move is pending until a matching startup or agent declaration acknowledges it. */
 	readonly claudeWorktreeState: (sessionId: string) => Effect.Effect<

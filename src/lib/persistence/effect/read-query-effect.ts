@@ -945,6 +945,8 @@ export interface ReadQueryEffect {
 				readonly version: number;
 				readonly deleted: boolean;
 				readonly projectSlug?: string;
+				/** The draft a failed launch handed back as it deleted the session. */
+				readonly returnedTo?: string;
 			}[];
 			/**
 			 * With `removed`: the version tombstones were first kept at. A range
@@ -1302,6 +1304,7 @@ type StoredSidebarRow = {
 	row: string | null;
 	workspace_hint_sequence: number | null;
 	deleted: number;
+	returned_to: string | null;
 };
 
 /** What a family's rows roll up beyond themselves: Side Threads, parent edges, unread members and prompts. */
@@ -1438,6 +1441,9 @@ const sidebarTombstones = (stored: readonly StoredSidebarRow[]) =>
 						version: stamp.version,
 						deleted: stamp.deleted === 1,
 						projectSlug: stamp.project_id,
+						...(stamp.returned_to !== null && {
+							returnedTo: stamp.returned_to,
+						}),
 					},
 				]
 			: [],
@@ -2616,7 +2622,10 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			const ranged = range?.after !== undefined;
 			const stored = yield* sql<StoredSidebarRow>`
 				SELECT session_sidebar.session_id, session_sidebar.project_id, session_sidebar.version, row,
-					workspace_hint_sequence, sessions.id IS NULL AS deleted
+					workspace_hint_sequence, sessions.id IS NULL AS deleted,
+					CASE WHEN sessions.id IS NULL THEN (SELECT json_extract(data, '$.returnedTo') FROM events
+						WHERE events.session_id = session_sidebar.session_id AND type = 'session.deleted'
+						ORDER BY sequence DESC LIMIT 1) END AS returned_to
 				FROM session_sidebar LEFT JOIN sessions
 					ON sessions.id = session_sidebar.session_id
 				WHERE session_sidebar.version > ${floor} AND session_sidebar.version <= ${ceiling}

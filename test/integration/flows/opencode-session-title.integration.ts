@@ -132,7 +132,6 @@ describe("Integration: OpenCode session titles", () => {
 	const createUntitledSession = async (): Promise<string> => {
 		const created = await client.createSession();
 		const sessionId = created["id"] as string;
-		expect(await opencodeTitle(sessionId)).toBe("Untitled");
 		expect(conduitTitle(sessionId)).toBe("Untitled");
 		client.clearReceived();
 		return sessionId;

@@ -20,6 +20,7 @@ import {
 	getCurrentRoute,
 	getCurrentSearchParams,
 	getCurrentSessionId,
+	getDraftHref,
 	getNewDraftId,
 	navigate,
 	normalizeRoute,
@@ -179,8 +180,23 @@ export const selection = {
 	},
 };
 
+/** A deleted session's draft, when a failed launch handed its first message back there. */
+const returnedTo = new Map<string, { draftId: string; project: string }>();
+
+/** The draft a failed launch handed back, else the next session in the list, else home. */
+function routeAfterDeletion(sessionId: string): string {
+	const returned = returnedTo.get(sessionId);
+	if (returned) return getDraftHref(returned.draftId, returned.project);
+	const next = getFilteredSessions().find((row) => row.id !== sessionId);
+	return next ? `/s/${next.id}` : "/";
+}
+
 /** Called only for a confirmed deletion, including a deletion in another tab. */
-export function markSessionDeleted(sessionId: string): void {
+export function markSessionDeleted(
+	sessionId: string,
+	returned?: { readonly draftId: string; readonly project: string },
+): void {
+	if (returned) returnedTo.set(sessionId, returned);
 	placement.set(sessionId, "deleted");
 }
 
@@ -236,10 +252,7 @@ export function watchSelection(): () => void {
 					replaceRoute("/");
 				} else if (current.kind === "deleted") {
 					placeSavedDraw(current.sessionId, null);
-					const next = getFilteredSessions().find(
-						(row) => row.id !== current.sessionId,
-					);
-					replaceRoute(next ? `/s/${next.id}` : "/");
+					replaceRoute(routeAfterDeletion(current.sessionId));
 				}
 			});
 		});

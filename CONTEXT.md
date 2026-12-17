@@ -179,13 +179,15 @@ sidebar's automatic rule and return to Active when messaged, with that merge
 ignored for the resumed work.
 
 Conduit's Worktree daemon service creates a checkout under
-`<configDir>/worktrees/<project>/<session>/<folder>` before the session exists,
-then the Session Workspace service records its launch move. By default it starts
+`<configDir>/worktrees/<project>/<session>/<folder>` while the session is
+Preparing, then Session Launch records its launch move through the Session
+Workspace service in the ready commit. By default it starts
 from the folder's committed HEAD on its current branch. A new worktree draft can
 choose a local base branch for the primary Project Folder; other git folders
 still start from their own current HEAD. Tags, remote refs and revision
-expressions cannot be bases. Invalid bases fail before any checkout, branch or
-session is created, and a base requires New worktree mode. Uncommitted changes
+expressions cannot be bases. Invalid bases fail before any checkout or branch
+is created, and the Preparing session returns to its draft. A base requires New
+worktree mode. Uncommitted changes
 stay in the original checkout. Creation or launch failure rolls back the checkout
 and its new branch. These worktrees cannot become projects or Project Folders.
 
@@ -246,13 +248,38 @@ complete worktrees map and origin as a launch move before their first turn.
 Conduit-created worktrees never fall back automatically: a missing checkout is
 reported on read and requires explicit recreation or a user move to the main folder.
 
+## Session Launch
+
+**Session Launch** turns a draft's first send into a session. Its first commit
+writes the session, admits the first message and promotes the draft, so every
+client shows the row at once. It owns the session's launch from that commit to
+ready, and the one routine that ends a launch that fails, is deleted or is cut
+off by a restart. Only Session Launch appends `session.launch_*` events.
+
+A session is **Preparing** while its launch has started and is not ready. A
+local launch is ready in its first commit; a New worktree launch is Preparing
+while it builds the worktree. A Preparing session has no Effective Folders: the
+folder lookup waits for ready, so terminals, diff and turns start in the
+worktree. Its inbox admits messages but holds them until ready.
+
+A **Launch Intent** is what a launch claims before it writes anything: paths,
+branch, base and the branch's creation marker. Session Launch records it as
+`session.launch_reserved`, so undoing a launch after a crash knows what to
+remove and never deletes a branch it did not create.
+
+**Workspace Preparation** is Session Launch's internal seam for making a
+workspace: `reserve` reads and validates and returns the Launch Intent,
+`materialize` writes it and reports progress, and `undo` removes it,
+idempotently and from partial work.
+See [ADR-0019](docs/adr/0019-a-launch-is-a-phase-of-the-session.md).
+
 ## Setup Script
 
 A **Setup Script** prepares a New worktree session before its first agent turn.
 The daemon project setting takes precedence over the Project File. Empty or
 whitespace-only settings clear the override. Local sessions never run setup.
-Creation returns as soon as the session and worktrees exist; its first turn waits
-for setup to finish. The script runs in the Effective Working Directory through
+Creation returns as soon as the session exists; its first turn waits for the
+launch to be ready and for setup to finish. The script runs in the Effective Working Directory through
 the user's shell with the project's shell environment. Output is merged, streamed
 and capped at 64 KiB with a truncation note. A ten-minute timeout kills its process
 group. A daemon-lifetime pipe also stops the group if the daemon dies. Failure

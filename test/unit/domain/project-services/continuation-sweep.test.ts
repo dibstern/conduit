@@ -99,6 +99,7 @@ import { activeRunEvents } from "../../../helpers/ledger-tasks.js";
 import {
 	makeMockLogger,
 	makeMockOpenCodeAPI,
+	NoSessionTitles,
 } from "../../../helpers/mock-factories.js";
 import { usageReading } from "../../../helpers/usage.js";
 
@@ -248,6 +249,8 @@ const withContinuationAdmission = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
 			start: Effect.void,
 			submit: () => Effect.die("This fixture only dispatches continuations"),
 			admit: () => Effect.die("This fixture only dispatches continuations"),
+			returnQueued: () =>
+				Effect.die("This fixture only dispatches continuations"),
 			cancel: () => Effect.die("This fixture only dispatches continuations"),
 			sendNow: () => Effect.die("This fixture only dispatches continuations"),
 		}),
@@ -489,7 +492,10 @@ const resetInboxFixture = Effect.gen(function* () {
 			}).pipe(Effect.orDie),
 	};
 	const inboxContext = yield* Layer.build(
-		SessionInboxLive.pipe(Layer.provide(DaemonTurnsOrOwn)),
+		SessionInboxLive.pipe(
+			Layer.provide(DaemonTurnsOrOwn),
+			Layer.provide(NoSessionTitles),
+		),
 	).pipe(
 		Effect.provide(InputDraftsLive),
 		Effect.provideService(ContinuationTag, continuation),

@@ -71,6 +71,7 @@ export default defineConfig({
 				"**/harness-store-contention.spec.ts",
 				"**/harness-trace-artifact-pin.spec.ts",
 				"**/harness-transcript-performance.spec.ts",
+				"**/harness-worktree-launch.spec.ts",
 			],
 			use: {
 				viewport: { width: 393, height: 852 },

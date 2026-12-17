@@ -213,15 +213,17 @@ const deltaEnvelopes = <T>(
 		readonly version: number;
 		readonly deleted?: boolean;
 		readonly projectSlug?: string;
+		readonly returnedTo?: string;
 	}[],
 ): Envelope<T>[] =>
 	[
-		...removed.map(({ id, version, deleted, projectSlug }) => ({
+		...removed.map(({ id, version, deleted, projectSlug, returnedTo }) => ({
 			_tag: "remove" as const,
 			id,
 			sequence: version,
 			...(deleted === true ? { deleted } : {}),
 			...(projectSlug === undefined ? {} : { projectSlug }),
+			...(returnedTo === undefined ? {} : { returnedTo }),
 		})),
 		...rows.map(({ item, version }) => ({
 			_tag: "upsert" as const,

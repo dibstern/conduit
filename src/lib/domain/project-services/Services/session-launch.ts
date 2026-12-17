@@ -1,10 +1,22 @@
 // Session Launch: a session from the send that starts it to ready. It chooses the session id and
 // composes each module's own write into the launch's commit: the session command its creation,
-// the draft its promotion, the inbox its first message's admission. It never touches providers.
+// the draft its promotion, the inbox its first message's admission. A new worktree launch is
+// then preparing until a second commit records its workspace and readiness, or its ending
+// deletes it and hands the draft back. It never touches providers.
 
-import { Effect, Fiber, Option } from "effect";
+import { Effect, Exit, Fiber, Option, Schema } from "effect";
+import { SqlClient } from "effect/sql";
 import type { Account } from "../../../contracts/account.js";
-import { PROVIDER_DRIVERS } from "../../../contracts/provider-instance.js";
+import {
+	PROVIDER_DRIVERS,
+	PROVIDER_SESSION_CAPABILITIES,
+} from "../../../contracts/provider-instance.js";
+import {
+	WorkspaceIntentSchema,
+	WorkspaceMoveError,
+} from "../../../contracts/session-workspace.js";
+import * as Failure from "../../../effect/failure-classification.js";
+import { formatErrorDetail } from "../../../errors.js";
 import { sessionInputRequest } from "../../../handlers/prompt.js";
 import {
 	type CommitAndSignalProject,
@@ -16,6 +28,10 @@ import type { TurnSettings } from "../../../provider/turn-settings.js";
 import type { ProviderCall } from "../../../provider/types.js";
 import type { SessionPermissionMode } from "../../../shared-types.js";
 import { publishSessionCreated } from "../../daemon/Services/daemon-pubsub.js";
+import { LaunchProgressTracker } from "../../daemon/Services/launch-progress.js";
+import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
+import * as WorkspacePreparation from "../../daemon/Services/workspace-preparation.js";
+import type { LaunchStepReport } from "../../daemon/Services/worktree-service.js";
 import { DraftPreWarmTag } from "./draft-prewarm.js";
 import { InputDraftsTag } from "./input-drafts.js";
 import { ConfigTag } from "./services.js";
@@ -25,12 +41,19 @@ import {
 } from "./session-command.js";
 import { inputSessionId, SessionInboxTag } from "./session-inbox.js";
 import { SessionManagerError } from "./session-manager-error.js";
-import { createLocalSessionId } from "./session-manager-service.js";
+import {
+	createLocalSessionId,
+	projectSessionManager,
+} from "./session-manager-service.js";
 import { clearSession, setPermissionMode } from "./session-overrides-state.js";
+import { SessionSetupTag } from "./session-setup.js";
+import {
+	type ResolvedWorkspaceTarget,
+	SessionWorkspaceTag,
+} from "./session-workspace.js";
 
-/** A send from a draft into a new session in the project folder itself. */
-export interface LocalLaunchPlan {
-	readonly kind: "local";
+/** A send from a draft into a new session. */
+interface LaunchPlanBase {
 	/** The browser that sent it. */
 	readonly originId: string;
 	readonly title?: string;
@@ -56,21 +79,49 @@ export interface LocalLaunchPlan {
 	};
 }
 
-/**
- * Launch a session: its first commit holds the session with its launch, the launch's ready
- * mark, the first message's admission and the draft's promotion. A draft already sent is
- * refused there, so nothing is recorded. Runs to completion whether or not the caller waits.
- */
-export const launch = (plan: LocalLaunchPlan) =>
-	Effect.forkDetach(launchLocal(plan)).pipe(Effect.flatMap(Fiber.join));
+/** A session in the project folder itself, ready in its first commit. */
+export interface LocalLaunchPlan extends LaunchPlanBase {
+	readonly kind: "local";
+}
 
-const launchLocal = (plan: LocalLaunchPlan) =>
+/** A session in a new worktree of every project folder, preparing until Git is done. */
+export interface NewWorktreeLaunchPlan extends LaunchPlanBase {
+	readonly kind: "new-worktree";
+	readonly worktree: {
+		/** The project folder's local start branch. */
+		readonly base?: string | undefined;
+		readonly fromOrigin?: boolean | undefined;
+	};
+	/** The browser watches this attempt's Git steps under it. */
+	readonly launchId?: string | undefined;
+}
+
+export type LaunchPlan = LocalLaunchPlan | NewWorktreeLaunchPlan;
+
+/**
+ * Launch a session: its first commit holds the session with its launch, the first message's
+ * admission and the draft's promotion; a local launch's also holds its ready mark. A draft
+ * already sent is refused there, so nothing is recorded. Runs to completion whether or not the
+ * caller waits; a new worktree's preparation runs on after it returns.
+ */
+export const launch = (plan: LaunchPlan) =>
+	Effect.forkDetach(launchSession(plan)).pipe(Effect.flatMap(Fiber.join));
+
+const launchSession = (plan: LaunchPlan) =>
 	Effect.gen(function* () {
 		const driver = PROVIDER_DRIVERS[plan.account.driver];
 		if (!driver.usesLocalSessions && !driver.runsOpenCodeServer)
 			return yield* new SessionManagerError({
 				operation: "createSession",
 				cause: `Driver "${plan.account.driver}" does not support session creation`,
+			});
+		if (
+			plan.kind === "new-worktree" &&
+			!PROVIDER_SESSION_CAPABILITIES[plan.account.driver].supportsNewWorktree
+		)
+			return yield* new WorkspaceMoveError({
+				path: (yield* ConfigTag).projectDir,
+				reason: "unsupported-provider",
 			});
 		const commit = yield* makeCommitAndSignal;
 		const { sessionId, discardReserved } = yield* reserveSession(plan);
@@ -85,19 +136,31 @@ const launchLocal = (plan: LocalLaunchPlan) =>
 			yield* discardReserved;
 			return { sessionId: launched.sessionId };
 		}
-		yield* publishSessionCreated(sessionId);
-		yield* launched.published;
+		// Every client sees the draft promoted before its launch can end and hand it back.
+		yield* publishSessionCreated(sessionId).pipe(
+			Effect.andThen(launched.published),
+			Effect.ensuring(
+				plan.kind === "new-worktree"
+					? forkPreparation(plan, sessionId)
+					: Effect.void,
+			),
+		);
 		return { sessionId };
 	}).pipe(Effect.withSpan("session.launch"));
 
 /** The draft's prewarmed session when its launch settings match, else a new id. */
-const reserveSession = (plan: LocalLaunchPlan) =>
+const reserveSession = (plan: LaunchPlan) =>
 	Effect.gen(function* () {
 		const { draft } = plan;
 		const prewarm = yield* Effect.serviceOption(DraftPreWarmTag);
-		// A mismatched or missing key discards the reservation instead of adopting it.
+		// A mismatched or missing key discards the reservation instead of adopting it. A prewarmed
+		// session runs in the project folder, so a new worktree's launch never adopts one.
 		const reserved = Option.isSome(prewarm)
-			? yield* prewarm.value.take(plan.originId, draft.id, draft.launchKey)
+			? yield* prewarm.value.take(
+					plan.originId,
+					draft.id,
+					plan.kind === "local" ? draft.launchKey : undefined,
+				)
 			: undefined;
 		return reserved === undefined || Option.isNone(prewarm)
 			? { sessionId: createLocalSessionId(), discardReserved: Effect.void }
@@ -115,8 +178,7 @@ const reserveSession = (plan: LocalLaunchPlan) =>
  * writes nothing; otherwise each module joins its own write and returns its publication.
  */
 const writeLaunch =
-	(plan: LocalLaunchPlan, sessionId: string) =>
-	(project: CommitAndSignalProject) =>
+	(plan: LaunchPlan, sessionId: string) => (project: CommitAndSignalProject) =>
 		Effect.gen(function* () {
 			const { account, draft, firstMessage } = plan;
 			const known =
@@ -126,6 +188,7 @@ const writeLaunch =
 			const eventStore = yield* EventStoreEffectTag;
 			const drafts = yield* InputDraftsTag;
 			const opencode = PROVIDER_DRIVERS[account.driver].runsOpenCodeServer;
+			const local = plan.kind === "local";
 			const now = Date.now();
 			yield* applySessionCommand(
 				{
@@ -135,7 +198,7 @@ const writeLaunch =
 						title: normalizeSessionTitle(plan.title),
 						provider: account.id,
 						permissionMode: plan.permissionMode,
-						launch: { kind: "local", startedAt: now },
+						launch: { kind: plan.kind, startedAt: now },
 						...(opencode && { driver: account.driver }),
 					},
 				},
@@ -144,17 +207,18 @@ const writeLaunch =
 					pick: plan.pick,
 					upstreamAdapter: null,
 					// An OpenCode session's first turn creates its native session here.
-					...(opencode && { nativeDirectory: config.projectDir }),
+					...(opencode && local && { nativeDirectory: config.projectDir }),
 				},
 			);
-			yield* project(
-				yield* eventStore.appendBatch([
-					canonicalEvent("session.launch_ready", sessionId, {
-						sessionId,
-						readyAt: now,
-					}),
-				]),
-			);
+			if (local)
+				yield* project(
+					yield* eventStore.appendBatch([
+						canonicalEvent("session.launch_ready", sessionId, {
+							sessionId,
+							readyAt: now,
+						}),
+					]),
+				);
 			yield* setPermissionMode(sessionId, plan.permissionMode);
 			const promoted = yield* drafts.promote(
 				{ draft: draft.id },
@@ -168,7 +232,7 @@ const writeLaunch =
 
 /** The first message's admission, joined to the launch's commit. */
 const admitFirstMessage = (
-	{ originId, firstMessage }: LocalLaunchPlan,
+	{ originId, firstMessage }: LaunchPlan,
 	sessionId: string,
 	project: CommitAndSignalProject,
 ) =>
@@ -191,3 +255,248 @@ const admitFirstMessage = (
 			{ project },
 		);
 	});
+
+const isPreparing = (sessionId: string) =>
+	Effect.flatMap(
+		SqlClient.SqlClient,
+		(sql) => sql`SELECT 1 FROM sessions WHERE id = ${sessionId}
+			AND launch_started_at IS NOT NULL AND launch_ready_at IS NULL`,
+	).pipe(Effect.map((rows) => rows.length > 0));
+
+/**
+ * Prepare in the session's owner scope: deleting the session or closing its project interrupts
+ * the preparation and leaves the row preparing, for an ending to finish.
+ */
+const forkPreparation = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
+	Effect.gen(function* () {
+		const prepared = prepare(plan, sessionId).pipe(
+			Effect.catchCause((cause) =>
+				Failure.isInterruptedOnly(cause)
+					? Effect.void
+					: // Its own fiber: the ending's delete closes the scope this one runs in.
+						Effect.asVoid(
+							Effect.forkDetach(
+								endLaunch(
+									sessionId,
+									formatErrorDetail(Failure.squashCause(cause)),
+								),
+							),
+						),
+			),
+		);
+		const run = Effect.provide(
+			prepared,
+			yield* Effect.context<Effect.Services<typeof prepared>>(),
+		);
+		const owners = yield* Effect.serviceOption(OwnerScopes);
+		if (Option.isNone(owners)) {
+			yield* Effect.forkDetach(run);
+			return;
+		}
+		yield* owners.value.sessionScope(sessionId).pipe(
+			Effect.flatMap((scope) =>
+				scope.acquire<unknown, never, never>(
+					Effect.forkScoped(Effect.interruptible(run), {
+						uninterruptible: "inherit",
+					}),
+				),
+			),
+			// Closed: the session is gone before its preparation reserved anything.
+			Effect.catchTag("OwnerScopeClosedError", () => Effect.void),
+			Effect.catch((error) =>
+				Effect.logWarning(
+					"Launch prepares without a session owner",
+					error,
+				).pipe(Effect.andThen(Effect.forkDetach(run))),
+			),
+		);
+	}).pipe(Effect.asVoid);
+
+/**
+ * Record the reserved worktrees before Git writes anything, so any ending can undo them; create
+ * them; start setup; then one commit, admitted only while the session is still preparing, records the
+ * workspace and readiness. The inbox hands its held first message off on that commit's advance.
+ */
+const prepare = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
+	Effect.gen(function* () {
+		const config = yield* ConfigTag;
+		const eventStore = yield* EventStoreEffectTag;
+		const workspace = yield* SessionWorkspaceTag;
+		const commit = yield* makeCommitAndSignal;
+		const report = yield* beginLaunchProgress(plan.launchId);
+		const intent = yield* WorkspacePreparation.reserveNewWorktree(
+			{
+				projectSlug: config.slug,
+				sessionId,
+				folders: [config.projectDir, ...(config.extraFolders ?? [])],
+				base: plan.worktree.base,
+				fromOrigin: plan.worktree.fromOrigin,
+			},
+			report,
+		);
+		yield* commit.write((project) =>
+			eventStore
+				.appendBatch([
+					canonicalEvent("session.launch_reserved", sessionId, {
+						sessionId,
+						intent,
+					}),
+				])
+				.pipe(Effect.flatMap(project)),
+		);
+		const ownership = yield* WorkspacePreparation.materialize(intent, report);
+		const targets = yield* Effect.forEach(
+			Object.entries(intent.worktree.worktrees),
+			([folder, path]) =>
+				workspace.resolve(sessionId, path, "launch", "conduit", folder),
+		);
+		const recorded = targets.map((target, index) =>
+			index === 0 ? { ...target, ownership } : target,
+		);
+		// Its gate stands before the ready commit wakes the drain, so the first turn waits for it.
+		const setup = yield* Effect.serviceOption(SessionSetupTag);
+		if (Option.isSome(setup))
+			yield* setup.value.start(sessionId, intent.directory);
+		const ready = yield* workspace.withLaunch(
+			sessionId,
+			commit.write((project) => commitReady(sessionId, recorded, project)),
+		);
+		// Deleted while Git ran by a delete that did not stop it: nothing else owns the worktrees.
+		if (!ready) return yield* WorkspacePreparation.undo(intent);
+	}).pipe(
+		Effect.onExit((exit) => finishLaunchProgress(plan.launchId, exit)),
+		Effect.withSpan("session.launch.prepare"),
+	);
+
+/** Start the launch's progress feed, when the send asked for one; its steps report there. */
+const beginLaunchProgress = (launchId: string | undefined) =>
+	Effect.gen(function* () {
+		const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
+		if (launchId === undefined || Option.isNone(tracker)) return undefined;
+		yield* tracker.value.begin(launchId);
+		const report: LaunchStepReport = (step, update) =>
+			tracker.value.step(launchId, step, update);
+		return report;
+	});
+
+/** End the launch's progress feed with the preparation's outcome. */
+const finishLaunchProgress = (
+	launchId: string | undefined,
+	exit: Exit.Exit<unknown, { readonly message: string }>,
+) =>
+	Effect.gen(function* () {
+		const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
+		if (launchId === undefined || Option.isNone(tracker)) return;
+		yield* tracker.value.finish(
+			launchId,
+			Exit.isSuccess(exit)
+				? undefined
+				: Option.match(Failure.firstFailure(exit.cause), {
+						onNone: () => "The launch stopped.",
+						onSome: (error) => error.message,
+					}),
+		);
+	});
+
+/** The ready commit's writes, made only while the session is still preparing. */
+const commitReady = (
+	sessionId: string,
+	targets: ReadonlyArray<ResolvedWorkspaceTarget>,
+	project: CommitAndSignalProject,
+) =>
+	Effect.gen(function* () {
+		if (!(yield* isPreparing(sessionId))) return false;
+		const workspace = yield* SessionWorkspaceTag;
+		const eventStore = yield* EventStoreEffectTag;
+		yield* Effect.forEach(
+			targets,
+			(target) => workspace.record(sessionId, target, "launch", { project }),
+			{ discard: true },
+		);
+		yield* project(
+			yield* eventStore.appendBatch([
+				canonicalEvent("session.launch_ready", sessionId, {
+					sessionId,
+					readyAt: Date.now(),
+				}),
+			]),
+		);
+		return true;
+	});
+
+const decodeIntent = Schema.decodeUnknownEffect(
+	Schema.fromJsonString(WorkspaceIntentSchema),
+);
+
+/**
+ * End a preparing launch that will not become ready: undo its recorded worktrees, then one
+ * commit, admitted only while the session is still preparing, hands its draft and queued
+ * inputs back with `error` and deletes it. Undo runs first, so a crash between the two leaves
+ * the row preparing for the next ending; an undo that fails hands its paths to the delete's
+ * cleanup. Callers must not race a live preparation: its own failure, or recovery after it.
+ */
+export const endLaunch = (sessionId: string, error: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		if (!(yield* isPreparing(sessionId))) return;
+		const drafts = yield* InputDraftsTag;
+		const inbox = yield* SessionInboxTag;
+		const [reserved] = yield* sql<{ intent: string }>`
+			SELECT json_extract(data, '$.intent') AS intent FROM events
+			WHERE session_id = ${sessionId} AND type = 'session.launch_reserved'
+			ORDER BY sequence DESC LIMIT 1`;
+		const intent = reserved && (yield* decodeIntent(reserved.intent));
+		const leftoverPaths: readonly string[] =
+			intent?.kind !== "new-worktree"
+				? []
+				: yield* WorkspacePreparation.undo(intent).pipe(
+						Effect.as([]),
+						Effect.catch((cause) =>
+							Effect.logWarning(
+								`Launch ${sessionId} left worktrees it could not undo`,
+								cause,
+							).pipe(
+								Effect.as(intent.worktree.checkouts.map(({ path }) => path)),
+							),
+						),
+					);
+		// Only this ending unpromotes the draft, so it is still the one the commit hands back.
+		const [draft] = yield* sql<{ draft_key: string }>`
+			SELECT draft_key FROM input_drafts
+			WHERE kind = 'draft' AND promoted_session_id = ${sessionId}`;
+		// Set by the commit that admits the delete; published once it has committed.
+		let handedBack: Effect.Effect<void> = Effect.void;
+		const manager = yield* projectSessionManager;
+		yield* manager.deleteSession(sessionId, {
+			cause: "launch-failed",
+			ending: {
+				leftoverPaths,
+				...(draft && { returnedTo: draft.draft_key }),
+				admit: (project) =>
+					Effect.gen(function* () {
+						if (!(yield* isPreparing(sessionId))) return false;
+						if (!draft) return true;
+						// Unpromoted first: the delete removes drafts still promoted to the session.
+						const unpromoted = yield* drafts.unpromote(
+							draft.draft_key,
+							sessionId,
+							error,
+							{ project },
+						);
+						const returned = yield* inbox.returnQueued(
+							sessionId,
+							{ draft: draft.draft_key },
+							{ project },
+						);
+						handedBack = Effect.andThen(unpromoted, returned);
+						return true;
+					}).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+			},
+		});
+		yield* handedBack;
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.logError(`Launch ${sessionId} could not end`, cause),
+		),
+		Effect.withSpan("session.launch.end"),
+	);

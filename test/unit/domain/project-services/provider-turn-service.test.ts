@@ -2408,7 +2408,8 @@ describe("ProviderTurnService", () => {
 
 				expect(readQuery.getSessionMessagesWithParts).not.toHaveBeenCalled();
 				expect(persist.persistUserMessage).not.toHaveBeenCalled();
-				expect(events).toEqual(["title"]);
+				// Admission asks for the title; dispatching the turn does not.
+				expect(events).toEqual([]);
 				expect(providerState.getState).toHaveBeenCalledWith("session-1");
 				expect(providerState.nativeThread).not.toHaveBeenCalled();
 				expect(command).toMatchObject({

@@ -229,6 +229,8 @@ export const EnvelopeSchema = <A, I = A, RD = never, RE = RD>(
 			deleted: Schema.optional(Schema.Boolean),
 			/** Retained producer provenance when a Session Row no longer exists. */
 			projectSlug: Schema.optional(Schema.String),
+			/** The draft a failed launch handed back as it deleted the session. */
+			returnedTo: Schema.optional(Schema.String),
 		}),
 	]);
 

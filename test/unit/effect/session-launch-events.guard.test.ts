@@ -44,8 +44,9 @@ describe("session launch events", () => {
 	it("keeps Session Launch honest: its appends are still there to confine", () => {
 		// Without this, moving the append elsewhere under a new spelling would pass vacuously.
 		const source = readFileSync(join(REPO_ROOT, SESSION_LAUNCH), "utf8");
-		expect(source.match(LAUNCH_APPEND)).toEqual([
-			'canonicalEvent("session.launch_',
-		]);
+		// A local launch's ready mark, then a new worktree's reservation and ready mark.
+		expect(source.match(LAUNCH_APPEND)).toEqual(
+			Array(3).fill('canonicalEvent("session.launch_'),
+		);
 	});
 });

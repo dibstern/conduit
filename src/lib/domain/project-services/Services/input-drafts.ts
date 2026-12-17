@@ -141,6 +141,13 @@ export interface InputDrafts {
 		key: InputDraftKey,
 		sessionId: string,
 	) => Effect.Effect<void, SqlError>;
+	/** Hand a failed launch's draft back from its session, saving why. */
+	readonly unpromote: (
+		draftId: string,
+		sessionId: string,
+		launchError: string,
+		options?: DraftJoin,
+	) => Effect.Effect<Effect.Effect<void>, SqlError>;
 	readonly subscribe: (key: InputDraftKey) => Stream.Stream<InputDraftEnvelope>;
 	readonly listDrafts: () => Stream.Stream<readonly DraftListItem[], SqlError>;
 	readonly invalidateList: () => Effect.Effect<void>;
@@ -671,6 +678,15 @@ export const makeInputDrafts: Effect.Effect<
 					const actualKey = yield* resolveKey(key);
 					const restored =
 						text !== undefined && "session" in actualKey ? text : undefined;
+					// A failed launch's draft takes its first message back ahead of anything typed since.
+					const returned =
+						text !== undefined &&
+						"draft" in actualKey &&
+						(yield* sql`UPDATE input_drafts
+							SET text = ${text} || CASE WHEN text != '' AND text != ${text} THEN '\n\n' || text ELSE '' END,
+								updated_at = ${observedAt}
+							WHERE draft_key = ${actualKey.draft} AND kind = 'draft' AND promoted_session_id IS NULL
+							RETURNING draft_key`).length > 0;
 					if (restored !== undefined && "session" in actualKey) {
 						const rows =
 							yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
@@ -686,7 +702,7 @@ export const makeInputDrafts: Effect.Effect<
 					}
 					if (yield* ensureDraft(actualKey, undefined, observedAt))
 						yield* restoreAttachments(actualKey, inputId, refs, observedAt);
-					return publish(restored);
+					return publish(returned ? text : restored);
 				}),
 				options,
 			),
@@ -832,6 +848,18 @@ export const makeInputDrafts: Effect.Effect<
 					yield* sql`UPDATE draft_attachments SET draft_key = ${keyOf(key)} WHERE draft_key = ${sessionId}`;
 					yield* sql`DELETE FROM input_drafts WHERE draft_key = ${sessionId} AND kind = 'session'`;
 				}),
+			),
+		unpromote: (draftId, sessionId, launchError, options) =>
+			joinable(
+				Effect.gen(function* () {
+					const returned = yield* sql<{ draft_key: string }>`UPDATE input_drafts
+						SET promoted_session_id = NULL, launch_error = ${launchError}, updated_at = ${Date.now()}
+						WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id = ${sessionId}
+						RETURNING draft_key`;
+					if (returned.length === 0) return Effect.void;
+					return snapshotGate.withPermits(1)(publishDraft({ draft: draftId }));
+				}),
+				options,
 			),
 		subscribe: (key) =>
 			Stream.unwrap(

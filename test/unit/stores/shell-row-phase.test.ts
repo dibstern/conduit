@@ -320,14 +320,14 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 		openSessionForSetup(null);
 		replaceRoute("/new?project=project-a");
-		// A new-worktree send still submits its first message after creating the session.
+		// An existing-worktree send still submits its first message after creating the session.
 		const sent = control.send({
 			draft: {
 				projectSlug: "project-a",
 				originId: "browser",
 				draftId: "redirect-draft",
 				permissionMode: "ask",
-				newWorktree: true,
+				worktreePath: "/tmp/worktree",
 			},
 			text: "Hello",
 			delivery: "queue",
@@ -373,7 +373,7 @@ describe("turn control sends over the browser RPC wire", () => {
 				originId: "browser",
 				draftId: "late-draft",
 				permissionMode: "ask",
-				newWorktree: true,
+				worktreePath: "/tmp/worktree",
 			},
 			text: "Hello",
 			delivery: "queue",

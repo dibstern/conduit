@@ -400,8 +400,13 @@ export type ApplySessionCommandOptions = {
 	 * a later commit, and readers between the two resolve this, not the root.
 	 */
 	readonly nativeDirectory?: string;
-	/** A standalone commit may decline before append, under its write permit and transaction. */
-	readonly beforeWrite?: Effect.Effect<boolean, SqlError>;
+	/**
+	 * A standalone commit may decline before append, under its write permit and transaction.
+	 * It may join its own writes through `project`; a failure aborts the commit.
+	 */
+	readonly beforeWrite?: (
+		project: CommitAndSignalProject,
+	) => Effect.Effect<boolean, unknown>;
 	/**
 	 * Override the provider adapter while retaining the canonical
 	 * append/project/sync pipeline. SessionManager uses this to fold its richer
@@ -622,7 +627,9 @@ export const applySessionCommand = (
 					options.beforeWrite !== undefined
 						? commitAndSignal.write((project) =>
 								Effect.gen(function* () {
-									applied = yield* options.beforeWrite ?? Effect.succeed(true);
+									applied = options.beforeWrite
+										? yield* options.beforeWrite(project)
+										: true;
 									return applied ? yield* write(project) : Effect.void;
 								}),
 							)

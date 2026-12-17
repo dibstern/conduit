@@ -24,6 +24,7 @@ import {
 } from "../../../contracts/limit-recovery.js";
 import { getProviderDriver } from "../../../contracts/provider-instance.js";
 import { advanceTouchesScope } from "../../../contracts/read-model-advance.js";
+import { isPlaceholderTitle } from "../../../contracts/session-title.js";
 import {
 	type InputAdmittedPayload,
 	type InputCancelledPayload,
@@ -85,6 +86,7 @@ import {
 } from "./session-command.js";
 import { SessionEventBusTag } from "./session-event-bus.js";
 import { OverridesStateTag } from "./session-overrides-state.js";
+import { SessionTitleServiceTag } from "./session-title-service.js";
 
 /** A named account uses its driver's captured steering contract. */
 export const providerSteers = (account: Account | undefined): boolean =>
@@ -112,6 +114,8 @@ export interface InboxView {
 	readonly closing?: boolean;
 	/** A head move started and not moved (82tn.49, ADR-0014): a send queues behind it. */
 	readonly headMoving?: boolean;
+	/** The session's launch is not ready: its folder does not exist yet, so every input waits. */
+	readonly preparing?: boolean;
 	/** Existing queued inputs are paused in the shared inbox read model. */
 	readonly stoppedSinceHandoff: boolean;
 	/** A usage limit cut a request off, and it is neither answered nor dismissed. */
@@ -268,13 +272,11 @@ export function decideInbox(
 			view.limited ||
 			view.usageResetsAt !== undefined ||
 			view.scheduled);
+	// The held send behind a close, the head move in progress (82tn.49), or the ready
+	// commit of a launch still preparing owns the next turn.
+	const fenced = view.closing || view.headMoving || view.preparing;
 	// An unanswered prompt blocks a new handoff even when no owned run is open.
-	const idle =
-		!view.busy &&
-		!view.steering &&
-		!view.promptOpen &&
-		!view.closing &&
-		!view.headMoving;
+	const idle = !view.busy && !view.steering && !view.promptOpen && !fenced;
 	switch (command._tag) {
 		case "Submit": {
 			if (view.known) return { _tag: "Accepted", events: [] };
@@ -289,9 +291,8 @@ export function decideInbox(
 				return !view.interruptRequested
 					? interruptForInput(sessionId, { inputId, request }, [admitted])
 					: { _tag: "Accepted", events: [admitted] };
-			// The switch's continuation, the held send behind a close, or the head move in
-			// progress (82tn.49) owns the next turn.
-			if (view.switching || view.closing || view.headMoving)
+			// The switch's continuation or a fence owns the next turn.
+			if (view.switching || fenced)
 				return { _tag: "Accepted", events: [admitted] };
 			if (!idle && command.delivery === "steer")
 				return steer(sessionId, view, { inputId, request }, [admitted]);
@@ -330,9 +331,8 @@ export function decideInbox(
 				return view.interruptRequested
 					? { _tag: "Accepted", events: [] }
 					: interruptForInput(sessionId, input, []);
-			// It waits behind the held send's close, or the head move in progress (82tn.49).
-			if (view.closing || view.headMoving)
-				return { _tag: "Accepted", events: [] };
+			// It waits behind a fence.
+			if (fenced) return { _tag: "Accepted", events: [] };
 			// Like a queued command's Run now, an open prompt must be answered first.
 			if (!idle && command.interrupt)
 				return view.promptOpen
@@ -441,6 +441,15 @@ export interface SessionInbox {
 	readonly sendNow: (
 		target: SessionInboxTarget & { readonly interrupt?: boolean },
 	) => Effect.Effect<SessionInboxOutcome, SessionInboxError>;
+	/**
+	 * Inside a failed launch's ending commit, Cancel every queued input and restore its text
+	 * and attachments to the draft the launch came from. Returns the publication.
+	 */
+	readonly returnQueued: (
+		sessionId: string,
+		to: InputDraftKey,
+		options: { readonly project: CommitAndSignalProject },
+	) => Effect.Effect<Effect.Effect<void>, SessionInboxError>;
 	/** The provider has declined this input and can no longer deliver it. */
 	readonly steerDeclined: (
 		sessionId: string,
@@ -496,6 +505,7 @@ export const SessionInboxLive = Layer.effect(
 		);
 		const overrides = yield* OverridesStateTag;
 		const bus = yield* SessionEventBusTag;
+		const titles = yield* SessionTitleServiceTag;
 		const log = yield* LoggerTag;
 		const usage = yield* Usage;
 		const continuation = yield* ContinuationTag;
@@ -539,13 +549,14 @@ export const SessionInboxLive = Layer.effect(
 					provider: string | null;
 					limited: number;
 					scheduled: number;
-					open_prompts: number;
+					prompt_open: number;
 					limit_recovery: string | null;
 					model_id: string | null;
 					interrupt_requested: string | null;
 					running: string | null;
 					closing: number;
 					head_moving: number;
+					preparing: number | null;
 					ledger_active: number;
 				}>`WITH latest_run AS (${inboxRunStatusQuery(sql, sessionId)}) SELECT
 					(SELECT status FROM latest_run) AS run_status,
@@ -557,9 +568,9 @@ export const SessionInboxLive = Layer.effect(
 					(SELECT json_extract(limit_recovery, '$.scheduledAt') IS NOT NULL
 						AND NOT json_extract(limit_recovery, '$.continued')
 						FROM sessions WHERE id = ${sessionId}) AS scheduled,
-					(SELECT COUNT(*) FROM pending_approvals
+					EXISTS (SELECT 1 FROM pending_approvals
 						WHERE session_id = ${sessionId} AND status = 'pending'
-							AND (type <> 'question' OR COALESCE(json_extract(details, '$.delivery'), '') <> 'async')) AS open_prompts,
+							AND (type <> 'question' OR COALESCE(json_extract(details, '$.delivery'), '') <> 'async')) AS prompt_open,
 					(SELECT pending.input_id FROM pending_inputs pending
 						WHERE pending.session_id = ${sessionId} AND pending.state = 'queued'
 						AND EXISTS (SELECT 1 FROM events
@@ -577,6 +588,8 @@ export const SessionInboxLive = Layer.effect(
 						AND command_id LIKE ${`${CLOSE_PREFIX}%`}
 						AND status IN ('held', 'pending', 'running', 'retryable_failed')) AS closing,
 					${headMoveInProgress(sql, sessionId)} AS head_moving,
+					(SELECT launch_started_at IS NOT NULL AND launch_ready_at IS NULL
+						FROM sessions WHERE id = ${sessionId}) AS preparing,
 					EXISTS (SELECT 1 FROM run_ledger_sessions
 						WHERE session_id = ${sessionId} AND active_run_id IS NOT NULL) AS ledger_active`;
 				const known =
@@ -632,6 +645,7 @@ export const SessionInboxLive = Layer.effect(
 					switching: fences.switching,
 					closing: facts?.closing === 1,
 					headMoving: facts?.head_moving === 1,
+					preparing: facts?.preparing === 1,
 					stoppedSinceHandoff: inboxState?.paused === true,
 					limited: facts?.limited === 1,
 					usageResetsAt:
@@ -639,7 +653,7 @@ export const SessionInboxLive = Layer.effect(
 					scheduled: facts?.scheduled === 1,
 					known,
 					providerSteers: providerSteers(Option.getOrUndefined(account)),
-					promptOpen: (facts?.open_prompts ?? 0) > 0,
+					promptOpen: facts?.prompt_open === 1,
 					running,
 				} satisfies InboxView;
 			});
@@ -1156,6 +1170,32 @@ export const SessionInboxLive = Layer.effect(
 				return { view, decision, draft: send };
 			});
 
+		// A placeholder-titled session is named from the first input it admits, even while preparing.
+		const titleOnAdmission = (sessionId: string, decision: InboxDecision) =>
+			Effect.gen(function* () {
+				const admitted =
+					decision._tag === "Accepted"
+						? decision.events.find((event) => event.type === "input.admitted")
+						: undefined;
+				if (admitted?.type !== "input.admitted" || admitted.data.continuation)
+					return;
+				const [row] = yield* sql<{ title: string }>`
+					SELECT title FROM sessions WHERE id = ${sessionId}`;
+				if (row && isPlaceholderTitle(row.title))
+					yield* titles.titleFromMessage({
+						sessionId,
+						message: admitted.data.request.text,
+					});
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() =>
+						log.warn(
+							`session=${sessionId} title on admission failed: ${formatErrorDetail(error)}`,
+						),
+					),
+				),
+			);
+
 		const submitHeld = (input: SessionInboxSubmitInput & { ahead?: boolean }) =>
 			Effect.gen(function* () {
 				const { view, decision, draft } = yield* decideSubmit(input);
@@ -1171,6 +1211,7 @@ export const SessionInboxLive = Layer.effect(
 				// A queued input handed off ahead of this one has no requesting client.
 				const own = decision.handoff?.inputId === input.inputId;
 				yield* commit(input.sessionId, decision, own ? input : DRAINED, draft);
+				yield* titleOnAdmission(input.sessionId, decision);
 				yield* requestReset(input.sessionId, view, decision);
 				return decision;
 			});
@@ -1209,10 +1250,42 @@ export const SessionInboxLive = Layer.effect(
 					const publish = yield* record(events, draft)(project);
 					return Effect.andThen(
 						publish,
-						serialised(input.sessionId)(
-							requestReset(input.sessionId, view, decision),
+						Effect.andThen(
+							titleOnAdmission(input.sessionId, decision),
+							serialised(input.sessionId)(
+								requestReset(input.sessionId, view, decision),
+							),
 						),
 					);
+				}),
+			// No session permit, as admit: the ending holds the commit permit the session permit precedes.
+			returnQueued: (sessionId, to, { project }) =>
+				Effect.gen(function* () {
+					const view = yield* readView(sessionId);
+					// Newest first, so each restore lands ahead of the next and the text reads in order.
+					const published = yield* Effect.forEach(
+						[...view.queued].reverse(),
+						({ inputId, request }) =>
+							Effect.gen(function* () {
+								const decision = decideInbox(sessionId, view, {
+									_tag: "Cancel",
+									inputId,
+								});
+								if (decision._tag === "Rejected") return Effect.void;
+								const { events } = yield* canonical(sessionId, decision.events);
+								return yield* record(events, (joined) =>
+									drafts.restore(
+										to,
+										inputId,
+										request.images ?? [],
+										request.text,
+										undefined,
+										{ project: joined },
+									),
+								)(project);
+							}),
+					);
+					return Effect.all(published, { discard: true });
 				}),
 			withSession: (sessionId, effect) => serialised(sessionId)(effect),
 			landHeadMove: (sessionId, move) =>

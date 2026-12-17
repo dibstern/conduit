@@ -370,7 +370,10 @@ for (const mode of [
 			});
 			expect(request.payload).not.toHaveProperty("worktreePath");
 			expect(request.payload).not.toHaveProperty("worktreeBase");
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Work in isolation",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
 			const pill = await checkout(page);
 			if (mode.hasTouch) {
 				await expect(
@@ -410,7 +413,10 @@ for (const mode of [
 				newWorktree: true,
 				worktreeBase: "feature/base",
 			});
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Start from the feature branch",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
 		});
 
 		test("the selected base survives switching between phone and desktop composer layouts", async ({
@@ -447,7 +453,10 @@ for (const mode of [
 				newWorktree: true,
 				worktreeBase: "feature/base",
 			});
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Keep the selected base",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
 		});
 
 		test("Existing worktree hides the base picker and sends only its path", async ({
@@ -553,7 +562,10 @@ for (const mode of [
 					({ tag }) => tag === "CreateSession",
 				);
 				expect(request.payload).toMatchObject({ newWorktree: true });
-				await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+				expect(request.payload["firstMessage"]).toMatchObject({
+					text: "Update both repositories",
+				});
+				await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
 				await expect(page.getByTestId("session-bar-title")).toHaveText(
 					"New workspace",
 				);
@@ -685,7 +697,10 @@ for (const mode of [
 				instanceId: "opencode",
 				newWorktree: true,
 			});
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Run OpenCode in isolation",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
 		});
 
 		test("switching the draft provider updates the offer and clears unsupported New worktree and base selections", async ({

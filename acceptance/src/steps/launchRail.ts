@@ -10,7 +10,7 @@ import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { detailRowsOf } from "../../../test/helpers/detail-rows.js";
 import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
 import type { StepHandler } from "../runtime.js";
-import { requireRpcControl } from "./shared.js";
+import { requireRpcControl, sentInput } from "./shared.js";
 
 type History = typeof HistoryMessageSchema.Type;
 type Setup = "is running" | "failed" | "is missing" | "succeeded";
@@ -162,10 +162,9 @@ export const launchRailHandlers: StepHandler[] = [
 		match: /^the server hands the launch to the agent$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
+			// The launch's CreateSession carries its first message.
 			const request = await rpc.waitForRequest(
-				(candidate) =>
-					candidate.tag === "input.submit" &&
-					candidate.payload["text"] === PROMPT,
+				(candidate) => sentInput(candidate)?.["text"] === PROMPT,
 			);
 			// The server places the launching message as the agent takes it; its inputId replaces the browser's copy.
 			rpc.setDetailRows(SESSION, [
@@ -173,7 +172,7 @@ export const launchRailHandlers: StepHandler[] = [
 				...detailRowsOf({
 					id: "msg-launch-user",
 					role: "user",
-					inputId: String(request.payload["inputId"]),
+					inputId: String(sentInput(request)?.["inputId"]),
 					time: { created: HANDOFF_AT },
 					parts: [{ id: "part-launch-user", type: "text", text: PROMPT }],
 				}),

@@ -7,8 +7,8 @@ import {
 /**
  * Where a session's folders are. `Unplaced` has no folders yet: the caller
  * holds no session row, so every folder answer for it is absent rather than
- * the main checkout. A preparing session will be a second placement without
- * folders.
+ * the main checkout. A preparing session has no placement yet: Session
+ * Workspace's folder lookup waits for its launch to record one.
  */
 export type WorkspacePlacement =
 	| { readonly _tag: "Unplaced" }

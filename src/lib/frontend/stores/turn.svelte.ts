@@ -282,8 +282,8 @@ function submitInput(
 }
 
 /**
- * A draft sent from its project's checkout launches locally: the CreateSession
- * that makes the session admits its first message in the same commit.
+ * A draft sent from its project's checkout, or into a new worktree, launches:
+ * the CreateSession that makes the session admits its first message in the same commit.
  */
 function localLaunch(
 	input: SendInput,
@@ -293,7 +293,6 @@ function localLaunch(
 	const { draft } = input;
 	if (
 		draft.draftId === undefined ||
-		draft.newWorktree ||
 		draft.worktreePath !== undefined ||
 		draft.projectSlug === SCRATCH_PROJECT_SLUG
 	)

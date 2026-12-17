@@ -70,6 +70,9 @@ export type Change<T> =
 			readonly sequence: number;
 			/** The item is gone, not only out of this collection. */
 			readonly deleted?: boolean | undefined;
+			readonly projectSlug?: string | undefined;
+			/** The draft a failed launch handed back as it deleted the session. */
+			readonly returnedTo?: string | undefined;
 	  };
 
 /** A subscription that has been told nothing yet. */

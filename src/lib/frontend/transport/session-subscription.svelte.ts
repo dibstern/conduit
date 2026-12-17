@@ -139,7 +139,7 @@ export function applySessionChange(change: ShellEnvelope): void {
 	// child that is, comes marked deleted, live or on catch-up.
 	if (change._tag === "remove" && change.deleted === true) {
 		deleteTurn(change.id);
-		leaveDeletedSession(change.id);
+		leaveDeletedSession(change);
 		clearSessionChatState(change.id);
 	}
 	if (change._tag === "snapshot") {

@@ -15,7 +15,10 @@ import type { DraftAlreadySent } from "../../../contracts/ws-rpc.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import type { SessionDetail } from "../../../instance/sdk-types.js";
-import type { CommitAndSignalJoin } from "../../../persistence/effect/commit-and-signal.js";
+import type {
+	CommitAndSignalJoin,
+	CommitAndSignalProject,
+} from "../../../persistence/effect/commit-and-signal.js";
 import {
 	type EventStoreEffect,
 	EventStoreEffectTag,
@@ -264,10 +267,15 @@ const createLocalSession = (
 /** Delete a session locally, then best-effort upstream, and clear associated state. */
 export const deleteSession = (
 	sessionId: string,
-	beforeWrite?: Effect.Effect<boolean, SqlError>,
+	beforeWrite?: (
+		project: CommitAndSignalProject,
+	) => Effect.Effect<boolean, unknown>,
 	confirmed?: number,
 	closeCommandId: string = randomUUID(),
-	deletion?: Pick<SessionDeletedPayload, "cause">,
+	deletion?: Pick<
+		SessionDeletedPayload,
+		"cause" | "worktreeOwnership" | "returnedTo"
+	>,
 ) =>
 	Effect.gen(function* () {
 		const logOption = yield* Effect.serviceOption(LoggerTag);
@@ -576,19 +584,20 @@ export const deleteSession = (
 			{
 				upstreamAdapter,
 				...((row !== undefined || beforeWrite !== undefined) && {
-					beforeWrite: Effect.gen(function* () {
-						applied = yield* beforeWrite ?? Effect.succeed(true);
-						if (applied) {
-							// Capture the actual cascade under the canonical transaction, since
-							// ingress may have added children after the earlier lineage snapshot.
-							const subtree = yield* sql.unsafe<{ id: string }>(
-								SESSION_SUBTREE_SQL,
-								[sessionId],
-							);
-							for (const row of subtree) deleted.add(row.id);
-						}
-						return applied;
-					}),
+					beforeWrite: (project) =>
+						Effect.gen(function* () {
+							applied = beforeWrite ? yield* beforeWrite(project) : true;
+							if (applied) {
+								// Capture the actual cascade under the canonical transaction, since
+								// ingress may have added children after the earlier lineage snapshot.
+								const subtree = yield* sql.unsafe<{ id: string }>(
+									SESSION_SUBTREE_SQL,
+									[sessionId],
+								);
+								for (const row of subtree) deleted.add(row.id);
+							}
+							return applied;
+						}),
 				}),
 			},
 		).pipe(
@@ -710,6 +719,18 @@ export interface SessionManagerService {
 			readonly closeCommandId?: string;
 			/** Why the session went; retention deletes say so themselves. */
 			readonly cause?: "user" | "launch-failed";
+			/**
+			 * A preparing session's launch ending: `admit` joins the delete's commit and declines
+			 * it once the session is no longer preparing; `leftoverPaths` are what its undo left;
+			 * `returnedTo` is the draft `admit` hands the first message back to.
+			 */
+			readonly ending?: {
+				readonly admit: (
+					project: CommitAndSignalProject,
+				) => Effect.Effect<boolean, unknown>;
+				readonly leftoverPaths: readonly string[];
+				readonly returnedTo?: string;
+			};
 		},
 	): Effect.Effect<boolean, SessionManagerError>;
 	deleteArchivedSessions(
@@ -1061,11 +1082,12 @@ const makeProjectSessionManager: Effect.Effect<
 						const versions = options?.retentionVersions;
 						const beforeWrite =
 							versions === undefined
-								? undefined
-								: Effect.gen(function* () {
-										// Compare the batch snapshot in the canonical transaction. Runtime
-										// ingress can change descendants without taking the triage lock.
-										const [row] = yield* sql<{ matches: number }>`
+								? options?.ending?.admit
+								: () =>
+										Effect.gen(function* () {
+											// Compare the batch snapshot in the canonical transaction. Runtime
+											// ingress can change descendants without taking the triage lock.
+											const [row] = yield* sql<{ matches: number }>`
 									WITH RECURSIVE tree(id) AS (
 										SELECT id FROM sessions WHERE id = ${sessionId} AND parent_id IS NULL
 										UNION SELECT s.id FROM sessions s JOIN tree ON s.parent_id = tree.id
@@ -1073,13 +1095,13 @@ const makeProjectSessionManager: Effect.Effect<
 									SELECT ((SELECT COUNT(*) FROM tree) = (SELECT COUNT(*) FROM expected)
 										AND NOT EXISTS(SELECT 1 FROM tree JOIN sessions s ON s.id = tree.id
 											LEFT JOIN expected e ON e.id = s.id WHERE e.id IS NULL OR e.version != s.version)) AS matches`;
-										return (
-											row?.matches === 1 &&
-											![...versions.keys()].some(
-												activity.background.hasLiveWork,
-											)
-										);
-									});
+											return (
+												row?.matches === 1 &&
+												![...versions.keys()].some(
+													activity.background.hasLiveWork,
+												)
+											);
+										});
 						const deleted = yield* deleteSession(
 							sessionId,
 							beforeWrite,
@@ -1087,7 +1109,20 @@ const makeProjectSessionManager: Effect.Effect<
 							options?.closeCommandId,
 							options?.retentionVersions
 								? { cause: "retention" }
-								: options?.cause && { cause: options.cause },
+								: {
+										...(options?.cause && { cause: options.cause }),
+										...(options?.ending?.returnedTo && {
+											returnedTo: options.ending.returnedTo,
+										}),
+										// An undo that failed hands its paths to post-delete cleanup.
+										...(options?.ending?.leftoverPaths.length && {
+											worktreeOwnership: {
+												_tag: "Owned",
+												ownership: [],
+												discoveryPaths: options.ending.leftoverPaths,
+											},
+										}),
+									},
 						).pipe(
 							Effect.provideService(AccountDirectory, accounts),
 							Effect.provideService(OrchestrationEngineTag, engine),

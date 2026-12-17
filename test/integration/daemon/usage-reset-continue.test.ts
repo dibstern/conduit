@@ -52,6 +52,7 @@ import { activeRunEvents } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockLogger,
 	makeMockOpenCodeAPI,
+	NoSessionTitles,
 } from "../../helpers/mock-factories.js";
 import { usageReading } from "../../helpers/usage.js";
 
@@ -151,7 +152,10 @@ const fixture = Effect.gen(function* () {
 	yield* TestClock.setTime(2_000);
 	const continuation = yield* makeTestContinuation;
 	const context = yield* Layer.build(
-		SessionInboxLive.pipe(Layer.provide(DaemonTurnsOrOwn)),
+		SessionInboxLive.pipe(
+			Layer.provide(DaemonTurnsOrOwn),
+			Layer.provide(NoSessionTitles),
+		),
 	).pipe(
 		Effect.provide(InputDraftsLive),
 		Effect.provideService(ContinuationTag, continuation),

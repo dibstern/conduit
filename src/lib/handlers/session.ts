@@ -5,7 +5,6 @@ import { accountRefFromSelection } from "../account-directory.js";
 import type { Account, AccountRef } from "../contracts/account.js";
 import type { AccountId } from "../contracts/provider-instance.js";
 import { getProviderDriver } from "../contracts/provider-instance.js";
-import { WorkspaceMoveError } from "../contracts/session-workspace.js";
 import { DeleteNeedsConfirm } from "../contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../daemon/global-settings.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
@@ -252,8 +251,6 @@ export const rememberEffort = (
 		),
 	);
 
-let draftWorkspaceFailureInjected = false;
-
 export const createSessionForClient = <E = never>({
 	clientId,
 	title,
@@ -332,21 +329,6 @@ export const createSessionForClient = <E = never>({
 				return yield* restore(
 					Effect.gen(function* () {
 						if (initializeWorkspace) yield* initializeWorkspace(session.id);
-						// One-shot failure after real workspace setup and session.created.
-						if (
-							initializeWorkspace &&
-							draftId !== undefined &&
-							process.env["NODE_ENV"] === "test" &&
-							!draftWorkspaceFailureInjected &&
-							process.env["CONDUIT_TEST_DRAFT_WORKSPACE_FAILURE"] === draftId
-						) {
-							draftWorkspaceFailureInjected = true;
-							yield* Effect.logError("Test Draft workspace setup failure");
-							return yield* new WorkspaceMoveError({
-								path: directory ?? session.directory,
-								reason: "missing",
-							});
-						}
 						yield* switchClientToSession(clientId, session.id, {
 							skipPollerSeed: true,
 						});

@@ -106,6 +106,7 @@ import {
 	StatusPollerTag,
 } from "../../src/lib/domain/project-services/Services/services.js";
 import { SessionCommandError } from "../../src/lib/domain/project-services/Services/session-command.js";
+import { SessionEventBusLive } from "../../src/lib/domain/project-services/Services/session-event-bus.js";
 import { SessionInboxTag } from "../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerError } from "../../src/lib/domain/project-services/Services/session-manager-error.js";
 import {
@@ -1049,6 +1050,7 @@ export function makeTestHandlerLayer(
 		ProjectSettingsLive,
 		RpcSubscriptionScopeLive,
 		AlertsLive,
+		SessionEventBusLive,
 		InputDraftsLive.pipe(Layer.provide(persistenceLayer)),
 		ptyManagerLayer,
 		configLayer,
@@ -1155,6 +1157,7 @@ export const PassThroughSessionInbox = Layer.effect(
 					),
 			// Nothing ever queues here, so nothing can be removed or sent now.
 			admit: () => Effect.succeed(Effect.void),
+			returnQueued: () => Effect.succeed(Effect.void),
 			cancel: () => Effect.succeed("already_started" as const),
 			sendNow: () => Effect.succeed("already_started" as const),
 			steerDeclined: () => Effect.void,
@@ -1162,6 +1165,11 @@ export const PassThroughSessionInbox = Layer.effect(
 			start: Effect.void,
 		};
 	}),
+);
+
+/** Admissions title nothing: for inbox tests that do not watch titles. */
+export const NoSessionTitles = Layer.succeed(SessionTitleServiceTag)(
+	makeMockSessionTitleService(),
 );
 
 /** Drops every event: for tests whose turns never reach the store. */
