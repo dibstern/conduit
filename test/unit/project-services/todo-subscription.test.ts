@@ -104,7 +104,7 @@ const todoWrite = (
 	canonicalEvent(
 		"tool.completed",
 		sessionId,
-		{ messageId, partId: `${messageId}-todo`, result, duration: 1 },
+		{ messageId, partId: `${messageId}-todo`, result },
 		{ provider: "claude", createdAt: at() },
 	),
 ];

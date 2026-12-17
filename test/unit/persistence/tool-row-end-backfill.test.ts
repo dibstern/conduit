@@ -95,7 +95,6 @@ const tool = (s: string, partId: string, provider = "claude") => {
 					messageId,
 					partId,
 					result,
-					duration: 1,
 					...(options.failed && { outcome: "failed" as const }),
 				},
 				at(

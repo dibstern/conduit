@@ -164,7 +164,7 @@ describe("workspace hint write collection", () => {
 					stored("tool.running", { messageId: "m1", partId: "p0", input }, 2),
 					stored(
 						"tool.completed",
-						{ messageId: "m1", partId: "p0", result: "ok", duration: 1, input },
+						{ messageId: "m1", partId: "p0", result: "ok", input },
 						3,
 					),
 				],
@@ -198,7 +198,6 @@ describe("workspace hint write collection", () => {
 							messageId: "m1",
 							partId: "p0",
 							result: "ok",
-							duration: 1,
 							input: final,
 						},
 						3,
@@ -667,7 +666,7 @@ describe("workspace hint resolution against real worktrees", () => {
 				stored("tool.running", { messageId: "m1", partId: "p0", input }, 2),
 				stored(
 					"tool.completed",
-					{ messageId: "m1", partId: "p0", result: "ok", duration: 1, input },
+					{ messageId: "m1", partId: "p0", result: "ok", input },
 					3,
 				),
 			],

@@ -57,7 +57,6 @@ const tool = (s: string, partId: string, provider: string) => {
 					messageId,
 					partId,
 					result,
-					duration: 1,
 					...(failed && { outcome: "failed" as const }),
 				},
 				at(t, provider),

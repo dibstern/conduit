@@ -1192,7 +1192,6 @@ describe("MessageProjector resilience", () => {
 						messageId: MSG_ID,
 						partId: "tool-1",
 						result: "file1.ts file2.ts",
-						duration: 100,
 					},
 					{ sequence: nextSeq(), createdAt: NOW + 400 },
 				),

@@ -151,7 +151,6 @@ export interface MessagePartRow {
 	input: string | null;
 	result: string | null;
 	metadata: string | null;
-	duration: number | null;
 	status: string | null;
 	sort_order: number;
 	created_at: number;

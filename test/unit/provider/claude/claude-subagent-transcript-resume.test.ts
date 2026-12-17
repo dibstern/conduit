@@ -330,7 +330,6 @@ describe("Claude subagent transcripts across session contexts", () => {
 								messageId: MESSAGE,
 								partId: TOOL,
 								result: "file contents",
-								duration: 0,
 								outcome: "succeeded",
 							},
 						},

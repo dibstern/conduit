@@ -389,7 +389,6 @@ const resolveAsyncQuestion = <E = never, R = never>(
 																`${item.question}\n${durableAnswers[String(index)] ?? ""}`,
 														)
 														.join("\n\n"),
-										duration: 0,
 									}),
 								);
 							}

@@ -74,6 +74,7 @@ it.effect(
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -125,6 +126,7 @@ it.effect(
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -153,6 +155,49 @@ it.effect(
 				(cause) => cause,
 			);
 			expect(decoded.data).toEqual({ runId: "legacy", runnerId: "runner" });
+		}).pipe(Effect.provide(makeFileSqlLayer())),
+);
+
+// ADR-0018: how long a tool ran is end minus start, so the stored span goes. Old events keep it.
+it.effect(
+	"drops the tool row duration and decodes an old tool.completed that carries one",
+	() =>
+		Effect.gen(function* () {
+			yield* makeEffectSqlMigrator(prefix(114));
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at) VALUES ('s', 'claude', 'T', 'idle', 1, 1)`;
+			yield* sql`INSERT INTO messages (id, session_id, role, created_at, updated_at) VALUES ('m', 's', 'assistant', 1, 1)`;
+			yield* sql`INSERT INTO message_parts (id, message_id, type, duration, sort_order, created_at, updated_at, started_at, ended_at)
+				VALUES ('p', 'm', 'tool', 150, 0, 1, 1, 100, 250)`;
+			expect(yield* makeEffectSqlMigrator()).toEqual([
+				[115, "tool_row_drop_duration"],
+			]);
+			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
+			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
+				expect.objectContaining({ id: "p", started_at: 100, ended_at: 250 }),
+			]);
+			expect(
+				(yield* sql<{ name: string }>`PRAGMA table_info(message_parts)`).map(
+					({ name }) => name,
+				),
+			).not.toContain("duration");
+			const decoded = yield* decodeStoredEventRow(
+				{
+					project_id: "project",
+					sequence: 1,
+					event_id: "evt_legacy_tool",
+					session_id: "s",
+					stream_version: 1,
+					type: "tool.completed",
+					data: '{"messageId":"m","partId":"p","result":"ok","duration":150}',
+					metadata: "{}",
+					provider: "claude",
+					created_at: 250,
+				},
+				(cause) => cause,
+			);
+			// Reads preserve unknown fields; nothing reads this one.
+			expect(decoded.data).toMatchObject({ messageId: "m", result: "ok" });
 		}).pipe(Effect.provide(makeFileSqlLayer())),
 );
 
@@ -255,6 +300,7 @@ it.effect(
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -829,6 +875,7 @@ const expectedNames = [
 	"sessions_launched_by",
 	"input_drafts_launch_error",
 	"sessions_launch",
+	"tool_row_drop_duration",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -909,6 +956,7 @@ it.effect(
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -990,6 +1038,7 @@ describe("Effect migration lineage", () => {
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1170,6 +1219,7 @@ describe("Effect migration lineage", () => {
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1237,6 +1287,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1407,6 +1458,7 @@ describe("Effect migration lineage", () => {
 					112,
 					113,
 					114,
+					115,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
@@ -1571,8 +1623,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 114", () => {
-		expect(migrationEntries).toHaveLength(114);
+	it("registers the contiguous production chain from 1 through 115", () => {
+		expect(migrationEntries).toHaveLength(115);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -1803,6 +1855,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -1938,6 +1991,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2052,6 +2106,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2140,6 +2195,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -2773,6 +2829,7 @@ describe("Effect migration lineage", () => {
 				[112, "sessions_launched_by"],
 				[113, "input_drafts_launch_error"],
 				[114, "sessions_launch"],
+				[115, "tool_row_drop_duration"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -2924,6 +2981,7 @@ describe("Effect migration lineage", () => {
 					[112, "sessions_launched_by"],
 					[113, "input_drafts_launch_error"],
 					[114, "sessions_launch"],
+					[115, "tool_row_drop_duration"],
 				]);
 				const rows = yield* sql<{
 					id: string;

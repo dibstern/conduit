@@ -56,7 +56,7 @@ const tool = (messageId: string, partId: string) => ({
 		canonicalEvent(
 			"tool.completed",
 			"src",
-			{ messageId, partId, result, duration: 1 },
+			{ messageId, partId, result },
 			at(t),
 		),
 });

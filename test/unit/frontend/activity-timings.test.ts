@@ -29,7 +29,6 @@ function part(
 		input: null,
 		result: "ok",
 		metadata: null,
-		duration: null,
 		status: "completed",
 		sort_order: 0,
 		updated_at: o.created_at,

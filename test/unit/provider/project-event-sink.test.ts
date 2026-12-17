@@ -119,7 +119,6 @@ describe("createProjectEventSink — persistence", () => {
 					messageId: "msg_1",
 					partId: "tool_1",
 					result: "ok",
-					duration: 1,
 				}),
 			),
 		);

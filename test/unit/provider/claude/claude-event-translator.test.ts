@@ -1523,7 +1523,7 @@ describe("ClaudeEventTranslator", () => {
 		expect(completed).toBeDefined();
 		const data = dataOf(completed);
 		expect(data["result"]).toBe("file1.txt\nfile2.txt");
-		expect(data["duration"]).toBe(0);
+		expect(data).not.toHaveProperty("duration");
 
 		// Tool removed from in-flight
 		expect(ctx.inFlightTools.has(1)).toBe(false);

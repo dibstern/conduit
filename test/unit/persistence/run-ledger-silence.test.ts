@@ -186,7 +186,7 @@ const bash = (
 		completed: canonicalEvent(
 			"tool.completed",
 			sessionId,
-			{ ...ids, result: "ok", duration: 1 },
+			{ ...ids, result: "ok" },
 			{ createdAt: at },
 		),
 	}[step];

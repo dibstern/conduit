@@ -29,7 +29,6 @@ function makePartRow(
 		input: null,
 		result: null,
 		metadata: null,
-		duration: null,
 		status: null,
 		sort_order: 0,
 		version: PartVersion.make(0),

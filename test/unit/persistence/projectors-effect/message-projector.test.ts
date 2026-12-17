@@ -84,8 +84,9 @@ interface MessagePartRow {
 	input: string | null;
 	result: string | null;
 	metadata: string | null;
-	duration: number | null;
 	status: string | null;
+	started_at: number | null;
+	ended_at: number | null;
 	sort_order: number;
 	created_at: number;
 	updated_at: number;
@@ -749,6 +750,61 @@ describe("MessageProjector", () => {
 		]);
 	});
 
+	// ADR-0018: an external OpenCode host's part times are another clock. A row a live event
+	// started ends when conduit learned of the end; only a row the snapshot creates keeps them.
+	it("ends a live-started tool at the snapshot's receive time, not its part end", async () => {
+		await project(
+			makeStored(
+				"tool.started",
+				"s1",
+				{
+					messageId: "m-live",
+					partId: "live",
+					toolName: "bash",
+					callId: "live",
+					input: { tool: "Bash", command: "ls" },
+				} satisfies ToolStartedPayload,
+				1,
+				100,
+			),
+		);
+		const tool = (id: string) => ({
+			id,
+			type: "tool",
+			tool: "bash",
+			callID: id,
+			time: { start: 5, end: 30 },
+			state: { status: "completed", input: {}, output: "ok" },
+		});
+		await project(
+			makeStored(
+				"message.snapshot",
+				"s1",
+				{
+					messageId: "m-live",
+					digest: "live",
+					message: {
+						id: "m-live",
+						sessionID: "s1",
+						role: "assistant",
+						time: { created: 1 },
+						parts: [tool("live"), tool("history")],
+					},
+				},
+				2,
+				500,
+			),
+		);
+		expect(
+			await harness.query(
+				"SELECT id, status, started_at, ended_at FROM message_parts WHERE message_id = 'm-live' ORDER BY sort_order",
+			),
+		).toEqual([
+			{ id: "live", status: "completed", started_at: 100, ended_at: 500 },
+			{ id: "history", status: "completed", started_at: null, ended_at: 30 },
+		]);
+	});
+
 	it("ends an open tool that holds output on an empty completion, keeping its output, and leaves a launch receipt open", async () => {
 		// An open row can already hold output, e.g. from a forked subagent's transcript.
 		await harness.query(
@@ -771,7 +827,6 @@ describe("MessageProjector", () => {
 					messageId: "m1",
 					partId,
 					result,
-					duration: 0,
 					...(metadata && { metadata }),
 				},
 				sequence,
@@ -1398,7 +1453,6 @@ describe("MessageProjector", () => {
 				messageId: "m1",
 				partId: "tool1",
 				result: "done",
-				duration: 1,
 				fileChanges,
 			});
 			await project(completed);
@@ -1654,7 +1708,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "Done",
-						duration: 0,
 					},
 					4,
 				),
@@ -1794,7 +1847,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "done",
-						duration: 150,
 					} satisfies ToolCompletedPayload,
 					3,
 				),
@@ -1857,7 +1909,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "tool output",
-						duration: 1,
 						outcome,
 						metadata,
 					},
@@ -1874,7 +1925,8 @@ describe("MessageProjector", () => {
 			).toBe(expected);
 		});
 
-		it("updates matching tool part with result, duration, and completed status", async () => {
+		// ADR-0018: how long a tool ran is end minus start, both on the daemon's clock.
+		it("runs a tool row from its start's receive time to its completion's", async () => {
 			const created = makeStored(
 				"message.created",
 				"s1",
@@ -1887,44 +1939,48 @@ describe("MessageProjector", () => {
 			);
 			await project(created);
 
-			await project(
-				makeStored(
-					"tool.started",
-					"s1",
-					{
-						messageId: "m1",
-						partId: "tool1",
-						toolName: "read_file",
-						callId: "call_123",
-						input: { tool: "Read", filePath: "/foo" },
-					} satisfies ToolStartedPayload,
-					2,
-				),
+			// A provider time on a tool event is ignored: both ends are the receive time.
+			const started = makeStored(
+				"tool.started",
+				"s1",
+				{
+					messageId: "m1",
+					partId: "tool1",
+					toolName: "read_file",
+					callId: "call_123",
+					input: { tool: "Read", filePath: "/foo" },
+				} satisfies ToolStartedPayload,
+				2,
+				100,
 			);
+			await project({ ...started, metadata: { providerCreatedAt: 5 } });
 
-			await project(
-				makeStored(
-					"tool.completed",
-					"s1",
-					{
-						messageId: "m1",
-						partId: "tool1",
-						result: { content: "file contents" },
-						duration: 150,
-					} satisfies ToolCompletedPayload,
-					3,
-				),
+			const completed = makeStored(
+				"tool.completed",
+				"s1",
+				{
+					messageId: "m1",
+					partId: "tool1",
+					result: { content: "file contents" },
+				} satisfies ToolCompletedPayload,
+				3,
+				250,
 			);
+			await project({ ...completed, metadata: { providerCreatedAt: 7 } });
 
 			const parts = await harness.query<MessagePartRow>(
 				"SELECT * FROM message_parts WHERE message_id = ? AND id = ?",
 				["m1", "tool1"],
 			);
-			expect(parts[0]?.status).toBe("completed");
+			expect(parts[0]).toMatchObject({
+				status: "completed",
+				started_at: 100,
+				ended_at: 250,
+			});
+			expect(parts[0]).not.toHaveProperty("duration");
 			expect(JSON.parse(parts[0]?.result ?? "null")).toEqual({
 				content: "file contents",
 			});
-			expect(parts[0]?.duration).toBe(150);
 		});
 
 		it("refreshes input when tool.running carries one, keeps it otherwise", async () => {
@@ -2003,7 +2059,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "skill output",
-						duration: 100,
 						input: { tool: "Skill", name: "commit" },
 					} satisfies ToolCompletedPayload,
 					2,
@@ -2028,7 +2083,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "skill output",
-						duration: 100,
 					} satisfies ToolCompletedPayload,
 					3,
 				),
@@ -2072,7 +2126,6 @@ describe("MessageProjector", () => {
 					messageId: "m1",
 					partId: "tool1",
 					result: "done",
-					duration: 150,
 					metadata: { sessionId: "ses-child" },
 				} satisfies ToolCompletedPayload,
 				3,
@@ -2312,7 +2365,6 @@ describe("MessageProjector", () => {
 						messageId: "m1",
 						partId: "tool1",
 						result: "console.log('hello')",
-						duration: 42,
 					} satisfies ToolCompletedPayload,
 					7,
 				),

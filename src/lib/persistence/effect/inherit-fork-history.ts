@@ -179,13 +179,13 @@ export const inheritForkHistory = (
 		yield* sql`WITH retained AS (${retained})
 			INSERT INTO message_parts
 			(id, message_id, type, text, tool_name, call_id, input, result,
-			 duration, status, sort_order, created_at, updated_at, metadata,
+			 status, sort_order, created_at, updated_at, metadata,
 			 rest_payload, version, result_event_seq, result_bytes, surfacing_ordinal,
 			 surfacing_probabilities, surfacing_set_version, surfacing_model,
 			 run_id, folder, started_at, last_progress_at, parent_tool_id)
 			SELECT p.id || ${suffix}, p.message_id || ${suffix}, p.type, p.text,
 				p.tool_name, p.call_id || ${suffix}, p.input, p.result,
-				p.duration, CASE WHEN p.type = 'tool' THEN NULL ELSE p.status END,
+				CASE WHEN p.type = 'tool' THEN NULL ELSE p.status END,
 				p.sort_order, p.created_at, p.updated_at,
 				p.metadata, p.rest_payload, ${version}, p.result_event_seq, p.result_bytes,
 				p.surfacing_ordinal, p.surfacing_probabilities, p.surfacing_set_version,

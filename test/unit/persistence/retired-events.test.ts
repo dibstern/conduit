@@ -72,7 +72,6 @@ describe("retired stored events", () => {
 						messageId: "m",
 						partId: "p",
 						result: "done",
-						duration: 5,
 					}),
 					canonicalEvent("turn.completed", "parent", { messageId: "m" }),
 				]);

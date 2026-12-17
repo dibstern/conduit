@@ -1599,7 +1599,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 	const previewParts = (source: Fragment) =>
 		sql<MessagePartRow>`
 		SELECT id, message_id, type, text, tool_name, call_id, input, metadata,
-			duration, status, sort_order, created_at, updated_at, version,
+			status, sort_order, created_at, updated_at, version,
 			surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model,
 			surfacing_mark, started_at, ended_at, ended_by,
 			CASE WHEN result_event_seq IS NOT NULL THEN result

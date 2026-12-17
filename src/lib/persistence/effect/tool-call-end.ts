@@ -13,7 +13,7 @@ import type { TasksView } from "../../provider/run-ledger/run-ledger-model.js";
 import type { ProjectionContext } from "./projectors-effect.js";
 
 export type ToolCallEnd =
-	/** The tool's own outcome; `at` is the provider's time, else the receive time. */
+	/** The tool's own outcome; `at` is the receive time, or a snapshot's part end for a row it created. */
 	| {
 			readonly _tag: "Outcome";
 			readonly part: string;

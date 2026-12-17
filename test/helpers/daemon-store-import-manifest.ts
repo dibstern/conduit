@@ -928,7 +928,6 @@ export async function createProjectStoreFixture(
 				messageId: assistant,
 				partId: `${id}_tool`,
 				result: "fixture",
-				duration: 10,
 				metadata: {},
 			},
 			time,

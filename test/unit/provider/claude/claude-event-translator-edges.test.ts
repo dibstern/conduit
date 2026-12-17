@@ -711,7 +711,6 @@ describe("ClaudeEventTranslator edges", () => {
 				messageId: "",
 				partId: "tu-agent",
 				result: "Task completed",
-				duration: 0,
 				outcome: "succeeded",
 			},
 		]);

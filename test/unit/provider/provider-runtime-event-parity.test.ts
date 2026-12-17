@@ -89,7 +89,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message",
 					partId: "tool",
 					result: "done",
-					duration: 1,
 					outcome: "succeeded",
 					fileChanges,
 				},
@@ -140,7 +139,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message",
 					partId: "tool",
 					result: "result",
-					duration: 1,
 					outcome,
 				},
 			}),
@@ -540,7 +538,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message-1",
 					partId: "tool-1",
 					result: { exitCode: 0, text: "ok" },
-					duration: 12,
 					metadata: { sessionId: "ses-child" },
 				},
 			}),
@@ -587,7 +584,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message-1",
 					partId: "tool-1",
 					result: { exitCode: 0, text: "ok" },
-					duration: 12,
 					metadata: { sessionId: "ses-child" },
 				},
 			}),
@@ -628,7 +624,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message-1",
 					partId: "skill-1",
 					result: "done",
-					duration: 10,
 					input: { tool: "Skill", name: "commit" },
 				},
 			}),
@@ -654,7 +649,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message-1",
 					partId: "skill-1",
 					result: "done",
-					duration: 10,
 					input: { tool: "Skill", name: "commit" },
 				},
 			}),
@@ -714,7 +708,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					callId: "provider-tool-1",
 					input: { command: "pnpm test" },
 					result: { exitCode: 0, text: "ok" },
-					duration: 0,
 				},
 			}),
 		];
@@ -745,7 +738,6 @@ describe("translateProviderRuntimeEventToDomain", () => {
 					messageId: "message-1",
 					partId: "tool-1",
 					result: { exitCode: 0, text: "ok" },
-					duration: 0,
 				},
 			}),
 		);
@@ -1072,7 +1064,7 @@ describe("Tool Outcome", () => {
 					{ type: "tool.running", data: { result: "Launched" } },
 					{
 						type: "tool.completed",
-						data: { result: "ok", duration: 0, outcome: "succeeded" },
+						data: { result: "ok", outcome: "succeeded" },
 					},
 				]),
 			).events.map(({ type, metadata }) => [type, metadata.schemaVersion]);
@@ -1101,7 +1093,6 @@ describe("Tool Outcome", () => {
 						// A backgrounded tool's own outcome is its end, whatever its metadata says.
 						data: {
 							result: "done",
-							duration: 1,
 							outcome,
 							metadata: { backgrounded: true, isError: true },
 						},
@@ -1117,7 +1108,7 @@ describe("Tool Outcome", () => {
 			{ type: "tool.running", data: { result: receipt } },
 			{
 				type: "tool.completed",
-				data: { result: null, duration: 0, outcome: "failed" },
+				data: { result: null, outcome: "failed" },
 			},
 		]);
 		const [open] = await project(launched.slice(0, -1));
@@ -1135,11 +1126,11 @@ describe("Tool Outcome", () => {
 				tool("claude", "tool-1", [
 					{
 						type: "tool.completed",
-						data: { result: "first", duration: 0, outcome: "succeeded" },
+						data: { result: "first", outcome: "succeeded" },
 					},
 					{
 						type: "tool.completed",
-						data: { result: null, duration: 0, outcome: "stopped" },
+						data: { result: null, outcome: "stopped" },
 					},
 				]),
 			),
@@ -1152,21 +1143,21 @@ describe("Tool Outcome", () => {
 				...tool("codex", "failed", [
 					{
 						type: "tool.completed",
-						data: { result: "boom", duration: 0, metadata: { isError: true } },
+						data: { result: "boom", metadata: { isError: true } },
 					},
 				]),
 				...tool("codex", "receipt", [
 					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
 					{
 						type: "tool.completed",
-						data: { result: "Launched", duration: 0, outcome: "succeeded" },
+						data: { result: "Launched", outcome: "succeeded" },
 					},
 				]),
 				...tool("codex", "task", [
 					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
 					{
 						type: "tool.completed",
-						data: { result: "Launched", duration: 0, outcome: "succeeded" },
+						data: { result: "Launched", outcome: "succeeded" },
 					},
 					{ type: "tool.running", data: { metadata: { outcome: "stopped" } } },
 				]),

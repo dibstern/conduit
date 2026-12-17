@@ -487,7 +487,6 @@ describe("SessionProjector", () => {
 				messageId: "assistant",
 				partId: `tool-${sequence}`,
 				result: "confirmed",
-				duration: 0,
 				metadata: { workspace: { path, entered } },
 			});
 		beforeEach(async () => {
@@ -560,7 +559,6 @@ describe("SessionProjector", () => {
 					messageId: "assistant",
 					partId: "legacy",
 					result: "EnterWorktree",
-					duration: 0,
 				}),
 			);
 			expect(await state()).toBeNull();

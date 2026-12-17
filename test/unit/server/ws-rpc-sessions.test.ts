@@ -833,7 +833,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 							messageId: "api-first",
 							partId: "tool-part",
 							result: "done",
-							duration: 3,
 						},
 						{ provider: "claude", createdAt: timestamp + 7 },
 					),

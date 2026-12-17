@@ -236,7 +236,7 @@ const toolCompleted = (
 	canonicalEvent(
 		"tool.completed",
 		sessionId,
-		{ messageId, partId, result: "ok", duration: 1 },
+		{ messageId, partId, result: "ok" },
 		{ provider: "claude", createdAt: at() },
 	);
 const turnCompleted = (sessionId: string, messageId: string): CanonicalEvent =>
@@ -2226,7 +2226,6 @@ describe("transcript states carried by the detail feed alone", () => {
 					messageId: "m1",
 					partId: "p1",
 					result: "ok",
-					duration: 1,
 					input: { tool: "Bash", command: "ls -la" },
 				}),
 			]);

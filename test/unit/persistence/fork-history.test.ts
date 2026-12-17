@@ -98,7 +98,6 @@ const history = [
 			messageId: "msg_assistant_1",
 			partId: "prt_tool",
 			result: "done",
-			duration: 5,
 		},
 		{ createdAt: 110 },
 	),

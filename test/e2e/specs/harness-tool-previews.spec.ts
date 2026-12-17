@@ -97,7 +97,6 @@ const seed = (filename: string) =>
 					messageId: assistant,
 					partId,
 					result,
-					duration: 250,
 				}),
 			];
 			yield* commit(
@@ -215,7 +214,6 @@ const seed = (filename: string) =>
 									messageId,
 									partId,
 									result: LONG_RESULT,
-									duration: 250,
 								}),
 							]),
 							prefetchEvent("text.delta", {

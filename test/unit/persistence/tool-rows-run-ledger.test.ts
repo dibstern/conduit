@@ -162,7 +162,7 @@ const toolCompleted = (
 	canonicalEvent(
 		"tool.completed",
 		sessionId,
-		{ messageId: `m-${sessionId}`, partId, result, duration: 1 },
+		{ messageId: `m-${sessionId}`, partId, result },
 		at(t),
 	);
 

@@ -1149,7 +1149,7 @@ export const makeMessageProjector = defineProjector(() => ({
 							result = CASE WHEN ${keepAsyncAnswer} THEN message_parts.result ELSE excluded.result END,
 							result_event_seq = CASE WHEN ${keepAsyncAnswer} THEN message_parts.result_event_seq ELSE excluded.result_event_seq END,
 							result_bytes = CASE WHEN ${keepAsyncAnswer} THEN message_parts.result_bytes ELSE excluded.result_bytes END,
-							duration = NULL, sort_order = excluded.sort_order,
+							sort_order = excluded.sort_order,
 							created_at = excluded.created_at, updated_at = excluded.updated_at,
 							metadata = excluded.metadata, rest_payload = excluded.rest_payload, version = excluded.version
 						WHERE message_parts.message_id = excluded.message_id`;
@@ -1163,10 +1163,19 @@ export const makeMessageProjector = defineProjector(() => ({
 						task.outcome,
 						task.metadata,
 					);
-					// It ends at the part end written to updated_at; the payload state.time is evidence only.
+					// A row this snapshot created ends at the part end written to updated_at; the payload
+					// state.time is evidence only. A row a live event started ends now (ADR-0018): an
+					// external OpenCode host's part times are another clock than its start's.
 					if (part.type === "tool" && outcome !== undefined) {
+						const [row] = yield* sql<{ started_at: number | null }>`
+							SELECT started_at FROM message_parts WHERE id = ${part.id}`;
 						yield* endToolCalls(
-							{ _tag: "Outcome", part: part.id, status: outcome, at: end },
+							{
+								_tag: "Outcome",
+								part: part.id,
+								status: outcome,
+								at: row?.started_at == null ? end : event.createdAt,
+							},
 							ctx,
 						);
 					}
@@ -1379,7 +1388,7 @@ export const makeMessageProjector = defineProjector(() => ({
 					(id, message_id, type, tool_name, call_id, input, sort_order, created_at, updated_at, version, started_at)
 					VALUES (${event.data.partId}, ${event.data.messageId}, 'tool', ${event.data.toolName}, ${event.data.callId}, ${inputJson},
 						COALESCE((SELECT MAX(sort_order) + 1 FROM message_parts WHERE message_id = ${event.data.messageId}), 0),
-						${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${event.metadata.providerCreatedAt ?? event.createdAt})
+						${event.createdAt}, ${event.createdAt}, ${ctx.version}, ${event.createdAt})
 					ON CONFLICT (id) DO NOTHING RETURNING id`;
 				// 82tn.45: a new row takes its Run, folder and parent tool; a redelivery keeps them.
 				if (inserted.length > 0) yield* stampToolRow(event);
@@ -1441,7 +1450,7 @@ export const makeMessageProjector = defineProjector(() => ({
 							_tag: "Outcome",
 							part: event.data.partId,
 							status: task.outcome,
-							at: event.metadata.providerCreatedAt ?? event.createdAt,
+							at: event.createdAt,
 						},
 						ctx,
 					);
@@ -1503,7 +1512,7 @@ export const makeMessageProjector = defineProjector(() => ({
 							ELSE ${stored.bytes == null ? null : event.sequence} END,
 						result_bytes = CASE WHEN ${empty} AND result IS NOT NULL THEN result_bytes
 							ELSE ${stored.bytes} END,
-						duration = ${event.data.duration}, metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
+						metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
 					WHERE id = ${event.data.partId}
 						AND (${settled ? 1 : 0} OR ${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))
@@ -1514,7 +1523,7 @@ export const makeMessageProjector = defineProjector(() => ({
 							_tag: "Outcome",
 							part: event.data.partId,
 							status,
-							at: event.metadata.providerCreatedAt ?? event.createdAt,
+							at: event.createdAt,
 						},
 						ctx,
 					);

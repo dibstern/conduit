@@ -224,7 +224,6 @@ describe("EventRetention through the daemon", () => {
 						messageId,
 						partId: `tool_${messageId}`,
 						result: "result ".repeat(4000),
-						duration: 1,
 					}),
 					canonicalEvent("turn.completed", sessionId, { messageId }),
 				].map((event) => ({

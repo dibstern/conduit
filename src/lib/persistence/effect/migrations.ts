@@ -2421,6 +2421,16 @@ export const effectMigrationEntries = {
 					AND json_extract(e.data, '$.origin') = 'existing');
 		`);
 	}),
+	// ADR-0018: how long a tool ran is its end minus its start; nothing stores it. The baseline
+	// column list above keeps `duration`, since a store adopted at migration 1 still has it.
+	"0115_tool_row_drop_duration": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const columns = yield* sql<{
+			name: string;
+		}>`PRAGMA table_info(message_parts)`;
+		if (columns.some(({ name }) => name === "duration"))
+			yield* sql`ALTER TABLE message_parts DROP COLUMN duration`;
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

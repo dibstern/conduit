@@ -199,7 +199,6 @@ function makeToolCompleted(
 			messageId,
 			partId,
 			result: "done",
-			duration: 150,
 			...(metadata !== undefined ? { metadata } : {}),
 		},
 		{
@@ -1257,7 +1256,6 @@ describe("EventStoreEffect", () => {
 						messageId: "m1",
 						partId: "p1",
 						result: BigInt(1),
-						duration: 1,
 					}),
 				} as unknown as CanonicalEvent;
 

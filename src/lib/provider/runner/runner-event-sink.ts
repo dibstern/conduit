@@ -142,7 +142,6 @@ export const makeRecoveredEventSink = (options: {
 									? { messageId: recovered.messageId }
 									: {}),
 								result: null,
-								duration: 0,
 								outcome: "failed",
 							},
 						});

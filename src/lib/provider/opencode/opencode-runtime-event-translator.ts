@@ -688,10 +688,6 @@ export class OpenCodeRuntimeEventTranslator {
 							)
 						: [];
 				setTracked(stillEmpty);
-				const duration =
-					rawPart.time?.end && rawPart.time?.start
-						? rawPart.time.end - rawPart.time.start
-						: 0;
 				// First seen already settled (attached mid-tool, or a backfill of
 				// final state): announce it like the running branch does, or the
 				// domain mapper invents an orphan "Unknown" tool.started.
@@ -716,7 +712,6 @@ export class OpenCodeRuntimeEventTranslator {
 								: (rawPart.state?.output ?? ""),
 						// OpenCode's status owns the outcome; its private metadata is opaque.
 						outcome: status === "error" ? "failed" : "succeeded",
-						duration,
 						...(fileChanges.length > 0 ? { fileChanges } : {}),
 						// The output is the text alone; the screenshots' data URLs in
 						// state.attachments are never read.

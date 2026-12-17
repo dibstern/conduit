@@ -424,7 +424,6 @@ function toolResultEvent(
 			messageId,
 			partId,
 			result,
-			duration: 0,
 			outcome: failed ? "failed" : "succeeded",
 			...(fileChanges.length > 0 ? { fileChanges } : {}),
 		},

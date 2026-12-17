@@ -29,7 +29,6 @@ type ToolPart = {
 	/** The page or preview an html tool's result names. */
 	readonly refs?: ToolRefs;
 	readonly metadata: Record<string, unknown>;
-	readonly duration: number;
 	readonly output: string;
 	readonly lastOutputAt?: number;
 	readonly closed: boolean;
@@ -86,27 +85,19 @@ function toolForItem(
 	sessionId: string,
 ): Pick<
 	ToolPart,
-	| "toolName"
-	| "input"
-	| "result"
-	| "fileChanges"
-	| "refs"
-	| "metadata"
-	| "duration"
+	"toolName" | "input" | "result" | "fileChanges" | "refs" | "metadata"
 > {
 	const generic = (raw: unknown) => ({
 		toolName: item.type,
 		input: { tool: "Unknown", name: item.type, raw: { item: raw } } as const,
 		result: raw,
 		metadata: {},
-		duration: 0,
 	});
 	if ("raw" in item) return generic(withoutImages(item.raw));
 	const metadata: Record<string, unknown> =
 		"status" in item
 			? { isError: item.status === "failed" || item.status === "declined" }
 			: {};
-	const duration = "durationMs" in item ? (item.durationMs ?? 0) : 0;
 	switch (item.type) {
 		case "commandExecution": {
 			const finalOutput = item.aggregatedOutput ?? output;
@@ -129,7 +120,6 @@ function toolForItem(
 					// Joins the row to the terminal the Run Ledger lists (82tn.45).
 					...(item.processId ? { providerTaskId: item.processId } : {}),
 				},
-				duration,
 			};
 		}
 		case "fileChange":
@@ -143,7 +133,6 @@ function toolForItem(
 				result: item.changes,
 				fileChanges: item.status === "completed" ? codexFileChanges(item) : [],
 				metadata: { ...metadata, ...(output ? { output } : {}) },
-				duration,
 			};
 		case "mcpToolCall": {
 			const name = `mcp__${item.server}__${item.tool}`;
@@ -155,7 +144,6 @@ function toolForItem(
 					...metadata,
 					isError: metadata["isError"] === true || item.error != null,
 				},
-				duration,
 			};
 		}
 		case "dynamicToolCall": {
@@ -177,7 +165,6 @@ function toolForItem(
 					...metadata,
 					isError: metadata["isError"] === true || item.success === false,
 				},
-				duration,
 			};
 		}
 		case "webSearch":
@@ -186,7 +173,6 @@ function toolForItem(
 				input: { tool: "WebSearch", query: item.query },
 				result: item.results ?? null,
 				metadata,
-				duration,
 			};
 		case "imageView":
 			return {
@@ -194,7 +180,6 @@ function toolForItem(
 				input: { tool: "Read", filePath: item.path },
 				result: null,
 				metadata,
-				duration,
 			};
 		case "collabAgentToolCall":
 			return {
@@ -223,7 +208,6 @@ function toolForItem(
 					...(item.model ? { subagentModel: item.model } : {}),
 					backgrounded: true,
 				},
-				duration,
 			};
 		default:
 			return generic(item);
@@ -271,7 +255,6 @@ function toolCompletion(
 		...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
 		...(part.refs ? { refs: part.refs } : {}),
 		metadata: part.metadata,
-		duration: part.duration,
 	};
 }
 
@@ -499,7 +482,6 @@ export function mapCodexItem(
 					input,
 					result,
 					metadata: {},
-					duration: 0,
 					output: "",
 					closed: true,
 				});
@@ -528,7 +510,6 @@ export function mapCodexItem(
 					partId: `${state.messageId}:tool:${itemId}`,
 					input,
 					result,
-					duration: 0,
 				},
 				itemId,
 			);
@@ -590,7 +571,6 @@ export function mapCodexItem(
 						input: { tool: "AskUserQuestion", delivery: "async", questions },
 						result: null,
 						metadata: {},
-						duration: 0,
 						output: "",
 						closed: true,
 					};

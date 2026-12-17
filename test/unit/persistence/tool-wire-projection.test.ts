@@ -232,7 +232,6 @@ describe("transcript query and detail read", () => {
 			messageId,
 			partId: callId,
 			result,
-			duration: 5,
 		});
 
 	const run = <A>(
@@ -326,7 +325,6 @@ describe("transcript query and detail read", () => {
 									messageId: "m1",
 									partId: "write-1",
 									result: "done",
-									duration: 1,
 									...(source === "event" ? { fileChanges } : {}),
 								}),
 							]),

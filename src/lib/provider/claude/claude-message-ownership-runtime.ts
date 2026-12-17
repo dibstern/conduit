@@ -497,7 +497,6 @@ function reportChildToolProgressEffect(
 					messageId,
 					partId,
 					result: null,
-					duration: 0,
 					outcome,
 				}),
 			);

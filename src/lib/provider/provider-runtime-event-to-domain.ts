@@ -335,7 +335,6 @@ export function translateProviderRuntimeEventToDomain(
 						messageId,
 						partId,
 						result: data["result"] ?? "",
-						duration: numberFieldValue(data["duration"]) ?? 0,
 						...(Schema.is(ToolOutcomeSchema)(data["outcome"])
 							? { outcome: data["outcome"] }
 							: {}),

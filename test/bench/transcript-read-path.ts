@@ -58,7 +58,6 @@ if (!existsSync(filename)) {
 								{
 									...data,
 									result: `Tool ${tool}: ${"result line.\n".repeat(500)}`,
-									duration: 250,
 								},
 								options,
 							),
@@ -141,7 +140,6 @@ const partsAfter = await Effect.runPromise(
 							{
 								...data,
 								result: "result line.\n".repeat(500),
-								duration: 1,
 							},
 							options,
 						),

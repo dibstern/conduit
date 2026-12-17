@@ -646,7 +646,6 @@ export class CursorTurnEvents {
 								...(tool?.truncated ? { truncated: true } : {}),
 								...(parentCallId ? { parentToolCallId: parentCallId } : {}),
 							},
-							duration: Date.now() - (tool?.startedAt ?? Date.now()),
 						};
 						if (tool) {
 							tool.completedAt = completedAt;
@@ -862,7 +861,7 @@ export class CursorTurnEvents {
 					time: {
 						start: tool.startedAt,
 						...(tool.completed
-							? { end: tool.startedAt + (tool.completed.duration ?? 0) }
+							? { end: tool.completedAt ?? tool.startedAt }
 							: {}),
 					},
 					state: {
@@ -916,11 +915,11 @@ export class CursorTurnEvents {
 								error: { message: "Parent Cursor run failed" },
 							},
 						});
+						tool.completedAt ??= Date.now();
 						tool.completed = {
 							messageId: tool.messageId,
 							partId: `${tool.messageId}:tool:${callId}`,
 							input: failed.input,
-							duration: Date.now() - tool.startedAt,
 							...tool.completed,
 							metadata: { ...tool.metadata, ...failed.metadata },
 							result: tool.completed?.result || failed.result,

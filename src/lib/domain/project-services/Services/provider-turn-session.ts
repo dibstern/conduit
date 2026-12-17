@@ -75,7 +75,6 @@ export const completeRecoveredQuestion = (
 						messageId: tool.message_id,
 						partId: tool.id,
 						result,
-						duration: 0,
 						outcome: "succeeded",
 					},
 				};

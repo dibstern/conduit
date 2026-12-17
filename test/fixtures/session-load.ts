@@ -178,7 +178,7 @@ const heavyTurns = (sessionId: string, turns: number, start: number) =>
 				canonicalEvent(
 					"tool.completed",
 					sessionId,
-					{ ...data, result, duration: 250 },
+					{ ...data, result },
 					{ provider: "claude", createdAt: at },
 				),
 			];

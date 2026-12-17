@@ -52,7 +52,7 @@ describe("mid-turn compaction on reload", () => {
 			makeStored(
 				"tool.completed",
 				SESSION_ID,
-				{ messageId: "msg-asst", partId, result: "ok", duration: 1 },
+				{ messageId: "msg-asst", partId, result: "ok" },
 				at(offset + 1),
 			),
 		]);

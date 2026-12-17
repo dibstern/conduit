@@ -564,7 +564,6 @@ const toolCompletedFields = {
 		Schema.withDecodingDefaultTypeKey(Effect.succeed(undefined)),
 		Schema.optionalKey,
 	),
-	duration: Schema.Number,
 	fileChanges: Schema.optionalKey(Schema.Array(ToolFileChangeSchema)),
 	metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 	/** Final tool input when the provider streamed args after tool.started. */

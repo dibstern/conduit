@@ -200,7 +200,6 @@ function turn(sessionId: string, n: number, finished = true): CanonicalEvent[] {
 							messageId: reply,
 							partId: `${reply}-tool`,
 							result: `file output ${n}`,
-							duration: 12,
 							metadata: { lines: 3 },
 							// Claude settles a completion's outcome (819ve.28); without one the row stays open.
 							outcome: "succeeded",
@@ -946,7 +945,6 @@ describe("Fork read-model inheritance", () => {
 					messageId: "turn-1-assistant",
 					partId: "turn-1-assistant-tool",
 					result: "full output ".repeat(PREVIEW_CODE_POINTS),
-					duration: 20,
 				},
 				{ provider: "claude", createdAt: NOW - 880 },
 			),

@@ -341,7 +341,6 @@ it("preserves run ownership and remaps event-owned tool results when importing a
 							messageId: "ses_beta_assistant",
 							partId: "ses_beta_tool",
 							result: output,
-							duration: 10,
 						}),
 					]);
 				}),

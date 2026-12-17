@@ -1583,7 +1583,6 @@ export class ClaudeEventTranslator {
 				messageId: this.latestAssistantMessageId(ctx),
 				partId: toolUseId,
 				result,
-				duration: 0,
 				outcome,
 			}),
 		);
@@ -2059,7 +2058,6 @@ export class ClaudeEventTranslator {
 					messageId: this.currentAssistantMessageId,
 					partId: tool.itemId,
 					result: resultContent || null,
-					duration: 0,
 					outcome: block.is_error ? "failed" : "succeeded",
 					...(block.is_error
 						? {}

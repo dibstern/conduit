@@ -837,7 +837,6 @@ describe("Event-owned tool results", () => {
 					messageId,
 					partId: id,
 					result,
-					duration: 1,
 				}),
 			]),
 		];
@@ -1011,7 +1010,6 @@ describe("Event-owned tool results", () => {
 					messageId: `${messageId}_${forkId}`,
 					partId: `part_string_${forkId}`,
 					result: "replacement",
-					duration: 1,
 				}),
 			]);
 			expect(

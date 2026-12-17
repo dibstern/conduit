@@ -1340,7 +1340,7 @@
 			"lib.provider.codex.codex-item-mapper.isRecord": 3,
 			"lib.provider.codex.codex-item-mapper.mapCodexItem": 95,
 			"lib.provider.codex.codex-item-mapper.outputTail": 4,
-			"lib.provider.codex.codex-item-mapper.toolForItem": 35,
+			"lib.provider.codex.codex-item-mapper.toolForItem": 33,
 			"lib.provider.codex.codex-item-mapper.withoutImages": 4
 		},
 		"src/lib/provider/codex/codex-provider-runtime.ts": {
@@ -1458,7 +1458,7 @@
 		},
 		"src/lib/provider/cursor/cursor-turn-events.ts": {
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.activeShellCalls": 3,
-			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 79,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 77,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.ensureChild": 14,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.finishChildren": 11,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 16,
@@ -1573,7 +1573,7 @@
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateMessageCreated": 12,
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateMessageUpdated": 39,
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePartDelta": 14,
-			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePartUpdated": 87,
+			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePartUpdated": 83,
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translatePermissionAsked": 7,
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateSessionStatus": 12,
 			"lib.provider.opencode.opencode-runtime-event-translator.OpenCodeRuntimeEventTranslator.translateSessionUpdated": 4,
@@ -1654,7 +1654,7 @@
 			"lib.provider.provider-runtime-event-to-domain.normalizeToolInput": 17,
 			"lib.provider.provider-runtime-event-to-domain.partIdFromData": 4,
 			"lib.provider.provider-runtime-event-to-domain.requestId": 4,
-			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 153
+			"lib.provider.provider-runtime-event-to-domain.translateProviderRuntimeEventToDomain": 152
 		},
 		"src/lib/provider/provider-runtime-refs.ts": {
 			"lib.provider.provider-runtime-refs.providerRefsFromRuntimeData": 20

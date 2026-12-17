@@ -664,7 +664,6 @@ export class CodexSubagents {
 							input: part.input,
 							result: child.result,
 							metadata,
-							duration: 0,
 						},
 						part.itemId,
 					)

@@ -127,7 +127,7 @@ const turn = (n: number): CanonicalEvent[] => {
 							canonicalEvent(
 								"tool.completed",
 								"parent",
-								{ messageId: reply, partId, result: `out ${t}`, duration: t },
+								{ messageId: reply, partId, result: `out ${t}` },
 								owned(),
 							),
 						]),

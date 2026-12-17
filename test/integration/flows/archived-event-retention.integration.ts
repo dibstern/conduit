@@ -188,7 +188,6 @@ describe("archived event retention through the daemon", () => {
 							partId: `tool_${messageId}`,
 							// Large results live in the event log behind result_event_seq.
 							result: "Retained tool result ".repeat(1200),
-							duration: 1,
 						}),
 						canonicalEvent("turn.completed", sessionId, { messageId }),
 					].map((event) => ({

@@ -113,7 +113,6 @@ describe("Permission + thinking interleaving pipeline", () => {
 					messageId: MSG_ID,
 					partId: "tool-bash",
 					result: "file1.ts\nfile2.ts",
-					duration: 50,
 				},
 				{ sequence: nextSeq(), createdAt: NOW + 500 },
 			),
