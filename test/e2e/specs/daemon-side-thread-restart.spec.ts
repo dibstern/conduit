@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -192,29 +193,62 @@ test("a Side Thread keeps Plan and its read-only rules after a daemon restart", 
 		existingChildren = captureExistingChildren();
 		daemon = await startDaemon(configDir, opencode.url);
 		const projectSlug = (await daemon.addProject(projectDir)).slug;
-		const sideId = await rpc(daemon, (client) =>
-			Effect.gen(function* () {
-				const parent = yield* client.CreateSession({
-					permissionMode: "ask",
-					projectSlug,
-					originId: "daemon-side-thread-restart",
-					providerId: "opencode",
-					title: "Parent",
-					model: {
-						...modelPick,
-						variant: "",
-						contextWindow: "",
-					},
-				});
-				const side = yield* client.StartSideThread({
+		// A Side Thread forks its parent's native session, which the parent's
+		// first turn creates.
+		const parent = await rpc(daemon, (client) =>
+			client.CreateSession({
+				permissionMode: "ask",
+				projectSlug,
+				originId: "daemon-side-thread-restart",
+				providerId: "opencode",
+				title: "Parent",
+				model: {
+					...modelPick,
+					variant: "",
+					contextWindow: "",
+				},
+				draftId: randomUUID(),
+				firstMessage: {
+					inputId: randomUUID(),
+					text: "Reply with exactly READY. Do not use tools.",
+				},
+			}),
+		);
+		// The fork refuses a parent whose first reply is still running; wait
+		// for the idle after it, read the way the fork guard reads it.
+		const store = new Database(join(configDir, "events.db"), {
+			readonly: true,
+		});
+		try {
+			await expect
+				.poll(
+					() =>
+						store
+							.prepare(
+								`SELECT
+									(SELECT json_extract(data, '$.status') FROM events
+										WHERE session_id = @id AND type = 'session.status'
+										ORDER BY sequence DESC LIMIT 1) AS status,
+									EXISTS (SELECT 1 FROM events
+										WHERE session_id = @id AND type = 'turn.completed') AS replied`,
+							)
+							.get({ id: parent.sessionId }),
+					{ timeout: 60_000 },
+				)
+				.toEqual({ status: "idle", replied: 1 });
+		} finally {
+			store.close();
+		}
+		const sideId = (
+			await rpc(daemon, (client) =>
+				client.StartSideThread({
 					sessionId: parent.sessionId,
 					title: "What is in this project?",
 					inputId: randomUUID(),
 					text: "Reply with exactly READY. Do not use tools.",
-				});
-				return side.sessionId;
-			}),
-		);
+				}),
+			)
+		).sessionId;
 		const sideMessages = async () => {
 			const response = await fetch(
 				`${opencode.url}/session/${sideId}/message?directory=${encodeURIComponent(projectDir)}`,
@@ -224,18 +258,19 @@ test("a Side Thread keeps Plan and its read-only rules after a daemon restart", 
 			}>;
 		};
 		// The first prompt rides on the start; let its turn finish so the
-		// restart below does not interrupt it.
+		// restart below does not interrupt it. The fork copied the parent's
+		// finished reply, so the Side Thread's own is the second.
 		await expect
 			.poll(
 				async () =>
-					(await sideMessages()).some(
+					(await sideMessages()).filter(
 						(message) =>
 							message.info.role === "assistant" &&
 							message.info.time.completed !== undefined,
-					),
+					).length,
 				{ timeout: 60_000 },
 			)
-			.toBe(true);
+			.toBe(2);
 		// Side Threads start in Ask; Plan proves a chosen mode is persisted
 		// rather than re-derived from the default.
 		await rpc(daemon, (client) =>
@@ -275,9 +310,12 @@ test("a Side Thread keeps Plan and its read-only rules after a daemon restart", 
 			(await sideMessages())
 				.filter((message) => message.info.role === "user")
 				.map((message) => message.info.agent);
-		// Side Threads keep the chosen agent in Plan; the session rules below
-		// are what make it read-only.
-		await expect.poll(agents, { timeout: 30_000 }).toEqual(["build", "build"]);
+		// The parent's copied prompt, the Side Thread's first, then the one sent
+		// in Plan. Side Threads keep the chosen agent in Plan; the session rules
+		// below are what make it read-only.
+		await expect
+			.poll(agents, { timeout: 30_000 })
+			.toEqual(["build", "build", "build"]);
 		const session = (await (
 			await fetch(
 				`${opencode.url}/session/${sideId}?directory=${encodeURIComponent(projectDir)}`,

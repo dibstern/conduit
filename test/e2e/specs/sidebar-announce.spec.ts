@@ -504,12 +504,16 @@ worktreeTest(
 				}),
 			);
 			sessionId = created.sessionId;
-			const session = (await rpc.browse()).sessions.find(
-				({ id }) => id === sessionId,
-			);
+			const listed = async () =>
+				(await rpc.browse()).sessions.find(({ id }) => id === sessionId);
+			// CreateSession returns the preparing session; its ready commit publishes the worktree.
+			await expect
+				.poll(async () => (await listed())?.launch?.phase, { timeout: 30_000 })
+				.toBe("ready");
+			const session = await listed();
 			const worktree = session?.workspace?.worktrees[projectDir];
 			if (!worktree)
-				throw new Error("CreateSession did not publish an owned worktree");
+				throw new Error("The ready launch did not publish an owned worktree");
 			expect(session.workspace).toMatchObject({
 				origin: "conduit",
 				cause: "launch",

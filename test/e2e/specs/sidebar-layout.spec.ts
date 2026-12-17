@@ -821,10 +821,19 @@ test.describe("Sidebar Layout — Mobile", () => {
 
 	test("mobile: session views switch without losing transcript or files position", async ({
 		page,
-		appUrl,
+		harness,
 	}) => {
 		await page.setViewportSize({ width: 393, height: 852 });
-		await new AppPage(page).goto(appUrl);
+		// The 320px check below needs a title wider than its 110px floor; a short one shrinks to its text.
+		const sessionId = await createSession(
+			harness.appPort,
+			"opencode",
+			undefined,
+			"Keep the transcript in place while switching views",
+		);
+		await new AppPage(page).goto(
+			`${harness.appBaseUrl}/s/${encodeURIComponent(sessionId)}`,
+		);
 		const overflowButton = page.getByTestId("session-bar-island-overflow");
 		const sheet = page.getByTestId("session-bar-island-menu");
 		await expect(page.getByTestId("session-bar-views-button")).toHaveCount(0);
