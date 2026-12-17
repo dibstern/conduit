@@ -20,6 +20,9 @@
 //     pings on the Task row, provider.alive) hide a stuck subagent;
 // 14. a busy subagent hides a quiet tool beside its Task;
 // 15. with parent and subagent both silent, the rules do not apply as usual.
+// Every provider's asks (5dwwx.46):
+// 16. a Codex permission does not pause the deadline, or its answer does not end the pause;
+// 17. a Codex async question, which no process waits on, pauses it.
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
 // test-results/5dwwx-5-run-ledger-subagent-silence.json.
@@ -52,7 +55,7 @@ const MODEL =
 	"No response for 2 minutes. The model may be unavailable or your usage quota may be used up. Stop this turn to try a different model.";
 const CONTINUATION = "The continuation got no response. Stop it to try again.";
 const MINUTE = 60_000;
-const artifact: { held?: unknown; restart?: unknown } = {};
+const artifact: { held?: unknown; codex?: unknown; restart?: unknown } = {};
 let toolArtifact: unknown;
 let subagentArtifact: unknown;
 
@@ -520,6 +523,113 @@ describe("Run Ledger silence deadline (D64)", () => {
 							{ at: 5003 + 2 * MINUTE, text: CONTINUATION },
 						]);
 						expect(result.activityEntries).toEqual([]);
+					}),
+				),
+			),
+	);
+
+	it.effect(
+		"pauses for a Codex permission until its answer, and never for a Codex async question",
+		() =>
+			inTempDir((file) =>
+				open(file, (commit) =>
+					Effect.gen(function* () {
+						// A runner's prompt names its runner (project-event-sink.ts recordInteraction).
+						const started = (sessionId: string, at: number) =>
+							canonicalEvent(
+								"evidence.process_started",
+								sessionId,
+								{
+									runnerId: `rn-${sessionId}`,
+									label: `rn-${sessionId}:1`,
+									reattached: false,
+								},
+								{ createdAt: at, provider: "codex" },
+							);
+						yield* play(
+							commit,
+							[
+								[1000, running("codex-asked", 1000, "codex")],
+								[2000, running("codex-async", 2000, "codex")],
+								[
+									1000 + MINUTE,
+									[
+										started("codex-asked", 1000 + MINUTE),
+										canonicalEvent(
+											"permission.asked",
+											"codex-asked",
+											{
+												id: "perm-codex",
+												providerProcessId: "rn-codex-asked",
+												sessionId: "codex-asked",
+												toolName: "bash",
+												input: { command: "make" },
+											},
+											{ createdAt: 1000 + MINUTE, provider: "codex" },
+										),
+									],
+								],
+								[
+									2000 + MINUTE,
+									[
+										started("codex-async", 2000 + MINUTE),
+										canonicalEvent(
+											"question.asked",
+											"codex-async",
+											{
+												id: "q-async",
+												providerProcessId: "rn-codex-async",
+												sessionId: "codex-async",
+												delivery: "async",
+												questions: [
+													{
+														question: "Which branch?",
+														header: "Branch",
+														options: [],
+													},
+												],
+											},
+											{ createdAt: 2000 + MINUTE, provider: "codex" },
+										),
+									],
+								],
+								[
+									1000 + 10 * MINUTE,
+									[
+										canonicalEvent(
+											"permission.resolved",
+											"codex-asked",
+											{
+												id: "perm-codex",
+												providerProcessId: "rn-codex-asked",
+												decision: "once",
+											},
+											{ createdAt: 1000 + 10 * MINUTE, provider: "codex" },
+										),
+									],
+								],
+							],
+							20 * MINUTE,
+						);
+						return yield* observed;
+					}),
+				),
+			).pipe(
+				Effect.tap((result) =>
+					Effect.sync(() => {
+						artifact.codex = result;
+						const of = (session: string) =>
+							result.notices
+								.filter((notice) => notice.session === session)
+								.map(({ at, text }) => ({ at, text }));
+						// 16: no notice through 9 minutes of waiting, then 2 minutes after the answer.
+						expect(of("codex-asked")).toEqual([
+							{ at: 1000 + 12 * MINUTE, text: MODEL },
+						]);
+						// 17: launch + 2 minutes, as if no question were open.
+						expect(of("codex-async")).toEqual([
+							{ at: 2003 + 2 * MINUTE, text: MODEL },
+						]);
 					}),
 				),
 			),

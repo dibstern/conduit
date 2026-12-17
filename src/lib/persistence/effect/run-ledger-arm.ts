@@ -758,13 +758,15 @@ export const commandFor = (
 			case "permission.resolved":
 			case "question.resolved":
 			case "evidence.interaction_resolved": {
+				// 3.10 (CONTRACT.md 1085-1091): an async question (Codex, answered by a new message) waits on
+				// no process, so it is no interaction: it never holds silence, and no commit, retirement or
+				// session end resolves it. Its resolution names no interaction the book holds.
+				if (event.type === "question.asked" && event.data.delivery === "async")
+					return undefined;
 				const opencode =
 					getProviderDriver(provider)?.runsOpenCodeServer === true;
-				// Codex's prompts are not folded yet: its async questions never resolve (3.10).
-				const runnerPrompts = provider === "claude";
-				if (!opencode && !runnerPrompts) return undefined;
 				const { id: interactionId, providerProcessId } = event.data;
-				// 3.10 (CONTRACT.md 1007-1014): Claude's answer from main, its control-outbox commit's
+				// 3.10 (CONTRACT.md 1007-1014): a runner's answer from main, its control-outbox commit's
 				// commandId, or the timeout's, whose row enqueueCommittedControlAnswers names after the
 				// event; first wins. OpenCode's resolves natively at main's answer, as before.
 				const commandId = opencode
@@ -795,8 +797,8 @@ export const commandFor = (
 						},
 					};
 				// 2.1 row 205, 3.10 (CONTRACT.md 216, 999-1006): an OpenCode interaction belongs to the
-				// label its session's process reported last (gap, reported); Claude's to its runner's,
-				// the prompt's providerProcessId (project-event-sink.ts 257).
+				// label its session's process reported last (gap, reported); a runner's (Claude, Codex,
+				// Cursor) to its runner's, the prompt's providerProcessId (project-event-sink.ts 234).
 				const runnerId = opencode ? null : (providerProcessId ?? null);
 				if (!opencode && runnerId === null) return undefined;
 				const [started] = yield* sql<{ label: string }>`
