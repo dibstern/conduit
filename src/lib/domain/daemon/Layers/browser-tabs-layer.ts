@@ -1442,6 +1442,14 @@ const userTab = (r: Registry, tabId: BrowserTabId) =>
 const whenUserDrives = (tab: Tab, effect: Effect.Effect<void>) =>
 	Effect.suspend(() => (tab.entry.driver === "user" ? effect : Effect.void));
 
+// Your scroll moves the page even where its frames can't say so, inside a
+// scrolling panel. It counts as the wheel comes, since a busy page takes each
+// one so late that their motion would never add up, and again once the page
+// has it, so the tab only settles after the last one lands.
+const userScrolled = (tab: Tab) => {
+	if (tab.entry.driver === "user") Queue.offerUnsafe(tab.moves, undefined);
+};
+
 // A pointer up may have focused a field, or focused none.
 const focusAfter = (
 	r: Registry,
@@ -1481,14 +1489,10 @@ const receive = (
 	return Match.valueTags(message, {
 		pointer: (event) =>
 			onPage(r, tab, Effect.andThen(input(event), focusAfter(r, tab, event))),
-		// Your scroll moves the page even where its frames can't say so, inside a scrolling panel.
 		wheel: (event) =>
 			Effect.andThen(
-				whenUserDrives(
-					tab,
-					Effect.sync(() => Queue.offerUnsafe(tab.moves, undefined)),
-				),
 				apply(event),
+				Effect.sync(() => userScrolled(tab)),
 			),
 		pinch: apply,
 		key: apply,
@@ -1554,6 +1558,7 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			down: viewer.down,
 			gone: Deferred.await(tab.gone),
 			send: (message: BrowserTabInput) => receive(r, tab, viewer, message),
+			scrolled: () => userScrolled(tab),
 			// Reading the selection changes nothing, so it needs no driver.
 			copy: Effect.tryPromise(() => selectedText(tab.page)).pipe(
 				Effect.orElseSucceed(() => ""),

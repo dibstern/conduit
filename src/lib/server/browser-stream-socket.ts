@@ -145,11 +145,18 @@ const serve = (
 		// Acks skip the input queue, which a busy page holds up, so the next
 		// frame never waits on one. They count only once the tab is attached.
 		let acked = (_seq: number) => {};
+		// A wheel moves the page from when it comes, not from when that queue lets it through.
+		let scrolled = () => {};
+		const offer = (message: ViewerInput) => {
+			if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
+		};
 		const queue = Match.type<BrowserStreamUp>().pipe(
 			Match.tag("ack", ({ seq }) => acked(seq)),
-			Match.orElse((message) => {
-				if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
+			Match.tag("wheel", (wheel) => {
+				scrolled();
+				offer(wheel);
 			}),
+			Match.orElse(offer),
 		);
 		ws.on("message", (data: RawData) =>
 			Option.map(decodeUp(data.toString()), queue),
@@ -172,6 +179,7 @@ const serve = (
 				),
 			);
 		acked = watching.ack;
+		scrolled = watching.scrolled;
 		yield* Effect.raceFirst(
 			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(

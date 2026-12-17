@@ -367,6 +367,41 @@ const watch = async (
 	return { ws, received, seen, send, settled, frames, close };
 };
 
+type Frame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+
+/**
+ * Your finger scrolling at `at`: a wheel every 40ms, as a phone sends them
+ * while it drags. Then the small moving frames that brings, and the sharp
+ * still after.
+ */
+const fingerScroll = async (
+	viewer: Awaited<ReturnType<typeof watch>>,
+	at: { readonly x: number; readonly y: number },
+	steps: number,
+	deltaY: number,
+) => {
+	const from = viewer.received.length;
+	const none = { alt: false, ctrl: false, meta: false, shift: false };
+	for (let step = 0; step < steps; step++) {
+		viewer.send({ _tag: "wheel", ...at, deltaX: 0, deltaY, modifiers: none });
+		// test-waits-allow real-wait: a finger's wheels come over time, and the page moves from when each arrives.
+		await new Promise((resolve) => setTimeout(resolve, 40));
+	}
+	const moving = await viewer.seen(
+		(message): message is Frame =>
+			message._tag === "frame" && message.tier === "moving",
+		from,
+	);
+	const still = await viewer.seen(
+		(message): message is Frame =>
+			message._tag === "frame" &&
+			message.tier === "sharp" &&
+			message.seq > moving.seq,
+		from,
+	);
+	return { from, moving, still };
+};
+
 const is =
 	<Tag extends BrowserStreamDown["_tag"]>(tag: Tag) =>
 	(
@@ -516,14 +551,22 @@ describe("Browser tab stream", () => {
 					message._tag === "frame" && message.scrollY === 300,
 				scrolledFrom,
 			);
+			const backFrom = a.received.length;
 			await page.evaluate(() => {
 				scrollTo(0, 0);
 				document.body.style.height = "";
 			});
+			await a.seen(
+				(message): message is Frame =>
+					message._tag === "frame" && message.scrollY === 0,
+				backFrom,
+			);
 			report["scrolled"] = { scrollY: scrolled.scrollY, seq: scrolled.seq };
 
 			// Your scroll of an inner panel moves the page though its frames keep the page's scroll: small
 			// frames, then a sharp still. The noise behind it repaints nonstop, which alone moves nothing.
+			// The panel is slow to take each wheel, as a busy page is, and the page still moves from your
+			// first wheels rather than from when the page gets round to them.
 			const panel = await page.evaluate(() => {
 				const element = document.createElement("div");
 				element.id = "panel";
@@ -532,42 +575,21 @@ describe("Browser tab stream", () => {
 					{ length: 80 },
 					(_, row) => `<p>row ${row}</p>`,
 				).join("");
+				element.addEventListener(
+					"wheel",
+					() => {
+						const until = performance.now() + 150;
+						while (performance.now() < until) {
+							// Busy: the wheel lands only once this returns.
+						}
+					},
+					{ passive: false },
+				);
 				document.body.append(element);
 				const rect = element.getBoundingClientRect();
 				return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 			});
-			const panelFrom = a.received.length;
-			// The socket merges wheels that queue back to back, so a pointer move keeps each its own step.
-			const none = { alt: false, ctrl: false, meta: false, shift: false };
-			for (let step = 0; step < 12; step++) {
-				a.send({
-					_tag: "wheel",
-					...panel,
-					deltaX: 0,
-					deltaY: 40,
-					modifiers: none,
-				});
-				a.send({
-					_tag: "pointer",
-					kind: "move",
-					...panel,
-					button: "none",
-					clickCount: 0,
-					modifiers: none,
-				});
-			}
-			const moving = await a.seen(
-				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
-					message._tag === "frame" && message.tier === "moving",
-				panelFrom,
-			);
-			const still = await a.seen(
-				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
-					message._tag === "frame" &&
-					message.tier === "sharp" &&
-					message.seq > moving.seq,
-				panelFrom,
-			);
+			const { moving, still } = await fingerScroll(a, panel, 20, 40);
 			const panelScroll = await page.evaluate(() => {
 				const element = document.querySelector("#panel");
 				const scrollTop = element?.scrollTop ?? 0;
@@ -1156,7 +1178,6 @@ describe("Browser tab stream", () => {
 			);
 			const viewer = await watch(project.port, tabId, "full");
 			const { width, height } = await viewer.seen(is("frame"));
-			type Frame = Extract<BrowserStreamDown, { _tag: "frame" }>;
 			const byTop = (bands: readonly { readonly y: number }[]) =>
 				[...bands].sort((a, b) => a.y - b.y);
 
@@ -1279,37 +1300,11 @@ describe("Browser tab stream", () => {
 			await listWhere(user, (tabs) =>
 				tabs.some((tab) => tab.tabId === tabId && tab.driver === "user"),
 			);
-			const wheelFrom = viewer.received.length;
-			const centre = { x: width / 2, y: 56 + panelHeight / 2 };
-			const none = { alt: false, ctrl: false, meta: false, shift: false };
-			for (let step = 0; step < 12; step++) {
-				viewer.send({
-					_tag: "wheel",
-					...centre,
-					deltaX: 0,
-					deltaY: 40,
-					modifiers: none,
-				});
-				viewer.send({
-					_tag: "pointer",
-					kind: "move",
-					...centre,
-					button: "none",
-					clickCount: 0,
-					modifiers: none,
-				});
-			}
-			const moving = await viewer.seen(
-				(message): message is Frame =>
-					message._tag === "frame" && message.tier === "moving",
-				wheelFrom,
-			);
-			await viewer.seen(
-				(message): message is Frame =>
-					message._tag === "frame" &&
-					message.tier === "sharp" &&
-					message.seq > moving.seq,
-				wheelFrom,
+			const { from: wheelFrom } = await fingerScroll(
+				viewer,
+				{ x: width / 2, y: 56 + panelHeight / 2 },
+				12,
+				40,
 			);
 			const scrollTop = await page.evaluate(
 				() => document.querySelector("main")?.scrollTop ?? 0,
@@ -1397,7 +1392,6 @@ describe("Browser tab stream", () => {
 			await listWhere(user, (tabs) =>
 				tabs.some((tab) => tab.tabId === tabId && tab.driver === "user"),
 			);
-			type Frame = Extract<BrowserStreamDown, { _tag: "frame" }>;
 			type Overscan = Extract<BrowserStreamDown, { _tag: "overscan" }>;
 			const none = { alt: false, ctrl: false, meta: false, shift: false };
 

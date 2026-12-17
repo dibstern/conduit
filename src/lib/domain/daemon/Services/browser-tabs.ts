@@ -148,6 +148,11 @@ export interface BrowserTabViewer {
 	readonly gone: Effect.Effect<void>;
 	/** Input is dropped unless you drive; theme and size reports always count. */
 	readonly send: (message: BrowserTabInput) => Effect.Effect<void>;
+	/**
+	 * A wheel came from the viewer: the page moves from now, if you drive,
+	 * not from when a busy page gets round to it.
+	 */
+	readonly scrolled: () => void;
 	/** The page's selected text, whoever drives; empty if it can't be read. */
 	readonly copy: Effect.Effect<string>;
 	/** The viewer got the probe or frame `down` sent numbered `seq`, and all before it. */
