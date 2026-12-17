@@ -121,7 +121,7 @@ function comparable(
 			),
 			(key, value: unknown) => {
 				if (
-					/^(createdAt|startedAt|completedAt|timestamp|duration|durationMs)$/.test(
+					/^(createdAt|startedAt|completedAt|readyAt|timestamp|duration|durationMs)$/.test(
 						key,
 					)
 				)

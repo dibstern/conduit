@@ -278,14 +278,11 @@ for (const mode of [
 				projectSlug: "e2e-replay",
 				instanceId: "claude",
 				worktreePath: docsLinked,
+				firstMessage: { text: "Start in docs" },
 			});
-			const send = await rpc.waitForRequest(
-				({ tag }) => tag === "input.submit",
+			expect(rpc.getRequests().some(({ tag }) => tag === "input.submit")).toBe(
+				false,
 			);
-			expect(send.payload).toMatchObject({
-				sessionId: "draft-session",
-				text: "Start in docs",
-			});
 			const checkout = page.locator(
 				'[data-testid="composer-checkout"]:visible, [data-testid="session-bar-checkout"]:visible',
 			);

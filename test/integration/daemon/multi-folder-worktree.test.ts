@@ -12,6 +12,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -187,8 +188,7 @@ process.exit(result.status ?? 1);
 				...(worktreeBase === undefined ? {} : { worktreeBase }),
 			});
 			names.set(sessionId, title);
-			const session = (await sessions()).find(({ id }) => id === sessionId);
-			if (!session) throw new Error("Created session was not listed");
+			const session = await launchReady(socket, "process-test", sessionId);
 			for (const [folder, path] of Object.entries(
 				session.workspace?.worktrees ?? {},
 			)) {
@@ -444,36 +444,38 @@ process.exit(result.status ?? 1);
 		];
 	}, 300_000);
 
-	it("rolls back both creations and every owned branch when Git fails in the second repository", async () => {
-		const { fixture, secondary, sessions, create } = await start(
+	it("ends a launch whose Git failed in the second repository and rolls back both creations and every owned branch", async () => {
+		const { fixture, socket, secondary, sessions } = await start(
 			"second-repository-failure",
 			true,
 		);
 		const before = (await sessions()).map(({ id }) => id);
+		const { sessionId } = await sendRpcRequest(socket, {
+			_tag: "CreateSession",
+			permissionMode: "ask",
+			projectSlug: "process-test",
+			originId: "multi-folder-worktree-test",
+			providerId: "claude",
+			model: { providerId: "claude", modelId: "sonnet" },
+			title: "failed",
+			newWorktree: true,
+		});
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
-			const createdCount = () =>
+			// A launch that fails after its first commit ends by deleting its session.
+			const cause = () =>
 				(
 					db
 						.prepare(
-							"SELECT count(*) AS count FROM events WHERE project_id = 'process-test' AND type = 'session.created'",
+							"SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'session.deleted' AND session_id = ?",
 						)
-						.get() as { count: number }
-				).count;
-			const beforeCount = createdCount();
-			await expect(create("failed")).rejects.toMatchObject({
-				_tag: "WorktreeCreationError",
-				reason: "git-failed",
-				path: secondary,
-				message: expect.stringContaining(
-					"forced second repository worktree failure",
-				),
+						.get(sessionId) as { cause: string } | undefined
+				)?.cause;
+			// test-waits-allow polling: the launch ends in the background, and the store has no feed.
+			await vi.waitFor(() => expect(cause()).toBe("launch-failed"), {
+				timeout: 60_000,
 			});
-			expect(createdCount()).toBe(beforeCount);
-			evidence["sessionCreatedEvents"] = {
-				before: beforeCount,
-				after: createdCount(),
-			};
+			evidence["sessionDeletedCause"] = cause();
 		} finally {
 			db.close();
 		}

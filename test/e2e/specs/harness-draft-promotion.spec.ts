@@ -1,6 +1,7 @@
 // conduit-test-mryl.5: Draft Session promotion, observed through the process
 // harness, browser, provider bytes and durable attachment catalogue.
 
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +15,6 @@ import type {
 	InputDraftEnvelope,
 	InputDraftKey,
 } from "../../../src/lib/contracts/ws-rpc.js";
-import { inputDraftClaimMarker } from "../../../src/lib/persistence/input-drafts.js";
 import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
 import type {
 	ProcessBrowser,
@@ -129,6 +129,9 @@ function create(
 	text: string,
 	options: {
 		worktreePath?: string;
+		newWorktree?: boolean;
+		worktreeBase?: string;
+		worktreeFromOrigin?: boolean;
 		instanceId?: typeof AccountIdSchema.Type;
 		firstMessage?: {
 			inputId: string;
@@ -568,50 +571,6 @@ test("a file read finishing after its Draft Session was sent lands in the promot
 	});
 });
 
-test("startup releases image-only claims and preserves tombstones while dropping empty Drafts", async ({
-	harness,
-	report,
-}) => {
-	const browser = await harness.connect();
-	const draftId = randomUUID();
-	const id = await add(browser, draftId);
-	const tombstoneId = randomUUID();
-	const removed = await add(browser, tombstoneId);
-	await Effect.runPromise(
-		browser.rpc.RemoveDraftAttachment({
-			key: { draft: tombstoneId },
-			id: removed,
-			projectSlug: "process-test",
-		}),
-	);
-	await harness.kill();
-	withStore(harness, (db) =>
-		db
-			.prepare(
-				"UPDATE input_drafts SET promoted_session_id = ? WHERE draft_key IN (?, ?)",
-			)
-			.run(inputDraftClaimMarker, draftId, tombstoneId),
-	);
-	await harness.restart();
-	const after = await harness.connect();
-	expect(storedDraft(harness, draftId)).toMatchObject({
-		draft: { text: "", promoted_session_id: null },
-		attachments: [{ id, hash, state: "live" }],
-	});
-	expect(await listed(after)).toContainEqual(
-		expect.objectContaining({ draftId, imageCount: 1, fileCount: 0 }),
-	);
-	expect(
-		(await listed(after)).some((draft) => draft.draftId === tombstoneId),
-	).toBe(false);
-	expect(storedDraft(harness, tombstoneId)).toMatchObject({
-		draft: { promoted_session_id: null },
-		attachments: [{ id: removed, state: "removed", hash: null }],
-	});
-	report["imageOnly"] = storedDraft(harness, draftId);
-	report["tombstoneOnly"] = storedDraft(harness, tombstoneId);
-});
-
 test("new draft pressed twice gives independent empty ids which stay unlisted and disappear on restart", async ({
 	harness,
 	page,
@@ -655,83 +614,162 @@ test("new draft pressed twice gives independent empty ids which stay unlisted an
 	report["freshIds"] = ids;
 });
 
+/** The project as a Git repository whose fetch from origin waits for the gate file. */
+function gatedOrigin(harness: ProcessHarness) {
+	const env = { ...process.env };
+	for (const name of Object.keys(env))
+		if (name.startsWith("GIT_")) delete env[name];
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-C", harness.projectDir, ...args], {
+			env,
+			encoding: "utf8",
+		});
+	const gate = join(harness.root, "fetch-gate-open");
+	const origin = join(harness.root, "origin.git");
+	const uploadPack = join(harness.root, "gated-upload-pack.sh");
+	git("init", "-q", "-b", "main");
+	writeFileSync(join(harness.projectDir, "README.md"), "main\n");
+	git("add", ".");
+	git(
+		"-c",
+		"user.name=Launch test",
+		"-c",
+		"user.email=launch@example.test",
+		"-c",
+		"core.hooksPath=/dev/null",
+		"commit",
+		"-q",
+		"-m",
+		"Initial commit",
+	);
+	execFileSync("git", ["init", "-q", "--bare", origin], { env });
+	git("remote", "add", "origin", origin);
+	git("push", "-q", "-u", "origin", "main");
+	writeFileSync(
+		uploadPack,
+		`while [ ! -e '${gate}' ]; do sleep 0.05; done\nexec git upload-pack "$@"\n`,
+	);
+	git("config", "remote.origin.uploadpack", `sh '${uploadPack}'`);
+	return {
+		gate,
+		state: () => ({
+			worktrees: git("worktree", "list", "--porcelain"),
+			branches: git("for-each-ref", "--format=%(refname)", "refs/heads"),
+		}),
+	};
+}
+
 test.describe(() => {
 	test.use({ startHarness: false });
-	test("promotion write failure rolls back session creation, text and attachments, and retry succeeds", async ({
+	test("a new-worktree send whose target folder appeared returns its draft with text and attachments, keeps the folder, and a retry starts it", async ({
 		harness,
 		report,
 	}) => {
-		const draftId = randomUUID();
-		await harness.restart({
-			serviceEnvironment: {
-				CONDUIT_TEST_DRAFT_PROMOTION_WRITE_FAILURE: draftId,
-			},
-		});
-		const browser = await harness.connect();
-		const id = await add(browser, draftId);
-		const text = "retain all work on failed promotion";
-		await sync(browser, draftId, text);
-		const before = storedDraft(harness, draftId);
-		const sessions = withStore(harness, (db) =>
-			db.prepare("SELECT id FROM sessions ORDER BY id").all(),
-		);
-		const events = withStore(harness, (db) =>
-			db
-				.prepare(
-					"SELECT event_id FROM events WHERE type = 'session.created' ORDER BY sequence",
+		const repo = gatedOrigin(harness);
+		await harness.restart();
+		try {
+			const browser = await harness.connect();
+			const draftId = randomUUID();
+			const id = await add(browser, draftId);
+			const text = "retain all work on a failed launch";
+			await sync(browser, draftId, text);
+			const before = storedDraft(harness, draftId);
+			const state = repo.state();
+			const send = () =>
+				Effect.runPromise(
+					create(browser, draftId, text, {
+						newWorktree: true,
+						worktreeBase: "main",
+						worktreeFromOrigin: true,
+					}),
+				);
+			const failed = await send();
+			// The fetch waits at the gate, after the launch reserved its target and before it claims it.
+			const reserved = () =>
+				String(
+					withStore(harness, (db) =>
+						db
+							.prepare(
+								"SELECT json_extract(data, '$.intent.worktree.checkouts[0].path') AS path FROM events WHERE session_id = ? AND type = 'session.launch_reserved'",
+							)
+							.get(failed.sessionId),
+					)?.["path"] ?? "",
+				);
+			await expect.poll(reserved, { timeout: 30_000 }).not.toBe("");
+			const target = reserved();
+			mkdirSync(target, { recursive: true });
+			writeFileSync(join(target, "theirs.txt"), "not made by Conduit\n");
+			writeFileSync(repo.gate, "");
+			const error = `Worktree target already exists: ${target}`;
+			await expect
+				.poll(
+					() =>
+						withStore(harness, (db) =>
+							db
+								.prepare(
+									"SELECT launch_error FROM input_drafts WHERE draft_key = ?",
+								)
+								.get(draftId),
+						)?.["launch_error"],
+					{ timeout: 30_000 },
 				)
-				.all(),
-		);
-		const failure = await Effect.runPromise(
-			create(browser, draftId, text).pipe(Effect.exit),
-		);
-		expect(failure._tag).toBe("Failure");
-		expect(harness.logTail).toContain("Test Draft promotion write failure");
-		expect(storedDraft(harness, draftId)).toEqual(before);
-		expect(
-			withStore(harness, (db) =>
-				db.prepare("SELECT id FROM sessions ORDER BY id").all(),
-			),
-		).toEqual(sessions);
-		expect(
-			withStore(harness, (db) =>
-				db
-					.prepare(
-						"SELECT event_id FROM events WHERE type = 'session.created' ORDER BY sequence",
-					)
-					.all(),
-			),
-		).toEqual(events);
-		expect(await snapshot(browser, { draft: draftId })).toMatchObject({
-			text,
-			attachments: [{ id, hash }],
-		});
-		const { sessionId } = await Effect.runPromise(
-			create(browser, draftId, text),
-		);
-		expect(await snapshot(browser, { session: sessionId })).toMatchObject({
-			text,
-			attachments: [{ id, hash }],
-		});
-		expect(storedDraft(harness, draftId)).toMatchObject({
-			draft: { promoted_session_id: sessionId },
-			attachments: [],
-		});
-		const inputId = randomUUID();
-		await Effect.runPromise(
-			browser.rpc["input.submit"]({
-				sessionId,
-				inputId,
+				.toBe(error);
+			expect(storedDraft(harness, draftId)).toEqual(before);
+			expect(
+				withStore(harness, (db) => ({
+					sessions: db.prepare("SELECT id FROM sessions").all(),
+					deleted: db
+						.prepare(
+							"SELECT session_id AS sessionId, json_extract(data, '$.cause') AS cause FROM events WHERE type = 'session.deleted'",
+						)
+						.all(),
+				})),
+			).toEqual({
+				sessions: [],
+				deleted: [{ sessionId: failed.sessionId, cause: "launch-failed" }],
+			});
+			expect(readFileSync(join(target, "theirs.txt"), "utf8")).toBe(
+				"not made by Conduit\n",
+			);
+			expect(repo.state()).toEqual(state);
+			expect(await snapshot(browser, { draft: draftId })).toMatchObject({
 				text,
-				draftText: text,
-				draftKey: { session: sessionId },
-				attachmentIds: [id],
-				delivery: "queue",
-			}),
-		);
-		report["failure"] = failure;
-		report["deliveries"] = await delivered(harness, inputId);
-		report["source"] = storedDraft(harness, draftId);
+				attachments: [{ id, hash }],
+			});
+
+			const { sessionId } = await send();
+			await expect
+				.poll(() => launched(harness, sessionId).session?.["launch_ready_at"], {
+					timeout: 30_000,
+				})
+				.toEqual(expect.any(Number));
+			expect(await snapshot(browser, { session: sessionId })).toMatchObject({
+				text,
+				attachments: [{ id, hash }],
+			});
+			expect(storedDraft(harness, draftId)).toMatchObject({
+				draft: { promoted_session_id: sessionId },
+				attachments: [],
+			});
+			const inputId = randomUUID();
+			await Effect.runPromise(
+				browser.rpc["input.submit"]({
+					sessionId,
+					inputId,
+					text,
+					draftText: text,
+					draftKey: { session: sessionId },
+					attachmentIds: [id],
+					delivery: "queue",
+				}),
+			);
+			report["failure"] = { target, error };
+			report["deliveries"] = await delivered(harness, inputId);
+			report["source"] = storedDraft(harness, draftId);
+		} finally {
+			// A failed scenario must not leave Git waiting on the gate.
+			writeFileSync(repo.gate, "");
+		}
 	});
 });
 

@@ -72,8 +72,8 @@ import { makeStatusPollerCoreLive } from "../../project-services/Layers/status-p
 import { AlertsLive } from "../../project-services/Services/alerts.js";
 import { GoalStuckStopReactorLive } from "../../project-services/Services/goal-stuck-stop.js";
 import {
+	deleteEmptyInputDrafts,
 	InputDraftsLive,
-	releaseInputDraftClaims,
 } from "../../project-services/Services/input-drafts.js";
 import { ProviderTurnsLive } from "../../project-services/Services/provider-turn-service.js";
 import { SessionEventBusLive } from "../../project-services/Services/session-event-bus.js";
@@ -815,7 +815,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	const withInputDrafts = Layer.unwrap(
 		Effect.gen(function* () {
 			const store = yield* PersistenceStore;
-			yield* releaseInputDraftClaims().pipe(Effect.provide(store));
+			yield* deleteEmptyInputDrafts().pipe(Effect.provide(store));
 			return InputDraftsLive.pipe(Layer.provide(Layer.succeedContext(store)));
 		}),
 	).pipe(

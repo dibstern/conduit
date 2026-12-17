@@ -36,7 +36,6 @@ import {
 	makeAttachmentStore,
 	REVIEW_MIME,
 } from "../../../persistence/attachment-store.js";
-import { inputDraftClaimMarker } from "../../../persistence/input-drafts.js";
 import type { ApplySessionCommandOptions } from "./session-command.js";
 
 export type { InputDraftKey } from "../../../contracts/ws-rpc.js";
@@ -106,41 +105,21 @@ export interface InputDrafts {
 		observedAt?: number,
 		options?: DraftJoin,
 	) => Effect.Effect<Effect.Effect<void>, SqlError>;
-	readonly claim: (
-		draftId: string,
-		projectId: string,
-	) => Effect.Effect<boolean, SqlError>;
 	/**
-	 * Hands the draft back to its composer, with why its send did not start a session. True
-	 * when the draft now shows that error.
-	 */
-	readonly releaseClaim: (
-		draftId: string,
-		launchError?: string,
-	) => Effect.Effect<boolean, SqlError>;
-	/**
-	 * Saves why a send that never claimed the draft did not start a session, in place of the
-	 * last send's error, as a claimed send's claim and release do. No error clears it. True
-	 * when the draft's error changed.
+	 * Saves why a send did not start a session, in place of the last send's error. No error
+	 * clears it. True when the draft's error changed.
 	 */
 	readonly failLaunch: (
 		draftId: string,
 		launchError?: string,
 	) => Effect.Effect<boolean, SqlError>;
-	/**
-	 * Move a draft not yet sent into its session; a draft already sent, or claimed by a send
-	 * other than this one (`claimed` says this send holds the claim), is refused.
-	 */
+	/** Move a draft not yet sent into its session; a draft already sent is refused. */
 	readonly promote: (
 		key: InputDraftKey,
 		sessionId: string,
 		text: string,
-		options?: DraftJoin & { readonly claimed?: boolean },
+		options?: DraftJoin,
 	) => Effect.Effect<Effect.Effect<void>, SqlError | DraftAlreadySent>;
-	readonly demote: (
-		key: InputDraftKey,
-		sessionId: string,
-	) => Effect.Effect<void, SqlError>;
 	/**
 	 * Hand a failed launch's draft back from its session, with the text and attachments added to
 	 * the session's composer, saving why. Queued inputs restored after it land their text ahead
@@ -218,38 +197,25 @@ const hasDraftContent = `(input_drafts.text != '' OR EXISTS (
 	WHERE draft_key = input_drafts.draft_key AND state = 'live'
 ))`;
 
-/** No in-flight create can survive the daemon process that owned its claim. */
-export const releaseInputDraftClaims = () =>
+/** An unsent draft with nothing in it is not kept past the daemon that made it. */
+export const deleteEmptyInputDrafts = () =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql.withTransaction(
-			Effect.gen(function* () {
-				yield* sql`DELETE FROM input_drafts
-					WHERE kind = 'draft' AND (promoted_session_id IS NULL OR promoted_session_id = ${inputDraftClaimMarker})
-					AND NOT ${sql.literal(hasDraftContent)}
-					AND NOT EXISTS (SELECT 1 FROM draft_attachments WHERE draft_key = input_drafts.draft_key)`;
-				yield* sql`UPDATE input_drafts SET promoted_session_id = NULL
-					WHERE promoted_session_id = ${inputDraftClaimMarker}`;
-			}),
-		);
+		yield* sql`DELETE FROM input_drafts
+			WHERE kind = 'draft' AND promoted_session_id IS NULL
+			AND NOT ${sql.literal(hasDraftContent)}
+			AND NOT EXISTS (SELECT 1 FROM draft_attachments WHERE draft_key = input_drafts.draft_key)`;
 	});
 
-/** Import owns its transaction; only release claims copied by that import. */
-export function releaseCopiedInputDraftClaims(
+/** Import owns its transaction; only delete empty drafts copied by that import. */
+export function deleteCopiedEmptyInputDrafts(
 	db: Pick<DatabaseSync, "prepare">,
 ) {
 	db.prepare(`DELETE FROM main.input_drafts
-		WHERE kind = 'draft' AND (promoted_session_id IS NULL OR promoted_session_id = ?)
+		WHERE kind = 'draft' AND promoted_session_id IS NULL
 		AND NOT ${hasDraftContent}
 		AND NOT EXISTS (SELECT 1 FROM main.draft_attachments WHERE draft_key = input_drafts.draft_key)
-		AND draft_key IN (SELECT draft_key FROM source.input_drafts)`).run(
-		inputDraftClaimMarker,
-	);
-	db.prepare(`UPDATE main.input_drafts SET promoted_session_id = NULL
-		WHERE promoted_session_id = ?
-		AND draft_key IN (SELECT draft_key FROM source.input_drafts)`).run(
-		inputDraftClaimMarker,
-	);
+		AND draft_key IN (SELECT draft_key FROM source.input_drafts)`).run();
 }
 
 export const makeInputDrafts: Effect.Effect<
@@ -270,7 +236,6 @@ export const makeInputDrafts: Effect.Effect<
 	const draftChanges = yield* PubSub.unbounded<void>();
 	// A snapshot cannot observe a committed promotion before its live publication.
 	const snapshotGate = yield* Semaphore.make(1);
-	let promotionFailureInjected = false;
 	const joinable = <A, E>(write: Effect.Effect<A, E>, options?: DraftJoin) =>
 		options?.project
 			? Effect.andThen(Effect.orDie(options.project([])), write)
@@ -296,9 +261,7 @@ export const makeInputDrafts: Effect.Effect<
 					WHERE returned_from = ${key.session} AND kind = 'draft' AND promoted_session_id IS NULL`;
 				if (returned) return { draft: returned.draft_key };
 			}
-			return "draft" in key &&
-				row?.promoted_session_id != null &&
-				row.promoted_session_id !== inputDraftClaimMarker
+			return "draft" in key && row?.promoted_session_id != null
 				? { session: row.promoted_session_id }
 				: key;
 		});
@@ -489,10 +452,7 @@ export const makeInputDrafts: Effect.Effect<
 		read: (key) =>
 			readRow(key).pipe(
 				Effect.map((row) =>
-					row?.promoted_session_id != null &&
-					row.promoted_session_id !== inputDraftClaimMarker
-						? undefined
-						: row?.text,
+					row?.promoted_session_id != null ? undefined : row?.text,
 				),
 			),
 		write: (key, text, from, projectId) =>
@@ -760,72 +720,6 @@ export const makeInputDrafts: Effect.Effect<
 				}),
 				options,
 			),
-		claim: (draftId, projectId) =>
-			sql
-				.withTransaction(
-					Effect.gen(function* () {
-						const claimed = yield* sql<{
-							text: string;
-						}>`INSERT INTO input_drafts
-							(draft_key, project_id, kind, text, updated_at, promoted_session_id)
-							VALUES (${draftId}, ${projectId}, 'draft', '', ${Date.now()}, ${inputDraftClaimMarker})
-							ON CONFLICT (draft_key) DO UPDATE SET promoted_session_id = ${inputDraftClaimMarker}
-							WHERE input_drafts.kind = 'draft' AND input_drafts.promoted_session_id IS NULL
-							RETURNING text`;
-						if (claimed.length === 0) return "taken" as const;
-						// A new send retires the last send's error on every client.
-						const cleared = yield* sql<{
-							draft_key: string;
-						}>`UPDATE input_drafts
-							SET launch_error = NULL
-							WHERE draft_key = ${draftId} AND launch_error IS NOT NULL RETURNING draft_key`;
-						return cleared.length > 0
-							? ("cleared" as const)
-							: ("claimed" as const);
-					}),
-				)
-				.pipe(
-					Effect.tap((claim) =>
-						claim === "cleared"
-							? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
-							: claim === "claimed"
-								? PubSub.publish(draftChanges, undefined)
-								: Effect.void,
-					),
-					Effect.map((claim) => claim !== "taken"),
-				),
-		releaseClaim: (draftId, launchError) =>
-			sql
-				.withTransaction(
-					Effect.gen(function* () {
-						const deleted = yield* sql<{
-							draft_key: string;
-						}>`DELETE FROM input_drafts WHERE draft_key = ${draftId}
-						AND promoted_session_id = ${inputDraftClaimMarker} AND NOT ${sql.literal(hasDraftContent)}
-						AND NOT EXISTS (SELECT 1 FROM draft_attachments WHERE draft_key = input_drafts.draft_key)
-						RETURNING draft_key`;
-						const released = yield* sql<{
-							draft_key: string;
-						}>`UPDATE input_drafts
-						SET promoted_session_id = NULL, launch_error = ${launchError ?? null}
-						WHERE draft_key = ${draftId} AND promoted_session_id = ${inputDraftClaimMarker} RETURNING draft_key`;
-						return released.length > 0 && launchError !== undefined
-							? "failed"
-							: deleted.length > 0 || released.length > 0
-								? "released"
-								: "unclaimed";
-					}),
-				)
-				.pipe(
-					Effect.tap((release) =>
-						release === "failed"
-							? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
-							: release === "released"
-								? PubSub.publish(draftChanges, undefined)
-								: Effect.void,
-					),
-					Effect.map((release) => release === "failed"),
-				),
 		failLaunch: (draftId, launchError) =>
 			sql<{
 				draft_key: string;
@@ -849,9 +743,7 @@ export const makeInputDrafts: Effect.Effect<
 					ON CONFLICT (draft_key) DO NOTHING`.pipe(Effect.orDie);
 					const [unsent] = yield* sql<{ draft_key: string }>`
 					SELECT draft_key FROM input_drafts WHERE draft_key = ${keyOf(key)} AND kind = 'draft'
-					AND promoted_session_id IS ${options?.claimed ? inputDraftClaimMarker : null}`.pipe(
-						Effect.orDie,
-					);
+					AND promoted_session_id IS NULL`.pipe(Effect.orDie);
 					if (!unsent)
 						return yield* new DraftAlreadySent({ draftId: keyOf(key) });
 					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at)
@@ -866,19 +758,6 @@ export const makeInputDrafts: Effect.Effect<
 					yield* sql`UPDATE input_drafts SET promoted_session_id = ${sessionId}, text = '',
 						returned_from = NULL, returned_text = NULL, updated_at = ${Date.now()}
 					WHERE draft_key = ${keyOf(key)}`.pipe(Effect.orDie);
-					// One-shot, after the writes: the harness proves the whole create rolls back.
-					if (
-						process.env["NODE_ENV"] === "test" &&
-						!promotionFailureInjected &&
-						process.env["CONDUIT_TEST_DRAFT_PROMOTION_WRITE_FAILURE"] ===
-							keyOf(key)
-					) {
-						promotionFailureInjected = true;
-						yield* Effect.logError("Test Draft promotion write failure");
-						return yield* Effect.die(
-							new Error("Test Draft promotion write failure"),
-						);
-					}
 					return snapshotGate.withPermits(1)(
 						Effect.gen(function* () {
 							yield* PubSub.publish(draftChanges, undefined);
@@ -890,19 +769,6 @@ export const makeInputDrafts: Effect.Effect<
 					);
 				}),
 				options,
-			),
-		demote: (key, sessionId) =>
-			sql.withTransaction(
-				Effect.gen(function* () {
-					const restored = yield* sql<{ draft_key: string }>`UPDATE input_drafts
-						SET text = (SELECT text FROM input_drafts WHERE draft_key = ${sessionId} AND kind = 'session'),
-						promoted_session_id = ${inputDraftClaimMarker}, updated_at = ${Date.now()}
-						WHERE draft_key = ${keyOf(key)} AND kind = 'draft' AND promoted_session_id = ${sessionId}
-						RETURNING draft_key`;
-					if (restored.length === 0) return;
-					yield* sql`UPDATE draft_attachments SET draft_key = ${keyOf(key)} WHERE draft_key = ${sessionId}`;
-					yield* sql`DELETE FROM input_drafts WHERE draft_key = ${sessionId} AND kind = 'session'`;
-				}),
 			),
 		unpromote: (draftId, sessionId, launchError, options) =>
 			joinable(
@@ -936,9 +802,7 @@ export const makeInputDrafts: Effect.Effect<
 								),
 							);
 							const promotedSessionId =
-								"draft" in key &&
-								row?.promoted_session_id != null &&
-								row.promoted_session_id !== inputDraftClaimMarker
+								"draft" in key && row?.promoted_session_id != null
 									? row.promoted_session_id
 									: undefined;
 							const sameKey = (change: { readonly key: InputDraftKey }) =>

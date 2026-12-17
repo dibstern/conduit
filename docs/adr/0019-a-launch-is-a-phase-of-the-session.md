@@ -81,3 +81,7 @@ sender's connection alone.
   Preparing; the folder lookup's wait covers terminals, diff and turns.
 - A user delete of a Preparing session must end the launch through the same
   routine, so no worktree, branch or draft is left behind.
+- Every launch kind goes through Session Launch (cjak5.11): local, an existing
+  worktree, a No-project folder and a New worktree. CreateSession only decodes
+  the plan and calls it. The claim marker and its startup sweep are gone; a
+  launch's undo removes only a folder it made, never one it found.

@@ -21,12 +21,13 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const real = (path: string) => realpathSync(path);
@@ -46,20 +47,27 @@ describe("No-project sessions through the built daemon", () => {
 		await fixture.restart({
 			startupTimeoutMs: 120_000,
 			runnerStartupTimeoutMs: 90_000,
+			// Cursor's recorded catalog: a logged-in Cursor's pick is valid, so only its workspace is refused.
+			serviceEnvironment: {
+				CONDUIT_CURSOR_SDK_TRACE: resolve(
+					"test/fixtures/cursor-sdk-traces/basic.jsonl",
+				),
+			},
 		});
 		const socket = join(fixture.configDir, "relay.sock");
 		const root = join(fixture.configDir, "scratch");
-		const create = async (label: string, providerId = "claude") => {
+		const create = async (label: string) => {
 			const { sessionId } = await sendRpcRequest(socket, {
 				_tag: "CreateSession",
 				permissionMode: "ask",
 				projectSlug: SCRATCH_PROJECT_SLUG,
 				originId: "scratch-test",
-				providerId,
+				providerId: "claude",
 				model: { providerId: "claude", modelId: "sonnet" },
 				title: label,
 			});
 			labels.set(sessionId, label);
+			await launchReady(socket, SCRATCH_PROJECT_SLUG, sessionId);
 			return { id: sessionId, folder: join(root, sessionId) };
 		};
 		const rows = async () =>
@@ -274,10 +282,22 @@ describe("No-project sessions through the built daemon", () => {
 			_tag: "AddInstance",
 			name: "Cursor",
 			driver: "cursor",
+			env: { CURSOR_API_KEY: "[REDACTED:environment]" },
 		});
 		if (!addedInstanceId) throw new Error("Missing registered Cursor account");
 		expect(
-			await refused("cursor", create("cursor", addedInstanceId)),
+			await refused(
+				"cursor",
+				sendRpcRequest(socket, {
+					_tag: "CreateSession",
+					permissionMode: "ask",
+					projectSlug: SCRATCH_PROJECT_SLUG,
+					originId: "scratch-test",
+					providerId: addedInstanceId,
+					model: { providerId: "cursor", modelId: "composer-2.5" },
+					title: "cursor",
+				}),
+			),
 		).toMatchObject({
 			_tag: "WorkspaceMoveError",
 			reason: "unsupported-provider",

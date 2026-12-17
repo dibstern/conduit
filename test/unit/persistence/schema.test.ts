@@ -82,6 +82,7 @@ describe("Schema Migration", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -184,6 +185,7 @@ describe("Schema Migration", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`

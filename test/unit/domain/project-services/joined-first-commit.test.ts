@@ -91,11 +91,10 @@ const input = {
 	request: { text: "hello" },
 } as const;
 
-/** A claimed draft holding the first message, and a feed of what its composer is told. */
-const claimedDraft = Effect.gen(function* () {
+/** A draft holding the first message, and a feed of what its composer is told. */
+const savedDraft = Effect.gen(function* () {
 	const drafts = yield* InputDraftsTag;
 	yield* drafts.write(draft, "hello", undefined, "test-project");
-	expect(yield* drafts.claim(draft.draft, "test-project")).toBe(true);
 	const feed = yield* Queue.unbounded<InputDraftEnvelope>();
 	yield* Stream.runForEach(drafts.subscribe(draft), (envelope) =>
 		Queue.offer(feed, envelope),
@@ -127,7 +126,7 @@ const firstCommit =
 				draft,
 				input.sessionId,
 				"hello",
-				{ project, claimed: true },
+				{ project },
 			);
 			return Effect.andThen(admitted, promoted);
 		});
@@ -148,7 +147,7 @@ describe("a session's first commit", () => {
 		"creates the session, admits its first input and promotes its draft in one commit",
 		() =>
 			Effect.gen(function* () {
-				const feed = yield* claimedDraft;
+				const feed = yield* savedDraft;
 				const commit = yield* makeCommitAndSignal;
 				const publish = yield* commit.write(firstCommit());
 				expect(Option.isNone(yield* Queue.poll(feed))).toBe(true);
@@ -173,7 +172,7 @@ describe("a session's first commit", () => {
 
 	it.effect("a failure later in that commit leaves none of it", () =>
 		Effect.gen(function* () {
-			const feed = yield* claimedDraft;
+			const feed = yield* savedDraft;
 			const before = yield* stored;
 			const commit = yield* makeCommitAndSignal;
 			const exit = yield* commit
@@ -189,7 +188,7 @@ describe("a session's first commit", () => {
 
 	it.effect("the inbox's own commit still dies inside a caller's", () =>
 		Effect.gen(function* () {
-			yield* claimedDraft;
+			yield* savedDraft;
 			const before = yield* stored;
 			const inbox = yield* SessionInboxTag;
 			const commit = yield* makeCommitAndSignal;
@@ -227,7 +226,7 @@ describe("a session's first commit", () => {
 				],
 			});
 			return Effect.gen(function* () {
-				yield* claimedDraft;
+				yield* savedDraft;
 				const commit = yield* makeCommitAndSignal;
 				const after = yield* commit.write(firstCommit("claude"));
 				expect(continued).toEqual([]);

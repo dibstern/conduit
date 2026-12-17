@@ -257,20 +257,6 @@ describe("a local launch", () => {
 		},
 	);
 
-	it.effect("of a draft another send has claimed is refused with no row", () =>
-		Effect.gen(function* () {
-			yield* draftFeed;
-			// A scratch or existing-worktree launch holds the draft while it prepares.
-			expect(
-				yield* (yield* InputDraftsTag).claim(draftId, "test-project"),
-			).toBe(true);
-			const before = yield* stored;
-			const refused = yield* launch(yield* plan).pipe(Effect.flip);
-			expect(refused).toEqual(new DraftAlreadySent({ draftId }));
-			expect(yield* stored).toEqual(before);
-		}).pipe(Effect.provide(layer(), { local: true })),
-	);
-
 	it.effect(
 		"asks for a title from its first message only while the title is a placeholder",
 		() => {

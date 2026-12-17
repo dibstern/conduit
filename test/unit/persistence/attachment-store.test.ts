@@ -7,7 +7,7 @@
  * - Transactional part replacement never deletes bytes between writes.
  * - Unknown hashes and documents without the reserved key write without uses.
  * - Sweep frees unreferenced blobs, keeping each indexed reference and live Draft.
- * - Removed/sent tombstones hold no bytes, never expire, and protect claimed Drafts.
+ * - Removed/sent tombstones hold no bytes, never expire, and keep empty Drafts.
  * - Missing get, malformed/unsupported/empty/over-limit URLs fail; names survive.
  * - Fork copies keep bytes after original event/part deletion, until copies go.
  * - Catalogue helper rejects refs outside the indexed columns, including new tables.
@@ -33,7 +33,7 @@ import {
 	AttachmentStoreLive,
 	AttachmentStoreTag,
 } from "../../../src/lib/domain/persistence/Services/attachment-store.js";
-import { releaseInputDraftClaims } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
+import { deleteEmptyInputDrafts } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
 import { sweepAttachments } from "../../../src/lib/persistence/attachment-store.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import {
@@ -42,7 +42,6 @@ import {
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { createEventId } from "../../../src/lib/persistence/events.js";
-import { inputDraftClaimMarker } from "../../../src/lib/persistence/input-drafts.js";
 import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
 
 const dataUrl = "data:image/png;base64,YXR0YWNobWVudA==";
@@ -371,17 +370,17 @@ describe("attachment store", () => {
 	);
 
 	it.effect(
-		"live Drafts keep bytes, tombstones keep claimed Drafts without keeping bytes or expiring",
+		"live Drafts keep bytes, tombstones keep empty Drafts without keeping bytes or expiring",
 		() =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				const store = yield* AttachmentStoreTag;
 				const ref = yield* store.put(dataUrl);
 				for (const state of ["live", "removed", "sent"] as const) {
-					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at, promoted_session_id) VALUES (${state}, 'test-project', 'draft', '', 0, ${inputDraftClaimMarker})`;
+					yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at, promoted_session_id) VALUES (${state}, 'test-project', 'draft', '', 0, NULL)`;
 					yield* sql`INSERT INTO draft_attachments (id, draft_key, position, name, hash, state, created_at) VALUES (${state}, ${state}, 0, 'file', ${state === "live" ? ref.attachmentHash : null}, ${state}, 0)`;
 				}
-				yield* releaseInputDraftClaims();
+				yield* deleteEmptyInputDrafts();
 				expect(
 					yield* sql`SELECT draft_key, promoted_session_id FROM input_drafts ORDER BY draft_key`,
 				).toEqual(

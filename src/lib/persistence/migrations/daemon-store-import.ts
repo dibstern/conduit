@@ -24,7 +24,7 @@ import { Data, Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { AttachmentStoreTag } from "../../domain/persistence/Services/attachment-store.js";
-import { releaseCopiedInputDraftClaims } from "../../domain/project-services/Services/input-drafts.js";
+import { deleteCopiedEmptyInputDrafts } from "../../domain/project-services/Services/input-drafts.js";
 import { ensureRunnerStartColumns } from "../../provider/runner/runner-receipts.js";
 import { makeAttachmentStore } from "../attachment-store.js";
 import {
@@ -1096,8 +1096,8 @@ function importOne(
 				);
 			copyProject(db, project, names, offsets);
 			backfillRunnerRoles(db);
-			// Release only copied claims, before another connection can claim these rows.
-			releaseCopiedInputDraftClaims(db);
+			// Delete only copied empty drafts, before another connection can write to them.
+			deleteCopiedEmptyInputDrafts(db);
 			options.checkpoint?.("import-copied", project.projectId);
 			for (const table of ["events", "projection_failures"]) {
 				const target =

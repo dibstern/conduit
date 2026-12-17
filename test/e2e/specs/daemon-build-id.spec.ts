@@ -176,7 +176,6 @@ const test = base.extend<{
 		baseUrl: string;
 		buildId: string;
 		restart(buildId: string): Promise<void>;
-		failSessionCreates(): void;
 	};
 }>({
 	buildDaemon: async ({ browserName: _browserName }, use) => {
@@ -265,11 +264,6 @@ const test = base.extend<{
 			await use({
 				baseUrl: `http://127.0.0.1:${started.port}`,
 				buildId: started.buildId,
-				failSessionCreates() {
-					mock.setExactResponse("POST", "/session", 500, {
-						error: "Injected provider session creation failure",
-					});
-				},
 				async restart(buildId) {
 					await stop();
 					await start(started.port, buildId);
@@ -1413,73 +1407,6 @@ test("near-simultaneous draft sends create one session and show the loser a toas
 			routed,
 		});
 		await contextB.close();
-	}
-});
-
-test("a failed session create releases the claim and keeps the shared draft text", async ({
-	page,
-	buildDaemon,
-}, testInfo) => {
-	const calls = captureDraftCalls(page);
-	const text = "Keep this draft after the provider refuses session creation";
-	let draftUrl = "";
-	let before: string[] = [];
-	let after: string[] = [];
-	buildDaemon.failSessionCreates();
-	try {
-		await page.goto(`${buildDaemon.baseUrl}/new?project=build-id-test`);
-		await expect(page).toHaveURL(/\/draft\/[^/?]+\?/);
-		draftUrl = page.url();
-		await page.locator("#input").fill(text);
-		await expect.poll(() => syncCompleted(calls, text)).toBe(true);
-		before = await readDaemonSessionIds(buildDaemon.baseUrl);
-		for (const attempt of [1, 2]) {
-			await page.locator("#send").click();
-			await expect
-				.poll(
-					() =>
-						calls.filter(
-							({ request, replies }) =>
-								request.frame.tag === "CreateSession" &&
-								replies.some(({ frame }) => frame.exit?._tag === "Failure"),
-						).length,
-				)
-				.toBe(attempt);
-			await expect(
-				page
-					.getByTestId("toast")
-					.filter({ hasText: "Failed to create session" })
-					.first(),
-			).toBeVisible();
-			await expect(
-				page
-					.getByTestId("toast")
-					.filter({ hasText: "This draft was already sent" }),
-			).toHaveCount(0);
-			await expect(page).toHaveURL(draftUrl);
-			await expect(page.locator("#input")).toHaveValue(text);
-			await page.screenshot({
-				path: testInfo.outputPath(`create-failed-${attempt}.png`),
-			});
-			if (attempt === 1) {
-				await page.reload();
-				await expect(page.locator("#input")).toHaveValue(text);
-				await page.screenshot({
-					path: testInfo.outputPath("create-failed-reloaded-draft.png"),
-				});
-			}
-		}
-		after = await readDaemonSessionIds(buildDaemon.baseUrl);
-		expect(after.sort()).toEqual(before.sort());
-		expect(JSON.stringify(calls)).not.toContain("DraftAlreadySent");
-	} finally {
-		await saveDraftEvidence(testInfo, [page], {
-			draftUrl,
-			text,
-			before,
-			after,
-			calls,
-		});
 	}
 });
 

@@ -17,6 +17,7 @@ import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { OpenCodeAPI } from "../../../src/lib/instance/opencode-api.js";
 import { createSdkClient } from "../../../src/lib/instance/sdk-factory.js";
 import { SessionInfoSchema } from "../../../src/lib/shared-types.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // Failure modes: fallback outside turn start or for another origin; losing the
@@ -198,6 +199,8 @@ describe("Missing session worktrees through the built daemon", () => {
 					.at(-1)?.options["cwd"],
 			).toBe(worktree);
 		} else {
+			// The first turn creates the native session the move names.
+			await browser.send(sessionId, "Before move.");
 			await sendRpcRequest(socket, {
 				_tag: "OpenCodeUseWorktree",
 				instanceId: "managed-test",
@@ -480,9 +483,9 @@ describe("Missing session worktrees through the built daemon", () => {
 			title: "Removed owned worktree",
 			newWorktree: true,
 		});
-		const session = (await list()).sessions.find(({ id }) => id === sessionId);
-		expect(session?.workspace?.origin).toBe("conduit");
-		const directory = session?.workspace?.worktrees[main];
+		const session = await launchReady(socket, "process-test", sessionId);
+		expect(session.workspace?.origin).toBe("conduit");
+		const directory = session.workspace?.worktrees[main];
 		if (!directory) throw new Error("Owned checkout was not recorded");
 		const branch = git(directory, "branch", "--show-current").trim();
 		const head = git(directory, "rev-parse", "HEAD").trim();
@@ -533,9 +536,9 @@ describe("Missing session worktrees through the built daemon", () => {
 			title: "Deleted owned branch",
 			newWorktree: true,
 		});
-		const session = (await list()).sessions.find(({ id }) => id === sessionId);
-		expect(session?.workspace?.origin).toBe("conduit");
-		const directory = session?.workspace?.worktrees[main];
+		const session = await launchReady(socket, "process-test", sessionId);
+		expect(session.workspace?.origin).toBe("conduit");
+		const directory = session.workspace?.worktrees[main];
 		if (!directory) throw new Error("Owned checkout was not recorded");
 		const branch = git(directory, "branch", "--show-current").trim();
 		evidence["owned"] = { directory, branch };

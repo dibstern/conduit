@@ -310,53 +310,7 @@ describe("turn control sends over the browser RPC wire", () => {
 		});
 	});
 
-	it.each([
-		false,
-		true,
-	])("a draft create followed by a redirect respects navigation away: %s", async (left) => {
-		await runtime.dispose();
-		serve({
-			CreateSession: () => ({ projectSlug: "project-a", sessionId: "created" }),
-		});
-		openSessionForSetup(null);
-		replaceRoute("/new?project=project-a");
-		// An existing-worktree send still submits its first message after creating the session.
-		const sent = control.send({
-			draft: {
-				projectSlug: "project-a",
-				originId: "browser",
-				draftId: "redirect-draft",
-				permissionMode: "ask",
-				worktreePath: "/tmp/worktree",
-			},
-			text: "Hello",
-			delivery: "queue",
-			// The composer follows the draft's promotion, as the drafts feed does.
-			onCreated: (id) => replaceRoute(`/s/${id}`),
-		});
-		await received();
-		expect(selection.shown).toEqual({
-			kind: "placed",
-			project: "project-a",
-			sessionId: "created",
-		});
-		if (left) selection.openDraft("project-b");
-		reply({ ok: true, sessionId: "redirected", handedOff: true });
-		await expect(sent).resolves.toEqual({ kind: "started" });
-		expect(selection.shown).toEqual(
-			left
-				? { kind: "draft", project: "project-b", draftId: expect.any(String) }
-				: { kind: "placed", project: "project-a", sessionId: "redirected" },
-		);
-		selection.open("redirected");
-		expect(selection.shown).toEqual({
-			kind: "placed",
-			project: "project-a",
-			sessionId: "redirected",
-		});
-	});
-
-	it("a draft create completing after a project change places its session without navigating", async () => {
+	it("a draft launch completing after a project change places its session without navigating", async () => {
 		await runtime.dispose();
 		let created!: (reply: { projectSlug: string; sessionId: string }) => void;
 		serve({
@@ -381,14 +335,16 @@ describe("turn control sends over the browser RPC wire", () => {
 		await vi.waitFor(() => expect(created).toBeTypeOf("function"));
 		selection.openDraft("project-b");
 		created({ projectSlug: "project-a", sessionId: "created" });
-		await received();
+		await expect(sent).resolves.toEqual({ kind: "started" });
+		// The launch admitted the first message, so nothing is submitted after it.
+		expect(
+			wire.requests.filter((request) => request.tag === "input.submit"),
+		).toHaveLength(0);
 		expect(selection.shown).toEqual({
 			kind: "draft",
 			project: "project-b",
 			draftId: expect.any(String),
 		});
-		reply({ ok: true, sessionId: "created", handedOff: true });
-		await sent;
 		selection.open("created");
 		expect(selection.shown).toEqual({
 			kind: "placed",

@@ -34,6 +34,7 @@ import { makeWorktreeLive } from "../../../src/lib/domain/daemon/Layers/worktree
 import {
 	materialize,
 	reserveNewWorktree,
+	reserveScratch,
 	undo,
 } from "../../../src/lib/domain/daemon/Services/workspace-preparation.js";
 import type { WorktreeServiceTag } from "../../../src/lib/domain/daemon/Services/worktree-service.js";
@@ -291,5 +292,44 @@ describe("Workspace Preparation undo for a new worktree", () => {
 		);
 		expect(existsSync(checkout.path)).toBe(taken === "folder");
 		expect(branchExists(ref)).toBe(taken === "branch");
+	});
+});
+
+/*
+ * A scratch folder is the session's alone, but undo reads only the intent, so
+ * it cannot tell the folder it made from one already there:
+ * - Its mkdir found a folder already there: undo must keep it and what is inside.
+ * - The launch ended before mkdir, or undo already ran: missing is done.
+ * - Mkdir ran and nothing ran in it: the empty folder is removed.
+ */
+describe("Workspace Preparation undo for a scratch folder", () => {
+	const context = worktreeFixture();
+	const run = <A, E>(effect: Effect.Effect<A, E, WorktreeServiceTag>) =>
+		Effect.runPromise(
+			effect.pipe(Effect.provide(makeWorktreeLive(context.configDir))),
+		);
+	const scratch = () =>
+		run(reserveScratch(context.configDir, context.folder.sessionId));
+
+	it("removes the empty folder it made, and a second undo is done", async () => {
+		const intent = await scratch();
+		await run(materialize(intent));
+		expect(existsSync(intent.directory)).toBe(true);
+
+		await run(undo(intent));
+		await run(undo(intent));
+
+		expect(existsSync(intent.directory)).toBe(false);
+	});
+
+	it("keeps a folder that was already there, and everything in it", async () => {
+		const intent = await scratch();
+		mkdirSync(intent.directory);
+		writeFileSync(join(intent.directory, "keep.txt"), "keep\n");
+
+		expect(await run(Effect.flip(materialize(intent)))).toBeDefined();
+		await run(undo(intent));
+
+		expect(readdirSync(intent.directory)).toEqual(["keep.txt"]);
 	});
 });

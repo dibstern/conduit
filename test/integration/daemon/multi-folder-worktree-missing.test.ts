@@ -30,6 +30,7 @@ import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionInfoSchema } from "../../../src/lib/contracts/ws-rpc.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -49,6 +50,16 @@ const git = (directory: string, ...args: string[]) =>
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
 	}).trim();
+
+/** A session's checkout of `folder`. A missing mapping throws: `git -C ""` would run in this repository. */
+const checkoutOf = (
+	worktrees: Readonly<Record<string, string>> | undefined,
+	folder: string,
+) => {
+	const path = worktrees?.[folder];
+	if (!path) throw new Error(`No checkout mapped for ${folder}`);
+	return path;
+};
 
 function latestRow(
 	browser: ProcessBrowser,
@@ -189,6 +200,7 @@ process.exit(result.status ?? 1);
 				...(newWorktree ? { newWorktree: true } : {}),
 			});
 			names.set(sessionId, title);
+			await launchReady(socket, "process-test", sessionId);
 			const session = await row(sessionId);
 			for (const [folder, path] of Object.entries(
 				session.workspace?.worktrees ?? {},
@@ -360,13 +372,13 @@ process.exit(result.status ?? 1);
 			);
 			const original = folders.map((folder) => ({
 				folder,
-				path: mappings[folder] ?? "",
-				branch: git(mappings[folder] ?? "", "branch", "--show-current"),
-				head: git(mappings[folder] ?? "", "rev-parse", "HEAD"),
+				path: checkoutOf(mappings, folder),
+				branch: git(checkoutOf(mappings, folder), "branch", "--show-current"),
+				head: git(checkoutOf(mappings, folder), "rev-parse", "HEAD"),
 			}));
 			// Different branch tips prove recovery uses the branch in each repository.
 			git(
-				mappings[extra] ?? "",
+				checkoutOf(mappings, extra),
 				"-c",
 				"user.name=Recovery test",
 				"-c",
@@ -380,7 +392,11 @@ process.exit(result.status ?? 1);
 			);
 			const extraCheckout = original.find(({ folder }) => folder === extra);
 			if (!extraCheckout) throw new Error("Missing extra checkout in fixture");
-			extraCheckout.head = git(mappings[extra] ?? "", "rev-parse", "HEAD");
+			extraCheckout.head = git(
+				checkoutOf(mappings, extra),
+				"rev-parse",
+				"HEAD",
+			);
 			heads.set(extraCheckout.head, "extra-session-tip");
 			const present = original.filter(
 				({ folder }) => !missingFolders.includes(folder),
@@ -403,7 +419,7 @@ process.exit(result.status ?? 1);
 			const events = workspaceEvents(fixture, session.id);
 			await capture("healthy", fixture);
 			for (const folder of missingFolders)
-				rmSync(mappings[folder] ?? "", { recursive: true, force: true });
+				rmSync(checkoutOf(mappings, folder), { recursive: true, force: true });
 			await settled(session.id, (state) =>
 				expect(
 					state.workspaceMissing?.folders?.map(({ folder }) => folder),
@@ -452,7 +468,11 @@ process.exit(result.status ?? 1);
 				await start(failure, failure === "git-add");
 			const session = await create("owner");
 			const mappings = session.workspace?.worktrees ?? {};
-			const branch = git(mappings[extra] ?? "", "branch", "--show-current");
+			const branch = git(
+				checkoutOf(mappings, extra),
+				"branch",
+				"--show-current",
+			);
 			for (const path of Object.values(mappings))
 				rmSync(path, { recursive: true, force: true });
 			if (failure === "deleted-branch")
@@ -552,7 +572,7 @@ process.exit(result.status ?? 1);
 		});
 		const session = await create("owner");
 		const mappings = session.workspace?.worktrees ?? {};
-		const root = git(mappings[app] ?? "", "rev-parse", "--show-toplevel");
+		const root = git(checkoutOf(mappings, app), "rev-parse", "--show-toplevel");
 		expect(mappings[api]).toBe(join(root, "api"));
 		expect((await row(session.id)).workspaceMissing).toBeUndefined();
 		const events = workspaceEvents(fixture, session.id);
@@ -569,7 +589,7 @@ process.exit(result.status ?? 1);
 		await recreate(session.id);
 		for (const folder of [app, api])
 			expect(
-				readFileSync(join(mappings[folder] ?? "", "source.txt"), "utf8"),
+				readFileSync(join(checkoutOf(mappings, folder), "source.txt"), "utf8"),
 			).toBe(`${basename(folder)} committed\n`);
 		await settled(session.id, (state) =>
 			expect(state.workspaceMissing).toBeUndefined(),
@@ -586,7 +606,7 @@ process.exit(result.status ?? 1);
 			await start("shared");
 		const owner = await create("owner");
 		const reader = await create("reader", false);
-		const path = owner.workspace?.worktrees[extra] ?? "";
+		const path = checkoutOf(owner.workspace?.worktrees, extra);
 		await sendRpcRequest(socket, {
 			_tag: "MoveSessionWorkspace",
 			sessionId: reader.id,
@@ -618,7 +638,7 @@ process.exit(result.status ?? 1);
 		const { fixture, extra, row, settled, create, recreate } =
 			await start("restart");
 		const session = await create("owner");
-		rmSync(session.workspace?.worktrees[extra] ?? "", {
+		rmSync(checkoutOf(session.workspace?.worktrees, extra), {
 			recursive: true,
 			force: true,
 		});

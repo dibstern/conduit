@@ -78,6 +78,7 @@ it.effect(
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -133,6 +134,7 @@ it.effect(
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -180,6 +182,7 @@ it.effect(
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
 			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
@@ -207,6 +210,28 @@ it.effect(
 			);
 			// Reads preserve unknown fields; nothing reads this one.
 			expect(decoded.data).toMatchObject({ messageId: "m", result: "ok" });
+		}).pipe(Effect.provide(makeFileSqlLayer())),
+);
+
+// cjak5.11: sends no longer claim their draft. A claim a stopped daemon left must not keep the
+// draft hidden from its composer; a draft a session took stays promoted.
+it.effect(
+	"returns a draft a send claimed and leaves a promoted draft promoted",
+	() =>
+		Effect.gen(function* () {
+			yield* makeEffectSqlMigrator(prefix(118));
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`INSERT INTO input_drafts (draft_key, project_id, kind, text, updated_at, promoted_session_id)
+				VALUES ('claimed', 'p', 'draft', 'hi', 1, ':input-draft-claim:'), ('sent', 'p', 'draft', '', 1, 'ses_sent')`;
+			expect(yield* makeEffectSqlMigrator()).toEqual([
+				[119, "input_drafts_release_claims"],
+			]);
+			expect(
+				yield* sql`SELECT draft_key, promoted_session_id FROM input_drafts ORDER BY draft_key`,
+			).toEqual([
+				{ draft_key: "claimed", promoted_session_id: null },
+				{ draft_key: "sent", promoted_session_id: "ses_sent" },
+			]);
 		}).pipe(Effect.provide(makeFileSqlLayer())),
 );
 
@@ -313,6 +338,7 @@ it.effect(
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -891,6 +917,7 @@ const expectedNames = [
 	"tool_row_family_step",
 	"input_drafts_returned",
 	"outbox_settled_transmission",
+	"input_drafts_release_claims",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -975,6 +1002,7 @@ it.effect(
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -1060,6 +1088,7 @@ describe("Effect migration lineage", () => {
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1244,6 +1273,7 @@ describe("Effect migration lineage", () => {
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1315,6 +1345,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1489,6 +1520,7 @@ describe("Effect migration lineage", () => {
 					116,
 					117,
 					118,
+					119,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
@@ -1653,8 +1685,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 118", () => {
-		expect(migrationEntries).toHaveLength(118);
+	it("registers the contiguous production chain from 1 through 119", () => {
+		expect(migrationEntries).toHaveLength(119);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -1889,6 +1921,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -2028,6 +2061,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2146,6 +2180,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2238,6 +2273,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -2875,6 +2911,7 @@ describe("Effect migration lineage", () => {
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
 				[118, "outbox_settled_transmission"],
+				[119, "input_drafts_release_claims"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -3030,6 +3067,7 @@ describe("Effect migration lineage", () => {
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
 					[118, "outbox_settled_transmission"],
+					[119, "input_drafts_release_claims"],
 				]);
 				const rows = yield* sql<{
 					id: string;

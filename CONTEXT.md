@@ -250,22 +250,23 @@ reported on read and requires explicit recreation or a user move to the main fol
 
 ## Session Launch
 
-**Session Launch** turns a draft's first send into a session. Its first commit
+**Session Launch** turns a send into a session, for every launch kind: local,
+an existing worktree, a No-project folder and a New worktree. Its first commit
 writes the session, admits the first message and promotes the draft, so every
 client shows the row at once. It owns the session's launch from that commit to
 ready, and the one routine that ends a launch that fails, is deleted or is cut
 off by a restart. Only Session Launch appends `session.launch_*` events.
 
 A session is **Preparing** while its launch has started and is not ready. A
-local launch is ready in its first commit; a New worktree launch is Preparing
-while it builds the worktree. A Preparing session has no Effective Folders: the
+local launch is ready in its first commit; any other launch is Preparing while
+it records, makes or builds its folder. A Preparing session has no Effective Folders: the
 folder lookup waits for ready, so terminals, diff and turns start in the
 worktree. Its inbox admits messages but holds them until ready.
 
 A **Launch Intent** is what a launch claims before it writes anything: paths,
 branch, base and the branch's creation marker. Session Launch records it as
 `session.launch_reserved`, so undoing a launch after a crash knows what to
-remove and never deletes a branch it did not create.
+remove and never deletes a branch or folder it did not create.
 
 **Workspace Preparation** is Session Launch's internal seam for making a
 workspace: `reserve` reads and validates and returns the Launch Intent,

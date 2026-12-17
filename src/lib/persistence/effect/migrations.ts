@@ -2460,6 +2460,13 @@ export const effectMigrationEntries = {
 		"settled_transmission",
 		"ALTER TABLE provider_command_outbox ADD COLUMN settled_transmission INTEGER",
 	),
+	// cjak5.11: a send no longer claims its draft first, so a claim a stopped daemon left returns
+	// the draft to its composer.
+	"0119_input_drafts_release_claims": Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		yield* sql`UPDATE input_drafts SET promoted_session_id = NULL
+			WHERE promoted_session_id = ':input-draft-claim:'`;
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

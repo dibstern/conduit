@@ -30,6 +30,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -181,12 +182,8 @@ describe("82tn.15: running sessions resume after restart", () => {
 					: { model: { providerId: "claude", modelId: "sonnet" } }),
 				...(newWorktree ? { newWorktree: true } : {}),
 			} as Parameters<typeof sendRpcRequest>[1] & { _tag: "CreateSession" });
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-			});
-			const worktree = sessions.find(({ id }) => id === sessionId)?.workspace
-				?.worktrees[fixture.projectDir];
+			const worktree = (await launchReady(socket, "process-test", sessionId))
+				.workspace?.worktrees[fixture.projectDir];
 			if (newWorktree && !worktree) throw new Error(`${title}: no worktree`);
 			await browser.view(sessionId);
 			return {

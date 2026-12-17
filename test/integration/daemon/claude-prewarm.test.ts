@@ -253,8 +253,8 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		expect(harness.marks.filter((mark) => mark.kind === "enqueue")).toEqual([
 			expect.objectContaining({ queryId: query.queryId, promptIndex: 1 }),
 		]);
-		// CreateSession's durable draft claim (d3c3661c) rejects a second create,
-		// even after the pre-warm reservation has been consumed.
+		// The sent draft refuses a second create, even after the pre-warm
+		// reservation has been consumed.
 		await expect(
 			browser.createSession("Consumed draft token", undefined, "claude", {
 				draftId,
@@ -628,7 +628,7 @@ describe("Claude session pre-warm through daemon RPC", () => {
 		);
 		expect(otherId).not.toBe(runner.sessionId);
 		expect(alive(runner.pid)).toBe(true);
-		// The warm reservation is origin-local, but the draft claim is shared.
+		// The warm reservation is origin-local, but the sent draft is shared.
 		await expect(
 			browser.createSession("Owning origin", undefined, "claude", { draftId }),
 		).rejects.toMatchObject({ _tag: "DraftAlreadySent", draftId });

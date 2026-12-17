@@ -238,7 +238,6 @@ export class RpcMockControl {
 		readonly Omit<DraftAttachment, "id">[]
 	>();
 	readonly attachmentData = new Map<string, { mime: string; bytes: Buffer }>();
-	private readonly draftClaims = new Set<string>();
 	private readonly promotedDrafts = new Map<string, string>();
 
 	stubs: StubTable = {};
@@ -525,12 +524,7 @@ export class RpcMockControl {
 	): void {
 		const typedKey = typeof key === "string" ? { session: key } : key;
 		const id = draftKeyId(typedKey);
-		if (
-			"draft" in typedKey &&
-			(this.draftClaims.has(typedKey.draft) ||
-				this.promotedDrafts.has(typedKey.draft))
-		)
-			return;
+		if ("draft" in typedKey && this.promotedDrafts.has(typedKey.draft)) return;
 		const kept = this.inputDrafts.get(id);
 		const stored = {
 			text: draft.text,
@@ -688,17 +682,16 @@ export class RpcMockControl {
 		];
 	}
 
-	claimInputDraft(draftId: string): void {
-		if (this.draftClaims.has(draftId) || this.promotedDrafts.has(draftId))
+	/** As the server does, refuses a sent draft and clears the last send's error. */
+	startDraftLaunch(draftId: string): void {
+		if (this.promotedDrafts.has(draftId))
 			throw new DraftAlreadySent({ draftId });
-		this.draftClaims.add(draftId);
 		if (this.inputDrafts.get(draftKeyId({ draft: draftId }))?.launchError)
 			this.settleInputDraftLaunchError(draftId, undefined);
 	}
 
 	/** True when the draft now shows `launchError`. */
-	releaseInputDraftClaim(draftId: string, launchError?: string): boolean {
-		this.draftClaims.delete(draftId);
+	failDraftLaunch(draftId: string, launchError?: string): boolean {
 		return (
 			launchError !== undefined &&
 			this.settleInputDraftLaunchError(draftId, launchError)
@@ -711,7 +704,7 @@ export class RpcMockControl {
 	): boolean {
 		const id = draftKeyId({ draft: draftId });
 		const kept = this.inputDrafts.get(id);
-		// The server deletes an empty claimed draft, and its error with it.
+		// An empty draft has no row to hold an error.
 		if (!kept) return false;
 		const { launchError: _previous, ...draft } = kept;
 		const stored = {
@@ -733,7 +726,6 @@ export class RpcMockControl {
 
 	/** Publish another device's successful draft send and retain its tombstone. */
 	promoteInputDraft(draftId: string, sessionId: string, text: string): void {
-		this.draftClaims.delete(draftId);
 		this.promotedDrafts.set(draftId, sessionId);
 		const id = draftKeyId({ draft: draftId });
 		this.inputDrafts.delete(id);
@@ -1377,13 +1369,13 @@ function socketTable(
 					rpc._tag === "CreateSession" && typeof payload["draftId"] === "string"
 						? payload["draftId"]
 						: undefined;
-				if (draftId) control.claimInputDraft(draftId);
+				if (draftId) control.startDraftLaunch(draftId);
 				let response: unknown;
 				try {
 					response = await stub(payload);
 				} catch (error) {
 					if (!draftId) throw error;
-					// A lost claim is not this send's failure, and a missing attachment shows on its chip.
+					// A draft already sent is not this send's failure, and a missing attachment shows on its chip.
 					const launchError =
 						error instanceof DraftAlreadySent ||
 						error instanceof DraftAttachmentMissing
@@ -1393,7 +1385,7 @@ function socketTable(
 								: String(error);
 					// As the server does, tell the sender of a failure the draft now shows.
 					if (
-						control.releaseInputDraftClaim(draftId, launchError) &&
+						control.failDraftLaunch(draftId, launchError) &&
 						launchError !== undefined
 					)
 						throw new DraftLaunchFailed({ draftId, message: launchError });

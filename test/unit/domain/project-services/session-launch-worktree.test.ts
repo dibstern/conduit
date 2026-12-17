@@ -13,6 +13,10 @@
 //   restored draft is refused as already sent.
 // - An undo that fails forgets the checkout it could not remove.
 // - The title waits for the first turn.
+// cjak5.11, for an existing worktree and a scratch folder:
+// - The row waits for the folder check or the folder, or the first message runs in the main checkout.
+// - A folder that is not the project's worktree, or a scratch folder already there, leaves the row,
+//   keeps the draft promoted, or saves no error; or the failed launch deletes a folder it did not make.
 // cjak5.10: a user delete of a preparing session interrupts it after Git and before ready, so
 //   nothing undoes the worktree and its branch; or the deletion hands the draft back; or the
 //   delete's caller leaving mid-cancel, or a failure ending racing it, undoes the cancel.
@@ -27,7 +31,7 @@
 // cjak5.26: a first message with no text, handed back by a failed launch or a Cancel, puts a
 //   blank line ahead of the composer's text.
 
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "@effect/vitest";
 import {
@@ -95,7 +99,7 @@ interface Recorded {
 	readonly sends: { text: string; root: string }[];
 }
 
-describe("a new-worktree launch", () => {
+describe("a launch that prepares its folder", () => {
 	const context = worktreeFixture();
 	const gate = () => join(context.fixture, "gate");
 	const reached = () => join(context.fixture, "reached");
@@ -284,7 +288,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 		);
 
 	it.live(
-		"shows its preparing session at once, holds every message, and becomes ready in place in the worktree",
+		"into a new worktree shows its preparing session at once, holds every message, and becomes ready in place in the worktree",
 		() => {
 			const recorded: Recorded = { titles: [], sends: [] };
 			return Effect.gen(function* () {
@@ -1005,6 +1009,131 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				Effect.provide(layer(recorded, unremovableGit()), { local: true }),
 				Effect.scoped,
 			);
+		},
+		120_000,
+	);
+
+	/** The draft row, read back: its text, its promotion and whether it holds an error. */
+	const draftRow = Effect.flatMap(
+		SqlClient.SqlClient,
+		(sql) =>
+			sql`SELECT text, promoted_session_id, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
+	);
+
+	const deletionCause = (sessionId: string) =>
+		Effect.flatMap(
+			SqlClient.SqlClient,
+			(sql) =>
+				sql`SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,
+		);
+
+	it.live(
+		"into an existing worktree shows its session at once and runs its first message there",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const inbox = yield* SessionInboxTag;
+				yield* inbox.start;
+				yield* draftFeed;
+				const directory = join(context.fixture, "picked");
+				context.git("worktree", "add", "-q", "-b", "picked", directory);
+				const { sessionId } = yield* launch({
+					...(yield* plan()),
+					kind: "existing",
+					directory,
+				});
+				expect(yield* rows(sessionId)).toMatchObject([
+					{ launch_kind: "existing", started: 1 },
+				]);
+				yield* eventually(Effect.sync(() => recorded.sends.length > 0));
+				expect(recorded.sends[0]).toEqual({ text: "hello", root: directory });
+				const types = yield* eventTypes(sessionId);
+				expect(types.indexOf("session.launch_reserved")).toBeGreaterThan(
+					types.indexOf("input.admitted"),
+				);
+				expect(types[types.indexOf("session.launch_ready") - 1]).toBe(
+					"session.workspace_changed",
+				);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"into a folder that is not the project's worktree removes the session and returns the draft with its error",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				yield* draftFeed;
+				const directory = join(context.fixture, "elsewhere");
+				mkdirSync(directory);
+				const { sessionId } = yield* launch({
+					...(yield* plan()),
+					kind: "existing",
+					directory,
+				});
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				expect(yield* draftRow).toEqual([
+					{ text: "hello", promoted_session_id: null, failed: 1 },
+				]);
+				expect(yield* deletionCause(sessionId)).toEqual([
+					{ cause: "launch-failed" },
+				]);
+				expect(existsSync(directory)).toBe(true);
+				expect(recorded.sends).toEqual([]);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"into a scratch folder shows its session at once, makes the folder and runs its first message there",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				const inbox = yield* SessionInboxTag;
+				yield* inbox.start;
+				yield* draftFeed;
+				const { sessionId } = yield* launch({
+					...(yield* plan()),
+					kind: "scratch",
+				});
+				expect(yield* rows(sessionId)).toMatchObject([
+					{ launch_kind: "scratch", started: 1 },
+				]);
+				yield* eventually(Effect.sync(() => recorded.sends.length > 0));
+				expect(recorded.sends[0]).toEqual({
+					text: "hello",
+					root: join(context.repository, sessionId),
+				});
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
+		},
+		120_000,
+	);
+
+	it.live(
+		"into a scratch folder already there keeps it and everything in it, and returns the draft with its error",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			return Effect.gen(function* () {
+				yield* draftFeed;
+				const sessionId = "ses_taken";
+				const directory = join(context.repository, sessionId);
+				mkdirSync(directory);
+				writeFileSync(join(directory, "keep.txt"), "keep\n");
+				yield* launch({ ...(yield* plan()), kind: "scratch", sessionId });
+				yield* eventually(
+					Effect.map(deletionCause(sessionId), (found) => found.length > 0),
+				);
+				expect(yield* rows(sessionId)).toEqual([]);
+				expect(yield* draftRow).toEqual([
+					{ text: "hello", promoted_session_id: null, failed: 1 },
+				]);
+				expect(readdirSync(directory)).toEqual(["keep.txt"]);
+				expect(recorded.sends).toEqual([]);
+			}).pipe(Effect.provide(layer(recorded), { local: true }), Effect.scoped);
 		},
 		120_000,
 	);

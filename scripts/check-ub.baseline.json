@@ -1024,7 +1024,6 @@
 			"lib.handlers.session-prewarm.preWarmSession": 34
 		},
 		"src/lib/handlers/session.ts": {
-			"lib.handlers.session.createSessionForClient": 13,
 			"lib.handlers.session.deleteSessionForClient": 17,
 			"lib.handlers.session.forkSessionForClient": 21,
 			"lib.handlers.session.setSessionArchivedForClient": 3,

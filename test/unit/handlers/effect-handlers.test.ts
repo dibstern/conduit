@@ -104,7 +104,6 @@ import {
 	forkSessionForClient,
 	handleDeleteSession,
 	handleForkSession,
-	handleNewSession,
 	loadMoreHistoryForSession,
 	markSessionSeenForClient,
 	renameSessionForClient,
@@ -2175,97 +2174,7 @@ describe("handleAskUserResponse", () => {
 	);
 });
 
-describe("handleNewSession", () => {
-	it.effect(
-		"creates and switches through SessionManagerService",
-		() => {
-			const log = mockLogger();
-			const serviceCreateSession = vi.fn(() =>
-				Effect.succeed({
-					id: "new-session-1",
-					projectID: "project-1",
-					directory: "/tmp/project",
-					title: "New Session",
-					version: "1.0.0",
-					time: { created: 100, updated: 200 },
-				}),
-			);
-			const sessionManagerService = makeMockSessionManagerService({
-				createSession: serviceCreateSession,
-			});
-			const layer = makeSessionLifecycleLayer({
-				sessionManagerService,
-				log,
-			});
-
-			return handleNewSession("client-1", {
-				title: "New Session",
-				permissionMode: "ask",
-				model: { modelId: "sonnet", providerId: "claude" },
-			}).pipe(
-				Effect.tap(() => Effect.gen(function* () {
-					expect(serviceCreateSession).toHaveBeenCalledWith("New Session", {
-						account: expect.objectContaining({ id: "claude", driver: "claude" }),
-						permissionMode: "ask",
-						pick: {
-							harness: "claude",
-							model: { modelId: "sonnet", providerId: "claude" },
-							effort: "",
-							contextWindow: "",
-						},
-					});
-					expect(
-						(yield* SessionActivityTag).selectedSession("test-project", "client-1"),
-					).toBe("new-session-1");
-					expect(log.info).toHaveBeenCalledWith(
-						"client=client-1 Created: new-session-1",
-					);
-				})),
-				Effect.provide(layer, { local: true }),
-			);
-		},
-	);
-
-	it.effect("passes the requested provider to SessionManagerService", () => {
-		const log = mockLogger();
-		const serviceCreateSession = vi.fn(() =>
-			Effect.succeed({
-				id: "opencode-session",
-				projectID: "project-1",
-				directory: "/tmp/project",
-				title: "OpenCode Session",
-				version: "1.0.0",
-				time: { created: 100, updated: 200 },
-			}),
-		);
-		const sessionManagerService = makeMockSessionManagerService({
-			createSession: serviceCreateSession,
-		});
-		const layer = makeSessionLifecycleLayer({
-			sessionManagerService,
-			log,
-		});
-
-		return handleNewSession("client-1", {
-			title: "OpenCode Session",
-			permissionMode: "ask",
-			providerId: "opencode",
-			model: { modelId: "gpt-4", providerId: "openai" },
-		}).pipe(
-			Effect.tap(() => Effect.gen(function* () {
-				expect(serviceCreateSession).toHaveBeenCalledWith("OpenCode Session", {
-					account: expect.objectContaining({ id: "opencode", driver: "opencode" }),
-					permissionMode: "ask",
-				pick: { harness: "opencode", model: { modelId: "gpt-4", providerId: "openai" }, effort: "", contextWindow: "" },
-			});
-				expect(
-					(yield* SessionActivityTag).selectedSession("test-project", "client-1"),
-				).toBe("opencode-session");
-			})),
-			Effect.provide(layer, { local: true }),
-		);
-	});
-
+describe("viewSessionForClient", () => {
 	it.effect(
 		"does not start the OpenCode message poller for local Claude placeholders",
 		() => {

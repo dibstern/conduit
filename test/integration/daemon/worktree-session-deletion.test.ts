@@ -34,6 +34,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitEnv = { ...process.env };
@@ -206,8 +207,7 @@ process.exit(result.status ?? 1);
 				...(worktreeBase ? { worktreeBase } : {}),
 			});
 			names.set(sessionId, title);
-			const session = (await sessions()).find(({ id }) => id === sessionId);
-			if (!session) throw new Error("Created session was not listed");
+			const session = await launchReady(socket, projectSlug, sessionId);
 			for (const [folder, path] of Object.entries(
 				session.workspace?.worktrees ?? {},
 			)) {

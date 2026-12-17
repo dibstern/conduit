@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
 
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 type SetupEvent =
@@ -154,14 +155,13 @@ describe("Project setup scripts through the built daemon", () => {
 				title,
 				...(newWorktree ? { newWorktree: true } : {}),
 			});
-			const rows = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			const session = rows.sessions.find(({ id }) => id === created.sessionId);
+			const session = await launchReady(
+				socket,
+				"process-test",
+				created.sessionId,
+			);
 			const path = newWorktree
-				? session?.workspace?.worktrees[fixture.projectDir]
+				? session.workspace?.worktrees[fixture.projectDir]
 				: fixture.projectDir;
 			if (!path) throw new Error("New session did not publish its worktree");
 			sessions.set(created.sessionId, { title, path });

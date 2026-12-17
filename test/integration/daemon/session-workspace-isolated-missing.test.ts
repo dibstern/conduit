@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceMissing } from "../../../src/lib/contracts/worktree.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { SessionGit } from "../../../src/lib/shared-types.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitOverrides = [
@@ -189,6 +190,7 @@ const gate = ${JSON.stringify(gate)};
 				...(isolated ? { newWorktree: true } : {}),
 			});
 			names.set(sessionId, title);
+			await launchReady(socket, "process-test", sessionId);
 			const session = await row(sessionId);
 			const path = session.workspace?.worktrees[fixture.projectDir];
 			if (isolated && !path)

@@ -18,6 +18,7 @@ import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js
 
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
@@ -381,25 +382,21 @@ describe("Managed real OpenCode launch workspace execution", () => {
 			return;
 		}
 		const { sessionId } = await sendRpcRequest(socket, launch);
-		const { sessions } = await sendRpcRequest(socket, {
-			_tag: "ListDaemonSessions",
-			projectSlug: "process-test",
-		});
-		const session = sessions.find(({ id }) => id === sessionId);
-		const worktree = session?.workspace?.worktrees[owner] ?? "";
+		const session = await launchReady(socket, "process-test", sessionId);
+		const worktree = session.workspace?.worktrees[owner] ?? "";
 		if (!worktree) throw new Error("Launch did not record its workspace");
-		expect(session?.workspace).toMatchObject({
+		expect(session.workspace).toMatchObject({
 			cause: "launch",
 			origin: "conduit",
 		});
-		expect(Object.keys(session?.workspace?.worktrees ?? {}).sort()).toEqual(
+		expect(Object.keys(session.workspace?.worktrees ?? {}).sort()).toEqual(
 			[...folders].sort(),
 		);
 		evidence["sessionId"] = sessionId;
 		evidence["projectFolder"] = fixture.projectDir;
 		evidence["worktreeOwner"] = owner;
 		evidence["worktreePath"] = worktree;
-		evidence["worktrees"] = session?.workspace?.worktrees;
+		evidence["worktrees"] = session.workspace?.worktrees;
 		const observations: Array<{
 			step: string;
 			expectedCwd: string;

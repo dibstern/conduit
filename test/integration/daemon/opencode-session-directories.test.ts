@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
 
@@ -297,20 +298,21 @@ describe("OpenCode sessions keep their effective working directories", () => {
 			timeout: 60_000,
 			interval: 500,
 		});
-		const create = async (title: string) =>
-			(
-				await sendRpcRequest(socket, {
-					_tag: "CreateSession",
-					permissionMode: "ask",
-					projectSlug: "process-test",
-					originId: browser1.originId,
-					title,
-					instanceId: AccountIdSchema.make("managed-test"),
-					providerId: "opencode",
-					model: { providerId: "directory-test", modelId: "cwd" },
-					newWorktree: true,
-				})
-			).sessionId;
+		const create = async (title: string) => {
+			const { sessionId } = await sendRpcRequest(socket, {
+				_tag: "CreateSession",
+				permissionMode: "ask",
+				projectSlug: "process-test",
+				originId: browser1.originId,
+				title,
+				instanceId: AccountIdSchema.make("managed-test"),
+				providerId: "opencode",
+				model: { providerId: "directory-test", modelId: "cwd" },
+				newWorktree: true,
+			});
+			await launchReady(socket, "process-test", sessionId);
+			return sessionId;
+		};
 		const s1 = await create("Directory S1");
 		const s2 = await create("Directory S2");
 		// A worktree launch names the session; OpenCode names its own (82tn.80).

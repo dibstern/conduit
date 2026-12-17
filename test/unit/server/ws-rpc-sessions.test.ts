@@ -10,7 +10,6 @@ import { expect, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
-import { OpenCodeUnavailable } from "../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
 import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { GoalSummaryServiceTag } from "../../../src/lib/domain/project-services/Services/goal-summary-service.js";
 import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
@@ -197,71 +196,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 		),
 	);
 
-	it.effect("creates a session for the originating browser tab", () => {
-		const api = makeModelApi();
-		const createSession = vi.fn(() =>
-			Effect.succeed({
-				id: "session-new",
-				title: "New Session",
-			} as unknown as SessionDetail),
-		);
-		const sessionManagerService = makeMockSessionManagerService({
-			createSession,
-		});
-
-		return Effect.gen(function* () {
-			const client = yield* rpcClient;
-
-			const result = yield* client.CreateSession({
-				permissionMode: "ask",
-				projectSlug: "project-a",
-				originId: "browser-tab-a",
-				instanceId: AccountIdSchema.make("opencode"),
-				providerId: "opencode",
-				model: {
-					providerId: "openai",
-					modelId: "gpt-4",
-					variant: "",
-					contextWindow: "",
-				},
-			});
-
-			expect(result).toEqual({
-				projectSlug: "project-a",
-				sessionId: "session-new",
-			});
-			expect(createSession).toHaveBeenCalledWith(undefined, {
-				account: expect.objectContaining({
-					id: "opencode",
-					driver: "opencode",
-				}),
-				permissionMode: "ask",
-				pick: {
-					harness: "opencode",
-					model: { providerId: "openai", modelId: "gpt-4" },
-					effort: "",
-					contextWindow: "",
-				},
-			});
-			expect(
-				(yield* SessionActivityTag).selectedSession(
-					"test-project",
-					"browser-tab-a",
-				),
-			).toBe("session-new");
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(
-				WsRpcServerLayer.pipe(
-					Layer.provideMerge(
-						makeTestHandlerLayer({ api, sessionManagerService }),
-					),
-				),
-				{ local: true },
-			),
-		);
-	});
-
 	it.effect(
 		"rejects a worktree base without a new worktree before creating a session",
 		() => {
@@ -305,90 +239,6 @@ describe("WsRpcServerLayer ListSessions", () => {
 						),
 					),
 					{ local: true },
-				),
-			);
-		},
-	);
-
-	it.effect(
-		"preserves an unavailable instance's cause in the CreateSession error without auth details",
-		() => {
-			const dir = mkdtempSync(
-				join(tmpdir(), "conduit-rpc-unavailable-instance-"),
-			);
-			writeFileSync(
-				join(dir, "daemon.json"),
-				JSON.stringify({
-					...defaultDaemonConfig(),
-					instances: [
-						{
-							id: "work-oc",
-							name: "OpenCode",
-							port: 4555,
-							managed: false,
-							driver: "opencode",
-						},
-					],
-				}),
-			);
-			const cause = Object.assign(
-				new OpenCodeUnavailable({
-					instanceId: "work-oc",
-					reason: "unreachable",
-					message:
-						'OpenCode instance "work-oc" is unreachable at http://127.0.0.1:4555: connection refused',
-				}),
-				{
-					authHeaders: { Authorization: "Basic private-auth-header" },
-					password: "private-instance-password",
-				},
-			);
-			const layer = makeTestHandlerLayer({
-				accountDirectory: makeMockAccountDirectory([
-					{
-						driver: "opencode",
-						usageEligible: false,
-						id: AccountIdSchema.make("work-oc"),
-						name: "Work OpenCode",
-					},
-				]),
-				api: makeModelApi(),
-				config: makeMockConfig({ configDir: dir }),
-				sessionManagerService: makeMockSessionManagerService({
-					createSession: () =>
-						Effect.fail(
-							new SessionManagerError({ operation: "createSession", cause }),
-						),
-				}),
-			});
-
-			return Effect.gen(function* () {
-				const client = yield* rpcClient;
-				const error = yield* Effect.flip(
-					client.CreateSession({
-						permissionMode: "ask",
-						projectSlug: "project-a",
-						originId: "browser-tab-a",
-						instanceId: AccountIdSchema.make("work-oc"),
-						providerId: "opencode",
-						model: {
-							providerId: "openai",
-							modelId: "gpt-4",
-							variant: "",
-							contextWindow: "",
-						},
-					}),
-				);
-				expect(error.message).toBe(`CreateSession failed: ${cause.message}`);
-				expect(error.message).not.toMatch(
-					/Authorization|private-auth-header|private-instance-password/,
-				);
-			}).pipe(
-				Effect.provide(WsRpcServerLayer.pipe(Layer.provideMerge(layer)), {
-					local: true,
-				}),
-				Effect.ensuring(
-					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 				),
 			);
 		},

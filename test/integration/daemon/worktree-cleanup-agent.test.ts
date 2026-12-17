@@ -29,17 +29,8 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
 import type { WorktreeCleanup } from "../../../src/lib/contracts/worktree.js";
-import {
-	CancelSession,
-	CleanUpWorktreesNow,
-	CreateSession,
-	DeleteSession,
-	ListDaemonSessions,
-	SetProjectWorktreeCleanupSetting,
-	SetSessionSettled,
-	SetWorktreeCleanupSetting,
-} from "../../../src/lib/contracts/ws-rpc.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -174,13 +165,8 @@ describe("Settling stops quiescent agents through the built daemon", () => {
 				title,
 				newWorktree: true,
 			});
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			const path = sessions.find(({ id }) => id === sessionId)?.workspace
-				?.worktrees[fixture.projectDir];
+			const path = (await launchReady(socket, "process-test", sessionId))
+				.workspace?.worktrees[fixture.projectDir];
 			if (!path) throw new Error("Missing owned session worktree");
 			const checkout = {
 				sessionId,

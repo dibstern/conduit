@@ -13,6 +13,7 @@ import {
 	AccountIdSchema,
 	MANAGED_OPENCODE_ACCOUNT_ID,
 } from "../../../src/lib/contracts/provider-instance.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitEnv = { ...process.env };
@@ -93,12 +94,13 @@ describe("82tn.16: OpenCode requests name the session's folder", () => {
 			});
 		const worktree = await create("process-test", true);
 		const other = await create(String(savedSlug), false);
-		const { sessions } = await fixture.requestRpc({
-			_tag: "ListDaemonSessions",
-			projectSlug: "process-test",
-		});
-		const recorded = sessions.find(({ id }) => id === worktree.sessionId)
-			?.workspace?.worktrees[fixture.projectDir];
+		const recorded = (
+			await launchReady(
+				join(fixture.configDir, "relay.sock"),
+				"process-test",
+				worktree.sessionId,
+			)
+		).workspace?.worktrees[fixture.projectDir];
 		if (!recorded) throw new Error("Launch did not record its worktree");
 		// A worktree launch names the session; OpenCode names its own (82tn.80).
 		const nativeOf = (sessionId: string) => {

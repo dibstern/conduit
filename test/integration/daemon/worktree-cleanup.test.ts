@@ -28,6 +28,7 @@ import type {
 } from "../../../src/lib/contracts/worktree.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import { PtyHostClient } from "../../../src/lib/terminal/pty-host-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitOverrides = [
@@ -149,10 +150,8 @@ describe("Daemon-wide worktree cleanup through the built daemon", () => {
 				title,
 				...(newWorktree ? { newWorktree: true } : {}),
 			});
-			const session = (await sessions(project.slug)).sessions.find(
-				({ id }) => id === result.sessionId,
-			);
-			const path = session?.workspace?.worktrees[project.directory];
+			const session = await launchReady(socket, project.slug, result.sessionId);
+			const path = session.workspace?.worktrees[project.directory];
 			if (newWorktree && !path)
 				throw new Error("Conduit did not publish an owned worktree");
 			const branch = path ? git(path, "branch", "--show-current") : "main";

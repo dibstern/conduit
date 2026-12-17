@@ -33,6 +33,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionInfo } from "../../../src/lib/contracts/ws-rpc.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitEnv = { ...process.env };
@@ -198,6 +199,7 @@ process.exit(result.status ?? 1);
 				title,
 				...(newWorktree ? { newWorktree: true } : {}),
 			});
+			await launchReady(socket, "process-test", sessionId);
 			const session = await find(sessionId);
 			for (const [folder, path] of Object.entries(
 				session.workspace?.worktrees ?? {},

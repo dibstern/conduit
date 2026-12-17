@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { SessionWorkspaceChangedPayload } from "../../../src/lib/persistence/events.js";
 import type { SessionGit } from "../../../src/lib/shared-types.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 const gitEnv = { ...process.env };
@@ -246,25 +247,20 @@ describe("Draft worktree launches through the built daemon", () => {
 					(frame["git"] as SessionGit | undefined)?.branch ===
 						(path ? "feature/draft" : "main"),
 			);
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			const session = sessions.find(({ id }) => id === sessionId);
+			const session = await launchReady(socket, "process-test", sessionId);
 			if (path) {
-				expect(session?.workspace).toEqual({
+				expect(session.workspace).toEqual({
 					cause: "launch",
 					worktrees: { [fixture.projectDir]: worktree },
 					origin: "existing",
 				});
-				expect(session?.git).toMatchObject({
+				expect(session.git).toMatchObject({
 					branch: "feature/draft",
 					worktree: "existing-worktree",
 				});
 			} else {
-				expect(session?.workspace ?? null).toBeNull();
-				expect(session?.git?.branch).toBe("main");
+				expect(session.workspace ?? null).toBeNull();
+				expect(session.git?.branch).toBe("main");
 			}
 			expect(sessionQueries(fixture, sessionId)).toEqual([]);
 			await browser.view(sessionId);
@@ -274,8 +270,8 @@ describe("Draft worktree launches through the built daemon", () => {
 				sessionQueries(fixture, sessionId).map(({ options }) => options["cwd"]),
 			).toEqual([path ?? fixture.projectDir]);
 			evidence[name] = {
-				workspace: session?.workspace ?? null,
-				branch: session?.git?.branch,
+				workspace: session.workspace ?? null,
+				branch: session.git?.branch,
 			};
 		}
 	}, 60_000);
@@ -326,18 +322,13 @@ describe("Draft worktree launches through the built daemon", () => {
 					frame["id"] === sessionId &&
 					(frame["git"] as SessionGit | undefined)?.branch === branch,
 			);
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			const session = sessions.find(({ id }) => id === sessionId);
-			expect(session?.workspace).toEqual({
+			const session = await launchReady(socket, "process-test", sessionId);
+			expect(session.workspace).toEqual({
 				cause: "launch",
 				worktrees: { [secondary]: path },
 				origin: "existing",
 			});
-			expect(session?.git?.branch).toBe(branch);
+			expect(session.git?.branch).toBe(branch);
 			await browser.view(sessionId);
 			const reply = await browser.send(sessionId, "Reply with pong.");
 			expect(reply.chunks.join("")).toBe("pong");
@@ -348,51 +339,11 @@ describe("Draft worktree launches through the built daemon", () => {
 				})),
 			).toEqual([{ cwd: path, additionalDirectories: [fixture.projectDir] }]);
 			evidence[name] = {
-				workspace: session?.workspace,
-				branch: session?.git?.branch,
+				workspace: session.workspace,
+				branch: session.git?.branch,
 			};
 		}
 	}, 60_000);
-
-	it("removes an interrupted draft creation while its workspace is being validated", async () => {
-		const { fixture, worktree, socket } = await start("interrupted");
-		const validation = await holdWorkspaceValidation(fixture, worktree);
-		const browser = await fixture.connect();
-		const creating = Effect.runPromise(
-			Effect.exit(
-				browser.rpc.CreateSession({
-					permissionMode: "ask",
-					projectSlug: "process-test",
-					originId: browser.originId,
-					providerId: "claude",
-					model: { providerId: "claude", modelId: "sonnet" },
-					title: "Interrupted draft",
-					worktreePath: worktree,
-				}),
-			),
-		);
-		try {
-			await validation.wait();
-			await browser.close();
-			expect(Exit.isFailure(await creating)).toBe(true);
-			await vi.waitFor(async () => {
-				const { sessions } = await sendRpcRequest(socket, {
-					_tag: "ListDaemonSessions",
-					projectSlug: "process-test",
-					scope: "process-test",
-				});
-				expect(
-					sessions.some(({ title }) => title === "Interrupted draft"),
-				).toBe(false);
-			});
-			expect(
-				fixture.marks.filter(({ kind }) => kind === "runner-started"),
-			).toEqual([]);
-			evidence["interruptedCreation"] = { remainingSessions: 0, launches: 0 };
-		} finally {
-			validation.release();
-		}
-	}, 30_000);
 
 	it("rolls back a chosen-worktree draft interrupted while applying its model and effort", async () => {
 		const { fixture, worktree, socket } = await start("interrupted-model");
@@ -438,13 +389,14 @@ describe("Draft worktree launches through the built daemon", () => {
 		}
 	}, 30_000);
 
-	it("makes another tab's prewarm wait until the launch workspace is recorded", async () => {
-		const { fixture, worktree, socket } = await start("concurrent-prewarm");
+	it("starts no runner for another tab's prewarm until the launch workspace is ready", async () => {
+		const { fixture, worktree } = await start("concurrent-prewarm");
 		const validation = await holdWorkspaceValidation(fixture, worktree);
 		const creator = await fixture.connect();
 		const observer = await fixture.connect();
-		const creating = Effect.runPromise(
-			Effect.exit(
+		try {
+			// CreateSession returns once the launch is recorded; its workspace is still preparing.
+			const { sessionId } = await Effect.runPromise(
 				creator.rpc.CreateSession({
 					permissionMode: "ask",
 					projectSlug: "process-test",
@@ -454,92 +406,23 @@ describe("Draft worktree launches through the built daemon", () => {
 					title: "Concurrent draft",
 					worktreePath: worktree,
 				}),
-			),
-		);
-		try {
-			await validation.wait();
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			const sessionId = sessions.find(
-				({ title }) => title === "Concurrent draft",
-			)?.id;
-			expect(sessionId).toBeDefined();
-			if (!sessionId) throw new Error("Concurrent draft was not published");
+			);
 			names.set(sessionId, "concurrent-draft");
+			await validation.wait();
 			await observer.view(sessionId);
-			const warming = observer.preWarmSession(sessionId);
-			const beforeMove = await Promise.race([
-				warming.then(() => "warmed"),
-				new Promise<string>((resolve) =>
-					setTimeout(() => resolve("waiting"), 300),
-				),
-			]);
-			expect(beforeMove).toBe("waiting");
+			await observer.preWarmSession(sessionId);
 			expect(sessionQueries(fixture, sessionId)).toEqual([]);
 			validation.release();
-			const created = await creating;
-			expect(Exit.isSuccess(created)).toBe(true);
-			await warming;
-			await vi.waitFor(() => {
-				expect(
-					sessionQueries(fixture, sessionId).map(
-						({ options }) => options["cwd"],
-					),
-				).toEqual([worktree]);
-			});
 			const reply = await observer.send(sessionId, "Reply with pong.");
 			expect(reply.chunks.join("")).toBe("pong");
-			evidence["prewarmBeforeMove"] = beforeMove;
+			expect(
+				sessionQueries(fixture, sessionId).map(({ options }) => options["cwd"]),
+			).toEqual([worktree]);
+			evidence["prewarmWhilePreparing"] = "started nothing";
 		} finally {
 			validation.release();
-			await creating;
 		}
 	}, 30_000);
-
-	it("rejects a stale or foreign draft choice without leaving a session or launching a runner", async () => {
-		const { fixture, socket } = await start("invalid");
-		const plain = join(fixture.root, "plain");
-		mkdirSync(plain);
-		const foreign = join(fixture.root, "foreign");
-		initRepo(foreign);
-		const failures = [];
-		for (const [path, reason] of [
-			[join(fixture.root, "removed"), "missing"],
-			[plain, "not-a-worktree"],
-			[foreign, "other-repository"],
-		] as const) {
-			await expect(
-				sendRpcRequest(socket, {
-					_tag: "CreateSession",
-					permissionMode: "ask",
-					projectSlug: "process-test",
-					originId: "draft-worktree-test",
-					providerId: "claude",
-					model: { providerId: "claude", modelId: "sonnet" },
-					title: "Rejected draft",
-					worktreePath: path,
-				}),
-			).rejects.toMatchObject({ _tag: "WorkspaceMoveError", path, reason });
-			const { sessions } = await sendRpcRequest(socket, {
-				_tag: "ListDaemonSessions",
-				projectSlug: "process-test",
-				scope: "process-test",
-			});
-			expect(sessions.some(({ title }) => title === "Rejected draft")).toBe(
-				false,
-			);
-			expect(fixture.marks.some(({ kind }) => kind === "runner-started")).toBe(
-				false,
-			);
-			failures.push({ path, reason });
-		}
-		evidence["rejections"] = failures.sort((a, b) =>
-			a.reason.localeCompare(b.reason),
-		);
-	}, 60_000);
 
 	it("rejects an unsupported provider's draft choice before recording a workspace", async () => {
 		const { fixture, worktree, socket } = await start(

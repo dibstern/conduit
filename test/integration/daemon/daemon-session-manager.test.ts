@@ -15,6 +15,7 @@ import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	type ProcessBrowser,
 	ProcessHarness,
@@ -160,6 +161,11 @@ describe("daemon-owned session manager (82tn.10.6)", () => {
 				title,
 				...(newWorktree ? { newWorktree: true } : {}),
 			});
+			await launchReady(
+				join(fixture.configDir, "relay.sock"),
+				projectSlug,
+				sessionId,
+			);
 			return sessionId;
 		};
 		const listed = async (projectSlug: string, id: string) =>

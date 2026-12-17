@@ -1,6 +1,5 @@
 // Failure modes recorded before implementation:
 // - A blocked CreateSession worktree creation stalls another session's file tree/prewarm.
-// - A second tab reads session.created before its own launch workspace is recorded.
 // - Project-wide work overlaps a session operation in either acquisition order.
 // - Interrupting a holder or waiter leaks a permit or splits a still-used session lock.
 import "../../../src/lib/domain/project-services/Services/session-command.js";
@@ -13,8 +12,8 @@ import { expect, vi } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/provider-instance.js";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { makeWorktreeLive } from "../../../src/lib/domain/daemon/Layers/worktree-layer.js";
+import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { WorktreeServiceTag } from "../../../src/lib/domain/daemon/Services/worktree-service.js";
-import { resolveSessionFolders } from "../../../src/lib/domain/project-services/Services/provider-turn-dispatch.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import { SessionWorkspaceTag } from "../../../src/lib/domain/project-services/Services/session-workspace.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
@@ -124,57 +123,8 @@ describe("session workspace concurrency", () => {
 			}).pipe(
 				Effect.provide(
 					WsRpcServerLayer.pipe(
-						Layer.provideMerge(Layer.merge(handlers(), worktrees)),
-					),
-					{ local: true },
-				),
-			);
-		},
-	);
-
-	it.effect(
-		"waits for its own launch move after session.created is visible",
-		() => {
-			const moving = Deferred.makeUnsafe<{ id: string; path: string }>();
-			const release = Deferred.makeUnsafe<void>();
-			return Effect.gen(function* () {
-				const client = yield* RpcTest.makeClient(WsRpcGroup);
-				const workspace = yield* SessionWorkspaceTag;
-				const create = yield* Effect.forkScoped(
-					client.CreateSession({ ...creation, newWorktree: true }),
-				);
-				const { id, path: target } = yield* Deferred.await(moving);
-				const folders = yield* Effect.forkScoped(
-					resolveSessionFolders({ id, workspace: null }),
-				);
-				yield* TestClock.adjust("1 second");
-				expect(folders.pollUnsafe()).toBeUndefined();
-				yield* Deferred.succeed(release, undefined);
-				yield* Fiber.join(create);
-				expect((yield* Fiber.join(folders)).workspaceRoot).toBe(target);
-				expect(yield* workspace.get(id)).toBe(target);
-			}).pipe(
-				Effect.provide(
-					WsRpcServerLayer.pipe(
 						Layer.provideMerge(
-							Layer.effect(
-								SessionWorkspaceTag,
-								Effect.map(SessionWorkspaceTag, (workspace) => ({
-									...workspace,
-									move: (...args: Parameters<typeof workspace.move>) =>
-										Deferred.succeed(moving, {
-											id: args[0],
-											path: args[1],
-										}).pipe(
-											Effect.andThen(Deferred.await(release)),
-											Effect.andThen(workspace.move(...args)),
-										),
-								})),
-							).pipe(
-								Layer.provideMerge(
-									Layer.merge(handlers(), makeWorktreeLive(fixture.configDir)),
-								),
-							),
+							Layer.mergeAll(handlers(), worktrees, DaemonEventBusLive),
 						),
 					),
 					{ local: true },

@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { untrack } from "svelte";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { accountLimit } from "../../contracts/account-limit.js";
-import { SCRATCH_PROJECT_SLUG } from "../../contracts/scratch-project.js";
 import { WorkspaceMoveError } from "../../contracts/session-workspace.js";
 import type {
 	InputDelivery,
@@ -281,22 +280,14 @@ function submitInput(
 	);
 }
 
-/**
- * A draft sent from its project's checkout, or into a new worktree, launches:
- * the CreateSession that makes the session admits its first message in the same commit.
- */
-function localLaunch(
+/** A saved draft launches: the CreateSession that makes the session admits its first message in the same commit. */
+function draftLaunch(
 	input: SendInput,
 	inputId: string,
 ): CreateSessionRequest | undefined {
 	if (!("draft" in input)) return undefined;
 	const { draft } = input;
-	if (
-		draft.draftId === undefined ||
-		draft.worktreePath !== undefined ||
-		draft.projectSlug === SCRATCH_PROJECT_SLUG
-	)
-		return undefined;
+	if (draft.draftId === undefined) return undefined;
 	return {
 		...draft,
 		firstMessage: {
@@ -353,7 +344,7 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			? { accountId: input.draft.instanceId }
 			: undefined;
 	const message = userMessage(inputId, input.text, input.attachments);
-	const launch = localLaunch(input, inputId);
+	const launch = draftLaunch(input, inputId);
 	try {
 		if ("sideThread" in input) {
 			const created = await rpc("StartSideThread", {

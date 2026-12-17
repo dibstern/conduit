@@ -13,7 +13,6 @@ import {
 	SessionDirectoryReadError,
 } from "../../../src/lib/domain/daemon/Services/session-directory.js";
 import { InputDraftsTag } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
-import { inputDraftClaimMarker } from "../../../src/lib/persistence/input-drafts.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
 import { makeTestHandlerLayer } from "../../helpers/mock-factories.js";
 
@@ -71,61 +70,6 @@ describe("SubscribeInputDraft", () => {
 	);
 
 	it.effect(
-		"demotion restores text and all attachment states before deletion, releases and retries",
-		() =>
-			Effect.gen(function* () {
-				const drafts = yield* InputDraftsTag;
-				const sql = yield* SqlClient.SqlClient;
-				const key = { draft: "retry-draft" };
-				yield* drafts.write(key, "original text", undefined, "test-project");
-				yield* drafts.addAttachment(
-					key,
-					"live",
-					"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
-					"image.png",
-					"test-project",
-				);
-				yield* drafts.removeAttachment(key, "removed", "test-project");
-				yield* sql`INSERT INTO draft_attachments (id, draft_key, position, state, created_at) VALUES ('sent', 'retry-draft', 2, 'sent', 1)`;
-				const before =
-					yield* sql`SELECT * FROM draft_attachments WHERE draft_key = 'retry-draft' ORDER BY id`;
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('created', 'test-project', 'claude', 'Session', 'idle', 1, 1)`;
-				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
-				yield* drafts.promote(key, "created", "original text", {
-					claimed: true,
-				});
-				yield* drafts.demote(key, "created");
-				expect(
-					yield* sql`SELECT text, promoted_session_id FROM input_drafts WHERE draft_key = 'retry-draft'`,
-				).toEqual([
-					{ text: "original text", promoted_session_id: inputDraftClaimMarker },
-				]);
-				expect(
-					yield* sql`SELECT draft_key FROM input_drafts WHERE draft_key = 'created'`,
-				).toEqual([]);
-				yield* sql`DELETE FROM sessions WHERE id = 'created'`;
-				yield* drafts.releaseClaim(key.draft);
-				expect(
-					yield* sql`SELECT * FROM draft_attachments WHERE draft_key = 'retry-draft' ORDER BY id`,
-				).toEqual(before);
-				expect(
-					Option.getOrThrow(yield* drafts.listDrafts().pipe(Stream.runHead)),
-				).toMatchObject([
-					{ draftId: key.draft, firstLine: "original text", imageCount: 1 },
-				]);
-				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
-				yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-				VALUES ('retry', 'test-project', 'claude', 'Session', 'idle', 1, 1)`;
-				yield* drafts.promote(key, "retry", "original text", { claimed: true });
-				expect(yield* drafts.read({ session: "retry" })).toBe("original text");
-				expect(
-					yield* drafts.takeForSend({ session: "retry" }, ["live"]),
-				).toMatchObject({ refs: [{ name: "image.png" }] });
-			}).pipe(Effect.provide(makeLayer(), { local: true })),
-	);
-
-	it.effect(
 		"a failed launch's error reaches every follower of the draft until the next send",
 		() =>
 			Effect.gen(function* () {
@@ -141,8 +85,9 @@ describe("SubscribeInputDraft", () => {
 				yield* drafts.write(key, "fix the bug", undefined, "test-project");
 				const sender = yield* follow;
 				yield* Queue.take(sender);
-				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
-				yield* drafts.releaseClaim(key.draft, "branch already exists");
+				expect(
+					yield* drafts.failLaunch(key.draft, "branch already exists"),
+				).toBe(true);
 				const draft = {
 					_tag: "draft",
 					text: "fix the bug",
@@ -163,7 +108,7 @@ describe("SubscribeInputDraft", () => {
 				).toMatchObject([
 					{ draftId: key.draft, launchError: "branch already exists" },
 				]);
-				expect(yield* drafts.claim(key.draft, "test-project")).toBe(true);
+				expect(yield* drafts.failLaunch(key.draft)).toBe(true);
 				expect(yield* Queue.take(sender)).toEqual(draft);
 			}).pipe(Effect.provide(makeLayer(), { local: true })),
 	);

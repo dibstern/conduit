@@ -169,6 +169,7 @@ describe("Bound project provenance", () => {
 			"0116_tool_row_family_step",
 			"0117_input_drafts_returned",
 			"0118_outbox_settled_transmission",
+			"0119_input_drafts_release_claims",
 		]);
 	});
 

@@ -1,13 +1,13 @@
 /*
  * Failure modes exercised through the daemon before implementing the launch:
- * - Git creates a checkout/branch then fails: no session event or owned files remain.
+ * - Git creates a checkout/branch then fails: no session or owned files remain.
  * - Model initialization is interrupted after creation: session and checkout roll back.
  * - An unsupported provider or project without Git bypasses the disabled chip.
  * - Owned paths, including symlink aliases and missing children, become project folders.
  * - The first turn or a freshly started runner after restart uses the main checkout.
  * - Worktree edits leak into a parallel Local session or another worktree session.
  * - An explicit base is ignored, or a tag/revision is accepted as a local branch.
- * - An invalid base creates a session, generated branch or checkout before failing.
+ * - An invalid base leaves a session, generated branch or checkout after failing.
  */
 
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { Effect, Exit } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -115,6 +115,12 @@ process.exit(result.status ?? 1);
 		await fixture.restart({
 			startupTimeoutMs: 120_000,
 			runnerStartupTimeoutMs: 90_000,
+			// Cursor's recorded catalog: a logged-in Cursor's pick is valid, so only its workspace is refused.
+			serviceEnvironment: {
+				CONDUIT_CURSOR_SDK_TRACE: resolve(
+					"test/fixtures/cursor-sdk-traces/basic.jsonl",
+				),
+			},
 		});
 		const socket = join(fixture.configDir, "relay.sock");
 		const sessions = () =>
@@ -123,6 +129,57 @@ process.exit(result.status ?? 1);
 				projectSlug: "process-test",
 				scope: "process-test",
 			});
+		// A launch is preparing until its folder is ready; git is published after it.
+		const ready = (sessionId: string) =>
+			vi.waitFor(
+				async () => {
+					const row = (await sessions()).sessions.find(
+						({ id }) => id === sessionId,
+					);
+					expect(row?.launch?.phase).toBe("ready");
+					expect(row?.git?.branch).toBeDefined();
+					return row;
+				},
+				{ timeout: 60_000 },
+			);
+		// A launch that fails after its first commit ends by deleting its session.
+		const deletion = (sessionId: string) => {
+			const db = new Database(fixture.daemonStorePath(), { readonly: true });
+			try {
+				return (
+					db
+						.prepare(
+							"SELECT json_extract(data, '$.cause') AS cause FROM events WHERE type = 'session.deleted' AND session_id = ?",
+						)
+						.get(sessionId) as { cause: string } | undefined
+				)?.cause;
+			} finally {
+				db.close();
+			}
+		};
+		const failed = async (request: {
+			readonly providerId?: string;
+			readonly model?: { providerId: string; modelId: string };
+			readonly worktreeBase?: string;
+		}) => {
+			const { sessionId } = await sendRpcRequest(socket, {
+				_tag: "CreateSession",
+				permissionMode: "ask",
+				projectSlug: "process-test",
+				originId: "new-worktree-test",
+				providerId: "claude",
+				model: { providerId: "claude", modelId: "sonnet" },
+				newWorktree: true,
+				...request,
+			});
+			// test-waits-allow polling: the launch ends in the background, and the store has no feed.
+			await vi.waitFor(
+				() => expect(deletion(sessionId)).toBe("launch-failed"),
+				{
+					timeout: 60_000,
+				},
+			);
+		};
 		const create = async (
 			title: string,
 			newWorktree = true,
@@ -140,17 +197,7 @@ process.exit(result.status ?? 1);
 				...(worktreeBase === undefined ? {} : { worktreeBase }),
 			});
 			names.set(result.sessionId, title);
-			// b9d67848 serves git from the daemon's asynchronous publication.
-			const session = await vi.waitFor(
-				async () => {
-					const row = (await sessions()).sessions.find(
-						({ id }) => id === result.sessionId,
-					);
-					expect(row?.git?.branch).toBeDefined();
-					return row;
-				},
-				{ timeout: 15_000 },
-			);
+			const session = await ready(result.sessionId);
 			const path = session?.workspace?.worktrees[fixture.projectDir];
 			if (path) {
 				paths.set(path, `<root>/config/worktrees/process-test/${title}/app`);
@@ -163,7 +210,7 @@ process.exit(result.status ?? 1);
 				branches.set(session.git.branch, `<branch:${title}>`);
 			return { id: result.sessionId, session, path };
 		};
-		return { fixture, socket, sessions, create };
+		return { fixture, socket, sessions, create, ready, failed };
 	}
 
 	afterEach(async ({ task }) => {
@@ -354,8 +401,8 @@ process.exit(result.status ?? 1);
 		evidence["detachedBranches"] = detached;
 	}, 300_000);
 
-	it("rejects missing and non-branch bases without a session, branch or worktree", async () => {
-		const { fixture, socket, sessions } = await start("invalid-base");
+	it("ends a launch from a missing or non-branch base without a session, branch or worktree", async () => {
+		const { fixture, socket, sessions, failed } = await start("invalid-base");
 		git(fixture.projectDir, "tag", "release");
 		const beforeSessions = (await sessions()).sessions.map(({ id }) => id);
 		const beforeBranches = git(
@@ -377,23 +424,7 @@ process.exit(result.status ?? 1);
 			"main^{commit}",
 			"refs/heads/main",
 		];
-		for (const worktreeBase of invalid) {
-			await expect(
-				sendRpcRequest(socket, {
-					_tag: "CreateSession",
-					permissionMode: "ask",
-					projectSlug: "process-test",
-					originId: "base-test",
-					providerId: "claude",
-					model: { providerId: "claude", modelId: "sonnet" },
-					newWorktree: true,
-					worktreeBase,
-				}),
-			).rejects.toMatchObject({
-				_tag: "WorktreeCreationError",
-				reason: "invalid-branch",
-			});
-		}
+		for (const worktreeBase of invalid) await failed({ worktreeBase });
 		await expect(
 			sendRpcRequest(socket, {
 				_tag: "CreateSession",
@@ -424,7 +455,7 @@ process.exit(result.status ?? 1);
 		expect(ownedCheckouts(fixture)).toEqual([]);
 		evidence["invalidBases"] = invalid;
 		evidence["failure"] = {
-			sessionCreated: false,
+			sessionsLeft: false,
 			branchesChanged: false,
 			worktreesChanged: false,
 		};
@@ -538,7 +569,7 @@ process.exit(result.status ?? 1);
 	}, 300_000);
 
 	it("launches a single Git subfolder at its corresponding path inside the worktree", async () => {
-		const { fixture, socket, sessions } = await start("git-subfolder");
+		const { fixture, socket, ready } = await start("git-subfolder");
 		const folder = join(fixture.projectDir, "app");
 		mkdirSync(folder);
 		writeFileSync(join(folder, "tracked.txt"), "app base\n");
@@ -572,9 +603,7 @@ process.exit(result.status ?? 1);
 			newWorktree: true,
 		});
 		names.set(sessionId, "subfolder");
-		const session = (await sessions()).sessions.find(
-			({ id }) => id === sessionId,
-		);
+		const session = await ready(sessionId);
 		const path = session?.workspace?.worktrees[folder];
 		if (!session || !path)
 			throw new Error("Worktree subfolder was not published");
@@ -599,40 +628,10 @@ process.exit(result.status ?? 1);
 		).toEqual([path]);
 	}, 300_000);
 
-	it("reports a partial Git creation failure and leaves no session, branch or worktree", async () => {
-		const { fixture, socket, sessions } = await start("creation-failure", true);
+	it("ends a launch whose Git creation partly failed and leaves no session, branch or worktree", async () => {
+		const { fixture, sessions, failed } = await start("creation-failure", true);
 		const before = await sessions();
-		const db = new Database(fixture.daemonStorePath(), { readonly: true });
-		try {
-			const count = () =>
-				(
-					db
-						.prepare(
-							"SELECT count(*) AS count FROM events WHERE project_id = 'process-test' AND type = 'session.created'",
-						)
-						.get() as { count: number }
-				).count;
-			const beforeCount = count();
-			await expect(
-				sendRpcRequest(socket, {
-					_tag: "CreateSession",
-					permissionMode: "ask",
-					projectSlug: "process-test",
-					originId: "new-worktree-test",
-					providerId: "claude",
-					model: { providerId: "claude", modelId: "sonnet" },
-					title: "failed",
-					newWorktree: true,
-				}),
-			).rejects.toMatchObject({
-				_tag: "WorktreeCreationError",
-				reason: "git-failed",
-				message: expect.stringContaining("forced worktree creation failure"),
-			});
-			expect(count()).toBe(beforeCount);
-		} finally {
-			db.close();
-		}
+		await failed({});
 		expect((await sessions()).sessions.map(({ id }) => id)).toEqual(
 			before.sessions.map(({ id }) => id),
 		);
@@ -652,22 +651,23 @@ process.exit(result.status ?? 1);
 			false,
 		);
 		evidence["failure"] = {
-			reason: "git-failed",
-			message: "forced worktree creation failure",
-			sessionCreated: false,
+			sessionLeft: false,
 			branches: ["main"],
 			ownedWorktrees: [],
 		};
 	}, 300_000);
 
-	it("rejects unsupported providers and projects without Git before creating anything", async () => {
-		const { fixture, socket, sessions } = await start("unsupported-launches");
+	it("refuses unsupported providers and ends a launch in a project without Git", async () => {
+		const { fixture, socket, sessions, failed } = await start(
+			"unsupported-launches",
+		);
 		const before = (await sessions()).sessions.map(({ id }) => id);
 		// Cursor is the routable provider that cannot launch into a new worktree.
 		const { addedInstanceId } = await sendRpcRequest(socket, {
 			_tag: "AddInstance",
 			name: "Cursor",
 			driver: "cursor",
+			env: { CURSOR_API_KEY: "[REDACTED:environment]" },
 		});
 		if (!addedInstanceId) throw new Error("Missing registered Cursor account");
 		await expect(
@@ -677,7 +677,7 @@ process.exit(result.status ?? 1);
 				projectSlug: "process-test",
 				originId: "new-worktree-test",
 				providerId: addedInstanceId,
-				model: { providerId: "claude", modelId: "sonnet" },
+				model: { providerId: "cursor", modelId: "composer-2.5" },
 				newWorktree: true,
 			}),
 		).rejects.toMatchObject({
@@ -708,20 +708,7 @@ process.exit(result.status ?? 1);
 			slug: "process-test",
 			folders: [secondary],
 		});
-		await expect(
-			sendRpcRequest(socket, {
-				_tag: "CreateSession",
-				permissionMode: "ask",
-				projectSlug: "process-test",
-				originId: "new-worktree-test",
-				providerId: "claude",
-				model: { providerId: "claude", modelId: "sonnet" },
-				newWorktree: true,
-			}),
-		).rejects.toMatchObject({
-			_tag: "WorktreeCreationError",
-			reason: "unsupported-project",
-		});
+		await failed({});
 		expect((await sessions()).sessions.map(({ id }) => id)).toEqual(before);
 		expect(
 			git(

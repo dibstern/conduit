@@ -20,6 +20,16 @@ import { makePrepareTurn } from "../provider/claude/prepare-turn.js";
 import { isClaudeResumeRefused } from "../provider/event-sink-errors.js";
 import { ProviderRegistryTag } from "../provider/provider-registry.js";
 import { harnessForModelProvider } from "../provider/turn-settings.js";
+import { isPreparing } from "../session/session-workspace.js";
+
+/** The session's row once its folders are ready; a preparing launch starts its runner when ready. */
+const readySession = (sessionId: string) =>
+	ReadQueryEffectTag.pipe(
+		Effect.flatMap((readQuery) => readQuery.getSession(sessionId)),
+		Effect.map((session) =>
+			session && !isPreparing(session) ? session : undefined,
+		),
+	);
 
 /**
  * Resolve the same launch inputs as a send without admitting a turn. `forCommand` launches a
@@ -37,7 +47,7 @@ export const preWarmSession = (
 				sessionId,
 				Effect.gen(function* () {
 					const readQuery = yield* ReadQueryEffectTag;
-					const initialSession = yield* readQuery.getSession(sessionId);
+					const initialSession = yield* readySession(sessionId);
 					if (!initialSession) return;
 					const registry = yield* ProviderRegistryTag;
 					const providerId =

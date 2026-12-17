@@ -25,6 +25,7 @@
 // unrecorded, its marks refused or its ended sessions' servers spared; a server is recorded twice or
 // for the other project when two projects share a folder; a removed project's session still marks.
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -35,7 +36,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { Effect, Result as Either } from "effect";
-import { afterEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 import { resolveRealOpenCode } from "../../helpers/real-opencode.js";
@@ -601,6 +602,32 @@ it("a server started in a real managed OpenCode shell carries the session's nati
 		"managed-test",
 		"opencode",
 	);
+	const instance = Either.getOrThrowWith(
+		loadDaemonConfigResult(harness.configDir),
+		(error) => error,
+	)?.instances?.find(({ id }) => id === "managed-test");
+	if (!instance?.port) throw new Error("Managed OpenCode did not start");
+	const directory = encodeURIComponent(harness.projectDir);
+	const opencode = (path: string, init: RequestInit = {}) =>
+		fetch(`http://127.0.0.1:${instance.port}${path}?directory=${directory}`, {
+			...init,
+			headers: {
+				Authorization: `Basic ${Buffer.from(`${instance.env?.["OPENCODE_SERVER_USERNAME"] ?? "opencode"}:${instance.env?.["OPENCODE_SERVER_PASSWORD"]}`).toString("base64")}`,
+				"content-type": "application/json",
+			},
+		});
+	// The first turn creates the native session the shell names. Its model is not real, so the
+	// turn is stopped once that session exists, leaving it idle for the shell.
+	const turn = browser.send(sessionId, "Start the native session.");
+	// test-waits-allow polling: OpenCode creates the session inside the turn and publishes nothing Conduit relays first.
+	await vi.waitFor(
+		async () => expect((await opencode(`/session/${sessionId}`)).ok).toBe(true),
+		{ timeout: 15_000, interval: 200 },
+	);
+	await Effect.runPromise(
+		browser.rpc.CancelSession({ sessionId, commandId: randomUUID() }),
+	);
+	await turn;
 	const db = new Database(harness.daemonStorePath(), { readonly: true });
 	const { native } = db
 		.prepare<[string], { native: string }>(
@@ -609,31 +636,19 @@ it("a server started in a real managed OpenCode shell carries the session's nati
 				AS native FROM sessions AS session WHERE id = ?`,
 		)
 		.get(sessionId) ?? { native: "" };
-	const instance = Either.getOrThrowWith(
-		loadDaemonConfigResult(harness.configDir),
-		(error) => error,
-	)?.instances?.find(({ id }) => id === "managed-test");
-	if (!instance?.port) throw new Error("Managed OpenCode did not start");
 
 	// The shell starts the server in the background and returns once it has written its port.
 	const script = join(harness.root, "server.js");
 	const out = join(harness.root, "server.json");
 	writeFileSync(script, SERVER);
-	const shell = await fetch(
-		`http://127.0.0.1:${instance.port}/session/${native}/shell?directory=${encodeURIComponent(harness.projectDir)}`,
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Basic ${Buffer.from(`${instance.env?.["OPENCODE_SERVER_USERNAME"] ?? "opencode"}:${instance.env?.["OPENCODE_SERVER_PASSWORD"]}`).toString("base64")}`,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify({
-				agent: "build",
-				command: `env | grep '^CONDUIT_OPENCODE_' | sort; (node ${script} > ${out} 2>&1 < /dev/null &); until [ -s ${out} ]; do sleep 0.05; done; cat ${out}`,
-			}),
-			signal: AbortSignal.timeout(30_000),
-		},
-	);
+	const shell = await opencode(`/session/${native}/shell`, {
+		method: "POST",
+		body: JSON.stringify({
+			agent: "build",
+			command: `env | grep '^CONDUIT_OPENCODE_' | sort; (node ${script} > ${out} 2>&1 < /dev/null &); until [ -s ${out} ]; do sleep 0.05; done; cat ${out}`,
+		}),
+		signal: AbortSignal.timeout(30_000),
+	});
 	const reply = await shell.text();
 	expect(shell.ok, reply).toBe(true);
 	const printed = [...reply.matchAll(/CONDUIT_OPENCODE_\w+=[^\s"\\]+/g)].map(

@@ -297,6 +297,7 @@ describe("Worktree branch settlement through the built daemon", () => {
 			(frame) =>
 				frame["type"] === "session_row" &&
 				frame["id"] === ownedId &&
+				(frame["launch"] as SessionInfo["launch"])?.phase === "ready" &&
 				(frame["git"] as SessionInfo["git"])?.branch !== undefined,
 		);
 		await browser.waitFor(

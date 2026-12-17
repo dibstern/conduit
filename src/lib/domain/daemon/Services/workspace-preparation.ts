@@ -5,7 +5,7 @@
  * the launch will claim. `materialize` writes the intent. `undo` removes whatever
  * part of it exists, from the intent alone, and may run again.
  */
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Cause, Effect } from "effect";
 import type {
@@ -17,11 +17,6 @@ import {
 	type LaunchStepReport,
 	WorktreeServiceTag,
 } from "./worktree-service.js";
-
-export const reserveLocal = () =>
-	Effect.succeed<WorkspaceIntent & { readonly kind: "local" }>({
-		kind: "local",
-	});
 
 export const reserveExisting = (directory: string) =>
 	Effect.succeed<WorkspaceIntent & { readonly kind: "existing" }>({
@@ -92,15 +87,28 @@ export const materialize = (
 
 export const undo = (
 	intent: WorkspaceIntent,
-): Effect.Effect<void, WorktreeCreationError, WorktreeServiceTag> => {
+): Effect.Effect<
+	void,
+	WorktreeCreationError | Cause.UnknownError,
+	WorktreeServiceTag
+> => {
 	switch (intent.kind) {
 		case "local":
 		case "existing":
 			return Effect.void;
 		case "scratch":
-			return Effect.sync(() =>
-				rmSync(intent.directory, { recursive: true, force: true }),
-			);
+			return Effect.try(() => {
+				try {
+					rmdirSync(intent.directory);
+				} catch (cause) {
+					// Missing is done; anything inside is not this launch's to delete.
+					const code = cause instanceof Error && "code" in cause && cause.code;
+					if (
+						!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(String(code))
+					)
+						throw cause;
+				}
+			});
 		case "new-worktree":
 			return Effect.flatMap(WorktreeServiceTag, (worktrees) =>
 				worktrees.undo(intent.worktree),

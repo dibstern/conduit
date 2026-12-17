@@ -9,7 +9,6 @@ import { DeleteNeedsConfirm } from "../contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../daemon/global-settings.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
-import { InputDraftsTag } from "../domain/project-services/Services/input-drafts.js";
 import { loadModelCatalog } from "../domain/project-services/Services/model-catalog.js";
 import {
 	ProjectSettingsTag,
@@ -23,7 +22,6 @@ import {
 } from "../domain/project-services/Services/services.js";
 import { forkSession } from "../domain/project-services/Services/session-command.js";
 import { cancelLaunch } from "../domain/project-services/Services/session-launch.js";
-import type { CreateSessionOptions } from "../domain/project-services/Services/session-manager-service.js";
 import {
 	projectSessionManager,
 	SessionManagerServiceTag,
@@ -148,11 +146,7 @@ const shouldStartOpenCodePoller = (sessionId: string) =>
 		return getProviderDriver(row.provider)?.runsOpenCodeServer === true;
 	});
 
-const switchClientToSession = (
-	clientId: string,
-	sessionId: string,
-	options?: { skipPollerSeed?: boolean },
-) =>
+const switchClientToSession = (clientId: string, sessionId: string) =>
 	Effect.gen(function* () {
 		if (!sessionId) return;
 
@@ -166,11 +160,7 @@ const switchClientToSession = (
 		);
 
 		const canUseOpenCodePoller = yield* shouldStartOpenCodePoller(sessionId);
-		if (
-			canUseOpenCodePoller &&
-			!options?.skipPollerSeed &&
-			!pollerManager.isPolling(sessionId)
-		) {
+		if (canUseOpenCodePoller && !pollerManager.isPolling(sessionId)) {
 			const workspace = yield* Effect.serviceOption(SessionWorkspaceTag);
 			const start = Effect.sync(() => pollerManager.startPolling(sessionId));
 			yield* workspace._tag === "Some"
@@ -250,126 +240,6 @@ export const rememberEffort = (
 			),
 		),
 	);
-
-export const createSessionForClient = <E = never>({
-	clientId,
-	title,
-	instanceId,
-	providerId,
-	accountRef,
-	account: resolvedAccount,
-	model,
-	permissionMode,
-	directory,
-	initializeWorkspace,
-	sessionId,
-	resolvedCreation,
-	alongside,
-	draftId,
-	launchedBy,
-	notify,
-}: {
-	readonly clientId: string;
-	readonly title?: string;
-	readonly instanceId?: AccountId;
-	readonly providerId?: string;
-	readonly accountRef?: AccountRef;
-	readonly account?: Account;
-	readonly sessionId?: string;
-	readonly directory?: string;
-	readonly alongside?: CreateSessionOptions["alongside"];
-	readonly draftId?: string;
-	/** The MCP caller that launched it, recorded on session.created. */
-	readonly launchedBy?: string;
-	/** false when that MCP launch asked for no webhook. */
-	readonly notify?: boolean | undefined;
-	readonly resolvedCreation?: Effect.Success<
-		ReturnType<typeof resolveSessionCreation>
-	>;
-	readonly permissionMode: SessionPermissionMode;
-	readonly model?: {
-		readonly modelId: string;
-		readonly providerId: string;
-		readonly variant?: string | undefined;
-		readonly contextWindow?: string | undefined;
-	};
-	readonly initializeWorkspace?: (sessionId: string) => Effect.Effect<void, E>;
-}) =>
-	Effect.gen(function* () {
-		const sessionManagerService = yield* projectSessionManager;
-		const log = yield* LoggerTag;
-		const { account, pick } =
-			resolvedCreation ??
-			(yield* resolveSessionCreation({
-				instanceId,
-				providerId,
-				accountRef,
-				account: resolvedAccount,
-				model,
-				permissionMode,
-			}));
-		const create = sessionManagerService.createSession(title, {
-			account,
-			pick,
-			permissionMode,
-			...(directory === undefined ? {} : { directory }),
-			...(alongside === undefined ? {} : { alongside }),
-			...(sessionId === undefined ? {} : { sessionId }),
-			launchedBy,
-			notify,
-		});
-
-		return yield* Effect.uninterruptibleMask((restore) =>
-			Effect.gen(function* () {
-				// Protect the id handoff for workspace initialization, then allow
-				// discovery and Git checks to be interrupted with rollback installed.
-				const session = yield* initializeWorkspace || draftId !== undefined
-					? create
-					: restore(create);
-				return yield* restore(
-					Effect.gen(function* () {
-						if (initializeWorkspace) yield* initializeWorkspace(session.id);
-						yield* switchClientToSession(clientId, session.id, {
-							skipPollerSeed: true,
-						});
-						if (model?.variant !== undefined)
-							yield* rememberEffort(clientId, session.id, pick);
-						log.info(`client=${clientId} Created: ${session.id}`);
-						return session;
-					}),
-				).pipe(
-					Effect.onError(() =>
-						initializeWorkspace || draftId !== undefined
-							? Effect.gen(function* () {
-									if (draftId !== undefined) {
-										const drafts = yield* InputDraftsTag;
-										yield* drafts
-											.demote({ draft: draftId }, session.id)
-											.pipe(Effect.orDie);
-									}
-									yield* sessionManagerService
-										.deleteSession(session.id, { cause: "launch-failed" })
-										.pipe(Effect.orDie);
-								})
-							: Effect.void,
-					),
-				);
-			}),
-		);
-	});
-
-export const handleNewSession = (
-	clientId: string,
-	payload: NewSessionPayload,
-) =>
-	createSessionForClient({
-		clientId,
-		permissionMode: payload.permissionMode,
-		...(payload.title != null ? { title: payload.title } : {}),
-		...(payload.instanceId != null ? { instanceId: payload.instanceId } : {}),
-		...(payload.providerId != null ? { providerId: payload.providerId } : {}),
-		...(payload.model === undefined ? {} : { model: payload.model }),
-	}).pipe(Effect.asVoid);
 
 export const handleSwitchSession = (
 	clientId: string,

@@ -487,10 +487,10 @@ for (const mode of [
 			);
 			expect(request.payload).toMatchObject({
 				worktreePath: "/workspace/existing",
+				firstMessage: { text: "Use the existing checkout" },
 			});
 			expect(request.payload).not.toHaveProperty("worktreeBase");
 			expect(request.payload).not.toHaveProperty("newWorktree");
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
 		});
 
 		test("changing projects resets the chosen base to the new project's current branch", async ({
