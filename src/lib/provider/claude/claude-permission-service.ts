@@ -13,7 +13,6 @@ import type {
 import type {
 	CanUseTool,
 	ClaudeSessionContext,
-	PendingApproval,
 	PermissionResult,
 	PermissionUpdate,
 } from "./types.js";
@@ -192,7 +191,7 @@ export class ClaudePermissionService {
 		requestId: string,
 		decision: PermissionDecision,
 	): Effect.Effect<void, ClaudeAdapterError> {
-		const pending = ctx.pendingApprovals.get(requestId);
+		const pending = ctx.approvalResolvers.get(requestId);
 		if (!pending) return Effect.void;
 		return pending.resolve(decision);
 	}
@@ -220,9 +219,8 @@ export class ClaudePermissionService {
 					Record<string, unknown>,
 					ClaudeAdapterError
 				>();
-				ctx.pendingQuestions.set(requestId, {
-					requestId,
-					createdAt: new Date().toISOString(),
+				ctx.questionResolvers.set(requestId, {
+					registeredAt: Date.now(),
 					resolve: (answers) =>
 						Deferred.succeed(answer, answers).pipe(Effect.asVoid),
 					reject: (error) =>
@@ -267,7 +265,7 @@ export class ClaudePermissionService {
 				).pipe(
 					Effect.ensuring(
 						Effect.sync(() => {
-							ctx.pendingQuestions.delete(requestId);
+							ctx.questionResolvers.delete(requestId);
 							request.interruptUnsafe();
 						}),
 					),
@@ -293,7 +291,6 @@ export class ClaudePermissionService {
 			const runId = options.agentID
 				? undefined
 				: (ctx.toolRunIds?.get(options.toolUseID) ?? ctx.currentRunId);
-			const createdAt = new Date().toISOString();
 			const sink = ctx.eventSink ?? this.deps.sink;
 			if (!sink) {
 				return {
@@ -302,15 +299,10 @@ export class ClaudePermissionService {
 				};
 			}
 
-			const pending: PendingApproval = {
-				requestId,
-				toolName,
-				toolInput: toolInput ?? {},
-				createdAt,
+			ctx.approvalResolvers.set(requestId, {
+				registeredAt: Date.now(),
 				resolve: (decision) => sink.resolvePermission(requestId, { decision }),
-				reject: () => sink.resolvePermission(requestId, { decision: "reject" }),
-			};
-			ctx.pendingApprovals.set(requestId, pending);
+			});
 
 			const response = yield* Effect.uninterruptibleMask((restore) =>
 				Effect.gen(function* () {
@@ -352,7 +344,7 @@ export class ClaudePermissionService {
 			).pipe(
 				Effect.ensuring(
 					Effect.sync(() => {
-						ctx.pendingApprovals.delete(requestId);
+						ctx.approvalResolvers.delete(requestId);
 					}),
 				),
 			);

@@ -1194,7 +1194,7 @@
 		},
 		"src/lib/provider/claude/claude-permission-service.ts": {
 			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleQuestionEffect": 10,
-			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleToolPermissionEffect": 23,
+			"lib.provider.claude.claude-permission-service.ClaudePermissionService.handleToolPermissionEffect": 22,
 			"lib.provider.claude.claude-permission-service.toSdkPermissionUpdates": 10
 		},
 		"src/lib/provider/claude/claude-process-session-runner.ts": {

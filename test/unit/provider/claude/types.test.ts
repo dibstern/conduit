@@ -5,12 +5,12 @@ import type { Effect } from "effect";
 import { describe, expectTypeOf, it } from "vitest";
 import type { EffectPromptQueueClosed } from "../../../../src/lib/provider/claude/effect-prompt-queue.js";
 import type {
+	ApprovalResolver,
 	ClaudeResumeCursor,
 	ClaudeSessionContext,
-	PendingApproval,
-	PendingQuestion,
 	PromptQueueController,
 	Query,
+	QuestionResolver,
 	SDKMessage,
 } from "../../../../src/lib/provider/claude/types.js";
 
@@ -34,27 +34,25 @@ describe("Claude provider instance types", () => {
 		expectTypeOf(cursor).toMatchTypeOf<ClaudeResumeCursor>();
 	});
 
-	it("PendingApproval carries resolve and reject", () => {
-		expectTypeOf<PendingApproval>().toHaveProperty("resolve");
-		expectTypeOf<PendingApproval>().toHaveProperty("reject");
-		expectTypeOf<PendingApproval>().toHaveProperty("requestId");
-		expectTypeOf<PendingApproval>().toHaveProperty("toolName");
-		expectTypeOf<PendingApproval>().toHaveProperty("toolInput");
-		expectTypeOf<PendingApproval>().toHaveProperty("createdAt");
+	// The ask's facts belong to permission.asked/question.asked and their
+	// pending_approvals row; Claude keeps only what answers the SDK callback.
+	it("an approval resolver holds no fact of the ask", () => {
+		expectTypeOf<keyof ApprovalResolver>().toEqualTypeOf<
+			"registeredAt" | "resolve"
+		>();
 	});
 
-	it("PendingQuestion carries resolve and reject", () => {
-		expectTypeOf<PendingQuestion>().toHaveProperty("resolve");
-		expectTypeOf<PendingQuestion>().toHaveProperty("reject");
-		expectTypeOf<PendingQuestion>().toHaveProperty("requestId");
-		expectTypeOf<PendingQuestion>().toHaveProperty("createdAt");
+	it("a question resolver holds no fact of the ask", () => {
+		expectTypeOf<keyof QuestionResolver>().toEqualTypeOf<
+			"registeredAt" | "resolve" | "reject"
+		>();
 	});
 
 	it("ClaudeSessionContext owns per-session query state", () => {
 		expectTypeOf<ClaudeSessionContext>().toHaveProperty("promptQueue");
 		expectTypeOf<ClaudeSessionContext>().toHaveProperty("query");
-		expectTypeOf<ClaudeSessionContext>().toHaveProperty("pendingApprovals");
-		expectTypeOf<ClaudeSessionContext>().toHaveProperty("pendingQuestions");
+		expectTypeOf<ClaudeSessionContext>().toHaveProperty("approvalResolvers");
+		expectTypeOf<ClaudeSessionContext>().toHaveProperty("questionResolvers");
 		expectTypeOf<ClaudeSessionContext>().toHaveProperty("inFlightTools");
 		expectTypeOf<ClaudeSessionContext>().toHaveProperty("currentTurnId");
 		expectTypeOf<ClaudeSessionContext>().toHaveProperty("currentModel");

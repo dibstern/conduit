@@ -1335,13 +1335,9 @@ describe("ClaudeProviderInstance.sendTurn()", () => {
 			);
 			if (!ctx) throw new Error("No runtime context");
 			const denyApproval = vi.fn(() => Effect.void);
-			ctx.pendingApprovals.set("pending-approval", {
-				requestId: "pending-approval",
-				toolName: "Bash",
-				toolInput: {},
-				createdAt: new Date().toISOString(),
+			ctx.approvalResolvers.set("pending-approval", {
+				registeredAt: Date.now(),
 				resolve: denyApproval,
-				reject: () => Effect.void,
 			});
 			const stop =
 				ending === "Stop"

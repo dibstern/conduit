@@ -152,26 +152,21 @@ export interface ClaudeResumeCursor {
 }
 
 /**
- * An in-flight `canUseTool` callback waiting for a user decision.
- * ClaudePermissionService creates one and blocks on the event sink's
- * requestPermission(), which records permission.asked, waits for the UI to
- * call resolvePermission(), and records permission.resolved however the wait
- * ends.
+ * Answers one in-flight `canUseTool` callback, keyed by the SDK's request id.
+ * The ask itself (tool, input, questions) is the permission.asked or
+ * question.asked event, read from pending_approvals; its pending status and
+ * timeout are the Run Ledger's. `registeredAt` is when this waiter began
+ * (epoch ms), which fences a delayed Stop's `requestedAt` cutoff.
  */
-export interface PendingApproval {
-	readonly requestId: string;
-	readonly toolName: string;
-	readonly toolInput: Record<string, unknown>;
-	readonly createdAt: string;
+export interface ApprovalResolver {
+	readonly registeredAt: number;
 	resolve(
 		decision: PermissionDecision,
 	): Effect.Effect<void, ClaudeAdapterError>;
-	reject(error: Error): Effect.Effect<void, ClaudeAdapterError>;
 }
 
-export interface PendingQuestion {
-	readonly requestId: string;
-	readonly createdAt: string;
+export interface QuestionResolver {
+	readonly registeredAt: number;
 	resolve(
 		answers: Record<string, unknown>,
 	): Effect.Effect<void, ClaudeAdapterError>;
@@ -230,8 +225,8 @@ export interface ClaudeSubagentLivePoller {
 /** State retained by the session controller when its account-bound query closes. */
 export interface ClaudeSessionController {
 	readonly goalTracker: ClaudeGoalTracker;
-	readonly pendingApprovals: Map<string, PendingApproval>;
-	readonly pendingQuestions: Map<string, PendingQuestion>;
+	readonly approvalResolvers: Map<string, ApprovalResolver>;
+	readonly questionResolvers: Map<string, QuestionResolver>;
 	readonly messageOwnership: ClaudeMessageOwnership;
 	readonly messageOwnershipPermit: Semaphore.Semaphore;
 	readonly messageRunIds: Map<string, string>;
@@ -263,8 +258,8 @@ export interface ClaudeSessionContext {
 	/** Serializes turn admission while each caller awaits the prior turn.
 	 *  Runtime-owned contexts always set this; translator-only test contexts may omit it. */
 	readonly turnAdmissionSemaphore?: Semaphore.Semaphore;
-	readonly pendingApprovals: Map<string, PendingApproval>;
-	readonly pendingQuestions: Map<string, PendingQuestion>;
+	readonly approvalResolvers: Map<string, ApprovalResolver>;
+	readonly questionResolvers: Map<string, QuestionResolver>;
 	readonly inFlightTools: Map<number, ToolInFlight>;
 	readonly subagentTasks?: Map<string, ClaudeSubagentTaskContext>;
 	readonly subagentPollers?: Map<string, ClaudeSubagentLivePoller>;

@@ -43,16 +43,16 @@ export {
 	makeEffectPromptQueue,
 } from "./effect-prompt-queue.js";
 export type {
+	ApprovalResolver,
 	CanUseTool,
 	ClaudeResumeCursor,
 	ClaudeSessionContext,
 	Options,
-	PendingApproval,
-	PendingQuestion,
 	PermissionMode,
 	PermissionResult,
 	PromptQueueController,
 	Query,
+	QuestionResolver,
 	SDKAssistantMessage,
 	SDKMessage,
 	SDKPartialAssistantMessage,

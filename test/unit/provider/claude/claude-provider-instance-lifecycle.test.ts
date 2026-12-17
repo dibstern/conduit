@@ -9,9 +9,9 @@ import type { CanonicalEvent } from "../../../../src/lib/persistence/events.js";
 import { makeClaudeSessionRunner } from "../../../../src/lib/provider/claude/claude-provider-runtime.js";
 import { configuredClaudeConfigDir } from "../../../../src/lib/provider/claude/claude-sdk-env.js";
 import type {
+	ApprovalResolver,
 	ClaudeSessionContext,
-	PendingApproval,
-	PendingQuestion,
+	QuestionResolver,
 } from "../../../../src/lib/provider/claude/types.js";
 import type { TurnResult } from "../../../../src/lib/provider/types.js";
 import { makeTestClaudeProviderInstance } from "../../../helpers/claude-provider-instance.js";
@@ -51,8 +51,8 @@ function makeFakeSessionContext(
 			setPermissionMode: vi.fn(),
 			[Symbol.asyncIterator]: vi.fn(),
 		}),
-		pendingApprovals: new Map(),
-		pendingQuestions: new Map(),
+		approvalResolvers: new Map(),
+		questionResolvers: new Map(),
 		inFlightTools: new Map(),
 		eventSink: undefined,
 		currentTurnId: "turn-1",
@@ -159,19 +159,15 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("resolves pending approvals with reject on shutdown", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const resolvedWith: string[] = [];
-			const pending: PendingApproval = {
-				requestId: "perm-1",
-				toolName: "Bash",
-				toolInput: { command: "ls" },
-				createdAt: new Date().toISOString(),
+			const pending: ApprovalResolver = {
+				registeredAt: Date.now(),
 				resolve: (decision) =>
 					Effect.sync(() => {
 						resolvedWith.push(decision);
 					}),
-				reject: vi.fn(() => Effect.void),
 			};
 			const ctx = makeFakeSessionContext("sess-1");
-			ctx.pendingApprovals.set("perm-1", pending);
+			ctx.approvalResolvers.set("perm-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(instance.shutdownEffect());
@@ -182,9 +178,8 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("leaves pending questions recoverable on shutdown", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const rejected: Error[] = [];
-			const pending: PendingQuestion = {
-				requestId: "q-1",
-				createdAt: new Date().toISOString(),
+			const pending: QuestionResolver = {
+				registeredAt: Date.now(),
 				resolve: vi.fn(() => Effect.void),
 				reject: (err) =>
 					Effect.sync(() => {
@@ -192,14 +187,14 @@ describe("ClaudeProviderInstance lifecycle", () => {
 					}),
 			};
 			const ctx = makeFakeSessionContext("sess-1");
-			ctx.pendingQuestions.set("q-1", pending);
+			ctx.questionResolvers.set("q-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(instance.shutdownEffect());
 
 			// A rejection would record a denial; the next runner answers instead.
 			expect(rejected).toHaveLength(0);
-			expect(ctx.pendingQuestions.size).toBe(0);
+			expect(ctx.questionResolvers.size).toBe(0);
 		});
 
 		it("is idempotent for already-stopped sessions", async () => {
@@ -619,25 +614,21 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("resolves pending approvals with reject", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const resolvedWith: string[] = [];
-			const pending: PendingApproval = {
-				requestId: "perm-1",
-				toolName: "Bash",
-				toolInput: {},
-				createdAt: new Date().toISOString(),
+			const pending: ApprovalResolver = {
+				registeredAt: Date.now(),
 				resolve: (decision) =>
 					Effect.sync(() => {
 						resolvedWith.push(decision);
 					}),
-				reject: vi.fn(() => Effect.void),
 			};
 			const ctx = makeFakeSessionContext("sess-1", { turnInFlight: true });
-			ctx.pendingApprovals.set("perm-1", pending);
+			ctx.approvalResolvers.set("perm-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(instance.interruptTurnEffect("sess-1"));
 
 			expect(resolvedWith).toContain("reject");
-			expect(ctx.pendingApprovals.size).toBe(0);
+			expect(ctx.approvalResolvers.size).toBe(0);
 		});
 
 		it("rejects all queued turn deferreds on End", async () => {
@@ -677,9 +668,8 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("rejects pending questions", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const rejected: Error[] = [];
-			const pending: PendingQuestion = {
-				requestId: "q-1",
-				createdAt: new Date().toISOString(),
+			const pending: QuestionResolver = {
+				registeredAt: Date.now(),
 				resolve: vi.fn(() => Effect.void),
 				reject: (err) =>
 					Effect.sync(() => {
@@ -687,7 +677,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 					}),
 			};
 			const ctx = makeFakeSessionContext("sess-1", { turnInFlight: true });
-			ctx.pendingQuestions.set("q-1", pending);
+			ctx.questionResolvers.set("q-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(instance.interruptTurnEffect("sess-1"));
@@ -852,19 +842,15 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("resolves the pending approval's deferred", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			const resolvedWith: string[] = [];
-			const pending: PendingApproval = {
-				requestId: "perm-1",
-				toolName: "Bash",
-				toolInput: {},
-				createdAt: new Date().toISOString(),
+			const pending: ApprovalResolver = {
+				registeredAt: Date.now(),
 				resolve: (decision) =>
 					Effect.sync(() => {
 						resolvedWith.push(decision);
 					}),
-				reject: vi.fn(() => Effect.void),
 			};
 			const ctx = makeFakeSessionContext("sess-1");
-			ctx.pendingApprovals.set("perm-1", pending);
+			ctx.approvalResolvers.set("perm-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(
@@ -1016,9 +1002,8 @@ describe("ClaudeProviderInstance lifecycle", () => {
 		it("resolves the pending question's deferred", async () => {
 			const instance = makeTestClaudeProviderInstance({});
 			let resolvedAnswers: Record<string, unknown> | undefined;
-			const pending: PendingQuestion = {
-				requestId: "q-1",
-				createdAt: new Date().toISOString(),
+			const pending: QuestionResolver = {
+				registeredAt: Date.now(),
 				resolve: (answers) =>
 					Effect.sync(() => {
 						resolvedAnswers = answers;
@@ -1026,7 +1011,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 				reject: vi.fn(() => Effect.void),
 			};
 			const ctx = makeFakeSessionContext("sess-1");
-			ctx.pendingQuestions.set("q-1", pending);
+			ctx.questionResolvers.set("q-1", pending);
 			setClaudeRuntimeSessionForTest(instance, "sess-1", ctx);
 
 			await Effect.runPromise(
@@ -1034,7 +1019,7 @@ describe("ClaudeProviderInstance lifecycle", () => {
 			);
 
 			expect(resolvedAnswers).toEqual({ answer: "yes" });
-			expect(ctx.pendingQuestions.has("q-1")).toBe(false);
+			expect(ctx.questionResolvers.has("q-1")).toBe(false);
 		});
 
 		it("is a no-op for unknown session", async () => {

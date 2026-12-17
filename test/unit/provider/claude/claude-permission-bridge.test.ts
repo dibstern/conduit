@@ -98,8 +98,8 @@ function makeCtx(): ClaudeSessionContext {
 			setPermissionMode: vi.fn(),
 			[Symbol.asyncIterator]: vi.fn(),
 		}),
-		pendingApprovals: new Map(),
-		pendingQuestions: new Map(),
+		approvalResolvers: new Map(),
+		questionResolvers: new Map(),
 		inFlightTools: new Map(),
 		eventSink: undefined,
 		currentTurnId: "turn-1",
@@ -209,17 +209,16 @@ describe("ClaudePermissionBridge", () => {
 			},
 		);
 
-		await vi.waitFor(() => expect(ctx.pendingApprovals.size).toBe(1));
+		await vi.waitFor(() => expect(ctx.approvalResolvers.size).toBe(1));
 		// Allow the sink's deferred resolver to register before resolving it.
 		await new Promise<void>((resolve) => setImmediate(resolve));
-		const pending = [...ctx.pendingApprovals.values()][0];
-		expect(pending?.toolName).toBe("Bash");
+		expect([...ctx.approvalResolvers.keys()]).toEqual(["req-tool-abc"]);
 
 		// Resolve with "once" decision
 		resolveSink({ decision: "once" });
 		const result = await callbackPromise;
 		expect(result.behavior).toBe("allow");
-		expect(ctx.pendingApprovals.size).toBe(0);
+		expect(ctx.approvalResolvers.size).toBe(0);
 	});
 
 	it("blocks AskUserQuestion until the user submits an answer", async () => {
@@ -297,7 +296,7 @@ describe("ClaudePermissionBridge", () => {
 			},
 		});
 		expect(sink.requestPermission).not.toHaveBeenCalled();
-		expect(ctx.pendingApprovals.size).toBe(0);
+		expect(ctx.approvalResolvers.size).toBe(0);
 	});
 
 	it("returns deny when user rejects", async () => {
@@ -338,11 +337,11 @@ describe("ClaudePermissionBridge", () => {
 			},
 		);
 
-		await vi.waitFor(() => expect(ctx.pendingApprovals.size).toBe(1));
+		await vi.waitFor(() => expect(ctx.approvalResolvers.size).toBe(1));
 		ac.abort();
 		const result = await callbackPromise;
 		expect(result.behavior).toBe("deny");
-		expect(ctx.pendingApprovals.size).toBe(0);
+		expect(ctx.approvalResolvers.size).toBe(0);
 
 		// Late resolver no-ops cleanly.
 		resolveSink({ decision: "once" });
@@ -458,15 +457,14 @@ describe("ClaudePermissionBridge", () => {
 			},
 		);
 
-		await vi.waitFor(() => expect(ctx.pendingApprovals.size).toBe(1));
+		await vi.waitFor(() => expect(ctx.approvalResolvers.size).toBe(1));
 		// Allow the interactive sink to start awaiting this permission.
 		await new Promise<void>((resolve) => setImmediate(resolve));
-		const pending = [...ctx.pendingApprovals.values()][0];
-		expect(pending).toBeDefined();
+		expect(ctx.approvalResolvers.has("req-tool-resolve")).toBe(true);
 
 		// Resolve via the bridge's resolvePermission (which resolves the deferred)
 		await Effect.runPromise(
-			bridge.resolvePermission(ctx, pending?.requestId ?? "", "once"),
+			bridge.resolvePermission(ctx, "req-tool-resolve", "once"),
 		);
 
 		const result = await Promise.race([
@@ -528,7 +526,7 @@ describe("ClaudePermissionBridge", () => {
 			},
 		);
 
-		await vi.waitFor(() => expect(ctx.pendingApprovals.size).toBe(2));
+		await vi.waitFor(() => expect(ctx.approvalResolvers.size).toBe(2));
 		// Allow both sink resolvers to register before resolving either call.
 		await new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -551,7 +549,7 @@ describe("ClaudePermissionBridge", () => {
 		expect(resultB.behavior).toBe("deny");
 
 		// All approvals cleaned up
-		expect(ctx.pendingApprovals.size).toBe(0);
+		expect(ctx.approvalResolvers.size).toBe(0);
 	});
 
 	it("unexpected response shape from EventSink defaults to reject", async () => {

@@ -517,8 +517,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			return (
 				(yield* this.hasActiveTurnsEffect(sessionId)) ||
 				(ctx?.liveBackgroundTaskCount ?? 0) > 0 ||
-				(ctx?.pendingApprovals.size ?? 0) > 0 ||
-				(ctx?.pendingQuestions.size ?? 0) > 0 ||
+				(ctx?.approvalResolvers.size ?? 0) > 0 ||
+				(ctx?.questionResolvers.size ?? 0) > 0 ||
 				this.hasPendingSubagentFinalizers(sessionId)
 			);
 		});
@@ -927,8 +927,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				sessionId,
 			) ?? {
 				goalTracker: new ClaudeGoalTracker(sessionId, goalState),
-				pendingApprovals: new Map(),
-				pendingQuestions: new Map(),
+				approvalResolvers: new Map(),
+				questionResolvers: new Map(),
 				messageOwnership: createClaudeMessageOwnership({
 					childSessionIdFor: (taskId, message) =>
 						claudeSubagentSessionId({
@@ -1512,8 +1512,8 @@ class ClaudeRunnerPayload implements RunnerPayload {
 									input.abortSignal.aborted ||
 									(yield* hasPendingTurn(this.stateRef, sessionId)) ||
 									(previous.liveBackgroundTaskCount ?? 0) > 0 ||
-									previous.pendingApprovals.size > 0 ||
-									previous.pendingQuestions.size > 0 ||
+									previous.approvalResolvers.size > 0 ||
+									previous.questionResolvers.size > 0 ||
 									this.hasPendingSubagentFinalizers(sessionId) ||
 									this.deps.isBackgroundBusy?.()
 								)
@@ -3392,17 +3392,17 @@ class ClaudeRunnerPayload implements RunnerPayload {
 			const ctx = yield* getSession(this.stateRef, sessionId);
 			const interrupt = Effect.gen({ self: this }, function* () {
 				const awaitingUser =
-					(ctx?.pendingApprovals.size ?? 0) > 0 ||
-					(ctx?.pendingQuestions.size ?? 0) > 0;
+					(ctx?.approvalResolvers.size ?? 0) > 0 ||
+					(ctx?.questionResolvers.size ?? 0) > 0;
 				// Recover lost input identity only for interactions present at Stop.
 				// A delayed idle Stop must leave a later turn's questions alone.
 				const recoverBlocked =
 					ctx &&
 					requestedAt !== undefined &&
 					[
-						...ctx.pendingApprovals.values(),
-						...ctx.pendingQuestions.values(),
-					].some((pending) => Date.parse(pending.createdAt) <= requestedAt);
+						...ctx.approvalResolvers.values(),
+						...ctx.questionResolvers.values(),
+					].some((pending) => pending.registeredAt <= requestedAt);
 				if (ctx && bound && runIds.length === 0 && !recoverBlocked) {
 					const foreground =
 						(ctx.turnInFlight && ctx.currentRunId !== undefined) ||
@@ -3500,15 +3500,15 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				) {
 					// Recover the old waits without interrupting a later admission.
 					// Each callback's request cleanup also settles its daemon-side card.
-					for (const [id, pending] of ctx.pendingApprovals) {
-						if (Date.parse(pending.createdAt) <= requestedAt) {
-							ctx.pendingApprovals.delete(id);
+					for (const [id, pending] of ctx.approvalResolvers) {
+						if (pending.registeredAt <= requestedAt) {
+							ctx.approvalResolvers.delete(id);
 							yield* pending.resolve("reject").pipe(Effect.ignore);
 						}
 					}
-					for (const [id, pending] of ctx.pendingQuestions) {
-						if (Date.parse(pending.createdAt) <= requestedAt) {
-							ctx.pendingQuestions.delete(id);
+					for (const [id, pending] of ctx.questionResolvers) {
+						if (pending.registeredAt <= requestedAt) {
+							ctx.questionResolvers.delete(id);
 							yield* pending
 								.reject(new Error("Turn interrupted"))
 								.pipe(Effect.ignore);
@@ -3702,19 +3702,19 @@ class ClaudeRunnerPayload implements RunnerPayload {
 		recoverQuestions: boolean,
 	): Effect.Effect<void> {
 		return Effect.gen(function* () {
-			for (const pending of ctx.pendingApprovals.values()) {
+			for (const pending of ctx.approvalResolvers.values()) {
 				yield* pending.resolve("reject").pipe(Effect.ignore);
 			}
-			ctx.pendingApprovals.clear();
+			ctx.approvalResolvers.clear();
 
 			// Rejecting would record a denial in the transcript; recoverable
 			// questions must stay open for the next runner to answer.
 			if (!recoverQuestions) {
-				for (const pending of ctx.pendingQuestions.values()) {
+				for (const pending of ctx.questionResolvers.values()) {
 					yield* pending.reject(new Error(reason)).pipe(Effect.ignore);
 				}
 			}
-			ctx.pendingQuestions.clear();
+			ctx.questionResolvers.clear();
 
 			if (ctx.eventSink?.cancelSessionInteractions) {
 				yield* Effect.try({
@@ -3798,10 +3798,10 @@ class ClaudeRunnerPayload implements RunnerPayload {
 				const ctx = yield* getSession(this.stateRef, sessionId);
 				if (!ctx) return;
 
-				const pending = ctx.pendingQuestions.get(requestId);
+				const pending = ctx.questionResolvers.get(requestId);
 				if (pending) {
 					yield* pending.resolve(answers);
-					ctx.pendingQuestions.delete(requestId);
+					ctx.questionResolvers.delete(requestId);
 				}
 			}),
 		);
