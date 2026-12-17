@@ -27,6 +27,7 @@ import type { Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
+	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
 	type BrowserDriver,
 	BrowserStreamDown,
@@ -156,11 +157,12 @@ it("holds each dialog for whoever drives, answers it once, and sets size and app
 
 		// The user's viewer, which is told about each dialog and answers it.
 		const viewer = new WebSocket(
-			`ws://127.0.0.1:${project.port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=mini`,
+			`ws://127.0.0.1:${project.port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=mini&format=${BROWSER_STREAM_FORMAT}`,
 		);
 		const down: BrowserStreamDown[] = [];
-		viewer.on("message", (data: Buffer) => {
-			down.push(decodeDown(data.toString()));
+		// Frames come as bytes, which this test has no use for.
+		viewer.on("message", (data: Buffer, isBinary: boolean) => {
+			if (!isBinary) down.push(decodeDown(data.toString()));
 		});
 		await new Promise((resolve, reject) => {
 			viewer.once("open", resolve);

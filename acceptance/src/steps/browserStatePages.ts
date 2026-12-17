@@ -80,6 +80,13 @@ export const browserStatePagesHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "update conduit's stream format",
+		match: /^conduit updates to a new stream format$/,
+		run: async ({ world }) => {
+			requireRpcControl(world.page).updateBrowserStreamFormat();
+		},
+	},
+	{
 		name: "let the tab's stream reopen",
 		match: /^the tab's stream comes back$/,
 		run: async ({ world }) => {
@@ -89,7 +96,7 @@ export const browserStatePagesHandlers: StepHandler[] = [
 	{
 		name: "assert the Browser's state page",
 		match:
-			/^the Browser's (empty|loading|refused|crashed|reconnecting) page reads (.+)$/,
+			/^the Browser's (empty|loading|refused|crashed|reconnecting|stale) page reads (.+)$/,
 		run: async ({ world, match }) => {
 			const page = world.page;
 			if (match[1] === "loading") {

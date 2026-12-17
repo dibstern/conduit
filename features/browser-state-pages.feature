@@ -60,6 +60,14 @@ Scenario: V22 a dropped stream shows Reconnecting over the last frame, and the p
   When the tab's stream comes back
   Then the page is back with no state page over it
 
+Scenario: V22 a page loaded before conduit updated asks for a reload instead of redialing
+  Given a session already exists on the Claude harness
+  And the session's agent drives its checkout Browser Tab at epoch 3
+  When I open the Browser view
+  And conduit updates to a new stream format
+  Then the Browser's stale page reads Conduit updated
+  And the Browser's state page also says Reload conduit
+
 Scenario: V23 on the phone, with no dev servers and no tabs, the Browser says there is nothing to browse yet
   Given a session already exists on the Claude harness
   And the viewport is a phone

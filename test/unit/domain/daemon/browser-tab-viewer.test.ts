@@ -3,27 +3,40 @@
 // faster than the viewer's kind allows, holding back the last frame of a burst,
 // losing what arrived before the viewer started reading, or miscounting the
 // frames it could have taken and took, which say whether it keeps up, or
-// counting a burst it rightly coalesced as falling behind, or sending a frame
-// before the viewer has shown the last, so frames queue on a slow link, or
-// holding other tags back while it waits, or missing the word that the viewer
-// has shown its frame, so the newest never goes.
+// counting a burst it rightly coalesced as falling behind. On the link they can
+// fail by: sending a second frame on a slow link before the first is acked, so
+// frames queue on the way; never sending more than one on a fast link, so each
+// waits a round trip; switching on one odd crossing; never timing a frame
+// because no probe leads it; counting a probe against the frames on the way;
+// sending anything but the newest waiting frame; holding other tags back while
+// a frame waits; stalling for good on an ack that never comes, or still trusting
+// the link after one; or letting a late ack release a frame it never acked.
 
 import { describe, it } from "@effect/vitest";
-import { Clock, Effect, Fiber, Stream } from "effect";
+import { Clock, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import type {
+	BrowserFrame,
 	BrowserStreamDown,
 	BrowserViewerKind,
 } from "../../../../src/lib/contracts/browser.js";
-import { makeViewerSlots } from "../../../../src/lib/domain/daemon/Layers/browser-tab-viewer.js";
+import {
+	makeViewerSlots,
+	type ViewerSlots,
+} from "../../../../src/lib/domain/daemon/Layers/browser-tab-viewer.js";
 
-const frame = (n: number): BrowserStreamDown => ({
+const frame = (n: number): BrowserFrame => ({
 	_tag: "frame",
-	data: `frame-${n}`,
+	seq: n,
 	width: 800,
 	height: 600,
 	zoom: 1,
+	scrollX: 0,
+	scrollY: 0,
+	epoch: 0,
+	tier: "sharp",
+	data: new Uint8Array([n]),
 });
 
 const navigation = (url: string): BrowserStreamDown => ({
@@ -35,25 +48,76 @@ const navigation = (url: string): BrowserStreamDown => ({
 	canGoForward: false,
 });
 
-/** Starts reading, then returns what arrived and a way to read it. A viewer that keeps up shows each frame it gets. */
-const reading = (kind: BrowserViewerKind, keepsUp = true) =>
+/** How long the test's link takes to ack a probe and a frame after they go; a stalled link acks nothing. */
+interface Link {
+	probeMs: number;
+	frameMs: number;
+	stalled: boolean;
+}
+
+/** A link whose frames cross well within a frame interval. */
+const quickLink = (): Link => ({ probeMs: 10, frameMs: 20, stalled: false });
+
+/** Starts reading, then returns the viewer and what arrived. By default the link acks everything at once. */
+const reading = (
+	kind: BrowserViewerKind,
+	link: Link = { probeMs: 0, frameMs: 0, stalled: false },
+) =>
 	Effect.gen(function* () {
 		const viewer = yield* makeViewerSlots(kind);
 		const seen: Array<BrowserStreamDown & { readonly at: number }> = [];
-		const fiber = yield* viewer.down.pipe(
+		yield* viewer.down.pipe(
 			Stream.runForEach((message) =>
-				Effect.map(Clock.currentTimeMillis, (at) => {
-					seen.push({ ...message, at });
-					if (keepsUp && message._tag === "frame") viewer.shown();
+				Effect.gen(function* () {
+					seen.push({ ...message, at: yield* Clock.currentTimeMillis });
+					if (link.stalled) return;
+					if (message._tag !== "frame" && message._tag !== "probe") return;
+					const ms = message._tag === "probe" ? link.probeMs : link.frameMs;
+					const ack = Effect.sync(() => viewer.ack(message.seq));
+					yield* ms === 0
+						? ack
+						: Effect.forkChild(Effect.andThen(Effect.sleep(ms), ack));
 				}),
 			),
 			Effect.forkChild,
 		);
 		yield* TestClock.adjust("1 millis");
-		return { viewer, seen, fiber };
+		return { viewer, seen, link };
 	});
 
 const settle = TestClock.adjust("1 millis");
+
+const framesIn = <M extends BrowserStreamDown>(seen: ReadonlyArray<M>) =>
+	seen.filter(
+		(message): message is Extract<M, { _tag: "frame" }> =>
+			message._tag === "frame",
+	);
+
+/** Frames far enough apart that each crosses the link alone, so each is timed. */
+const crossings = (viewer: ViewerSlots, seqs: readonly number[]) =>
+	Effect.forEach(
+		seqs,
+		(n) =>
+			Effect.andThen(
+				Effect.sync(() => viewer.deliver(frame(n))),
+				TestClock.adjust("300 millis"),
+			),
+		{ discard: true },
+	);
+
+/** Delivers frames at the full rate and returns how many the viewer sent meanwhile. */
+const onTheWay = (
+	{ viewer, seen }: { viewer: ViewerSlots; seen: readonly BrowserStreamDown[] },
+	seqs: readonly number[],
+) =>
+	Effect.gen(function* () {
+		const before = framesIn(seen).length;
+		for (const n of seqs) {
+			viewer.deliver(frame(n));
+			yield* TestClock.adjust("40 millis");
+		}
+		return framesIn(seen).length - before;
+	});
 
 describe("viewer slots", () => {
 	it.effect("hands over what arrived before reading began", () =>
@@ -61,9 +125,10 @@ describe("viewer slots", () => {
 			const viewer = yield* makeViewerSlots("full");
 			viewer.deliver(navigation("http://localhost:1/"));
 			viewer.deliver(frame(1));
-			const first = yield* viewer.down.pipe(Stream.take(2), Stream.runCollect);
+			const first = yield* viewer.down.pipe(Stream.take(3), Stream.runCollect);
 			expect(first.map((message) => message._tag)).toEqual([
 				"navigation",
+				"probe",
 				"frame",
 			]);
 		}),
@@ -76,8 +141,12 @@ describe("viewer slots", () => {
 			viewer.deliver(navigation("http://localhost:1/a"));
 			viewer.deliver(frame(2));
 			viewer.deliver(navigation("http://localhost:1/b"));
-			const taken = yield* viewer.down.pipe(Stream.take(2), Stream.runCollect);
-			expect(taken).toEqual([frame(2), navigation("http://localhost:1/b")]);
+			const taken = yield* viewer.down.pipe(Stream.take(3), Stream.runCollect);
+			expect(taken).toEqual([
+				{ _tag: "probe", seq: 2 },
+				frame(2),
+				navigation("http://localhost:1/b"),
+			]);
 		}),
 	);
 
@@ -85,7 +154,7 @@ describe("viewer slots", () => {
 		"spaces a thumbnail's frames by its rate and still sends the last",
 		() =>
 			Effect.gen(function* () {
-				const { viewer, seen, fiber } = yield* reading("thumbnail");
+				const { viewer, seen } = yield* reading("thumbnail");
 				viewer.deliver(frame(1));
 				yield* settle;
 				// A burst inside the interval: only its newest frame goes, once it ends.
@@ -96,18 +165,14 @@ describe("viewer slots", () => {
 				viewer.deliver(navigation("http://localhost:1/"));
 				yield* settle;
 				expect(seen.map((message) => message._tag)).toEqual([
+					"probe",
 					"frame",
 					"navigation",
 				]);
 				yield* TestClock.adjust("500 millis");
-				expect(
-					seen.filter((message) => message._tag === "frame"),
-				).toMatchObject([frame(1), frame(5)]);
-				const [first, last] = seen.filter(
-					(message) => message._tag === "frame",
-				);
+				expect(framesIn(seen)).toMatchObject([frame(1), frame(5)]);
+				const [first, last] = framesIn(seen);
 				expect((last?.at ?? 0) - (first?.at ?? 0)).toBeGreaterThanOrEqual(500);
-				yield* Fiber.interrupt(fiber);
 			}),
 	);
 
@@ -125,7 +190,7 @@ describe("viewer slots", () => {
 		"tallies frames spaced at its rate as offered, and those it read as taken",
 		() =>
 			Effect.gen(function* () {
-				const { viewer, fiber } = yield* reading("full");
+				const { viewer } = yield* reading("full");
 				const idle = yield* makeViewerSlots("full");
 				for (let n = 1; n <= 10; n++) {
 					viewer.deliver(frame(n));
@@ -138,7 +203,6 @@ describe("viewer slots", () => {
 					taken: 10,
 				});
 				expect(idle.tally()).toEqual({ kind: "full", offered: 10, taken: 0 });
-				yield* Fiber.interrupt(fiber);
 			}),
 	);
 
@@ -156,10 +220,13 @@ describe("viewer slots", () => {
 	);
 
 	it.effect(
-		"holds the next frame until the viewer has shown the last, then sends the newest",
+		"holds the next frame until the last is acked, then sends the newest",
 		() =>
 			Effect.gen(function* () {
-				const { viewer, seen, fiber } = yield* reading("full", false);
+				const { viewer, seen } = yield* reading("full", {
+					...quickLink(),
+					stalled: true,
+				});
 				viewer.deliver(frame(1));
 				for (let n = 2; n <= 4; n++) {
 					yield* TestClock.adjust("40 millis");
@@ -168,28 +235,95 @@ describe("viewer slots", () => {
 				viewer.deliver(navigation("http://localhost:1/"));
 				yield* settle;
 				expect(seen.map((message) => message._tag)).toEqual([
+					"probe",
 					"frame",
 					"navigation",
 				]);
-				viewer.shown();
+				// The probe's ack, then the frame's.
+				viewer.ack(1);
 				yield* settle;
-				expect(
-					seen.filter((message) => message._tag === "frame"),
-				).toMatchObject([frame(1), frame(4)]);
+				expect(framesIn(seen)).toHaveLength(1);
+				viewer.ack(1);
+				yield* settle;
+				expect(seen.slice(3)).toMatchObject([
+					{ _tag: "probe", seq: 4 },
+					frame(4),
+				]);
 				expect(viewer.tally()).toMatchObject({ offered: 4, taken: 2 });
-				yield* Fiber.interrupt(fiber);
+			}),
+	);
+
+	it.effect(
+		"sends six frames on the way once two crossed quickly in a row, probing one at a time",
+		() =>
+			Effect.gen(function* () {
+				const once = yield* reading("full", quickLink());
+				yield* crossings(once.viewer, [1]);
+				once.link.stalled = true;
+				expect(yield* onTheWay(once, [2, 3, 4])).toBe(1);
+
+				const twice = yield* reading("full", quickLink());
+				yield* crossings(twice.viewer, [1, 2]);
+				twice.link.stalled = true;
+				expect(yield* onTheWay(twice, [3, 4, 5, 6, 7, 8, 9, 10])).toBe(6);
+				expect(
+					twice.seen.flatMap((message) =>
+						message._tag === "probe" ? [message.seq] : [],
+					),
+				).toEqual([1, 2, 3]);
+			}),
+	);
+
+	it.effect("sends one again once two frames crossed slowly in a row", () =>
+		Effect.gen(function* () {
+			const once = yield* reading("full", quickLink());
+			yield* crossings(once.viewer, [1, 2]);
+			once.link.frameMs = 110;
+			yield* crossings(once.viewer, [3]);
+			once.link.stalled = true;
+			expect(yield* onTheWay(once, [4, 5, 6, 7, 8, 9, 10, 11])).toBe(6);
+
+			const twice = yield* reading("full", quickLink());
+			yield* crossings(twice.viewer, [1, 2]);
+			twice.link.frameMs = 110;
+			yield* crossings(twice.viewer, [3, 4]);
+			twice.link.stalled = true;
+			expect(yield* onTheWay(twice, [5, 6, 7])).toBe(1);
+		}),
+	);
+
+	it.effect(
+		"gives up on frames a second unacked, then sends the newest alone",
+		() =>
+			Effect.gen(function* () {
+				const reader = yield* reading("full", quickLink());
+				yield* crossings(reader.viewer, [1, 2]);
+				reader.link.stalled = true;
+				expect(yield* onTheWay(reader, [3, 4, 5, 6, 7, 8, 9, 10])).toBe(6);
+				yield* TestClock.adjust("1000 millis");
+				expect(framesIn(reader.seen).map(({ seq }) => seq)).toEqual([
+					1, 2, 3, 4, 5, 6, 7, 8, 10,
+				]);
+				// A late ack for a frame given up on releases nothing, and the link
+				// is trusted with one frame again.
+				reader.viewer.ack(3);
+				expect(yield* onTheWay(reader, [11, 12, 13])).toBe(0);
 			}),
 	);
 
 	it.effect("lets a full viewer's frames through at its higher rate", () =>
 		Effect.gen(function* () {
-			const { viewer, seen, fiber } = yield* reading("full");
+			const { viewer, seen } = yield* reading("full");
 			for (let n = 1; n <= 4; n++) {
 				viewer.deliver(frame(n));
 				yield* TestClock.adjust("40 millis");
 			}
-			expect(seen).toMatchObject([frame(1), frame(2), frame(3), frame(4)]);
-			yield* Fiber.interrupt(fiber);
+			expect(framesIn(seen)).toMatchObject([
+				frame(1),
+				frame(2),
+				frame(3),
+				frame(4),
+			]);
 		}),
 	);
 });

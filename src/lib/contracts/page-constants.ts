@@ -258,7 +258,7 @@ export const BROWSER_DIAGNOSTICS_MAX = 50;
 export const BROWSER_STREAM_MAX_FPS = 30;
 /** The frame rate for a thumbnail viewer. */
 export const BROWSER_THUMBNAIL_FPS = 2;
-/** Frames queued for one viewer; past this a slow viewer skips to the newest frame. */
+/** Bytes queued for one viewer; past this it has stopped reading, so the socket cuts it off and it redials. */
 export const BROWSER_STREAM_MAX_BUFFERED_BYTES = 8 * MiB;
 /** The viewport presets, in CSS pixels. */
 export const BROWSER_VIEWPORT_PRESETS = {

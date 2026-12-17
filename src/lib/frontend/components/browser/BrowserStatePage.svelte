@@ -1,7 +1,7 @@
 <!-- A full-pane page in place of the tab's frame, saying why there is no page and offering one action (V22, V23). -->
 <script lang="ts" module>
 	export type BrowserState = {
-		state: "empty" | "refused" | "crashed" | "reconnecting";
+		state: "empty" | "refused" | "crashed" | "reconnecting" | "stale";
 		icon: string;
 		tone?: "neutral" | "error" | "warning";
 		title: string;

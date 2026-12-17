@@ -140,7 +140,7 @@
 			<div class="flex flex-col gap-[12px] p-[12px] md:flex-row">
 				{#if current}
 					<div data-testid="browser-visit-thumbnail" class="relative aspect-[8/5] w-[128px] flex-none overflow-hidden rounded-[6px] bg-bg shadow-[0_0_0_1px_var(--color-border)] md:w-[200px]">
-						{#if frame}<img src={`data:image/jpeg;base64,${frame.data}`} alt={tab?.title ?? ""} draggable="false" class="block size-full object-contain" />{/if}
+						{#if frame}<img src={frame.src} alt={tab?.title ?? ""} draggable="false" class="block size-full object-contain" />{/if}
 						<Badge variant="accent" size="status" class="absolute top-[6px] left-[6px]">Live</Badge>
 					</div>
 				{/if}

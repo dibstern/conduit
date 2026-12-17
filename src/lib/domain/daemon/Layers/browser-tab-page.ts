@@ -2,7 +2,7 @@
 // your input, and the focused field. The functions handed to `evaluate` run
 // inside the page, so they close over nothing in this module.
 
-import { Match } from "effect";
+import { Clock, Effect, Match, Option, Queue } from "effect";
 import type {
 	CDPSession,
 	ElementHandle,
@@ -11,6 +11,8 @@ import type {
 	Page,
 } from "playwright-core";
 import type {
+	BrowserFrame,
+	BrowserFrameHeader,
 	BrowserStreamDown,
 	BrowserStreamUp,
 	BrowserTabAppearance,
@@ -33,7 +35,15 @@ const THUMBNAIL_CAST = {
 	maxWidth: 480,
 	maxHeight: 480,
 } as const;
-export type Screencast = (typeof FULL_CASTS)[number] | typeof THUMBNAIL_CAST;
+export interface Screencast {
+	readonly format: "jpeg";
+	readonly quality: number;
+	readonly maxWidth?: number;
+	readonly maxHeight?: number;
+}
+// While the page scrolls or zooms, frames go smaller and coarser, so a slow
+// link carries more of them and the eye misses the detail.
+const MOVING_QUALITY = 50;
 
 /** How often a tab's quality is reconsidered. */
 export const ADAPT_MS = 1000;
@@ -70,16 +80,54 @@ export const adaptQuality = (
 		: { cast: from.cast, calm };
 };
 
-/** No screencast without viewers; thumbnails alone get a smaller, cheaper one. */
+/**
+ * No screencast without viewers; thumbnails alone get a smaller, cheaper one,
+ * and a moving page gets one at its CSS size `viewport`.
+ */
 export const screencastFor = (
 	kinds: readonly BrowserViewerKind[],
 	quality: CastQuality,
+	tier: BrowserFrame["tier"],
+	viewport: { readonly width: number; readonly height: number } | null,
 ): Screencast | undefined => {
 	if (kinds.length === 0) return undefined;
-	return kinds.every((kind) => kind === "thumbnail")
-		? THUMBNAIL_CAST
-		: quality.cast;
+	if (kinds.every((kind) => kind === "thumbnail")) return THUMBNAIL_CAST;
+	if (tier === "sharp" || viewport === null) return quality.cast;
+	return {
+		format: "jpeg",
+		quality: Math.min(MOVING_QUALITY, quality.cast.quality),
+		maxWidth: viewport.width,
+		maxHeight: viewport.height,
+	};
 };
+
+// This many moves (frames that scrolled or zoomed the page, and your scrolls)
+// inside MOVING_MS are someone scrolling or zooming it, where fewer are a stray
+// scroll; SETTLE_MS without one is a page at rest.
+const MOVING_FRAMES = 4;
+const MOVING_MS = 300;
+const SETTLE_MS = 200;
+
+/** Says the page is moving once `moves` come close together, and sharp once they stop. */
+export const watchMotion = (
+	moves: Queue.Dequeue<void>,
+	moved: (tier: BrowserFrame["tier"]) => Effect.Effect<void>,
+) =>
+	Effect.forever(
+		Effect.gen(function* () {
+			let recent: number[] = [];
+			while (recent.length < MOVING_FRAMES) {
+				yield* Queue.take(moves);
+				const now = yield* Clock.currentTimeMillis;
+				recent = [...recent, now].filter((at) => at > now - MOVING_MS);
+			}
+			yield* moved("moving");
+			while (
+				Option.isSome(yield* Effect.timeoutOption(Queue.take(moves), SETTLE_MS))
+			);
+			yield* moved("sharp");
+		}),
+	);
 
 /** Restarts the page's screencast with `cast`, or stops it. */
 export const recast = async (cdp: CDPSession, cast: Screencast | undefined) => {
@@ -87,19 +135,23 @@ export const recast = async (cdp: CDPSession, cast: Screencast | undefined) => {
 	if (cast !== undefined) await cdp.send("Page.startScreencast", cast);
 };
 
+/** A screencast frame, with where it shows the page. */
+export type CastFrame = Pick<
+	BrowserFrameHeader,
+	"width" | "height" | "zoom" | "scrollX" | "scrollY"
+> & { readonly data: Uint8Array };
+
 /** Acknowledges each frame as it arrives, so Chromium keeps casting. */
-export const onFrames = (
-	cdp: CDPSession,
-	emit: (frame: Extract<BrowserStreamDown, { _tag: "frame" }>) => void,
-) =>
+export const onFrames = (cdp: CDPSession, emit: (frame: CastFrame) => void) =>
 	cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
 		cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
 		emit({
-			_tag: "frame",
-			data,
+			data: Buffer.from(data, "base64"),
 			width: Math.round(metadata.deviceWidth),
 			height: Math.round(metadata.deviceHeight),
 			zoom: metadata.pageScaleFactor,
+			scrollX: metadata.scrollOffsetX,
+			scrollY: metadata.scrollOffsetY,
 		});
 	});
 
@@ -174,7 +226,7 @@ export type PageInput = Exclude<
 	{
 		_tag:
 			| "copy"
-			| "shown"
+			| "ack"
 			| "viewerTheme"
 			| "viewerSize"
 			| "dialogAnswer"

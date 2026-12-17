@@ -5,6 +5,7 @@ import {
 	Context,
 	Deferred,
 	Effect,
+	Equal,
 	Exit,
 	Fiber,
 	FiberSet,
@@ -12,6 +13,7 @@ import {
 	Match,
 	Option,
 	PubSub,
+	Queue,
 	Schedule,
 	Schema,
 	Scope,
@@ -31,6 +33,7 @@ import type {
 } from "playwright-core";
 import {
 	type BrowserDriver,
+	type BrowserFrame,
 	type BrowserNavigation,
 	type BrowserOpenTarget,
 	type BrowserStreamDown,
@@ -86,6 +89,7 @@ import {
 	adaptQuality,
 	applyInput,
 	BEST_QUALITY,
+	type CastFrame,
 	type CastQuality,
 	chooseOptions,
 	colorSchemeFor,
@@ -114,6 +118,7 @@ import {
 	WATCH_FIELDS,
 	WATCH_FOCUS,
 	WATCH_SELECTS,
+	watchMotion,
 } from "./browser-tab-page.js";
 import { makeViewerSlots, type ViewerSlots } from "./browser-tab-viewer.js";
 
@@ -162,12 +167,26 @@ interface Tab {
 	screencast: Screencast | undefined;
 	// The full cast's quality, stepped by how well its viewers keep up.
 	quality: CastQuality;
+	// `moving` while the page scrolls or zooms, so frames go smaller.
+	tier: BrowserFrame["tier"];
+	// Each frame that moved the page from the last.
+	readonly moves: Queue.Queue<void>;
+	// Numbers the tab's frames, so a viewer acks them.
+	seq: number;
+	// Steps when the page navigates or resizes, so a viewer's frames of the old
+	// layout no longer match.
+	epoch: number;
 	// The theme of the viewer that last attached or switched.
 	theme: "light" | "dark" | undefined;
 	// The size of the full viewer that last attached or resized.
 	fill: { readonly width: number; readonly height: number } | undefined;
-	// The page's pinch zoom in its last frame: page pixels to frame pixels.
-	zoom: number;
+	// Where the last frame showed the page, and its pinch zoom: page pixels to
+	// frame pixels.
+	place: {
+		readonly scrollX: number;
+		readonly scrollY: number;
+		readonly zoom: number;
+	};
 	// Each full viewer's size, the newest report last.
 	readonly sizes: Map<
 		ViewerSlots,
@@ -334,7 +353,7 @@ const openSelect = async (tab: Tab, frame: Frame, opening: number) => {
 	if (element !== null)
 		showSelect(
 			tab,
-			{ frame, element, menu: await menuOf(element, tab.zoom) },
+			{ frame, element, menu: await menuOf(element, tab.place.zoom) },
 			opening,
 		);
 };
@@ -675,10 +694,14 @@ const addTab = (
 			gone: yield* Deferred.make<void>(),
 			screencast: undefined,
 			quality: BEST_QUALITY,
+			tier: "sharp",
+			moves: yield* Queue.unbounded<void>(),
+			seq: 0,
+			epoch: 0,
 			theme: undefined,
 			// Until a full viewer reports its size, Fill is the size the tab opened at.
 			fill: Option.getOrUndefined(Option.fromNullishOr(page.viewportSize())),
-			zoom: 1,
+			place: { scrollX: 0, scrollY: 0, zoom: 1 },
 			sizes: new Map(),
 			refused: undefined,
 			diagnostics: noDiagnostics(),
@@ -690,17 +713,26 @@ const addTab = (
 		r.tabs.set(tabId, tab);
 		home.tabIds.add(tabId);
 		tab.cdp.then(
-			(cdp) =>
-				onFrames(cdp, (frame) => {
-					tab.zoom = frame.zoom;
-					broadcast(tab, frame);
-				}),
+			(cdp) => onFrames(cdp, (frame) => streamFrame(tab, frame)),
 			() => {},
+		);
+		r.run(
+			Effect.raceFirst(
+				watchMotion(tab.moves, (tier) =>
+					Effect.suspend(() => {
+						tab.tier = tier;
+						return recastFor(tab);
+					}),
+				),
+				Deferred.await(tab.gone),
+			),
 		);
 		page.on("popup", (popup) => r.run(adopt(r, tabId, popup)));
 		page.on("framenavigated", (frame) => {
 			frameLeft(tab, frame);
-			if (frame === page.mainFrame()) r.run(navigated(r, tab, frame.url()));
+			if (frame !== page.mainFrame()) return;
+			tab.epoch += 1;
+			r.run(navigated(r, tab, frame.url()));
 		});
 		page.on("framedetached", (frame) => frameLeft(tab, frame));
 		page.on("load", () => r.run(refresh(r, tabId, page)));
@@ -720,6 +752,26 @@ const addTab = (
 		yield* publish(r);
 		return opened;
 	});
+
+// Frames alone can't say the page moves: an animating page sends them nonstop
+// and must still settle sharp, so only a frame that scrolled or zoomed it counts.
+const streamFrame = (tab: Tab, frame: CastFrame) => {
+	const place = {
+		scrollX: frame.scrollX,
+		scrollY: frame.scrollY,
+		zoom: frame.zoom,
+	};
+	if (!Equal.equals(place, tab.place)) Queue.offerUnsafe(tab.moves, undefined);
+	tab.place = place;
+	tab.seq += 1;
+	broadcast(tab, {
+		_tag: "frame",
+		...frame,
+		seq: tab.seq,
+		epoch: tab.epoch,
+		tier: tab.tier,
+	});
+};
 
 // A page that closed itself (window.close) leaves the list. Asking its context
 // for cookies fails once the context closed or Chromium died, so a closed or
@@ -1029,8 +1081,10 @@ const recastFor = (tab: Tab) =>
 			const cast = screencastFor(
 				[...tab.viewers].map((viewer) => viewer.kind),
 				tab.quality,
+				tab.tier,
+				tab.page.viewportSize(),
 			);
-			if (cast === tab.screencast) return Effect.void;
+			if (Equal.equals(cast, tab.screencast)) return Effect.void;
 			tab.screencast = cast;
 			return Effect.ignore(withCdp(tab, (cdp) => recast(cdp, cast)));
 		}),
@@ -1107,11 +1161,15 @@ const applyViewport = (r: Registry, tab: Tab) =>
 			: onPage(
 					r,
 					tab,
-					Effect.andThen(
-						Effect.ignore(
-							Effect.tryPromise(() => tab.page.setViewportSize(size)),
+					Effect.ignore(
+						Effect.tryPromise(() => tab.page.setViewportSize(size)),
+					).pipe(
+						Effect.andThen(
+							Effect.sync(() => {
+								tab.epoch += 1;
+							}),
 						),
-						castAgain(tab),
+						Effect.andThen(castAgain(tab)),
 					),
 				);
 	});
@@ -1171,7 +1229,7 @@ const receive = (
 			tab,
 			Effect.ignore(
 				withCdp(tab, (cdp) =>
-					applyInput(tab.page, cdp, tab.held, tab.zoom, event),
+					applyInput(tab.page, cdp, tab.held, tab.place.zoom, event),
 				),
 			),
 		);
@@ -1180,7 +1238,15 @@ const receive = (
 	return Match.valueTags(message, {
 		pointer: (event) =>
 			onPage(r, tab, Effect.andThen(input(event), focusAfter(r, tab, event))),
-		wheel: apply,
+		// Your scroll moves the page even where its frames can't say so, inside a scrolling panel.
+		wheel: (event) =>
+			Effect.andThen(
+				whenUserDrives(
+					tab,
+					Effect.sync(() => Queue.offerUnsafe(tab.moves, undefined)),
+				),
+				apply(event),
+			),
 		pinch: apply,
 		key: apply,
 		text: apply,
@@ -1249,7 +1315,7 @@ const attach = (r: Registry, tabId: BrowserTabId, kind: BrowserViewerKind) =>
 			copy: Effect.tryPromise(() => selectedText(tab.page)).pipe(
 				Effect.orElseSucceed(() => ""),
 			),
-			shown: Effect.sync(viewer.shown),
+			ack: viewer.ack,
 		};
 	});
 

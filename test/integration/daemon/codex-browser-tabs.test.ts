@@ -26,6 +26,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
+	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
 	type BrowserTabEntry,
 } from "../../../src/lib/contracts/browser.js";
@@ -424,10 +425,12 @@ const tabsWhen = (
 /** The agent pointers a full viewer of the tab is sent, from now on. */
 const watchPointer = async (baseUrl: string, tabId: string) => {
 	const ws = new WebSocket(
-		`${baseUrl.replace("http", "ws")}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full`,
+		`${baseUrl.replace("http", "ws")}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full&format=${BROWSER_STREAM_FORMAT}`,
 	);
 	const pointers: { x: number; y: number }[] = [];
-	ws.on("message", (data: Buffer) => {
+	ws.on("message", (data: Buffer, isBinary: boolean) => {
+		// Frames come as bytes; only the pointer matters here.
+		if (isBinary) return;
 		const message = JSON.parse(data.toString());
 		if (message._tag === "agentPointer")
 			pointers.push({ x: message.x, y: message.y });

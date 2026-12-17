@@ -1,8 +1,11 @@
 import { Option, Schema } from "effect";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import {
+	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
+	BROWSER_STREAM_STALE,
 	type BrowserDriver,
+	type BrowserFrame,
 	BrowserStreamDown,
 	type BrowserStreamUp,
 	type BrowserTabEntry,
@@ -10,6 +13,7 @@ import {
 	type BrowserViewerKind,
 	type BrowserViewport,
 	type BrowserViewportPreset,
+	decodeBrowserFrame,
 } from "../../contracts/browser.js";
 import {
 	BROWSER_VIEWPORT_MAX_PX,
@@ -145,9 +149,14 @@ export function navigateBrowserTab(
 	}).catch(toastFailure("Could not open the address"));
 }
 
+/** A frame as a viewer holds it: its JPEG as an object URL in place of the bytes. */
+export type ShownFrame = Omit<BrowserFrame, "data"> & { readonly src: string };
 type StreamSlots = {
-	[T in BrowserStreamDown["_tag"]]?: Extract<BrowserStreamDown, { _tag: T }>;
-};
+	[T in Exclude<BrowserStreamDown["_tag"], "frame">]?: Extract<
+		BrowserStreamDown,
+		{ _tag: T }
+	>;
+} & { frame?: ShownFrame };
 type ViewerReport = Extract<
 	BrowserStreamUp,
 	{ _tag: "viewerTheme" | "viewerSize" }
@@ -175,10 +184,13 @@ export const PINCH_STEP_MS = 80;
 
 export class BrowserViewer {
 	slots = $state<StreamSlots>({});
-	/** Reconnecting once the socket has dropped, until a redial opens; gone once the tab is. */
-	connection = $state<"connecting" | "open" | "reconnecting" | "gone">(
-		"connecting",
-	);
+	/**
+	 * Reconnecting once the socket has dropped, until a redial opens; gone once the tab is; stale once
+	 * the daemon speaks a stream format this page wasn't built for.
+	 */
+	connection = $state<
+		"connecting" | "open" | "reconnecting" | "gone" | "stale"
+	>("connecting");
 	readonly #tabId: string;
 	readonly #viewer: BrowserViewerKind;
 	readonly #reports = new Map<ViewerReport["_tag"], ViewerReport>();
@@ -225,37 +237,59 @@ export class BrowserViewer {
 		url.search = new URLSearchParams({
 			tabId: this.#tabId,
 			viewer: this.#viewer,
+			format: BROWSER_STREAM_FORMAT,
 		}).toString();
 		const socket = new WebSocket(url);
+		socket.binaryType = "arraybuffer";
 		socket.onopen = () => {
 			this.connection = "open";
 			for (const report of this.#reports.values()) this.#send(report);
 		};
-		socket.onmessage = ({ data }) => {
-			const message = decodeDown(data);
+		socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
+			const message =
+				typeof data === "string"
+					? decodeDown(data)
+					: decodeBrowserFrame(new Uint8Array(data));
 			if (Option.isNone(message)) return;
-			// The daemon holds the next frame until this one is here, so none queue on a slow link.
-			if (message.value._tag === "frame") this.#send({ _tag: "shown" });
-			if (message.value._tag !== "copied")
-				// Each tag's slot holds that tag's message; the decode keeps them paired.
-				(this.slots as Record<string, BrowserStreamDown>)[message.value._tag] =
-					message.value;
+			const down = message.value;
+			// The acks time the link, so the daemon sends as many frames as it carries and no more.
+			if (down._tag === "frame" || down._tag === "probe")
+				this.#send({ _tag: "ack", seq: down.seq });
+			if (down._tag === "frame") {
+				const { data: jpeg, ...header } = down;
+				this.#forgetFrame();
+				this.slots.frame = {
+					...header,
+					// Blob takes only an unshared buffer, which a copy is.
+					src: URL.createObjectURL(
+						new Blob([jpeg.slice()], { type: "image/jpeg" }),
+					),
+				};
+			}
 			// Every copy gets its own reply, in the order they were sent.
-			else this.#copies.shift()?.resolve(message.value.text);
+			else if (down._tag === "copied") this.#copies.shift()?.resolve(down.text);
+			else if (down._tag !== "probe")
+				// Each tag's slot holds that tag's message; the decode keeps them paired.
+				(this.slots as Record<string, BrowserStreamDown>)[down._tag] = down;
 		};
 		socket.onclose = ({ code }) => {
 			if (this.#closed) return;
-			// The server closes 4404 once the tab is gone; no redial brings it back.
-			if (code === 4404) {
-				this.connection = "gone";
+			// The server closes 4404 once the tab is gone, and 4426 to a page built for another format; no redial helps.
+			if (code === 4404 || code === BROWSER_STREAM_STALE) {
+				this.connection = code === 4404 ? "gone" : "stale";
 				for (const copy of this.#copies.splice(0))
-					copy.reject(new Error("The tab closed before it copied"));
+					copy.reject(new Error("The page closed before it copied"));
 				return;
 			}
 			this.connection = "reconnecting";
 			this.#redial = setTimeout(() => this.#dial(), REDIAL_MS);
 		};
 		this.#socket = socket;
+	}
+
+	/** The shown frame's object URL holds its JPEG until revoked. */
+	#forgetFrame(): void {
+		if (this.slots.frame) URL.revokeObjectURL(this.slots.frame.src);
 	}
 
 	/** Redial at once instead of waiting out the pause; a dial already under way has no pause to skip. */
@@ -375,5 +409,6 @@ export class BrowserViewer {
 		clearTimeout(this.#pinchTimer);
 		this.#redial = undefined;
 		this.#socket?.close();
+		this.#forgetFrame();
 	}
 }

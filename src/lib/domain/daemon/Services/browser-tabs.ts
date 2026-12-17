@@ -102,10 +102,10 @@ export class BrowserTabAgentDrives extends Data.TaggedError(
 	}
 }
 
-/** What a viewer sends, but a copy, which its own call answers, and word that it has shown a frame. */
+/** What a viewer sends, but a copy, which its own call answers, and its acks. */
 export type BrowserTabInput = Exclude<
 	BrowserStreamUp,
-	{ _tag: "copy" | "shown" }
+	{ _tag: "copy" | "ack" }
 >;
 
 /** The first answer to a dialog wins; a later one, or one with no dialog open, gets this. */
@@ -141,7 +141,7 @@ export interface BrowserTabViewer {
 	 * What the socket sends: the tab's current state, then each change. Each
 	 * tag's newest message replaces one the viewer has not taken yet, so a slow
 	 * viewer skips to the newest frame, and frames come no faster than the
-	 * viewer's kind allows, nor before the viewer has shown the last.
+	 * viewer's kind allows, nor more on the way than the viewer's link carries.
 	 */
 	readonly down: Stream.Stream<BrowserStreamDown>;
 	/** Settles when the tab closes. */
@@ -150,8 +150,8 @@ export interface BrowserTabViewer {
 	readonly send: (message: BrowserTabInput) => Effect.Effect<void>;
 	/** The page's selected text, whoever drives; empty if it can't be read. */
 	readonly copy: Effect.Effect<string>;
-	/** The viewer has the last frame `down` sent, so the next may go. */
-	readonly shown: Effect.Effect<void>;
+	/** The viewer got the probe or frame `down` sent numbered `seq`, and all before it. */
+	readonly ack: (seq: number) => void;
 }
 
 /**

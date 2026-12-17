@@ -17,7 +17,12 @@
 // - a crashed page, or a Page Browser that dies, isn't reported as crashed;
 // - a refused top-level navigation doesn't say which host, or why;
 // - with a PIN set, the stream upgrades without the cookie or from a foreign
-//   origin.
+//   origin;
+// - a frame doesn't say where the page was scrolled to, or an inner panel
+//   scrolled by your wheel never brings small moving frames and a sharp still
+//   after, or an animating page never settles sharp;
+// - a page built for another stream format gets frames it can't read instead
+//   of BROWSER_STREAM_STALE.
 // Writes test-results/6zn97-7-tab-stream/report.json and captured frames.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -30,13 +35,16 @@ import type { CDPSession, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
+	BROWSER_STREAM_FORMAT,
 	BROWSER_STREAM_PATH,
+	BROWSER_STREAM_STALE,
 	type BrowserDriver,
 	BrowserStreamDown,
 	type BrowserStreamUp,
 	type BrowserTabEntry,
 	type BrowserTabId,
 	type BrowserViewerKind,
+	decodeBrowserFrame,
 } from "../../../src/lib/contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../../../src/lib/contracts/page-constants.js";
 import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
@@ -208,15 +216,18 @@ const watch = async (
 	viewer: BrowserViewerKind,
 ) => {
 	const ws = new WebSocket(
-		`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=${viewer}`,
+		`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=${viewer}&format=${BROWSER_STREAM_FORMAT}`,
 	);
 	const received: Received[] = [];
 	const waiters = new Set<() => void>();
-	ws.on("message", (data: Buffer) => {
-		const message = decodeDown(data.toString());
+	ws.on("message", (data: Buffer, isBinary: boolean) => {
+		const message = isBinary
+			? Option.getOrThrow(decodeBrowserFrame(new Uint8Array(data)))
+			: decodeDown(data.toString());
 		received.push({ message, bytes: data.length, at: Date.now() });
-		// Like the app, it tells the daemon each frame arrived, so the next can go.
-		if (message._tag === "frame") ws.send(JSON.stringify({ _tag: "shown" }));
+		// Like the app, it acks each frame and probe as it arrives, which times the link.
+		if (message._tag === "frame" || message._tag === "probe")
+			ws.send(JSON.stringify({ _tag: "ack", seq: message.seq }));
 		for (const wake of waiters) wake();
 	});
 	await new Promise((resolve, reject) => {
@@ -270,7 +281,7 @@ const is =
 		message._tag === tag;
 
 const frameData = (received: Received) =>
-	received.message._tag === "frame" ? received.message.data : "";
+	received.message._tag === "frame" ? received.message.data : new Uint8Array();
 
 /** The first tab list the predicate accepts. */
 const listWhere = (
@@ -398,10 +409,92 @@ describe("Browser tab stream", () => {
 			};
 			expect(castsBeforeViewers).toBe(0);
 			mkdirSync(REPORTS, { recursive: true });
-			writeFileSync(
-				join(REPORTS, "first-frame.jpg"),
-				Buffer.from(firstFrame.data, "base64"),
+			writeFileSync(join(REPORTS, "first-frame.jpg"), firstFrame.data);
+
+			// Each frame says where the page was scrolled to when it was drawn.
+			const scrolledFrom = a.received.length;
+			await page.evaluate(() => {
+				document.body.style.height = "3000px";
+				scrollTo(0, 300);
+			});
+			const scrolled = await a.seen(
+				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
+					message._tag === "frame" && message.scrollY === 300,
+				scrolledFrom,
 			);
+			await page.evaluate(() => {
+				scrollTo(0, 0);
+				document.body.style.height = "";
+			});
+			report["scrolled"] = { scrollY: scrolled.scrollY, seq: scrolled.seq };
+
+			// Your scroll of an inner panel moves the page though its frames keep the page's scroll: small
+			// frames, then a sharp still. The noise behind it repaints nonstop, which alone moves nothing.
+			const panel = await page.evaluate(() => {
+				const element = document.createElement("div");
+				element.id = "panel";
+				element.style.cssText = "height:200px;overflow:auto;background:#fff";
+				element.innerHTML = Array.from(
+					{ length: 80 },
+					(_, row) => `<p>row ${row}</p>`,
+				).join("");
+				document.body.append(element);
+				const rect = element.getBoundingClientRect();
+				return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+			});
+			const panelFrom = a.received.length;
+			// The socket merges wheels that queue back to back, so a pointer move keeps each its own step.
+			const none = { alt: false, ctrl: false, meta: false, shift: false };
+			for (let step = 0; step < 12; step++) {
+				a.send({
+					_tag: "wheel",
+					...panel,
+					deltaX: 0,
+					deltaY: 40,
+					modifiers: none,
+				});
+				a.send({
+					_tag: "pointer",
+					kind: "move",
+					...panel,
+					button: "none",
+					clickCount: 0,
+					modifiers: none,
+				});
+			}
+			const moving = await a.seen(
+				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
+					message._tag === "frame" && message.tier === "moving",
+				panelFrom,
+			);
+			const still = await a.seen(
+				(message): message is Extract<BrowserStreamDown, { _tag: "frame" }> =>
+					message._tag === "frame" &&
+					message.tier === "sharp" &&
+					message.seq > moving.seq,
+				panelFrom,
+			);
+			const panelScroll = await page.evaluate(() => {
+				const element = document.querySelector("#panel");
+				const scrollTop = element?.scrollTop ?? 0;
+				element?.remove();
+				return scrollTop;
+			});
+			report["innerPanel"] = {
+				moving: moving.seq,
+				still: still.seq,
+				scrollY: moving.scrollY,
+				panelScroll,
+			};
+			expect(panelScroll).toBeGreaterThan(0);
+			expect(moving.scrollY).toBe(0);
+
+			// A page built for another stream format is told to reload rather than sent frames it can't read.
+			const stale = new WebSocket(
+				`ws://127.0.0.1:${port}${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full`,
+			);
+			const [staleCode] = await once(stale, "close");
+			expect(staleCode).toBe(BROWSER_STREAM_STALE);
 
 			// A viewer that stops reading neither delays the other nor queues past the cap.
 			const b = await watch(port, tabId, "full");
@@ -441,7 +534,7 @@ describe("Browser tab stream", () => {
 			if (lastFrame !== undefined)
 				writeFileSync(
 					join(REPORTS, "after-slow-viewer.jpg"),
-					Buffer.from(frameData(lastFrame), "base64"),
+					frameData(lastFrame),
 				);
 			await b.close();
 
@@ -611,7 +704,7 @@ describe("Browser tab stream", () => {
 					message._tag === "frame" && message.width === 390,
 				sizedFrom,
 			);
-			const jpeg = Buffer.from(sized.data, "base64");
+			const jpeg = Buffer.from(sized.data);
 			// The first baseline or progressive start-of-frame marker holds the pixel size.
 			const sof = jpeg.findIndex(
 				(byte, at) =>
@@ -683,7 +776,7 @@ describe("Browser tab stream", () => {
 				body: JSON.stringify({ pin: "4321" }),
 			});
 			const cookie = signIn.headers.get("set-cookie")?.split(";")[0] ?? "";
-			const path = `${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full`;
+			const path = `${BROWSER_STREAM_PATH}?tabId=${tabId}&viewer=full&format=${BROWSER_STREAM_FORMAT}`;
 			const own = `http://127.0.0.1:${port}`;
 			const upgrades = {
 				noCookie: await upgrade(port, path, { Origin: own }),

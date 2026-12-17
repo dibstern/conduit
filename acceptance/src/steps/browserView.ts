@@ -12,10 +12,15 @@ const frame = (file: string, width: number, height: number) =>
 		_tag: "frame",
 		data: readFileSync(
 			new URL(`../../../test/fixtures/browser/${file}`, import.meta.url),
-		).toString("base64"),
+		),
 		width,
 		height,
 		zoom: 1,
+		scrollX: 0,
+		scrollY: 0,
+		seq: 0,
+		epoch: 0,
+		tier: "sharp",
 	}) as const;
 export const FRAME = frame("checkout-frame.jpg", 726, 784);
 // Wider than the phone dock, so filling the dock would crop its sides.

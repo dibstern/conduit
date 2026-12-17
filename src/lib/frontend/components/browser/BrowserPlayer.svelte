@@ -217,7 +217,7 @@
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
 		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
-			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" style:translate={fit && crop ? `0 ${-crop * fit.scale}px` : undefined} />{/if}
+			{#if frame}<img data-testid="browser-player-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" style:translate={fit && crop ? `0 ${-crop * fit.scale}px` : undefined} />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
 				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * fit.scale}px`} style:top={`${(slots.agentPointer.y - crop) * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
 			{/if}
@@ -250,7 +250,7 @@
 			</div>
 		{/if}
 		<div data-testid="browser-player-viewport" class="relative w-full overflow-hidden bg-bg {compact ? 'h-full' : 'h-[200px] shrink-0'}">
-			{#if frame}<img data-testid="browser-player-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover object-top select-none" />{/if}
+			{#if frame}<img data-testid="browser-player-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full object-cover object-top select-none" />{/if}
 			<span aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></span>
 		</div>
 		{#if compact}

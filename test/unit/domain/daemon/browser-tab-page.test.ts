@@ -3,7 +3,10 @@
 // composed (Option+3's "£") or a non-US key, or typing text for a shortcut or
 // on key up; missing a modifier held before the viewer took focus, or keeping
 // one let go after; casting while nobody watches, or casting
-// thumbnails at full quality beside a full viewer; packing modifiers into the
+// thumbnails at full quality beside a full viewer, or casting a moving page
+// at full size, sharper than its quality allows, or a thumbnail's moving cast;
+// calling one stray scroll motion, missing a sustained one, settling while it
+// goes on, never settling after, or never moving again; packing modifiers into the
 // wrong CDP bits; raising a phone keyboard for a button, checkbox or read-only
 // field, or not raising it for a text field; reporting a box for a field that
 // takes no typing; reading the document selection instead of a field's, or
@@ -21,6 +24,9 @@
 // from a select's menu without firing input and change, or firing them for a
 // choice that changed nothing.
 
+import { it as effectIt } from "@effect/vitest";
+import { Clock, Effect, Queue } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import {
 	adaptQuality,
@@ -42,6 +48,7 @@ import {
 	shownUrl,
 	takesTyping,
 	viewportSize,
+	watchMotion,
 } from "../../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
 
 describe("screencastFor", () => {
@@ -49,13 +56,88 @@ describe("screencastFor", () => {
 		const stepped = adaptQuality(BEST_QUALITY, [
 			{ kind: "full", offered: 30, taken: 0 },
 		]);
-		expect(screencastFor([], stepped)).toBeUndefined();
-		expect(screencastFor(["thumbnail", "thumbnail"], stepped)).toMatchObject({
+		expect(screencastFor([], stepped, "sharp", null)).toBeUndefined();
+		expect(
+			screencastFor(["thumbnail", "thumbnail"], stepped, "sharp", null),
+		).toMatchObject({
 			quality: 50,
 			maxWidth: 480,
 		});
-		expect(screencastFor(["thumbnail", "full"], stepped)).toBe(stepped.cast);
+		expect(screencastFor(["thumbnail", "full"], stepped, "sharp", null)).toBe(
+			stepped.cast,
+		);
 	});
+
+	it("casts a moving page at its CSS size and no sharper than quality 50", () => {
+		const viewport = { width: 390, height: 844 };
+		expect(screencastFor(["full"], BEST_QUALITY, "sharp", viewport)).toBe(
+			BEST_QUALITY.cast,
+		);
+		expect(screencastFor(["full"], BEST_QUALITY, "moving", viewport)).toEqual({
+			format: "jpeg",
+			quality: 50,
+			maxWidth: 390,
+			maxHeight: 844,
+		});
+		const coarsest = [1, 2].reduce(
+			(quality) =>
+				adaptQuality(quality, [{ kind: "full", offered: 30, taken: 0 }]),
+			BEST_QUALITY,
+		);
+		expect(screencastFor(["full"], coarsest, "moving", viewport)).toMatchObject(
+			{
+				quality: 40,
+			},
+		);
+		expect(
+			screencastFor(["thumbnail"], BEST_QUALITY, "moving", viewport),
+		).toMatchObject({
+			maxWidth: 480,
+		});
+	});
+});
+
+describe("watchMotion", () => {
+	effectIt.effect(
+		"moves on four moving frames inside 300ms, settles 200ms after the last, and moves again",
+		() =>
+			Effect.gen(function* () {
+				const moves = yield* Queue.unbounded<void>();
+				const said: Array<readonly [string, number]> = [];
+				yield* Effect.forkChild(
+					watchMotion(moves, (tier) =>
+						Effect.map(Clock.currentTimeMillis, (at) => {
+							said.push([tier, at]);
+						}),
+					),
+				);
+				const moveEvery = (ms: number, count: number) =>
+					Effect.forEach(
+						Array.from({ length: count }),
+						() =>
+							Effect.andThen(
+								Queue.offer(moves, undefined),
+								TestClock.adjust(`${ms} millis`),
+							),
+						{ discard: true },
+					);
+				// Four moves spread over 330ms are a few stray scrolls.
+				yield* moveEvery(110, 4);
+				yield* TestClock.adjust("400 millis");
+				expect(said).toEqual([]);
+				yield* moveEvery(20, 4);
+				expect(said).toEqual([["moving", 900]]);
+				yield* moveEvery(100, 3);
+				expect(said).toEqual([["moving", 900]]);
+				yield* TestClock.adjust("200 millis");
+				expect(said).toEqual([
+					["moving", 900],
+					["sharp", 1320],
+				]);
+				yield* moveEvery(20, 4);
+				expect(said.at(-1)).toEqual(["moving", 1480]);
+			}),
+	);
 });
 
 describe("modifierMask", () => {

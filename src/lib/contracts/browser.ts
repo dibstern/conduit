@@ -5,7 +5,7 @@
  * come from page-constants.
  */
 
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { PageId, PreviewId } from "./page.js";
 import {
 	BROWSER_ACTION_TIMEOUT_MS,
@@ -176,10 +176,19 @@ export type BrowserViewerKind = typeof BrowserViewerKind.Type;
 /** The stream route, beside the RPC socket's `/rpc`. */
 export const BROWSER_STREAM_PATH = "/browser-stream";
 
+/**
+ * The stream's message format, which a page sends as it attaches. A page built
+ * for another, one loaded before the daemon updated, is refused with
+ * BROWSER_STREAM_STALE and asked to reload.
+ */
+export const BROWSER_STREAM_FORMAT = "2";
+export const BROWSER_STREAM_STALE = 4426;
+
 /** The stream route's query parameters. */
 export const BrowserStreamAttach = Schema.Struct({
 	tabId: BrowserTabId,
 	viewer: BrowserViewerKind,
+	format: Schema.optionalKey(Schema.String),
 });
 export type BrowserStreamAttach = typeof BrowserStreamAttach.Type;
 
@@ -210,22 +219,42 @@ export const SelectMenu = Schema.Struct({
 export type SelectMenu = typeof SelectMenu.Type;
 
 /**
+ * What a screencast frame says about itself. `seq` counts the tab's frames.
+ * `width` and `height` are the viewport it was taken at, and `zoom` the page's
+ * pinch zoom: frame pixels per page pixel, which every point and distance a
+ * viewer sends is divided by. `scrollX` and `scrollY` are where the page had
+ * scrolled to, in page pixels, and `epoch` changes when the page lays out
+ * afresh: a navigation or a new viewport size. `tier` is `moving` for the
+ * smaller, rougher frames sent while the page moves, `sharp` otherwise.
+ */
+export const BrowserFrameHeader = Schema.Struct({
+	seq: NonNegativeInt,
+	width: NonNegativeInt,
+	height: NonNegativeInt,
+	zoom: Schema.Finite,
+	scrollX: Schema.Finite,
+	scrollY: Schema.Finite,
+	epoch: NonNegativeInt,
+	tier: Schema.Literals(["moving", "sharp"]),
+});
+export type BrowserFrameHeader = typeof BrowserFrameHeader.Type;
+
+/**
  * What the socket sends a viewer. Each member owns one slot, keyed by its
  * `_tag`: the newest of a tag replaces the last, and null clears it. Copied
  * text is the exception: every copy gets its own answer, in order.
  */
 export const BrowserStreamDown = Schema.Union([
-	/**
-	 * A screencast JPEG, base64, and the viewport size it was taken at. `zoom`
-	 * is the page's pinch zoom: frame pixels per page pixel, which every point
-	 * and distance a viewer sends is divided by.
-	 */
+	/** A screencast JPEG, sent as a binary message: see encodeBrowserFrame. */
 	Schema.TaggedStruct("frame", {
-		data: Schema.String,
-		width: NonNegativeInt,
-		height: NonNegativeInt,
-		zoom: Schema.Finite,
+		...BrowserFrameHeader.fields,
+		data: Schema.Uint8Array,
 	}),
+	/**
+	 * Sent just ahead of a frame when none is on its way. Its ack against the
+	 * frame's says how long the link took to carry the frame.
+	 */
+	Schema.TaggedStruct("probe", { seq: NonNegativeInt }),
 	Schema.TaggedStruct("agentPointer", Point),
 	Schema.TaggedStruct("driver", {
 		driver: BrowserDriver,
@@ -271,6 +300,44 @@ export const BrowserStreamDown = Schema.Union([
 	}),
 ]);
 export type BrowserStreamDown = typeof BrowserStreamDown.Type;
+export type BrowserFrame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+
+const decodeFrameHeader = Schema.decodeUnknownOption(
+	Schema.fromJsonString(BrowserFrameHeader),
+);
+
+/** A frame as one binary message: its header's length (u32, big-endian), the header as JSON, then the JPEG. */
+export const encodeBrowserFrame = ({
+	_tag,
+	data,
+	...header
+}: BrowserFrame): Uint8Array => {
+	const head = new TextEncoder().encode(JSON.stringify(header));
+	const message = new Uint8Array(4 + head.length + data.length);
+	new DataView(message.buffer).setUint32(0, head.length);
+	message.set(head, 4);
+	message.set(data, 4 + head.length);
+	return message;
+};
+
+/** A binary message's frame, if it holds one. */
+export const decodeBrowserFrame = (message: Uint8Array) => {
+	const view = new DataView(message.buffer, message.byteOffset);
+	const end = message.length < 4 ? Number.NaN : 4 + view.getUint32(0);
+	return decodeFrameHeader(
+		end <= message.length
+			? new TextDecoder().decode(message.subarray(4, end))
+			: "",
+	).pipe(
+		Option.map(
+			(header): BrowserFrame => ({
+				_tag: "frame",
+				...header,
+				data: message.subarray(end),
+			}),
+		),
+	);
+};
 
 const Modifiers = Schema.Struct({
 	alt: Schema.Boolean,
@@ -314,8 +381,8 @@ export const BrowserStreamUp = Schema.Union([
 	}),
 	Schema.TaggedStruct("paste", { text: Schema.String }),
 	Schema.TaggedStruct("copy", {}),
-	/** The viewer has the last frame, so the next may go: frames never queue up on a slow link. */
-	Schema.TaggedStruct("shown", {}),
+	/** The viewer has the frame or probe numbered `seq`, so more may go: frames never queue up on a slow link. */
+	Schema.TaggedStruct("ack", { seq: NonNegativeInt }),
 	/** null dismisses the menu unchanged. */
 	Schema.TaggedStruct("selectChoice", {
 		selectId: Schema.String,

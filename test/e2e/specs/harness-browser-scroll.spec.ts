@@ -14,8 +14,9 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import sharp from "sharp";
+import { decodeBrowserFrame } from "../../../src/lib/contracts/browser.js";
 import {
 	codexModels,
 	rows,
@@ -388,7 +389,12 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 		hasTouch: true,
 	});
 	const phone = await phoneContext.newPage();
-	const link = { freeAt: 0, messages: 0, bytes: 0, frames: [] as number[] };
+	const link = {
+		freeAt: 0,
+		messages: 0,
+		bytes: 0,
+		frames: [] as { at: number; bytes: number; moving: boolean }[],
+	};
 	await phone.routeWebSocket(/viewer=full/, (socket) => {
 		const daemon = socket.connectToServer();
 		daemon.onMessage((message) => {
@@ -400,11 +406,16 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			setTimeout(
 				() => {
 					socket.send(message);
-					if (
-						typeof message !== "string" ||
-						message.startsWith('{"_tag":"frame"')
-					)
-						link.frames.push(Date.now());
+					const frame =
+						typeof message === "string"
+							? Option.none()
+							: decodeBrowserFrame(new Uint8Array(message));
+					if (Option.isSome(frame))
+						link.frames.push({
+							at: Date.now(),
+							bytes,
+							moving: frame.value.tier === "moving",
+						});
 				},
 				link.freeAt - now + ROUND_TRIP_MS / 2,
 			);
@@ -656,6 +667,9 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 		.slice(1)
 		.map((sample, i) => sample.at - (samples[i]?.at ?? sample.at));
 
+	const dragFrames = link.frames.filter(
+		({ at }) => at >= drag.down && at <= drag.up,
+	);
 	const metrics = {
 		bead: "conduit-test-6zn97.32.2",
 		link: {
@@ -663,11 +677,17 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			roundTripMs: ROUND_TRIP_MS,
 			messages: link.messages,
 			meanMessageKB: round(link.bytes / link.messages / 1000),
-			// Frames the phone got while the finger was down.
+			// Frames the phone got while the finger was down, how big, and how many were the small moving kind.
 			dragFramesPerSecond: round(
-				(link.frames.filter((at) => at >= drag.down && at <= drag.up).length *
-					1000) /
-					(drag.up - drag.down),
+				(dragFrames.length * 1000) / (drag.up - drag.down),
+			),
+			dragFrameKB: round(
+				dragFrames.reduce((sum, { bytes }) => sum + bytes, 0) /
+					dragFrames.length /
+					1000,
+			),
+			dragMovingShare: round(
+				dragFrames.filter(({ moving }) => moving).length / dragFrames.length,
 			),
 		},
 		refreshMs: {

@@ -16,10 +16,14 @@ import {
 } from "effect";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import {
+	BROWSER_STREAM_FORMAT,
+	BROWSER_STREAM_STALE,
 	BrowserStreamAttach,
 	type BrowserStreamDown,
 	BrowserStreamUp,
+	encodeBrowserFrame,
 } from "../contracts/browser.js";
+import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../contracts/page-constants.js";
 import {
 	BrowserTabs,
 	type BrowserTabsShape,
@@ -33,7 +37,7 @@ const MAX_UP_BYTES = 1024 * 1024;
 const MAX_WAITING_INPUT = 256;
 const NOTHING_COPIED = JSON.stringify({ _tag: "copied", text: "" });
 
-type ViewerInput = Exclude<BrowserStreamUp, { _tag: "shown" }>;
+type ViewerInput = Exclude<BrowserStreamUp, { _tag: "ack" }>;
 
 const answerDropped = (ws: WebSocket, message: BrowserStreamUp) => {
 	if (message._tag === "copy") ws.send(NOTHING_COPIED);
@@ -50,16 +54,26 @@ class StreamRefused extends Data.TaggedError("StreamRefused")<{
 }> {}
 
 /**
- * Waits until the message has gone to the socket, so a viewer that stops
- * reading holds at most one message here; the viewer's slots skip the rest.
+ * Sends frames as bytes and the rest as JSON. The viewer's acks pace frames,
+ * so the socket never waits; a viewer that stops acking still gets a frame a
+ * second, and is cut off once those pile up.
  */
-const send = (ws: WebSocket, message: BrowserStreamDown) =>
-	Effect.callback<void, Error>((resume) =>
-		ws.send(JSON.stringify(message), (error) =>
-			// ws reports success as null or undefined.
-			resume(error instanceof Error ? Effect.fail(error) : Effect.void),
-		),
-	);
+export const send = (
+	ws: Pick<WebSocket, "send" | "bufferedAmount">,
+	message: BrowserStreamDown,
+) =>
+	Effect.suspend(() => {
+		ws.send(
+			message._tag === "frame"
+				? encodeBrowserFrame(message)
+				: JSON.stringify(message),
+		);
+		return ws.bufferedAmount > BROWSER_STREAM_MAX_BUFFERED_BYTES
+			? Effect.fail(
+					new StreamRefused({ code: 1013, reason: "the viewer fell behind" }),
+				)
+			: Effect.void;
+	});
 
 const closed = (ws: WebSocket) =>
 	Effect.callback<void>((resume) => {
@@ -73,6 +87,15 @@ const attachQuery = (url: string) =>
 	).pipe(
 		Effect.mapError(
 			() => new StreamRefused({ code: 4400, reason: "bad attach query" }),
+		),
+		// A page older or newer than the daemon would misread its frames.
+		Effect.filterOrFail(
+			({ format }) => format === BROWSER_STREAM_FORMAT,
+			() =>
+				new StreamRefused({
+					code: BROWSER_STREAM_STALE,
+					reason: "reload conduit",
+				}),
 		),
 	);
 
@@ -118,11 +141,11 @@ const serve = (
 	Effect.gen(function* () {
 		// Listening before attaching keeps what the viewer sends on open.
 		const inbox = yield* Queue.dropping<ViewerInput>(MAX_WAITING_INPUT);
-		// Word that a frame showed waits apart from input, which a busy page holds
-		// up, so the next frame never waits on it.
-		const shown = yield* Queue.sliding<void>(1);
+		// Acks skip the input queue, which a busy page holds up, so the next
+		// frame never waits on one. They count only once the tab is attached.
+		let acked = (_seq: number) => {};
 		const queue = Match.type<BrowserStreamUp>().pipe(
-			Match.tag("shown", () => Queue.offerUnsafe(shown, undefined)),
+			Match.tag("ack", ({ seq }) => acked(seq)),
 			Match.orElse((message) => {
 				if (!Queue.offerUnsafe(inbox, message)) answerDropped(ws, message);
 			}),
@@ -147,10 +170,7 @@ const serve = (
 					(error) => new StreamRefused({ code: 4404, reason: error.message }),
 				),
 			);
-		yield* Effect.forkScoped(
-			Stream.runForEach(Stream.fromQueue(shown), () => watching.shown),
-		);
-		// A send a stalled viewer never takes must not outlive the tab.
+		acked = watching.ack;
 		yield* Effect.raceFirst(
 			Effect.raceFirst(closed(ws), watching.gone),
 			Effect.raceFirst(
@@ -161,8 +181,8 @@ const serve = (
 						(message) => receive(ws, watching, message),
 						{ discard: true },
 					),
-				),
-			).pipe(Effect.ignore),
+				).pipe(Effect.ignore),
+			),
 		);
 		// The tab closed.
 		return yield* new StreamRefused({ code: 4404, reason: "the tab is gone" });

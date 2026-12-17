@@ -162,6 +162,7 @@
 			const back = slots.navigation?.canGoBack;
 			return { state: "refused", icon: "shield-x", tone: "error", title: `${refused.host}:${refused.port} isn't this session's`, detail: REFUSALS[refused.reason] ?? "This browser only opens the dev servers this session started.", code: `Blocked by session network policy · ${refused.reason}`, action: back ? { icon: "arrow-left", label: "Go back", run: () => goBackInBrowserTab(tab.tabId) } : { icon: "x", label: "Close tab", run: closeTab } };
 		}
+		if (viewer?.connection === "stale") return { state: "stale", icon: "circle-arrow-up", tone: "warning", title: "Conduit updated", detail: "This page was loaded before conduit updated, so it can't show the tab. Reload conduit to pick up the new version.", action: { icon: "rotate-cw", label: "Reload conduit", run: () => location.reload() }, overlay: true };
 		if (viewer?.connection === "reconnecting") return { state: "reconnecting", icon: "wifi-off", tone: "warning", title: "Reconnecting…", detail: `The stream dropped. ${agentLabel} keeps working; the page comes back when the stream does.`, code: "Retrying every second", action: { icon: "rotate-cw", label: "Try now", run: () => viewer?.redialNow() }, overlay: true };
 		return undefined;
 	});
@@ -552,7 +553,7 @@
 			}}>
 			{#if frame && scale > 0}
 				<div bind:this={frameBox} class="relative shrink-0 {statePage?.overlay ? 'opacity-45 [filter:saturate(.4)_blur(1.5px)]' : ''}" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
-					<img data-testid="browser-frame" src={`data:image/jpeg;base64,${frame.data}`} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
+					<img data-testid="browser-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
 					{#if selectMenu}
 						{@const menu = selectMenu}
 						<BrowserSelectMenu {menu} {scale} pageHeight={frame.height} onchoose={(values) => leaveSelectMenu([...values])} oncancel={() => leaveSelectMenu(null)} />

@@ -3,8 +3,11 @@ import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { Cause, Effect, Exit, Schema, Scope, Stream } from "effect";
 import { RpcSchema } from "effect/rpc";
 import {
+	BROWSER_STREAM_FORMAT,
+	BROWSER_STREAM_STALE,
 	type BrowserStreamDown,
 	BrowserTabId,
+	encodeBrowserFrame,
 } from "../../../src/lib/contracts/browser.js";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
 import {
@@ -134,6 +137,12 @@ const isSessionStream = (tag: string): boolean =>
 
 /** Live-only feeds open synchronized, with nothing to replay. */
 const isLiveOnlyStream = (tag: string): boolean => tag === "SubscribeAlerts";
+
+/** A stream message as the daemon sends it: a frame as bytes, the rest as JSON. */
+const browserStreamWire = (message: BrowserStreamDown): string | Buffer =>
+	message._tag === "frame"
+		? Buffer.from(encodeBrowserFrame(message))
+		: JSON.stringify(message);
 
 export interface RpcMockOptions {
 	readonly stubs?: StubTable;
@@ -889,6 +898,17 @@ export class RpcMockControl {
 	/** While set, stream sockets are refused as they dial, as if the daemon were unreachable. */
 	browserStreamDown = false;
 
+	/** The stream format the mock speaks; a viewer dialing with another is refused as stale. */
+	browserStreamFormat = BROWSER_STREAM_FORMAT;
+
+	/** Restart as a daemon built for a newer stream format: viewers drop, and their redials are refused. */
+	updateBrowserStreamFormat(): void {
+		this.browserStreamFormat = `${BROWSER_STREAM_FORMAT}-next`;
+		for (const ws of this.browserViewers.keys())
+			ws.close().catch(() => undefined);
+		this.browserViewers.clear();
+	}
+
 	/** Drop every stream socket and refuse redials until the stream reopens. */
 	dropBrowserStream(): void {
 		this.browserStreamDown = true;
@@ -902,7 +922,7 @@ export class RpcMockControl {
 		const slots = this.browserSlots.get(tabId) ?? new Map();
 		this.browserSlots.set(tabId, slots.set(message._tag, message));
 		for (const [ws, viewing] of this.browserViewers)
-			if (viewing === tabId) ws.send(JSON.stringify(message));
+			if (viewing === tabId) ws.send(browserStreamWire(message));
 	}
 
 	/** GetProjects answers from the mocked list, as the daemon does. */
@@ -1610,17 +1630,23 @@ export async function mockWsRpc(
 			return;
 		}
 		const params = new URL(ws.url()).searchParams;
+		if (params.get("format") !== control.browserStreamFormat) {
+			ws.close({ code: BROWSER_STREAM_STALE, reason: "reload conduit" }).catch(
+				() => undefined,
+			);
+			return;
+		}
 		const tabId = params.get("tabId") ?? "";
 		const viewer = params.get("viewer") ?? "";
 		control.browserAttaches.push({ tabId, viewer });
 		control.browserViewers.set(ws, tabId);
 		for (const message of control.browserSlots.get(tabId)?.values() ?? [])
-			ws.send(JSON.stringify(message));
+			ws.send(browserStreamWire(message));
 		ws.onMessage((data) => {
 			if (typeof data !== "string") return;
 			const message = JSON.parse(data);
-			// Word that a frame showed paces the daemon's frames, which the mock doesn't.
-			if (message._tag !== "shown")
+			// Acks pace the daemon's frames, which the mock doesn't.
+			if (message._tag !== "ack")
 				control.browserUp.push({ tabId, viewer, message });
 		});
 		ws.onClose(() => {
