@@ -13,7 +13,14 @@
 // F2 the page loads on the phone but not through the gate (another handler, or a loopback Host);
 // F3 the page loads but its WebSocket back to itself does not round-trip through the gate;
 // F4 conduit's login cookie reaches the dev server;
-// F5 a request or WebSocket without conduit's login reaches the dev server.
+// F5 a request or WebSocket without conduit's login reaches the dev server;
+// F6 This device is missing from the session server's Browser Tab, or its frame doesn't load the
+//    app at the tab's path through the gate;
+// F7 the app's own X-Frame-Options or frame-ancestors still blocks conduit, or any other origin,
+//    even one on the tailnet name, can frame it;
+// F8 the framed app doesn't scroll under the phone's finger;
+// F9 turning This device off doesn't bring the stream back, or the toggle moved the agent's tab;
+// F10 a server that stops takes This device away instead of showing the gate's "Server stopped" there.
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -44,8 +51,13 @@ import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persisten
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
+import {
+	installPageBrowser,
+	PAGE_BROWSER_INSTALL_TIMEOUT_MS,
+} from "../../helpers/page-browser.js";
 import { makeTestTlsCerts } from "../../helpers/tls-cert-fixture.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
+import { dragSheet } from "../helpers/sheet-drag.js";
 
 const DNS = "phone-gate.tail0000.ts.net";
 const PHONE_IP = "100.64.0.7";
@@ -76,9 +88,9 @@ const APP = `const http = require("node:http");
 const { WebSocketServer } = require(process.env.WS_MODULE);
 const server = http.createServer((req, res) => {
 	const upstream = JSON.stringify({ host: req.headers.host, url: req.url, conduitCookie: /relay_session=/.test(req.headers.cookie ?? "") }).replace(/</g, "\\\\u003c");
-	res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+	res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" });
 	res.end(\`<!doctype html><meta name="viewport" content="width=device-width"><title>Phone app</title>
-<h1>Phone app</h1><pre id="upstream">\${upstream}</pre><p id="ws">connecting</p>
+<h1>Phone app</h1><pre id="upstream">\${upstream}</pre><p id="ws">connecting</p><div style="height:4000px"></div>
 <script>
 const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/socket");
 socket.onopen = () => socket.send("ping " + location.pathname);
@@ -158,6 +170,13 @@ const seed = (filename: string, port: number) =>
 
 // Warnings name a Tailscale or gate failure in daemon.log.
 test.use({ harnessOptions: { logLevel: "warn" } });
+
+let pageBrowser = "";
+test.beforeAll(async () => {
+	// test-waits-allow timeout-override: the first run downloads the pinned browser (about 100 MB).
+	test.setTimeout(PAGE_BROWSER_INSTALL_TIMEOUT_MS);
+	pageBrowser = await installPageBrowser();
+});
 
 test("a phone opens a session's dev server through the Preview Gate from the Servers pane and a chat chip", async ({
 	harness,
@@ -289,6 +308,8 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 			JSON.stringify({
 				...Either.getOrThrow(loadDaemonConfigResult(harness.configDir)),
 				tailscaleServe: true,
+				pageBrowserPath: pageBrowser,
+				browserTools: true,
 			}),
 		);
 		await harness.restart({
@@ -441,6 +462,122 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 				status: 401,
 				refusedSocket: "closed",
 			});
+			// F6: the chip's tab in conduit's browser, then This device loads the app in the panel at
+			// the tab's path, through the gate.
+			await chip.click();
+			await page
+				.getByRole("menuitem", { name: "Open in conduit browser" })
+				.click();
+			const stream = page.getByTestId("browser-frame");
+			await expect(stream).toBeVisible();
+			const tabAddress = `localhost:${appPort}/from-chat`;
+			await expect(page.getByTestId("browser-address")).toHaveText(tabAddress);
+			await expect(
+				page.getByRole("link", { name: "Open in Safari" }),
+			).toHaveAttribute("href", `${gateUrl}/from-chat`);
+			const toggle = page.getByRole("button", { name: "This device" });
+			const [framed] = await Promise.all([
+				context.waitForEvent("response", {
+					predicate: (answer) =>
+						answer.frame() !== page.mainFrame() &&
+						answer.request().isNavigationRequest() &&
+						answer.url().startsWith(gateUrl),
+				}),
+				toggle.click(),
+			]);
+			await expect(toggle).toHaveAttribute("aria-pressed", "true");
+			await expect(stream).toBeHidden();
+			const device = page.getByTestId("browser-device");
+			const appView = page.frameLocator('[data-testid="browser-device"]');
+			await expect(appView.locator("#ws")).toHaveText("echo ping /from-chat");
+			// F7: conduit's origin, and only it, may frame the app.
+			const framing = {
+				url: framed.url(),
+				status: framed.status(),
+				xFrameOptions: framed.headers()["x-frame-options"],
+				csp: framed.headers()["content-security-policy"],
+				upstream: JSON.parse(
+					(await appView.locator("#upstream").textContent()) ?? "{}",
+				) as Record<string, unknown>,
+			};
+			expect(framing).toEqual({
+				url: `${gateUrl}/from-chat`,
+				status: 200,
+				xFrameOptions: undefined,
+				csp: `frame-ancestors ${conduitUrl}`,
+				upstream: {
+					host: `localhost:${appPort}`,
+					url: "/from-chat",
+					conduitCookie: false,
+				},
+			});
+			await page.screenshot({ path: join(ARTIFACTS, "this-device.png") });
+			// F8: the phone's finger scrolls the app itself.
+			const appFrame = page
+				.frames()
+				.find((frame) => frame.url().startsWith(gateUrl));
+			await dragSheet(page, device, -400, true, -40);
+			await expect
+				.poll(() => appFrame?.evaluate(() => scrollY))
+				.toBeGreaterThan(0);
+			const scrolledBy = await appFrame?.evaluate(() => scrollY);
+			// F9: off again, the stream is back and the agent's tab never moved.
+			await toggle.click();
+			await expect(toggle).toHaveAttribute("aria-pressed", "false");
+			await expect(device).toHaveCount(0);
+			await expect(stream).toBeVisible();
+			await expect(page.getByTestId("browser-address")).toHaveText(tabAddress);
+			// F7: no other origin gets a frame. A page on the tailnet name carries the login cookie
+			// and gets the app's answer; a stranger site gets the sign-in page. Both are refused.
+			const framedFrom = async (origin: string) => {
+				const other = await context.newPage();
+				await other.route(`${origin}/`, (route) =>
+					route.fulfill({
+						contentType: "text/html",
+						body: `<iframe src="${gateUrl}/from-chat"></iframe>`,
+					}),
+				);
+				const [answer] = await Promise.all([
+					context.waitForEvent("response", {
+						predicate: (response) =>
+							response.frame().page() === other &&
+							response.url().startsWith(gateUrl),
+					}),
+					other.goto(`${origin}/`),
+				]);
+				await expect
+					.poll(() => other.frames()[1]?.url())
+					.toBe("chrome-error://chromewebdata/");
+				await other.close();
+				return { origin, status: answer.status() };
+			};
+			const elsewhere = [
+				await framedFrom(`https://${DNS}:9`),
+				await framedFrom("https://elsewhere.example"),
+			];
+			expect(elsewhere).toEqual([
+				{ origin: `https://${DNS}:9`, status: 200 },
+				{ origin: "https://elsewhere.example", status: 401 },
+			]);
+
+			// F10: the server stops with This device on. It leaves Servers, so the Safari link goes,
+			// but the frame stays and shows the gate's own page.
+			await toggle.click();
+			await expect(appView.locator("#ws")).toHaveText("echo ping /from-chat");
+			if (app?.pid !== undefined) process.kill(-app.pid, "SIGKILL");
+			await expect(
+				page.getByRole("link", { name: "Open in Safari" }),
+			).toHaveCount(0);
+			await expect(toggle).toHaveAttribute("aria-pressed", "true");
+			await page.getByRole("button", { name: "Reload" }).click();
+			await expect(appView.locator("h1")).toHaveText("Server stopped");
+			await page.screenshot({
+				path: join(ARTIFACTS, "this-device-stopped.png"),
+			});
+			await toggle.click();
+			await expect(device).toHaveCount(0);
+			await expect(toggle).toHaveCount(0);
+
 			// Every tunnel the phone opened named the tailnet, and every request it sent to the
 			// dev server's port went to the gate's proxy.
 			expect(tunnels.every((target) => target.startsWith(`${DNS}:`))).toBe(
@@ -465,6 +602,8 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 						gateProxy: proxyOf(appPort),
 						server,
 						opened: [fromPane, fromChip],
+						thisDevice: { ...framing, scrolledBy },
+						framedElsewhere: elsewhere,
 						refused: { status: refused?.status(), websocket: refusedSocket },
 						tunnels: [...new Set(tunnels)],
 						requests: seen,
@@ -483,7 +622,11 @@ test("a phone opens a session's dev server through the Preview Gate from the Ser
 		}
 	} finally {
 		writeFileSync(testInfo.outputPath("daemon.log"), harness.logTail);
-		if (app?.pid !== undefined && app.exitCode === null)
+		if (
+			app?.pid !== undefined &&
+			app.exitCode === null &&
+			app.signalCode === null
+		)
 			process.kill(-app.pid, "SIGKILL");
 		tailnet.closeAllConnections();
 		tailnet.close();

@@ -3,7 +3,9 @@
  * tailnet. Each port in Servers gets its own loopback proxy and a `tailscale serve --https=<port>`
  * handler in front of it, so each app keeps its own origin and the listener that took a connection,
  * never a request header, fixes the target. Every request needs conduit's login cookie and re-reads
- * the port's listener against the entry's ServerKey, failing closed to "Server stopped".
+ * the port's listener against the entry's ServerKey, failing closed to "Server stopped". Only
+ * conduit's own page may frame what a gate serves, so This device can show the app in the Browser
+ * panel and no other origin can.
  *
  * Consent: the gate runs while the user's Tailscale Serve opt-in (tailscaleServeEnabled) is on. That
  * opt-in is the one consent to conduit editing the Serve config the contract asks for (CONTRACT.md
@@ -131,14 +133,16 @@ export const makePreviewGateLive = (configDir: string) =>
 			const refuse = (status: number) =>
 				`HTTP/1.1 ${status} ${status === 401 ? "Unauthorized" : status === 400 ? "Bad Request" : "Service Unavailable"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`;
 
-			const open = (port: number) =>
+			const open = (port: number, conduit: string) =>
 				Effect.callback<Server, Error>((resume) => {
+					const framedBy = `frame-ancestors ${conduit}`;
 					const server = createServer((req, res) => {
 						const send = (status: number, page: string) =>
 							res
 								.writeHead(status, {
 									"content-type": "text/html; charset=utf-8",
 									"cache-control": "no-store",
+									"content-security-policy": framedBy,
 								})
 								.end(page);
 						// An absolute-form target names another host; only paths reach the server.
@@ -165,6 +169,8 @@ export const makePreviewGateLive = (configDir: string) =>
 									const {
 										location,
 										"set-cookie": cookies,
+										"x-frame-options": _framing,
+										"content-security-policy": policies,
 										...rest
 									} = answer.headers;
 									res.writeHead(answer.statusCode ?? 502, {
@@ -179,6 +185,25 @@ export const makePreviewGateLive = (configDir: string) =>
 												(value) => !/^\s*relay_session=/.test(value),
 											),
 										}),
+										// The server's other policies stand; who may frame it is conduit's call. No
+										// header joins to "", which the empty-policy filter drops.
+										"content-security-policy": [
+											...[policies]
+												.flat()
+												.join(",")
+												.split(",")
+												.map((policy) =>
+													policy
+														.split(";")
+														.filter(
+															(directive) =>
+																!/^\s*frame-ancestors(\s|$)/i.test(directive),
+														)
+														.join(";"),
+												)
+												.filter((policy) => policy.trim() !== ""),
+											framedBy,
+										].join(", "),
 									});
 									answer.pipe(res);
 								},
@@ -277,7 +302,10 @@ export const makePreviewGateLive = (configDir: string) =>
 						conflicts.add(port);
 						continue;
 					}
-					const server = yield* open(port);
+					const server = yield* open(
+						port,
+						`https://${roots.dnsName}:${config.port}`,
+					);
 					const address = server.address();
 					const proxy = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 					gates.set(port, { server, proxy });

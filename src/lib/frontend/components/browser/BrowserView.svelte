@@ -3,7 +3,7 @@
 <script lang="ts">
 	import type { BrowserTabAppearance } from "../../../contracts/browser.js";
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
-	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
+	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
@@ -14,6 +14,7 @@
 	import { toastFailure } from "../../transport/rpc-errors.js";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { copyToClipboard } from "../../utils/clipboard.js";
+	import { localLinkTarget } from "../../utils/links.js";
 	import { getProviderPresentation } from "../../utils/provider-presentation.js";
 	import Button from "../ui/Button.svelte";
 	import TextInput from "../ui/TextInput.svelte";
@@ -123,6 +124,23 @@
 		const { host, pathname, search, hash } = new URL(url);
 		return { url, host, rest: `${pathname === "/" ? "" : pathname}${search}${hash}` };
 	});
+
+	/** The tab's app through the Preview Gate: none off the session's servers, no address while Tailscale serve is off. */
+	const device = $derived.by(() => {
+		const href = localLinkTarget(address.url, currentServers())?.href;
+		return href === undefined ? undefined : { href: href === address.url ? undefined : href };
+	});
+	/** Where This device's frame opened. It stays the phone's own page as the agent's tab moves on, and
+	 *  through a server stopping, so the gate's "Server stopped" page shows there. */
+	const deviceSrc = $derived(compact && tabId ? onThisDevice.get(tabId) : undefined);
+	let deviceFrame = $state<HTMLIFrameElement>();
+
+	function toggleDevice() {
+		if (!tabId) return;
+		if (onThisDevice.has(tabId)) onThisDevice.delete(tabId);
+		else if (device?.href) onThisDevice.set(tabId, device.href);
+		else showToast("Turn on Tailscale serve in Settings");
+	}
 
 	/** The Terminal lives beside chat, which an expanded pane hides, so the empty Browser steps aside rather than toggling a panel nobody can see. */
 	function openTerminal() {
@@ -406,7 +424,9 @@
 	}
 
 	function navigate(to: Parameters<typeof navigateBrowserTab>[1]) {
-		if (agentDrives) hintAt = Date.now();
+		// A cross-origin frame can't be told to reload, only sent somewhere.
+		if (deviceSrc && to === "reload") deviceFrame?.contentWindow?.location.replace(deviceSrc);
+		else if (agentDrives) hintAt = Date.now();
 		else if (tab) navigateBrowserTab(tab.tabId, to);
 	}
 
@@ -472,6 +492,13 @@
 			</form>
 			{#if compact}
 				{@render navButton("rotate-cw", "Reload", "reload")}
+				{#if device || deviceSrc}
+					{@const ready = !!(device?.href || deviceSrc)}
+					<Button variant="toolbar" size="content" class="size-[40px] shrink-0 rounded-[10px] aria-pressed:bg-accent/16 aria-pressed:text-accent {ready ? '' : 'opacity-45'}" iconOnly icon="smartphone" iconSize={19} ariaLabel="This device" title={ready ? "This device" : "Turn on Tailscale serve in Settings"} aria-pressed={!!deviceSrc} onclick={toggleDevice} />
+					{#if device?.href}
+						<Button href={device.href} target="_blank" rel="noopener noreferrer" variant="toolbar" size="content" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="external-link" iconSize={18} ariaLabel="Open in Safari" title="Open in Safari" />
+					{/if}
+				{/if}
 			{:else}
 				<BrowserDriverToggle tabId={tab.tabId} {driver} />
 				<Menu ariaLabel="Viewport" align="end">
@@ -507,6 +534,14 @@
 				</Menu>
 			{/if}
 		</div>
+		{#if deviceSrc}
+			<!-- The app itself, through the Preview Gate, so the phone scrolls it natively. White under it, as
+			     in a tab of its own, for pages that set no background. A frame per tab, so two tabs at one
+			     address don't share a page. -->
+			{#key tabId}
+				<iframe bind:this={deviceFrame} data-testid="browser-device" src={deviceSrc} title={slots.navigation?.title ?? tab.title} class="min-h-0 w-full flex-1 border-0 bg-white"></iframe>
+			{/key}
+		{:else}
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div data-testid="browser-surface" bind:this={surface} {@attach safariPinch} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => {
@@ -545,6 +580,7 @@
 			{/if}
 			<div data-testid="browser-ring" data-driver={driver.driver} aria-hidden="true" class="pointer-events-none absolute inset-0 inset-ring-2 {agentDrives ? 'inset-ring-(--agent)/75' : 'inset-ring-accent/75'}"></div>
 		</div>
+		{/if}
 	{:else}
 		<div class="relative min-h-0 flex-1">{#if statePage}<BrowserStatePage {...statePage} />{/if}</div>
 	{/if}

@@ -119,6 +119,11 @@ export const sentInput = (page: Page) =>
 		({ _tag }) => _tag !== "viewerTheme" && _tag !== "viewerSize",
 	);
 
+const thisDevice = (page: Page) =>
+	page.getByRole("button", { name: "This device" });
+const openInSafari = (page: Page) =>
+	page.getByRole("link", { name: "Open in Safari" });
+
 async function openMenu(page: Page, testId: string, label: string) {
 	await page.getByTestId(testId).click();
 	// Park the pointer so the trigger's hover cannot leak into a shot.
@@ -923,6 +928,94 @@ export const browserViewHandlers: StepHandler[] = [
 			await world.page.evaluate(() => undefined);
 			expect(sent(world.page, "NavigateBrowserTab")).toEqual([]);
 			expect(sent(world.page, "SetBrowserDriver")).toEqual([]);
+		},
+	},
+	{
+		name: "serve the app's page through the Preview Gate",
+		match: /^the app at (\S+) reads (.+)$/,
+		run: async ({ world, match }) => {
+			await world.page.route(match[1] ?? "", (route) =>
+				route.fulfill({
+					contentType: "text/html",
+					body: `<body style="margin:0;padding:24px;font:600 20px system-ui;background:#fff;color:#111">${match[2]}</body>`,
+				}),
+			);
+		},
+	},
+	{
+		name: "assert This device is offered",
+		match: /^This device is off, and Open in Safari links to (\S+)$/,
+		run: async ({ world, match }) => {
+			await expect(thisDevice(world.page)).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await expect(openInSafari(world.page)).toHaveAttribute(
+				"href",
+				match[1] ?? "",
+			);
+		},
+	},
+	{
+		name: "assert This device waits for Tailscale serve",
+		match: /^This device is dimmed, reading (.+), with no Open in Safari link$/,
+		run: async ({ world, match }) => {
+			await expect(thisDevice(world.page)).toHaveAttribute(
+				"title",
+				match[1] ?? "",
+			);
+			await expect(thisDevice(world.page)).toHaveCSS("opacity", "0.45");
+			await expect(openInSafari(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "assert neither This device nor Open in Safari",
+		match: /^the Browser offers neither This device nor Open in Safari$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("browser-frame")).toBeVisible();
+			await expect(thisDevice(world.page)).toHaveCount(0);
+			await expect(openInSafari(world.page)).toHaveCount(0);
+		},
+	},
+	{
+		name: "tap This device",
+		match: /^I tap This device$/,
+		run: async ({ world }) => {
+			await thisDevice(world.page).click();
+			// Park the pointer so the toggle's hover cannot leak into a shot.
+			await world.page.mouse.move(0, 0);
+		},
+	},
+	{
+		name: "assert the Browser shows the app itself",
+		match: /^the Browser shows (\S+) itself, reading (.+)$/,
+		run: async ({ world, match }) => {
+			await expect(thisDevice(world.page)).toHaveAttribute(
+				"aria-pressed",
+				"true",
+			);
+			await expect(world.page.getByTestId("browser-device")).toHaveAttribute(
+				"src",
+				match[1] ?? "",
+			);
+			await expect(world.page.getByTestId("browser-frame")).toHaveCount(0);
+			await expect(
+				world.page
+					.frameLocator('[data-testid="browser-device"]')
+					.locator("body"),
+			).toHaveText(match[2] ?? "");
+		},
+	},
+	{
+		name: "assert the Browser shows the tab's stream",
+		match: /^the Browser (?:still )?shows the tab's stream(?: again)?$/,
+		run: async ({ world }) => {
+			await expect(thisDevice(world.page)).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await expect(world.page.getByTestId("browser-device")).toHaveCount(0);
+			await expect(world.page.getByTestId("browser-frame")).toBeVisible();
 		},
 	},
 ];

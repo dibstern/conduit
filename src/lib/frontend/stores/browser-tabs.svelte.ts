@@ -54,6 +54,10 @@ export const browserPlayer = $state({
  *  focused, so the full view can keep that field above the keyboard. */
 export const pageTapY = new SvelteMap<string, number>();
 
+/** The tabs this phone shows as the real app through the Preview Gate (This device), each by the
+ *  gate address it was turned on at. In memory only: a reload shows the stream again. */
+export const onThisDevice = new SvelteMap<string, string>();
+
 /** Takes a tab list frame. A tab the agent opens shows in its session's
  *  player, never in place of a Browser view you are looking at. */
 export function receiveBrowserTabs(tabs: readonly BrowserTabEntry[]): void {

@@ -147,7 +147,11 @@ export const serversHandlers: StepHandler[] = [
 				port: Number(match[1]),
 				url: match[2] ?? "",
 			});
-			await expect(railButton(world.page)).toBeAttached();
+			await expect(
+				railButton(world.page)
+					.or(sessionRow(world.page).getByTestId("session-server-badge"))
+					.first(),
+			).toBeAttached();
 		},
 	},
 	{

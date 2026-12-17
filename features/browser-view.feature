@@ -319,3 +319,40 @@ Scenario: The pinned Browser row goes when the last tab closes
   Then the pinned Browser row reads Claude has control · 2 tabs
   When every Browser Tab closes
   Then the pinned Browser row is gone
+
+Scenario: On the phone, a tab on a gated server offers This device, which shows the app itself, and the stream again when off
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the Preview Gate serves port 5173 at https://devbox.tail1234.ts.net:5173
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  And the app at https://devbox.tail1234.ts.net:5173/checkout reads Checkout on this phone
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  Then This device is off, and Open in Safari links to https://devbox.tail1234.ts.net:5173/checkout
+  And the right-pane region visually matches phone-browser-this-device-offered at 98 percent
+  When I tap This device
+  Then the Browser shows https://devbox.tail1234.ts.net:5173/checkout itself, reading Checkout on this phone
+  And the right-pane region visually matches phone-browser-this-device-on at 98 percent
+  When I tap This device
+  Then the Browser shows the tab's stream again
+
+Scenario: On the phone, This device waits for Tailscale serve while the gate is off, and says so when tapped
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the session has 1 detected servers
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  Then This device is dimmed, reading Turn on Tailscale serve in Settings, with no Open in Safari link
+  And the right-pane region visually matches phone-browser-this-device-unavailable at 98 percent
+  When I tap This device
+  Then a toast reads Turn on Tailscale serve in Settings
+  And the Browser still shows the tab's stream
+
+Scenario: On the phone, a tab off the session's servers offers neither This device nor Open in Safari
+  Given a session already exists on the Claude harness
+  And the viewport is a phone
+  And the session's user drives its phone checkout Browser Tab at epoch 4
+  When I open the overflow session sheet
+  And I choose the Browser view card
+  Then the Browser offers neither This device nor Open in Safari
