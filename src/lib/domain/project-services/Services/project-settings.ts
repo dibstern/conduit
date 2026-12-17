@@ -51,6 +51,8 @@ import {
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
 import { ConfigTag, OpenCodeModelServiceTag } from "./services.js";
 import {
+	type ModelOverride,
+	nativeDefaultModel,
 	type OverridesState,
 	OverridesStateTag,
 } from "./session-overrides-state.js";
@@ -281,25 +283,56 @@ export const refreshModelSettings: Effect.Effect<void> = Effect.gen(
 	},
 );
 
+/** The user's default model, else OpenCode's native one. */
+const defaultModelRow = (
+	defaults: OverridesState,
+	nativeDefault: ModelOverride | undefined,
+) => {
+	const defaultModel = defaults.defaultModel ?? nativeDefault;
+	return {
+		_tag: "defaultModel",
+		...(defaultModel
+			? { model: defaultModel.modelID, provider: defaultModel.providerID }
+			: {}),
+		variant: defaults.defaultVariant,
+	} as const;
+};
+
+/**
+ * The model catalog calls this on each refresh of the default instance. Under
+ * the lock it compares the cached native default with `announced`, the one it
+ * last saw, so neither a concurrent refresh nor a switched default account can
+ * leave browsers on a stale row.
+ */
+export const publishNativeDefaultModel = (
+	announced: Ref.Ref<ModelOverride | undefined>,
+) =>
+	Effect.gen(function* () {
+		const { globalSync } = yield* ProjectSettingsTag;
+		yield* globalSync.withPermits(1)(
+			Effect.gen(function* () {
+				const native = yield* nativeDefaultModel;
+				const previous = yield* Ref.getAndSet(announced, native);
+				if (
+					previous?.providerID === native?.providerID &&
+					previous?.modelID === native?.modelID
+				)
+					return;
+				const defaults = yield* Ref.get(yield* OverridesStateTag);
+				if (defaults.defaultModel === undefined)
+					yield* publishProjectSetting(defaultModelRow(defaults, native));
+			}),
+		);
+	});
+
 const globalSettingRows = (
 	settings: GlobalSettings,
 	defaults: OverridesState,
 	titleGeneration: TitleGenerationState,
-	projectId: string,
-) => {
-	const defaultModel =
-		defaults.defaultModel ?? defaults.nativeDefaultModels.get(projectId);
-	return {
-		defaultModel: {
-			_tag: "defaultModel",
-			...(defaultModel
-				? {
-						model: defaultModel.modelID,
-						provider: defaultModel.providerID,
-					}
-				: {}),
-			variant: defaults.defaultVariant,
-		},
+	nativeDefault: ModelOverride | undefined,
+) =>
+	({
+		defaultModel: defaultModelRow(defaults, nativeDefault),
 		visibility: {
 			_tag: "visibility",
 			hiddenModels: settings.hiddenModels ?? [],
@@ -325,13 +358,13 @@ const globalSettingRows = (
 			_tag: "claudeSettings",
 			overrides: settings.claudeSettings ?? {},
 		},
-	} satisfies Record<GlobalProjectSetting["_tag"], GlobalProjectSetting>;
-};
+	}) satisfies Record<GlobalProjectSetting["_tag"], GlobalProjectSetting>;
 
 /** Reload and commit together so a delayed startup cannot restore old defaults. */
 export const refreshGlobalDefaults = Effect.gen(function* () {
 	const config = yield* ConfigTag;
 	const titleGeneration = yield* readTitleGenerationState;
+	const nativeDefault = yield* nativeDefaultModel;
 	return yield* Ref.modify(yield* OverridesStateTag, (state) => {
 		const settings = loadGlobalSettings(config.configDir);
 		const defaultModel = parseDefaultModel(settings.defaultModel);
@@ -345,7 +378,7 @@ export const refreshGlobalDefaults = Effect.gen(function* () {
 			defaultPermissionMode: settings.defaultPermissionMode ?? "ask",
 		};
 		return [
-			globalSettingRows(settings, next, titleGeneration, config.slug),
+			globalSettingRows(settings, next, titleGeneration, nativeDefault),
 			next,
 		];
 	});
@@ -383,7 +416,7 @@ const readProjectSettings = Effect.gen(function* () {
 				loadGlobalSettings(config.configDir),
 				defaults,
 				titleGeneration,
-				config.slug,
+				yield* nativeDefaultModel,
 			),
 		),
 		...Object.values(yield* Ref.get((yield* ProjectSettingsTag).live)).filter(

@@ -93,10 +93,6 @@ import type { ProjectGate } from "../../../provider/orchestration-side-effect-re
 import { stopRegisteredRunners } from "../../../provider/runner/runner-retirement.js";
 import type { StoredProject } from "../../../types.js";
 import { InputDraftsTag } from "../../project-services/Services/input-drafts.js";
-import {
-	clearProject,
-	OverridesStateTag,
-} from "../../project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
 import { isConduitWorktreePath } from "../Layers/worktree-layer.js";
 import { DaemonConfigFile } from "./daemon-config-file.js";
@@ -816,11 +812,6 @@ export const remove = (slug: string) =>
 							);
 					// Closing only detaches; removal ends every registered runner afterwards.
 					yield* projects.close(slug);
-					const overrides = yield* Effect.serviceOption(OverridesStateTag);
-					if (Option.isSome(overrides))
-						yield* clearProject(slug).pipe(
-							Effect.provideService(OverridesStateTag, overrides.value),
-						);
 					const orchestration =
 						yield* Effect.serviceOption(DaemonOrchestration);
 					if (Option.isSome(orchestration))

@@ -12,14 +12,14 @@
 //
 // Uses native Map (not HashMap). Documented exception per conventions.
 
-import { Context, Effect, Layer, Ref } from "effect";
+import { Context, Effect, Layer, Option, Ref } from "effect";
 import {
 	type GlobalSettings,
 	parseDefaultModel,
 } from "../../../daemon/global-settings.js";
 import type { SessionRow } from "../../../persistence/read-model-types.js";
 import type { SessionPermissionMode } from "../../../shared-types.js";
-import { ConfigTag } from "./services.js";
+import { OpenCodeModelServiceTag } from "./services.js";
 
 export interface ModelOverride {
 	providerID: string;
@@ -28,7 +28,6 @@ export interface ModelOverride {
 
 export interface OverridesState {
 	defaultModel: ModelOverride | undefined;
-	nativeDefaultModels: Map<string, ModelOverride>;
 	defaultAgent: string | undefined;
 	defaultVariant: string;
 	defaultPermissionMode: SessionPermissionMode;
@@ -49,7 +48,6 @@ export const makeOverridesStateLive = (
 			const defaultModel = parseDefaultModel(settings.defaultModel);
 			return yield* Ref.make<OverridesState>({
 				defaultModel,
-				nativeDefaultModels: new Map(),
 				defaultAgent: undefined,
 				defaultVariant:
 					defaultModel && settings.defaultModel
@@ -68,18 +66,20 @@ export const setDefaultModel = (model: ModelOverride) =>
 		yield* Ref.update(ref, (s) => ({ ...s, defaultModel: model }));
 	});
 
-/** Get the global default model. */
+/** OpenCode's own default, as the default instance's catalog last reported it. */
+export const nativeDefaultModel = Effect.gen(function* () {
+	const models = yield* Effect.serviceOption(OpenCodeModelServiceTag);
+	if (Option.isNone(models)) return undefined;
+	const catalog = yield* models.value.cachedProviders();
+	return parseDefaultModel(Option.getOrUndefined(catalog)?.nativeDefaultModel);
+});
+
+/** The global default model, else OpenCode's native default. */
 export const getDefaultModel = () =>
 	Effect.gen(function* () {
 		const ref = yield* OverridesStateTag;
 		const state = yield* Ref.get(ref);
-		const config = yield* Effect.serviceOption(ConfigTag);
-		return (
-			state.defaultModel ??
-			(config._tag === "Some"
-				? state.nativeDefaultModels.get(config.value.slug)
-				: undefined)
-		);
+		return state.defaultModel ?? (yield* nativeDefaultModel);
 	});
 
 /** Set the global default agent. */
@@ -155,15 +155,4 @@ export const getDefaultContextWindow = () =>
 		const ref = yield* OverridesStateTag;
 		const state = yield* Ref.get(ref);
 		return state.defaultContextWindow;
-	});
-
-/** Permanent removal clears project state; a reopen never calls this. */
-export const clearProject = (projectId: string) =>
-	Effect.gen(function* () {
-		const ref = yield* OverridesStateTag;
-		yield* Ref.update(ref, (state) => {
-			const nativeDefaultModels = new Map(state.nativeDefaultModels);
-			nativeDefaultModels.delete(projectId);
-			return { ...state, nativeDefaultModels };
-		});
 	});

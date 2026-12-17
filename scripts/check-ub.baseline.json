@@ -270,7 +270,7 @@
 		},
 		"src/lib/domain/daemon/Services/project-registry-service.ts": {
 			"lib.domain.daemon.Services.project-registry-service.makeProjectGate": 8,
-			"lib.domain.daemon.Services.project-registry-service.remove": 10,
+			"lib.domain.daemon.Services.project-registry-service.remove": 9,
 			"lib.domain.daemon.Services.project-registry-service.resolveSessionMode": 9,
 			"lib.domain.daemon.Services.project-registry-service.saveProject": 66,
 			"lib.domain.daemon.Services.project-registry-service.toStoredProject": 12
@@ -988,7 +988,7 @@
 		},
 		"src/lib/handlers/model.ts": {
 			"lib.handlers.model.applyLiveSessionSettings": 12,
-			"lib.handlers.model.getModelsResponse": 121,
+			"lib.handlers.model.getModelsResponse": 110,
 			"lib.handlers.model.groupGeoRoutingModels": 16,
 			"lib.handlers.model.setTitleGenerationGlobally": 9,
 			"lib.handlers.model.switchModelForSession": 12,

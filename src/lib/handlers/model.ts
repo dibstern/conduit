@@ -28,7 +28,6 @@ import {
 import {
 	ProjectSettingsTag,
 	publishGlobalProjectSetting,
-	publishProjectSetting,
 	readTitleGenerationState,
 	refreshModelSettings,
 } from "../domain/project-services/Services/project-settings.js";
@@ -47,7 +46,7 @@ import {
 import {
 	getDefaultModel,
 	type ModelOverride,
-	OverridesStateTag,
+	type OverridesStateTag,
 	sessionModel,
 } from "../domain/project-services/Services/session-overrides-state.js";
 import { storedSessionPick } from "../domain/project-services/Services/session-pick.js";
@@ -56,7 +55,6 @@ export { loadModelCatalog } from "../domain/project-services/Services/model-cata
 
 import {
 	loadGlobalSettings,
-	parseDefaultModel,
 	saveGlobalSettings,
 } from "../daemon/global-settings.js";
 import { formatErrorDetail } from "../errors.js";
@@ -416,42 +414,6 @@ export const getModelsResponse = (
 			if (openCodeProviderResult._tag === "Success") {
 				nativeDefaultModel = openCodeProviderResult.success.nativeDefaultModel;
 				yield* refreshModelSettings;
-				const nativeDefault = parseDefaultModel(
-					openCodeProviderResult.success.nativeDefaultModel,
-				);
-				const { globalSync } = yield* ProjectSettingsTag;
-				if (inventoryInstanceId === defaultOpenCode?.id)
-					yield* globalSync.withPermits(1)(
-						Effect.gen(function* () {
-							const state = yield* Ref.get(yield* OverridesStateTag);
-							const previous = state.nativeDefaultModels.get(config.slug);
-							if (
-								previous?.providerID === nativeDefault?.providerID &&
-								previous?.modelID === nativeDefault?.modelID
-							)
-								return;
-							yield* Ref.update(yield* OverridesStateTag, (current) => {
-								const nativeDefaultModels = new Map(
-									current.nativeDefaultModels,
-								);
-								if (nativeDefault)
-									nativeDefaultModels.set(config.slug, nativeDefault);
-								else nativeDefaultModels.delete(config.slug);
-								return { ...current, nativeDefaultModels };
-							});
-							if (state.defaultModel === undefined)
-								yield* publishProjectSetting({
-									_tag: "defaultModel",
-									...(nativeDefault
-										? {
-												model: nativeDefault.modelID,
-												provider: nativeDefault.providerID,
-											}
-										: {}),
-									variant: state.defaultVariant,
-								});
-						}),
-					);
 				providers.push(
 					...connectedOpenCodeProviders(
 						openCodeProviderResult.success,

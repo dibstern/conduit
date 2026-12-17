@@ -6,37 +6,15 @@ import { ProcessHarness } from "../../helpers/process-harness.js";
 
 // Failure cases: reading the native default starts or probes a stopped instance,
 // the first catalog entry overrides the project config, the browser never hears
-// the hydrated default, or discovery after stop starts the instance again.
+// the hydrated default, discovery after stop starts the instance again, or the
+// native default reaches only browsers that list models.
 describe("OpenCode project model catalog", () => {
 	let harness: ProcessHarness | undefined;
 	let evidence: Record<string, unknown> = {};
+	let artifact = "";
 
-	afterEach(async ({ task }) => {
-		if (!harness) return;
-		const fixture = harness;
-		try {
-			await fixture.terminate();
-			evidence["requests"] = fixture.opencodeRequests();
-			evidence["failures"] =
-				task.result?.errors?.map(({ message }) => message) ?? [];
-		} finally {
-			try {
-				await fixture.dispose();
-				fixture.assertNoRunners();
-			} finally {
-				mkdirSync("test-results", { recursive: true });
-				writeFileSync(
-					"test-results/rqbc-6-model-catalog.json",
-					JSON.stringify({ ...evidence, process: fixture.proof() }, null, 2),
-				);
-				harness = undefined;
-			}
-		}
-	});
-
-	it("selects the project-config default once OpenCode runs and never starts it for discovery", async () => {
-		evidence = { ticket: "conduit-test-rqbc.6", at: new Date().toISOString() };
-		const instanceId = MANAGED_OPENCODE_ACCOUNT_ID;
+	/** A daemon whose project config names fake/model-b over the catalog's model-a. */
+	const startFixture = async () => {
 		const fixture = ProcessHarness.create({
 			dist: resolve(process.env["CONDUIT_TEST_DIST"] ?? "dist"),
 			foregroundCli: true,
@@ -73,6 +51,37 @@ describe("OpenCode project model catalog", () => {
 			}),
 		);
 		await fixture.restart();
+		return fixture;
+	};
+
+	afterEach(async ({ task }) => {
+		if (!harness) return;
+		const fixture = harness;
+		try {
+			await fixture.terminate();
+			evidence["requests"] = fixture.opencodeRequests();
+			evidence["failures"] =
+				task.result?.errors?.map(({ message }) => message) ?? [];
+		} finally {
+			try {
+				await fixture.dispose();
+				fixture.assertNoRunners();
+			} finally {
+				mkdirSync("test-results", { recursive: true });
+				writeFileSync(
+					`test-results/${artifact}.json`,
+					JSON.stringify({ ...evidence, process: fixture.proof() }, null, 2),
+				);
+				harness = undefined;
+			}
+		}
+	});
+
+	it("selects the project-config default once OpenCode runs and never starts it for discovery", async () => {
+		evidence = { ticket: "conduit-test-rqbc.6", at: new Date().toISOString() };
+		artifact = "rqbc-6-model-catalog";
+		const instanceId = MANAGED_OPENCODE_ACCOUNT_ID;
+		const fixture = await startFixture();
 		const browser = await fixture.connect();
 		evidence["cold"] = await browser.getModels(instanceId);
 		expect(fixture.opencodeRequests()).toEqual([]);
@@ -119,4 +128,25 @@ describe("OpenCode project model catalog", () => {
 		);
 		await browser.close();
 	}, 120_000);
+
+	it("tells a browser that never lists models OpenCode's native default once OpenCode connects", async () => {
+		evidence = {
+			ticket: "conduit-test-5dwwx.51",
+			at: new Date().toISOString(),
+		};
+		artifact = "5dwwx-51-native-default";
+		const fixture = await startFixture();
+		const browser = await fixture.connect();
+		const cursor = browser.frames.length;
+		await browser.startInstance(MANAGED_OPENCODE_ACCOUNT_ID);
+		evidence["defaultUpdate"] = await browser.waitFor(
+			(message) =>
+				message["type"] === "project_setting" &&
+				message["_tag"] === "defaultModel" &&
+				message["provider"] === "fake" &&
+				message["model"] === "model-b",
+			cursor,
+		);
+		await browser.close();
+	});
 });

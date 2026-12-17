@@ -5,7 +5,7 @@
 // For importable classes/interfaces the concrete type is used directly.
 // For inline/structural types a Shape interface is defined here.
 
-import { type Cause, Context, Effect, Layer, Option } from "effect";
+import { type Cause, Context, Effect, Layer, Option, Ref } from "effect";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../contracts/provider-instance.js";
 import * as Failure from "../../../effect/failure-classification.js";
 
@@ -28,6 +28,14 @@ import {
 	OpenCodeInstancesTag,
 	type OpenCodeUnavailable,
 } from "../../daemon/Services/opencode-instances-service.js";
+import {
+	type ProjectSettingsTag,
+	publishNativeDefaultModel,
+} from "./project-settings.js";
+import type {
+	ModelOverride,
+	OverridesStateTag,
+} from "./session-overrides-state.js";
 import type { SessionStatusPollerService } from "./session-status-poller.js";
 
 /** Shape for the statusPoller field — methods needed by project effects and lifecycle wiring. */
@@ -174,10 +182,19 @@ export class OpenCodeModelServiceTag extends Context.Service<
 	OpenCodeModelService
 >()("OpenCodeModelService") {}
 
+/**
+ * Owns each OpenCode instance's catalog, including OpenCode's native default
+ * model, and publishes the project's defaultModel row when that default changes.
+ */
 export const OpenCodeModelServiceLive: Layer.Layer<
 	OpenCodeModelServiceTag,
 	never,
-	AccountDirectory | OpenCodeInstancesTag | ConfigTag | LoggerTag
+	| AccountDirectory
+	| OpenCodeInstancesTag
+	| ConfigTag
+	| LoggerTag
+	| ProjectSettingsTag
+	| OverridesStateTag
 > = Layer.effect(
 	OpenCodeModelServiceTag,
 	Effect.gen(function* () {
@@ -185,6 +202,9 @@ export const OpenCodeModelServiceLive: Layer.Layer<
 		const config = yield* ConfigTag;
 		const log = yield* LoggerTag;
 		const accounts = yield* AccountDirectory;
+		const settings = yield* Effect.context<
+			ProjectSettingsTag | OverridesStateTag
+		>();
 		const defaultInstanceId = accounts
 			.defaultFor("opencode")
 			.pipe(
@@ -195,6 +215,16 @@ export const OpenCodeModelServiceLive: Layer.Layer<
 				),
 			);
 		const catalogs = new Map<string, OpenCodeProviderList>();
+		const announced = yield* Ref.make<ModelOverride | undefined>(undefined);
+		/** Only the default instance's native default stands in for the default model. */
+		const announceNativeDefault = (instanceId: string) =>
+			Effect.gen(function* () {
+				if (instanceId !== (yield* defaultInstanceId)) return;
+				yield* publishNativeDefaultModel(announced).pipe(
+					Effect.provideService(OpenCodeModelServiceTag, service),
+					Effect.provide(settings),
+				);
+			});
 		const refresh = (
 			opencode: OpenCodeAPI,
 			instanceId: string,
@@ -219,6 +249,7 @@ export const OpenCodeModelServiceLive: Layer.Layer<
 					...(nativeDefaultModel === undefined ? {} : { nativeDefaultModel }),
 				};
 				catalogs.set(instanceId, catalog);
+				yield* announceNativeDefault(instanceId);
 				return catalog;
 			}).pipe(
 				Effect.catch((error) => {
@@ -228,7 +259,7 @@ export const OpenCodeModelServiceLive: Layer.Layer<
 						: Effect.fail(error);
 				}),
 			);
-		return {
+		const service: OpenCodeModelService = {
 			listProviders: ({
 				startIfStopped = false,
 				instanceId,
@@ -275,6 +306,7 @@ export const OpenCodeModelServiceLive: Layer.Layer<
 					});
 				}).pipe(Effect.scoped),
 		};
+		return service;
 	}),
 );
 

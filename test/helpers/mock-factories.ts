@@ -914,6 +914,8 @@ export function makeTestHandlerLayer(
 						openCodeInstancesLayer,
 						configLayer,
 						loggerLayer,
+						overridesStateLayer,
+						ProjectSettingsLive,
 					),
 				),
 			);

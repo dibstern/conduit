@@ -274,7 +274,6 @@ const directory = new Map([
 // The project's defaults; a session's mode lives on its row in the store.
 const overrides = Ref.makeUnsafe<OverridesState>({
 	defaultModel: undefined,
-	nativeDefaultModels: new Map(),
 	defaultAgent: undefined,
 	defaultVariant: "",
 	defaultPermissionMode: "ask",

@@ -80,7 +80,7 @@ import {
 	SessionManagerServiceTag,
 } from "../../project-services/Services/session-manager-service.js";
 import { SessionManagerCoordinationTag } from "../../project-services/Services/session-manager-state.js";
-import type { OverridesStateTag } from "../../project-services/Services/session-overrides-state.js";
+import { OverridesStateTag } from "../../project-services/Services/session-overrides-state.js";
 import type { SessionSetupTag } from "../../project-services/Services/session-setup.js";
 import {
 	makePollerPubSubLive,
@@ -264,6 +264,8 @@ export const makeProjectServicesLive = (options: {
 											),
 										}).pipe(Layer.provideMerge(Layer.succeedContext(store))),
 									);
+									// The catalogs below publish into them, so they come first.
+									const settings = yield* Layer.build(ProjectSettingsLive);
 									// Built with the folders the project had at first use; a
 									// catalog is per OpenCode instance, not per folder.
 									const models = yield* Layer.build(
@@ -273,7 +275,9 @@ export const makeProjectServicesLive = (options: {
 													Context.pick(
 														AccountDirectory,
 														OpenCodeInstancesTag,
+														OverridesStateTag,
 													)(shared).pipe(
+														Context.merge(settings),
 														Context.add(
 															ConfigTag,
 															projectConfig(project, daemon),
@@ -319,7 +323,7 @@ export const makeProjectServicesLive = (options: {
 									// generation that started them (82tn.16 slice 5).
 									const titles = yield* Layer.build(
 										makeSessionTitleServiceLive().pipe(
-											Layer.provideMerge(ProjectSettingsLive),
+											Layer.provideMerge(Layer.succeedContext(settings)),
 											Layer.provide(Layer.succeedContext(projectBase)),
 										),
 									);
