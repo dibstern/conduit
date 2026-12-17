@@ -238,7 +238,8 @@ const checkoutPercents = (onPercent: (percent: number) => void) => {
 
 /**
  * Checks out each repository's worktree in turn. The percent is the mean across
- * checkouts, reported once per change of its integer.
+ * checkouts, reported once per 5% step: Git prints every percent, and each
+ * report re-sends the session row to every client.
  */
 const checkOut = (
 	git: Git,
@@ -265,7 +266,7 @@ const checkOut = (
 					checkoutPercents((percent) =>
 						Queue.offerUnsafe(
 							percents,
-							Math.floor((index * 100 + percent) / checkouts.length),
+							Math.floor((index * 100 + percent) / (checkouts.length * 5)) * 5,
 						),
 					),
 				),
