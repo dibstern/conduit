@@ -60,9 +60,9 @@ anchor() {
 }
 echo "Anchors:"
 anchor admission src/lib/provider/orchestration-engine.ts "status = 'pending'"
-anchor timeout-pending src/lib/domain/project-services/Services/pending-interaction-service.ts "pa.status = 'pending'"
-anchor timeout-identity src/lib/domain/project-services/Services/pending-interaction-service.ts "current.get(entry.requestId) === entry"
-anchor timeout-identity src/lib/domain/project-services/Services/pending-interaction-service.ts "if (current.get(id) === entry) {"
+anchor timeout-pending src/lib/persistence/effect/run-ledger-store.ts "WHERE type = 'permission' AND status = 'pending'"
+anchor timeout-pending src/lib/provider/run-ledger/run-ledger-decider.ts "interaction.resolved ||"
+anchor timeout-one-write src/lib/domain/persistence/Services/run-ledger-scheduler.ts "yield* answerTimedOutPermissions("
 anchor ingest-redelivered src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts 'stored.status === "resolved";'
 anchor delete-only src/lib/provider/project-event-sink.ts "deps.pendingInteractions.resolvePermissionRequest("
 anchor runner-late-answer src/lib/provider/runner/runner-sink-bindings.ts "binding.permissions.has(requestId)"

@@ -12,7 +12,6 @@ const claude = {
 	open: "Waiting for an answer",
 	allow: "Got Allow",
 	reject: "Got Deny",
-	failed: "Told the prompt failed",
 	aborted: "Turn stopped",
 };
 
@@ -54,8 +53,6 @@ export const step = (action, from, to) => {
 			return "the user stops the turn";
 		case "RunnerReleases":
 			return "the runner withdraws the prompt";
-		case "RunnerSettlesFailure":
-			return "the runner hears the prompt failed";
 		case "OutboxDelivers":
 			return "the answer is sent to Claude";
 		case "DaemonStartsAsk":
@@ -78,10 +75,7 @@ export const step = (action, from, to) => {
 			return to.browser === "accepted"
 				? "the user clicks Allow"
 				: "the user's late click is refused";
-		case "TimeoutSnapshots":
-		case "TimeoutCommits":
-		case "TimeoutRemoves":
-		case "TimeoutFailsWaiter":
+		case "AlarmAnswers":
 			return "the prompt times out";
 		case "DaemonRestarts":
 			return "the daemon restarts";

@@ -1,11 +1,11 @@
 ---
 name: verify-interactions
-description: Model-check one permission prompt from a runner-backed Claude session with TLA+, from the ask to the provider's answer, raced by the browser's answer, the permission timeout loop, the turn being stopped and a daemon restart. Use when changing PendingInteractionService (beginPermissionRequest, resolvePermissionRequest, markPermissionReplied), the Run Ledger's permission timeout (run-ledger-scheduler.ts alarm write, run-ledger-decider.ts deadlines), the pending_approvals projector, ProviderRuntimeIngestion's redelivered check, the orchestration engine's resolve_permission admission, ProjectEventSink.requestPermission/resolvePermission, runner-sink-bindings requestPermission/resolvePermission/settle, the runner's cancel-interaction handling, or runner reattach replay. Also use when asked whether two answers can both win, whether a late answer can reach Claude, or whether a prompt survives a daemon restart.
+description: Model-check one permission prompt from a runner-backed Claude session with TLA+, from the ask to the provider's answer, raced by the browser's answer, the Run Ledger's permission timeout, the turn being stopped and a daemon restart. Use when changing PendingInteractionService (beginPermissionRequest, resolvePermissionRequest, markPermissionReplied), the Run Ledger's permission timeout (run-ledger-scheduler.ts answerTimedOutPermissions, run-ledger-store.ts ledgerTimedOutPermissions, run-ledger-decider.ts permissionTimeouts), the pending_approvals projector, ProviderRuntimeIngestion's redelivered check, the orchestration engine's resolve_permission admission, ProjectEventSink.requestPermission/resolvePermission, runner-sink-bindings requestPermission/resolvePermission/settle, the runner's cancel-interaction handling, or runner reattach replay. Also use when asked whether two answers can both win, whether a late answer can reach Claude, or whether a prompt survives a daemon restart.
 ---
 
 # Verify permission prompts
 
-One permission prompt from a Claude session whose provider runs in a runner process. Claude waits on a Deferred in the runner. The daemon records the prompt, shows a card, and holds its own waiter. Four things can settle the prompt: the user's answer (through the orchestration engine), the permission timeout loop, the turn being stopped (the runner withdraws the prompt and the daemon writes its own Deny), and a daemon restart in between. `PermissionAnswer.tla` explores every interleaving of those steps.
+One permission prompt from a Claude session whose provider runs in a runner process. Claude waits on a Deferred in the runner. The daemon records the prompt, shows a card, and holds its own waiter. Four things can settle the prompt: the user's answer (through the orchestration engine), the Run Ledger alarm at the permission timeout (one write that records Deny and queues its delivery), the turn being stopped (the runner withdraws the prompt and the daemon writes its own Deny), and a daemon restart in between. `PermissionAnswer.tla` explores every interleaving of those steps.
 
 ## Rules
 
@@ -13,7 +13,7 @@ One permission prompt from a Claude session whose provider runs in a runner proc
 |---|---|---|
 | `OneAnswerWins` | Once the card is settled its decision never changes, and an answer the user was told was accepted is the one that stands. | The card and history say Deny after the user was told Allow, or the reverse. |
 | `ProviderGetsWinningAnswer` | Claude acts only on the answer that won; a late answer after a timeout or a stop never reaches it. | Claude runs a tool the card says was denied. |
-| `NoWaiterLeftHanging` | When the card is settled and nothing is in flight, no daemon waiter, runner waiter or memory entry is left open. | A fiber or Claude turn waits forever; the timeout loop keeps a dead entry. |
+| `NoWaiterLeftHanging` | When the card is settled and nothing is in flight, no daemon waiter, runner waiter or memory entry is left open. | A fiber or Claude turn waits forever; a dead entry lingers in memory. |
 | `PromptSurvivesRestart` | At rest, a card is shown exactly while Claude waits, and the daemon then holds a live entry for it. | After a restart a card asks for an answer nobody waits for, or Claude waits with no card. |
 
 ## Baseline at the sync commit
@@ -37,13 +37,13 @@ Claude never runs the tool (the turn was stopped), so the harm is a contradictor
 3. The daemon restarts before it handles the cancel.
 4. On reattach, `runner-spool.ts` `attach` resends the unacknowledged cancel. The request is not resent: the spool dropped it from `pendingInteractions` on cancel, and `runner-starter.ts` resends only `hello.pendingOutputs`.
 5. cancel-interaction carries no `kind`, so `runner-provider-instance.ts` only runs `FiberMap.remove` on an empty map. Nothing writes a resolution.
-6. `resolveOrphanedClaudePermissions` skips the row because the runner process is alive, and the timeout loop only sees memory entries. The card stays until someone answers it.
+6. `resolveOrphanedClaudePermissions` skips the row because the runner process is alive. The card stays, with nothing waiting on it, until someone answers it or its Run Ledger timeout (`CONDUIT_PERMISSION_TIMEOUT_MS`, 5 minutes by default) records Deny. The model treats that timeout as a clock step, not an internal one, so the minutes before it count as at rest.
 
 Replayed: **no** (needs a runner and a daemon restart). Each step was read in the code at the sync commit.
 
 ## Does my change touch this?
 
-Yes if the diff touches a symbol in the coverage record, or changes: what reads `pending_approvals.status` and whether it does so inside the write; the projector's resolve UPDATE; what the engine's admission checks; when the timeout loop claims, removes or fails an entry; how ProjectEventSink settles its waiter; what the runner emits on cancel or release; what reattach resends.
+Yes if the diff touches a symbol in the coverage record, or changes: what reads `pending_approvals.status` and whether it does so inside the write; the projector's resolve UPDATE; what the engine's admission checks; when the Run Ledger alarm answers a permission (its `status = 'pending'` read, the deadline that any answer closes, the one write that records Deny and enqueues it); how ProjectEventSink settles its waiter; what the runner emits on cancel or release; what reattach resends.
 
 ## Run
 
@@ -52,13 +52,13 @@ pnpm verify:formal verify-interactions
 ```
 
 It runs `check.sh`, then lists the covered files that changed since the sync commit. `bash .agents/skills/verify-interactions/check.sh` runs the check alone. TLC 1.7.4 comes from `scripts/tlc.sh`, which says how to install it if it is missing. It takes a few seconds and does three things:
-1. **Anchors.** Greps each guard the model relies on. `ANCHOR GONE [name]` means the code moved or a guard was dropped. Read the diff there, then run `check.sh break name` to see what the dropped guard allows (names: `admission`, `timeout-pending`, `ingest-redelivered`, `delete-only`). For `timeout-identity`, `runner-late-answer` or `finding-F1`, read the change and update the model by hand.
-2. **Gate.** With `Fix = TRUE`, the three safety rules must hold (1,959 states).
+1. **Anchors.** Greps each guard the model relies on. `ANCHOR GONE [name]` means the code moved or a guard was dropped. Read the diff there, then run `check.sh break name` to see what the dropped guard allows (names: `admission`, `timeout-pending`, `ingest-redelivered`, `delete-only`). For `timeout-one-write`, `runner-late-answer` or `finding-F1`, read the change and update the model by hand.
+2. **Gate.** With `Fix = TRUE`, the three safety rules must hold (478 states).
 3. **Known findings.** F1 and F2 must still break, with the paths above.
 
 Exit 0 is the baseline. 1: an anchor is gone or the gate broke. 2: a known finding no longer breaks, so update this file. 3: TLC errored or is not installed.
 
-Then read the model with the pstack `/statechart` skill, on copies in a scratch folder outside the repo: `PermissionAnswer.tla` with `PermissionAnswer.cfg` and the view `view.mjs`. That run reaches 1,963 states, over the chart budget, so the chart draws the two bug paths. Expect exactly F1 and F2 above. Read every TLC result through it, including a `Fix = TRUE` or `Break` run.
+Then read the model with the pstack `/statechart` skill, on copies in a scratch folder outside the repo: `PermissionAnswer.tla` with `PermissionAnswer.cfg` and the view `view.mjs`. That run reaches 480 states and draws the whole chart (15 states, 22 arrows). Expect exactly F1 and F2 above. Read every TLC result through it, including a `Fix = TRUE` or `Break` run.
 
 ## Real bug or modeling error
 
@@ -75,17 +75,18 @@ Then read the model with the pstack `/statechart` skill, on copies in a scratch 
 
 ## Coverage record
 
-Sync commit: `13b0d1633` (model and anchors confirmed against this commit).
+Sync commit: `298f0e7f3` (model and anchors confirmed against this commit).
 
-Proven on a scratch break: removing `AND status = 'pending'` from the engine's resolve admission made the check exit 1 with `ANCHOR GONE [admission]`, and `break admission` broke `OneAnswerWins` (8 states: the timeout denies, then the user's Allow is admitted) and `ProviderGetsWinningAnswer` (9 states: Claude gets Allow after Deny won). After the revert the check exited 0. In the model alone, `timeout-pending` breaks `OneAnswerWins` and `ProviderGetsWinningAnswer`, `ingest-redelivered` breaks `OneAnswerWins`, and `delete-only` breaks `NoWaiterLeftHanging` (the daemon's waiter is never completed; only the runner's later cancel frees the fiber).
+Proven on a scratch break: removing `AND status = 'pending'` from the engine's resolve admission made the check exit 1 with `ANCHOR GONE [admission]`, and `break admission` broke `OneAnswerWins` (6 states: the timeout denies, then the user's Allow is admitted) and `ProviderGetsWinningAnswer` (7 states: Claude gets Allow after Deny won). After the revert the check exited 0. In the model alone, `timeout-pending` breaks `OneAnswerWins` and `ProviderGetsWinningAnswer` (6 and 7 states: the user's Allow is admitted, then the alarm denies), `ingest-redelivered` breaks `OneAnswerWins`, and `delete-only` breaks `NoWaiterLeftHanging` (the daemon's waiter is never completed; only the runner's later cancel frees the fiber).
+
+`timeout-pending` stands for two guards in the code, either of which keeps the alarm off a prompt the user already answered: `ledgerTimedOutPermissions` reads `status = 'pending'` inside the alarm's write, and `permissionTimeouts` drops a deadline once its interaction is resolved or delivered. Replayed: **partly**. Dropping `interaction.resolved ||` from `permissionTimeouts` fails `RL-064` in `test/unit/persistence/run-ledger.test.ts`. Dropping the SQL `status = 'pending'` fails no unit test; read from the code, on its own it would only let a later alarm in the same session record a second Deny, since `timedOutPermissionIds` keeps every prompt the ledger ever timed out. The interleaving with the user's Allow was not driven in running code.
 
 Covered files (the table's paths are under `src/lib/`):
-`src/lib/provider/runner/runner-sink-bindings.ts`, `src/lib/provider/runner/runner-provider-instance.ts`, `src/lib/provider/project-event-sink.ts`, `src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts`, `src/lib/persistence/effect/projectors-effect.ts`, `src/lib/handlers/permissions.ts`, `src/lib/provider/orchestration-engine.ts`, `src/lib/domain/daemon/Layers/permission-timeout-layer.ts`, `src/lib/domain/project-services/Services/pending-interaction-service.ts`, `src/lib/provider/runner/runner-spool.ts`, `src/lib/provider/runner/runner-starter.ts`, `src/lib/provider/runner/runner-connection.ts`.
+`src/lib/provider/runner/runner-sink-bindings.ts`, `src/lib/provider/runner/runner-provider-instance.ts`, `src/lib/provider/project-event-sink.ts`, `src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts`, `src/lib/persistence/effect/projectors-effect.ts`, `src/lib/handlers/permissions.ts`, `src/lib/provider/orchestration-engine.ts`, `src/lib/domain/persistence/Services/run-ledger-scheduler.ts`, `src/lib/persistence/effect/run-ledger-store.ts`, `src/lib/provider/run-ledger/run-ledger-decider.ts`, `src/lib/domain/project-services/Services/pending-interaction-service.ts`, `src/lib/provider/runner/runner-spool.ts`, `src/lib/provider/runner/runner-starter.ts`, `src/lib/provider/runner/runner-connection.ts`.
 
 | Model element | Code |
 |---|---|
 | `RunnerAsks`, `RunnerReleases` | `provider/runner/runner-sink-bindings.ts` `requestPermission` (Deferred, `permissions.set`, emit, await; `ensuring` deletes and emits cancel-interaction) |
-| `RunnerSettlesFailure` | `runner-sink-bindings.ts` `settle` "interaction-failed" |
 | `OutboxDelivers` | control outbox → `runner-sink-bindings.ts` `resolvePermission` (`binding.permissions.has`, else false) |
 | `ProviderAborts` | Claude's abort of the turn |
 | `DaemonStartsAsk`, `DaemonGetsCancel` | `provider/runner/runner-provider-instance.ts` "permission-request" (`FiberMap.run`) and "cancel-interaction" (`FiberMap.remove`, `withdrawInteraction` only with `kind`) |
@@ -93,7 +94,7 @@ Covered files (the table's paths are under `src/lib/`):
 | `DaemonGetsResolve` | `ProjectEventSink.resolvePermission` → `resolvePermissionRequest` |
 | `DaemonFiberWakes`, `ExitReads`, `ExitCommits` | `requestPermission` onExit → `recordInteraction("permission.resolved")` → `domain/project-services/Services/provider-runtime-ingestion-service.ts` `ingestBatch` (plain read, then `commitAndSignal.write`); `persistence/effect/projectors-effect.ts` `makeApprovalProjector` |
 | `BrowserAnswers` | `handlers/permissions.ts` `handlePermissionResponse` → `provider/orchestration-engine.ts` resolve_permission admission |
-| `TimeoutSnapshots` … `TimeoutFailsWaiter` | stale since `conduit-test-5dwwx.47`: modelled main's deleted in-memory sweep. The timeout is now the Run Ledger alarm's write (`domain/persistence/Services/run-ledger-scheduler.ts`), which appends `permission.resolved` and enqueues the reject answer; the waiter is resolved by that delivered answer, never failed. Re-modelling it is follow-up work. |
+| `AlarmAnswers` | `domain/persistence/Services/run-ledger-scheduler.ts` alarm `commit.write` → `answerTimedOutPermissions`: `persistence/effect/run-ledger-store.ts` `ledgerTimedOutPermissions` (`status = 'pending'`, read in the write), `permission.resolved` reject (`source: permission-timeout`), `enqueueCommittedControlAnswers`; deadline from `provider/run-ledger/run-ledger-decider.ts` `permissionTimeouts`. It reads no daemon memory; the delivered answer settles both waiters through `OutboxDelivers` and `DaemonGetsResolve`. |
 | `DaemonRestarts` | memory loss; `runner-spool.ts` `attach`/`pendingInteractions`, `runner-starter.ts` `hello.pendingOutputs`, `runner-connection.ts` acknowledgement |
 
 ## Not covered
@@ -101,5 +102,6 @@ Covered files (the table's paths are under `src/lib/`):
 - Questions (`markQuestionResolved`, `completeRecoveredQuestion`, async questions), the frontend `QuestionCard` timeout and retry, and conduit approvals (checked by reading only).
 - OpenCode (`permission.replied`, `markPermissionReplied`), Codex, and non-runner Claude.
 - `withdrawInteraction` and `resolveOrphanedClaudePermissions` as racing actors; they share F1's unlocked read.
+- `cancelSessionInteractions` (retired prompts, turn dispatch, runner recovery), which fails the daemon's waiter so the fiber's onExit records Deny and sends interaction-failed to the runner (`runner-sink-bindings.ts` `settle`). The model has no failed waiter since the timeout stopped failing it.
 - More than one prompt, more than one restart, the Always scope and permission rule persistence.
 - How often F1's and F2's windows open in practice.

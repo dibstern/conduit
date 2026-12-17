@@ -2,9 +2,9 @@
 (***************************************************************************)
 (* One permission prompt from a runner-backed Claude session, from the ask *)
 (* to the provider's answer. Who can settle it: the browser (through the   *)
-(* orchestration engine), the permission timeout loop, and the daemon's    *)
-(* own interaction fiber when it exits. The runner process survives a      *)
-(* daemon restart and reattaches.                                          *)
+(* orchestration engine), the Run Ledger alarm at the permission timeout,  *)
+(* and the daemon's own interaction fiber when it exits. The runner        *)
+(* process survives a daemon restart and reattaches.                       *)
 (*                                                                         *)
 (* Every action names the code it models. Paths are under src/lib/.        *)
 (* Fix = TRUE models a candidate fix for the ingestion finding: the        *)
@@ -23,31 +23,25 @@ VARIABLES
     outbox,       \* resolve_permission control outbox row: "empty" | "allow" | "reject" | "done"
     browser,      \* handlers/permissions.ts handlePermissionResponse outcome: "idle" | "accepted" | "refused"
     mem,          \* PendingInteractionService `permissions` Ref entry: "absent" | "live"
-    gen,          \* identity of the live entry (the object takeTimedOutPermissions compares with ===)
-    waiter,       \* the entry's daemon-side Deferred: "none" | "open" | "allow" | "reject" | "failed"
+    waiter,       \* the entry's daemon-side Deferred: "none" | "open" | "allow" | "reject"
     fiber,        \* daemon interaction fiber running ProjectEventSink.requestPermission
     exitDecision, \* decision the fiber's onExit records
     exitSaw,      \* pending_approvals status that ingestion read before its write
-    exitFailed,   \* the fiber failed (not interrupted), so FiberMap onExit sends interaction-failed
-    timeout,      \* takeTimedOutPermissions phase: "idle" | "snapped" | "committed" | "removed"
-    snapGen,      \* entry identity captured by the timeout snapshot
-    runner,       \* runner-side Deferred = what the provider received: "none" | "open" | "allow" | "reject" | "failed" | "aborted"
+    runner,       \* runner-side Deferred = what the provider received: "none" | "open" | "allow" | "reject" | "aborted"
     runnerEntry,  \* runner-sink-bindings.ts `permissions` map still holds the request
     toDaemon,     \* ordered runner output frames: "request" | "resolve-allow" | "resolve-reject" | "cancel"
-    failToRunner, \* interaction-failed command in flight to the runner
-    restarts
+    restarts,
+    alarm         \* the prompt's Run Ledger timeout deadline: "armed" | "fired" (it fires once)
 
-vars == << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision,
-           exitSaw, exitFailed, timeout, snapGen, runner, runnerEntry, toDaemon,
-           failToRunner, restarts >>
+vars == << row, first, outbox, browser, mem, waiter, fiber, exitDecision, exitSaw,
+           runner, runnerEntry, toDaemon, restarts, alarm >>
 
 Init ==
     /\ row = "none" /\ first = "none" /\ outbox = "empty" /\ browser = "idle"
-    /\ mem = "absent" /\ gen = 0 /\ waiter = "none" /\ fiber = "none"
-    /\ exitDecision = "none" /\ exitSaw = "none" /\ exitFailed = FALSE
-    /\ timeout = "idle" /\ snapGen = 0
-    /\ runner = "none" /\ runnerEntry = FALSE /\ toDaemon = << >>
-    /\ failToRunner = FALSE /\ restarts = 0
+    /\ mem = "absent" /\ waiter = "none" /\ fiber = "none"
+    /\ exitDecision = "none" /\ exitSaw = "none"
+    /\ runner = "none" /\ runnerEntry = FALSE /\ toDaemon = << >> /\ restarts = 0
+    /\ alarm = "armed"
 
 \* A committed permission.resolved: the projector UPDATE sets status and decision unguarded.
 Resolve(d) == /\ row' = d
@@ -62,31 +56,23 @@ RunnerAsks ==
     /\ runner = "none"
     /\ runner' = "open" /\ runnerEntry' = TRUE
     /\ toDaemon' = Append(toDaemon, "request")
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, fiber, exitDecision,
+                    exitSaw, restarts, alarm >>
 
 \* The turn is stopped: Claude's abort (claude/claude-permission-service.ts) interrupts the runner's await
 ProviderAborts ==
     /\ runner = "open"
     /\ runner' = "aborted"
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, fiber, exitDecision,
+                    exitSaw, runnerEntry, toDaemon, restarts, alarm >>
 
 \* sink.requestPermission Effect.ensuring: permissions.delete, emit "cancel-interaction"
 RunnerReleases ==
     /\ runnerEntry /\ runner \notin {"none", "open"}
     /\ runnerEntry' = FALSE
     /\ toDaemon' = Append(toDaemon, "cancel")
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, runner, failToRunner, restarts >>
-
-\* RunnerSinkBindings.settle "interaction-failed": Deferred.fail if the request is still held
-RunnerSettlesFailure ==
-    /\ failToRunner
-    /\ failToRunner' = FALSE
-    /\ runner' = IF runnerEntry /\ runner = "open" THEN "failed" ELSE runner
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, runnerEntry, toDaemon, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, fiber, exitDecision,
+                    exitSaw, runner, restarts, alarm >>
 
 \* Control outbox reactor -> runner-provider-instance.ts resolvePermissionEffect -> runner
 \* RunnerSinkBindings.resolvePermission: if permissions.has(id), emit "resolve-permission" then
@@ -98,8 +84,8 @@ OutboxDelivers ==
          THEN /\ toDaemon' = Append(toDaemon, "resolve-" \o outbox)
               /\ runner' = IF runner = "open" THEN outbox ELSE runner
          ELSE UNCHANGED << toDaemon, runner >>
-    /\ UNCHANGED << row, first, browser, mem, gen, waiter, fiber, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, runnerEntry, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, browser, mem, waiter, fiber, exitDecision,
+                    exitSaw, runnerEntry, restarts, alarm >>
 
 -----------------------------------------------------------------------------
 (* Daemon: runner output handling and the interaction fiber *)
@@ -109,8 +95,8 @@ DaemonStartsAsk ==
     /\ toDaemon # << >> /\ Head(toDaemon) = "request" /\ fiber = "none"
     /\ toDaemon' = Tail(toDaemon)
     /\ fiber' = "asking"
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, exitDecision,
-                    exitSaw, exitFailed, timeout, snapGen, runner, runnerEntry, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, exitDecision,
+                    exitSaw, runner, runnerEntry, restarts, alarm >>
 
 \* project-event-sink.ts recordInteraction("permission.asked") -> ProviderRuntimeIngestion commit.
 \* A redelivered ask (the row already exists) appends nothing.
@@ -118,26 +104,25 @@ AskCommits ==
     /\ fiber = "asking"
     /\ row' = IF row = "none" THEN "pending" ELSE row
     /\ fiber' = "registering"
-    /\ UNCHANGED << first, outbox, browser, mem, gen, waiter, exitDecision, exitSaw, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ UNCHANGED << first, outbox, browser, mem, waiter, exitDecision, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* ingestion afterCommit -> onPrompt -> PendingInteractionService.beginPermissionRequest
 \* (stores a new entry with a waiter). Runs after the write lock is released.
 AskRegisters ==
     /\ fiber = "registering"
-    /\ mem' = "live" /\ gen' = gen + 1 /\ waiter' = "open"
+    /\ mem' = "live" /\ waiter' = "open"
     /\ fiber' = "awaiting"
-    /\ UNCHANGED << row, first, outbox, browser, exitDecision, exitSaw, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, exitDecision, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* Deferred.await returns in ProjectEventSink.requestPermission; its onExit begins
 DaemonFiberWakes ==
-    /\ fiber = "awaiting" /\ waiter \in {"allow", "reject", "failed"}
+    /\ fiber = "awaiting" /\ waiter \in Decisions
     /\ fiber' = "exitRead"
-    /\ exitDecision' = IF waiter = "failed" THEN "reject" ELSE waiter
-    /\ exitFailed' = (waiter = "failed")
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, exitSaw,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ exitDecision' = waiter
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* output "resolve-permission" -> ProjectEventSink.resolvePermission -> resolvePermissionRequest
 \* (Ref.modify take-and-delete, then Deferred.succeed). Break "delete-only" stands for
@@ -148,27 +133,26 @@ DaemonGetsResolve ==
        /\ toDaemon' = Tail(toDaemon)
        /\ mem' = "absent"
        /\ waiter' = IF mem = "live" /\ waiter = "open" /\ Break # "delete-only" THEN d ELSE waiter
-    /\ UNCHANGED << row, first, outbox, browser, gen, fiber, exitDecision, exitSaw, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, fiber, exitDecision, exitSaw,
+                    runner, runnerEntry, restarts, alarm >>
 
 \* output "cancel-interaction" -> FiberMap.remove(interactionFibers) interrupts the fiber and waits
 \* for it. An uninterruptible commit/afterCommit ("registering") or a running onExit finishes first.
-\* onExit on failure: resolvePermissionRequest(conduitId, reject) succeeds the waiter.
+\* onExit on interrupt: resolvePermissionRequest(conduitId, reject) succeeds the waiter.
 DaemonGetsCancel ==
     /\ toDaemon # << >> /\ Head(toDaemon) = "cancel"
     /\ fiber \notin {"registering", "exitRead", "exitCommit"}
     /\ toDaemon' = Tail(toDaemon)
     /\ CASE fiber = "awaiting" ->
-              /\ fiber' = "exitRead" /\ exitDecision' = "reject" /\ exitFailed' = FALSE
+              /\ fiber' = "exitRead" /\ exitDecision' = "reject"
               /\ mem' = "absent"
               /\ waiter' = IF mem = "live" /\ waiter = "open" THEN "reject" ELSE waiter
          [] fiber = "asking" ->
               \* interrupted before the ask committed: no conduitId, nothing durable to resolve
               /\ fiber' = "done"
-              /\ UNCHANGED << exitDecision, exitFailed, mem, waiter >>
-         [] OTHER -> UNCHANGED << fiber, exitDecision, exitFailed, mem, waiter >>
-    /\ UNCHANGED << row, first, outbox, browser, gen, exitSaw, timeout, snapGen,
-                    runner, runnerEntry, failToRunner, restarts >>
+              /\ UNCHANGED << exitDecision, mem, waiter >>
+         [] OTHER -> UNCHANGED << fiber, exitDecision, mem, waiter >>
+    /\ UNCHANGED << row, first, outbox, browser, exitSaw, runner, runnerEntry, restarts, alarm >>
 
 \* onExit recordInteraction("permission.resolved") -> ProviderRuntimeIngestion.ingestBatch reads
 \* `stored.status` with plain sql, outside commitAndSignal.write
@@ -177,22 +161,20 @@ ExitReads ==
     /\ fiber = "exitRead"
     /\ exitSaw' = row
     /\ fiber' = "exitCommit"
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, exitDecision, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ UNCHANGED << row, first, outbox, browser, mem, waiter, exitDecision,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 \* commitAndSignal.write appends permission.resolved unless that read saw the row resolved
-\* (`redelivered`); the projector UPDATE has no status = 'pending' guard. Then the FiberMap onExit
-\* sends interaction-failed for a non-interrupt failure.
+\* (`redelivered`); the projector UPDATE has no status = 'pending' guard.
 ExitCommits ==
     /\ fiber = "exitCommit"
     /\ IF \/ exitSaw = "pending" /\ (~Fix \/ row = "pending")
           \/ Break = "ingest-redelivered" /\ exitSaw # "none"
          THEN Resolve(exitDecision)
          ELSE UNCHANGED << row, first >>
-    /\ failToRunner' = (failToRunner \/ exitFailed)
     /\ fiber' = "done"
-    /\ UNCHANGED << outbox, browser, mem, gen, waiter, exitDecision, exitSaw, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, restarts >>
+    /\ UNCHANGED << outbox, browser, mem, waiter, exitDecision, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 -----------------------------------------------------------------------------
 (* Browser answer through the orchestration engine *)
@@ -206,51 +188,33 @@ BrowserAnswers ==
     /\ IF row = "pending" \/ Break = "admission"
          THEN /\ Resolve("allow") /\ outbox' = "allow" /\ browser' = "accepted"
          ELSE /\ browser' = "refused" /\ UNCHANGED << row, first, outbox >>
-    /\ UNCHANGED << mem, gen, waiter, fiber, exitDecision, exitSaw, exitFailed,
-                    timeout, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+    /\ UNCHANGED << mem, waiter, fiber, exitDecision, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts, alarm >>
 
 -----------------------------------------------------------------------------
-(* Permission timeout loop: domain/daemon/Layers/permission-timeout-layer.ts ->
-   PendingInteractionService.takeTimedOutPermissions *)
+(* Permission timeout: the Run Ledger alarm, domain/persistence/Services/run-ledger-scheduler.ts *)
 
-\* T1: Ref.get snapshot, filter by age (any live entry may be old enough)
-TimeoutSnapshots ==
-    /\ timeout = "idle" /\ mem = "live"
-    /\ timeout' = "snapped" /\ snapGen' = gen
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, waiter, fiber, exitDecision, exitSaw,
-                    exitFailed, runner, runnerEntry, toDaemon, failToRunner, restarts >>
-
-\* T2: commit.write { SELECT status = 'pending'; current.get(id) === entry; append
-\* permission.resolved reject (source permission-timeout); enqueueCommittedControlAnswers }
-TimeoutCommits ==
-    /\ timeout = "snapped"
-    /\ IF (row = "pending" \/ (Break = "timeout-pending" /\ row # "none")) /\ mem = "live" /\ gen = snapGen
-         THEN /\ Resolve("reject") /\ outbox' = "reject" /\ timeout' = "committed"
-         ELSE /\ timeout' = "idle" /\ UNCHANGED << row, first, outbox >>
-    /\ UNCHANGED << browser, mem, gen, waiter, fiber, exitDecision, exitSaw, exitFailed,
-                    snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
-
-\* T3: Ref.modify deletes the entry only if current.get(id) === entry
-TimeoutRemoves ==
-    /\ timeout = "committed"
-    /\ IF mem = "live" /\ gen = snapGen
-         THEN /\ mem' = "absent" /\ timeout' = "removed"
-         ELSE /\ timeout' = "idle" /\ UNCHANGED mem
-    /\ UNCHANGED << row, first, outbox, browser, gen, waiter, fiber, exitDecision, exitSaw,
-                    exitFailed, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
-
-\* T4: Deferred.fail(entry.waiter, PendingInteractionCancelled)
-TimeoutFailsWaiter ==
-    /\ timeout = "removed"
-    /\ waiter' = IF waiter = "open" THEN "failed" ELSE waiter
-    /\ timeout' = "idle"
-    /\ UNCHANGED << row, first, outbox, browser, mem, gen, fiber, exitDecision, exitSaw,
-                    exitFailed, snapGen, runner, runnerEntry, toDaemon, failToRunner, restarts >>
+\* At the prompt's deadline (provider/run-ledger/run-ledger-decider.ts permissionTimeouts; any
+\* answer closes it) the scheduler's one commit.write appends evidence.alarm_fired, then
+\* answerTimedOutPermissions: ledgerTimedOutPermissions (persistence/effect/run-ledger-store.ts)
+\* reads pending_approvals status = 'pending' in that write, appends permission.resolved reject
+\* (source permission-timeout), and enqueueCommittedControlAnswers writes the outbox row.
+\* It reads no daemon memory and fails no waiter: the delivered answer settles both waiters.
+\* A clock step, like a person's answer: the deadline is minutes after the ask, so it is not
+\* in Internal, and a state waiting only on it is at rest. Break "timeout-pending" drops both
+\* guards that keep it off a settled prompt: the SQL status read and the deadline closing.
+AlarmAnswers ==
+    /\ alarm = "armed"
+    /\ row = "pending" \/ (Break = "timeout-pending" /\ row # "none")
+    /\ alarm' = "fired"
+    /\ Resolve("reject") /\ outbox' = "reject"
+    /\ UNCHANGED << browser, mem, waiter, fiber, exitDecision, exitSaw,
+                    runner, runnerEntry, toDaemon, restarts >>
 
 -----------------------------------------------------------------------------
-(* Daemon restart. The event store, the outbox and the runner survive; memory does not.
-   domain/daemon/Layers/project-startup.ts restores questions only, so no permission entry
-   returns until the reattached runner replays its open request.
+(* Daemon restart. The event store, the outbox, the Run Ledger and its alarm, and the runner
+   survive; memory does not. domain/daemon/Layers/project-startup.ts restores questions only,
+   so no permission entry returns until the reattached runner replays its open request.
    - A request frame is acknowledged by the receipt its ask commits with (runner-connection.ts).
    - runner-spool.ts `attach` resends unacknowledged frames, so a queued "cancel" survives.
    - runner-spool.ts drops a request from `pendingInteractions` on cancel-interaction, and
@@ -259,31 +223,31 @@ TimeoutFailsWaiter ==
 DaemonRestarts ==
     /\ restarts < MaxRestarts
     /\ restarts' = restarts + 1
-    /\ mem' = "absent" /\ waiter' = "none" /\ fiber' = "none" /\ timeout' = "idle"
-    /\ exitDecision' = "none" /\ exitSaw' = "none" /\ exitFailed' = FALSE /\ failToRunner' = FALSE
+    /\ mem' = "absent" /\ waiter' = "none" /\ fiber' = "none"
+    /\ exitDecision' = "none" /\ exitSaw' = "none"
     /\ LET kept == SelectSeq(toDaemon, LAMBDA f : f # "request") IN
        toDaemon' = IF runnerEntry /\ runner = "open" THEN << "request" >> \o kept ELSE kept
-    /\ UNCHANGED << row, first, outbox, browser, gen, snapGen, runner, runnerEntry >>
+    /\ UNCHANGED << row, first, outbox, browser, runner, runnerEntry, alarm >>
 
 -----------------------------------------------------------------------------
 
 Internal ==
-    \/ RunnerReleases \/ RunnerSettlesFailure \/ OutboxDelivers
+    \/ RunnerReleases \/ OutboxDelivers
     \/ DaemonStartsAsk \/ AskCommits \/ AskRegisters \/ DaemonFiberWakes
     \/ DaemonGetsResolve \/ DaemonGetsCancel \/ ExitReads \/ ExitCommits
-    \/ TimeoutSnapshots \/ TimeoutCommits \/ TimeoutRemoves \/ TimeoutFailsWaiter
 
-\* Nothing is left to happen but people: the user answering or the turn being stopped.
+\* Nothing is left to happen but people and the clock: the user answering, the turn being
+\* stopped, or the permission timeout.
 Quiet == ~ENABLED Internal
 
 Done == Quiet /\ UNCHANGED vars
 
 Next ==
-    \/ RunnerAsks \/ ProviderAborts \/ RunnerReleases \/ RunnerSettlesFailure \/ OutboxDelivers
+    \/ RunnerAsks \/ ProviderAborts \/ RunnerReleases \/ OutboxDelivers
     \/ DaemonStartsAsk \/ AskCommits \/ AskRegisters \/ DaemonFiberWakes
     \/ DaemonGetsResolve \/ DaemonGetsCancel \/ ExitReads \/ ExitCommits
     \/ BrowserAnswers
-    \/ TimeoutSnapshots \/ TimeoutCommits \/ TimeoutRemoves \/ TimeoutFailsWaiter
+    \/ AlarmAnswers
     \/ DaemonRestarts
     \/ Done
 
@@ -298,10 +262,10 @@ TypeOK ==
     /\ outbox \in {"empty", "done"} \cup Decisions
     /\ browser \in {"idle", "accepted", "refused"}
     /\ mem \in {"absent", "live"}
-    /\ waiter \in {"none", "open", "failed"} \cup Decisions
+    /\ waiter \in {"none", "open"} \cup Decisions
     /\ fiber \in {"none", "asking", "registering", "awaiting", "exitRead", "exitCommit", "done"}
-    /\ timeout \in {"idle", "snapped", "committed", "removed"}
-    /\ runner \in {"none", "open", "failed", "aborted"} \cup Decisions
+    /\ runner \in {"none", "open", "aborted"} \cup Decisions
+    /\ alarm \in {"armed", "fired"}
 
 \* Exactly one answer wins: once the card is settled its decision never changes,
 \* and an answer the browser was told was accepted is the one that stands.
@@ -312,8 +276,7 @@ OneAnswerWins ==
 \* The provider never acts on an answer other than the one that won; a late answer
 \* after a timeout or a stop never reaches it as a second answer.
 ProviderGetsWinningAnswer ==
-    /\ runner \in Decisions => runner = first
-    /\ runner = "failed" => first # "allow"
+    runner \in Decisions => runner = first
 
 \* Once the prompt is settled and nothing else is in flight, no waiter is left open:
 \* not the daemon's, not the provider's, and no live entry lingers in memory.
@@ -324,7 +287,7 @@ NoWaiterLeftHanging ==
         /\ mem = "absent"
 
 \* At rest, including after a daemon restart, a card is shown exactly while the provider
-\* waits, and the daemon holds a live entry for it (so the timeout loop can expire it).
+\* waits, and the daemon holds a live entry for it (so the delivered answer settles its waiter).
 PromptSurvivesRestart ==
     Quiet =>
         /\ (row = "pending") <=> (runner = "open")
