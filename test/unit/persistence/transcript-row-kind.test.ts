@@ -98,6 +98,8 @@ describe("Transcript row kind and cause", () => {
 					.messages.flatMap((row) => row.parts ?? [])
 					.filter((part) => part.type === "notice"),
 			).toMatchObject([{ type: "notice", text: "Heads up" }]);
+			// The setup row is the only one the history count leaves out.
+			expect((yield* read.getSessionHistoryMetadata("s")).messageCount).toBe(5);
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 
