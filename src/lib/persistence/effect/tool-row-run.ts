@@ -164,24 +164,32 @@ export const stampThinkingRun = (sessionId: string, partId: string) =>
 			WHERE id = ${partId}`;
 	});
 
+/** The subagent session a tool row `p` names, if it is a Task row (5dwwx.5): Claude's
+ *  `childSessionId`, OpenCode's `sessionId`. A Task row's own tool.running is a ping. */
+export const TASK_SUBAGENT_SQL = `CASE WHEN json_valid(p.metadata) THEN COALESCE(
+	json_extract(p.metadata, '$.childSessionId'), json_extract(p.metadata, '$.sessionId')) END`;
+
 /**
  * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
  * progress or, without any, its start. A background row (ADR-0017) runs beside the Run by design, so it is
  * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in
- * its own session; a Task row names its subagent session (5dwwx.5) under `childSessionId`, or
- * OpenCode's `sessionId`.
+ * its own session. A Task row's own progress is only pings, so it is quiet since its family's
+ * progress (5dwwx.32.1), which nested subagents credit through the Task rows above them.
  */
 export const quietTools = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
+		const subagent = sql.literal(TASK_SUBAGENT_SQL);
 		return yield* sql<
 			Omit<QuietTool, "subagent"> & { subagent: string | null }
 		>`
 			SELECT p.id AS toolId, COALESCE(p.tool_name, 'Tool') AS name,
 				COALESCE(p.started_at, p.created_at) AS startedAt,
-				COALESCE(p.last_progress_at, p.started_at, p.created_at) AS quietSince,
-				CASE WHEN json_valid(p.metadata) THEN COALESCE(json_extract(p.metadata, '$.childSessionId'),
-					json_extract(p.metadata, '$.sessionId')) END AS subagent
+				CASE WHEN ${subagent} IS NULL
+					THEN COALESCE(p.last_progress_at, p.started_at, p.created_at)
+					ELSE MAX(COALESCE(p.started_at, p.created_at), COALESCE(p.family_progress_at, 0))
+				END AS quietSince,
+				${subagent} AS subagent
 			FROM message_parts p JOIN messages m ON m.id = p.message_id
 			WHERE m.session_id = ${sessionId} AND p.type = 'tool' AND p.ended_at IS NULL
 				AND p.background = 0

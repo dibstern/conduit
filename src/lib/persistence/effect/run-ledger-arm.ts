@@ -62,7 +62,7 @@ import {
 } from "./run-ledger-store.js";
 import { stampSessionVersions } from "./session-version.js";
 import { endToolCalls } from "./tool-call-end.js";
-import { quietTools } from "./tool-row-run.js";
+import { quietTools, TASK_SUBAGENT_SQL } from "./tool-row-run.js";
 import { writeTranscriptNotice } from "./transcript-notice.js";
 
 /**
@@ -370,7 +370,9 @@ export const writeOutcomeRow = (
  * A subagent works for its parent (5dwwx.5). Its sessions, the rows whose parent_id leads here
  * (side threads aside), add their activity to the parent's, and an open Task row naming one is
  * quiet since that subagent's latest progress rather than its own last update, which for Claude is
- * a ping while the subagent's tool runs. Neither a ping nor provider.alive is progress.
+ * a ping while the subagent's tool runs. Neither a ping, on this Task row or a nested one, nor
+ * provider.alive is progress. Claude parents a nested subagent to the root, not its launcher, so
+ * the row's family progress, credited up its Task rows, counts too (5dwwx.32.1).
  */
 const silenceReading = (event: StoredEvent) =>
 	Effect.gen(function* () {
@@ -386,7 +388,10 @@ const silenceReading = (event: StoredEvent) =>
 				UNION SELECT s.id, COALESCE(f.subagent, s.id) FROM sessions s
 					JOIN family f ON s.parent_id = f.id WHERE s.side_thread = 0)
 			SELECT f.subagent, MAX(e.created_at) AS at,
-				COALESCE(MAX(CASE WHEN e.type <> 'provider.alive' THEN e.created_at END), 0) AS progress
+				COALESCE(MAX(CASE WHEN e.type = 'provider.alive' OR (e.type = 'tool.running'
+					AND EXISTS (SELECT 1 FROM message_parts p WHERE p.id = json_extract(e.data, '$.partId')
+						AND ${sql.literal(TASK_SUBAGENT_SQL)} IS NOT NULL))
+					THEN NULL ELSE e.created_at END), 0) AS progress
 			FROM family f LEFT JOIN events e ON e.session_id = f.id
 				AND e.sequence < ${event.sequence} AND e.type IN ${sql.in(ACTIVITY_TYPES)}
 			GROUP BY f.subagent`;
@@ -397,13 +402,17 @@ const silenceReading = (event: StoredEvent) =>
 			),
 		);
 		const tools = (yield* quietTools(event.sessionId)).map(
-			({ subagent, ...tool }): QuietTool => {
-				if (subagent === null) return tool;
-				const since = progress.get(subagent);
-				return since === undefined
-					? { ...tool, subagent }
-					: { ...tool, subagent, quietSince: Math.max(tool.startedAt, since) };
-			},
+			({ subagent, ...tool }): QuietTool =>
+				subagent === null
+					? tool
+					: {
+							...tool,
+							subagent,
+							quietSince: Math.max(
+								tool.quietSince,
+								progress.get(subagent) ?? 0,
+							),
+						},
 		);
 		return {
 			reading: {
@@ -1078,17 +1087,21 @@ const stampWithdrawn = (
 /**
  * D64 (5dwwx.32.3): a subagent's progress, any activity but a ping, is activity for every
  * session above it, naming the child on the path to each. Only a session whose row says a notice
- * is outstanding loads its ledger, so a subagent's events cost one walk up its parents.
+ * is outstanding loads its ledger, so a subagent's events cost one walk up its parents. A nested
+ * Task row's own tool.running is a ping too (5dwwx.32.1).
  */
 const withdrawAbove = (event: StoredEvent, ctx: ProjectionContext) =>
 	Effect.gen(function* () {
 		if (!activity.has(event.type) || event.type === "provider.alive")
 			return untouched;
 		const sql = yield* SqlClient.SqlClient;
+		const ping = event.type === "tool.running" ? event.data.partId : null;
 		const above = yield* sql<{ session_id: string; subagent: string }>`
 			WITH RECURSIVE up(id, subagent) AS (
 				SELECT parent_id, id FROM sessions
 					WHERE id = ${event.sessionId} AND side_thread = 0 AND parent_id IS NOT NULL
+						AND NOT EXISTS (SELECT 1 FROM message_parts p WHERE p.id = ${ping}
+							AND ${sql.literal(TASK_SUBAGENT_SQL)} IS NOT NULL)
 				UNION SELECT s.parent_id, s.id FROM up JOIN sessions s ON s.id = up.id
 					WHERE s.side_thread = 0 AND s.parent_id IS NOT NULL)
 			SELECT r.session_id, up.subagent FROM up

@@ -796,7 +796,9 @@ For a runner-held send these chains are never stored: they are a view over the h
   its start. A subagent's activity is its parent's: the sessions whose `parent_id` leads to the
   session (side threads aside) add theirs to `lastActivityAt`, and an open row naming one of them
   (`childSessionId`, OpenCode's `sessionId`) is quiet since that subagent's latest activity other
-  than `provider.alive`, or else its start, not since its own last progress. Firing at `now`:
+  than `provider.alive` or a Task row's own `tool.running`, or its family's progress
+  (`family_progress_at`, credited up the Task rows by `parent_tool_id`), whichever is later, or
+  else its start, not since its own last progress. Firing at `now`:
   1. Late: `now > at + lateMs` (the daemon or machine slept) posts nothing and re-arms
      `floor = checkedAt = now`, `at = now + modelMs`.
   2. Otherwise, with no open tool, the model is due at `max(lastActivityAt, floor) + modelMs`;
@@ -835,7 +837,7 @@ For a runner-held send these chains are never stored: they are a view over the h
   `subagent` for an event of a subagent's session. A row closed by its Run's end withdraws nothing,
   as the Run's end withdraws nothing.
   A subagent's progress reaches its parent's ledger: on an activity event other than
-  `provider.alive` in a session with a parent, the arm walks `parent_id` up (side threads aside, as
+  `provider.alive` or a Task row's own `tool.running` in a session with a parent, the arm walks `parent_id` up (side threads aside, as
   the reading does) to the sessions whose row says a notice is outstanding, and folds into each
   `activity` naming as `subagent` that session's child on the path. It walks on every such event,
   not only while a notice names that child: the row says only that some notice is outstanding, and
@@ -6873,6 +6875,19 @@ was lost on restart, kept no record of a pending interaction and could not be re
   last did something. The translator and the tool projector are unchanged.
   Credit is exact at alarm time, not throttled to 30 s as the bead's acceptance said: the pull
   design has no throttle to share.
+- Nested subagents (bead `conduit-test-5dwwx.32.1`): a nested Task row lives in its subagent's
+  session, and Claude parents the grandchild's session to the root, not its launcher, so the
+  `parent_id` subtree mixed the launcher's pings on that row into the progress of the Task above,
+  and a stuck grandchild never let its grandparent's notice post. The subtree reading now leaves
+  out a Task row's own `tool.running`, and a Task row also reads its family's progress from
+  `family_progress_at`, which the tool projector already credits up the Task rows
+  (`parent_tool_id`) for the Task card (`conduit-test-5dwwx.32.4`), pings excluded, so a working
+  grandchild parented to the root still counts. The subtree reading stays: the family clock misses
+  progress the event log has (a `message.snapshot`, a tool row stamped before its Task named its
+  child). The arm's walk up `parent_id` skips a Task row's own `tool.running`. Gap
+  (`conduit-test-5dwwx.32.8`): the walk names the child on the `parent_id` path, so a Claude
+  grandchild's progress after its grandparent's Task notice does not withdraw it; its launcher's
+  next progress or the Task's end does.
 
 | Option | Verdict |
 |---|---|

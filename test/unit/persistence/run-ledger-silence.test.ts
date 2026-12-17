@@ -34,11 +34,15 @@
 // 24. a parallel tool's output, a ping or provider.alive withdraws it;
 // 25. a Task row's own tool.running (Claude's ping) withdraws it, or its subagent's progress does not;
 // 26. a replay from scratch withdraws differently.
+// Nested subagents (5dwwx.32.1), in Claude's stored shape (a grandchild's session row names the root):
+// 27. Claude's pings on a nested Task row hold off its grandparent's Task notice, or withdraw it;
+// 28. a working grandchild under a quiet subagent lets its grandparent's Task notice post.
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
 // test-results/5dwwx-5-run-ledger-subagent-silence.json, and the withdrawals' to
 // test-results/5dwwx-32-2-run-ledger-silence-withdrawn.json, and the tool notices' to
-// test-results/5dwwx-32-3-run-ledger-tool-notice-withdrawn.json.
+// test-results/5dwwx-32-3-run-ledger-tool-notice-withdrawn.json, and the nested subagents' to
+// test-results/5dwwx-32-1-run-ledger-nested-subagent-silence.json.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +82,7 @@ let toolArtifact: unknown;
 let subagentArtifact: unknown;
 let withdrawnArtifact: unknown;
 let toolWithdrawnArtifact: unknown;
+let nestedArtifact: unknown;
 
 afterAll(() => {
 	mkdirSync("test-results", { recursive: true });
@@ -100,6 +105,10 @@ afterAll(() => {
 	writeFileSync(
 		"test-results/5dwwx-32-3-run-ledger-tool-notice-withdrawn.json",
 		`${JSON.stringify(toolWithdrawnArtifact, null, 2)}\n`,
+	);
+	writeFileSync(
+		"test-results/5dwwx-32-1-run-ledger-nested-subagent-silence.json",
+		`${JSON.stringify(nestedArtifact, null, 2)}\n`,
 	);
 });
 
@@ -289,7 +298,7 @@ const said = (
 /**
  * `sessionId`'s Task row for subagent `childId`, opened at `at` with the child's session and linked
  * under the provider's metadata key (OpenCode's is `sessionId`); or Claude's ping on it for the
- * subagent's running tool.
+ * subagent's running tool. Claude parents a nested subagent's session to the root (`parentId`).
  */
 const task = (
 	sessionId: string,
@@ -297,6 +306,7 @@ const task = (
 	at: number,
 	step: "linked" | "pinged",
 	key: "childSessionId" | "sessionId" = "childSessionId",
+	parentId = sessionId,
 ): readonly [number, readonly CanonicalEvent[]] => {
 	const partId = `${sessionId}-task`;
 	const messageId = `m-${partId}`;
@@ -339,7 +349,7 @@ const task = (
 				},
 				{ createdAt: at },
 			),
-			...subagent(sessionId, childId, at)[1],
+			...subagent(parentId, childId, at)[1],
 			running({ [key]: childId }),
 		],
 	];
@@ -1248,6 +1258,77 @@ describe("Run Ledger silence deadline (D64)", () => {
 							],
 						);
 						expect(replayed).toEqual(live);
+					}),
+				),
+			),
+	);
+	it.effect(
+		"dates a Task from its nested subagents' progress, and a nested Task's pings neither hold off nor withdraw its notice",
+		() =>
+			inTempDir((file) =>
+				open(file, (commit) =>
+					Effect.gen(function* () {
+						// `root`'s subagent opens a Task for a grandchild, whose steps start at `steps`
+						// minutes while its launcher stays quiet and Claude pings the launcher's Task.
+						const nested = (root: string, base: number, steps: number[]) => {
+							const child = `${root}-child`;
+							const grandchild = `${root}-grandchild`;
+							const at = T(base);
+							return [
+								[base, running(root, base, "claude")] as const,
+								task(root, child, at, "linked"),
+								task(child, grandchild, at + MINUTE, "linked", undefined, root),
+								...steps.map((m) =>
+									bash(grandchild, `step-${m}`, at + m * MINUTE, "started"),
+								),
+								...Array.from({ length: 44 }, (_, i) =>
+									task(child, grandchild, at + (i + 1) * 2 * MINUTE, "pinged"),
+								),
+							];
+						};
+						yield* play(
+							commit,
+							[
+								// 27: the grandchild hangs on its first step.
+								...nested("stuck", 1000, [5]),
+								// 28: the grandchild steps every 15 minutes, then hangs.
+								...nested("working", 2000, [5, 20, 35, 50]),
+							],
+							T(2000) + 90 * MINUTE,
+						);
+						const sql = yield* SqlClient.SqlClient;
+						return yield* sql<{
+							session: string;
+							at: number;
+							text: string;
+							withdrawn: number | null;
+						}>`SELECT m.session_id AS session, p.created_at AS at, p.text,
+								m.withdrawn_sequence AS withdrawn FROM message_parts p
+							JOIN messages m ON m.id = p.message_id
+							WHERE m.id LIKE 'silence-%' ORDER BY p.created_at, m.session_id`;
+					}),
+				),
+			).pipe(
+				Effect.tap((notices) =>
+					Effect.sync(() => {
+						nestedArtifact = notices;
+						const running = (minutes: number) =>
+							`Task has been running ${minutes}m. Claude doesn't share output while it runs`;
+						// 27, 28: 30 minutes after the grandchild's last step, through the pings after it.
+						expect(notices).toEqual([
+							{
+								session: "stuck",
+								at: T(1000) + 35 * MINUTE,
+								text: running(35),
+								withdrawn: null,
+							},
+							{
+								session: "working",
+								at: T(2000) + 80 * MINUTE,
+								text: running(80),
+								withdrawn: null,
+							},
+						]);
 					}),
 				),
 			),
