@@ -84,7 +84,8 @@
 					return fallbackQuestion && question.question === fallbackQuestion.question && question.header === fallbackQuestion.header;
 				});
 			});
-			if (contentMatch) return contentMatch;
+			// Bound to this tool call, so its answer outlives the row (answerKey).
+			if (contentMatch) return { ...contentMatch, toolUseId: message.id };
 		}
 
 		return null;

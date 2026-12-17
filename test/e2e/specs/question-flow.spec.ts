@@ -104,7 +104,9 @@ test.describe("Question/Answer Flow", () => {
 	async function setupQuestionFlow(
 		page: Page,
 		baseURL?: string,
+		{ clock = false }: { clock?: boolean } = {},
 	): Promise<QuestionFlowControl> {
+		if (clock) await page.clock.install();
 		let project: WsMockControl | null = null;
 		const rpc = await mockWsRpc(page, {
 			stubs: {
@@ -201,6 +203,96 @@ test.describe("Question/Answer Flow", () => {
 		// settled as answered with nothing left to submit, until the result lands.
 		await expect(questionCard).toContainText("Answered ✓");
 		await expect(submitBtn).toHaveCount(0);
+	});
+
+	test("an answer stays settled after its approval leaves while the tool still runs", async ({
+		page,
+		baseURL,
+	}) => {
+		const control = await setupQuestionFlow(page, baseURL);
+		await page.locator("#input").fill("Ask me about databases");
+		await page.locator("#input").press("Enter");
+		const questionCard = page.locator(".question-card");
+		await questionCard
+			.locator(".question-option-label", { hasText: "PostgreSQL" })
+			.click();
+		await questionCard.locator(".question-submit-btn").click();
+		await expect(questionCard).toContainText("Answered ✓");
+
+		// The row leaves before the tool result: the running tool falls back to
+		// a card built from its input, which must read the same answer.
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{ _tag: "remove", id: "que_question_001", sequence: 2 },
+		]);
+		await expect(questionCard).toContainText("Answered ✓");
+		await expect(questionCard.locator(".question-submit-btn")).toHaveCount(0);
+		await expect(page.locator(".question-synthetic-warning")).toHaveCount(0);
+	});
+
+	test("an unanswered answer RPC stays Submitting with no timer reverting it", async ({
+		page,
+		baseURL,
+	}) => {
+		const control = await setupQuestionFlow(page, baseURL, { clock: true });
+		control.rpc.setStubs({
+			AnswerQuestion: () => new Promise<never>(() => {}),
+		});
+		await page.locator("#input").fill("Ask me about databases");
+		await page.locator("#input").press("Enter");
+		const questionCard = page.locator(".question-card");
+		await questionCard
+			.locator(".question-option-label", { hasText: "PostgreSQL" })
+			.click();
+		await questionCard.locator(".question-submit-btn").click();
+		await expect(questionCard).toContainText("Submitting…");
+
+		await page.clock.fastForward(11_000);
+		await expect(questionCard).toContainText("Submitting…");
+		await expect(questionCard.locator(".question-error")).toHaveCount(0);
+	});
+
+	test("a permission answer settles its card until the request leaves, and a refusal reopens it", async ({
+		page,
+		baseURL,
+	}) => {
+		const control = await setupQuestionFlow(page, baseURL);
+		let refuse = true;
+		control.rpc.setStubs({
+			RespondPermission: () => {
+				if (refuse)
+					throw new WsRpcError({ message: "The request is no longer open." });
+				return { ok: true };
+			},
+		});
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{
+				_tag: "upsert",
+				sequence: 1,
+				item: {
+					_tag: "permission",
+					sessionId: "sess-mockup-001",
+					requestId: "per_001",
+					toolName: "Bash",
+					toolInput: { command: "ls" },
+				},
+			},
+		]);
+		const card = page.locator('[data-request-id="per_001"]');
+		const allow = card.getByRole("button", { name: "Allow", exact: true });
+
+		await allow.click();
+		await expect(allow).toBeVisible();
+		await expect(card.locator(".perm-resolved")).toHaveCount(0);
+
+		refuse = false;
+		await allow.click();
+		await expect(card).toContainText("Approved ✓");
+		await expect(allow).toHaveCount(0);
+
+		control.rpc.sendChunk("SubscribeApprovals", [
+			{ _tag: "remove", id: "per_001", sequence: 2 },
+		]);
+		await expect(card).toHaveCount(0);
 	});
 
 	test("agent continues responding after user answers a question", async ({

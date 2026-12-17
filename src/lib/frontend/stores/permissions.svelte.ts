@@ -1,5 +1,6 @@
 // Pending permission requests and user questions.
 
+import { SvelteMap } from "svelte/reactivity";
 import type { Approval } from "../../shared-types.js";
 import {
 	type Change,
@@ -14,9 +15,10 @@ import type {
 } from "../types.js";
 import { sessionState } from "./session.svelte.js";
 
-// This store has no client half: every entry is a pending request reported by
-// the approvals subscription (ni8.9). Which option the user
-// has highlighted lives in the card component until it is submitted.
+// Every pending entry is a request reported by the approvals subscription
+// (ni8.9), its only writer. The client half is the answers this page sent
+// (sendAnswer). Which option the user has highlighted lives in the card
+// component until it is submitted.
 
 export const permissionsState = $state({
 	pendingPermissions: [] as (PermissionRequest & { id: string })[],
@@ -120,6 +122,53 @@ export function pendingQuestionFor(
 /** Whether an approval is still waiting on the user. */
 export function isApprovalPending(id: string): boolean {
 	return approvals.rows.has(id);
+}
+
+export type ApprovalAnswer =
+	| "allow"
+	| "allow_always"
+	| "deny"
+	| "submitted"
+	| "skipped";
+
+/**
+ * The answers this page has sent, by `answerKey`; `sent` turns true when the
+ * server accepts one. The pending rows above say whether an ask is still open;
+ * this says what the user did about it, so every card for an ask reads one
+ * answer. Kept after the row leaves: a running question tool falls back to a
+ * card built from its input until its result lands.
+ */
+const answers = new SvelteMap<
+	string,
+	{ answer: ApprovalAnswer; sent: boolean }
+>();
+
+/** Questions key by tool call so the tool's own fallback card finds them. */
+export const answerKey = (
+	request: PermissionRequest | QuestionRequest,
+): string =>
+	"requestId" in request
+		? request.requestId
+		: (request.toolUseId ?? request.toolId);
+
+export const answerFor = (key: string) => answers.get(key);
+
+/** Send one answer per ask. A refused or lost send forgets it, so the card
+ *  offers the choice again. */
+export function sendAnswer(
+	key: string,
+	answer: ApprovalAnswer,
+	send: () => Promise<unknown>,
+): Promise<void> {
+	if (answers.has(key)) return Promise.resolve();
+	answers.set(key, { answer, sent: false });
+	return send().then(
+		() => void answers.set(key, { answer, sent: true }),
+		(error: unknown) => {
+			answers.delete(key);
+			throw error;
+		},
+	);
 }
 
 // Components should wrap in $derived() for reactive caching.
@@ -247,28 +296,6 @@ export function formatQuestionHeader(header: string): string {
 	// Capitalize first letter
 	if (!header) return "";
 	return header.charAt(0).toUpperCase() + header.slice(1);
-}
-
-/**
- * Take an answered approval down before the server confirms it. The
- * subscription's remove follows; until then the row is kept out of the view
- * so a recompute does not bring the card back.
- */
-const dismiss = (id: string): void => {
-	if (!approvals.rows.has(id)) return;
-	const rows = new Map(approvals.rows);
-	rows.delete(id);
-	publish({ ...approvals, rows });
-};
-
-/** Remove a permission request (after responding). */
-export function removePermission(requestId: string): void {
-	dismiss(requestId);
-}
-
-/** Remove a question request (after responding). */
-export function removeQuestion(toolId: string): void {
-	dismiss(toolId);
 }
 
 /** Clear all pending items (e.g. on disconnect).

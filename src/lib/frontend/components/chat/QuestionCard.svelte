@@ -14,10 +14,12 @@
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { failureLine, isPromptSettled, toastFailure } from "../../transport/rpc-errors.js";
 	import {
+		answerFor,
+		answerKey,
 		buildAnswerPayload,
 		formatQuestionHeader,
 		isValidSubmission,
-		removeQuestion,
+		sendAnswer,
 	} from "../../stores/permissions.svelte.js";
 
 	let { request, inline = false, synthetic = false }: {
@@ -31,13 +33,11 @@
 	} = $props();
 	const instanceId = $props.id();
 
-	let resolved = $state<"submitted" | "submitting" | "skipped" | null>(null);
+	const answer = $derived(answerFor(answerKey(request)));
+	const resolved = $derived(answer?.answer === "submitted" && !answer.sent ? "submitting" : answer?.answer);
 
 	/** Error message from the server when answer delivery fails. */
 	let errorMessage = $state<string | null>(null);
-
-	/** Timer for reverting from "submitting" to null on server error */
-	let submitTimeout: ReturnType<typeof setTimeout> | undefined;
 
 	// Selection state: question index -> selected value(s)
 	let selections = $state(new Map<number, string>());
@@ -135,69 +135,40 @@
 		rebuildSelections();
 	}
 
-	function handleSubmit() {
-		if (!canSubmit || resolved) return;
-		errorMessage = null; // Clear any previous error
-		const sessionId = request.sessionId;
-		if (!sessionId) return;
-		const answers = buildAnswerPayload(selections, request.questions);
-		void rpc("AnswerQuestion", {
-			sessionId,
-			originId: getBrowserClientId(),
-			commandId: crypto.randomUUID(),
-			toolId: request.toolId,
-			answers,
-		})
-			.then(() => {
-				if (resolved === "submitting") {
-					resolved = "submitted";
-					clearTimeout(submitTimeout);
-					removeQuestion(request.toolId);
-				}
-			})
-			.catch((error) => {
-				if (resolved === "submitting") {
-					resolved = null;
-				}
-				clearTimeout(submitTimeout);
-				// A settled ask leaves the feed, taking any inline error with it.
-				if (isPromptSettled(error)) return toastFailure("Answer not sent")(error);
-				errorMessage = failureLine(error, "No response from server. You can try again, or send a follow-up message to continue.");
-			});
-		// Show "submitting" state until the server confirms the answer; the
-		// approvals subscription then removes this question. A refusal comes back
-		// as the RPC's error and reverts us immediately. As a safety net, also
-		// revert after 10s if nothing happens.
-		resolved = "submitting";
-		clearTimeout(submitTimeout);
-		submitTimeout = setTimeout(() => {
-			if (resolved === "submitting") {
-				resolved = null; // Revert — allow retry
-				errorMessage = "No response from server. You can try again, or send a follow-up message to continue.";
-			}
-		}, 10_000);
-	}
-
-	function handleSkip() {
-		if (resolved) return;
+	function send(answer: "submitted" | "skipped", fallback: string, call: (sessionId: string) => Promise<unknown>) {
 		const sessionId = request.sessionId;
 		if (!sessionId) return;
 		errorMessage = null;
-		void rpc("RejectQuestion", {
-			sessionId,
-			originId: getBrowserClientId(),
-			commandId: crypto.randomUUID(),
-			toolId: request.toolId,
-		})
-			.then(() => {
-				if (isAsync) removeQuestion(request.toolId);
-			})
-			.catch((error) => {
-				if (resolved === "skipped") resolved = null;
-				if (isPromptSettled(error)) return toastFailure("Answer not sent")(error);
-				errorMessage = failureLine(error, isAsync ? "Could not dismiss this question." : "Could not skip this question.");
-			});
-		resolved = "skipped";
+		void sendAnswer(answerKey(request), answer, () => call(sessionId)).catch((error) => {
+			// A settled ask leaves the feed, taking any inline error with it.
+			if (isPromptSettled(error)) return toastFailure("Answer not sent")(error);
+			errorMessage = failureLine(error, fallback);
+		});
+	}
+
+	function handleSubmit() {
+		if (!canSubmit) return;
+		const answers = buildAnswerPayload(selections, request.questions);
+		send("submitted", "No response from server. You can try again, or send a follow-up message to continue.", (sessionId) =>
+			rpc("AnswerQuestion", {
+				sessionId,
+				originId: getBrowserClientId(),
+				commandId: crypto.randomUUID(),
+				toolId: request.toolId,
+				answers,
+			}),
+		);
+	}
+
+	function handleSkip() {
+		send("skipped", isAsync ? "Could not dismiss this question." : "Could not skip this question.", (sessionId) =>
+			rpc("RejectQuestion", {
+				sessionId,
+				originId: getBrowserClientId(),
+				commandId: crypto.randomUUID(),
+				toolId: request.toolId,
+			}),
+		);
 	}
 
 	function isRadioChecked(qIdx: number, value: string): boolean {

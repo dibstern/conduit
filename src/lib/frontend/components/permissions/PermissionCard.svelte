@@ -12,9 +12,10 @@
 	import Surface from "../ui/Surface.svelte";
 	import { rpc } from "../../transport/ws-rpc-client.js";
 	import { toastFailure } from "../../transport/rpc-errors.js";
+	import { answerFor, answerKey, sendAnswer } from "../../stores/permissions.svelte.js";
 	let { request }: { request: PermissionRequest } = $props();
 
-	let resolved = $state<"allow" | "allow_always" | "deny" | null>(null);
+	const resolved = $derived(answerFor(answerKey(request))?.answer);
 	let showAlwaysOptions = $state(false);
 
 	const destinationLabels: Record<
@@ -125,86 +126,35 @@
 	const alwaysPatterns = $derived(request.always ?? []);
 	const hasPatterns = $derived(alwaysPatterns.length > 0);
 
-	function sendPermissionResponse(
+	function respond(
+		answer: "allow" | "allow_always" | "deny",
 		input: Omit<
 			Parameters<typeof rpc<"RespondPermission">>[1],
-			"sessionId" | "projectSlug" | "originId" | "commandId"
-		>,
+			"sessionId" | "projectSlug" | "originId" | "commandId" | "requestId" | "decision"
+		> = {},
 	) {
-		if (!request.sessionId) return;
-		void rpc("RespondPermission", {
-			sessionId: request.sessionId,
-			originId: getBrowserClientId(),
-			commandId: crypto.randomUUID(),
-			...input,
-		}).catch((error) => {
-			resolved = null;
-			toastFailure("Answer not sent")(error);
-		});
-	}
-
-	function handleAllow() {
-		if (resolved) return;
-		sendPermissionResponse({
-			requestId: request.requestId,
-			decision: "allow",
-		});
-		resolved = "allow";
-	}
-
-	function handleAlwaysAllowTool() {
-		if (resolved) return;
-		sendPermissionResponse({
-			requestId: request.requestId,
-			decision: "allow_always",
-			persistScope: "tool",
-		});
-		resolved = "allow_always";
+		const sessionId = request.sessionId;
+		if (!sessionId) return;
 		showAlwaysOptions = false;
-	}
-
-	function handleAlwaysAllowPattern(pattern: string) {
-		if (resolved) return;
-		sendPermissionResponse({
-			requestId: request.requestId,
-			decision: "allow_always",
-			persistScope: "pattern",
-			persistPattern: pattern,
-		});
-		resolved = "allow_always";
-		showAlwaysOptions = false;
-	}
-
-	function handleRememberDestination(
-		permissionDestination: ProviderPermissionUpdateDestination,
-	) {
-		if (resolved) return;
-		sendPermissionResponse({
-			requestId: request.requestId,
-			decision: "allow_always",
-			permissionDestination,
-		});
-		resolved = "allow_always";
-		showAlwaysOptions = false;
+		void sendAnswer(answerKey(request), answer, () =>
+			rpc("RespondPermission", {
+				sessionId,
+				originId: getBrowserClientId(),
+				commandId: crypto.randomUUID(),
+				requestId: request.requestId,
+				decision: answer,
+				...input,
+			}),
+		).catch(toastFailure("Answer not sent"));
 	}
 
 	function handleAlwaysAllow() {
-		if (resolved) return;
 		if (hasClaudeRememberOptions || hasPatterns) {
 			showAlwaysOptions = !showAlwaysOptions;
 		} else {
 			// No patterns available — default to tool-level
-			handleAlwaysAllowTool();
+			respond("allow_always", { persistScope: "tool" });
 		}
-	}
-
-	function handleDeny() {
-		if (resolved) return;
-		sendPermissionResponse({
-			requestId: request.requestId,
-			decision: "deny",
-		});
-		resolved = "deny";
 	}
 </script>
 
@@ -265,7 +215,7 @@
 					size="phone-card-action"
 					touchTarget="always"
 					class="font-sans font-medium"
-					onclick={handleAllow}
+					onclick={() => respond("allow")}
 				>
 					{isPlanApproval ? "Approve Plan" : "Allow"}
 				</Button>
@@ -290,7 +240,7 @@
 					size="phone-card-action"
 					touchTarget="always"
 					class="font-sans font-medium"
-					onclick={handleDeny}
+					onclick={() => respond("deny")}
 				>
 					{isPlanApproval ? "Keep Planning" : "Deny"}
 				</Button>
@@ -308,7 +258,7 @@
 								tone="inherit"
 								hoverFill="text"
 								class="w-full text-left px-3 py-2 rounded-lg bg-chip font-sans text-xs"
-								onclick={() => handleRememberDestination(option.destination)}
+								onclick={() => respond("allow_always", { permissionDestination: option.destination })}
 							>
 								<span class="block font-medium text-text-secondary">
 									{option.label}
@@ -327,7 +277,7 @@
 							tone="inherit"
 							hoverFill="text"
 							class="w-full text-left px-3 py-2 rounded-full bg-chip font-sans text-xs font-medium text-text-secondary"
-							onclick={handleAlwaysAllowTool}
+							onclick={() => respond("allow_always", { persistScope: "tool" })}
 						>
 							All <span class="font-mono text-mono-xs">{request.toolName}</span> operations
 						</Button>
@@ -339,7 +289,7 @@
 								tone="inherit"
 								hoverFill="text"
 								class="w-full text-left px-3 py-2 rounded-full bg-chip font-mono text-mono-xs text-text-secondary break-all select-text"
-								onclick={() => handleAlwaysAllowPattern(pattern)}
+								onclick={() => respond("allow_always", { persistScope: "pattern", persistPattern: pattern })}
 							>
 								{pattern}
 							</Button>

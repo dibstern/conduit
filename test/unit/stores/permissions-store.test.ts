@@ -10,8 +10,6 @@ import {
 	getRemotePermissions,
 	isValidSubmission,
 	permissionsState,
-	removePermission,
-	removeQuestion,
 	shouldAutoSubmit,
 } from "../../../src/lib/frontend/stores/permissions.svelte.js";
 import { routerState } from "../../../src/lib/frontend/stores/router.svelte.js";
@@ -311,47 +309,6 @@ describe("formatQuestionHeader", () => {
 
 	it("handles already capitalized text", () => {
 		expect(formatQuestionHeader("Already")).toBe("Already");
-	});
-});
-
-describe("removePermission", () => {
-	it("removes by requestId", () => {
-		permissionAsked({
-			sessionId: "ses-1",
-			requestId: pid("r1"),
-			toolName: "Write",
-			toolInput: {},
-		});
-		permissionAsked({
-			sessionId: "ses-1",
-			requestId: pid("r2"),
-			toolName: "Read",
-			toolInput: {},
-		});
-		removePermission("r1");
-		expect(permissionsState.pendingPermissions).toHaveLength(1);
-		const permission = permissionsState.pendingPermissions[0];
-		assert.exists(permission, "expected pending permission");
-		expect(permission.requestId).toBe("r2");
-	});
-});
-
-describe("removeQuestion", () => {
-	it("removes by toolId", () => {
-		questionAsked({
-			sessionId: "s1",
-			toolId: "t1",
-			questions: [
-				{
-					question: "Q",
-					header: "H",
-					options: [{ label: "A" }],
-					multiSelect: false,
-				},
-			],
-		});
-		removeQuestion("t1");
-		expect(permissionsState.pendingQuestions).toHaveLength(0);
 	});
 });
 
