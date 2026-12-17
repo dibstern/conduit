@@ -66,6 +66,47 @@ export const nativeThreadKey = (instanceId: string): string =>
 export const heldCatchUpKey = (instanceId: string): string =>
 	`claude.heldCatchUp:${instanceId}`;
 
+/** Set once Claude refuses to fork this session's native thread for an account. */
+export const forkRefusedKey = (instanceId: string): string =>
+	`claude.forkRefused:${instanceId}`;
+
+/** A refused native fork is never retried; the caller owns the transaction. */
+export const recordClaudeForkRefused = (
+	sql: SqlClient.SqlClient,
+	sessionId: string,
+	instanceId: string,
+) => sql`INSERT INTO provider_state (session_id, key, value)
+	VALUES (${sessionId}, ${forkRefusedKey(instanceId)}, 'true')
+	ON CONFLICT (session_id, key) DO UPDATE SET value = excluded.value`;
+
+/**
+ * Forget an account's native receipt after Claude refused its resume. Other
+ * accounts' receipts and any held catch-up stay.
+ */
+export const forgetClaudeNativeThread = (
+	sql: SqlClient.SqlClient,
+	sessionId: string,
+	instanceId: string,
+) => sql`DELETE FROM provider_state WHERE session_id = ${sessionId}
+	AND key IN (${nativeThreadKey(instanceId)}, 'resumeSessionId', 'claudeConfigDir')`;
+
+/** The earliest hold wins; only a delivered catch-up releases it. */
+export const holdClaudeCatchUp = (
+	sql: SqlClient.SqlClient,
+	sessionId: string,
+	instanceId: string,
+	fromSequence: number,
+) => sql`INSERT INTO provider_state (session_id, key, value)
+	VALUES (${sessionId}, ${heldCatchUpKey(instanceId)}, ${String(fromSequence)})
+	ON CONFLICT (session_id, key) DO NOTHING`;
+
+export const releaseClaudeCatchUp = (
+	sql: SqlClient.SqlClient,
+	sessionId: string,
+	instanceId: string,
+) => sql`DELETE FROM provider_state WHERE session_id = ${sessionId}
+	AND key = ${heldCatchUpKey(instanceId)}`;
+
 export interface ProviderStateEffect {
 	readonly projectId: string;
 	readonly nativeThread: (
@@ -86,11 +127,6 @@ export interface ProviderStateEffect {
 	readonly saveUpdates: (
 		sessionId: string,
 		updates: ReadonlyArray<ProviderStateEffectUpdate>,
-		projectId?: string,
-	) => Effect.Effect<void, ProviderStateEffectError | SqlError>;
-
-	readonly clearState: (
-		sessionId: string,
 		projectId?: string,
 	) => Effect.Effect<void, ProviderStateEffectError | SqlError>;
 }
@@ -272,22 +308,10 @@ export const makeUnboundProviderStateEffect = Effect.gen(function* () {
 			);
 	};
 
-	const clearState = (
-		sessionId: string,
-	): Effect.Effect<void, ProviderStateEffectError | SqlError> =>
-		sql`DELETE FROM provider_state WHERE session_id = ${sessionId}`.pipe(
-			Effect.asVoid,
-			Effect.mapError(
-				(cause) =>
-					new ProviderStateEffectError({ operation: "clearState", cause }),
-			),
-		);
-
 	return {
 		nativeThread,
 		getState,
 		saveUpdates,
-		clearState,
 	} satisfies UnboundProviderStateEffect;
 });
 
@@ -312,10 +336,6 @@ export const bindProviderStateEffect = (
 			return mismatch
 				? Effect.fail(mismatch)
 				: state.saveUpdates(sessionId, updates);
-		},
-		clearState: (sessionId, explicitProjectId) => {
-			const mismatch = mismatchFor(explicitProjectId, "clearState");
-			return mismatch ? Effect.fail(mismatch) : state.clearState(sessionId);
 		},
 	};
 };

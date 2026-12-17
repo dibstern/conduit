@@ -82,7 +82,6 @@ describe.each([
 		"commit",
 		"write",
 		"saveUpdates",
-		"clearState",
 		"persistEvent",
 		"persistEvents",
 		"persistUserMessage",
@@ -160,11 +159,6 @@ describe.each([
 									expect(
 										yield* sql`SELECT value FROM provider_state WHERE session_id = ${sessionId} AND key = 'cursor'`,
 									).toEqual([{ value: "new" }]);
-									break;
-								case "clearState":
-									expect(
-										yield* sql`SELECT key FROM provider_state WHERE session_id = ${sessionId}`,
-									).toEqual([]);
 									break;
 								case "persistEvent":
 								case "persistEvents":
@@ -244,9 +238,6 @@ describe.each([
 										projectId,
 									);
 									break;
-								case "clearState":
-									yield* provider.clearState(sessionId, projectId);
-									break;
 								case "persistEvent":
 									yield* persist.persistEvent(event, options);
 									break;
@@ -305,7 +296,7 @@ describe.each([
 					expect(rejected).toMatchObject({
 						_tag: "Failure",
 						failure:
-							operation === "saveUpdates" || operation === "clearState"
+							operation === "saveUpdates"
 								? { _tag: "ProviderStateEffectError", cause: mismatch }
 								: operation.startsWith("persist") ||
 										operation === "ensureClaudeSubagentSession" ||

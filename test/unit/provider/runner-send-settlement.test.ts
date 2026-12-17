@@ -2921,6 +2921,47 @@ for (const source of ["adoption", "retained reply", "reactor reply"] as const)
 			),
 	);
 
+it.effect(
+	"a reply after the provider's own end keeps the provider state that end saved",
+	() =>
+		runRetirement(
+			Effect.gen(function* () {
+				const f = yield* s7Fixture("claude");
+				yield* f.seed("ended");
+				yield* f.hello(journalHello("ended", undefined, undefined, "running"));
+				yield* f.recover;
+				yield* f.commit([
+					canonicalEvent(
+						"turn.completed",
+						"s",
+						{
+							messageId: "provider-end",
+							providerStateUpdates: [{ key: "turn-state", value: "provider" }],
+						},
+						{ provider: "claude", metadata: { runId: "run:ended" } },
+					),
+				]);
+				const attachment = f.attachments[0];
+				if (!attachment?.onCommandReply)
+					return yield* Effect.die("missing retained reply interface");
+				yield* attachment.onCommandReply({
+					type: "command-reply",
+					commandId: sendToken("hold", "ended", 1),
+					result: {
+						...terminalResult("completed"),
+						providerStateUpdates: [{ key: "turn-state", value: "reply" }],
+					},
+				});
+				expect(
+					yield* f.sql`SELECT status FROM provider_command_outbox`,
+				).toEqual([{ status: "completed" }]);
+				expect(
+					yield* f.sql`SELECT value FROM provider_state WHERE key = 'turn-state'`,
+				).toEqual([{ value: "provider" }]);
+			}),
+		),
+);
+
 for (const gate of ["Covered", "Exhausted"] as const)
 	it.effect(
 		`holdRun ${gate} rolls back both run and outbox and retains settlement until recovery`,

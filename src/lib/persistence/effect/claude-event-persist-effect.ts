@@ -37,7 +37,7 @@ import {
 	UnboundEventStoreEffectTag,
 } from "./event-store-effect.js";
 import { runTerminalStatus } from "./projectors-effect.js";
-import { heldCatchUpKey } from "./provider-state-effect.js";
+import { releaseClaudeCatchUp } from "./provider-state-effect.js";
 import { isSessionDeleted } from "./session-deletion.js";
 
 export class ClaudeEventPersistEffectError extends Data.TaggedError(
@@ -596,8 +596,7 @@ const makeClaudeEventPersistForStore = Effect.fn(function* (
 							if (existing.length > 0) return;
 							yield* project(yield* eventStore.appendBatch([event], projectId));
 							if (handoff.instanceId)
-								yield* sql`DELETE FROM provider_state WHERE session_id = ${sessionId}
-							AND key = ${heldCatchUpKey(handoff.instanceId)}`;
+								yield* releaseClaudeCatchUp(sql, sessionId, handoff.instanceId);
 						}),
 					{ runnerId: receipt?.runnerId },
 				);

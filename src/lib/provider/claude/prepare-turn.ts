@@ -8,10 +8,13 @@ import {
 } from "../../contracts/limit-recovery.js";
 import { readOwedRealignment } from "../../persistence/effect/head-realignment.js";
 import {
+	forgetClaudeNativeThread,
+	forkRefusedKey,
 	heldCatchUpKey,
+	holdClaudeCatchUp,
 	type NativeThread,
-	nativeThreadKey,
 	ProviderStateEffectTag,
+	recordClaudeForkRefused,
 } from "../../persistence/effect/provider-state-effect.js";
 import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.js";
 import { readForkSource } from "../../persistence/fork-history.js";
@@ -356,7 +359,7 @@ export const makePrepareTurn = (options: PrepareTurnOptions) =>
 					forkHistory?.unchanged === 1 &&
 					!recordedThread &&
 					!options.nativeResumeFallback &&
-					forkState?.[`claude.forkRefused:${instanceId}`] !== "true" &&
+					forkState?.[forkRefusedKey(instanceId)] !== "true" &&
 					forkState?.[CLAUDE_FRESH_START_KEY] !== "true" &&
 					options.rewind === undefined &&
 					session.provider === instanceId
@@ -721,13 +724,9 @@ export const recordClaudeNativeResumeFallback = (
 	},
 ) =>
 	Effect.gen(function* () {
-		// Keep other accounts' receipts and any held catch-up intact.
-		yield* sql`DELETE FROM provider_state WHERE session_id = ${input.sessionId}
-			AND key IN (${nativeThreadKey(input.instanceId)}, 'resumeSessionId', 'claudeConfigDir')`;
+		yield* forgetClaudeNativeThread(sql, input.sessionId, input.instanceId);
 		if (input.forkRefused)
-			yield* sql`INSERT INTO provider_state (session_id, key, value)
-				VALUES (${input.sessionId}, ${`claude.forkRefused:${input.instanceId}`}, 'true')
-				ON CONFLICT (session_id, key) DO UPDATE SET value = excluded.value`;
+			yield* recordClaudeForkRefused(sql, input.sessionId, input.instanceId);
 		if (input.commandId)
 			yield* sql`UPDATE provider_command_outbox
 				SET payload_json = json_set(payload_json, '$.nativeResumeFallback', json('true'))
@@ -763,11 +762,13 @@ export const sendPreparedClaudeTurn = <
 		const send = (prepared: PreparedTurn, fallback: boolean) =>
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				// The earliest hold wins; only a delivered catch-up releases it.
 				if (prepared.heldCatchUpFrom !== undefined)
-					yield* sql`INSERT INTO provider_state (session_id, key, value)
-					VALUES (${input.sessionId}, ${heldCatchUpKey(input.instanceId)}, ${String(prepared.heldCatchUpFrom)})
-					ON CONFLICT (session_id, key) DO NOTHING`;
+					yield* holdClaudeCatchUp(
+						sql,
+						input.sessionId,
+						input.instanceId,
+						prepared.heldCatchUpFrom,
+					);
 				// Intake returns before completion; retain the receipt facts for the owned run's end.
 				if (input.commandId && prepared.handoff) {
 					yield* sql`UPDATE provider_command_outbox

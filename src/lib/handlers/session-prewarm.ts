@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { SqlClient } from "effect/sql";
 import type { Account } from "../contracts/account.js";
 import { PROVIDER_DRIVERS } from "../contracts/provider-instance.js";
 import { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
@@ -9,7 +10,10 @@ import {
 	getPermissionMode,
 	sessionModel,
 } from "../domain/project-services/Services/session-overrides-state.js";
-import { ProviderStateEffectTag } from "../persistence/effect/provider-state-effect.js";
+import {
+	ProviderStateEffectTag,
+	recordClaudeForkRefused,
+} from "../persistence/effect/provider-state-effect.js";
 import {
 	ReadQueryEffectTag,
 	sessionGoalState,
@@ -156,9 +160,11 @@ export const preWarmSession = (
 						)
 							return yield* Effect.fail(warmed.failure);
 						// A rejected warm fork must not be retried by the following send.
-						yield* providerState.saveUpdates(sessionId, [
-							{ key: `claude.forkRefused:${account.id}`, value: "true" },
-						]);
+						yield* recordClaudeForkRefused(
+							yield* SqlClient.SqlClient,
+							sessionId,
+							account.id,
+						);
 						prepared = yield* prepareTurn(sessionId, account.id);
 					}
 				}),

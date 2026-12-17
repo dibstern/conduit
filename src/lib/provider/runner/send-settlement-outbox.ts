@@ -7,7 +7,6 @@ import type { InputDrafts } from "../../domain/project-services/Services/input-d
 import type { ClaudeEventPersistEffect } from "../../persistence/effect/claude-event-persist-effect.js";
 import type { CommitAndSignalProject } from "../../persistence/effect/commit-and-signal.js";
 import { makeEventStoreEffect } from "../../persistence/effect/event-store-effect.js";
-import { makeProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import { stampSessionVersions } from "../../persistence/effect/session-version.js";
 import { isRecord } from "../../utils.js";
 import { isClaudeResumeRefused } from "../event-sink-errors.js";
@@ -119,21 +118,6 @@ const settleRunnerCommandReply = (
 				AND status = 'side_effect_requested'
 				AND ${row.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
 					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})`;
-		if (completed && result?.providerStateUpdates.length) {
-			const state = yield* makeProviderStateEffect.pipe(
-				Effect.provideService(SqlClient.SqlClient, sql),
-				Effect.provideService(PersistenceProjectTag, {
-					projectId: row.project_key,
-				}),
-			);
-			yield* state.saveUpdates(
-				row.session_id,
-				result.providerStateUpdates.map(({ key, value }) => ({
-					key,
-					value: String(value),
-				})),
-			);
-		}
 		const inputId = payload
 			? payload.continuation === true
 				? (payload.commandId ?? row.command_id)
@@ -229,7 +213,17 @@ const settleRunnerCommandReply = (
 			},
 			createdAt: now,
 			data: completed
-				? { messageId: `provider-command:${row.command_id}` }
+				? {
+						messageId: `provider-command:${row.command_id}`,
+						// The projector saves them if this terminal ends the run.
+						...(result?.providerStateUpdates.length
+							? {
+									providerStateUpdates: result.providerStateUpdates.map(
+										({ key, value }) => ({ key, value: String(value) }),
+									),
+								}
+							: {}),
+					}
 				: interrupted
 					? { messageId: "", reason: message }
 					: {

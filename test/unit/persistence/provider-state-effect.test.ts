@@ -58,23 +58,4 @@ describe("ProviderStateEffect", () => {
 			expect(yield* state.getState("s2")).toEqual({ cursor: "s2_cursor" });
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
-
-	it.effect(
-		"clearState removes one session's state and tolerates empty state",
-		() =>
-			Effect.gen(function* () {
-				const state = yield* setup;
-				yield* state.clearState("s1");
-				yield* state.saveUpdates("s1", [
-					{ key: "key1", value: "val1" },
-					{ key: "key1b", value: "val1b" },
-				]);
-				yield* state.saveUpdates("s2", [{ key: "key2", value: "val2" }]);
-
-				yield* state.clearState("s1");
-
-				expect(yield* state.getState("s1")).toEqual({});
-				expect(yield* state.getState("s2")).toEqual({ key2: "val2" });
-			}).pipe(Effect.provide(testLayer, { local: true })),
-	);
 });

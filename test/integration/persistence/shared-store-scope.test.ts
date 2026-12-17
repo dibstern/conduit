@@ -584,20 +584,7 @@ describe("shared-store project scope", () => {
 					yield* sql`UPDATE provider_command_outbox SET status = 'failed', error_code = 'runner_stopped'
 						WHERE command_id = ${commandId} AND attempt_count = 1`;
 					for (let repeat = 0; repeat < 2; repeat++)
-						yield* settleRunnerCommand(
-							sql,
-							B,
-							sessionId,
-							commandId,
-							1,
-							undefined,
-							{
-								operation: "settle",
-								message: "runner stopped",
-								code: "runner_stopped",
-							},
-							"claude",
-						);
+						yield* settleRunnerCommand(sql, B);
 					expect(
 						yield* sql`SELECT state FROM pending_inputs WHERE input_id = ${commandId}`,
 					).toEqual(mode === "empty" ? [] : [{ state: "queued" }]);

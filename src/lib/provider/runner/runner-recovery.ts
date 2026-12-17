@@ -14,8 +14,6 @@ import {
 	UnboundEventStoreEffectTag,
 } from "../../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerEffectTag } from "../../persistence/effect/projection-runner-effect.js";
-import { runTerminalStatus } from "../../persistence/effect/projectors-effect.js";
-import { makeProviderStateEffect } from "../../persistence/effect/provider-state-effect.js";
 import { loadLedger } from "../../persistence/effect/run-ledger-store.js";
 import { isRecord } from "../../utils.js";
 import {
@@ -28,7 +26,6 @@ import {
 	inputPlacement,
 	viewLedger,
 } from "../run-ledger/run-ledger-decider.js";
-import type { TurnResult } from "../types.js";
 import { runnerFailure, runnerSinkId } from "./runner-protocol.js";
 import type { RunnerRecoveryDependencies } from "./runner-provider-instance.js";
 import { retrySettlementWrite } from "./send-settlement.js";
@@ -408,16 +405,7 @@ export const settleUnclaimedRunnerCommands = <E>(
 				),
 			);
 			if (!settled) continue;
-			const settle = settleRunnerCommand(
-				sql,
-				row.project_key,
-				row.session_id,
-				row.command_id,
-				row.attempt_count,
-				undefined,
-				failure,
-				driverKind,
-			);
+			const settle = settleRunnerCommand(sql, row.project_key);
 			yield* recovery
 				? settle.pipe(
 						Effect.provideService(
@@ -429,54 +417,20 @@ export const settleUnclaimedRunnerCommands = <E>(
 		}
 	});
 
+/** Apply the writes a settled orphan's terminal left pending. */
 export const settleRunnerCommand = (
 	sql: SqlClient.SqlClient,
 	projectId: string,
-	sessionId: string,
-	commandId: string,
-	attempt: number,
-	result: TurnResult | undefined,
-	failure: SessionFailure | undefined,
-	driverKind: string,
-	runnerId?: string,
 ) =>
 	Effect.gen(function* () {
-		const succeeded =
-			!failure &&
-			result !== undefined &&
-			runTerminalStatus(
-				{
-					type: `turn.${result.status === "joined" ? "completed" : result.status}`,
-					data: {},
-				},
-				driverKind,
-			) === "completed";
-		const saveState = Effect.gen(function* () {
-			if (!succeeded || !result?.providerStateUpdates.length) return;
-			const [current] = yield* sql`SELECT 1 FROM provider_command_outbox
-				WHERE project_key = ${projectId} AND command_id = ${commandId}
-					AND session_id = ${sessionId} AND attempt_count = ${attempt}`;
-			if (!current) return;
-			const providerState = yield* makeProviderStateEffect.pipe(
-				Effect.provideService(SqlClient.SqlClient, sql),
-				Effect.provideService(PersistenceProjectTag, { projectId }),
-			);
-			yield* providerState.saveUpdates(
-				sessionId,
-				result.providerStateUpdates.map(({ key, value }) => ({
-					key,
-					value: String(value),
-				})),
-			);
-		});
-		const origin = runnerId ?? (yield* currentRunnerWriteOrigin);
+		const origin = yield* currentRunnerWriteOrigin;
 		const projector = yield* Effect.serviceOption(ProjectionRunnerEffectTag);
 		// Minimal state-only runners have no projection capability. Their terminal
 		// ingestion already owns any input reconciliation through the seam.
 		if (projector._tag === "None")
 			return yield* flushPendingWrites(
 				sql,
-				saveState,
+				Effect.void,
 				origin ? { runnerId: origin } : {},
 			);
 		const eventStore = yield* makeUnboundEventStoreEffect.pipe(
@@ -487,7 +441,7 @@ export const settleRunnerCommand = (
 			Effect.provideService(UnboundEventStoreEffectTag, eventStore),
 			Effect.provideService(ProjectionRunnerEffectTag, projector.value),
 		);
-		yield* commit.write(() => saveState, {
+		yield* commit.write(() => Effect.void, {
 			projectId,
 			...(origin ? { runnerId: origin } : {}),
 		});

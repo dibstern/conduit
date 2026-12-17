@@ -346,10 +346,6 @@ export const makeProviderAdaptersLive = (
 					Effect.flatMap(stateForSession(sessionId, "saveUpdates"), (owner) =>
 						owner.saveUpdates(sessionId, updates),
 					),
-				clearState: (sessionId) =>
-					Effect.flatMap(stateForSession(sessionId, "clearState"), (owner) =>
-						owner.clearState(sessionId),
-					),
 			};
 			const read = yield* makeReadQueryEffect.pipe(Effect.provide(store));
 			const readThread: NonNullable<

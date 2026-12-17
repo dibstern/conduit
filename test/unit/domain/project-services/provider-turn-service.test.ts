@@ -352,7 +352,6 @@ const makeProviderState = (
 	nativeThread: vi.fn(() => Effect.succeed(undefined)),
 	getState: vi.fn(() => Effect.succeed({})),
 	saveUpdates: vi.fn(() => Effect.void),
-	clearState: vi.fn(() => Effect.void),
 	...overrides,
 });
 
