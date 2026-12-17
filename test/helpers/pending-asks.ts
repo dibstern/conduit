@@ -13,8 +13,8 @@ export const seedPendingAsk = (ask: {
 }) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
-			VALUES (${ask.sessionId}, 'test-project', ${ask.provider ?? "opencode"}, 'Session', 'idle', 0, 0)
+		yield* sql`INSERT INTO sessions (id, project_id, provider, title, created_at, updated_at)
+			VALUES (${ask.sessionId}, 'test-project', ${ask.provider ?? "opencode"}, 'Session', 0, 0)
 			ON CONFLICT(id) DO NOTHING`;
 		yield* sql`INSERT OR REPLACE INTO pending_approvals (id, session_id, type, status, tool_name, input, details, version, created_at)
 			VALUES (${ask.id}, ${ask.sessionId}, ${ask.type}, 'pending', ${ask.toolName ?? null},
