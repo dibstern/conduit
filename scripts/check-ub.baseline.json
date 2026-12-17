@@ -142,7 +142,7 @@
 			"lib.domain.daemon.Layers.daemon-ws-rpc-layer.forBoundOpenCodeSession": 6
 		},
 		"src/lib/domain/daemon/Layers/opencode-instances-layer.ts": {
-			"lib.domain.daemon.Layers.opencode-instances-layer.makeOpenCodeInstancesLive": 222
+			"lib.domain.daemon.Layers.opencode-instances-layer.makeOpenCodeInstancesLive": 221
 		},
 		"src/lib/domain/daemon/Layers/page-browser-install-layer.ts": {
 			"lib.domain.daemon.Layers.page-browser-install-layer.clearLeftovers": 7,

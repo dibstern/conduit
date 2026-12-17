@@ -19,6 +19,8 @@
 //    (82tn.32.41).
 // 11. after a real crash mid-Run, main's run stays open, so the next message waits for a Stop, or
 //    the crashed Run ends twice, or by anything but process loss (82tn.32.13).
+// 12. a crash whose restart fails leaves the crashed process's question open, records its loss
+//    under the failed spawn's id, or twice; a crash with no demand records no loss (819ve.25).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -1274,17 +1276,12 @@ describe("OpenCode on the Run Ledger", () => {
 		]);
 	});
 
-	// 819ve.14: a pending question is its label's, so the Run's end leaves its row open (CONTRACT.md
-	// 1001-1004). Only the dead process's loss can end it, and only as Lost.
-	it("a question left pending by a process that dies while the daemon is down ends Lost once recovery records the loss", async () => {
-		const fixture = await start();
-		const browser = await fixture.connect();
-		const sessionId = await browser.createSession(
-			"Question pending as the process dies",
-			instanceId,
-			"opencode",
-		);
-		const heldRun = (await hold(fixture, browser, sessionId)).runs[0]?.id;
+	/** Leaves a question pending in the held Run's turn; returns a reader of its row and approval. */
+	const pendQuestion = async (
+		fixture: ProcessHarness,
+		sessionId: string,
+		heldRun: string | undefined,
+	) => {
 		const messageID = "msg_pending_question";
 		const callID = "call_pending_question";
 		const emit = (type: string, properties: Record<string, unknown>) =>
@@ -1353,6 +1350,21 @@ describe("OpenCode on the Run Ledger", () => {
 				pending: [{ status: "pending" }],
 			}),
 		);
+		return question;
+	};
+
+	// 819ve.14: a pending question is its label's, so the Run's end leaves its row open (CONTRACT.md
+	// 1001-1004). Only the dead process's loss can end it, and only as Lost.
+	it("a question left pending by a process that dies while the daemon is down ends Lost once recovery records the loss", async () => {
+		const fixture = await start();
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Question pending as the process dies",
+			instanceId,
+			"opencode",
+		);
+		const heldRun = (await hold(fixture, browser, sessionId)).runs[0]?.id;
+		const question = await pendQuestion(fixture, sessionId, heldRun);
 		const asked = question();
 
 		await fixture.terminate();
@@ -1373,6 +1385,89 @@ describe("OpenCode on the Run Ledger", () => {
 		expect(recovered.ends.map(({ runId }) => runId)).toEqual([heldRun]);
 		expect(lost(recovered)).toHaveLength(1);
 	});
+
+	// 819ve.25: a crash with demand whose restart gives up leaves no later process_started to retire
+	// the crashed label, so only its recorded loss ends the question: under the crashed process's
+	// id, never the failed spawn's.
+	// test-waits-allow timeout-override: the crash rule waits out a health poll and a backoff.
+	it("a question left pending by a process that crashes while the daemon runs, and whose restart fails, ends Lost under the crashed process's id, once", async () => {
+		harness = ProcessHarness.create({
+			managedOpenCode: true,
+			managedOpenCodeId: instanceId,
+			autoStartOpenCode: true,
+			managedOpenCodeStopGraceMs: 100,
+		});
+		const fixture = harness;
+		// One restart attempt, whose spawn fails, then the crash rule gives up.
+		await fixture.restart({
+			serviceEnvironment: { CONDUIT_TEST_OPENCODE_MAX_RESTARTS: "1" },
+		});
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Question pending as the process crashes",
+			instanceId,
+			"opencode",
+		);
+		const before = await hold(fixture, browser, sessionId);
+		const [crashed] = started(before);
+		const question = await pendQuestion(fixture, sessionId, before.runs[0]?.id);
+		const asked = question();
+
+		writeFileSync(join(fixture.configDir, "fake-opencode-fail-start"), "");
+		const [victim] = spawned(fixture);
+		if (!victim) throw new Error("No fake OpenCode");
+		process.kill(victim.pid, "SIGKILL");
+		await until(
+			() => expect(question().row).toMatchObject({ endedBy: "lost" }),
+			30_000,
+		);
+		const failed = read(fixture, sessionId);
+		proofs.push({
+			scenario: "question-lost-after-failed-restart",
+			asked,
+			failed: { ...failed, question: question() },
+		});
+		expect(started(failed)).toEqual([crashed]);
+		expect(lost(failed)).toEqual([
+			{
+				type: "evidence.process_lost",
+				runnerId: crashed?.runnerId,
+				label: null,
+				reattached: null,
+			},
+		]);
+	}, 60_000);
+
+	// 819ve.25: a crash with no demand is conduit's stop, which records the loss.
+	// test-waits-allow timeout-override: the crash rule waits out a health poll.
+	it("a process that crashes with no demand is recorded lost once, under its id", async () => {
+		const fixture = await start();
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Crash with no demand",
+			instanceId,
+			"opencode",
+		);
+		await idle(fixture, sessionId);
+		await until(() =>
+			expect(started(read(fixture, sessionId))).toHaveLength(1),
+		);
+		const [crashed] = started(read(fixture, sessionId));
+
+		const [victim] = spawned(fixture);
+		if (!victim) throw new Error("No fake OpenCode");
+		process.kill(victim.pid, "SIGKILL");
+		await until(
+			() => expect(lost(read(fixture, sessionId))).toHaveLength(1),
+			30_000,
+		);
+		const stopped = read(fixture, sessionId);
+		proofs.push({ scenario: "crash-without-demand", stopped });
+		expect(spawned(fixture)).toHaveLength(1);
+		expect(lost(stopped).map(({ runnerId }) => runnerId)).toEqual([
+			crashed?.runnerId,
+		]);
+	}, 60_000);
 
 	// The crash matrix's OpenCode Stop cells (82tn.32.14; CONTRACT.md 11.3). How they could fail:
 	// M1 the Stopped Run ends twice, or never; M2 the abort is left running or held with no owner

@@ -16,6 +16,8 @@ const configDir = process.env.CONDUIT_CONFIG_DIR;
 if (!configDir || process.env.HOME !== join(configDir, "..", "home")) {
 	throw new Error("Fake OpenCode requires the isolated process harness");
 }
+// While this file exists every start fails, as a broken OpenCode install would.
+if (existsSync(join(configDir, "fake-opencode-fail-start"))) process.exit(1);
 const args = process.argv.slice(2);
 const portArg = args.find((arg) => arg.startsWith("--port="));
 const port = Number(portArg?.split("=")[1] ?? args[args.indexOf("--port") + 1]);

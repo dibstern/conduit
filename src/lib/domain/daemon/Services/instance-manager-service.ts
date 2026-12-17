@@ -113,7 +113,10 @@ const DEFAULT_CONFIG: InstanceManagerConfig = {
 		process.env["NODE_ENV"] === "test"
 			? Number(process.env["CONDUIT_TEST_HEALTH_POLL_INTERVAL_MS"] ?? 5000)
 			: 5000,
-	maxRestartsPerWindow: 5,
+	maxRestartsPerWindow:
+		process.env["NODE_ENV"] === "test"
+			? Number(process.env["CONDUIT_TEST_OPENCODE_MAX_RESTARTS"] ?? 5)
+			: 5,
 	restartWindowMs: 60_000,
 };
 

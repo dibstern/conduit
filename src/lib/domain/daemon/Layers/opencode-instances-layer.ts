@@ -151,6 +151,16 @@ const endpointKey = (endpoint: OpenCodeEndpoint | undefined) =>
 		endpoint?.auth?.password,
 	]);
 
+/** The label of a managed process a verified stop proved gone, for its process_lost (CONTRACT.md 9). */
+const stoppedProcessId = (
+	instanceId: string,
+	terminated: boolean,
+	identity: string | undefined,
+) =>
+	terminated && identity !== undefined
+		? openCodePromptProcessId(instanceId, identity)
+		: undefined;
+
 type InstanceStream = {
 	identity: string;
 	/** An observed stream relabels before a connect delivers its first frame. */
@@ -660,14 +670,12 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 											instanceId,
 											"stopped",
 											managedStopped,
-											// The stopped process's id, as its stream labelled its events
-											// (CONTRACT.md 9: its process_lost).
-											managedStopped && running
-												? openCodePromptProcessId(
-														instanceId,
-														running.processIdentity ?? running.url,
-													)
-												: undefined,
+											// The stopped process's id, as its stream labelled its events.
+											stoppedProcessId(
+												instanceId,
+												managedStopped,
+												running && (running.processIdentity ?? running.url),
+											),
 										);
 									}),
 								)
@@ -857,6 +865,7 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 									.withPermits(1)(
 										Effect.gen(function* () {
 											starts.delete(instanceId);
+											const replaced = startedFrom.get(instanceId);
 											startedFrom.delete(instanceId);
 											if (Exit.isSuccess(exit)) {
 												const endpoint = yield* resolveIn(instanceId);
@@ -880,7 +889,13 @@ export const makeOpenCodeInstancesLive = <R, Start = never, Stop = never>(
 											borrowedStarts.delete(instanceId);
 											// A stop that won the race already settled the state.
 											if (states.get(instanceId)?.state !== "stopped") {
-												setState(instanceId, "failed", terminated);
+												setState(
+													instanceId,
+													"failed",
+													terminated,
+													// The process this start replaced: a crashed one, not the failed spawn.
+													stoppedProcessId(instanceId, terminated, replaced),
+												);
 											}
 											yield* closeStream(instanceId);
 										}),

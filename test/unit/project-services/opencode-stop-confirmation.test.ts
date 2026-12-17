@@ -212,9 +212,10 @@ describe("managed OpenCode stop confirmation", () => {
 						throw new Error("Expected lifecycle replay");
 					expect(event.state).toBe(operation === "stop" ? "stopped" : "failed");
 					expect(event.managedStopped).toBe(terminated ? true : undefined);
-					// CONTRACT.md 9: a confirmed stop names the stopped process for its process_lost.
+					// CONTRACT.md 9: a confirmed stop names the stopped process for its process_lost,
+					// including the recorded process a failed start replaced (819ve.25).
 					expect(event.stoppedProcessId).toBe(
-						terminated && operation === "stop"
+						terminated
 							? openCodePromptProcessId("opencode", "a".repeat(64))
 							: undefined,
 					);
