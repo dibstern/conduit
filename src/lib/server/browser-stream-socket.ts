@@ -21,7 +21,8 @@ import {
 	BrowserStreamAttach,
 	type BrowserStreamDown,
 	BrowserStreamUp,
-	encodeBrowserFrame,
+	encodeBrowserPicture,
+	isBrowserPicture,
 } from "../contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../contracts/page-constants.js";
 import {
@@ -54,7 +55,7 @@ class StreamRefused extends Data.TaggedError("StreamRefused")<{
 }> {}
 
 /**
- * Sends frames as bytes and the rest as JSON. The viewer's acks pace frames,
+ * Sends pictures as bytes and the rest as JSON. The viewer's acks pace frames,
  * so the socket never waits; a viewer that stops acking still gets a frame a
  * second, and is cut off once those pile up.
  */
@@ -64,8 +65,8 @@ export const send = (
 ) =>
 	Effect.suspend(() => {
 		ws.send(
-			message._tag === "frame"
-				? encodeBrowserFrame(message)
+			isBrowserPicture(message)
+				? encodeBrowserPicture(message)
 				: JSON.stringify(message),
 		);
 		return ws.bufferedAmount > BROWSER_STREAM_MAX_BUFFERED_BYTES

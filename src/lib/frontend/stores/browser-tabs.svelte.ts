@@ -13,7 +13,7 @@ import {
 	type BrowserViewerKind,
 	type BrowserViewport,
 	type BrowserViewportPreset,
-	decodeBrowserFrame,
+	decodeBrowserPicture,
 } from "../../contracts/browser.js";
 import {
 	BROWSER_VIEWPORT_MAX_PX,
@@ -255,7 +255,7 @@ export class BrowserViewer {
 			const message =
 				typeof data === "string"
 					? decodeDown(data)
-					: decodeBrowserFrame(new Uint8Array(data));
+					: decodeBrowserPicture(new Uint8Array(data));
 			if (Option.isNone(message)) return;
 			const down = message.value;
 			// The acks time the link, so the daemon sends as many frames as it carries and no more.

@@ -7,7 +7,8 @@ import {
 	BROWSER_STREAM_STALE,
 	type BrowserStreamDown,
 	BrowserTabId,
-	encodeBrowserFrame,
+	encodeBrowserPicture,
+	isBrowserPicture,
 } from "../../../src/lib/contracts/browser.js";
 import { DEFAULT_CATEGORY_SET } from "../../../src/lib/contracts/category-set.js";
 import {
@@ -138,10 +139,10 @@ const isSessionStream = (tag: string): boolean =>
 /** Live-only feeds open synchronized, with nothing to replay. */
 const isLiveOnlyStream = (tag: string): boolean => tag === "SubscribeAlerts";
 
-/** A stream message as the daemon sends it: a frame as bytes, the rest as JSON. */
+/** A stream message as the daemon sends it: a picture as bytes, the rest as JSON. */
 const browserStreamWire = (message: BrowserStreamDown): string | Buffer =>
-	message._tag === "frame"
-		? Buffer.from(encodeBrowserFrame(message))
+	isBrowserPicture(message)
+		? Buffer.from(encodeBrowserPicture(message))
 		: JSON.stringify(message);
 
 export interface RpcMockOptions {

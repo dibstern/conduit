@@ -99,6 +99,8 @@
 	let follower = new ScrollFollower({ predict: true });
 	/** Pictures drawn, oldest first: older ones fill what the newest leaves while the view runs ahead. */
 	let tiles: Tile<ImageBitmap>[] = [];
+	/** The scroll region a screen either side of where it last settled, drawn where no picture reaches. */
+	let overscan: { readonly picture: ImageBitmap; readonly epoch: number; readonly top: number; readonly width: number; readonly height: number } | undefined;
 	/** The page scroll drawn at the frame's top. */
 	let view = 0;
 	/** Where the follower's wheel steps land, and the sideways scroll to send with the next one. */
@@ -121,6 +123,8 @@
 			drawnDecode = ++decodes;
 			for (const tile of tiles) tile.picture.close();
 			tiles = [];
+			overscan?.picture.close();
+			overscan = undefined;
 			follower = new ScrollFollower({ predict: true });
 		};
 	});
@@ -240,6 +244,17 @@
 			wake();
 		}, () => undefined);
 	});
+	$effect(() => {
+		const shown = slots.overscan;
+		if (!shown) return;
+		const { data, ...place } = shown;
+		void createImageBitmap(new Blob([data.slice()], { type: "image/jpeg" })).then((picture) => {
+			if (slots.overscan !== shown) return picture.close();
+			overscan?.picture.close();
+			overscan = { ...place, picture };
+			wake();
+		}, () => undefined);
+	});
 	// A new or resized canvas starts blank, and a still page sends no frame to fill it.
 	$effect(() => {
 		if (canvas && scale > 0) wake();
@@ -292,6 +307,7 @@
 		context.beginPath();
 		context.rect(region.x, region.y, region.width, region.height);
 		context.clip();
+		if (overscan?.epoch === newest.epoch) context.drawImage(overscan.picture, region.x, region.y + overscan.top - view, overscan.width, overscan.height);
 		for (const tile of tiles) {
 			const by = tile.scrollY - view;
 			context.save();

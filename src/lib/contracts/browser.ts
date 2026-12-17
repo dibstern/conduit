@@ -181,7 +181,7 @@ export const BROWSER_STREAM_PATH = "/browser-stream";
  * for another, one loaded before the daemon updated, is refused with
  * BROWSER_STREAM_STALE and asked to reload.
  */
-export const BROWSER_STREAM_FORMAT = "2";
+export const BROWSER_STREAM_FORMAT = "3";
 export const BROWSER_STREAM_STALE = 4426;
 
 /** The stream route's query parameters. */
@@ -243,14 +243,34 @@ export const BrowserFrameHeader = Schema.Struct({
 export type BrowserFrameHeader = typeof BrowserFrameHeader.Type;
 
 /**
+ * Where an overscan sits: `top` is where it starts in its region's scroll, and
+ * `width` and `height` its size there, in page pixels; its JPEG is smaller.
+ */
+const BrowserOverscanHeader = Schema.Struct({
+	epoch: NonNegativeInt,
+	top: Schema.Finite,
+	width: Schema.Finite,
+	height: Schema.Finite,
+});
+
+/**
  * What the socket sends a viewer. Each member owns one slot, keyed by its
  * `_tag`: the newest of a tag replaces the last, and null clears it. Copied
  * text is the exception: every copy gets its own answer, in order.
  */
 export const BrowserStreamDown = Schema.Union([
-	/** A screencast JPEG, sent as a binary message: see encodeBrowserFrame. */
+	/** A screencast JPEG, sent as a binary message: see encodeBrowserPicture. */
 	Schema.TaggedStruct("frame", {
 		...BrowserFrameHeader.fields,
+		data: Schema.Uint8Array,
+	}),
+	/**
+	 * The scroll region a screen either side of where it settled, as Chromium
+	 * painted it, for a viewer to show where you drag before a frame does. Sent
+	 * as bytes like a frame, but never paced or acked.
+	 */
+	Schema.TaggedStruct("overscan", {
+		...BrowserOverscanHeader.fields,
 		data: Schema.Uint8Array,
 	}),
 	/**
@@ -316,17 +336,35 @@ export const BrowserStreamDown = Schema.Union([
 ]);
 export type BrowserStreamDown = typeof BrowserStreamDown.Type;
 export type BrowserFrame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+/** The messages that carry a JPEG, and go as bytes. */
+export type BrowserPicture = Extract<
+	BrowserStreamDown,
+	{ _tag: "frame" | "overscan" }
+>;
 
-const decodeFrameHeader = Schema.decodeUnknownOption(
-	Schema.fromJsonString(BrowserFrameHeader),
+const PICTURE_TAGS: ReadonlySet<BrowserStreamDown["_tag"]> = new Set([
+	"frame",
+	"overscan",
+]);
+
+export const isBrowserPicture = (
+	message: BrowserStreamDown,
+): message is BrowserPicture => PICTURE_TAGS.has(message._tag);
+
+const decodePictureHeader = Schema.decodeUnknownOption(
+	Schema.fromJsonString(
+		Schema.Union([
+			Schema.TaggedStruct("frame", BrowserFrameHeader.fields),
+			Schema.TaggedStruct("overscan", BrowserOverscanHeader.fields),
+		]),
+	),
 );
 
-/** A frame as one binary message: its header's length (u32, big-endian), the header as JSON, then the JPEG. */
-export const encodeBrowserFrame = ({
-	_tag,
+/** A picture as one binary message: its header's length (u32, big-endian), the header as JSON, then the JPEG. */
+export const encodeBrowserPicture = ({
 	data,
 	...header
-}: BrowserFrame): Uint8Array => {
+}: BrowserPicture): Uint8Array => {
 	const head = new TextEncoder().encode(JSON.stringify(header));
 	const message = new Uint8Array(4 + head.length + data.length);
 	new DataView(message.buffer).setUint32(0, head.length);
@@ -335,21 +373,17 @@ export const encodeBrowserFrame = ({
 	return message;
 };
 
-/** A binary message's frame, if it holds one. */
-export const decodeBrowserFrame = (message: Uint8Array) => {
+/** A binary message's picture, if it holds one. */
+export const decodeBrowserPicture = (message: Uint8Array) => {
 	const view = new DataView(message.buffer, message.byteOffset);
 	const end = message.length < 4 ? Number.NaN : 4 + view.getUint32(0);
-	return decodeFrameHeader(
+	return decodePictureHeader(
 		end <= message.length
 			? new TextDecoder().decode(message.subarray(4, end))
 			: "",
 	).pipe(
 		Option.map(
-			(header): BrowserFrame => ({
-				_tag: "frame",
-				...header,
-				data: message.subarray(end),
-			}),
+			(header): BrowserPicture => ({ ...header, data: message.subarray(end) }),
 		),
 	);
 };

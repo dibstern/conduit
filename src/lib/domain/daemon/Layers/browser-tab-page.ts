@@ -306,6 +306,205 @@ export type Region = {
 /** What READ_REGION reads. */
 export type RegionRead = Region | null;
 
+/** The scroll region a screen either side of where it is. */
+export type Overscan = Omit<
+	Extract<BrowserStreamDown, { _tag: "overscan" }>,
+	"_tag" | "epoch"
+>;
+
+// Half the page's CSS pixels fills the edge your finger drags in for a quarter
+// of the bytes and the replay.
+const OVERSCAN_SCALE = 0.5;
+/** A region taller than this, in CSS pixels, takes too long to replay, and gets no overscan. */
+export const OVERSCAN_MAX_HEIGHT = 30_000;
+// Chromium sends the layers with the next frame it draws.
+const LAYERS_WAIT_MS = 1_000;
+// Has an idle page draw a frame, and so send its layers. It is the screenshot a
+// screencast takes, so the page draws no differently; a clip would emulate a
+// viewport for it, which the screencast would show.
+const DRAW_ONCE = {
+	format: "jpeg",
+	quality: 1,
+	optimizeForSpeed: true,
+} as const;
+
+/** Why the region has no overscan this time. */
+class OverscanSkipped extends Data.TaggedError("OverscanSkipped")<{
+	readonly reason: string;
+}> {}
+
+// Chromium paints the page's own scroll into the document's layer, not <html>'s,
+// so the page's region is read through the document.
+const REGION_OWNER =
+	"(region => region === document.scrollingElement ? document : region)(globalThis.__conduitRegion ?? document.scrollingElement)";
+const SCROLL_HEIGHT =
+	"function () { return (this === document ? document.scrollingElement : this).scrollHeight; }";
+
+/**
+ * Cuts the region's layer, replayed as a PNG at `scale` of its CSS pixels, to
+ * a screen above and below where it is scrolled, as a JPEG. It runs on the
+ * region in our world, so the page sees none of its reads. Unpainted pixels
+ * are white, as a page's own canvas shows them.
+ */
+const CUT_OVERSCAN = `async function (png, scale) {
+	const region = this === document ? document.scrollingElement : this;
+	const view = region.clientHeight;
+	const top = Math.max(0, region.scrollTop - view);
+	const bottom = Math.min(region.scrollHeight, region.scrollTop + 2 * view);
+	const picture = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)]));
+	const canvas = new OffscreenCanvas(picture.width, Math.max(1, Math.round((bottom - top) * scale)));
+	const context = canvas.getContext("2d");
+	context.fillStyle = "#fff";
+	context.fillRect(0, 0, canvas.width, canvas.height);
+	context.drawImage(picture, 0, -Math.round(top * scale));
+	picture.close();
+	const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.5 });
+	return { top, width: canvas.width / scale, height: bottom - top, data: new Uint8Array(await jpeg.arrayBuffer()).toBase64() };
+}`;
+
+type PaintedLayer = {
+	readonly layerId: string;
+	readonly backendNodeId?: number;
+	readonly drawsContent: boolean;
+	readonly height: number;
+};
+
+const tallestLayerOf = (layers: ReadonlyArray<PaintedLayer>, node: number) =>
+	Option.fromNullishOr(
+		layers
+			.filter((layer) => layer.backendNodeId === node && layer.drawsContent)
+			.sort((a, b) => b.height - a.height)[0],
+	);
+
+/** The tallest layer `node` paints itself into: a region's scrolled contents. */
+const regionLayer = (cdp: CDPSession, node: number) =>
+	Effect.callback<PaintedLayer, OverscanSkipped>((resume) => {
+		const changed = ({
+			layers = [],
+		}: {
+			readonly layers?: ReadonlyArray<PaintedLayer>;
+		}) => {
+			// The first layers after enable can be of a frame drawn before it, without
+			// the nodes that own them.
+			if (!layers.some((layer) => layer.backendNodeId !== undefined)) return;
+			cdp.off("LayerTree.layerTreeDidChange", changed);
+			resume(
+				Option.match(tallestLayerOf(layers, node), {
+					onNone: () =>
+						Effect.fail(new OverscanSkipped({ reason: "no layer of its own" })),
+					onSome: Effect.succeed,
+				}),
+			);
+		};
+		cdp.on("LayerTree.layerTreeDidChange", changed);
+		cdp.send("Page.captureScreenshot", DRAW_ONCE).catch(() => {});
+		return Effect.sync(() => cdp.off("LayerTree.layerTreeDidChange", changed));
+	});
+
+/**
+ * The region's layer replayed at OVERSCAN_SCALE of its `height` in CSS pixels
+ * (a layer's own are device pixels), as base64 PNG, with LayerTree on only
+ * meanwhile.
+ */
+const replayLayer = (cdp: CDPSession, node: number, height: number) =>
+	Effect.acquireUseRelease(
+		Effect.tryPromise(() => cdp.send("LayerTree.enable")),
+		() =>
+			Effect.gen(function* () {
+				const layer = yield* regionLayer(cdp, node).pipe(
+					Effect.timeout(LAYERS_WAIT_MS),
+				);
+				const { snapshotId } = yield* Effect.tryPromise(() =>
+					cdp.send("LayerTree.makeSnapshot", { layerId: layer.layerId }),
+				);
+				const { dataURL } = yield* Effect.tryPromise(() =>
+					cdp.send("LayerTree.replaySnapshot", {
+						snapshotId,
+						scale: (OVERSCAN_SCALE * height) / layer.height,
+					}),
+				).pipe(
+					Effect.ensuring(
+						Effect.promise(() =>
+							cdp
+								.send("LayerTree.releaseSnapshot", { snapshotId })
+								.catch(() => {}),
+						),
+					),
+				);
+				return dataURL.slice(dataURL.indexOf(",") + 1);
+			}),
+		() => Effect.promise(() => cdp.send("LayerTree.disable").catch(() => {})),
+	);
+
+/**
+ * Reads the scroll region a screen either side of where it is, from the layer
+ * Chromium painted it into, so the page sees nothing: no resize, scroll or
+ * read of its own. Fails for a region without its own layer or taller than
+ * OVERSCAN_MAX_HEIGHT.
+ */
+export const readOverscan = (
+	cdp: CDPSession,
+	world: number,
+): Effect.Effect<Overscan, unknown> =>
+	Effect.gen(function* () {
+		const { result } = yield* Effect.tryPromise(() =>
+			cdp.send("Runtime.evaluate", {
+				expression: REGION_OWNER,
+				contextId: world,
+			}),
+		);
+		const objectId = result.objectId;
+		if (objectId === undefined)
+			return yield* new OverscanSkipped({ reason: "no region" });
+		return yield* overscanOf(cdp, objectId).pipe(
+			Effect.ensuring(
+				Effect.promise(() =>
+					cdp.send("Runtime.releaseObject", { objectId }).catch(() => {}),
+				),
+			),
+		);
+	});
+
+const overscanOf = (cdp: CDPSession, objectId: string) =>
+	Effect.gen(function* () {
+		const [{ node }, tall] = yield* Effect.tryPromise(() =>
+			Promise.all([
+				cdp.send("DOM.describeNode", { objectId }),
+				cdp.send("Runtime.callFunctionOn", {
+					objectId,
+					functionDeclaration: SCROLL_HEIGHT,
+					returnByValue: true,
+				}),
+			]),
+		);
+		const height: number = tall.result.value;
+		if (height > OVERSCAN_MAX_HEIGHT)
+			return yield* new OverscanSkipped({ reason: "too tall" });
+		const png = yield* replayLayer(cdp, node.backendNodeId, height);
+		return yield* cutOverscan(cdp, objectId, png);
+	});
+
+const cutOverscan = (cdp: CDPSession, objectId: string, png: string) =>
+	Effect.gen(function* () {
+		const cut = yield* Effect.tryPromise(() =>
+			cdp.send("Runtime.callFunctionOn", {
+				objectId,
+				functionDeclaration: CUT_OVERSCAN,
+				arguments: [{ value: png }, { value: OVERSCAN_SCALE }],
+				returnByValue: true,
+				awaitPromise: true,
+			}),
+		);
+		if (cut.exceptionDetails !== undefined)
+			return yield* new UnseenReadFailed({ text: cut.exceptionDetails.text });
+		const {
+			data,
+			...place
+		}: { top: number; width: number; height: number; data: string } =
+			cut.result.value;
+		return { ...place, data: Buffer.from(data, "base64") };
+	});
+
 type Modifiers = Extract<BrowserStreamUp, { _tag: "pointer" }>["modifiers"];
 
 /** CDP's modifier bitmask: alt 1, ctrl 2, meta 4, shift 8. */

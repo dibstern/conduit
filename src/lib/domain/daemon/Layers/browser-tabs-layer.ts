@@ -110,6 +110,7 @@ import {
 	type Region,
 	type RegionRead,
 	readIn,
+	readOverscan,
 	recast,
 	refusalOf,
 	rememberRefusals,
@@ -204,6 +205,11 @@ interface Tab {
 	framing: Promise<void>;
 	// Reads the scroll map one at a time.
 	readonly mapping: Semaphore.Semaphore;
+	// An overscan is read one at a time; a scroll that settles meanwhile has it
+	// read again after.
+	overscanning: "idle" | "reading" | "again";
+	// The epoch whose last overscan read was slow, which gets no more.
+	slowOverscan: number | undefined;
 	// Set while a region gone from the page has a fresh map on its way.
 	remapping: boolean;
 	// Each full viewer's size, the newest report last.
@@ -727,6 +733,8 @@ const addTab = (
 			framing: Promise.resolve(),
 			mapping: yield* Semaphore.make(1),
 			remapping: false,
+			overscanning: "idle",
+			slowOverscan: undefined,
 			sizes: new Map(),
 			refused: undefined,
 			diagnostics: noDiagnostics(),
@@ -746,7 +754,7 @@ const addTab = (
 				watchMotion(tab.moves, (tier) =>
 					// Once the page settles, the sharp frames come with its map.
 					Effect.andThen(
-						Effect.when(mapScroll(tab), Effect.succeed(tier === "sharp")),
+						Effect.when(mapScroll(r, tab), Effect.succeed(tier === "sharp")),
 						Effect.suspend(() => {
 							tab.tier = tier;
 							return recastFor(tab);
@@ -768,7 +776,7 @@ const addTab = (
 		page.on("framedetached", (frame) => frameLeft(tab, frame));
 		page.on("load", () => {
 			r.run(refresh(r, tabId, page));
-			r.run(mapScroll(tab));
+			r.run(mapScroll(r, tab));
 		});
 		page.on("dialog", (dialog) => r.run(dialogOpened(r, tab, dialog)));
 		page.on("request", (request) => r.run(signInLeft(r, tab, request)));
@@ -781,7 +789,7 @@ const addTab = (
 		r.run(
 			Effect.promise(() => settle().catch(() => {})).pipe(
 				Effect.andThen(refresh(r, tabId, page)),
-				Effect.andThen(mapScroll(tab)),
+				Effect.andThen(mapScroll(r, tab)),
 			),
 		);
 		yield* publish(r);
@@ -810,7 +818,7 @@ const readUnseen = async <A>(tab: Tab, expression: string) => {
 const MAP_WAIT_MS = 1_000;
 
 /** Reads where the page scrolls and tells the viewers; a new region starts a new epoch. */
-const mapScroll = (tab: Tab) =>
+const mapScroll = (r: Registry, tab: Tab) =>
 	tab.mapping.withPermits(1)(
 		Effect.suspend(() => {
 			const epoch = tab.epoch;
@@ -826,12 +834,72 @@ const mapScroll = (tab: Tab) =>
 						tab.region = Option.none();
 					}
 					broadcast(tab, { _tag: "scrollMap", epoch: tab.epoch, ...map });
+					r.run(overscan(tab));
 					return Effect.when(castAgain(tab), Effect.succeed(changed));
 				}),
 				Effect.ignore,
 			);
 		}),
 	);
+
+// A read slower than this would stall the page each time it settles. Tests
+// raise it, since on a loaded machine any read can take this long.
+const overscanSlowMs = () =>
+	Number(process.env["CONDUIT_TEST_OVERSCAN_SLOW_MS"] ?? 150);
+// A hung page answers no read, and must not hold the next one off.
+const OVERSCAN_WAIT_MS = 2_000;
+
+/**
+ * Sends the scroll region a screen either side of where it is, for a full
+ * viewer you drive to show where you drag before a frame comes. One read at a
+ * time: asked while one reads, it reads once more after.
+ */
+const overscan = (tab: Tab): Effect.Effect<void> =>
+	Effect.suspend(() => {
+		if (tab.overscanning === "idle") return startOverscan(tab);
+		tab.overscanning = "again";
+		return Effect.void;
+	});
+
+// Only unzoomed, and none for the rest of an epoch whose last read was slow,
+// however it ended.
+const startOverscan = (tab: Tab): Effect.Effect<void> => {
+	const wanted = [
+		tab.entry.driver === "user",
+		tab.place.zoom === 1,
+		tab.slowOverscan !== tab.epoch,
+		[...tab.viewers].some((viewer) => viewer.kind === "full"),
+	].every(Boolean);
+	if (!wanted) return Effect.void;
+	tab.overscanning = "reading";
+	const epoch = tab.epoch;
+	const started = Date.now();
+	return sendOverscan(tab, epoch).pipe(
+		Effect.ensuring(Effect.suspend(() => endOverscan(tab, epoch, started))),
+	);
+};
+
+const sendOverscan = (tab: Tab, epoch: number) =>
+	Effect.tryPromise(async () => {
+		const cdp = await tab.cdp;
+		return { cdp, world: await (tab.world ??= unseenWorld(cdp)) };
+	}).pipe(
+		Effect.flatMap(({ cdp, world }) => readOverscan(cdp, world)),
+		Effect.timeout(OVERSCAN_WAIT_MS),
+		// One read across a new epoch is of the layout before it.
+		Effect.filterOrFail(() => tab.epoch === epoch),
+		Effect.flatMap((read) =>
+			Effect.sync(() => broadcast(tab, { _tag: "overscan", epoch, ...read })),
+		),
+		Effect.ignore,
+	);
+
+const endOverscan = (tab: Tab, epoch: number, started: number) => {
+	if (Date.now() - started > overscanSlowMs()) tab.slowOverscan = epoch;
+	const again = tab.overscanning === "again";
+	tab.overscanning = "idle";
+	return Effect.asVoid(Effect.when(overscan(tab), Effect.succeed(again)));
+};
 
 /**
  * The region as read after `at`: the last read if it is, else the read under
@@ -869,7 +937,7 @@ const remap = (r: Registry, tab: Tab) => {
 	if (tab.remapping) return;
 	tab.remapping = true;
 	r.run(
-		mapScroll(tab).pipe(
+		mapScroll(r, tab).pipe(
 			Effect.ensuring(
 				Effect.sync(() => {
 					tab.remapping = false;
@@ -1342,7 +1410,7 @@ const applyViewport = (r: Registry, tab: Tab) =>
 						// Forked: a dialog holds the read, and the change must not wait on it.
 						Effect.andThen(
 							Effect.sync(() => {
-								r.run(mapScroll(tab));
+								r.run(mapScroll(r, tab));
 							}),
 						),
 					),

@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Effect, Option } from "effect";
 import sharp from "sharp";
-import { decodeBrowserFrame } from "../../../src/lib/contracts/browser.js";
+import { decodeBrowserPicture } from "../../../src/lib/contracts/browser.js";
 import {
 	codexModels,
 	rows,
@@ -453,15 +453,15 @@ for (const variant of VARIANTS)
 				setTimeout(
 					() => {
 						socket.send(message);
-						const frame =
+						const picture =
 							typeof message === "string"
 								? Option.none()
-								: decodeBrowserFrame(new Uint8Array(message));
-						if (Option.isSome(frame))
+								: decodeBrowserPicture(new Uint8Array(message));
+						if (Option.isSome(picture) && picture.value._tag === "frame")
 							link.frames.push({
 								at: Date.now(),
 								bytes,
-								moving: frame.value.tier === "moving",
+								moving: picture.value.tier === "moving",
 							});
 					},
 					link.freeAt - now + ROUND_TRIP_MS / 2,

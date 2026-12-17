@@ -11,7 +11,7 @@ import { Effect, Option } from "effect";
 import { describe, expect, it } from "vitest";
 import {
 	type BrowserFrame,
-	decodeBrowserFrame,
+	decodeBrowserPicture,
 } from "../../../src/lib/contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../../../src/lib/contracts/page-constants.js";
 import {
@@ -91,7 +91,7 @@ describe("send", () => {
 			expect(bytes).toBeInstanceOf(Uint8Array);
 			expect(
 				Option.getOrThrow(
-					decodeBrowserFrame(
+					decodeBrowserPicture(
 						bytes instanceof Uint8Array ? bytes : new Uint8Array(),
 					),
 				),

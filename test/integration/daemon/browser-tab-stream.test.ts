@@ -38,6 +38,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Effect, Option, Schema, Stream } from "effect";
 import type { CDPSession, Page } from "playwright-core";
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -50,9 +51,10 @@ import {
 	type BrowserTabEntry,
 	type BrowserTabId,
 	type BrowserViewerKind,
-	decodeBrowserFrame,
+	decodeBrowserPicture,
 } from "../../../src/lib/contracts/browser.js";
 import { BROWSER_STREAM_MAX_BUFFERED_BYTES } from "../../../src/lib/contracts/page-constants.js";
+import { OVERSCAN_MAX_HEIGHT } from "../../../src/lib/domain/daemon/Layers/browser-tab-page.js";
 import { BrowserTabs } from "../../../src/lib/domain/daemon/Services/browser-tabs.js";
 import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { createDaemonProject } from "../../helpers/in-process-daemon.js";
@@ -117,7 +119,29 @@ const scrollPage = (
 @keyframes spin{to{transform:rotate(360deg)}}.tall{height:3000px}${style}</style>
 <script>${COUNT_READS}</script>${body}`;
 
+// Overscan pages: rows each their own colour, so an overscan's rows can be
+// named, written while the page parses so no mutation is counted, and a count
+// of every resize the page sees.
+const ROW_HEIGHT = 40;
+const rowColour = (row: number) => [
+	(row * 67) % 256,
+	(row * 131) % 256,
+	(row * 199) % 256,
+];
+const rows = (count: number) => `<script>globalThis.resizes = 0;
+addEventListener("resize", () => { resizes += 1; }, true);
+visualViewport.addEventListener("resize", () => { resizes += 1; });
+for (let row = 0; row < ${count}; row++)
+	document.write('<div style="height:${ROW_HEIGHT}px;background:rgb(' + [row * 67 % 256, row * 131 % 256, row * 199 % 256] + ')"></div>');
+</script>`;
+
 const SCROLL_PAGES: Record<string, string> = {
+	"/rows": scrollPage("", rows(100)),
+	"/rows-panel": scrollPage(
+		"html,body{height:100%;overflow:hidden}main{position:absolute;inset:0;overflow-y:auto;scrollbar-width:none}",
+		`<main>${rows(100)}</main>`,
+	),
+	"/huge": scrollPage("", rows((OVERSCAN_MAX_HEIGHT + 10_000) / ROW_HEIGHT)),
 	"/page": scrollPage("", `<div class="tall"><i class="spin"></i></div>`),
 	// A header and footer pinned over the page. Hidden, see-through, full-screen
 	// and contained fixed elements are no bands.
@@ -292,7 +316,7 @@ const watch = async (
 	const waiters = new Set<() => void>();
 	ws.on("message", (data: Buffer, isBinary: boolean) => {
 		const message = isBinary
-			? Option.getOrThrow(decodeBrowserFrame(new Uint8Array(data)))
+			? Option.getOrThrow(decodeBrowserPicture(new Uint8Array(data)))
 			: decodeDown(data.toString());
 		received.push({ message, bytes: data.length, at: Date.now() });
 		// Like the app, it acks each frame and probe as it arrives, which times the link.
@@ -1313,6 +1337,226 @@ describe("Browser tab stream", () => {
 			expect(Math.max(...movingScrolls)).toBeGreaterThan(0);
 			await viewer.close();
 		} finally {
+			await project.stop();
+		}
+	}, 60_000);
+
+	// test-waits-allow timeout-override: three real page loads, each settled once loaded and again after a wheel.
+	it("sends a screen either side of where your scroll settles, unseen by the page, and none for a page too tall", async () => {
+		process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"] = "1000";
+		process.env["CONDUIT_PORT_WATCH_HOLD_MS"] = "0";
+		const project = await createDaemonProject("chat-simple", {
+			pageBrowserPath: executable,
+		}).finally(() => {
+			delete process.env["CONDUIT_PORT_WATCH_INTERVAL_MS"];
+			delete process.env["CONDUIT_PORT_WATCH_HOLD_MS"];
+		});
+		try {
+			// Every read here must land: on a loaded machine one can take over 150ms.
+			process.env["CONDUIT_TEST_OVERSCAN_SLOW_MS"] = "10000";
+			const user = await project.connectWsClient();
+			await user.waitForInitialState();
+			const sessionId = user.getActiveSessionId() ?? "";
+			const serverPort = await startServer(sessionId);
+			await project.run(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const activity = yield* SessionActivityTag;
+						const changes = yield* activity.subscribe;
+						const ours = () =>
+							activity.background.ports().get(serverPort) === sessionId;
+						if (!ours())
+							yield* Stream.runDrain(changes.pipe(Stream.takeUntil(ours)));
+					}),
+				),
+			);
+			const tabId = await user
+				.rpcCall((rpc) =>
+					rpc.OpenBrowserTab({
+						sessionId,
+						target: { _tag: "server", port: serverPort },
+					}),
+				)
+				.then((opened) => opened.tabId);
+			const page: Page = await project.run(
+				BrowserTabs.use((tabs) => tabs.page(tabId)),
+			);
+			const viewer = await watch(project.port, tabId, "full");
+			await viewer.seen(is("frame"));
+			// Only a viewer you drive gets an overscan.
+			const entry = (
+				await listWhere(user, (tabs) => tabs.some((tab) => tab.tabId === tabId))
+			).find((tab) => tab.tabId === tabId);
+			await user.rpcCall((rpc) =>
+				rpc.SetBrowserDriver({
+					tabId,
+					driver: "user",
+					epoch: entry?.driverEpoch ?? 0,
+				}),
+			);
+			await listWhere(user, (tabs) =>
+				tabs.some((tab) => tab.tabId === tabId && tab.driver === "user"),
+			);
+			type Frame = Extract<BrowserStreamDown, { _tag: "frame" }>;
+			type Overscan = Extract<BrowserStreamDown, { _tag: "overscan" }>;
+			const none = { alt: false, ctrl: false, meta: false, shift: false };
+
+			/** Loads `path`, and wheels its region down once it settles; its map, and where the wheel began. */
+			const wheelDown = async (
+				path: string,
+				settled: (map: { epoch: number }, from: number) => Promise<unknown>,
+			) => {
+				const from = viewer.received.length;
+				await page.goto(`http://localhost:${serverPort}${path}`);
+				const loaded = await viewer.seen(is("frame"), viewer.received.length);
+				const map = await viewer.seen(
+					(
+						message,
+					): message is Extract<BrowserStreamDown, { _tag: "scrollMap" }> =>
+						message._tag === "scrollMap" && message.epoch >= loaded.epoch,
+					from,
+				);
+				await settled(map, from);
+				const wheelFrom = viewer.received.length;
+				const centre = {
+					x: map.region.x + map.region.width / 2,
+					y: map.region.y + map.region.height / 2,
+				};
+				for (let step = 0; step < 4; step++) {
+					viewer.send({
+						_tag: "wheel",
+						...centre,
+						deltaX: 0,
+						deltaY: 400,
+						modifiers: none,
+					});
+					viewer.send({
+						_tag: "pointer",
+						kind: "move",
+						...centre,
+						button: "none",
+						clickCount: 0,
+						modifiers: none,
+					});
+				}
+				const moving = await viewer.seen(
+					(message): message is Frame =>
+						message._tag === "frame" && message.tier === "moving",
+					wheelFrom,
+				);
+				await viewer.seen(
+					(message): message is Frame =>
+						message._tag === "frame" &&
+						message.tier === "sharp" &&
+						message.seq > moving.seq,
+					wheelFrom,
+				);
+				return { map, from, wheelFrom };
+			};
+			const overscanAt = (epoch: number, from: number, moved: boolean) =>
+				viewer.seen(
+					(message): message is Overscan =>
+						message._tag === "overscan" &&
+						message.epoch === epoch &&
+						message.top > 0 === moved,
+					from,
+				);
+
+			/** Where `path` settles after the wheel, its overscan, and what the page saw. */
+			const settleIn = async (path: string, region: string) => {
+				// The load settles first, so its overscan is in before the wheel's.
+				const { map, wheelFrom } = await wheelDown(path, (loaded, from) =>
+					overscanAt(loaded.epoch, from, false),
+				);
+				const overscan = await overscanAt(map.epoch, wheelFrom, true);
+				// What the page saw first: reading the panel's scroll below is a read of its own.
+				const seen = await page.evaluate(() => {
+					const { counts, resizes } = globalThis as unknown as {
+						counts: { mutations: number; reads: number };
+						resizes: number;
+					};
+					return { resizes, mutations: counts.mutations, reads: counts.reads };
+				});
+				const at = await page.evaluate((selector) => {
+					const scroller =
+						document.querySelector(selector) ?? document.documentElement;
+					return {
+						scrollTop: scroller.scrollTop,
+						height: scroller.clientHeight,
+					};
+				}, region);
+				// Each whole row's middle shows its own colour, not a neighbour's.
+				const { data, info } = await sharp(overscan.data)
+					.raw()
+					.toBuffer({ resolveWithObject: true });
+				const scale = info.height / overscan.height;
+				const misplaced: { row: number; pixel: number[] }[] = [];
+				for (
+					let row = Math.ceil(overscan.top / ROW_HEIGHT);
+					(row + 1) * ROW_HEIGHT <= overscan.top + overscan.height;
+					row++
+				) {
+					const y = Math.round(
+						((row + 0.5) * ROW_HEIGHT - overscan.top) * scale,
+					);
+					const offset =
+						(y * info.width + Math.floor(info.width / 2)) * info.channels;
+					const pixel = [...data.subarray(offset, offset + 3)];
+					const off = (colour: number[]) =>
+						Math.hypot(...pixel.map((value, at) => value - (colour[at] ?? 0)));
+					const own = off(rowColour(row));
+					if (
+						own > 40 ||
+						off(rowColour(row - 1)) < own ||
+						off(rowColour(row + 1)) < own
+					)
+						misplaced.push({ row, pixel });
+				}
+				mkdirSync(REPORTS, { recursive: true });
+				writeFileSync(
+					join(REPORTS, `overscan${path.replaceAll("/", "-")}.jpg`),
+					overscan.data,
+				);
+				const { data: _bytes, ...header } = overscan;
+				return {
+					map,
+					overscan: header,
+					bytes: overscan.data.length,
+					picture: { width: info.width, height: info.height },
+					at,
+					seen,
+					misplaced,
+				};
+			};
+			const onPage = await settleIn("/rows", "html");
+			const inPanel = await settleIn("/rows-panel", "main");
+			const huge = await wheelDown("/huge", () => Promise.resolve());
+			// test-waits-allow real-wait: a skipped overscan sends nothing to wait on; the daemon gives up a read within 2s.
+			await new Promise((resolve) => setTimeout(resolve, 2_500));
+			const hugeOverscans = viewer.received
+				.slice(huge.from)
+				.filter(
+					({ message }) =>
+						message._tag === "overscan" && message.epoch === huge.map.epoch,
+				).length;
+			report["overscan"] = { page: onPage, panel: inPanel, hugeOverscans };
+			for (const { overscan, at, seen, misplaced, map } of [onPage, inPanel]) {
+				expect(overscan.epoch).toBe(map.epoch);
+				expect(at.scrollTop).toBeGreaterThan(at.height);
+				expect(
+					Math.abs(overscan.top - (at.scrollTop - at.height)),
+				).toBeLessThanOrEqual(1);
+				expect(Math.abs(overscan.height - 3 * at.height)).toBeLessThanOrEqual(
+					1,
+				);
+				expect(misplaced).toEqual([]);
+				expect(seen).toEqual({ resizes: 0, mutations: 0, reads: 0 });
+			}
+			expect(inPanel.map.scroller).toBe("panel");
+			expect(hugeOverscans).toBe(0);
+			await viewer.close();
+		} finally {
+			delete process.env["CONDUIT_TEST_OVERSCAN_SLOW_MS"];
 			await project.stop();
 		}
 	}, 60_000);
