@@ -17,6 +17,7 @@ import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { makeRunLedgerSchedulerLive } from "../../../src/lib/domain/persistence/Services/run-ledger-scheduler.js";
+import { ENV } from "../../../src/lib/env.js";
 import {
 	type CommitAndSignal,
 	makeCommitAndSignal,
@@ -343,6 +344,75 @@ describe("Run Ledger alarm scheduler", () => {
 							{ session_id: "cold-s", alarm_at: null },
 							{ session_id: "gone", alarm_at: 2000 },
 							{ session_id: "own", alarm_at: null },
+						]);
+					}),
+				),
+			),
+	);
+	it.effect(
+		"rejects a permission left past its timeout once, in the alarm's own write, and enqueues the answer",
+		() =>
+			Effect.acquireUseRelease(
+				Effect.sync(() => mkdtempSync(join(tmpdir(), "run-ledger-scheduler-"))),
+				(dir) =>
+					open(join(dir, "events.db"), (commit) =>
+						Effect.gen(function* () {
+							yield* commit([
+								// The wake running, without its Stop.
+								...wakeThenStop("p", 0).slice(0, 3),
+								canonicalEvent(
+									"permission.asked",
+									"p",
+									{
+										id: "perm-1",
+										sessionId: "p",
+										providerProcessId: "rn-p",
+										toolName: "bash",
+										input: { command: "ls" },
+									},
+									{ provider: "claude", createdAt: 103 },
+								),
+							]);
+							const fired = commit.committed();
+							yield* TestClock.adjust(103 + ENV.permissionTimeoutMs);
+							yield* fired;
+							const sql = yield* SqlClient.SqlClient;
+							return {
+								resolved: yield* sql<{
+									data: string;
+									metadata: string;
+								}>`SELECT data, metadata FROM events WHERE type = 'permission.resolved'`,
+								outbox: yield* sql<{
+									command_id: string;
+								}>`SELECT command_id FROM provider_command_outbox`,
+							};
+						}),
+					),
+				(dir) =>
+					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+			).pipe(
+				Effect.tap(({ resolved, outbox }) =>
+					Effect.sync(() => {
+						expect(
+							resolved.map((row) => ({
+								data: JSON.parse(row.data),
+								metadata: JSON.parse(row.metadata),
+							})),
+						).toEqual([
+							{
+								data: {
+									id: "perm-1",
+									decision: "reject",
+									providerProcessId: "rn-p",
+								},
+								metadata: expect.objectContaining({
+									source: "permission-timeout",
+									commandId: "permission-timeout:perm-1",
+								}),
+							},
+						]);
+						expect(outbox).toEqual([
+							{ command_id: "permission-timeout:perm-1" },
 						]);
 					}),
 				),

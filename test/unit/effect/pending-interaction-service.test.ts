@@ -1,10 +1,8 @@
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import { describe, it } from "@effect/vitest";
 import { Effect, Exit, Fiber, Option } from "effect";
-import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import {
-	makePendingInteractionServiceLive,
 	PendingInteractionServiceLive,
 	PendingInteractionServiceTag,
 } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
@@ -156,66 +154,6 @@ describe("PendingInteractionService", () => {
 					permissionUpdates: [localSuggestion],
 				});
 			}).pipe(Effect.provide(PendingInteractionServiceLive, { local: true })),
-	);
-
-	it.effect("takes timed-out permissions and removes them from state", () =>
-		Effect.gen(function* () {
-			const service = yield* PendingInteractionServiceTag;
-
-			yield* service.recordPermissionRequest({
-				requestId: "perm-1" as PermissionId,
-				sessionId: "session-1",
-				toolName: "Bash",
-				toolInput: { patterns: [], metadata: {} },
-				always: [],
-			});
-
-			expect(yield* service.takeTimedOutPermissions()).toEqual([]);
-
-			yield* TestClock.adjust("1 seconds");
-
-			expect(yield* service.takeTimedOutPermissions()).toEqual([
-				{ id: "perm-1", sessionId: "session-1", awaited: false },
-			]);
-			expect(yield* service.listPendingPermissions()).toHaveLength(0);
-		}).pipe(
-			Effect.provide(
-				makePendingInteractionServiceLive({ permissionTimeoutMs: 1_000 }),
-			),
-		),
-	);
-
-	it.effect("fails active permission waiters when permissions time out", () =>
-		Effect.gen(function* () {
-			const service = yield* PendingInteractionServiceTag;
-
-			const pending = yield* service.beginPermissionRequest({
-				requestId: "perm-1" as PermissionId,
-				sessionId: "session-1",
-				toolName: "Bash",
-				toolInput: { patterns: [], metadata: {} },
-				always: [],
-			});
-			const waiter = yield* Effect.forkChild(pending.awaitResponse);
-
-			yield* TestClock.adjust("1 seconds");
-
-			expect(yield* service.takeTimedOutPermissions()).toEqual([
-				{ id: "perm-1", sessionId: "session-1", awaited: true },
-			]);
-			yield* Effect.yieldNow;
-			const waiterExit = yield* Effect.sync(() =>
-				Option.fromUndefinedOr(waiter.pollUnsafe()),
-			);
-			expect(Option.isSome(waiterExit)).toBe(true);
-			if (Option.isSome(waiterExit)) {
-				expect(Exit.isFailure(waiterExit.value)).toBe(true);
-			}
-		}).pipe(
-			Effect.provide(
-				makePendingInteractionServiceLive({ permissionTimeoutMs: 1_000 }),
-			),
-		),
 	);
 
 	it.effect("records and resolves pending questions by session", () =>

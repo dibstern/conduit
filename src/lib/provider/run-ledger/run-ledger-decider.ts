@@ -808,6 +808,32 @@ function withdrawNotices(book: Book, step: Step): Outcome {
 }
 
 /** 3.7: every open deadline with its firing, in deadline then opening order. */
+/**
+ * 3.10 (AMENDMENT-2026-12-18-PERMISSION-TIMEOUT): a permission nobody answered is answered reject
+ * at its timeout, as main's answer would be; any answer closes the deadline.
+ */
+function permissionTimeouts(book: Book): Due[] {
+	return book.interactions.flatMap((interaction) =>
+		interaction.kind !== "permission" ||
+		interaction.timeout === null ||
+		interaction.resolved ||
+		interaction.deliveries.length > 0
+			? []
+			: [
+					{
+						...interaction.timeout,
+						fire: () =>
+							deliverAnswer(
+								book,
+								interaction,
+								"reject",
+								permissionTimeoutCommandId(interaction.interactionId),
+							),
+					},
+				],
+	);
+}
+
 function deadlines(book: Book): Due[] {
 	const due: Due[] = [];
 	const stop = book.stop;
@@ -893,6 +919,7 @@ function deadlines(book: Book): Due[] {
 					command.state = "Unconfirmed";
 				},
 			});
+	due.push(...permissionTimeouts(book));
 	return due.sort((a, b) => a.at - b.at || a.opened - b.opened);
 }
 
@@ -1832,10 +1859,10 @@ const evidenceTable: EvidenceTable = {
 	interaction_requested: {
 		class: "interaction",
 		produces: delivers,
-		merge: (book, _fact, { tx }, evidence) =>
+		merge: (book, fact, { tx }, evidence) =>
 			tx.label === null
 				? noop("an interaction needs a label (3.10)")
-				: requestInteraction(book, tx.label, evidence),
+				: requestInteraction(book, fact, tx.label, evidence),
 	},
 	interaction_resolved: {
 		class: "interaction",
@@ -1889,6 +1916,7 @@ function markAbsent(tx: Tx): void {
 /** 3.10: an interaction belongs to the label its evidence names; it is requested once. */
 function requestInteraction(
 	book: Book,
+	fact: Fact,
 	label: Label,
 	evidence: Extract<Evidence, { kind: "interaction_requested" }>,
 ): Outcome {
@@ -1910,8 +1938,38 @@ function requestInteraction(
 		label,
 		deliveries: [],
 		resolved: false,
+		timeout:
+			evidence.interactionKind === "permission" &&
+			fact.policy.permissionMs !== undefined
+				? { at: fact.now + fact.policy.permissionMs, opened: book.entry }
+				: null,
 	});
 	return changed;
+}
+
+/** 3.10: the interaction's first answer, delivered to its label's live Run under `commandId`. */
+function deliverAnswer(
+	book: Book,
+	interaction: Interaction,
+	answer: unknown,
+	commandId: string,
+): void {
+	interaction.answer ??= answer;
+	const run = labelRuns(book, interaction.label).find(
+		(item) => item.phase !== "Ended",
+	);
+	const send = issueControl(
+		book,
+		{
+			kind: "deliver_answer",
+			runId: run?.runId ?? null,
+			label: interaction.label,
+			interactionId: interaction.interactionId,
+			answer: interaction.answer,
+		},
+		commandId,
+	);
+	interaction.deliveries.push(book.sends.indexOf(send));
 }
 
 /** Correlates `kind` with its evidence for the table lookup. */
@@ -2202,7 +2260,7 @@ function unsolicited(
 			// Gap (CONTRACT.md 1041-1044, L1 349-350): an interaction raised on a retired runner's
 			// label after its retirement stays Pending; the contract resolves only those Pending at the
 			// retirement, so this follows the oracle.
-			const outcome = requestInteraction(book, label, observation);
+			const outcome = requestInteraction(book, fact, label, observation);
 			return raised ? changed : outcome;
 		}
 		case "interaction_resolved": {
@@ -2983,22 +3041,7 @@ function control(
 			if (delivering(book, interaction))
 				return noop("answered once: the first answer wins (3.10)");
 			// 3.10: the first answer decision wins; a retry redelivers it under the new commandId.
-			interaction.answer ??= command.answer;
-			const run = labelRuns(book, interaction.label).find(
-				(item) => item.phase !== "Ended",
-			);
-			const send = issueControl(
-				book,
-				{
-					kind: "deliver_answer",
-					runId: run?.runId ?? null,
-					label: interaction.label,
-					interactionId: interaction.interactionId,
-					answer: interaction.answer,
-				},
-				command.commandId,
-			);
-			interaction.deliveries.push(book.sends.indexOf(send));
+			deliverAnswer(book, interaction, command.answer, command.commandId);
 			return changed;
 		}
 		case "stop_tasks": {
@@ -3611,6 +3654,26 @@ export function viewLedger(state: SessionLedgerState): LedgerView {
 		}),
 	};
 }
+
+/** 3.10 (AMENDMENT-2026-12-18-PERMISSION-TIMEOUT): the commandId of a permission's timeout answer. */
+export const permissionTimeoutCommandId = (interactionId: string) =>
+	`permission-timeout:${interactionId}`;
+
+/** 3.10 (AMENDMENT-2026-12-18-PERMISSION-TIMEOUT): the permissions this ledger answered at their timeout. */
+export const timedOutPermissionIds = (state: SessionLedgerState) => {
+	const book = bookOf(state);
+	return new Set(
+		book.interactions.flatMap((item) =>
+			item.deliveries.some(
+				(index) =>
+					book.sends[index]?.commandId ===
+					permissionTimeoutCommandId(item.interactionId),
+			)
+				? [item.interactionId]
+				: [],
+		),
+	);
+};
 
 /** 3.10: the interactions this ledger holds resolved, by a commit, session end, retirement or the host. */
 export const resolvedInteractionIds = (state: SessionLedgerState) =>

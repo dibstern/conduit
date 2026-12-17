@@ -380,7 +380,7 @@
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.isSettlingEvent": 15
 		},
 		"src/lib/domain/project-services/Services/pending-interaction-service.ts": {
-			"lib.domain.project-services.Services.pending-interaction-service.makePendingInteractionServiceLive": 91
+			"lib.domain.project-services.Services.pending-interaction-service.makePendingInteractionServiceLive": 75
 		},
 		"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts": {
 			"lib.domain.project-services.Services.provider-runtime-ingestion-service.canSeedSession": 15,
@@ -1652,7 +1652,7 @@
 			"lib.provider.run-ledger.run-ledger-decider.addressAt": 13,
 			"lib.provider.run-ledger.run-ledger-decider.apply": 27,
 			"lib.provider.run-ledger.run-ledger-decider.commit": 37,
-			"lib.provider.run-ledger.run-ledger-decider.control": 28,
+			"lib.provider.run-ledger.run-ledger-decider.control": 26,
 			"lib.provider.run-ledger.run-ledger-decider.copyBook": 11,
 			"lib.provider.run-ledger.run-ledger-decider.deadlines": 25,
 			"lib.provider.run-ledger.run-ledger-decider.decide": 10,

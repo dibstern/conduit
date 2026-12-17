@@ -1784,9 +1784,15 @@ describe("Claude on the Run Ledger", () => {
 	});
 
 	// Lane 32.9 audit 12-16: a rebuilt permission never times out; the timeout's answer folds or
-	// reaches the SDK twice, as allow, or never; a later user answer wins over it.
-	it("answers a Claude permission timed out after a daemon restart once, rejected, and refuses a later answer", async () => {
-		const { fixture, browser } = await start();
+	// reaches the SDK twice, as allow, or never; a later user answer wins over it. 5dwwx.47: the
+	// timeout is the ledger's deadline, so a restart between the ask and it neither loses it nor
+	// counts it again from the restart.
+	it("answers a Claude permission timed out across a daemon restart once, rejected at its original deadline, and refuses a later answer", async () => {
+		const timeoutMs = 10_000;
+		const timeout = {
+			serviceEnvironment: { CONDUIT_PERMISSION_TIMEOUT_MS: String(timeoutMs) },
+		};
+		const { fixture, browser } = await start({}, timeout);
 		const sessionId = await browser.createSession("Claude ledger timeout");
 		const prompt = "approval-ledger-timeout";
 		const pending = browser.send(sessionId, prompt).catch(() => undefined);
@@ -1794,14 +1800,9 @@ describe("Claude on the Run Ledger", () => {
 			(message) => message["type"] === "permission_pending",
 		);
 		await fixture.kill();
+		const killed = Date.now();
 		await pending;
-		// Only the restarted daemon times permissions out, at its first check (3.10: main's timeout).
-		await fixture.restart({
-			serviceEnvironment: {
-				CONDUIT_PERMISSION_TIMEOUT_MS: "1",
-				CONDUIT_PERMISSION_TIMEOUT_CHECK_MS: "100",
-			},
-		});
+		await fixture.restart(timeout);
 		const after = await fixture.connect(sessionId);
 		await after.view(sessionId);
 		await after.waitForTurnEnd(sessionId);
@@ -1829,12 +1830,26 @@ describe("Claude on the Run Ledger", () => {
 		const [resolved] = answer.events.filter(
 			(event) => event.type === "permission.resolved",
 		);
-		const commandId = `legacy-answer:${resolved?.eventId}`;
-		expect(answer.events.map(({ type, source }) => [type, source])).toEqual([
-			["permission.asked", null],
-			["permission.resolved", "permission-timeout"],
-			["evidence.interaction_resolved", null],
+		const commandId = `permission-timeout:${resolved?.id}`;
+		expect(
+			answer.events.map(({ type, source, commandId }) => [
+				type,
+				source,
+				commandId,
+			]),
+		).toEqual([
+			["permission.asked", null, null],
+			["permission.resolved", "permission-timeout", commandId],
+			["evidence.interaction_resolved", null, null],
 		]);
+		// The deadline is the ask's time plus the timeout, kept across the restart: the restarted
+		// daemon neither counts it afresh nor loses it. The card's row goes with it.
+		const prompts = promptTimes(fixture, sessionId);
+		expect(prompts.status).toBe("resolved");
+		expect(prompts.resolvedAt - prompts.askedAt).toBeGreaterThanOrEqual(
+			timeoutMs,
+		);
+		expect(prompts.resolvedAt).toBeLessThan(killed + timeoutMs);
 		expect(answer.outbox).toEqual([
 			{ commandId, status: "completed", attempts: 1 },
 		]);
@@ -2191,6 +2206,27 @@ const sdkMarks = (harness: ProcessHarness) =>
 		.trim()
 		.split("\n")
 		.map((line) => JSON.parse(line) as Record<string, unknown>);
+
+/** A session's one permission: its card's status, and when it was asked and resolved. */
+const promptTimes = (harness: ProcessHarness, sessionId: string) => {
+	const db = new Database(harness.daemonStorePath(), { readonly: true });
+	try {
+		return db
+			.prepare(
+				`SELECT pa.status,
+					(SELECT created_at FROM events WHERE session_id = pa.session_id AND type = 'permission.asked') AS askedAt,
+					(SELECT created_at FROM events WHERE session_id = pa.session_id AND type = 'permission.resolved') AS resolvedAt
+				FROM pending_approvals pa WHERE pa.session_id = ? AND pa.type = 'permission'`,
+			)
+			.get(sessionId) as {
+			status: string;
+			askedAt: number;
+			resolvedAt: number;
+		};
+	} finally {
+		db.close();
+	}
+};
 
 /** A session's prompts and answers: main's events, its outbox rows and the ledger's records (3.10). */
 const answers = (harness: ProcessHarness, sessionId: string) => {

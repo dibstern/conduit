@@ -17,9 +17,11 @@ import {
 	initialSessionLedgerState,
 	type LedgerEvent,
 	ledgerNoticed,
+	permissionTimeoutCommandId,
 	recordsEvent,
 	resolvedInteractionIds,
 	type SessionLedgerState,
+	timedOutPermissionIds,
 	viewLedger,
 } from "../../provider/run-ledger/run-ledger-decider.js";
 import type {
@@ -299,6 +301,42 @@ export const ledgerResolvedPrompts = (projectIds: readonly string[]) =>
 				resolved.set(prompt.sessionId, ids);
 			}
 			if (ids.has(prompt.id)) prompts.push(prompt);
+		}
+		return prompts;
+	});
+
+/**
+ * 3.10 (AMENDMENT-2026-12-18-PERMISSION-TIMEOUT): the named sessions' permissions still pending
+ * that their ledger answered at its timeout, with the answer's commandId and the prompt's target.
+ */
+export const ledgerTimedOutPermissions = (sessionIds: readonly string[]) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const pending = yield* sql<{
+			id: string;
+			sessionId: string;
+			providerProcessId: string | null;
+			providerRequestId: string | null;
+		}>`SELECT id, session_id AS sessionId, provider_process_id AS providerProcessId,
+				provider_request_id AS providerRequestId
+			FROM pending_approvals
+			WHERE type = 'permission' AND status = 'pending'
+				AND session_id IN (SELECT value FROM json_each(${JSON.stringify(sessionIds)}))
+			ORDER BY created_at, id`;
+		const timedOut = new Map<string, ReadonlySet<string>>();
+		const prompts: ((typeof pending)[number] & { commandId: string })[] = [];
+		for (const prompt of pending) {
+			let ids = timedOut.get(prompt.sessionId);
+			if (ids === undefined) {
+				const ledger = yield* loadLedger(prompt.sessionId);
+				ids = ledger ? timedOutPermissionIds(ledger.state) : new Set();
+				timedOut.set(prompt.sessionId, ids);
+			}
+			if (ids.has(prompt.id))
+				prompts.push({
+					...prompt,
+					commandId: permissionTimeoutCommandId(prompt.id),
+				});
 		}
 		return prompts;
 	});

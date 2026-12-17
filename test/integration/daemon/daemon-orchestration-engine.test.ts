@@ -7,7 +7,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -1721,21 +1720,12 @@ describe("one daemon orchestration engine", () => {
 
 	// Reuse review14-sinks' clock advance. The closed services' sweep is disposed;
 	// only registration in the reopened services can expire this permission.
-	it("round 15: times out foreground approval in the reopened project's services", async () => {
+	it("round 15: times out foreground approval through the reopened project's services", async () => {
 		const fixture = prepare();
-		const clockFile = join(fixture.root, "advance-clock");
-		const clockModule = join(fixture.root, "clock.mjs");
-		writeFileSync(
-			clockModule,
-			`import { existsSync } from 'node:fs';
-const now = Date.now;
-Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)) ? 360000 : 0);
-`,
-		);
 		await fixture.restart({
 			serviceEnvironment: {
 				CONDUIT_OUTBOX_DRAIN_INTERVAL_MS: "30",
-				NODE_OPTIONS: `--import=${pathToFileURL(clockModule).href}`,
+				CONDUIT_PERMISSION_TIMEOUT_MS: "20000",
 			},
 		});
 		const browser = await fixture.connect();
@@ -1790,12 +1780,12 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 				() => expect(approval.get(controlSession)?.status).toBe("pending"),
 				{ timeout: 30_000 },
 			);
-			evidence["beforeClock"] = [
+			evidence["beforeTimeout"] = [
 				approval.get(sessionId),
 				approval.get(controlSession),
 			];
 			// Detaching a waiter must mark the sink that owns that request, so
-			// reopening preserves both approvals for the reopened services' sweep.
+			// reopening preserves both approvals for the Run Ledger's timeout answer.
 			const pendingExtra = join(fixture.root, "pending-approval-folder");
 			mkdirSync(pendingExtra);
 			await fixture.requestRpc({
@@ -1806,7 +1796,6 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 			await fixture.connect(sessionId);
 			expect(approval.get(sessionId)?.status).toBe("pending");
 			expect(approval.get(controlSession)?.status).toBe("pending");
-			writeFileSync(clockFile, "");
 			await vi.waitFor(
 				() => {
 					expect(approval.get(controlSession)).toMatchObject({
@@ -1833,7 +1822,7 @@ Date.now = () => now() + (existsSync(new URL('./advance-clock', import.meta.url)
 					{ session_id: controlSession, source: "permission-timeout" },
 				]),
 			);
-			evidence["afterClock"] = [
+			evidence["afterTimeout"] = [
 				approval.get(sessionId),
 				approval.get(controlSession),
 			];

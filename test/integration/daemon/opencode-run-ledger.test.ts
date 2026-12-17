@@ -67,22 +67,19 @@ describe("OpenCode on the Run Ledger", () => {
 		);
 	});
 
-	const start = async (id = instanceId, probeMs?: number) => {
+	const start = async (
+		id = instanceId,
+		serviceEnvironment: NonNullable<
+			Parameters<ProcessHarness["restart"]>[0]
+		>["serviceEnvironment"] = {},
+	) => {
 		harness = ProcessHarness.create({
 			managedOpenCode: true,
 			managedOpenCodeId: id,
 			autoStartOpenCode: true,
 			managedOpenCodeStopGraceMs: 100,
 		});
-		await harness.restart(
-			probeMs === undefined
-				? {}
-				: {
-						serviceEnvironment: {
-							CONDUIT_TEST_RUN_LEDGER_PROBE_MS: String(probeMs),
-						},
-					},
-		);
+		await harness.restart({ serviceEnvironment });
 		return harness;
 	};
 	const spawned = (fixture: ProcessHarness) => {
@@ -1072,7 +1069,9 @@ describe("OpenCode on the Run Ledger", () => {
 	}, 60_000);
 
 	it("a prompt whose send comes back unknown and then runs late keeps its Run live while the work runs, probes until an idle read after the work, and ends it once", async () => {
-		const fixture = await start(instanceId, 500);
+		const fixture = await start(instanceId, {
+			CONDUIT_TEST_RUN_LEDGER_PROBE_MS: "500",
+		});
 		const browser = await fixture.connect();
 		const sessionId = await browser.createSession(
 			"Lost prompt",
@@ -1565,6 +1564,91 @@ describe("OpenCode on the Run Ledger", () => {
 			fixture.daemonStorePath(),
 			sessionId,
 		);
+	}, 60_000);
+
+	// 5dwwx.47: the permission timeout is the ledger's deadline. How it could fail: it never fires
+	// for OpenCode; it fires before the timeout; OpenCode is never told, or told twice or allow; the
+	// card stays up; a second resolution is recorded when OpenCode reports the reply.
+	// test-waits-allow timeout-override: the deadline is seconds after the ask.
+	it("rejects an OpenCode permission left unanswered past its timeout once, at the deadline, and takes its card down", async () => {
+		const timeoutMs = 3_000;
+		const fixture = await start(instanceId, {
+			CONDUIT_PERMISSION_TIMEOUT_MS: String(timeoutMs),
+		});
+		const browser = await fixture.connect();
+		const sessionId = await browser.createSession(
+			"Permission timeout",
+			instanceId,
+			"opencode",
+		);
+		await browser.followSession(sessionId);
+		await hold(fixture, browser, sessionId);
+		const permissionId = `timeout-${randomUUID()}`;
+		const cursor = browser.frames.length;
+		await fixture.addOpenCodePrompt("permission", fixture.projectDir, {
+			id: permissionId,
+			sessionID: sessionId,
+			permission: "bash",
+			patterns: ["echo timeout"],
+			metadata: {},
+			always: [],
+		});
+		await browser.waitFor(
+			(message) =>
+				message["type"] === "permission_pending" &&
+				fixture.providerRequestIdForPrompt(String(message["requestId"])) ===
+					permissionId,
+			cursor,
+		);
+		const replies = () =>
+			fixture
+				.opencodeRequestBodies()
+				.filter(
+					({ method, path }) =>
+						method === "POST" &&
+						path === `/session/${sessionId}/permissions/${permissionId}`,
+				)
+				.map(({ body }) => JSON.parse(body) as { response?: string });
+		await until(() => expect(replies()).toHaveLength(1), 15_000);
+		const stored = () => {
+			const db = new Database(fixture.daemonStorePath(), { readonly: true });
+			try {
+				return {
+					events: db
+						.prepare(
+							"SELECT type, created_at AS at, json_extract(metadata, '$.source') AS source FROM events WHERE session_id = ? AND type LIKE 'permission.%' ORDER BY sequence",
+						)
+						.all(sessionId) as { type: string; at: number; source: string }[],
+					cards: db
+						.prepare(
+							"SELECT status FROM pending_approvals WHERE session_id = ? AND type = 'permission'",
+						)
+						.all(sessionId),
+				};
+			} finally {
+				db.close();
+			}
+		};
+		await until(() => expect(stored().cards).toEqual([{ status: "resolved" }]));
+		// OpenCode's report of the reply records nothing more, and nothing re-sends it.
+		await idle(fixture, sessionId);
+		await until(() => expect(read(fixture, sessionId).ends).toHaveLength(1));
+		const { events } = stored();
+		expect(replies()).toEqual([{ response: "reject" }]);
+		expect(events.map(({ type, source }) => [type, source])).toEqual([
+			["permission.asked", null],
+			["permission.resolved", "permission-timeout"],
+		]);
+		const [asked, resolved] = events;
+		expect((resolved?.at ?? 0) - (asked?.at ?? 0)).toBeGreaterThanOrEqual(
+			timeoutMs,
+		);
+		proofs.push({
+			case: "opencode-permission-timeout",
+			sessionId,
+			replies: replies(),
+			events,
+		});
 	}, 60_000);
 
 	// Live checks against the pinned real OpenCode, with a local model server so no credential is

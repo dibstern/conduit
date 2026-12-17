@@ -3,7 +3,7 @@
  * record kind, the Book assembled from them, and the two operations over records that hold no rule,
  * the diff decide returns and the upsert evolve applies.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import {
 	Consumption,
 	EndReason,
@@ -154,6 +154,13 @@ const Interaction = Schema.Struct({
 	/** Its deliver_answer sends, by index. */
 	deliveries: list(Schema.Number),
 	resolved: mutable(Schema.Boolean),
+	/**
+	 * 3.10 (AMENDMENT-2026-12-18-PERMISSION-TIMEOUT): a permission's timeout, its ask's time plus
+	 * policy.permissionMs; null with no policy. One asked before it was kept is already due.
+	 */
+	timeout: Schema.NullOr(At).pipe(
+		Schema.withDecodingDefaultKey(Effect.succeed({ at: 0, opened: 0 })),
+	),
 });
 export type Interaction = typeof Interaction.Type;
 

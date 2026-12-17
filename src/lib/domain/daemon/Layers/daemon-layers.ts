@@ -178,7 +178,6 @@ import {
 } from "./page-browser-install-layer.js";
 import { makePageBrowserLive } from "./page-browser-layer.js";
 import { PageToolLive } from "./page-tool-layer.js";
-import { PermissionTimeoutLive } from "./permission-timeout-layer.js";
 import { PinoLoggerLive } from "./pino-logger-layer.js";
 import { PortScannerLive, PortScannerTag } from "./port-scanner-layer.js";
 import { makePreviewGateLive } from "./preview-gate-layer.js";
@@ -1002,7 +1001,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	).pipe(Layer.provideMerge(withEviction));
 	const withOrchestration = Layer.mergeAll(
 		DaemonOrchestrationLive,
-		PermissionTimeoutLive,
 		makeHostedTerminalsLive(configDir),
 		// One send limiter for the daemon, keyed by tab, as t3code keeps its limits
 		// server-wide (apps/server/src/server.ts:375). Process-fake benchmarks lift it.

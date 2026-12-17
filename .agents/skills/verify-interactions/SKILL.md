@@ -1,6 +1,6 @@
 ---
 name: verify-interactions
-description: Model-check one permission prompt from a runner-backed Claude session with TLA+, from the ask to the provider's answer, raced by the browser's answer, the permission timeout loop, the turn being stopped and a daemon restart. Use when changing PendingInteractionService (beginPermissionRequest, resolvePermissionRequest, takeTimedOutPermissions, markPermissionReplied), the pending_approvals projector, ProviderRuntimeIngestion's redelivered check, the orchestration engine's resolve_permission admission, ProjectEventSink.requestPermission/resolvePermission, runner-sink-bindings requestPermission/resolvePermission/settle, the runner's cancel-interaction handling, or runner reattach replay. Also use when asked whether two answers can both win, whether a late answer can reach Claude, or whether a prompt survives a daemon restart.
+description: Model-check one permission prompt from a runner-backed Claude session with TLA+, from the ask to the provider's answer, raced by the browser's answer, the permission timeout loop, the turn being stopped and a daemon restart. Use when changing PendingInteractionService (beginPermissionRequest, resolvePermissionRequest, markPermissionReplied), the Run Ledger's permission timeout (run-ledger-scheduler.ts alarm write, run-ledger-decider.ts deadlines), the pending_approvals projector, ProviderRuntimeIngestion's redelivered check, the orchestration engine's resolve_permission admission, ProjectEventSink.requestPermission/resolvePermission, runner-sink-bindings requestPermission/resolvePermission/settle, the runner's cancel-interaction handling, or runner reattach replay. Also use when asked whether two answers can both win, whether a late answer can reach Claude, or whether a prompt survives a daemon restart.
 ---
 
 # Verify permission prompts
@@ -93,7 +93,7 @@ Covered files (the table's paths are under `src/lib/`):
 | `DaemonGetsResolve` | `ProjectEventSink.resolvePermission` → `resolvePermissionRequest` |
 | `DaemonFiberWakes`, `ExitReads`, `ExitCommits` | `requestPermission` onExit → `recordInteraction("permission.resolved")` → `domain/project-services/Services/provider-runtime-ingestion-service.ts` `ingestBatch` (plain read, then `commitAndSignal.write`); `persistence/effect/projectors-effect.ts` `makeApprovalProjector` |
 | `BrowserAnswers` | `handlers/permissions.ts` `handlePermissionResponse` → `provider/orchestration-engine.ts` resolve_permission admission |
-| `TimeoutSnapshots` … `TimeoutFailsWaiter` | `domain/daemon/Layers/permission-timeout-layer.ts` → `pending-interaction-service.ts` `takeTimedOutPermissions` (claim in write, identity-checked remove, `Deferred.fail`) |
+| `TimeoutSnapshots` … `TimeoutFailsWaiter` | stale since `conduit-test-5dwwx.47`: modelled main's deleted in-memory sweep. The timeout is now the Run Ledger alarm's write (`domain/persistence/Services/run-ledger-scheduler.ts`), which appends `permission.resolved` and enqueues the reject answer; the waiter is resolved by that delivered answer, never failed. Re-modelling it is follow-up work. |
 | `DaemonRestarts` | memory loss; `runner-spool.ts` `attach`/`pendingInteractions`, `runner-starter.ts` `hello.pendingOutputs`, `runner-connection.ts` acknowledgement |
 
 ## Not covered

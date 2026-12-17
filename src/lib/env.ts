@@ -171,17 +171,10 @@ export const ENV = {
 		1,
 		2_147_483_647,
 	),
-	/** Permission prompts expire after this; tests shorten it (3.10: main's timeout). */
+	/** A permission prompt's Run Ledger timeout from its ask; tests shorten it (3.10). */
 	permissionTimeoutMs: parseBoundedInteger(
 		process.env["CONDUIT_PERMISSION_TIMEOUT_MS"],
 		5 * 60_000,
-		1,
-		2_147_483_647,
-	),
-	/** How often expired permission prompts are rejected; tests shorten it. */
-	permissionTimeoutCheckMs: parseBoundedInteger(
-		process.env["CONDUIT_PERMISSION_TIMEOUT_CHECK_MS"],
-		30_000,
 		1,
 		2_147_483_647,
 	),

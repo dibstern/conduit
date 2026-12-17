@@ -50,6 +50,7 @@ Source names used in the comments:
 | SETTLE | `AMENDMENT-2026-10-28-SEND-SETTLEMENT.md` |
 | DECIDED | `AMENDMENT-2026-12-09-DECIDED-RECORDS.md` |
 | ONCE | `AMENDMENT-2026-12-11-ONCE-BY-SEQUENCE.md` |
+| PERMTIMEOUT | `AMENDMENT-2026-12-18-PERMISSION-TIMEOUT.md` |
 
 <!-- src: README (precedence, renamed files); task brief 2026-10-28 -->
 
@@ -737,7 +738,7 @@ For a runner-held send these chains are never stored: they are a view over the h
 
 - Deadlines are data on the obligation they bound. They are not sends and carry no token.
 - Each deadline is tagged by its owner (a Run's Settling, a probe, a delivery recovery, a native
-  command, a stop's work, L6) with a required target; a stop's target is its session row, so it
+  command, a stop's work, L6, a permission's timeout, D65) with a required target; a stop's target is its session row, so it
   carries no field (3.13).
 - Derived deadlines: the stop's is R2's `deadlineAt`, which U2 fires for its owner runs, and the
   ledger stop deadline's is the opening commit's `stop.deadlineAt`, which the ledger's alarm fires
@@ -1060,12 +1061,18 @@ For a runner-held send these chains are never stored: they are a view over the h
   Run that reads it, or null. Main lists and resolves interactions by session and native request
   id, never by run (pending-interaction-service.ts 146, 173;
   orchestration-side-effect-reactor.ts 1564-1577, 1633 at 1ba91324).
-- A permission or question is answered once: the first answer decision wins (user or main's
-  timeout).
-- A permission's timeout is main's: main resolves it rejected and sends that answer as any other
-  (`PermissionTimeoutLive`, timer-wiring.ts 20-40; `takeTimedOutPermissions`,
-  pending-interaction-service.ts 603-700 at 6c9ff950). The ledger folds it as any answer and holds
-  no timeout deadline.
+- A permission or question is answered once: the first answer decision wins (user or the
+  permission's timeout).
+- **Permission timeout (D65).** A permission's timeout is the ledger's: its request sets
+  `timeout = {at: now + permissionMs, opened}` on the interaction when `policy.permissionMs` is
+  set; a log decided without it has none. The deadline is open while the interaction is Pending
+  with no answer delivery. The alarm that fires it decides exactly what a control `answer`
+  `reject` decides, with commandId `permission-timeout:<interaction id>`, and the alarm's write
+  appends main's `permission.resolved` (source `permission-timeout`) and enqueues that answer's
+  outbox row in the same transaction, so the card and `pending_approvals` follow and a later user
+  answer is refused. The arm folds that event as a repeat of the answer. An interaction stored
+  before the field existed reads as already due. Main's in-memory sweep (`PermissionTimeoutLive`,
+  `takeTimedOutPermissions`) is deleted.
 - An answer is delivered exactly once, also across daemon and runner restarts; transient failures
   retry with backoff; delivery is the interaction's work, never a Run's.
 - Answer refusal (10B): the interaction stays Pending with `lastRefusal` naming the exact answer
@@ -6555,7 +6562,8 @@ turn (row 215); a Run with no result ends with main's terminal for its run (`pro
 main reports an error), not `completed`, since main ends such a turn as an error (claude-runner-payload.ts
 2120-2126 at 6c9ff950); a send's Unknown outcome probes at the outcome plus `probeMs`; an OpenCode
 Stop's probe goes out in the Stop's decision; and no expectation has the ledger answer a permission
-on timeout, since main's `PermissionTimeoutLive` does (timer-wiring.ts 20-40 at 6c9ff950).
+on timeout, since main's `PermissionTimeoutLive` did (timer-wiring.ts 20-40 at 6c9ff950; D65 since
+moves the timeout onto the ledger).
 Build round 2b replaces three: a control's outcome arrives as `effect_outcome` naming main's
 `(commandId, transmission)`, not a `ctx.newId` token, and `lastRefusal.attempt` is that pair; no
 expectation has decide probe an answer before a retry; and a Run whose fold has no result ends
@@ -6868,6 +6876,27 @@ was lost on restart, kept no record of a pending interaction and could not be re
 | Delete the notice row | rejected: the browser cannot be told to remove a row, and the record of the stall is lost |
 
 <!-- src: bead conduit-test-5dwwx.32 (hybrid pull design) -->
+
+### A.25 Permission timeout from the ledger (2026-12-18): ledger deadline
+
+Bead `conduit-test-5dwwx.47` (design in `conduit-test-5dwwx.7`).
+
+Why: main's permission timeout swept an in-memory list every 30 s. A restart reset every clock,
+and it was a second deadline system beside the ledger alarm.
+
+- D65 (3.7, 3.10): a permission's timeout is a ledger deadline on its interaction,
+  `timeout = {at, opened}`, set at its request from `policy.permissionMs`. Firing it decides a
+  control `answer` `reject` with commandId `permission-timeout:<id>`; the alarm's write appends
+  `permission.resolved` (source `permission-timeout`) and enqueues the answer's outbox row in the
+  same transaction. It survives a restart and fires at the original time.
+
+| Option | Verdict |
+|---|---|
+| **Ledger deadline on the interaction** | **chosen**: one alarm owns every deadline, and it survives a restart |
+| Compute the deadline in `deadlines()` from the ask time | rejected: `deadlines()` has no policy, so the timeout would be fixed at build time |
+| Keep main's sweep, reading the ask time from the store | rejected: still a second timer beside the alarm |
+
+<!-- src: PERMTIMEOUT (all sections); bead conduit-test-5dwwx.47 -->
 
 ## Appendix B. Old-id mapping
 

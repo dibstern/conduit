@@ -26,7 +26,7 @@ describe("run ledger stored shape", () => {
 		).toMatchInlineSnapshot(`
 			{
 			  "input": "3264f29811768964b38cac78788058ca8986e2a273b3fe9c7e003ab92c9f4c92",
-			  "interaction": "43f0eaee4dcc616a24bccfe5a491c59a40bcb705220b5065d200c1e742e7b93b",
+			  "interaction": "d2f999b7c8711367850edef848f0a9e685f8cf4a111702568c7bae495b49849a",
 			  "lostDecided": "4750f8843494dc78ab34e333f7a9f52e005d514a94652d7ea6deb5c032a98c6e",
 			  "lostWork": "37e61681aa733e6b871c8de4f8deb65d7c57bc68582cafb56b1f3dc74d634fa3",
 			  "mainRun": "f1dda3787ef54ea09e9d500f46c5f10fe24c3524e577465e82979e89e63156d5",

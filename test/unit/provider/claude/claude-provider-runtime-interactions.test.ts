@@ -70,7 +70,7 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function persistentInteractions(permissionTimeoutMs?: number) {
+async function persistentInteractions() {
 	const dir = mkdtempSync(join(tmpdir(), "conduit-interaction-resolution-"));
 	const persistenceLayer = makePersistenceEffectLayer(
 		join(dir, "events.db"),
@@ -81,9 +81,7 @@ async function persistentInteractions(permissionTimeoutMs?: number) {
 			makeTestProviderRuntimeIngestionLive().pipe(
 				Layer.provideMerge(persistenceLayer),
 			),
-			makePendingInteractionServiceLive(
-				permissionTimeoutMs == null ? {} : { permissionTimeoutMs },
-			),
+			makePendingInteractionServiceLive(),
 		),
 	);
 	cleanups.push(async () => {
@@ -732,59 +730,6 @@ describe("Claude durable interaction resolution", () => {
 										answers: {},
 									},
 					});
-					expect(
-						yield* f.readQuery.countPendingApprovalsBySession({
-							projectIds: ["test-project"],
-						}),
-					).toEqual([]);
-				}),
-			),
-		);
-	});
-
-	it("resolves a permission approval when its live waiter times out", async () => {
-		const f = await persistentInteractions(0);
-		await f.persistence.runPromise(
-			Effect.scoped(
-				Effect.gen(function* () {
-					const request = yield* Effect.forkChild(
-						f.sink.requestPermission({
-							requestId: "request-1",
-							sessionId: "session-1",
-							turnId: "turn-1",
-							providerItemId: "tool-1",
-							toolName: "Bash",
-							toolInput: { command: "pwd" },
-						}),
-					);
-					yield* awaitPendingApproval(f.readQuery);
-					expect(yield* f.pending.takeTimedOutPermissions()).toHaveLength(1);
-					expect(Exit.isFailure(yield* Fiber.await(request))).toBe(true);
-					const events = yield* f.eventStore.readAllBySession("session-1");
-					const asked = events.find(
-						(event) => event.type === "permission.asked",
-					);
-					expect(asked?.data).toMatchObject({
-						id: expect.any(String),
-						providerRequestId: "request-1",
-					});
-					const conduitId = asked?.data.id;
-					expect(conduitId).not.toBe("request-1");
-					// main's timeout resolves it once; the waiter's own resolution is ledger evidence only.
-					expect(events.slice(-2)).toMatchObject([
-						{
-							type: "permission.resolved",
-							data: {
-								id: conduitId,
-								providerRequestId: "request-1",
-								decision: "reject",
-							},
-						},
-						{
-							type: "evidence.interaction_resolved",
-							data: { id: conduitId },
-						},
-					]);
 					expect(
 						yield* f.readQuery.countPendingApprovalsBySession({
 							projectIds: ["test-project"],

@@ -442,38 +442,6 @@ export const retireAsyncQuestions = (sessionId: string, inputId: string) =>
 		);
 	});
 
-/**
- * An OpenCode permission conduit timed out with no turn awaiting it: recorded
- * as rejected, which takes its card down. OpenCode itself is not told.
- */
-export const recordPermissionTimedOut = (entry: {
-	readonly id: string;
-	readonly sessionId: string;
-}) =>
-	Effect.gen(function* () {
-		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		if (Option.isSome(sql)) {
-			const [resolved] = yield* sql.value`SELECT id FROM pending_approvals
-				WHERE id = ${entry.id} AND session_id = ${entry.sessionId} AND type = 'permission' AND status = 'resolved'`;
-			if (resolved) return;
-		}
-		yield* recordApprovalResolved(
-			canonicalEvent(
-				"permission.resolved",
-				entry.sessionId,
-				{
-					id: entry.id,
-					decision: "reject",
-				},
-				{ metadata: { source: "permission-timeout" } },
-			),
-		);
-	}).pipe(
-		Effect.catch((cause) =>
-			Effect.logWarning("Could not record permission timeout", cause),
-		),
-	);
-
 /** Persist permission rule to opencode.jsonc. */
 const persistPermissionRule = (
 	instanceId: string,

@@ -6,13 +6,18 @@
  * it is due, appends `evidence.alarm_fired` for each due session in one write that projects it, so
  * the arm folds the fire in that write. Its only state is the rows, so after a restart it fires the
  * ledger stop deadline from the session row with no U2 restore (L6). A commit that changes a row's
- * alarm wakes it (the arm's ledgerAlarmWakes). Its one other append is an OpenCode prompt's
- * resolution its ledger decided (3.10), woken by the arm's ledgerResolutionWakes.
+ * alarm wakes it (the arm's ledgerAlarmWakes). A fire that answers a permission at its timeout
+ * records that answer and enqueues its delivery in the same write (3.10, AMENDMENT-2026-12-18).
+ * Its one other append is an OpenCode prompt's resolution its ledger decided (3.10), woken by the
+ * arm's ledgerResolutionWakes.
  */
 import { Clock, Effect, Layer, Queue } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Failure from "../../../effect/failure-classification.js";
-import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
+import {
+	type CommitAndSignalProject,
+	makeUnboundCommitAndSignal,
+} from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { unansweredResolution } from "../../../persistence/effect/retire-pending-prompts.js";
 import {
@@ -22,8 +27,10 @@ import {
 import {
 	dueLedgerAlarms,
 	ledgerResolvedPrompts,
+	ledgerTimedOutPermissions,
 } from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
+import { enqueueCommittedControlAnswers } from "../../../provider/legacy-control-outbox.js";
 
 /** The scope's kicks from a commit wake the arm registers in `wakes` for this store. */
 const takeWake = (wakes: WeakMap<SqlClient.SqlClient, Set<() => void>>) =>
@@ -91,6 +98,53 @@ const forkLedgerResolutions = (projects: Effect.Effect<readonly string[]>) =>
 		);
 	});
 
+/**
+ * 3.10: the answer an alarm's fire gave each permission at its timeout, recorded as main's answer
+ * is, so its card goes and a later answer finds it settled; then its delivery's outbox row.
+ */
+const answerTimedOutPermissions = (
+	sessionIds: readonly string[],
+	now: number,
+	project: CommitAndSignalProject,
+) =>
+	Effect.gen(function* () {
+		const timedOut = yield* ledgerTimedOutPermissions(sessionIds);
+		if (timedOut.length === 0) return;
+		const store = yield* UnboundEventStoreEffectTag;
+		yield* project(
+			yield* store.appendBatch(
+				timedOut.map((prompt) =>
+					canonicalEvent(
+						"permission.resolved",
+						prompt.sessionId,
+						{
+							id: prompt.id,
+							decision: "reject",
+							...(prompt.providerProcessId !== null && {
+								providerProcessId: prompt.providerProcessId,
+							}),
+							...(prompt.providerRequestId !== null && {
+								providerRequestId: prompt.providerRequestId,
+							}),
+						},
+						{
+							createdAt: now,
+							metadata: {
+								source: "permission-timeout",
+								commandId: prompt.commandId,
+							},
+						},
+					),
+				),
+			),
+		);
+		yield* enqueueCommittedControlAnswers({
+			sql: yield* SqlClient.SqlClient,
+			project,
+			requestIds: timedOut.map((prompt) => prompt.id),
+		});
+	});
+
 export const makeRunLedgerSchedulerLive = (
 	projects: Effect.Effect<readonly string[]>,
 ) =>
@@ -132,6 +186,11 @@ export const makeRunLedgerSchedulerLive = (
 									),
 								),
 							),
+						);
+						yield* answerTimedOutPermissions(
+							due.map((row) => row.session_id),
+							now,
+							project,
 						);
 						return due;
 					}),

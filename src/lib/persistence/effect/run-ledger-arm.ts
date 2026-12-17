@@ -19,6 +19,7 @@ import type {
 	InputRequest,
 	LiveEventType,
 } from "../../contracts/stored-event.js";
+import { ENV } from "../../env.js";
 import { inputIdFromOpenCodeMessageId } from "../../provider/opencode/opencode-input-message-id.js";
 import {
 	decide,
@@ -87,6 +88,7 @@ export const RUN_LEDGER_POLICY: DecideContext["policy"] = {
 		dormantMs: 1_800_000,
 		lateMs: 60_000,
 	},
+	permissionMs: ENV.permissionTimeoutMs,
 };
 
 /**
@@ -892,8 +894,9 @@ export const commandFor = (
 					getProviderDriver(provider)?.runsOpenCodeServer === true;
 				const { id: interactionId, providerProcessId } = event.data;
 				// 3.10 (CONTRACT.md 1007-1014): a runner's answer from main, its control-outbox commit's
-				// commandId, or the timeout's, whose row enqueueCommittedControlAnswers names after the
-				// event; first wins. OpenCode's resolves natively at main's answer, as before.
+				// commandId; the ledger's own timeout answer carries the commandId it issued, so it folds
+				// as a repeat. A timeout recorded before the ledger owned it names its row after the
+				// event, as enqueueCommittedControlAnswers does. First wins. OpenCode's resolves natively.
 				const commandId = opencode
 					? undefined
 					: (event.metadata.commandId ??

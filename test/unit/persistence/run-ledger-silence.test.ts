@@ -491,13 +491,13 @@ describe("Run Ledger silence deadline (D64)", () => {
 									],
 								],
 								[
-									3000 + 10 * MINUTE,
+									3000 + 5 * MINUTE,
 									[
 										canonicalEvent(
 											"permission.resolved",
 											"asked",
 											{ id: "perm-1", decision: "once" },
-											{ createdAt: 3000 + 10 * MINUTE },
+											{ createdAt: 3000 + 5 * MINUTE },
 										),
 									],
 								],
@@ -532,9 +532,10 @@ describe("Run Ledger silence deadline (D64)", () => {
 						expect(of("heartbeat")).toEqual([
 							{ at: 4000 + 300_000 + 2 * MINUTE, text: MODEL },
 						]);
-						// 3: no notice through 9 minutes of waiting, then 2 minutes after the answer.
+						// 3: no notice through 4 minutes of waiting (under the permission's 5-minute timeout), then 2
+						// minutes after the answer.
 						expect(of("asked")).toEqual([
-							{ at: 3000 + 12 * MINUTE, text: MODEL },
+							{ at: 3000 + 7 * MINUTE, text: MODEL },
 						]);
 						expect(of("continuation")).toEqual([
 							{ at: 5003 + 2 * MINUTE, text: CONTINUATION },
@@ -611,7 +612,7 @@ describe("Run Ledger silence deadline (D64)", () => {
 									],
 								],
 								[
-									1000 + 10 * MINUTE,
+									1000 + 5 * MINUTE,
 									[
 										canonicalEvent(
 											"permission.resolved",
@@ -621,7 +622,7 @@ describe("Run Ledger silence deadline (D64)", () => {
 												providerProcessId: "rn-codex-asked",
 												decision: "once",
 											},
-											{ createdAt: 1000 + 10 * MINUTE, provider: "codex" },
+											{ createdAt: 1000 + 5 * MINUTE, provider: "codex" },
 										),
 									],
 								],
@@ -639,9 +640,9 @@ describe("Run Ledger silence deadline (D64)", () => {
 							result.notices
 								.filter((notice) => notice.session === session)
 								.map(({ at, text }) => ({ at, text }));
-						// 16: no notice through 9 minutes of waiting, then 2 minutes after the answer.
+						// 16: no notice through 4 minutes of waiting, then 2 minutes after the answer.
 						expect(of("codex-asked")).toEqual([
-							{ at: 1000 + 12 * MINUTE, text: MODEL },
+							{ at: 1000 + 7 * MINUTE, text: MODEL },
 						]);
 						// 17: launch + 2 minutes, as if no question were open.
 						expect(of("codex-async")).toEqual([

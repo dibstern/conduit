@@ -487,6 +487,8 @@ export interface DecideContext {
 			readonly dormantMs: number;
 			readonly lateMs: number;
 		};
+		/** 3.10 (AMENDMENT-2026-12-18): a permission's timeout from its ask; a log decided without it has none. */
+		readonly permissionMs?: number;
 	};
 }
 
