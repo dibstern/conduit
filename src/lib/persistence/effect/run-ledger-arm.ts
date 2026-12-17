@@ -139,6 +139,12 @@ export const ledgerAlarmWakes = new WeakMap<
 	Set<() => void>
 >();
 const alarmWakeKey = Symbol("run-ledger-alarm-wake");
+/** The schedulers' wakes for a committed change of a session's interactions view (3.10). */
+export const ledgerResolutionWakes = new WeakMap<
+	SqlClient.SqlClient,
+	Set<() => void>
+>();
+const resolutionWakeKey = Symbol("run-ledger-resolution-wake");
 /** SessionActivity's wakes for a committed change of a session's native command view (8.5). */
 export const ledgerNativeCommandsWakes = new WeakMap<
 	SqlClient.SqlClient,
@@ -189,6 +195,17 @@ const wakeAfterCommit = (
 			for (const wake of wakes.get(sql) ?? []) wake();
 		},
 	});
+/** Wakes the scheduler's fibers whose input a commit moved: a row's alarm, or its interactions (3.10). */
+const wakeScheduler = (
+	sql: SqlClient.SqlClient,
+	[alarmBefore, alarmAfter]: readonly [unknown, unknown],
+	[interactionsBefore, interactionsAfter]: readonly [unknown, unknown],
+) => {
+	if (alarmBefore !== alarmAfter)
+		wakeAfterCommit(sql, alarmWakeKey, ledgerAlarmWakes);
+	if (JSON.stringify(interactionsBefore) !== JSON.stringify(interactionsAfter))
+		wakeAfterCommit(sql, resolutionWakeKey, ledgerResolutionWakes);
+};
 
 /** An outbox row a writer ended, as its RETURNING ENDED_ROW_COLUMNS reads it. */
 export interface EndedOutboxRow {
@@ -1088,8 +1105,11 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 					{ event: event.sequence },
 				);
 				const { state } = next;
-				if ((next.row?.alarmAt ?? null) !== (ledger.row?.alarmAt ?? null))
-					wakeAfterCommit(sql, alarmWakeKey, ledgerAlarmWakes);
+				wakeScheduler(
+					sql,
+					[ledger.row?.alarmAt ?? null, next.row?.alarmAt ?? null],
+					[before.interactions, view.interactions],
+				);
 				if (
 					JSON.stringify(view.nativeCommands) !==
 					JSON.stringify(before.nativeCommands)

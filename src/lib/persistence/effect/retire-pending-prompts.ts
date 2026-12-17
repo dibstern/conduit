@@ -23,6 +23,25 @@ interface PendingPrompt {
 	readonly type: "permission" | "question";
 }
 
+/** A prompt resolved with nobody's answer: a permission rejected, a question with no answers. */
+export const unansweredResolution = (
+	prompt: PendingPrompt,
+	source: "provider-process-expired" | "run-ledger",
+): CanonicalEvent =>
+	prompt.type === "permission"
+		? canonicalEvent(
+				"permission.resolved",
+				prompt.sessionId,
+				{ id: prompt.id, decision: "reject" },
+				{ metadata: { source } },
+			)
+		: canonicalEvent(
+				"question.resolved",
+				prompt.sessionId,
+				{ id: prompt.id, answers: {} },
+				{ metadata: { source } },
+			);
+
 /**
  * Expiration is a durable resolution, just like an answer. cancelControls returns the outcomes of
  * the controls it ends, appended in this write (3.12).
@@ -52,21 +71,8 @@ export const retirePendingPrompts = (
 							AND s.project_id = ${eventStore.projectId}`;
 					if (rows.length > 0) remaining.push(prompt);
 				}
-				const events = remaining.map(
-					(prompt): CanonicalEvent =>
-						prompt.type === "permission"
-							? canonicalEvent(
-									"permission.resolved",
-									prompt.sessionId,
-									{ id: prompt.id, decision: "reject" },
-									{ metadata: { source: "provider-process-expired" } },
-								)
-							: canonicalEvent(
-									"question.resolved",
-									prompt.sessionId,
-									{ id: prompt.id, answers: {} },
-									{ metadata: { source: "provider-process-expired" } },
-								),
+				const events = remaining.map((prompt) =>
+					unansweredResolution(prompt, "provider-process-expired"),
 				);
 				if (outcomes.length + events.length > 0)
 					yield* project(

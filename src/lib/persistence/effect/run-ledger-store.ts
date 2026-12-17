@@ -7,13 +7,17 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
-import { isKnownDriverKind } from "../../contracts/provider-instance.js";
+import {
+	getProviderDriver,
+	isKnownDriverKind,
+} from "../../contracts/provider-instance.js";
 import {
 	eventChanges,
 	evolve,
 	initialSessionLedgerState,
 	type LedgerEvent,
 	recordsEvent,
+	resolvedInteractionIds,
 	type SessionLedgerState,
 	viewLedger,
 } from "../../provider/run-ledger/run-ledger-decider.js";
@@ -249,3 +253,37 @@ export const dueLedgerAlarms = (projectIds: readonly string[], dueBy: number) =>
 				AND s.project_id IN (SELECT value FROM json_each(${JSON.stringify(projectIds)}))
 			ORDER BY l.alarm_at, l.session_id`,
 	);
+
+/**
+ * 3.10: the prompts still pending in the named projects whose OpenCode session's ledger resolved
+ * them (a Stop or Run now commit, session end, retirement). OpenCode's abort carries no
+ * interaction, so nothing else reports these; a runner's ask resolves when its runner ends it.
+ */
+export const ledgerResolvedPrompts = (projectIds: readonly string[]) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const pending = yield* sql<{
+			id: string;
+			sessionId: string;
+			type: "permission" | "question";
+			provider: ProviderKind;
+		}>`SELECT pa.id, pa.session_id AS sessionId, pa.type, l.provider
+			FROM pending_approvals pa JOIN sessions s ON s.id = pa.session_id
+			JOIN run_ledger_sessions l ON l.session_id = pa.session_id
+			WHERE pa.status = 'pending'
+				AND s.project_id IN (SELECT value FROM json_each(${JSON.stringify(projectIds)}))
+			ORDER BY pa.created_at, pa.id`;
+		const resolved = new Map<string, ReadonlySet<string>>();
+		const prompts: Omit<(typeof pending)[number], "provider">[] = [];
+		for (const { provider, ...prompt } of pending) {
+			if (getProviderDriver(provider)?.runsOpenCodeServer !== true) continue;
+			let ids = resolved.get(prompt.sessionId);
+			if (ids === undefined) {
+				const ledger = yield* loadLedger(prompt.sessionId);
+				ids = ledger ? resolvedInteractionIds(ledger.state) : new Set();
+				resolved.set(prompt.sessionId, ids);
+			}
+			if (ids.has(prompt.id)) prompts.push(prompt);
+		}
+		return prompts;
+	});

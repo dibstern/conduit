@@ -4,32 +4,101 @@
  * projects `projects` names, so a removed project's alarms are left alone (82tn.14). It keeps one
  * timer on their earliest session-row `alarm_at` and, when
  * it is due, appends `evidence.alarm_fired` for each due session in one write that projects it, so
- * the arm folds the fire in that write. It appends nothing else. Its only state is the rows, so
- * after a restart it fires the ledger stop deadline from the session row with no U2 restore (L6).
- * A commit that changes a row's alarm wakes it (the arm's ledgerAlarmWakes).
+ * the arm folds the fire in that write. Its only state is the rows, so after a restart it fires the
+ * ledger stop deadline from the session row with no U2 restore (L6). A commit that changes a row's
+ * alarm wakes it (the arm's ledgerAlarmWakes). Its one other append is an OpenCode prompt's
+ * resolution its ledger decided (3.10), woken by the arm's ledgerResolutionWakes.
  */
 import { Clock, Effect, Layer, Queue } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Failure from "../../../effect/failure-classification.js";
 import { makeUnboundCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { UnboundEventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
-import { ledgerAlarmWakes } from "../../../persistence/effect/run-ledger-arm.js";
-import { dueLedgerAlarms } from "../../../persistence/effect/run-ledger-store.js";
+import { unansweredResolution } from "../../../persistence/effect/retire-pending-prompts.js";
+import {
+	ledgerAlarmWakes,
+	ledgerResolutionWakes,
+} from "../../../persistence/effect/run-ledger-arm.js";
+import {
+	dueLedgerAlarms,
+	ledgerResolvedPrompts,
+} from "../../../persistence/effect/run-ledger-store.js";
 import { canonicalEvent } from "../../../persistence/events.js";
+
+/** The scope's kicks from a commit wake the arm registers in `wakes` for this store. */
+const takeWake = (wakes: WeakMap<SqlClient.SqlClient, Set<() => void>>) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const kicks = yield* Queue.sliding<void>(1);
+		const wake = () => Queue.offerUnsafe(kicks, undefined);
+		const registered = wakes.get(sql) ?? new Set<() => void>();
+		wakes.set(sql, registered.add(wake));
+		yield* Effect.addFinalizer(() =>
+			Effect.sync(() => registered.delete(wake)),
+		);
+		return Queue.take(kicks);
+	});
+
+/** Runs `step` for the scope's life. A failed write retries after a pause, not in a spin. */
+const forkForever = <E, R>(
+	failure: string,
+	step: Effect.Effect<unknown, E, R>,
+) =>
+	Effect.forkScoped(
+		Effect.forever(
+			step.pipe(
+				Effect.catchCause((cause) =>
+					Failure.isInterruptedOnly(cause)
+						? Effect.interrupt
+						: Effect.logError(failure, cause).pipe(
+								Effect.andThen(Effect.sleep("1 second")),
+							),
+				),
+			),
+		),
+	);
+
+/**
+ * 3.10: OpenCode reports no resolution for an interaction its ledger resolved, so the ledger's is
+ * appended here, once, in a write that re-reads it. It runs at start, for one decided while it
+ * was down, and at each commit that moves a session's interactions.
+ */
+const forkLedgerResolutions = (projects: Effect.Effect<readonly string[]>) =>
+	Effect.gen(function* () {
+		const store = yield* UnboundEventStoreEffectTag;
+		const commit = yield* makeUnboundCommitAndSignal;
+		const kicked = yield* takeWake(ledgerResolutionWakes);
+		const resolved = Effect.flatMap(projects, ledgerResolvedPrompts);
+		const append = commit.write((project) =>
+			Effect.gen(function* () {
+				const prompts = yield* resolved;
+				if (prompts.length > 0)
+					yield* project(
+						yield* store.appendBatch(
+							prompts.map((prompt) =>
+								unansweredResolution(prompt, "run-ledger"),
+							),
+						),
+					);
+			}),
+		);
+		yield* forkForever(
+			"Run Ledger interaction resolution failed",
+			Effect.gen(function* () {
+				if ((yield* resolved).length > 0) yield* append;
+				yield* kicked;
+			}),
+		);
+	});
 
 export const makeRunLedgerSchedulerLive = (
 	projects: Effect.Effect<readonly string[]>,
 ) =>
 	Layer.effectDiscard(
 		Effect.gen(function* () {
-			const sql = yield* SqlClient.SqlClient;
 			const store = yield* UnboundEventStoreEffectTag;
 			const commit = yield* makeUnboundCommitAndSignal;
-			const kicks = yield* Queue.sliding<void>(1);
-			const wake = () => Queue.offerUnsafe(kicks, undefined);
-			const wakes = ledgerAlarmWakes.get(sql) ?? new Set<() => void>();
-			ledgerAlarmWakes.set(sql, wakes.add(wake));
-			yield* Effect.addFinalizer(() => Effect.sync(() => wakes.delete(wake)));
+			const kicked = yield* takeWake(ledgerAlarmWakes);
 			// 3.7: a fire the arm finds nothing due for folds no entry and leaves its row as it was. It
 			// is not fired again at that alarm until its ledger folds an entry, so it never spins.
 			const fired = new Map<string, string>();
@@ -41,7 +110,6 @@ export const makeRunLedgerSchedulerLive = (
 						rows.filter((row) => fired.get(row.session_id) !== firedKey(row)),
 					),
 				);
-			const kicked = Queue.take(kicks);
 			const step = Effect.gen(function* () {
 				const now = yield* Clock.currentTimeMillis;
 				const next = (yield* alarms(Number.MAX_SAFE_INTEGER))[0]?.alarm_at;
@@ -69,16 +137,8 @@ export const makeRunLedgerSchedulerLive = (
 					}),
 				);
 				for (const row of due) fired.set(row.session_id, firedKey(row));
-			}).pipe(
-				Effect.catchCause((cause) =>
-					Failure.isInterruptedOnly(cause)
-						? Effect.interrupt
-						: Effect.logError("Run Ledger alarm scheduler failed", cause).pipe(
-								// A failed write retries after a pause, not in a spin.
-								Effect.andThen(Effect.sleep("1 second")),
-							),
-				),
-			);
-			yield* Effect.forkScoped(Effect.forever(step));
+			});
+			yield* forkForever("Run Ledger alarm scheduler failed", step);
+			yield* forkLedgerResolutions(projects);
 		}),
 	);

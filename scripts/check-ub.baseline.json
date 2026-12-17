@@ -322,9 +322,6 @@
 			"lib.domain.persistence.Services.port-watcher.procListening": 21,
 			"lib.domain.persistence.Services.port-watcher.procTable": 10
 		},
-		"src/lib/domain/persistence/Services/run-ledger-scheduler.ts": {
-			"lib.domain.persistence.Services.run-ledger-scheduler.makeRunLedgerSchedulerLive": 9
-		},
 		"src/lib/domain/project-services/Layers/project-ingestion-layer.ts": {
 			"lib.domain.project-services.Layers.project-ingestion-layer.makeProjectIngestionLive": 7
 		},
@@ -1136,7 +1133,7 @@
 		},
 		"src/lib/persistence/effect/run-ledger-arm.ts": {
 			"lib.persistence.effect.run-ledger-arm.commandFor": 104,
-			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 76
+			"lib.persistence.effect.run-ledger-arm.makeRunLedgerArm": 75
 		},
 		"src/lib/persistence/migrations/daemon-store-import.ts": {
 			"lib.persistence.migrations.daemon-store-import.backfillRunnerRoles": 6,
@@ -1660,7 +1657,6 @@
 			"lib.provider.run-ledger.run-ledger-decider.activeView": 18,
 			"lib.provider.run-ledger.run-ledger-decider.addressAt": 13,
 			"lib.provider.run-ledger.run-ledger-decider.apply": 29,
-			"lib.provider.run-ledger.run-ledger-decider.closeConfirm": 3,
 			"lib.provider.run-ledger.run-ledger-decider.commit": 37,
 			"lib.provider.run-ledger.run-ledger-decider.control": 28,
 			"lib.provider.run-ledger.run-ledger-decider.copyBook": 11,

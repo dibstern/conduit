@@ -56,6 +56,7 @@ export const enqueueCommittedControlAnswers = (options: {
 					AND pa.provider_process_id IS NOT NULL
 					AND (${options.requestIds?.length ?? null} IS NULL OR ${sql.in("pa.id", options.requestIds ?? [])})
 					AND json_extract(e.metadata, '$.source') IS NOT 'provider-process-expired'
+					AND json_extract(e.metadata, '$.source') IS NOT 'run-ledger'
 					AND json_extract(e.metadata, '$.source') IS NOT 'conduit.control-outbox'
 					AND e.sequence = (SELECT MAX(later.sequence) FROM events later WHERE later.session_id = e.session_id
 						AND later.type = e.type AND json_extract(later.data, '$.id') = pa.id)

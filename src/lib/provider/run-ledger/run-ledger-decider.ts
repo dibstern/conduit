@@ -3547,6 +3547,14 @@ export function viewLedger(state: SessionLedgerState): LedgerView {
 	};
 }
 
+/** 3.10: the interactions this ledger holds resolved, by a commit, session end, retirement or the host. */
+export const resolvedInteractionIds = (state: SessionLedgerState) =>
+	new Set(
+		bookOf(state).interactions.flatMap((item) =>
+			item.resolved ? [item.interactionId] : [],
+		),
+	);
+
 /** 3.5 `fenceHolds`, read by `markRunning` before a start's claim `claim` (2.1 row 202). */
 export const fenceHolds = (state: SessionLedgerState, claim?: string) =>
 	labelWorkOutstanding(bookOf(state), claim);
