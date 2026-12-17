@@ -456,7 +456,6 @@ describe("SessionManager Effect", () => {
 				cause: "read model unavailable",
 			});
 			const readQuery: ReadQueryEffect = {
-				listPendingClaudeQuestionTools: () => Effect.succeed([]),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSession: vi.fn(() => Effect.fail(readQueryFailure)),
 				getSessionFamilyRoot: vi.fn(() => Effect.fail(readQueryFailure)),

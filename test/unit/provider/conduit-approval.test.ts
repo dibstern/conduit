@@ -43,6 +43,7 @@ import {
 	cancelConduitToolCalls,
 	TEST_APPROVAL_TOOL_NAME,
 } from "../../../src/lib/provider/conduit-tools.js";
+import type { PermissionDecision } from "../../../src/lib/provider/types.js";
 import type { SessionPermissionMode } from "../../../src/lib/shared-types.js";
 import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 
@@ -172,16 +173,16 @@ const answered = (
 		return yield* Fiber.join(reply);
 	});
 
-const browserAnswer = (decision: string) => (id: string) =>
+const browserAnswer = (decision: PermissionDecision) => (id: string) =>
 	Effect.gen(function* () {
 		const pending = yield* PendingInteractionServiceTag;
-		return yield* pending.resolvePermissionFromBrowser(id, decision);
+		return yield* pending.resolvePermissionRequest(id, { decision });
 	});
 
 it("runs the tool once the user allows it, and records the answer", async () => {
 	await withStore((harness) =>
 		Effect.gen(function* () {
-			expect(yield* answered(harness, browserAnswer("allow"))).toEqual(ran);
+			expect(yield* answered(harness, browserAnswer("once"))).toEqual(ran);
 			expect(yield* harness.rows).toEqual([
 				{ status: "resolved", decision: "once" },
 			]);
@@ -192,7 +193,7 @@ it("runs the tool once the user allows it, and records the answer", async () => 
 it("refuses the tool when the user declines it", async () => {
 	await withStore((harness) =>
 		Effect.gen(function* () {
-			expect(yield* answered(harness, browserAnswer("deny"))).toEqual(
+			expect(yield* answered(harness, browserAnswer("reject"))).toEqual(
 				refused(
 					`The user declined ${TEST_APPROVAL_TOOL_NAME}, so it did not run.`,
 				),
@@ -211,7 +212,7 @@ it("refuses an approval that arrives after the prompt was already rejected", asy
 				Effect.gen(function* () {
 					const sql = yield* SqlClient.SqlClient;
 					yield* sql`UPDATE pending_approvals SET status = 'resolved', decision = 'reject' WHERE id = ${id}`;
-					yield* browserAnswer("allow")(id);
+					yield* browserAnswer("once")(id);
 				}),
 			);
 			expect(reply).toEqual(
@@ -250,12 +251,10 @@ for (const stop of [
 it("skips the prompt for the rest of the Run after Always allow, until its session's cancel", async () => {
 	await withStore((harness) =>
 		Effect.gen(function* () {
-			expect(yield* answered(harness, browserAnswer("allow_always"))).toEqual(
-				ran,
-			);
+			expect(yield* answered(harness, browserAnswer("always"))).toEqual(ran);
 			expect(yield* harness.answer()).toEqual(ran);
 			yield* harness.approvals.cancel(SESSION);
-			expect(yield* answered(harness, browserAnswer("allow"))).toEqual(ran);
+			expect(yield* answered(harness, browserAnswer("once"))).toEqual(ran);
 			expect(yield* harness.rows).toEqual([
 				{ status: "resolved", decision: "always" },
 				{ status: "resolved", decision: "once" },

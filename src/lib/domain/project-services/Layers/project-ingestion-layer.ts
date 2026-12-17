@@ -24,10 +24,7 @@ import {
 	OpenCodeProcessLinkTag,
 	OpenCodeRuntimeIngressTag,
 } from "../Services/opencode-runtime-ingress-service.js";
-import {
-	PendingInteractionServiceLive,
-	PendingInteractionServiceTag,
-} from "../Services/pending-interaction-service.js";
+import { PendingInteractionServiceLive } from "../Services/pending-interaction-service.js";
 import { makeProviderRuntimeIngestionLive } from "../Services/provider-runtime-ingestion-service.js";
 import {
 	AgentLivenessTag,
@@ -64,7 +61,6 @@ export const makeProjectIngestionLive = (
 					log.warn("Invalid agent workspace move", { sessionId, path, reason }),
 				);
 			return makeProviderRuntimeIngestionLive({
-				pendingInteractions: yield* PendingInteractionServiceTag,
 				usage: yield* Usage,
 				workspaceChanged: (event) =>
 					Effect.gen(function* () {

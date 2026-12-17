@@ -2,7 +2,7 @@
 // Browser ids name Conduit's persisted prompts. OpenCode answers use the
 // provider reference on that row, so questions survive project reopens.
 
-import { Data, Effect, Exit, Option, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
 	getProviderDriver,
@@ -13,10 +13,11 @@ import { WsRpcError } from "../contracts/ws-rpc.js";
 import { saveGlobalSettings } from "../daemon/global-settings.js";
 import { OpenCodeInstancesTag } from "../domain/daemon/Services/opencode-instances-service.js";
 import { SessionActivityTag } from "../domain/daemon/Services/session-activity.js";
+import { PendingInteractionServiceTag } from "../domain/project-services/Services/pending-interaction-service.js";
 import {
-	PendingInteractionServiceTag,
 	type PendingQuestion,
-} from "../domain/project-services/Services/pending-interaction-service.js";
+	readPendingQuestions,
+} from "../domain/project-services/Services/pending-questions.js";
 import { publishGlobalProjectSetting } from "../domain/project-services/Services/project-settings.js";
 import { ProviderTurnServiceTag } from "../domain/project-services/Services/provider-turn-service.js";
 import {
@@ -338,76 +339,80 @@ const announceQuestionResolved = (
 		}),
 	);
 
+/** Async questions being answered here: the first answer's send and commit run alone. */
+const answeringAsync = new Set<string>();
+
 const resolveAsyncQuestion = <E = never, R = never>(
 	question: PendingQuestion,
 	answers: Record<string, string> | null,
 	sendAnswer: Effect.Effect<unknown, E, R> = Effect.void,
 ) =>
 	Effect.gen(function* () {
-		const pendingOption = yield* Effect.serviceOption(
-			PendingInteractionServiceTag,
-		);
-		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		const eventStore = yield* Effect.serviceOption(EventStoreEffectTag);
-		const projector = yield* Effect.serviceOption(ProjectionRunnerEffectTag);
-		if (
-			Option.isNone(pendingOption) ||
-			Option.isNone(sql) ||
-			Option.isNone(eventStore) ||
-			Option.isNone(projector)
-		)
+		const services = Option.all({
+			sql: yield* Effect.serviceOption(SqlClient.SqlClient),
+			eventStore: yield* Effect.serviceOption(EventStoreEffectTag),
+			projector: yield* Effect.serviceOption(ProjectionRunnerEffectTag),
+		});
+		if (Option.isNone(services))
 			return yield* Effect.fail(
 				new Error("Async question persistence is unavailable"),
 			);
-		const pending = pendingOption.value;
+		const { sql, eventStore, projector } = services.value;
 		const durableAnswers = Object.fromEntries(
 			Object.entries(answers ?? {}).map(([index, answer]) => [
 				index,
 				question.questions[Number(index)]?.isSecret ? "[redacted]" : answer,
 			]),
 		);
-		yield* Effect.acquireUseRelease(
-			pending.resolveQuestionFromBrowser(question.requestId, answers ?? {}),
-			(resolved) =>
-				Option.isNone(resolved)
-					? Effect.void
-					: Effect.gen(function* () {
-							yield* sendAnswer;
-							const commit = yield* makeCommitAndSignal;
-							const events: CanonicalEvent[] = [];
-							if (question.messageId && question.partId) {
-								events.push(
-									canonicalEvent("tool.completed", question.sessionId, {
-										messageId: question.messageId,
-										partId: question.partId,
-										result:
-											answers === null
-												? null
-												: question.questions
-														.map(
-															(item, index) =>
-																`${item.question}\n${durableAnswers[String(index)] ?? ""}`,
-														)
-														.join("\n\n"),
-									}),
-								);
-							}
-							events.push(
-								canonicalEvent("question.resolved", question.sessionId, {
-									id: question.requestId,
-									answers: durableAnswers,
-								}),
-							);
-							yield* commit(events);
-						}).pipe(
-							Effect.provideService(SqlClient.SqlClient, sql.value),
-							Effect.provideService(EventStoreEffectTag, eventStore.value),
-							Effect.provideService(ProjectionRunnerEffectTag, projector.value),
-						),
-			(resolved, exit) =>
-				Option.isSome(resolved) && Exit.isFailure(exit)
-					? pending.recordQuestionRequest(question).pipe(Effect.asVoid)
-					: Effect.void,
+		const events: CanonicalEvent[] = [];
+		if (question.messageId && question.partId) {
+			events.push(
+				canonicalEvent("tool.completed", question.sessionId, {
+					messageId: question.messageId,
+					partId: question.partId,
+					result:
+						answers === null
+							? null
+							: question.questions
+									.map(
+										(item, index) =>
+											`${item.question}\n${durableAnswers[String(index)] ?? ""}`,
+									)
+									.join("\n\n"),
+				}),
+			);
+		}
+		events.push(
+			canonicalEvent("question.resolved", question.sessionId, {
+				id: question.requestId,
+				answers: durableAnswers,
+			}),
+		);
+		// A concurrent answer is refused and a dismissal yields, so the admitted
+		// follow-up and the recorded answer are the same one. After a restart,
+		// the follow-up's command id makes a retry's send the same message, and
+		// the row, read under the write, lets only one answer resolve it.
+		if (answeringAsync.has(question.requestId))
+			return answers === null ? undefined : yield* promptSettled;
+		answeringAsync.add(question.requestId);
+		yield* Effect.gen(function* () {
+			yield* sendAnswer;
+			const commit = yield* makeCommitAndSignal;
+			yield* commit.write((project) =>
+				Effect.gen(function* () {
+					const [open] = yield* sql`
+						SELECT 1 FROM pending_approvals
+						WHERE id = ${question.requestId} AND status = 'pending'`;
+					if (open) yield* project(yield* eventStore.appendBatch(events));
+				}),
+			);
+		}).pipe(
+			Effect.provideService(SqlClient.SqlClient, sql),
+			Effect.provideService(EventStoreEffectTag, eventStore),
+			Effect.provideService(ProjectionRunnerEffectTag, projector),
+			Effect.ensuring(
+				Effect.sync(() => answeringAsync.delete(question.requestId)),
+			),
 		);
 	});
 
@@ -420,22 +425,19 @@ const resolveAsyncQuestion = <E = never, R = never>(
  */
 export const retireAsyncQuestions = (sessionId: string, inputId: string) =>
 	Effect.gen(function* () {
-		const pending = yield* Effect.serviceOption(PendingInteractionServiceTag);
 		const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-		if (Option.isNone(pending) || Option.isNone(sql)) return;
+		if (Option.isNone(sql)) return;
 		const [admitted] = yield* sql.value<{ at: number | null }>`
 			SELECT MIN(created_at) AS at FROM events
 			WHERE session_id = ${sessionId} AND type = 'input.admitted'
 				AND json_extract(data, '$.inputId') = ${inputId}`;
 		const admittedAt = admitted?.at;
 		if (admittedAt == null) return;
-		const questions = yield* pending.value.listPendingQuestions(sessionId);
+		const questions = yield* readPendingQuestions({ sessionId });
 		yield* Effect.forEach(
 			questions.filter(
 				(question) =>
-					question.delivery === "async" &&
-					question.sessionId === sessionId &&
-					question.timestamp < admittedAt,
+					question.delivery === "async" && question.timestamp < admittedAt,
 			),
 			(question) => resolveAsyncQuestion(question, null),
 			{ discard: true },
@@ -540,38 +542,31 @@ export const handlePermissionResponse = (
 		if (stored?.status === "resolved") return;
 		if (stored?.provider_process_id?.startsWith("opencode:"))
 			yield* resolveOpenCodePromptTarget(stored.session_id, stored);
+		const mapped =
+			decision === "allow"
+				? ("once" as const)
+				: decision === "allow_always"
+					? ("always" as const)
+					: decision === "deny"
+						? ("reject" as const)
+						: undefined;
+		const permissionUpdates =
+			mapped === "always" && permissionDestination != null
+				? (stored?.permission_suggestions
+						? yield* Schema.decodeUnknownEffect(
+								Schema.fromJsonString(
+									Schema.Array(ProviderPermissionUpdateSchema),
+								),
+							)(stored.permission_suggestions)
+						: []
+					).filter(
+						(suggestion) => suggestion.destination === permissionDestination,
+					)
+				: undefined;
 		const engineOption = yield* providerEngine(stored);
 		if (Option.isSome(engineOption)) {
-			const pending =
-				(yield* pendingInteractions.listPendingPermissions()).find(
-					(entry) => entry.requestId === requestId,
-				);
-			const mapped =
-				decision === "allow"
-					? "once"
-					: decision === "allow_always"
-						? "always"
-						: decision === "deny"
-							? "reject"
-							: undefined;
-			if (!mapped || (!stored && !pending)) return;
-			const sessionId =
-				stored?.session_id || pending?.sessionId || visibleSessionId;
-			const suggestions =
-				pending?.permissionSuggestions ??
-				(stored?.permission_suggestions
-					? yield* Schema.decodeUnknownEffect(
-							Schema.fromJsonString(
-								Schema.Array(ProviderPermissionUpdateSchema),
-							),
-						)(stored.permission_suggestions)
-					: []);
-			const permissionUpdates =
-				mapped === "always" && permissionDestination != null
-					? suggestions.filter(
-							(suggestion) => suggestion.destination === permissionDestination,
-						)
-					: undefined;
+			if (!mapped || !stored) return;
+			const sessionId = stored.session_id || visibleSessionId;
 			yield* engineOption.value
 				.dispatchEffect({
 					type: "resolve_permission",
@@ -579,10 +574,10 @@ export const handlePermissionResponse = (
 					sessionId,
 					requestId,
 					decision: mapped,
-					...(stored?.provider_process_id
+					...(stored.provider_process_id
 						? { providerProcessId: stored.provider_process_id }
 						: {}),
-					...(stored?.provider_request_id
+					...(stored.provider_request_id
 						? { nativeRequestId: stored.provider_request_id }
 						: {}),
 					response: {
@@ -600,44 +595,35 @@ export const handlePermissionResponse = (
 				)
 					yield* persistPermissionRule(
 						providerId ?? MANAGED_OPENCODE_ACCOUNT_ID,
-						stored?.tool_name ?? pending?.toolName ?? "",
+						stored.tool_name ?? "",
 						persistScope,
 						persistPattern,
 					);
 			}
 			return;
 		}
-		const resultOption =
-			yield* pendingInteractions.resolvePermissionFromBrowser(
-				requestId,
-				decision,
-				permissionDestination != null ? { permissionDestination } : undefined,
-			);
+		const delivered = mapped
+			? yield* pendingInteractions.resolvePermissionRequest(requestId, {
+					decision: mapped,
+					...(permissionUpdates != null ? { permissionUpdates } : {}),
+				})
+			: false;
 		if (
 			stored?.provider_process_id &&
 			!stored.provider_process_id.startsWith("opencode:")
 		) {
-			if (Option.isNone(resultOption)) return yield* expirePrompt(stored);
+			if (!delivered) return yield* expirePrompt(stored);
 			// The runner sink owns the native reply and durable resolution.
 			return;
 		}
-		const mapped =
-			decision === "allow"
-				? ("once" as const)
-				: decision === "allow_always"
-					? ("always" as const)
-					: decision === "deny"
-						? ("reject" as const)
-						: undefined;
 		const result =
-			Option.getOrUndefined(resultOption) ??
-			(stored && mapped
+			stored && mapped
 				? {
 						sessionId: stored.session_id,
 						toolName: stored.tool_name ?? "",
 						mapped,
 					}
-				: undefined);
+				: undefined;
 
 		if (result) {
 			const sessionId = result.sessionId || visibleSessionId || "?";
@@ -774,14 +760,7 @@ export const handleAskUserResponse = (
 		if (stored?.status === "resolved") return;
 		if (stored?.provider_process_id?.startsWith("opencode:"))
 			yield* resolveOpenCodePromptTarget(stored.session_id, stored);
-		const pendingInteractionsOption = yield* Effect.serviceOption(
-			PendingInteractionServiceTag,
-		);
-		const pendingQuestion = Option.isSome(pendingInteractionsOption)
-			? (yield* pendingInteractionsOption.value.listPendingQuestions()).find(
-					(question) => question.requestId === toolId,
-				)
-			: undefined;
+		const [pendingQuestion] = yield* readPendingQuestions({ id: toolId });
 		const sessionId =
 			stored?.session_id ||
 			pendingQuestion?.sessionId ||
@@ -884,77 +863,52 @@ export const handleAskUserResponse = (
 			return;
 		}
 
-		if (pendingInteractionsOption._tag === "Some") {
+		if (pendingQuestion?.recovered) {
 			if (
 				stored?.provider_process_id &&
 				!stored.provider_process_id.startsWith("opencode:")
-			) {
-				if (pendingQuestion?.recovered) return yield* expirePrompt(stored);
-			}
-			if (pendingQuestion?.recovered) {
-				const answerText = pendingQuestion.questions
-					.map(
-						(question, index) =>
-							`Answer to your question "${question.question}": ${answers[String(index)] ?? ""}`,
-					)
-					.join("\n");
-				const turnsOption = yield* Effect.serviceOption(ProviderTurnServiceTag);
-				const turns = Option.getOrUndefined(turnsOption);
-				if (!turns?.completeRecoveredQuestion) {
-					return yield* new WsRpcError({
-						message:
-							"This question cannot be answered right now. Send a new message to continue.",
-					});
-				}
-				const completed = yield* turns.completeRecoveredQuestion(
-					pendingQuestion,
-					answerText,
-					answers,
-				);
-				if (!completed)
-					return yield* new WsRpcError({
-						message:
-							"This question is no longer answerable. Send a new message to continue.",
-					});
-				yield* sendMessageToSession({
-					clientId,
-					sessionId: pendingQuestion.sessionId || sessionId,
-					text: answerText,
-					commandId: payload.commandId ?? createCommandId(),
+			)
+				return yield* expirePrompt(stored);
+			const answerText = pendingQuestion.questions
+				.map(
+					(question, index) =>
+						`Answer to your question "${question.question}": ${answers[String(index)] ?? ""}`,
+				)
+				.join("\n");
+			const turnsOption = yield* Effect.serviceOption(ProviderTurnServiceTag);
+			const turns = Option.getOrUndefined(turnsOption);
+			if (!turns?.completeRecoveredQuestion) {
+				return yield* new WsRpcError({
+					message:
+						"This question cannot be answered right now. Send a new message to continue.",
 				});
-				// The follow-up send owns its new timeout, not this recovered prompt.
-				return;
 			}
-			const resolvedOption =
-				yield* pendingInteractionsOption.value.resolveQuestionFromBrowser(
-					toolId,
-					answers as Record<string, unknown>,
-				);
-			const resolved = Option.getOrUndefined(resolvedOption);
-			if (resolved) {
-				const questionSessionId = resolved.sessionId || sessionId;
-				const engineOption = yield* Effect.serviceOption(
-					OrchestrationEngineTag,
-				);
-				if (engineOption._tag === "Some") {
-					const providerId =
-						yield* engineOption.value.getProviderForSessionEffect(
-							questionSessionId,
-						);
-					if (
-						(getProviderDriver(providerId) ?? PROVIDER_DRIVERS.opencode)
-							.interactionSink !== "permission-asking"
-					) {
-						log.warn(
-							`client=${clientId} session=${questionSessionId} service-owned question ${toolId} resolved for provider=${providerId ?? "unknown"}`,
-						);
-					}
-				}
-				// Not announceQuestionResolved: the event sink or the recovered turn
-				// records this resolution, not the handler.
-				return;
-			}
+			const completed = yield* turns.completeRecoveredQuestion(
+				pendingQuestion,
+				answerText,
+				answers,
+			);
+			if (!completed)
+				return yield* new WsRpcError({
+					message:
+						"This question is no longer answerable. Send a new message to continue.",
+				});
+			yield* sendMessageToSession({
+				clientId,
+				sessionId: pendingQuestion.sessionId || sessionId,
+				text: answerText,
+				commandId: payload.commandId ?? createCommandId(),
+			});
+			// The follow-up send owns its new timeout, not this recovered prompt.
+			return;
 		}
+		// Not announceQuestionResolved: the waiter's event sink records it.
+		const pending = yield* Effect.serviceOption(PendingInteractionServiceTag);
+		if (
+			Option.isSome(pending) &&
+			(yield* pending.value.resolveQuestionRequest(toolId, answers))
+		)
+			return;
 
 		if (
 			stored?.provider_process_id &&
@@ -1058,14 +1012,7 @@ export const handleQuestionReject = (
 		if (stored?.status === "resolved") return;
 		if (stored?.provider_process_id?.startsWith("opencode:"))
 			yield* resolveOpenCodePromptTarget(stored.session_id, stored);
-		const pendingInteractionsOption = yield* Effect.serviceOption(
-			PendingInteractionServiceTag,
-		);
-		const pendingQuestion = Option.isSome(pendingInteractionsOption)
-			? (yield* pendingInteractionsOption.value.listPendingQuestions()).find(
-					(question) => question.requestId === toolId,
-				)
-			: undefined;
+		const [pendingQuestion] = yield* readPendingQuestions({ id: toolId });
 		const sessionId =
 			stored?.session_id ||
 			pendingQuestion?.sessionId ||
@@ -1114,72 +1061,27 @@ export const handleQuestionReject = (
 
 		log.info(`client=${clientId} session=${sessionId} rejecting: ${toolId}`);
 
-		if (pendingInteractionsOption._tag === "Some") {
-			const pendingQuestions =
-				yield* pendingInteractionsOption.value.listPendingQuestions();
-			const pendingQuestion = pendingQuestions.find(
-				(question) => question.requestId === toolId,
-			);
+		if (pendingQuestion?.recovered) {
 			if (
 				stored?.provider_process_id &&
-				!stored.provider_process_id.startsWith("opencode:") &&
-				pendingQuestion?.recovered
+				!stored.provider_process_id.startsWith("opencode:")
 			)
 				return yield* expirePrompt(stored);
-			if (pendingQuestion) {
-				const questionSessionId = pendingQuestion.sessionId || sessionId;
-				const engineOption = yield* Effect.serviceOption(
-					OrchestrationEngineTag,
-				);
-				const providerId =
-					engineOption._tag === "Some"
-						? yield* engineOption.value.getProviderForSessionEffect(
-								questionSessionId,
-							)
-						: undefined;
-				if (providerId === "claude") {
-					log.warn(
-						`client=${clientId} session=${questionSessionId} refused to skip Claude question ${toolId}`,
-					);
-					return yield* new WsRpcError({
-						message:
-							"Claude questions require an answer before the turn can continue.",
-					});
-				}
-			}
-
-			const resolvedOption =
-				yield* pendingInteractionsOption.value.resolveQuestionFromBrowser(
-					toolId,
-					{},
-				);
-			const resolved = Option.getOrUndefined(resolvedOption);
-			if (resolved) {
-				const questionSessionId = resolved.sessionId || sessionId;
-				const engineOption = yield* Effect.serviceOption(
-					OrchestrationEngineTag,
-				);
-				if (engineOption._tag === "Some") {
-					const providerId =
-						yield* engineOption.value.getProviderForSessionEffect(
-							questionSessionId,
-						);
-					if (
-						(getProviderDriver(providerId) ?? PROVIDER_DRIVERS.opencode)
-							.interactionSink !== "permission-asking"
-					) {
-						log.warn(
-							`client=${clientId} session=${questionSessionId} service-owned question reject ${toolId} resolved for provider=${providerId ?? "unknown"}`,
-						);
-					}
-				}
-				// A live question's event sink records the resolution; a recovered
-				// one has no sink left, so it is recorded here.
-				if (resolved.question.recovered)
-					yield* announceQuestionResolved(questionSessionId, toolId, {});
-				return;
-			}
+			// No waiter or event sink is left to record a recovered question's end.
+			yield* announceQuestionResolved(
+				pendingQuestion.sessionId || sessionId,
+				toolId,
+				{},
+			);
+			return;
 		}
+		// A live question's event sink records the resolution.
+		const pending = yield* Effect.serviceOption(PendingInteractionServiceTag);
+		if (
+			Option.isSome(pending) &&
+			(yield* pending.value.resolveQuestionRequest(toolId, {}))
+		)
+			return;
 
 		if (
 			stored?.provider_process_id &&

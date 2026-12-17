@@ -239,13 +239,7 @@ const ask = (
 		yield* Effect.acquireUseRelease(
 			Effect.sync(() => asks.waiting.add(entry)).pipe(
 				Effect.andThen(
-					pending.beginPermissionRequest({
-						requestId: id,
-						sessionId,
-						toolName,
-						toolInput: input,
-						always: [],
-					}),
+					pending.beginPermissionRequest({ requestId: id, sessionId }),
 				),
 			),
 			({ awaitResponse }) =>

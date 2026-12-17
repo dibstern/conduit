@@ -123,7 +123,6 @@ function makeReadQueryEffect(
 	pendingApprovalCounts: readonly PendingApprovalCountRow[] = [],
 ): ReadQueryEffect {
 	return {
-		listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 		readToolDetails: vi.fn(() => Effect.succeed([])),
 		getSessionFamilyRoot: () => Effect.succeed(undefined),
 		getSession: vi.fn((sessionId: string) =>

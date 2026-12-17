@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { Effect, Exit, Layer, Schema, Scope } from "effect";
+import { Effect, Exit, Layer, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import {
@@ -17,7 +17,6 @@ import {
 	retirePendingPrompts,
 } from "../../../src/lib/persistence/effect/retire-pending-prompts.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
-import { PermissionId } from "../../../src/lib/shared-types.js";
 
 // Failure modes: retiring an ask that is already answered, async, of another
 // type or another project's; leaving a retired ask live in memory; retiring on
@@ -62,12 +61,7 @@ const statuses = Effect.gen(function* () {
 
 const recordPermission = Effect.gen(function* () {
 	const pending = yield* PendingInteractionServiceTag;
-	yield* pending.recordPermissionRequest({
-		requestId: Schema.decodeUnknownSync(PermissionId)("perm"),
-		sessionId: "s1",
-		toolName: "Bash",
-		toolInput: {},
-	});
+	yield* pending.beginPermissionRequest({ requestId: "perm", sessionId: "s1" });
 	return pending;
 });
 
@@ -100,7 +94,7 @@ describe("retirePendingPrompts", () => {
 				perm: "resolved",
 				ask: "resolved",
 			});
-			expect(yield* pending.listPendingPermissions("s1")).toEqual([]);
+			expect(yield* pending.liveRequestIds("s1")).toEqual(new Set());
 			const sql = yield* SqlClient.SqlClient;
 			expect(
 				yield* sql`SELECT type, json_extract(data, '$.decision') AS decision,
@@ -179,7 +173,7 @@ describe("retireAsksOnProjectRemoval", () => {
 				perm: "resolved",
 				ask: "resolved",
 			});
-			expect(yield* pending.listPendingPermissions("s1")).toEqual([]);
+			expect(yield* pending.liveRequestIds("s1")).toEqual(new Set());
 		}).pipe(
 			Effect.provide(Layer.mergeAll(testLayer, PendingInteractionServiceLive), {
 				local: true,

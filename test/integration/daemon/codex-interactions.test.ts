@@ -13,7 +13,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import Database from "better-sqlite3";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROVIDER_DRIVERS } from "../../../src/lib/contracts/provider-instance.js";
@@ -336,12 +336,12 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 		);
 	}
 
-	async function completed(fixture: ProcessHarness, id: string) {
+	async function completed(fixture: ProcessHarness, id: string, turns = 1) {
 		await vi.waitFor(
 			() =>
-				expect(snapshot(fixture, id).turns.map(({ state }) => state)).toEqual([
-					"completed",
-				]),
+				expect(snapshot(fixture, id).turns.map(({ state }) => state)).toEqual(
+					Array(turns).fill("completed"),
+				),
 			{ timeout: TIMEOUT, interval: 100 },
 		);
 		expect(
@@ -880,6 +880,46 @@ describe("Codex interactions through the real daemon and detached runner", () =>
 		},
 		TIMEOUT * 2,
 	);
+
+	// Two browsers answer at once: the answer recorded is the one delivered.
+	it("records the delivered answer when two async answers race", async () => {
+		const { fixture, browser, id } = await start(
+			"async-question-answer-race",
+			"async-question-idle-answer",
+			"ask",
+		);
+		const card = await pending(browser, id, "question");
+		await completed(fixture, id);
+		const other = { "0": "Fast", "1": "Hold it." };
+		const results = await Promise.all(
+			[ASYNC_ANSWERS, other].map((answers) =>
+				Effect.runPromiseExit(
+					browser.rpc.AnswerQuestion({
+						projectSlug: "process-test",
+						originId: browser.originId,
+						commandId: randomUUID(),
+						toolId: String(card["toolId"]),
+						answers,
+					}),
+				),
+			),
+		);
+		expect(results.some(Exit.isSuccess)).toBe(true);
+		await completed(fixture, id, 2);
+		const starts = rows<TraceRow>(capturePath).filter(
+			({ dir, message }) => dir === "out" && message?.method === "turn/start",
+		);
+		expect(starts).toHaveLength(2);
+		const delivered = JSON.stringify(starts.at(-1)?.message?.params?.["input"]);
+		const resolved = snapshot(fixture, id).events.filter(
+			({ type }) => type === "question.resolved",
+		);
+		expect(resolved).toHaveLength(1);
+		const recorded = (resolved[0]?.data as { answers: Record<string, string> })
+			.answers;
+		expect(delivered).toContain(JSON.stringify(recorded["0"]).slice(1, -1));
+		expect(delivered).toContain(JSON.stringify(recorded["1"]).slice(1, -1));
+	});
 
 	it(
 		"keeps an async question pending when Stop interrupts its turn",

@@ -1,10 +1,7 @@
 import { Effect, Layer } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import { AlertsLive } from "../../../src/lib/domain/project-services/Services/alerts.js";
-import {
-	PendingInteractionServiceLive,
-	PendingInteractionServiceTag,
-} from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
+import { PendingInteractionServiceLive } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import {
 	ConfigTag,
 	OrchestrationEngineTag,
@@ -148,7 +145,7 @@ describe("handleSSEEventEffect", () => {
 		expect(getSessionParentMap).not.toHaveBeenCalled();
 	});
 
-	it("full mode replies once without recording a pending permission", async () => {
+	it("full mode replies once", async () => {
 		const replyPermission = vi.fn(() => Effect.void);
 		const { effectDeps } = makeEffectDeps(replyPermission);
 
@@ -156,10 +153,6 @@ describe("handleSSEEventEffect", () => {
 			Effect.gen(function* () {
 				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toEqual([]);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 
@@ -188,10 +181,6 @@ describe("handleSSEEventEffect", () => {
 			Effect.gen(function* () {
 				yield* seedPermissionMode("session-1", "acceptEdits");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent("bash"));
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 
@@ -206,10 +195,6 @@ describe("handleSSEEventEffect", () => {
 			Effect.gen(function* () {
 				yield* seedPermissionMode("session-1", "auto");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 
@@ -223,10 +208,6 @@ describe("handleSSEEventEffect", () => {
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 
@@ -241,12 +222,10 @@ describe("handleSSEEventEffect", () => {
 			Effect.gen(function* () {
 				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
+
+		expect(replyPermission).toHaveBeenCalledOnce();
 	});
 
 	it("falls back to a card when replyPermission is absent", async () => {
@@ -256,10 +235,6 @@ describe("handleSSEEventEffect", () => {
 			Effect.gen(function* () {
 				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions("session-1"),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 	});
@@ -274,10 +249,6 @@ describe("handleSSEEventEffect", () => {
 					effectDeps,
 					permissionAskedEvent("edit", ""),
 				);
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				expect(
-					yield* pendingInteractions.listPendingPermissions(""),
-				).toHaveLength(1);
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
 

@@ -55,7 +55,7 @@ const parseJson = (text: string | null): unknown => {
 // Claude records questions in the browser's shape; OpenCode records its own,
 // which says `multiple` and leaves `custom` to default on (see
 // mapQuestionFields in bridges/question-bridge.ts).
-const normalizeQuestions = (raw: unknown): unknown =>
+export const normalizeQuestions = (raw: unknown): unknown =>
 	Array.isArray(raw)
 		? raw.map((question: unknown) =>
 				isRecord(question)

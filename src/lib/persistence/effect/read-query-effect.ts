@@ -75,7 +75,6 @@ import {
 	PAGE_FRAME_BUDGET,
 } from "../session-history-adapter.js";
 import { type SidebarRow, SidebarRowSchema } from "../sidebar-row.js";
-import { pendingClaudeQuestionToolsQuery } from "../startup-restore-queries.js";
 import {
 	NEVER_CUT_TOOL_NAMES,
 	PREVIEW_CODE_POINTS,
@@ -815,12 +814,6 @@ export interface ReadQueryEffect {
 		},
 	) => Effect.Effect<
 		{ readonly rows: readonly PendingApprovalRow[]; readonly version: number },
-		ReadQueryEffectError | SqlError
-	>;
-	readonly listPendingClaudeQuestionTools: (
-		scope: SessionScope,
-	) => Effect.Effect<
-		readonly PendingClaudeQuestionToolRow[],
 		ReadQueryEffectError | SqlError
 	>;
 	readonly getPendingClaudeQuestionTool?: (
@@ -1928,22 +1921,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				...familyListOptions(family, pending, opts, hintsFor(opts)),
 			});
 		});
-
-	const listPendingClaudeQuestionTools = (scope: SessionScope) =>
-		sql
-			.unsafe<PendingClaudeQuestionToolRow>(
-				`${pendingClaudeQuestionToolsQuery} AND s.project_id IN (SELECT value FROM json_each(?))`,
-				[JSON.stringify(scope.projectIds)],
-			)
-			.pipe(
-				Effect.mapError(
-					(cause) =>
-						new ReadQueryEffectError({
-							operation: "listPendingClaudeQuestionTools",
-							cause,
-						}),
-				),
-			);
 
 	const getPendingClaudeQuestionTool = (sessionId: string, callId: string) =>
 		sql<PendingClaudeQuestionToolRow>`
@@ -3162,7 +3139,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		getSessionLineage,
 		countPendingApprovalsBySession,
 		readPendingApprovals,
-		listPendingClaudeQuestionTools,
 		getPendingClaudeQuestionTool,
 		getSessionMessagesWithParts,
 		getSessionSkillMessages,

@@ -72,7 +72,6 @@ const makeReadQuery = (
 		ReadQueryEffect["getLatestTurnModelExecution"]
 	>,
 ): ReadQueryEffect => ({
-	listPendingClaudeQuestionTools: () => Effect.succeed([]),
 	readToolDetails: () => Effect.succeed([]),
 	getSession: () => Effect.succeed(undefined),
 	getSessionFamilyRoot: () => Effect.succeed(undefined),

@@ -11,6 +11,7 @@ import {
 	PendingInteractionServiceLive,
 	PendingInteractionServiceTag,
 } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
+import { readPendingQuestions } from "../../../src/lib/domain/project-services/Services/pending-questions.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
@@ -179,23 +180,12 @@ it.each([
 							('current-a', ${sessionA}, 'question', 'pending', 1, ${runnerA.runnerId}),
 							('legacy-a', ${sessionA}, 'question', 'pending', 1, NULL),
 							('stale-b', ${sessionB}, 'question', 'pending', 1, 'old-b')`;
-					const constructionPending = yield* PendingInteractionServiceTag;
-					yield* constructionPending.recoverPendingQuestions([
-						{ requestId: "stale-b", sessionId: sessionB, questions: [] },
-					]);
 					const ownerPendingContext = yield* Layer.build(
 						Layer.fresh(PendingInteractionServiceLive),
 					);
 					const ownerPending = Context.get(
 						ownerPendingContext,
 						PendingInteractionServiceTag,
-					);
-					yield* ownerPending.recoverPendingQuestions(
-						["stale-a-question", "current-a", "legacy-a"].map((requestId) => ({
-							requestId,
-							sessionId: sessionA,
-							questions: [],
-						})),
 					);
 					// Startup may reclaim the store; open the independent reader afterward.
 					db = new Database(fixture.daemonStorePath(), { readonly: true });
@@ -264,16 +254,6 @@ it.each([
 						{ id: "stale-a-question", status: "resolved" },
 						{ id: "stale-b", status: "pending" },
 					]);
-					expect(
-						(yield* ownerPending.listPendingQuestions(sessionA))
-							.map(({ requestId }) => requestId)
-							.sort(),
-					).toEqual(["current-a", "legacy-a"]);
-					expect(
-						(yield* constructionPending.listPendingQuestions(sessionB)).map(
-							({ requestId }) => requestId,
-						),
-					).toEqual(["stale-b"]);
 					yield* settleUnclaimedRunnerCommands(
 						sql,
 						new Set([sessionA]),
@@ -497,13 +477,6 @@ it.each([
 					ownerPendingContext,
 					PendingInteractionServiceTag,
 				);
-				yield* ownerPending.recoverPendingQuestions([
-					{
-						requestId: "legacy-question",
-						sessionId,
-						questions: [{ question: "Retired?" }],
-					},
-				]);
 				const ownerPersistenceContext = yield* Layer.build(ownerPersistence);
 				const ownerContext = Context.merge(
 					Context.merge(ownerIngestion, ownerPendingContext),
@@ -562,7 +535,7 @@ it.each([
 					{ status: "resolved" },
 					{ status: "resolved" },
 				]);
-				expect(yield* ownerPending.listPendingQuestions(sessionId)).toEqual([]);
+				expect(yield* readPendingQuestions({ sessionId })).toEqual([]);
 				// Retrying with an empty registry and no pending SQL rows stays empty.
 				yield* runner.recoverProjectContextsEffect(recoveryForSession).pipe(
 					Effect.provide(ownerIngestion),
@@ -571,7 +544,7 @@ it.each([
 						projectId: "process-test",
 					}),
 				);
-				expect(yield* ownerPending.listPendingQuestions(sessionId)).toEqual([]);
+				expect(yield* readPendingQuestions({ sessionId })).toEqual([]);
 				// The Stop is detached from recovery; observe its durable result
 				// before closing the fixture's store. An unverifiable leader is never
 				// signalled and its window ends at Escalated (F19); its runs settle at

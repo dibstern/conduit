@@ -108,7 +108,6 @@ import {
 	makeRoutedWsRpcServerLayer,
 	WsRpcGroup,
 } from "../../../src/lib/server/ws-rpc.js";
-import type { PermissionId } from "../../../src/lib/shared-types.js";
 import { providerRuntimeEvent } from "../../helpers/provider-runtime-event.js";
 
 const artifacts = join(process.cwd(), "test-results");
@@ -325,26 +324,22 @@ describe("82tn.16: each project's ingestion side lives with the project", () => 
 		});
 	});
 
-	it("keeps a pending permission across a project reopened while registered", async () => {
+	it("keeps a permission waiter across a project reopened while registered", async () => {
 		const daemon = start("reopened").boot();
 		await daemon.register("alpha");
 		const first = await daemon.open("alpha");
 		await first.run(
 			Effect.flatMap(PendingInteractionServiceTag, (pending) =>
-				pending.recordPermissionRequest({
-					requestId: "perm-1" as PermissionId,
+				pending.beginPermissionRequest({
+					requestId: "perm-1",
 					sessionId: "s1",
-					toolName: "Bash",
-					toolInput: { command: "ls" },
 				}),
 			),
 		);
 		await first.stop();
 		const second = await daemon.open("alpha");
 		const pending = Effect.flatMap(PendingInteractionServiceTag, (service) =>
-			service
-				.listPendingPermissions()
-				.pipe(Effect.map((rows) => rows.map(({ requestId }) => requestId))),
+			service.liveRequestIds().pipe(Effect.map((ids) => [...ids])),
 		);
 		const observed = {
 			reopened: await second.run(pending),

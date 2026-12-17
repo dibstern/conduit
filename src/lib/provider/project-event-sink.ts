@@ -9,8 +9,8 @@ import { SqlError } from "effect/sql/SqlError";
 import type { ProviderRuntimeEvent } from "../contracts/providers/provider-runtime-event.js";
 import { RunnerWriteOrigin } from "../contracts/stored-event.js";
 import {
+	type InteractionKey,
 	PendingInteractionCancelled,
-	type PendingPermissionRequestInput,
 } from "../domain/project-services/Services/pending-interaction-service.js";
 import type { ProviderRuntimeIngestion } from "../domain/project-services/Services/provider-runtime-ingestion-service.js";
 import * as Failure from "../effect/failure-classification.js";
@@ -22,7 +22,6 @@ import { EventStoreError } from "../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerError } from "../persistence/effect/projection-runner-effect.js";
 import { PersistenceError } from "../persistence/errors.js";
 import { createEventId } from "../persistence/events.js";
-import type { PermissionId } from "../shared-types.js";
 import { MissingPendingInteractions } from "./errors.js";
 import {
 	type EventSinkError,
@@ -50,9 +49,7 @@ export interface ProjectEventSinkDeps {
 	readonly ingestion: Pick<ProviderRuntimeIngestion, "ingest">;
 	/** Effect-owned pending interaction state. Required when permission/question methods are used. */
 	readonly pendingInteractions?: {
-		beginPermissionRequest(
-			entry: PendingPermissionRequestInput,
-		): Effect.Effect<{
+		beginPermissionRequest(key: InteractionKey): Effect.Effect<{
 			readonly awaitResponse: Effect.Effect<
 				PermissionResponse,
 				PendingInteractionCancelled
@@ -62,18 +59,7 @@ export interface ProjectEventSinkDeps {
 			requestId: string,
 			response: PermissionResponse,
 		): Effect.Effect<boolean | undefined>;
-		beginQuestionRequest(entry: {
-			requestId: string;
-			sessionId: string;
-			questions: Array<{
-				question: string;
-				header?: string;
-				options?: unknown[];
-				multiSelect?: boolean;
-			}>;
-			toolCallId?: string;
-			providerId?: string;
-		}): Effect.Effect<{
+		beginQuestionRequest(key: InteractionKey): Effect.Effect<{
 			readonly awaitAnswers: Effect.Effect<
 				Record<string, unknown>,
 				PendingInteractionCancelled
@@ -231,26 +217,8 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 									return;
 								const pending = yield* guardCurrentWrite(
 									pendingInteractions.beginPermissionRequest({
-										requestId: id as PermissionId,
+										requestId: id,
 										sessionId,
-										toolName: request.toolName,
-										toolInput: request.toolInput as Record<string, unknown>,
-										always: request.always ?? [],
-										...(request.permissionSuggestions != null
-											? { permissionSuggestions: request.permissionSuggestions }
-											: {}),
-										...(request.permissionTitle != null
-											? { permissionTitle: request.permissionTitle }
-											: {}),
-										...(request.permissionDisplayName != null
-											? { permissionDisplayName: request.permissionDisplayName }
-											: {}),
-										...(request.permissionDescription != null
-											? { permissionDescription: request.permissionDescription }
-											: {}),
-										...(request.permissionReason != null
-											? { permissionReason: request.permissionReason }
-											: {}),
 									}),
 								);
 								if (Option.isSome(pending))
@@ -314,14 +282,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 						missingPendingInteractions("requestQuestion"),
 					);
 				}
-				const questions = request.questions.map((q) => ({
-					question: q.question,
-					header: q.header,
-					options: q.options,
-					multiSelect: q.multiSelect ?? false,
-					...(q.isOther != null && { isOther: q.isOther }),
-					...(q.isSecret != null && { isSecret: q.isSecret }),
-				}));
 				let conduitId: string | undefined;
 				let awaitAnswers: Effect.Effect<
 					Record<string, unknown>,
@@ -371,13 +331,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 									pendingInteractions.beginQuestionRequest({
 										requestId: id,
 										sessionId,
-										questions,
-										...(request.toolUseId != null
-											? { toolCallId: request.toolUseId }
-											: {}),
-										...(deps.providerId != null
-											? { providerId: deps.providerId }
-											: {}),
 									}),
 								);
 								if (Option.isSome(pending))

@@ -154,7 +154,6 @@ describe("session handler metadata", () => {
 			parts: [],
 		}));
 		return {
-			listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 			readToolDetails: vi.fn(() => Effect.succeed([])),
 			getSessionFamilyRoot: vi.fn(() => Effect.succeed(undefined)),
 			getSession: vi.fn(() =>

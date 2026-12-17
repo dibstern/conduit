@@ -12,7 +12,6 @@ import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { defaultDaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
 import { SessionActivityTag } from "../../../src/lib/domain/daemon/Services/session-activity.js";
 import { GoalSummaryServiceTag } from "../../../src/lib/domain/project-services/Services/goal-summary-service.js";
-import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { applySessionCommand } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import type { SessionDetail } from "../../../src/lib/instance/sdk-types.js";
 import { ClaudeEventPersistEffectTag } from "../../../src/lib/persistence/effect/claude-event-persist-effect.js";
@@ -32,7 +31,6 @@ import { makePrepareTurn } from "../../../src/lib/provider/claude/prepare-turn.j
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type { ProviderInstance } from "../../../src/lib/provider/types.js";
 import { WsRpcServerLayer } from "../../../src/lib/server/ws-rpc.js";
-import type { PermissionId } from "../../../src/lib/shared-types.js";
 import {
 	makeMockAccountDirectory,
 	makeMockConfig,
@@ -41,6 +39,7 @@ import {
 	makeTestHandlerLayer,
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import { seedPendingAsk } from "../../helpers/pending-asks.js";
 
 const makeModelApi = () => {
 	const api = makeMockOpenCodeAPI();
@@ -938,12 +937,12 @@ describe("WsRpcServerLayer ListSessions", () => {
 		} as unknown as ProviderInstance);
 
 		return Effect.gen(function* () {
-			const pendingInteractions = yield* PendingInteractionServiceTag;
-			yield* pendingInteractions.recordPermissionRequest({
-				requestId: "per-1" as PermissionId,
+			yield* seedPendingAsk({
+				id: "per-1",
 				sessionId: "session-1",
+				type: "permission",
 				toolName: "Bash",
-				toolInput: { command: "pnpm test" },
+				input: { command: "pnpm test" },
 			});
 
 			const client = yield* rpcClient;

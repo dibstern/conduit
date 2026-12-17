@@ -110,7 +110,6 @@ it.each([
 									yield* pending.beginQuestionRequest({
 										requestId: "new-attempt-question",
 										sessionId,
-										questions: [{ question: "Continue the newer attempt?" }],
 									});
 								}
 								return {
@@ -161,9 +160,7 @@ it.each([
 						recoveryLookups,
 						commands:
 							yield* sql`SELECT status, attempt_count FROM provider_command_outbox WHERE command_id = 'send'`,
-						questions: (yield* pending.listPendingQuestions(sessionId)).map(
-							({ requestId }) => requestId,
-						),
+						questions: [...(yield* pending.liveRequestIds(sessionId))],
 						terminals:
 							yield* sql`SELECT type FROM events WHERE type = 'turn.error'`,
 					};

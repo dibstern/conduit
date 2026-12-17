@@ -351,12 +351,6 @@ describe("Scope-filtered reads over one store-wide version space", () => {
 			await commit(beta, history("beta"));
 			await commit(single, alphaHistory);
 			const read = await alpha.runPromise(ReadQueryEffectTag);
-			const listPendingClaudeQuestionTools =
-				read.listPendingClaudeQuestionTools;
-			if (listPendingClaudeQuestionTools === undefined)
-				throw new Error(
-					"The persistence read model must expose pending question tools",
-				);
 			for (const [name, scope] of Object.entries(scopes) as [
 				ScopeName,
 				SessionScope,
@@ -425,13 +419,6 @@ describe("Scope-filtered reads over one store-wide version space", () => {
 									result.rows.map((row) => row.session_id),
 								),
 							),
-						roots,
-					],
-					[
-						"listPendingClaudeQuestionTools",
-						listPendingClaudeQuestionTools(scope).pipe(
-							Effect.map((rows) => rows.map((row) => row.session_id)),
-						),
 						roots,
 					],
 					[

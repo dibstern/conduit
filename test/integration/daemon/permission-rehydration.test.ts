@@ -1,7 +1,7 @@
 // Verifies that the daemon recovers an OpenCode project's pending permissions
 // on stream connect: OpenCode Instances lists them from the OpenCode API and
-// re-emits them as ordinary permission.asked events, which reach the Effect
-// service. Browsers see them through the approvals subscription (ni8.9). Uses a
+// re-emits them as ordinary permission.asked events, whose pending_approvals
+// rows browsers see through the approvals subscription (ni8.9). Uses a
 // mock OpenCode server — no real OpenCode required.
 
 import {
@@ -13,7 +13,6 @@ import {
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import {
 	createDaemonProject,
 	type DaemonProject,
@@ -24,14 +23,18 @@ import {
 interface MockOpenCode {
 	server: Server;
 	port: number;
+	/** POST paths OpenCode received, in order. */
+	posts: string[];
 	close(): Promise<void>;
 }
 
 async function createMockOpenCode(): Promise<MockOpenCode> {
 	const sseClients = new Set<ServerResponse>();
+	const posts: string[] = [];
 
 	function handler(req: IncomingMessage, res: ServerResponse) {
 		const url = new URL(req.url ?? "/", "http://localhost");
+		if (req.method === "POST") posts.push(url.pathname);
 
 		// SSE event stream
 		if (url.pathname === "/global/event") {
@@ -169,6 +172,12 @@ async function createMockOpenCode(): Promise<MockOpenCode> {
 			return;
 		}
 
+		// A permission reply, on the session-scoped route
+		if (req.method === "POST" && url.pathname.includes("/permissions/")) {
+			res.end("true");
+			return;
+		}
+
 		// Fallback
 		res.statusCode = 200;
 		res.end("{}");
@@ -181,6 +190,7 @@ async function createMockOpenCode(): Promise<MockOpenCode> {
 	return {
 		server,
 		port,
+		posts,
 		async close() {
 			for (const client of sseClients) {
 				client.end();
@@ -190,6 +200,19 @@ async function createMockOpenCode(): Promise<MockOpenCode> {
 		},
 	};
 }
+
+const pendingRows = Effect.flatMap(
+	SqlClient.SqlClient,
+	(sql) => sql<{
+		id: string;
+		session_id: string;
+		tool_name: string | null;
+		status: string;
+		provider_process_id: string | null;
+		provider_request_id: string | null;
+	}>`SELECT id, session_id, tool_name, status, provider_process_id, provider_request_id
+		FROM pending_approvals WHERE type = 'permission'`,
+);
 
 describe("Permission rehydration on the daemon", () => {
 	let mock: MockOpenCode;
@@ -204,13 +227,7 @@ describe("Permission rehydration on the daemon", () => {
 			slug: "test-perm-rehydrate",
 		});
 		await vi.waitFor(async () => {
-			const pending = await project.run(
-				Effect.gen(function* () {
-					const interactions = yield* PendingInteractionServiceTag;
-					return yield* interactions.listPendingPermissions();
-				}),
-			);
-			expect(pending).toHaveLength(1);
+			expect(await project.run(pendingRows)).toHaveLength(1);
 		});
 	}, 15_000);
 
@@ -222,31 +239,33 @@ describe("Permission rehydration on the daemon", () => {
 		}
 	}, 10_000);
 
-	it("rehydrates pending permissions from OpenCode API into the Effect service on SSE connect", async () => {
-		const { pending, rows } = await project.run(
-			Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				const sql = yield* SqlClient.SqlClient;
-				return {
-					pending: yield* pendingInteractions.listPendingPermissions(),
-					rows: yield* sql`SELECT id, provider_process_id, provider_request_id
-						FROM pending_approvals WHERE session_id = 'sess-1'`,
-				};
-			}),
-		);
-		expect(pending).toHaveLength(1);
-		expect(pending[0]).toMatchObject({
-			requestId: expect.any(String),
-			sessionId: "sess-1",
-			toolName: "Bash",
-		});
-		expect(pending[0]?.requestId).not.toBe("perm-rehydrate-1");
+	it("rehydrates pending permissions from OpenCode API into pending_approvals on SSE connect", async () => {
+		const rows = await project.run(pendingRows);
 		expect(rows).toEqual([
 			{
-				id: pending[0]?.requestId,
+				id: expect.any(String),
+				session_id: "sess-1",
+				tool_name: "Bash",
+				status: "pending",
 				provider_process_id: expect.any(String),
 				provider_request_id: "perm-rehydrate-1",
 			},
 		]);
+		expect(rows[0]?.id).not.toBe("perm-rehydrate-1");
+	});
+
+	// No process waits on an OpenCode permission: its row alone makes it answerable.
+	it("answers the rehydrated permission from its row once, and refuses a second answer", async () => {
+		const [row] = await project.run(pendingRows);
+		if (!row) throw new Error("Missing rehydrated permission");
+		const browser = await project.connectWsClient();
+		await browser.respondPermission(row.id, "allow");
+		// The answer RPC returns once the reply is sent and the row resolved.
+		expect((await project.run(pendingRows))[0]?.status).toBe("resolved");
+		const replies = () =>
+			mock.posts.filter((path) => path.includes("perm-rehydrate-1"));
+		expect(replies()).toHaveLength(1);
+		await expect(browser.respondPermission(row.id, "deny")).rejects.toThrow();
+		expect(replies()).toHaveLength(1);
 	});
 });

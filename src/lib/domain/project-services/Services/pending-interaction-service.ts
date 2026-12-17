@@ -1,27 +1,16 @@
-import {
-	Clock,
-	Context,
-	Data,
-	Deferred,
-	Effect,
-	Layer,
-	Option,
-	Ref,
-} from "effect";
-import type { PermissionId } from "../../../shared-types.js";
+import { Context, Data, Deferred, Effect, Layer, Ref } from "effect";
 import type {
-	FrontendDecision,
 	OpenCodeDecision,
-	PendingPermission,
 	ProviderPermissionUpdate,
-	ProviderPermissionUpdateDestination,
 } from "../../../types.js";
 
-const DECISION_MAP: Record<FrontendDecision, OpenCodeDecision> = {
-	allow: "once",
-	deny: "reject",
-	allow_always: "always",
-};
+/**
+ * The in-process waiters of committed asks, keyed by interaction id.
+ *
+ * Handles, never facts: an ask's payload and whether it is still pending live
+ * in its `pending_approvals` row (sole writer the approval projector). A
+ * pending row with no handle here is one no process waits on any more.
+ */
 
 export class PendingInteractionCancelled extends Data.TaggedError(
 	"PendingInteractionCancelled",
@@ -33,78 +22,10 @@ export class PendingInteractionCancelled extends Data.TaggedError(
 	readonly recovered?: true;
 }> {}
 
-export interface PendingPermissionRequestInput {
-	readonly requestId: PermissionId;
-	readonly sessionId: string;
-	readonly toolName: string;
-	readonly toolInput: Record<string, unknown>;
-	readonly always?: readonly string[];
-	readonly permissionSuggestions?: readonly ProviderPermissionUpdate[];
-	readonly permissionTitle?: string;
-	readonly permissionDisplayName?: string;
-	readonly permissionDescription?: string;
-	readonly permissionReason?: string;
-}
-
-export interface PendingQuestionInput {
+/** A committed ask a waiter registers under: its row id and the session it scopes to. */
+export interface InteractionKey {
 	readonly requestId: string;
-	readonly delivery?: "async";
-	readonly providerProcessId?: string;
-	readonly providerRequestId?: string;
 	readonly sessionId: string;
-	readonly questions: readonly PendingQuestionItemInput[];
-	readonly toolCallId?: string;
-	readonly providerId?: string;
-	readonly messageId?: string;
-	readonly partId?: string;
-	readonly recovered?: true;
-	readonly timestamp?: number;
-}
-
-export interface PendingQuestionItemInput {
-	readonly question: string;
-	readonly header?: string;
-	readonly options?: readonly unknown[];
-	readonly multiSelect?: boolean;
-	readonly custom?: boolean | undefined;
-	readonly isOther?: boolean | undefined;
-	readonly isSecret?: boolean | undefined;
-}
-
-export interface PendingQuestion {
-	readonly requestId: string;
-	readonly delivery?: "async";
-	readonly providerProcessId?: string;
-	readonly providerRequestId?: string;
-	readonly sessionId: string;
-	readonly questions: readonly PendingQuestionItem[];
-	readonly toolCallId?: string;
-	readonly providerId?: string;
-	readonly messageId?: string;
-	readonly partId?: string;
-	readonly recovered?: true;
-	readonly timestamp: number;
-}
-
-export interface PendingQuestionItem {
-	readonly question: string;
-	readonly header?: string;
-	readonly options?: readonly unknown[];
-	readonly multiSelect?: boolean;
-	readonly custom?: boolean;
-	readonly isOther?: boolean;
-	readonly isSecret?: boolean;
-}
-
-export interface ResolvedPermissionDecision {
-	readonly mapped: OpenCodeDecision;
-	readonly sessionId: string;
-	readonly toolName: string;
-}
-
-export interface ResolvedQuestionResponse {
-	readonly sessionId: string;
-	readonly question: PendingQuestion;
 }
 
 export interface PendingPermissionResponse {
@@ -112,63 +33,29 @@ export interface PendingPermissionResponse {
 	readonly permissionUpdates?: readonly ProviderPermissionUpdate[];
 }
 
-export interface StartedPermissionRequest {
-	readonly entry: PendingPermission;
-	readonly awaitResponse: Effect.Effect<
-		PendingPermissionResponse,
-		PendingInteractionCancelled
-	>;
-}
-
-export interface StartedQuestionRequest {
-	readonly entry: PendingQuestion;
-	readonly awaitAnswers: Effect.Effect<
-		Record<string, unknown>,
-		PendingInteractionCancelled
-	>;
-}
-
 export interface PendingInteractionService {
-	beginPermissionRequest(
-		input: PendingPermissionRequestInput,
-	): Effect.Effect<StartedPermissionRequest>;
-	recordPermissionRequest(
-		input: PendingPermissionRequestInput,
-	): Effect.Effect<PendingPermission>;
-	listPendingPermissions(
-		sessionId?: string,
-	): Effect.Effect<PendingPermission[]>;
-	resolvePermissionFromBrowser(
-		requestId: string,
-		decision: string,
-		options?: {
-			readonly permissionDestination?: ProviderPermissionUpdateDestination;
-		},
-	): Effect.Effect<Option.Option<ResolvedPermissionDecision>>;
-	markPermissionReplied(requestId: string): Effect.Effect<boolean>;
-	recordQuestionRequest(
-		input: PendingQuestionInput,
-	): Effect.Effect<PendingQuestion>;
-	beginQuestionRequest(
-		input: PendingQuestionInput,
-	): Effect.Effect<StartedQuestionRequest>;
-	recoverPendingQuestions(
-		questions: readonly PendingQuestionInput[],
-	): Effect.Effect<PendingQuestion[]>;
-	listPendingQuestions(sessionId?: string): Effect.Effect<PendingQuestion[]>;
+	beginPermissionRequest(key: InteractionKey): Effect.Effect<{
+		readonly awaitResponse: Effect.Effect<
+			PendingPermissionResponse,
+			PendingInteractionCancelled
+		>;
+	}>;
+	beginQuestionRequest(key: InteractionKey): Effect.Effect<{
+		readonly awaitAnswers: Effect.Effect<
+			Record<string, unknown>,
+			PendingInteractionCancelled
+		>;
+	}>;
+	/** Deliver an answer to the ask's waiter; false when none waits. */
 	resolvePermissionRequest(
 		requestId: string,
 		response: PendingPermissionResponse,
 	): Effect.Effect<boolean>;
-	resolveQuestionFromBrowser(
-		requestId: string,
-		answers: Record<string, unknown>,
-	): Effect.Effect<Option.Option<ResolvedQuestionResponse>>;
 	resolveQuestionRequest(
 		requestId: string,
 		answers: Record<string, unknown>,
 	): Effect.Effect<boolean>;
-	markQuestionResolved(requestId: string): Effect.Effect<boolean>;
+	/** Fail the session's waiters; `recoverQuestions` leaves its questions pending. */
 	cancelSessionInteractions(
 		sessionId: string,
 		reason: string,
@@ -177,6 +64,8 @@ export interface PendingInteractionService {
 			readonly requestIds?: ReadonlySet<string>;
 		},
 	): Effect.Effect<void>;
+	/** Ids of the asks a waiter holds, in the session when given. */
+	liveRequestIds(sessionId?: string): Effect.Effect<ReadonlySet<string>>;
 }
 
 export class PendingInteractionServiceTag extends Context.Service<
@@ -184,430 +73,137 @@ export class PendingInteractionServiceTag extends Context.Service<
 	PendingInteractionService
 >()("PendingInteractionService") {}
 
+type Handle =
+	| {
+			readonly kind: "permission";
+			readonly sessionId: string;
+			readonly waiter: Deferred.Deferred<
+				PendingPermissionResponse,
+				PendingInteractionCancelled
+			>;
+	  }
+	| {
+			readonly kind: "question";
+			readonly sessionId: string;
+			readonly waiter: Deferred.Deferred<
+				Record<string, unknown>,
+				PendingInteractionCancelled
+			>;
+	  };
+
 export const makePendingInteractionServiceLive = () =>
 	Layer.effect(
 		PendingInteractionServiceTag,
 		Effect.gen(function* () {
-			type PermissionState = PendingPermission & {
-				readonly waiter?: Deferred.Deferred<
-					PendingPermissionResponse,
-					PendingInteractionCancelled
-				>;
-			};
-			type ResolvedPermissionState = PermissionState & {
-				readonly mapped: OpenCodeDecision;
-			};
-			type QuestionState = PendingQuestion & {
-				readonly waiter?: Deferred.Deferred<
-					Record<string, unknown>,
-					PendingInteractionCancelled
-				>;
-			};
-			const permissions = yield* Ref.make(new Map<string, PermissionState>());
-			const questions = yield* Ref.make(new Map<string, QuestionState>());
+			const handles = yield* Ref.make(new Map<string, Handle>());
 
-			const toPendingPermission = (
-				state: PermissionState,
-			): PendingPermission => ({
-				requestId: state.requestId,
-				sessionId: state.sessionId,
-				toolName: state.toolName,
-				toolInput: state.toolInput,
-				always: state.always,
-				...(state.permissionSuggestions != null
-					? { permissionSuggestions: [...state.permissionSuggestions] }
-					: {}),
-				...(state.permissionTitle != null
-					? { permissionTitle: state.permissionTitle }
-					: {}),
-				...(state.permissionDisplayName != null
-					? { permissionDisplayName: state.permissionDisplayName }
-					: {}),
-				...(state.permissionDescription != null
-					? { permissionDescription: state.permissionDescription }
-					: {}),
-				...(state.permissionReason != null
-					? { permissionReason: state.permissionReason }
-					: {}),
-				timestamp: state.timestamp,
-			});
+			const register = (requestId: string, handle: Handle) =>
+				Ref.update(handles, (current) =>
+					new Map(current).set(requestId, handle),
+				);
 
-			const toPendingQuestion = (state: QuestionState): PendingQuestion => ({
-				requestId: state.requestId,
-				...(state.delivery ? { delivery: state.delivery } : {}),
-				...(state.providerProcessId
-					? { providerProcessId: state.providerProcessId }
-					: {}),
-				...(state.providerRequestId
-					? { providerRequestId: state.providerRequestId }
-					: {}),
-				sessionId: state.sessionId,
-				questions: state.questions,
-				...(state.toolCallId != null ? { toolCallId: state.toolCallId } : {}),
-				...(state.providerId != null ? { providerId: state.providerId } : {}),
-				...(state.messageId != null ? { messageId: state.messageId } : {}),
-				...(state.partId != null ? { partId: state.partId } : {}),
-				...(state.recovered ? { recovered: true as const } : {}),
-				timestamp: state.timestamp,
-			});
-
-			const storePermissionRequest = (
-				input: PendingPermissionRequestInput,
-				waiter?: Deferred.Deferred<
-					PendingPermissionResponse,
-					PendingInteractionCancelled
-				>,
-			) =>
-				Effect.gen(function* () {
-					const timestamp = yield* Clock.currentTimeMillis;
-					const entry: PermissionState = {
-						requestId: input.requestId,
-						sessionId: input.sessionId,
-						toolName: input.toolName,
-						toolInput: input.toolInput,
-						always: [...(input.always ?? [])],
-						...(input.permissionSuggestions != null
-							? { permissionSuggestions: [...input.permissionSuggestions] }
-							: {}),
-						...(input.permissionTitle != null
-							? { permissionTitle: input.permissionTitle }
-							: {}),
-						...(input.permissionDisplayName != null
-							? { permissionDisplayName: input.permissionDisplayName }
-							: {}),
-						...(input.permissionDescription != null
-							? { permissionDescription: input.permissionDescription }
-							: {}),
-						...(input.permissionReason != null
-							? { permissionReason: input.permissionReason }
-							: {}),
-						timestamp,
-						...(waiter != null ? { waiter } : {}),
-					};
-					yield* Ref.update(permissions, (current) => {
-						const next = new Map(current);
-						next.set(entry.requestId, entry);
-						return next;
-					});
-					return toPendingPermission(entry);
-				});
-
-			const recordPermissionRequest = (input: PendingPermissionRequestInput) =>
-				storePermissionRequest(input);
-
-			const beginPermissionRequest = (input: PendingPermissionRequestInput) =>
-				Effect.gen(function* () {
-					const waiter = yield* Deferred.make<
-						PendingPermissionResponse,
-						PendingInteractionCancelled
-					>();
-					const entry = yield* storePermissionRequest(input, waiter);
-					return { entry, awaitResponse: Deferred.await(waiter) };
-				});
-
-			const storeQuestionRequest = (
-				input: PendingQuestionInput,
-				waiter?: Deferred.Deferred<
-					Record<string, unknown>,
-					PendingInteractionCancelled
-				>,
-			) =>
-				Effect.gen(function* () {
-					const timestamp = input.timestamp ?? (yield* Clock.currentTimeMillis);
-					const entry: QuestionState = {
-						requestId: input.requestId,
-						...(input.delivery ? { delivery: input.delivery } : {}),
-						...(input.providerProcessId
-							? { providerProcessId: input.providerProcessId }
-							: {}),
-						...(input.providerRequestId
-							? { providerRequestId: input.providerRequestId }
-							: {}),
-						sessionId: input.sessionId,
-						questions: input.questions.map((question) => ({
-							question: question.question,
-							...(question.header != null ? { header: question.header } : {}),
-							...(question.options != null
-								? { options: [...question.options] }
-								: {}),
-							...(question.multiSelect != null
-								? { multiSelect: question.multiSelect }
-								: {}),
-							...(question.custom != null ? { custom: question.custom } : {}),
-							...(question.isOther != null
-								? { isOther: question.isOther }
-								: {}),
-							...(question.isSecret != null
-								? { isSecret: question.isSecret }
-								: {}),
-						})),
-						...(input.toolCallId != null
-							? { toolCallId: input.toolCallId }
-							: {}),
-						...(input.providerId != null
-							? { providerId: input.providerId }
-							: {}),
-						...(input.messageId != null ? { messageId: input.messageId } : {}),
-						...(input.partId != null ? { partId: input.partId } : {}),
-						...(input.recovered ? { recovered: true as const } : {}),
-						timestamp,
-						...(waiter != null ? { waiter } : {}),
-					};
-					yield* Ref.update(questions, (current) => {
-						const next = new Map(current);
-						next.set(entry.requestId, entry);
-						return next;
-					});
-					return toPendingQuestion(entry);
-				});
-
-			const recordQuestionRequest = (input: PendingQuestionInput) =>
-				storeQuestionRequest(input);
-
-			const beginQuestionRequest = (input: PendingQuestionInput) =>
-				Effect.gen(function* () {
-					const waiter = yield* Deferred.make<
-						Record<string, unknown>,
-						PendingInteractionCancelled
-					>();
-					const entry = yield* storeQuestionRequest(input, waiter);
-					return { entry, awaitAnswers: Deferred.await(waiter) };
-				});
-
-			const resolvePermissionRequest = (
-				requestId: string,
-				response: PendingPermissionResponse,
-			) =>
-				Effect.gen(function* () {
-					const state = yield* Ref.modify(permissions, (current) => {
-						const entry = current.get(requestId);
-						if (!entry) return [undefined, current] as const;
-						const next = new Map(current);
-						next.delete(requestId);
-						return [entry, next] as const;
-					});
-					if (!state) return false;
-					if (state.waiter) {
-						yield* Deferred.succeed(state.waiter, response).pipe(Effect.ignore);
-					}
-					return true;
-				});
-
-			const takeQuestionRequest = (
-				requestId: string,
-				answers: Record<string, unknown>,
-			) =>
-				Effect.gen(function* () {
-					const state = yield* Ref.modify(questions, (current) => {
-						const entry = current.get(requestId);
-						if (!entry) {
-							return [undefined, current] as const;
-						}
-						const next = new Map(current);
-						next.delete(requestId);
-						return [entry, next] as const;
-					});
-					if (!state) return Option.none<ResolvedQuestionResponse>();
-					if (state.waiter) {
-						yield* Deferred.succeed(state.waiter, answers).pipe(Effect.ignore);
-					}
-					return Option.some({
-						sessionId: state.sessionId,
-						question: toPendingQuestion(state),
-					});
-				});
-
-			const resolveQuestionRequest = (
-				requestId: string,
-				answers: Record<string, unknown>,
-			) =>
-				takeQuestionRequest(requestId, answers).pipe(Effect.map(Option.isSome));
-
-			const cancelSessionInteractions = (
-				sessionId: string,
-				reason: string,
-				options?: {
-					readonly recoverQuestions?: boolean;
-					readonly requestIds?: ReadonlySet<string>;
-				},
-			) =>
-				Effect.gen(function* () {
-					const cancelledPermissions = yield* Ref.modify(
-						permissions,
-						(current) => {
-							const next = new Map(current);
-							const cancelled: PermissionState[] = [];
-							for (const [id, entry] of current) {
-								if (
-									entry.sessionId === sessionId &&
-									(!options?.requestIds || options.requestIds.has(id))
-								) {
-									cancelled.push(entry);
-									next.delete(id);
-								}
-							}
-							return [cancelled, next] as const;
-						},
-					);
-					const cancelledQuestions = yield* Ref.modify(questions, (current) => {
-						const next = new Map(current);
-						const cancelled: QuestionState[] = [];
-						for (const [id, entry] of current) {
-							if (
-								entry.sessionId === sessionId &&
-								entry.delivery !== "async" &&
-								(!options?.requestIds || options.requestIds.has(id))
-							) {
-								cancelled.push(entry);
-								if (options?.recoverQuestions) {
-									const { waiter: _waiter, ...recoverable } = entry;
-									next.set(id, {
-										...recoverable,
-										recovered: true,
-									});
-								} else {
-									next.delete(id);
-								}
-							}
-						}
-						return [cancelled, next] as const;
-					});
-					yield* Effect.forEach(
-						cancelledPermissions,
-						(entry) =>
-							entry.waiter
-								? Deferred.fail(
-										entry.waiter,
-										new PendingInteractionCancelled({
-											requestId: entry.requestId,
-											sessionId: entry.sessionId,
-											reason,
-										}),
-									).pipe(Effect.ignore)
-								: Effect.void,
-						{ discard: true },
-					);
-					yield* Effect.forEach(
-						cancelledQuestions,
-						(entry) =>
-							entry.waiter
-								? Deferred.fail(
-										entry.waiter,
-										new PendingInteractionCancelled({
-											requestId: entry.requestId,
-											sessionId: entry.sessionId,
-											reason,
-											...(options?.recoverQuestions
-												? { recovered: true as const }
-												: {}),
-										}),
-									).pipe(Effect.ignore)
-								: Effect.void,
-						{ discard: true },
-					);
+			const take = <K extends Handle["kind"]>(requestId: string, kind: K) =>
+				Ref.modify(handles, (current) => {
+					const handle = current.get(requestId);
+					if (handle?.kind !== kind) return [undefined, current] as const;
+					const next = new Map(current);
+					next.delete(requestId);
+					return [handle as Extract<Handle, { kind: K }>, next] as const;
 				});
 
 			return {
-				beginPermissionRequest,
-				recordPermissionRequest,
-				listPendingPermissions: (sessionId?: string) =>
-					Ref.get(permissions).pipe(
-						Effect.map((current) =>
-							Array.from(current.values())
-								.filter(
-									(entry) =>
-										sessionId == null ||
-										entry.sessionId === "" ||
-										entry.sessionId === sessionId,
-								)
-								.map(toPendingPermission),
-						),
-					),
-				resolvePermissionFromBrowser: (
-					requestId: string,
-					decision: string,
-					options?: {
-						readonly permissionDestination?: ProviderPermissionUpdateDestination;
-					},
-				) =>
+				beginPermissionRequest: ({ requestId, sessionId }) =>
 					Effect.gen(function* () {
-						const result = yield* Ref.modify(permissions, (current) => {
-							const entry = current.get(requestId);
-							const mapped = DECISION_MAP[decision as FrontendDecision];
-							if (!entry || !mapped) {
-								return [
-									Option.none<ResolvedPermissionState>(),
-									current,
-								] as const;
-							}
-							const next = new Map(current);
-							next.delete(requestId);
-							return [Option.some({ ...entry, mapped }), next] as const;
+						const waiter = yield* Deferred.make<
+							PendingPermissionResponse,
+							PendingInteractionCancelled
+						>();
+						yield* register(requestId, {
+							kind: "permission",
+							sessionId,
+							waiter,
 						});
-						const resolved = Option.getOrUndefined(result);
-						if (!resolved) return Option.none();
-						const selectedPermissionUpdates =
-							resolved.mapped === "always" &&
-							options?.permissionDestination != null
-								? (resolved.permissionSuggestions ?? []).filter(
-										(suggestion) =>
-											suggestion.destination === options.permissionDestination,
+						return { awaitResponse: Deferred.await(waiter) };
+					}),
+				beginQuestionRequest: ({ requestId, sessionId }) =>
+					Effect.gen(function* () {
+						const waiter = yield* Deferred.make<
+							Record<string, unknown>,
+							PendingInteractionCancelled
+						>();
+						yield* register(requestId, { kind: "question", sessionId, waiter });
+						return { awaitAnswers: Deferred.await(waiter) };
+					}),
+				resolvePermissionRequest: (requestId, response) =>
+					take(requestId, "permission").pipe(
+						Effect.flatMap((handle) =>
+							handle
+								? Deferred.succeed(handle.waiter, response).pipe(
+										Effect.as(true),
 									)
-								: undefined;
-						if (resolved.waiter) {
-							yield* Deferred.succeed(resolved.waiter, {
-								decision: resolved.mapped,
-								...(selectedPermissionUpdates != null
-									? { permissionUpdates: selectedPermissionUpdates }
-									: {}),
-							}).pipe(Effect.ignore);
-						}
-						return Option.some({
-							mapped: resolved.mapped,
-							sessionId: resolved.sessionId,
-							toolName: resolved.toolName,
-						});
-					}),
-				resolvePermissionRequest,
-				markPermissionReplied: (requestId: string) =>
-					Ref.modify(permissions, (current) => {
-						const existed = current.has(requestId);
-						if (!existed) return [false, current] as const;
-						const next = new Map(current);
-						next.delete(requestId);
-						return [true, next] as const;
-					}),
-				recordQuestionRequest,
-				beginQuestionRequest,
-				recoverPendingQuestions: (pending) =>
-					Effect.forEach(pending, (question) =>
-						storeQuestionRequest({ ...question, recovered: true }),
-					),
-				listPendingQuestions: (sessionId?: string) =>
-					Ref.get(questions).pipe(
-						Effect.map((current) =>
-							Array.from(current.values())
-								.filter(
-									(entry) =>
-										sessionId == null ||
-										entry.sessionId === "" ||
-										entry.sessionId === sessionId,
-								)
-								.map(toPendingQuestion),
+								: Effect.succeed(false),
 						),
 					),
-				resolveQuestionFromBrowser: takeQuestionRequest,
-				resolveQuestionRequest,
-				markQuestionResolved: (requestId: string) =>
-					Ref.modify(questions, (current) => {
-						const existed = current.has(requestId);
-						if (!existed) return [false, current] as const;
-						const next = new Map(current);
-						next.delete(requestId);
-						return [true, next] as const;
+				resolveQuestionRequest: (requestId, answers) =>
+					take(requestId, "question").pipe(
+						Effect.flatMap((handle) =>
+							handle
+								? Deferred.succeed(handle.waiter, answers).pipe(Effect.as(true))
+								: Effect.succeed(false),
+						),
+					),
+				cancelSessionInteractions: (sessionId, reason, options) =>
+					Effect.gen(function* () {
+						const cancelled = yield* Ref.modify(handles, (current) => {
+							const next = new Map(current);
+							const taken: [string, Handle][] = [];
+							for (const [id, handle] of current) {
+								if (
+									handle.sessionId !== sessionId ||
+									(options?.requestIds && !options.requestIds.has(id))
+								)
+									continue;
+								taken.push([id, handle]);
+								next.delete(id);
+							}
+							return [taken, next] as const;
+						});
+						yield* Effect.forEach(
+							cancelled,
+							([requestId, handle]) => {
+								const fields = { requestId, sessionId, reason };
+								return handle.kind === "permission"
+									? Deferred.fail(
+											handle.waiter,
+											new PendingInteractionCancelled(fields),
+										)
+									: Deferred.fail(
+											handle.waiter,
+											new PendingInteractionCancelled(
+												options?.recoverQuestions
+													? { ...fields, recovered: true }
+													: fields,
+											),
+										);
+							},
+							{ discard: true },
+						);
 					}),
-				cancelSessionInteractions,
-			};
+				liveRequestIds: (sessionId) =>
+					Ref.get(handles).pipe(
+						Effect.map(
+							(current) =>
+								new Set(
+									[...current]
+										.filter(
+											([, handle]) =>
+												sessionId == null || handle.sessionId === sessionId,
+										)
+										.map(([id]) => id),
+								),
+						),
+					),
+			} satisfies PendingInteractionService;
 		}),
 	);
 

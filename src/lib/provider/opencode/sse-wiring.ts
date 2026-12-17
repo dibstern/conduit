@@ -16,8 +16,6 @@ import {
 	publishAlert,
 } from "../../domain/project-services/Services/alerts.js";
 import type { OpenCodeRuntimeIngressResult } from "../../domain/project-services/Services/opencode-runtime-ingress-service.js";
-import type { PendingPermissionRequestInput } from "../../domain/project-services/Services/pending-interaction-service.js";
-import { PendingInteractionServiceTag } from "../../domain/project-services/Services/pending-interaction-service.js";
 import {
 	type ProjectSettingsTag,
 	publishProjectSetting,
@@ -61,7 +59,6 @@ import {
 	hasInfoWithSessionID,
 	hasPartWithSessionID,
 	hasSessionID,
-	isPermissionRepliedEvent,
 	isPtyEvent,
 	isSessionErrorEvent,
 } from "./opencode-events.js";
@@ -402,25 +399,19 @@ const recordSSEEventStartEffect = (
 function permissionRequestInput(
 	event: SSEEvent,
 	eventSessionId: string | undefined,
-): PendingPermissionRequestInput | undefined {
+):
+	| { requestId: PermissionId; sessionId: string; toolName: string }
+	| undefined {
 	const props = event.properties as {
 		id?: string;
 		sessionID?: string;
 		permission?: string;
-		patterns?: string[];
-		metadata?: Record<string, unknown>;
-		always?: string[];
 	};
 	if (!props.id || !props.permission) return undefined;
 	return {
 		requestId: props.id as PermissionId,
 		sessionId: props.sessionID || eventSessionId || "",
 		toolName: props.permission,
-		toolInput: {
-			patterns: props.patterns ?? [],
-			metadata: props.metadata ?? {},
-		},
-		always: props.always ?? [],
 	};
 }
 
@@ -532,7 +523,6 @@ export const handleSSEEventEffect = (
 	context?: OpenCodeEventContext,
 ) =>
 	Effect.gen(function* () {
-		const pendingInteractions = yield* PendingInteractionServiceTag;
 		const { providerProcessId } = context ?? {};
 		const eventSessionId = extractSessionId(event);
 		const ingested = yield* recordSSEEventStartEffect(
@@ -568,7 +558,6 @@ export const handleSSEEventEffect = (
 					)
 				: ("ask" as const);
 			const reply = deps.replyPermission;
-			let autoApproved = false;
 			if (input?.sessionId && opencodeModeCoversAsk(mode, input.toolName)) {
 				const engine = yield* Effect.serviceOption(OrchestrationEngineTag);
 				const response: Effect.Effect<void, unknown> | undefined =
@@ -587,7 +576,6 @@ export const handleSSEEventEffect = (
 						: reply?.(input.sessionId, input.requestId, "once");
 				const replied = response ? yield* Effect.result(response) : undefined;
 				if (replied?._tag === "Success") {
-					autoApproved = true;
 					yield* Effect.sync(() =>
 						deps.log.info(
 							`auto-approved ${input.toolName} (mode=${mode}, session=${input.sessionId}, request=${input.requestId})`,
@@ -601,17 +589,6 @@ export const handleSSEEventEffect = (
 					);
 				}
 			}
-			// The ding and the push come from the daemon's ask alerts (82tn.12).
-			if (!autoApproved && input)
-				yield* pendingInteractions.recordPermissionRequest({
-					...input,
-					requestId: (prompt?.id ?? input.requestId) as PermissionId,
-				});
-		}
-		if (isPermissionRepliedEvent(event)) {
-			yield* pendingInteractions.markPermissionReplied(
-				prompt?.id ?? event.properties.requestID,
-			);
 		}
 
 		yield* handleSSEEventAfterPendingEffect(deps, event, eventSessionId);
@@ -700,7 +677,6 @@ export const wireSSEConsumerEffect = (
 ) =>
 	Effect.gen(function* () {
 		const runtime = yield* Effect.context<
-			| PendingInteractionServiceTag
 			| OverridesStateTag
 			| SessionManagerServiceTag
 			| ConfigTag

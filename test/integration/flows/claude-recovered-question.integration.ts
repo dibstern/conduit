@@ -14,11 +14,10 @@ import {
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
 import {
-	PendingInteractionServiceTag,
 	type PendingQuestion,
-} from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
+	readPendingQuestions,
+} from "../../../src/lib/domain/project-services/Services/pending-questions.js";
 import { ProviderRuntimeIngestionTag } from "../../../src/lib/domain/project-services/Services/provider-runtime-ingestion-service.js";
-import { restoreClaudeQuestionsFromStore } from "../../../src/lib/domain/project-services/Services/restore-claude-questions.js";
 import {
 	LoggerTag,
 	OrchestrationEngineTag,
@@ -90,7 +89,6 @@ describe("Integration: recovered Claude questions", () => {
 		"completed",
 		"missing-tool",
 		"missing-call-id",
-		"restored-completed",
 		"answer-completed",
 		"answer-runner-owned",
 		"lookup-failure",
@@ -125,7 +123,6 @@ describe("Integration: recovered Claude questions", () => {
 		});
 		const fixture = harness;
 		const run = fixture.run;
-		const pending = await run(PendingInteractionServiceTag);
 		const log = await run(LoggerTag);
 		const warnings = vi.spyOn(log, "warn");
 		const client = await fixture.connectWsClient();
@@ -141,6 +138,7 @@ describe("Integration: recovered Claude questions", () => {
 		});
 		const sessionId = created["id"];
 		if (typeof sessionId !== "string") throw new Error("Missing session id");
+		const pendingQuestions = () => run(readPendingQuestions({ sessionId }));
 		await client.sendMessage("question-long-recovery", { sessionId });
 		const question = await client.waitFor("question_pending", {
 			predicate: (message) => message["sessionId"] === sessionId,
@@ -182,7 +180,7 @@ describe("Integration: recovered Claude questions", () => {
 			);
 			let recovered: PendingQuestion | undefined;
 			await vi.waitFor(async () => {
-				recovered = (await run(pending.listPendingQuestions(sessionId))).find(
+				recovered = (await pendingQuestions()).find(
 					(entry) => entry.requestId === requestId,
 				);
 				expect(recovered).toMatchObject({
@@ -218,38 +216,12 @@ describe("Integration: recovered Claude questions", () => {
 				terminal: "settleSessionRuns confirmedStop after in-process disposal",
 			};
 
-			if (scenario === "restored-completed") {
-				await run(pending.markQuestionResolved(requestId));
-				await run(restoreClaudeQuestionsFromStore);
-				expect(
-					await run(pending.listPendingQuestions(sessionId)),
-				).toContainEqual(
-					expect.objectContaining({
-						requestId,
-						toolCallId: tool.call_id,
-						partId: tool.id,
-						messageId: expect.any(String),
-						recovered: true,
-					}),
-				);
-			} else if (scenario === "open-named-account") {
-				await run(pending.markQuestionResolved(requestId));
-				await run(
-					pending.recoverPendingQuestions([
-						{
-							...recovered,
-							messageId: tool.message_id,
-							partId: tool.id,
-						},
-					]),
-				);
-			}
 			if (scenario === "missing-tool") {
 				db.prepare("DELETE FROM message_parts WHERE id = ?").run(tool.id);
 			} else if (scenario === "missing-call-id") {
-				const { toolCallId: _toolCallId, ...withoutCallId } = recovered;
-				await run(pending.markQuestionResolved(requestId));
-				await run(pending.recoverPendingQuestions([withoutCallId]));
+				db.prepare(
+					"UPDATE pending_approvals SET details = json_remove(details, '$.toolUseId') WHERE id = ?",
+				).run(requestId);
 			} else if (scenario === "lookup-failure") {
 				const read = await run(ReadQueryEffectTag);
 				vi.spyOn(read, "getPendingClaudeQuestionTool").mockImplementationOnce(
@@ -281,7 +253,7 @@ describe("Integration: recovered Claude questions", () => {
 				);
 			}
 			Object.assign(evidence, { sessionId, requestId, accountId, tool });
-			expect(await run(pending.listPendingQuestions(sessionId))).toContainEqual(
+			expect(await pendingQuestions()).toContainEqual(
 				expect.objectContaining({ requestId, recovered: true }),
 			);
 
@@ -406,7 +378,7 @@ describe("Integration: recovered Claude questions", () => {
 						.get(tool.id),
 				).toEqual({ status: "completed" });
 			}
-			expect(await run(pending.listPendingQuestions(sessionId))).toEqual([]);
+			expect(await pendingQuestions()).toEqual([]);
 			const approval = db
 				.prepare<[string], { status: string }>(
 					"SELECT status FROM pending_approvals WHERE id = ?",

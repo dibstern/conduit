@@ -39,10 +39,8 @@ import type { OpenCodeInstancesTag } from "../../daemon/Services/opencode-instan
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import type { AlertsTag } from "./alerts.js";
-import type {
-	PendingInteractionServiceTag,
-	PendingQuestion,
-} from "./pending-interaction-service.js";
+import type { PendingInteractionServiceTag } from "./pending-interaction-service.js";
+import type { PendingQuestion } from "./pending-questions.js";
 import {
 	type ProviderRuntimeIngestionError,
 	ProviderRuntimeIngestionTag,

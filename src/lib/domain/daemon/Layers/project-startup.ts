@@ -35,8 +35,6 @@ import { PersistenceProjectTag } from "../../persistence/Services/persistence-se
 import { makeReadOpenCodeMessages } from "../../project-services/Layers/project-ingestion-layer.js";
 import { ContinuationTag } from "../../project-services/Services/continuation.js";
 import { OpenCodeRuntimeIngressTag } from "../../project-services/Services/opencode-runtime-ingress-service.js";
-import { restoreAsyncQuestionsFromStore } from "../../project-services/Services/restore-async-questions.js";
-import { restoreClaudeQuestionsFromStore } from "../../project-services/Services/restore-claude-questions.js";
 import {
 	ConfigTag,
 	LoggerTag,
@@ -87,8 +85,6 @@ export const startProject = (options: {
 		const statusPoller = yield* StatusPollerTag;
 		const pollerManager = yield* PollerManagerTag;
 		// Recover pending state before initialization advances projector cursors.
-		yield* restoreClaudeQuestionsFromStore;
-		yield* restoreAsyncQuestionsFromStore;
 		yield* retireAsksOnProjectRemoval(scope);
 		const orchestration = yield* getOrchestrationLayer;
 		// Callback work runs in the start's scope and ends with it.

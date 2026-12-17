@@ -52,6 +52,7 @@ import {
 	PendingInteractionServiceLive,
 	PendingInteractionServiceTag,
 } from "../../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
+import { readPendingQuestions } from "../../../../src/lib/domain/project-services/Services/pending-questions.js";
 import {
 	type ProviderRuntimeIngestion,
 	ProviderRuntimeIngestionTag,
@@ -149,6 +150,7 @@ import {
 } from "../../../helpers/mock-factories.js";
 import { withDurableStopAcceptance } from "../../../helpers/orchestration-engine-test-double.js";
 import { partialFake } from "../../../helpers/partial-fake.js";
+import { seedPendingAsk } from "../../../helpers/pending-asks.js";
 import { providerRuntimeEvent } from "../../../helpers/provider-runtime-event.js";
 import { ProviderTurnServiceLive } from "../../../helpers/provider-turns.js";
 import { TestSessionBindings } from "../../../helpers/session-bindings.js";
@@ -278,7 +280,6 @@ const makeReadQuery = (
 	getSessionHistoryMetadata: ReadQueryEffect["getSessionHistoryMetadata"] = () =>
 		Effect.succeed({ messageCount: 0, cumulativeTokens: 0 }),
 ): ReadQueryEffect => ({
-	listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 	readToolDetails: vi.fn(() => Effect.succeed([])),
 	getSessionFamilyRoot: () => Effect.succeed(undefined),
 	getSession: vi.fn(() =>
@@ -373,6 +374,24 @@ const makeIngestion = (
 	drain: vi.fn(() => Effect.void),
 	...overrides,
 });
+
+// A question a live turn waits on: its projected row and its waiter.
+const liveQuestion = (
+	requestId: string,
+	provider: "claude" | "opencode" = "claude",
+) =>
+	Effect.gen(function* () {
+		yield* seedPendingAsk({
+			id: requestId,
+			sessionId: "session-1",
+			type: "question",
+			provider,
+		});
+		yield* (yield* PendingInteractionServiceTag).beginQuestionRequest({
+			requestId,
+			sessionId: "session-1",
+		});
+	});
 
 const makeEngine = (input?: {
 	readonly providerId?: string | undefined;
@@ -3450,7 +3469,7 @@ describe("ProviderTurnService", () => {
 			recoveredCount: 0,
 			interrupts: false,
 		},
-	]) {
+	] as const) {
 		it.effect(
 			`prepareTurnSession with ${questionCount} live and ${recoveredCount} recovered ${providerId} questions`,
 			() => {
@@ -3478,24 +3497,18 @@ describe("ProviderTurnService", () => {
 				);
 
 				return Effect.gen(function* () {
-					const interactions = yield* PendingInteractionServiceTag;
 					for (let i = 0; i < questionCount; i++) {
-						yield* interactions.recordQuestionRequest({
-							requestId: `question-${i}`,
-							sessionId: "session-1",
-							questions: [],
-						});
+						yield* liveQuestion(`question-${i}`, providerId);
 					}
 					for (let i = 0; i < recoveredCount; i++) {
-						yield* interactions.recoverPendingQuestions([
-							{
-								requestId: `recovered-${i}`,
-								sessionId: "session-1",
-								toolCallId: `recovered-${i}`,
-								messageId: "message-1",
-								questions: [{ question: "Continue?" }],
-							},
-						]);
+						// A Claude question row no live waiter holds is recovered.
+						yield* seedPendingAsk({
+							id: `recovered-${i}`,
+							sessionId: "session-1",
+							type: "question",
+							provider: "claude",
+							details: { toolUseId: `recovered-${i}`, messageId: "message-1" },
+						});
 					}
 					const service = yield* ProviderTurnServiceTag;
 					const lifts = yield* service.fenceLifts;
@@ -3557,11 +3570,6 @@ describe("ProviderTurnService", () => {
 						).toMatchObject([
 							{ type: "question.resolved", data: { id: "recovered-0" } },
 						]);
-						expect(
-							(yield* interactions.listPendingQuestions("session-1")).filter(
-								(question) => question.recovered,
-							),
-						).toHaveLength(0);
 					}
 				}).pipe(Effect.provide(layer));
 			},
@@ -3588,11 +3596,7 @@ describe("ProviderTurnService", () => {
 			engine,
 			log,
 			run: Effect.gen(function* () {
-				yield* (yield* PendingInteractionServiceTag).recordQuestionRequest({
-					requestId: "question-0",
-					sessionId: "session-1",
-					questions: [],
-				});
+				yield* liveQuestion("question-0");
 				inject(yield* OrchestrationEngineTag);
 				const service = yield* ProviderTurnServiceTag;
 				const prepared = yield* Effect.exit(
@@ -3710,11 +3714,7 @@ describe("ProviderTurnService", () => {
 			}),
 		).pipe(Layer.provide(PassThroughSessionInbox));
 		return Effect.gen(function* () {
-			yield* (yield* PendingInteractionServiceTag).recordQuestionRequest({
-				requestId: "question-0",
-				sessionId: "session-1",
-				questions: [],
-			});
+			yield* liveQuestion("question-0");
 			const acceptStop = refusedStop();
 			(yield* OrchestrationEngineTag).acceptStopEffect = acceptStop;
 			const service = yield* ProviderTurnServiceTag;
@@ -3846,17 +3846,17 @@ describe("ProviderTurnService", () => {
 					return yield* Effect.fail(
 						new Error("Missing recovered question handler"),
 					);
-				const question = {
-					requestId: "toolu-1",
+				yield* seedPendingAsk({
+					id: "toolu-1",
 					sessionId: "session-1",
-					toolCallId: "toolu-1",
-					questions: [{ question: "Which colour?" }],
-					recovered: true as const,
-					timestamp: 1,
-				};
-				yield* (yield* PendingInteractionServiceTag).recoverPendingQuestions([
-					question,
-				]);
+					type: "question",
+					provider: "claude",
+					input: [{ question: "Which colour?" }],
+					details: { toolUseId: "toolu-1" },
+				});
+				const [question] = yield* readPendingQuestions({ id: "toolu-1" });
+				if (!question?.recovered)
+					return yield* Effect.fail(new Error("Missing recovered question"));
 				yield* service.completeRecoveredQuestion(
 					question,
 					'Answer to your question "Which colour?": red',

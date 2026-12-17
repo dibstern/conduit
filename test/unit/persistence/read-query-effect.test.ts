@@ -4,20 +4,11 @@ import { join } from "node:path";
 import { SqliteClient as EffectSqliteClient } from "@effect/sql-sqlite-node";
 import { describe, it } from "@effect/vitest";
 import Database from "better-sqlite3";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
-import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
-import {
-	PendingInteractionServiceLive,
-	PendingInteractionServiceTag,
-} from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
-import { restoreClaudeQuestionsFromStore } from "../../../src/lib/domain/project-services/Services/restore-claude-questions.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
-import {
-	EventStoreEffectTag,
-	makeEventStoreEffect,
-} from "../../../src/lib/persistence/effect/event-store-effect.js";
+import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { makeEffectSqlMigrator } from "../../../src/lib/persistence/effect/migrations.js";
 import {
@@ -34,7 +25,6 @@ import { canonicalEvent } from "../../../src/lib/persistence/events.js";
 import type { SessionRow } from "../../../src/lib/persistence/read-model-types.js";
 import { sessionFamilyWindowQuery } from "../../../src/lib/persistence/session-family-query.js";
 import { messageRowsToHistory } from "../../../src/lib/persistence/session-history-adapter.js";
-import { pendingClaudeQuestionToolsQuery } from "../../../src/lib/persistence/startup-restore-queries.js";
 import {
 	type AutoArchiveFacts,
 	shouldArchiveIdleSession,
@@ -1293,79 +1283,46 @@ describe("ReadQueryEffect.listSessions", () => {
 });
 
 describe("ReadQueryEffect session lookups", () => {
-	it.effect(
-		"restores only running Claude question tools with stored inputs",
-		() => {
-			const services = PendingInteractionServiceLive;
-			return Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				yield* seedSession("claude-session");
-				yield* seedSession("opencode-session");
-				yield* seedSession("abandoned-session");
-				const sql = yield* SqlClient.SqlClient;
-				yield* sql`UPDATE sessions SET provider = 'opencode' WHERE id = 'opencode-session'`;
-				for (const [sessionId, status] of [
-					["claude-session", "running"],
-					["claude-session", "completed"],
-					["opencode-session", "running"],
-					["abandoned-session", "running"],
-				] as const) {
-					const messageId = `${sessionId}-${status}`;
-					yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
+	it.effect("finds a running Claude question tool by its call id", () => {
+		return Effect.gen(function* () {
+			yield* makeEffectSqlMigrator();
+			yield* seedSession("claude-session");
+			yield* seedSession("opencode-session");
+			yield* seedSession("abandoned-session");
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`UPDATE sessions SET provider = 'opencode' WHERE id = 'opencode-session'`;
+			for (const [sessionId, status] of [
+				["claude-session", "running"],
+				["claude-session", "completed"],
+				["opencode-session", "running"],
+				["abandoned-session", "running"],
+			] as const) {
+				const messageId = `${sessionId}-${status}`;
+				yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
 					VALUES (${messageId}, ${sessionId}, 'assistant', '', 0, 1, 1)`;
-					yield* sql`INSERT INTO message_parts
+				yield* sql`INSERT INTO message_parts
 					(id, message_id, type, tool_name, call_id, input, status, sort_order, created_at, updated_at, ended_at)
 					VALUES (${`part-${messageId}`}, ${messageId}, 'tool', 'AskUserQuestion', ${`toolu-${messageId}`},
 						${JSON.stringify({ questions: [{ question: "Which colour?", header: "Colour", options: [{ label: "red" }], multiSelect: false }] })},
 						${status}, 0, 1, 1, ${status === "completed" ? 1 : null})`;
-				}
-				// The user moved on after this question, so it must not come back.
-				yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
+			}
+			// The user moved on after this question, so it must not come back.
+			yield* sql`INSERT INTO messages (id, session_id, role, text, is_streaming, created_at, updated_at)
 				VALUES ('abandoned-later', 'abandoned-session', 'user', 'never mind', 0, 2, 2)`;
-				const readQuery = yield* makeReadQueryEffect;
-				if (!readQuery.getPendingClaudeQuestionTool)
-					return yield* Effect.fail(new Error("Missing question lookup"));
-				expect(
-					yield* readQuery.getPendingClaudeQuestionTool(
-						"claude-session",
-						"toolu-claude-session-running",
-					),
-				).toMatchObject({
-					id: "part-claude-session-running",
-					message_id: "claude-session-running",
-				});
-				yield* restoreClaudeQuestionsFromStore.pipe(
-					Effect.provideService(ReadQueryEffectTag, readQuery),
-					Effect.provideService(
-						EventStoreEffectTag,
-						yield* makeEventStoreEffect.pipe(
-							Effect.provideService(PersistenceProjectTag, {
-								projectId: "test-project",
-							}),
-						),
-					),
-				);
-				const pending = yield* PendingInteractionServiceTag;
-				expect(yield* pending.listPendingQuestions()).toMatchObject([
-					{
-						requestId: "toolu-claude-session-running",
-						toolCallId: "toolu-claude-session-running",
-						recovered: true,
-						questions: [
-							{
-								question: "Which colour?",
-								header: "Colour",
-								options: [{ label: "red" }],
-								multiSelect: false,
-							},
-						],
-					},
-				]);
-			}).pipe(
-				Effect.provide(Layer.mergeAll(testLayer, services), { local: true }),
-			);
-		},
-	);
+			const readQuery = yield* makeReadQueryEffect;
+			if (!readQuery.getPendingClaudeQuestionTool)
+				return yield* Effect.fail(new Error("Missing question lookup"));
+			expect(
+				yield* readQuery.getPendingClaudeQuestionTool(
+					"claude-session",
+					"toolu-claude-session-running",
+				),
+			).toMatchObject({
+				id: "part-claude-session-running",
+				message_id: "claude-session-running",
+			});
+		}).pipe(Effect.provide(testLayer, { local: true }));
+	});
 	it.effect("reads every session's provider", () =>
 		Effect.gen(function* () {
 			yield* makeEffectSqlMigrator();
@@ -1582,34 +1539,6 @@ describe("ReadQueryEffect.countPendingApprovalsBySession", () => {
 					row.detail.includes("idx_pending_approvals_pending"),
 				),
 			).toBe(true);
-		}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-});
-
-// Startup finds pending questions without scanning the store's tool output.
-describe("startup restore reads", () => {
-	const planOf = (query: string) =>
-		Effect.gen(function* () {
-			yield* makeEffectSqlMigrator();
-			const sql = yield* SqlClient.SqlClient;
-			return (yield* sql.unsafe<{ detail: string }>(
-				`EXPLAIN QUERY PLAN ${query}`,
-			)).map((row) => row.detail);
-		});
-
-	it.effect("finds open questions from their index, not every part", () =>
-		Effect.gen(function* () {
-			const plan = yield* planOf(pendingClaudeQuestionToolsQuery);
-			expect(plan[0]).toBe(
-				"SCAN mp USING INDEX idx_message_parts_open_questions",
-			);
-			expect(plan.join("\n")).not.toContain("idx_message_parts_message");
-			// The index asks whether the call ended, as the query does.
-			const sql = yield* SqlClient.SqlClient;
-			const [index] = yield* sql<{ sql: string }>`
-				SELECT sql FROM sqlite_master WHERE name = 'idx_message_parts_open_questions'`;
-			expect(index?.sql).toContain("ended_at IS NULL");
-			expect(index?.sql).not.toContain("status");
 		}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 });

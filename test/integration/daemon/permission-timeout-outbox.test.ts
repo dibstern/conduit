@@ -1,7 +1,7 @@
 // Failure: a permission timeout main recorded before the Run Ledger owned the
 // timeout (5dwwx.47) is never delivered after its notification was lost.
 import { describe, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
 import {
@@ -18,7 +18,6 @@ import { OrchestrationEngine } from "../../../src/lib/provider/orchestration-eng
 import { CommandReadModelRepository } from "../../../src/lib/provider/orchestration-read-model.js";
 import { ProviderRegistry } from "../../../src/lib/provider/provider-registry.js";
 import type { ProviderInstance } from "../../../src/lib/provider/types.js";
-import { PermissionId } from "../../../src/lib/shared-types.js";
 import { ProviderRuntimeIngestionLive } from "../../helpers/daemon-turns.js";
 import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
@@ -51,10 +50,8 @@ const seed = Effect.gen(function* () {
 	]);
 	const pending = yield* PendingInteractionServiceTag;
 	const permission = yield* pending.beginPermissionRequest({
-		requestId: Schema.decodeUnknownSync(PermissionId)("permission-1"),
+		requestId: "permission-1",
 		sessionId: "session-1",
-		toolName: "Bash",
-		toolInput: {},
 	});
 	return { commit, pending, permission };
 });

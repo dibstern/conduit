@@ -1,9 +1,6 @@
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
-import {
-	PendingInteractionCancelled,
-	type PendingInteractionService,
-} from "../../domain/project-services/Services/pending-interaction-service.js";
+import type { PendingInteractionService } from "../../domain/project-services/Services/pending-interaction-service.js";
 import type { ProviderRuntimeIngestion } from "../../domain/project-services/Services/provider-runtime-ingestion-service.js";
 import { createEventId } from "../../persistence/events.js";
 import {
@@ -105,55 +102,5 @@ export const makeRecoveredEventSink = (options: {
 					{ requestIds: new Set([row.id]) },
 				);
 			}).pipe(Effect.mapError(toEventSinkError)),
-		requestQuestion: (request: Parameters<typeof sink.requestQuestion>[0]) =>
-			sink.requestQuestion(request).pipe(
-				Effect.tapError((error) => {
-					if (
-						!(error instanceof PendingInteractionCancelled) ||
-						error.recovered ||
-						!request.toolUseId
-					)
-						return Effect.void;
-					return Effect.gen(function* () {
-						// An uncommitted ask can still have a durable tool snapshot. Its
-						// legacy recovery entry must not outlive this failed request.
-						const questions = yield* pending.listPendingQuestions(sessionId);
-						const recovered = questions.find(
-							(question) =>
-								question.recovered && question.requestId === request.toolUseId,
-						);
-						if (!recovered) return;
-						yield* pending.cancelSessionInteractions(
-							sessionId,
-							"Question request failed",
-							{ requestIds: new Set([recovered.requestId]) },
-						);
-						yield* ingestion.ingest({
-							eventId: createEventId(),
-							type: "tool.completed",
-							providerId: options.driverKind,
-							sessionId,
-							providerRefs: { providerToolUseId: request.toolUseId },
-							rawSource: { kind: "conduit.recovered-question-failed" },
-							createdAt: Date.now(),
-							data: {
-								partId: recovered.partId ?? request.toolUseId,
-								...(recovered.messageId
-									? { messageId: recovered.messageId }
-									: {}),
-								result: null,
-								outcome: "stopped",
-							},
-						});
-					}).pipe(
-						Effect.catch((cause) =>
-							Effect.logWarning(
-								"Failed to finish cancelled recovered question",
-								cause,
-							),
-						),
-					);
-				}),
-			),
 	};
 };

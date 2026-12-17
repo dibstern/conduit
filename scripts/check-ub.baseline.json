@@ -379,11 +379,11 @@
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.isSettlingEvent": 15
 		},
 		"src/lib/domain/project-services/Services/pending-interaction-service.ts": {
-			"lib.domain.project-services.Services.pending-interaction-service.makePendingInteractionServiceLive": 75
+			"lib.domain.project-services.Services.pending-interaction-service.makePendingInteractionServiceLive": 14
 		},
 		"src/lib/domain/project-services/Services/provider-runtime-ingestion-service.ts": {
 			"lib.domain.project-services.Services.provider-runtime-ingestion-service.canSeedSession": 15,
-			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 182
+			"lib.domain.project-services.Services.provider-runtime-ingestion-service.makeProviderRuntimeIngestionLive": 170
 		},
 		"src/lib/domain/project-services/Services/provider-turn-dispatch.ts": {
 			"lib.domain.project-services.Services.provider-turn-dispatch.dispatchEngineTurn": 28,
@@ -995,12 +995,12 @@
 		},
 		"src/lib/handlers/permissions.ts": {
 			"lib.handlers.permissions.expirePrompt": 4,
-			"lib.handlers.permissions.handleAskUserResponse": 82,
-			"lib.handlers.permissions.handlePermissionResponse": 79,
-			"lib.handlers.permissions.handleQuestionReject": 64,
+			"lib.handlers.permissions.handleAskUserResponse": 74,
+			"lib.handlers.permissions.handlePermissionResponse": 65,
+			"lib.handlers.permissions.handleQuestionReject": 54,
 			"lib.handlers.permissions.persistPermissionRule": 13,
 			"lib.handlers.permissions.readPromptReference": 18,
-			"lib.handlers.permissions.resolveAsyncQuestion": 16,
+			"lib.handlers.permissions.resolveAsyncQuestion": 12,
 			"lib.handlers.permissions.resolveOpenCodePromptTarget": 20
 		},
 		"src/lib/handlers/prompt.ts": {
@@ -1574,7 +1574,7 @@
 		},
 		"src/lib/provider/opencode/sse-wiring.ts": {
 			"lib.provider.opencode.sse-wiring.handleSSEEventAfterPendingEffect": 29,
-			"lib.provider.opencode.sse-wiring.handleSSEEventEffect": 44,
+			"lib.provider.opencode.sse-wiring.handleSSEEventEffect": 37,
 			"lib.provider.opencode.sse-wiring.pushAlert": 10,
 			"lib.provider.opencode.sse-wiring.sendPushForEventEffect": 24,
 			"lib.provider.opencode.sse-wiring.wireSSEConsumerEffect": 14
@@ -1625,7 +1625,7 @@
 			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51
 		},
 		"src/lib/provider/project-event-sink.ts": {
-			"lib.provider.project-event-sink.createProjectEventSink": 60,
+			"lib.provider.project-event-sink.createProjectEventSink": 49,
 			"lib.provider.project-event-sink.toEventSinkError": 9
 		},
 		"src/lib/provider/project-shell-env.ts": {
@@ -1720,7 +1720,7 @@
 			"lib.provider.runner.runner-entry-lifecycle.trackInteraction": 9
 		},
 		"src/lib/provider/runner/runner-event-sink.ts": {
-			"lib.provider.runner.runner-event-sink.makeRecoveredEventSink": 16
+			"lib.provider.runner.runner-event-sink.makeRecoveredEventSink": 9
 		},
 		"src/lib/provider/runner/runner-fork-digest.ts": {
 			"lib.provider.runner.runner-fork-digest.resolveRunnerForkDigest": 10

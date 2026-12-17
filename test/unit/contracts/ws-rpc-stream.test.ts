@@ -131,7 +131,6 @@ const makeLayer = (options: {
 						Effect.succeed({ checks: [], tokensSinceStart: null }),
 					listSessionProviders: () => Effect.succeed([]),
 					listSessions: () => Effect.succeed([]),
-					listPendingClaudeQuestionTools: () => Effect.succeed([]),
 					listSessionInfos: () => Effect.succeed([]),
 					countSettledSessions: () => Effect.succeed(0),
 					listSessionGitRefreshTargets: () => Effect.succeed([]),

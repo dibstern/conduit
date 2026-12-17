@@ -61,17 +61,13 @@ export const resolveOrphanedClaudePermissions = Effect.gen(function* () {
 			)`;
 	const pending = yield* Effect.serviceOption(PendingInteractionServiceTag);
 	const liveRequests = Option.isSome(pending)
-		? new Set(
-				(yield* pending.value.listPendingPermissions()).map(
-					(request) => `${request.sessionId}:${request.requestId}`,
-				),
-			)
+		? yield* pending.value.liveRequestIds()
 		: new Set<string>();
 	const registry = yield* Effect.serviceOption(ProviderRegistryTag);
 	const claude = Option.getOrUndefined(registry)?.getInstance("claude");
 	const stale: (typeof orphans)[number][] = [];
 	for (const row of orphans) {
-		if (liveRequests.has(`${row.session_id}:${row.id}`)) continue;
+		if (liveRequests.has(row.id)) continue;
 		// The explicit process ID checks execution authority. A retired physical
 		// survivor no longer owns its prompts, even while its PID remains alive.
 		if (

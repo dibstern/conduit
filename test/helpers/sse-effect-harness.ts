@@ -9,10 +9,6 @@ import {
 	AlertsTag,
 } from "../../src/lib/domain/project-services/Services/alerts.js";
 import {
-	PendingInteractionServiceLive,
-	PendingInteractionServiceTag,
-} from "../../src/lib/domain/project-services/Services/pending-interaction-service.js";
-import {
 	ProjectSettingsLive,
 	ProjectSettingsTag,
 } from "../../src/lib/domain/project-services/Services/project-settings.js";
@@ -32,11 +28,6 @@ import {
 } from "./mock-factories.js";
 
 export function makeSSETestServices() {
-	const pendingInteractions = Effect.runSync(
-		PendingInteractionServiceTag.pipe(
-			Effect.provide(PendingInteractionServiceLive, { local: true }),
-		),
-	);
 	const projectSettings = Effect.runSync(
 		ProjectSettingsTag.pipe(
 			Effect.provide(ProjectSettingsLive, { local: true }),
@@ -52,7 +43,6 @@ export function makeSSETestServices() {
 	const layer = Layer.mergeAll(
 		Layer.succeed(AlertLedgerTag)(alertLedger),
 		Layer.succeed(AlertsTag)(alerts),
-		Layer.succeed(PendingInteractionServiceTag)(pendingInteractions),
 		makeOverridesStateLive(),
 		Layer.succeed(SessionManagerServiceTag)(
 			mockSessionManagers(sessionService),
@@ -62,7 +52,6 @@ export function makeSSETestServices() {
 		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 	return {
-		pendingInteractions,
 		projectSettings,
 		sessionService,
 		alerts,

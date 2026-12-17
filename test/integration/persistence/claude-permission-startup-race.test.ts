@@ -182,9 +182,9 @@ describe("Claude permission ownership during startup cleanup", () => {
 					});
 					const cleanupPending = {
 						...pending,
-						listPendingPermissions: (session?: string) =>
+						liveRequestIds: (session?: string) =>
 							Effect.gen(function* () {
-								const snapshot = yield* pending.listPendingPermissions(session);
+								const snapshot = yield* pending.liveRequestIds(session);
 								yield* Deferred.succeed(snapshotCaptured, undefined);
 								if (ordering === "after-snapshot")
 									yield* Deferred.await(releaseSnapshot);
@@ -348,9 +348,9 @@ describe("Claude permission ownership during startup cleanup", () => {
 			);
 			await runtime.runPromise(engine.drainSideEffects());
 			expect(await asking).toEqual(Result.succeed({ decision: "once" }));
-			expect(
-				await runtime.runPromise(state.pending.listPendingPermissions()),
-			).toEqual([]);
+			expect(await runtime.runPromise(state.pending.liveRequestIds())).toEqual(
+				new Set(),
+			);
 			expect(await runtime.runPromise(readApproval)).toEqual([
 				{ ...approval, status: "resolved" },
 			]);

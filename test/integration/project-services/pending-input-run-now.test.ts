@@ -79,6 +79,7 @@ import {
 	makeErrorResult,
 	makeSuccessResult,
 } from "../../helpers/mock-sdk.js";
+import { seedPendingAsk } from "../../helpers/pending-asks.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 import { makeTestOrchestrationRuntimeLayer as makeOrchestrationRuntimeLayer } from "../../helpers/provider-adapters.js";
 import { writeProviderCommandOutboxProof } from "../../helpers/provider-command-outbox-proof.js";
@@ -748,19 +749,24 @@ describe("Run now through RPC, inbox, durable orchestration and provider adapter
 							});
 						if (scenario === "question-replacement-session-lock") {
 							const interactions = yield* PendingInteractionServiceTag;
-							yield* interactions.recordQuestionRequest({
+							yield* seedPendingAsk({
+								id: "live-question",
+								sessionId,
+								type: "question",
+								provider: "claude",
+							});
+							yield* interactions.beginQuestionRequest({
 								requestId: "live-question",
 								sessionId,
-								questions: [{ question: "Continue?" }],
 							});
 							const permitHeld = signal<void>();
 							const releasePermit = signal<void>();
 							const questionRead = signal<void>();
-							const listQuestions =
-								interactions.listPendingQuestions.bind(interactions);
-							vi.spyOn(interactions, "listPendingQuestions").mockImplementation(
+							const liveRequestIds =
+								interactions.liveRequestIds.bind(interactions);
+							vi.spyOn(interactions, "liveRequestIds").mockImplementation(
 								(sid) =>
-									listQuestions(sid).pipe(
+									liveRequestIds(sid).pipe(
 										Effect.tap(() => Effect.sync(() => questionRead.resolve())),
 									),
 							);

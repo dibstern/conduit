@@ -424,10 +424,7 @@ describe("Claude durable interaction resolution", () => {
 					).toEqual([
 						{ session_id: "session-1", type: kind, pending_count: 1 },
 					]);
-					const requests = yield* kind === "permission"
-						? f.pending.listPendingPermissions("session-1")
-						: f.pending.listPendingQuestions("session-1");
-					const requestId = requests[0]?.requestId;
+					const [requestId] = yield* f.pending.liveRequestIds("session-1");
 					expect(requestId).toBeTypeOf("string");
 					abort.abort();
 					expect((yield* Fiber.join(turn)).status).toBe("completed");
@@ -449,11 +446,8 @@ describe("Claude durable interaction resolution", () => {
 							projectIds: ["test-project"],
 						}),
 					).toEqual([]);
-					expect(yield* f.pending.listPendingPermissions("session-1")).toEqual(
-						[],
-					);
-					expect(yield* f.pending.listPendingQuestions("session-1")).toEqual(
-						[],
+					expect(yield* f.pending.liveRequestIds("session-1")).toEqual(
+						new Set(),
 					);
 				}),
 			),

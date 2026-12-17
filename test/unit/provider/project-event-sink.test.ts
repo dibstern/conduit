@@ -260,9 +260,6 @@ describe("createProjectEventSink — permission/question", () => {
 		expect(pendingInteractions.beginPermissionRequest).toHaveBeenCalledWith({
 			requestId: permissionId,
 			sessionId: "ses-1",
-			toolName: "Bash",
-			toolInput: { command: "whoami" },
-			always: ["Bash"],
 		});
 		await Effect.runPromise(
 			sink.resolvePermission(permissionId ?? "", { decision }),
@@ -295,14 +292,6 @@ describe("createProjectEventSink — permission/question", () => {
 		expect(pendingInteractions.beginQuestionRequest).toHaveBeenCalledWith({
 			requestId: questionId,
 			sessionId: "ses-1",
-			questions: [
-				{
-					question: "Continue?",
-					header: "Confirm",
-					options: [{ label: "Yes", description: "Continue" }],
-					multiSelect: false,
-				},
-			],
 		});
 		await Effect.runPromise(
 			sink.resolveQuestion(questionId ?? "", { "0": "Yes" }),

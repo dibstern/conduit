@@ -242,17 +242,13 @@ for (const action of [
 					]);
 					if (action === "permission")
 						yield* pending.beginPermissionRequest({
-							requestId: Schema.decodeUnknownSync(PermissionId)(QUESTION),
+							requestId: QUESTION,
 							sessionId: SESSION,
-							toolName: "Bash",
-							toolInput: {},
-							permissionSuggestions: suggestions,
 						});
 				} else {
 					yield* pending.beginQuestionRequest({
 						requestId: QUESTION,
 						sessionId: SESSION,
-						questions: [{ question: "which?" }],
 					});
 				}
 				yield* sql`UPDATE pending_approvals SET provider_process_id = 'opencode:original', provider_request_id = 'native-1' WHERE id = ${QUESTION}`;
@@ -302,11 +298,10 @@ for (const action of [
 				]);
 				expect(client.question.reply).not.toHaveBeenCalled();
 				expect(client.question.reject).not.toHaveBeenCalled();
-				expect(
-					permission
-						? (yield* pending.listPendingPermissions()).length
-						: (yield* pending.listPendingQuestions()).length,
-				).toBe(action === "recovered-permission" ? 0 : 1);
+				// The engine owns delivery: the handler leaves the waiter in place.
+				expect((yield* pending.liveRequestIds()).size).toBe(
+					action === "recovered-permission" ? 0 : 1,
+				);
 			}),
 		);
 	});

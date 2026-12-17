@@ -477,14 +477,9 @@ export class RunnerProviderInstance implements ProviderInstance {
 					Effect.gen({ self: this }, function* () {
 						const recovery = yield* recoveryForSession(turn.sessionId);
 						if (!recovery) return;
-						const requestIds = new Set([
-							...(yield* recovery.pending.listPendingPermissions(
-								turn.sessionId,
-							)).map((request) => request.requestId),
-							...(yield* recovery.pending.listPendingQuestions(
-								turn.sessionId,
-							)).map((request) => request.requestId),
-						]);
+						const requestIds = yield* recovery.pending.liveRequestIds(
+							turn.sessionId,
+						);
 						let persistenceError: ProviderRuntimeIngestionError | undefined;
 						yield* failRunnerTurn(
 							(output) =>

@@ -92,58 +92,6 @@ describe("handleSSEEventEffect", () => {
 		});
 	});
 
-	it("records permission.asked events through pending permission state", async () => {
-		const deps = createMockSSEWiringDeps();
-		const services = makeSSETestServices();
-		vi.spyOn(services.pendingInteractions, "recordPermissionRequest");
-
-		const event: OpenCodeEvent = {
-			type: "permission.asked",
-			properties: {
-				id: "perm-1",
-				permission: "Bash",
-				sessionID: "session-1",
-				patterns: ["git *"],
-				metadata: { command: "git status" },
-				always: ["git *"],
-			},
-		};
-		await runSSEEvent(deps, event, services);
-
-		expect(
-			services.pendingInteractions.recordPermissionRequest,
-		).toHaveBeenCalledWith({
-			requestId: "perm-1",
-			sessionId: "session-1",
-			toolName: "Bash",
-			toolInput: {
-				patterns: ["git *"],
-				metadata: { command: "git status" },
-			},
-			always: ["git *"],
-		});
-	});
-
-	it("routes permission.replied events to pending permission state", async () => {
-		const deps = createMockSSEWiringDeps();
-		const services = makeSSETestServices();
-		vi.spyOn(services.pendingInteractions, "markPermissionReplied");
-
-		const event: OpenCodeEvent = {
-			type: "permission.replied",
-			properties: {
-				sessionID: "s1",
-				requestID: "perm-1",
-				reply: "once",
-			},
-		};
-		await runSSEEvent(deps, event, services);
-
-		expect(
-			services.pendingInteractions.markPermissionReplied,
-		).toHaveBeenCalledWith("perm-1");
-	});
-
 	it("does not send push for anonymous done status hints", async () => {
 		const mockPush = partialFake<NonNullable<SSEWiringDeps["pushManager"]>>({
 			sendToAll: vi

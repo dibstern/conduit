@@ -154,6 +154,10 @@ import {
 } from "../../helpers/mock-factories.js";
 import { makeBaseSendTurnInput } from "../../helpers/mock-sdk.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import {
+	pendingAskStatus,
+	seedPendingAsk,
+} from "../../helpers/pending-asks.js";
 import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
@@ -186,6 +190,7 @@ const readSessionPick = (sessionId: string) =>
 		return row;
 	});
 
+/** A committed ask: the pending row the approval projector writes for it. */
 const flushDispatchContinuation = () =>
 	Effect.promise<void>(() => new Promise((resolve) => setImmediate(resolve)));
 
@@ -875,7 +880,6 @@ describe("switchModelForSession", () => {
 				},
 			});
 			const readQuery = {
-				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
@@ -1628,13 +1632,12 @@ describe("handlePermissionResponse", () => {
 			);
 
 			return Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				yield* pendingInteractions.recordPermissionRequest({
-					requestId: "perm-1" as PermissionId,
+				yield* seedPendingAsk({
+					id: "perm-1",
 					sessionId: "session-1",
+					type: "permission",
 					toolName: "Bash",
-					toolInput: { patterns: [], metadata: {} },
-					always: [],
+					input: { patterns: [], metadata: {} },
 				});
 
 				yield* handlePermissionResponse("client-1", {
@@ -1680,13 +1683,12 @@ describe("handlePermissionResponse", () => {
 			);
 
 			return Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				yield* pendingInteractions.recordPermissionRequest({
-					requestId: "perm-cross-session" as PermissionId,
+				yield* seedPendingAsk({
+					id: "perm-cross-session",
 					sessionId: "permission-session",
+					type: "permission",
 					toolName: "Bash",
-					toolInput: { patterns: [], metadata: {} },
-					always: [],
+					input: { patterns: [], metadata: {} },
 				});
 
 				yield* handlePermissionResponse("client-1", {
@@ -1737,13 +1739,12 @@ describe("handlePermissionResponse", () => {
 			);
 
 			return Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				yield* pendingInteractions.recordPermissionRequest({
-					requestId: "perm-claude" as PermissionId,
+				yield* seedPendingAsk({
+					id: "perm-claude",
 					sessionId: "session-claude",
+					type: "permission",
 					toolName: "Bash",
-					toolInput: { command: "npm test" },
-					always: [],
+					input: { command: "npm test" },
 				});
 
 				yield* handlePermissionResponse("client-1", {
@@ -1844,13 +1845,12 @@ describe("handlePermissionResponse", () => {
 					);
 					yield* Deferred.await(sendStarted);
 
-					const pendingInteractions = yield* PendingInteractionServiceTag;
-					yield* pendingInteractions.recordPermissionRequest({
-						requestId: "perm-claude-in-flight" as PermissionId,
+					yield* seedPendingAsk({
+						id: "perm-claude-in-flight",
 						sessionId: "session-claude-in-flight",
+						type: "permission",
 						toolName: "Bash",
-						toolInput: { command: "npm test" },
-						always: [],
+						input: { command: "npm test" },
 					});
 					yield* handlePermissionResponse("client-1", {
 						requestId: "perm-claude-in-flight" as PermissionId,
@@ -1885,13 +1885,12 @@ describe("handlePermissionResponse", () => {
 		);
 
 		return Effect.gen(function* () {
-			const pendingInteractions = yield* PendingInteractionServiceTag;
-			yield* pendingInteractions.recordPermissionRequest({
-				requestId: "perm-1" as PermissionId,
+			yield* seedPendingAsk({
+				id: "perm-1",
 				sessionId: "session-1",
+				type: "permission",
 				toolName: "Bash",
-				toolInput: { patterns: [], metadata: {} },
-				always: [],
+				input: { patterns: [], metadata: {} },
 			});
 			yield* handlePermissionResponse("client-1", {
 				requestId: "perm-1" as PermissionId,
@@ -1971,20 +1970,19 @@ describe("handleQuestionReject", () => {
 			);
 
 			return Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				yield* pendingInteractions.recordQuestionRequest({
-					requestId: "que-claude",
+				yield* seedPendingAsk({
+					id: "que-claude-skip",
 					sessionId: "question-session",
-					questions: [{ question: "Continue?" }],
+					type: "question",
+					provider: "claude",
 				});
 				const refusal = yield* Effect.flip(
-					handleQuestionReject("client-1", { toolId: "que-claude" }),
+					handleQuestionReject("client-1", { toolId: "que-claude-skip" }),
 				);
-				const pending = yield* pendingInteractions.listPendingQuestions();
-				return { refusal, pending };
+				return { refusal, status: yield* pendingAskStatus("que-claude-skip") };
 			}).pipe(
 				Effect.provide(layer, { local: true }),
-				Effect.tap(({ refusal, pending }) => Effect.sync(() => {
+				Effect.tap(({ refusal, status }) => Effect.sync(() => {
 					expect(client.question.reject).not.toHaveBeenCalled();
 					expect(engine.getProviderForSessionEffect).toHaveBeenCalledWith(
 						"question-session",
@@ -1994,8 +1992,7 @@ describe("handleQuestionReject", () => {
 					expect(refusal.message).toContain(
 						"Claude questions require an answer",
 					);
-					expect(pending).toHaveLength(1);
-					expect(pending[0]?.requestId).toBe("que-claude");
+					expect(status).toBe("pending");
 				})),
 			);
 		},
@@ -2030,17 +2027,15 @@ describe("handleAskUserResponse", () => {
 				makeOverridesStateLive(),
 			);
 			return Effect.gen(function* () {
-				const pending = yield* PendingInteractionServiceTag;
-				yield* pending.recoverPendingQuestions([
-					{
-						requestId: "toolu-1",
-						sessionId: "question-session",
-						toolCallId: "toolu-1",
-						messageId: "message-1",
-						providerId: "claude",
-						questions: [{ question: "Which colour?" }],
-					},
-				]);
+				// A committed ask no process waits on any more.
+				yield* seedPendingAsk({
+					id: "toolu-1",
+					sessionId: "question-session",
+					type: "question",
+					provider: "claude",
+					input: [{ question: "Which colour?" }],
+					details: { toolUseId: "toolu-1", messageId: "message-1" },
+				});
 				const read = yield* ReadQueryEffectTag;
 				yield* handleAskUserResponse("client-1", {
 					toolId: "toolu-1",
@@ -2065,7 +2060,7 @@ describe("handleAskUserResponse", () => {
 				});
 				expect(completeRecoveredQuestion).not.toHaveBeenCalled();
 				expect(sendTurn).not.toHaveBeenCalled();
-				expect(yield* pending.listPendingQuestions()).toHaveLength(1);
+				expect(yield* pendingAskStatus("toolu-1")).toBe("pending");
 			}).pipe(Effect.provide(PassThroughSessionInbox, { local: true }), Effect.provide(layer, { local: true }));
 		},
 	);
@@ -2146,11 +2141,15 @@ describe("handleAskUserResponse", () => {
 			);
 
 			return Effect.gen(function* () {
-				const pendingInteractions = yield* PendingInteractionServiceTag;
-				yield* pendingInteractions.recordQuestionRequest({
+				yield* seedPendingAsk({
+					id: "que-claude",
+					sessionId: "question-session",
+					type: "question",
+					provider: "claude",
+				});
+				yield* (yield* PendingInteractionServiceTag).beginQuestionRequest({
 					requestId: "que-claude",
 					sessionId: "question-session",
-					questions: [{ question: "Continue?" }],
 				});
 				yield* handleAskUserResponse("client-1", {
 					toolId: "que-claude",
@@ -2187,7 +2186,6 @@ describe("viewSessionForClient", () => {
 				question: { list: vi.fn(async () => []) },
 			});
 			const readQuery = {
-				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
@@ -2289,7 +2287,6 @@ describe("viewSessionForClient", () => {
 				question: { list: vi.fn(async () => []) },
 			});
 			const readQuery = {
-				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>
@@ -2560,7 +2557,6 @@ describe("loadMoreHistoryForSession", () => {
 	it.effect(`loads ${provider} model execution from projected history`, () => {
 		const sessionManagerService = makeMockSessionManagerService();
 		const readQuery = {
-			listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 			readToolDetails: vi.fn(() => Effect.succeed([])),
 			getSessionFamilyRoot: () => Effect.succeed(undefined),
 			getSession: vi.fn(() =>
@@ -3036,14 +3032,9 @@ describe("handleMessage", () => {
 				});
 				yield* flushDispatchContinuation();
 				const pendingInteractions = yield* PendingInteractionServiceTag;
-				const pendingQuestions =
-					yield* pendingInteractions.listPendingQuestions("session-1");
-				expect(pendingQuestions).toEqual([
-					expect.objectContaining({
-						requestId: "conduit-service-1",
-						sessionId: "session-1",
-					}),
-				]);
+				expect(yield* pendingInteractions.liveRequestIds("session-1")).toEqual(
+					new Set(["conduit-service-1"]),
+				);
 				yield* pendingInteractions.resolveQuestionRequest("conduit-service-1", {
 					"0": "Yes",
 				});
@@ -3070,7 +3061,6 @@ describe("handleMessage", () => {
 				})),
 			});
 			const readQuery = {
-				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() => Effect.succeed({
@@ -3298,7 +3288,6 @@ describe("handleMessage", () => {
 			const config = mockConfig();
 			const client = makeHandlerOpenCodeAPI();
 			const readQuery = {
-				listPendingClaudeQuestionTools: vi.fn(() => Effect.succeed([])),
 				readToolDetails: vi.fn(() => Effect.succeed([])),
 				getSessionFamilyRoot: () => Effect.succeed(undefined),
 				getSession: vi.fn(() =>

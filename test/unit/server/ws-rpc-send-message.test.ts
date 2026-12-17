@@ -9,7 +9,6 @@ import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { AttachmentStoreTag } from "../../../src/lib/domain/persistence/Services/attachment-store.js";
 import { RateLimiterLive } from "../../../src/lib/domain/project-services/Layers/rate-limiter-layer.js";
 import { InputDraftsTag } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
-import { PendingInteractionServiceTag } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { ProviderTurnServiceTag } from "../../../src/lib/domain/project-services/Services/provider-turn-service.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import { sendMessageToSession } from "../../../src/lib/handlers/prompt.js";
@@ -27,6 +26,10 @@ import {
 	makeTestHandlerLayer,
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import {
+	pendingAskStatus,
+	seedPendingAsk,
+} from "../../helpers/pending-asks.js";
 import { makeSessionCreatedEvent } from "../../helpers/persistence-factories.js";
 
 const rpcClient = Effect.gen(function* () {
@@ -100,18 +103,18 @@ describe("WsRpcServerLayer input.submit", () => {
 						);
 						registry.registerInstance(provider);
 						const sql = yield* SqlClient.SqlClient;
-						const pending = yield* PendingInteractionServiceTag;
 						const drafts = yield* InputDraftsTag;
 						const put = vi.spyOn(yield* AttachmentStoreTag, "put");
 						const prepare = vi.spyOn(
 							yield* ProviderTurnServiceTag,
 							"prepareTurnSession",
 						);
-						const question = yield* pending.recordQuestionRequest({
-							requestId: "recovered-question",
+						yield* seedPendingAsk({
+							id: "recovered-question",
 							sessionId: "thread",
-							questions: [{ question: "Keep this question?" }],
-							recovered: true,
+							type: "question",
+							provider: "claude",
+							input: [{ question: "Keep this question?" }],
 						});
 						yield* drafts.write({ session: "thread" }, "newer draft");
 						const before =
@@ -157,9 +160,9 @@ describe("WsRpcServerLayer input.submit", () => {
 						}
 						expect(prepare).not.toHaveBeenCalled();
 						expect(put).not.toHaveBeenCalled();
-						expect(yield* pending.listPendingQuestions("thread")).toEqual([
-							question,
-						]);
+						expect(yield* pendingAskStatus("recovered-question")).toBe(
+							"pending",
+						);
 						expect(yield* drafts.read({ session: "thread" })).toBe(
 							"newer draft",
 						);

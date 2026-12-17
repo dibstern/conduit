@@ -8,10 +8,11 @@ import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effec
 import { createEventId } from "../../../persistence/events.js";
 import { STOP_ABORT_WAIT_MS } from "../../../provider/orchestration-command-contracts.js";
 import { AccountDirectory } from "../../daemon/Services/account-directory.js";
+import { PendingInteractionServiceTag } from "./pending-interaction-service.js";
 import {
-	PendingInteractionServiceTag,
 	type PendingQuestion,
-} from "./pending-interaction-service.js";
+	readPendingQuestions,
+} from "./pending-questions.js";
 import { ProviderRuntimeIngestionTag } from "./provider-runtime-ingestion-service.js";
 import { CLAUDE_PROVIDER_ID } from "./provider-turn-dispatch.js";
 import type {
@@ -29,9 +30,8 @@ export const completeRecoveredQuestion = (
 	answers: Record<string, unknown> = {},
 ) =>
 	Effect.gen(function* () {
-		const pending = yield* PendingInteractionServiceTag;
-		// Claim retirement before any I/O so racing sends warn only once.
-		if (!(yield* pending.markQuestionResolved(question.requestId)))
+		// Only a question its row still records as pending can be completed.
+		if ((yield* readPendingQuestions({ id: question.requestId })).length === 0)
 			return false;
 		const readQuery = yield* ReadQueryEffectTag;
 		const ingestion = yield* ProviderRuntimeIngestionTag;
@@ -133,19 +133,20 @@ const resolvePendingClaudeQuestions = (
 	commitStop: CommitStop,
 ) =>
 	Effect.gen(function* () {
-		const pendingInteractionService = yield* PendingInteractionServiceTag;
 		// A Claude turn blocked on a question never reaches the next message, so
 		// replying instead of answering interrupts it and resolves the question.
 		// Each path records question.resolved, which takes the card down.
-		const pendingQuestions =
-			(yield* pendingInteractionService.listPendingQuestions(
-				input.sessionId,
-			)).filter((question) => question.delivery !== "async");
+		const pendingQuestions = (yield* readPendingQuestions({
+			sessionId: input.sessionId,
+		})).filter((question) => question.delivery !== "async");
 		for (const question of pendingQuestions) {
 			if (!question.recovered) continue;
 			yield* completeRecoveredQuestion(question, null);
 		}
-		if (pendingQuestions.some((question) => !question.recovered)) {
+		const waiting = yield* (yield* PendingInteractionServiceTag).liveRequestIds(
+			input.sessionId,
+		);
+		if (pendingQuestions.some((question) => waiting.has(question.requestId))) {
 			const stop = {
 				clientId: input.clientId,
 				sessionId: input.sessionId,
