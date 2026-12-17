@@ -19,6 +19,8 @@
 // cjak5.22: text typed into the preparing session's composer goes with the session when its
 //   launch fails, lands ahead of the first message, or reaches the draft without its clients
 //   being told.
+// cjak5.24: attachments added to that composer go with the session when its launch fails, lose
+//   their bytes, or crowd out the first message's own.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -460,6 +462,13 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				const { sessionId } = yield* launch(yield* plan());
 				yield* Deferred.await(settingUp);
 				expect(context.repositoryState()).not.toEqual(before);
+				yield* (yield* InputDraftsTag).addAttachment(
+					{ session: sessionId },
+					"typed-image",
+					PNG,
+					"typed.png",
+					project,
+				);
 
 				expect(
 					yield* deleteSessionForClient({ clientId: "client", sessionId }),
@@ -471,6 +480,9 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				).toEqual([{ cause: "user", returnedTo: null }]);
 				expect(
 					yield* sql`SELECT draft_key FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([]);
+				expect(
+					yield* sql`SELECT id FROM draft_attachments WHERE draft_key IN (${draftId}, ${sessionId})`,
 				).toEqual([]);
 				expect(yield* eventTypes(sessionId)).not.toContain(
 					"session.launch_ready",
@@ -563,7 +575,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 	);
 
 	it.live(
-		"a failed launch returns what was typed into its preparing session to the draft, after the first message",
+		"a failed launch returns what was typed and attached in its preparing session to the draft, after the first message",
 		() => {
 			const recorded: Recorded = { titles: [], sends: [] };
 			const settingUp = Deferred.makeUnsafe<void>();
@@ -576,10 +588,25 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				const drafts = yield* InputDraftsTag;
 				const sql = yield* SqlClient.SqlClient;
 				const feed = yield* draftFeed;
+				yield* drafts.addAttachment(
+					{ draft: draftId },
+					"image-1",
+					PNG,
+					"one.png",
+					project,
+				);
+				yield* Queue.take(feed);
 				const before = context.repositoryState();
-				const { sessionId } = yield* launch(yield* plan());
+				const { sessionId } = yield* launch(yield* plan({}, ["image-1"]));
 				yield* Deferred.await(settingUp);
 				yield* drafts.write({ session: sessionId }, typed, undefined, project);
+				yield* drafts.addAttachment(
+					{ session: sessionId },
+					"typed-image",
+					PNG,
+					"typed.png",
+					project,
+				);
 				yield* Deferred.succeed(failNow, undefined);
 				yield* eventually(
 					Effect.map(rows(sessionId), (found) => found.length === 0),
@@ -589,8 +616,23 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					yield* sql`SELECT text, promoted_session_id, launch_error IS NOT NULL AS failed FROM input_drafts WHERE draft_key = ${draftId}`,
 				).toEqual([{ text: returned, promoted_session_id: null, failed: 1 }]);
 				expect(
+					yield* sql`SELECT attachment.id, attachment.state, blob.size > 0 AS stored FROM draft_attachments attachment
+						JOIN attachment_blobs blob ON blob.hash = attachment.hash
+						WHERE attachment.draft_key = ${draftId} ORDER BY attachment.position`,
+				).toEqual([
+					{ id: "typed-image", state: "live", stored: 1 },
+					{ id: "first:0", state: "live", stored: 1 },
+				]);
+				expect(
 					yield* takeUntil(feed, (told) => told._tag === "draft"),
-				).toMatchObject({ _tag: "draft", text: returned });
+				).toMatchObject({
+					_tag: "draft",
+					text: returned,
+					attachments: [
+						{ id: "typed-image", name: "typed.png" },
+						{ id: "first:0", name: "one.png" },
+					],
+				});
 				expect(context.repositoryState()).toEqual(before);
 			}).pipe(
 				Effect.provide(

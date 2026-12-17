@@ -914,7 +914,7 @@ test("deleting a preparing session stops its launch and leaves no draft, worktre
 	});
 });
 
-test("a launch that fails returns what was typed into its preparing session to the draft, after the first message", async ({
+test("a launch that fails returns what was typed and attached in its preparing session to the draft, after the first message", async ({
 	harness,
 	page,
 }) => {
@@ -933,15 +933,27 @@ test("a launch that fails returns what was typed into its preparing session to t
 	await expect(page).toHaveURL(new RegExp(`/s/${launch.sessionId}(?:[?#]|$)`));
 
 	const app = new AppPage(page);
+	const chips = page.locator("#image-preview .paste-thumb");
 	const typed = "Then run the tests";
 	await app.input.fill(typed);
+	await page
+		.locator("input[type=file]")
+		.last()
+		.setInputFiles({ name: "typed.png", mimeType: "image/png", buffer: bytes });
 	const sessionDraft = () =>
-		withStore(harness, (db) =>
-			db
+		withStore(harness, (db) => ({
+			...db
 				.prepare("SELECT text FROM input_drafts WHERE draft_key = ?")
 				.get(launch.sessionId),
-		);
-	await expect.poll(sessionDraft).toEqual({ text: typed });
+			attachments: db
+				.prepare(
+					"SELECT name FROM draft_attachments WHERE draft_key = ? AND state = 'live'",
+				)
+				.all(launch.sessionId),
+		}));
+	await expect
+		.poll(sessionDraft)
+		.toEqual({ text: typed, attachments: [{ name: "typed.png" }] });
 
 	writeFileSync(gate, "fail");
 	const returned = `${launch.text}\n\n${typed}`;
@@ -950,6 +962,7 @@ test("a launch that fails returns what was typed into its preparing session to t
 	);
 	await expect(page.getByTestId("composer-launch-error")).toBeVisible();
 	await expect(app.input).toHaveValue(returned);
+	await expect(chips).toHaveCount(2);
 	const ended = endingsOf(harness, [launch]);
 	expect(ended).toEqual({
 		preparing: [],
@@ -967,11 +980,11 @@ test("a launch that fails returns what was typed into its preparing session to t
 				text: returned,
 				launch_error: expect.any(String),
 				promoted_session_id: null,
-				attachments: 1,
+				attachments: 2,
 			},
 		],
 	});
-	expect(sessionDraft()).toBeUndefined();
+	expect(sessionDraft()).toEqual({ attachments: [] });
 	expect(repo.state()).toEqual(before);
 
 	record("typedWhilePreparing", { launch, typed, ended, ...repo.state() });

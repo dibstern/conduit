@@ -142,8 +142,9 @@ export interface InputDrafts {
 		sessionId: string,
 	) => Effect.Effect<void, SqlError>;
 	/**
-	 * Hand a failed launch's draft back from its session, with the text typed into the session's
-	 * composer, saving why. Queued inputs restored after it land ahead of that text.
+	 * Hand a failed launch's draft back from its session, with the text and attachments added to
+	 * the session's composer, saving why. Queued inputs restored after it land their text ahead
+	 * of that text and their attachments after those attachments.
 	 */
 	readonly unpromote: (
 		draftId: string,
@@ -861,6 +862,8 @@ export const makeInputDrafts: Effect.Effect<
 						WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id = ${sessionId}
 						RETURNING draft_key`;
 					if (returned.length === 0) return Effect.void;
+					yield* sql`UPDATE draft_attachments SET draft_key = ${draftId}
+						WHERE draft_key = ${sessionId} AND state = 'live'`;
 					return snapshotGate.withPermits(1)(publishDraft({ draft: draftId }));
 				}),
 				options,
