@@ -13,7 +13,6 @@ import {
 	PendingInteractionServiceTag,
 } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
 import { restoreClaudeQuestionsFromStore } from "../../../src/lib/domain/project-services/Services/restore-claude-questions.js";
-import { strandedChildren } from "../../../src/lib/domain/project-services/Services/session-status-poller.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
 	EventStoreEffectTag,
@@ -1465,112 +1464,6 @@ describe("ReadQueryEffect session families", () => {
 			const readQuery = yield* makeReadQueryEffect;
 			expect(yield* readQuery.getSessionLineage(scope)).toEqual([]);
 		}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-});
-
-describe("the status poller's stranded children", () => {
-	it.effect(
-		"finds busy task children of idle parents with their task and runtime owner",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				const sql = yield* SqlClient.SqlClient;
-				const link = (
-					sessionId: string,
-					child: string,
-					taskId: string | undefined,
-				) =>
-					Effect.gen(function* () {
-						yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
-							VALUES (${`m-${child}`}, ${sessionId}, 'assistant', '', 1, 1)`;
-						yield* sql`INSERT INTO message_parts
-							(id, message_id, type, tool_name, sort_order, created_at, updated_at, metadata)
-							VALUES (${`p-${child}`}, ${`m-${child}`}, 'tool', 'Bash', 0, 1, 1,
-								${JSON.stringify({ childSessionId: child, providerTaskId: taskId })})`;
-					});
-				yield* seedSession("root", { status: "idle" });
-				yield* seedSession("turning", { status: "busy" });
-				yield* seedSession("claude-subagent-bg", {
-					status: "busy",
-					parentId: "root",
-				});
-				yield* link("root", "claude-subagent-bg", "t-bg");
-				yield* seedSession("claude-subagent-agent", {
-					status: "idle",
-					parentId: "root",
-				});
-				yield* seedSession("claude-subagent-shell", {
-					status: "busy",
-					parentId: "claude-subagent-agent",
-				});
-				yield* link(
-					"claude-subagent-agent",
-					"claude-subagent-shell",
-					"t-shell",
-				);
-				// Its parent's turn is in flight: a foreground task, never listed.
-				yield* seedSession("claude-subagent-fg", {
-					status: "busy",
-					parentId: "turning",
-				});
-				yield* link("turning", "claude-subagent-fg", "t-fg");
-				yield* seedSession("claude-subagent-untasked", {
-					status: "busy",
-					parentId: "root",
-				});
-				yield* link("root", "claude-subagent-untasked", undefined);
-				yield* seedSession("claude-subagent-done", {
-					status: "idle",
-					parentId: "root",
-				});
-				yield* link("root", "claude-subagent-done", "t-done");
-
-				const rows = yield* strandedChildren(scope);
-				expect([...rows].sort((a, b) => a.id.localeCompare(b.id))).toEqual([
-					{ id: "claude-subagent-bg", task_id: "t-bg", owner_id: "root" },
-					{
-						id: "claude-subagent-shell",
-						task_id: "t-shell",
-						owner_id: "root",
-					},
-				]);
-			}).pipe(Effect.provide(testLayer, { local: true })),
-	);
-});
-
-describe("ReadQueryEffect idle corrections", () => {
-	it.effect(
-		"never offer to correct a session the ledger says may still act (82tn.32.30)",
-		() =>
-			Effect.gen(function* () {
-				yield* makeEffectSqlMigrator();
-				const sql = yield* SqlClient.SqlClient;
-				yield* seedSession("root", { status: "idle" });
-				for (const [child, state] of [
-					["quiet-child", "Quiescent"],
-					["open-child", "Open"],
-				] as const) {
-					yield* seedSession(child, { status: "busy", parentId: "root" });
-					yield* sql`INSERT INTO messages (id, session_id, role, text, created_at, updated_at)
-						VALUES (${`m-${child}`}, 'root', 'assistant', '', 1, 1)`;
-					yield* sql`INSERT INTO message_parts
-						(id, message_id, type, tool_name, sort_order, created_at, updated_at, metadata)
-						VALUES (${`p-${child}`}, ${`m-${child}`}, 'tool', 'Bash', 0, 1, 1,
-							${JSON.stringify({ childSessionId: child, providerTaskId: `t-${child}` })})`;
-					yield* sql`INSERT INTO run_ledger_sessions (session_id, provider, state)
-						VALUES (${child}, 'claude', ${state})`;
-				}
-				const readQuery = yield* makeReadQueryEffect;
-				// 8.3 (2849): the status poller's idle corrections ask whether anything may act.
-				expect((yield* strandedChildren(scope)).map(({ id }) => id)).toEqual([
-					"quiet-child",
-				]);
-				expect(
-					(yield* readQuery.getSessionsForReconciliation(scope, [])).map(
-						({ id }) => id,
-					),
-				).toEqual(["quiet-child"]);
-			}).pipe(Effect.provide(testLayer, { local: true })),
 	);
 });
 

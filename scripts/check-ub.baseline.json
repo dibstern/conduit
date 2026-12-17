@@ -372,7 +372,7 @@
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ingestSessionEvent": 69,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.onReconnect": 13,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.ownRunEvents": 59,
-			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverCommands": 59,
+			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverCommands": 58,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.recoverObservedRuns": 25,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.shouldStartBackfill": 8,
 			"lib.domain.project-services.Services.opencode-runtime-ingress-service.EffectOpenCodeRuntimeIngress.startBackfill": 11,
@@ -470,8 +470,7 @@
 			"lib.domain.project-services.Services.session-setup.makeSessionSetup": 31
 		},
 		"src/lib/domain/project-services/Services/session-status-poller.ts": {
-			"lib.domain.project-services.Services.session-status-poller.hasChanged": 8,
-			"lib.domain.project-services.Services.session-status-poller.runReconciliation": 11
+			"lib.domain.project-services.Services.session-status-poller.hasChanged": 8
 		},
 		"src/lib/domain/project-services/Services/session-title-service.ts": {
 			"lib.domain.project-services.Services.session-title-service.makeSessionTitleServiceLive": 30
@@ -1827,7 +1826,7 @@
 		"src/lib/provider/runner/send-settlement-outbox.ts": {
 			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
 			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 18,
-			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 75,
+			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 74,
 			"lib.provider.runner.send-settlement-outbox.settleSend": 15
 		},
 		"src/lib/provider/runner/send-settlement.ts": {

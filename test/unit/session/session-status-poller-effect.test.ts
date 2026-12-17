@@ -7,7 +7,6 @@ import {
 	makePollerPubSubLive,
 	makePollerStateLive,
 	PollerStateTag,
-	poll,
 } from "../../../src/lib/domain/project-services/Services/session-status-poller.js";
 
 const makeTestLayer = () =>
@@ -29,70 +28,6 @@ describe("SessionStatusPoller Effect", () => {
 			const statuses = yield* getCurrentStatuses;
 			expect(Object.keys(statuses).length).toBe(0);
 		}).pipe(Effect.provide(makeTestLayer())),
-	);
-
-	it.effect("staleness check skips sessions waiting on the user", () =>
-		Effect.gen(function* () {
-			const injected: Array<{ sessionId: string; status: string }> = [];
-			const longAgo = Date.now() - 31 * 60_000;
-
-			// The first poll runs the staleness pass.
-			yield* poll({
-				getRawStatuses: () => Effect.succeed({}),
-				reconciliation: {
-					getProjectedSessions: () =>
-						Effect.succeed([
-							{ id: "asking", status: "busy", updated_at: longAgo },
-							{ id: "hung", status: "busy", updated_at: longAgo },
-						]),
-					getSessionsAwaitingUser: () => Effect.succeed(new Set(["asking"])),
-					getStrandedChildren: () => Effect.succeed([]),
-					liveListOf: () => undefined,
-					injectCorrectiveEvent: (sessionId, status) =>
-						Effect.sync(() => {
-							injected.push({ sessionId, status });
-						}),
-				},
-			});
-
-			expect(injected).toEqual([{ sessionId: "hung", status: "idle" }]);
-		}).pipe(Effect.provide(makeTestLayer())),
-	);
-
-	it.effect(
-		"settles a stranded child once its task has been off a stable live list for 60s",
-		() =>
-			Effect.gen(function* () {
-				const injected: string[] = [];
-				const now = Date.now();
-				const lists = new Map([
-					["stable", { taskIds: new Set(["kept"]), since: now - 61_000 }],
-					["fresh", { taskIds: new Set<string>(), since: now - 30_000 }],
-				]);
-
-				yield* poll({
-					getRawStatuses: () => Effect.succeed({}),
-					reconciliation: {
-						getProjectedSessions: () => Effect.succeed([]),
-						getSessionsAwaitingUser: () => Effect.succeed(new Set(["asking"])),
-						getStrandedChildren: () =>
-							Effect.succeed([
-								{ id: "gone", task_id: "t-gone", owner_id: "stable" },
-								{ id: "kept", task_id: "kept", owner_id: "stable" },
-								{ id: "asking", task_id: "t-ask", owner_id: "stable" },
-								{ id: "recent", task_id: "t-recent", owner_id: "fresh" },
-								{ id: "unheard", task_id: "t-unheard", owner_id: "silent" },
-							]),
-						liveListOf: (sessionId) => lists.get(sessionId),
-						injectCorrectiveEvent: (sessionId, status) =>
-							Effect.sync(() => {
-								injected.push(`${sessionId}:${status}`);
-							}),
-					},
-				});
-
-				expect(injected).toEqual(["gone:idle"]);
-			}).pipe(Effect.provide(makeTestLayer())),
 	);
 
 	it.effect("isProcessing returns false for unknown session", () =>

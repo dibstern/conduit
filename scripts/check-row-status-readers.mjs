@@ -2,8 +2,8 @@
 // 82tn.32.30: what a session is doing is one read-only view (CONTRACT.md 8.1, SessionActivity).
 // Only the projectors, which write the row's status, and the view may read a busy or retry
 // status. Everything else reads the session's activity. A reader listed below is either a
-// provider-event reader (it reads what a provider reported, not the row), a view reader, or a
-// row writer that reads the row only to correct it; an entry that no longer matches must be removed.
+// provider-event reader (it reads what a provider reported, not the row) or a view reader; an
+// entry that no longer matches must be removed.
 import { readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
@@ -28,12 +28,8 @@ const allowed = {
 	// View readers: the status poller publishes each session's status from SessionActivity (busy
 	// while the ledger holds its active Run), so these read the view's status, not a row's.
 	"src/lib/session-busy.ts": "view",
+	"src/lib/domain/project-services/Services/session-status-poller.ts": "view",
 	"src/lib/provider/opencode/monitoring-reducer.ts": "view",
-	// Row writers (32.13) read the row only to correct it. The poller's stale-busy pass does so only
-	// when the ledger says nothing may act (8.3).
-	"src/lib/domain/project-services/Services/session-status-poller.ts": "writer",
-	// A dead runner's busy children with no run of their own are settled idle (82tn.32.40).
-	"src/lib/provider/session-run-settlement.ts": "writer",
 };
 
 const matched = new Set();

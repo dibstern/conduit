@@ -333,7 +333,8 @@ describe("durable Claude subagent child runs through the daemon", () => {
 	}
 
 	// 82tn.32.40 (lane bugs3 audit .40 1-6): a runner killed outright leaves its background agents'
-	// child sessions busy until the stranded-child sweep's 60 s grace runs out.
+	// child sessions busy until the stranded-child sweep's 60 s grace runs out. Since 5dwwx.37 the
+	// children's rows read busy from their open runs, and Conduit appends no idle status to settle them.
 	it("ends a killed runner's background agents' child sessions without waiting out the stranded-child grace (82tn.32.40)", async () => {
 		proof = { case: "background-children-runner-killed" };
 		const fixture = ProcessHarness.create({
@@ -357,24 +358,33 @@ describe("durable Claude subagent child runs through the daemon", () => {
 		const pending = browser
 			.send(parent, "Launch the background work")
 			.catch(() => undefined);
+		await browser.followFamily(parent);
 		await fixture.claudeReplayer?.held();
 		await browser.waitForTurnEnd(parent);
 		await pending;
-		const statuses = () => {
+		const store = <T>(query: string) => {
 			const db = new Database(fixture.daemonStorePath(), { readonly: true });
 			try {
-				return (
-					db
-						.prepare(
-							"SELECT status FROM sessions WHERE parent_id = ? ORDER BY id",
-						)
-						.all(parent) as { status: string }[]
-				).map((row) => row.status);
+				return db.prepare(query).all(parent) as T[];
 			} finally {
 				db.close();
 			}
 		};
-		// test-waits-allow polling: the children's status comes from the replayed trace, with no browser event.
+		/** Each child's status as its parent's family feed last sent it. */
+		const statuses = () =>
+			store<{ id: string }>(
+				"SELECT id FROM sessions WHERE parent_id = ? ORDER BY id",
+			).map(
+				({ id }) =>
+					browser.frames
+						.map(({ message }) => message)
+						.filter(
+							(message) =>
+								message["type"] === "session_row" && message["id"] === id,
+						)
+						.at(-1)?.["status"],
+			);
+		// test-waits-allow polling: the children's rows come from the replayed trace, coalesced up to a second.
 		await vi.waitFor(() => expect(statuses()).toEqual(["busy", "busy"]), {
 			timeout: 30_000,
 		});
@@ -386,7 +396,7 @@ describe("durable Claude subagent child runs through the daemon", () => {
 		await vi.waitFor(() => expect(fixture.remainingRunnerPids()).toEqual([]), {
 			timeout: 5_000,
 		});
-		const seen: { atMs: number; statuses: string[] }[] = [];
+		const seen: { atMs: number; statuses: unknown[] }[] = [];
 		// test-waits-allow polling: the sweep polls every 7 s; 20 s sits well under its 60 s grace.
 		await vi
 			.waitFor(
@@ -409,6 +419,12 @@ describe("durable Claude subagent child runs through the daemon", () => {
 					`${JSON.stringify({ ticket: "conduit-test-82tn.32.40", ...proof }, null, 2)}\n`,
 				);
 			});
+		expect(
+			store(
+				`SELECT e.session_id FROM events e JOIN sessions s ON s.id = e.session_id
+				WHERE e.type = 'session.status' AND e.provider = 'conduit' AND ? IN (s.id, s.parent_id)`,
+			),
+		).toEqual([]);
 	});
 
 	it("recovers an undelivered child terminal after the parent command completed and its runner died offline", async () => {

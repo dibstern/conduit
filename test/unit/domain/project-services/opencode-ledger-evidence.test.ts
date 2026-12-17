@@ -2,7 +2,8 @@
 // modes: no process_started for a bound session; a repeat per event; a new process id never
 // reported, so the old runner keeps authority; a daemon restart reusing the server reports a new
 // launch instead of a reattach; process_lost written for a process this session never ran on, for
-// a stop with no process id, twice for one stop, or outside the settlement's write.
+// a stop with no process id, twice for one stop, or outside the settlement's write. A wake Run
+// (busy with no Run of conduit's) left open after OpenCode errors or stops (5dwwx.37).
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,6 +144,44 @@ describe("OpenCode process evidence", () => {
 			}),
 		);
 		expect(folded.map((row) => row.latest)).toEqual(["opencode:p2:0"]);
+	});
+
+	const activeRun = () =>
+		runtime.runPromise(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const [row] = yield* sql<{ active: string | null }>`
+					SELECT active_run_id AS active FROM run_ledger_sessions WHERE session_id = ${SESSION_ID}`;
+				return row?.active ?? null;
+			}),
+		);
+
+	it.each([
+		[
+			"OpenCode reports a session error",
+			() =>
+				Effect.runPromise(
+					ingress.onSSEEventEffect(
+						makeSSEEvent("session.error", {
+							sessionID: SESSION_ID,
+							error: { name: "UnknownError", data: { message: "boom" } },
+						}),
+						SESSION_ID,
+						"opencode",
+						{ providerProcessId: "opencode:p1" },
+					),
+				),
+		],
+		[
+			"conduit stops the instance without naming its process",
+			() =>
+				Effect.runPromise(ingress.onInstanceStopped("opencode", () => true)),
+		],
+	])("ends a wake Run when %s", async (_, end) => {
+		await send(ingress, "opencode:p1");
+		expect(await activeRun()).not.toBeNull();
+		await end();
+		expect(await activeRun()).toBeNull();
 	});
 
 	it("loses the stopped process once, in the stop settlement's write", async () => {

@@ -1060,9 +1060,16 @@ export class EffectOpenCodeRuntimeIngress
 											? "OpenCode instance stopped during daemon downtime"
 											: "OpenCode session idle after daemon downtime",
 										(events) =>
-											this.ingestion.ingestBatch(events, {
-												beforeProject: current,
-											}),
+											this.ingestion.ingestBatch(
+												[
+													...events,
+													this.confirmedIdle(
+														sessionId,
+														"conduit.opencode.probe-settlement",
+													),
+												],
+												{ beforeProject: current },
+											),
 									);
 									pending?.delete(sessionId);
 								}),
@@ -1154,7 +1161,7 @@ export class EffectOpenCodeRuntimeIngress
 				beforeCommit?: Effect.Effect<void, SqlError>;
 				beforeProject?: Effect.Effect<void, SqlError>;
 				endedSend?: EndedOutboxRow;
-				settleSession?: boolean;
+				providerIdle?: readonly ProviderRuntimeEvent[];
 				requeueFailedInputs?: false;
 			},
 		) => Effect.Effect<void>,
@@ -1379,6 +1386,16 @@ export class EffectOpenCodeRuntimeIngress
 										message:
 											"OpenCode stopped before completing the turn. The prompt was not re-sent.",
 									};
+									const idle =
+										settleSession || (completed && runId)
+											? [
+													this.confirmedIdle(
+														sessionId,
+														"conduit.opencode.orphan-recovery",
+														runId,
+													),
+												]
+											: [];
 
 									if (
 										!completed &&
@@ -1392,8 +1409,8 @@ export class EffectOpenCodeRuntimeIngress
 											runId ? { runId } : { inputId: command.command_id },
 											{
 												beforeProject: current(),
-												settleSession,
 												requeueFailedInputs: false,
+												providerIdle: idle,
 												// CONTRACT.md 3.4: the turn.error ends the claimed row. Without a start's
 												// outcome the start stays a fence member past main's terminal
 												// (AMENDMENT-2026-11-16 E2) and the next send never goes out.
@@ -1411,29 +1428,10 @@ export class EffectOpenCodeRuntimeIngress
 											},
 										);
 									} else
-										yield* this.ingestBatch(
-											settleSession || (completed && runId)
-												? [
-														{
-															eventId: createEventId(),
-															type: "session.status",
-															providerId: "opencode",
-															sessionId,
-															...(runId ? { runId } : {}),
-															providerRefs: {},
-															rawSource: {
-																kind: "conduit.opencode.orphan-recovery",
-															},
-															createdAt: Date.now(),
-															data: { sessionId, status: "idle" },
-														},
-													]
-												: [],
-											{
-												beforeProject: current(),
-												requeueFailedInputs: false,
-											},
-										);
+										yield* this.ingestBatch(idle, {
+											beforeProject: current(),
+											requeueFailedInputs: false,
+										});
 									// A failed input publication is retried by the project-local sweep.
 									const terminal = yield* this
 										.sql`SELECT 1 FROM provider_command_outbox WHERE project_key = ${this.projectId}
@@ -1588,6 +1586,27 @@ export class EffectOpenCodeRuntimeIngress
 				),
 			]),
 		);
+	}
+
+	/** OpenCode's confirmed idle: the probe, error or stop a settlement rests on. The Run Ledger
+	 * reads it as a wake Run's query_ended (run-ledger-arm commandFor), and a side thread's fork
+	 * as the turn's end. No status labelled conduit is written (5dwwx.37). */
+	private confirmedIdle(
+		sessionId: string,
+		kind: string,
+		runId?: string,
+	): ProviderRuntimeEvent {
+		return {
+			eventId: createEventId(),
+			type: "session.status",
+			providerId: "opencode",
+			sessionId,
+			...(runId ? { runId } : {}),
+			providerRefs: {},
+			rawSource: { kind },
+			createdAt: Date.now(),
+			data: { sessionId, status: "idle" },
+		};
 	}
 
 	/** process_lost for a session the reporter bound to the process, once, read inside its write. */
@@ -1872,7 +1891,17 @@ export class EffectOpenCodeRuntimeIngress
 							this.sql,
 							sessionId,
 							String(sessionError.data["error"] ?? "OpenCode session failed"),
-							(events) => this.ingestion.ingestBatch(events, ingestOptions),
+							(events) =>
+								this.ingestion.ingestBatch(
+									[
+										...events,
+										this.confirmedIdle(
+											sessionId,
+											"conduit.opencode.session-error",
+										),
+									],
+									ingestOptions,
+								),
 							{
 								knownEnds: yield* this.ownRunEvents(runtimeEvents),
 								errorCode: String(
@@ -1964,21 +1993,30 @@ export class EffectOpenCodeRuntimeIngress
 								sessionId,
 								"OpenCode instance stopped",
 								(events) =>
-									this.ingestion.ingestBatch(events, {
-										beforeProject: current,
-										beforeCommit: current,
-										// CONTRACT.md 2.1 row 215, 9: conduit stopped the process, so its
-										// process_lost rides this settlement's write, once, for a session
-										// the reporter bound to it.
-										...(stoppedProcessId
-											? {
-													evidence: this.processLost(
-														sessionId,
-														stoppedProcessId,
-													),
-												}
-											: {}),
-									}),
+									this.ingestion.ingestBatch(
+										[
+											...events,
+											this.confirmedIdle(
+												sessionId,
+												"conduit.opencode.instance-stopped",
+											),
+										],
+										{
+											beforeProject: current,
+											beforeCommit: current,
+											// CONTRACT.md 2.1 row 215, 9: conduit stopped the process, so its
+											// process_lost rides this settlement's write, once, for a session
+											// the reporter bound to it.
+											...(stoppedProcessId
+												? {
+														evidence: this.processLost(
+															sessionId,
+															stoppedProcessId,
+														),
+													}
+												: {}),
+										},
+									),
 								{ confirmedStop: true },
 							);
 						}).pipe(
@@ -2075,12 +2113,27 @@ export class EffectOpenCodeRuntimeIngress
 								sessionId,
 								"OpenCode process replaced",
 								(events) =>
-									this.ingestion.ingestBatch(events, {
-										evidence: this.processStarted(sessionId, providerProcessId),
-										afterCommit: Effect.sync(() =>
-											this.reportedProcesses.set(sessionId, providerProcessId),
-										),
-									}),
+									this.ingestion.ingestBatch(
+										[
+											...events,
+											this.confirmedIdle(
+												sessionId,
+												"conduit.opencode.process-replaced",
+											),
+										],
+										{
+											evidence: this.processStarted(
+												sessionId,
+												providerProcessId,
+											),
+											afterCommit: Effect.sync(() =>
+												this.reportedProcesses.set(
+													sessionId,
+													providerProcessId,
+												),
+											),
+										},
+									),
 								{ confirmedStop: true },
 							).pipe(
 								Effect.catchCause((cause) =>

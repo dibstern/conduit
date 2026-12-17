@@ -20,16 +20,8 @@ import { SqlClient } from "effect/sql";
 import { expect, it } from "vitest";
 import type { ReadModelAdvance } from "../../../src/lib/contracts/read-model-advance.js";
 import {
-	makeSessionActivity,
-	SessionActivityTag,
-} from "../../../src/lib/domain/daemon/Services/session-activity.js";
-import { StatusPollerLive } from "../../../src/lib/domain/project-services/Layers/status-poller-layer.js";
-import { PendingInteractionServiceLive } from "../../../src/lib/domain/project-services/Services/pending-interaction-service.js";
-import { ProjectStatusSnapshotLive } from "../../../src/lib/domain/project-services/Services/project-status-snapshot.js";
-import {
 	ConfigTag,
 	LoggerTag,
-	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import {
 	makeSessionEventBusLive,
@@ -38,10 +30,6 @@ import {
 import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import { projectSessionManager } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { sessionPickEvents } from "../../../src/lib/domain/project-services/Services/session-pick.js";
-import {
-	makePollerPubSubLive,
-	makePollerStateLive,
-} from "../../../src/lib/domain/project-services/Services/session-status-poller.js";
 import {
 	makeSessionTitleServiceLive,
 	SessionTitleServiceTag,
@@ -92,40 +80,6 @@ const announcedDuring = <A, E, R>(action: Effect.Effect<A, E, R>) =>
 			}),
 		);
 		return [...seen].flatMap((advance) => [...advance.sessionIds]);
-	});
-
-/** The poller layer with real persistence behind it. */
-const makeStatusPollerLayer = (dbPath: string) => {
-	const bus = makeSessionEventBusLive();
-	return Layer.provideMerge(
-		StatusPollerLive,
-		Layer.mergeAll(
-			bus,
-			makePersistenceEffectLayer(
-				dbPath,
-				"test-project",
-				createAllEffectProjectors(),
-				bus,
-			),
-			Layer.succeed(AccountDirectory)(makeMockAccountDirectory()),
-			Layer.succeed(ConfigTag)(makeMockConfig({ persistenceDbPath: dbPath })),
-			Layer.succeed(LoggerTag)(makeMockLogger()),
-			makePollerStateLive(),
-			makePollerPubSubLive(),
-			ProjectStatusSnapshotLive,
-			Layer.effect(SessionActivityTag, makeSessionActivity),
-			PendingInteractionServiceLive,
-		),
-	);
-};
-
-const seedBusySession = (sessionId: string, updatedAt: number) =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		yield* sql`
-			INSERT INTO sessions (id, provider, title, status, created_at, updated_at, project_id)
-			VALUES (${sessionId}, 'opencode', ${sessionId}, 'busy', 1000, ${updatedAt}, 'test-project')`;
-		expect(yield* versionOf(sessionId)).toBe(0);
 	});
 
 const withTempDb = async (body: (dbPath: string) => Promise<void>) => {
@@ -281,113 +235,6 @@ it("persistSessionPermissionMode advances the version of the session it edits", 
 		);
 	});
 });
-
-it("the status poller advances an orphan status observation without ending a run", async () => {
-	await withTempDb(async (dbPath) => {
-		// This stale observation has no owned work; cleanup cannot end a run.
-		const layer = makeStatusPollerLayer(dbPath);
-		await Effect.runPromise(
-			Effect.scoped(
-				Effect.gen(function* () {
-					yield* (yield* ProjectionRunnerEffectTag).recover();
-					yield* seedBusySession("stale", 0);
-					const poller = yield* StatusPollerTag;
-
-					// The first poll runs the staleness pass.
-					const announced = yield* announcedDuring(
-						poller.notifySSEIdle("stale"),
-					);
-
-					expect(yield* versionOf("stale")).toBeGreaterThan(0);
-					expect(announced).toContain("stale");
-				}).pipe(Effect.provide(layer, { local: true }), Effect.orDie),
-			),
-		);
-	});
-});
-
-for (const accepted of [false, true]) {
-	it(`the status poller's stale idle cannot end an owned ${accepted ? "running" : "pending"} run`, async () => {
-		await withTempDb(async (dbPath) => {
-			await Effect.runPromise(
-				Effect.scoped(
-					Effect.gen(function* () {
-						yield* (yield* ProjectionRunnerEffectTag).recover();
-						yield* seedBusySession("stale", 0);
-						const sql = yield* SqlClient.SqlClient;
-						const owner = {
-							provider: "opencode",
-							createdAt: 1000,
-							metadata: { runId: "stale-run" },
-						};
-						yield* (yield* makeCommitAndSignal)([
-							canonicalEvent(
-								"run.requested",
-								"stale",
-								{ runId: "stale-run", inputId: "stale-input" },
-								owner,
-							),
-							canonicalEvent(
-								"message.created",
-								"stale",
-								{
-									sessionId: "stale",
-									messageId: "stale-input",
-									inputId: "stale-input",
-									role: "user",
-								},
-								owner,
-							),
-							...(accepted
-								? [
-										canonicalEvent(
-											"run.started",
-											"stale",
-											{ requestedRunId: "stale-run", inputId: "stale-input" },
-											owner,
-										),
-									]
-								: []),
-						]);
-						yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, status, attempt_count, requested_at, updated_at, run_id)
-					VALUES (1, 'stale-input', 'test-project', 'stale', 'opencode', 'send_turn', '{"inputId":"stale-input"}', ${accepted ? "running" : "pending"}, ${accepted ? 1 : 0}, 1000, 1000, 'stale-run')`;
-						yield* sql`INSERT INTO command_receipts (command_id, session_id, command_type, project_key, status, created_at, updated_at)
-					VALUES ('stale-input', 'stale', 'send_turn', 'test-project', 'side_effect_requested', 1000, 1000)`;
-						const version = yield* versionOf("stale");
-						const announced = yield* announcedDuring(
-							(yield* StatusPollerTag).notifySSEIdle("stale"),
-						);
-						expect(yield* versionOf("stale")).toBe(version);
-						expect(announced).toEqual([]);
-						expect(
-							yield* sql`SELECT status, last_turn_end_version FROM sessions WHERE id = 'stale'`,
-						).toEqual([{ status: "busy", last_turn_end_version: null }]);
-						expect(
-							yield* sql`SELECT status, completed_at FROM provider_runs`,
-						).toEqual([
-							{ status: accepted ? "running" : "pending", completed_at: null },
-						]);
-						expect(yield* sql`SELECT state, completed_at FROM turns`).toEqual([
-							{ state: accepted ? "running" : "pending", completed_at: null },
-						]);
-						expect(
-							yield* sql`SELECT status FROM provider_command_outbox`,
-						).toEqual([{ status: accepted ? "running" : "pending" }]);
-						expect(yield* sql`SELECT status FROM command_receipts`).toEqual([
-							{ status: "side_effect_requested" },
-						]);
-						expect(
-							yield* sql`SELECT type FROM events WHERE type IN ('turn.completed', 'turn.error', 'turn.interrupted')`,
-						).toEqual([]);
-					}),
-				).pipe(
-					Effect.provide(makeStatusPollerLayer(dbPath), { local: true }),
-					Effect.orDie,
-				),
-			);
-		});
-	});
-}
 
 it("the auto-title rename advances the version of the session it renames", async () => {
 	await withTempDb(async (dbPath) => {

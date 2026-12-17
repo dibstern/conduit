@@ -185,7 +185,6 @@ describe("session handler metadata", () => {
 			getGoalDetails: () =>
 				Effect.succeed({ checks: [], tokensSinceStart: null }),
 			listSessionProviders: vi.fn(() => Effect.succeed([])),
-			getSessionsForReconciliation: () => Effect.succeed([]),
 			listSessions: vi.fn(() => Effect.succeed([])),
 			listSessionInfos: vi.fn(() => Effect.succeed([])),
 			countSettledSessions: () => Effect.succeed(0),

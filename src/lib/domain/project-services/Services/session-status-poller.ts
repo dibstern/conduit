@@ -19,8 +19,6 @@ import {
 	Schedule,
 	type Scope,
 } from "effect";
-import { SqlClient } from "effect/sql";
-import type { SessionScope } from "../../../contracts/session-scope.js";
 import { ENV } from "../../../env.js";
 import type { SessionStatus } from "../../../instance/sdk-types.js";
 import { busySessionIds } from "../../../session-busy.js";
@@ -30,22 +28,6 @@ export const DEFAULT_RECONCILIATION_INTERVAL_MS =
 
 const POLLER_EVENT_BUFFER_CAPACITY = 64;
 const STATUS_RECONCILIATION_MAX_RETRIES = 5;
-
-/**
- * If a session has been "busy" this long since its row last changed, with no
- * open provider run, it is flagged as stale and forcibly transitioned to idle.
- * Sessions blocked on an open question or permission are exempt: silence there
- * is the user's.
- */
-const SESSION_STALE_THRESHOLD_MS = 30 * 60 * 1000; // 30 minutes
-
-/**
- * A task child stays busy until its outcome lands; a missed outcome would keep
- * it busy forever. Once its task has been off the runtime's live list this
- * long, the outcome is not coming. The list and outcome are separate streams
- * with no ordering promise, so the grace covers the gap between them.
- */
-const STRANDED_CHILD_GRACE_MS = 60_000;
 
 /** Payload published on the changed PubSub. */
 export interface PollerChangedEvent {
@@ -84,8 +66,8 @@ export class PollerPubSubTag extends Context.Service<
 >()("PollerPubSub") {}
 
 /**
- * The daemon's one status poller (82tn.16). A poll settles the served projects' stale sessions,
- * then every project's view re-reads its own rows.
+ * The daemon's one status poller (82tn.16). On each poll every project's view re-reads its own
+ * rows.
  */
 export class StatusPollerCoreTag extends Context.Service<
 	StatusPollerCoreTag,
@@ -188,14 +170,9 @@ export interface PollDeps<E = unknown, R = never> {
 		E,
 		R
 	>;
-	/** Stale-busy reconciliation deps (optional). */
-	readonly reconciliation?: ReconciliationDeps;
 }
 
-/**
- * Single poll cycle: fetch statuses, detect changes, publish,
- * and run reconciliation.
- */
+/** Single poll cycle: fetch statuses, detect changes, publish. */
 export const poll = <E, R>(deps: PollDeps<E, R>) =>
 	Effect.gen(function* () {
 		const ref = yield* PollerStateTag;
@@ -227,15 +204,6 @@ export const poll = <E, R>(deps: PollDeps<E, R>) =>
 				if (busySessions.length > 0) {
 					yield* Effect.log(`INIT busy=[${busySessions.join(", ")}]`);
 				}
-
-				// Run initial reconciliation
-				if (deps.reconciliation) {
-					yield* runReconciliation(deps.reconciliation).pipe(
-						Effect.catch((e) =>
-							Effect.log(`initial reconciliation failed: ${String(e)}`),
-						),
-					);
-				}
 				return;
 			}
 
@@ -260,15 +228,6 @@ export const poll = <E, R>(deps: PollDeps<E, R>) =>
 
 			// Publish to PubSub — always notify so monitoring reducer gets periodic evaluation
 			yield* PubSub.publish(pubsub, { statuses: current, statusesChanged });
-
-			// Run reconciliation
-			if (deps.reconciliation) {
-				yield* runReconciliation(deps.reconciliation).pipe(
-					Effect.catch((e) =>
-						Effect.log(`reconciliation failed: ${String(e)}`),
-					),
-				);
-			}
 		});
 
 		yield* pollBody.pipe(
@@ -278,131 +237,6 @@ export const poll = <E, R>(deps: PollDeps<E, R>) =>
 		Effect.annotateLogs("component", "status-poller"),
 		Effect.withSpan("statusPoller.poll"),
 	);
-
-/**
- * Busy children launched by a task while their parent has no turn in flight, with the task id
- * and the session whose Claude runtime lists it. The poller reads the row's busy here only to
- * correct it, and only when the ledger says nothing may act (8.3, 2849).
- *
- * The link is found through the parent's own messages, which are indexed; CROSS JOIN pins that
- * order, as the planner otherwise scans every part. SDK subagents share their parent's runtime,
- * so the owner climbs through them; forks own theirs.
- */
-export const strandedChildren = (scope: SessionScope) =>
-	Effect.flatMap(
-		SqlClient.SqlClient,
-		(sql) => sql<{ id: string; task_id: string; owner_id: string }>`
-			WITH RECURSIVE stranded AS (
-				SELECT c.id, c.parent_id AS owner_id,
-					json_extract(mp.metadata, '$.providerTaskId') AS task_id
-				FROM sessions c
-				CROSS JOIN sessions parent
-				CROSS JOIN messages m
-				CROSS JOIN message_parts mp
-				WHERE c.status IN ('busy', 'retry')
-					AND c.project_id IN ${sql.in(scope.projectIds)}
-					AND parent.project_id IN ${sql.in(scope.projectIds)}
-					AND parent.id = c.parent_id AND parent.status = 'idle'
-					AND m.session_id = c.parent_id AND mp.message_id = m.id
-					AND json_valid(mp.metadata)
-					AND json_extract(mp.metadata, '$.childSessionId') = c.id
-					AND json_type(mp.metadata, '$.providerTaskId') = 'text'
-					-- A child resumed directly runs its own turn, outside the task list.
-					AND NOT EXISTS (SELECT 1 FROM provider_runs run WHERE run.session_id = c.id
-						AND run.status IN ('pending', 'running'))
-					-- 8.3 (2849): an idle correction asks whether anything may act (3.12: the Open row).
-					AND NOT EXISTS (SELECT 1 FROM run_ledger_sessions ledger
-						WHERE ledger.session_id = c.id AND ledger.state = 'Open')
-			),
-			owned AS (
-				SELECT id, task_id, owner_id FROM stranded
-				UNION
-				SELECT o.id, o.task_id, s.parent_id FROM owned o
-				JOIN sessions s ON s.id = o.owner_id
-				WHERE o.owner_id LIKE 'claude-subagent-%' AND s.parent_id IS NOT NULL
-			)
-			SELECT id, task_id, owner_id FROM owned
-			WHERE owner_id NOT LIKE 'claude-subagent-%'`,
-	);
-
-export interface ReconciliationDeps {
-	readonly getProjectedSessions: () => Effect.Effect<
-		ReadonlyArray<{
-			id: string;
-			status: string;
-			updated_at: number;
-		}>,
-		unknown
-	>;
-	/** Sessions blocked on an open question or permission prompt. */
-	readonly getSessionsAwaitingUser: () => Effect.Effect<
-		ReadonlySet<string>,
-		unknown
-	>;
-	readonly getStrandedChildren: () => Effect.Effect<
-		ReadonlyArray<{ id: string; task_id: string; owner_id: string }>,
-		unknown
-	>;
-	readonly liveListOf: (
-		sessionId: string,
-	) =>
-		| { readonly taskIds: ReadonlySet<string>; readonly since: number }
-		| undefined;
-	readonly injectCorrectiveEvent: (
-		sessionId: string,
-		status: string,
-	) => Effect.Effect<void, unknown>;
-}
-
-export const runReconciliation = (deps: ReconciliationDeps) =>
-	Effect.gen(function* () {
-		// Staleness check
-		yield* Effect.gen(function* () {
-			const sessions = yield* deps.getProjectedSessions();
-			const awaitingUser = yield* deps.getSessionsAwaitingUser();
-			const now = Date.now();
-			for (const session of sessions) {
-				if (
-					session.status === "busy" &&
-					now - session.updated_at > SESSION_STALE_THRESHOLD_MS &&
-					!awaitingUser.has(session.id)
-				) {
-					const minutesStale = ((now - session.updated_at) / 60_000).toFixed(1);
-					yield* Effect.log(
-						`Session ${session.id.slice(0, 12)} has been busy for ${minutesStale}min — marking stale (idle)`,
-					);
-					yield* deps.injectCorrectiveEvent(session.id, "idle");
-				}
-			}
-		}).pipe(
-			Effect.catch((e) => Effect.log(`staleness check failed: ${String(e)}`)),
-		);
-		yield* Effect.gen(function* () {
-			const children = yield* deps.getStrandedChildren();
-			if (children.length === 0) return;
-			const awaitingUser = yield* deps.getSessionsAwaitingUser();
-			const now = Date.now();
-			for (const child of children) {
-				// No list heard since the daemon started is unknown, not empty.
-				const list = deps.liveListOf(child.owner_id);
-				if (
-					list &&
-					!list.taskIds.has(child.task_id) &&
-					now - list.since > STRANDED_CHILD_GRACE_MS &&
-					!awaitingUser.has(child.id)
-				) {
-					yield* Effect.log(
-						`Session ${child.id.slice(0, 24)} task ${child.task_id} is no longer running — marking idle`,
-					);
-					yield* deps.injectCorrectiveEvent(child.id, "idle");
-				}
-			}
-		}).pipe(
-			Effect.catch((e) =>
-				Effect.log(`stranded child check failed: ${String(e)}`),
-			),
-		);
-	}).pipe(Effect.withSpan("statusPoller.runReconciliation"));
 
 /**
  * Start a long-running reconciliation loop as a scoped fiber.

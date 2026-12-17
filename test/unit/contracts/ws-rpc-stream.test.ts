@@ -136,7 +136,6 @@ const makeLayer = (options: {
 					countSettledSessions: () => Effect.succeed(0),
 					listSessionGitRefreshTargets: () => Effect.succeed([]),
 					getSessionSkillMessages: () => Effect.succeed([]),
-					getSessionsForReconciliation: () => Effect.succeed([]),
 					getSessionLineage: () => Effect.succeed([]),
 					countPendingApprovalsBySession: () => Effect.succeed([]),
 					readPendingApprovals: () => Effect.succeed({ rows: [], version: 0 }),

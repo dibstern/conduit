@@ -1,5 +1,4 @@
 import {
-	Array as Arr,
 	type Cause,
 	Duration,
 	Effect,
@@ -7,26 +6,14 @@ import {
 	Option,
 	PubSub,
 	Ref,
-	Semaphore,
 	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
-import type { SessionScope } from "../../../contracts/session-scope.js";
 import * as Failure from "../../../effect/failure-classification.js";
 import type { SessionStatus } from "../../../instance/sdk-types.js";
-import {
-	type CommitAndSignal,
-	makeCommitAndSignal,
-	makeUnboundCommitAndSignal,
-} from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
-import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { ReadQueryEffectTag } from "../../../persistence/effect/read-query-effect.js";
 import { loadLedgerView } from "../../../persistence/effect/run-ledger-store.js";
-import {
-	canonicalEvent,
-	type SessionStatusValue,
-} from "../../../persistence/events.js";
 import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import { ProjectStatusSnapshotTag } from "../Services/project-status-snapshot.js";
 import { ConfigTag, LoggerTag, StatusPollerTag } from "../Services/services.js";
@@ -38,11 +25,8 @@ import {
 	PollerPubSubTag,
 	PollerStateTag,
 	poll,
-	type ReconciliationDeps,
-	runReconciliation,
 	type SessionStatusPollerService,
 	StatusPollerCoreTag,
-	strandedChildren,
 } from "../Services/session-status-poller.js";
 
 type StatusPollerChangedCallback = Parameters<
@@ -50,77 +34,16 @@ type StatusPollerChangedCallback = Parameters<
 >[1];
 
 /**
- * One status poller per daemon (82tn.16), over the sessions of the projects `projects` names: a
- * project no tab has opened since a restart is settled too, and a removed one is left alone
- * (82tn.14). It polls once before it serves, then every `interval`.
+ * One status poller per daemon (82tn.16). Busy is read from the Run Ledger, so a poll settles
+ * nothing (5dwwx.37): it tells every project's view to re-read, once before it serves and then
+ * every `interval`.
  */
-export const makeStatusPollerCore = (options: {
-	readonly projects: Effect.Effect<readonly string[]>;
-	readonly interval: Duration.Duration;
-	readonly commit: CommitAndSignal;
-}) =>
+export const makeStatusPollerCore = (interval: Duration.Duration) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const readQuery = yield* ReadQueryEffectTag;
 		const activity = yield* SessionActivityTag;
 		const polled = yield* PubSub.sliding<void>(1);
-		const lock = yield* Semaphore.make(1);
-		const reconciliation = (
-			projectIds: SessionScope["projectIds"],
-		): ReconciliationDeps => ({
-			getProjectedSessions: () =>
-				readQuery.getSessionsForReconciliation({ projectIds }, []),
-			getStrandedChildren: () =>
-				strandedChildren({ projectIds }).pipe(
-					Effect.provideService(SqlClient.SqlClient, sql),
-				),
-			liveListOf: activity.background.liveListOf,
-			// The store's open prompts; an async question does not hold its session.
-			getSessionsAwaitingUser: () =>
-				sql<{
-					session_id: string;
-				}>`SELECT DISTINCT pa.session_id FROM pending_approvals pa
-					JOIN sessions s ON s.id = pa.session_id
-					WHERE pa.status = 'pending' AND s.project_id IN ${sql.in(projectIds)}
-						AND COALESCE(json_extract(pa.details, '$.delivery'), '') <> 'async'`.pipe(
-					Effect.map((rows) => new Set(rows.map((row) => row.session_id))),
-				),
-			injectCorrectiveEvent: (sessionId: string, status: string) =>
-				options.commit([
-					canonicalEvent(
-						"session.status",
-						sessionId,
-						{
-							sessionId,
-							status: status as SessionStatusValue,
-						},
-						{
-							// Conduit's own inference, not a provider report. The projector
-							// keys its open-run guard on the source below, not this label.
-							provider: "conduit",
-							metadata: {
-								synthetic: true,
-								source: "reconciliation-loop",
-							},
-						},
-					),
-				]),
-		});
-		const poll = Effect.gen(function* () {
-			const projectIds = yield* options.projects;
-			if (Arr.isReadonlyArrayNonEmpty(projectIds))
-				yield* runReconciliation(reconciliation(projectIds));
-			yield* PubSub.publish(polled, undefined);
-		}).pipe(
-			lock.withPermits(1),
-			Effect.catchCause((cause) =>
-				Failure.isInterruptedOnly(cause)
-					? Effect.interrupt
-					: Effect.logWarning(
-							`Status poller poll failed: ${Failure.renderCause(cause)}`,
-						),
-			),
-		);
+		const poll = PubSub.publish(polled, undefined).pipe(Effect.asVoid);
 		const isProcessing = (projectId: string) =>
 			sql<{
 				id: string;
@@ -145,24 +68,17 @@ export const makeStatusPollerCore = (options: {
 			);
 		yield* poll;
 		yield* Effect.forkScoped(
-			Effect.forever(Effect.sleep(options.interval).pipe(Effect.andThen(poll))),
+			Effect.forever(Effect.sleep(interval).pipe(Effect.andThen(poll))),
 		);
 		return { poll, polled, isProcessing };
 	});
 
 export const makeStatusPollerCoreLive = (
-	projects: Effect.Effect<readonly string[]>,
 	intervalMs = DEFAULT_RECONCILIATION_INTERVAL_MS,
 ) =>
 	Layer.effect(
 		StatusPollerCoreTag,
-		Effect.flatMap(makeUnboundCommitAndSignal, (commit) =>
-			makeStatusPollerCore({
-				projects,
-				interval: Duration.millis(intervalMs),
-				commit,
-			}),
-		),
+		makeStatusPollerCore(Duration.millis(intervalMs)),
 	);
 
 export const StatusPollerLive: Layer.Layer<
@@ -176,7 +92,6 @@ export const StatusPollerLive: Layer.Layer<
 	| SessionActivityTag
 	| ReadQueryEffectTag
 	| EventStoreEffectTag
-	| ProjectionRunnerEffectTag
 	| SqlClient.SqlClient
 > = Layer.effect(
 	StatusPollerTag,
@@ -188,25 +103,16 @@ export const StatusPollerLive: Layer.Layer<
 		const statusSnapshot = yield* ProjectStatusSnapshotTag;
 		const readQuery = yield* ReadQueryEffectTag;
 		const eventStore = yield* EventStoreEffectTag;
-		const projectionRunner = yield* ProjectionRunnerEffectTag;
 		const sql = yield* SqlClient.SqlClient;
 		const activity = yield* SessionActivityTag;
 		const interval = Duration.millis(
 			config.statusPollerInterval ?? DEFAULT_RECONCILIATION_INTERVAL_MS,
 		);
-		// The daemon's one poller settles stale sessions; a harness with no daemon runs its own.
+		// The daemon's one poller ticks every project; a harness with no daemon runs its own.
 		const shared = yield* Effect.serviceOption(StatusPollerCoreTag);
 		const core = Option.isSome(shared)
 			? shared.value
-			: yield* makeStatusPollerCore({
-					projects: Effect.succeed([eventStore.projectId]),
-					interval,
-					commit: yield* makeCommitAndSignal.pipe(
-						Effect.provideService(SqlClient.SqlClient, sql),
-						Effect.provideService(EventStoreEffectTag, eventStore),
-						Effect.provideService(ProjectionRunnerEffectTag, projectionRunner),
-					),
-				});
+			: yield* makeStatusPollerCore(interval);
 		const sessionProviders = yield* Ref.make<ReadonlyMap<string, string>>(
 			new Map(),
 		);

@@ -16,7 +16,8 @@ export type TurnFailureOwner =
  * End a turn that Conduit itself failed: a send that never reached the
  * provider. The failure is a
  * canonical `turn.error`, so the transcript shows it and keeps it across a
- * reload. The idle status settles the shell row, the client's busy signal.
+ * reload. The session reads idle once the Run Ledger has no active Run; no
+ * status is appended here (5dwwx.37).
  *
  * Only for failures Conduit owns. A provider that fails a turn it was handed
  * records its own `turn.error`, so calling this too would show it twice.
@@ -37,54 +38,35 @@ export const makeFailTurn = Effect.gen(function* () {
 			beforeCommit,
 			beforeProject,
 			requeueFailedInputs,
-			settleSession = true,
 			retryable = false,
 			endedSend,
+			providerIdle,
 		}: {
 			beforeCommit?: Effect.Effect<void, SqlError>;
 			beforeProject?: Effect.Effect<void, SqlError>;
 			requeueFailedInputs?: false;
-			settleSession?: boolean;
 			retryable?: boolean;
 			/** The outbox row the turn.error ends (CONTRACT.md 3.4). */
 			endedSend?: EndedOutboxRow;
+			/** The provider's confirmed idle, written after the turn.error in its batch. */
+			providerIdle?: readonly ProviderRuntimeEvent[];
 		} = {},
 	): Effect.Effect<void> => {
 		const runId = owner.runId;
 		const inputId = runId === undefined ? owner.inputId : undefined;
 		const errorId = createEventId();
-		const event = <K extends ProviderRuntimeEvent["type"]>(
-			eventId: string,
-			type: K,
-			data: Record<string, unknown>,
-		) => ({
-			eventId,
-			type,
+		const failure: ProviderRuntimeEvent = {
+			eventId: errorId,
+			type: "turn.error",
 			providerId: "conduit",
 			sessionId,
 			providerRefs: {},
 			rawSource: { kind: "conduit.turn-failure" },
 			createdAt: Date.now(),
-			data,
-		});
-		const events = [
 			// Its own id: no assistant message of this turn may exist, and the
 			// mapper would otherwise fall back to the previous turn's.
-			event(errorId, "turn.error", {
-				messageId: errorId,
-				error,
-				code,
-				retryable,
-			}),
-			...(settleSession
-				? [
-						event(createEventId(), "session.status", {
-							sessionId,
-							status: "idle",
-						}),
-					]
-				: []),
-		];
+			data: { messageId: errorId, error, code, retryable },
+		};
 		return Effect.gen(function* () {
 			const [reservation] =
 				!runId && inputId && Option.isSome(sql)
@@ -104,9 +86,10 @@ export const makeFailTurn = Effect.gen(function* () {
 					WHERE session_id = ${sessionId} AND id = ${reservedRunId}`
 					: [];
 			const effectiveRunId = resolved?.run_id ?? reservedRunId;
-			const ownedEvents = events.map((event) =>
-				effectiveRunId ? { ...event, runId: effectiveRunId } : event,
-			);
+			const ownedEvents = [
+				effectiveRunId ? { ...failure, runId: effectiveRunId } : failure,
+				...(providerIdle ?? []),
+			];
 			return yield* (
 				beforeCommit ||
 				beforeProject ||

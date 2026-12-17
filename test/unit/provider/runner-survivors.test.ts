@@ -5527,8 +5527,8 @@ it.effect(
 					yield* f.sql`SELECT status FROM provider_runs WHERE id = 'run'`,
 				).toEqual([{ status: "interrupted" }]);
 				expect(
-					yield* f.sql`SELECT json_extract(data, '$.status') AS status FROM events WHERE type = 'session.status' AND json_extract(data, '$.status') = 'idle'`,
-				).toEqual([{ status: "idle" }]);
+					yield* f.sql`SELECT 1 FROM events WHERE type = 'session.status' AND provider = 'conduit'`,
+				).toEqual([]);
 				const terminals = yield* f.sql<{
 					type: string;
 					data: string;

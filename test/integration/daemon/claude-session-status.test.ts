@@ -6,10 +6,13 @@
 // 3. a daemon restart reads the surviving runner's open Run as idle until an event touches the
 //    session (the reader's in-memory hand-over is empty after a restart);
 // 4. a runner killed mid-run leaves the row busy (a stored status no one settles);
-// 5. a fresh connection (a reload) reads a different status than the live page.
+// 5. a fresh connection (a reload) reads a different status than the live page;
+// 6. Conduit still appends its own idle status to settle a row (5dwwx.37): busy is derived, so
+//    nothing may need one.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ProcessBrowser,
@@ -18,6 +21,20 @@ import {
 
 const PROOF = "test-results/5dwwx-35-session-status.json";
 const HELD = "local-work-turn";
+
+/** Session statuses Conduit appended itself rather than a provider reporting them. */
+const conduitStatuses = (fixture: ProcessHarness) => {
+	const db = new Database(fixture.daemonStorePath(), { readonly: true });
+	try {
+		return db
+			.prepare(
+				"SELECT session_id, data FROM events WHERE type = 'session.status' AND provider = 'conduit'",
+			)
+			.all();
+	} finally {
+		db.close();
+	}
+};
 
 /** The status of the latest session_row each feed sent for the session. */
 const statuses = (browser: ProcessBrowser, sessionId: string) => {
@@ -125,6 +142,7 @@ describe("Session status over the Run Ledger", () => {
 		const fresh = await watch(fixture, sessionId);
 		await reads(fresh, sessionId, "idle", steps, "a reload after the turn");
 		await fresh.close();
+		expect(conduitStatuses(fixture)).toEqual([]);
 	});
 
 	it("reads idle once its runner dies mid-run", async () => {
@@ -142,5 +160,6 @@ describe("Session status over the Run Ledger", () => {
 		const reload = await watch(fixture, sessionId);
 		await reads(reload, sessionId, "idle", steps, "a reload after the loss");
 		await reload.close();
+		expect(conduitStatuses(fixture)).toEqual([]);
 	});
 });

@@ -734,14 +734,6 @@ export interface ReadQueryEffect {
 		ReadQueryEffectError | SqlError
 	>;
 
-	readonly getSessionsForReconciliation: (
-		scope: SessionScope,
-		reportedIds: readonly string[],
-	) => Effect.Effect<
-		readonly Pick<SessionRow, "id" | "status" | "updated_at">[],
-		ReadQueryEffectError | SqlError
-	>;
-
 	readonly listSessions: (
 		scope: SessionScope,
 		opts?: {
@@ -1711,31 +1703,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				(cause) =>
 					new ReadQueryEffectError({
 						operation: "listSessionProviders",
-						cause,
-					}),
-			),
-		);
-
-	const getSessionsForReconciliation = (
-		scope: SessionScope,
-		reportedIds: readonly string[],
-	) =>
-		sql<Pick<SessionRow, "id" | "status" | "updated_at">>`
-			SELECT id, status, updated_at FROM sessions
-			WHERE project_id IN ${sql.in(scope.projectIds)} AND (status != 'idle'
-				OR id IN (SELECT value FROM json_each(${JSON.stringify(reportedIds)})))
-				-- An open run settles only on provider confirmation; the projector
-				-- drops an unowned idle for it, so the session would re-qualify forever.
-				AND NOT EXISTS (SELECT 1 FROM provider_runs run WHERE run.session_id = sessions.id
-					AND run.status IN ('pending', 'running'))
-				-- 8.3 (2849): an idle correction asks whether anything may act (3.12: the Open row).
-				AND NOT EXISTS (SELECT 1 FROM run_ledger_sessions ledger
-					WHERE ledger.session_id = sessions.id AND ledger.state = 'Open')
-			ORDER BY updated_at DESC, id DESC`.pipe(
-			Effect.mapError(
-				(cause) =>
-					new ReadQueryEffectError({
-						operation: "getSessionsForReconciliation",
 						cause,
 					}),
 			),
@@ -3193,7 +3160,6 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		listSessionInfos,
 		listSessionGitRefreshTargets,
 		getSessionLineage,
-		getSessionsForReconciliation,
 		countPendingApprovalsBySession,
 		readPendingApprovals,
 		listPendingClaudeQuestionTools,

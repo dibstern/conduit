@@ -845,10 +845,7 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 				makeRunLedgerSchedulerLive(served),
 			).pipe(
 				Layer.merge(
-					makeStatusPollerCoreLive(
-						served,
-						options.pollerTimings?.statusPollerInterval,
-					),
+					makeStatusPollerCoreLive(options.pollerTimings?.statusPollerInterval),
 				),
 				Layer.merge(
 					Layer.effectDiscard(

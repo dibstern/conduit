@@ -224,7 +224,8 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 		await currentRuntime().runPromise(
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				yield* sql`UPDATE sessions SET status = 'busy' WHERE id IN ('local-stop', 'foreign-stop')`;
+				yield* sql`INSERT INTO provider_runs (id, session_id, status, requested_at)
+					VALUES ('local-run', 'local-stop', 'running', 1), ('foreign-run', 'foreign-stop', 'running', 1)`;
 				yield* sql`UPDATE sessions SET project_id = 'foreign-project' WHERE id = 'foreign-stop'`;
 			}),
 		);
@@ -237,13 +238,13 @@ describe("OpenCode Runtime Ingress Projection (SSE → append → project → re
 				return yield* sql<{
 					id: string;
 					status: string;
-				}>`SELECT id, status FROM sessions
-				WHERE id IN ('local-stop', 'foreign-stop') ORDER BY id`;
+				}>`SELECT session_id AS id, status FROM provider_runs
+				WHERE session_id IN ('local-stop', 'foreign-stop') ORDER BY session_id`;
 			}),
 		);
 		expect(rows).toEqual([
-			{ id: "foreign-stop", status: "busy" },
-			{ id: "local-stop", status: "idle" },
+			{ id: "foreign-stop", status: "running" },
+			{ id: "local-stop", status: "interrupted" },
 		]);
 	});
 

@@ -47,13 +47,6 @@ export function settleToolChildRuns<A, E, R>(
 		const runs = yield* sql<{ session_id: string; runId: string }>`
 			SELECT run.session_id, run.id AS runId FROM provider_runs run
 			WHERE run.status IN ('pending', 'running') AND run.session_id IN ${sql.in(ids)}`;
-		// A background agent's child has no run of its own, and its task died with the process
-		// (CONTRACT.md 223, 2.1 row 213; L5, 2907-2911), so it reads idle now rather than after
-		// the stranded-child sweep's grace (82tn.32.40).
-		const busy = yield* sql<{ id: string }>`
-			SELECT id FROM sessions s WHERE s.id IN ${sql.in(ids)} AND s.status IN ('busy', 'retry')
-				AND NOT EXISTS (SELECT 1 FROM provider_runs run WHERE run.session_id = s.id
-					AND run.status IN ('pending', 'running'))`;
 		const children = new Map<string, RunSettlementOwner[]>();
 		for (const run of runs) {
 			const owners = children.get(run.session_id) ?? [];
@@ -62,8 +55,6 @@ export function settleToolChildRuns<A, E, R>(
 		}
 		for (const [sessionId, owners] of children)
 			yield* settleSessionRuns(sql, sessionId, reason, publish, { owners });
-		for (const { id } of busy)
-			yield* settleSessionRuns(sql, id, reason, publish);
 	});
 }
 
@@ -192,7 +183,7 @@ export function settleSessionRuns<A, E, R>(
 			options,
 		);
 		const event = (
-			type: "turn.interrupted" | "turn.error" | "session.status",
+			type: "turn.interrupted" | "turn.error",
 			data: Record<string, unknown>,
 			runId?: string,
 		): ProviderRuntimeEvent => ({
@@ -232,10 +223,6 @@ export function settleSessionRuns<A, E, R>(
 						)
 					: event("turn.interrupted", { messageId: "", reason }, runId);
 			}),
-			// A cohort confirmation cannot idle work admitted after that cohort.
-			...(options.owners ?? [{ runId: undefined }]).map(({ runId }) =>
-				event("session.status", { sessionId, status: "idle" }, runId),
-			),
 		]);
 	});
 }

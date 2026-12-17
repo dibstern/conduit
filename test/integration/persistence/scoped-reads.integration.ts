@@ -26,7 +26,6 @@ import {
 	makeSessionEventBusLive,
 	SessionEventBusTag,
 } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
-import { strandedChildren } from "../../../src/lib/domain/project-services/Services/session-status-poller.js";
 import { ToolContentServiceLive } from "../../../src/lib/domain/project-services/Services/tool-content-service.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../src/lib/persistence/effect/event-store-effect.js";
@@ -434,13 +433,6 @@ describe("Scope-filtered reads over one store-wide version space", () => {
 							Effect.map((rows) => rows.map((row) => row.session_id)),
 						),
 						roots,
-					],
-					[
-						"strandedChildren",
-						strandedChildren(scope).pipe(
-							Effect.map((rows) => rows.map((row) => row.id)),
-						),
-						children,
 					],
 					[
 						"listSessionGitRefreshTargets",

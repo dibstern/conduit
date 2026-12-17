@@ -238,20 +238,7 @@ const settleRunnerCommandReply = (
 								: {}),
 						},
 		});
-		const idle = options.processLost
-			? translateProviderRuntimeEventToDomain({
-					eventId: `provider-command-idle:${row.request_sequence}:${row.attempt_count}`,
-					type: "session.status",
-					providerId: "conduit",
-					sessionId: row.session_id,
-					runId: row.run_id,
-					providerRefs: {},
-					rawSource: { kind: "conduit.session-run-settlement" },
-					createdAt: now,
-					data: { sessionId: row.session_id, status: "idle" },
-				}).events
-			: [];
-		yield* options.project(yield* store.appendBatch([...events, ...idle]));
+		yield* options.project(yield* store.appendBatch(events));
 	});
 
 export const appendSendSettlement = (

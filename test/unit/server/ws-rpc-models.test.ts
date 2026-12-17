@@ -78,7 +78,6 @@ const makeReadQuery = (
 	getSessionFamilyRoot: () => Effect.succeed(undefined),
 	getGoalDetails: () => Effect.succeed({ checks: [], tokensSinceStart: null }),
 	listSessionProviders: () => Effect.succeed([]),
-	getSessionsForReconciliation: () => Effect.succeed([]),
 	listSessions: () => Effect.succeed([]),
 	listSessionInfos: () => Effect.succeed([]),
 	countSettledSessions: () => Effect.succeed(0),

@@ -153,7 +153,6 @@ function makeReadQueryEffect(
 		getGoalDetails: () =>
 			Effect.succeed({ checks: [], tokensSinceStart: null }),
 		listSessionProviders: vi.fn(() => Effect.succeed([])),
-		getSessionsForReconciliation: () => Effect.succeed([]),
 		listSessions: vi.fn(() => Effect.succeed(rows)),
 		listSessionGitRefreshTargets: vi.fn(() => Effect.succeed([])),
 		getSessionSkillMessages: vi.fn(() => Effect.succeed([])),

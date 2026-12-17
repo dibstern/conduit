@@ -250,7 +250,7 @@ describe("transactional runner settlement ingestion", () => {
 				).toEqual([{ n: 0 }]);
 				expect(
 					yield* ingestion.ingestBatch([], { settleRuns: settlement }),
-				).toBe(2);
+				).toBe(1);
 				expect(
 					yield* sql`SELECT status FROM provider_runs WHERE id = 'held-run'`,
 				).toEqual([{ status: "interrupted" }]);
