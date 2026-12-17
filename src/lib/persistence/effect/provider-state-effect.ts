@@ -70,42 +70,36 @@ export const heldCatchUpKey = (instanceId: string): string =>
 export const forkRefusedKey = (instanceId: string): string =>
 	`claude.forkRefused:${instanceId}`;
 
-/** A refused native fork is never retried; the caller owns the transaction. */
-export const recordClaudeForkRefused = (
-	sql: SqlClient.SqlClient,
-	sessionId: string,
-	instanceId: string,
-) => sql`INSERT INTO provider_state (session_id, key, value)
-	VALUES (${sessionId}, ${forkRefusedKey(instanceId)}, 'true')
-	ON CONFLICT (session_id, key) DO UPDATE SET value = excluded.value`;
-
 /**
- * Forget an account's native receipt after Claude refused its resume. Other
- * accounts' receipts and any held catch-up stay.
+ * The Claude keys one account owns on a session. Each write runs in the
+ * caller's transaction.
  */
-export const forgetClaudeNativeThread = (
+export const claudeAccountState = (
 	sql: SqlClient.SqlClient,
 	sessionId: string,
 	instanceId: string,
-) => sql`DELETE FROM provider_state WHERE session_id = ${sessionId}
-	AND key IN (${nativeThreadKey(instanceId)}, 'resumeSessionId', 'claudeConfigDir')`;
-
-/** The earliest hold wins; only a delivered catch-up releases it. */
-export const holdClaudeCatchUp = (
-	sql: SqlClient.SqlClient,
-	sessionId: string,
-	instanceId: string,
-	fromSequence: number,
-) => sql`INSERT INTO provider_state (session_id, key, value)
-	VALUES (${sessionId}, ${heldCatchUpKey(instanceId)}, ${String(fromSequence)})
-	ON CONFLICT (session_id, key) DO NOTHING`;
-
-export const releaseClaudeCatchUp = (
-	sql: SqlClient.SqlClient,
-	sessionId: string,
-	instanceId: string,
-) => sql`DELETE FROM provider_state WHERE session_id = ${sessionId}
-	AND key = ${heldCatchUpKey(instanceId)}`;
+) => ({
+	/** A refused native fork is never retried. */
+	recordForkRefused:
+		() => sql`INSERT INTO provider_state (session_id, key, value)
+		VALUES (${sessionId}, ${forkRefusedKey(instanceId)}, 'true')
+		ON CONFLICT (session_id, key) DO UPDATE SET value = excluded.value`,
+	/**
+	 * Forget the account's native receipt after Claude refused its resume.
+	 * Other accounts' receipts and any held catch-up stay.
+	 */
+	forgetNativeThread: () => sql`DELETE FROM provider_state
+		WHERE session_id = ${sessionId}
+		AND key IN (${nativeThreadKey(instanceId)}, 'resumeSessionId', 'claudeConfigDir')`,
+	/** The earliest hold wins; only a delivered catch-up releases it. */
+	holdCatchUp: (
+		fromSequence: number,
+	) => sql`INSERT INTO provider_state (session_id, key, value)
+		VALUES (${sessionId}, ${heldCatchUpKey(instanceId)}, ${String(fromSequence)})
+		ON CONFLICT (session_id, key) DO NOTHING`,
+	releaseCatchUp: () => sql`DELETE FROM provider_state
+		WHERE session_id = ${sessionId} AND key = ${heldCatchUpKey(instanceId)}`,
+});
 
 export interface ProviderStateEffect {
 	readonly projectId: string;

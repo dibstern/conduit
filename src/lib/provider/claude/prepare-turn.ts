@@ -8,13 +8,11 @@ import {
 } from "../../contracts/limit-recovery.js";
 import { readOwedRealignment } from "../../persistence/effect/head-realignment.js";
 import {
-	forgetClaudeNativeThread,
+	claudeAccountState,
 	forkRefusedKey,
 	heldCatchUpKey,
-	holdClaudeCatchUp,
 	type NativeThread,
 	ProviderStateEffectTag,
-	recordClaudeForkRefused,
 } from "../../persistence/effect/provider-state-effect.js";
 import { ReadQueryEffectTag } from "../../persistence/effect/read-query-effect.js";
 import { readForkSource } from "../../persistence/fork-history.js";
@@ -724,9 +722,9 @@ export const recordClaudeNativeResumeFallback = (
 	},
 ) =>
 	Effect.gen(function* () {
-		yield* forgetClaudeNativeThread(sql, input.sessionId, input.instanceId);
-		if (input.forkRefused)
-			yield* recordClaudeForkRefused(sql, input.sessionId, input.instanceId);
+		const account = claudeAccountState(sql, input.sessionId, input.instanceId);
+		yield* account.forgetNativeThread();
+		if (input.forkRefused) yield* account.recordForkRefused();
 		if (input.commandId)
 			yield* sql`UPDATE provider_command_outbox
 				SET payload_json = json_set(payload_json, '$.nativeResumeFallback', json('true'))
@@ -763,12 +761,11 @@ export const sendPreparedClaudeTurn = <
 			Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
 				if (prepared.heldCatchUpFrom !== undefined)
-					yield* holdClaudeCatchUp(
+					yield* claudeAccountState(
 						sql,
 						input.sessionId,
 						input.instanceId,
-						prepared.heldCatchUpFrom,
-					);
+					).holdCatchUp(prepared.heldCatchUpFrom);
 				// Intake returns before completion; retain the receipt facts for the owned run's end.
 				if (input.commandId && prepared.handoff) {
 					yield* sql`UPDATE provider_command_outbox
