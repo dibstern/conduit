@@ -388,7 +388,7 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 		hasTouch: true,
 	});
 	const phone = await phoneContext.newPage();
-	const link = { freeAt: 0, messages: 0, bytes: 0 };
+	const link = { freeAt: 0, messages: 0, bytes: 0, frames: [] as number[] };
 	await phone.routeWebSocket(/viewer=full/, (socket) => {
 		const daemon = socket.connectToServer();
 		daemon.onMessage((message) => {
@@ -398,7 +398,14 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			link.messages++;
 			link.bytes += bytes;
 			setTimeout(
-				() => socket.send(message),
+				() => {
+					socket.send(message);
+					if (
+						typeof message !== "string" ||
+						message.startsWith('{"_tag":"frame"')
+					)
+						link.frames.push(Date.now());
+				},
 				link.freeAt - now + ROUND_TRIP_MS / 2,
 			);
 		});
@@ -543,17 +550,26 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 				}),
 			);
 		}
+		// Lifted on time: CDP applies commands in order, so the lift waits on no acknowledgement.
+		moves.push(
+			cdp.send("Input.dispatchTouchEvent", {
+				type: "touchEnd",
+				touchPoints: [],
+			}),
+		);
 		await Promise.all(moves);
-		await cdp.send("Input.dispatchTouchEvent", {
-			type: "touchEnd",
-			touchPoints: [],
-		});
 	};
 
 	const x = frameBox.x + frameBox.width / 2;
 	const dragFrom = frameBox.y + frameBox.height * 0.75;
-	// A slow drag up into content below, a hold, then down and straight back up.
-	const DRAG = { slowEnd: 1_200, holdEnd: 1_800, turn: 2_200, end: 2_600 };
+	// A slow drag up into content below, a hold, then down and straight back up, held still before lifting so nothing glides.
+	const DRAG = {
+		slowEnd: 1_200,
+		holdEnd: 1_800,
+		turn: 2_200,
+		end: 2_600,
+		lift: 2_900,
+	};
 	const dragTop = await drawnTop(START);
 	await swipe(x, [
 		[0, dragFrom],
@@ -561,6 +577,7 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 		[DRAG.holdEnd, dragFrom - 300],
 		[DRAG.turn, dragFrom - 100],
 		[DRAG.end, dragFrom - 300],
+		[DRAG.lift, dragFrom - 300],
 	]);
 	// test-waits-allow real-wait: the drag's last frames land.
 	await phone.waitForTimeout(1_500);
@@ -608,8 +625,18 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 	const gaps = during(drag.down, drag.up)
 		.filter((sample) => sample.down && sample.under != null)
 		.map((sample) => Math.abs(grabbed - (sample.under ?? 0)) * scale);
-	// Reversal: from the finger's turn until the content moves a row back its way.
-	const turnAt = drag.down + DRAG.turn;
+	// Reversal: from the finger's turn, as the phone saw it, until the content moves a row back its way.
+	const turnAt = touches
+		.filter(
+			({ at, type }) =>
+				type === "pointermove" &&
+				at >= drag.down + DRAG.holdEnd &&
+				at <= drag.up,
+		)
+		.reduce((turn, touch) => (touch.y >= turn.y ? touch : turn), {
+			at: Number.NaN,
+			y: Number.NEGATIVE_INFINITY,
+		}).at;
 	let lowest = Number.POSITIVE_INFINITY;
 	const turned = during(turnAt, drag.up + 1_500).find(({ at, top }) => {
 		if (top == null) return false;
@@ -636,6 +663,12 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			roundTripMs: ROUND_TRIP_MS,
 			messages: link.messages,
 			meanMessageKB: round(link.bytes / link.messages / 1000),
+			// Frames the phone got while the finger was down.
+			dragFramesPerSecond: round(
+				(link.frames.filter((at) => at >= drag.down && at <= drag.up).length *
+					1000) /
+					(drag.up - drag.down),
+			),
 		},
 		refreshMs: {
 			p50: round(percentile(refreshes, 0.5)),
@@ -751,6 +784,15 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 		settled.length,
 		"refreshes read after the flick settled",
 	).toBeGreaterThan(0);
+	expect(
+		dragging.length,
+		"refreshes read while dragging into content below",
+	).toBeGreaterThan(0);
+	expect(turnAt, "the phone saw the finger turn").not.toBeNaN();
+	expect(
+		flick.up - flick.down,
+		"the flick lifted on time, still moving",
+	).toBeLessThan(FLICK.ms + 60);
 
 	// Today the phone only shows frames as they come down the link.
 	test.fail(true, "Until the phone follows the finger itself (6zn97.32.4)");
