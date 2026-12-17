@@ -202,6 +202,8 @@ export interface ToolMessage {
 	endedAt?: number;
 	/** The server's latest progress for a running tool, absent before any. */
 	progressAt?: number;
+	/** A running subagent's newest step anywhere in its family, from the server. */
+	latestStep?: ToolMessage;
 }
 
 export interface ResultMessage {

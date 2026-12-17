@@ -26,7 +26,7 @@ const cannotHoldRefs = {
 	message_part_read_state: "session_id part_id",
 	message_part_tombstones: "session_id message_id part_id",
 	message_parts:
-		"id message_id type text tool_name call_id input result status surfacing_probabilities surfacing_model run_id folder ended_by parent_tool_id",
+		"id message_id type text tool_name call_id input result status surfacing_probabilities surfacing_model run_id folder ended_by parent_tool_id family_step_id",
 	message_tombstones: "session_id message_id",
 	messages:
 		"id session_id turn_id role text rest_digest rest_event_id parent_id finish error input_id history_node_id kind",

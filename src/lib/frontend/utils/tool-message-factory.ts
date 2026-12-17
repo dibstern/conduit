@@ -22,6 +22,7 @@ export interface ToolMessageInit {
 	createdAt?: number;
 	endedAt?: number;
 	progressAt?: number;
+	latestStep?: ToolMessage;
 }
 
 /** Optional fields, in the order they appear on the message. */
@@ -37,6 +38,7 @@ const OPTIONAL_FIELDS = [
 	"createdAt",
 	"endedAt",
 	"progressAt",
+	"latestStep",
 ] as const satisfies readonly (keyof ToolMessageInit)[];
 
 function definedFields<T extends object, K extends keyof T>(

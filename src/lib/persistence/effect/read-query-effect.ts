@@ -1596,6 +1596,11 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 		WHERE sm.session_id = (SELECT session_id FROM messages WHERE id = mp.message_id)
 			AND sm.part_id = mp.id AND sm.message_id = mp.message_id) AS surfacing_mark`;
 
+	// 5dwwx.32.4: an open Task row's newest step below it, its input as stored.
+	const latestStep = sql`(SELECT json_object('tool', s.tool_name, 'input', s.input,
+		'start', COALESCE(s.started_at, s.created_at)) FROM message_parts s
+		WHERE s.id = mp.family_step_id AND mp.ended_at IS NULL) AS latest_step`;
+
 	// Parts as the browser opens them, by the rule tool-wire-projection.ts
 	// owns: a tool output over the budget comes back as the JSON of its first
 	// PREVIEW_CODE_POINTS code points with `result_bytes` its whole UTF-8 size;
@@ -1608,6 +1613,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 			status, sort_order, created_at, updated_at, version,
 			surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model,
 			surfacing_mark, started_at, ended_at, ended_by, last_progress_at,
+			family_progress_at, latest_step,
 			CASE WHEN result_event_seq IS NOT NULL THEN result
 				WHEN length(output) > ${PREVIEW_CODE_POINTS}
 				THEN json_quote(substr(output, 1, ${PREVIEW_CODE_POINTS}))
@@ -1616,7 +1622,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				WHEN length(output) > ${PREVIEW_CODE_POINTS}
 				THEN length(CAST(output AS BLOB)) END AS result_bytes
 		FROM (
-			SELECT mp.*, ${surfacingMark},
+			SELECT mp.*, ${surfacingMark}, ${latestStep},
 				CASE WHEN mp.result_event_seq IS NULL AND mp.type = 'tool'
 					AND mp.tool_name NOT IN ${sql.in(NEVER_CUT_TOOL_NAMES)}
 					AND length(mp.result) > ${PREVIEW_CODE_POINTS}
@@ -2034,7 +2040,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 				WITH target_messages AS (
 					SELECT id FROM messages WHERE session_id = ${sessionId}
 				)
-				SELECT mp.*, ${surfacingMark}, ${fullToolResult} AS result, NULL AS result_bytes
+				SELECT mp.*, ${surfacingMark}, ${latestStep}, ${fullToolResult} AS result, NULL AS result_bytes
 				FROM message_parts mp
 				JOIN target_messages tm ON mp.message_id = tm.id
 				ORDER BY mp.message_id, mp.sort_order`;
@@ -2528,7 +2534,7 @@ export const makeReadQueryEffect = Effect.gen(function* () {
 					messages.created_at ${order},
 					messages.id ${order}`;
 			const parts = yield* sql<MessagePartRow>`
-				SELECT mp.*, ${surfacingMark}, ${fullToolResult} AS result, NULL AS result_bytes
+				SELECT mp.*, ${surfacingMark}, ${latestStep}, ${fullToolResult} AS result, NULL AS result_bytes
 				FROM message_parts mp
 				WHERE mp.message_id IN ${sql.in(ids)}
 				ORDER BY mp.message_id, mp.sort_order`;

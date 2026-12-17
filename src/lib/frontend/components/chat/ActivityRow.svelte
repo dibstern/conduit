@@ -101,17 +101,26 @@
 	);
 	// A running step counts on the server's clock from its row's start. It reads
 	// quiet after a minute with no progress, only where its provider streams
-	// output: otherwise quiet would just repeat its time. A subagent's progress
-	// lives in its own session, so its row never reads quiet.
+	// output: otherwise quiet would just repeat its time. A subagent's own
+	// progress is pings, so it reads quiet from its family's newest step's
+	// progress, once the server has named one.
 	const runningClock = $derived.by(() => {
 		if (part.type !== "tool" || part.status !== "running" || launch || part.createdAt === undefined) return undefined;
 		const now = clock.now;
-		const quiet = getProviderDriver(getSessionDriver(sessionId ?? ""))?.toolOutput === "streams" && !isSubagentToolName(part.name)
-			? Math.floor((now - (part.progressAt ?? part.createdAt)) / 60_000)
-			: 0;
+		const quietSince = isSubagentToolName(part.name)
+			? part.latestStep && part.progressAt
+			: getProviderDriver(getSessionDriver(sessionId ?? ""))?.toolOutput === "streams"
+				? (part.progressAt ?? part.createdAt)
+				: undefined;
+		const quiet = quietSince === undefined ? 0 : Math.floor((now - quietSince) / 60_000);
 		// It ticks in whole seconds, so a step just started reads 0s, not 0ms.
-		const elapsed = now - part.createdAt;
-		return { elapsed: elapsed < 1000 ? "0s" : fmtDuration(elapsed), quietMinutes: quiet >= 1 ? quiet : undefined };
+		const seconds = (since: number) => (now - since < 1000 ? "0s" : fmtDuration(now - since));
+		const step = part.latestStep;
+		return {
+			elapsed: seconds(part.createdAt),
+			quietMinutes: quiet >= 1 ? quiet : undefined,
+			step: step && { label: `${toolVerb(step, "present")} ${toolSubject(step)}`.trim(), age: seconds(step.createdAt ?? now) },
+		};
 	});
 
 	function openChildSession(description: string) {
@@ -274,6 +283,12 @@
 		{#if childSession && (typeof part.metadata?.['subagentModel'] === "string" || typeof part.metadata?.['subagentMode'] === "string")}
 			<div class="subagent-details ml-[22px] mr-[4px] pb-[3px] text-[12px] text-text-muted break-words">
 				{[part.metadata?.['subagentModel'], part.metadata?.['subagentMode']].filter((value) => typeof value === "string").join(" · ")}
+			</div>
+		{/if}
+		{#if runningClock?.step}
+			<!-- A subagent's newest step anywhere below it, and how long ago it began. -->
+			<div class="subagent-step ml-[22px] mr-[4px] pb-[3px] flex min-w-0 items-center gap-[6px] text-[12px] text-text-muted">
+				<span class="truncate">{runningClock.step.label}</span> <span class="shrink-0">·</span> <span class="shrink-0 font-mono text-mono-time text-text-dimmer">{runningClock.step.age} ago</span>
 			</div>
 		{/if}
 		{#if !launch && expanded && isSkill}

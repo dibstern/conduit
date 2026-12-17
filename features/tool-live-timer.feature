@@ -22,3 +22,22 @@ Examples:
   | desktop  | OpenCode | 4000    | 3700    | 66m 40s | 66m 41s | reads amber quiet "quiet 61m" | long-quiet      |
   | desktop  | Claude   | 252     | 252     | 4m 12s  | 4m 13s  | shows no quiet time           | silent-provider |
   | phone    | OpenCode | 252     | 252     | 4m 12s  | 4m 13s  | reads quiet "quiet 4m"        | quiet           |
+
+Scenario Outline: A running subagent shows its child's latest step, and reads quiet from its family's progress
+  Given the conduit app is served with the connected mockup
+  And the viewport is a <viewport>
+  And a session already exists on the Claude harness
+  And the page's clock is paused
+  And the live turn's "Audit the routes" subagent started <started> seconds ago, and its child began searching "routeGuard" <stepped> seconds ago
+  When I open the turn's steps
+  Then the running "Audit the routes" step reads "<elapsed>" and <quiet>
+  And the "Audit the routes" subagent's latest step reads "<step>"
+  And the messages region visually matches tool-live-timer-subagent-<baseline> at 98 percent
+  When 1 second passes
+  Then the "Audit the routes" subagent's latest step reads "<next_step>"
+
+Examples:
+  | viewport | started | stepped | elapsed | quiet                  | step                              | next_step                         | baseline |
+  | desktop  | 47      | 3       | 47s     | shows no quiet time    | Searching routeGuard · 3s ago     | Searching routeGuard · 4s ago     | busy     |
+  | desktop  | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet    |
+  | phone    | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet    |

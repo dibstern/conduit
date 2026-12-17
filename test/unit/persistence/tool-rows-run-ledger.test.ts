@@ -20,6 +20,10 @@
 // 17 (conduit-test-819ve.26). a thinking part opened after its Run ended stays running when its
 //    runner is lost, or a subagent's does; the loss closes a part a later runner opened; the
 //    backfill misses a stuck part, closes a later runner's, or is not idempotent.
+// 18 (conduit-test-5dwwx.32.4). a subagent's step misses an open ancestor Task, or reaches an
+//    ended one; a Task's own pings count as its family's progress; the ancestor's message keeps
+//    its version, so its card never re-reads; the wire drops the step, or dates the card's quiet
+//    from its pings.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -443,6 +447,99 @@ describe("Tool rows on the Run Ledger", () => {
 					]);
 					expect((yield* loadLedgerView("s1"))?.active).toEqual(parentRun);
 					expect(yield* row("task1")).toMatchObject({ ended_by: null });
+				}),
+			),
+	);
+
+	it.effect(
+		"credits a subagent's newest step and progress to every open ancestor Task, not its pings (18)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const family = (id: string) =>
+						sql<{
+							family_step_id: string | null;
+							family_progress_at: number | null;
+							version: number;
+						}>`SELECT family_step_id, family_progress_at, version
+							FROM message_parts WHERE id = ${id}`.pipe(
+							Effect.map(([found]) => found),
+						);
+					const messageVersion = sql<{ version: number }>`
+						SELECT version FROM messages WHERE id = 'm-s1'`.pipe(
+						Effect.map(([found]) => found?.version),
+					);
+					// Claude parents a nested subagent to the root, not to c1 that launched it.
+					yield* project([
+						created("s1"),
+						created("c1", "s1"),
+						created("c2", "s1"),
+						...start("s1", "r1", 1001, "/work/a"),
+						toolStarted("s1", "task1", 1010),
+						toolRunning("s1", "task1", { childSessionId: "c1" }, 1011),
+						toolStarted("c1", "task2", 1012),
+						toolRunning("c1", "task2", { childSessionId: "c2" }, 1013),
+					]);
+					// A step in c1 is task1's; task2's own ping is not progress.
+					expect(yield* family("task1")).toMatchObject({
+						family_step_id: "task2",
+						family_progress_at: 1012,
+					});
+					const before = yield* messageVersion;
+					yield* project([toolStarted("c2", "leaf", 1014)]);
+					for (const task of ["task1", "task2"])
+						expect(yield* family(task)).toMatchObject({
+							family_step_id: "leaf",
+							family_progress_at: 1014,
+						});
+					expect(yield* messageVersion).toBeGreaterThan(before ?? 0);
+					yield* project([
+						toolRunning("c1", "task2", { childSessionId: "c2" }, 1020),
+						toolRunning("s1", "task1", { childSessionId: "c1" }, 1021),
+					]);
+					expect(yield* family("task1")).toMatchObject({
+						family_step_id: "leaf",
+						family_progress_at: 1014,
+					});
+					yield* project([toolRunning("c2", "leaf", {}, 1025)]);
+					expect(yield* family("task1")).toMatchObject({
+						family_step_id: "leaf",
+						family_progress_at: 1025,
+					});
+					// An ended Task keeps what it had; the open one above it moves on.
+					yield* project([
+						toolCompleted("c1", "task2", "done", 1030),
+						toolStarted("c2", "late", 1031),
+					]);
+					expect(yield* family("task2")).toMatchObject({
+						family_step_id: "leaf",
+						family_progress_at: 1025,
+					});
+					expect(yield* family("task1")).toMatchObject({
+						family_step_id: "late",
+						family_progress_at: 1031,
+					});
+					const read = yield* ReadQueryEffectTag;
+					for (const messages of [
+						(yield* read.readSessionTranscriptPage("s1", {
+							limit: 50,
+							previewTools: true,
+						})).messages,
+						(yield* read.readSessionTranscript("s1")).messages,
+					]) {
+						const task1 = messageRowsToHistory(messages, {
+							pageSize: 50,
+						})
+							.messages.flatMap((message) => message.parts ?? [])
+							.find((part) => part.id === "task1");
+						expect(task1?.time).toEqual({ start: 1010, progress: 1031 });
+						expect(task1?.latestStep).toEqual({
+							tool: "Bash",
+							input: { _tag: "whole", value: { tool: "Bash", command: "ls" } },
+							start: 1031,
+						});
+					}
 				}),
 			),
 	);

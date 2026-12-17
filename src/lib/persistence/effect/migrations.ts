@@ -2431,6 +2431,19 @@ export const effectMigrationEntries = {
 		if (columns.some(({ name }) => name === "duration"))
 			yield* sql`ALTER TABLE message_parts DROP COLUMN duration`;
 	}),
+	// 5dwwx.32.4: an open Task row's newest step and latest progress anywhere below it.
+	"0116_tool_row_family_step": Effect.gen(function* () {
+		yield* runAddColumnMigrationIfMissing(
+			"message_parts",
+			"family_step_id",
+			"ALTER TABLE message_parts ADD COLUMN family_step_id TEXT",
+		);
+		yield* runAddColumnMigrationIfMissing(
+			"message_parts",
+			"family_progress_at",
+			"ALTER TABLE message_parts ADD COLUMN family_progress_at INTEGER",
+		);
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

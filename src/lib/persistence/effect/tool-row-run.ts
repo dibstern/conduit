@@ -16,13 +16,15 @@ type ParentTask = {
 
 const NO_PARENT: ParentTask = { id: null, run_id: null, folder: null };
 
-/** The latest Task row in the parent session that launched this subagent session. */
+/** The latest Task row that launched this subagent session: in its parent session, or
+ *  in a sibling, since Claude parents a nested subagent to the root, not its launcher. */
 const parentTask = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
 		const [parent] =
 			yield* sql<ParentTask>`SELECT p.id, p.run_id, p.folder FROM sessions s
 			JOIN messages m ON m.session_id = s.parent_id
+				OR m.session_id IN (SELECT o.id FROM sessions o WHERE o.parent_id = s.parent_id)
 			JOIN message_parts p ON p.message_id = m.id
 			WHERE s.id = ${sessionId} AND p.type = 'tool' AND json_valid(p.metadata)
 				AND json_extract(p.metadata, '$.childSessionId') = ${sessionId}
@@ -70,6 +72,33 @@ export const stampToolRow = (
 				folder = ${folder ?? parent.folder},
 				parent_tool_id = ${parent.id}
 			WHERE id = ${event.data.partId}`;
+	});
+
+/**
+ * 5dwwx.32.4: a subagent's step, started at `at`, or its progress, is progress for every open Task
+ * row above it, so a Task card dates its quiet from its whole family and names its newest step. A
+ * Task's own pings are not progress; its caller leaves them out. Returns the messages written.
+ */
+export const creditFamily = (
+	partId: string,
+	at: number,
+	step: boolean,
+	version: number,
+) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const written = yield* sql<{ message_id: string }>`
+			WITH RECURSIVE ancestors(id) AS (
+				SELECT parent_tool_id FROM message_parts WHERE id = ${partId}
+				UNION SELECT p.parent_tool_id FROM message_parts p JOIN ancestors a ON p.id = a.id
+			)
+			UPDATE message_parts
+			SET family_progress_at = MAX(COALESCE(family_progress_at, 0), ${at}),
+				family_step_id = CASE WHEN ${step ? 1 : 0} THEN ${partId} ELSE family_step_id END,
+				version = ${version}
+			WHERE id IN (SELECT id FROM ancestors) AND ended_at IS NULL
+			RETURNING message_id`;
+		return written.map((row) => row.message_id);
 	});
 
 /**

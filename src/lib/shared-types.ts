@@ -696,8 +696,11 @@ export interface HistoryMessagePart {
 	callID?: string;
 	tool?: string;
 	/** Wall-clock span of this part. `start` is what activity timings measure.
-	 *  A running tool's `progress` is its latest progress, once it has any. */
+	 *  A running tool's `progress` is its latest progress, once it has any; a
+	 *  Task's is its subagent family's, once it has a step. */
 	time?: { start?: number; end?: number; progress?: number };
+	/** A running Task's newest step anywhere in its subagent family. */
+	latestStep?: { tool: string; input?: ToolInput; start: number };
 	/** Context size before/after a compaction boundary — present on `compaction`
 	 *  parts so the divider and context-% bar can be reconstructed on reload. */
 	preTokens?: number;

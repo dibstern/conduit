@@ -171,6 +171,10 @@ export interface MessagePartRow {
 	ended_at?: number | null;
 	/** A tool's latest progress (5dwwx.4), written only by the tool projector. */
 	last_progress_at?: number | null;
+	/** A Task row's latest progress anywhere below it (5dwwx.32.4), by the tool projector. */
+	family_progress_at?: number | null;
+	/** Set by the read query: the JSON of the newest step below a Task row. */
+	latest_step?: string | null;
 	/** 'run' when its Run ended it, not its own completion (82tn.45). */
 	ended_by?: string | null;
 }

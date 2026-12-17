@@ -133,6 +133,25 @@ function rowStatus(status: string | undefined): ToolMessage["status"] {
 		: "ended";
 }
 
+/** A running subagent's newest step anywhere below it, as a card the row can phrase. */
+function latestStepMessage(
+	step: HistoryMessagePart["latestStep"],
+	uuid: string,
+	toolId: string,
+): { latestStep?: ToolMessage } {
+	if (step === undefined) return {};
+	return {
+		latestStep: createToolMessage({
+			uuid: `${uuid}:latest-step`,
+			id: `${toolId}:latest-step`,
+			name: mapToolName(step.tool),
+			status: "running",
+			input: step.input?.value,
+			createdAt: step.start,
+		}),
+	};
+}
+
 /**
  * Convert a single assistant message's parts into ChatMessage[].
  * Each part type maps to the corresponding ChatMessage variant:
@@ -259,6 +278,7 @@ function convertAssistantParts(
 					!Array.isArray(inputValue)
 						? (inputValue as Record<string, unknown>)
 						: undefined;
+				const toolId = part.callID ?? part.id;
 				const rawToolName = part.tool ?? "unknown";
 				const toolResult = isError
 					? (state?.error ?? "Unknown error")
@@ -286,7 +306,7 @@ function convertAssistantParts(
 				result.push(
 					createToolMessage({
 						uuid,
-						id: part.callID ?? part.id,
+						id: toolId,
 						name: mapToolName(rawToolName),
 						status,
 						...(state?.endedBy !== undefined && { endedBy: state.endedBy }),
@@ -303,6 +323,7 @@ function convertAssistantParts(
 						...(partCreatedAt != null && { createdAt: partCreatedAt }),
 						...(partEndedAt != null && { endedAt: partEndedAt }),
 						...(partProgressAt != null && { progressAt: partProgressAt }),
+						...latestStepMessage(part.latestStep, uuid, toolId),
 					}),
 				);
 				break;

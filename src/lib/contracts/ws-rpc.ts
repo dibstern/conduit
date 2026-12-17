@@ -465,6 +465,14 @@ export const HistoryMessagePartSchema = Schema.Struct({
 	callID: Schema.optional(Schema.String),
 	tool: Schema.optional(Schema.String),
 	time: Schema.optional(Schema.Unknown),
+	/** A running Task's newest step anywhere in its subagent family (5dwwx.32.4). */
+	latestStep: Schema.optionalKey(
+		Schema.Struct({
+			tool: Schema.String,
+			input: Schema.optionalKey(ToolInput),
+			start: Schema.Number,
+		}),
+	),
 }).pipe((schema) =>
 	Schema.StructWithRest(schema, [Schema.Record(Schema.String, Schema.Unknown)]),
 );

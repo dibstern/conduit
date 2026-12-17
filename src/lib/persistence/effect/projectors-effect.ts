@@ -41,7 +41,11 @@ import { makeRunLedgerArm } from "./run-ledger-arm.js";
 import { stampSessionVersions } from "./session-version.js";
 import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
-import { stampThinkingRun, stampToolRow } from "./tool-row-run.js";
+import {
+	creditFamily,
+	stampThinkingRun,
+	stampToolRow,
+} from "./tool-row-run.js";
 import { writeTranscriptNotice } from "./transcript-notice.js";
 
 export class ProjectionError extends Data.TaggedError("ProjectionError")<{
@@ -1392,12 +1396,24 @@ export const makeMessageProjector = defineProjector(() => ({
 					ON CONFLICT (id) DO NOTHING RETURNING id`;
 				// 82tn.45: a new row takes its Run, folder and parent tool; a redelivery keeps them.
 				if (inserted.length > 0) yield* stampToolRow(event);
+				const family =
+					inserted.length > 0
+						? yield* creditFamily(
+								event.data.partId,
+								event.createdAt,
+								true,
+								ctx.version,
+							)
+						: [];
 
-				return ids(
-					yield* sql<{
-						id: string;
-					}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
-				);
+				return [
+					...ids(
+						yield* sql<{
+							id: string;
+						}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = ${event.data.messageId} RETURNING id`,
+					),
+					...family,
+				];
 			}
 
 			// A part write advances the message that owns the part: a task update can
@@ -1454,11 +1470,26 @@ export const makeMessageProjector = defineProjector(() => ({
 						},
 						ctx,
 					);
-				return ids(
-					yield* sql<{
-						id: string;
-					}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = COALESCE((SELECT message_id FROM message_parts WHERE id = ${event.data.partId}), ${event.data.messageId}) RETURNING id`,
-				);
+				// A Task row's own tool.running is a ping from its subagent, not progress.
+				const own = parseMetadata(metadata);
+				const family =
+					own?.["childSessionId"] === undefined &&
+					own?.["sessionId"] === undefined
+						? yield* creditFamily(
+								event.data.partId,
+								event.createdAt,
+								false,
+								ctx.version,
+							)
+						: [];
+				return [
+					...ids(
+						yield* sql<{
+							id: string;
+						}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = COALESCE((SELECT message_id FROM message_parts WHERE id = ${event.data.partId}), ${event.data.messageId}) RETURNING id`,
+					),
+					...family,
+				];
 			}
 
 			if (isEventType(event, "tool.completed")) {
@@ -1527,11 +1558,23 @@ export const makeMessageProjector = defineProjector(() => ({
 						},
 						ctx,
 					);
-				return ids(
-					yield* sql<{
-						id: string;
-					}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = COALESCE((SELECT message_id FROM message_parts WHERE id = ${event.data.partId}), ${event.data.messageId}) RETURNING id`,
-				);
+				const family =
+					written.length > 0
+						? yield* creditFamily(
+								event.data.partId,
+								event.createdAt,
+								false,
+								ctx.version,
+							)
+						: [];
+				return [
+					...ids(
+						yield* sql<{
+							id: string;
+						}>`UPDATE messages SET updated_at = ${event.createdAt} WHERE id = COALESCE((SELECT message_id FROM message_parts WHERE id = ${event.data.partId}), ${event.data.messageId}) RETURNING id`,
+					),
+					...family,
+				];
 			}
 
 			if (isEventType(event, "file.attached")) {
