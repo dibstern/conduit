@@ -128,6 +128,7 @@ it.effect(
 			expect(yield* makeEffectSqlMigrator()).toEqual([
 				[122, "outbox_running_derived"],
 				[123, "tool_row_lost_backfill_off_head"],
+				[124, "sessions_drop_status"],
 			]);
 			const read = sql`SELECT command_id, recorded_status, status, settled_transmission, lease_owner
 				FROM provider_command_outbox ORDER BY request_sequence`;
