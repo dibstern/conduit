@@ -206,10 +206,8 @@ describe("DaemonHandleTag", () => {
 				Layer.succeed(KeepAwakeTag)({
 					activate: () => Effect.void,
 					deactivate: () => Effect.void,
-					setCommand: () => Effect.void,
-					getCommand: () => Effect.succeed(null),
+					commandLine: () => null,
 					isActive: () => Effect.succeed(false),
-					isSupported: () => Effect.succeed(false),
 				}),
 				makeDaemonStateLive({ configDir }),
 				DaemonSettingsLive({

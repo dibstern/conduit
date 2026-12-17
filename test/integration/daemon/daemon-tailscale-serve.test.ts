@@ -2,6 +2,7 @@
 // DNS name, malformed JSON, foreign root handlers, and failed Serve commands.
 // Every daemon uses an isolated config directory and a fake Tailscale binary.
 
+import { execFileSync } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
 	chmodSync,
@@ -30,10 +31,7 @@ import { parseArgs } from "../../../src/bin/cli-utils.js";
 import { loadDaemonConfigResult } from "../../../src/lib/daemon/config-persistence.js";
 import { sendRpcRequest } from "../../../src/lib/daemon/daemon-rpc-client.js";
 import type { DaemonOptions } from "../../../src/lib/daemon/daemon-types.js";
-import {
-	formatKeepAwakeCommand,
-	resolveKeepAwakeCommand,
-} from "../../../src/lib/daemon/keep-awake.js";
+import { formatKeepAwakeCommand } from "../../../src/lib/daemon/keep-awake.js";
 import {
 	type ForegroundDaemonHandle,
 	startForegroundDaemon,
@@ -774,36 +772,32 @@ describe("daemon Tailscale Serve", () => {
 		}
 	});
 
-	it("an applied command that cannot be saved over no stored command leaves Settings showing the platform default", async () => {
-		// Off at start, so the platform default (caffeinate on macOS) never spawns.
+	it("a command that cannot be saved while keep-awake is off is not kept anywhere", async () => {
 		probe = await createKeepAwakeProbe();
-		await start({ port: 0, keepAwake: false });
+		await start({
+			port: 0,
+			keepAwake: false,
+			keepAwakeCommand: probe.command,
+			keepAwakeArgs: probe.args("stored"),
+		});
 		const socket = join(configDir, "relay.sock");
-		const platformDefault = resolveKeepAwakeCommand();
-		const shown =
-			platformDefault &&
-			formatKeepAwakeCommand([
-				platformDefault.command,
-				...platformDefault.args,
-			]);
-		expect(
-			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
-		).toBe(shown);
+		const shown = formatKeepAwakeCommand([
+			probe.command,
+			...probe.args("stored"),
+		]);
 		const file = join(configDir, "daemon.json");
 		const bytes = readFileSync(file, "utf8");
-		const args = probe.args("applied");
 		chmodSync(configDir, 0o555);
 		try {
+			// Nothing ran, so the failure is the save alone.
 			await expect(
 				sendRpcRequest(socket, {
 					_tag: "SetKeepAwakeCommand",
 					command: probe.command,
-					args,
+					args: probe.args("unsaved"),
 				}),
 			).rejects.toMatchObject({
-				message: expect.stringMatching(
-					/^Keep-awake now runs `.*Settings still shows the previous value, and conduit goes back to it when it restarts\./,
-				),
+				message: expect.stringMatching(/^Couldn't save daemon settings/),
 			});
 			expect(readFileSync(file, "utf8")).toBe(bytes);
 		} finally {
@@ -812,12 +806,14 @@ describe("daemon Tailscale Serve", () => {
 		expect(
 			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
 		).toBe(shown);
-		// The applied command is the one that runs, while Settings shows the stored default.
+		// Turning keep-awake on runs the command Settings shows.
 		await sendRpcRequest(socket, { _tag: "SetKeepAwake", enabled: true });
 		const child = await probe.nextChild();
 		expect(probe.active()).toEqual([child.pid]);
 		expect(
-			(await sendRpcRequest(socket, { _tag: "GetStatus" })).keepAwakeCommand,
-		).toBe(shown);
+			execFileSync("ps", ["-o", "args=", "-p", String(child.pid)], {
+				encoding: "utf8",
+			}).trim(),
+		).toBe([probe.command, ...probe.args("stored")].join(" "));
 	});
 });

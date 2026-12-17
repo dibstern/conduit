@@ -73,7 +73,6 @@ const makeMockOptions = (): DaemonLiveOptions => {
 			hostExplicit: false,
 		}),
 		// Background services with minimal configs
-		keepAwake: {},
 		versionCheck: {
 			getCurrentVersion: () => "0.0.0",
 			fetchLatestVersion: () => Effect.succeed(null),
@@ -325,10 +324,6 @@ describe("makeDaemonLive wiring", () => {
 	it.effect("provides KeepAwakeTag with activate/deactivate (Tier 4)", () =>
 		Effect.gen(function* () {
 			const keepAwake = yield* KeepAwakeTag;
-			const supported = yield* keepAwake.isSupported();
-			// Platform-dependent, but the service should be functional
-			expect(typeof supported).toBe("boolean");
-
 			const active = yield* keepAwake.isActive();
 			expect(active).toBe(false); // not activated by default
 		}).pipe(Effect.provide(makeDaemonLayer())),
@@ -591,7 +586,7 @@ describe("makeDaemonLive wiring", () => {
 				const keepAwake = yield* KeepAwakeTag;
 
 				// Activate
-				yield* keepAwake.activate();
+				yield* keepAwake.activate(yield* (yield* DaemonSettings).get);
 				const activeAfter = yield* keepAwake.isActive();
 				// On supported platforms, should be true. On unsupported, stays false.
 				// Either way, the call should not throw.

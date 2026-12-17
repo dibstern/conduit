@@ -7,6 +7,7 @@ import {
 import {
 	DaemonSettings,
 	daemonSettingsSection,
+	type Follow,
 	type Prepare,
 	SettingsAppliedNotSaved,
 	type SettingsRejected,
@@ -30,6 +31,7 @@ const failureLog = (
 export const DaemonSettingsLive = (
 	initial: DaemonSettings,
 	prepares: readonly Prepare[] = [],
+	follows: readonly Follow[] = [],
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
@@ -61,7 +63,8 @@ export const DaemonSettingsLive = (
 										if (
 											!prepare.fields.some(
 												(field) => prev[field] !== next[field],
-											)
+											) ||
+											prepare.when?.(next, prev) === false
 										)
 											continue;
 										next = yield* prepare.run(next, prev);
@@ -85,6 +88,11 @@ export const DaemonSettingsLive = (
 										saved = serialized;
 									}
 									yield* SubscriptionRef.set(storage, next);
+									for (const follow of follows)
+										if (
+											follow.fields.some((field) => prev[field] !== next[field])
+										)
+											yield* follow.run(next, prev);
 									return next;
 								}).pipe(
 									Effect.tapError((error) =>

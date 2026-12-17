@@ -132,11 +132,22 @@ export class SettingsAppliedNotSaved extends Data.TaggedError(
 export interface Prepare {
 	readonly name: string;
 	readonly fields: readonly (keyof DaemonSettings)[];
+	/** Narrows `fields`: when this is false the prepare neither runs nor counts as applied. */
+	readonly when?: (next: DaemonSettings, prev: DaemonSettings) => boolean;
 	readonly run: (
 		next: DaemonSettings,
 		prev: DaemonSettings,
 	) => Effect.Effect<DaemonSettings, SettingsRejected>;
 	readonly applied: (next: DaemonSettings) => string;
+}
+
+/** Runs under the update lock once a change to `fields` is saved, so what follows settings acts in save order. */
+export interface Follow {
+	readonly fields: readonly (keyof DaemonSettings)[];
+	readonly run: (
+		next: DaemonSettings,
+		prev: DaemonSettings,
+	) => Effect.Effect<void>;
 }
 
 export interface DaemonSettingsShape {

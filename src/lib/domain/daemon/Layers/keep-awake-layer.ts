@@ -1,4 +1,7 @@
 // Each keep-awake child owns a scope attached to the daemon's layer scope.
+// DaemonSettings owns whether keep-awake is on and which command it runs; this
+// layer owns only the running child, which follows settings inside their
+// update lock: a new command is tried before the save, on and off act after it.
 
 import {
 	Context,
@@ -22,21 +25,27 @@ import {
 import * as Failure from "../../../effect/failure-classification.js";
 import { formatErrorDetail } from "../../../errors.js";
 import {
-	DaemonSettings,
+	type DaemonSettings,
+	type Follow,
 	type Prepare,
 	SettingsRejected,
 } from "../Services/daemon-settings.js";
 
+type CommandSettings = Pick<
+	DaemonSettings,
+	"keepAwakeCommand" | "keepAwakeArgs"
+>;
+type KeepAwakeSettings = CommandSettings & Pick<DaemonSettings, "keepAwake">;
+
 interface KeepAwakeService {
-	activate: () => Effect.Effect<void, PlatformError.PlatformError>;
-	deactivate: () => Effect.Effect<void>;
-	setCommand: (
-		command: string,
-		args: readonly string[],
+	/** Starts the settings' command, then stops the old child, which stays if the start fails. */
+	activate: (
+		settings: CommandSettings,
 	) => Effect.Effect<void, PlatformError.PlatformError>;
-	getCommand: () => Effect.Effect<string | null>;
+	deactivate: () => Effect.Effect<void>;
+	/** The command line the settings run, or null when the platform has none. */
+	commandLine: (settings: CommandSettings) => string | null;
 	isActive: () => Effect.Effect<boolean>;
-	isSupported: () => Effect.Effect<boolean>;
 }
 
 export class KeepAwakeTag extends Context.Service<
@@ -55,13 +64,14 @@ interface KeepAwakeState {
 	>;
 	readonly scope: Scope.Scope;
 	readonly lock: Semaphore.Semaphore;
-	readonly enabled: Ref.Ref<boolean>;
-	readonly resolved: Ref.Ref<ReturnType<typeof resolvedCommand>>;
 	readonly current: Ref.Ref<Option.Option<Child>>;
 }
 
-const resolvedCommand = (options?: KeepAwakeOptions) =>
-	Option.fromNullishOr(resolveKeepAwakeCommand(options));
+type ResolvedCommand = ReturnType<typeof resolveKeepAwakeCommand>;
+
+// Quotes parts with spaces so the browser can split the string back into the same argv.
+const formatCommand = (command: NonNullable<ResolvedCommand>) =>
+	formatKeepAwakeCommand([command.command, ...command.args]);
 
 const isActive = ({ current }: KeepAwakeState) =>
 	Ref.get(current).pipe(
@@ -121,17 +131,10 @@ const watchExit = (
 		Effect.forkIn(state.scope),
 	);
 
-const start = (
-	state: KeepAwakeState,
-	command: ReturnType<typeof resolvedCommand>,
-) =>
+const start = (state: KeepAwakeState, command: NonNullable<ResolvedCommand>) =>
 	Effect.gen(function* () {
-		if (Option.isNone(command)) {
-			yield* Effect.logWarning("No keep-awake command available");
-			return;
-		}
-		const { command: executable, args } = command.value;
-		const commandLine = [executable, ...args].join(" ");
+		const { command: executable, args } = command;
+		const commandLine = formatCommand(command);
 		const childScope = yield* Scope.fork(state.scope, "sequential");
 		const result = yield* state.spawner
 			.spawn(
@@ -161,50 +164,39 @@ const start = (
 	});
 
 // Each change finishes resource acquisition/registration even if an RPC is interrupted.
-const activate = (state: KeepAwakeState) =>
+const activate = (state: KeepAwakeState, command: ResolvedCommand) =>
 	Effect.gen(function* () {
-		yield* Ref.set(state.enabled, true);
-		if (yield* isActive(state)) return;
-		yield* stop(state);
-		yield* start(state, yield* Ref.get(state.resolved));
+		if (command === null) {
+			yield* Effect.logWarning("No keep-awake command available");
+			return yield* stop(state);
+		}
+		const previous = yield* Ref.get(state.current);
+		// Keep the previous child until the candidate starts.
+		yield* start(state, command);
+		if (Option.isSome(previous))
+			yield* Scope.close(previous.value.scope, Exit.void);
 	}).pipe(Effect.uninterruptible, state.lock.withPermits(1));
 
 const deactivate = (state: KeepAwakeState) =>
-	Effect.gen(function* () {
-		yield* Ref.set(state.enabled, false);
-		yield* stop(state);
-	}).pipe(Effect.uninterruptible, state.lock.withPermits(1));
+	stop(state).pipe(Effect.uninterruptible, state.lock.withPermits(1));
 
-const setCommand = (
-	state: KeepAwakeState,
-	command: string,
-	args: readonly string[],
+/** Runs or stops keep-awake to match `settings`; a command that cannot start is logged. */
+const follow = (keepAwake: KeepAwakeService, settings: KeepAwakeSettings) =>
+	settings.keepAwake
+		? keepAwake
+				.activate(settings)
+				.pipe(
+					Effect.catch((cause) =>
+						Effect.logWarning("Could not start keep-awake", cause),
+					),
+				)
+		: keepAwake.deactivate();
+
+/** Starts keep-awake when the daemon's initial settings have it on; `platform` stands in for the host in tests. */
+export const KeepAwakeLive = (
+	initial: KeepAwakeSettings,
+	platform?: Pick<KeepAwakeOptions, "_platform" | "_whichSync">,
 ) =>
-	Effect.gen(function* () {
-		const next = resolvedCommand({ command, args });
-		if (yield* Ref.get(state.enabled)) {
-			const previous = yield* Ref.get(state.current);
-			// Keep the previous command and child until the candidate starts.
-			yield* start(state, next);
-			if (Option.isSome(previous))
-				yield* Scope.close(previous.value.scope, Exit.void);
-		}
-		yield* Ref.set(state.resolved, next);
-	}).pipe(Effect.uninterruptible, state.lock.withPermits(1));
-
-/** Quotes parts with spaces so the browser can split the string back into the same argv. */
-const getCommand = ({ resolved }: KeepAwakeState) =>
-	Ref.get(resolved).pipe(
-		Effect.map(
-			Option.match({
-				onNone: () => null,
-				onSome: ({ command, args }) =>
-					formatKeepAwakeCommand([command, ...args]),
-			}),
-		),
-	);
-
-export const KeepAwakeLive = (config?: KeepAwakeOptions) =>
 	Layer.effect(
 		KeepAwakeTag,
 		Effect.gen(function* () {
@@ -212,70 +204,62 @@ export const KeepAwakeLive = (config?: KeepAwakeOptions) =>
 				spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
 				scope: yield* Effect.scope,
 				lock: yield* Semaphore.make(1),
-				enabled: yield* Ref.make(false),
-				resolved: yield* Ref.make(resolvedCommand(config)),
 				current: yield* Ref.make(Option.none<Child>()),
 			};
 			yield* Effect.addFinalizer(() => deactivate(state));
+			// On Linux this runs `which`, so look the platform's command up once.
+			const platformDefault = resolveKeepAwakeCommand(platform);
+			const resolve = (settings: CommandSettings) =>
+				settings.keepAwakeCommand?.trim()
+					? resolveKeepAwakeCommand({
+							command: settings.keepAwakeCommand,
+							args: settings.keepAwakeArgs,
+						})
+					: platformDefault;
 
-			return {
-				activate: () => activate(state),
+			const service: KeepAwakeService = {
+				activate: (settings) => activate(state, resolve(settings)),
 				deactivate: () => deactivate(state),
-				setCommand: (command, args) => setCommand(state, command, args),
-				getCommand: () => getCommand(state),
+				commandLine: (settings) => {
+					const command = resolve(settings);
+					return command && formatCommand(command);
+				},
 				isActive: () => isActive(state),
-				isSupported: () =>
-					Ref.get(state.resolved).pipe(Effect.map(Option.isSome)),
-			} satisfies KeepAwakeService;
+			};
+			yield* follow(service, initial);
+			return service;
 		}),
 	);
 
+/** Tries a new command on a running keep-awake before the change commits. */
 export const keepAwakeCommandPrepare = Effect.gen(function* () {
 	const keepAwake = yield* KeepAwakeTag;
 	return {
 		name: "keep-awake-command",
 		fields: ["keepAwakeCommand", "keepAwakeArgs"],
-		run: (next) =>
-			Effect.gen(function* () {
-				const previous = yield* keepAwake.getCommand();
-				const command = next.keepAwakeCommand ?? "";
-				yield* keepAwake.setCommand(command, next.keepAwakeArgs ?? []).pipe(
-					Effect.mapError(
-						(cause) =>
-							new SettingsRejected({
-								fields: ["keepAwakeCommand", "keepAwakeArgs"],
-								message: `Keep-awake command \`${command}\` could not start: ${formatErrorDetail(cause)}. ${previous === null ? "Keep-awake has no working command." : `Keep-awake still uses \`${previous}\`.`} Check that the command is installed and on PATH, or enter a different command.`,
-							}),
-					),
-				);
-				return next;
-			}),
+		// Off, or turned on or off by the same update: keepAwakeFollow starts what settings name.
+		when: (next, prev) => prev.keepAwake && next.keepAwake,
+		run: (next, prev) =>
+			keepAwake.activate(next).pipe(
+				Effect.as(next),
+				Effect.mapError((cause) => {
+					const previous = keepAwake.commandLine(prev);
+					return new SettingsRejected({
+						fields: ["keepAwakeCommand", "keepAwakeArgs"],
+						message: `Keep-awake command \`${next.keepAwakeCommand ?? ""}\` could not start: ${formatErrorDetail(cause)}. ${previous === null ? "Keep-awake has no working command." : `Keep-awake still uses \`${previous}\`.`} Check that the command is installed and on PATH, or enter a different command.`,
+					});
+				}),
+			),
 		applied: (next) =>
 			`Keep-awake now runs \`${formatKeepAwakeCommand([next.keepAwakeCommand ?? "", ...(next.keepAwakeArgs ?? [])])}\``,
 	} satisfies Prepare;
 });
 
-/** Startup and subsequent on/off changes use the same settings feed. */
-export const KeepAwakeFollowerLive = Layer.effectDiscard(
-	Effect.gen(function* () {
-		const settings = yield* DaemonSettings;
-		const keepAwake = yield* KeepAwakeTag;
-		yield* settings.changes.pipe(
-			Stream.map((settings) => settings.keepAwake),
-			Stream.changes,
-			Stream.runForEach((enabled) =>
-				(enabled ? keepAwake.activate() : keepAwake.deactivate()).pipe(
-					Effect.catchCause((cause) =>
-						Failure.isInterruptedOnly(cause)
-							? Effect.failCause(cause)
-							: Effect.logWarning(
-									"Could not follow keep-awake settings",
-									cause,
-								),
-					),
-				),
-			),
-			Effect.forkScoped,
-		);
-	}),
-);
+/** Turning keep-awake on or off acts once the change is saved, so a failed save leaves the child as it was. */
+export const keepAwakeFollow = Effect.gen(function* () {
+	const keepAwake = yield* KeepAwakeTag;
+	return {
+		fields: ["keepAwake"],
+		run: (next) => follow(keepAwake, next),
+	} satisfies Follow;
+});

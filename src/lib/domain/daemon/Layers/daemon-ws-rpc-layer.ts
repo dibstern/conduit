@@ -825,12 +825,10 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 				settings
 					.update((config) => ({ ...config, keepAwake: request.enabled }))
 					.pipe(
-						Effect.andThen(
-							Effect.gen(function* () {
-								const supported = yield* keepAwake.isSupported();
-								return { ok: true as const, supported };
-							}),
-						),
+						Effect.map((config) => ({
+							ok: true as const,
+							supported: keepAwake.commandLine(config) !== null,
+						})),
 						Effect.mapError(
 							(error) => new WsRpcError({ message: error.message }),
 						),

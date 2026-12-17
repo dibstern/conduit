@@ -9,9 +9,9 @@ import { ShutdownSignalTag } from "../../src/lib/domain/daemon/Layers/daemon-lay
 import { DaemonSettingsLive } from "../../src/lib/domain/daemon/Layers/daemon-settings-layer.js";
 import { DaemonWsRpcHandlersLive } from "../../src/lib/domain/daemon/Layers/daemon-ws-rpc-layer.js";
 import {
-	KeepAwakeFollowerLive,
 	KeepAwakeTag,
 	keepAwakeCommandPrepare,
+	keepAwakeFollow,
 } from "../../src/lib/domain/daemon/Layers/keep-awake-layer.js";
 import { OpenCodeInstancesLive } from "../../src/lib/domain/daemon/Layers/opencode-instances-layer.js";
 import { makePageBrowserInstallLive } from "../../src/lib/domain/daemon/Layers/page-browser-install-layer.js";
@@ -122,15 +122,14 @@ export const makeDaemonRpcTestLayer = (
 			KeepAwakeTag,
 			Effect.gen(function* () {
 				const active = yield* Ref.make(false);
-				const command = yield* Ref.make<string | null>(null);
 				return {
 					activate: () => Ref.set(active, true),
 					deactivate: () => Ref.set(active, false),
-					setCommand: (executable, args) =>
-						Ref.set(command, [executable, ...args].join(" ")),
-					getCommand: () => Ref.get(command),
+					commandLine: ({ keepAwakeCommand, keepAwakeArgs }) =>
+						[keepAwakeCommand ?? "keep-awake", ...(keepAwakeArgs ?? [])].join(
+							" ",
+						),
 					isActive: () => Ref.get(active),
-					isSupported: () => Effect.succeed(true),
 				};
 			}),
 		),
@@ -184,6 +183,7 @@ export const makeDaemonRpcTestLayer = (
 				return DaemonSettingsLive(
 					{ ...makeDaemonConfigFromOptions({ port: 0 }), ...options.config },
 					[yield* tailscaleServePrepare, yield* keepAwakeCommandPrepare],
+					[yield* keepAwakeFollow],
 				);
 			}),
 		).pipe(
@@ -233,7 +233,6 @@ export const makeDaemonRpcTestLayer = (
 		options.sessionDirectory ?? makeSharedSessionDirectoryLive
 	).pipe(Layer.provideMerge(base));
 	const dependencies = Layer.mergeAll(
-		KeepAwakeFollowerLive,
 		OpenCodeInstancesLive,
 		CodexAccountResourcesLive(options.configDir ?? "/tmp/daemon-rpc-fixture"),
 		CursorAccountResourcesLive(

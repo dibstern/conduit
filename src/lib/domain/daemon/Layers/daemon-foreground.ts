@@ -357,14 +357,6 @@ export async function startForegroundDaemon(
 		...(options.smartDefaultUrl !== undefined && {
 			smartDefaultUrl: options.smartDefaultUrl,
 		}),
-		keepAwake: initialConfig.keepAwakeCommand
-			? {
-					command: initialConfig.keepAwakeCommand,
-					...(initialConfig.keepAwakeArgs !== undefined && {
-						args: [...initialConfig.keepAwakeArgs],
-					}),
-				}
-			: {},
 		persistedConfig: persisted ?? defaultDaemonConfig(),
 		persistedConfigNeedsMigration:
 			Result.isFailure(loaded) || loaded.success.needsMigration,

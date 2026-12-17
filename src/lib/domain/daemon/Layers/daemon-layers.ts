@@ -163,9 +163,9 @@ import {
 import { FolderTimelineEvictionLive } from "./folder-timeline-eviction-layer.js";
 import { makeHostedTerminalsLive } from "./hosted-terminals-layer.js";
 import {
-	KeepAwakeFollowerLive,
 	KeepAwakeLive,
 	keepAwakeCommandPrepare,
+	keepAwakeFollow,
 } from "./keep-awake-layer.js";
 import { LaunchRecoveryLive } from "./launch-recovery-layer.js";
 import { McpWebhooksLive } from "./mcp-webhooks-layer.js";
@@ -326,24 +326,6 @@ export const ProcessErrorHandlerLayer = Layer.effectDiscard(
 // Leaf Service Layers (Effect-native)
 // These delegate to the pure Effect Layer factories defined in the *-layer.ts
 // modules. The old imperative-class bridge layers have been removed.
-
-/**
- * KeepAwake layer — uses the pure Effect KeepAwakeLive layer.
- * Background fiber is fork-scoped; interrupted automatically on scope close.
- */
-export const makeKeepAwakeLive = (
-	settings: Pick<DaemonSettings, "keepAwakeCommand" | "keepAwakeArgs">,
-	override?: Parameters<typeof KeepAwakeLive>[0],
-) =>
-	KeepAwakeLive(
-		override ?? {
-			command: settings.keepAwakeCommand,
-			args: settings.keepAwakeArgs,
-		},
-	).pipe(
-		Layer.provide(NodeCommandExecutor.layer),
-		Layer.provide(NodeFileSystem.layer),
-	);
 
 /**
  * VersionChecker layer — uses the pure Effect VersionCheckerLive layer.
@@ -558,7 +540,6 @@ export interface DaemonLiveOptions {
 	initialConfig: DaemonSettings;
 
 	// Background services — Effect-native config types (all optional for phased migration)
-	keepAwake?: Parameters<typeof KeepAwakeLive>[0];
 	versionCheck?: Parameters<typeof VersionCheckerLive>[0];
 	storageMon?: Parameters<typeof StorageMonitorLive>[0];
 	portScanner?: Parameters<typeof PortScannerLive>[0];
@@ -629,13 +610,17 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 	// These Layers have zero dependencies on other Tags. They form the base
 	// of the Layer stack that all subsequent tiers build on.
 	const configFile = DaemonConfigFileLive(configDir);
-	const keepAwake = makeKeepAwakeLive(options.initialConfig, options.keepAwake);
+	const keepAwake = KeepAwakeLive(options.initialConfig).pipe(
+		Layer.provide(NodeCommandExecutor.layer),
+		Layer.provide(NodeFileSystem.layer),
+	);
 	const settings = Layer.unwrap(
 		Effect.gen(function* () {
-			return DaemonSettingsLive(options.initialConfig, [
-				yield* tailscaleServePrepare,
-				yield* keepAwakeCommandPrepare,
-			]);
+			return DaemonSettingsLive(
+				options.initialConfig,
+				[yield* tailscaleServePrepare, yield* keepAwakeCommandPrepare],
+				[yield* keepAwakeFollow],
+			);
 		}),
 	).pipe(
 		Layer.provideMerge(Layer.mergeAll(configFile, TailscaleCliLive, keepAwake)),
@@ -1029,11 +1014,8 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(DaemonSessionQueryLive),
 		Layer.provideMerge(withProjectServices),
 	);
-	const withKeepAwake = KeepAwakeFollowerLive.pipe(
-		Layer.provideMerge(withSessionOrchestration),
-	);
 	const withDaemonControl = DaemonHandleLive.pipe(
-		Layer.provideMerge(withKeepAwake),
+		Layer.provideMerge(withSessionOrchestration),
 	);
 	// Before the servers start and after they stop, so no request sees a launch it ends.
 	const withLaunchRecovery = LaunchRecoveryLive.pipe(

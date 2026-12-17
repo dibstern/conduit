@@ -490,9 +490,16 @@ describe("Leaf service Layers", () => {
 	});
 
 	describe("KeepAwake", () => {
-		it.effect("isSupported follows platform command resolution", () =>
+		const SLEEP = { keepAwakeCommand: "sleep", keepAwakeArgs: ["86400"] };
+		const OFF = {
+			keepAwake: false,
+			keepAwakeCommand: undefined,
+			keepAwakeArgs: undefined,
+		};
+
+		it.effect("an unset command follows platform command resolution", () =>
 			Effect.gen(function* () {
-				const layer = KeepAwakeLive().pipe(
+				const layer = KeepAwakeLive(OFF).pipe(
 					Layer.provide(NodeCommandExecutor.layer),
 					Layer.provide(NodeFileSystem.layer),
 					Layer.provide(Path.layer),
@@ -501,7 +508,11 @@ describe("Leaf service Layers", () => {
 				const ctx = yield* Layer.buildWithScope(layer, scope);
 				const svc = Context.get(ctx, KeepAwakeTag);
 
-				const supported = yield* svc.isSupported();
+				const supported =
+					svc.commandLine({
+						keepAwakeCommand: undefined,
+						keepAwakeArgs: undefined,
+					}) !== null;
 				const expected = resolveKeepAwakeCommand() !== null;
 				expect(supported).toBe(expected);
 
@@ -511,8 +522,7 @@ describe("Leaf service Layers", () => {
 
 		it.effect("activate/deactivate is idempotent", () =>
 			Effect.gen(function* () {
-				// Use a custom command to ensure isSupported = true regardless of platform
-				const layer = KeepAwakeLive({ command: "sleep", args: ["86400"] }).pipe(
+				const layer = KeepAwakeLive(OFF).pipe(
 					Layer.provide(NodeCommandExecutor.layer),
 					Layer.provide(NodeFileSystem.layer),
 					Layer.provide(Path.layer),
@@ -521,9 +531,9 @@ describe("Leaf service Layers", () => {
 				const ctx = yield* Layer.buildWithScope(layer, scope);
 				const svc = Context.get(ctx, KeepAwakeTag);
 
-				// Double activate — no errors
-				yield* svc.activate();
-				yield* svc.activate();
+				// Double activate — no errors. A custom command works on every platform.
+				yield* svc.activate(SLEEP);
+				yield* svc.activate(SLEEP);
 				const activeAfter = yield* svc.isActive();
 				expect(activeAfter).toBe(true);
 
@@ -539,7 +549,7 @@ describe("Leaf service Layers", () => {
 
 		it.effect("scope close runs finalizer (deactivate)", () =>
 			Effect.gen(function* () {
-				const layer = KeepAwakeLive({ command: "sleep", args: ["86400"] }).pipe(
+				const layer = KeepAwakeLive(OFF).pipe(
 					Layer.provide(NodeCommandExecutor.layer),
 					Layer.provide(NodeFileSystem.layer),
 					Layer.provide(Path.layer),
@@ -548,7 +558,7 @@ describe("Leaf service Layers", () => {
 				const ctx = yield* Layer.buildWithScope(layer, scope);
 				const svc = Context.get(ctx, KeepAwakeTag);
 
-				yield* svc.activate();
+				yield* svc.activate(SLEEP);
 				const activeBefore = yield* svc.isActive();
 				expect(activeBefore).toBe(true);
 
