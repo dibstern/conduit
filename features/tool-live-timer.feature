@@ -26,7 +26,7 @@ Examples:
 Scenario Outline: A running subagent shows its child's latest step, and reads quiet from its family's progress
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
-  And a session already exists on the Claude harness
+  And a session already exists on the <harness> harness
   And the page's clock is paused
   And the live turn's "Audit the routes" subagent started <started> seconds ago, and its child began searching "routeGuard" <stepped> seconds ago
   When I open the turn's steps
@@ -37,7 +37,8 @@ Scenario Outline: A running subagent shows its child's latest step, and reads qu
   Then the "Audit the routes" subagent's latest step reads "<next_step>"
 
 Examples:
-  | viewport | started | stepped | elapsed | quiet                  | step                              | next_step                         | baseline |
-  | desktop  | 47      | 3       | 47s     | shows no quiet time    | Searching routeGuard · 3s ago     | Searching routeGuard · 4s ago     | busy     |
-  | desktop  | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet    |
-  | phone    | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet    |
+  | viewport | harness  | started | stepped | elapsed | quiet                  | step                              | next_step                         | baseline       |
+  | desktop  | Claude   | 47      | 3       | 47s     | shows no quiet time    | Searching routeGuard · 3s ago     | Searching routeGuard · 4s ago     | busy           |
+  | desktop  | Claude   | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet          |
+  | phone    | Claude   | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | quiet          |
+  | desktop  | OpenCode | 252     | 130     | 4m 12s  | reads quiet "quiet 2m" | Searching routeGuard · 2m 10s ago | Searching routeGuard · 2m 11s ago | opencode-quiet |

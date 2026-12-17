@@ -17,7 +17,8 @@ type ParentTask = {
 const NO_PARENT: ParentTask = { id: null, run_id: null, folder: null };
 
 /** The latest Task row that launched this subagent session: in its parent session, or
- *  in a sibling, since Claude parents a nested subagent to the root, not its launcher. */
+ *  in a sibling, since Claude parents a nested subagent to the root, not its launcher.
+ *  Claude's Task names the session under `childSessionId`, OpenCode's under `sessionId`. */
 const parentTask = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
@@ -27,7 +28,8 @@ const parentTask = (sessionId: string) =>
 				OR m.session_id IN (SELECT o.id FROM sessions o WHERE o.parent_id = s.parent_id)
 			JOIN message_parts p ON p.message_id = m.id
 			WHERE s.id = ${sessionId} AND p.type = 'tool' AND json_valid(p.metadata)
-				AND json_extract(p.metadata, '$.childSessionId') = ${sessionId}
+				AND COALESCE(json_extract(p.metadata, '$.childSessionId'),
+					json_extract(p.metadata, '$.sessionId')) = ${sessionId}
 			ORDER BY p.created_at DESC LIMIT 1`;
 		return parent ?? NO_PARENT;
 	});

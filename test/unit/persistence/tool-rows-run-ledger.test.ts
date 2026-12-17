@@ -24,6 +24,8 @@
 //    ended one; a Task's own pings count as its family's progress; the ancestor's message keeps
 //    its version, so its card never re-reads; the wire drops the step, or dates the card's quiet
 //    from its pings.
+// 19 (conduit-test-5dwwx.32.6). an OpenCode subagent's step finds no Task, since OpenCode's task
+//    tool names its child under `sessionId`, not `childSessionId`.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -540,6 +542,36 @@ describe("Tool rows on the Run Ledger", () => {
 							start: 1031,
 						});
 					}
+				}),
+			),
+	);
+
+	it.effect(
+		"credits an OpenCode subagent's step to the Task naming it under sessionId (19)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					yield* project([
+						created("s1"),
+						created("c1", "s1"),
+						...start("s1", "r1", 1001, "/work/a"),
+						toolStarted("s1", "task1", 1010),
+						toolRunning("s1", "task1", { sessionId: "c1" }, 1011),
+						toolStarted("c1", "leaf", 1012),
+					]);
+					expect(yield* row("leaf")).toMatchObject({
+						parent_tool_id: "task1",
+						run_id: "r1",
+					});
+					const sql = yield* SqlClient.SqlClient;
+					const [task1] = yield* sql<{
+						family_step_id: string | null;
+						family_progress_at: number | null;
+					}>`SELECT family_step_id, family_progress_at FROM message_parts WHERE id = 'task1'`;
+					expect(task1).toEqual({
+						family_step_id: "leaf",
+						family_progress_at: 1012,
+					});
 				}),
 			),
 	);
