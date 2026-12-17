@@ -180,8 +180,12 @@ function convertAssistantParts(
 			messageId && uuidFor ? uuidFor(messageId, part.id) : generateUuid();
 		// A turn's parts all live under one message, so the message stamp would
 		// make every step 0ms. Use the part's own stamp when the store has one.
-		const partCreatedAt = part.time?.start ?? createdAt;
-		const partEndedAt = part.time?.end;
+		const {
+			start,
+			end: partEndedAt,
+			progress: partProgressAt,
+		} = part.time ?? {};
+		const partCreatedAt = start ?? createdAt;
 		switch (part.type) {
 			case "text": {
 				const rawText = part.text ?? "";
@@ -298,6 +302,7 @@ function convertAssistantParts(
 						...(toolMetadata !== undefined && { metadata: toolMetadata }),
 						...(partCreatedAt != null && { createdAt: partCreatedAt }),
 						...(partEndedAt != null && { endedAt: partEndedAt }),
+						...(partProgressAt != null && { progressAt: partProgressAt }),
 					}),
 				);
 				break;
@@ -336,7 +341,7 @@ function convertAssistantParts(
 						setup: part.setup,
 						setupOutput: part.text ?? "",
 						...(partCreatedAt != null && { createdAt: partCreatedAt }),
-						...(part.time?.end != null && { completedAt: part.time.end }),
+						...(partEndedAt != null && { completedAt: partEndedAt }),
 					} satisfies SystemMessage);
 				}
 				break;

@@ -324,6 +324,19 @@ function rowParts(row: MessageWithParts): HistoryMessagePart[] {
 }
 
 /** A part from its row; a failed snapshot tool adds the error text only its payload holds. */
+/** A tool's card spans its start and end, and has no end while it runs;
+ *  while it runs, its latest progress dates how long it has been quiet. */
+const toolPartTime = (
+	row: MessagePartRow,
+): NonNullable<HistoryMessagePart["time"]> => ({
+	start: row.started_at ?? row.created_at,
+	...(row.ended_at != null
+		? { end: row.ended_at }
+		: row.last_progress_at != null
+			? { progress: row.last_progress_at }
+			: {}),
+});
+
 function partRowToHistoryPart(
 	row: MessagePartRow,
 	providerDriver?: "codex",
@@ -451,13 +464,9 @@ function partRowToHistoryPart(
 		...partSurfacing(row),
 		// Per-part stamps, not the message's: a whole turn's tools share one
 		// message row, so the message stamp would make every step 0ms long.
-		// A tool's card spans its start and end, and has no end while it runs.
 		time:
 			row.type === "tool"
-				? {
-						start: row.started_at ?? row.created_at,
-						...(row.ended_at == null ? {} : { end: row.ended_at }),
-					}
+				? toolPartTime(row)
 				: { start: row.created_at, end: row.updated_at },
 		...(row.text ? { text: row.text } : {}),
 		...(row.tool_name != null ? { tool: row.tool_name } : {}),

@@ -751,7 +751,7 @@
 			"lib.frontend.stores.transcript.svelte.mergeSticky": 12,
 			"lib.frontend.stores.transcript.svelte.reconcileInputs": 6,
 			"lib.frontend.stores.transcript.svelte.toHistoryMessage": 28,
-			"lib.frontend.stores.transcript.svelte.toHistoryPart": 17,
+			"lib.frontend.stores.transcript.svelte.toHistoryPart": 15,
 			"lib.frontend.stores.transcript.svelte.transcriptView": 215,
 			"lib.frontend.stores.transcript.svelte.withRow": 18
 		},
@@ -915,7 +915,7 @@
 			"lib.frontend.utils.fork-split.splitAtForkPoint": 34
 		},
 		"src/lib/frontend/utils/history-logic.ts": {
-			"lib.frontend.utils.history-logic.convertAssistantParts": 119,
+			"lib.frontend.utils.history-logic.convertAssistantParts": 118,
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {
@@ -1188,7 +1188,7 @@
 		"src/lib/persistence/session-history-adapter.ts": {
 			"lib.persistence.session-history-adapter.browserMetadata": 17,
 			"lib.persistence.session-history-adapter.messageRowsToHistory": 28,
-			"lib.persistence.session-history-adapter.partRowToHistoryPart": 55,
+			"lib.persistence.session-history-adapter.partRowToHistoryPart": 53,
 			"lib.persistence.session-history-adapter.snapshotRowToHistory": 37
 		},
 		"src/lib/project-draft.ts": {

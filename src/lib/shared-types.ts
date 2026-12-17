@@ -695,8 +695,9 @@ export interface HistoryMessagePart {
 	};
 	callID?: string;
 	tool?: string;
-	/** Wall-clock span of this part. `start` is what activity timings measure. */
-	time?: { start?: number; end?: number };
+	/** Wall-clock span of this part. `start` is what activity timings measure.
+	 *  A running tool's `progress` is its latest progress, once it has any. */
+	time?: { start?: number; end?: number; progress?: number };
 	/** Context size before/after a compaction boundary — present on `compaction`
 	 *  parts so the divider and context-% bar can be reconstructed on reload. */
 	preTokens?: number;

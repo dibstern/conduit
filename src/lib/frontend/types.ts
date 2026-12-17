@@ -200,6 +200,8 @@ export interface ToolMessage {
 	/** Unix-ms stamp for when this part finished. Bounds the last activity step,
 	 *  which has no following step to end it. */
 	endedAt?: number;
+	/** The server's latest progress for a running tool, absent before any. */
+	progressAt?: number;
 }
 
 export interface ResultMessage {

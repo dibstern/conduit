@@ -21,6 +21,8 @@
 	} from "../../utils/turns.js";
 	import { isSubagentToolName, subagentSessionId } from "../../utils/subagent-tools.js";
 	import { clock } from "../../stores/clock.svelte.js";
+	import { getSessionDriver } from "../../stores/discovery.svelte.js";
+	import { getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { selection } from "../../stores/selection.svelte.js";
 	import { openTask } from "../session/background-tasks.svelte.js";
 	import { ENDED_BY_LABEL, elapsed, launchMeta, launchStatus, launchUsage, type TurnTasks } from "../../utils/turn-tasks.js";
@@ -97,6 +99,20 @@
 	const childSession = $derived(
 		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
 	);
+	// A running step counts on the server's clock from its row's start. It reads
+	// quiet after a minute with no progress, only where its provider streams
+	// output: otherwise quiet would just repeat its time. A subagent's progress
+	// lives in its own session, so its row never reads quiet.
+	const runningClock = $derived.by(() => {
+		if (part.type !== "tool" || part.status !== "running" || launch || part.createdAt === undefined) return undefined;
+		const now = clock.now;
+		const quiet = getProviderDriver(getSessionDriver(sessionId ?? ""))?.toolOutput === "streams" && !isSubagentToolName(part.name)
+			? Math.floor((now - (part.progressAt ?? part.createdAt)) / 60_000)
+			: 0;
+		// It ticks in whole seconds, so a step just started reads 0s, not 0ms.
+		const elapsed = now - part.createdAt;
+		return { elapsed: elapsed < 1000 ? "0s" : fmtDuration(elapsed), quietMinutes: quiet >= 1 ? quiet : undefined };
+	});
 
 	function openChildSession(description: string) {
 		if (!childSession) return;
@@ -213,6 +229,16 @@
 					{@const usage = launchUsage(launch)}
 					<!-- Status and time stay whole; a narrow row drops the usage. -->
 					<span class="launch-meta ml-auto shrink-0 whitespace-nowrap font-mono text-mono-time"><span class="{launchTone} {launchTone === 'text-text-dimmer' ? 'activity-time' : ''}">{lead}</span>{#if usage}<span class="text-text-dimmer @max-[480px]:hidden">{lead ? " · " : ""}{usage}</span>{/if}</span>
+				{:else if runningClock}
+					<!-- The time and quiet time never wrap: the subject truncates first. -->
+					<span class="ml-auto flex shrink-0 items-center gap-[6px] whitespace-nowrap font-mono text-mono-time text-text-dimmer">
+						<time class="activity-time">{runningClock.elapsed}</time>
+						{#if runningClock.quietMinutes !== undefined && runningClock.quietMinutes >= 60}
+							<Badge variant="warning" size="xs" shape="pill" class="tool-quiet font-mono">quiet {runningClock.quietMinutes}m</Badge>
+						{:else if runningClock.quietMinutes !== undefined}
+							<span>·</span><span class="tool-quiet">quiet {runningClock.quietMinutes}m</span>
+						{/if}
+					</span>
 				{:else if !running && meta}<time class="activity-time ml-auto shrink-0 font-mono text-mono-time text-text-dimmer">{meta}</time>{/if}
 				{#if launch?.state.kind === "finished" || launch?.state.kind === "ended"}
 					<!-- Its meta already names the end; the icon only marks it. -->

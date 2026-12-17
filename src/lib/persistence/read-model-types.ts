@@ -169,6 +169,8 @@ export interface MessagePartRow {
 	/** A tool call's start and end (82tn.45); it is open while it has no end. */
 	started_at?: number | null;
 	ended_at?: number | null;
+	/** A tool's latest progress (5dwwx.4), written only by the tool projector. */
+	last_progress_at?: number | null;
 	/** 'run' when its Run ended it, not its own completion (82tn.45). */
 	ended_by?: string | null;
 }

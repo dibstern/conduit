@@ -92,6 +92,18 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 		? Object.fromEntries(Object.entries(value))
 		: undefined;
 
+/** A part's start, end and latest progress, where the wire gave numbers. */
+function partStamps(
+	time: Record<string, unknown>,
+): NonNullable<HistoryMessagePart["time"]> {
+	const stamps: NonNullable<HistoryMessagePart["time"]> = {};
+	for (const key of ["start", "end", "progress"] as const) {
+		const stamp = time[key];
+		if (typeof stamp === "number") stamps[key] = stamp;
+	}
+	return stamps;
+}
+
 function toHistoryPart(part: WirePart): HistoryMessagePart | undefined {
 	if (!isPartType(part.type)) return undefined;
 	const {
@@ -130,18 +142,7 @@ function toHistoryPart(part: WirePart): HistoryMessagePart | undefined {
 							: {}),
 					},
 				}),
-		...(partTime === undefined
-			? {}
-			: {
-					time: {
-						...(typeof partTime["start"] === "number"
-							? { start: partTime["start"] }
-							: {}),
-						...(typeof partTime["end"] === "number"
-							? { end: partTime["end"] }
-							: {}),
-					},
-				}),
+		...(partTime === undefined ? {} : { time: partStamps(partTime) }),
 		...(typeof preTokens === "number" ? { preTokens } : {}),
 		...(typeof postTokens === "number" ? { postTokens } : {}),
 		...(failed === true ? { failed } : {}),

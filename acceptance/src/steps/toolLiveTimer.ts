@@ -1,0 +1,143 @@
+import { expect, type Page } from "@playwright/test";
+import { PINNED_CLOCK_MS } from "../playwrightDriver.js";
+import type { StepHandler } from "../runtime.js";
+import { sessionIdOf } from "./launchingRows.js";
+import { requireDaemonControl, setSessionRowStatus } from "./shared.js";
+
+/** The running step, as the server sends its tool row: a start, a last
+ *  progress once it has printed, and an end once it has ended. */
+type Step = { command: string; start: number; progress?: number; end?: number };
+
+const steps = new WeakMap<Page, Step>();
+
+const rowOf = (page: Page, command: string) =>
+	page
+		.locator("#messages .tool-item[data-tool-id='call-live-timer']")
+		.filter({ hasText: command });
+
+function sendTurn(page: Page, step: Step): void {
+	steps.set(page, step);
+	const asked = step.start - 2000;
+	requireDaemonControl(page).sendMessage({
+		type: "mock_transcript_snapshot",
+		sessionId: sessionIdOf(page),
+		history: {
+			hasMore: false,
+			messages: [
+				{
+					id: "msg-live-timer-user",
+					role: "user",
+					time: { created: asked },
+					parts: [
+						{ id: "part-live-timer-user", type: "text", text: "Run the suite" },
+					],
+				},
+				{
+					id: "msg-live-timer-agent",
+					role: "assistant",
+					parentID: "msg-live-timer-user",
+					time: { created: asked + 1000 },
+					parts: [
+						{
+							id: "part-live-timer-say",
+							type: "text",
+							text: "Running the full suite now.",
+							time: { start: asked + 1000, end: asked + 1500 },
+						},
+						{
+							id: "part-live-timer",
+							type: "tool",
+							tool: "Bash",
+							callID: "call-live-timer",
+							state: {
+								...(step.end === undefined
+									? { status: "running" }
+									: { status: "completed", output: "ok" }),
+								input: {
+									tool: "Bash",
+									command: step.command,
+									description: step.command,
+								},
+							},
+							time: {
+								start: step.start,
+								...(step.progress === undefined
+									? {}
+									: { progress: step.progress }),
+								...(step.end === undefined ? {} : { end: step.end }),
+							},
+						},
+					],
+				},
+			],
+		},
+	});
+}
+
+export const toolLiveTimerHandlers: StepHandler[] = [
+	{
+		name: "pause the page's clock",
+		match: /^the page's clock is paused$/,
+		run: async ({ world }) => {
+			await world.page.clock.install({ time: PINNED_CLOCK_MS });
+			await world.page.clock.pauseAt(PINNED_CLOCK_MS + 1_000);
+		},
+	},
+	{
+		name: "seed a live turn with one running step",
+		match:
+			/^the live turn's "(.+)" step started (\d+) seconds ago and last printed (\d+) seconds ago$/,
+		run: async ({ world, match }) => {
+			const now = await world.page.evaluate(() => Date.now());
+			const started = Number(match[2]);
+			const printed = Number(match[3]);
+			setSessionRowStatus(world.page, sessionIdOf(world.page), "busy");
+			sendTurn(world.page, {
+				command: match[1] ?? "",
+				start: now - started * 1000,
+				// A step that never printed has no progress: it is quiet since its start.
+				...(printed < started ? { progress: now - printed * 1000 } : {}),
+			});
+			await expect(
+				world.page.locator("#messages .turn-activity-toggle").first(),
+			).toBeVisible();
+		},
+	},
+	{
+		name: "advance the page's clock",
+		match: /^(\d+) seconds? pass(?:es)?$/,
+		run: async ({ world, match }) => {
+			await world.page.clock.runFor(Number(match[1]) * 1000);
+		},
+	},
+	{
+		name: "end the running step",
+		match: /^the "(.+)" step ends$/,
+		run: async ({ world }) => {
+			const step = steps.get(world.page);
+			if (!step) throw new Error("No running step was seeded");
+			sendTurn(world.page, {
+				...step,
+				end: await world.page.evaluate(() => Date.now()),
+			});
+		},
+	},
+	{
+		name: "assert a step's time and quiet time",
+		match:
+			/^the (running|ended) "(.+)" step reads "(.+)" and (?:shows no quiet time|reads (amber )?quiet "(.+)")$/,
+		run: async ({ world, match }) => {
+			const row = rowOf(world.page, match[2] ?? "");
+			await expect(row).toHaveAttribute(
+				"data-tool-status",
+				match[1] === "running" ? "running" : "completed",
+			);
+			await expect(row.locator(".activity-time")).toHaveText(match[3] ?? "");
+			const quiet = row.locator(".tool-quiet");
+			if (match[5] === undefined) return await expect(quiet).toHaveCount(0);
+			await expect(quiet).toHaveText(match[5]);
+			if (match[4]) await expect(quiet).toHaveClass(/text-warning/);
+			else await expect(quiet).not.toHaveClass(/text-warning/);
+		},
+	},
+];

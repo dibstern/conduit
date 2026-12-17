@@ -39,11 +39,11 @@ export const turnPanelHandlers: StepHandler[] = [
 	{
 		name: "assert running row design",
 		match:
-			/^the running log row says Running with an accent striped block and no time$/,
-		run: async ({ world }) => {
+			/^the running log row says Running with an accent striped block and "(.+)" so far$/,
+		run: async ({ world, match }) => {
 			const row = panel(world.page).getByTestId("turn-running");
 			await expect(row.locator(".tool-name")).toHaveText("Running");
-			await expect(row.locator("time")).toHaveCount(0);
+			await expect(row.locator("time")).toHaveText(match[1] ?? "");
 			const block = row.getByRole("img", { name: "Running", exact: true });
 			await expect(block).toHaveCSS("width", "9px");
 			await expect(block).toHaveCSS("height", "9px");
@@ -69,6 +69,8 @@ export const turnPanelHandlers: StepHandler[] = [
 			await panel(world.page)
 				.getByRole("button", { name: "Expand turn", exact: true })
 				.click();
+			// The pointer would rest on the head and open its hover card mid-shot.
+			await world.page.mouse.move(0, 0);
 		},
 	},
 	{

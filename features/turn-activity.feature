@@ -565,7 +565,7 @@ Scenario Outline: A running step uses the live row treatment
   And the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the turn log has a running tool
-  Then the running log row says Running with an accent striped block and no time
+  Then the running log row says Running with an accent striped block and "59s" so far
   And the messages region visually matches turn-live-running-row-<viewport> at 98 percent
 
 Examples:

@@ -98,6 +98,7 @@ import { terminalSettingsHandlers } from "./steps/terminalSettings.js";
 import { themeMenuHandlers } from "./steps/themeMenu.js";
 import { titleGenerationSettingsHandlers } from "./steps/titleGenerationSettings.js";
 import { toolDiffHandlers } from "./steps/toolDiff.js";
+import { toolLiveTimerHandlers } from "./steps/toolLiveTimer.js";
 import { toolRowsEndedByRunHandlers } from "./steps/toolRowsEndedByRun.js";
 import { transcriptFeedHandlers } from "./steps/transcriptFeed.js";
 import { turnActivityHandlers } from "./steps/turnActivity.js";
@@ -164,6 +165,7 @@ export const conduitVisualHandlers: StepHandler[] = [
 	...turnTasksHandlers,
 	...launchRailHandlers,
 	...toolRowsEndedByRunHandlers,
+	...toolLiveTimerHandlers,
 	...serverClockHandlers,
 	...htmlPagesHandlers,
 	...taskDrillInHandlers,
