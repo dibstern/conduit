@@ -5,13 +5,11 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Layer, Ref } from "effect";
 import { expect } from "vitest";
 import {
-	clearSession,
 	getDefaultAgent,
 	getDefaultContextWindow,
 	getDefaultModel,
 	getDefaultPermissionMode,
 	getDefaultVariant,
-	getPermissionMode,
 	makeOverridesStateLive,
 	OverridesStateTag,
 	sessionAgent,
@@ -20,7 +18,6 @@ import {
 	setDefaultModel,
 	setDefaultPermissionMode,
 	setDefaultVariant,
-	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 
 describe("SessionOverrides Effect", () => {
@@ -36,50 +33,11 @@ describe("SessionOverrides Effect", () => {
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 
-	it.effect('getPermissionMode defaults to "ask" for an unknown session', () =>
+	it.effect('the default permission mode is "ask" until it is set', () =>
 		Effect.gen(function* () {
-			expect(yield* getPermissionMode("unknown")).toBe("ask");
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect(
-		"getPermissionMode uses the configured default unless the session chose a mode",
-		() =>
-			Effect.gen(function* () {
-				yield* setDefaultPermissionMode("auto");
-
-				expect(yield* getDefaultPermissionMode()).toBe("auto");
-				expect(yield* getPermissionMode("sess-1")).toBe("auto");
-
-				yield* setPermissionMode("sess-1", "full");
-				expect(yield* getPermissionMode("sess-1")).toBe("full");
-				expect(yield* getPermissionMode("sess-2")).toBe("auto");
-			}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("setPermissionMode stores the mode", () =>
-		Effect.gen(function* () {
-			yield* setPermissionMode("sess-1", "full");
-			expect(yield* getPermissionMode("sess-1")).toBe("full");
-
-			yield* setPermissionMode("sess-1", "acceptEdits");
-			expect(yield* getPermissionMode("sess-1")).toBe("acceptEdits");
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect('setPermissionMode("ask") returns flow to ask', () =>
-		Effect.gen(function* () {
-			yield* setPermissionMode("sess-1", "full");
-			yield* setPermissionMode("sess-1", "ask");
-			expect(yield* getPermissionMode("sess-1")).toBe("ask");
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect('clearSession resets mode to "ask"', () =>
-		Effect.gen(function* () {
-			yield* setPermissionMode("sess-1", "full");
-			yield* clearSession("sess-1");
-			expect(yield* getPermissionMode("sess-1")).toBe("ask");
+			expect(yield* getDefaultPermissionMode()).toBe("ask");
+			yield* setDefaultPermissionMode("auto");
+			expect(yield* getDefaultPermissionMode()).toBe("auto");
 		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 
@@ -106,26 +64,10 @@ describe("SessionOverrides Effect", () => {
 			}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 
-	it.effect("clearSession is safe for unknown session", () =>
-		Effect.gen(function* () {
-			yield* clearSession("unknown"); // should not throw
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
-	it.effect("clearSession does not affect other sessions", () =>
-		Effect.gen(function* () {
-			yield* setPermissionMode("sess-1", "full");
-			yield* setPermissionMode("sess-2", "acceptEdits");
-			yield* clearSession("sess-1");
-			expect(yield* getPermissionMode("sess-2")).toBe("acceptEdits");
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
-	);
-
 	it.effect("Layer.fresh provides isolated state per test", () =>
 		Effect.gen(function* () {
 			const ref = yield* OverridesStateTag;
 			const state = yield* Ref.get(ref);
-			expect(state.sessions.size).toBe(0);
 			expect(state.defaultModel).toBeUndefined();
 			expect(state.defaultVariant).toBe("");
 			expect(state.defaultPermissionMode).toBe("ask");

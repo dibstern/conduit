@@ -9,10 +9,9 @@ import { expect, vi } from "vitest";
 import { WsRpcGroup } from "../../../src/lib/contracts/ws-rpc.js";
 import { loadGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
 import { LoggerTag } from "../../../src/lib/domain/project-services/Services/services.js";
-import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
+import { getPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	getDefaultPermissionMode,
-	getPermissionMode,
 	makeOverridesStateLive,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
@@ -73,8 +72,16 @@ describe("WsRpcServerLayer SwitchPermissionMode", () => {
 			.spyOn(claudeInstance, "setPermissionModeEffect")
 			.mockReturnValue(Effect.void);
 		const providerRegistry = new ProviderRegistry([claudeInstance]);
+		const persistenceLayer = makePersistenceEffectLayer(
+			":memory:",
+			"test-project",
+		);
 
 		return Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`
+				INSERT INTO sessions (id, project_id, provider, title, status, created_at, updated_at)
+				VALUES ('session-1', 'test-project', 'claude', 'Switched session', 'idle', 1000, 1000)`;
 			const client = yield* RpcTest.makeClient(WsRpcGroup);
 			const result = yield* client.SwitchPermissionMode({
 				sessionId: "session-1",
@@ -107,21 +114,19 @@ describe("WsRpcServerLayer SwitchPermissionMode", () => {
 					Layer.provideMerge(
 						makeTestHandlerLayer({
 							providerRegistry,
-							persistenceLayer: makePersistenceEffectLayer(
-								":memory:",
-								"test-project",
-							),
+							persistenceLayer,
 							log: makeMockLogger(),
 						}),
 					),
 					Layer.provideMerge(Layer.succeed(LoggerTag)(makeMockLogger())),
+					Layer.provideMerge(persistenceLayer),
 				),
 				{ local: true },
 			),
 		);
 	});
 
-	it.effect("restores the switched mode after a fresh overrides layer", () => {
+	it.effect("keeps the switched mode across a fresh overrides layer", () => {
 		const claudeInstance = makeTestClaudeProviderInstance({});
 		vi.spyOn(claudeInstance, "setPermissionModeEffect").mockReturnValue(
 			Effect.void,
@@ -146,13 +151,12 @@ describe("WsRpcServerLayer SwitchPermissionMode", () => {
 				originId: "browser-1",
 			});
 
-			const restoredMode = yield* Effect.gen(function* () {
-				expect(yield* getPermissionMode(sessionId)).toBe("ask");
-				yield* restoreSessionSettings();
-				return yield* getPermissionMode(sessionId);
-			}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive())));
+			// A restart starts from empty memory; the session row still names the mode.
+			const restartedMode = yield* getPermissionMode(sessionId).pipe(
+				Effect.provide(Layer.fresh(makeOverridesStateLive())),
+			);
 
-			expect(restoredMode).toBe("auto");
+			expect(restartedMode).toBe("auto");
 		}).pipe(
 			Effect.scoped,
 			Effect.provide(

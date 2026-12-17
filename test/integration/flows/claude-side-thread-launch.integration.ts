@@ -10,12 +10,12 @@ import {
 	saveDaemonConfig,
 } from "../../../src/lib/daemon/config-persistence.js";
 import { forkSession } from "../../../src/lib/domain/project-services/Services/session-command.js";
-import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
 	getPermissionMode,
-	setDefaultPermissionMode,
-	setPermissionMode,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+	persistSessionPermissionMode,
+} from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
+import { selectSessionModel } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
+import { setDefaultPermissionMode } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { __setProbeOverrideForTesting } from "../../../src/lib/provider/claude/claude-capabilities-probe.js";
 import type { Options, Query } from "../../../src/lib/provider/claude/types.js";
 import { ProjectShellEnvResolver } from "../../../src/lib/provider/project-shell-env.js";
@@ -142,7 +142,7 @@ describe("Integration: Claude Side Thread launch fence", () => {
 		const parentId = parent["id"];
 		if (typeof parentId !== "string") throw new Error("Missing parent id");
 		await run(setDefaultPermissionMode("full"));
-		await run(setPermissionMode(parentId, "full"));
+		await run(persistSessionPermissionMode(parentId, "full"));
 		const parentEnd = client.waitForTurnEnd(parentId);
 		await client.sendMessage("Reply with pong", { sessionId: parentId });
 		expect((await parentEnd).attention).not.toBe("error");
@@ -162,7 +162,8 @@ describe("Integration: Claude Side Thread launch fence", () => {
 			);
 			reservedId = side.id;
 			expect(await run(getPermissionMode(side.id))).toBe("ask");
-			if (changedPermissions) await run(setPermissionMode(side.id, "full"));
+			if (changedPermissions)
+				await run(persistSessionPermissionMode(side.id, "full"));
 			await run(
 				selectSessionModel(side.id, {
 					providerID: "claude",

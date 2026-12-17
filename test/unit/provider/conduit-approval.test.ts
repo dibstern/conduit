@@ -27,7 +27,6 @@ import {
 import {
 	makeOverridesStateLive,
 	type OverridesStateTag,
-	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
@@ -45,6 +44,7 @@ import {
 	TEST_APPROVAL_TOOL_NAME,
 } from "../../../src/lib/provider/conduit-tools.js";
 import type { SessionPermissionMode } from "../../../src/lib/shared-types.js";
+import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 
 vi.hoisted(() => {
 	process.env["CONDUIT_TEST_APPROVAL_TOOL"] = "1";
@@ -230,7 +230,7 @@ for (const stop of [
 	it(`a stop of ${stop.name} ends the wait and clears the prompt`, async () => {
 		await withStore((harness) =>
 			Effect.gen(function* () {
-				yield* setPermissionMode(SESSION, "plan");
+				yield* seedPermissionMode(SESSION, "plan");
 				expect(
 					yield* answered(harness, () =>
 						cancelConduitToolCalls({ approvals: harness.approvals })(
@@ -279,7 +279,7 @@ it("runs or refuses without asking in the modes that never ask", async () => {
 		Effect.gen(function* () {
 			const replies: Partial<Record<SessionPermissionMode, unknown>> = {};
 			for (const mode of ["acceptEdits", "auto", "full", "dontAsk"] as const) {
-				yield* setPermissionMode(SESSION, mode);
+				yield* seedPermissionMode(SESSION, mode);
 				replies[mode] = yield* harness.answer();
 			}
 			expect(replies).toEqual({

@@ -46,7 +46,6 @@ import {
 } from "../../project-services/Services/services.js";
 import { SessionInboxTag } from "../../project-services/Services/session-inbox.js";
 import type { SessionManagerServiceTag } from "../../project-services/Services/session-manager-service.js";
-import { restoreSessionSettings } from "../../project-services/Services/session-model-settings.js";
 import { backfillSessionPicks } from "../../project-services/Services/session-pick.js";
 import { SessionSetupTag } from "../../project-services/Services/session-setup.js";
 import { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
@@ -187,21 +186,6 @@ export const startProject = (options: {
 		);
 		if (backfilled > 0)
 			log.info(`Backfilled picks for ${backfilled} session(s)`);
-		// Restore only the durable pick; past turns never override it.
-		const restored = yield* restoreSessionSettings().pipe(
-			Effect.catch((error) =>
-				Effect.sync(() => {
-					log.warn(
-						`Could not restore session settings: ${formatErrorDetail(error)}`,
-					);
-					return { permissionModes: 0 };
-				}),
-			),
-		);
-		if (restored.permissionModes > 0)
-			log.info(
-				`Restored permission modes for ${restored.permissionModes} session(s)`,
-			);
 		yield* Deferred.succeed(settingsRestored, undefined);
 		const instances = yield* OpenCodeInstancesTag;
 		const workspace = yield* SessionWorkspaceTag;

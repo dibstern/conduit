@@ -767,8 +767,8 @@
 		"timeout-override": 18
 	},
 	"test/integration/daemon/daemon-overrides.test.ts": {
-		"polling": 2,
-		"timeout-override": 4
+		"polling": 1,
+		"timeout-override": 2
 	},
 	"test/integration/daemon/daemon-provider-adapters.test.ts": {
 		"polling": 11,

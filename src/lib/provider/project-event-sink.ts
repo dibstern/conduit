@@ -4,7 +4,7 @@
 // piggy-back on. Permissions and questions persist through the same path.
 
 import { randomUUID } from "node:crypto";
-import { Effect, Exit, Option, Schema } from "effect";
+import { Effect, Exit, Option } from "effect";
 import { SqlError } from "effect/sql/SqlError";
 import type { ProviderRuntimeEvent } from "../contracts/providers/provider-runtime-event.js";
 import { RunnerWriteOrigin } from "../contracts/stored-event.js";
@@ -22,12 +22,7 @@ import { EventStoreError } from "../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerError } from "../persistence/effect/projection-runner-effect.js";
 import { PersistenceError } from "../persistence/errors.js";
 import { createEventId } from "../persistence/events.js";
-import {
-	type PermissionId,
-	type SessionPermissionMode,
-	SessionPermissionModeSchema,
-} from "../shared-types.js";
-import { isRecord } from "../utils.js";
+import type { PermissionId } from "../shared-types.js";
 import { MissingPendingInteractions } from "./errors.js";
 import {
 	type EventSinkError,
@@ -51,15 +46,6 @@ const log = createLogger("project-event-sink");
 export interface ProjectEventSinkDeps {
 	readonly sessionId: string;
 	readonly providerId?: string;
-	/**
-	 * Optional hook for a permission mode the SDK reported as actually in force.
-	 * The durable event and the client message both ride the normal translation
-	 * path; this is the third place conduit keeps a mode -- the project's live
-	 * per-session override, which the next turn reads.
-	 */
-	readonly applyReportedPermissionMode?: (
-		mode: SessionPermissionMode,
-	) => Effect.Effect<void, Error>;
 	/** Durable runtime ingestion owner: translates and persists provider output. */
 	readonly ingestion: Pick<ProviderRuntimeIngestion, "ingest">;
 	/** Effect-owned pending interaction state. Required when permission/question methods are used. */
@@ -119,24 +105,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 		});
 	}
 
-	const applyReportedPermissionMode = (
-		event: ProviderRuntimeEvent,
-	): Effect.Effect<void> =>
-		Effect.gen(function* () {
-			const apply = deps.applyReportedPermissionMode;
-			if (!apply) return;
-			const mode = Schema.decodeUnknownOption(SessionPermissionModeSchema)(
-				isRecord(event.data) ? event.data["mode"] : undefined,
-			);
-			if (Option.isNone(mode)) return;
-			const result = yield* Effect.result(guardCurrentWrite(apply(mode.value)));
-			if (result._tag === "Failure") {
-				log.warn(
-					`Failed to apply SDK-reported permission mode ${mode.value} (session=${sessionId}): ${result.failure instanceof Error ? result.failure.message : result.failure}`,
-				);
-			}
-		});
-
 	// Asks and their resolutions are canonical events, as they are for
 	// OpenCode: the store is what wakes a snoozed session and what the snooze
 	// guard reads. A failed ask is logged and leaves no waiter registered.
@@ -188,11 +156,6 @@ export function createProjectEventSink(deps: ProjectEventSinkDeps): EventSink {
 			return Effect.gen(function* () {
 				// A write that lost its authority drops the whole event.
 				if (Option.isNone(yield* guardCurrentWrite(Effect.void))) return;
-				// The live override has to track the SDK too, and it is project
-				// state rather than an event, so ingestion never sees it.
-				if (event.type === "session.permission_mode_changed") {
-					yield* applyReportedPermissionMode(event);
-				}
 				yield* guardCurrentWrite(
 					deps.ingestion.ingest(event).pipe(Effect.mapError(toEventSinkError)),
 				);

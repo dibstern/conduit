@@ -19,6 +19,7 @@ import {
 import { ConfigTag } from "../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeOverridesStateLive } from "../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makePersistenceEffectLayer } from "../../src/lib/persistence/effect/live.js";
 import {
 	handleSSEEventEffect,
 	type SSEWiringDeps,
@@ -58,6 +59,7 @@ export function makeSSETestServices() {
 		),
 		Layer.succeed(ConfigTag)(makeMockConfig()),
 		Layer.succeed(ProjectSettingsTag)(projectSettings),
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 	return {
 		pendingInteractions,

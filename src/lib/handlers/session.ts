@@ -28,7 +28,6 @@ import {
 	projectSessionManager,
 	SessionManagerServiceTag,
 } from "../domain/project-services/Services/session-manager-service.js";
-import { clearSession as clearEffectOverrideSession } from "../domain/project-services/Services/session-overrides-state.js";
 import { SessionWorkspaceTag } from "../domain/project-services/Services/session-workspace.js";
 import {
 	cleanupSessionWorktrees,
@@ -796,7 +795,6 @@ export const forkSessionForClient = ({
 		});
 
 		yield* sessionManagerService.holdSession(forked.id);
-		yield* clearEffectOverrideSession(sessionId);
 
 		// The forking tab gets the lineage in its response; other tabs read it
 		// off the family row.

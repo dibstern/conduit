@@ -89,10 +89,6 @@ import { ConfigTag, LoggerTag } from "./services.js";
 import { inheritRead, markSeen } from "./session-attention.js";
 import type { ProjectSessionManagerParts } from "./session-manager-service.js";
 import {
-	OverridesStateTag,
-	setPermissionMode,
-} from "./session-overrides-state.js";
-import {
 	loadServerSessionPick,
 	resolveServerSessionPick,
 	sessionPickEvents,
@@ -823,7 +819,6 @@ export const forkOpenCodeSession = (
 		const ids = yield* Effect.serviceOption(OpenCodeSessionIds);
 		const commitAndSignal = yield* makeCommitAndSignal;
 		const workspace = yield* Effect.serviceOption(SessionWorkspaceTag);
-		const overrides = yield* Effect.serviceOption(OverridesStateTag);
 		// OpenCode names the fork and re-ids every copy it makes (82tn.81). The fork and its
 		// binding are one step inside the id map's gate, so the copies' events wait for the
 		// binding instead of adopting the fork, and a crash between them leaves no session.
@@ -924,10 +919,6 @@ export const forkOpenCodeSession = (
 						yield* workspace.value.inherit(session.id, parentSessionId, {
 							project,
 						});
-					if (side && overrides._tag === "Some")
-						yield* setPermissionMode(session.id, "ask").pipe(
-							Effect.provideService(OverridesStateTag, overrides.value),
-						);
 				}),
 			);
 			yield* workspace._tag === "Some"
@@ -1457,9 +1448,6 @@ const forkSessionInWorkspace = (
 						Effect.provideService(SqlClient.SqlClient, sql.value),
 					);
 					if (fork.saveProviderState) yield* fork.saveProviderState();
-					// Ask applies before the row is announced, so no send can reach the
-					// Side Thread first.
-					if (side) yield* setPermissionMode(id, "ask");
 					return current.boundary;
 				}),
 			);

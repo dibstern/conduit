@@ -8,6 +8,7 @@ import { PendingInteractionServiceLive } from "../../../src/lib/domain/project-s
 import { ConfigTag } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
 import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import {
 	handleSSEEventEffect,
 	type SSEWiringDeps,
@@ -59,6 +60,7 @@ function createServicesLayer() {
 			mockSessionManagers(makeMockSessionManagerService()),
 		),
 		Layer.succeed(ConfigTag)(makeMockConfig()),
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 }
 

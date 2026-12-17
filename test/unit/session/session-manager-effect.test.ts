@@ -29,15 +29,15 @@ import {
 import { SessionCommandError } from "../../../src/lib/domain/project-services/Services/session-command.js";
 import { SessionManagerError } from "../../../src/lib/domain/project-services/Services/session-manager-error.js";
 import { listSessions } from "../../../src/lib/domain/project-services/Services/session-manager-list.js";
-import { persistSessionPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
+import {
+	getPermissionMode,
+	persistSessionPermissionMode,
+} from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	deleteSession,
 	projectSessionManager,
 } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
-	getOverrides,
-	getPermissionMode,
 	makeOverridesStateLive,
 	setDefaultPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
@@ -610,15 +610,13 @@ describe("SessionManager Effect", () => {
 	);
 
 	it.effect(
-		"restores valid permission modes in one read and leaves model settings on the row",
+		"reads valid permission modes from the row and defaults the rest",
 		() => {
 			const dir = mkdtempSync(join(tmpdir(), "conduit-restore-mode-"));
 			const filename = join(dir, "events.db");
 
 			return Effect.gen(function* () {
 				const sql = yield* SqlClient.SqlClient;
-				const runner = yield* ProjectionRunnerEffectTag;
-				yield* runner.markRecovered();
 				yield* sql`
 					INSERT INTO sessions (
 						id, project_id, provider, title, status, permission_mode, created_at, updated_at
@@ -626,38 +624,11 @@ describe("SessionManager Effect", () => {
 						('ses-auto', 'test-project', 'claude', 'Auto', 'idle', 'auto', 1000, 1000),
 						('ses-default', 'test-project', 'claude', 'Default', 'idle', NULL, 1000, 1000),
 						('ses-invalid', 'test-project', 'claude', 'Invalid', 'idle', 'broken', 1000, 1000)`;
-				yield* sql`INSERT INTO sessions (
-					id, project_id, provider, title, status, created_at, updated_at,
-					model_id, model_provider, variant, context_window, permission_mode
-				) VALUES
-					('ses-complete', 'test-project', 'claude', 'Complete', 'idle', 1000, 1000, 'model', 'claude', 'high', '1m', 'full'),
-					('ses-model-only', 'test-project', 'claude', 'Partial', 'idle', 1000, 1000, 'model', NULL, NULL, NULL, NULL),
-					('ses-provider-only', 'test-project', 'claude', 'Partial', 'idle', 1000, 1000, NULL, 'claude', NULL, NULL, NULL),
-					('ses-variant', 'test-project', 'claude', 'Empty', 'idle', 1000, 1000, NULL, NULL, '', NULL, NULL),
-					('ses-context', 'test-project', 'claude', 'Empty', 'idle', 1000, 1000, NULL, NULL, NULL, '', NULL)`;
 				yield* setDefaultPermissionMode("plan");
-				const read = yield* ReadQueryEffectTag;
-				const fullRead = vi.fn(read.listSessions);
-				expect(
-					yield* restoreSessionSettings().pipe(
-						Effect.provideService(ReadQueryEffectTag, {
-							...read,
-							listSessions: fullRead,
-						}),
-					),
-				).toEqual({ permissionModes: 2 });
-				expect(fullRead).not.toHaveBeenCalled();
 				expect(yield* getPermissionMode("ses-auto")).toBe("auto");
 				expect(yield* getPermissionMode("ses-default")).toBe("plan");
 				expect(yield* getPermissionMode("ses-invalid")).toBe("plan");
-				expect(yield* getOverrides("ses-invalid")).toBeUndefined();
-				expect(yield* getOverrides("ses-model-only")).toBeUndefined();
-				expect(yield* getOverrides("ses-provider-only")).toBeUndefined();
-				expect(yield* getOverrides("ses-variant")).toBeUndefined();
-				expect(yield* getOverrides("ses-context")).toBeUndefined();
-				expect(yield* getOverrides("ses-complete")).toEqual({
-					permissionMode: "full",
-				});
+				expect(yield* getPermissionMode("ses-missing")).toBe("plan");
 			}).pipe(
 				Effect.provide(
 					Layer.merge(

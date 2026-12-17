@@ -565,7 +565,7 @@ async function main(): Promise<void> {
 				),
 			).href
 		)) as typeof import("../../src/lib/domain/project-services/Services/session-overrides-state.js");
-		const { persistSessionPermissionMode } = (await import(
+		const { getPermissionMode, persistSessionPermissionMode } = (await import(
 			pathToFileURL(
 				join(
 					codeRoot,
@@ -592,31 +592,17 @@ async function main(): Promise<void> {
 					if (sessionId) {
 						const fixture = JSON.parse(
 							readFileSync(join(root, "daemon-overrides-proof.json"), "utf8"),
-						) as {
-							seedSession?: string;
-							inspectSessions?: string[];
-						};
-						// Inject state in the real project services. The row keeps the
-						// mode for startup restoration; the change count lives only in
-						// memory, so a rebuilt OverridesState would lose it.
+						) as { seedSession?: string };
+						// Switch the mode through the real project services; its row owns it.
 						if (fixture.seedSession === sessionId && !seeded.has(sessionId)) {
 							seeded.add(sessionId);
-							yield* overrides.setPermissionMode(sessionId, "full");
 							yield* persistSessionPermissionMode(sessionId, "full");
 						}
 						record({
 							kind: "state",
 							sessionId,
 							defaultAgent: yield* overrides.getDefaultAgent(),
-							overrides: yield* overrides.getOverrides(sessionId),
-							entries: yield* Effect.forEach(
-								fixture.inspectSessions ?? [],
-								(id) =>
-									Effect.map(overrides.getOverrides(id), (state) => ({
-										sessionId: id,
-										overrides: state,
-									})),
-							),
+							permissionMode: yield* getPermissionMode(sessionId),
 						});
 					}
 					return yield* resolveCall.call(engine, request);

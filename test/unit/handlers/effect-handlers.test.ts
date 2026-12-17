@@ -68,6 +68,7 @@ import {
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerError } from "../../../src/lib/domain/project-services/Services/session-manager-error.js";
+import { getPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	projectSessionManager,
 	type SessionManagerService,
@@ -79,9 +80,7 @@ import {
 } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
 import {
 	getDefaultPermissionMode,
-	getPermissionMode,
 	makeOverridesStateLive,
-	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { switchContextWindowForSession } from "../../../src/lib/handlers/context-window.js";
 import {
@@ -156,6 +155,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { makeBaseSendTurnInput } from "../../helpers/mock-sdk.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 import { TestSessionBindings } from "../../helpers/session-bindings.js";
 
 const seedSessionPick = (
@@ -1442,26 +1442,6 @@ describe("handleForkSession", () => {
 	);
 
 	it.effect(
-		"clears Effect override state for the forked source session",
-		() => {
-			const layer = makeForkSessionLayer();
-
-			return Effect.gen(function* () {
-				yield* setPermissionMode("ses-parent", "full");
-
-				yield* handleForkSession("client-1", {
-					sessionId: "ses-parent",
-					messageId: "msg-1",
-				});
-
-				expect(yield* getPermissionMode("ses-parent")).toBe(
-					yield* getDefaultPermissionMode(),
-				);
-			}).pipe(Effect.provide(layer, { local: true }));
-		},
-	);
-
-	it.effect(
 		"returns the persisted fork boundary without recomputing metadata",
 		() => {
 			const serviceListSessions = vi.fn(() =>
@@ -1584,10 +1564,11 @@ describe("setDefaultPermissionModeGlobally", () => {
 				Layer.succeed(ConfigTag)(mockConfig({ configDir })),
 				makeOverridesStateLive(),
 				ProjectSettingsLive,
+				makePersistenceEffectLayer(":memory:", "test-project"),
 			);
 
 			return Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "full");
+				yield* seedPermissionMode("session-1", "full");
 
 				const mode = yield* setDefaultPermissionModeGlobally({
 					clientId: "client-1",

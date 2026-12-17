@@ -10,10 +10,8 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionManagerServiceTag } from "../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	makeOverridesStateLive,
-	setPermissionMode,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import {
 	handleSSEEventEffect,
 	type SSEWiringDeps,
@@ -25,6 +23,7 @@ import {
 	mockSessionManagers,
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
+import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 
 const permissionAskedEvent = (
 	permission = "edit",
@@ -51,6 +50,7 @@ const makeEffectLayer = () =>
 			} as never),
 		),
 		Layer.succeed(ConfigTag)(makeMockConfig()),
+		makePersistenceEffectLayer(":memory:", "test-project"),
 	);
 
 const makeEffectDeps = (
@@ -76,7 +76,7 @@ describe("handleSSEEventEffect", () => {
 		const dispatchEffect = vi.fn(() => Effect.void);
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "full");
+				yield* seedPermissionMode("session-1", "full");
 				for (let attempt = 0; attempt < 2; attempt++) {
 					yield* handleSSEEventEffect(effectDeps, permissionAskedEvent(), {
 						providerProcessId: "opencode:original",
@@ -138,6 +138,7 @@ describe("handleSSEEventEffect", () => {
 							} as never),
 						),
 						Layer.succeed(ConfigTag)(makeMockConfig()),
+						makePersistenceEffectLayer(":memory:", "test-project"),
 					),
 					{ local: true },
 				),
@@ -153,7 +154,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "full");
+				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
 				const pendingInteractions = yield* PendingInteractionServiceTag;
 				expect(
@@ -171,7 +172,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "acceptEdits");
+				yield* seedPermissionMode("session-1", "acceptEdits");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent("edit"));
 			}).pipe(Effect.provide(makeEffectLayer(), { local: true })),
 		);
@@ -185,7 +186,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "acceptEdits");
+				yield* seedPermissionMode("session-1", "acceptEdits");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent("bash"));
 				const pendingInteractions = yield* PendingInteractionServiceTag;
 				expect(
@@ -203,7 +204,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "auto");
+				yield* seedPermissionMode("session-1", "auto");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
 				const pendingInteractions = yield* PendingInteractionServiceTag;
 				expect(
@@ -238,7 +239,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "full");
+				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
 				const pendingInteractions = yield* PendingInteractionServiceTag;
 				expect(
@@ -253,7 +254,7 @@ describe("handleSSEEventEffect", () => {
 
 		await Effect.runPromise(
 			Effect.gen(function* () {
-				yield* setPermissionMode("session-1", "full");
+				yield* seedPermissionMode("session-1", "full");
 				yield* handleSSEEventEffect(effectDeps, permissionAskedEvent());
 				const pendingInteractions = yield* PendingInteractionServiceTag;
 				expect(

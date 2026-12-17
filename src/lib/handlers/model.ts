@@ -39,14 +39,13 @@ import {
 	type OpenCodeProviderList,
 	OrchestrationEngineTag,
 } from "../domain/project-services/Services/services.js";
+import { sessionPermissionMode } from "../domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	selectSessionModel,
 	selectSessionSetting,
 } from "../domain/project-services/Services/session-model-settings.js";
 import {
 	getDefaultModel,
-	getDefaultPermissionMode,
-	getPermissionMode,
 	type ModelOverride,
 	OverridesStateTag,
 	sessionModel,
@@ -618,9 +617,7 @@ export const getModelsResponse = (
 				options: cloneContextWindowOptions(options.contextWindows) ?? [],
 			},
 			// No session yet: the mode a new session would start in.
-			permissionMode: activeId
-				? yield* getPermissionMode(activeId)
-				: yield* getDefaultPermissionMode(),
+			permissionMode: yield* sessionPermissionMode(stored),
 			...(modelExecution === undefined ? {} : { modelExecution }),
 		};
 	});

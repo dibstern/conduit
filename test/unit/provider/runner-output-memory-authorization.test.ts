@@ -2,11 +2,6 @@ import { describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { expect } from "vitest";
 import { accountsStateFromInstances } from "../../../src/lib/account-directory.js";
-import {
-	getPermissionMode,
-	makeOverridesStateLive,
-	setPermissionMode,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { configuredClaudeConfigDir } from "../../../src/lib/provider/claude/claude-sdk-env.js";
 import { createProjectEventSink } from "../../../src/lib/provider/project-event-sink.js";
 import { makeRunnerAuthority } from "../../../src/lib/provider/runner/runner-authority.js";
@@ -90,8 +85,19 @@ const fixture = (deps: Partial<RunnerProviderInstanceDeps> = {}) =>
 	});
 
 describe("runner output memory authorization", () => {
-	it.effect("permission override checks the grant at its memory mutation", () =>
+	it.effect("drops a delayed permission-mode output before ingesting it", () =>
 		Effect.gen(function* () {
+			const changes: string[] = [];
+			const sink = createProjectEventSink({
+				sessionId: "s",
+				ingestion: {
+					ingest: () =>
+						Effect.sync(() => {
+							changes.push("mode");
+							return 0;
+						}),
+				},
+			});
 			const authority = yield* makeRunnerAuthority();
 			const grant = (yield* authority.adopt(
 				[{ runnerId: "runner", sessionId: "s" }],
@@ -107,7 +113,16 @@ describe("runner output memory authorization", () => {
 					Effect.gen(function* () {
 						yield* Deferred.succeed(entered, undefined);
 						yield* Deferred.await(resume);
-						yield* setPermissionMode("s", "plan");
+						yield* sink.push({
+							eventId: "mode",
+							sessionId: "s",
+							type: "session.permission_mode_changed",
+							data: { sessionId: "s", mode: "plan" },
+							providerId: "claude",
+							providerRefs: {},
+							rawSource: { kind: "claude.sdk" },
+							createdAt: 1,
+						});
 					}),
 				)
 				.pipe(Effect.forkChild);
@@ -115,56 +130,8 @@ describe("runner output memory authorization", () => {
 			yield* authority.revoke(grant, "superseded");
 			yield* Deferred.succeed(resume, undefined);
 			yield* Fiber.join(output);
-			expect(yield* getPermissionMode("s")).toBe("ask");
-		}).pipe(Effect.provide(makeOverridesStateLive())),
-	);
-	it.effect(
-		"drops a delayed permission-mode output before updating the override",
-		() =>
-			Effect.gen(function* () {
-				const changes: string[] = [];
-				const sink = createProjectEventSink({
-					sessionId: "s",
-					ingestion: { ingest: () => Effect.succeed(0) },
-					applyReportedPermissionMode: () =>
-						Effect.sync(() => {
-							changes.push("mode");
-						}),
-				});
-				const authority = yield* makeRunnerAuthority();
-				const grant = (yield* authority.adopt(
-					[{ runnerId: "runner", sessionId: "s" }],
-					"live",
-				)).grants.get("runner");
-				if (!grant) return yield* Effect.die("Missing adopted grant");
-				const entered = yield* Deferred.make<void>();
-				const resume = yield* Deferred.make<void>();
-				const output = yield* authority
-					.guarded(
-						grant,
-						{ kind: "output" },
-						Effect.gen(function* () {
-							yield* Deferred.succeed(entered, undefined);
-							yield* Deferred.await(resume);
-							yield* sink.push({
-								eventId: "mode",
-								sessionId: "s",
-								type: "session.permission_mode_changed",
-								data: { sessionId: "s", mode: "plan" },
-								providerId: "claude",
-								providerRefs: {},
-								rawSource: { kind: "claude.sdk" },
-								createdAt: 1,
-							});
-						}),
-					)
-					.pipe(Effect.forkChild);
-				yield* Deferred.await(entered);
-				yield* authority.revoke(grant, "superseded");
-				yield* Deferred.succeed(resume, undefined);
-				yield* Fiber.join(output);
-				expect(changes).toEqual([]);
-			}),
+			expect(changes).toEqual([]);
+		}),
 	);
 	it.effect(
 		"does not register a permission waiter after its ingestion resumes stale",

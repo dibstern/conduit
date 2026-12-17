@@ -1,11 +1,44 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
 import { ProjectionRunnerEffectTag } from "../../../persistence/effect/projection-runner-effect.js";
 import { canonicalEvent } from "../../../persistence/events.js";
-import type { SessionPermissionMode } from "../../../shared-types.js";
+import type { SessionRow } from "../../../persistence/read-model-types.js";
+import {
+	type SessionPermissionMode,
+	SessionPermissionModeSchema,
+} from "../../../shared-types.js";
 import { SessionManagerError } from "./session-manager-error.js";
+import { getDefaultPermissionMode } from "./session-overrides-state.js";
+
+// The session row owns a session's permission mode: the projector writes it
+// from the creation event and each session.permission_mode_changed, whether a
+// browser switched it or the provider reported it.
+
+const isPermissionMode = Schema.is(SessionPermissionModeSchema);
+
+/**
+ * A session row's permission mode. A row that names none uses the configured
+ * default, which is "ask" until it is set.
+ */
+export const sessionPermissionMode = (
+	row: Pick<SessionRow, "permission_mode"> | undefined,
+) => {
+	const mode = row?.permission_mode;
+	return isPermissionMode(mode)
+		? Effect.succeed(mode)
+		: getDefaultPermissionMode();
+};
+
+/** The session's permission mode, read from its row. */
+export const getPermissionMode = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [row] = yield* sql<Pick<SessionRow, "permission_mode">>`
+			SELECT permission_mode FROM sessions WHERE id = ${sessionId}`;
+		return yield* sessionPermissionMode(row);
+	});
 
 export const persistSessionPermissionMode = (
 	sessionId: string,

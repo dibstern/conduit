@@ -22,6 +22,7 @@ import {
 	type StoredEvent,
 } from "../../src/lib/persistence/events.js";
 import type { MessageWithParts } from "../../src/lib/persistence/read-model-types.js";
+import type { SessionPermissionMode } from "../../src/lib/shared-types.js";
 
 export const FIXED_TEST_TIMESTAMP = 1_000_000_000_000;
 export const FIXED_TEST_TIMESTAMP_2 = 1_000_000_060_000;
@@ -210,6 +211,20 @@ export interface TestHarness {
 	) => Promise<MessageWithParts[]>;
 	readonly close: () => Promise<void>;
 }
+
+/** Gives the session's row this permission mode, as its creation or a later switch would. */
+export const seedPermissionMode = (
+	sessionId: string,
+	mode: SessionPermissionMode,
+) =>
+	Effect.flatMap(SqlClient.SqlClient, (sql) =>
+		sql`
+			INSERT INTO sessions (id, provider, title, status, permission_mode, created_at, updated_at)
+			VALUES (${sessionId}, 'opencode', 'Test Session', 'idle', ${mode}, ${FIXED_TEST_TIMESTAMP}, ${FIXED_TEST_TIMESTAMP})
+			ON CONFLICT(id) DO UPDATE SET permission_mode = excluded.permission_mode`.pipe(
+			Effect.asVoid,
+		),
+	);
 
 /** A migrated in-memory event store for seeding read-model rows directly. */
 export function createTestHarness(): TestHarness {

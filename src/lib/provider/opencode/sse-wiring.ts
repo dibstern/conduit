@@ -3,6 +3,7 @@
 // notifications using RPC viewer presence.
 
 import { Data, Effect, Fiber, Option, Result, Schema } from "effect";
+import type { SqlClient } from "effect/sql";
 import type { SqlError } from "effect/sql/SqlError";
 import { OpenCodeEventSchema } from "../../contracts/providers/opencode-sdk.js";
 import type { OpenCodeConnectionStatus } from "../../contracts/ws-rpc.js";
@@ -27,14 +28,12 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "../../domain/project-services/Services/services.js";
+import { getPermissionMode } from "../../domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	projectSessionManager,
 	type SessionManagerServiceTag,
 } from "../../domain/project-services/Services/session-manager-service.js";
-import {
-	getPermissionMode,
-	type OverridesStateTag,
-} from "../../domain/project-services/Services/session-overrides-state.js";
+import type { OverridesStateTag } from "../../domain/project-services/Services/session-overrides-state.js";
 import type { OpenCodeTerminalService } from "../../domain/project-services/Services/terminal-service.js";
 import * as Failure from "../../effect/failure-classification.js";
 import type { Logger } from "../../logger.js";
@@ -562,8 +561,11 @@ export const handleSSEEventEffect = (
 
 		if (event.type === "permission.asked") {
 			const input = permissionRequestInput(event, eventSessionId);
+			// A mode that cannot be read asks, so the prompt still reaches the user.
 			const mode = input?.sessionId
-				? yield* getPermissionMode(input.sessionId)
+				? yield* getPermissionMode(input.sessionId).pipe(
+						Effect.orElseSucceed(() => "ask" as const),
+					)
 				: ("ask" as const);
 			const reply = deps.replyPermission;
 			let autoApproved = false;
@@ -704,6 +706,7 @@ export const wireSSEConsumerEffect = (
 			| ConfigTag
 			| ProjectSettingsTag
 			| AlertsTag
+			| SqlClient.SqlClient
 		>();
 		// Held for the caller's scope, so a closed project leaves no listener behind.
 		yield* Effect.acquireRelease(

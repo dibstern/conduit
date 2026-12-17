@@ -1,4 +1,4 @@
-import { Effect, Ref, Schema } from "effect";
+import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { makeCommitAndSignal } from "../../../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../../../persistence/effect/event-store-effect.js";
@@ -7,13 +7,8 @@ import {
 	canonicalEvent,
 	type EventPayloadMap,
 } from "../../../persistence/events.js";
-import type { SessionRow } from "../../../persistence/read-model-types.js";
-import { SessionPermissionModeSchema } from "../../../shared-types.js";
 import { SessionManagerError } from "./session-manager-error.js";
-import {
-	type ModelOverride,
-	OverridesStateTag,
-} from "./session-overrides-state.js";
+import type { ModelOverride } from "./session-overrides-state.js";
 
 // A session's model, effort, context window and agent live only on the session
 // row, written by its projector (ni8.55, 5dwwx.18). The canonical event bumps
@@ -59,52 +54,4 @@ export const selectSessionModel = (sessionId: string, model: ModelOverride) =>
 		sessionId,
 		modelId: model.modelID,
 		providerId: model.providerID,
-	});
-
-/**
- * Load the projected permission modes back into memory after a restart. The
- * session row is the durable pick, including choices changed after the last turn.
- */
-export const restoreSessionSettings = () =>
-	Effect.gen(function* () {
-		const sql = yield* SqlClient.SqlClient;
-		const store = yield* EventStoreEffectTag;
-		const projectionRunner = yield* ProjectionRunnerEffectTag;
-		if (!(yield* projectionRunner.isRecovered()))
-			yield* projectionRunner.recover().pipe(
-				Effect.mapError(
-					(cause) =>
-						new SessionManagerError({
-							operation: "restoreSessionSettings.recover",
-							cause,
-						}),
-				),
-			);
-		const rows = yield* sql<Pick<SessionRow, "id" | "permission_mode">>`
-			SELECT id, permission_mode FROM sessions
-			WHERE project_id = ${store.projectId} AND permission_mode IS NOT NULL`.pipe(
-			Effect.mapError(
-				(cause) =>
-					new SessionManagerError({
-						operation: "restoreSessionSettings.read",
-						cause,
-					}),
-			),
-		);
-		const isPermissionMode = Schema.is(SessionPermissionModeSchema);
-		const ref = yield* OverridesStateTag;
-		return yield* Ref.modify(ref, (state) => {
-			const sessions = new Map(state.sessions);
-			let permissionModes = 0;
-			for (const row of rows) {
-				if (!isPermissionMode(row.permission_mode)) continue;
-				permissionModes += 1;
-				sessions.set(row.id, {
-					...sessions.get(row.id),
-					projectId: store.projectId,
-					permissionMode: row.permission_mode,
-				});
-			}
-			return [{ permissionModes }, { ...state, sessions }] as const;
-		});
 	});

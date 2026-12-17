@@ -94,10 +94,8 @@ import {
 	unsnoozeSession,
 } from "./session-manager-triage.js";
 import {
-	clearSession,
 	getDefaultPermissionMode,
 	OverridesStateTag,
-	setPermissionMode,
 } from "./session-overrides-state.js";
 import {
 	loadServerSessionPick,
@@ -607,12 +605,6 @@ export const deleteSession = (
 			),
 		);
 		if (!applied) return false;
-		const overrides = yield* Effect.serviceOption(OverridesStateTag);
-		if (overrides._tag === "Some")
-			yield* Effect.forEach(deleted, (id) => clearSession(id), {
-				discard: true,
-			}).pipe(Effect.provideService(OverridesStateTag, overrides.value));
-
 		const drafts = yield* InputDraftsTag;
 		yield* Effect.forEach(deleted, (id) =>
 			drafts
@@ -921,7 +913,6 @@ const makeServiceCreateSession = ({
 						new SessionManagerError({ operation: "createSession", cause }),
 				),
 			);
-			yield* setPermissionMode(session.id, permissionMode);
 			return session;
 		}).pipe(
 			Effect.mapError((cause) =>

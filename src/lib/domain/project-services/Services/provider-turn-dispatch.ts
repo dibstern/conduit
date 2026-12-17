@@ -76,11 +76,8 @@ import {
 	OpenCodeModelServiceTag,
 	OrchestrationEngineTag,
 } from "./services.js";
-import {
-	getPermissionMode,
-	OverridesStateTag,
-	setPermissionMode,
-} from "./session-overrides-state.js";
+import { sessionPermissionMode } from "./session-manager-permission-mode.js";
+import type { OverridesStateTag } from "./session-overrides-state.js";
 import { storedSessionPick } from "./session-pick.js";
 import { SessionSetupTag } from "./session-setup.js";
 import {
@@ -399,16 +396,11 @@ const restoreFailedPlacement = (
 export const makeEventSinkFactory = Effect.gen(function* () {
 	const pendingInteractionService = yield* PendingInteractionServiceTag;
 	const runtime = yield* Effect.context<OverridesStateTag>();
-	const overridesRef = yield* OverridesStateTag;
 	const ingestion = yield* ProviderRuntimeIngestionTag;
 	return (sessionId: string, driver: string) =>
 		createProjectEventSink({
 			sessionId,
 			providerId: driver,
-			applyReportedPermissionMode: (mode) =>
-				setPermissionMode(sessionId, mode).pipe(
-					Effect.provideService(OverridesStateTag, overridesRef),
-				),
 			ingestion: {
 				ingest: (event, onPrompt) =>
 					Effect.contextWith((caller: Context.Context<never>) =>
@@ -691,7 +683,7 @@ const prepareEngineTurnInput = (
 			...buildSessionLaunchInput(
 				account,
 				settings,
-				yield* getPermissionMode(resolvedInput.sessionId),
+				yield* sessionPermissionMode(sessionRow),
 				folders,
 				resolvedInput.agent,
 			),

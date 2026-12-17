@@ -52,7 +52,7 @@ import {
 } from "../../project-services/Services/model-catalog.js";
 import { OpenCodeModelServiceTag } from "../../project-services/Services/services.js";
 import { SessionEventBusTag } from "../../project-services/Services/session-event-bus.js";
-import { getPermissionMode } from "../../project-services/Services/session-overrides-state.js";
+import { getPermissionMode } from "../../project-services/Services/session-manager-permission-mode.js";
 import { AccountDirectory } from "./account-directory.js";
 import { allProjects, ProjectRegistryTag } from "./project-registry-service.js";
 import {
@@ -329,6 +329,7 @@ export interface SessionOrchestrationService {
 		| UnknownModel
 		| SessionDirectoryReadError
 		| ProjectServicesError
+		| SqlError
 		| Rpc.Error<typeof CreateSession>
 		| Rpc.Error<typeof SubmitInput>
 	>;

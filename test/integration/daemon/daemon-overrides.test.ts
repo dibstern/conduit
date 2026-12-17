@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
-import type { SessionState } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
 interface Observation {
@@ -10,15 +9,11 @@ interface Observation {
 	at: number;
 	sessionId: string;
 	defaultAgent?: string;
-	overrides?: SessionState;
-	entries?: {
-		sessionId: string;
-		overrides?: SessionState;
-	}[];
+	permissionMode?: string;
 }
 
-// Failures: A's live default is absent in B; replacement loses transient
-// overrides; removal or deletion leaks them or clears a sibling's.
+// Failures: A's live default is absent in B; a project reopening loses a
+// session's permission mode.
 describe("daemon overrides ownership", () => {
 	let harness: ProcessHarness | undefined;
 	let evidence: Record<string, unknown> = {};
@@ -72,7 +67,7 @@ describe("daemon overrides ownership", () => {
 		}
 	});
 
-	it("shares live defaults across projects and retains overrides across a project reopening", async () => {
+	it("shares live defaults across projects and keeps a session's permission mode across a project reopening", async () => {
 		const fixture = ProcessHarness.create({
 			restartProof: true,
 			runnerLifecycle: { idleTimeoutMs: null },
@@ -123,7 +118,7 @@ describe("daemon overrides ownership", () => {
 		const before = observations()
 			.filter(({ sessionId }) => sessionId === sessionA)
 			.at(-1);
-		expect(before?.overrides?.permissionMode).toBe("full");
+		expect(before?.permissionMode).toBe("full");
 
 		const extra = join(fixture.root, "added-folder");
 		mkdirSync(extra);
@@ -151,104 +146,8 @@ describe("daemon overrides ownership", () => {
 			.at(-1);
 		evidence = { ...evidence, final };
 		expect.soft(bDefault?.defaultAgent).toBe("daemon-default-agent");
-		expect.soft(after?.overrides).toEqual(before?.overrides);
-		expect.soft(final?.overrides).toEqual(before?.overrides);
-	}, 60_000);
-
-	it("clears removed-project state and re-adds the same slug without transient overrides", async () => {
-		const fixture = ProcessHarness.create({
-			restartProof: true,
-			runnerLifecycle: { idleTimeoutMs: null },
-		});
-		harness = fixture;
-		const control = join(fixture.root, "daemon-overrides-proof.json");
-		writeFileSync(control, "{}");
-		writeFileSync(join(fixture.root, "daemon-overrides.ndjson"), "");
-		const projectB = join(fixture.root, "project-b");
-		mkdirSync(projectB);
-		await fixture.restart();
-		await fixture.requestRpc({ _tag: "SaveProject", folders: [projectB] });
-		const a = await fixture.connect();
-		const b = await fixture.connect(undefined, undefined, "project-b");
-		const sessionA = await a.createSession("Removed project with running turn");
-		const sessionB = await b.createSession("Other project's overrides remain");
-		writeFileSync(control, JSON.stringify({ seedSession: sessionB }));
-		await b.preWarmSession(sessionB);
-		void a
-			.send(sessionA, "tool-long-project-removal", 30_000)
-			.catch(() => undefined);
-		await vi.waitFor(
-			async () => {
-				expect(
-					(await a.history(sessionA)).some((message) =>
-						message.parts?.some(
-							(part) =>
-								part.type === "tool" && part.state?.["status"] === "running",
-						),
-					),
-				).toBe(true);
-			},
-			{ timeout: 10_000 },
-		);
-		writeFileSync(control, JSON.stringify({ seedSession: sessionA }));
-		await a.preWarmSession(sessionA);
-		await fixture.requestRpc({ _tag: "RemoveProject", slug: "process-test" });
-		writeFileSync(
-			control,
-			JSON.stringify({ inspectSessions: [sessionA, sessionB] }),
-		);
-		await b.preWarmSession(sessionB);
-		const afterRemove = observations().at(-1)?.entries;
-		const saved = await fixture.requestRpc({
-			_tag: "SaveProject",
-			folders: [fixture.projectDir],
-		});
-		expect(saved.savedSlug).toBe("process-test");
-		const readded = await fixture.connect(sessionA);
-		await readded.preWarmSession(sessionA);
-		const afterReadd = observations().at(-1);
-		evidence = { sessionA, sessionB, afterRemove, afterReadd };
-		expect
-			.soft(afterRemove?.find(({ sessionId }) => sessionId === sessionA))
-			.toEqual({ sessionId: sessionA });
-		expect
-			.soft(afterRemove?.find(({ sessionId }) => sessionId === sessionB))
-			.toMatchObject({ overrides: { permissionMode: "full" } });
-		// The row brings the durable mode back; the in-memory change count does not.
-		expect.soft(afterReadd?.overrides).toEqual({ permissionMode: "full" });
-	}, 60_000);
-
-	it("deleting one session clears its overrides and leaves its sibling intact", async () => {
-		const fixture = ProcessHarness.create({
-			restartProof: true,
-			runnerLifecycle: { idleTimeoutMs: null },
-		});
-		harness = fixture;
-		const control = join(fixture.root, "daemon-overrides-proof.json");
-		writeFileSync(control, "{}");
-		writeFileSync(join(fixture.root, "daemon-overrides.ndjson"), "");
-		await fixture.restart();
-		const browser = await fixture.connect();
-		const deleted = await browser.createSession("Delete with overrides");
-		const sibling = await browser.createSession("Sibling remains registered");
-		writeFileSync(control, JSON.stringify({ seedSession: deleted }));
-		await browser.preWarmSession(deleted);
-		writeFileSync(control, JSON.stringify({ seedSession: sibling }));
-		await browser.preWarmSession(sibling);
-		await browser.deleteSession(deleted);
-		writeFileSync(
-			control,
-			JSON.stringify({ inspectSessions: [deleted, sibling] }),
-		);
-		await browser.preWarmSession(sibling);
-		const afterDelete = observations().at(-1)?.entries;
-		evidence = { deleted, sibling, afterDelete };
-		expect
-			.soft(afterDelete?.find(({ sessionId }) => sessionId === deleted))
-			.toEqual({ sessionId: deleted });
-		expect
-			.soft(afterDelete?.find(({ sessionId }) => sessionId === sibling))
-			.toMatchObject({ overrides: { permissionMode: "full" } });
+		expect.soft(after?.permissionMode).toBe("full");
+		expect.soft(final?.permissionMode).toBe("full");
 	}, 60_000);
 
 	it("keeps two projects' native defaults separate, shares the saved conduit default and reloads it on restart", async () => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import Database from "better-sqlite3";
-import { Effect, Layer, ManagedRuntime, PubSub, Ref, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, PubSub, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import * as Statement from "effect/sql/Statement";
 import {
@@ -57,11 +57,7 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
-import { restoreSessionSettings } from "../../../src/lib/domain/project-services/Services/session-model-settings.js";
-import {
-	makeOverridesStateLive,
-	OverridesStateTag,
-} from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { backfillSessionPicks } from "../../../src/lib/domain/project-services/Services/session-pick.js";
 import {
 	SessionSetupLive,
@@ -959,22 +955,6 @@ describe("shared-store project scope", () => {
 			),
 		);
 		record("session-pick-backfill", before, count);
-	});
-
-	it("saved settings restoration creates only A's overrides", async () => {
-		const before = daemonStoreManifest(store.filename);
-		const sessions = await store.runtime.runPromise(
-			Effect.gen(function* () {
-				yield* restoreSessionSettings();
-				return [...(yield* Ref.get(yield* OverridesStateTag)).sessions.keys()];
-			}).pipe(Effect.provide(makeOverridesStateLive())),
-		);
-		record(
-			"restore-session-settings",
-			before,
-			sessions.filter((session) => session === id(A, "settings")).length,
-			sessions.filter((session) => session.startsWith(`${B}-`)).length,
-		);
 	});
 
 	it("daemon session counts group both projects without changing rows", async () => {

@@ -77,10 +77,7 @@ import {
 	SessionInboxTag,
 } from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-services/Services/session-manager-service.js";
-import {
-	makeOverridesStateLive,
-	setPermissionMode,
-} from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
+import { makeOverridesStateLive } from "../../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import type { SessionTitleService } from "../../../../src/lib/domain/project-services/Services/session-title-service.js";
 import { SessionTitleServiceTag } from "../../../../src/lib/domain/project-services/Services/session-title-service.js";
 import { OpenCodeAPITag } from "../../../../src/lib/domain/provider/Services/opencode-api-service.js";
@@ -2219,6 +2216,7 @@ describe("ProviderTurnService", () => {
 									context_window: "",
 									side_thread: sideThread,
 									goal_state: null,
+									permission_mode: "plan",
 								}),
 							),
 						),
@@ -2226,7 +2224,6 @@ describe("ProviderTurnService", () => {
 					const { layer } = serviceLayer({ engine, readQuery });
 
 					return Effect.gen(function* () {
-						yield* setPermissionMode("session-1", "plan");
 						yield* sendTurn({
 							model: { providerID: driver, modelID: "test-model" },
 							agent: "coder",

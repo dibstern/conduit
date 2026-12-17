@@ -26,11 +26,10 @@ import {
 	type SessionInboxOutcome,
 	SessionInboxTag,
 } from "../../domain/project-services/Services/session-inbox.js";
-import { persistSessionPermissionMode } from "../../domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	getPermissionMode,
-	setPermissionMode,
-} from "../../domain/project-services/Services/session-overrides-state.js";
+	persistSessionPermissionMode,
+} from "../../domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	confirmEscalation,
 	dismissEscalation,
@@ -226,7 +225,6 @@ export const conversationHandlers = {
 						);
 					}
 				}
-				yield* setPermissionMode(request.sessionId, request.mode);
 				log.info(
 					`client=${request.originId ?? "rpc"} session=${request.sessionId} Switched permission mode to: ${request.mode}`,
 				);

@@ -30,12 +30,8 @@ import {
 	RateLimiterTag,
 } from "../../src/lib/domain/project-services/Layers/rate-limiter-layer.js";
 import {
-	clearSession,
-	getOverrides,
-	getPermissionMode,
 	makeOverridesStateLive,
 	OverridesStateTag,
-	setPermissionMode,
 } from "../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import {
 	makePollerStateLive,
@@ -136,15 +132,5 @@ describe("Integration: Full Layer Composition", () => {
 				Layer.fresh(RateLimiterLive({ maxRequests: 3, windowMs: 60_000 })),
 			),
 		),
-	);
-
-	it.effect("Effect override state set/get/clear", () =>
-		Effect.gen(function* () {
-			yield* setPermissionMode("sess-1", "full");
-			expect(yield* getPermissionMode("sess-1")).toBe("full");
-
-			yield* clearSession("sess-1");
-			expect(yield* getOverrides("sess-1")).toBeUndefined();
-		}).pipe(Effect.provide(Layer.fresh(makeOverridesStateLive()))),
 	);
 });

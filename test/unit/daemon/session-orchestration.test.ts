@@ -34,10 +34,10 @@ import {
 	OrchestrationEngineTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
 import { SessionEventBusLive } from "../../../src/lib/domain/project-services/Services/session-event-bus.js";
+import { getPermissionMode } from "../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
 	type OverridesState,
 	OverridesStateTag,
-	setPermissionMode,
 } from "../../../src/lib/domain/project-services/Services/session-overrides-state.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
@@ -49,10 +49,7 @@ import {
 	type ThreadReadInput,
 } from "../../../src/lib/provider/conduit-tools.js";
 import { readSessionState } from "../../../src/lib/session/session-state.js";
-import type {
-	SessionInfo,
-	SessionPermissionMode,
-} from "../../../src/lib/shared-types.js";
+import type { SessionInfo } from "../../../src/lib/shared-types.js";
 import { activeRunEvents } from "../../helpers/ledger-tasks.js";
 import {
 	makeMockAccountDirectory,
@@ -60,6 +57,7 @@ import {
 } from "../../helpers/mock-factories.js";
 import { withDispatchEffect } from "../../helpers/orchestration-engine-test-double.js";
 import { partialFake } from "../../helpers/partial-fake.js";
+import { seedPermissionMode } from "../../helpers/persistence-factories.js";
 
 // Failure modes:
 // - Projects: a Project that is still registering or failed to start is
@@ -273,9 +271,8 @@ const directory = new Map([
 	["ses_idle", "app"],
 	["ses_gone", "app"],
 ]);
-// The project's session modes; ses_1 accepts edits until a test changes it.
+// The project's defaults; a session's mode lives on its row in the store.
 const overrides = Ref.makeUnsafe<OverridesState>({
-	sessions: new Map([["ses_1", { permissionMode: "acceptEdits" }]]),
 	defaultModel: undefined,
 	nativeDefaultModels: new Map(),
 	defaultAgent: undefined,
@@ -367,20 +364,24 @@ const fakes = Layer.mergeAll(
 			Effect.sync(() => Option.fromNullishOr(directory.get(sessionId))),
 	}),
 	Layer.succeed(BrowserCommands)(commands),
-	Layer.succeed(ProjectServices)(
-		partialFake<ProjectServices["Service"]>({
-			// Catalog discovery reaches the engine only through the Project.
-			open: (slug) =>
-				Effect.sync(() => {
-					opened.push(slug);
-					return Context.make(OrchestrationEngineTag, engine).pipe(
-						Context.add(AccountDirectory, accounts),
-						Context.add(LoggerTag, makeMockLogger()),
-						Context.add(OpenCodeModelServiceTag, openCode),
-						Context.add(OverridesStateTag, overrides),
-					) as Context.Context<ProjectParts>;
-				}),
-		}),
+	Layer.effect(
+		ProjectServices,
+		Effect.map(Effect.context<SqlClient.SqlClient>(), (store) =>
+			partialFake<ProjectServices["Service"]>({
+				// Catalog discovery reaches the engine only through the Project.
+				open: (slug) =>
+					Effect.sync(() => {
+						opened.push(slug);
+						return store.pipe(
+							Context.add(OrchestrationEngineTag, engine),
+							Context.add(AccountDirectory, accounts),
+							Context.add(LoggerTag, makeMockLogger()),
+							Context.add(OpenCodeModelServiceTag, openCode),
+							Context.add(OverridesStateTag, overrides),
+						) as Context.Context<ProjectParts>;
+					}),
+			}),
+		),
 	),
 	Layer.succeed(ProviderAdapters)(
 		partialFake<ProviderAdapters["Service"]>({
@@ -399,8 +400,16 @@ const fakes = Layer.mergeAll(
 		}),
 	),
 );
+// ses_1 accepts edits until a test changes it.
 const provide = Effect.provide(
-	SessionOrchestrationLive.pipe(Layer.provide(fakes)),
+	SessionOrchestrationLive.pipe(
+		Layer.provide(fakes),
+		Layer.provideMerge(
+			Layer.effectDiscard(seedPermissionMode("ses_1", "acceptEdits")).pipe(
+				Layer.provideMerge(makePersistenceEffectLayer(":memory:", "app")),
+			),
+		),
+	),
 );
 const task = {
 	projectSlug: "app",
@@ -653,9 +662,7 @@ describe("Session Orchestration", () => {
 				yield* reset;
 				const orchestration = yield* SessionOrchestration;
 				const setMode = (mode: "acceptEdits" | "auto") =>
-					setPermissionMode("ses_1", mode).pipe(
-						Effect.provideService(OverridesStateTag, overrides),
-					);
+					seedPermissionMode("ses_1", mode);
 				expect(
 					yield* orchestration
 						.launch(lead, { ...task, permissionMode: "auto" })
@@ -868,10 +875,7 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 			toolName,
 			input: {},
 		});
-	const setMode = (sessionId: string, mode: SessionPermissionMode) =>
-		setPermissionMode(sessionId, mode).pipe(
-			Effect.provideService(OverridesStateTag, overrides),
-		);
+	const setMode = seedPermissionMode;
 	/** Forks a wait and returns once its first read ran: from then on it is listening. */
 	const forkWait = (input: {
 		afterInputId?: string;
@@ -1071,6 +1075,7 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 				yield* reset;
 				const commit = yield* makeCommitAndSignal;
 				yield* commit([created(sid), created("ses_1")]);
+				yield* setMode("ses_1", "acceptEdits");
 				const orchestration = yield* SessionOrchestration;
 				const refusals = (caller: Caller, sessionId: string) =>
 					Effect.all([
@@ -1317,8 +1322,8 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 	// The calling session's conduit tool services, as the provider adapters build them.
 	const inSession = (enabled: boolean) =>
 		Effect.map(
-			SessionOrchestration,
-			(orchestration): ConduitToolServices => ({
+			Effect.all([SessionOrchestration, SqlClient.SqlClient]),
+			([orchestration, sql]): ConduitToolServices => ({
 				sessionTools: {
 					enabled: Effect.succeed(enabled),
 					orchestration: Effect.succeedSome(orchestration),
@@ -1326,9 +1331,10 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 				// acceptEdits and above run a tool that needs approval; nothing here asks.
 				approvals: {
 					mode: (sessionId) =>
-						Effect.map(
-							Ref.get(overrides),
-							({ sessions }) => sessions.get(sessionId)?.permissionMode,
+						getPermissionMode(sessionId).pipe(
+							Effect.provideService(SqlClient.SqlClient, sql),
+							Effect.provideService(OverridesStateTag, overrides),
+							Effect.orDie,
 						),
 					ask: () => Effect.succeed("declined"),
 				},
@@ -1564,11 +1570,10 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 					}),
 				).toMatchObject({ state: "idle" });
 				expect(
-					yield* call(on, "conduit_session_launch", {
-						...task,
-						clientRequestId: "late",
-					}),
-				).toEqual({ code: "UnknownSession", message: expect.any(String) });
+					yield* orchestration
+						.launch(lead, { ...task, clientRequestId: "late" })
+						.pipe(Effect.flip),
+				).toMatchObject({ _tag: "UnknownSession", sessionId: "ses_1" });
 				expect(creates).toHaveLength(1);
 			}).pipe(provideStore),
 	);

@@ -11,10 +11,7 @@ import { SqlClient } from "effect/sql";
 import { CONDUIT_APPROVAL_WAIT_MS } from "../contracts/page-constants.js";
 import type { ProviderAdapterProjectContext } from "../domain/daemon/Services/provider-adapters.js";
 import { PendingInteractionServiceTag } from "../domain/project-services/Services/pending-interaction-service.js";
-import {
-	getPermissionMode,
-	permissionModeKey,
-} from "../domain/project-services/Services/session-overrides-state.js";
+import { getPermissionMode } from "../domain/project-services/Services/session-manager-permission-mode.js";
 import { makeCommitAndSignal } from "../persistence/effect/commit-and-signal.js";
 import { EventStoreEffectTag } from "../persistence/effect/event-store-effect.js";
 import { canonicalEvent } from "../persistence/events.js";
@@ -124,6 +121,16 @@ const remember = (
 const recordedDecision = (settled: ConduitApproval, always?: boolean) =>
 	settled !== "allowed" ? "reject" : always ? "always" : "once";
 
+/** The session's permission mode and its latest change, so a change and back still ends Always allow. */
+const permissionModeKey = (sessionId: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const [changed] = yield* sql<{ readonly sequence: number | null }>`
+			SELECT MAX(sequence) AS sequence FROM events
+			WHERE session_id = ${sessionId} AND type = 'session.permission_mode_changed'`;
+		return `${yield* getPermissionMode(sessionId)}:${changed?.sequence ?? 0}`;
+	});
+
 const ask = (
 	asks: Asks,
 	sessionId: string,
@@ -132,12 +139,12 @@ const ask = (
 	runId: string | undefined,
 ) =>
 	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
 		const mode = yield* permissionModeKey(sessionId);
 		if (covered(asks, sessionId, toolName, runId, mode))
 			return "allowed" satisfies ConduitApproval;
 		const pending = yield* PendingInteractionServiceTag;
 		const store = yield* EventStoreEffectTag;
-		const sql = yield* SqlClient.SqlClient;
 		const commit = yield* makeCommitAndSignal;
 		const id = `per_${randomUUID()}` as PermissionId;
 		const event = {

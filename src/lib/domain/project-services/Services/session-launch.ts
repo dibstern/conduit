@@ -45,7 +45,6 @@ import {
 	createLocalSessionId,
 	projectSessionManager,
 } from "./session-manager-service.js";
-import { clearSession, setPermissionMode } from "./session-overrides-state.js";
 import { SessionSetupTag } from "./session-setup.js";
 import {
 	type ResolvedWorkspaceTarget,
@@ -125,11 +124,7 @@ const launchSession = (plan: LaunchPlan) =>
 		const { sessionId, discardReserved } = yield* reserveSession(plan);
 		const launched = yield* commit
 			.write(writeLaunch(plan, sessionId))
-			.pipe(
-				Effect.onError(() =>
-					Effect.andThen(clearSession(sessionId), discardReserved),
-				),
-			);
+			.pipe(Effect.onError(() => discardReserved));
 		if (launched.published === undefined) {
 			yield* discardReserved;
 			return { sessionId: launched.sessionId };
@@ -217,7 +212,6 @@ const writeLaunch =
 						}),
 					]),
 				);
-			yield* setPermissionMode(sessionId, plan.permissionMode);
 			const promoted = yield* drafts.promote(
 				{ draft: draft.id },
 				sessionId,

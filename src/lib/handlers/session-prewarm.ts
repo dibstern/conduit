@@ -6,10 +6,8 @@ import { AccountDirectory } from "../domain/daemon/Services/account-directory.js
 import { AgentServiceTag } from "../domain/project-services/Services/agent-service.js";
 import { resolveSessionFolders } from "../domain/project-services/Services/provider-turn-dispatch.js";
 import { OrchestrationEngineTag } from "../domain/project-services/Services/services.js";
-import {
-	getPermissionMode,
-	sessionModel,
-} from "../domain/project-services/Services/session-overrides-state.js";
+import { sessionPermissionMode } from "../domain/project-services/Services/session-manager-permission-mode.js";
+import { sessionModel } from "../domain/project-services/Services/session-overrides-state.js";
 import {
 	claudeAccountState,
 	ProviderStateEffectTag,
@@ -101,7 +99,6 @@ export const preWarmSession = (
 					const history = traits.needsPriorHistoryMetadata
 						? yield* readQuery.getSessionHistoryMetadata(sessionId)
 						: undefined;
-					const permissionMode = yield* getPermissionMode(sessionId);
 					// Skip preparation if the session disappeared or changed provider.
 					const session = yield* readQuery.getSession(sessionId);
 					if (
@@ -110,6 +107,7 @@ export const preWarmSession = (
 							providerId
 					)
 						return;
+					const permissionMode = yield* sessionPermissionMode(session);
 					for (let attempt = 0; attempt < 2; attempt++) {
 						const warmed = yield* Effect.result(
 							instance.preWarmSessionEffect({

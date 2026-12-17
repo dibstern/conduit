@@ -5,6 +5,7 @@
 
 import { tmpdir } from "node:os";
 import { Effect, Fiber } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect, it, vi } from "vitest";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
 import { OpenCodeInstancesTag } from "../../../../src/lib/domain/daemon/Services/opencode-instances-service.js";
@@ -18,8 +19,8 @@ import {
 	OrchestrationEngineTag,
 } from "../../../../src/lib/domain/project-services/Services/services.js";
 import { forkSession } from "../../../../src/lib/domain/project-services/Services/session-command.js";
+import { getPermissionMode } from "../../../../src/lib/domain/project-services/Services/session-manager-permission-mode.js";
 import {
-	getPermissionMode,
 	makeOverridesStateLive,
 	OverridesStateTag,
 	setDefaultPermissionMode,
@@ -151,6 +152,7 @@ it("sets a Side Thread's Ask mode before releasing the child's launch lock", asy
 		withWorkspace((api) =>
 			Effect.gen(function* () {
 				const overrides = yield* OverridesStateTag;
+				const sql = yield* SqlClient.SqlClient;
 				yield* setDefaultPermissionMode("acceptEdits");
 				api.session.messages = vi.fn(async () => [
 					partialFake<Message>({ id: "cut", time: { created: 1 } }),
@@ -171,6 +173,8 @@ it("sets a Side Thread's Ask mode before releasing the child's launch lock", asy
 											? Effect.void
 											: getPermissionMode(sessionId).pipe(
 													Effect.provideService(OverridesStateTag, overrides),
+													Effect.provideService(SqlClient.SqlClient, sql),
+													Effect.orDie,
 													Effect.tap((mode) =>
 														Effect.sync(() => {
 															modeOnRelease = mode;
