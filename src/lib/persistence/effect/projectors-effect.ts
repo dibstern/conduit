@@ -41,7 +41,11 @@ import { makeProviderStateEffect } from "./provider-state-effect.js";
 import { makeRunLedgerArm, settleOutboxRow } from "./run-ledger-arm.js";
 import { stampSessionVersions } from "./session-version.js";
 import { rerootSession } from "./sidebar-projection.js";
-import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
+import {
+	endToolCalls,
+	readToolCallEnd,
+	reopenToolCall,
+} from "./tool-call-end.js";
 import {
 	creditFamily,
 	creditFamilyOutput,
@@ -1580,9 +1584,20 @@ export const makeMessageProjector = defineProjector(() => ({
 				// receipt's or a forked subagent's transcript. Below version 3 it can be the turn-end
 				// settle, which only closes open tools; a delisted row still takes its task's real
 				// outcome, which can be resultless (a silent Codex command, conduit-test-819ve.4).
+				// An off-head row (conduit-test-819ve.32) is gated by its kept copy, which takes only
+				// the end, cause and status.
 				const empty =
 					event.data.result == null || event.data.result === "" ? 1 : 0;
-				const written = yield* sql`
+				const row = yield* readToolCallEnd(event.data.partId);
+				const admitted =
+					row !== undefined &&
+					(settled ||
+						empty === 0 ||
+						row.ended_at === null ||
+						row.ended_by === "delisted");
+				const written = !admitted
+					? []
+					: yield* sql`
 					UPDATE message_parts
 					SET result = CASE WHEN ${empty} AND result IS NOT NULL THEN result
 							ELSE ${stored.result} END,
@@ -1594,9 +1609,8 @@ export const makeMessageProjector = defineProjector(() => ({
 						background = MAX(background, ${marksBackground(event.data) ? 1 : 0}),
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
 					WHERE id = ${event.data.partId}
-						AND (${settled ? 1 : 0} OR ${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))
 					RETURNING id`;
-				if (written.length > 0 && status !== undefined)
+				if (admitted && status !== undefined)
 					yield* endToolCalls(
 						{
 							_tag: "Outcome",

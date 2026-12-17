@@ -1073,6 +1073,55 @@ const runPurgeBackgroundShellSessionsMigration: Effect.Effect<
 	yield* sql`DROP TABLE background_shell_sessions`;
 });
 
+/** A column of an off-head copy of a part, NULL when its JSON is malformed. */
+const offHeadColumn = (name: string) =>
+	`CASE WHEN json_valid(row_json) THEN json_extract(row_json, '$.${name}') END`;
+
+/**
+ * 0107's `lost(id, at)`, over head rows and off-head copies alike: an open tool row of a label's
+ * Runs, or under one, that started before the label's scope end and was not resumed after it.
+ */
+const offHeadLost = `
+	WITH RECURSIVE ends(session_id, label, seq, at) AS (
+		SELECT e.session_id, json_extract(c.value, '$.key'), ev.sequence, ev.created_at
+		FROM run_ledger_entries e, json_each(e.changes_json) c
+		JOIN events ev ON ev.sequence = e.event_sequence
+		WHERE json_extract(c.value, '$.kind') = 'lostDecided'
+			AND json_extract(c.value, '$.value') IS 1
+	), runs(run_id, seq, at) AS (
+		SELECT json_extract(r.value_json, '$.runId'), ends.seq, ends.at
+		FROM ends JOIN run_ledger_records r ON r.session_id = ends.session_id AND r.kind = 'run'
+		WHERE EXISTS (SELECT 1 FROM json_each(r.value_json, '$.wakeLabels') w
+				WHERE w.value = ends.label)
+			OR EXISTS (SELECT 1 FROM run_ledger_records s, json_each(s.value_json, '$.txs') t
+				WHERE s.session_id = ends.session_id AND s.kind = 'send'
+					AND json_extract(s.value_json, '$.runId') = json_extract(r.value_json, '$.runId')
+					AND json_extract(t.value, '$.label') = ends.label)
+	), parts(id, session_id, run_id, parent_tool_id, ended_at) AS MATERIALIZED (
+		SELECT p.id, m.session_id, p.run_id, p.parent_tool_id, p.ended_at
+		FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE p.type = 'tool'
+		UNION ALL
+		SELECT row_key, session_id, ${offHeadColumn("run_id")}, ${offHeadColumn("parent_tool_id")},
+			${offHeadColumn("ended_at")}
+		FROM history_off_head WHERE source_table = 'message_parts' AND ${offHeadColumn("type")} = 'tool'
+	), tree(id, seq, at) AS (
+		SELECT parts.id, runs.seq, runs.at FROM runs JOIN parts ON parts.run_id = runs.run_id
+		UNION
+		SELECT parts.id, tree.seq, tree.at FROM tree JOIN parts ON parts.parent_tool_id = tree.id
+	), lost(id, at, seq) AS (
+		-- The first end the row was open at: MIN picks the row its bare columns come from.
+		SELECT tree.id, tree.at, MIN(tree.seq) FROM tree JOIN parts ON parts.id = tree.id
+		WHERE parts.ended_at IS NULL
+			AND EXISTS (SELECT 1 FROM events e
+				WHERE e.session_id = parts.session_id AND e.type = 'tool.started'
+					AND e.sequence < tree.seq AND json_extract(e.data, '$.partId') = parts.id)
+			AND NOT EXISTS (SELECT 1 FROM events e
+				WHERE e.session_id = parts.session_id AND e.type = 'tool.running'
+					AND e.sequence > tree.seq AND json_extract(e.data, '$.partId') = parts.id
+					AND json_extract(e.data, '$.metadata.subagentResumed') IS 1)
+		GROUP BY tree.id
+	)`;
+
 export const effectMigrationEntries = {
 	"0001_create_event_store_tables": runBaselineEventStoreMigration,
 	"0002_add_message_part_metadata": runMessagePartMetadataMigration,
@@ -2262,8 +2311,9 @@ export const effectMigrationEntries = {
 	// decider reads them. The row must have started before the end and not been resumed after it.
 	// Deviation from a replay: a 0103 conversion entry records every legacy scope end at the last
 	// legacy event, so those rows end at that event's time, not their scope's. Rows that already
-	// have an end keep it (a replay may now end them lost earlier, conduit-test-819ve.17), as do
-	// off-head copies. The ledger tables and the event log hold only JSON the store wrote.
+	// have an end keep it (a replay may now end them lost earlier, conduit-test-819ve.17). 0122 ends
+	// off-head copies by the same rule. The ledger tables and the event log hold only JSON the store
+	// wrote.
 	"0107_tool_row_lost_backfill": executeSqlStatements(`
 		WITH RECURSIVE ends(session_id, label, seq, at) AS (
 			SELECT e.session_id, json_extract(c.value, '$.key'), ev.sequence, ev.created_at
@@ -2532,6 +2582,21 @@ export const effectMigrationEntries = {
 			WHERE effect_type <> 'send_turn' AND status IN ('pending', 'running', 'retryable_failed');
 	`,
 	),
+	// conduit-test-819ve.32: Tool Call End writes a call's end wherever its row lives, so a cause
+	// that arrives while a row is off the head path ends its copy too. The indexes keep a verb's
+	// walk over copies off a scan; their expressions are Tool Call End's. The backfill applies
+	// 0107's rule to copies, and to head rows it reaches only through one.
+	"0123_tool_row_lost_backfill_off_head": executeSqlStatements(`
+		CREATE INDEX IF NOT EXISTS idx_history_off_head_run ON history_off_head
+			(${offHeadColumn("run_id")});
+		CREATE INDEX IF NOT EXISTS idx_history_off_head_parent_tool ON history_off_head
+			(${offHeadColumn("parent_tool_id")});
+		${offHeadLost} UPDATE message_parts SET ended_at = lost.at, ended_by = 'lost', updated_at = lost.at
+		FROM lost WHERE message_parts.id = lost.id;
+		${offHeadLost} UPDATE history_off_head SET row_json = json_set(row_json,
+			'$.ended_at', lost.at, '$.ended_by', 'lost', '$.updated_at', lost.at)
+		FROM lost WHERE source_table = 'message_parts' AND row_key = lost.id;
+	`),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

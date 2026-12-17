@@ -86,6 +86,7 @@ describe("Schema Migration", () => {
 					[120, "silence_notice_withdrawal"],
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
+					[123, "tool_row_lost_backfill_off_head"],
 				]);
 				for (const [filter, count] of [
 					["", 2],
@@ -192,6 +193,7 @@ describe("Schema Migration", () => {
 					[120, "silence_notice_withdrawal"],
 					[121, "tool_row_background"],
 					[122, "outbox_running_derived"],
+					[123, "tool_row_lost_backfill_off_head"],
 				]);
 				const sql = yield* SqlClient.SqlClient;
 				const plan = yield* sql<{ detail: string }>`
@@ -408,6 +410,16 @@ describe("Schema Migration", () => {
 				},
 				{ name: "idx_events_type", table: "events", unique: false },
 				{ name: "idx_events_unstamped", table: "events", unique: false },
+				{
+					name: "idx_history_off_head_parent_tool",
+					table: "history_off_head",
+					unique: false,
+				},
+				{
+					name: "idx_history_off_head_run",
+					table: "history_off_head",
+					unique: false,
+				},
 				{
 					name: "idx_history_off_head_session",
 					table: "history_off_head",

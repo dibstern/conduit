@@ -173,6 +173,7 @@ describe("Bound project provenance", () => {
 			"0120_silence_notice_withdrawal",
 			"0121_tool_row_background",
 			"0122_outbox_running_derived",
+			"0123_tool_row_lost_backfill_off_head",
 		]);
 	});
 

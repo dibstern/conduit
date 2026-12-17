@@ -16,13 +16,21 @@
 // another session's rows, or moves an end when redelivered or forked again.
 // conduit-test-819ve.5: Lost skips a background or pending-question row, misses a child in another
 // session or Run, rewrites an earlier end, writes a status, or touches another Run's rows.
+// conduit-test-819ve.32: the failure modes in the bead's notes; a cause that arrives while the row
+// is off head is dropped or lands differently, a tree walk stops at a store boundary, or an
+// off-head message is stamped.
 import { Effect, ManagedRuntime } from "effect";
 import { SqlClient } from "effect/sql";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	keepOffHead,
+	restoreToHead,
+} from "../../../src/lib/persistence/effect/history-graph.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import {
 	endToolCalls,
+	readToolCallEnd,
 	reopenToolCall,
 	type ToolCallEnd,
 } from "../../../src/lib/persistence/effect/tool-call-end.js";
@@ -471,6 +479,116 @@ describe("Forked", () => {
 			ended_at: 1030,
 			ended_by: "lost",
 		});
+	});
+});
+
+describe("off head", () => {
+	it("ends a row kept off head as it would on the head, walks trees across both, and stamps only head messages", async () => {
+		await run(
+			seed(
+				(
+					[
+						{ id: "outcome" },
+						{ id: "outcomeAfterRun", endedAt: 1020, endedBy: "run" },
+						{ id: "task", metadata: { providerTaskId: "t1" } },
+						{ id: "taskChild", parent: "task" },
+						{ id: "underOffTask", parent: "task", message: "m1", run: "r9" },
+						{ id: "lostHead", message: "m1", run: "r3" },
+						{ id: "offUnderHead", parent: "lostHead", run: "r9" },
+						{ id: "fg" },
+						{ id: "bg", background: true },
+						{
+							id: "resumed",
+							status: "completed",
+							endedAt: 1020,
+							endedBy: "run",
+						},
+						{ id: "text", type: "text", run: "r3" },
+					] satisfies Seed[]
+				).map((row) => ({ message: "m2", run: "r1", ...row })),
+			),
+		);
+		const touched = await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`UPDATE messages SET history_node_id = 'n2' WHERE id = 'm2'`;
+				yield* keepOffHead("s1", ["m2"]);
+				yield* sql`DELETE FROM messages WHERE id = 'm2'`;
+				return yield* Effect.all([
+					end({ _tag: "Outcome", part: "outcome", status: "error", at: 1050 }),
+					end({
+						_tag: "Outcome",
+						part: "outcomeAfterRun",
+						status: "completed",
+						at: 1060,
+					}),
+					end({ _tag: "Delisted", session: "s1", tasks: ["t1"], at: 2000 }),
+					end({ _tag: "Lost", runs: ["r3"], at: 3000 }),
+					end({ _tag: "RunEnded", run: "r1", liveTasks: live(), at: 4000 }),
+					reopenToolCall("resumed", ctx),
+				]);
+			}),
+		);
+		expect(touched).toEqual([[], [], ["m1"], ["m1"], [], []]);
+		expect(await run(rows)).toEqual({
+			underOffTask: { status: null, ended_at: 2000, ended_by: "delisted" },
+			lostHead: { status: null, ended_at: 3000, ended_by: "lost" },
+		});
+		const restored = await run(
+			Effect.gen(function* () {
+				yield* restoreToHead("s1", ["n2"], 9);
+				const sql = yield* SqlClient.SqlClient;
+				return yield* sql<{
+					metadata: string | null;
+					updated_at: number;
+				}>`SELECT metadata, updated_at FROM message_parts WHERE id = 'task'`;
+			}),
+		);
+		// Only the end, its cause, its status and its time land; the row keeps its metadata text.
+		expect(restored).toEqual([
+			{ metadata: '{"providerTaskId":"t1"}', updated_at: 2000 },
+		]);
+		const delisted = { status: null, ended_at: 2000, ended_by: "delisted" };
+		const lost = { status: null, ended_at: 3000, ended_by: "lost" };
+		const open = { status: null, ended_at: null, ended_by: null };
+		expect(await run(rows)).toEqual({
+			outcome: { status: "error", ended_at: 1050, ended_by: null },
+			outcomeAfterRun: { status: "completed", ended_at: 1020, ended_by: "run" },
+			task: delisted,
+			taskChild: delisted,
+			underOffTask: delisted,
+			lostHead: lost,
+			offUnderHead: lost,
+			fg: { status: null, ended_at: 4000, ended_by: "run" },
+			bg: open,
+			resumed: open,
+			text: open,
+		});
+	});
+
+	it("reads a call's end wherever its row lives", async () => {
+		await run(
+			seed([
+				{ id: "head", endedAt: 1020, endedBy: "run" },
+				{ id: "copy", message: "m2", endedAt: 1030, endedBy: "lost" },
+			]),
+		);
+		const ends = await run(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* sql`UPDATE messages SET history_node_id = 'n2' WHERE id = 'm2'`;
+				yield* keepOffHead("s1", ["m2"]);
+				yield* sql`DELETE FROM messages WHERE id = 'm2'`;
+				return yield* Effect.all(
+					["head", "copy", "missing"].map(readToolCallEnd),
+				);
+			}),
+		);
+		expect(ends).toEqual([
+			{ type: "tool", ended_at: 1020, ended_by: "run" },
+			{ type: "tool", ended_at: 1030, ended_by: "lost" },
+			undefined,
+		]);
 	});
 });
 

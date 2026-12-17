@@ -29,6 +29,9 @@
 // 20 (conduit-test-5dwwx.32.7). a subagent writing or thinking at length leaves its Task's
 //    family progress stale, so the card reads quiet; or each delta rewrites the Task and
 //    re-stamps its message; or the text is named as the family's step.
+// 21 (conduit-test-819ve.32). a row a rewind took off the Head misses the loss of its runner or
+//    its own outcome, so an undo brings it back open; a resultless settle reaches its lost copy;
+//    a replay ends it differently; the backfill misses the copy or is not idempotent.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1045,5 +1048,98 @@ describe("Tool rows on the Run Ledger", () => {
 					expect(yield* status).toEqual(closed);
 				}),
 			),
+	);
+	it.effect(
+		"a row kept off the Head takes its loss and its outcome there, and an undo brings them back (21)",
+		() =>
+			Effect.gen(function* () {
+				const process = (
+					type: "evidence.process_started" | "evidence.process_lost",
+					t: number,
+				) =>
+					canonicalEvent(
+						type,
+						"s1",
+						type === "evidence.process_started"
+							? { runnerId: "rn", label: "rn:1", reattached: false }
+							: { runnerId: "rn", retiredAt: t },
+						at(t),
+					);
+				const moved = (moveId: string, to: string | null, t: number) =>
+					canonicalEvent("head.moved", "s1", { moveId, to }, at(t));
+				const events = [
+					created("s1"),
+					process("evidence.process_started", 1000),
+					...start("s1", "r1", 1001),
+					canonicalEvent(
+						"run.dispatched",
+						"s1",
+						{ runId: "r1", runnerId: "rn", commandId: "u-r1", transmission: 1 },
+						at(1005, { runId: "r1" }),
+					),
+					toolStarted("s1", "bg", 1010),
+					toolRunning("s1", "bg", { backgrounded: true }, 1011),
+					toolStarted("s1", "done", 1012),
+					toolRunning("s1", "done", { backgrounded: true }, 1013),
+					toolStarted("s1", "fg", 1014),
+					end("s1", "r1", 1020),
+					// Rewind past the Run: its rows leave the Head while their tasks still run.
+					moved("rewind", null, 1025),
+					toolCompleted("s1", "done", "ok", 1030),
+					process("evidence.process_lost", 1040),
+					// The turn-end settle reaches a lost copy and leaves it alone.
+					toolCompleted("s1", "bg", null, 1045),
+					moved("undo", "r1", 1050),
+				];
+				const copies = Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					return yield* sql<{ row_key: string; row_json: string }>`
+						SELECT row_key, row_json FROM history_off_head
+						WHERE source_table = 'message_parts' ORDER BY row_key`;
+				});
+				const strip = <T extends { version: number }>(all: readonly T[]) =>
+					all.map(({ version: _, ...rest }) => rest);
+				const live = yield* withStore(
+					Effect.gen(function* () {
+						const sql = yield* SqlClient.SqlClient;
+						yield* project(events.slice(0, -1));
+						expect(yield* rows).toEqual([]);
+						// A store from before the fix: the copy stayed open. The backfill reads its loss
+						// from the stored log, idempotently.
+						const kept = yield* copies;
+						yield* sql`UPDATE history_off_head SET row_json = json_set(row_json,
+							'$.ended_at', NULL, '$.ended_by', NULL, '$.updated_at', 1011)
+							WHERE row_key = 'bg'`;
+						const backfill =
+							effectMigrationEntries["0123_tool_row_lost_backfill_off_head"];
+						yield* backfill;
+						yield* backfill;
+						expect(yield* copies).toEqual(kept);
+						yield* project(events.slice(-1));
+						return yield* rows;
+					}),
+				);
+				expect(
+					Object.fromEntries(
+						live.map(({ id, status, ended_at, ended_by }) => [
+							id,
+							{ status, ended_at, ended_by },
+						]),
+					),
+				).toEqual({
+					bg: { status: null, ended_at: 1040, ended_by: "lost" },
+					done: { status: "completed", ended_at: 1030, ended_by: null },
+					fg: { status: null, ended_at: 1020, ended_by: "run" },
+				});
+				const replayed = yield* withStore(
+					Effect.gen(function* () {
+						const store = yield* EventStoreEffectTag;
+						for (const event of events) yield* store.append(event);
+						yield* (yield* ProjectionRunnerEffectTag).recover();
+						return yield* rows;
+					}),
+				);
+				expect(strip(replayed)).toEqual(strip(live));
+			}),
 	);
 });
