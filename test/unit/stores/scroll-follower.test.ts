@@ -40,6 +40,14 @@
 // 24. Two clocks: a frame is seen at the main thread's now, but a refresh runs on its
 //     frame's start, which a busy phone leaves well behind. An ease a late frame starts
 //     looks to that refresh as if it has not begun, and runs past its start.
+// conduit-test-6zn97.32.7: the end now comes in frames, so the follower waits longer before
+// calling a page's silence a refusal. Failure modes, written before the change:
+// 25. A loaded machine's first answer to a drag outlasts the patience: the follower refuses,
+//     the view drops back to the old frame for half a second, then jumps to the finger.
+// 26. A page that blocks scrolling (scroll lock, overflow hidden mid-drag) never eases back,
+//     or only after the swipe is over.
+// 27. Two refusals in a row on a slow page outlast the ceiling, so the late frame doesn't
+//     teach the follower the page is slow, and every glide on it is cut short.
 import { describe, expect, it } from "vitest";
 import {
 	keepTile,
@@ -57,6 +65,7 @@ const REFRESH_MS = 1000 / 60;
 const UP_MS = 70; // a wheel step reaches the page
 const DOWN_MS = 60; // a frame reaches the phone
 const FRAME_MS = 40;
+const PATIENCE_MS = 1000; // the follower's starting patience
 const HEIGHT = 800;
 const GLIDE = 1 / -Math.log(0.998); // iOS: px a 1px/ms glide carries
 const DRAG = trace.slice(0, trace.findIndex((t) => t.type === "up") + 1);
@@ -173,11 +182,17 @@ const flickDown = (at: number) =>
 	FLICK.map((t) => ({ ...t, at: t.at - FLICK_START.at + at, y: 1011.6 - t.y }));
 
 describe("the scroll follower replaying the recorded drag and flick", () => {
-	it("draws the page exactly under the finger on every refresh of the drag, frames or not (2, 3)", () => {
-		const run = replay(DRAG, { until: 2905 });
-		const y0 = DRAG_START.y;
-		for (const refresh of between(run, (DRAG[1] as Touch).at, 2905))
-			expect(refresh.view).toBe(1000 + y0 - fingerAt(DRAG, refresh.at));
+	it("draws the page exactly under the finger on every refresh of the drag, frames or not (2, 3, 25)", () => {
+		// 600ms apart: a loaded machine's moving frames, twice the old patience.
+		for (const every of [FRAME_MS, 600]) {
+			const run = replay(DRAG, { until: 2905, every });
+			const y0 = DRAG_START.y;
+			for (const refresh of between(run, (DRAG[1] as Touch).at, 2905))
+				expect({ every, view: refresh.view }).toEqual({
+					every,
+					view: 1000 + y0 - fingerAt(DRAG, refresh.at),
+				});
+		}
 	});
 
 	it("turns the view and the steps on the first refresh after the finger turns (2)", () => {
@@ -219,12 +234,16 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 		);
 	});
 
-	it("eases the view back to the page when it stops following, and keeps stepping (4)", () => {
-		const end = 1150;
+	it("eases the view back to the page when it stops following, and keeps stepping (4, 26)", () => {
+		const end = 1050;
 		const run = replay(DRAG, { until: 4000, end });
-		// The finger asks past 1150 at 610ms; the drag goes on to 1300, holds, turns back.
-		const lastMoved = 610 + UP_MS + FRAME_MS + DOWN_MS;
-		const eased = between(run, lastMoved + 300 + 200 + REFRESH_MS, 1814);
+		// The finger asks past 1050 at 211ms; the drag goes on to 1300, holds, turns back.
+		const lastMoved = 211 + UP_MS + FRAME_MS + DOWN_MS;
+		const eased = between(
+			run,
+			lastMoved + PATIENCE_MS + 200 + REFRESH_MS,
+			1814,
+		);
 		expect(eased.length).toBeGreaterThan(0);
 		for (const refresh of eased) expect(refresh.view).toBe(end);
 		const back = lastBefore(run, 2224);
@@ -234,10 +253,10 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 	});
 
 	it("takes a late frame as a slow page, not a refusal: back under the finger, no overshoot (1, 12)", () => {
-		// Frames 450ms apart, as on a busy phone: the first wait outlasts the patience.
-		const run = replay(DRAG, { until: 6000, every: 450 });
+		// Frames 1200ms apart, as on a busy phone: the first wait outlasts the patience.
+		const run = replay(DRAG, { until: 6000, every: 1200 });
 		const y0 = DRAG_START.y;
-		const late = 450 + DOWN_MS; // the first frame showing the drag
+		const late = 1200 + DOWN_MS; // the first frame showing the drag
 		for (const refresh of between(run, late + 200 + REFRESH_MS, 2905))
 			expect(refresh.view).toBe(1000 + y0 - fingerAt(DRAG, refresh.at));
 		const settled = run.refreshes.at(-1) as Refresh;
@@ -248,7 +267,7 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 	});
 
 	it("eases between the finger and the page when refreshes run on an older clock than frames (12, 24)", () => {
-		const run = replay(DRAG, { until: 4000, every: 450, lag: 50 });
+		const run = replay(DRAG, { until: 4000, every: 1200, lag: 50 });
 		const y0 = DRAG_START.y;
 		for (const { at, view, real } of between(
 			run,
@@ -267,7 +286,7 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 
 	it("lifts a push past the page's bottom without flinging it back up (4, 13)", () => {
 		// The finger keeps pushing at 1px/ms; one of the lifts lands just after the refusal.
-		for (let lift = 700; lift <= 1100; lift += 10) {
+		for (let lift = 1400; lift <= 1800; lift += 10) {
 			const push: Touch[] = [{ at: 0, y: 900, type: "down" }];
 			for (let at = 8; at < lift; at += 8)
 				push.push({ at, y: 900 - at, type: "move" });
@@ -283,21 +302,22 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 
 	it("sends every step the finger asks for, though the page refuses them (15)", () => {
 		const push: Touch[] = [{ at: 0, y: 900, type: "down" }];
-		for (let at = 8; at <= 600; at += 8)
+		for (let at = 8; at <= 1600; at += 8)
 			push.push({ at, y: 900 - at, type: "move" });
-		push.push({ at: 750, y: 300, type: "up" });
-		const run = replay(push, { start: 0, end: 0, until: 1500 });
-		expect(steps(run.refreshes)).toBe(600);
+		push.push({ at: 1750, y: -700, type: "up" });
+		const run = replay(push, { start: 0, end: 0, until: 2500 });
+		expect(steps(run.refreshes)).toBe(1600);
 	});
 
-	it("takes a late frame after a glide's refusal as a slow page, and glides in full next time (12, 14)", () => {
+	it("takes a late frame after a glide's refusals as a slow page, and glides in full next time (12, 14, 27)", () => {
+		// Frames 2200ms apart: two refusals come before the first frame showing the glide.
 		const glide = shifted(FLICK, -FLICK_START.at);
 		const quick = replay(glide, { until: 3000 });
 		const carry = (quick.refreshes.at(-1) as Refresh).page - 1000;
 		const again = 3000;
 		const run = replay([...glide, ...shifted(glide, again)], {
 			until: again + 3000,
-			every: 450,
+			every: 2200,
 		});
 		const before = lastBefore(run, again).page;
 		const after = (run.refreshes.at(-1) as Refresh).page;
@@ -305,10 +325,10 @@ describe("the scroll follower replaying the recorded drag and flick", () => {
 	});
 
 	it("adds up the refusals before a late frame, so the view stays with the page when it lands (12, 16)", () => {
-		// Frames 650ms apart: a second refusal comes before the first frame showing the glide.
+		// Frames 2200ms apart: a second refusal comes before the first frame showing the glide.
 		const glide = shifted(FLICK, -FLICK_START.at);
-		const run = replay(glide, { until: 4000, every: 650 });
-		const landed = 650 + DOWN_MS;
+		const run = replay(glide, { until: 4000, every: 2200 });
+		const landed = 2200 + DOWN_MS;
 		for (const { at, view, real } of between(
 			run,
 			landed + 200 + REFRESH_MS,

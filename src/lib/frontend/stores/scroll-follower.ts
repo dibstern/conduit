@@ -6,9 +6,14 @@ const GLIDE_DECAY = 0.998;
 const GLIDE_REST = 0.02;
 /** A lift's speed is read from the finger's last this-many ms. */
 const LIFT_SPEED_MS = 100;
-/** The page not following its steps for this long means it refused them, until a slow page shows it needs longer. */
-const REFUSED_MS = 300;
-const PATIENCE_MAX = 1000;
+/**
+ * The page not following its steps for this long means it refused them, until a slow page
+ * shows it needs longer. Frames say where the page ends, so this only has to catch a scroll
+ * lock, and can outwait a loaded machine's frames, which come hundreds of ms apart.
+ */
+const REFUSED_MS = 1000;
+/** Over two patiences and a frame: two refusals before a late frame still teach it. */
+const PATIENCE_MAX = 3000;
 const EASE_MS = 200;
 /** iOS's rubber-band stiffness. */
 const BAND = 0.55;
