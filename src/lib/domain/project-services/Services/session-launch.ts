@@ -273,12 +273,26 @@ const forkPreparation = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
 			Effect.catchCause((cause) =>
 				Failure.isInterruptedOnly(cause)
 					? Effect.void
-					: // Its own fiber: the ending's delete closes the scope this one runs in.
+					: // Its own fiber: the ending's delete closes the scope this one runs in. Under the
+						// session's launch lock, so a user delete's cancel either ends it first or finds it ended.
 						Effect.asVoid(
 							Effect.forkDetach(
-								endLaunch(
-									sessionId,
-									formatErrorDetail(Failure.squashCause(cause)),
+								Effect.gen(function* () {
+									const workspace = yield* SessionWorkspaceTag;
+									yield* workspace.withLaunch(
+										sessionId,
+										endLaunch(
+											sessionId,
+											formatErrorDetail(Failure.squashCause(cause)),
+										),
+									);
+								}).pipe(
+									Effect.catchCause((ending) =>
+										Effect.logError(
+											`Launch ${sessionId} could not end`,
+											ending,
+										),
+									),
 								),
 							),
 						),
@@ -429,46 +443,78 @@ const decodeIntent = Schema.decodeUnknownEffect(
 );
 
 /**
- * End a preparing launch that will not become ready: undo its recorded worktrees, then one
- * commit, admitted only while the session is still preparing, hands its draft and queued
- * inputs back with `error` and deletes it. Undo runs first, so a crash between the two leaves
- * the row preparing for the next ending; an undo that fails hands its paths to the delete's
- * cleanup. Callers must not race a live preparation: its own failure, or recovery after it.
+ * Delete is cancel: stop a preparing session's launch, then end it as the user's delete, its draft
+ * discarded with it. False when the session is not preparing, so the delete is an ordinary one.
+ * Run it under the project's launch lock, so neither the ready commit nor a failure's ending can
+ * land between the two. Uninterruptible: a delete whose caller leaves still ends what it stopped.
  */
-export const endLaunch = (sessionId: string, error: string) =>
+export const cancelLaunch = (sessionId: string) =>
+	Effect.gen(function* () {
+		if (!(yield* isPreparing(sessionId))) return false;
+		const owners = yield* Effect.serviceOption(OwnerScopes);
+		if (Option.isSome(owners))
+			yield* owners.value
+				.close({ kind: "session", sessionId }, "remove")
+				.pipe(
+					Effect.catch((error) =>
+						Effect.logWarning(`Launch ${sessionId} did not stop`, error),
+					),
+				);
+		yield* endLaunch(sessionId);
+		return true;
+	}).pipe(Effect.uninterruptible);
+
+/** Undo the worktrees a launch reserved; the paths of any it could not remove. */
+const undoReserved = (sessionId: string) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		if (!(yield* isPreparing(sessionId))) return;
-		const drafts = yield* InputDraftsTag;
-		const inbox = yield* SessionInboxTag;
 		const [reserved] = yield* sql<{ intent: string }>`
 			SELECT json_extract(data, '$.intent') AS intent FROM events
 			WHERE session_id = ${sessionId} AND type = 'session.launch_reserved'
 			ORDER BY sequence DESC LIMIT 1`;
 		const intent = reserved && (yield* decodeIntent(reserved.intent));
-		const leftoverPaths: readonly string[] =
-			intent?.kind !== "new-worktree"
-				? []
-				: yield* WorkspacePreparation.undo(intent).pipe(
-						Effect.as([]),
-						Effect.catch((cause) =>
-							Effect.logWarning(
-								`Launch ${sessionId} left worktrees it could not undo`,
-								cause,
-							).pipe(
-								Effect.as(intent.worktree.checkouts.map(({ path }) => path)),
-							),
-						),
-					);
+		if (intent?.kind !== "new-worktree") return [];
+		return yield* WorkspacePreparation.undo(intent).pipe(
+			Effect.as([]),
+			Effect.catch((cause) =>
+				Effect.logWarning(
+					`Launch ${sessionId} left worktrees it could not undo`,
+					cause,
+				).pipe(Effect.as(intent.worktree.checkouts.map(({ path }) => path))),
+			),
+		);
+	});
+
+/**
+ * End a preparing launch that will not become ready: undo its recorded worktrees, then one
+ * commit, admitted only while the session is still preparing, deletes it. A failed launch hands
+ * its draft and queued inputs back with `error`; without one the user deleted it, and they go
+ * with the session. Undo runs first, so a crash between the two leaves the row preparing for the
+ * next ending; an undo that fails hands its paths to the delete's cleanup. Callers must not race
+ * a live preparation: its own failure, recovery after it, or a cancel that stopped it. A commit
+ * that fails is the caller's to report.
+ */
+export const endLaunch = (sessionId: string, error?: string) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		if (!(yield* isPreparing(sessionId))) return;
+		const drafts = yield* InputDraftsTag;
+		const inbox = yield* SessionInboxTag;
+		const leftoverPaths = yield* undoReserved(sessionId);
 		// Only this ending unpromotes the draft, so it is still the one the commit hands back.
-		const [draft] = yield* sql<{ draft_key: string }>`
-			SELECT draft_key FROM input_drafts
-			WHERE kind = 'draft' AND promoted_session_id = ${sessionId}`;
+		const [draft] =
+			error === undefined
+				? []
+				: (yield* sql<{ draft_key: string }>`
+						SELECT draft_key FROM input_drafts
+						WHERE kind = 'draft' AND promoted_session_id = ${sessionId}`).map(
+						({ draft_key }) => ({ draft_key, error }),
+					);
 		// Set by the commit that admits the delete; published once it has committed.
 		let handedBack: Effect.Effect<void> = Effect.void;
 		const manager = yield* projectSessionManager;
 		yield* manager.deleteSession(sessionId, {
-			cause: "launch-failed",
+			cause: error === undefined ? "user" : "launch-failed",
 			ending: {
 				leftoverPaths,
 				...(draft && { returnedTo: draft.draft_key }),
@@ -480,7 +526,7 @@ export const endLaunch = (sessionId: string, error: string) =>
 						const unpromoted = yield* drafts.unpromote(
 							draft.draft_key,
 							sessionId,
-							error,
+							draft.error,
 							{ project },
 						);
 						const returned = yield* inbox.returnQueued(
@@ -494,9 +540,4 @@ export const endLaunch = (sessionId: string, error: string) =>
 			},
 		});
 		yield* handedBack;
-	}).pipe(
-		Effect.catchCause((cause) =>
-			Effect.logError(`Launch ${sessionId} could not end`, cause),
-		),
-		Effect.withSpan("session.launch.end"),
-	);
+	}).pipe(Effect.withSpan("session.launch.end"));

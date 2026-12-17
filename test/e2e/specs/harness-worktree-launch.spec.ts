@@ -564,6 +564,10 @@ async function launchToGate(
 		);
 	await expect.poll(preparing).toHaveLength(1);
 	const [sessionId = ""] = preparing();
+	// The reservation commits just after the row shows.
+	await expect
+		.poll(() => launchOf(harness, sessionId).directory)
+		.toEqual(expect.any(String));
 	const directory = String(launchOf(harness, sessionId).directory);
 	// Git lists the worktree once it checks out, and the checkout waits at the gate.
 	await expect
@@ -783,4 +787,129 @@ test("a daemon stopped while a launch prepares ends it, so the next start has no
 	);
 
 	record("stoppedMidLaunch", { launch, atStop, leftAtStop, running });
+});
+
+/** Deletes `sessionId` from the sidebar's menu, keeping any worktree the ask offers. */
+async function deleteFromSidebar(page: Page, sessionId: string) {
+	// A row that re-renders, as a turn ends, closes its open menu; open it again.
+	await expect(async () => {
+		await page
+			.locator(`#session-list [data-session-id="${sessionId}"]`)
+			.click({ button: "right" });
+		await page.getByTestId("session-ctx-delete").click({ timeout: 2_000 });
+	}).toPass();
+	const prompt = page.locator("#confirm-modal");
+	await expect(prompt).toBeVisible();
+	const keep = prompt.getByRole("radio", {
+		name: "Keep worktrees",
+		exact: true,
+	});
+	if ((await keep.count()) > 0) await keep.click();
+	await page.getByTestId("confirm-modal-action").click();
+}
+
+test("deleting a preparing session stops its launch and leaves no draft, worktree or branch on any client; just after ready it is an ordinary delete", async ({
+	harness,
+	page,
+	browser,
+}) => {
+	const gate = gateOf(harness);
+	const repo = gatedRepository(harness.projectDir, gate);
+	await harness.restart();
+	const launch = await launchToGate(harness, page, "process-test", repo);
+	const groups = checkoutGroups([launch.directory]);
+	expect(groups.size).toBe(1);
+	const otherContext = await browser.newContext({
+		viewport: page.viewportSize(),
+	});
+	const other = await otherContext.newPage();
+	const sessionPath = new RegExp(`/s/${launch.sessionId}(?:[?#]|$)`);
+	const draftPath = new RegExp(`/draft/${launch.draftId}(?:[?#]|$)`);
+	await other.goto(`${harness.baseUrl}/s/${launch.sessionId}?p=process-test`);
+	for (const view of [page, other]) {
+		await expect(view).toHaveURL(sessionPath);
+		await expect(sessionRows(view)).toHaveCount(1);
+	}
+
+	// Delete is cancel: the row goes on every client and the draft stays discarded.
+	await deleteFromSidebar(page, launch.sessionId);
+	for (const view of [page, other]) {
+		await expect(sessionRows(view)).toHaveCount(0);
+		await expect(draftRow(view, launch.draftId)).toHaveCount(0);
+		await expect(view).not.toHaveURL(sessionPath);
+		await expect(view).not.toHaveURL(draftPath);
+	}
+	const discarded = [{ attachments: 0 }];
+	const atDelete = endingsOf(harness, [launch]);
+	expect(atDelete).toEqual({
+		preparing: [],
+		deleted: [[{ cause: "user", returnedTo: null, at: expect.any(Number) }]],
+		drafts: discarded,
+	});
+	// The launch's Git stops with it, and nothing it made is left.
+	const running = inGroups(groups);
+	expect(running).toEqual([]);
+	const leftAtDelete = leftovers([repo], [launch]);
+	expect(leftAtDelete).toEqual([cleanRepository(launch)]);
+
+	// Opening the gate brings nothing back, and no ready commit follows the delete.
+	writeFileSync(gate, "");
+	const afterGate = leftovers([repo], [launch]);
+	expect(afterGate).toEqual([cleanRepository(launch)]);
+	const events = launchOf(harness, launch.sessionId).events;
+	expect(events).not.toContain("session.launch_ready");
+	expect(events.at(-1)).toBe("session.deleted");
+	expect(endingsOf(harness, [launch]).drafts).toEqual(discarded);
+
+	// Deleted once ready, a session goes as any session does: its worktree is kept when asked.
+	const readyDraft = randomUUID();
+	const rpc = await harness.connect();
+	await Effect.runPromise(
+		rpc.rpc.SyncInputDraft({
+			key: { draft: readyDraft },
+			text: "Ready before the delete",
+			projectSlug: "process-test",
+			originId: rpc.originId,
+		}),
+	);
+	const app = new AppPage(page);
+	await app.goto(`${harness.baseUrl}/draft/${readyDraft}?p=process-test`);
+	await expect(app.input).toHaveValue("Ready before the delete");
+	await chooseNewWorktree(page);
+	await app.sendBtn.click();
+	await expect(sessionRows(page)).toHaveCount(1);
+	const readyId = String(
+		await sessionRows(page).first().getAttribute("data-session-id"),
+	);
+	await expect
+		.poll(() => launchOf(harness, readyId).events)
+		.toContain("session.launch_ready");
+	const readyDirectory = String(launchOf(harness, readyId).directory);
+	await deleteFromSidebar(page, readyId);
+	for (const view of [page, other])
+		await expect(sessionRows(view)).toHaveCount(0);
+	const ready = { ...launch, sessionId: readyId, draftId: readyDraft };
+	const afterReadyDelete = endingsOf(harness, [ready]);
+	expect(afterReadyDelete.deleted).toEqual([
+		[{ cause: "user", returnedTo: null, at: expect.any(Number) }],
+	]);
+	expect(afterReadyDelete.drafts).toEqual(discarded);
+	expect(repo.state().worktrees).toContain(`worktree ${readyDirectory}`);
+	await otherContext.close();
+
+	record("deletedWhilePreparing", {
+		launch,
+		atDelete,
+		running,
+		leftAtDelete,
+		afterGate,
+		events,
+		deletedAfterReady: {
+			sessionId: readyId,
+			directory: readyDirectory,
+			events: launchOf(harness, readyId).events,
+			...afterReadyDelete,
+			...repo.state(),
+		},
+	});
 });

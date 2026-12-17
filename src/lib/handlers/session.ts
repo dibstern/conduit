@@ -22,6 +22,7 @@ import {
 	PollerManagerTag,
 } from "../domain/project-services/Services/services.js";
 import { forkSession } from "../domain/project-services/Services/session-command.js";
+import { cancelLaunch } from "../domain/project-services/Services/session-launch.js";
 import type { CreateSessionOptions } from "../domain/project-services/Services/session-manager-service.js";
 import {
 	projectSessionManager,
@@ -408,7 +409,7 @@ export const deleteSessionForClient = ({
 			const log = yield* LoggerTag;
 
 			const id = sessionId;
-			if (!id) return [];
+			if (yield* cancelLaunch(id)) return [];
 			const inspection = yield* prepareSessionWorktreeDeletion(id).pipe(
 				Effect.map((plan) => ({ plan, warnings: [] as string[] })),
 				Effect.catchCause((cause) =>

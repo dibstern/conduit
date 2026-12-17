@@ -34,6 +34,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vitest";
 import { loadGlobalSettings } from "../../../src/lib/daemon/global-settings.js";
+import { makeWorktreeLive } from "../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { DaemonEventBusLive } from "../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
 import { InputDraftsLive } from "../../../src/lib/domain/project-services/Services/input-drafts.js";
 import {
@@ -65,6 +66,7 @@ import {
 	PollerManagerTag,
 	StatusPollerTag,
 } from "../../../src/lib/domain/project-services/Services/services.js";
+import { SessionInboxTag } from "../../../src/lib/domain/project-services/Services/session-inbox.js";
 import { SessionManagerError } from "../../../src/lib/domain/project-services/Services/session-manager-error.js";
 import {
 	projectSessionManager,
@@ -1346,6 +1348,19 @@ function makeSessionLifecycleLayer(options?: {
 		}),
 		makeOverridesStateLive(),
 		ProjectSettingsLive,
+		// A delete only reaches these when it ends a preparing launch, which these sessions are not.
+		makeWorktreeLive(join(tmpdir(), "conduit-handler-worktrees")),
+		Layer.succeed(SessionInboxTag)({
+			withSession: (_sessionId, effect) => effect,
+			start: Effect.void,
+			submit: () => Effect.die("unexpected inbox submit"),
+			admit: () => Effect.die("unexpected inbox admit"),
+			returnQueued: () => Effect.die("unexpected inbox return"),
+			cancel: () => Effect.die("unexpected inbox cancel"),
+			sendNow: () => Effect.die("unexpected inbox send"),
+			steerDeclined: () => Effect.die("unexpected inbox steer"),
+			landHeadMove: () => Effect.die("unexpected inbox head move"),
+		}),
 	);
 }
 

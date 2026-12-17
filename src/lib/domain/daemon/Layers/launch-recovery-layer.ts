@@ -33,7 +33,7 @@ export const LaunchRecoveryLive = Layer.effectDiscard(
 						Effect.flatMap((project) =>
 							Effect.provide(endLaunch(id, RESTARTED), project),
 						),
-						Effect.catch((cause) =>
+						Effect.catchCause((cause) =>
 							Effect.logWarning(`Launch ${id} could not end`, cause),
 						),
 					),

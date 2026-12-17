@@ -13,6 +13,9 @@
 //   restored draft is refused as already sent.
 // - An undo that fails forgets the checkout it could not remove.
 // - The title waits for the first turn.
+// cjak5.10: a user delete of a preparing session interrupts it after Git and before ready, so
+//   nothing undoes the worktree and its branch; or the deletion hands the draft back; or the
+//   delete's caller leaving mid-cancel, or a failure ending racing it, undoes the cancel.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,10 +23,12 @@ import { describe, it } from "@effect/vitest";
 import {
 	Deferred,
 	Effect,
+	Exit,
 	Fiber,
 	Layer,
 	Queue,
 	Schedule,
+	Scope,
 	Stream,
 } from "effect";
 import { SqlClient } from "effect/sql";
@@ -32,6 +37,10 @@ import type { InputDraftEnvelope } from "../../../../src/lib/contracts/ws-rpc.js
 import { makeWorktreeLive } from "../../../../src/lib/domain/daemon/Layers/worktree-layer.js";
 import { AccountDirectory } from "../../../../src/lib/domain/daemon/Services/account-directory.js";
 import { DaemonEventBusLive } from "../../../../src/lib/domain/daemon/Services/daemon-pubsub.js";
+import {
+	OwnerScopeClosedError,
+	OwnerScopes,
+} from "../../../../src/lib/domain/daemon/Services/owner-scopes.js";
 import { Usage } from "../../../../src/lib/domain/daemon/Services/usage.js";
 import { ContinuationTag } from "../../../../src/lib/domain/project-services/Services/continuation.js";
 import { DraftPreWarmTag } from "../../../../src/lib/domain/project-services/Services/draft-prewarm.js";
@@ -45,14 +54,17 @@ import {
 	SessionInboxTag,
 } from "../../../../src/lib/domain/project-services/Services/session-inbox.js";
 import {
+	cancelLaunch,
 	launch,
 	type NewWorktreeLaunchPlan,
 } from "../../../../src/lib/domain/project-services/Services/session-launch.js";
 import { SessionManagerServiceTag } from "../../../../src/lib/domain/project-services/Services/session-manager-service.js";
+import { SessionSetupTag } from "../../../../src/lib/domain/project-services/Services/session-setup.js";
 import {
 	SessionGone,
 	SessionWorkspaceTag,
 } from "../../../../src/lib/domain/project-services/Services/session-workspace.js";
+import { deleteSessionForClient } from "../../../../src/lib/handlers/session.js";
 import { makePersistenceEffectLayer } from "../../../../src/lib/persistence/effect/live.js";
 import type { ReadQueryEffectTag } from "../../../../src/lib/persistence/effect/read-query-effect.js";
 import { DaemonTurnsOrOwn } from "../../../helpers/daemon-turns.js";
@@ -94,7 +106,11 @@ if (remove) process.exit(1);
 ${context.runRealGit}
 process.exit(add ? 1 : (result.status ?? 1));`);
 
-	const layer = (recorded: Recorded, gitExecutable?: string) => {
+	const layer = (
+		recorded: Recorded,
+		gitExecutable?: string,
+		owners: Layer.Layer<never> = Layer.empty,
+	) => {
 		const base = Layer.mergeAll(
 			makeTestHandlerLayer({
 				persistenceLayer: makePersistenceEffectLayer(":memory:", project),
@@ -168,7 +184,7 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 		return SessionInboxLive.pipe(
 			Layer.provide(DaemonTurnsOrOwn),
 			Layer.provideMerge(turns),
-			Layer.provideMerge(base),
+			Layer.provideMerge(Layer.merge(base, owners)),
 			Layer.provideMerge(
 				Layer.mergeAll(
 					SessionEventBusLive,
@@ -374,6 +390,169 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 				);
 			}).pipe(
 				Effect.provide(layer(recorded, gatedGit()), { local: true }),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	/** Owners whose close interrupts the session's work, and a setup that holds its launch after Git. */
+	const heldAfterGit = (
+		settingUp: Deferred.Deferred<void>,
+		held: Effect.Effect<void> = Effect.never,
+	) =>
+		Layer.mergeAll(
+			Layer.effect(
+				OwnerScopes,
+				Effect.gen(function* () {
+					const project = yield* Scope.make();
+					const sessions = new Map<string, Scope.Closeable>();
+					const closed = new Set<string>();
+					return {
+						projectScope: () =>
+							Effect.succeed({
+								acquire: (resource) => resource.pipe(Scope.provide(project)),
+							}),
+						sessionScope: (sessionId) =>
+							Effect.gen(function* () {
+								if (closed.has(sessionId))
+									return yield* new OwnerScopeClosedError({
+										target: { kind: "session", sessionId },
+										reason: "remove",
+									});
+								const scope = sessions.get(sessionId) ?? (yield* Scope.make());
+								sessions.set(sessionId, scope);
+								return {
+									acquire: (resource) => resource.pipe(Scope.provide(scope)),
+								};
+							}),
+						close: (target) =>
+							Effect.suspend(() => {
+								if (target.kind !== "session" || closed.has(target.sessionId))
+									return Effect.void;
+								closed.add(target.sessionId);
+								const scope = sessions.get(target.sessionId);
+								return scope ? Scope.close(scope, Exit.void) : Effect.void;
+							}),
+					} satisfies OwnerScopes["Service"];
+				}),
+			),
+			Layer.succeed(SessionSetupTag, {
+				start: () =>
+					Deferred.succeed(settingUp, undefined).pipe(Effect.andThen(held)),
+				wait: () => Effect.void,
+				recover: () => Effect.void,
+			}),
+		);
+
+	it.live(
+		"a user delete after Git and before ready stops the launch, undoes its worktree and branch, and discards the draft",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			return Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				yield* Deferred.await(settingUp);
+				expect(context.repositoryState()).not.toEqual(before);
+
+				expect(
+					yield* deleteSessionForClient({ clientId: "client", sessionId }),
+				).toEqual([]);
+				expect(yield* rows(sessionId)).toEqual([]);
+				expect(context.repositoryState()).toEqual(before);
+				expect(
+					yield* sql`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,
+				).toEqual([{ cause: "user", returnedTo: null }]);
+				expect(
+					yield* sql`SELECT draft_key FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([]);
+				expect(yield* eventTypes(sessionId)).not.toContain(
+					"session.launch_ready",
+				);
+				expect(recorded.sends).toEqual([]);
+			}).pipe(
+				Effect.provide(layer(recorded, undefined, heldAfterGit(settingUp)), {
+					local: true,
+				}),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a user delete whose caller leaves while the launch stops still ends it",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const slowToStop = Effect.never.pipe(
+				Effect.onInterrupt(() => Effect.sleep("300 millis")),
+			);
+			return Effect.gen(function* () {
+				yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				yield* Deferred.await(settingUp);
+				const deleting = yield* deleteSessionForClient({
+					clientId: "client",
+					sessionId,
+				}).pipe(Effect.forkChild);
+				yield* Effect.sleep("100 millis");
+				yield* Fiber.interrupt(deleting);
+				expect(yield* rows(sessionId)).toEqual([]);
+				expect(context.repositoryState()).toEqual(before);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, slowToStop)),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a launch that fails while a user delete holds the launch lock ends as the delete, its draft discarded",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const failNow = Deferred.makeUnsafe<void>();
+			const failing = Deferred.await(failNow).pipe(
+				Effect.andThen(Effect.die("setup failed")),
+			);
+			return Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				yield* draftFeed;
+				const before = context.repositoryState();
+				const { sessionId } = yield* launch(yield* plan());
+				yield* Deferred.await(settingUp);
+				// What the client delete does: the cancel runs under the project's launch lock.
+				const cancelled = yield* (yield* SessionWorkspaceTag).withProjectLaunch(
+					Effect.gen(function* () {
+						yield* Deferred.succeed(failNow, undefined);
+						yield* Effect.sleep("500 millis");
+						return yield* cancelLaunch(sessionId);
+					}),
+				);
+				expect(cancelled).toBe(true);
+				expect(
+					yield* sql`SELECT json_extract(data, '$.cause') AS cause, json_extract(data, '$.returnedTo') AS returnedTo FROM events WHERE type = 'session.deleted' AND session_id = ${sessionId}`,
+				).toEqual([{ cause: "user", returnedTo: null }]);
+				// The failure's ending, let in after the delete, finds nothing to hand back.
+				yield* Effect.sleep("200 millis");
+				expect(
+					yield* sql`SELECT draft_key FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([]);
+				expect(context.repositoryState()).toEqual(before);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
+					{ local: true },
+				),
 				Effect.scoped,
 			);
 		},
