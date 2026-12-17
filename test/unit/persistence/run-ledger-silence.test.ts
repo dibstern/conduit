@@ -992,13 +992,13 @@ describe("Run Ledger silence deadline (D64)", () => {
 									],
 								],
 								[
-									4000 + 10 * MINUTE,
+									4000 + 7 * MINUTE,
 									[
 										canonicalEvent(
 											"permission.resolved",
 											"stacked",
 											{ id: "perm-stacked", decision: "once" },
-											{ createdAt: 4000 + 10 * MINUTE },
+											{ createdAt: 4000 + 7 * MINUTE },
 										),
 									],
 								],
@@ -1071,13 +1071,13 @@ describe("Run Ledger silence deadline (D64)", () => {
 								session: "stacked",
 								at: 4003 + 2 * MINUTE,
 								by: "evidence.alarm_fired",
-								byAt: 4000 + 12 * MINUTE,
+								byAt: 4000 + 9 * MINUTE,
 							},
 							// 21: untouched by the activity that withdrew the tracked notice.
 							{ session: "resumed", at: 2.5 * MINUTE, by: null, byAt: null },
 							{
 								session: "stacked",
-								at: 4000 + 12 * MINUTE,
+								at: 4000 + 9 * MINUTE,
 								by: null,
 								byAt: null,
 							},
