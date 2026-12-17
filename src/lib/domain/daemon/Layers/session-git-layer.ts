@@ -520,7 +520,9 @@ export const makeSessionGit = Effect.gen(function* () {
 					project_id: string;
 					workspace: string | null;
 					settled_at: number | null;
-				}>`SELECT project_id, workspace, settled_at FROM sessions WHERE id = ${sessionId}`;
+					launch_started_at: number | null;
+					launch_ready_at: number | null;
+				}>`SELECT project_id, workspace, settled_at, launch_started_at, launch_ready_at FROM sessions WHERE id = ${sessionId}`;
 				if (!row) return undefined;
 				// 8.1 (2734): a session runs while the ledger holds its active Run; SessionActivity
 				// re-attaches it whenever that changes.
@@ -533,10 +535,13 @@ export const makeSessionGit = Effect.gen(function* () {
 				const project = HashMap.get(yield* Ref.get(registry), row.project_id);
 				if (Option.isNone(project)) return undefined;
 				const folders = project.value.project.folders;
-				const workspace =
-					row.workspace === null
-						? null
-						: Option.getOrNull(decodeWorkspace(row.workspace));
+				// A null column decodes to no workspace.
+				const workspace = Option.getOrNull(decodeWorkspace(row.workspace));
+				const placed = sessionFolders(
+					folders,
+					workspacePlacement({ ...row, workspace }),
+				);
+				if (!placed) return undefined;
 				yield* rememberWorkspace(
 					sessionId,
 					row.project_id,
@@ -545,10 +550,7 @@ export const makeSessionGit = Effect.gen(function* () {
 				);
 				const keys = [
 					...new Set(
-						sessionFolders(
-							folders,
-							workspacePlacement({ workspace }),
-						).directories.map((directory) =>
+						placed.directories.map((directory) =>
 							workspaceDirectory(directory, workspace),
 						),
 					),
@@ -700,24 +702,25 @@ export const makeSessionGit = Effect.gen(function* () {
 											id: string;
 											project_id: string;
 											workspace: string | null;
-										}>`SELECT id, project_id, workspace FROM sessions WHERE ${sql.in("project_id", projectIds)}`;
+											launch_started_at: number | null;
+											launch_ready_at: number | null;
+										}>`SELECT id, project_id, workspace, launch_started_at, launch_ready_at FROM sessions WHERE ${sql.in("project_id", projectIds)}`;
 										const affected: string[] = [];
 										for (const row of rows) {
 											const project = HashMap.get(projects, row.project_id);
 											if (Option.isNone(project)) continue;
-											const workspace =
-												row.workspace === null
-													? null
-													: Option.getOrNull(decodeWorkspace(row.workspace));
+											const workspace = Option.getOrNull(
+												decodeWorkspace(row.workspace),
+											);
 											if (
 												sessionFolders(
 													project.value.project.folders,
-													workspacePlacement({ workspace }),
-												).directories.some(
+													workspacePlacement({ ...row, workspace }),
+												)?.directories.some(
 													(directory) =>
 														workspaceDirectory(directory, workspace) ===
 														entry.directory,
-												)
+												) === true
 											)
 												affected.push(row.id);
 										}

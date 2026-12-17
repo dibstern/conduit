@@ -180,8 +180,13 @@ const sessionPublication = (
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		const [row] = yield* sql<{ project_id: string; workspace: string | null }>`
-			SELECT project_id, workspace FROM sessions WHERE id = ${sessionId}`;
+		const [row] = yield* sql<{
+			project_id: string;
+			workspace: string | null;
+			launch_started_at: number | null;
+			launch_ready_at: number | null;
+		}>`
+			SELECT project_id, workspace, launch_started_at, launch_ready_at FROM sessions WHERE id = ${sessionId}`;
 		if (!row) return undefined;
 		const roots = folders ?? (yield* registeredFolders(row.project_id));
 		if (!roots) return undefined;
@@ -189,6 +194,11 @@ const sessionPublication = (
 			row.workspace === null
 				? undefined
 				: Option.getOrUndefined(decodeWorkspace(row.workspace));
+		const placed = sessionFolders(
+			roots,
+			workspacePlacement({ ...row, workspace }),
+		);
+		if (!placed) return undefined;
 		const identities = yield* workspaceDirectories;
 		yield* rememberOwnedCheckouts(
 			row.project_id,
@@ -196,10 +206,7 @@ const sessionPublication = (
 			workspace,
 			identities,
 		);
-		const { workspaceRoot, effectiveFolders, directories } = sessionFolders(
-			roots,
-			workspacePlacement({ workspace }),
-		);
+		const { workspaceRoot, effectiveFolders, directories } = placed;
 		const publications = yield* readPublications(
 			directories,
 			workspace,

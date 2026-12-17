@@ -876,6 +876,78 @@ describe("daemon session git", { timeout: 60_000 }, () => {
 				expect((yield* f.metrics).spawnCount).toBe(warm.spawnCount);
 			}),
 	);
+	// cjak5.21: a preparing session has no folders yet. Reading its absent workspace as the main
+	// checkout shows main's branch on its row, and re-sends its row when main changes, until its
+	// launch is ready; or the ready session never reads its worktree.
+	it.effect(
+		"reads no Git for a preparing session, then its worktree's once its launch is ready",
+		() =>
+			Effect.gen(function* () {
+				const f = yield* fixture();
+				expect(yield* f.service.read("one")).toMatchObject({ branch: "main" });
+				yield* f.commit([
+					canonicalEvent("session.created", "fresh", {
+						sessionId: "fresh",
+						title: "fresh",
+						provider: "claude",
+						launch: { kind: "new-worktree", startedAt: Date.now() },
+					}),
+				]);
+				const published = Effect.all([
+					readPublishedSessionGit("fresh"),
+					readPublishedWorkspaceMissing("fresh"),
+				]).pipe(
+					Effect.provideService(WorkspaceDirectories, f.directories),
+					Effect.provideService(SqlClient.SqlClient, f.sql),
+					Effect.provideService(ProjectRegistryTag, f.projects),
+				);
+				expect(yield* f.service.read("fresh")).toBeUndefined();
+				expect(
+					yield* withReadRequest(f.service.read("fresh"), "ListSessions"),
+				).toBeUndefined();
+				expect(yield* published).toEqual([undefined, undefined]);
+				const changed: string[][] = [];
+				yield* f.service.changes.pipe(
+					Stream.runForEach((change) =>
+						Effect.sync(() => changed.push([...change.sessionIds])),
+					),
+					Effect.forkScoped,
+				);
+				writeFileSync(join(f.repository, "tracked"), "changed");
+				yield* f.service.invalidate({ directory: f.repository });
+				yield* settle.pipe(
+					Effect.repeat({ until: () => changed.length > 0, times: 200 }),
+				);
+				expect(changed[0]).toContain("one");
+				expect(changed[0]).not.toContain("fresh");
+				const checkout = yield* f.worktrees.create(
+					[{ path: f.repository, projectSlug: "project", sessionId: "fresh" }],
+					undefined,
+					"session-fresh",
+				);
+				yield* f.commit([
+					canonicalEvent("session.workspace_changed", "fresh", {
+						sessionId: "fresh",
+						cause: "launch",
+						origin: "conduit",
+						worktrees: {
+							[f.repository]: checkout.worktrees[f.repository] ?? "",
+						},
+						ownership: checkout.ownership,
+					}),
+					canonicalEvent("session.launch_ready", "fresh", {
+						sessionId: "fresh",
+						readyAt: Date.now(),
+					}),
+				]);
+				expect(yield* f.service.read("fresh")).toMatchObject({
+					branch: "session-fresh",
+				});
+				expect((yield* published)[0]).toMatchObject({
+					branch: "session-fresh",
+				});
+			}),
+	);
 	it.effect(
 		"returns stale published state while coalescing a burst into one refresh",
 		() =>

@@ -40,6 +40,7 @@ import {
 import { readClaudeWorktreeState } from "../../../session/claude-worktree-state.js";
 import {
 	effectiveWorkingDirectory,
+	isPreparing,
 	workspacePlacement,
 } from "../../../session/session-workspace.js";
 import { readWorkspaceFolders } from "../../../session/workspace-directories.js";
@@ -59,11 +60,6 @@ import {
 } from "../Services/session-workspace.js";
 import { readSessionWorktreeOwnership } from "../Services/session-worktree-deletion.js";
 
-const preparing = (session: {
-	readonly launch_started_at?: number | null;
-	readonly launch_ready_at?: number | null;
-}) => session.launch_started_at != null && session.launch_ready_at == null;
-
 /** The session's row once its launch is ready, re-read on each advance that names it. */
 const readyRow = (sessionId: string) =>
 	Effect.scoped(
@@ -78,7 +74,7 @@ const readyRow = (sessionId: string) =>
 						code: "SESSION_NOT_FOUND",
 					}),
 				);
-			if (!preparing(session)) return session;
+			if (!isPreparing(session)) return session;
 			const settled = yield* advances.pipe(
 				Stream.filter(
 					(advance) =>
@@ -89,7 +85,7 @@ const readyRow = (sessionId: string) =>
 						advance.removedSessionIds.includes(sessionId),
 				),
 				Stream.mapEffect(() => read.getSession(sessionId)),
-				Stream.filter((row) => row === undefined || !preparing(row)),
+				Stream.filter((row) => row === undefined || !isPreparing(row)),
 				Stream.runHead,
 			);
 			const ready = Option.getOrUndefined(settled);

@@ -45,12 +45,13 @@ const store = <A, E>(
 ) =>
 	Effect.gen(function* () {
 		const sql = yield* SqlClient.SqlClient;
-		yield* sql`CREATE TABLE sessions (id TEXT, project_id TEXT, workspace TEXT)`;
+		yield* sql`CREATE TABLE sessions (id TEXT, project_id TEXT, workspace TEXT,
+			launch_started_at INTEGER, launch_ready_at INTEGER)`;
 		yield* sql`CREATE TABLE session_git_published (directory TEXT, git TEXT,
 			workspace_missing TEXT, version INTEGER)`;
 		yield* sql`CREATE TABLE events (sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 			project_id TEXT, session_id TEXT, type TEXT, data TEXT)`;
-		yield* sql`INSERT INTO sessions VALUES ('s', 'p',
+		yield* sql`INSERT INTO sessions (id, project_id, workspace) VALUES ('s', 'p',
 			${workspace ? JSON.stringify(workspace) : null})`;
 		for (const data of launches)
 			yield* sql`INSERT INTO events (project_id, session_id, type, data)

@@ -6,9 +6,9 @@ import {
 
 /**
  * Where a session's folders are. `Unplaced` has no folders yet: the caller
- * holds no session row, so every folder answer for it is absent rather than
- * the main checkout. A preparing session has no placement yet: Session
- * Workspace's folder lookup waits for its launch to record one.
+ * holds no session row, or the session is preparing, so every folder answer
+ * for it is absent rather than the main checkout. Session Workspace's folder
+ * lookup waits for a preparing session's launch to record its placement.
  */
 export type WorkspacePlacement =
 	| { readonly _tag: "Unplaced" }
@@ -25,21 +25,38 @@ type PlacedSession = {
 	readonly workspace?: SessionWorkspace | null | undefined;
 };
 
+/** A session row's launch columns. */
+type LaunchColumns = {
+	readonly launch_started_at?: number | null;
+	readonly launch_ready_at?: number | null;
+};
+
+/** One rule decides the phase: a launch that started and is not ready is preparing. */
+export const isPreparing = (session: LaunchColumns): boolean =>
+	session.launch_started_at != null && session.launch_ready_at == null;
+
 /** Undefined until the session has folders; a new placement must say whether it has them. */
 const placedWorkspace = (
 	placement: WorkspacePlacement,
 ): PlacedWorkspace | undefined =>
 	placement._tag === "Unplaced" ? undefined : placement;
 
-/** A session row with no recorded workspace is in its main folders; no row has none yet. */
-export function workspacePlacement(session: PlacedSession): PlacedWorkspace;
+/**
+ * A session row with no recorded workspace is in its main folders. No row, or a
+ * preparing one, has none yet. A caller that passes no launch columns vouches the
+ * session is not preparing, so its answer always has folders.
+ */
 export function workspacePlacement(
-	session: PlacedSession | undefined,
+	session: PlacedSession & { readonly launch_started_at?: never },
+): PlacedWorkspace;
+export function workspacePlacement(
+	session: (PlacedSession & LaunchColumns) | undefined,
 ): WorkspacePlacement;
 export function workspacePlacement(
-	session: PlacedSession | undefined,
+	session: (PlacedSession & LaunchColumns) | undefined,
 ): WorkspacePlacement {
-	if (session === undefined) return { _tag: "Unplaced" };
+	if (session === undefined || isPreparing(session))
+		return { _tag: "Unplaced" };
 	return session.workspace
 		? { _tag: "Workspace", workspace: session.workspace }
 		: { _tag: "Main" };
