@@ -165,7 +165,7 @@
 			"lib.domain.daemon.Layers.project-services-layer.makeProjectServicesLive": 29
 		},
 		"src/lib/domain/daemon/Layers/project-startup.ts": {
-			"lib.domain.daemon.Layers.project-startup.startProject": 29
+			"lib.domain.daemon.Layers.project-startup.startProject": 28
 		},
 		"src/lib/domain/daemon/Layers/provider-adapters-layer.ts": {
 			"lib.domain.daemon.Layers.provider-adapters-layer.makeProviderAdaptersLive": 109
@@ -421,8 +421,8 @@
 			"lib.domain.project-services.Services.session-command.admitSessionCommand": 15,
 			"lib.domain.project-services.Services.session-command.applySessionCommand": 42,
 			"lib.domain.project-services.Services.session-command.finishHeadMove": 5,
-			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 36,
-			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 111,
+			"lib.domain.project-services.Services.session-command.forkOpenCodeSession": 34,
+			"lib.domain.project-services.Services.session-command.forkSessionInWorkspace": 110,
 			"lib.domain.project-services.Services.session-command.openCodeUpstreamAdapter": 22,
 			"lib.domain.project-services.Services.session-command.readSessionCommandFacts": 9,
 			"lib.domain.project-services.Services.session-command.sessionUpstreamAdapter": 11
@@ -449,7 +449,7 @@
 			"lib.domain.project-services.Services.session-inbox.steerDeclined": 4
 		},
 		"src/lib/domain/project-services/Services/session-manager-service.ts": {
-			"lib.domain.project-services.Services.session-manager-service.deleteSession": 82,
+			"lib.domain.project-services.Services.session-manager-service.deleteSession": 81,
 			"lib.domain.project-services.Services.session-manager-service.makeServiceCreateSession": 19
 		},
 		"src/lib/domain/project-services/Services/session-manager-triage.ts": {
@@ -457,9 +457,6 @@
 			"lib.domain.project-services.Services.session-manager-triage.setSessionDiffBase": 4,
 			"lib.domain.project-services.Services.session-manager-triage.setSessionJev": 4,
 			"lib.domain.project-services.Services.session-manager-triage.snoozeSession": 11
-		},
-		"src/lib/domain/project-services/Services/session-overrides-state.ts": {
-			"lib.domain.project-services.Services.session-overrides-state.clearProject": 3
 		},
 		"src/lib/domain/project-services/Services/session-pick.ts": {
 			"lib.domain.project-services.Services.session-pick.backfillSessionPicks": 54
@@ -999,7 +996,7 @@
 		},
 		"src/lib/handlers/model.ts": {
 			"lib.handlers.model.applyLiveSessionSettings": 12,
-			"lib.handlers.model.getModelsResponse": 122,
+			"lib.handlers.model.getModelsResponse": 121,
 			"lib.handlers.model.groupGeoRoutingModels": 16,
 			"lib.handlers.model.setTitleGenerationGlobally": 9,
 			"lib.handlers.model.switchModelForSession": 12,
@@ -1638,7 +1635,7 @@
 			"lib.provider.orchestration-wiring.makeProviderCallContextResolver": 51
 		},
 		"src/lib/provider/project-event-sink.ts": {
-			"lib.provider.project-event-sink.createProjectEventSink": 66,
+			"lib.provider.project-event-sink.createProjectEventSink": 60,
 			"lib.provider.project-event-sink.toEventSinkError": 9
 		},
 		"src/lib/provider/project-shell-env.ts": {
