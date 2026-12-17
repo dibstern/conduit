@@ -1624,10 +1624,10 @@
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.markRunning": 28,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.parseSendTurnPayload": 10,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.readFailedControlPrompt": 48,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordControlOutcome": 39,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordControlOutcome": 37,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.recordSendReply": 44,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.refuseProjectCommand": 43,
-			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runLedgerEffect": 38,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.refuseProjectCommand": 42,
+			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runLedgerEffect": 34,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.runProviderEffect": 216,
 			"lib.provider.orchestration-side-effect-reactor.ProviderSideEffectReactor.writeFailure": 4
 		},

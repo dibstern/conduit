@@ -403,6 +403,7 @@ describe("Persistence Effect", () => {
 				{ migration_id: 115, name: "tool_row_drop_duration" },
 				{ migration_id: 116, name: "tool_row_family_step" },
 				{ migration_id: 117, name: "input_drafts_returned" },
+				{ migration_id: 118, name: "outbox_settled_transmission" },
 			]);
 
 			const legacyMigrationTable = yield* sql<{ name: string }>`

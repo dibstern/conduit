@@ -38,6 +38,12 @@
 // OpenCode interactions (2.1 row 205, 3.10). How they could fail:
 // 25. an OpenCode permission or question is never folded, so a Stop's commit sees no Pending one;
 // 26. it is folded on no label or another session's, or stays Pending after its resolution.
+// Outbox outcomes (conduit-test-5dwwx.39). How they could fail:
+// 27. an outcome folds but its control row keeps its claim's status, or lands in another write;
+// 28. a stale outcome (an earlier transmission) or a duplicate retryable rewrites the row, or one
+//     lands on a row already ended;
+// 29. a final outcome cannot end a row already retryable at that transmission (refusal, Stop);
+// 30. an ended row keeps its images, or a retryable one loses them.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +51,7 @@ import { describe, it } from "@effect/vitest";
 import { Effect, Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vitest";
+import type { EventPayloadMap } from "../../../src/lib/contracts/stored-event.js";
 import { PersistenceProjectTag } from "../../../src/lib/domain/persistence/Services/persistence-service.js";
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import {
@@ -57,7 +64,12 @@ import {
 } from "../../../src/lib/persistence/effect/live.js";
 import { ProjectionRunnerEffectTag } from "../../../src/lib/persistence/effect/projection-runner-effect.js";
 import { makeRetireReplacedProcessPrompts } from "../../../src/lib/persistence/effect/retire-pending-prompts.js";
-import { makeRunLedgerArm } from "../../../src/lib/persistence/effect/run-ledger-arm.js";
+import {
+	ENDED_ROW_COLUMNS,
+	type EndedOutboxRow,
+	endedRowOutcome,
+	makeRunLedgerArm,
+} from "../../../src/lib/persistence/effect/run-ledger-arm.js";
 import { loadLedgerView } from "../../../src/lib/persistence/effect/run-ledger-store.js";
 import {
 	type CanonicalEvent,
@@ -1164,6 +1176,178 @@ describe("Run Ledger arm", () => {
 				expect(replayed.entries).toEqual(online.rows.entries);
 				expect(replayed.sessions).toEqual(online.rows.sessions);
 			}),
+	);
+
+	it.effect(
+		"writes each control outcome onto its row, and a stale or duplicate one onto none",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const commit = yield* makeCommitAndSignal;
+					yield* commit(turn("s1", "opencode"));
+					const control = (commandId: string, requestSequence: number) =>
+						sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
+							project_key, session_id, provider_id, effect_type, payload_json, run_id,
+							provider_process_id, status, attempt_count, requested_at, updated_at)
+							VALUES (${requestSequence}, ${commandId}, 'test-project', 's1',
+								'opencode', 'resolve_permission',
+								${JSON.stringify({ type: "resolve_permission", sessionId: "s1", images: ["a"] })},
+								'r1', 'p1', 'running', 1, 1010, 1010)`;
+					const outcome = (
+						commandId: string,
+						transmission: number,
+						result: EventPayloadMap["evidence.effect_outcome"]["outcome"],
+						createdAt: number,
+					) =>
+						commit([
+							canonicalEvent(
+								"evidence.effect_outcome",
+								"s1",
+								{ commandId, transmission, outcome: result },
+								at(createdAt, {}, "opencode"),
+							),
+						]);
+					const row = (commandId: string) =>
+						sql<{
+							status: string;
+							error_code: string | null;
+							next_attempt_at: number | null;
+							settled_transmission: number | null;
+							images: string | null;
+							updated_at: number;
+						}>`SELECT status, error_code, next_attempt_at, settled_transmission,
+							json_extract(payload_json, '$.images') AS images, updated_at
+							FROM provider_command_outbox WHERE command_id = ${commandId}`.pipe(
+							Effect.map(([found]) => found),
+						);
+					yield* control("c1", 100);
+					// 27, 30: the claim's retryable outcome is the row's, its images kept for the retry.
+					yield* outcome(
+						"c1",
+						1,
+						{ tag: "retryable", retryAt: 5000, code: "busy" },
+						2000,
+					);
+					const retrying = {
+						status: "retryable_failed",
+						error_code: "busy",
+						next_attempt_at: 5000,
+						settled_transmission: 1,
+						images: '["a"]',
+						updated_at: 2000,
+					};
+					expect(yield* row("c1")).toEqual(retrying);
+					// 28: a duplicate retryable, and an earlier transmission's outcome, change nothing.
+					yield* outcome("c1", 1, { tag: "retryable", retryAt: 9000 }, 2100);
+					yield* outcome("c1", 0, { tag: "permanent", code: "late" }, 2200);
+					expect(yield* row("c1")).toEqual(retrying);
+					// The retry's claim is the executor's; transmission 1's late success is stale.
+					yield* sql`UPDATE provider_command_outbox SET status = 'running', attempt_count = 2
+						WHERE command_id = 'c1'`;
+					yield* outcome("c1", 1, { tag: "succeeded" }, 2300);
+					expect((yield* row("c1"))?.status).toBe("running");
+					// 27, 30: a lost process cancels the row and trims its images.
+					yield* outcome(
+						"c1",
+						2,
+						{ tag: "permanent", code: "provider_process_gone" },
+						2400,
+					);
+					const cancelled = {
+						status: "cancelled",
+						error_code: "provider_process_gone",
+						next_attempt_at: null,
+						settled_transmission: 2,
+						images: null,
+						updated_at: 2400,
+					};
+					expect(yield* row("c1")).toEqual(cancelled);
+					// 28: an ended row takes no later outcome.
+					yield* outcome("c1", 2, { tag: "succeeded" }, 2500);
+					expect(yield* row("c1")).toEqual(cancelled);
+					// 29: a final outcome ends a row already retryable at its transmission.
+					yield* control("c2", 101);
+					yield* outcome("c2", 1, { tag: "retryable", retryAt: 5000 }, 2600);
+					yield* outcome(
+						"c2",
+						1,
+						{ tag: "permanent", code: "provider_control_timeout" },
+						2700,
+					);
+					expect(yield* row("c2")).toEqual({
+						status: "failed",
+						error_code: "provider_control_timeout",
+						next_attempt_at: null,
+						settled_transmission: 1,
+						images: null,
+						updated_at: 2700,
+					});
+				}),
+			),
+	);
+
+	// 31. a row the arm ended reads back (endedRowOutcome) as another outcome, or loses its token.
+	it.effect("reads each row the arm wrote back as the outcome it folded", () =>
+		withStore(
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit(turn("s1", "opencode"));
+				const outcomes: readonly [
+					string,
+					EventPayloadMap["evidence.effect_outcome"]["outcome"],
+					string | undefined,
+				][] = [
+					["resolve_permission", { tag: "succeeded" }, undefined],
+					[
+						"resolve_permission",
+						{ tag: "retryable", retryAt: 5000 },
+						undefined,
+					],
+					// A ledger effect's row keeps no retry time: it reads due at its write.
+					["probe", { tag: "retryable", retryAt: 2000, code: "busy" }, "tok"],
+					[
+						"resolve_permission",
+						{ tag: "permanent", code: "provider_control_timeout" },
+						undefined,
+					],
+					[
+						"resolve_permission",
+						{ tag: "permanent", code: "provider_process_gone" },
+						undefined,
+					],
+				];
+				for (const [
+					index,
+					[effectType, outcome, token],
+				] of outcomes.entries()) {
+					const commandId = `c${index}`;
+					yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id,
+						project_key, session_id, provider_id, effect_type, payload_json, run_id,
+						status, attempt_count, requested_at, updated_at)
+						VALUES (${100 + index}, ${commandId}, 'test-project', 's1', 'opencode',
+							${effectType}, ${JSON.stringify({ type: effectType, token })}, 'r1',
+							'running', 1, 1010, 1010)`;
+					const folded = canonicalEvent(
+						"evidence.effect_outcome",
+						"s1",
+						{
+							commandId,
+							transmission: 1,
+							...(token ? { token } : {}),
+							outcome,
+						},
+						at(2000, {}, "opencode"),
+					);
+					yield* commit([folded]);
+					const [row] =
+						yield* sql<EndedOutboxRow>`SELECT ${sql.literal(ENDED_ROW_COLUMNS)}
+						FROM provider_command_outbox WHERE command_id = ${commandId}`;
+					expect(row && endedRowOutcome(row).data).toEqual(folded.data);
+				}
+			}),
+		),
 	);
 
 	it.effect(

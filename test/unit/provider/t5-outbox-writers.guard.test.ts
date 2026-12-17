@@ -166,18 +166,17 @@ describe("T5-writers", () => {
 				"src/lib/provider/orchestration-command-commit.ts#recordOutboxRequest: pending,retryable_failed -> deleted",
 				// markRunning is the only writer of running.
 				"src/lib/provider/orchestration-side-effect-reactor.ts#markRunning: pending,retryable_failed -> running",
-				// markCompleted and writeFailure keep main's unguarded write (3.12).
-				"src/lib/provider/orchestration-side-effect-reactor.ts#markCompleted: any -> completed",
-				"src/lib/provider/orchestration-side-effect-reactor.ts#writeFailure: any -> failed,retryable_failed",
-				"src/lib/provider/orchestration-side-effect-reactor.ts#recordControlOutcome: running,pending,retryable_failed -> completed,failed,retryable_failed,cancelled",
 				"src/lib/provider/orchestration-side-effect-reactor.ts#prepareRecovery: running -> pending",
-				"src/lib/provider/orchestration-side-effect-reactor.ts#refuseProjectCommand: pending,running,retryable_failed,held -> cancelled",
+				// Send rows only; a control row's refusal is its effect_outcome.
+				"src/lib/provider/orchestration-side-effect-reactor.ts#endRefusedRow: pending,running,retryable_failed,held -> cancelled",
+				// 5dwwx.39: the arm writes every control outcome onto its row, as it folds the outcome.
+				"src/lib/persistence/effect/run-ledger-arm.ts#writeOutcomeRow: pending,running,retryable_failed,held -> completed,failed,retryable_failed,cancelled",
 				// Pending-prompt retirement's cancelControls body.
 				"src/lib/persistence/effect/retire-pending-prompts.ts#retirePendingPrompts(argument 1): pending,running,retryable_failed -> cancelled",
 				"src/lib/provider/runner/send-settlement-outbox.ts#settleDirectSend: running -> completed,failed,retryable_failed",
 				"src/lib/provider/runner/send-settlement-outbox.ts#requeueLegacySend: running -> retryable_failed",
-				// CONTRACT.md 3.12 says every writer but markCompleted and writeFailure guards
-				// status IN (from). settleRunCommands guards through its SELECT in the same
+				// CONTRACT.md 3.12 says every writer guards status IN (from).
+				// settleRunCommands guards through its SELECT in the same
 				// transaction (open send rows), not in the UPDATE's text. Gap, reported.
 				"src/lib/persistence/effect/projectors-effect.ts#settleRunCommands: any -> completed,failed,retryable_failed",
 				"src/lib/provider/orchestration-engine.ts#acceptStopEffect: retryable_failed -> deleted",
@@ -188,8 +187,6 @@ describe("T5-writers", () => {
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: pending -> held",
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: held -> pending",
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: held -> cancelled",
-				// The ledger effects' executor: its claimed row's outcome, with its effect_outcome.
-				"src/lib/provider/orchestration-side-effect-reactor.ts#runLedgerEffect: running -> completed,failed,retryable_failed,cancelled",
 				// Outside the machine (3.12): the two migration-time deletes.
 				"src/lib/persistence/effect/migrations.ts#runPurgeBackgroundShellSessionsMigration: any -> deleted",
 				"src/lib/persistence/effect/migrations.ts#runPurgeLegacySkeletonSessionsMigration: any -> deleted",

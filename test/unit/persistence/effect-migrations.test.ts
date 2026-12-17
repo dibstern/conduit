@@ -77,6 +77,7 @@ it.effect(
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id FROM provider_runs WHERE id = 'old'`,
@@ -131,6 +132,7 @@ it.effect(
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			expect(
 				yield* sql`SELECT runner_id, held_transmission FROM provider_runs WHERE id = 'legacy'`,
@@ -177,6 +179,7 @@ it.effect(
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			yield* effectMigrationEntries["0115_tool_row_drop_duration"];
 			expect(yield* sql`SELECT * FROM message_parts WHERE id = 'p'`).toEqual([
@@ -309,6 +312,7 @@ it.effect(
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			expect(yield* sql`SELECT effort, context_window FROM turns`).toEqual([
 				{ effort: null, context_window: null },
@@ -886,6 +890,7 @@ const expectedNames = [
 	"tool_row_drop_duration",
 	"tool_row_family_step",
 	"input_drafts_returned",
+	"outbox_settled_transmission",
 ];
 const legacyNames = [
 	"create_event_store_tables",
@@ -969,6 +974,7 @@ it.effect(
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			yield* sql`UPDATE sessions SET forked_from = 'source' WHERE id = 'fork'`;
 			expect(yield* makeEffectSqlMigrator()).toEqual([]);
@@ -1053,6 +1059,7 @@ describe("Effect migration lineage", () => {
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			expect(
 				yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= 68 ORDER BY migration_id`,
@@ -1236,6 +1243,7 @@ describe("Effect migration lineage", () => {
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			expect(
 				yield* sql`SELECT reason, turn_index, judge_model FROM session_goal_checks`,
@@ -1306,6 +1314,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				expect(
 					yield* sql`SELECT text, created_at, updated_at, surfacing_ordinal, surfacing_probabilities, surfacing_set_version, surfacing_model FROM message_parts`,
@@ -1479,6 +1488,7 @@ describe("Effect migration lineage", () => {
 					115,
 					116,
 					117,
+					118,
 				]);
 				yield* sql`INSERT INTO sessions (id, provider, title, status, created_at, updated_at, workspace_hint, workspace_hint_sequence)
 					VALUES ('main-database', 'claude', 'Preserved', 'idle', 1, 1, '/repo/worktree', 123)`;
@@ -1643,8 +1653,8 @@ describe("Effect migration lineage", () => {
 			}).pipe(Effect.provide(makeFileSqlLayer())),
 	);
 
-	it("registers the contiguous production chain from 1 through 117", () => {
-		expect(migrationEntries).toHaveLength(117);
+	it("registers the contiguous production chain from 1 through 118", () => {
+		expect(migrationEntries).toHaveLength(118);
 		expect(migrationEntries.map(([key]) => key)).toEqual(
 			expectedNames.map(
 				(name, index) => `${String(index + 1).padStart(4, "0")}_${name}`,
@@ -1878,6 +1888,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				expect(yield* sql`SELECT type FROM events WHERE sequence = 45`).toEqual(
 					[{ type: "thinking.end" }],
@@ -2016,6 +2027,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace_hint, workspace_hint_sequence
@@ -2133,6 +2145,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				expect(
 					yield* sql`SELECT title, workspace, claude_worktree_state FROM sessions WHERE id = 'kept-workspace'`,
@@ -2224,6 +2237,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				expect(yield* graph).toEqual({
 					tables: ["history_heads", "history_nodes", "history_off_head"],
@@ -2860,6 +2874,7 @@ describe("Effect migration lineage", () => {
 				[115, "tool_row_drop_duration"],
 				[116, "tool_row_family_step"],
 				[117, "input_drafts_returned"],
+				[118, "outbox_settled_transmission"],
 			]);
 			const columns = yield* sql<{ name: string }>`PRAGMA table_info(sessions)`;
 			expect(columns.map((row) => row.name)).not.toContain("marked_unread_at");
@@ -3014,6 +3029,7 @@ describe("Effect migration lineage", () => {
 					[115, "tool_row_drop_duration"],
 					[116, "tool_row_family_step"],
 					[117, "input_drafts_returned"],
+					[118, "outbox_settled_transmission"],
 				]);
 				const rows = yield* sql<{
 					id: string;

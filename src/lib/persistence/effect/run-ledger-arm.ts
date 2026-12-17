@@ -13,6 +13,8 @@ import {
 	isKnownDriverKind,
 } from "../../contracts/provider-instance.js";
 import type {
+	CanonicalEvent,
+	CanonicalEventType,
 	EventPayloadMap,
 	InputRequest,
 	LiveEventType,
@@ -234,6 +236,55 @@ export const endedRowOutcome = (row: EndedOutboxRow) =>
 		},
 		{ provider: row.provider_id, createdAt: row.updated_at },
 	);
+
+/** Codes whose permanent outcome ends a control row cancelled, not failed: nothing refused it. */
+const CANCELLED_CODES = new Set([
+	"provider_process_gone",
+	"provider_process_unavailable",
+	"project_inactive",
+]);
+
+/**
+ * 5dwwx.39: the arm alone writes a control row's outcome, in the write that folds it. It lands
+ * only on the row's current transmission while the row is unended, and a retryable lands once per
+ * transmission, so a stale or duplicate outcome writes nothing. A final outcome still ends a row
+ * retryable at its transmission: a refusal ends the command, not a transmission. Send rows stay
+ * Turn Settlement's until 5dwwx.40. The reactor runs it for an outcome it drops because the
+ * session is gone, so no row outlives its session running.
+ */
+export const writeOutcomeRow = (
+	projectId: string,
+	event: CanonicalEvent<CanonicalEventType>,
+	ctx: { readonly replaying?: boolean } = {},
+) =>
+	Effect.gen(function* () {
+		// 3.1: a replay writes no row; each was written when its outcome first folded.
+		if (
+			ctx.replaying ||
+			event.type !== "evidence.effect_outcome" ||
+			event.data.outcome.tag === "delivery_unknown"
+		)
+			return;
+		const { commandId, transmission, outcome } = event.data;
+		const at = event.createdAt;
+		const sql = yield* SqlClient.SqlClient;
+		const retryable = outcome.tag === "retryable";
+		const failed =
+			outcome.tag === "permanent" && !CANCELLED_CODES.has(outcome.code);
+		// A ledger effect's row never comes due on main's retry clock.
+		yield* sql`UPDATE provider_command_outbox SET status = CASE
+				WHEN ${outcome.tag === "succeeded"} THEN 'completed' WHEN ${retryable} THEN 'retryable_failed'
+				WHEN ${failed} THEN 'failed' ELSE 'cancelled' END,
+			error_code = ${"code" in outcome ? (outcome.code ?? null) : null},
+			next_attempt_at = CASE WHEN effect_type NOT IN ('probe', 'stop_task', 'cancel_request')
+				THEN ${retryable ? outcome.retryAt : null} END,
+			payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json
+				ELSE json_remove(payload_json, '$.images') END,
+			settled_transmission = ${transmission}, updated_at = ${at}
+			WHERE project_key = ${projectId} AND command_id = ${commandId} AND effect_type <> 'send_turn'
+				AND attempt_count = ${transmission} AND status IN ('pending', 'running', 'retryable_failed', 'held')
+				AND (${!retryable} OR settled_transmission IS NULL OR settled_transmission < ${transmission})`;
+	});
 
 /**
  * D64: an alarm's silence reading: the latest activity from the event log that owns when activity
@@ -995,6 +1046,7 @@ export function makeRunLedgerArm(): Omit<EffectProjector, "handles"> & {
 						yield* createLedgerSession(event.sessionId, event.data.driver);
 					return untouched;
 				}
+				yield* writeOutcomeRow(event.projectId, event, ctx);
 				const ledger = yield* loadLedger(event.sessionId);
 				if (!ledger || event.sequence <= ledger.eventSequence) return untouched;
 				const command = yield* commandFor(event, ledger.provider, ledger.state);

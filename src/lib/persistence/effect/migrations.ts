@@ -2454,6 +2454,12 @@ export const effectMigrationEntries = {
 				`ALTER TABLE input_drafts ADD COLUMN ${column} TEXT`,
 			);
 	}),
+	// 5dwwx.39: the transmission whose outcome the Run Ledger's arm last wrote onto the row.
+	"0118_outbox_settled_transmission": runAddColumnMigrationIfMissing(
+		"provider_command_outbox",
+		"settled_transmission",
+		"ALTER TABLE provider_command_outbox ADD COLUMN settled_transmission INTEGER",
+	),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

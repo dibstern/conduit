@@ -2571,6 +2571,35 @@ describe("ProviderSideEffectReactor", () => {
 					expect(failure).toMatchObject({ code });
 				}).pipe(Effect.provide(reactorTestLayer)),
 		);
+
+	// How it could fail (5dwwx.39): the arm writes a control row's outcome as it folds it, and an
+	// outcome for a deleted session is never appended, so its row stays running and every drain
+	// past the attempt cap reselects it.
+	it.effect("ends a deleted session's control row with its outcome", () =>
+		Effect.gen(function* () {
+			const sql = yield* SqlClient.SqlClient;
+			yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key,
+				session_id, provider_id, effect_type, payload_json, provider_process_id, status,
+				attempt_count, requested_at, updated_at)
+				VALUES (10, 'stop', 'test-project', 'deleted-session', 'claude', 'interrupt_turn',
+					${JSON.stringify({ type: "interrupt_turn", sessionId: "deleted-session", providerProcessId: "p1" })},
+					'p1', 'pending', 0, 1000, 1000)`;
+			const reactor = yield* makeReactor({
+				registry: new ProviderRegistry([
+					makeProvider(() => Effect.succeed(completedTurn)),
+				]),
+			});
+			yield* reactor.runOnce();
+			expect(
+				yield* sql`SELECT status, attempt_count, settled_transmission FROM provider_command_outbox`,
+			).toEqual([
+				{ status: "completed", attempt_count: 1, settled_transmission: 1 },
+			]);
+			expect(
+				yield* sql`SELECT COUNT(*) AS n FROM events WHERE type = 'evidence.effect_outcome'`,
+			).toEqual([{ n: 0 }]);
+		}).pipe(Effect.provide(reactorTestLayer)),
+	);
 });
 
 const reactorTestLayer = Layer.provideMerge(

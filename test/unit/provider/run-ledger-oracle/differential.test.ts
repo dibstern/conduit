@@ -201,17 +201,16 @@ const masks: readonly Mask[] = [
 	{
 		row: 215,
 		explains:
-			"the evidence events, which main's projectors ignore, and the event sequence they take from the native thread's delivered-through cursor",
+			"the evidence events, which main's projectors ignore, the event sequence they take from the native thread's delivered-through cursor, and the transmission the arm records on a row as it folds its effect_outcome (5dwwx.39)",
 		mask: (step) => ({
 			...step,
 			events: step.events.filter(
 				({ type }) => typeof type !== "string" || !type.startsWith("evidence."),
 			),
 			rows: JSON.parse(
-				JSON.stringify(step.rows).replace(
-					/(deliveredThrough[\\"]*:)\d+/g,
-					"$1-1",
-				),
+				JSON.stringify(step.rows)
+					.replace(/(deliveredThrough[\\"]*:)\d+/g, "$1-1")
+					.replace(/("settled_transmission":)\d+/g, "$1null"),
 			),
 		}),
 	},

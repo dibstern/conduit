@@ -19,6 +19,7 @@ import { AccountSchema } from "../contracts/account.js";
 import { AttachmentRefSchema } from "../contracts/attachment-ref.js";
 import { AccountUnroutable } from "../contracts/limit-recovery.js";
 import { getProviderDriver } from "../contracts/provider-instance.js";
+import type { EventPayloadMap } from "../contracts/stored-event.js";
 import type { AccountDirectory } from "../domain/daemon/Services/account-directory.js";
 import {
 	OpenCodeControlTarget,
@@ -54,12 +55,10 @@ import {
 } from "../persistence/effect/read-query-effect.js";
 import { makeRetireReplacedProcessPrompts } from "../persistence/effect/retire-pending-prompts.js";
 import {
-	ENDED_ROW_COLUMNS,
-	type EndedOutboxRow,
-	endedRowOutcome,
 	LEDGER_EFFECT_TYPES,
 	ledgerEffectWakes,
 	ledgerFenceWakes,
+	writeOutcomeRow,
 } from "../persistence/effect/run-ledger-arm.js";
 import { loadLedger } from "../persistence/effect/run-ledger-store.js";
 import { stampSessionVersions } from "../persistence/effect/session-version.js";
@@ -326,6 +325,28 @@ const PROBE_AFTER_ABORT = `NOT (candidate.effect_type = 'probe' AND EXISTS (
 	WHERE abort.effect_type = 'cancel_request' AND abort.status IN ('pending', 'running')
 		AND abort.project_key = candidate.project_key AND abort.session_id = candidate.session_id
 		AND abort.request_sequence < candidate.request_sequence))`;
+
+/**
+ * A control's outcome for its row's current transmission, n 0 when no claim reached it (3.4,
+ * 3.12). The Run Ledger's arm writes it onto the row in the write that folds it (5dwwx.39).
+ */
+const controlOutcome = (
+	row: ProviderCommandOutboxRow,
+	outcome: EventPayloadMap["evidence.effect_outcome"]["outcome"],
+	createdAt: number,
+	token?: string,
+) =>
+	canonicalEvent(
+		"evidence.effect_outcome",
+		row.session_id,
+		{
+			commandId: row.command_id,
+			transmission: row.attempt_count,
+			...(token === undefined ? {} : { token }),
+			outcome,
+		},
+		{ provider: row.provider_id, createdAt },
+	);
 
 /** 4.8: the cap, 5 transmissions per send or control effect. */
 const maxControlAttempts = 5;
@@ -1727,33 +1748,23 @@ export class ProviderSideEffectReactor {
 			yield* this.options
 				.write((project) =>
 					Effect.gen({ self: this }, function* () {
-						const changed = yield* this.options.sql<{ command_id: string }>`
-							UPDATE provider_command_outbox SET status = ${outcome.tag === "succeeded" ? "completed" : outcome.tag === "retryable" ? "retryable_failed" : outcome.tag === "not_sent" ? "cancelled" : "failed"},
-								error_code = ${"code" in outcome ? (outcome.code ?? null) : null}, next_attempt_at = NULL, updated_at = ${now}
+						// Only the claim that still holds the row reports; the arm writes the row.
+						const [held] = yield* this.options.sql`
+							SELECT 1 AS held FROM provider_command_outbox
 							WHERE request_sequence = ${claimed.request_sequence} AND project_key = ${claimed.project_key}
-								AND status = 'running' AND attempt_count = ${claimed.attempt_count}
-							RETURNING command_id`;
-						if (!changed.length || Option.isNone(payload)) return;
+								AND status = 'running' AND attempt_count = ${claimed.attempt_count}`;
+						if (!held) return;
+						const token = Option.getOrUndefined(payload)?.token;
 						yield* this.appendInWrite(project, claimed.project_key, [
-							canonicalEvent(
-								"evidence.effect_outcome",
-								claimed.session_id,
-								{
-									commandId: claimed.command_id,
-									transmission: claimed.attempt_count,
-									token: payload.value.token,
-									outcome,
-								},
-								{ provider: claimed.provider_id, createdAt: now },
-							),
+							controlOutcome(claimed, outcome, now, token),
 							// 3.4: the finding names the probe's token, in the write that ends its row.
-							...(finding === undefined
+							...(finding === undefined || token === undefined
 								? []
 								: [
 										canonicalEvent(
 											"evidence.probe_result",
 											claimed.session_id,
-											{ token: payload.value.token, finding },
+											{ token, finding },
 											{ provider: claimed.provider_id, createdAt: now },
 										),
 									]),
@@ -2834,7 +2845,7 @@ export class ProviderSideEffectReactor {
 		);
 	}
 
-	/** A control row's success, with its effect_outcome in the same write (3.4, 3.12). */
+	/** A control row's success, reported as its effect_outcome (3.4, 3.12). */
 	private markCompleted(
 		row: ProviderCommandOutboxRow,
 		updatedAt: number,
@@ -2843,22 +2854,14 @@ export class ProviderSideEffectReactor {
 		return this.options
 			.write((project) =>
 				Effect.gen({ self: this }, function* () {
-					const ended = yield* sql<EndedOutboxRow>`
-					UPDATE provider_command_outbox
-					SET status = 'completed', payload_json = CASE WHEN json_valid(payload_json) THEN json_remove(payload_json, '$.images') ELSE payload_json END, updated_at = ${updatedAt}
-					WHERE request_sequence = ${row.request_sequence}
-						AND project_key = ${row.project_key}
-					RETURNING ${sql.literal(ENDED_ROW_COLUMNS)}`;
 					yield* sql`
 					UPDATE command_receipts
 					SET status = 'side_effect_completed', updated_at = ${updatedAt}
 					WHERE command_id = ${row.command_id}
 						AND project_key = ${row.project_key}`;
-					yield* this.appendInWrite(
-						project,
-						row.project_key,
-						ended.map(endedRowOutcome),
-					);
+					yield* this.appendInWrite(project, row.project_key, [
+						controlOutcome(row, { tag: "succeeded" }, updatedAt),
+					]);
 				}),
 			)
 			.pipe(Effect.mapError(storeFailure("markCompleted")));
@@ -2884,6 +2887,12 @@ export class ProviderSideEffectReactor {
 				),
 			);
 			const kept = events.filter((event) => live.has(event.sessionId));
+			// 5dwwx.39: a dropped outcome still ends its row, by the arm's own rule.
+			for (const event of events)
+				if (!live.has(event.sessionId))
+					yield* writeOutcomeRow(projectId, event).pipe(
+						Effect.provideService(SqlClient.SqlClient, this.options.sql),
+					);
 			if (kept.length === 0) return;
 			const store = yield* makeEventStoreEffect.pipe(
 				Effect.provideService(SqlClient.SqlClient, this.options.sql),
@@ -2956,12 +2965,13 @@ export class ProviderSideEffectReactor {
 											: String(failure.cause),
 								})
 							: null;
-						const changed = yield* this.options
-							.sql<EndedOutboxRow>`UPDATE provider_command_outbox SET status = ${failure?.code === "provider_process_gone" || failure?.code === "provider_process_unavailable" ? "cancelled" : retryable ? "retryable_failed" : failure ? "failed" : "completed"}, payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json ELSE json_remove(payload_json, '$.images') END, error_code = ${errorCode}, next_attempt_at = ${nextAttemptAt}, updated_at = ${updatedAt}
+						// Only the claim that still holds the row, or the cap's sweep, reports; the arm writes the row.
+						const [held] = yield* this.options
+							.sql`SELECT 1 AS held FROM provider_command_outbox
 				WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
 					AND (status = 'running' OR (${row.attempt_count >= maxControlAttempts} AND status IN ('pending', 'retryable_failed')))
-					AND attempt_count = ${row.attempt_count} RETURNING ${this.options.sql.literal(ENDED_ROW_COLUMNS)}`;
-						if (changed.length) {
+					AND attempt_count = ${row.attempt_count}`;
+						if (held) {
 							yield* this.options
 								.sql`UPDATE command_receipts SET status = ${retryable ? "side_effect_requested" : failure ? "side_effect_failed" : "side_effect_completed"}, error_code = ${errorCode}, error = ${errorJson}, updated_at = ${updatedAt}
 				WHERE command_id = ${row.command_id} AND project_key = ${row.project_key} AND status = 'side_effect_requested'`;
@@ -2970,7 +2980,22 @@ export class ProviderSideEffectReactor {
 										.sql`SELECT id FROM pending_approvals WHERE id = ${reopened.event.data.id} AND session_id = ${row.session_id} AND provider_process_id = ${row.provider_process_id} AND status = 'resolved' AND version = ${reopened.version}`
 								: [];
 							yield* this.appendInWrite(project, row.project_key, [
-								...changed.map(endedRowOutcome),
+								controlOutcome(
+									row,
+									errorCode === null
+										? { tag: "succeeded" }
+										: // A lost process ends the row even when the answer was retryable.
+											nextAttemptAt !== null &&
+												errorCode !== "provider_process_gone" &&
+												errorCode !== "provider_process_unavailable"
+											? {
+													tag: "retryable",
+													retryAt: nextAttemptAt,
+													code: errorCode,
+												}
+											: { tag: "permanent", code: errorCode },
+									updatedAt,
+								),
 								...(reopened && current.length
 									? [
 											reopened.event,
@@ -3175,6 +3200,48 @@ export class ProviderSideEffectReactor {
 	}
 
 	/**
+	 * Ends a refused row's transmission as project_inactive, and reports whether it was still open.
+	 * A control row's refusal is its outcome, n 0 unclaimed, and the Run Ledger's arm writes the
+	 * row (5dwwx.39). A send row is written here until 5dwwx.40.
+	 */
+	private endRefusedRow(
+		project: CommitAndSignalProject,
+		row: ProviderCommandOutboxRow,
+		runId: string | null,
+		now: number,
+	) {
+		return Effect.gen({ self: this }, function* () {
+			const code = "project_inactive";
+			const { sql } = this.options;
+			if (row.effect_type === "send_turn")
+				return (
+					(yield* sql`UPDATE provider_command_outbox
+					SET status = 'cancelled', error_code = ${code},
+						payload_json = CASE WHEN json_valid(payload_json) THEN json_remove(payload_json, '$.images') ELSE payload_json END,
+						next_attempt_at = NULL, updated_at = ${now}, run_id = ${runId}
+					WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
+						AND attempt_count = ${row.attempt_count} AND status IN ('pending', 'running', 'retryable_failed', 'held')
+					RETURNING request_sequence`).length > 0
+				);
+			const [control] = yield* sql<{ token: string | null }>`SELECT
+				CASE WHEN effect_type IN ${sql.in(LEDGER_EFFECT_TYPES)} THEN json_extract(payload_json, '$.token') END AS token
+				FROM provider_command_outbox
+				WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
+					AND attempt_count = ${row.attempt_count} AND status IN ('pending', 'running', 'retryable_failed', 'held')`;
+			if (!control) return false;
+			yield* this.appendInWrite(project, row.project_key, [
+				controlOutcome(
+					row,
+					{ tag: "permanent", code },
+					now,
+					control.token ?? undefined,
+				),
+			]);
+			return true;
+		});
+	}
+
+	/**
 	 * A removed project's row ends final as project_inactive (H4). A send its
 	 * runner or provider may hold is never refused (3.11): removal's retirement
 	 * ends that run, so the refusal neither retires a runner nor touches it.
@@ -3273,22 +3340,15 @@ export class ProviderSideEffectReactor {
 							yield* stampSession;
 							return;
 						}
-						const changed = yield* this.options
-							.sql<EndedOutboxRow>`UPDATE provider_command_outbox
-					SET status = 'cancelled', error_code = ${code},
-						payload_json = CASE WHEN json_valid(payload_json) THEN json_remove(payload_json, '$.images') ELSE payload_json END,
-						next_attempt_at = NULL, updated_at = ${now}, run_id = ${unstarted?.id ?? row.run_id}
-					WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
-						AND attempt_count = ${row.attempt_count} AND status IN ('pending', 'running', 'retryable_failed', 'held')
-					RETURNING ${this.options.sql.literal(ENDED_ROW_COLUMNS)}`;
-						if (changed.length === 0) return;
-						// 3.12: a control row the refusal sweep ends appends its outcome, n 0 unclaimed.
-						if (row.effect_type !== "send_turn")
-							yield* this.appendInWrite(
+						if (
+							!(yield* this.endRefusedRow(
 								project,
-								row.project_key,
-								changed.map(endedRowOutcome),
-							);
+								row,
+								unstarted?.id ?? row.run_id,
+								now,
+							))
+						)
+							return;
 						yield* this.options
 							.sql`UPDATE command_receipts SET status = 'side_effect_failed',
 					error_code = ${code}, error = ${JSON.stringify({
@@ -3405,27 +3465,21 @@ export class ProviderSideEffectReactor {
 		return this.options
 			.write((project) =>
 				Effect.gen({ self: this }, function* () {
-					const ended = yield* sql<EndedOutboxRow>`
-					UPDATE provider_command_outbox
-					SET status = ${retryable ? "retryable_failed" : "failed"},
-					    payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json ELSE json_remove(payload_json, '$.images') END,
-					    error_code = ${errorCode},
-					    next_attempt_at = ${nextAttemptAt},
-					    updated_at = ${updatedAt}
-					WHERE request_sequence = ${row.request_sequence}
-						AND project_key = ${row.project_key}
-					RETURNING ${sql.literal(ENDED_ROW_COLUMNS)}`;
 					yield* sql`
 					UPDATE command_receipts
 					SET status = 'side_effect_failed', error_code = ${errorCode}, updated_at = ${updatedAt}
 					WHERE command_id = ${row.command_id}
 						AND project_key = ${row.project_key}`;
-					// A control row's failure, with its effect_outcome in the same write (3.4, 3.12).
-					yield* this.appendInWrite(
-						project,
-						row.project_key,
-						ended.map(endedRowOutcome),
-					);
+					// A control row's failure, reported as its effect_outcome (3.4, 3.12).
+					yield* this.appendInWrite(project, row.project_key, [
+						controlOutcome(
+							row,
+							nextAttemptAt === null
+								? { tag: "permanent", code: errorCode }
+								: { tag: "retryable", retryAt: nextAttemptAt, code: errorCode },
+							updatedAt,
+						),
+					]);
 				}),
 			)
 			.pipe(Effect.mapError(storeFailure("markFailed")));
