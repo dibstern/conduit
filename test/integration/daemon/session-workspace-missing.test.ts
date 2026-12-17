@@ -249,6 +249,8 @@ describe("Missing session worktrees through the built daemon", () => {
 					.at(-1),
 			).toMatchObject({ prompt: "After removal.", options: { cwd: main } });
 		} else {
+			// Only a prompt sent after this submit is the After-removal turn.
+			const before = fixture.opencodeRequests().length;
 			await sendRpcRequest(socket, {
 				_tag: "input.submit",
 				sessionId,
@@ -259,6 +261,7 @@ describe("Missing session worktrees through the built daemon", () => {
 			await vi.waitFor(() => {
 				const request = fixture
 					.opencodeRequests()
+					.slice(before)
 					.filter(({ url }) =>
 						url.startsWith(`/session/${sessionId}/prompt_async`),
 					)

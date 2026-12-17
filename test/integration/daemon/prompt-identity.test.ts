@@ -256,6 +256,8 @@ describe("Conduit prompt identity through the daemon and Claude runner", () => {
 			"opencode",
 			"opencode",
 		);
+		// The first turn creates the OpenCode session that asks, and is answered.
+		await browser.send(session, "first", 60_000);
 		for (const type of ["permission", "question"] as const) {
 			await harness.addOpenCodePrompt(
 				type,
@@ -330,6 +332,7 @@ describe("Conduit prompt identity through the daemon and Claude runner", () => {
 		);
 
 		// Replayed asks cannot reopen resolved legacy cards or fill half a reference.
+		const beforeReset = recovered.frames.length;
 		mutateStore(harness, (db) => {
 			db.prepare(
 				"UPDATE pending_approvals SET provider_process_id = NULL, provider_request_id = NULL WHERE id = 'permission-legacy'",
@@ -360,10 +363,18 @@ describe("Conduit prompt identity through the daemon and Claude runner", () => {
 			provider_process_id: null,
 			provider_request_id: null,
 		});
+		// The Run Ledger holds question-legacy answered, so it closes the card the
+		// reset reopened (5dwwx.49). The replayed ask still leaves its half reference.
+		await recovered.waitFor(
+			(frame) =>
+				frame["type"] === "approval_removed" &&
+				frame["id"] === "question-legacy",
+			beforeReset,
+		);
 		expect(
 			rows(harness).find(({ id }) => id === "question-legacy"),
 		).toMatchObject({
-			status: "pending",
+			status: "resolved",
 			provider_process_id: null,
 			provider_request_id: "question-legacy",
 		});

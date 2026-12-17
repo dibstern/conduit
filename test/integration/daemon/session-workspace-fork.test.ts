@@ -177,6 +177,10 @@ describe("Forked session workspaces through the built daemon", () => {
 			({ id }) => id === parentId,
 		);
 		evidence["createdParentEvents"] = forkEvents(fixture, parentId);
+		// OpenCode's first turn creates the parent's native session in the project
+		// folder, so its native fork starts there and must be moved to the worktree.
+		if (provider === "opencode")
+			await browser.send(parentId, "Reply with pong.");
 		await sendRpcRequest(
 			socket,
 			provider === "claude"

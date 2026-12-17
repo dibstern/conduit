@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MANAGED_OPENCODE_ACCOUNT_ID } from "../../../src/lib/contracts/provider-instance.js";
 import { ProcessHarness } from "../../helpers/process-harness.js";
 
+// Each session's first turn only creates its OpenCode session (cjak5.4), so the
+// run, turn and send it leaves are skipped and every check reads the external run.
 function ledger(fixture: ProcessHarness, sessionId: string) {
 	const db = new Database(fixture.daemonStorePath(), { readonly: true });
 	try {
@@ -16,12 +18,12 @@ function ledger(fixture: ProcessHarness, sessionId: string) {
 				.get(sessionId) as { status: string },
 			runs: db
 				.prepare(
-					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY requested_at, rowid",
+					"SELECT id, status FROM provider_runs WHERE session_id = ? ORDER BY requested_at, rowid LIMIT -1 OFFSET 1",
 				)
 				.all(sessionId) as Array<{ id: string; status: string }>,
 			turns: db
 				.prepare(
-					"SELECT id, state, run_id FROM turns WHERE session_id = ? ORDER BY requested_at, rowid",
+					"SELECT id, state, run_id FROM turns WHERE session_id = ? ORDER BY requested_at, rowid LIMIT -1 OFFSET 1",
 				)
 				.all(sessionId) as Array<{
 				id: string;
@@ -35,7 +37,7 @@ function ledger(fixture: ProcessHarness, sessionId: string) {
 				.all(sessionId) as Array<{ input_id: string }>,
 			commands: db
 				.prepare(
-					"SELECT command_id, status FROM provider_command_outbox WHERE session_id = ? AND effect_type = 'send_turn' ORDER BY request_sequence",
+					"SELECT command_id, status FROM provider_command_outbox WHERE session_id = ? AND effect_type = 'send_turn' ORDER BY request_sequence LIMIT -1 OFFSET 1",
 				)
 				.all(sessionId) as Array<{ command_id: string; status: string }>,
 			interrupted: db
@@ -133,6 +135,8 @@ describe("observed OpenCode run ownership across daemon downtime", () => {
 			MANAGED_OPENCODE_ACCOUNT_ID,
 			"opencode",
 		);
+		// An external client can only run a session OpenCode already has.
+		await browser.send(sessionId, "first", 60_000);
 		const directory = realpathSync(fixture.projectDir);
 		const userId = "msg_external_user";
 		const created = Date.now();
