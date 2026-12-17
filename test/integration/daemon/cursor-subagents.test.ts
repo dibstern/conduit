@@ -76,6 +76,22 @@ function snapshot(harness: ProcessHarness) {
 		db.close();
 	}
 }
+/** The parent's Task row: its status, whether it ended, and its output (819ve.29). */
+function taskRow(harness: ProcessHarness) {
+	const db = new Database(harness.daemonStorePath(), { readonly: true });
+	try {
+		return db
+			.prepare<
+				[string],
+				{ status: string | null; ended: number; result: string | null }
+			>(
+				"SELECT status, ended_at IS NOT NULL AS ended, result FROM message_parts WHERE call_id = ?",
+			)
+			.get(TASK_CALL);
+	} finally {
+		db.close();
+	}
+}
 function content(events: readonly StoredEvent[], type: string) {
 	return events
 		.filter((event) => event.type === type)
@@ -471,6 +487,10 @@ describe("Cursor live child sessions through daemon and detached runner", () => 
 		expect(
 			snapshot(fixture).sessions.find((row) => row.id === child.id)?.status,
 		).toBe("busy");
+		// ADR-0017: the background launch receipt is the Task's output so far, not its end.
+		const launched = taskRow(fixture);
+		expect(launched).toMatchObject({ status: null, ended: 0 });
+		expect(launched?.result).not.toBeNull();
 		await vi.waitFor(
 			async () => {
 				const childHistory = await browser.history(child.id);
@@ -507,6 +527,11 @@ describe("Cursor live child sessions through daemon and detached runner", () => 
 		expect(
 			snapshot(fixture).sessions.find((row) => row.id === child.id)?.status,
 		).toBe("idle");
+		expect(taskRow(fixture)).toEqual({
+			...launched,
+			status: "completed",
+			ended: 1,
+		});
 		expect(
 			rows(capturePath).filter(({ kind }) => kind === "send.options"),
 		).toHaveLength(1);
@@ -606,6 +631,8 @@ describe("Cursor live child sessions through daemon and detached runner", () => 
 		expect(
 			snapshot(fixture).sessions.find((row) => row.id === child.id)?.status,
 		).toBe("idle");
+		// The interrupt ends the active child, and its Task with the stopped outcome (ADR-0017).
+		expect(taskRow(fixture)).toMatchObject({ status: "stopped", ended: 1 });
 		expect(
 			snapshot(fixture).events.filter(
 				({ sessionId: owner, type }) =>

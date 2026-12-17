@@ -402,6 +402,52 @@ describe("Tool rows on the Run Ledger", () => {
 			),
 	);
 
+	// Stored below version 3, before every adapter closed its outcome (819ve.29).
+	it.effect(
+		"below version 3, isError fails a tool and a receipt that says succeeded stays open (14)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					yield* project([
+						created("s1"),
+						toolStarted("s1", "failed", 1010),
+						canonicalEvent(
+							"tool.completed",
+							"s1",
+							{
+								messageId: "m-s1",
+								partId: "failed",
+								result: "boom",
+								metadata: { isError: true },
+							},
+							at(1011),
+						),
+						toolStarted("s1", "receipt", 1012),
+						toolRunning("s1", "receipt", { backgrounded: true }, 1013),
+						canonicalEvent(
+							"tool.completed",
+							"s1",
+							{
+								messageId: "m-s1",
+								partId: "receipt",
+								result: "launched",
+								outcome: "succeeded",
+							},
+							at(1014),
+						),
+					]);
+					expect(yield* row("failed")).toMatchObject({
+						status: "error",
+						ended_at: 1011,
+					});
+					expect(yield* row("receipt")).toMatchObject({
+						status: null,
+						ended_at: null,
+					});
+				}),
+			),
+	);
+
 	it.effect(
 		"links a subagent tool nested two deep to its own parent Task, under the parent's Run (4, 10)",
 		() =>

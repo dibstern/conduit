@@ -29,6 +29,13 @@ import {
 	interruptCodexTurn,
 } from "./codex-turn-lifecycle.js";
 
+/** How a subagent's end closes its launching card (ADR-0017). */
+const CHILD_OUTCOME = {
+	completed: "succeeded",
+	interrupted: "stopped",
+	error: "failed",
+} as const;
+
 interface TurnOwner {
 	readonly get: () => CodexTurnState;
 	readonly set: (state: CodexTurnState) => void;
@@ -624,32 +631,20 @@ export class CodexSubagents {
 			const metadata = {
 				...part.metadata,
 				childSessionId: child.sessionId,
-				outcome: null,
-				subagentResult: null,
-				isError: false,
+				subagentResult: outcome ? child.result : null,
 				subagentResumed: part.closed && !outcome,
 				...(child.model ? { subagentModel: child.model } : {}),
-				...(outcome
-					? {
-							subagentResult: child.result,
-							outcome:
-								outcome === "interrupted"
-									? "stopped"
-									: outcome === "error"
-										? "failed"
-										: "completed",
-							isError: outcome === "error",
-						}
-					: {}),
 			};
 			const updated = {
 				...part,
 				metadata,
 				result: child.result,
 				closed: !!outcome,
+				outcome: outcome ? CHILD_OUTCOME[outcome] : part.outcome,
 			};
 			if (
 				part.closed === updated.closed &&
+				part.outcome === updated.outcome &&
 				part.result === updated.result &&
 				JSON.stringify(part.metadata) === JSON.stringify(metadata)
 			)
@@ -664,6 +659,7 @@ export class CodexSubagents {
 							input: part.input,
 							result: child.result,
 							metadata,
+							outcome: updated.outcome,
 						},
 						part.itemId,
 					)

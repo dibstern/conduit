@@ -198,8 +198,15 @@ export type ProviderWorkspaceChangedData = Schema.Schema.Type<
 
 export type ProviderRuntimeEventPayloadMap = Pick<
 	EventPayloadMap,
-	Exclude<ProviderRuntimeEventType, "workspace.changed" | "provider.alive">
+	Exclude<
+		ProviderRuntimeEventType,
+		"workspace.changed" | "provider.alive" | "tool.completed"
+	>
 > & {
+	/** An adapter hands over a closed Tool Outcome (ADR-0017). */
+	"tool.completed": EventPayloadMap["tool.completed"] & {
+		outcome: NonNullable<EventPayloadMap["tool.completed"]["outcome"]>;
+	};
 	"workspace.changed": ProviderWorkspaceChangedData;
 	"provider.alive": Record<string, never>;
 };

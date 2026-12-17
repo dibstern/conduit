@@ -21,6 +21,25 @@ import {
 } from "./cursor-tool-events.js";
 
 const log = createLogger("cursor-turn-events");
+
+/** How a background child's end closes its task (ADR-0017). */
+const CHILD_OUTCOME = {
+	completed: "succeeded",
+	interrupted: "stopped",
+	error: "failed",
+} as const;
+
+/** A snapshot tool part's status, and its closed Tool Outcome once it ended (ADR-0017). */
+const snapshotStatus = (
+	completed: ProviderRuntimeEventPayloadMap["tool.completed"] | undefined,
+) =>
+	completed
+		? {
+				status: completed.outcome === "failed" ? "error" : "completed",
+				outcome: completed.outcome,
+			}
+		: { status: "running" };
+
 type ContentPart = {
 	kind: "text" | "thinking";
 	partId: string;
@@ -328,8 +347,8 @@ export class CursorTurnEvents {
 				const entry = [...this.tools.entries()].find(
 					([, tool]) => tool.providerToolUseId === callId,
 				);
-				const tool = entry?.[1];
-				if (tool) {
+				if (entry) {
+					const [key, tool] = entry;
 					tool.truncated = true;
 					tool.metadata["truncated"] = true;
 					if (tool.completed) {
@@ -337,15 +356,17 @@ export class CursorTurnEvents {
 							...tool.completed,
 							metadata: { ...tool.completed.metadata, truncated: true },
 						};
-						yield* this.push("tool.completed", tool.completed, {
-							providerToolUseId: tool.providerToolUseId,
-						});
+						yield* this.pushEnd(
+							!this.ended(key),
+							tool.completed,
+							tool.providerToolUseId,
+						);
 					} else
 						yield* this.push(
 							"tool.running",
 							{
 								messageId: this.messageId,
-								partId: `${this.messageId}:tool:${entry?.[0] ?? callId}`,
+								partId: `${this.messageId}:tool:${key}`,
 								metadata: { cursorToolType: tool.call.type, truncated: true },
 							},
 							{ providerToolUseId: tool.providerToolUseId },
@@ -591,24 +612,13 @@ export class CursorTurnEvents {
 							break;
 						}
 						if (child) yield* child.events.reconcileTask(toolCall.result);
-						if (
-							child &&
+						const backgrounded =
+							child !== undefined &&
 							toRecord(toRecord(toolCall.result)["value"])["isBackground"] ===
-								true
-						) {
+								true;
+						if (backgrounded) {
 							Object.assign(child.metadata, { backgrounded: true });
 							if (tool) Object.assign(tool.metadata, child.metadata);
-							// The session projector reads the existing part before applying
-							// completion, so background liveness must be stamped first.
-							yield* this.push(
-								"tool.running",
-								{
-									messageId: toolMessageId,
-									partId: `${toolMessageId}:tool:${callId}`,
-									metadata: child.metadata,
-								},
-								{ providerToolUseId: update.callId },
-							);
 						}
 						const completed = yield* this.results.complete(
 							toolCall,
@@ -652,9 +662,7 @@ export class CursorTurnEvents {
 							tool.metadata = data.metadata;
 							tool.completed = data;
 						}
-						yield* this.push("tool.completed", data, {
-							providerToolUseId: update.callId,
-						});
+						yield* this.pushEnd(backgrounded, data, update.callId);
 						if (child) {
 							const envelope = toRecord(toolCall.result);
 							const value = toRecord(envelope["value"]);
@@ -848,6 +856,7 @@ export class CursorTurnEvents {
 				return [{ id: part.partId, type: part.kind, text: part.text }];
 			const tool = this.tools.get(part.callId);
 			if (!tool) return [];
+			const completed = this.ended(part.callId) ? tool.completed : undefined;
 			const output =
 				typeof tool.completed?.result === "string"
 					? tool.completed.result
@@ -860,16 +869,10 @@ export class CursorTurnEvents {
 					callID: tool.providerToolUseId,
 					time: {
 						start: tool.startedAt,
-						...(tool.completed
-							? { end: tool.completedAt ?? tool.startedAt }
-							: {}),
+						...(completed ? { end: tool.completedAt ?? tool.startedAt } : {}),
 					},
 					state: {
-						status: tool.completed
-							? tool.completed.outcome === "failed"
-								? "error"
-								: "completed"
-							: "running",
+						...snapshotStatus(completed),
 						input:
 							tool.completed?.input ??
 							cursorToolInput(cursorToolCall(tool.call)).input,
@@ -894,54 +897,63 @@ export class CursorTurnEvents {
 				yield* child.events.finishChild(status);
 				child.active = false;
 				const tool = this.tools.get(callId);
-				if (tool) {
-					const metadata = {
-						...child.metadata,
-						...(status !== "error"
-							? { outcome: status === "completed" ? "completed" : "stopped" }
-							: {}),
-					};
-					Object.assign(tool.metadata, metadata);
-					if (tool.completed)
-						tool.completed = {
-							...tool.completed,
-							metadata: { ...tool.completed.metadata, ...metadata },
-						};
-					if (status === "error") {
-						const failed = yield* this.results.complete({
-							...tool.call,
-							result: {
-								status: "error",
-								error: { message: "Parent Cursor run failed" },
-							},
-						});
-						tool.completedAt ??= Date.now();
-						tool.completed = {
-							messageId: tool.messageId,
-							partId: `${tool.messageId}:tool:${callId}`,
-							input: failed.input,
-							...tool.completed,
-							metadata: { ...tool.metadata, ...failed.metadata },
-							result: tool.completed?.result || failed.result,
-							outcome:
-								failed.outcome._tag === "Failed" ? "failed" : "succeeded",
-						};
-						yield* this.push("tool.completed", tool.completed, {
-							providerToolUseId: callId,
-						});
-					}
-					yield* this.push(
-						"tool.running",
-						{
-							messageId: tool.messageId,
-							partId: `${tool.messageId}:tool:${callId}`,
-							metadata,
-						},
-						{ providerToolUseId: callId },
-					);
-				}
+				if (!tool) continue;
+				Object.assign(tool.metadata, child.metadata);
+				const failed =
+					status === "error"
+						? yield* this.results.complete({
+								...tool.call,
+								result: {
+									status: "error",
+									error: { message: "Parent Cursor run failed" },
+								},
+							})
+						: undefined;
+				// The child's end is the task's: it ends with the child's outcome (ADR-0017).
+				tool.completedAt = Date.now();
+				tool.completed = {
+					messageId: tool.messageId,
+					partId: `${tool.messageId}:tool:${callId}`,
+					input:
+						failed?.input ?? cursorToolInput(cursorToolCall(tool.call)).input,
+					...tool.completed,
+					metadata: { ...tool.metadata, ...failed?.metadata },
+					result: tool.completed?.result || failed?.result,
+					outcome: CHILD_OUTCOME[status],
+				};
+				yield* this.push("tool.completed", tool.completed, {
+					providerToolUseId: callId,
+				});
 			}
 		});
+	}
+
+	/** A background task's receipt leaves it open; its child's end closes it (ADR-0017). */
+	private pushEnd(
+		background: boolean,
+		data: ProviderRuntimeEventPayloadMap["tool.completed"],
+		providerToolUseId: string,
+	) {
+		return background && data.outcome === "succeeded"
+			? this.push(
+					"tool.running",
+					{
+						messageId: data.messageId,
+						partId: data.partId,
+						result: data.result,
+						metadata: data.metadata ?? {},
+					},
+					{ providerToolUseId },
+				)
+			: this.push("tool.completed", data, { providerToolUseId });
+	}
+
+	/** A tool has ended once it completed and no background child keeps it open. */
+	private ended(callId: string): boolean {
+		return (
+			this.tools.get(callId)?.completed !== undefined &&
+			this.children.get(callId)?.active !== true
+		);
 	}
 
 	private finishChild(

@@ -75,6 +75,7 @@ describe("OpenCode REST snapshots", () => {
 		]);
 		expect(payload.message.parts[1]?.["state"]).toEqual({
 			status: "completed",
+			outcome: "succeeded",
 			input: { tool: "Bash", command: "pwd" },
 		});
 	});

@@ -259,6 +259,23 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					)
 					.all(sessionId) as { tasks: string }[]
 			).map(({ tasks }) => JSON.parse(tasks) as unknown[]),
+			// Every tool part of every snapshot the session stored (819ve.29).
+			snapshotTools: (
+				db
+					.prepare(
+						"SELECT json_extract(data, '$.message.parts') AS parts FROM events WHERE session_id = ? AND type = 'message.snapshot' ORDER BY sequence",
+					)
+					.pluck()
+					.all(sessionId) as string[]
+			).flatMap((parts) =>
+				(
+					JSON.parse(parts) as {
+						type: string;
+						callID?: string;
+						state?: Record<string, unknown>;
+					}[]
+				).filter(({ type }) => type === "tool"),
+			),
 			labels: db
 				.prepare(
 					"SELECT json_extract(data, '$.label') AS label FROM events WHERE session_id = ? AND type = 'evidence.tasks_snapshot' ORDER BY sequence",
@@ -819,8 +836,28 @@ describe("Codex background terminals", () => {
 		});
 	});
 
-	it("keeps a terminal's row open past its Run's end, linked by its process id, until its own finish (82tn.45)", async () => {
+	it("keeps a terminal's row open past its Run's end and a correction snapshot, linked by its process id, until its own finish (82tn.45, 819ve.29)", async () => {
 		let held = 0;
+		// The reply's final text does not extend what streamed, so Codex's translator snapshots the
+		// message while the command runs in the background: the snapshot must not end its row.
+		const corrected = (row: TraceRow): TraceRow => {
+			const item = row.message?.params?.["item"] as
+				| { type?: string }
+				| undefined;
+			return row.message?.method === "item/completed" &&
+				item?.type === "agentMessage"
+				? {
+						...row,
+						message: {
+							...row.message,
+							params: {
+								...row.message.params,
+								item: { ...item, text: "Hello from the corrected model." },
+							},
+						},
+					}
+				: row;
+		};
 		const { fixture, browser, sessionId } = await start(
 			"tool-row",
 			terminalTrace((turn) => {
@@ -829,7 +866,7 @@ describe("Codex background terminals", () => {
 					...listed(turn.at, 903, turn.threadId, []),
 					late(turn.at, turn, "completed", 0),
 				];
-			}),
+			}).map(corrected),
 		);
 		writeFileSync(gatePath, String(held));
 		await submit(browser, sessionId);
@@ -839,6 +876,15 @@ describe("Codex background terminals", () => {
 			(tasks) => Array.isArray(tasks) && tasks.length === 1,
 		);
 		const ended = await runEnded(fixture, sessionId);
+		const snapshotted = ended.snapshotTools.filter(
+			({ callID }) => callID === "call_fixture",
+		);
+		expect(snapshotted).toEqual([
+			expect.objectContaining({
+				state: expect.objectContaining({ status: "running" }),
+			}),
+		]);
+		expect(snapshotted[0]?.state).not.toHaveProperty("outcome");
 		// The Run has ended while Codex still lists the terminal: its row is background work.
 		expect(ended.command).toEqual({
 			status: null,

@@ -1458,13 +1458,13 @@
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 77,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.ensureChild": 14,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.finishChildren": 11,
-			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 16,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 15,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.progress": 7,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.reconcileTask": 15,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.reconcileUsage": 6,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.shellOutput": 6,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.steerDelivered": 11,
-			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.stream": 25,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.stream": 22,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.trackQuestionSource": 13
 		},
 		"src/lib/provider/cursor/cursor-usage.ts": {

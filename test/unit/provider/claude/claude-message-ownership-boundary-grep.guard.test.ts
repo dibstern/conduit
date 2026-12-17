@@ -40,7 +40,7 @@ const IMPLEMENTATION_CALLS = [
 		file: "src/lib/provider/codex/codex-item-mapper.ts",
 		calls: [],
 		childMetadataWrites: [
-			"metadata: { ...metadata, ...(item.receiverThreadIds[0] ? { childSessionId",
+			"metadata: { ...(item.receiverThreadIds[0] ? { childSessionId",
 		],
 	},
 	{

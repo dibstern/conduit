@@ -128,7 +128,7 @@ export function translateProviderRuntimeEventToDomain(
 						"message.snapshot",
 						event.sessionId,
 						event.data,
-						eventOptions(event),
+						eventOptions(event, SETTLED_TOOL_OUTCOME),
 					),
 				],
 				state,
@@ -302,7 +302,7 @@ export function translateProviderRuntimeEventToDomain(
 								? { result: data["result"] }
 								: {}),
 						},
-						eventOptions(event, toolEventVersion(event)),
+						eventOptions(event, SETTLED_TOOL_OUTCOME),
 					),
 				],
 				state,
@@ -363,7 +363,7 @@ export function translateProviderRuntimeEventToDomain(
 								}
 							: {}),
 					},
-					eventOptions(event, toolEventVersion(event)),
+					eventOptions(event, SETTLED_TOOL_OUTCOME),
 				),
 			);
 			return {
@@ -765,22 +765,14 @@ function toolStartedEvent(
 				partId,
 			input: normalizeToolInput(toolName, data["input"]),
 		},
-		eventOptions(
-			event,
-			toolEventVersion(event) ?? { schemaVersion: 2 },
-			eventId,
-		),
+		eventOptions(event, SETTLED_TOOL_OUTCOME, eventId),
 	);
 }
 
-/** Claude settles its tool outcomes once (ADR-0017); the other providers follow in 819ve.29. */
-function toolEventVersion(
-	event: ProviderRuntimeEvent,
-): EventMetadata | undefined {
-	return event.providerId === "claude"
-		? { schemaVersion: SETTLED_TOOL_OUTCOME_VERSION }
-		: undefined;
-}
+/** Every adapter hands over a closed Tool Outcome (ADR-0017). */
+const SETTLED_TOOL_OUTCOME: EventMetadata = {
+	schemaVersion: SETTLED_TOOL_OUTCOME_VERSION,
+};
 
 function withCurrentAssistantMessageId(
 	event: ProviderRuntimeEvent,

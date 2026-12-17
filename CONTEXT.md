@@ -662,14 +662,17 @@ and runner recovery all settle through it.
 
 ## Tool Outcome
 
-**Tool Outcome** is how a tool ended, `succeeded`, `failed` or `stopped`,
-recorded once by its provider adapter in `tool.completed.outcome` (ADR-0017).
-Cursor classifies live calls and reconciled conversation steps through one
-converter. A background launch's receipt is a `tool.running` with a `result`,
-so the tool stays open until its task's outcome ends it. Events at
-`schemaVersion` 3 (Claude so far) project the outcome 1:1 as `completed`,
-`error` or `stopped`; older events keep the legacy rules (`metadata.isError`,
-the task outcome in metadata), so existing events need no migration.
+**Tool Outcome** is how a tool ended, `succeeded`, `failed` or `stopped`.
+Each provider adapter closes it: every adapter `tool.completed` must carry
+`outcome`, and a snapshot's settled tool part carries `state.outcome`, absent
+while the tool runs (ADR-0017). `stopped` is a tool the user or its run
+interrupted. Cursor classifies live calls and reconciled conversation steps
+through one converter. A background launch's receipt is a `tool.running` with a
+`result`, so the tool stays open until its task's own `tool.completed` ends it.
+Every provider stamps its tool and snapshot events `schemaVersion` 3, which
+projects the outcome 1:1 as `completed`, `error` or `stopped`. Only the
+projector still knows the legacy rule (`metadata.isError`, the task outcome in
+metadata) for older events, so existing events need no migration.
 
 ## Tool File Change
 

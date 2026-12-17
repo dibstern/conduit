@@ -140,11 +140,30 @@ export function snapshotPayload(message: Message): MessageSnapshotPayload {
 				},
 			};
 		});
-	const normalized = { ...message, parts };
+	// The digest predates the outcome, which only restates the status, so an
+	// unchanged message keeps its digest and is not re-imported.
 	const digest = createHash("sha256")
-		.update(stableJson(normalized))
+		.update(stableJson({ ...message, parts }))
 		.digest("hex");
-	return { messageId: message.id, digest, message: normalized };
+	return {
+		messageId: message.id,
+		digest,
+		message: { ...message, parts: parts.map(withToolOutcome) },
+	};
+}
+
+/** A settled tool part hands over its closed Tool Outcome (ADR-0017). */
+function withToolOutcome<P extends { readonly type: string }>(part: P): P {
+	if (part.type !== "tool" || !("state" in part) || !isRecord(part.state))
+		return part;
+	const status = part.state["status"];
+	const outcome =
+		status === "completed"
+			? "succeeded"
+			: status === "error"
+				? "failed"
+				: undefined;
+	return outcome ? { ...part, state: { ...part.state, outcome } } : part;
 }
 
 /** A changed REST message gets a new event; identical content collides by id. */

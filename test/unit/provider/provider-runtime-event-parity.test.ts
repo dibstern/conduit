@@ -992,8 +992,8 @@ describe("translateProviderRuntimeEventToDomain", () => {
 });
 
 // ADR-0017: a version 3 tool event carries the tool's closed outcome, which the projector maps 1:1.
-// Below 3 (stored before, or a provider not yet migrated) the projector keeps the legacy rule.
-// How it could fail: a Claude event is not stamped, so its outcome is judged again; the decoder
+// Below 3 (stored before) the projector keeps the legacy rule (test/unit/persistence/tool-rows-run-ledger).
+// How it could fail: a provider's event is not stamped, so its outcome is judged again; the decoder
 // still fills a missing outcome; stopped is dropped on the way; a launch receipt ends its row; a
 // resultless outcome is refused by the legacy guard or wipes the receipt; a legacy isError is lost.
 describe("Tool Outcome", () => {
@@ -1057,8 +1057,13 @@ describe("Tool Outcome", () => {
 		}
 	};
 
-	it("stamps version 3 on every Claude tool event and leaves other providers below it", () => {
-		const versions = (providerId: string) =>
+	it.each([
+		"claude",
+		"codex",
+		"cursor",
+		"opencode",
+	])("stamps version 3 on every %s tool event", (providerId) => {
+		expect(
 			foldRuntimeEvents(
 				tool(providerId, "tool-1", [
 					{ type: "tool.running", data: { result: "Launched" } },
@@ -1067,16 +1072,11 @@ describe("Tool Outcome", () => {
 						data: { result: "ok", outcome: "succeeded" },
 					},
 				]),
-			).events.map(({ type, metadata }) => [type, metadata.schemaVersion]);
-		expect(versions("claude")).toEqual([
+			).events.map(({ type, metadata }) => [type, metadata.schemaVersion]),
+		).toEqual([
 			["tool.started", 3],
 			["tool.running", 3],
 			["tool.completed", 3],
-		]);
-		expect(versions("codex")).toEqual([
-			["tool.started", 2],
-			["tool.running", undefined],
-			["tool.completed", undefined],
 		]);
 	});
 
@@ -1135,37 +1135,5 @@ describe("Tool Outcome", () => {
 				]),
 			),
 		).toMatchObject([{ status: "stopped", ended: 1, result: '"first"' }]);
-	});
-
-	it("keeps the legacy rule below version 3: isError fails, a backgrounded receipt stays open, its task outcome ends it", async () => {
-		expect(
-			await project([
-				...tool("codex", "failed", [
-					{
-						type: "tool.completed",
-						data: { result: "boom", metadata: { isError: true } },
-					},
-				]),
-				...tool("codex", "receipt", [
-					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
-					{
-						type: "tool.completed",
-						data: { result: "Launched", outcome: "succeeded" },
-					},
-				]),
-				...tool("codex", "task", [
-					{ type: "tool.running", data: { metadata: { backgrounded: true } } },
-					{
-						type: "tool.completed",
-						data: { result: "Launched", outcome: "succeeded" },
-					},
-					{ type: "tool.running", data: { metadata: { outcome: "stopped" } } },
-				]),
-			]),
-		).toMatchObject([
-			{ id: "failed", status: "error", ended: 1 },
-			{ id: "receipt", status: null, ended: 0, result: '"Launched"' },
-			{ id: "task", status: "stopped", ended: 1, result: '"Launched"' },
-		]);
 	});
 });

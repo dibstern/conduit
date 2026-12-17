@@ -557,16 +557,21 @@ describe("Codex turns through the real daemon and detached runner", () => {
 					}),
 				}),
 			);
-			expect(events).toContainEqual(
-				expect.objectContaining({
-					type: "tool.completed",
-					data: expect.objectContaining({
-						partId: started?.data["partId"],
-						result: "first line\nsecond line\nthird line\n",
-						metadata: expect.objectContaining({ isError: true, exitCode: 7 }),
-					}),
-				}),
+			// ADR-0017: the adapter hands over the command's outcome; nothing is left in metadata to judge.
+			const completed = events.find(
+				({ type, data }) =>
+					type === "tool.completed" &&
+					data["partId"] === started?.data["partId"],
 			);
+			expect(completed).toMatchObject({
+				metadata: expect.objectContaining({ schemaVersion: 3 }),
+				data: {
+					result: "first line\nsecond line\nthird line\n",
+					outcome: "failed",
+					metadata: expect.objectContaining({ exitCode: 7 }),
+				},
+			});
+			expect(completed?.data["metadata"]).not.toHaveProperty("isError");
 			expect(
 				(await browser.history(id)).flatMap(({ parts }) => parts ?? []),
 			).toContainEqual(
@@ -1335,8 +1340,9 @@ describe("Codex turns through the real daemon and detached runner", () => {
 				expect.objectContaining({
 					type: "tool",
 					tool: "Bash",
+					// The command exits 7: the correction snapshot keeps its failure (819ve.29).
 					state: expect.objectContaining({
-						status: "completed",
+						status: "error",
 						input: expect.objectContaining({
 							value: expect.objectContaining({ tool: "Bash" }),
 						}),

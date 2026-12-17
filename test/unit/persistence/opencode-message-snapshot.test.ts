@@ -39,6 +39,8 @@ const wirePart =
 			input,
 			output,
 			time: _time,
+			// The row's status carries the adapter's Tool Outcome, not the wire state.
+			outcome: _outcome,
 			...rest
 		} = state as Record<string, unknown>;
 		return {

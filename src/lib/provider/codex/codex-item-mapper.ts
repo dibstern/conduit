@@ -29,10 +29,17 @@ type ToolPart = {
 	/** The page or preview an html tool's result names. */
 	readonly refs?: ToolRefs;
 	readonly metadata: Record<string, unknown>;
+	/** How the item ended, read once its status settles (ADR-0017). */
+	readonly outcome: ToolOutcome;
 	readonly output: string;
 	readonly lastOutputAt?: number;
 	readonly closed: boolean;
 };
+
+type ToolOutcome = ProviderRuntimeEventPayloadMap["tool.completed"]["outcome"];
+
+const outcomeOf = (failed: boolean): ToolOutcome =>
+	failed ? "failed" : "succeeded";
 
 type ContentPart =
 	| {
@@ -85,19 +92,26 @@ function toolForItem(
 	sessionId: string,
 ): Pick<
 	ToolPart,
-	"toolName" | "input" | "result" | "fileChanges" | "refs" | "metadata"
+	| "toolName"
+	| "input"
+	| "result"
+	| "fileChanges"
+	| "refs"
+	| "metadata"
+	| "outcome"
 > {
 	const generic = (raw: unknown) => ({
 		toolName: item.type,
 		input: { tool: "Unknown", name: item.type, raw: { item: raw } } as const,
 		result: raw,
 		metadata: {},
+		outcome: "succeeded" as const,
 	});
 	if ("raw" in item) return generic(withoutImages(item.raw));
-	const metadata: Record<string, unknown> =
-		"status" in item
-			? { isError: item.status === "failed" || item.status === "declined" }
-			: {};
+	const failed =
+		"status" in item &&
+		(item.status === "failed" || item.status === "declined");
+	const outcome = outcomeOf(failed);
 	switch (item.type) {
 		case "commandExecution": {
 			const finalOutput = item.aggregatedOutput ?? output;
@@ -111,15 +125,12 @@ function toolForItem(
 				},
 				result: finalOutput,
 				metadata: {
-					...metadata,
 					output: outputTail(finalOutput),
 					exitCode,
-					isError:
-						metadata["isError"] === true ||
-						(exitCode !== null && exitCode !== 0),
 					// Joins the row to the terminal the Run Ledger lists (82tn.45).
 					...(item.processId ? { providerTaskId: item.processId } : {}),
 				},
+				outcome: outcomeOf(failed || (exitCode !== null && exitCode !== 0)),
 			};
 		}
 		case "fileChange":
@@ -132,7 +143,8 @@ function toolForItem(
 				},
 				result: item.changes,
 				fileChanges: item.status === "completed" ? codexFileChanges(item) : [],
-				metadata: { ...metadata, ...(output ? { output } : {}) },
+				metadata: output ? { output } : {},
+				outcome,
 			};
 		case "mcpToolCall": {
 			const name = `mcp__${item.server}__${item.tool}`;
@@ -140,10 +152,8 @@ function toolForItem(
 				toolName: name,
 				input: { tool: "Unknown", name, raw: rawArguments(item.arguments) },
 				result: item.error ?? item.result ?? null,
-				metadata: {
-					...metadata,
-					isError: metadata["isError"] === true || item.error != null,
-				},
+				metadata: {},
+				outcome: outcomeOf(failed || item.error != null),
 			};
 		}
 		case "dynamicToolCall": {
@@ -161,10 +171,8 @@ function toolForItem(
 				},
 				result,
 				...(item.success === true ? conduitToolRefs(item.tool, result) : {}),
-				metadata: {
-					...metadata,
-					isError: metadata["isError"] === true || item.success === false,
-				},
+				metadata: {},
+				outcome: outcomeOf(failed || item.success === false),
 			};
 		}
 		case "webSearch":
@@ -172,14 +180,16 @@ function toolForItem(
 				toolName: "WebSearch",
 				input: { tool: "WebSearch", query: item.query },
 				result: item.results ?? null,
-				metadata,
+				metadata: {},
+				outcome,
 			};
 		case "imageView":
 			return {
 				toolName: "Read",
 				input: { tool: "Read", filePath: item.path },
 				result: null,
-				metadata,
+				metadata: {},
+				outcome,
 			};
 		case "collabAgentToolCall":
 			return {
@@ -196,7 +206,6 @@ function toolForItem(
 					.filter(Boolean)
 					.join("\n"),
 				metadata: {
-					...metadata,
 					...(item.receiverThreadIds[0]
 						? {
 								childSessionId: codexSubagentSessionId(
@@ -208,6 +217,7 @@ function toolForItem(
 					...(item.model ? { subagentModel: item.model } : {}),
 					backgrounded: true,
 				},
+				outcome,
 			};
 		default:
 			return generic(item);
@@ -255,6 +265,7 @@ function toolCompletion(
 		...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
 		...(part.refs ? { refs: part.refs } : {}),
 		metadata: part.metadata,
+		outcome: part.outcome,
 	};
 }
 
@@ -482,6 +493,7 @@ export function mapCodexItem(
 					input,
 					result,
 					metadata: {},
+					outcome: "succeeded",
 					output: "",
 					closed: true,
 				});
@@ -510,6 +522,7 @@ export function mapCodexItem(
 					partId: `${state.messageId}:tool:${itemId}`,
 					input,
 					result,
+					outcome: "succeeded",
 				},
 				itemId,
 			);
@@ -571,6 +584,7 @@ export function mapCodexItem(
 						input: { tool: "AskUserQuestion", delivery: "async", questions },
 						result: null,
 						metadata: {},
+						outcome: "succeeded",
 						output: "",
 						closed: true,
 					};
@@ -808,6 +822,7 @@ function codexMessageSnapshot(
 						callID: part.itemId,
 						state: {
 							status: part.closed ? "completed" : "running",
+							...(part.closed ? { outcome: part.outcome } : {}),
 							input: part.input,
 							...(part.fileChanges ? { fileChanges: part.fileChanges } : {}),
 							output:

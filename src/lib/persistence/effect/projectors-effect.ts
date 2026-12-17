@@ -1018,6 +1018,7 @@ export const makeMessageProjector = defineProjector(() => ({
 					event.metadata.rawSource === "opencode.rest" ? digest : null;
 				const created = message.time?.created ?? event.createdAt;
 				const completed = message.time?.completed ?? created;
+				const settled = settlesToolOutcome(event.metadata);
 				const text = message.parts
 					.filter(
 						(part) => part.type === "text" && typeof part["text"] === "string",
@@ -1113,9 +1114,17 @@ export const makeMessageProjector = defineProjector(() => ({
 						toolState && "metadata" in toolState
 							? toolState.metadata
 							: undefined;
-					const task = splitTaskOutcome(
-						isRecord(snapshotMetadata) ? snapshotMetadata : undefined,
-					);
+					// Version 3 carries a tool's outcome on its state, never in metadata.
+					const task = settled
+						? {
+								metadata: isRecord(snapshotMetadata)
+									? snapshotMetadata
+									: undefined,
+								outcome: undefined,
+							}
+						: splitTaskOutcome(
+								isRecord(snapshotMetadata) ? snapshotMetadata : undefined,
+							);
 					// The daemon owns async answers; the runner's snapshot still has
 					// the original unanswered tool output after a user responds.
 					const keepAsyncAnswer = sql`message_parts.tool_name = 'AskUserQuestion'
@@ -1160,13 +1169,21 @@ export const makeMessageProjector = defineProjector(() => ({
 					// A finished snapshot tool ends by the rule tool.completed uses; the module owns its status.
 					const reported =
 						toolState && "status" in toolState ? toolState.status : undefined;
-					const outcome = completionOutcome(
-						reported === "completed" || reported === "error"
-							? reported
-							: undefined,
-						task.outcome,
-						task.metadata,
-					);
+					const settledOutcome =
+						toolState && "outcome" in toolState ? toolState.outcome : undefined;
+					const outcome = settled
+						? settledOutcome === "succeeded" ||
+							settledOutcome === "failed" ||
+							settledOutcome === "stopped"
+							? TOOL_OUTCOME_STATUS[settledOutcome]
+							: undefined
+						: completionOutcome(
+								reported === "completed" || reported === "error"
+									? reported
+									: undefined,
+								task.outcome,
+								task.metadata,
+							);
 					// A row this snapshot created ends at the part end written to updated_at; the payload
 					// state.time is evidence only. A row a live event started ends now (ADR-0018): an
 					// external OpenCode host's part times are another clock than its start's.
