@@ -110,19 +110,23 @@ export interface InputDrafts {
 		draftId: string,
 		projectId: string,
 	) => Effect.Effect<boolean, SqlError>;
-	/** Hands the draft back to its composer, with why its send did not start a session. */
+	/**
+	 * Hands the draft back to its composer, with why its send did not start a session. True
+	 * when the draft now shows that error.
+	 */
 	readonly releaseClaim: (
 		draftId: string,
 		launchError?: string,
-	) => Effect.Effect<void, SqlError>;
+	) => Effect.Effect<boolean, SqlError>;
 	/**
 	 * Saves why a send that never claimed the draft did not start a session, in place of the
-	 * last send's error, as a claimed send's claim and release do. No error clears it.
+	 * last send's error, as a claimed send's claim and release do. No error clears it. True
+	 * when the draft's error changed.
 	 */
 	readonly failLaunch: (
 		draftId: string,
 		launchError?: string,
-	) => Effect.Effect<void, SqlError>;
+	) => Effect.Effect<boolean, SqlError>;
 	/**
 	 * Move a draft not yet sent into its session; a draft already sent, or claimed by a send
 	 * other than this one (`claimed` says this send holds the claim), is refused.
@@ -743,14 +747,14 @@ export const makeInputDrafts: Effect.Effect<
 					}),
 				)
 				.pipe(
-					Effect.flatMap((release) =>
+					Effect.tap((release) =>
 						release === "failed"
 							? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
 							: release === "released"
 								? PubSub.publish(draftChanges, undefined)
 								: Effect.void,
 					),
-					Effect.asVoid,
+					Effect.map((release) => release === "failed"),
 				),
 		failLaunch: (draftId, launchError) =>
 			sql<{
@@ -759,8 +763,9 @@ export const makeInputDrafts: Effect.Effect<
 				WHERE draft_key = ${draftId} AND kind = 'draft' AND promoted_session_id IS NULL
 				AND launch_error IS NOT ${launchError ?? null}
 				RETURNING draft_key`.pipe(
-				Effect.flatMap((failed) =>
-					failed.length > 0
+				Effect.map((failed) => failed.length > 0),
+				Effect.tap((changed) =>
+					changed
 						? snapshotGate.withPermits(1)(publishDraft({ draft: draftId }))
 						: Effect.void,
 				),

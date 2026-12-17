@@ -25,6 +25,8 @@ import {
 	type Alert,
 	DraftAlreadySent,
 	type DraftAttachment,
+	DraftAttachmentMissing,
+	DraftLaunchFailed,
 	GetAgentsResponseSchema,
 	GetCommandsResponseSchema,
 	GetModelsResponseSchema,
@@ -673,20 +675,23 @@ export class RpcMockControl {
 			this.settleInputDraftLaunchError(draftId, undefined);
 	}
 
-	releaseInputDraftClaim(draftId: string, launchError?: string): void {
+	/** True when the draft now shows `launchError`. */
+	releaseInputDraftClaim(draftId: string, launchError?: string): boolean {
 		this.draftClaims.delete(draftId);
-		if (launchError !== undefined)
-			this.settleInputDraftLaunchError(draftId, launchError);
+		return (
+			launchError !== undefined &&
+			this.settleInputDraftLaunchError(draftId, launchError)
+		);
 	}
 
 	private settleInputDraftLaunchError(
 		draftId: string,
 		launchError: string | undefined,
-	): void {
+	): boolean {
 		const id = draftKeyId({ draft: draftId });
 		const kept = this.inputDrafts.get(id);
 		// The server deletes an empty claimed draft, and its error with it.
-		if (!kept) return;
+		if (!kept) return false;
 		const { launchError: _previous, ...draft } = kept;
 		const stored = {
 			...draft,
@@ -694,6 +699,7 @@ export class RpcMockControl {
 		};
 		this.inputDrafts.set(id, stored);
 		this.publishInputDraft(id, stored);
+		return true;
 	}
 
 	/** Publish another device's successful draft send and retain its tombstone. */
@@ -1336,16 +1342,21 @@ function socketTable(
 				try {
 					response = await stub(payload);
 				} catch (error) {
-					// A lost claim is not this send's failure, so the draft keeps no error.
-					if (draftId)
-						control.releaseInputDraftClaim(
-							draftId,
-							error instanceof DraftAlreadySent
-								? undefined
-								: error instanceof Error
-									? error.message
-									: String(error),
-						);
+					if (!draftId) throw error;
+					// A lost claim is not this send's failure, and a missing attachment shows on its chip.
+					const launchError =
+						error instanceof DraftAlreadySent ||
+						error instanceof DraftAttachmentMissing
+							? undefined
+							: error instanceof Error
+								? error.message
+								: String(error);
+					// As the server does, tell the sender of a failure the draft now shows.
+					if (
+						control.releaseInputDraftClaim(draftId, launchError) &&
+						launchError !== undefined
+					)
+						throw new DraftLaunchFailed({ draftId, message: launchError });
 					throw error;
 				}
 				const value = checkedReply(rpc._tag, () => {

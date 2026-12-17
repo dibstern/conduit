@@ -223,6 +223,13 @@ export const opencodeConnectionBannerHandlers: StepHandler[] = [
 		},
 	},
 	{
+		name: "assert no toast",
+		match: /^no toast is shown$/,
+		run: async ({ world }) => {
+			await expect(world.page.getByTestId("toast")).toHaveCount(0);
+		},
+	},
+	{
 		name: "assert creation failure preserves the composer draft",
 		match: /^the composer still contains (.+)$/,
 		run: async ({ world, match }) => {

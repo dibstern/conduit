@@ -17,6 +17,7 @@ export const copy: {
 	DraftAlreadySent: (error) => error.message,
 	DeleteNeedsConfirm: (error) => error.message,
 	DraftAttachmentMissing: (error) => error.message,
+	DraftLaunchFailed: (error) => error.message,
 	DraftAttachmentRejected: (error) => error.message,
 	WorkspaceMoveError: (error) => error.message,
 	WorktreeCreationError: (error) => error.message,

@@ -114,11 +114,12 @@ Scenario: Rejected discovery on a persisted Claude instance does not show an Ope
 
 Scenario: The first send shows why the selected OpenCode instance cannot create a session
   Given the composer picker has the OpenCode catalog
-  And creating a session on instance work-oc fails with CreateSession failed: OpenCode instance "work-oc" is unreachable at http://127.0.0.1:4555: connection refused
+  And creating a session on instance work-oc fails with OpenCode instance "work-oc" is unreachable at http://127.0.0.1:4555: connection refused
   When I type diagnose this outage into the composer
   And I send the composer message
-  Then an error toast contains OpenCode instance "work-oc" is unreachable at http://127.0.0.1:4555: connection refused
-  And the composer still contains diagnose this outage
+  Then the composer still contains diagnose this outage
+  And the draft says it did not start: "OpenCode instance "work-oc" is unreachable at http://127.0.0.1:4555: connection refused"
+  And no toast is shown
 
 Scenario Outline: Starting shows a non-warning indicator
   When I view the OpenCode session

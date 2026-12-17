@@ -1242,6 +1242,12 @@ export class DraftAlreadySent extends Schema.TaggedError<DraftAlreadySent>()(
 	}
 }
 
+/** A send failed after reaching its draft, which now shows `message` on every client. */
+export class DraftLaunchFailed extends Schema.TaggedError<DraftLaunchFailed>()(
+	"DraftLaunchFailed",
+	{ draftId: Schema.String, message: Schema.String },
+) {}
+
 export class DraftAttachmentMissing extends Schema.TaggedError<DraftAttachmentMissing>()(
 	"DraftAttachmentMissing",
 	{ ids: Schema.Array(Schema.String) },
@@ -2937,6 +2943,7 @@ const CreateSessionWire = Rpc.make("CreateSession", {
 		WsRpcError,
 		DraftAlreadySent,
 		DraftAttachmentMissing,
+		DraftLaunchFailed,
 		Schema.suspend(() => AccountUnroutable),
 		WorkspaceMoveError,
 		WorktreeCreationError,

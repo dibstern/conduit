@@ -12,6 +12,7 @@ import { WorktreeCreationError } from "../../contracts/worktree.js";
 import {
 	DraftAlreadySent,
 	DraftAttachmentMissing,
+	DraftLaunchFailed,
 	type InputDraftKey,
 } from "../../contracts/ws-rpc.js";
 import { stopBackgroundTasks } from "../components/session/background-tasks.svelte.js";
@@ -410,16 +411,12 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 		localSends.delete(inputId);
 		if (Schema.is(DraftAttachmentMissing)(error))
 			return { kind: "failed", draftAttachmentMissing: error.message };
-		const worktreeFailed =
-			Schema.is(WorktreeCreationError)(error) ||
-			Schema.is(WorkspaceMoveError)(error);
-		// CreateSession saves the failure on the draft, which shows it on every
-		// client. A sender still on the draft sees a worktree failure there alone.
+		// The draft shows a failure CreateSession saved there on every client, so a
+		// sender still on the draft sees it there alone.
+		const onDraft = Schema.is(DraftLaunchFailed)(error);
 		const shown = selection.scope;
 		if (
-			creating &&
-			worktreeLaunch &&
-			worktreeFailed &&
+			onDraft &&
 			shown?.sessionId === null &&
 			shown.project === from?.project &&
 			shown.draftId === from?.draftId
@@ -429,7 +426,9 @@ export async function send(input: SendInput): Promise<SendOutcome> {
 			"sideThread" in input
 				? "Failed to start Side Thread"
 				: creating
-					? worktreeFailed
+					? onDraft ||
+						Schema.is(WorktreeCreationError)(error) ||
+						Schema.is(WorkspaceMoveError)(error)
 						? "Could not start session"
 						: "Failed to create session"
 					: "Failed to send message",

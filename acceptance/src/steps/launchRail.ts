@@ -314,7 +314,7 @@ export const launchRailHandlers: StepHandler[] = [
 	},
 	{
 		name: "assert the draft's launch error",
-		match: /^the draft says it did not start: "([^"]+)"$/,
+		match: /^the draft says it did not start: "(.+)"$/,
 		run: async ({ world, match }) => {
 			await expect(world.page.getByTestId("composer-launch-error")).toHaveText(
 				`Not started. ${match[1] ?? ""}`,

@@ -35,6 +35,7 @@ import {
 	DeleteNeedsConfirm,
 	DraftAlreadySent,
 	DraftAttachmentMissing,
+	DraftLaunchFailed,
 	WsRpcError,
 } from "../../contracts/ws-rpc.js";
 import { autoSettleIdleWindowMs } from "../../daemon/config-persistence.js";
@@ -1057,14 +1058,32 @@ export const sessionsHandlers = {
 			};
 			const logDraftError = (cause: unknown) =>
 				Effect.logError(`Could not save draft ${draftId}'s launch: ${cause}`);
+			// A failure the draft now shows on every client reaches the sender as DraftLaunchFailed.
+			const failOnDraft =
+				(
+					save: (error: string | undefined) => Effect.Effect<boolean, unknown>,
+				) =>
+				<E>(cause: Cause.Cause<E>) =>
+					Effect.gen(function* () {
+						const error = launchError(cause);
+						const shown = yield* save(error).pipe(
+							Effect.catch((saveError) =>
+								logDraftError(saveError).pipe(Effect.as(false)),
+							),
+						);
+						if (shown && error !== undefined)
+							return yield* new DraftLaunchFailed({ draftId, message: error });
+						return yield* Effect.failCause(cause);
+					});
 			// A local launch refuses a draft already sent in its own commit; the others claim it first.
 			const session =
 				inProject && !request.newWorktree
-					? yield* create.pipe(
-							Effect.onError((cause) =>
-								inputDrafts
-									.failLaunch(draftId, launchError(cause))
-									.pipe(Effect.catch(logDraftError)),
+					? yield* inputDrafts.failLaunch(draftId).pipe(
+							// It never claims the draft, so it retires the last send's error on every client itself.
+							Effect.catch(logDraftError),
+							Effect.andThen(create),
+							Effect.catchCause(
+								failOnDraft((error) => inputDrafts.failLaunch(draftId, error)),
 							),
 						)
 					: yield* Effect.uninterruptibleMask((restore) =>
@@ -1082,10 +1101,10 @@ export const sessionsHandlers = {
 									return yield* new DraftAlreadySent({ draftId });
 								}
 								const session = yield* restore(create).pipe(
-									Effect.onError((cause) =>
-										inputDrafts
-											.releaseClaim(draftId, launchError(cause))
-											.pipe(Effect.catch(logDraftError)),
+									Effect.catchCause(
+										failOnDraft((error) =>
+											inputDrafts.releaseClaim(draftId, error),
+										),
 									),
 								);
 								yield* publishPromotion;
@@ -1118,10 +1137,12 @@ export const sessionsHandlers = {
 					| AccountUnroutable
 					| DraftAlreadySent
 					| DraftAttachmentMissing
+					| DraftLaunchFailed
 					| WsRpcError
 				> =>
 					error instanceof DraftAlreadySent ||
 					error instanceof DraftAttachmentMissing ||
+					error instanceof DraftLaunchFailed ||
 					error instanceof AccountUnroutable ||
 					error instanceof WorkspaceMoveError ||
 					error instanceof WorktreeCreationError

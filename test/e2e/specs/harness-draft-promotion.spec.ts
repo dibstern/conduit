@@ -825,16 +825,27 @@ test("workspace setup failure compensates promotion, deletes the session and wor
 					originId: browser.originId,
 				});
 				let received = yield* Queue.take(queue);
-				while (received._tag !== "draft") received = yield* Queue.take(queue);
+				while (received._tag !== "draft" || received.from !== browser.originId)
+					received = yield* Queue.take(queue);
 				return failure;
 			}),
 		).pipe(Effect.timeout("30 seconds")),
 	);
 	expect(failure._tag).toBe("Failure");
+	// The draft shows the failure on every client, so the sender is told it does.
+	const shown = envelopes.find(
+		(envelope) =>
+			envelope._tag === "draft" && envelope.launchError !== undefined,
+	);
 	if (failure._tag === "Failure")
 		expect(Cause.findErrorOption(failure.cause)).toMatchObject({
 			_tag: "Some",
-			value: { _tag: "WorkspaceMoveError" },
+			value: {
+				_tag: "DraftLaunchFailed",
+				draftId,
+				message:
+					shown?._tag === "draft" ? shown.launchError : "no draft envelope",
+			},
 		});
 	expect(harness.logTail).toContain("Test Draft workspace setup failure");
 	expect(envelopes.filter((envelope) => envelope._tag === "promoted")).toEqual(
@@ -1117,7 +1128,11 @@ test("a failed local launch saves its error on the draft, and a retry that fails
 			firstMessage: { inputId: randomUUID(), text },
 		}).pipe(Effect.flip),
 	);
-	expect(failed).toMatchObject({ _tag: "AccountUnroutable" });
+	expect(failed).toMatchObject({
+		_tag: "DraftLaunchFailed",
+		draftId,
+		message: 'Cannot route account reference "gone".',
+	});
 	expect(launchError()).toBe('Cannot route account reference "gone".');
 	// The retry's own failure shows on its attachment chip, so the last error goes.
 	const missing = await Effect.runPromise(
@@ -1137,4 +1152,129 @@ test("a failed local launch saves its error on the draft, and a retry that fails
 	});
 	report["failed"] = failed;
 	report["missing"] = missing;
+});
+
+test("a local launch the draft shows fails as DraftLaunchFailed, and its retry clears the last error before failing again", async ({
+	harness,
+	report,
+}) => {
+	report["bead"] = "conduit-test-cjak5.16";
+	const sender = await harness.connect();
+	const draftId = randomUUID();
+	const text = "launch this on an account that is gone";
+	const gone = { instanceId: AccountIdSchema.make("gone") };
+	const message = 'Cannot route account reference "gone".';
+	await sync(sender, draftId, text);
+	const { failures, launchErrors } = await Effect.runPromise(
+		Effect.scoped(
+			Effect.gen(function* () {
+				const queue = yield* Queue.unbounded<InputDraftEnvelope>();
+				yield* sender.rpc.SubscribeInputDraft({ key: { draft: draftId } }).pipe(
+					Stream.runForEach((envelope) => Queue.offer(queue, envelope)),
+					Effect.forkScoped,
+				);
+				expect(yield* Queue.take(queue)).toMatchObject({
+					_tag: "synchronized",
+					text,
+				});
+				const failures = [
+					yield* create(sender, draftId, text, gone).pipe(Effect.flip),
+					yield* create(sender, draftId, text, gone).pipe(Effect.flip),
+				];
+				const launchErrors: Array<string | undefined> = [];
+				while (launchErrors.length < 3) {
+					const envelope = yield* Queue.take(queue);
+					if (envelope._tag === "draft")
+						launchErrors.push(envelope.launchError);
+				}
+				return { failures, launchErrors };
+			}).pipe(Effect.timeout("10 seconds")),
+		),
+	);
+	for (const failure of failures)
+		expect(failure).toMatchObject({
+			_tag: "DraftLaunchFailed",
+			draftId,
+			message,
+		});
+	// Every view of the draft drops the last error while the retry is in flight.
+	expect(launchErrors).toEqual([message, undefined, message]);
+	// A draft never saved has nowhere to show the failure, so the sender gets the cause.
+	const unsaved = await Effect.runPromise(
+		create(sender, randomUUID(), text, gone).pipe(Effect.flip),
+	);
+	expect(unsaved).toMatchObject({ _tag: "AccountUnroutable" });
+	report["failures"] = failures;
+	report["launchErrors"] = launchErrors;
+	report["unsaved"] = unsaved;
+});
+
+test("a failed local launch shows on every view of the draft and in no toast for the sender, retry after retry", async ({
+	harness,
+	page,
+	report,
+}) => {
+	report["bead"] = "conduit-test-cjak5.16";
+	const writer = await harness.connect();
+	const draftId = randomUUID();
+	const text = "launch this on an account that is gone";
+	await sync(writer, draftId, text);
+	let createId: string | undefined;
+	let exits = 0;
+	await page.routeWebSocket("**/rpc", (socket) => {
+		const server = socket.connectToServer();
+		socket.onMessage((data) => {
+			const frame = JSON.parse(String(data)) as {
+				_tag?: string;
+				id?: string | number;
+				tag?: string;
+				payload?: Record<string, unknown>;
+			};
+			if (frame._tag !== "Request" || frame.tag !== "CreateSession")
+				return server.send(data);
+			createId = String(frame.id);
+			// An account that is gone fails the launch once it reaches the server.
+			server.send(
+				JSON.stringify({
+					...frame,
+					payload: { ...frame.payload, instanceId: "gone" },
+				}),
+			);
+		});
+		server.onMessage((data) => {
+			const frame = JSON.parse(String(data)) as {
+				_tag?: string;
+				requestId?: string | number;
+			};
+			if (frame._tag === "Exit" && String(frame.requestId) === createId)
+				exits++;
+			socket.send(data);
+		});
+	});
+	const sender = new AppPage(page);
+	const viewer = await page.context().newPage();
+	const watcher = new AppPage(viewer);
+	await sender.goto(`${harness.baseUrl}${draftRoute(draftId)}`);
+	await watcher.goto(`${harness.baseUrl}${draftRoute(draftId)}`);
+	await expect(sender.input).toHaveValue(text);
+	await expect(watcher.input).toHaveValue(text);
+	await pickClaudeModel(page);
+	const shown = 'Not started. Cannot route account reference "gone".';
+	const shots: string[] = [];
+	for (const attempt of [1, 2]) {
+		await sender.sendBtn.click();
+		await expect.poll(() => exits).toBe(attempt);
+		// The restored text means the sender has handled the failed reply.
+		await expect(sender.input).toHaveValue(text);
+		for (const target of [page, viewer])
+			await expect(target.getByTestId("composer-launch-error")).toHaveText(
+				shown,
+			);
+		await expect(page.getByTestId("toast")).toHaveCount(0);
+		const path = test.info().outputPath(`sender-failed-${attempt}.png`);
+		await page.screenshot({ path, animations: "disabled" });
+		shots.push(path);
+	}
+	report["shots"] = shots;
+	report["draft"] = storedDraft(harness, draftId).draft;
 });

@@ -1313,7 +1313,7 @@ test("a failed send restores composer text and shows the RPC failure toast", asy
 	});
 });
 
-test("a draft creation failure restores text and shows the RPC failure toast", async ({
+test("a draft creation failure restores text and shows why on the draft, with no toast", async ({
 	page,
 	harness,
 }, testInfo) => {
@@ -1325,13 +1325,11 @@ test("a draft creation failure restores text and shows the RPC failure toast", a
 	await page.goto(`${harness.appBaseUrl}/new?project=${projectSlug}`);
 	await page.locator("#input").fill("Keep my draft");
 	await page.locator("#send").click();
-	await expect(
-		page.getByText("Failed to create session", { exact: true }),
-	).toBeVisible();
-	await expect(
-		page.getByText("Creation denied by server", { exact: true }),
-	).toBeVisible();
+	await expect(page.getByTestId("composer-launch-error")).toHaveText(
+		"Not started. Creation denied by server",
+	);
 	await expect(page.locator("#input")).toHaveValue("Keep my draft");
+	await expect(page.getByTestId("toast")).toHaveCount(0);
 	await testInfo.attach("create-failed-restored", {
 		body: await page.screenshot({
 			path: testInfo.outputPath("create-failed-restored.png"),

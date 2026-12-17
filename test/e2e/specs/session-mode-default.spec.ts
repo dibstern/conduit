@@ -312,9 +312,9 @@ for (const viewport of [
 			});
 			await input.fill("Keep this message after failure");
 			await press(page.locator("#send"));
-			await expect(
-				page.getByText("Failed to create session", { exact: true }),
-			).toBeVisible();
+			await expect(page.getByTestId("composer-launch-error")).toHaveText(
+				"Not started. simulated create failure",
+			);
 			await expect(input).toHaveValue("Keep this message after failure");
 			const failed = await rpc.waitForRequest(
 				({ tag }) => tag === "CreateSession",

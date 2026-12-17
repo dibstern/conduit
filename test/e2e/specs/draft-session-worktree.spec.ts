@@ -377,14 +377,13 @@ for (const mode of [
 			);
 			await press(page.getByRole("menuitemradio", { name: /feature\/draft/ }));
 			await press(page.locator("#send"));
-			await expect(
-				page.getByText("Could not start session", { exact: true }),
-			).toBeVisible();
-			await expect(
-				page.getByText("That worktree no longer exists.", { exact: true }),
-			).toBeVisible();
+			// The draft shows why on every client, so its sender gets no toast.
+			await expect(page.getByTestId("composer-launch-error")).toHaveText(
+				"Not started. That worktree no longer exists.",
+			);
 			await expect(page).toHaveURL(/\/draft\/[^/?]+\?project=e2e-replay$/);
 			await expect(page.locator("#input")).toHaveValue("Keep this prompt");
+			await expect(page.getByTestId("toast")).toHaveCount(0);
 			expect(rpc.getRequests().some(({ tag }) => tag === "input.submit")).toBe(
 				false,
 			);
