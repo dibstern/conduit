@@ -649,11 +649,11 @@ test("deleting Claude defaults follows usage order and adding an account restore
 		body: JSON.stringify({ catalogues, created: created.payload }, null, 2),
 		contentType: "application/json",
 	});
-	const sent = await rpc.waitForRequest(
-		(request) => request.tag === "input.submit",
-	);
-	expect(sent.payload).toMatchObject({
-		sessionId: "sess-restored",
+	expect(created.payload["firstMessage"]).toMatchObject({
 		text: "Keep my Claude draft",
 	});
+	await expect(page).toHaveURL(/\/s\/sess-restored(?:\?|$)/);
+	await expect(
+		page.locator(".msg-user", { hasText: "Keep my Claude draft" }),
+	).toBeVisible();
 });

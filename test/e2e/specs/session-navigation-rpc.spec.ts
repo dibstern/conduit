@@ -733,27 +733,22 @@ test("a draft's first send creates the session in its project and sends into it"
 		(request) => request.tag === "CreateSession",
 	);
 	expect(create.payload["projectSlug"]).toBe(projectSlug);
-	const send = await rpc.waitForRequest(
-		(request) => request.tag === "input.submit",
-	);
-	expect(send.payload).toMatchObject({
-		sessionId: created,
-		text: "Hello",
-	});
-	expect(send.payload).not.toHaveProperty("projectSlug");
+	// The first message rides on the create; no separate send follows.
+	expect(create.payload["firstMessage"]).toMatchObject({ text: "Hello" });
+	await expect(page).toHaveURL(new RegExp(`/s/${created}(?:\\?|$)`));
+	await expect(page.locator(".msg-user", { hasText: "Hello" })).toBeVisible();
+	expect(
+		rpc.getRequests().some((request) => request.tag === "input.submit"),
+	).toBe(false);
 });
 
 test("a draft's first send shows working only once its session row reports the run", async ({
 	page,
 	harness,
 }, testInfo) => {
-	let accept!: (reply: {
-		ok: true;
-		sessionId: string;
-		handedOff: boolean;
-	}) => void;
+	let accept!: (reply: { projectSlug: string; sessionId: string }) => void;
 	const { rpc } = await setup(page, {
-		"input.submit": () =>
+		CreateSession: () =>
 			new Promise((resolve) => {
 				accept = resolve;
 			}),
@@ -766,9 +761,14 @@ test("a draft's first send shows working only once its session row reports the r
 	await page.goto(`${harness.appBaseUrl}/new?project=${projectSlug}`);
 	await page.locator("#input").fill("First draft send");
 	await page.locator("#send").click();
-	await rpc.waitForRequest((request) => request.tag === "input.submit");
+	const create = await rpc.waitForRequest(
+		(request) => request.tag === "CreateSession",
+	);
+	expect(create.payload["firstMessage"]).toMatchObject({
+		text: "First draft send",
+	});
+	accept({ projectSlug, sessionId: created });
 	await expect(page).toHaveURL(new RegExp(`/s/${created}$`));
-	accept({ ok: true, sessionId: created, handedOff: true });
 	// The reply alone is not the server's phase: no working row, no Stop.
 	await expect(page.locator("#stop")).toBeHidden();
 	rpc.upsertShellRow({
@@ -1004,15 +1004,15 @@ test("a draft's first send places the session before any navigation frame", asyn
 	harness,
 }, testInfo) => {
 	const { rpc } = await setup(page, {
-		"input.submit": ({ sessionId }) => ({
-			ok: true,
-			sessionId,
-			handedOff: true,
-		}),
 		ViewSession: () => ({ ok: true }),
 		ResolveSession: () => new Promise(() => {}),
 	});
-	await page.goto(`${harness.appBaseUrl}/new?project=${projectSlug}`);
+	await page.goto(`${harness.appBaseUrl}/s/${seed}`);
+	await expect(page.locator("#input")).toHaveValue("Seed draft");
+	await page.locator("#new-session-btn").click();
+	await expect(page).toHaveURL(
+		new RegExp(`/draft/[^/?]+\\?(?:.*&)?project=${projectSlug}`),
+	);
 	await page.locator("#input").fill("First send without a session row");
 	const frames = page.evaluate(async () => {
 		const samples: Array<{
@@ -1036,11 +1036,20 @@ test("a draft's first send places the session before any navigation frame", asyn
 		return samples;
 	});
 	await page.locator("#send").click();
+	const create = await rpc.waitForRequest(
+		(request) => request.tag === "CreateSession",
+	);
+	expect(create.payload["firstMessage"]).toMatchObject({
+		text: "First send without a session row",
+	});
 	await expect(page).toHaveURL(new RegExp(`/s/${created}$`));
 	await rpc.waitForRequest(
 		(request) =>
 			request.tag === "ViewSession" && request.payload["sessionId"] === created,
 	);
+	await expect(
+		page.locator(".msg-user", { hasText: "First send without a session row" }),
+	).toBeVisible();
 	await page.locator("#input").fill("Ready for the next message");
 	await expect(page.locator("#send")).toBeEnabled();
 	const sampled = await frames;
@@ -1052,8 +1061,15 @@ test("a draft's first send places the session before any navigation frame", asyn
 				(frame.path === `/s/${created}` && frame.composer && !frame.home),
 		),
 	).toBe(true);
+	// The seed page resolves its own session; the created one is placed, never resolved.
 	expect(
-		rpc.getRequests().filter((request) => request.tag === "ResolveSession"),
+		rpc
+			.getRequests()
+			.filter(
+				(request) =>
+					request.tag === "ResolveSession" &&
+					request.payload["sessionId"] === created,
+			),
 	).toEqual([]);
 	const output = testInfo.outputPath("draft-first-send-frames.json");
 	await writeFile(output, `${JSON.stringify(sampled, null, 2)}\n`);
@@ -1061,10 +1077,9 @@ test("a draft's first send places the session before any navigation frame", asyn
 		path: output,
 		contentType: "application/json",
 	});
+	// The sent draft's entry was replaced, so Back skips it.
 	await page.goBack();
-	await expect(page).toHaveURL(
-		new RegExp(`/draft/[^/?]+\\?(?:.*&)?project=${projectSlug}`),
-	);
+	await expect(page).toHaveURL(new RegExp(`/s/${seed}$`));
 });
 
 for (const changed of ["unchanged", "text", "images"] as const) {

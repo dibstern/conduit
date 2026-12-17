@@ -319,7 +319,13 @@ for (const mode of [
 			);
 			expect(create.payload).toMatchObject({ instanceId: "claude" });
 			expect(create.payload).not.toHaveProperty("worktreePath");
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(create.payload["firstMessage"]).toMatchObject({
+				text: "Use main",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
+			await expect(
+				page.locator(".msg-user", { hasText: "Use main" }),
+			).toBeVisible();
 		});
 
 		test("a project change drops the previous project's worktree choice", async ({
@@ -414,7 +420,12 @@ test.describe("desktop", () => {
 		});
 		await page.locator("#input").fill("Start in a new worktree");
 		await page.locator("#send").click();
-		await rpc.waitForRequest(({ tag }) => tag === "CreateSession");
+		const sending = await rpc.waitForRequest(
+			({ tag }) => tag === "CreateSession",
+		);
+		expect(sending.payload["firstMessage"]).toMatchObject({
+			text: "Start in a new worktree",
+		});
 		const sendingUrl = page.url();
 
 		await page.locator("#new-session-btn").click();
@@ -425,8 +436,19 @@ test.describe("desktop", () => {
 		await expect(page.locator("#input")).toHaveValue("");
 		await expect(page.locator("#send")).toBeVisible();
 
+		let replied = false;
+		rpc.onReply = ({ tag }) => {
+			if (tag === "CreateSession") replied = true;
+		};
 		release();
-		await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+		await expect.poll(() => replied).toBe(true);
+		// The reply left before this round trip, so the page has read and rendered it.
+		await page.evaluate(
+			() =>
+				new Promise<void>((done) =>
+					requestAnimationFrame(() => requestAnimationFrame(() => done())),
+				),
+		);
 		await expect(page.getByText("Started from draft")).toBeVisible();
 		expect(page.url()).toBe(freshUrl);
 		await expect(page.getByText("Start in a new worktree")).toHaveCount(0);

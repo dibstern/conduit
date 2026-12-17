@@ -630,7 +630,13 @@ for (const mode of [
 			expect(request.payload).not.toHaveProperty("newWorktree");
 			expect(request.payload).not.toHaveProperty("worktreePath");
 			expect(request.payload).not.toHaveProperty("worktreeBase");
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Stay local",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
+			await expect(
+				page.locator(".msg-user", { hasText: "Stay local" }),
+			).toBeVisible();
 		});
 
 		test("creation errors preserve the draft and never submit a turn", async ({
@@ -755,7 +761,15 @@ for (const mode of [
 			expect(request.payload).toMatchObject({ instanceId: "limited-provider" });
 			for (const key of ["newWorktree", "worktreePath", "worktreeBase"])
 				expect(request.payload).not.toHaveProperty(key);
-			await rpc.waitForRequest(({ tag }) => tag === "input.submit");
+			expect(request.payload["firstMessage"]).toMatchObject({
+				text: "Keep this draft while switching providers",
+			});
+			await expect(page).toHaveURL(/\/s\/draft-session(?:\?|$)/);
+			await expect(
+				page.locator(".msg-user", {
+					hasText: "Keep this draft while switching providers",
+				}),
+			).toBeVisible();
 		});
 
 		for (const options of [

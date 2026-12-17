@@ -451,16 +451,14 @@ test("a draft only blocks providers that explicitly reject extra folders", async
 		.poll(() =>
 			control.rpc
 				.getRequests()
-				.filter((request) => request.tag === "CreateSession"),
+				.filter((request) => request.tag === "CreateSession")
+				.map((request) => request.payload["firstMessage"]),
 		)
-		.toHaveLength(1);
-	await expect
-		.poll(() =>
-			control.rpc
-				.getRequests()
-				.filter((request) => request.tag === "input.submit"),
-		)
-		.toHaveLength(1);
+		.toEqual([expect.objectContaining({ text: "Read both folders" })]);
+	await expect(page).toHaveURL(/\/s\/sess-unknown-capabilities(?:\?|$)/);
+	await expect(
+		page.locator(".msg-user", { hasText: "Read both folders" }),
+	).toBeVisible();
 });
 
 /** Add a project with one existing folder through the scope chip's dialog. */

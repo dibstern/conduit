@@ -451,17 +451,14 @@ test.describe("Permission mode selected in a draft", () => {
 					rpc.getRequests().find((request) => request.tag === "CreateSession")
 						?.payload,
 			)
-			.toMatchObject({ permissionMode: "full" });
-		await expect
-			.poll(
-				() =>
-					rpc.getRequests().find((request) => request.tag === "input.submit")
-						?.payload,
-			)
 			.toMatchObject({
-				sessionId: "sess-pm-created",
-				text: "Run with the draft's approvals",
+				permissionMode: "full",
+				firstMessage: { text: "Run with the draft's approvals" },
 			});
+		await expect(page).toHaveURL(/\/s\/sess-pm-created(?:\?|$)/);
+		await expect(
+			page.locator(".msg-user", { hasText: "Run with the draft's approvals" }),
+		).toBeVisible();
 		expect(switchCalls(rpc)).toHaveLength(0);
 	});
 

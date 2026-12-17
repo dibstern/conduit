@@ -290,6 +290,12 @@ for (const viewport of [
 						...warm.payload,
 						_tag: "CreateSession",
 						draftText: "Use the default workspace",
+						firstMessage: {
+							inputId: expect.any(String),
+							text: "Use the default workspace",
+							draftText: "Use the default workspace",
+							attachmentIds: [],
+						},
 					});
 			});
 		}
@@ -323,6 +329,12 @@ for (const viewport of [
 				...warm.payload,
 				_tag: "CreateSession",
 				draftText: "Keep this message after failure",
+				firstMessage: {
+					inputId: expect.any(String),
+					text: "Keep this message after failure",
+					draftText: "Keep this message after failure",
+					attachmentIds: [],
+				},
 			});
 
 			rpc.setStubs({
@@ -347,8 +359,19 @@ for (const viewport of [
 				...warm.payload,
 				_tag: "CreateSession",
 				draftText: "Keep this message after failure",
+				firstMessage: {
+					inputId: expect.any(String),
+					text: "Keep this message after failure",
+					draftText: "Keep this message after failure",
+					attachmentIds: [],
+				},
 			});
 			await expect(page).toHaveURL(/\/s\/created-session$/);
+			await expect(
+				page.locator(".msg-user", {
+					hasText: "Keep this message after failure",
+				}),
+			).toBeVisible();
 			const back = page.getByTestId("session-bar-back");
 			if (await back.isVisible()) await press(back);
 			await press(page.locator("#new-session-btn:visible"));
