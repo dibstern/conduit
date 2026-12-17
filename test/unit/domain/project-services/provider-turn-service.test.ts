@@ -3084,7 +3084,7 @@ describe("ProviderTurnService", () => {
 						).toEqual([{ input_id: "retry", state: "queued" }]);
 					}
 					expect(
-						yield* sql`SELECT command_id FROM provider_command_outbox WHERE effect_type = 'send_turn'`,
+						yield* sql`SELECT command_id FROM provider_command_outbox WHERE effect_type = 'send_turn' AND status IN ('pending', 'running', 'retryable_failed', 'held')`,
 					).toEqual([]);
 					yield* commit([
 						canonicalEvent("input.cancelled", "session-1", {

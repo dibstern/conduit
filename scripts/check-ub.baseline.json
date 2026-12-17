@@ -1821,8 +1821,8 @@
 		},
 		"src/lib/provider/runner/send-settlement-outbox.ts": {
 			"lib.provider.runner.send-settlement-outbox.appendSendSettlement": 12,
-			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 18,
-			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 74,
+			"lib.provider.runner.send-settlement-outbox.settleDirectSend": 15,
+			"lib.provider.runner.send-settlement-outbox.settleRunnerCommandReply": 75,
 			"lib.provider.runner.send-settlement-outbox.settleSend": 15
 		},
 		"src/lib/provider/runner/send-settlement.ts": {

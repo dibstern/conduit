@@ -119,8 +119,8 @@ const writerName = (node: ts.Node): string => {
 	return "<module>";
 };
 
-/** Every SQL text that writes outbox status, as `path#writer: from -> to`. */
-const statusWrites = sources.flatMap((file) => {
+/** Every SQL text that writes provider_command_outbox, with its writer and verb. */
+const outboxWrites = sources.flatMap((file) => {
 	const source = readFileSync(file, "utf8");
 	if (!source.includes("provider_command_outbox")) return [];
 	const parsed = ts.createSourceFile(
@@ -141,20 +141,34 @@ const statusWrites = sources.flatMap((file) => {
 			/\b(INSERT(?:\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM|UPDATE)\s+provider_command_outbox\b/.exec(
 				sql,
 			)?.[1];
-		if (!verb) return [];
-		const site = `${relative(root, file)}#${writerName(node)}`;
-		if (verb.startsWith("DELETE")) return [`${site}: ${guard(sql)} -> deleted`];
-		if (verb.startsWith("INSERT")) {
-			// INSERT ... VALUES, or the ledger arm's INSERT ... SELECT.
-			const values = sql.slice(sql.search(/\b(VALUES|SELECT)\b/));
-			return [`${site}: new -> ${statusesIn(values).join(",") || "<dynamic>"}`];
-		}
-		const target = assignment(sql);
-		if (target === undefined || target === "status") return [];
-		return [
-			`${site}: ${guard(sql)} -> ${statusesIn(target).join(",") || "<dynamic>"}`,
-		];
+		return verb
+			? [{ site: `${relative(root, file)}#${writerName(node)}`, sql, verb }]
+			: [];
 	});
+});
+
+/** Every SQL text that writes outbox status, as `path#writer: from -> to`. */
+const statusWrites = outboxWrites.flatMap(({ site, sql, verb }) => {
+	if (verb.startsWith("DELETE")) return [`${site}: ${guard(sql)} -> deleted`];
+	if (verb.startsWith("INSERT")) {
+		// INSERT ... VALUES, or the ledger arm's INSERT ... SELECT.
+		const values = sql.slice(sql.search(/\b(VALUES|SELECT)\b/));
+		return [`${site}: new -> ${statusesIn(values).join(",") || "<dynamic>"}`];
+	}
+	const target = assignment(sql);
+	if (target === undefined || target === "status") return [];
+	return [
+		`${site}: ${guard(sql)} -> ${statusesIn(target).join(",") || "<dynamic>"}`,
+	];
+});
+
+/** Every UPDATE that sets error_code or next_attempt_at, as `path#writer: columns`. */
+const outcomeColumnWrites = outboxWrites.flatMap(({ site, sql, verb }) => {
+	if (verb !== "UPDATE") return [];
+	const columns = ["error_code", "next_attempt_at"].filter((column) =>
+		new RegExp(`(?:\\bSET|,)\\s*${column}\\s*=`).test(sql),
+	);
+	return columns.length > 0 ? [`${site}: ${columns.join(",")}`] : [];
 });
 
 describe("T5-writers", () => {
@@ -167,19 +181,10 @@ describe("T5-writers", () => {
 				// markRunning is the only writer of running.
 				"src/lib/provider/orchestration-side-effect-reactor.ts#markRunning: pending,retryable_failed -> running",
 				"src/lib/provider/orchestration-side-effect-reactor.ts#prepareRecovery: running -> pending",
-				// Send rows only; a control row's refusal is its effect_outcome.
-				"src/lib/provider/orchestration-side-effect-reactor.ts#endRefusedRow: pending,running,retryable_failed,held -> cancelled",
-				// 5dwwx.39: the arm writes every control outcome onto its row, as it folds the outcome.
-				"src/lib/persistence/effect/run-ledger-arm.ts#writeOutcomeRow: pending,running,retryable_failed,held -> completed,failed,retryable_failed,cancelled",
-				// Pending-prompt retirement's cancelControls body.
-				"src/lib/persistence/effect/retire-pending-prompts.ts#retirePendingPrompts(argument 1): pending,running,retryable_failed -> cancelled",
-				"src/lib/provider/runner/send-settlement-outbox.ts#settleDirectSend: running -> completed,failed,retryable_failed",
-				"src/lib/provider/runner/send-settlement-outbox.ts#requeueLegacySend: running -> retryable_failed",
-				// CONTRACT.md 3.12 says every writer guards status IN (from).
-				// settleRunCommands guards through its SELECT in the same
-				// transaction (open send rows), not in the UPDATE's text. Gap, reported.
-				"src/lib/persistence/effect/projectors-effect.ts#settleRunCommands: any -> completed,failed,retryable_failed",
-				"src/lib/provider/orchestration-engine.ts#acceptStopEffect: retryable_failed -> deleted",
+				// 5dwwx.39, .40: one writer ends every row, the arm's, as it folds a control's outcome
+				// and for each send's settler (run terminal, Turn Settlement, Stop, refusal). Stop and
+				// retirement end rows, never delete them.
+				"src/lib/persistence/effect/run-ledger-arm.ts#settleOutboxRow: pending,running,retryable_failed,held -> completed,failed,retryable_failed,cancelled",
 				// The ledger arm's keyed INSERT OR IGNORE of probe, stop_task and cancel_request.
 				"src/lib/persistence/effect/run-ledger-arm.ts#project: new -> pending",
 				// 8.4 (2875-2899): main's end_session waits held while the gate stores its step, runs once
@@ -191,6 +196,21 @@ describe("T5-writers", () => {
 				"src/lib/persistence/effect/migrations.ts#runPurgeBackgroundShellSessionsMigration: any -> deleted",
 				"src/lib/persistence/effect/migrations.ts#runPurgeLegacySkeletonSessionsMigration: any -> deleted",
 				// runner-recovery's lock (SET status = status) writes no status, so it is not listed.
+			].sort(),
+		);
+	});
+
+	it("leaves error_code and next_attempt_at to the arm but for the claim (5dwwx.40)", () => {
+		expect(outcomeColumnWrites.sort()).toEqual(
+			[
+				// The claim and the startup requeue clear the last transmission's outcome;
+				// 5dwwx.41 makes them a lease.
+				"src/lib/provider/orchestration-side-effect-reactor.ts#markRunning: error_code,next_attempt_at",
+				"src/lib/provider/orchestration-side-effect-reactor.ts#prepareRecovery: next_attempt_at",
+				"src/lib/persistence/effect/run-ledger-arm.ts#settleOutboxRow: error_code,next_attempt_at",
+				// The arm's end_session drop (confirm_dropped) and its delivery_indeterminate marker.
+				"src/lib/persistence/effect/run-ledger-arm.ts#project: error_code",
+				"src/lib/persistence/effect/run-ledger-arm.ts#writeOutcomeRow: error_code",
 			].sort(),
 		);
 	});

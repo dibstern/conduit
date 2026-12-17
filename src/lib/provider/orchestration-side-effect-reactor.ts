@@ -58,6 +58,7 @@ import {
 	LEDGER_EFFECT_TYPES,
 	ledgerEffectWakes,
 	ledgerFenceWakes,
+	settleOutboxRow,
 	writeOutcomeRow,
 } from "../persistence/effect/run-ledger-arm.js";
 import { loadLedger } from "../persistence/effect/run-ledger-store.js";
@@ -1066,11 +1067,12 @@ export class ProviderSideEffectReactor {
 				yield* this.options
 					.write((project, stamp) =>
 						Effect.gen({ self: this }, function* () {
-							// Direct providers keep their nonterminal uncertainty marker.
-							// Runner sends wait for Settle, including between released holds.
+							// Direct providers keep their nonterminal uncertainty marker, which the
+							// arm writes as it folds the marker's event (5dwwx.40). Runner sends wait
+							// for Settle, including between released holds.
 							const marked = yield* this.options
-								.sql`UPDATE provider_command_outbox
-						SET error_code = 'delivery_indeterminate' WHERE request_sequence = ${row.request_sequence}
+								.sql`SELECT command_id FROM provider_command_outbox
+						WHERE request_sequence = ${row.request_sequence}
 						AND status = 'running' AND attempt_count = ${row.attempt_count}
 						AND NOT EXISTS (
 							SELECT 1 FROM provider_runs send
@@ -1087,8 +1089,8 @@ export class ProviderSideEffectReactor {
 									WHERE id = provider_command_outbox.run_id
 								)
 							)
-						) RETURNING command_id`;
-							if (marked.length) {
+						)`;
+							if (marked.length && row.run_id) {
 								yield* this.options
 									.sql`UPDATE command_receipts SET error_code = 'delivery_indeterminate'
 						WHERE command_id = ${row.command_id} AND project_key = ${row.project_key} AND status = 'side_effect_requested'`;
@@ -1101,15 +1103,14 @@ export class ProviderSideEffectReactor {
 								);
 								// CONTRACT.md 2.1 row 215, 4.10: the direct marker's event, in the marker's
 								// write; a direct start's token is its runId (3.4).
-								if (row.run_id)
-									yield* this.appendInWrite(project, row.project_key, [
-										canonicalEvent(
-											"evidence.delivery_indeterminate",
-											row.session_id,
-											{ runId: row.run_id, commandId: row.command_id },
-											{ provider: row.provider_id },
-										),
-									]);
+								yield* this.appendInWrite(project, row.project_key, [
+									canonicalEvent(
+										"evidence.delivery_indeterminate",
+										row.session_id,
+										{ runId: row.run_id, commandId: row.command_id },
+										{ provider: row.provider_id },
+									),
+								]);
 							}
 						}),
 					)
@@ -3202,7 +3203,7 @@ export class ProviderSideEffectReactor {
 	/**
 	 * Ends a refused row's transmission as project_inactive, and reports whether it was still open.
 	 * A control row's refusal is its outcome, n 0 unclaimed, and the Run Ledger's arm writes the
-	 * row (5dwwx.39). A send row is written here until 5dwwx.40.
+	 * row (5dwwx.39). A send row's end is the arm's write too, named with the run it ends (5dwwx.40).
 	 */
 	private endRefusedRow(
 		project: CommitAndSignalProject,
@@ -3213,16 +3214,22 @@ export class ProviderSideEffectReactor {
 		return Effect.gen({ self: this }, function* () {
 			const code = "project_inactive";
 			const { sql } = this.options;
-			if (row.effect_type === "send_turn")
-				return (
-					(yield* sql`UPDATE provider_command_outbox
-					SET status = 'cancelled', error_code = ${code},
-						payload_json = CASE WHEN json_valid(payload_json) THEN json_remove(payload_json, '$.images') ELSE payload_json END,
-						next_attempt_at = NULL, updated_at = ${now}, run_id = ${runId}
-					WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
-						AND attempt_count = ${row.attempt_count} AND status IN ('pending', 'running', 'retryable_failed', 'held')
-					RETURNING request_sequence`).length > 0
+			if (row.effect_type === "send_turn") {
+				const ended = yield* settleOutboxRow(
+					sql,
+					{
+						projectId: row.project_key,
+						sendSequence: row.request_sequence,
+						transmission: row.attempt_count,
+					},
+					{ status: "cancelled", code },
+					now,
 				);
+				if (ended)
+					yield* sql`UPDATE provider_command_outbox SET run_id = ${runId}
+						WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}`;
+				return ended;
+			}
 			const [control] = yield* sql<{ token: string | null }>`SELECT
 				CASE WHEN effect_type IN ${sql.in(LEDGER_EFFECT_TYPES)} THEN json_extract(payload_json, '$.token') END AS token
 				FROM provider_command_outbox

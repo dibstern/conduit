@@ -15,6 +15,7 @@ import {
 	ENDED_ROW_COLUMNS,
 	type EndedOutboxRow,
 	endedRowOutcome,
+	settleOutboxRow,
 } from "./run-ledger-arm.js";
 
 interface PendingPrompt {
@@ -216,10 +217,11 @@ export const makeRetireReplacedProcessPrompts = Effect.gen(function* () {
 				})),
 				Effect.gen(function* () {
 					const now = Date.now();
-					const cancelled = yield* client<
+					// 5dwwx.40: the arm's write ends each row; only a row it ended reads failed or
+					// reports its outcome, appended in this write.
+					const controls = yield* client<
 						EndedOutboxRow & { effect_type: string }
-					>`UPDATE provider_command_outbox
-						SET status = 'cancelled', payload_json = CASE WHEN json_valid(payload_json) THEN json_remove(payload_json, '$.images') ELSE payload_json END, error_code = 'provider_process_gone', next_attempt_at = NULL, updated_at = ${now}
+					>`SELECT effect_type, ${client.literal(ENDED_ROW_COLUMNS)} FROM provider_command_outbox
 						WHERE effect_type <> 'send_turn' AND status IN ('pending', 'running', 'retryable_failed')
 							AND (${"sessionId" in scope ? (scope.exceptCommandId ?? null) : null} IS NULL
 								OR command_id <> ${"sessionId" in scope ? (scope.exceptCommandId ?? null) : null})
@@ -227,13 +229,34 @@ export const makeRetireReplacedProcessPrompts = Effect.gen(function* () {
 							AND ${"sessionId" in scope && scope.expiredProcessId ? client`provider_process_id = ${scope.expiredProcessId}` : client`1 = 1`}
 							AND (${currentProcessId} IS NULL OR (provider_process_id IS NOT NULL AND provider_process_id <> ${currentProcessId}))
 							AND session_id IN (SELECT s.id FROM sessions s WHERE s.project_id = ${projectId}
-								AND ${"sessionId" in scope ? client`s.id = ${scope.sessionId}` : client`s.provider IN ${client.in(scope.providerInstanceIds)}`})
-						RETURNING effect_type, ${client.literal(ENDED_ROW_COLUMNS)}`;
-					for (const command of cancelled)
+								AND ${"sessionId" in scope ? client`s.id = ${scope.sessionId}` : client`s.provider IN ${client.in(scope.providerInstanceIds)}`})`;
+					const outcomes = [];
+					for (const command of controls) {
+						const ended = yield* settleOutboxRow(
+							client,
+							{
+								projectId,
+								controlId: command.command_id,
+								transmission: command.attempt_count,
+							},
+							{ status: "cancelled", code: "provider_process_gone" },
+							now,
+						);
+						if (!ended) continue;
 						yield* client`UPDATE command_receipts SET status = 'side_effect_failed', error_code = 'provider_process_gone',
 						error = ${JSON.stringify({ _tag: "ProviderInstanceFailure", providerId: command.provider_id, operation: command.effect_type, code: "provider_process_gone", causeMessage: "The target provider process is no longer available" })}, updated_at = ${now}
 						WHERE project_key = ${projectId} AND command_id = ${command.command_id}`;
-					return cancelled.map(endedRowOutcome);
+						outcomes.push(
+							endedRowOutcome({
+								...command,
+								status: "cancelled",
+								error_code: "provider_process_gone",
+								next_attempt_at: null,
+								updated_at: now,
+							}),
+						);
+					}
+					return outcomes;
 				}),
 			).pipe(Effect.provideService(EventStoreEffectTag, store));
 		}).pipe(Effect.provide(context));

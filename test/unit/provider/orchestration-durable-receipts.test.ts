@@ -494,6 +494,43 @@ describe("OrchestrationEngine durable controls", () => {
 			}).pipe(Effect.provide(makeFixtureLayer())),
 	);
 
+	it.effect(
+		"Stop cancels a send waiting to retry and keeps its row (5dwwx.40)",
+		() =>
+			Effect.gen(function* () {
+				const sql = yield* SqlClient.SqlClient;
+				const engine = new OrchestrationEngine({
+					sessionBindingReadModel: sessionOnOpencode,
+					registry: new ProviderRegistry([makeStubInstance("opencode")]),
+					durableCommands: yield* makeDurableOptions({ sql }),
+				});
+				yield* (yield* makeCommitAndSignal)([
+					canonicalEvent(
+						"run.requested",
+						"session-1",
+						{ runId: "waiting", inputId: "waiting" },
+						{ provider: "opencode", metadata: { runId: "waiting" } },
+					),
+				]);
+				yield* sql`INSERT INTO provider_command_outbox (request_sequence, command_id, project_key, session_id, provider_id, effect_type, payload_json, run_id, status, attempt_count, settled_transmission, error_code, next_attempt_at, requested_at, updated_at)
+				VALUES (1, 'waiting', 'test-project', 'session-1', 'opencode', 'send_turn', '{}', 'waiting', 'retryable_failed', 1, 1, 'provider_busy', 5, 1, 1)`;
+				yield* engine.acceptStopEffect({
+					commandId: "stop-waiting",
+					sessionId: "session-1",
+				});
+				expect(
+					yield* sql`SELECT status, error_code, next_attempt_at FROM provider_command_outbox WHERE command_id = 'waiting'`,
+				).toEqual([
+					{
+						status: "cancelled",
+						error_code: "interrupted",
+						next_attempt_at: null,
+					},
+				]);
+				yield* engine.shutdownEffect();
+			}).pipe(Effect.provide(makeFixtureLayer())),
+	);
+
 	for (const kind of ["permission", "question"] as const) {
 		it.effect(
 			`${kind} recovery registers legacy and outbox-owned answers without delivering either`,

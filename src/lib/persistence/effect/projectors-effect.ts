@@ -37,7 +37,7 @@ import {
 } from "./history-graph.js";
 import { inheritForkHistory } from "./inherit-fork-history.js";
 import { makeProviderStateEffect } from "./provider-state-effect.js";
-import { makeRunLedgerArm } from "./run-ledger-arm.js";
+import { makeRunLedgerArm, settleOutboxRow } from "./run-ledger-arm.js";
 import { stampSessionVersions } from "./session-version.js";
 import { rerootSession } from "./sidebar-projection.js";
 import { endToolCalls, reopenToolCall } from "./tool-call-end.js";
@@ -1949,12 +1949,26 @@ function settleRunCommands(
 					? data["retryAt"]
 					: event.createdAt +
 						Math.min(1000 * 2 ** Math.max(0, command.attempt_count - 1), 30_000)
-				: null;
-			yield* sql`UPDATE provider_command_outbox
-				SET status = ${status === "completed" ? "completed" : retryable ? "retryable_failed" : "failed"},
-					payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json ELSE json_remove(payload_json, '$.images') END,
-					error_code = ${code}, next_attempt_at = ${retryAt}, updated_at = ${event.createdAt}
-				WHERE request_sequence = ${command.request_sequence} AND project_key = ${command.project_key}`;
+				: undefined;
+			yield* settleOutboxRow(
+				sql,
+				{
+					projectId: command.project_key,
+					sendSequence: command.request_sequence,
+					transmission: command.attempt_count,
+				},
+				{
+					status:
+						status === "completed"
+							? "completed"
+							: retryable
+								? "retryable_failed"
+								: "failed",
+					code,
+					retryAt,
+				},
+				event.createdAt,
+			);
 			yield* sql`UPDATE command_receipts
 				SET status = ${status === "completed" ? "side_effect_completed" : "side_effect_failed"},
 					error_code = ${code}, updated_at = ${event.createdAt}

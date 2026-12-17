@@ -47,7 +47,10 @@ import {
 	makeEventStoreEffect,
 } from "../persistence/effect/event-store-effect.js";
 import { readOwedRealignment } from "../persistence/effect/head-realignment.js";
-import { endedRowOutcome } from "../persistence/effect/run-ledger-arm.js";
+import {
+	endedRowOutcome,
+	settleOutboxRow,
+} from "../persistence/effect/run-ledger-arm.js";
 import { type CanonicalEvent, canonicalEvent } from "../persistence/events.js";
 import type { ClaudeSessionForkSdk } from "./claude/claude-session-fork.js";
 import {
@@ -801,13 +804,14 @@ export class OrchestrationEngine {
 								if (this.beforeStopAcceptance)
 									yield* this.beforeStopAcceptance(input);
 								const pending = yield* durable.sql<{
+									request_sequence: number;
 									command_id: string;
 									run_id: string;
 									provider_id: string;
 									status: string;
 									attempt_count: number;
 									sent_sequence: number | null;
-								}>`SELECT command.command_id, command.run_id, command.provider_id, command.status, command.attempt_count,
+								}>`SELECT command.request_sequence, command.command_id, command.run_id, command.provider_id, command.status, command.attempt_count,
 					(SELECT MAX(sequence) FROM events WHERE session_id = command.session_id AND type = 'input.sent' AND json_extract(data, '$.inputId') = command.command_id) AS sent_sequence
 					FROM provider_command_outbox command WHERE command.session_id = ${input.sessionId} AND command.effect_type = 'send_turn' AND command.status IN ('pending', 'retryable_failed')`;
 								const stoppedAt = yield* Clock.currentTimeMillis;
@@ -868,7 +872,22 @@ export class OrchestrationEngine {
 									);
 									yield* project(yield* store.appendBatch(events));
 								}
-								yield* durable.sql`DELETE FROM provider_command_outbox WHERE session_id = ${input.sessionId} AND effect_type = 'send_turn' AND status = 'retryable_failed'`;
+								// 5dwwx.40 (Q4): a send waiting to retry ends cancelled and stays history;
+								// cancelled, not failed, so input-requeue does not resend it.
+								yield* Effect.forEach(
+									pending.filter((row) => row.status === "retryable_failed"),
+									(row) =>
+										settleOutboxRow(
+											durable.sql,
+											{
+												projectId: durable.projectId,
+												sendSequence: row.request_sequence,
+												transmission: row.attempt_count,
+											},
+											{ status: "cancelled", code: "interrupted" },
+											stoppedAt,
+										),
+								);
 								const identities =
 									snapshot.owners.length === 0
 										? []

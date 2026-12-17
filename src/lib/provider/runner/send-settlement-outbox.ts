@@ -7,6 +7,7 @@ import type { InputDrafts } from "../../domain/project-services/Services/input-d
 import type { ClaudeEventPersistEffect } from "../../persistence/effect/claude-event-persist-effect.js";
 import type { CommitAndSignalProject } from "../../persistence/effect/commit-and-signal.js";
 import { makeEventStoreEffect } from "../../persistence/effect/event-store-effect.js";
+import { settleOutboxRow } from "../../persistence/effect/run-ledger-arm.js";
 import { stampSessionVersions } from "../../persistence/effect/session-version.js";
 import { isRecord } from "../../utils.js";
 import { isClaudeResumeRefused } from "../event-sink-errors.js";
@@ -328,29 +329,43 @@ export const settleDirectSend = (
 		const retryAt =
 			outcome === "retryable"
 				? observedAt + (retryDelay ?? sendRetryBackoff(row.attempt_count))
-				: null;
+				: undefined;
 		yield* appendSendSettlement(
 			tx,
 			row,
 			normalized,
 			outcome,
 			observedAt,
-			retryAt ?? undefined,
+			retryAt,
 		);
 		// Direct-provider acknowledgement remains separate from native lifecycle.
-		const changed = yield* tx.sql`UPDATE provider_command_outbox
-			SET status = ${outcome === "succeeded" ? "completed" : outcome === "retryable" ? "retryable_failed" : "failed"},
-				error_code = ${outcome === "succeeded" ? null : (terminal.error?.code ?? terminal.status)},
-				next_attempt_at = ${retryAt}, updated_at = ${observedAt},
-				payload_json = CASE WHEN ${outcome === "retryable"} OR NOT json_valid(payload_json)
-					THEN payload_json ELSE json_remove(payload_json, '$.images') END
-			WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
-				AND session_id = ${row.session_id} AND command_id = ${row.command_id}
-				AND attempt_count = ${row.attempt_count} AND status = 'running' RETURNING command_id`;
-		if (changed.length)
+		const code =
+			outcome === "succeeded"
+				? undefined
+				: (terminal.error?.code ?? terminal.status);
+		const ended = yield* settleOutboxRow(
+			tx.sql,
+			{
+				projectId: row.project_key,
+				sendSequence: row.request_sequence,
+				transmission: row.attempt_count,
+			},
+			{
+				status:
+					outcome === "succeeded"
+						? "completed"
+						: outcome === "retryable"
+							? "retryable_failed"
+							: "failed",
+				code,
+				retryAt,
+			},
+			observedAt,
+		);
+		if (ended)
 			yield* tx.sql`UPDATE command_receipts
 			SET status = ${outcome === "succeeded" ? "side_effect_completed" : "side_effect_failed"},
-				error_code = ${outcome === "succeeded" ? null : (terminal.error?.code ?? terminal.status)},
+				error_code = ${code ?? null},
 				updated_at = ${observedAt} WHERE command_id = ${row.command_id} AND project_key = ${row.project_key}
 				AND ${row.request_sequence} = (SELECT MAX(request_sequence) FROM provider_command_outbox
 					WHERE command_id = ${row.command_id} AND project_key = ${row.project_key})`;
@@ -367,12 +382,17 @@ export const requeueLegacySend = (
 	now: number,
 ): Effect.Effect<void, StoreFault> =>
 	Effect.gen(function* () {
-		const requeued = yield* tx.sql`UPDATE provider_command_outbox
-			SET status = 'retryable_failed', next_attempt_at = ${now}, updated_at = ${now}
-			WHERE request_sequence = ${row.request_sequence} AND project_key = ${row.project_key}
-				AND session_id = ${row.session_id} AND command_id = ${row.command_id}
-				AND status = 'running' AND attempt_count = ${row.attempt_count} RETURNING command_id`;
-		if (requeued.length > 0)
+		const requeued = yield* settleOutboxRow(
+			tx.sql,
+			{
+				projectId: row.project_key,
+				sendSequence: row.request_sequence,
+				transmission: row.attempt_count,
+			},
+			{ status: "retryable_failed", retryAt: now },
+			now,
+		);
+		if (requeued)
 			yield* tx.stamp((version) =>
 				stampSessionVersions(tx.sql, [row.session_id], version),
 			);

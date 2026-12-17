@@ -261,13 +261,58 @@ const CANCELLED_CODES = new Set([
 	"project_inactive",
 ]);
 
+/** How a write ends an outbox row's transmission: a retryable end comes due at its retryAt. */
+export interface OutboxRowEnd {
+	readonly status: "completed" | "retryable_failed" | "failed" | "cancelled";
+	readonly code?: string | null | undefined;
+	readonly retryAt?: number | undefined;
+}
+
 /**
- * 5dwwx.39: the arm alone writes a control row's outcome, in the write that folds it. It lands
+ * 5dwwx.39, .40: the one write that ends an outbox row's transmission, for a control's folded
+ * outcome and for each send's settler (run terminal, Turn Settlement, Stop, refusal). It lands
  * only on the row's current transmission while the row is unended, and a retryable lands once per
- * transmission, so a stale or duplicate outcome writes nothing. A final outcome still ends a row
- * retryable at its transmission: a refusal ends the command, not a transmission. Send rows stay
- * Turn Settlement's until 5dwwx.40. The reactor runs it for an outcome it drops because the
- * session is gone, so no row outlives its session running.
+ * transmission, so a stale or duplicate end writes nothing. A final end still ends a row
+ * retryable at its transmission: a refusal ends the command, not a transmission. It reads back
+ * whether it wrote, so a caller writes the receipt only for a row it ended.
+ */
+export const settleOutboxRow = (
+	sql: SqlClient.SqlClient,
+	// A send's settler holds its row; a control's outcome names its command, whose open row is one.
+	row: { readonly projectId: string; readonly transmission: number } & (
+		| { readonly sendSequence: number }
+		| { readonly controlId: string }
+	),
+	end: OutboxRowEnd,
+	at: number,
+) => {
+	const retryable = end.status === "retryable_failed";
+	// The statuses are literals so T5-writers reads the targets; a ledger effect's row never
+	// comes due on main's retry clock.
+	return sql`UPDATE provider_command_outbox SET status = CASE ${end.status}
+			WHEN 'completed' THEN 'completed' WHEN 'retryable_failed' THEN 'retryable_failed'
+			WHEN 'failed' THEN 'failed' ELSE 'cancelled' END,
+		error_code = ${end.code ?? null},
+		next_attempt_at = CASE WHEN effect_type NOT IN ('probe', 'stop_task', 'cancel_request')
+			THEN ${end.retryAt ?? null} END,
+		payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json
+			ELSE json_remove(payload_json, '$.images') END,
+		settled_transmission = ${row.transmission}, updated_at = ${at}
+		WHERE project_key = ${row.projectId} AND ${
+			"sendSequence" in row
+				? sql`request_sequence = ${row.sendSequence} AND effect_type = 'send_turn'`
+				: sql`command_id = ${row.controlId} AND effect_type <> 'send_turn'`
+		}
+			AND attempt_count = ${row.transmission} AND status IN ('pending', 'running', 'retryable_failed', 'held')
+			AND (${!retryable} OR settled_transmission IS NULL OR settled_transmission < ${row.transmission})
+		RETURNING command_id`.pipe(Effect.map((ended) => ended.length > 0));
+};
+
+/**
+ * 5dwwx.39, .40: the arm alone writes a control row's outcome, in the write that folds it, and a
+ * direct send's delivery_indeterminate marker, which ends nothing. Send rows end by their
+ * settlers, which write the receipt the same write. The reactor runs it for an event it drops
+ * because the session is gone, so no row outlives its session running.
  */
 export const writeOutcomeRow = (
 	projectId: string,
@@ -275,32 +320,42 @@ export const writeOutcomeRow = (
 	ctx: { readonly replaying?: boolean } = {},
 ) =>
 	Effect.gen(function* () {
-		// 3.1: a replay writes no row; each was written when its outcome first folded.
+		// 3.1: a replay writes no row; each was written when its event first folded.
+		if (ctx.replaying) return;
+		const sql = yield* SqlClient.SqlClient;
+		if (event.type === "evidence.delivery_indeterminate") {
+			yield* sql`UPDATE provider_command_outbox SET error_code = 'delivery_indeterminate'
+				WHERE project_key = ${projectId} AND command_id = ${event.data.commandId}
+					AND run_id = ${event.data.runId} AND effect_type = 'send_turn' AND status = 'running'`;
+			return;
+		}
 		if (
-			ctx.replaying ||
 			event.type !== "evidence.effect_outcome" ||
 			event.data.outcome.tag === "delivery_unknown"
 		)
 			return;
 		const { commandId, transmission, outcome } = event.data;
-		const at = event.createdAt;
-		const sql = yield* SqlClient.SqlClient;
-		const retryable = outcome.tag === "retryable";
-		const failed =
-			outcome.tag === "permanent" && !CANCELLED_CODES.has(outcome.code);
-		// A ledger effect's row never comes due on main's retry clock.
-		yield* sql`UPDATE provider_command_outbox SET status = CASE
-				WHEN ${outcome.tag === "succeeded"} THEN 'completed' WHEN ${retryable} THEN 'retryable_failed'
-				WHEN ${failed} THEN 'failed' ELSE 'cancelled' END,
-			error_code = ${"code" in outcome ? (outcome.code ?? null) : null},
-			next_attempt_at = CASE WHEN effect_type NOT IN ('probe', 'stop_task', 'cancel_request')
-				THEN ${retryable ? outcome.retryAt : null} END,
-			payload_json = CASE WHEN ${retryable} OR NOT json_valid(payload_json) THEN payload_json
-				ELSE json_remove(payload_json, '$.images') END,
-			settled_transmission = ${transmission}, updated_at = ${at}
-			WHERE project_key = ${projectId} AND command_id = ${commandId} AND effect_type <> 'send_turn'
-				AND attempt_count = ${transmission} AND status IN ('pending', 'running', 'retryable_failed', 'held')
-				AND (${!retryable} OR settled_transmission IS NULL OR settled_transmission < ${transmission})`;
+		yield* settleOutboxRow(
+			sql,
+			{ projectId, controlId: commandId, transmission },
+			outcome.tag === "succeeded"
+				? { status: "completed" }
+				: outcome.tag === "retryable"
+					? {
+							status: "retryable_failed",
+							code: outcome.code,
+							retryAt: outcome.retryAt,
+						}
+					: outcome.tag === "permanent"
+						? {
+								status: CANCELLED_CODES.has(outcome.code)
+									? "cancelled"
+									: "failed",
+								code: outcome.code,
+							}
+						: { status: "cancelled" },
+			event.createdAt,
+		);
 	});
 
 /**

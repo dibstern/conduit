@@ -241,56 +241,29 @@ describe("send settlement ownership", () => {
 
 	// The run terminal ends every held send's row through settleRunCommands. Only an
 	// unheld direct send's reply (a native-lifecycle provider's turn.completed is not a
-	// run terminal), a legacy send's native-resume requeue and a legacy send its
-	// runner no longer reports write the row directly.
-	it("leaves settlement outbox status writes to direct replies and legacy requeue", () => {
-		const writes = readdirSync(join(root, "src/lib/provider/runner"))
-			.filter(
-				(name) => name.startsWith("send-settlement") && name.endsWith(".ts"),
-			)
-			.flatMap((name) => {
-				const file = join(root, "src/lib/provider/runner", name);
-				const parsed = ts.createSourceFile(
-					file,
-					readFileSync(file, "utf8"),
-					ts.ScriptTarget.Latest,
-					true,
-				);
-				return parsed.statements.flatMap((statement) =>
-					/UPDATE\s+provider_command_outbox\s+SET\s+status/.test(
-						statement.getText(parsed),
-					)
-						? [
-								`${relative(root, file)}:${
-									ts.isVariableStatement(statement)
-										? statement.declarationList.declarations[0]?.name.getText(
-												parsed,
-											)
-										: "statement"
-								}`,
-							]
-						: [],
-				);
-			});
-		expect(writes).toEqual([
-			`${adapter}:settleDirectSend`,
-			`${adapter}:requeueLegacySend`,
-		]);
-		// Outside the adapter, the only outbox UPDATE is a write-lock touch that changes no column.
-		const outside = readdirSync(join(root, "src/lib/provider/runner")).filter(
+	// run terminal) and a legacy send its runner no longer reports end the row from
+	// here, and both through the arm's write (5dwwx.40).
+	it("ends settlement outbox rows only through the arm, for direct replies and legacy requeue", () => {
+		const source = readFileSync(join(root, adapter), "utf8");
+		const ends = (name: string) => {
+			const body = source.slice(source.indexOf(`export const ${name}`));
+			return body.slice(0, body.indexOf("export const ", 1));
+		};
+		const direct = ends("settleDirectSend");
+		expect(ends("requeueLegacySend")).toMatch(/settleOutboxRow\(/);
+		// The direct path ends only an unheld send's row.
+		expect(direct.indexOf("run.runner_id IS NULL")).toBeGreaterThan(-1);
+		expect(direct.indexOf("settleOutboxRow(")).toBeGreaterThan(
+			direct.indexOf("run.runner_id IS NULL"),
+		);
+		// The only outbox UPDATE left in runner/ is a write-lock touch that changes no column.
+		const writers = readdirSync(join(root, "src/lib/provider/runner")).filter(
 			(name) =>
 				name.endsWith(".ts") &&
-				`src/lib/provider/runner/${name}` !== adapter &&
 				/UPDATE\s+provider_command_outbox\b(?!\s+SET\s+status\s*=\s*status\s)/.test(
 					readFileSync(join(root, "src/lib/provider/runner", name), "utf8"),
 				),
 		);
-		expect(outside).toEqual([]);
-		const source = readFileSync(join(root, adapter), "utf8");
-		const direct = source.slice(
-			source.indexOf("export const settleDirectSend"),
-			source.indexOf("UPDATE provider_command_outbox"),
-		);
-		expect(direct).toMatch(/run\.runner_id IS NULL/);
+		expect(writers).toEqual([]);
 	});
 });
