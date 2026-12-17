@@ -72,19 +72,15 @@ const agent = (
 	step(
 		"Task",
 		{ tool: "Task", description: id, prompt: "go" },
-		{ providerTaskId: id, backgrounded: true, ...metadata },
-		fields,
+		{ providerTaskId: id, ...metadata },
+		{ background: true, ...fields },
 	);
 const shell = (id: string, metadata: Record<string, unknown> = {}) =>
 	step(
 		"Bash",
 		{ tool: "Bash", command: "sleep 40" },
-		{
-			providerTaskId: id,
-			backgrounded: true,
-			subagentType: "local_bash",
-			...metadata,
-		},
+		{ providerTaskId: id, subagentType: "local_bash", ...metadata },
+		{ background: true },
 	);
 
 const turnOf = (activity: ActivityPart[], ...more: ActivityPart[][]): Turn => ({
@@ -214,10 +210,7 @@ describe("a foreground subagent", () => {
 		expect(only(liveTurn([foreground]), lists([task("fg")])).state.kind).toBe(
 			"foreground",
 		);
-		const moved = {
-			...foreground,
-			metadata: { ...foreground.metadata, backgrounded: true },
-		};
+		const moved = { ...foreground, background: true as const };
 		expect(only(liveTurn([moved]), lists([task("fg")])).state.kind).toBe(
 			"running",
 		);
@@ -368,7 +361,8 @@ describe("groups", () => {
 		const untyped = step(
 			"Monitor",
 			{ tool: "Unknown", name: "Monitor", raw: {} },
-			{ providerTaskId: "m", backgrounded: true },
+			{ providerTaskId: "m" },
+			{ background: true },
 		);
 		const view = turnTasks(turnOf([untyped]), lists());
 		expect(view.groups.map((g) => g.kind)).toEqual(["other"]);
@@ -392,11 +386,8 @@ describe("groups", () => {
 			step(
 				"Monitor",
 				{ tool: "Unknown", name: "Monitor", raw: {} },
-				{
-					providerTaskId: "m",
-					backgrounded: true,
-					subagentType: "monitor_mcp",
-				},
+				{ providerTaskId: "m", subagentType: "monitor_mcp" },
+				{ background: true },
 			),
 		]);
 		expect(
@@ -418,7 +409,8 @@ describe("groups", () => {
 		const resend = step(
 			"SendMessage",
 			{ tool: "Unknown", name: "SendMessage", raw: {} },
-			{ providerTaskId: "a", backgrounded: true },
+			{ providerTaskId: "a" },
+			{ background: true },
 		);
 		const view = turnTasks(turnOf([launch], [resend]), lists([task("a")]));
 		expect(view.groups.flatMap((g) => g.tasks.map((t) => t.id))).toEqual(["a"]);
@@ -431,11 +423,8 @@ describe("groups", () => {
 		const workflow = step(
 			"Workflow",
 			{ tool: "Unknown", name: "Workflow", raw: {} },
-			{
-				providerTaskId: "wf",
-				backgrounded: true,
-				subagentType: "local_workflow",
-			},
+			{ providerTaskId: "wf", subagentType: "local_workflow" },
+			{ background: true },
 		);
 		const monitor = shell("mon", { subagentType: "monitor" });
 		const turn = turnOf([
@@ -502,7 +491,8 @@ describe("a launching step's row", () => {
 		step(
 			"Task",
 			{ tool: "Task", description: "agent A", prompt: "go" },
-			{ providerTaskId: "taskA", backgrounded: true, ...metadata },
+			{ providerTaskId: "taskA", ...metadata },
+			{ background: true },
 		);
 	const row = (tool: ToolMessage, taskLists = listed) =>
 		only(turnOf([tool]), taskLists);

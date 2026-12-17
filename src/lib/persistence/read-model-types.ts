@@ -179,6 +179,8 @@ export interface MessagePartRow {
 	latest_step?: string | null;
 	/** 'run' when its Run ended it, not its own completion (82tn.45). */
 	ended_by?: string | null;
+	/** 1 when the tool runs in the background (ADR-0017), written only by the tool projector. */
+	background?: number | null;
 }
 
 export interface MessageWithParts extends MessageRow {

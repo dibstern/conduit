@@ -166,7 +166,7 @@ export const stampThinkingRun = (sessionId: string, partId: string) =>
 
 /**
  * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
- * progress or, without any, its start. A backgrounded row runs beside the Run by design, so it is
+ * progress or, without any, its start. A background row (ADR-0017) runs beside the Run by design, so it is
  * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in
  * its own session; a Task row names its subagent session (5dwwx.5) under `childSessionId`, or
  * OpenCode's `sessionId`.
@@ -182,7 +182,6 @@ export const quietTools = (sessionId: string) =>
 					json_extract(p.metadata, '$.sessionId')) END AS subagent
 			FROM message_parts p JOIN messages m ON m.id = p.message_id
 			WHERE m.session_id = ${sessionId} AND p.type = 'tool' AND p.ended_at IS NULL
-				AND NOT COALESCE(json_valid(p.metadata)
-					AND json_extract(p.metadata, '$.backgrounded') = 1, 0)
+				AND p.background = 0
 			ORDER BY startedAt, p.id`;
 	});

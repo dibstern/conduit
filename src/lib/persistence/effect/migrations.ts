@@ -2482,6 +2482,27 @@ export const effectMigrationEntries = {
 			"ALTER TABLE run_ledger_sessions ADD COLUMN notice_outstanding INTEGER NOT NULL DEFAULT 0",
 		);
 	}),
+	// ADR-0017 (819ve.30): whether a tool runs in the background is one set-only column. A replay
+	// sets it from any event's metadata.backgrounded, which the shallow merge keeps, so this reads it.
+	// An archived part gets it too: restoring one reads every column from its JSON.
+	"0121_tool_row_background": Effect.gen(function* () {
+		yield* runAddColumnMigrationIfMissing(
+			"message_parts",
+			"background",
+			"ALTER TABLE message_parts ADD COLUMN background INTEGER NOT NULL DEFAULT 0",
+		);
+		yield* executeSqlStatements(`
+			UPDATE message_parts SET background = 1
+			WHERE type = 'tool' AND json_valid(metadata)
+				AND json_extract(metadata, '$.backgrounded') IS 1;
+			UPDATE history_off_head SET row_json = json_set(row_json, '$.background',
+				json_extract(row_json, '$.type') = 'tool'
+					AND CASE WHEN json_valid(json_extract(row_json, '$.metadata'))
+						THEN json_extract(json_extract(row_json, '$.metadata'), '$.backgrounded') IS 1
+						ELSE 0 END)
+			WHERE source_table = 'message_parts' AND json_valid(row_json);
+		`);
+	}),
 } satisfies Record<
 	string,
 	Effect.Effect<void, SqlError | Migrator.MigrationError, SqlClient.SqlClient>

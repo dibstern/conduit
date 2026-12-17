@@ -52,6 +52,7 @@ import {
 	type CanonicalEventType,
 	type EventPayloadMap,
 	type LiveEventType,
+	marksBackground,
 	type StoredEvent,
 	settlesToolOutcome,
 } from "../events.js";
@@ -185,8 +186,7 @@ function wakeSession(
 // metadata reads as no child rather than failing the projection.
 const PART_CHILD =
 	"CASE WHEN json_valid(p.metadata) THEN json_extract(p.metadata, '$.childSessionId') END";
-const PART_BACKGROUND_RUNNING =
-	"p.ended_at IS NULL AND CASE WHEN json_valid(p.metadata) THEN COALESCE(json_extract(p.metadata, '$.backgrounded'), 0) = 1 ELSE 0 END";
+const PART_BACKGROUND_RUNNING = "p.ended_at IS NULL AND p.background = 1";
 
 // A parent turn that is interrupted or fails leaves its foreground Task parts
 // open. Background tasks keep running until their own outcome arrives.
@@ -811,7 +811,7 @@ export const sessionHandlers = {
 					],
 				},
 			];
-		if (event.data.metadata?.["backgrounded"] === true)
+		if (marksBackground(event.data))
 			return [
 				{
 					sql: `UPDATE sessions SET status = 'busy', updated_at = ?

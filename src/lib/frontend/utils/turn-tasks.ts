@@ -126,7 +126,7 @@ function launchedTask(
 	live: readonly BackgroundTask[],
 ): TurnTask | undefined {
 	const meta = tool.metadata ?? {};
-	const background = meta["backgrounded"] === true;
+	const background = tool.background === true;
 	const subagent = isSubagentToolName(tool.name);
 	// Codex's foreground Bash carries a process id; only subagents run as tasks.
 	if (!background && !subagent) return undefined;

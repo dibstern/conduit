@@ -478,12 +478,14 @@ describe("Cursor steering through the built daemon and detached runner", () => {
 							event.data["toolName"] === "Task",
 					)?.data["partId"];
 					expect(taskPart).toBeTypeOf("string");
+					// ADR-0017: the launch receipt leaves the Task open and marks it background.
 					expect(
 						state.events.some(
 							(event) =>
-								event.type === "tool.completed" &&
+								event.type === "tool.running" &&
 								event.sessionId === id &&
-								event.data["partId"] === taskPart,
+								event.data["partId"] === taskPart &&
+								event.data["background"] === true,
 						),
 					).toBe(true);
 				},

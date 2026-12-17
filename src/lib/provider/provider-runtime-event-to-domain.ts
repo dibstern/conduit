@@ -301,6 +301,7 @@ export function translateProviderRuntimeEventToDomain(
 							...(data["result"] !== undefined
 								? { result: data["result"] }
 								: {}),
+							...backgroundField(data),
 						},
 						eventOptions(event, SETTLED_TOOL_OUTCOME),
 					),
@@ -744,6 +745,10 @@ function singleEvent<K extends LiveEventType>(
 	};
 }
 
+/** The set-only background mark a tool.started or tool.running carries (ADR-0017 3). */
+const backgroundField = (data: Record<string, unknown>) =>
+	data["background"] === true ? { background: true as const } : {};
+
 function toolStartedEvent(
 	event: ProviderRuntimeEvent,
 	data: Record<string, unknown>,
@@ -764,6 +769,7 @@ function toolStartedEvent(
 				event.providerRefs.providerToolUseId ??
 				partId,
 			input: normalizeToolInput(toolName, data["input"]),
+			...backgroundField(data),
 		},
 		eventOptions(event, SETTLED_TOOL_OUTCOME, eventId),
 	);

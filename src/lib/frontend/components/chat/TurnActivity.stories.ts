@@ -838,7 +838,8 @@ const runningTasks: Turn = {
 				? {
 						...part,
 						status: "running" as const,
-						metadata: { providerTaskId: "story-agent", backgrounded: true },
+						background: true as const,
+						metadata: { providerTaskId: "story-agent" },
 					}
 				: part,
 		),
@@ -985,7 +986,8 @@ const finishedShell: ToolMessage = {
 	name: "Bash",
 	input: { tool: "Bash", command: "pnpm test:unit --run" },
 	status: "completed",
-	metadata: { providerTaskId: "story-shell", backgrounded: true },
+	background: true,
+	metadata: { providerTaskId: "story-shell" },
 };
 
 const finishedTask = {
@@ -998,10 +1000,10 @@ const finishedTask = {
 					? {
 							...part,
 							status: "completed" as const,
+							background: true as const,
 							metadata: {
 								providerTaskId: "story-agent",
 								sessionId: "story-child",
-								backgrounded: true,
 							},
 						}
 					: part,

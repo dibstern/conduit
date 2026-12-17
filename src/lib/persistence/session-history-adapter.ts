@@ -162,7 +162,6 @@ const BROWSER_METADATA_KEYS = new Set([
 	"providerTaskId",
 	// The SDK task_type (e.g. local_bash), under its historical key.
 	"subagentType",
-	"backgrounded",
 	"currentStep",
 	"activeToolName",
 	"lastToolName",
@@ -251,6 +250,10 @@ function parseObjectJson(value: string): Record<string, unknown> | undefined {
 	}
 	return undefined;
 }
+
+/** A background tool row's flag, as the browser reads it (ADR-0017). */
+const toolBackground = (row: Pick<MessagePartRow, "background">) =>
+	row.background === 1 ? { background: true as const } : {};
 
 function toolPresentation(metadata: unknown) {
 	if (
@@ -477,7 +480,12 @@ function partRowToHistoryPart(
 				),
 			}),
 		};
-		Object.assign(stateObj, end, toolPresentation(storedMetadata));
+		Object.assign(
+			stateObj,
+			end,
+			toolPresentation(storedMetadata),
+			toolBackground(row),
+		);
 		const metadata = browserMetadata(
 			storedMetadata,
 			row.result == null && row.ended_at == null,

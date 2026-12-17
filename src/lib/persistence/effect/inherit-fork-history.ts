@@ -182,7 +182,7 @@ export const inheritForkHistory = (
 			 status, sort_order, created_at, updated_at, metadata,
 			 rest_payload, version, result_event_seq, result_bytes, surfacing_ordinal,
 			 surfacing_probabilities, surfacing_set_version, surfacing_model,
-			 run_id, folder, started_at, last_progress_at, parent_tool_id)
+			 run_id, folder, started_at, last_progress_at, parent_tool_id, background)
 			SELECT p.id || ${suffix}, p.message_id || ${suffix}, p.type, p.text,
 				p.tool_name, p.call_id || ${suffix}, p.input, p.result,
 				CASE WHEN p.type = 'tool' THEN NULL ELSE p.status END,
@@ -190,7 +190,7 @@ export const inheritForkHistory = (
 				p.metadata, p.rest_payload, ${version}, p.result_event_seq, p.result_bytes,
 				p.surfacing_ordinal, p.surfacing_probabilities, p.surfacing_set_version,
 				p.surfacing_model,
-				p.run_id, p.folder, p.started_at, p.last_progress_at, p.parent_tool_id
+				p.run_id, p.folder, p.started_at, p.last_progress_at, p.parent_tool_id, p.background
 			FROM message_parts p JOIN retained m ON m.id = p.message_id
 			ORDER BY m.created_at, m.id, p.sort_order, p.id
 			ON CONFLICT (id) DO NOTHING`;

@@ -189,7 +189,7 @@ function recordTaskStartReceipt(
 	if (toolUseId === undefined) return;
 	ctx.subagentTasks?.set(message.task_id, {
 		...earliestTaskStart(known, toolUseId, receivedAt, message.workflow_name),
-		...(message.is_backgrounded ? { backgrounded: true } : {}),
+		...(message.is_backgrounded ? { background: true } : {}),
 	});
 }
 
@@ -487,6 +487,7 @@ function reportChildToolProgressEffect(
 				messageId,
 				partId,
 				metadata,
+				...(marksTaskBackground(decision.message) && { background: true }),
 			}),
 		);
 		// A foreground tool ends with its own result; a launched one already holds its receipt.
@@ -501,6 +502,16 @@ function reportChildToolProgressEffect(
 				}),
 			);
 	});
+}
+
+/** A task message that marks its task backgrounded (ADR-0017). */
+function marksTaskBackground(message: SDKMessage): boolean {
+	if (message.type !== "system") return false;
+	if (message.subtype === "task_started")
+		return message.is_backgrounded === true;
+	if (message.subtype === "task_updated")
+		return message.patch.is_backgrounded === true;
+	return false;
 }
 
 function terminalTaskOutcome(message: SDKMessage) {
@@ -581,7 +592,7 @@ function taskUpdatedMetadataEffect(
 		ctx.subagentTasks?.set(message.task_id, {
 			...task,
 			toolUseId,
-			...(message.patch.is_backgrounded ? { backgrounded: true } : {}),
+			...(message.patch.is_backgrounded ? { background: true } : {}),
 			pausedAt: update.pausedAt,
 			pausedMs: update.pausedMs,
 		});

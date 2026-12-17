@@ -29,11 +29,8 @@ const agent: ToolMessage = {
 		subagent_type: "general-purpose",
 	},
 	result: "Launch result",
-	metadata: {
-		providerTaskId: "agent",
-		backgrounded: true,
-		childSessionId: "child",
-	},
+	background: true,
+	metadata: { providerTaskId: "agent", childSessionId: "child" },
 };
 /** The row's props, with the tasks its turn card would read from its turn. */
 const rowProps = (part: ToolMessage) => ({
@@ -95,7 +92,7 @@ describe("ActivityRow task actions", () => {
 				...agent,
 				name: "Bash",
 				input: { tool: "Bash", command: "pnpm dev" },
-				metadata: { providerTaskId: "shell", backgrounded: true },
+				metadata: { providerTaskId: "shell" },
 			}),
 		});
 		expect(
@@ -114,7 +111,7 @@ describe("ActivityRow task actions", () => {
 		const view = render(ActivityRow, {
 			props: rowProps({
 				...agent,
-				metadata: { providerTaskId: "agent", backgrounded: true },
+				metadata: { providerTaskId: "agent" },
 			}),
 		});
 		expect(

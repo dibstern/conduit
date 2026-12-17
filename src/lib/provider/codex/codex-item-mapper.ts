@@ -29,6 +29,8 @@ type ToolPart = {
 	/** The page or preview an html tool's result names. */
 	readonly refs?: ToolRefs;
 	readonly metadata: Record<string, unknown>;
+	/** Runs beside its turn, as a collab agent does (ADR-0017 3). */
+	readonly background?: true;
 	/** How the item ended, read once its status settles (ADR-0017). */
 	readonly outcome: ToolOutcome;
 	readonly output: string;
@@ -98,6 +100,7 @@ function toolForItem(
 	| "fileChanges"
 	| "refs"
 	| "metadata"
+	| "background"
 	| "outcome"
 > {
 	const generic = (raw: unknown) => ({
@@ -215,8 +218,8 @@ function toolForItem(
 							}
 						: {}),
 					...(item.model ? { subagentModel: item.model } : {}),
-					backgrounded: true,
 				},
+				background: true,
 				outcome,
 			};
 		default:
@@ -659,6 +662,7 @@ export function mapCodexItem(
 							callId: item.id,
 							toolName: tool.toolName,
 							input: tool.input,
+							...(tool.background && { background: true }),
 						},
 						item.id,
 					);
@@ -666,10 +670,7 @@ export function mapCodexItem(
 				const part = next.parts[index];
 				if (part?.kind === "tool" && !part.closed)
 					next.parts[index] = { ...part, ...tool };
-				if (
-					(item.type === "collabAgentToolCall" && !("raw" in item)) ||
-					(!complete && tool.metadata["providerTaskId"])
-				) {
+				if (tool.background || (!complete && tool.metadata["providerTaskId"])) {
 					emit(
 						"tool.running",
 						{
@@ -732,6 +733,22 @@ export function settleCodexItems(
 		// snapshot report it completed.
 		if (part.kind === "tool") {
 			parts.push(part);
+			// A terminal still running past its turn is background (ADR-0017 3); its process id
+			// lets the Run Ledger delist it if Codex never reports its end.
+			if (
+				!part.closed &&
+				part.toolName === "Bash" &&
+				part.metadata["providerTaskId"] !== undefined
+			) {
+				const [updated, event] = codexRuntimeEvent(
+					next,
+					"tool.running",
+					{ messageId: state.messageId, partId: part.id, background: true },
+					part.itemId,
+				);
+				next = updated;
+				events.push(event);
+			}
 			continue;
 		}
 		parts.push({ ...part, closed: true });

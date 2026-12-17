@@ -693,6 +693,8 @@ export const CanonicalEvents = {
 			toolName: Schema.String,
 			callId: Schema.String,
 			input: CanonicalToolInputSchema,
+			/** The tool runs in the background (ADR-0017). Set-only: no event clears it. */
+			background: Schema.optionalKey(Schema.Literal(true)),
 		}),
 	),
 	"tool.running": live(
@@ -709,6 +711,8 @@ export const CanonicalEvents = {
 			toolName: Schema.optionalKey(Schema.String),
 			/** A background launch receipt: the tool's output so far, not its end (ADR-0017). */
 			result: Schema.optionalKey(Schema.Unknown),
+			/** The tool runs in the background (ADR-0017). Set-only: no event clears it. */
+			background: Schema.optionalKey(Schema.Literal(true)),
 		}),
 	),
 	"tool.completed": live(

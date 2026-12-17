@@ -126,6 +126,7 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 									},
 								},
 								...(match[1] === "background" && {
+									background: true,
 									output: {
 										_tag: "whole",
 										text: "The task continues in the background.",
@@ -136,7 +137,6 @@ export const cursorSubagentsHandlers: StepHandler[] = [
 									childSessionId: childId,
 									subagentModel: "composer-2.5-fast",
 									subagentMode: "unspecified",
-									...(match[1] === "background" && { backgrounded: true }),
 								},
 							},
 						},

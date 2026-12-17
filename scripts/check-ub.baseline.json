@@ -904,7 +904,7 @@
 			"lib.frontend.utils.fork-split.splitAtForkPoint": 34
 		},
 		"src/lib/frontend/utils/history-logic.ts": {
-			"lib.frontend.utils.history-logic.convertAssistantParts": 118,
+			"lib.frontend.utils.history-logic.convertAssistantParts": 112,
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {
@@ -1446,7 +1446,7 @@
 		},
 		"src/lib/provider/cursor/cursor-turn-events.ts": {
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.activeShellCalls": 3,
-			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 77,
+			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.delta": 75,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.ensureChild": 14,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.finishChildren": 11,
 			"lib.provider.cursor.cursor-turn-events.CursorTurnEvents.messageParts": 15,

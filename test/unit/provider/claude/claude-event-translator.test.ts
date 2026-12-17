@@ -2342,6 +2342,7 @@ describe("ClaudeEventTranslator", () => {
 		);
 
 		const metadata: Record<string, unknown> = {};
+		let background = false;
 		const starts: unknown[] = [];
 		for (const event of sink.events) {
 			if (
@@ -2353,6 +2354,7 @@ describe("ClaudeEventTranslator", () => {
 			if (patch["taskStartedAt"] !== undefined)
 				starts.push(patch["taskStartedAt"]);
 			Object.assign(metadata, patch);
+			background ||= dataOf(event)["background"] === true;
 		}
 		expect(starts).toEqual([1000, 1000, 1000]);
 		expect(
@@ -2363,6 +2365,7 @@ describe("ClaudeEventTranslator", () => {
 						id: "nested-tool",
 						name: "Bash",
 						status: "completed",
+						...(background && { background }),
 					},
 					metadata,
 				),
@@ -2547,6 +2550,7 @@ describe("ClaudeEventTranslator", () => {
 				{ discard: true },
 			);
 		const metadata: Record<string, unknown> = {};
+		let background = false;
 		let seen = 0;
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -2669,8 +2673,10 @@ describe("ClaudeEventTranslator", () => {
 						if (
 							event.type === "tool.running" &&
 							dataOf(event)["partId"] === "nested-tool"
-						)
+						) {
 							Object.assign(metadata, dataOf(event)["metadata"]);
+							background ||= dataOf(event)["background"] === true;
+						}
 					}
 					seen = sink.events.length;
 					expect(
@@ -2681,6 +2687,7 @@ describe("ClaudeEventTranslator", () => {
 								name: "Bash",
 								status: "running",
 								metadata,
+								...(background && { background }),
 							}),
 							["nested-task"],
 							now,
@@ -2701,7 +2708,6 @@ describe("ClaudeEventTranslator", () => {
 		ctx = makeCtx({ lastAssistantUuid: "assistant" });
 		const metadata: Record<string, unknown> = {
 			providerTaskId: "progress-task",
-			backgrounded: true,
 			taskStartedAt: 0,
 		};
 		const toolProgress = (toolName: string): SDKMessage =>
@@ -2745,6 +2751,7 @@ describe("ClaudeEventTranslator", () => {
 						uuid: "progress-tool",
 						id: "progress-tool",
 						name: "Task",
+						background: true,
 						status: "running",
 						input: { tool: "Task", description: "Audit", prompt: "Go" },
 						metadata,
@@ -2805,7 +2812,6 @@ describe("ClaudeEventTranslator", () => {
 		});
 		const metadata: Record<string, unknown> = {
 			providerTaskId: "paused-task",
-			backgrounded: true,
 			taskStartedAt: 0,
 		};
 		let seen = 0;
@@ -2843,6 +2849,7 @@ describe("ClaudeEventTranslator", () => {
 								uuid: "paused-tool",
 								id: "paused-tool",
 								name: "Task",
+								background: true,
 								status: "running",
 								metadata,
 							}),
@@ -2885,7 +2892,6 @@ describe("ClaudeEventTranslator", () => {
 		);
 		const metadata: Record<string, unknown> = {
 			providerTaskId: "paused-task",
-			backgrounded: true,
 			taskStartedAt: 0,
 		};
 		for (const event of sink.events) {
@@ -2898,6 +2904,7 @@ describe("ClaudeEventTranslator", () => {
 					uuid: "paused-tool",
 					id: "paused-tool",
 					name: "Task",
+					background: true,
 					status: "running",
 					metadata,
 				}),
@@ -2917,7 +2924,7 @@ describe("ClaudeEventTranslator", () => {
 		ctx = makeCtx({
 			lastAssistantUuid: "assistant",
 			subagentTasks: new Map([
-				["paused-task", { toolUseId: "paused-tool", backgrounded: true }],
+				["paused-task", { toolUseId: "paused-tool", background: true }],
 			]),
 		});
 		await Effect.runPromise(
@@ -2944,7 +2951,6 @@ describe("ClaudeEventTranslator", () => {
 		);
 		const metadata: Record<string, unknown> = {
 			providerTaskId: "paused-task",
-			backgrounded: true,
 			taskStartedAt: 0,
 		};
 		let outcome: unknown;
@@ -2960,6 +2966,7 @@ describe("ClaudeEventTranslator", () => {
 						uuid: "paused-tool",
 						id: "paused-tool",
 						name: "Task",
+						background: true,
 						status: "running",
 					},
 					metadata,

@@ -475,8 +475,11 @@ in the `message_parts` projection. The row carries the Run id, the folder,
 start and end times on the Server Clock and, inside a subagent, the parent tool
 call. How long it ran is end (or now) minus start, worked out on read; no
 stored duration (ADR-0018). It is open
-while its row is running; a background tool stays open while the Run Ledger
-reports its task live. It owns no lifecycle and records no file writes: Run
+while its row is running. Whether it runs in the background is the row's
+set-only `background` column: the adapter sets `background: true` on the first
+tool event that knows it, and the projector also reads an older event's
+`metadata.backgrounded` (ADR-0017). Its Run's end leaves a background tool, or
+one whose task the Run Ledger reports live, open. It owns no lifecycle and records no file writes: Run
 state and busy belong to the Run Ledger, and file restore never reads it.
 _Avoid_: Execution Span, Tool Span, a separate span table.
 

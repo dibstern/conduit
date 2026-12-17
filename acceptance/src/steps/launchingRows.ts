@@ -38,6 +38,7 @@ type Ending = {
 const LAUNCHES: readonly {
 	readonly description: string;
 	readonly tool: "Task" | "Bash";
+	readonly background?: true;
 	readonly end?: Ending;
 	readonly metadata: Readonly<Record<string, unknown>>;
 }[] = [
@@ -50,19 +51,19 @@ const LAUNCHES: readonly {
 	{
 		description: "Run the dev server",
 		tool: "Bash",
+		background: true,
 		metadata: {
 			providerTaskId: "task-shell",
-			backgrounded: true,
 			taskStartedAt: PINNED_CLOCK_MS - 95_000,
 		},
 	},
 	{
 		description: "Fix the flaky test",
 		tool: "Task",
+		background: true,
 		metadata: {
 			providerTaskId: "task-agent",
 			sessionId: FLAKY_TEST_SESSION,
-			backgrounded: true,
 			taskStartedAt: PINNED_CLOCK_MS - 42_000,
 			currentStep: "Running pnpm test",
 			totalTokens: 12_400,
@@ -73,9 +74,9 @@ const LAUNCHES: readonly {
 		description: "Review the router",
 		end: { status: "completed" },
 		tool: "Task",
+		background: true,
 		metadata: {
 			providerTaskId: "task-review",
-			backgrounded: true,
 			taskDurationMs: 18_177,
 			totalTokens: 23_551,
 			toolUses: 6,
@@ -85,9 +86,9 @@ const LAUNCHES: readonly {
 		description: "Run the e2e suite",
 		end: { status: "error" },
 		tool: "Bash",
+		background: true,
 		metadata: {
 			providerTaskId: "task-e2e",
-			backgrounded: true,
 			taskStartedAt: created + 2000,
 			endTime: created + 2000 + 252_000,
 		},
@@ -96,9 +97,9 @@ const LAUNCHES: readonly {
 		description: "Profile the build",
 		end: { status: "stopped" },
 		tool: "Task",
+		background: true,
 		metadata: {
 			providerTaskId: "task-profile",
-			backgrounded: true,
 			taskDurationMs: 61_000,
 			totalTokens: 8_200,
 			toolUses: 2,
@@ -108,9 +109,9 @@ const LAUNCHES: readonly {
 		description: "Watch the logs",
 		end: { endedBy: "delisted" },
 		tool: "Bash",
+		background: true,
 		metadata: {
 			providerTaskId: "task-logs",
-			backgrounded: true,
 			taskStartedAt: created + 3000,
 		},
 	},
@@ -220,38 +221,41 @@ const publishLaunchTurn = (page: Page) => {
 						? { created: created + 1 }
 						: { created: created + 1, completed: created + 60_000 },
 					parts: [
-						...LAUNCHES.map(({ description, tool, metadata }, index) => {
-							const end = ends.has(description)
-								? ends.get(description)
-								: LAUNCHES[index]?.end;
-							return {
-								id: `part-launch-${index}`,
-								type: "tool",
-								tool,
-								callID: `call-launch-${index}`,
-								state: {
-									...(end ?? { status: "running" }),
-									input:
-										tool === "Bash"
-											? { tool, command: description, description }
-											: {
-													tool,
-													description,
-													prompt:
-														description === "Fix the flaky test"
-															? FLAKY_TEST_PROMPT
-															: description,
-													subagentType: "general-purpose",
-												},
-									output: "Started in the background.",
-									metadata,
-								},
-								time: {
-									start: created + 1000 * (index + 1),
-									...(end && { end: created + 1000 * (index + 1) + 500 }),
-								},
-							};
-						}),
+						...LAUNCHES.map(
+							({ description, tool, background, metadata }, index) => {
+								const end = ends.has(description)
+									? ends.get(description)
+									: LAUNCHES[index]?.end;
+								return {
+									id: `part-launch-${index}`,
+									type: "tool",
+									tool,
+									callID: `call-launch-${index}`,
+									state: {
+										...(end ?? { status: "running" }),
+										input:
+											tool === "Bash"
+												? { tool, command: description, description }
+												: {
+														tool,
+														description,
+														prompt:
+															description === "Fix the flaky test"
+																? FLAKY_TEST_PROMPT
+																: description,
+														subagentType: "general-purpose",
+													},
+										output: "Started in the background.",
+										...(background && { background }),
+										metadata,
+									},
+									time: {
+										start: created + 1000 * (index + 1),
+										...(end && { end: created + 1000 * (index + 1) + 500 }),
+									},
+								};
+							},
+						),
 						{
 							id: "part-launch-reply",
 							type: "text",

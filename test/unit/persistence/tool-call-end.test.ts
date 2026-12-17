@@ -1,7 +1,8 @@
 // Tool Call End at its interface, on real SQLite with seeded tool rows (conduit-test-819ve.1).
 // Failure ways (bead notes): an Outcome on an ended row moves its end or rewrites ended_by; a late
 // Outcome does not fill status; an Outcome leaves a non-NULL ended_by on an open row; RunEnded
-// closes a background row (backgrounded, a live task, a task-linked row under an Unknown list), a
+// closes a background row (the background column, a live task, a task-linked row under an Unknown
+// list), or reads a stale `metadata.backgrounded` as background (ADR-0017 3), a
 // pending-question row or a row under them, misses open children, touches another Run's rows or
 // rewrites an ended row; reopen leaves ended_by or status behind; touched message ids are wrong;
 // a non-tool part or an unknown part id is written or fails.
@@ -47,6 +48,7 @@ interface Seed {
 	readonly run?: string;
 	readonly parent?: string;
 	readonly metadata?: Record<string, unknown>;
+	readonly background?: true;
 	readonly status?: string | null;
 	readonly endedAt?: number;
 	readonly endedBy?: string;
@@ -63,10 +65,11 @@ const seed = (rows: readonly Seed[]) =>
 		for (const [order, row] of rows.entries())
 			yield* sql`INSERT INTO message_parts
 				(id, message_id, type, tool_name, call_id, status, sort_order, created_at, updated_at,
-					metadata, run_id, parent_tool_id, ended_at, ended_by)
+					metadata, background, run_id, parent_tool_id, ended_at, ended_by)
 				VALUES (${row.id}, ${row.message ?? "m1"}, ${row.type ?? "tool"}, 'Bash', ${row.id},
 					${row.status ?? null}, ${order}, 1, 1,
-					${row.metadata ? JSON.stringify(row.metadata) : null}, ${row.run ?? "r1"},
+					${row.metadata ? JSON.stringify(row.metadata) : null}, ${row.background ? 1 : 0},
+					${row.run ?? "r1"},
 					${row.parent ?? null}, ${row.endedAt ?? null}, ${row.endedBy ?? null})`;
 	});
 
@@ -150,8 +153,9 @@ describe("RunEnded", () => {
 				{ id: "fg" },
 				{ id: "fgChild", parent: "fg", message: "m2" },
 				{ id: "fgChildDone", parent: "fg", status: "completed", endedAt: 900 },
-				{ id: "bgFlag", metadata: { backgrounded: true } },
+				{ id: "bgFlag", background: true },
 				{ id: "bgFlagChild", parent: "bgFlag", message: "m2" },
+				{ id: "staleKey", metadata: { backgrounded: true } },
 				{ id: "liveTask", metadata: { providerTaskId: "task-live" } },
 				{ id: "goneTask", metadata: { providerTaskId: "task-gone" } },
 				{ id: "asking" },
@@ -186,6 +190,7 @@ describe("RunEnded", () => {
 			fgChildDone: { status: "completed", ended_at: 900, ended_by: null },
 			bgFlag: open,
 			bgFlagChild: open,
+			staleKey: byRun,
 			liveTask: open,
 			goneTask: byRun,
 			asking: open,
@@ -314,7 +319,7 @@ describe("Lost", () => {
 		await run(
 			seed([
 				{ id: "fg" },
-				{ id: "bgFlag", metadata: { backgrounded: true } },
+				{ id: "bgFlag", background: true },
 				{ id: "bgChild", parent: "bgFlag", message: "m2", run: "r9" },
 				{ id: "liveTask", metadata: { providerTaskId: "task-live" } },
 				{ id: "asking" },
@@ -579,17 +584,15 @@ interface LostRow {
 	readonly run: "r1" | "r2";
 	readonly parent: number | null;
 	readonly metadata: Record<string, unknown> | null;
+	readonly background: boolean;
 	readonly asking: boolean;
 	readonly ended: null | { readonly at: number; readonly by: "run" | null };
 }
 const lostRow: fc.Arbitrary<LostRow> = fc.record({
 	run: fc.constantFrom("r1" as const, "r2" as const),
 	parent: fc.option(fc.nat(), { nil: null }),
-	metadata: fc.constantFrom(
-		null,
-		{ backgrounded: true },
-		{ providerTaskId: "task-1" },
-	),
+	metadata: fc.constantFrom(null, { providerTaskId: "task-1" }),
+	background: fc.boolean(),
 	asking: fc.boolean(),
 	ended: fc.option(
 		fc.record({
@@ -626,6 +629,7 @@ describe("Lost property", () => {
 									? {}
 									: { parent: `p${parents[index]}` }),
 								...(row.metadata === null ? {} : { metadata: row.metadata }),
+								...(row.background && { background: true as const }),
 								...(row.ended === null
 									? {}
 									: {

@@ -860,7 +860,7 @@ describe("Claude task metadata", () => {
 			"a backgrounded task with no clock yet",
 			{ is_backgrounded: true },
 			undefined,
-			{ backgrounded: true, pausedAt: null, pausedMs: 0 },
+			{ pausedAt: null, pausedMs: 0 },
 		],
 		[
 			"a second pause, which keeps the first start",

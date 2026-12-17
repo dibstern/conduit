@@ -11,6 +11,7 @@ import { CLAUDE_WORKTREE_EVENTS } from "../../session/claude-worktree-state.js";
 import { isRecord } from "../../utils.js";
 import {
 	type LiveEventType,
+	marksBackground,
 	type StoredEvent,
 	settlesToolOutcome,
 } from "../events.js";
@@ -1138,7 +1139,7 @@ export const makeMessageProjector = defineProjector(() => ({
 					yield* sql`
 						INSERT INTO message_parts
 						(id, message_id, type, text, tool_name, call_id, input, result, result_event_seq, result_bytes,
-						 status, sort_order, created_at, updated_at, metadata, rest_payload, version)
+						 status, sort_order, created_at, updated_at, metadata, rest_payload, background, version)
 						VALUES (${part.id}, ${message.id}, ${part.type},
 						 ${typeof part["text"] === "string" ? part["text"] : ""},
 						 ${typeof part["tool"] === "string" ? part["tool"] : null},
@@ -1156,9 +1157,12 @@ export const makeMessageProjector = defineProjector(() => ({
 										? encodeJson(task.metadata ?? snapshotMetadata)
 										: null
 							},
-						 ${encodeJson(part)}, ${ctx.version})
+						 ${encodeJson(part)},
+						 ${marksBackground({ ...toolState, metadata: snapshotMetadata }) ? 1 : 0},
+						 ${ctx.version})
 						ON CONFLICT (id) DO UPDATE SET
 							type = excluded.type, text = excluded.text, tool_name = excluded.tool_name,
+							background = MAX(message_parts.background, excluded.background),
 							call_id = excluded.call_id, input = excluded.input,
 							result = CASE WHEN ${keepAsyncAnswer} THEN message_parts.result ELSE excluded.result END,
 							result_event_seq = CASE WHEN ${keepAsyncAnswer} THEN message_parts.result_event_seq ELSE excluded.result_event_seq END,
@@ -1435,6 +1439,9 @@ export const makeMessageProjector = defineProjector(() => ({
 					ON CONFLICT (id) DO NOTHING RETURNING id`;
 				// 82tn.45: a new row takes its Run, folder and parent tool; a redelivery keeps them.
 				if (inserted.length > 0) yield* stampToolRow(event);
+				// ADR-0017: background is set-only, so it also marks a row a snapshot wrote first.
+				if (event.data.background === true)
+					yield* sql`UPDATE message_parts SET background = 1 WHERE id = ${event.data.partId}`;
 				const family =
 					inserted.length > 0
 						? yield* creditFamily(
@@ -1493,6 +1500,7 @@ export const makeMessageProjector = defineProjector(() => ({
 						result_event_seq = CASE WHEN ${resumed || receipt ? 1 : 0} THEN ${result.seq} ELSE result_event_seq END,
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input),
 						metadata = ${metadata},
+						background = MAX(background, ${marksBackground(event.data) ? 1 : 0}),
 						-- 5dwwx.4: every tool.running is progress; the tool's silence counts from it.
 						last_progress_at = ${event.createdAt},
 						updated_at = ${event.createdAt},
@@ -1583,6 +1591,7 @@ export const makeMessageProjector = defineProjector(() => ({
 						result_bytes = CASE WHEN ${empty} AND result IS NOT NULL THEN result_bytes
 							ELSE ${stored.bytes} END,
 						metadata = ${metadata}, updated_at = ${event.createdAt}, version = ${ctx.version},
+						background = MAX(background, ${marksBackground(event.data) ? 1 : 0}),
 						input = COALESCE(${event.data.input === undefined ? null : encodeJson(event.data.input)}, input)
 					WHERE id = ${event.data.partId}
 						AND (${settled ? 1 : 0} OR ${empty} = 0 OR ended_at IS NULL OR ended_by IN ('delisted'))

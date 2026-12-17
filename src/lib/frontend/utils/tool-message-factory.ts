@@ -12,6 +12,7 @@ export interface ToolMessageInit {
 	name: string;
 	status: ToolMessage["status"];
 	endedBy?: NonNullable<ToolMessage["endedBy"]>;
+	background?: true;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;
@@ -28,6 +29,7 @@ export interface ToolMessageInit {
 /** Optional fields, in the order they appear on the message. */
 const OPTIONAL_FIELDS = [
 	"endedBy",
+	"background",
 	"fileChanges",
 	"presentation",
 	"result",

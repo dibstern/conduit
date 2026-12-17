@@ -616,10 +616,6 @@ export class CursorTurnEvents {
 							child !== undefined &&
 							toRecord(toRecord(toolCall.result)["value"])["isBackground"] ===
 								true;
-						if (backgrounded) {
-							Object.assign(child.metadata, { backgrounded: true });
-							if (tool) Object.assign(tool.metadata, child.metadata);
-						}
 						const completed = yield* this.results.complete(
 							toolCall,
 							tool?.truncated,
@@ -942,6 +938,7 @@ export class CursorTurnEvents {
 						partId: data.partId,
 						result: data.result,
 						metadata: data.metadata ?? {},
+						background: true,
 					},
 					{ providerToolUseId },
 				)

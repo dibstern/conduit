@@ -3,6 +3,8 @@
 // How it could fail: a main-chain tool_result with is_error is stored as a success (dwxyv); a
 // backgrounded Agent's launch receipt ends its row; its task's terminal status never reaches the
 // row, or arrives only as metadata the projector has to judge.
+// conduit-test-819ve.30 (ADR-0017 3): a launched row is not marked background, or an event still
+// carries the legacy `metadata.backgrounded` key.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, expect, it } from "vitest";
@@ -17,6 +19,22 @@ afterEach(async () => {
 	harness = undefined;
 });
 
+/** How many stored events still carry the legacy `metadata.backgrounded` key. */
+const legacyBackgroundKeys = (fixture: ProcessHarness) => {
+	const db = new Database(fixture.daemonStorePath(), { readonly: true });
+	try {
+		return (
+			db
+				.prepare(
+					"SELECT count(*) AS n FROM events WHERE json_valid(data) AND json_extract(data, '$.metadata.backgrounded') IS NOT NULL",
+				)
+				.get() as { n: number }
+		).n;
+	} finally {
+		db.close();
+	}
+};
+
 /** The tool rows of one session, or of every session in the store. */
 const toolRows = (fixture: ProcessHarness, sessionId?: string) => {
 	const db = new Database(fixture.daemonStorePath(), { readonly: true });
@@ -28,10 +46,11 @@ const toolRows = (fixture: ProcessHarness, sessionId?: string) => {
 					id: string;
 					status: string | null;
 					ended: number;
+					background: number;
 					result: string | null;
 				}
 			>(
-				"SELECT p.id, p.status, p.ended_at IS NOT NULL AS ended, p.result FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE (@session IS NULL OR m.session_id = @session) AND p.type = 'tool' ORDER BY p.created_at",
+				"SELECT p.id, p.status, p.ended_at IS NOT NULL AS ended, p.background, p.result FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE (@session IS NULL OR m.session_id = @session) AND p.type = 'tool' ORDER BY p.created_at",
 			)
 			.all({ session: sessionId ?? null });
 	} finally {
@@ -150,7 +169,7 @@ it("keeps a backgrounded Agent and its background tools open after their launch 
 
 	expect(launched.map(({ id }) => id).sort()).toEqual([...BACKGROUND].sort());
 	for (const row of launched) {
-		expect(row).toMatchObject({ status: null, ended: 0 });
+		expect(row).toMatchObject({ status: null, ended: 0, background: 1 });
 		expect(row.result).not.toBeNull();
 	}
 	expect(launched.find(({ id }) => id === AGENT)?.result).toContain(
@@ -166,4 +185,5 @@ it("keeps a backgrounded Agent and its background tools open after their launch 
 			status: "completed",
 			ended: 1,
 		});
+	expect(legacyBackgroundKeys(fixture)).toBe(0);
 });

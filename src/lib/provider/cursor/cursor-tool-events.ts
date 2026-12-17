@@ -964,7 +964,6 @@ export function cursorToolOutcome(known: CursorToolCall): {
 			case "task": {
 				// conversationSteps belong only to the child transcript.
 				result = value["resultSuffix"] ?? "";
-				metadata["backgrounded"] = value["isBackground"] === true;
 				break;
 			}
 			case "shell":

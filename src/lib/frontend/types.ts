@@ -186,6 +186,8 @@ export interface ToolMessage {
 	status: "running" | "completed" | "error" | "stopped" | "ended";
 	/** What ended the tool other than its own outcome. */
 	endedBy?: ToolEndedBy;
+	/** The tool runs in the background (ADR-0017). */
+	background?: true;
 	fileChanges?: readonly ToolFileChange[];
 	presentation?: ToolPresentation;
 	result?: string;

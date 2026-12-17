@@ -107,10 +107,6 @@ export function claudeTurnErrorEvent(
 	});
 }
 
-// Launching-row key (conduit-test-i7fy.7). `backgrounded` is only ever set,
-// never cleared, so a late message cannot undo it through the shallow
-// metadata merge.
-
 /** A task's terminal status as its tool's outcome (ADR-0017); undefined while it runs. */
 export function claudeTaskOutcome(
 	status: string | undefined,
@@ -130,7 +126,6 @@ export function claudeTaskStartedMetadata(
 		providerTaskId: message.task_id,
 		status: "running",
 		taskStartedAt: startedAt,
-		...(message.is_backgrounded ? { backgrounded: true } : {}),
 		description: message.description,
 		...(message.task_type ? { subagentType: message.task_type } : {}),
 		...(message.workflow_name ? { workflowName: message.workflow_name } : {}),
@@ -202,7 +197,6 @@ export function claudeTaskUpdatedMetadata(
 	const ended = claudeTaskOutcome(patch.status) !== undefined;
 	return {
 		providerTaskId: message.task_id,
-		...(patch.is_backgrounded ? { backgrounded: true } : {}),
 		...taskPauseClock(patch, now, ended, task),
 		...(patch.end_time !== undefined ? { endTime: patch.end_time } : {}),
 	};
@@ -717,7 +711,7 @@ export function isBackgroundLaunch(
 	toolUseId: string,
 ): boolean {
 	for (const task of ctx.subagentTasks?.values() ?? [])
-		if (task.toolUseId === toolUseId && task.backgrounded) return true;
+		if (task.toolUseId === toolUseId && task.background) return true;
 	return false;
 }
 
@@ -1230,7 +1224,12 @@ export class ClaudeEventTranslator {
 				pausedAt: metadata.pausedAt,
 				pausedMs: metadata.pausedMs,
 			});
-			yield* this.pushTaskMetadata(ctx, task.toolUseId, metadata);
+			yield* this.pushTaskMetadata(
+				ctx,
+				task.toolUseId,
+				metadata,
+				message.patch.is_backgrounded === true,
+			);
 			// A foreground tool waits for its notification's summary or its result.
 			if (isBackgroundLaunch(ctx, task.toolUseId))
 				yield* this.endTaskTool(
@@ -1385,6 +1384,7 @@ export class ClaudeEventTranslator {
 				ctx,
 				message.tool_use_id,
 				claudeTaskStartedMetadata(message, startedAt),
+				message.is_backgrounded === true,
 			);
 			const task = ctx.subagentTasks?.get(message.task_id);
 			if (task) ctx.subagentTasks?.set(message.task_id, { ...task, startedAt });
@@ -1442,12 +1442,15 @@ export class ClaudeEventTranslator {
 		);
 	}
 
+	/** `background`: the message marks the task backgrounded (ADR-0017), set-only on its row. */
 	private pushTaskMetadata(
 		ctx: ClaudeSessionContext,
 		parentToolUseId: string,
 		metadata: Record<string, unknown>,
+		background = false,
 	): Effect.Effect<void, EventSinkError> {
 		return Effect.gen({ self: this }, function* () {
+			const mark = background ? { background: true as const } : {};
 			const providerTaskId = metadata["providerTaskId"];
 			const taskId =
 				typeof providerTaskId === "string" ? providerTaskId : undefined;
@@ -1464,7 +1467,7 @@ export class ClaudeEventTranslator {
 					toolUseId: parentToolUseId,
 					...(parentMessageId ? { parentMessageId } : {}),
 					...taskIdentity(mergedMetadata),
-					...(metadata["backgrounded"] === true ? { backgrounded: true } : {}),
+					...mark,
 				});
 			yield* this.ensureTaskToolStarted(
 				ctx,
@@ -1478,6 +1481,7 @@ export class ClaudeEventTranslator {
 					messageId: parentMessageId,
 					partId: parentToolUseId,
 					metadata: mergedMetadata,
+					...mark,
 				}),
 			);
 		});

@@ -4,6 +4,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
 {
   "message_parts": [
     {
+      "background": 0,
       "call_id": null,
       "created_at": 1789523100021,
       "ended_at": null,
@@ -36,6 +37,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "version": 1,
     },
     {
+      "background": 0,
       "call_id": "toolu_01LWbZBDotLb1mndjBZs6S8U",
       "created_at": 1789525745828,
       "ended_at": null,
@@ -68,6 +70,7 @@ exports[`preserves every read model from the recorded Claude event log 1`] = `
       "version": 1,
     },
     {
+      "background": 0,
       "call_id": "toolu_01SbJvkue5vWuYHa1kJjp14w",
       "created_at": 1789523102022,
       "ended_at": 1789523102063,

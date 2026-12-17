@@ -11,6 +11,7 @@ import {
 	type EventPayloadMap,
 	type LiveEventType,
 } from "../contracts/stored-event.js";
+import { isRecord } from "../utils.js";
 
 export * from "../contracts/stored-event.js";
 
@@ -52,4 +53,18 @@ export const SETTLED_TOOL_OUTCOME_VERSION = 3;
 
 export function settlesToolOutcome(metadata: EventMetadata): boolean {
 	return (metadata.schemaVersion ?? 0) >= SETTLED_TOOL_OUTCOME_VERSION;
+}
+
+/**
+ * ADR-0017: whether a tool event marks its row background. Its own `background` field, or the
+ * `metadata.backgrounded` key adapters wrote before the field existed, at any schema version.
+ */
+export function marksBackground(data: {
+	readonly background?: unknown;
+	readonly metadata?: unknown;
+}): boolean {
+	return (
+		data.background === true ||
+		(isRecord(data.metadata) && data.metadata["backgrounded"] === true)
+	);
 }

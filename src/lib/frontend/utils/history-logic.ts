@@ -133,6 +133,24 @@ function rowStatus(status: string | undefined): ToolMessage["status"] {
 		: "ended";
 }
 
+/** The end, background and presentation the server's tool state hands the card. */
+function toolStateFields(
+	state: HistoryMessagePart["state"],
+): Pick<
+	ToolMessage,
+	"endedBy" | "background" | "fileChanges" | "presentation"
+> {
+	if (state === undefined) return {};
+	return {
+		...(state.endedBy !== undefined && { endedBy: state.endedBy }),
+		...(state.background === true && { background: true }),
+		...(state.fileChanges !== undefined && { fileChanges: state.fileChanges }),
+		...(state.presentation !== undefined && {
+			presentation: state.presentation,
+		}),
+	};
+}
+
 /** A running subagent's newest step anywhere below it, as a card the row can phrase. */
 function latestStepMessage(
 	step: HistoryMessagePart["latestStep"],
@@ -309,13 +327,7 @@ function convertAssistantParts(
 						id: toolId,
 						name: mapToolName(rawToolName),
 						status,
-						...(state?.endedBy !== undefined && { endedBy: state.endedBy }),
-						...(state?.fileChanges !== undefined && {
-							fileChanges: state.fileChanges,
-						}),
-						...(state?.presentation !== undefined && {
-							presentation: state.presentation,
-						}),
+						...toolStateFields(state),
 						...(toolResult != null && { result: toolResult }),
 						...(Object.keys(preview).length > 0 && { preview }),
 						...(toolInput !== undefined && { input: toolInput }),

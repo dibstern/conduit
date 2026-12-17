@@ -84,8 +84,8 @@
 	// A step that launched a background task tracks that task. Foreground tasks
 	// stay ordinary steps.
 	const launch = $derived.by(() => {
-		if (part.type !== "tool" || part.metadata?.["backgrounded"] !== true) return undefined;
-		const taskId = part.metadata["providerTaskId"];
+		if (part.type !== "tool" || part.background !== true) return undefined;
+		const taskId = part.metadata?.["providerTaskId"];
 		return typeof taskId === "string" ? tasks.byId.get(taskId) : undefined;
 	});
 	const launchTime = $derived(launch && elapsed(launch, clock.now));

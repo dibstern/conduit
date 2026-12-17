@@ -687,6 +687,8 @@ export interface HistoryMessagePart {
 		status?: ToolStatus | "stopped";
 		/** What ended a tool other than its own outcome. */
 		endedBy?: ToolEndedBy;
+		/** The tool runs in the background (ADR-0017). */
+		background?: true;
 		fileChanges?: readonly ToolFileChange[];
 		fileChangesBytes?: Utf8Bytes;
 		presentation?: ToolPresentation;

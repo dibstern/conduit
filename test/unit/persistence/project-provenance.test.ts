@@ -171,6 +171,7 @@ describe("Bound project provenance", () => {
 			"0118_outbox_settled_transmission",
 			"0119_input_drafts_release_claims",
 			"0120_silence_notice_withdrawal",
+			"0121_tool_row_background",
 		]);
 	});
 

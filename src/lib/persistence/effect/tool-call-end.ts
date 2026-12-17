@@ -144,20 +144,19 @@ export const endToolCalls = (
 						SELECT id FROM tree)
 					RETURNING message_id`,
 			);
-		// A row is background while the ledger lists its task live, while the ledger cannot tell
-		// (8.3, CONTRACT.md 2812-2817), or while Claude marks its agent backgrounded; it and the
-		// rows under it then end only by their own outcome.
+		// A row is background when its adapter marked it (ADR-0017), while the ledger lists its task
+		// live, or while the ledger cannot tell (8.3, CONTRACT.md 2812-2817); it and the rows under it
+		// then end only by their own outcome.
 		const { liveTasks } = end;
 		const live = JSON.stringify(
 			liveTasks.tag === "live"
 				? liveTasks.tasks.map(({ key }) => key.taskId)
 				: [],
 		);
-		const background = sql`COALESCE(json_valid(p.metadata) AND (
-			COALESCE(json_extract(p.metadata, '$.backgrounded'), 0) = 1
-			OR json_extract(p.metadata, '$.providerTaskId') IN (SELECT value FROM json_each(${live}))
+		const background = sql`(p.background = 1 OR COALESCE(json_valid(p.metadata) AND (
+			json_extract(p.metadata, '$.providerTaskId') IN (SELECT value FROM json_each(${live}))
 			OR (${liveTasks.tag === "unknown" ? 1 : 0} = 1
-				AND json_extract(p.metadata, '$.providerTaskId') IS NOT NULL)), 0)`;
+				AND json_extract(p.metadata, '$.providerTaskId') IS NOT NULL)), 0))`;
 		return touched(
 			yield* sql<{ message_id: string }>`
 				UPDATE message_parts SET ended_at = ${end.at}, ended_by = 'run',

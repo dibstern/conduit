@@ -304,7 +304,7 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 			// The recorded command's tool row (82tn.45).
 			command: db
 				.prepare(
-					"SELECT p.status, p.run_id AS runId, p.ended_by AS endedBy, json_extract(p.metadata, '$.providerTaskId') AS taskId FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.call_id = 'call_fixture'",
+					"SELECT p.status, p.run_id AS runId, p.ended_by AS endedBy, p.background, json_extract(p.metadata, '$.providerTaskId') AS taskId FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.call_id = 'call_fixture'",
 				)
 				.get(sessionId),
 			// Every Run's row for the recorded command, oldest first (819ve.15).
@@ -885,11 +885,13 @@ describe("Codex background terminals", () => {
 			}),
 		]);
 		expect(snapshotted[0]?.state).not.toHaveProperty("outcome");
-		// The Run has ended while Codex still lists the terminal: its row is background work.
+		// The Run has ended while Codex still lists the terminal: its row is background work, which
+		// the adapter marked when the turn ended with the command still running (ADR-0017 3).
 		expect(ended.command).toEqual({
 			status: null,
 			runId: ended.ends[0]?.runId,
 			endedBy: null,
+			background: 1,
 			taskId: PROCESS,
 		});
 		const cursor = browser.frames.length;
@@ -911,6 +913,7 @@ describe("Codex background terminals", () => {
 			status: "completed",
 			runId: ended.ends[0]?.runId,
 			endedBy: null,
+			background: 1,
 			taskId: PROCESS,
 		});
 		expect(finished.ends).toEqual(ended.ends);
