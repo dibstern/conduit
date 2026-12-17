@@ -94,7 +94,27 @@ async function touchPage(page: Page, x: number, y: number, rise = 0) {
 	await touch(page, await onScreen(page, PHONE_FRAME.width, x, y), -rise);
 }
 
-/** A finger down at a screen point, moved `dy` pixels down in twelve steps, then lifted. */
+/** Resolves once the view has drawn a frame: its canvas stays blank until a picture decodes. */
+export const frameDrawn = (page: Page) =>
+	expect
+		.poll(() =>
+			page
+				.getByTestId("browser-frame")
+				.evaluate((canvas: HTMLCanvasElement) =>
+					canvas.width > 0
+						? (canvas
+								.getContext("2d")
+								?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1)
+								.data[3] ?? 0)
+						: 0,
+				),
+		)
+		.toBeGreaterThan(0);
+
+/**
+ * A finger down at a screen point, moved `dy` pixels down in twelve steps, then lifted. It
+ * rests before the lift, as a pan does, so the page moves exactly `dy` with no glide after.
+ */
 export async function touch(page: Page, at: { x: number; y: number }, dy = 0) {
 	const cdp = await page.context().newCDPSession(page);
 	try {
@@ -107,6 +127,8 @@ export async function touch(page: Page, at: { x: number; y: number }, dy = 0) {
 				type: "touchMove",
 				touchPoints: [{ x: at.x, y: at.y + (dy * step) / 12 }],
 			});
+		// test-waits-allow real-wait: the glide reads the finger's speed from real event timestamps.
+		if (dy !== 0) await page.waitForTimeout(150);
 		await cdp.send("Input.dispatchTouchEvent", {
 			type: "touchEnd",
 			touchPoints: [],
@@ -200,10 +222,7 @@ export const browserViewHandlers: StepHandler[] = [
 		match: /^I choose the Browser view card$/,
 		run: async ({ world }) => {
 			await world.page.getByTestId("overflow-view-browser").click();
-			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
-				"complete",
-				true,
-			);
+			await frameDrawn(world.page);
 			// The view grows in; measure and tap only once it has come to rest.
 			await expect
 				.poll(
@@ -432,31 +451,34 @@ export const browserViewHandlers: StepHandler[] = [
 		run: async ({ world, match }) => {
 			const fieldY = Number(match[1]);
 			const read = () =>
-				world.page.evaluate((y) => {
-					const ring = document.querySelector('[data-testid="browser-ring"]');
-					const frame = document.querySelector('[data-testid="browser-frame"]');
-					const surface = document.querySelector(
-						'[data-testid="browser-surface"]',
-					);
-					const viewport = window.visualViewport;
-					if (!ring || !frame || !surface || !viewport) return undefined;
-					const keyboardTop = viewport.offsetTop + viewport.height;
-					const box = frame.getBoundingClientRect();
-					const page = surface.getBoundingClientRect();
-					const field =
-						box.top +
-						(y * box.height) / (frame as HTMLImageElement).naturalHeight;
-					// iOS's see-through keyboard bar shows the page below the keyboard top, so a frame
-					// ending there reads as a box around the field.
-					const ringBottom = ring.getBoundingClientRect().bottom;
-					return {
-						frameRunsUnderKeyboard:
-							ringBottom > keyboardTop &&
-							Math.abs(ringBottom - page.bottom) <= 1,
-						fieldAboveKeyboard: field < keyboardTop,
-						fieldBelowTop: field > page.top,
-					};
-				}, fieldY);
+				world.page.evaluate(
+					([y, width]) => {
+						const ring = document.querySelector('[data-testid="browser-ring"]');
+						const frame = document.querySelector(
+							'[data-testid="browser-frame"]',
+						);
+						const surface = document.querySelector(
+							'[data-testid="browser-surface"]',
+						);
+						const viewport = window.visualViewport;
+						if (!ring || !frame || !surface || !viewport) return undefined;
+						const keyboardTop = viewport.offsetTop + viewport.height;
+						const box = frame.getBoundingClientRect();
+						const page = surface.getBoundingClientRect();
+						const field = box.top + (y * box.width) / width;
+						// iOS's see-through keyboard bar shows the page below the keyboard top, so a frame
+						// ending there reads as a box around the field.
+						const ringBottom = ring.getBoundingClientRect().bottom;
+						return {
+							frameRunsUnderKeyboard:
+								ringBottom > keyboardTop &&
+								Math.abs(ringBottom - page.bottom) <= 1,
+							fieldAboveKeyboard: field < keyboardTop,
+							fieldBelowTop: field > page.top,
+						};
+					},
+					[fieldY, PHONE_FRAME.width] as const,
+				);
 			await expect.poll(read).toEqual({
 				frameRunsUnderKeyboard: true,
 				fieldAboveKeyboard: true,
@@ -489,10 +511,7 @@ export const browserViewHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			await world.page.keyboard.press("Alt+Digit6");
 			// A shot before the frame decodes would show an empty surface.
-			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
-				"complete",
-				true,
-			);
+			await frameDrawn(world.page);
 		},
 	},
 	{

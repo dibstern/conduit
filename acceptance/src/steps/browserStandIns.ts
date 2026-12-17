@@ -166,7 +166,7 @@ export const browserStandInsHandlers: StepHandler[] = [
 				canGoForward: false,
 			});
 			await expect(world.page.getByTestId("browser-frame")).toHaveAttribute(
-				"alt",
+				"aria-label",
 				heard,
 			);
 		},

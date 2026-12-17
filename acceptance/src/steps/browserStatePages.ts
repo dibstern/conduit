@@ -4,6 +4,7 @@ import {
 	CHECKOUT,
 	currentSessionId,
 	echoOnCheckout,
+	frameDrawn,
 	listTabs,
 	sent,
 } from "./browserView.js";
@@ -184,10 +185,7 @@ export const browserStatePagesHandlers: StepHandler[] = [
 		run: async ({ world }) => {
 			const page = world.page;
 			await expect(statePage(page)).toHaveCount(0);
-			await expect(page.getByTestId("browser-frame")).toHaveJSProperty(
-				"complete",
-				true,
-			);
+			await frameDrawn(page);
 		},
 	},
 ];

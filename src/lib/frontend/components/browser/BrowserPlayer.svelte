@@ -5,6 +5,7 @@
 	import { Portal } from "bits-ui";
 	import { agentColor, browserPlayer, BrowserViewer, driverStatusLabel, minimisedPlayers, pageTapY, selectedBrowserTab } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
+	import { ScrollFollower } from "../../stores/scroll-follower.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState } from "../../stores/session-view.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
@@ -51,6 +52,9 @@
 		return () => {
 			attached.close();
 			viewer = undefined;
+			cancelAnimationFrame(refreshing);
+			refreshing = 0;
+			follower = new ScrollFollower({ predict: false });
 		};
 	});
 	const slots = $derived(viewer?.slots ?? {});
@@ -60,8 +64,9 @@
 	const frame = $derived(slots.frame);
 
 	let player = $state<HTMLDivElement>();
-	/** A press on the player; `onPage` when it began on the dock's page, which a pan scrolls rather than moves. */
-	let drag = $state<{ pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; onPage: boolean }>();
+	/** A press on the player; `onPage` when it began on the dock's page, which a pan scrolls rather than moves, and
+	 *  `caught` when it stopped the page gliding, so it taps nothing. */
+	let drag = $state<{ pointerId: number; startX: number; startY: number; x: number; y: number; moved: boolean; onPage: boolean; caught: boolean }>();
 	/** Set when a drag ends, so the click that follows doesn't dock the tab. */
 	let dragged = false;
 
@@ -74,6 +79,41 @@
 	let cropTop = $state(0);
 	const maxCrop = $derived(frame && fit ? Math.max(0, frame.height - pageHeight / fit.scale) : 0);
 	const crop = $derived(Math.min(cropTop, maxCrop));
+	/** Moves the slice down the tab's screen with your finger, then wheels the page once it reaches the bottom, and
+	 *  glides after a flick. */
+	let follower = new ScrollFollower({ predict: false });
+	/** The page scroll of the frame the dock shows, and where the follower's wheel steps land. */
+	let shownY = 0;
+	let wheelAt = { x: 0, y: 0 };
+	let sideways = 0;
+	let refreshing = 0;
+	// Handing the page to the agent stops your glide where it is.
+	$effect(() => {
+		if (!agentDrives) return;
+		follower.cancel(performance.now());
+		wake();
+	});
+
+	// The slice moves with the frame it's drawn on, so it waits for that frame to load.
+	function frameLoaded() {
+		if (!frame) return;
+		shownY = frame.scrollY;
+		follower.seen(performance.now(), frame, maxCrop);
+		wake();
+	}
+
+	function wake() {
+		if (!refreshing) refreshing = requestAnimationFrame(refresh);
+	}
+
+	function refresh(at: number) {
+		refreshing = 0;
+		const tick = follower.tick(at);
+		cropTop = Math.max(0, tick.view - shownY);
+		if (tick.step || sideways) viewer?.scroll(wheelAt.x, wheelAt.y, sideways, tick.step);
+		sideways = 0;
+		if (follower.busy) wake();
+	}
 	/** When you last tapped the dock's page while the agent drives. */
 	let hintAt = $state(0);
 	$effect(() => {
@@ -104,7 +144,8 @@
 		const onPage = docked && !!(event.target as Element).closest("[data-testid=browser-dock-page]");
 		// The tap's follow-up mousedown would take focus from the input holding iOS's keyboard.
 		if (onPage) event.preventDefault();
-		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: 0, y: 0, moved: false, onPage };
+		drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: 0, y: 0, moved: false, onPage, caught: onPage && !agentDrives && !!fit && follower.press(event.timeStamp, event.clientY / fit.scale) };
+		if (onPage) wheelAt = pagePoint(event, true) ?? wheelAt;
 	}
 
 	function dragMove(event: PointerEvent) {
@@ -113,7 +154,7 @@
 		const y = event.clientY - drag.startY;
 		if (!drag.moved && Math.hypot(x, y) < TAP_SLOP_PX) return;
 		// Until the first move, `x` and `y` are 0, so the pan counts from where the finger went down.
-		if (drag.onPage) panPage(drag.x - x, drag.y - y, event);
+		if (drag.onPage) panPage(drag.x - x, event);
 		drag = { ...drag, x, y, moved: true };
 	}
 
@@ -121,10 +162,14 @@
 	 *  and a tap on its page goes to the page. */
 	function dragEnd(event: PointerEvent) {
 		if (event.pointerId !== drag?.pointerId) return;
-		const { moved, y, onPage } = drag;
+		const { moved, y, onPage, caught } = drag;
 		drag = undefined;
+		if (onPage) {
+			follower.lift(event.timeStamp);
+			wake();
+		}
 		if (docked) {
-			if (!moved && onPage) tapPage(event);
+			if (!moved && onPage && !caught) tapPage(event);
 			else if (!onPage && y >= SWIPE_DOWN_PX) browserPlayer.docked = false;
 			return;
 		}
@@ -168,20 +213,19 @@
 		showBrowserView();
 	}
 
-	/** A pan on the dock's page scrolls it by the finger's move since the last one, in page pixels. */
-	function panPage(dx: number, dy: number, event: PointerEvent) {
+	/** A pan on the dock's page moves the slice, then scrolls the page by the rest, so it reaches the page's either end.
+	 *  `dx` is the finger's sideways move since the last one. */
+	function panPage(dx: number, event: PointerEvent) {
 		if (agentDrives) {
 			hintAt ||= Date.now();
 			return;
 		}
-		// A finger that leaves the dock while it pans keeps scrolling the page.
-		const point = pagePoint(event, true);
-		if (!point || !fit) return;
-		// The slice moves first, then the page scrolls by the rest, so a pan reaches the page's either end.
-		const wanted = crop + dy / fit.scale;
-		cropTop = Math.min(Math.max(wanted, 0), maxCrop);
-		const rest = wanted - cropTop;
-		if (dx || rest) viewer?.scroll(point.x, point.y, dx / fit.scale, rest);
+		if (!fit) return;
+		// A busy refresh merges moves into one event, and a lift's speed needs each (Safari 18.2+ lists them).
+		const merged = "getCoalescedEvents" in event ? event.getCoalescedEvents() : [];
+		for (const moved of merged.length > 0 ? merged : [event]) follower.move(moved.timeStamp, moved.clientY / fit.scale);
+		sideways += dx / fit.scale;
+		wake();
 	}
 
 	function dock() {
@@ -217,7 +261,7 @@
 			<Button data-testid="browser-dock-expand" variant="toolbar" size="content" tone="dimmer" hoverFill="overlay" class="size-[40px] shrink-0 rounded-[10px]" iconOnly icon="maximize-2" iconSize={18} ariaLabel="Expand the Browser" title="Expand the Browser" onclick={showBrowserView} />
 		</div>
 		<div bind:this={pageArea} data-testid="browser-dock-page" class="relative h-[240px] w-full shrink-0 overflow-hidden bg-bg" bind:clientWidth={pageWidth} bind:clientHeight={pageHeight}>
-			{#if frame}<img data-testid="browser-player-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" style:translate={fit && crop ? `0 ${-crop * fit.scale}px` : undefined} />{/if}
+			{#if frame}<img data-testid="browser-player-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block h-auto w-full" onload={frameLoaded} style:translate={fit && crop ? `0 ${-crop * fit.scale}px` : undefined} />{/if}
 			{#if agentDrives && slots.agentPointer && fit}
 				<span aria-hidden="true" class="pointer-events-none absolute -translate-x-[4px] -translate-y-[4px] text-(--agent) drop-shadow-sm [&_path]:fill-bg" style:left={`${slots.agentPointer.x * fit.scale}px`} style:top={`${(slots.agentPointer.y - crop) * fit.scale}px`}><Icon name="mouse-pointer-2" size={20} /></span>
 			{/if}

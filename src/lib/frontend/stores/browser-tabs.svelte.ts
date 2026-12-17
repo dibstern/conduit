@@ -149,8 +149,14 @@ export function navigateBrowserTab(
 	}).catch(toastFailure("Could not open the address"));
 }
 
-/** A frame as a viewer holds it: its JPEG as an object URL in place of the bytes. */
-export type ShownFrame = Omit<BrowserFrame, "data"> & { readonly src: string };
+/**
+ * A frame as a viewer holds it: its JPEG as a Blob in place of the bytes, for a canvas to
+ * decode, and as an object URL of that Blob, for an img.
+ */
+export type ShownFrame = Omit<BrowserFrame, "data"> & {
+	readonly blob: Blob;
+	readonly src: string;
+};
 type StreamSlots = {
 	[T in Exclude<BrowserStreamDown["_tag"], "frame">]?: Extract<
 		BrowserStreamDown,
@@ -257,14 +263,10 @@ export class BrowserViewer {
 				this.#send({ _tag: "ack", seq: down.seq });
 			if (down._tag === "frame") {
 				const { data: jpeg, ...header } = down;
+				// Blob takes only an unshared buffer, which a copy is.
+				const blob = new Blob([jpeg.slice()], { type: "image/jpeg" });
 				this.#forgetFrame();
-				this.slots.frame = {
-					...header,
-					// Blob takes only an unshared buffer, which a copy is.
-					src: URL.createObjectURL(
-						new Blob([jpeg.slice()], { type: "image/jpeg" }),
-					),
-				};
+				this.slots.frame = { ...header, blob, src: URL.createObjectURL(blob) };
 			}
 			// Every copy gets its own reply, in the order they were sent.
 			else if (down._tag === "copied") this.#copies.shift()?.resolve(down.text);

@@ -5,6 +5,7 @@
 	import { BROWSER_VIEWPORT_PRESETS } from "../../../contracts/page-constants.js";
 	import { agentColor, BrowserViewer, driverStatusLabel, goBackInBrowserTab, navigateBrowserTab, onThisDevice, pageTapY, reopenBrowserTab, selectedBrowserTab, setBrowserViewport, switchBrowserDriver, viewportPick } from "../../stores/browser-tabs.svelte.js";
 	import { isProcessing } from "../../stores/chat.svelte.js";
+	import { keepTile, ScrollFollower, type Tile } from "../../stores/scroll-follower.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { sessionViewState, setRightPaneView } from "../../stores/session-view.svelte.js";
 	import { sessionState } from "../../stores/session.svelte.js";
@@ -73,7 +74,8 @@
 	let surfaceHeight = $state(0);
 	let frameBox = $state<HTMLDivElement>();
 	let keyboardInput = $state<HTMLInputElement>();
-	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean } | undefined;
+	/** A finger on the page. It `follows` when the follower moves the page with it, and `caught` a glide, so it clicks nothing. */
+	let touch: { pointerId: number; startX: number; startY: number; lastX: number; lastY: number; panned: boolean; follows: boolean; caught: boolean } | undefined;
 	type ScreenPoint = { clientX: number; clientY: number };
 	/** A second finger makes the touch a pinch until both lift: each finger by pointer id, and how far apart they last were. */
 	let pinch: { fingers: Map<number, ScreenPoint>; apart: number } | undefined;
@@ -92,6 +94,21 @@
 	/** Where the last tap landed on the page, here or in the dock. */
 	const focusY = $derived(tabId ? pageTapY.get(tabId) : undefined);
 
+	let canvas = $state<HTMLCanvasElement>();
+	/** Moves the drawn page with your finger ahead of the frames, and wheels the page after it. */
+	let follower = new ScrollFollower({ predict: true });
+	/** Pictures drawn, oldest first: older ones fill what the newest leaves while the view runs ahead. */
+	let tiles: Tile<ImageBitmap>[] = [];
+	/** The page scroll drawn at the frame's top. */
+	let view = 0;
+	/** Where the follower's wheel steps land, and the sideways scroll to send with the next one. */
+	let wheelAt = { x: 0, y: 0 };
+	let sideways = 0;
+	let refreshing = 0;
+	/** Decodes started, and the newest drawn: a picture that decodes after a newer one is dropped. */
+	let decodes = 0;
+	let drawnDecode = 0;
+
 	$effect(() => {
 		if (!visible || !tabId) return;
 		const attached = new BrowserViewer(tabId);
@@ -99,6 +116,12 @@
 		return () => {
 			attached.close();
 			viewer = undefined;
+			cancelAnimationFrame(refreshing);
+			refreshing = 0;
+			drawnDecode = ++decodes;
+			for (const tile of tiles) tile.picture.close();
+			tiles = [];
+			follower = new ScrollFollower({ predict: true });
 		};
 	});
 	$effect(() => viewer?.reportTheme(themeState.resolved));
@@ -202,6 +225,63 @@
 		return Math.max(0, Math.min(frameTop + frame.height * scale - visibleHeight, frameTop + focusY * scale + FIELD_CLEARANCE_PX - visibleHeight));
 	});
 
+	// Pictures decode off the main thread and the newest decoded wins, so a slow one never stalls the next.
+	$effect(() => {
+		const shown = frame;
+		if (!shown) return;
+		const decode = ++decodes;
+		void createImageBitmap(shown.blob).then((picture) => {
+			if (decode < drawnDecode) return picture.close();
+			drawnDecode = decode;
+			follower.seen(performance.now(), shown);
+			const kept = keepTile(tiles, { ...shown, picture });
+			for (const tile of tiles) if (!kept.includes(tile)) tile.picture.close();
+			tiles = kept;
+			wake();
+		}, () => undefined);
+	});
+	// A new or resized canvas starts blank, and a still page sends no frame to fill it.
+	$effect(() => {
+		if (canvas && scale > 0) wake();
+	});
+	// Handing the page to the agent drops your glide, and its frames show as they come.
+	$effect(() => {
+		if (!agentDrives) return;
+		follower.reset();
+		wake();
+	});
+
+	function wake() {
+		if (!refreshing) refreshing = requestAnimationFrame(refresh);
+	}
+
+	/** Each refresh draws the page where the follower has it and wheels the page after it. */
+	function refresh(at: number) {
+		refreshing = 0;
+		const tick = follower.tick(at);
+		view = tick.view;
+		if (tick.step || sideways) viewer?.scroll(wheelAt.x, wheelAt.y, sideways, tick.step);
+		sideways = 0;
+		draw();
+		if (follower.busy) wake();
+	}
+
+	function draw() {
+		const context = canvas?.getContext("2d");
+		const newest = tiles.at(-1);
+		if (!canvas || !context || !frame || !newest) return;
+		const width = Math.round(frame.width * scale * devicePixelRatio);
+		const height = Math.round(frame.height * scale * devicePixelRatio);
+		if (canvas.width !== width) canvas.width = width;
+		if (canvas.height !== height) canvas.height = height;
+		// The picture is usually shrunk onto the canvas: low quality blurs its text.
+		context.imageSmoothingQuality = "high";
+		context.setTransform(width / newest.width, 0, 0, height / newest.height, 0, 0);
+		context.clearRect(0, 0, newest.width, newest.height);
+		// Older pictures only fill what the newest leaves uncovered, so a view on the newest draws it alone.
+		for (const tile of view === newest.scrollY ? [newest] : tiles) context.drawImage(tile.picture, 0, tile.scrollY - view, tile.width, tile.height);
+	}
+
 	/** The event's point on the page, or none off the frame unless `clamp` pulls it to the frame's edge. */
 	function pagePoint(event: ScreenPoint, clamp = false) {
 		const box = frameBox?.getBoundingClientRect();
@@ -230,10 +310,15 @@
 		// No compatibility mouse events, whose focus change would drop the keyboard.
 		event.preventDefault();
 		const at = { clientX: event.clientX, clientY: event.clientY };
-		if (!touch) touch = { pointerId: event.pointerId, startX: at.clientX, startY: at.clientY, lastX: at.clientX, lastY: at.clientY, panned: false };
-		else if (!pinch) {
+		if (!touch) {
+			// A zoomed page pans inside its frame, which the follower can't draw ahead.
+			const follows = frame?.zoom === 1;
+			touch = { pointerId: event.pointerId, startX: at.clientX, startY: at.clientY, lastX: at.clientX, lastY: at.clientY, panned: false, follows, caught: follows && follower.press(event.timeStamp, at.clientY / scale) };
+			wheelAt = pagePoint(at, true) ?? wheelAt;
+		} else if (!pinch) {
 			const first = { clientX: touch.lastX, clientY: touch.lastY };
 			pinch = { fingers: new Map([[touch.pointerId, first], [event.pointerId, at]]), apart: distance(first, at) };
+			if (touch.follows) stopFollowing(event);
 		} else return;
 		surface?.setPointerCapture(event.pointerId);
 	}
@@ -267,8 +352,19 @@
 		if (event.pointerId !== touch?.pointerId) return;
 		if (!touch.panned && Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) < TAP_SLOP_PX) return;
 		touch.panned = true;
-		const point = pagePoint(event);
-		if (point) viewer?.scroll(point.x, point.y, (touch.lastX - event.clientX) / scale, (touch.lastY - event.clientY) / scale);
+		if (touch.follows) {
+			// A busy refresh merges moves into one event, and a lift's speed needs each (Safari 18.2+ lists them).
+			const merged = "getCoalescedEvents" in event ? event.getCoalescedEvents() : [];
+			for (const moved of merged.length > 0 ? merged : [event]) follower.move(moved.timeStamp, moved.clientY / scale);
+			// Drawn now rather than at the next refresh, which may be most of a frame away.
+			view = follower.view(event.timeStamp);
+			draw();
+			sideways += (touch.lastX - event.clientX) / scale;
+			wake();
+		} else {
+			const point = pagePoint(event);
+			if (point) viewer?.scroll(point.x, point.y, (touch.lastX - event.clientX) / scale, (touch.lastY - event.clientY) / scale);
+		}
 		touch.lastX = event.clientX;
 		touch.lastY = event.clientY;
 	}
@@ -276,15 +372,32 @@
 	function touchUp(event: PointerEvent) {
 		if (pinch) return pinchUp(event, pinch);
 		if (event.pointerId !== touch?.pointerId) return;
-		const tapped = !touch.panned;
+		const { panned, follows, caught } = touch;
 		touch = undefined;
 		touchEndedAt = event.timeStamp;
-		const point = tapped ? pagePoint(event) : undefined;
-		if (!point || !viewer) return;
-		if (tabId) pageTapY.set(tabId, point.y);
-		viewer.tap(point.x, point.y);
+		if (follows) {
+			follower.lift(event.timeStamp);
+			wake();
+		}
+		const point = panned || caught ? undefined : pagePoint(event);
+		if (!point || !viewer || !frame) return;
+		// The tap lands where you saw it, which is off the newest frame while the view eases back to it.
+		const y = point.y + (follows ? view - frame.scrollY : 0);
+		if (tabId) pageTapY.set(tabId, y);
+		viewer.tap(point.x, y);
 		// iOS raises the keyboard only for focus inside a gesture, so a tap on a field focuses before the page says it did.
-		if (wantsKeyboard || viewer.fieldAt(point.x, point.y)) keyboardInput?.focus({ preventScroll: true });
+		if (wantsKeyboard || viewer.fieldAt(point.x, y)) keyboardInput?.focus({ preventScroll: true });
+	}
+
+	function touchCancel(event: PointerEvent) {
+		if (touch?.follows && !pinch) stopFollowing(event);
+		touch = undefined;
+		pinch = undefined;
+	}
+
+	function stopFollowing(event: PointerEvent) {
+		follower.cancel(event.timeStamp);
+		wake();
 	}
 
 	// The mouse clicks, drags and hovers the page, and a press moves the keys to it.
@@ -545,15 +658,12 @@
 		{:else}
 		<!-- Touch here drives the remote page; its controls live in the frame, not the DOM. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div data-testid="browser-surface" bind:this={surface} {@attach safariPinch} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => {
-				touch = undefined;
-				pinch = undefined;
-			}} onmousedown={mouseInput} onmousemove={mouseInput} onmouseup={mouseInput} onwheel={wheel} oncontextmenu={(event) => {
+		<div data-testid="browser-surface" bind:this={surface} {@attach safariPinch} class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-bg" class:touch-none={!agentDrives && !statePage} bind:clientWidth={surfaceWidth} bind:clientHeight={surfaceHeight} onpointerdown={pointerDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={touchCancel} onmousedown={mouseInput} onmousemove={mouseInput} onmouseup={mouseInput} onwheel={wheel} oncontextmenu={(event) => {
 				if (!agentDrives && !statePage) event.preventDefault();
 			}}>
 			{#if frame && scale > 0}
 				<div bind:this={frameBox} class="relative shrink-0 {statePage?.overlay ? 'opacity-45 [filter:saturate(.4)_blur(1.5px)]' : ''}" style:width={`${frame.width * scale}px`} style:height={`${frame.height * scale}px`} style:transform={pan > 0 ? `translateY(${-pan}px)` : undefined}>
-					<img data-testid="browser-frame" src={frame.src} alt={slots.navigation?.title ?? tab.title} draggable="false" class="block size-full select-none" />
+					<canvas bind:this={canvas} data-testid="browser-frame" aria-label={slots.navigation?.title ?? tab.title} class="block size-full select-none"></canvas>
 					{#if selectMenu}
 						{@const menu = selectMenu}
 						<BrowserSelectMenu {menu} {scale} pageHeight={frame.height} onchoose={(values) => leaveSelectMenu([...values])} oncancel={() => leaveSelectMenu(null)} />

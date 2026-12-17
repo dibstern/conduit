@@ -414,10 +414,20 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 		await expect.poll(shown, { timeout: SHOWN_MS, intervals: [50] }).toBe(true);
 		return Date.now() - start;
 	};
+	/** The shown frame's width over its height, or 0 before one shows. */
 	const aspect = async (frame: Locator) =>
-		frame.evaluate((img: HTMLImageElement) =>
-			img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0,
-		);
+		frame.evaluate((shown: HTMLImageElement | HTMLCanvasElement) => {
+			// The dock shows a picture; the full view and pane draw one on a canvas, blank until then.
+			const [width, height] =
+				shown instanceof HTMLImageElement
+					? [shown.naturalWidth, shown.naturalHeight]
+					: shown
+								.getContext("2d")
+								?.getImageData(shown.width / 2, shown.height / 2, 1, 1).data[3]
+						? [shown.width, shown.height]
+						: [0, 0];
+			return height > 0 ? width / height : 0;
+		});
 	const near = (a: number, b: number, within = 0.03) =>
 		Math.abs(a - b) <= within * b;
 
@@ -811,11 +821,14 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 			await phone.evaluate(() => {
 				const shown: number[] = [];
 				Object.assign(window, { __shown: shown });
-				const frame = document.querySelector("[data-testid=browser-frame]");
-				if (frame)
-					new MutationObserver(() => shown.push(Date.now())).observe(frame, {
-						attributeFilter: ["src"],
-					});
+				// The view paints each frame it is sent onto its canvas.
+				const prototype = CanvasRenderingContext2D.prototype;
+				prototype.drawImage = new Proxy(prototype.drawImage, {
+					apply: (draw, context, args) => {
+						shown.push(Date.now());
+						return Reflect.apply(draw, context, args);
+					},
+				});
 			});
 			const stream = fullViewStream;
 			if (!stream) throw new Error("No full view stream");
@@ -978,23 +991,12 @@ test("the Browser's device checks: viewport switches show at once on the desktop
 				await openFullView();
 			/** The frame's colour away from the spinner. */
 			const shade = () =>
-				phoneFrame.evaluate((img: HTMLImageElement) => {
-					const canvas = document.createElement("canvas");
-					canvas.width = canvas.height = 1;
-					const context = canvas.getContext("2d");
-					context?.drawImage(
-						img,
-						img.naturalWidth * 0.1,
-						img.naturalHeight * 0.1,
-						1,
-						1,
-						0,
-						0,
-						1,
-						1,
-					);
+				phoneFrame.evaluate((canvas: HTMLCanvasElement) => {
 					const [red = 0, , blue = 0] =
-						context?.getImageData(0, 0, 1, 1).data ?? [];
+						canvas
+							.getContext("2d")
+							?.getImageData(canvas.width * 0.1, canvas.height * 0.1, 1, 1)
+							.data ?? [];
 					return red > blue ? "red" : "blue";
 				});
 			writeFileSync(pagePath, SPIN);

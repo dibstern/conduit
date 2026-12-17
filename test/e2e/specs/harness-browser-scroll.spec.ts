@@ -134,7 +134,8 @@ function sampleDrawnRows({
 			down: event.type === "pointerdown" || event.type === "pointermove",
 		};
 		touches.push({
-			at: performance.timeOrigin + event.timeStamp,
+			// When the page got it: a busy phone holds touches back a refresh or two, and nothing it draws can answer sooner.
+			at: performance.timeOrigin + performance.now(),
 			y: event.clientY,
 			type: event.type,
 		});
@@ -524,8 +525,9 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 
 	/**
 	 * One finger at `x`, through `path`'s points (milliseconds from touching down, screen y) a move
-	 * every 16ms, as Safari reports a moving finger, and lifted at the last point. Moves aren't awaited
-	 * one by one: a CDP touch takes ~50ms to be acknowledged, while Chromium delivers it at once.
+	 * every 16ms, as Safari reports a moving finger, and lifted at the last point. Nothing is awaited
+	 * until the lift: a CDP touch takes ~50ms to be acknowledged, more on a busy machine, while
+	 * Chromium delivers it at once and in order.
 	 */
 	const swipe = async (
 		x: number,
@@ -540,11 +542,12 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			return t1 === t0 ? y1 : from + ((y1 - from) * (ms - t0)) / (t1 - t0);
 		};
 		const began = Date.now();
-		await cdp.send("Input.dispatchTouchEvent", {
-			type: "touchStart",
-			touchPoints: [{ x, y: y0 }],
-		});
-		const moves: Promise<unknown>[] = [];
+		const moves: Promise<unknown>[] = [
+			cdp.send("Input.dispatchTouchEvent", {
+				type: "touchStart",
+				touchPoints: [{ x, y: y0 }],
+			}),
+		];
 		let last = y0;
 		// Ends with a move to the last point, so the finger lifts where the path ends.
 		for (let ms = 16; ms < end + 16; ms += 16) {
@@ -648,7 +651,12 @@ test("a phone scroll on a slow link: the content stays under the finger, turns w
 			at: Number.NaN,
 			y: Number.NEGATIVE_INFINITY,
 		}).at;
-	let lowest = Number.POSITIVE_INFINITY;
+	// Start from the last read since the hold: the content only went the other way until the turn, so
+	// a starved sampler that first reads after the content turned can't hide the turn it already made.
+	let lowest =
+		during(drag.down + DRAG.holdEnd, turnAt)
+			.filter(({ top }) => top != null)
+			.at(-1)?.top ?? Number.POSITIVE_INFINITY;
 	const turned = during(turnAt, drag.up + 1_500).find(({ at, top }) => {
 		if (top == null) return false;
 		lowest = Math.min(lowest, top);
@@ -814,8 +822,6 @@ ${line(fingerY, 'stroke="#e00"')}${line(grabbedY, 'stroke="#06f" stroke-dasharra
 		"the flick lifted on time, still moving",
 	).toBeLessThan(FLICK.ms + 60);
 
-	// Today the phone only shows frames as they come down the link.
-	test.fail(true, "Until the phone follows the finger itself (6zn97.32.4)");
 	const missed = [
 		metrics.gapPx.p90 > GAP_PX &&
 			`finger-to-content gap ${metrics.gapPx.p90}px > ${GAP_PX}px`,

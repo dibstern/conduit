@@ -5,6 +5,7 @@ import {
 	CHECKOUT,
 	currentSessionId,
 	FRAME,
+	frameDrawn,
 	LANDSCAPE_FRAME,
 	listTabBeside,
 	sentInput,
@@ -77,10 +78,7 @@ export const browserPlayerHandlers: StepHandler[] = [
 			await expect(
 				world.page.getByTestId("views-rail-browser"),
 			).toHaveAttribute("data-state", "on");
-			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
-				"complete",
-				true,
-			);
+			await frameDrawn(world.page);
 			await expect(player(world.page)).toHaveCount(0);
 		},
 	},
@@ -405,10 +403,7 @@ export const browserPlayerHandlers: StepHandler[] = [
 		match: /^the phone Browser shows the checkout full screen$/,
 		run: async ({ world }) => {
 			await expect(world.page.getByTestId("browser-close")).toBeVisible();
-			await expect(world.page.getByTestId("browser-frame")).toHaveJSProperty(
-				"complete",
-				true,
-			);
+			await frameDrawn(world.page);
 			await expect(player(world.page)).toHaveCount(0);
 		},
 	},

@@ -277,14 +277,18 @@ test("the user takes the agent's Browser Tab on a PIN-locked daemon, types into 
 	await desktop.getByTestId("views-rail-browser").click();
 	await phone.getByTestId("session-bar-island-overflow").click();
 	await phone.getByTestId("overflow-view-browser").click();
-	/** Each viewer's decoded frame, or "" while it has none: a failed load is `complete` too. */
+	/** What each viewer has drawn, or "" while its canvas is still blank. */
 	const frames = () =>
 		Promise.all(
 			[desktop, phone].map((viewer) =>
 				viewer
 					.getByTestId("browser-frame")
-					.evaluate((img: HTMLImageElement) =>
-						img.naturalWidth > 0 ? img.src : "",
+					.evaluate((canvas: HTMLCanvasElement) =>
+						canvas
+							.getContext("2d")
+							?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3]
+							? canvas.toDataURL()
+							: "",
 					),
 			),
 		);
