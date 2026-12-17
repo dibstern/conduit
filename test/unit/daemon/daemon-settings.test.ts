@@ -315,6 +315,7 @@ describe("DaemonSettings", () => {
 					{
 						pageTools: true,
 						browserTools: true,
+						sessionTools: false,
 						pageBrowserPath: null,
 						pinEnabled: true,
 						avatar: null,
@@ -344,6 +345,7 @@ describe("DaemonSettings", () => {
 					"pageBrowserPath",
 					"pageTools",
 					"pinEnabled",
+					"sessionTools",
 					"usageLimits",
 					"worktreeCleanup",
 				]);

@@ -214,6 +214,8 @@ export interface ClaudeProviderInstanceDeps {
 	readonly browserTools?: import("../../page-tool/browser-tool-calls.js").BrowserToolCalls;
 	/** conduit's own permission prompt for the conduit tools that ask first. */
 	readonly approvals?: import("../conduit-tools.js").ConduitApprovals;
+	/** Answers Session Orchestration's tools; absent, the runner offers none. */
+	readonly sessionTools?: import("../conduit-tools.js").ConduitToolServices["sessionTools"];
 	readonly daemonConfigDir?: string;
 	readonly processTable?: import("../runner/process-table.js").ProcessTable;
 	readonly accounts?: Effect.Effect<AccountsState>;
@@ -261,6 +263,7 @@ export type ClaudeSessionRunnerDeps = Pick<
 	| "pageTools"
 	| "browserTools"
 	| "approvals"
+	| "sessionTools"
 	| "claudeSettingsOverrides"
 	| "queryFactory"
 	| "subagentSdk"

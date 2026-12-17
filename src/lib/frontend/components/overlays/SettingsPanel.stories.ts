@@ -38,6 +38,7 @@ function resetState() {
 	daemonSettings.settings = {
 		pageTools: true,
 		browserTools: true,
+		sessionTools: false,
 		pageBrowserPath: null,
 		pinEnabled: false,
 		avatar: { kind: "initial" },

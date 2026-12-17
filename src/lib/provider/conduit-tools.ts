@@ -3,6 +3,7 @@
 // whole change for Claude, Codex, Cursor and OpenCode to offer it.
 
 import { Effect, Option, Schema } from "effect";
+import { z } from "zod";
 import {
 	BROWSER_TOOLS,
 	BrowserTabId,
@@ -16,6 +17,8 @@ import {
 	type PageToolReply,
 	PreviewId,
 } from "../contracts/page.js";
+import type { SessionOrchestrationService } from "../domain/daemon/Services/session-orchestration.js";
+import { orchestrationTools } from "../domain/daemon/Services/session-orchestration-tools.js";
 import type {
 	BrowserToolCallName,
 	BrowserToolCalls,
@@ -98,6 +101,16 @@ export interface ConduitToolServices {
 		| undefined;
 	/** Without it, a tool that needs approval is refused. */
 	readonly approvals?: Pick<ConduitApprovals, "mode" | "ask"> | undefined;
+	readonly sessionTools?:
+		| {
+				/** The live read of the sessionTools switch. */
+				readonly enabled: Effect.Effect<boolean>;
+				/** None until the daemon has built it. */
+				readonly orchestration: Effect.Effect<
+					Option.Option<SessionOrchestrationService>
+				>;
+		  }
+		| undefined;
 }
 
 /** Cancels a session's conduit tool calls, those of the named Runs or every one: page and browser calls and waiting asks. */
@@ -138,7 +151,7 @@ export interface ConduitTool {
 	 * for every call. An ungated tool is always on.
 	 */
 	readonly setting?: {
-		readonly name: "pageTools" | "browserTools";
+		readonly name: "pageTools" | "browserTools" | "sessionTools";
 		readonly off: string;
 	};
 	/** Refused while the user drives the browser; enforced by the Browser Tools. */
@@ -234,6 +247,72 @@ const browserTool = (
 		}) ?? Effect.succeed(failed(BROWSER_TOOLS_OFF)),
 	refs: browserTabRefs,
 });
+
+const SESSION_TOOLS_OFF =
+	"Session tools are turned off in conduit's Daemon Settings, so the call did not run.";
+
+/**
+ * Session Orchestration's tools, called as the calling session: its access is
+ * drive and its ceiling is its own permission mode, read at each call.
+ */
+const orchestrationConduitTools = (): readonly ConduitTool[] =>
+	orchestrationTools("session").map((tool): ConduitTool => {
+		const { properties = {}, required = [] } = z.toJSONSchema(
+			z.object(tool.shape),
+		);
+		return {
+			name: tool.name,
+			description: tool.description,
+			inputSchema: {
+				type: "object",
+				// Every field of an orchestration tool is described.
+				properties: properties as ConduitTool["inputSchema"]["properties"],
+				required,
+				additionalProperties: false,
+			},
+			setting: { name: "sessionTools", off: SESSION_TOOLS_OFF },
+			refusedWhileYouDrive: false,
+			// Reads run; launching or steering another session asks in ask and plan modes.
+			needsApproval: !tool.readOnly,
+			stopped: `The Run was stopped, so ${tool.name} did not run.`,
+			lost: tool.readOnly
+				? `Conduit lost its connection during ${tool.name}. Call it again.`
+				: `Conduit lost its connection during ${tool.name}. Call it again with the same clientRequestId.`,
+			answer: ({ sessionTools }, sessionId, call) =>
+				(sessionTools?.orchestration ?? Effect.succeedNone).pipe(
+					Effect.flatMap(
+						Option.match({
+							onNone: () =>
+								Effect.succeed(
+									failed(
+										sessionTools
+											? "Conduit's session tools are still starting. Call it again."
+											: SESSION_TOOLS_OFF,
+									),
+								),
+							onSome: (orchestration) =>
+								tool
+									.call(
+										orchestration,
+										{ kind: "session", sessionId },
+										call.arguments,
+									)
+									.pipe(
+										Effect.match({
+											onFailure: failed,
+											onSuccess: (value): PageToolReply => ({
+												ok: true,
+												content: [
+													{ type: "text", text: JSON.stringify(value) },
+												],
+											}),
+										}),
+									),
+						}),
+					),
+				),
+		};
+	});
 
 export const THREAD_READ_TOOL_NAME = "conduit_thread_read";
 export const TEST_APPROVAL_TOOL_NAME = "conduit_test_approval";
@@ -395,6 +474,7 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 				),
 			),
 	},
+	...orchestrationConduitTools(),
 	// Only tests list them: each asks first, then echoes its arguments. The second
 	// shows that an answer for one tool does not cover another.
 	...(process.env["NODE_ENV"] === "test" &&
@@ -432,6 +512,7 @@ export const CONDUIT_TOOLS: readonly ConduitTool[] = [
 export const declaredConduitTools = (settings: {
 	readonly pageTools?: boolean | undefined;
 	readonly browserTools?: boolean | undefined;
+	readonly sessionTools?: boolean | undefined;
 }): readonly ConduitTool[] =>
 	CONDUIT_TOOLS.filter(
 		(tool) =>

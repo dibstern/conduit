@@ -49,6 +49,7 @@ export const makeCodexProviderRuntime = (
 		readonly browserTools?: ConduitToolServices["browserTools"];
 		readonly readThread?: ConduitToolServices["readThread"];
 		readonly approvals?: ConduitApprovals;
+		readonly sessionTools?: ConduitToolServices["sessionTools"];
 	} = {},
 ): Effect.Effect<RunnerProviderInstance, never, Scope.Scope> =>
 	Effect.gen(function* () {

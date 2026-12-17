@@ -1279,6 +1279,7 @@ const managedOpenCodeSpawnEnv = (
 			// reads the switches again for every call.
 			CONDUIT_PAGE_TOOLS: String(settings.pageTools !== false),
 			CONDUIT_BROWSER_TOOLS: String(settings.browserTools !== false),
+			CONDUIT_SESSION_TOOLS: String(settings.sessionTools === true),
 		};
 	});
 

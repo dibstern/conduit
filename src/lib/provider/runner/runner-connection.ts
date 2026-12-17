@@ -40,10 +40,11 @@ type ReceiptStore = Effect.Success<ReturnType<typeof makeRunnerReceiptStore>>;
 const REPLAY_INACTIVITY_TIMEOUT_MS = 30_000;
 
 /** Verify a discovered runner's identity and protocol before attaching. */
-/** Whether a runner starting now declares a switched set of conduit tools. */
+/** `true` when a runner starting now declares a switched set of conduit tools; its hello omits the flag otherwise. */
 const declares = (
 	tools: { readonly enabled: Effect.Effect<boolean> } | undefined,
-) => tools?.enabled ?? Effect.succeed(false);
+): Effect.Effect<true | undefined> =>
+	Effect.map(tools?.enabled ?? Effect.succeed(false), (on) => on || undefined);
 
 export const connectRunner = (options: {
 	readonly socketPath: string;
@@ -68,6 +69,8 @@ export const connectRunner = (options: {
 	/** Whether a runner starting on this connection declares the Browser Tools, and their calls' answers. */
 	readonly browserTools?: ConduitToolServices["browserTools"];
 	readonly approvals?: ConduitToolServices["approvals"];
+	/** Whether a runner starting on this connection declares Session Orchestration's tools, and their calls' answers. */
+	readonly sessionTools?: ConduitToolServices["sessionTools"];
 	readonly deps: {
 		readonly workspaceRoot: string;
 		readonly daemonConfigDir?: string;
@@ -115,8 +118,9 @@ export const connectRunner = (options: {
 					),
 				)
 			: undefined;
-		const pageToolsOn = yield* declares(options.pageTools);
-		const browserToolsOn = yield* declares(options.browserTools);
+		const pageTools = yield* declares(options.pageTools);
+		const browserTools = yield* declares(options.browserTools);
+		const sessionTools = yield* declares(options.sessionTools);
 		const outputLock = yield* Semaphore.make(1);
 		const helloRestored = yield* Deferred.make<void, SessionFailure>();
 		const closed = yield* Deferred.make<void>();
@@ -665,8 +669,9 @@ export const connectRunner = (options: {
 						workspaceRoot: options.deps.workspaceRoot,
 						extraFolders: options.deps.extraFolders ?? [],
 						autoSettleAfterDays,
-						...(pageToolsOn ? { pageTools: true as const } : {}),
-						...(browserToolsOn ? { browserTools: true as const } : {}),
+						pageTools,
+						browserTools,
+						sessionTools,
 						...(options.deps.claudeLaunchConfig !== undefined
 							? { claudeLaunchConfig: options.deps.claudeLaunchConfig }
 							: {}),

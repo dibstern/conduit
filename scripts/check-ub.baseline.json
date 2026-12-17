@@ -131,7 +131,7 @@
 			"lib.domain.daemon.Layers.account-resource-scopes-layer.makeAccountResourceScopesLive": 28
 		},
 		"src/lib/domain/daemon/Layers/daemon-foreground.ts": {
-			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 53,
+			"lib.domain.daemon.Layers.daemon-foreground.buildInitialRuntimeConfig": 52,
 			"lib.domain.daemon.Layers.daemon-foreground.startForegroundDaemon": 39
 		},
 		"src/lib/domain/daemon/Layers/daemon-layers.ts": {
@@ -1719,7 +1719,7 @@
 			"lib.provider.runner.runner-authority.makeRunnerAuthority": 88
 		},
 		"src/lib/provider/runner/runner-connection.ts": {
-			"lib.provider.runner.runner-connection.connectRunner": 106
+			"lib.provider.runner.runner-connection.connectRunner": 104
 		},
 		"src/lib/provider/runner/runner-dispatch.ts": {
 			"lib.provider.runner.runner-dispatch.makeRunnerDispatch": 335

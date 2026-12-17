@@ -243,6 +243,8 @@ const DaemonConfigFields = {
 	pageTools: Schema.optionalKey(Schema.Boolean),
 	// Browser Tools (browser_open, browser_snapshot, ...): on unless this is false.
 	browserTools: Schema.optionalKey(Schema.Boolean),
+	// Session tools (conduit_session_launch, ...): off unless this is true.
+	sessionTools: Schema.optionalKey(Schema.Boolean),
 	projectOrder: Schema.optionalKey(Schema.Array(Schema.String)),
 	projects: Schema.mutable(Schema.Array(DaemonProjectSchema)),
 	instances: Schema.optionalKey(

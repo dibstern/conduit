@@ -23,6 +23,7 @@ import type { ProviderRuntimeIngestionTag } from "../../project-services/Service
 import type { OrchestrationEngineTag } from "../../project-services/Services/services.js";
 import type { OverridesStateTag } from "../../project-services/Services/session-overrides-state.js";
 import type { SessionWorkspaceTag } from "../../project-services/Services/session-workspace.js";
+import type { SessionOrchestrationService } from "./session-orchestration.js";
 
 /** Project-owned services borrowed only while that project is open. */
 export type ProviderAdapterProjectContext =
@@ -58,6 +59,12 @@ export class ProviderAdapters extends Context.Service<
 		readonly readThread: NonNullable<ConduitToolServices["readThread"]>;
 		/** conduit's own permission prompt for the tools that ask first, whichever driver calls them. */
 		readonly approvals: ConduitApprovals;
+		/** Answers Session Orchestration's tools as the calling session, whichever driver calls them. */
+		readonly sessionTools: NonNullable<ConduitToolServices["sessionTools"]>;
+		/** Session Orchestration reads threads through these adapters, so it is built after them and bound here. */
+		readonly bindSessionOrchestration: (
+			orchestration: SessionOrchestrationService,
+		) => Effect.Effect<void>;
 		/** A test seam's Claude fork SDK; launches use the real SDK without one. */
 		readonly claudeSessionForkSdk?: ClaudeSessionForkSdk;
 		/** Shared by early terminal drain and the owner's acquisition finalizer. */

@@ -93,6 +93,7 @@ export default async function ConduitWorktreePlugin() {
 				declaredConduitTools({
 					pageTools: process.env["CONDUIT_PAGE_TOOLS"] === "true",
 					browserTools: process.env["CONDUIT_BROWSER_TOOLS"] === "true",
+					sessionTools: process.env["CONDUIT_SESSION_TOOLS"] === "true",
 				}).map((tool) => [tool.name, conduitTool(tool)]),
 			),
 			conduit_use_worktree: {

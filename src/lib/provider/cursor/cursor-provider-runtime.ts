@@ -31,6 +31,7 @@ export function makeCursorProviderRuntime(
 		readonly browserTools?: ConduitToolServices["browserTools"];
 		readonly readThread?: ConduitToolServices["readThread"];
 		readonly approvals?: ConduitApprovals;
+		readonly sessionTools?: ConduitToolServices["sessionTools"];
 	} = {},
 ): Effect.Effect<
 	RunnerProviderInstance,

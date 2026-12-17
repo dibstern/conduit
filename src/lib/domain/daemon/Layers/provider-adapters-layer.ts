@@ -86,6 +86,7 @@ import {
 	ProviderAdapters,
 } from "../Services/provider-adapters.js";
 import { SessionActivityTag } from "../Services/session-activity.js";
+import type { SessionOrchestrationService } from "../Services/session-orchestration.js";
 
 /** Adapter lifetime belongs to the daemon; project services are scoped borrows. */
 // Daemons built without Browser Tabs (some tests) offer no browser tools.
@@ -375,6 +376,15 @@ export const makeProviderAdaptersLive = (
 					),
 				);
 			const approvals = makeConduitApprovals({ projectOf: projectContext });
+			const orchestration = yield* Ref.make(
+				Option.none<SessionOrchestrationService>(),
+			);
+			const sessionTools = {
+				enabled: settings.get.pipe(
+					Effect.map((config) => config.sessionTools === true),
+				),
+				orchestration: Ref.get(orchestration),
+			};
 			const runBackground = Effect.runForkWith(Context.empty());
 			// 8.1, 8.3: SessionActivity reads the Run Ledger's tasks view, active Run and Servers, which
 			// the arm hands over after each commit that moves them.
@@ -543,6 +553,7 @@ export const makeProviderAdaptersLive = (
 					pageTools,
 					...browserTools,
 					approvals,
+					sessionTools,
 					claudeSettingsOverrides: () =>
 						loadGlobalSettings(configDir).claudeSettings,
 					...(options.claudeRunnerFactory
@@ -658,6 +669,7 @@ export const makeProviderAdaptersLive = (
 						...browserTools,
 						readThread,
 						approvals,
+						sessionTools,
 					},
 				),
 			);
@@ -694,6 +706,7 @@ export const makeProviderAdaptersLive = (
 						...browserTools,
 						readThread,
 						approvals,
+						sessionTools,
 					},
 				),
 			);
@@ -776,6 +789,9 @@ export const makeProviderAdaptersLive = (
 				...browserTools,
 				readThread,
 				approvals,
+				sessionTools,
+				bindSessionOrchestration: (service) =>
+					Ref.set(orchestration, Option.some(service)),
 				...(testSdk?.fork && { claudeSessionForkSdk: testSdk.fork }),
 				shutdown,
 				projectContext: (projectId) =>

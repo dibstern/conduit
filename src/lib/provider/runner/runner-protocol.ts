@@ -148,9 +148,11 @@ export interface RunnerHello {
 		readonly autoSettleAfterDays?: number | null | undefined;
 		readonly subagentPollTimeoutMs?: number;
 		/** Daemon Settings had page tools on when this runner started; read once, at its start. */
-		readonly pageTools?: true;
+		readonly pageTools?: true | undefined;
 		/** Daemon Settings had Browser tools on when this runner started; read once, at its start. */
-		readonly browserTools?: true;
+		readonly browserTools?: true | undefined;
+		/** Daemon Settings had session tools on when this runner started; read once, at its start. */
+		readonly sessionTools?: true | undefined;
 	};
 }
 

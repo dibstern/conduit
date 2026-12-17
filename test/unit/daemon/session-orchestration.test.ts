@@ -1,9 +1,10 @@
 import { describe, it } from "@effect/vitest";
 import { Context, Effect, Fiber, HashMap, Layer, Option, Ref } from "effect";
-import type { SqlClient } from "effect/sql";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { AccountIdSchema } from "../../../src/lib/contracts/account.js";
+import type { PageToolReply } from "../../../src/lib/contracts/page.js";
 import { SCRATCH_PROJECT_SLUG } from "../../../src/lib/contracts/scratch-project.js";
 import { WsRpcError } from "../../../src/lib/contracts/ws-rpc.js";
 import { AccountDirectory } from "../../../src/lib/domain/daemon/Services/account-directory.js";
@@ -41,7 +42,12 @@ import {
 import { makeCommitAndSignal } from "../../../src/lib/persistence/effect/commit-and-signal.js";
 import { makePersistenceEffectLayer } from "../../../src/lib/persistence/effect/live.js";
 import { canonicalEvent } from "../../../src/lib/persistence/events.js";
-import type { ThreadReadInput } from "../../../src/lib/provider/conduit-tools.js";
+import {
+	answerConduitTool,
+	type ConduitToolServices,
+	declaredConduitTools,
+	type ThreadReadInput,
+} from "../../../src/lib/provider/conduit-tools.js";
 import { readSessionState } from "../../../src/lib/session/session-state.js";
 import type {
 	SessionInfo,
@@ -118,6 +124,17 @@ import { partialFake } from "../../helpers/partial-fake.js";
 //   Interrupt: an idle session, or a retry once the Run has ended, is sent a
 //   Stop; a busy one is not stopped through the browser's Stop, or a retry
 //   during the Stop carries another command id.
+// - In-session tools (md2y.7): with Session tools off a session is offered one
+//   of the nine tools, or a call its runner declared earlier still runs instead
+//   of being refused with the off text; with it on one of the nine is missing,
+//   or is answered by anything but Session Orchestration; the Caller is not the
+//   calling session, so the ceiling or launcher is another's or a token's. A
+//   session in acceptEdits launches above it, or sends to, answers or stops a
+//   session above it; its mode is read once rather than at each call, so
+//   lowering it does not narrow the next call; a launch with no mode, or with a
+//   ceiling in its arguments, widens the session's own mode (3). Deleting the
+//   launching session deletes the sessions it launched, or a deleted session's
+//   late call still launches.
 const entry = (
 	_tag: "Ready" | "Registering",
 	slug: string,
@@ -272,7 +289,7 @@ type AnswerRequest = Parameters<
 	BrowserCommands["Service"]["answerQuestion"]
 >[0];
 type CancelRequest = Parameters<BrowserCommands["Service"]["cancelSession"]>;
-const created: CreateRequest[] = [];
+const creates: CreateRequest[] = [];
 const submitted: SubmitRequest[] = [];
 const answered: AnswerRequest[] = [];
 const cancelled: CancelRequest[] = [];
@@ -284,7 +301,7 @@ const limiter = { refuses: false, refusesSteer: false };
 const commands = BrowserCommands.of({
 	createSession: (request, launch) =>
 		Effect.gen(function* () {
-			created.push([request, launch]);
+			creates.push([request, launch]);
 			yield* Effect.yieldNow;
 			directory.set(launch.sessionId, request.projectSlug);
 			return { projectSlug: request.projectSlug, sessionId: launch.sessionId };
@@ -393,7 +410,7 @@ const task = {
 	clientRequestId: "req",
 };
 const reset = Effect.sync(() => {
-	created.length = 0;
+	creates.length = 0;
 	submitted.length = 0;
 	answered.length = 0;
 	cancelled.length = 0;
@@ -624,7 +641,7 @@ describe("Session Orchestration", () => {
 						.launch(driver, { ...task, model: "o3" })
 						.pipe(Effect.flip),
 				).toMatchObject({ _tag: "UnknownModel", provider: "cursor" });
-				expect(created).toEqual([]);
+				expect(creates).toEqual([]);
 				expect(submitted).toEqual([]);
 			}).pipe(provide),
 	);
@@ -665,7 +682,7 @@ describe("Session Orchestration", () => {
 						})
 						.pipe(Effect.flip),
 				).toMatchObject({ _tag: "AboveCeiling", ceiling: "acceptEdits" });
-				expect(created.map(([request]) => request.permissionMode)).toEqual([
+				expect(creates.map(([request]) => request.permissionMode)).toEqual([
 					"acceptEdits",
 					"auto",
 				]);
@@ -695,7 +712,7 @@ describe("Session Orchestration", () => {
 				expect(first.sessionId).toMatch(/^ses_[0-9a-f]{32}$/);
 				expect(raced).toEqual(first);
 				expect(retried).toEqual(first);
-				expect(created).toEqual([
+				expect(creates).toEqual([
 					[
 						expect.objectContaining({
 							projectSlug: "app",
@@ -724,7 +741,7 @@ describe("Session Orchestration", () => {
 				// Another Caller's same request id is a launch of its own.
 				const other = yield* orchestration.launch(lead, input);
 				expect(other.sessionId).not.toBe(first.sessionId);
-				expect(created).toHaveLength(2);
+				expect(creates).toHaveLength(2);
 			}).pipe(provide),
 	);
 
@@ -743,7 +760,7 @@ describe("Session Orchestration", () => {
 				const ids = yield* orchestration.launch(driver, input);
 				limiter.refuses = true;
 				expect(yield* orchestration.launch(driver, input)).toEqual(ids);
-				expect(created).toHaveLength(1);
+				expect(creates).toHaveLength(1);
 				expect(submitted).toEqual([
 					expect.objectContaining({ inputId: ids.inputId }),
 				]);
@@ -759,7 +776,7 @@ describe("Session Orchestration", () => {
 				model: "us.composer",
 				clientRequestId: "routed",
 			});
-			expect(created).toEqual([
+			expect(creates).toEqual([
 				[
 					expect.objectContaining({
 						model: expect.objectContaining({
@@ -786,8 +803,13 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 				open: () =>
 					Effect.sync(() => {
 						opens.count += 1;
+						// A launch's catalog reads the engine and accounts through the Project.
 						return context.pipe(
 							Context.add(OverridesStateTag, overrides),
+							Context.add(OrchestrationEngineTag, engine),
+							Context.add(AccountDirectory, accounts),
+							Context.add(LoggerTag, makeMockLogger()),
+							Context.add(OpenCodeModelServiceTag, openCode),
 						) as Context.Context<ProjectParts>;
 					}),
 			}),
@@ -1278,6 +1300,276 @@ describe("Session Orchestration wait, send, answer and interrupt", () => {
 					clientRequestId: "stop",
 				});
 				expect(inputId).not.toBe(stop?.commandId);
+			}).pipe(provideStore),
+	);
+
+	const SESSION_TOOLS = [
+		"conduit_project_list",
+		"conduit_capabilities",
+		"conduit_session_list",
+		"conduit_session_read",
+		"conduit_session_launch",
+		"conduit_session_wait",
+		"conduit_session_send",
+		"conduit_session_answer",
+		"conduit_session_interrupt",
+	];
+	// The calling session's conduit tool services, as the provider adapters build them.
+	const inSession = (enabled: boolean) =>
+		Effect.map(
+			SessionOrchestration,
+			(orchestration): ConduitToolServices => ({
+				sessionTools: {
+					enabled: Effect.succeed(enabled),
+					orchestration: Effect.succeedSome(orchestration),
+				},
+				// acceptEdits and above run a tool that needs approval; nothing here asks.
+				approvals: {
+					mode: (sessionId) =>
+						Effect.map(
+							Ref.get(overrides),
+							({ sessions }) => sessions.get(sessionId)?.permissionMode,
+						),
+					ask: () => Effect.succeed("declined"),
+				},
+			}),
+		);
+	/** ses_1 calls the tool; the reply's JSON is the tool's value or its coded refusal. */
+	const call = (
+		services: ConduitToolServices,
+		toolName: string,
+		args: Record<string, unknown>,
+	) =>
+		answerConduitTool(services, "ses_1", { toolName, arguments: args }).pipe(
+			Effect.map((reply: PageToolReply): unknown =>
+				JSON.parse(
+					reply.ok
+						? reply.content
+								.map((item) => ("text" in item ? item.text : ""))
+								.join("")
+						: reply.error,
+				),
+			),
+		);
+
+	it.effect(
+		"in-session tools: off, none of the nine is declared and every call is refused with the off text; on, all nine are declared and Session Orchestration answers each as the calling session",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), created("ses_1")]);
+				yield* setMode("ses_1", "acceptEdits");
+				yield* setMode(sid, "ask");
+				const sessionTools = (settings: { sessionTools?: boolean }) =>
+					declaredConduitTools({
+						pageTools: true,
+						browserTools: true,
+						...settings,
+					})
+						.map(({ name }) => name)
+						.filter((name) => SESSION_TOOLS.includes(name));
+				expect(sessionTools({})).toEqual([]);
+				expect(sessionTools({ sessionTools: true })).toEqual(SESSION_TOOLS);
+				// A call its runner declared before the switch went off, or with no service at all.
+				for (const services of [yield* inSession(false), {}])
+					for (const name of SESSION_TOOLS)
+						expect(
+							yield* answerConduitTool(services, "ses_1", {
+								toolName: name,
+								arguments: {},
+							}),
+						).toEqual({
+							ok: false,
+							error:
+								"Session tools are turned off in conduit's Daemon Settings, so the call did not run.",
+						});
+				expect([creates, submitted, answered, cancelled]).toEqual([
+					[],
+					[],
+					[],
+					[],
+				]);
+
+				const on = yield* inSession(true);
+				const replies = yield* Effect.forEach(
+					[
+						["conduit_project_list", {}],
+						["conduit_capabilities", { projectSlug: "app" }],
+						["conduit_session_list", { projectSlug: "app" }],
+						["conduit_session_read", { sessionId: "ses_none" }],
+						["conduit_session_launch", { ...task, clientRequestId: "brief" }],
+						["conduit_session_wait", { sessionId: sid, timeoutSeconds: 0 }],
+						[
+							"conduit_session_send",
+							{ sessionId: sid, message: "Go on", clientRequestId: "go" },
+						],
+						[
+							"conduit_session_answer",
+							{
+								sessionId: sid,
+								toolId: "toolu_none",
+								answers: {},
+								clientRequestId: "a",
+							},
+						],
+						[
+							"conduit_session_interrupt",
+							{ sessionId: sid, clientRequestId: "stop" },
+						],
+					] as const,
+					([name, args]) => call(on, name, args),
+				);
+				expect(replies).toEqual([
+					{
+						projects: expect.arrayContaining([
+							expect.objectContaining({ slug: "app" }),
+						]),
+					},
+					// A session Caller's ceiling is its own mode, so none is listed.
+					expect.not.objectContaining({ ceiling: expect.anything() }),
+					{ sessions: expect.any(Array) },
+					{ code: "UnknownSession", message: expect.any(String) },
+					{ sessionId: expect.any(String), inputId: expect.any(String) },
+					expect.objectContaining({ state: "idle" }),
+					expect.objectContaining({ inputId: expect.any(String) }),
+					{ code: "UnknownQuestion", message: expect.any(String) },
+					{ ok: true },
+				]);
+				expect(creates.map(([, launch]) => launch.launchedBy)).toEqual([
+					"ses_1",
+				]);
+				expect(submitted.map(({ originId }) => originId)).toEqual([
+					"mcp:session:ses_1",
+					"mcp:session:ses_1",
+				]);
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"an in-session call in acceptEdits cannot launch above it, nor send to, answer or stop a session above it, and lowering the calling session's mode narrows its next call",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created(sid), created("ses_1")]);
+				yield* setMode("ses_1", "acceptEdits");
+				const on = yield* inSession(true);
+				const aboveCeiling = {
+					code: "AboveCeiling",
+					message: expect.stringContaining('"acceptEdits"'),
+				};
+				// A ceiling in the arguments is not the session's: failure mode 3.
+				expect(
+					yield* call(on, "conduit_session_launch", {
+						...task,
+						permissionMode: "auto",
+						ceiling: "full",
+					}),
+				).toEqual(aboveCeiling);
+				yield* call(on, "conduit_session_launch", {
+					...task,
+					clientRequestId: "own",
+				});
+				expect(creates.map(([request]) => request.permissionMode)).toEqual([
+					"acceptEdits",
+				]);
+				yield* setMode(sid, "auto");
+				const drive = Effect.all([
+					call(on, "conduit_session_send", {
+						sessionId: sid,
+						message: "Go on",
+						clientRequestId: "go",
+					}),
+					call(on, "conduit_session_answer", {
+						sessionId: sid,
+						toolId: "toolu_ask",
+						answers: {},
+						clientRequestId: "a",
+					}),
+					call(on, "conduit_session_interrupt", {
+						sessionId: sid,
+						clientRequestId: "stop",
+					}),
+				]);
+				expect(yield* drive).toEqual([
+					aboveCeiling,
+					aboveCeiling,
+					aboveCeiling,
+				]);
+				expect([submitted.length, answered, cancelled]).toEqual([1, [], []]);
+				// Raised to auto, ses_1 may steer it; lowered again, its next call may not.
+				yield* setMode("ses_1", "auto");
+				expect(
+					yield* call(on, "conduit_session_send", {
+						sessionId: sid,
+						message: "Go on",
+						clientRequestId: "go",
+					}),
+				).toEqual(expect.objectContaining({ inputId: expect.any(String) }));
+				yield* setMode("ses_1", "acceptEdits");
+				expect(
+					yield* call(on, "conduit_session_send", {
+						sessionId: sid,
+						message: "Again",
+						clientRequestId: "again",
+					}),
+				).toEqual(aboveCeiling);
+				expect(
+					yield* call(on, "conduit_session_launch", {
+						...task,
+						clientRequestId: "auto",
+						permissionMode: "auto",
+					}),
+				).toEqual(aboveCeiling);
+				expect(submitted).toHaveLength(2);
+			}).pipe(provideStore),
+	);
+
+	it.effect(
+		"deleting the launching session leaves the sessions it launched, and refuses its late calls",
+		() =>
+			Effect.gen(function* () {
+				yield* reset;
+				const commit = yield* makeCommitAndSignal;
+				yield* commit([created("ses_1")]);
+				yield* setMode("ses_1", "acceptEdits");
+				const on = yield* inSession(true);
+				yield* call(on, "conduit_session_launch", {
+					...task,
+					clientRequestId: "kept",
+				});
+				// The store records the launch as the browser's create does: launched_by, no parent.
+				const [[, { sessionId: kid, launchedBy }]] = creates as [CreateRequest];
+				yield* commit([
+					canonicalEvent("session.created", kid, {
+						sessionId: kid,
+						title: kid,
+						provider: "claude",
+						launchedBy,
+					}),
+				]);
+				yield* commit([
+					canonicalEvent("session.deleted", "ses_1", { sessionId: "ses_1" }),
+				]);
+				const sql = yield* SqlClient.SqlClient;
+				expect(
+					yield* sql`SELECT id, parent_id, launched_by FROM sessions WHERE id IN (${"ses_1"}, ${kid})`,
+				).toEqual([{ id: kid, parent_id: null, launched_by: "ses_1" }]);
+				const orchestration = yield* SessionOrchestration;
+				expect(
+					yield* orchestration.wait(driver, {
+						sessionId: kid,
+						timeoutSeconds: 0,
+					}),
+				).toMatchObject({ state: "idle" });
+				expect(
+					yield* call(on, "conduit_session_launch", {
+						...task,
+						clientRequestId: "late",
+					}),
+				).toEqual({ code: "UnknownSession", message: expect.any(String) });
+				expect(creates).toHaveLength(1);
 			}).pipe(provideStore),
 	);
 });

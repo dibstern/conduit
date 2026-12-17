@@ -12,6 +12,7 @@
 	import ServerPowerSettings from "./ServerPowerSettings.svelte";
 	import ServerAccessSettings from "./ServerAccessSettings.svelte";
 	import ServerPageToolsSettings from "./ServerPageToolsSettings.svelte";
+	import ServerSessionToolsSettings from "./ServerSessionToolsSettings.svelte";
 	import ServerLogsSettings from "./ServerLogsSettings.svelte";
 	import ServerStartupSettings from "./ServerStartupSettings.svelte";
 
@@ -36,6 +37,7 @@
 <div bind:this={sectionEl} class="flex flex-col" data-testid="server-settings">
 	<ServerStatusSettings {openForm} onToggleForm={toggleForm} {onClose} />
 	<ServerPageToolsSettings />
+	<ServerSessionToolsSettings />
 	<ServerAccessSettings />
 	<ServerSecuritySettings {openForm} onToggleForm={toggleForm} />
 	<ServerPowerSettings {openForm} onToggleForm={toggleForm} />

@@ -871,6 +871,15 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							(error) => new WsRpcError({ message: error.message }),
 						),
 					),
+			SetSessionTools: (request) =>
+				settings
+					.update((config) => ({ ...config, sessionTools: request.enabled }))
+					.pipe(
+						Effect.as({ ok: true as const }),
+						Effect.mapError(
+							(error) => new WsRpcError({ message: error.message }),
+						),
+					),
 			SetPageBrowserPath: (request) => {
 				const path = request.path.trim();
 				if (path !== "" && !isAbsolute(path))
@@ -1392,15 +1401,26 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 							message:
 								"This daemon has no provider adapters to answer conduit tools",
 						});
-					const { pageTools, browserTools, readThread, approvals } =
-						adapters.value;
+					const {
+						pageTools,
+						browserTools,
+						readThread,
+						approvals,
+						sessionTools,
+					} = adapters.value;
 					return yield* forBoundOpenCodeSession(request, (sessionId) =>
 						Effect.gen(function* () {
 							const sql = yield* SqlClient.SqlClient;
 							const [ledger] = yield* sql<{ active_run_id: string | null }>`
 								SELECT active_run_id FROM run_ledger_sessions WHERE session_id = ${sessionId}`;
 							return yield* answerConduitTool(
-								{ pageTools, browserTools, readThread, approvals },
+								{
+									pageTools,
+									browserTools,
+									readThread,
+									approvals,
+									sessionTools,
+								},
 								sessionId,
 								{
 									toolName: request.toolName,

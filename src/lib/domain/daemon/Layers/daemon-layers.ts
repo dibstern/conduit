@@ -141,7 +141,10 @@ import {
 } from "../Services/session-directory.js";
 import { SessionGit, SessionGitLive } from "../Services/session-git.js";
 import { SessionManagerOwnerLive } from "../Services/session-manager-owner.js";
-import { SessionOrchestrationLive } from "../Services/session-orchestration.js";
+import {
+	SessionOrchestration,
+	SessionOrchestrationLive,
+} from "../Services/session-orchestration.js";
 import { WorkingTreeEditsLive } from "../Services/working-tree-edits.js";
 import { WorktreeCleanupQueueLive } from "../Services/worktree-cleanup-service.js";
 import { AccountPictureLive } from "./account-picture-layer.js";
@@ -375,6 +378,21 @@ export const DaemonWiringLive: Layer.Layer<never, never, ProviderAdapters> =
 			yield* Effect.addFinalizer(() => adapters.shutdown);
 		}),
 	);
+
+/**
+ * Hand SessionOrchestration to the provider adapters for in-session tools.
+ * Late-bound because SessionOrchestration reads threads through the adapters.
+ */
+export const SessionToolsWiringLive: Layer.Layer<
+	never,
+	never,
+	ProviderAdapters | SessionOrchestration
+> = Layer.effectDiscard(
+	Effect.gen(function* () {
+		const adapters = yield* ProviderAdapters;
+		yield* adapters.bindSessionOrchestration(yield* SessionOrchestration);
+	}),
+);
 
 /**
  * HTTP(S) server layer — starts the HTTP (or TLS protocol-detection) server
@@ -1041,9 +1059,10 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 		Layer.provideMerge(tailscale),
 	);
 
-	const withDaemonWiring = Layer.merge(
+	const withDaemonWiring = Layer.mergeAll(
 		DaemonWiringLive,
 		ProjectShellEnvWiringLive,
+		SessionToolsWiringLive,
 	).pipe(Layer.provideMerge(servers));
 
 	// Tier 4: Background services (optional)

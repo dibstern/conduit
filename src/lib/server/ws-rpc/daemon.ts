@@ -31,6 +31,7 @@ export const daemonOnlyHandlers = {
 	SetTailscaleServe: (_request) => daemonRequired("SetTailscaleServe"),
 	SetPageTools: (_request) => daemonRequired("SetPageTools"),
 	SetBrowserTools: (_request) => daemonRequired("SetBrowserTools"),
+	SetSessionTools: (_request) => daemonRequired("SetSessionTools"),
 	SetPageBrowserPath: (_request) => daemonRequired("SetPageBrowserPath"),
 	RetryPageBrowserInstall: (_request) =>
 		daemonRequired("RetryPageBrowserInstall"),
@@ -90,6 +91,7 @@ export const daemonOnlyHandlers = {
 	| "SetTailscaleServe"
 	| "SetPageTools"
 	| "SetBrowserTools"
+	| "SetSessionTools"
 	| "SetPageBrowserPath"
 	| "RetryPageBrowserInstall"
 	| "Shutdown"

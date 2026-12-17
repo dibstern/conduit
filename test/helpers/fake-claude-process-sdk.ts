@@ -1528,6 +1528,47 @@ function query(params: {
 					await client.close();
 				}
 			}
+			// Calls one conduit tool with the given arguments: `conduit-tool-call <tool> <json>`.
+			if (request.startsWith("conduit-tool-call ")) {
+				const [{ Client }, { InMemoryTransport }, { CallToolResultSchema }] =
+					await Promise.all([
+						import("@modelcontextprotocol/sdk/client/index.js"),
+						import("@modelcontextprotocol/sdk/inMemory.js"),
+						import("@modelcontextprotocol/sdk/types.js"),
+					]);
+				const server = params.options?.mcpServers?.["conduit"];
+				if (server?.type !== "sdk")
+					throw new Error("The conduit MCP server was not registered");
+				const client = new Client({
+					name: "fake-claude-sdk",
+					version: "1.0.0",
+				});
+				const [clientTransport, serverTransport] =
+					InMemoryTransport.createLinkedPair();
+				await server.instance.connect(serverTransport);
+				try {
+					await client.connect(clientTransport);
+					const [, name = "", ...json] = request.split(" ");
+					const args = JSON.parse(json.join(" ") || "{}") as Record<
+						string,
+						unknown
+					>;
+					const result = CallToolResultSchema.parse(
+						await client.callTool({ name, arguments: args }, undefined, {
+							timeout: 150_000,
+						}),
+					);
+					mark({
+						kind: "mcp-tool-call",
+						prompt,
+						toolName: `mcp__conduit__${name}`,
+						arguments: args,
+						result,
+					});
+				} finally {
+					await client.close();
+				}
+			}
 			// What the agent is offered of conduit's tools: the MCP server's list, the
 			// allow-list and the system prompt.
 			if (request === "conduit-tools-offered") {

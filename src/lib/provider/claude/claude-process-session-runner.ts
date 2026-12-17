@@ -29,6 +29,7 @@ export const makeProcessClaudeSessionRunner = (
 					...(deps.pageTools && { pageTools: deps.pageTools }),
 					browserTools: deps.browserTools,
 					approvals: deps.approvals,
+					sessionTools: deps.sessionTools,
 				}),
 			settingsDeferredCode: CLAUDE_SETTINGS_REPLAY_DEFERRED,
 			snapshotCommandSettings: (snapshot) => ({

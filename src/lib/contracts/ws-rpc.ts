@@ -1334,6 +1334,12 @@ export const SetBrowserTools = Rpc.make("SetBrowserTools", {
 	error: WsRpcError,
 });
 
+export const SetSessionTools = Rpc.make("SetSessionTools", {
+	payload: Schema.TaggedStruct("SetSessionTools", { enabled: Schema.Boolean }),
+	success: OkResponseSchema,
+	error: WsRpcError,
+});
+
 /** An empty path clears it, so the bundled browser is used again. */
 export const SetPageBrowserPath = Rpc.make("SetPageBrowserPath", {
 	payload: Schema.TaggedStruct("SetPageBrowserPath", { path: Schema.String }),
@@ -3777,6 +3783,7 @@ const wsRpcRequests = [
 	SetTailscaleServe,
 	SetPageTools,
 	SetBrowserTools,
+	SetSessionTools,
 	SetPageBrowserPath,
 	RetryPageBrowserInstall,
 	Shutdown,
@@ -4498,6 +4505,7 @@ export const SubscribePageTools = Rpc.make("SubscribePageTools", {
 export const PublicDaemonSettingsSchema = Schema.Struct({
 	pageTools: Schema.Boolean,
 	browserTools: Schema.Boolean,
+	sessionTools: Schema.Boolean,
 	pageBrowserPath: Schema.NullOr(Schema.String),
 	pinEnabled: Schema.Boolean,
 	avatar: Schema.NullOr(AvatarChoiceSchema),

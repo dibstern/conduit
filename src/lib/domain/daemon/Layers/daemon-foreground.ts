@@ -120,6 +120,8 @@ const buildInitialRuntimeConfig = (
 	const keepAwakeCommand =
 		options.keepAwakeCommand ?? persisted?.keepAwakeCommand;
 	const keepAwakeArgs = options.keepAwakeArgs ?? persisted?.keepAwakeArgs;
+	const { pageTools, browserTools, sessionTools }: Partial<DaemonConfig> =
+		persisted ?? {};
 
 	const tailscaleServeEnabled =
 		options.tailscaleServe ?? persisted?.tailscaleServe ?? false;
@@ -174,8 +176,9 @@ const buildInitialRuntimeConfig = (
 		...(persisted?.pageBrowserPath !== undefined && {
 			pageBrowserPath: persisted.pageBrowserPath,
 		}),
-		pageTools: persisted?.pageTools,
-		browserTools: persisted?.browserTools,
+		pageTools,
+		browserTools,
+		sessionTools,
 		startTime: Date.now(),
 	});
 };

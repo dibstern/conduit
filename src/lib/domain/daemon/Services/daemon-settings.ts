@@ -47,6 +47,8 @@ export interface DaemonSettings {
 	readonly pageTools?: boolean | undefined;
 	/** Browser Tools are on unless this is false. */
 	readonly browserTools?: boolean | undefined;
+	/** Session tools are off unless this is true. */
+	readonly sessionTools?: boolean | undefined;
 	readonly shuttingDown: boolean;
 	readonly startTime: number;
 	readonly hostExplicit: boolean;
@@ -77,6 +79,7 @@ export const makeDaemonConfigFromOptions = (options: {
 	pageBrowserPath?: string;
 	pageTools?: boolean | undefined;
 	browserTools?: boolean | undefined;
+	sessionTools?: boolean | undefined;
 	startTime?: number;
 }): DaemonSettings => {
 	// Omitted options take the defaults below; null is a real value (never).
@@ -97,6 +100,7 @@ export const makeDaemonConfigFromOptions = (options: {
 		keepAwakeArgs: undefined,
 		pageTools: undefined,
 		browserTools: undefined,
+		sessionTools: undefined,
 		startTime: Date.now(),
 		hostExplicit: false,
 		...given,
@@ -186,6 +190,7 @@ export const daemonSettingsSection = (settings: DaemonSettings) =>
 		pageBrowserPath: settings.pageBrowserPath,
 		pageTools: settings.pageTools,
 		browserTools: settings.browserTools,
+		sessionTools: settings.sessionTools,
 	}) satisfies DaemonConfigSection;
 
 /** The browser feed: an allowlist, one frame per public change. */
@@ -197,6 +202,7 @@ export const publicDaemonSettingsChanges = (
 			(settings): PublicDaemonSettings => ({
 				pageTools: settings.pageTools !== false,
 				browserTools: settings.browserTools !== false,
+				sessionTools: settings.sessionTools === true,
 				pageBrowserPath: settings.pageBrowserPath ?? null,
 				pinEnabled: settings.pinHash !== null,
 				avatar: settings.avatar ?? null,
