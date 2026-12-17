@@ -16,7 +16,7 @@ import { AccountDirectory } from "./account-directory.js";
 import { ReadRequest } from "./read-request.js";
 import { resolveSessionAccountIds } from "./session-accounts.js";
 import {
-	openChildRuns,
+	openRuns,
 	type SessionActivity,
 	SessionActivityTag,
 } from "./session-activity.js";
@@ -48,6 +48,15 @@ type SessionListOptions = Omit<
 	"backgroundOf" | "activityOf" | "hintDismissals"
 >;
 
+/** 5dwwx.35: a working session the provider is retrying reads 'retry'. */
+const statusOf = (
+	session: Pick<SessionInfo, "status" | "activity">,
+	retrying: boolean,
+): SessionInfo["status"] =>
+	retrying && session.activity?.foreground === "working"
+		? "retry"
+		: session.status;
+
 /** The common read path for full lists and versioned sidebar/family windows. */
 export const makeSessionRows = (
 	scope:
@@ -65,10 +74,8 @@ export const makeSessionRows = (
 		const sessionScope: SessionScope | undefined = first && {
 			projectIds: [first.slug, ...rest.map(({ slug }) => slug)],
 		};
-		/** The subagent children whose own Run is open, read in the rows' snapshot (82tn.68). */
-		const childRuns = openChildRuns.pipe(
-			Effect.provideService(SqlClient.SqlClient, sql),
-		);
+		/** The sessions with an open Run, read in the rows' snapshot: their busy (5dwwx.35). */
+		const runs = openRuns.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 		const overlay = (open: ReadonlySet<string>) => ({
 			backgroundOf: activity.background.backgroundOf,
 			// 8.1: what a session is doing, the one answer every row and roll-up reads.
@@ -192,6 +199,7 @@ export const makeSessionRows = (
 						return {
 							...session,
 							...enriched,
+							status: statusOf(session, overlay.retrying !== undefined),
 							...(stop === undefined
 								? {}
 								: {
@@ -207,7 +215,7 @@ export const makeSessionRows = (
 			sessionScope === undefined
 				? Effect.succeed({ value: [], owners: undefined })
 				: readOwned(
-						childRuns.pipe(
+						runs.pipe(
 							Effect.flatMap((open) =>
 								readQuery.listSessionInfos(sessionScope, {
 									...options,
@@ -273,7 +281,7 @@ export const makeSessionRows = (
 						)
 					: sql.withTransaction(
 							readOwned(
-								childRuns.pipe(
+								runs.pipe(
 									Effect.flatMap((open) =>
 										readQuery.readSessionList(sessionScope, {
 											...range,

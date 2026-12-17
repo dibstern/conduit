@@ -74,7 +74,7 @@ export const refreshSidebar = (
 			projectIds,
 		);
 		const next = sidebarRows(top, family, approvals, version, projectIds);
-		const hasRunOwnership = yield* runOwnershipExists(sql, top);
+		const running = yield* rootsWithOpenRuns(sql, roots);
 		const storedRows = new Map(
 			stored.map((row) => [row.session_id, decodeRow(row.row)]),
 		);
@@ -90,8 +90,8 @@ export const refreshSidebar = (
 				continue;
 			}
 			const root = top.find(({ id }) => id === rootId);
-			const row = hasRunOwnership
-				? yield* withRetainedSteers(sql, root, projected)
+			const row = running.has(rootId)
+				? yield* withRetainedSteers(sql, rootId, projected)
 				: projected;
 			if (changeSidebarRow(storedRows.get(rootId), row).changed)
 				writtenRows += (yield* storeRow(sql, rootId, row, root?.project_id))
@@ -130,29 +130,30 @@ const readFamilies = (
 			AND row IS NOT NULL`,
 	]);
 
-/** Migration backfills also refresh rows before run ownership exists. */
-const runOwnershipExists = (
-	sql: SqlClient.SqlClient,
-	top: readonly SessionRow[],
-) =>
-	top.some((root) => root.status !== "idle")
-		? sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'provider_runs'`.pipe(
-				Effect.map((rows) => rows.length > 0),
-			)
-		: Effect.succeed(false);
-
 /**
- * The stored row's session status holds no busy (8.1, 2734: the view says it at read time), so
- * the projected row's own status gates the retained-steer read.
+ * The roots with an open run record, from the records alone, never a row's stored status
+ * (5dwwx.35). Migration backfills also refresh rows before run ownership exists.
  */
+const rootsWithOpenRuns = (sql: SqlClient.SqlClient, roots: string) =>
+	Effect.gen(function* () {
+		const [table] =
+			yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'provider_runs'`;
+		if (table === undefined) return new Set<string>();
+		const rows = yield* sql<{ session_id: string }>`
+			SELECT DISTINCT session_id FROM provider_runs
+			WHERE status IN ('pending', 'running')
+			AND session_id IN (SELECT value FROM json_each(${roots}))`;
+		return new Set(rows.map(({ session_id }) => session_id));
+	});
+
+/** Marks a root whose only open Run is a retained steer, so Stop availability moves its row. */
 const withRetainedSteers = (
 	sql: SqlClient.SqlClient,
-	root: SessionRow | undefined,
+	rootId: string,
 	row: SidebarRow,
 ) =>
 	Effect.gen(function* () {
-		if (root === undefined || root.status === "idle") return row;
-		const stop = yield* sessionRunOwnersQuery(sql, root.id, {
+		const stop = yield* sessionRunOwnersQuery(sql, rootId, {
 			confirmedStop: true,
 			excludeRetainedSteers: true,
 		});
@@ -363,6 +364,7 @@ const rootRow = (
 	if (root.archived_at != null || item === undefined) return undefined;
 	const {
 		updatedAt: _updatedAt,
+		status: _status,
 		snoozedAt: _snoozedAt,
 		snoozedUntil: _snoozedUntil,
 		wokenAt: _wokenAt,

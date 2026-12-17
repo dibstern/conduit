@@ -376,16 +376,11 @@ const viewActivity = (
 	};
 };
 
-// 8.1 (2734): busy while the view holds the session's own active Run, not its row's busy.
+// 8.1 (2734), 5dwwx.35: busy while the session has an open Run, never its row's stored status.
 const viewStatus = (
 	activity: SessionActivityView | undefined,
-	status: string,
 ): SessionInfo["status"] =>
-	activity?.foreground === "working"
-		? "busy"
-		: status === "error"
-			? "error"
-			: "idle";
+	activity?.foreground === "working" ? "busy" : "idle";
 
 const runningAttention = (
 	running: Running,
@@ -539,7 +534,7 @@ const sessionInfo = (
 	return {
 		id: row.id,
 		title: row.title,
-		status: viewStatus(activity, row.status),
+		status: viewStatus(activity),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 		...(row.last_user_message_at == null
@@ -626,7 +621,7 @@ const sidebarItem = (
 	return {
 		...session,
 		// 8.1 (2734): stored rows hold no busy (the projector reads no view); the view says it now.
-		status: viewStatus(activity, session.status),
+		status: viewStatus(activity),
 		updatedAt: row.lastActivity,
 		...activityFields(activity, running),
 		...backgroundFields(backgroundOf?.(row.session.id)),

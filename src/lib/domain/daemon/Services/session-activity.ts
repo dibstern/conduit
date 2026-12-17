@@ -247,18 +247,19 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 		},
 		/**
 		 * 8.1 (2734): what the session is doing, read only from the ledger's hand-over, the goal
-		 * tracker's phase and the row's open prompts. `childRun`: the subagent child's own run
-		 * record is open (`openChildRuns`), its foreground while the ledger holds no Run.
+		 * tracker's phase and the row's open prompts. `open`: the rows' snapshot says the session
+		 * has an open Run (`openRuns`): the ledger's committed active Run, read before its hand-over
+		 * arrives (a restart, a first touch), or a subagent child's own run record.
 		 */
 		activityOf(
 			sessionId: string,
 			prompts: { readonly approvals: number; readonly questions: number },
 			goal?: SessionActivityView["goal"],
-			childRun?: boolean,
+			open?: boolean,
 		): SessionActivityView {
 			const entry = views.get(sessionId);
 			const origin =
-				entry?.ledger?.active?.origin ?? (childRun ? "input" : undefined);
+				entry?.ledger?.active?.origin ?? (open ? "input" : undefined);
 			return deriveSessionActivity({
 				...(origin ? { run: { origin } } : {}),
 				tasks: entry?.view ?? { tag: "none" },
@@ -322,15 +323,17 @@ function makeLedgerTasks(changed: (sessionId: string) => void) {
 }
 
 /**
- * Subagent children whose own run record is open. The provider opens such a child's Run itself
- * (its prompt's run.started), so the Run Ledger never holds it; CONTRACT.md 8.1 (2727, 2734) names
- * no rule for it. Nearest reading: that record is the child's foreground (82tn.68). Read with the
- * rows, in their snapshot; nothing is kept.
+ * The sessions with an open Run: the one rule for busy (5dwwx.35; CONTRACT.md 8.1 2734). That is
+ * the Run Ledger's active Run, which commitLedger alone writes, or a subagent child's own open run
+ * record. The provider opens such a child's Run itself (its prompt's run.started), so the ledger
+ * never holds it; 8.1 (2727, 2734) names no rule for it. Nearest reading: that record is the
+ * child's foreground (82tn.68). Read with the rows, in their snapshot; nothing is kept.
  */
-export const openChildRuns = Effect.gen(function* () {
+export const openRuns = Effect.gen(function* () {
 	const sql = yield* SqlClient.SqlClient;
 	const rows = yield* sql<{ session_id: string }>`
-		SELECT DISTINCT run.session_id FROM provider_runs run
+		SELECT session_id FROM run_ledger_sessions WHERE active_run_id IS NOT NULL
+		UNION SELECT run.session_id FROM provider_runs run
 		JOIN sessions s ON s.id = run.session_id
 		WHERE run.status IN ('pending', 'running')
 			AND s.parent_id IS NOT NULL AND s.side_thread = 0`;

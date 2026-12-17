@@ -29,13 +29,14 @@ export const SidebarRowSchema = Schema.Struct({
 	onlyRetainedSteers: Schema.optionalKey(Schema.Boolean),
 	/**
 	 * The root's summary with its family rolled up, without what is applied at
-	 * read time: activity, background work and snooze state. Its attention is
-	 * what the stored state alone gives: prompts, an error, or unread.
+	 * read time: status, activity, background work and snooze state. Its attention
+	 * is what the stored state alone gives: prompts, an error, or unread.
 	 */
 	session: SessionInfoSchema.mapFields(
 		Struct.omit([
 			"accountId",
 			"projectSlug",
+			"status",
 			"updatedAt",
 			"activity",
 			"backgroundWork",

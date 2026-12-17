@@ -202,7 +202,14 @@ describe("retained child sidebar roll-up", () => {
 									expect.soft(session, label).toBeDefined();
 									// 8.1 (CONTRACT.md 2734): a stored row holds no busy; readers add it from the view.
 									const busy = state === "busy" && label !== "stored sidebar";
-									expect.soft(session?.status, label).toBe("idle");
+									expect
+										.soft(
+											session && "status" in session
+												? session.status
+												: undefined,
+											label,
+										)
+										.toBe(label === "stored sidebar" ? undefined : "idle");
 									expect
 										.soft(session?.processing ?? false, label)
 										.toBe(registered && busy);

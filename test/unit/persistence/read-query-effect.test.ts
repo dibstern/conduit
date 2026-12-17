@@ -261,7 +261,7 @@ it.effect(
 				status: "idle",
 			});
 			expect(listed.find(({ id }) => id === "failed")).toMatchObject({
-				status: "error",
+				status: "idle",
 			});
 			expect(window.map(({ id }) => id).sort()).toEqual(["live", "root"]);
 		}).pipe(

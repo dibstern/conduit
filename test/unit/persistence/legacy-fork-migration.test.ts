@@ -263,13 +263,13 @@ describe("legacy Fork migration", () => {
 				const source = (yield* sidebar).find(
 					({ session_id }) => session_id === "source",
 				)?.session;
-				expect(source).toMatchObject({ status: "idle", attention: "idle" });
+				expect(source).toMatchObject({ attention: "idle" });
 				expect(source?.processing ?? false).toBe(false);
 				expect(source?.unread ?? false).toBe(false);
 				expect(
 					(yield* sidebar).find(({ session_id }) => session_id === "fork")
 						?.session,
-				).toMatchObject({ status: "idle", unread: true });
+				).toMatchObject({ unread: true });
 				expect(
 					yield* sql`SELECT session_id, version FROM session_sidebar WHERE session_id IN ('fork', 'source') ORDER BY session_id`,
 				).toEqual([
