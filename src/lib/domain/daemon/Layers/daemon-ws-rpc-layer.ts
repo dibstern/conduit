@@ -126,7 +126,6 @@ import {
 	startHealthPoller,
 	updateInstance,
 } from "../Services/instance-manager-service.js";
-import { LaunchProgressTracker } from "../Services/launch-progress.js";
 import { McpAccess, type McpAccessError } from "../Services/mcp-access.js";
 import {
 	isSurfacingLoopback,
@@ -214,7 +213,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 			? sharedAlerts.value
 			: yield* PubSub.unbounded<Alert>();
 		const sharedDrafts = yield* Effect.serviceOption(InputDraftsTag);
-		const launchProgress = yield* Effect.serviceOption(LaunchProgressTracker);
 		const drafts = Option.isSome(sharedDrafts)
 			? sharedDrafts.value
 			: yield* makeInputDrafts.pipe(Effect.provide(yield* PersistenceStore));
@@ -711,10 +709,6 @@ export const DaemonWsRpcHandlersLive = Layer.effect(
 						sessionsRevision,
 					})),
 				),
-			SubscribeLaunchProgress: ({ launchId }) =>
-				Option.isSome(launchProgress)
-					? launchProgress.value.stream(launchId)
-					: Stream.never,
 			SubscribeDaemonSettings: () =>
 				publicDaemonSettingsChanges(settings.changes),
 			SubscribeBrowserTabs: () =>

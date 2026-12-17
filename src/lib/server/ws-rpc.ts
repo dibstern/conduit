@@ -11,7 +11,6 @@ import {
 	Stream,
 } from "effect";
 import { Rpc, type RpcGroup, RpcSchema } from "effect/rpc";
-import type { LaunchProgress } from "../contracts/launch-progress.js";
 import type { UsageReading } from "../contracts/limit-recovery.js";
 import {
 	type DraftListItem,
@@ -111,12 +110,6 @@ const daemonOnlyStreamHandlers = {
 	SubscribePageTools: () =>
 		Stream.fail(
 			new WsRpcError({ message: "SubscribePageTools requires daemon mode" }),
-		),
-	SubscribeLaunchProgress: () =>
-		Stream.fail(
-			new WsRpcError({
-				message: "SubscribeLaunchProgress requires daemon mode",
-			}),
 		),
 	SubscribeBrowserTabs: () =>
 		Stream.fail(
@@ -378,9 +371,6 @@ export type DaemonRpcHandlers = {
 		PageToolsSettings,
 		WsRpcError
 	>;
-	readonly SubscribeLaunchProgress: (
-		request: Rpc.Payload<Rpc.ExtractTag<WsRpcs, "SubscribeLaunchProgress">>,
-	) => Stream.Stream<LaunchProgress, WsRpcError>;
 	readonly SubscribeBrowserTabs: () => Stream.Stream<
 		Rpc.SuccessChunk<Rpc.ExtractTag<WsRpcs, "SubscribeBrowserTabs">>,
 		WsRpcError

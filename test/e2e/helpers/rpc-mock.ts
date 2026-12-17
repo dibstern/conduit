@@ -462,15 +462,25 @@ export class RpcMockControl {
 			]);
 	}
 
-	/** Delete one session row the way the server does: a `remove` naming it. */
-	removeShellRow(id: string): void {
+	/** Delete one session row the way the server does: a `remove` naming it,
+	 *  and for a failed launch the draft it handed its first message back to. */
+	removeShellRow(
+		id: string,
+		returned?: { readonly returnedTo: string; readonly projectSlug: string },
+	): void {
 		this.shellRows = (this.shellRows ?? []).filter(
 			(candidate) => (candidate as { id?: string }).id !== id,
 		);
 		this.shellSequence++;
 		if (this.streams.has("SubscribeShell"))
 			this.sendChunk("SubscribeShell", [
-				{ _tag: "remove", id, deleted: true, sequence: this.shellSequence },
+				{
+					_tag: "remove",
+					id,
+					deleted: true,
+					sequence: this.shellSequence,
+					...returned,
+				},
 			]);
 	}
 
@@ -710,6 +720,14 @@ export class RpcMockControl {
 		this.inputDrafts.set(id, stored);
 		this.publishInputDraft(id, stored);
 		return true;
+	}
+
+	/** A failed launch hands its first message back to the draft it promoted, with the error. */
+	returnInputDraft(draftId: string, text: string, launchError: string): void {
+		this.promotedDrafts.delete(draftId);
+		const id = draftKeyId({ draft: draftId });
+		this.inputDrafts.set(id, { text, launchError });
+		this.publishInputDraft(id, { text, launchError });
 	}
 
 	/** Publish another device's successful draft send and retain its tombstone. */

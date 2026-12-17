@@ -178,6 +178,7 @@ vi.mock("../../../src/lib/frontend/stores/session.svelte.js", () => ({
 	},
 	clearSessionState: vi.fn(),
 	findSession: vi.fn(),
+	isSessionPreparing: vi.fn(() => false),
 }));
 
 vi.mock("../../../src/lib/frontend/stores/session-list.svelte.js", () => ({

@@ -4,7 +4,7 @@
 // then preparing until a second commit records its workspace and readiness, or its ending
 // deletes it and hands the draft back. It never touches providers.
 
-import { Effect, Exit, Fiber, Option, Schema } from "effect";
+import { Effect, Fiber, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Account } from "../../../contracts/account.js";
 import {
@@ -28,8 +28,8 @@ import type { TurnSettings } from "../../../provider/turn-settings.js";
 import type { ProviderCall } from "../../../provider/types.js";
 import type { SessionPermissionMode } from "../../../shared-types.js";
 import { publishSessionCreated } from "../../daemon/Services/daemon-pubsub.js";
-import { LaunchProgressTracker } from "../../daemon/Services/launch-progress.js";
 import { OwnerScopes } from "../../daemon/Services/owner-scopes.js";
+import { SessionActivityTag } from "../../daemon/Services/session-activity.js";
 import * as WorkspacePreparation from "../../daemon/Services/workspace-preparation.js";
 import type { LaunchStepReport } from "../../daemon/Services/worktree-service.js";
 import { DraftPreWarmTag } from "./draft-prewarm.js";
@@ -92,8 +92,6 @@ export interface NewWorktreeLaunchPlan extends LaunchPlanBase {
 		readonly base?: string | undefined;
 		readonly fromOrigin?: boolean | undefined;
 	};
-	/** The browser watches this attempt's Git steps under it. */
-	readonly launchId?: string | undefined;
 }
 
 export type LaunchPlan = LocalLaunchPlan | NewWorktreeLaunchPlan;
@@ -326,18 +324,29 @@ const forkPreparation = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
 		);
 	}).pipe(Effect.asVoid);
 
+/** Prepare with its Git steps on the session's row until preparation ends, however it ends. */
+const prepare = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
+	Effect.acquireUseRelease(
+		launchSteps(sessionId),
+		(steps) => prepareWorktree(plan, sessionId, steps.report),
+		(steps) => steps.clear,
+	).pipe(Effect.withSpan("session.launch.prepare"));
+
 /**
  * Record the reserved worktrees before Git writes anything, so any ending can undo them; create
  * them; start setup; then one commit, admitted only while the session is still preparing, records the
  * workspace and readiness. The inbox hands its held first message off on that commit's advance.
  */
-const prepare = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
+const prepareWorktree = (
+	plan: NewWorktreeLaunchPlan,
+	sessionId: string,
+	report: LaunchStepReport | undefined,
+) =>
 	Effect.gen(function* () {
 		const config = yield* ConfigTag;
 		const eventStore = yield* EventStoreEffectTag;
 		const workspace = yield* SessionWorkspaceTag;
 		const commit = yield* makeCommitAndSignal;
-		const report = yield* beginLaunchProgress(plan.launchId);
 		const intent = yield* WorkspacePreparation.reserveNewWorktree(
 			{
 				projectSlug: config.slug,
@@ -377,39 +386,41 @@ const prepare = (plan: NewWorktreeLaunchPlan, sessionId: string) =>
 		);
 		// Deleted while Git ran by a delete that did not stop it: nothing else owns the worktrees.
 		if (!ready) return yield* WorkspacePreparation.undo(intent);
-	}).pipe(
-		Effect.onExit((exit) => finishLaunchProgress(plan.launchId, exit)),
-		Effect.withSpan("session.launch.prepare"),
-	);
-
-/** Start the launch's progress feed, when the send asked for one; its steps report there. */
-const beginLaunchProgress = (launchId: string | undefined) =>
-	Effect.gen(function* () {
-		const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
-		if (launchId === undefined || Option.isNone(tracker)) return undefined;
-		yield* tracker.value.begin(launchId);
-		const report: LaunchStepReport = (step, update) =>
-			tracker.value.step(launchId, step, update);
-		return report;
 	});
 
-/** End the launch's progress feed with the preparation's outcome. */
-const finishLaunchProgress = (
-	launchId: string | undefined,
-	exit: Exit.Exit<unknown, { readonly message: string }>,
-) =>
+/**
+ * A preparing launch's Git steps, a Sidebar Overlay held in memory: a step that moved re-sends
+ * the session's row, and clearing them re-sends it once more.
+ */
+const launchSteps = (sessionId: string) =>
 	Effect.gen(function* () {
-		const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
-		if (launchId === undefined || Option.isNone(tracker)) return;
-		yield* tracker.value.finish(
-			launchId,
-			Exit.isSuccess(exit)
-				? undefined
-				: Option.match(Failure.firstFailure(exit.cause), {
-						onNone: () => "The launch stopped.",
-						onSome: (error) => error.message,
-					}),
+		const activity = Option.getOrUndefined(
+			yield* Effect.serviceOption(SessionActivityTag),
 		);
+		const commit = yield* makeCommitAndSignal;
+		const resend = (moved: boolean | undefined) =>
+			moved
+				? commit
+						.write((_project, _stamp, overlay) => overlay([sessionId]))
+						.pipe(
+							Effect.catch((cause) =>
+								Effect.logWarning(
+									"Could not show the launch's Git steps",
+									cause,
+								),
+							),
+						)
+				: Effect.void;
+		const report: LaunchStepReport | undefined =
+			activity &&
+			((step, update) =>
+				Effect.suspend(() =>
+					resend(activity.launches.report(sessionId, step, update, Date.now())),
+				));
+		return {
+			report,
+			clear: Effect.suspend(() => resend(activity?.launches.drop(sessionId))),
+		};
 	});
 
 /** The ready commit's writes, made only while the session is still preparing. */

@@ -392,7 +392,7 @@
 	     margins give the corner badges room the scroller would clip. -->
 	<MenuRadioGroup value={activeView} aria-label="Views" class="-mt-[5px] -mr-[5px] grid auto-cols-[calc((100%-24px)/4)] grid-flow-col gap-[8px] overflow-x-auto pt-[5px] pr-[5px] [scrollbar-width:none]">
 		{#each viewCardOrder as view (view.id)}
-			<ViewCard value={view.id} preview={view.id} label={view.label} icon={view.icon} badge={view.badge?.()} badgeLabel={view.id === "servers" ? "running" : undefined} disabled={view.disabled === true} data-testid={`overflow-view-${view.id}`} onselect={view.select} />
+			<ViewCard value={view.id} preview={view.id} label={view.label} icon={view.icon} badge={view.badge?.()} badgeLabel={view.id === "servers" ? "running" : undefined} disabled={view.disabled?.() === true} data-testid={`overflow-view-${view.id}`} onselect={view.select} />
 		{/each}
 	</MenuRadioGroup>
 {/snippet}

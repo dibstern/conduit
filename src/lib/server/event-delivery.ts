@@ -159,7 +159,6 @@ export const subscriptionAudiences = {
 	SubscribeServerStatus: globalAudience,
 	SubscribePageTools: globalAudience,
 	SubscribeDaemonSettings: globalAudience,
-	SubscribeLaunchProgress: globalAudience,
 	SubscribeBrowserTabs: globalAudience,
 } satisfies SubscriptionAudienceTable;
 

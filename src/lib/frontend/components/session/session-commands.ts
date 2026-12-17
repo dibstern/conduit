@@ -8,6 +8,7 @@ import { projectState } from "../../stores/project-state.svelte.js";
 import { selection } from "../../stores/selection.svelte.js";
 import {
 	followFork,
+	isSessionPreparing,
 	isSessionSnoozed,
 	sessionState,
 } from "../../stores/session.svelte.js";
@@ -417,6 +418,9 @@ function fork(session: SessionInfo, targetProjectSlug?: string) {
 		.catch(toastFailure("Failed to fork session"));
 }
 
+const preparingReason = (session: SessionInfo) =>
+	isSessionPreparing(session) ? "Preparing its worktree" : null;
+
 /** Every other project, when there is one: the fork starts there, seeded with this transcript. */
 function forkInto(session: SessionInfo): SessionCommand[] {
 	const targets = projectState.projects.filter(
@@ -429,6 +433,7 @@ function forkInto(session: SessionInfo): SessionCommand[] {
 			label: "Fork into",
 			section: "manage",
 			icon: "git-fork",
+			disabledReason: preparingReason(session),
 			options: {
 				title: "Fork into",
 				hint: "pick a project",
@@ -714,6 +719,7 @@ export function getSessionCommands(
 			label: "Fork",
 			section: "manage",
 			icon: "git-fork",
+			disabledReason: preparingReason(session),
 			run: () => fork(session),
 		},
 		...forkInto(session),

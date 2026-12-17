@@ -55,9 +55,7 @@
 	import TurnOpening from "./TurnOpening.svelte";
 	import LaunchRail from "./LaunchRail.svelte";
 	import { launchRail } from "../../utils/launch-rail.js";
-	import { launchProgress } from "../../stores/launch-progress.svelte.js";
 	import { projectState } from "../../stores/project-state.svelte.js";
-	import { getCurrentRoute } from "../../stores/router.svelte.js";
 	import { insertComposerReference } from "../input/composer-reference.svelte.js";
 	import TurnEconomics from "./TurnEconomics.svelte";
 	import SystemMessage from "./SystemMessage.svelte";
@@ -333,9 +331,6 @@
 	const launchState = $derived.by(() => {
 		const startedAt = launch?.startedAt ?? launchSend?.message.createdAt;
 		if (startedAt === undefined || (!launchTurn && !launchSend && !preparing)) return undefined;
-		// A launch's Git frames sit under its draft, then its session too.
-		const route = getCurrentRoute();
-		const launchKey = sessionState.currentId ?? (route.page === "chat" ? route.draftId : undefined);
 		const script = setupNotice?.setup?.source === "daemon"
 			? projectState.projects.find((project) => project.slug === activeSession?.projectSlug)?.setupScript?.trim().split("\n")[0]
 			: undefined;
@@ -344,7 +339,7 @@
 			readyAt: launch?.readyAt,
 			branch: activeSession?.git?.branch ?? launch?.branch,
 			agent: launchDriver === "opencode" ? "OpenCode" : "Claude",
-			progress: launchKey ? launchProgress.get(launchKey) : undefined,
+			gitSteps: activeSession?.launchSteps,
 			setup: setupNotice,
 			script: script || undefined,
 			// The server places the launching message as it hands the turn to the agent.

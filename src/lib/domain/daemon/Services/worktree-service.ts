@@ -1,9 +1,6 @@
 import { Context, type Effect, type Stream } from "effect";
 import type {
-	LaunchStep,
 	LaunchStepId,
-} from "../../../contracts/launch-progress.js";
-import type {
 	SessionWorktreeOwnership,
 	WorktreeIntent,
 } from "../../../contracts/session-workspace.js";
@@ -14,6 +11,7 @@ import type {
 	WorktreeCreationError,
 	WorktreeRecoveryError,
 } from "../../../contracts/worktree.js";
+import type { LaunchStepUpdate } from "../../../session/session-launch-steps.js";
 
 export interface WorktreeFolder {
 	readonly path: string;
@@ -28,11 +26,6 @@ export interface CreatedWorktrees {
 	readonly ownership: readonly SessionWorktreeOwnership[];
 }
 
-/** A launch step's new state; `detail` may be any length, the tracker clamps it. */
-export type LaunchStepUpdate = Pick<
-	LaunchStep,
-	"status" | "percent" | "detail"
->;
 export type LaunchStepReport = (
 	step: LaunchStepId,
 	update: LaunchStepUpdate,

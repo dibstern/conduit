@@ -13,6 +13,7 @@ import { Reactivity } from "effect/reactivity";
 import { assertAttachmentCatalogue } from "../../helpers/attachment-catalogue.js";
 import type { ProcessHarness } from "../../helpers/process-harness.js";
 import { claudeModels, pickClaudeModel } from "../helpers/draft-model.js";
+import { openCheckoutDetails } from "../helpers/model-picker.js";
 import { expect, test } from "../helpers/process-harness-fixture.js";
 import { AppPage } from "../page-objects/app.page.js";
 
@@ -154,6 +155,51 @@ async function timeLaunch(page: Page) {
 		);
 }
 
+/** The launch's Git progress from the server, on the row's preparing look and the session's rail. */
+async function expectCheckingOut(view: Page) {
+	const row = sessionRows(view).first();
+	await expect(row).toHaveAttribute("data-preparing", "");
+	await expect(row.getByTestId("session-launch-line")).toContainText(
+		"Checking out files",
+	);
+	await expect(view.getByTestId("launch-rail-line")).toContainText(
+		"Checking out files",
+	);
+}
+
+/** Fork, settle, move, terminal and diff: held while the session prepares, open once it is ready. */
+async function expectSessionActions(page: Page, open: boolean) {
+	for (const view of ["terminal", "diff"]) {
+		const toggle = page.getByTestId(`views-rail-${view}`);
+		if (open) await expect(toggle).toBeEnabled();
+		else await expect(toggle).toBeDisabled();
+	}
+	await page.getByTestId("views-rail-files").click();
+	const diffTab = page
+		.getByRole("tablist", { name: "Right pane" })
+		.getByRole("tab", { name: "Diff", exact: true });
+	if (open) await expect(diffTab).toBeEnabled();
+	else await expect(diffTab).toBeDisabled();
+	await page.getByTestId("right-pane-close").click();
+	const row = sessionRows(page).first();
+	await row.hover();
+	await row.locator(".session-more-btn").click();
+	for (const action of ["session-ctx-fork", "session-ctx-settle"]) {
+		const tile = page.getByTestId(action);
+		if (open) await expect(tile).not.toHaveAttribute("aria-disabled", "true");
+		else await expect(tile).toHaveAttribute("aria-disabled", "true");
+	}
+	await page.keyboard.press("Escape");
+	const details = await openCheckoutDetails(page);
+	await expect(
+		details.getByRole("heading", { name: "Worktrees", exact: true }),
+	).toHaveCount(open ? 1 : 0);
+	if (open)
+		await expect(details.getByTestId("picker-worktree").first()).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(details).toBeHidden();
+}
+
 async function chooseNewWorktree(page: Page, base?: string) {
 	await pickClaudeModel(page);
 	await page.getByTestId("draft-start-chip").click();
@@ -232,17 +278,21 @@ test("a new worktree send shows its preparing session on every client at once, s
 	expect(preparing.events).not.toContain("session.launch_ready");
 	const directory = String(preparing.directory);
 	expect(directory).not.toBe(harness.projectDir);
-	for (const view of [page, other])
-		await expect(view.getByTestId("launch-rail")).toBeVisible();
+	// Both clients follow Git, held at the gated file, and show the queued first message.
+	for (const view of [page, other]) {
+		await expectCheckingOut(view);
+		await expect(view.getByTestId("pending-input-text")).toHaveText(text);
+	}
 	await shoot("preparing-sender", page);
 	await shoot("preparing-watcher", other);
 
-	// A reload while Preparing keeps the row, the rail and the queued first message.
+	// A reload while Preparing keeps the row, the progress and the queued first message.
 	await other.reload();
 	await expect(sessionRows(other)).toHaveCount(1);
-	await expect(other.getByTestId("launch-rail")).toBeVisible();
+	await expectCheckingOut(other);
 	await expect(other.getByTestId("pending-input-text")).toHaveText(text);
 	await shoot("preparing-after-reload", other);
+	await expectSessionActions(page, false);
 
 	// A terminal and a diff asked for while Preparing wait for the worktree.
 	const terminal = Effect.runPromise(
@@ -267,8 +317,12 @@ test("a new worktree send shows its preparing session on every client at once, s
 			"data-session-id",
 			sessionId,
 		);
+		await expect(sessionRows(view).first()).not.toHaveAttribute(
+			"data-preparing",
+		);
 		await expect(view.locator(".msg-user")).toContainText(text);
 	}
+	await expectSessionActions(page, true);
 	// The first turn runs in the worktree.
 	await expect
 		.poll(
@@ -989,3 +1043,47 @@ test("a launch that fails returns what was typed and attached in its preparing s
 
 	record("typedWhilePreparing", { launch, typed, ended, ...repo.state() });
 });
+
+// conduit-test-cjak5.9: measured at 68-96 ms over four runs on a loaded 16-core Mac; five times
+// the slowest leaves room for CI.
+const CLICK_TO_ROW_BUDGET_MS = 500;
+
+test(
+	"a new worktree send shows its session row within the click-to-row budget",
+	{ tag: "@timed" },
+	async ({ harness, page }) => {
+		const repo = repository(harness.projectDir);
+		repo.commit("--allow-empty", "-m", "Initial commit");
+		await harness.restart();
+		const rpc = await harness.connect();
+		const draftId = randomUUID();
+		const text = "Time the row";
+		await Effect.runPromise(
+			rpc.rpc.SyncInputDraft({
+				key: { draft: draftId },
+				text,
+				projectSlug: "process-test",
+				originId: rpc.originId,
+			}),
+		);
+		const sender = new AppPage(page);
+		await sender.goto(`${harness.baseUrl}/draft/${draftId}?p=process-test`);
+		await expect(sender.input).toHaveValue(text);
+		await chooseNewWorktree(page);
+
+		const times = await timeLaunch(page);
+		await sender.sendBtn.click();
+		await expect(sessionRows(page)).toHaveCount(1);
+		const { click, row } = await times();
+		const clickToRowMs =
+			click === undefined || row === undefined ? null : row - click;
+		const evidence = `test-results/conduit-test-cjak5.9-click-to-row.json`;
+		mkdirSync(dirname(evidence), { recursive: true });
+		writeFileSync(
+			evidence,
+			`${JSON.stringify({ bead: "conduit-test-cjak5.9", clickToRowMs, budgetMs: CLICK_TO_ROW_BUDGET_MS }, null, 2)}\n`,
+		);
+		expect(clickToRowMs).not.toBeNull();
+		expect(clickToRowMs).toBeLessThan(CLICK_TO_ROW_BUDGET_MS);
+	},
+);

@@ -1,10 +1,9 @@
 Feature: A new-worktree launch shows its steps in the agent's reply slot
 
-Scenario Outline: The rail starts at the click, before the session exists
+Scenario Outline: The rail is on the session's page from the click, while its worktree is made
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the next draft resolves to worktree from the project file
-  And session creation takes 15000 ms
   And the launch is checking out files at 62 percent
   When I open a new draft in the default project
   And I type Fix the flaky sidebar test into the composer
@@ -26,7 +25,6 @@ Scenario Outline: An attached image moves into the sent message at the click
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the next draft resolves to worktree from the project file
-  And session creation takes 15000 ms
   And the launch is checking out files at 3 percent
   When I open a new draft in the default project
   And I drop a PNG onto the page outside the composer
@@ -48,7 +46,6 @@ Scenario: The rail's line stays still under reduced motion
   And the viewport is a desktop
   And reduced motion is enabled for the launch rail
   And the next draft resolves to worktree from the project file
-  And session creation takes 15000 ms
   And the launch is checking out files at 62 percent
   When I open a new draft in the default project
   And I type Fix the flaky sidebar test into the composer
@@ -89,8 +86,8 @@ Scenario Outline: Starting the agent ends at the handoff, and the turn opening t
   And the turn opening reads Sending… without a card or timer
   And the messages region visually matches launch-rail-done-<viewport> at 98 percent
   When I open the launch rail's steps
-  Then the launch rail reads "Fetch base branch: skipped · Create branch: done · Check out files: done · Init submodules: skipped · Run setup script: done · Start OpenCode: done"
-  And the launch step "Init submodules" says "Skipped · none"
+  Then the launch rail reads "Fetch base branch: done · Create branch: done · Check out files: done · Init submodules: done · Run setup script: done · Start OpenCode: done"
+  And the launch step "Create branch" says "conduit/fix-flaky-sidebar"
   And the launch step "Run setup script" says "Exited 0"
   And the messages region visually matches launch-rail-done-open-<viewport> at 98 percent
 
@@ -99,14 +96,16 @@ Examples:
   | desktop  |
   | phone    |
 
-Scenario Outline: A worktree Git cannot create leaves its error on the draft until the draft is edited
+Scenario Outline: A launch that fails hands its first message back to the draft with the error
   Given the conduit app is served with the connected mockup
   And the viewport is a <viewport>
   And the next draft resolves to worktree from the project file
-  And worktree creation fails with "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
+  And the launch is checking out files at 62 percent
   When I open a new draft in the default project
   And I type Fix the flaky sidebar test into the composer
   And I send the composer message
+  Then the launch rail says "Checking out files · 62%"
+  When the launch fails with "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
   Then the draft says it did not start: "Could not create worktree: fatal: a branch named 'conduit/fix-flaky-sidebar' already exists"
   And the draft shows no launch rail
   And the composer holds Fix the flaky sidebar test
@@ -118,6 +117,21 @@ Examples:
   | viewport |
   | desktop  |
   | phone    |
+
+Scenario: A preparing session's sidebar row says which Git step it is on, and keeps its place when ready
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And the next draft resolves to worktree from the project file
+  And the launch is checking out files at 62 percent
+  When I open a new draft in the default project
+  And I type Fix the flaky sidebar test into the composer
+  And I send the composer message
+  Then the launch's sidebar row says "Checking out files · 62%" while it prepares
+  And the session-list region visually matches launch-row-preparing-desktop at 98 percent
+  When the launch reports checking out files at 80 percent
+  Then the launch's sidebar row says "Checking out files · 80%" while it prepares
+  When the launch's worktree is ready
+  Then the launch's sidebar row is ready in the same place
 
 Scenario: A main-checkout send shows no launch rail
   Given the conduit app is served with the connected mockup

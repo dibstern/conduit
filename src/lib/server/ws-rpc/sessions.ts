@@ -5,7 +5,6 @@ import {
 	Clock,
 	Context,
 	Effect,
-	Exit,
 	Option,
 	Schema,
 	Semaphore,
@@ -43,15 +42,11 @@ import { saveGlobalSettings } from "../../daemon/global-settings.js";
 import { AccountDirectory } from "../../domain/daemon/Services/account-directory.js";
 import { DaemonSettings } from "../../domain/daemon/Services/daemon-settings.js";
 import { FolderTimeline } from "../../domain/daemon/Services/folder-timeline.js";
-import { LaunchProgressTracker } from "../../domain/daemon/Services/launch-progress.js";
 import { SessionActivityTag } from "../../domain/daemon/Services/session-activity.js";
 import { SessionGit } from "../../domain/daemon/Services/session-git.js";
 import { Usage } from "../../domain/daemon/Services/usage.js";
 import * as WorkspacePreparation from "../../domain/daemon/Services/workspace-preparation.js";
-import {
-	type LaunchStepReport,
-	WorktreeServiceTag,
-} from "../../domain/daemon/Services/worktree-service.js";
+import { WorktreeServiceTag } from "../../domain/daemon/Services/worktree-service.js";
 import { PersistenceProjectTag } from "../../domain/persistence/Services/persistence-service.js";
 import {
 	ContinuationTag,
@@ -787,7 +782,6 @@ export const sessionsHandlers = {
 										base: request.worktreeBase,
 										fromOrigin: request.worktreeFromOrigin,
 									},
-									launchId: request.launchId,
 									draft: { id: draftId, text: request.draftText ?? "" },
 								}
 							: {
@@ -891,95 +885,65 @@ export const sessionsHandlers = {
 						});
 					const sessionId = mcpLaunch?.sessionId ?? createLocalSessionId();
 					const startedAt = yield* Clock.currentTimeMillis;
-					// The browser watches this attempt's Git steps until the session exists.
-					const tracker = yield* Effect.serviceOption(LaunchProgressTracker);
-					const progress =
-						request.launchId !== undefined && Option.isSome(tracker)
-							? { launchId: request.launchId, tracker: tracker.value }
-							: undefined;
-					if (progress) yield* progress.tracker.begin(progress.launchId);
-					const report: LaunchStepReport | undefined =
-						progress &&
-						((step, update) =>
-							progress.tracker.step(progress.launchId, step, update));
-					const session = yield* workspace
-						.withLaunch(
-							sessionId,
-							Effect.uninterruptibleMask((restore) =>
-								Effect.gen(function* () {
-									// The id belongs to this launch, but no session exists until Git succeeds.
-									const intent = yield* restore(
-										WorkspacePreparation.reserveNewWorktree(
-											{
-												projectSlug: config.slug,
-												sessionId,
-												folders: [
-													config.projectDir,
-													...(config.extraFolders ?? []),
-												],
-												base: request.worktreeBase,
-												fromOrigin: request.worktreeFromOrigin,
-											},
-											report,
-										),
-									);
-									const ownership = yield* restore(
-										WorkspacePreparation.materialize(intent, report),
-									);
-									const session = yield* restore(
-										createSessionForClient({
-											...options,
-											sessionId,
-											directory: intent.directory,
-											initializeWorkspace: (id: string) =>
-												Effect.forEach(
-													Object.entries(intent.worktree.worktrees),
-													([folder, path], index) =>
-														workspace.move(
-															id,
-															path,
-															"launch",
-															"conduit",
-															folder,
-															index === 0
-																? ownership.map((owned) => ({
-																		...owned,
-																		startedAt,
-																	}))
-																: undefined,
-														),
-													{ discard: true },
-												),
-										}),
-									).pipe(
-										Effect.catchCause((cause) =>
-											WorkspacePreparation.undo(intent).pipe(
-												Effect.andThen(Effect.failCause(cause)),
+					const session = yield* workspace.withLaunch(
+						sessionId,
+						Effect.uninterruptibleMask((restore) =>
+							Effect.gen(function* () {
+								// The id belongs to this launch, but no session exists until Git succeeds.
+								const intent = yield* restore(
+									WorkspacePreparation.reserveNewWorktree({
+										projectSlug: config.slug,
+										sessionId,
+										folders: [
+											config.projectDir,
+											...(config.extraFolders ?? []),
+										],
+										base: request.worktreeBase,
+										fromOrigin: request.worktreeFromOrigin,
+									}),
+								);
+								const ownership = yield* restore(
+									WorkspacePreparation.materialize(intent),
+								);
+								const session = yield* restore(
+									createSessionForClient({
+										...options,
+										sessionId,
+										directory: intent.directory,
+										initializeWorkspace: (id: string) =>
+											Effect.forEach(
+												Object.entries(intent.worktree.worktrees),
+												([folder, path], index) =>
+													workspace.move(
+														id,
+														path,
+														"launch",
+														"conduit",
+														folder,
+														index === 0
+															? ownership.map((owned) => ({
+																	...owned,
+																	startedAt,
+																}))
+															: undefined,
+													),
+												{ discard: true },
 											),
+									}),
+								).pipe(
+									Effect.catchCause((cause) =>
+										WorkspacePreparation.undo(intent).pipe(
+											Effect.andThen(Effect.failCause(cause)),
 										),
-									);
-									const setup = yield* Effect.serviceOption(SessionSetupTag);
-									if (setup._tag === "Some")
-										yield* setup.value.start(session.id, intent.directory);
-									return session;
-								}),
-							),
-						)
-						.pipe(
-							Effect.onExit((exit) =>
-								progress === undefined
-									? Effect.void
-									: progress.tracker.finish(
-											progress.launchId,
-											Exit.isSuccess(exit)
-												? undefined
-												: Option.match(Failure.firstFailure(exit.cause), {
-														onNone: () => "The launch stopped.",
-														onSome: (error) => error.message,
-													}),
-										),
-							),
-						);
+									),
+								);
+								const setup = yield* Effect.serviceOption(SessionSetupTag);
+								if (setup._tag === "Some")
+									yield* setup.value.start(session.id, intent.directory);
+								return session;
+							}),
+						),
+					);
 					return { projectSlug: request.projectSlug, sessionId: session.id };
 				}
 				if (

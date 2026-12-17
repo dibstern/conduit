@@ -302,6 +302,13 @@ export function isSessionSnoozed(session: SessionInfo, now: number): boolean {
 	);
 }
 
+/** Its worktree is still being made, so fork, move, settle, Terminal and Diff wait for ready. */
+export function isSessionPreparing(
+	session: Pick<SessionInfo, "launch"> | undefined,
+): boolean {
+	return session?.launch?.phase === "preparing";
+}
+
 export function isSessionWoken(session: SessionInfo, now: number): boolean {
 	return (
 		session.wokenAt != null ||

@@ -25,6 +25,7 @@
 	const label = $derived(sessionViews.find((entry) => entry.id === view)?.label ?? "Files");
 	const expandLabel = $derived(forcedExpanded ? `Not enough room to show chat beside ${label}` : `${expanded ? "Restore" : "Expand"} ${label} pane`);
 	const preview = $derived(view === "files" && sessionViewState.filePreview !== null);
+	const diffDisabled = $derived(sessionViews.find((entry) => entry.id === "diff")?.disabled?.() === true);
 	// The phone's Browser is full screen over the session bar, with its own header (V8).
 	const phoneBrowser = $derived(sessionViewState.compact && view === "browser");
 
@@ -122,7 +123,7 @@
 						{#if view === "servers" || view === "browser"}
 							<h2 class="m-0 px-1 text-sm font-medium text-text">{label}</h2>
 						{:else}
-							<Tabs value={view} options={[{ value: "files", label: "Files" }, { value: "diff", label: "Diff" }]} label="Right pane" variant="pill" onValueChange={setRightPaneView} />
+							<Tabs value={view} options={[{ value: "files", label: "Files" }, { value: "diff", label: "Diff", disabled: diffDisabled }]} label="Right pane" variant="pill" onValueChange={setRightPaneView} />
 						{/if}
 					</div>
 					{#if view === "browser"}

@@ -15,13 +15,33 @@ import { withSessionWorktreeStatus } from "../../project-services/Services/sessi
 import { AccountDirectory } from "./account-directory.js";
 import { ReadRequest } from "./read-request.js";
 import { resolveSessionAccountIds } from "./session-accounts.js";
-import { openChildRuns, SessionActivityTag } from "./session-activity.js";
+import {
+	openChildRuns,
+	type SessionActivity,
+	SessionActivityTag,
+} from "./session-activity.js";
 import { SessionGit } from "./session-git.js";
 
 export interface SessionRowsScope {
 	readonly slug: string;
 	readonly folders: readonly [string, ...string[]];
 }
+
+/** The row's transient Sidebar Overlay facts, each only while it holds. */
+const overlayFacts = (activity: SessionActivity, sessionId: string) => {
+	const compacting = activity.compactions.compactingOf(sessionId);
+	const retrying = activity.retries.retryingOf(sessionId);
+	const launchSteps = activity.launches.stepsOf(sessionId);
+	const servers = activity.background.serversOf(sessionId, activity.gateUrls);
+	const goalPhase = activity.goals.phaseOf(sessionId);
+	return {
+		...(compacting === undefined ? {} : { compacting }),
+		...(retrying === undefined ? {} : { retrying }),
+		...(launchSteps === undefined ? {} : { launchSteps }),
+		...(servers.length === 0 ? {} : { servers }),
+		...(goalPhase === undefined ? {} : { goalPhase }),
+	};
+};
 
 type SessionListOptions = Omit<
 	NonNullable<Parameters<ReadQueryEffect["listSessionInfos"]>[1]>,
@@ -140,13 +160,7 @@ export const makeSessionRows = (
 										confirmedStop: true,
 										excludeRetainedSteers: keepsSteers,
 									});
-						const compacting = activity.compactions.compactingOf(session.id);
-						const retrying = activity.retries.retryingOf(session.id);
-						const servers = activity.background.serversOf(
-							session.id,
-							activity.gateUrls,
-						);
-						const goalPhase = activity.goals.phaseOf(session.id);
+						const overlay = overlayFacts(activity, session.id);
 						const git = yield* (
 							sessionGit._tag === "Some"
 								? sessionGit.value.read(session.id)
@@ -183,10 +197,7 @@ export const makeSessionRows = (
 								: {
 										canStop: !(stop.owners.length === 0 && stop.retainedSteers),
 									}),
-							...(compacting === undefined ? {} : { compacting }),
-							...(retrying === undefined ? {} : { retrying }),
-							...(servers.length === 0 ? {} : { servers }),
-							...(goalPhase === undefined ? {} : { goalPhase }),
+							...overlay,
 						};
 					}),
 				);

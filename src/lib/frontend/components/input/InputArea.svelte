@@ -47,7 +47,6 @@
 	import PendingInputTray from "./PendingInputTray.svelte";
 	import { openSideThreads } from "../session/side-threads.svelte.js";
 	import { currentChat, getSessionPhase, isProcessing, launchErrors, registerInputDraft } from "../../stores/chat.svelte.js";
-	import { watchLaunchProgress } from "../../stores/launch-progress.svelte.js";
 	import { send, stop, turn as readTurn } from "../../stores/turn.svelte.js";
 	import { clock } from "../../stores/clock.svelte.js";
 	import { approvals } from "../../stores/composer-settings.svelte.js";
@@ -986,16 +985,12 @@
 				cursorPos = 0;
 				sendingAttachmentIds = attachmentIds;
 			}
-			// A new worktree streams this attempt's Git steps while its session prepares.
-			const launchId = draft?.newWorktree && draft.draftId ? crypto.randomUUID() : undefined;
-			const releaseLaunchProgress = launchId && draft?.draftId ? watchLaunchProgress(draft.draftId, launchId) : undefined;
 			const pick = getDraftPick();
-			if (launchId && draft?.draftId && pick) launchedDrafts.set(draft.draftId, { pick, worktreeBase: draft.worktreeBase ?? null, worktreeFromOrigin: draft.worktreeFromOrigin === true });
+			if (draft?.newWorktree && draft.draftId && pick) launchedDrafts.set(draft.draftId, { pick, worktreeBase: draft.worktreeBase ?? null, worktreeFromOrigin: draft.worktreeFromOrigin === true });
 			const destination = draft ? {
-				draft: launchId ? { ...draft, launchId } : draft,
+				draft,
 				onCreated: (sessionId: string) => {
 					createdSessionId = sessionId;
-					releaseLaunchProgress?.(sessionId);
 				},
 			} : sentFromSessionId ? { sessionId: sentFromSessionId } : undefined;
 			if (!destination) return false;
@@ -1008,7 +1003,7 @@
 				attachments: draftAttachments.flatMap(({ id, name, mime, size, hash }) =>
 					attachmentIds.includes(id) ? Option.toArray(decodeAttachmentRef({ attachmentHash: hash, mime, name })).map((source) => ({ id, name, mime, size, source })) : []),
 				...destination,
-			}).finally(() => releaseLaunchProgress?.());
+			});
 			const sentToSessionId = sentFromSessionId ?? createdSessionId;
 			if (outcome.kind === "failed" || outcome.kind === "refused") {
 				// No session was made, so the draft never left this view.

@@ -22,6 +22,7 @@ import type {
 import { deriveSessionActivity } from "../../../session/session-activity-view.js";
 import { makeSessionCompactions } from "../../../session/session-compactions.js";
 import { makeSessionGoals } from "../../../session/session-goals.js";
+import { makeSessionLaunchSteps } from "../../../session/session-launch-steps.js";
 import { makeSessionRetries } from "../../../session/session-retries.js";
 import type {
 	BackgroundTask,
@@ -342,6 +343,8 @@ export interface SessionActivity {
 	readonly retries: ReturnType<typeof makeSessionRetries>;
 	/** 8.1: each session's goal tracker, whose phase rides its row. */
 	readonly goals: ReturnType<typeof makeSessionGoals>;
+	/** Each preparing session's Git steps; Session Launch reports them, its row carries them. */
+	readonly launches: ReturnType<typeof makeSessionLaunchSteps>;
 	/**
 	 * Each server port the Preview Gate serves, to its https link; the gate is its one writer, and a
 	 * write re-sends the rows of the session serving that port.
@@ -418,6 +421,7 @@ export const makeSessionActivity: Effect.Effect<SessionActivity> = Effect.gen(
 		const compactions = makeSessionCompactions();
 		const retries = makeSessionRetries();
 		const goals = makeSessionGoals();
+		const launches = makeSessionLaunchSteps();
 		const announce =
 			<A extends unknown[]>(move: (sessionId: string, ...rest: A) => boolean) =>
 			(sessionId: string, ...rest: A): boolean => {
@@ -505,6 +509,11 @@ export const makeSessionActivity: Effect.Effect<SessionActivity> = Effect.gen(
 					for (const sessionId of moved) changed(sessionId);
 					return moved;
 				},
+			},
+			launches: {
+				stepsOf: launches.stepsOf,
+				report: announce(launches.report),
+				drop: announce(launches.drop),
 			},
 			goals: {
 				phaseOf: goals.phaseOf,

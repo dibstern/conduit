@@ -5,7 +5,11 @@ import {
 	selectBrowserTab,
 	sessionBrowserTabs,
 } from "../../stores/browser-tabs.svelte.js";
-import { findSession, sessionState } from "../../stores/session.svelte.js";
+import {
+	findSession,
+	isSessionPreparing,
+	sessionState,
+} from "../../stores/session.svelte.js";
 import {
 	type RightPaneView,
 	sessionViewState,
@@ -24,7 +28,7 @@ export type SessionView = {
 	icon: string;
 	badge?: () => number | undefined;
 	shortcut: number;
-	disabled?: boolean;
+	disabled?: () => boolean;
 	/** A hidden view leaves the rail, the phone view cards and its shortcut. */
 	hidden?: () => boolean;
 	loadPane?: () => Promise<{
@@ -37,6 +41,9 @@ export type SessionView = {
 	isOn: () => boolean;
 	select: () => void;
 };
+
+const currentPreparing = () =>
+	isSessionPreparing(findSession(sessionState.currentId ?? ""));
 
 const browserView: SessionView = {
 	id: "browser",
@@ -83,6 +90,7 @@ export const sessionViews: readonly SessionView[] = [
 		icon: "terminal",
 		shortcut: 2,
 		badge: () => terminalState.unreadPtyIds.size || undefined,
+		disabled: currentPreparing,
 		isOn: () => terminalState.panelOpen,
 		// A desktop Browser steps aside for the Terminal and floats in the player.
 		select: () => {
@@ -102,6 +110,7 @@ export const sessionViews: readonly SessionView[] = [
 		icon: "code",
 		shortcut: 3,
 		loadPane: () => import("../diff/SessionDiff.svelte"),
+		disabled: currentPreparing,
 		isOn: () =>
 			sessionViewState.rightPaneView === "diff" &&
 			(!sessionViewState.compact || !terminalState.panelOpen),

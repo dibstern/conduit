@@ -80,6 +80,43 @@ export const SessionLaunchKindSchema = Schema.Literals([
 ]);
 export type SessionLaunchKind = typeof SessionLaunchKindSchema.Type;
 
+/** A new-worktree launch's Git steps, in the order they run. */
+export const LAUNCH_STEP_IDS = [
+	"fetch",
+	"branch",
+	"checkout",
+	"submodules",
+] as const;
+export const LaunchStepIdSchema = Schema.Literals(LAUNCH_STEP_IDS);
+export type LaunchStepId = typeof LaunchStepIdSchema.Type;
+
+export const LaunchStepStatusSchema = Schema.Literals([
+	"pending",
+	"running",
+	"done",
+	"skipped",
+	"warning",
+	"failed",
+]);
+export type LaunchStepStatus = typeof LaunchStepStatusSchema.Type;
+
+export const LAUNCH_STEP_DETAIL_MAX_LENGTH = 200;
+
+/** One Git step of a preparing launch, as its session row's overlay carries it. */
+export const LaunchStepSchema = Schema.Struct({
+	id: LaunchStepIdSchema,
+	status: LaunchStepStatusSchema,
+	startedAt: Schema.optional(Schema.Number),
+	endedAt: Schema.optional(Schema.Number),
+	percent: Schema.optional(
+		Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+	),
+	detail: Schema.optional(
+		Schema.String.check(Schema.isMaxLength(LAUNCH_STEP_DETAIL_MAX_LENGTH)),
+	),
+});
+export type LaunchStep = typeof LaunchStepSchema.Type;
+
 /**
  * The session.created metadata source of a launch that predates session.created's `launch`
  * (cjak5.4). The projector derives those launches' columns from it.

@@ -75,7 +75,6 @@ import {
 	ClaudeSettingsTrustBoundaryError,
 	ResolvedClaudeSettingsSchema,
 } from "./claude-settings.js";
-import { LaunchProgressSchema } from "./launch-progress.js";
 import {
 	AccountSwitchBusy,
 	AccountUnroutable,
@@ -2941,8 +2940,6 @@ const CreateSessionWire = Rpc.make("CreateSession", {
 		draftText: Schema.optional(Schema.String),
 		title: Schema.optional(Schema.String),
 		newWorktree: Schema.optional(Schema.Boolean),
-		/** Names this attempt's new-worktree launch for SubscribeLaunchProgress. */
-		launchId: Schema.optional(NonEmptyString),
 		/** A local launch's first message, admitted in the commit that creates the session. A
 		 *  retry with the same input id returns the session that input already reached. */
 		firstMessage: Schema.optional(
@@ -4534,14 +4531,6 @@ export const SubscribeDaemonSettings = Rpc.make("SubscribeDaemonSettings", {
 	stream: true,
 });
 
-/** A new-worktree launch's steps, by CreateSession's launchId: the current snapshot, then every change. */
-export const SubscribeLaunchProgress = Rpc.make("SubscribeLaunchProgress", {
-	payload: { launchId: NonEmptyString },
-	success: LaunchProgressSchema,
-	error: WsRpcError,
-	stream: true,
-});
-
 // Browser Tabs. The requests are above, in wsRpcRequests.
 
 /** Every project's Browser Tabs (global Audience): the whole list on subscribe, then again on each change. */
@@ -4763,7 +4752,6 @@ export const WsRpcGroup = RpcGroup.make(
 	SubscribeServerStatus,
 	SubscribePageTools,
 	SubscribeDaemonSettings,
-	SubscribeLaunchProgress,
 	SubscribeBrowserTabs,
 	...wsRpcRequests.map((entry) => ("rpc" in entry ? entry.rpc : entry)),
 );

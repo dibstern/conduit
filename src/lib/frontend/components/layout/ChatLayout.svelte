@@ -462,7 +462,7 @@
 			const view = matchSessionViewShortcut(event);
 			if (!view || event.defaultPrevented) return;
 			event.preventDefault();
-			if (sessionState.currentId && !view.disabled) view.select();
+			if (sessionState.currentId && !view.disabled?.()) view.select();
 		}
 		window.addEventListener("keydown", handleViewShortcut);
 		return () => window.removeEventListener("keydown", handleViewShortcut);

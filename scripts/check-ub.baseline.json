@@ -289,7 +289,7 @@
 			"lib.domain.daemon.Services.session-activity.makeLedgerTasks": 84
 		},
 		"src/lib/domain/daemon/Services/session-rows.ts": {
-			"lib.domain.daemon.Services.session-rows.makeSessionRows": 25
+			"lib.domain.daemon.Services.session-rows.makeSessionRows": 21
 		},
 		"src/lib/domain/daemon/Services/shell-subscription.ts": {
 			"lib.domain.daemon.Services.shell-subscription.subscribeShellProjects": 25
@@ -919,7 +919,7 @@
 			"lib.frontend.utils.history-logic.historyToChatMessages": 67
 		},
 		"src/lib/frontend/utils/launch-rail.ts": {
-			"lib.frontend.utils.launch-rail.launchRail": 25
+			"lib.frontend.utils.launch-rail.launchRail": 15
 		},
 		"src/lib/frontend/utils/links.ts": {
 			"lib.frontend.utils.links.localLinkTarget": 6

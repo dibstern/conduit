@@ -1,10 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { Stream } from "effect";
-import type {
-	LaunchProgress,
-	LaunchStep,
-} from "../../../src/lib/contracts/launch-progress.js";
-import { WorktreeCreationError } from "../../../src/lib/contracts/worktree.js";
+import type { LaunchStep } from "../../../src/lib/contracts/session-workspace.js";
 import type { HistoryMessageSchema } from "../../../src/lib/contracts/ws-rpc.js";
 import { rowActivity } from "../../../test/e2e/helpers/rpc-mock.js";
 import { detailRowsOf } from "../../../test/helpers/detail-rows.js";
@@ -57,55 +52,32 @@ const setupMessage = (setup: Exclude<Setup, "is missing">): History => {
 	};
 };
 
-/** The server's launch frames: the latest one, held open as the live subscription is. */
-function streamLaunch(
-	page: Page,
-	phase: LaunchProgress["phase"],
-	steps: readonly LaunchStep[],
-) {
-	requireRpcControl(page).setStubs({
-		SubscribeLaunchProgress: ({ launchId }) =>
-			Stream.concat(
-				Stream.make({ launchId, phase, steps, sequence: 1 }),
-				Stream.never,
-			),
-	});
-}
-
-/** A launch that made its worktree, whose session opens with the setup script in the given state. */
-function launchWorktree(page: Page, setup: Setup) {
-	streamLaunch(page, "done", [
-		{ id: "fetch", status: "skipped" },
-		{
-			id: "branch",
-			status: "done",
-			detail: BRANCH,
-			startedAt: STARTED_AT + 100,
-			endedAt: STARTED_AT + 300,
-		},
-		{
-			id: "checkout",
-			status: "done",
-			percent: 100,
-			startedAt: STARTED_AT + 300,
-			endedAt: READY_AT - 100,
-		},
-		{ id: "submodules", status: "skipped", detail: "none" },
-	]);
-	const rpc = requireRpcControl(page);
-	rpc.setStubs({
-		CreateSession: async (payload) => {
-			rpc.upsertShellRow({
-				id: SESSION,
-				accountId:
-					typeof payload["instanceId"] === "string"
-						? payload["instanceId"]
-						: null,
-				title: PROMPT,
-				status: setup === "failed" ? "idle" : "busy",
-				activity: rowActivity(setup !== "failed"),
-				projectSlug: "myapp",
-				updatedAt: PINNED_CLOCK_MS,
+/** The launch's session row, as the server's shell feed sends it. */
+const launchRow = (
+	accountId: unknown,
+	launch:
+		| { readonly phase: "preparing"; readonly steps: readonly LaunchStep[] }
+		| { readonly phase: "ready"; readonly setup: Setup },
+) => ({
+	id: SESSION,
+	accountId: typeof accountId === "string" ? accountId : null,
+	title: PROMPT,
+	status:
+		launch.phase === "ready" && launch.setup !== "failed" ? "busy" : "idle",
+	activity: rowActivity(launch.phase === "ready" && launch.setup !== "failed"),
+	projectSlug: "myapp",
+	updatedAt: PINNED_CLOCK_MS,
+	...(launch.phase === "preparing"
+		? {
+				launch: {
+					kind: "new-worktree",
+					phase: "preparing",
+					startedAt: PINNED_CLOCK_MS,
+					branch: BRANCH,
+				},
+				launchSteps: launch.steps,
+			}
+		: {
 				git: { branch: BRANCH, worktree: "fix-flaky-sidebar" },
 				launch: {
 					kind: "new-worktree",
@@ -114,7 +86,44 @@ function launchWorktree(page: Page, setup: Setup) {
 					readyAt: READY_AT,
 					branch: BRANCH,
 				},
-			});
+			}),
+});
+
+/** A launch's Git steps partway through checking out its files. */
+const checkingOut = (percent: number): readonly LaunchStep[] => [
+	{ id: "fetch", status: "skipped" },
+	{
+		id: "branch",
+		status: "done",
+		detail: BRANCH,
+		startedAt: PINNED_CLOCK_MS,
+		endedAt: PINNED_CLOCK_MS,
+	},
+	{ id: "checkout", status: "running", percent, startedAt: PINNED_CLOCK_MS },
+	{ id: "submodules", status: "pending" },
+];
+
+/** The send starts the session at once: the server answers with its preparing row. */
+function launchPreparing(page: Page, steps: readonly LaunchStep[]) {
+	const rpc = requireRpcControl(page);
+	rpc.setStubs({
+		CreateSession: async (payload) => {
+			rpc.upsertShellRow(
+				launchRow(payload["instanceId"], { phase: "preparing", steps }),
+			);
+			return { projectSlug: "myapp", sessionId: SESSION };
+		},
+	});
+}
+
+/** A launch that made its worktree, whose session opens with the setup script in the given state. */
+function launchWorktree(page: Page, setup: Setup) {
+	const rpc = requireRpcControl(page);
+	rpc.setStubs({
+		CreateSession: async (payload) => {
+			rpc.upsertShellRow(
+				launchRow(payload["instanceId"], { phase: "ready", setup }),
+			);
 			rpc.setDetailRows(
 				SESSION,
 				setup === "is missing" ? [] : detailRowsOf(setupMessage(setup)),
@@ -124,31 +133,63 @@ function launchWorktree(page: Page, setup: Setup) {
 	});
 }
 
+/** The launch's CreateSession, which carries its first message. */
+const launchRequest = (page: Page) =>
+	requireRpcControl(page).waitForRequest(
+		(candidate) => sentInput(candidate)?.["text"] === PROMPT,
+	);
+
+const launchItem = (page: Page) =>
+	page.locator(`#session-list [data-session-id="${SESSION}"]`);
+
+/** The launch row's place in the session list while it prepared. */
+const preparingPlace = new WeakMap<Page, number>();
+
+const placeOf = (page: Page) =>
+	page
+		.locator("#session-list [data-session-id]")
+		.evaluateAll(
+			(rows, id) =>
+				rows.findIndex((row) => row.getAttribute("data-session-id") === id),
+			SESSION,
+		);
+
 const summary = (page: Page) => page.getByTestId("launch-rail-summary");
 const squash = (text: string) => text.replace(/\s+/g, "");
 
 export const launchRailHandlers: StepHandler[] = [
 	{
-		name: "stream a checkout in progress",
+		name: "start a launch checking out its files",
 		match: /^the launch is checking out files at (\d+) percent$/,
-		run: ({ world, match }) => {
-			streamLaunch(world.page, "running", [
-				{ id: "fetch", status: "skipped" },
-				{
-					id: "branch",
-					status: "done",
-					detail: BRANCH,
-					startedAt: PINNED_CLOCK_MS,
-					endedAt: PINNED_CLOCK_MS,
-				},
-				{
-					id: "checkout",
-					status: "running",
-					percent: Number(match[1]),
-					startedAt: PINNED_CLOCK_MS,
-				},
-				{ id: "submodules", status: "pending" },
-			]);
+		run: ({ world, match }) =>
+			launchPreparing(world.page, checkingOut(Number(match[1]))),
+	},
+	{
+		name: "report the launch's checkout",
+		match: /^the launch reports checking out files at (\d+) percent$/,
+		run: async ({ world, match }) => {
+			const rpc = requireRpcControl(world.page);
+			rpc.upsertShellRow(
+				launchRow((await launchRequest(world.page)).payload["instanceId"], {
+					phase: "preparing",
+					steps: checkingOut(Number(match[1])),
+				}),
+			);
+		},
+	},
+	{
+		name: "make the launch's worktree",
+		match: /^the launch's worktree is ready$/,
+		run: async ({ world }) => {
+			const rpc = requireRpcControl(world.page);
+			rpc.upsertShellRow({
+				...launchRow((await launchRequest(world.page)).payload["instanceId"], {
+					phase: "ready",
+					setup: "is missing",
+				}),
+				status: "idle",
+				activity: rowActivity(false),
+			});
 		},
 	},
 	{
@@ -162,10 +203,7 @@ export const launchRailHandlers: StepHandler[] = [
 		match: /^the server hands the launch to the agent$/,
 		run: async ({ world }) => {
 			const rpc = requireRpcControl(world.page);
-			// The launch's CreateSession carries its first message.
-			const request = await rpc.waitForRequest(
-				(candidate) => sentInput(candidate)?.["text"] === PROMPT,
-			);
+			const request = await launchRequest(world.page);
 			// The server places the launching message as the agent takes it; its inputId replaces the browser's copy.
 			rpc.setDetailRows(SESSION, [
 				...detailRowsOf(setupMessage("succeeded")),
@@ -290,18 +328,42 @@ export const launchRailHandlers: StepHandler[] = [
 		},
 	},
 	{
-		name: "fail the worktree",
-		match: /^worktree creation fails with "([^"]+)"$/,
-		run: ({ world, match }) => {
-			requireRpcControl(world.page).setStubs({
-				CreateSession: () => {
-					throw new WorktreeCreationError({
-						reason: "git-failed",
-						path: "/src/personal/conduit",
-						message: match[1] ?? "",
-					});
-				},
+		name: "fail the launch",
+		match: /^the launch fails with "([^"]+)"$/,
+		run: async ({ world, match }) => {
+			const rpc = requireRpcControl(world.page);
+			const draftId = String(
+				(await launchRequest(world.page)).payload["draftId"],
+			);
+			// One commit hands the first message back to its draft with the error and deletes the session.
+			rpc.returnInputDraft(draftId, PROMPT, match[1] ?? "");
+			rpc.removeShellRow(SESSION, {
+				returnedTo: draftId,
+				projectSlug: "myapp",
 			});
+		},
+	},
+	{
+		name: "assert the preparing sidebar row",
+		match: /^the launch's sidebar row says "([^"]+)" while it prepares$/,
+		run: async ({ world, match }) => {
+			const item = launchItem(world.page);
+			await expect(item).toHaveAttribute("data-preparing", "");
+			await expect(item.getByTestId("session-launch-line")).toHaveText(
+				match[1] ?? "",
+			);
+			preparingPlace.set(world.page, await placeOf(world.page));
+		},
+	},
+	{
+		name: "assert the ready sidebar row kept its place",
+		match: /^the launch's sidebar row is ready in the same place$/,
+		run: async ({ world }) => {
+			const item = launchItem(world.page);
+			await expect(item).toHaveCount(1);
+			await expect(item).not.toHaveAttribute("data-preparing");
+			await expect(item.getByTestId("session-launch-line")).toHaveCount(0);
+			expect(await placeOf(world.page)).toBe(preparingPlace.get(world.page));
 		},
 	},
 	{

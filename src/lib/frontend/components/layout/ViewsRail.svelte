@@ -10,7 +10,7 @@
 		value: view.id,
 		label: view.title?.() ?? view.label,
 		shortcut: viewShortcutHint(view),
-		disabled: view.disabled === true,
+		disabled: view.disabled?.() === true,
 		testId: `views-rail-${view.id}`,
 	})));
 	const pressed = $derived(railViews.filter((view) => view.isOn()).map((view) => view.id));

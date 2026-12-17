@@ -1,4 +1,5 @@
 import {
+	isSessionPreparing,
 	isSessionSnoozed,
 	sessionAttention,
 } from "../stores/session.svelte.js";
@@ -24,7 +25,11 @@ export function getSessionActionState(session: SessionInfo, now: number) {
 		pinned,
 		settled,
 		snoozed,
-		settleDisabledReason: pinned ? "Unpin to settle" : null,
+		settleDisabledReason: pinned
+			? "Unpin to settle"
+			: isSessionPreparing(session)
+				? "Preparing its worktree"
+				: null,
 		snoozeVisible: !settled,
 		snoozeDisabledReason: pinned
 			? "Unpin to snooze"

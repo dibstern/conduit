@@ -15,6 +15,7 @@ import type {
 	ProviderSessionCapabilities,
 } from "./contracts/provider-instance.js";
 import {
+	LaunchStepSchema,
 	SessionLaunchKindSchema,
 	SessionWorkspaceSchema,
 } from "./contracts/session-workspace.js";
@@ -538,6 +539,8 @@ export const SessionInfoSchema = Schema.Struct({
 			branch: Schema.optional(Schema.String),
 		}),
 	),
+	/** Sidebar Overlay: a preparing launch's Git steps so far, gone once its preparation ends. */
+	launchSteps: Schema.optional(Schema.Array(LaunchStepSchema)),
 	workspaceHint: Schema.optional(Schema.String),
 	workspaceMismatch: Schema.optional(
 		Schema.Struct({ actualPath: Schema.String }),

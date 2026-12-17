@@ -117,7 +117,6 @@ import {
 	ManagedOpenCodeLifecycleLive,
 	makeInstanceManagerStateLive,
 } from "../Services/instance-manager-service.js";
-import { LaunchProgressTrackerLive } from "../Services/launch-progress.js";
 import { McpAccessLive } from "../Services/mcp-access.js";
 import {
 	type OpenCodeInstances,
@@ -913,7 +912,6 @@ export const makeDaemonLive = (options: DaemonLiveOptions) => {
 			setupTimeoutMs: ENV.worktreeSetupTimeoutMs,
 		}),
 		MessageSurfacingSettingsLive,
-		LaunchProgressTrackerLive,
 		McpAccessLive,
 	).pipe(Layer.provideMerge(withProviderAdapters));
 	const withSessionGit = Layer.unwrap(

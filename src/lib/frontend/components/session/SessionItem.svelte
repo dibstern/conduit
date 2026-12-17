@@ -72,7 +72,8 @@
 	import SessionRenameInput from "./SessionRenameInput.svelte";
 	import ProjectMark from "../ui/ProjectMark.svelte";
 	import Tooltip from "../ui/Tooltip.svelte";
-	import { isSessionWoken } from "../../stores/session.svelte.js";
+	import { isSessionPreparing, isSessionWoken } from "../../stores/session.svelte.js";
+	import { preparingLine } from "../../utils/launch-rail.js";
 	import { getWokenSessionText } from "../../utils/session-lifecycle.js";
 	import { getSessionActionState, getSwipeStage, LONG_PRESS_DELAY_MS, MOVEMENT_SLOP_PX } from "../../utils/swipe.js";
 	import { onDestroy } from "svelte";
@@ -224,6 +225,9 @@
 		: session.snoozedUntil == null ? snoozedUntilText
 		: `Until ${snoozedUntilText}`,
 	);
+	// While its worktree is made, the row says which Git step it is on in place of its time.
+	const preparing = $derived(isSessionPreparing(session));
+	const metaLine = $derived(preparing ? preparingLine(session.launchSteps) : metaText);
 	const woken = $derived(isSessionWoken(session, now) && !snoozed);
 	const wokeReason = $derived(session.wokenAt != null ? (session.wokeBecause ?? "time") : "time");
 	const wokeText = $derived(getWokenSessionText(session));
@@ -277,7 +281,7 @@
 			displayTitle,
 			projectLabel,
 			gitLabel,
-			metaText,
+			metaLine,
 			woken ? wokeText : "",
 		]
 			.filter((part) => part)
@@ -627,6 +631,7 @@
 	{dragging}
 	{offset}
 	data-session-id={session.id}
+	data-preparing={preparing ? "" : undefined}
 	aria-label={ariaLabel}
 	onclick={handleClick}
 	onclickcapture={suppressGestureClick}
@@ -729,7 +734,7 @@
 		</span>
 
 		<span class="flex items-center gap-[6px] text-[12.5px] md:text-[11.5px] leading-[1.5] text-text-dimmer whitespace-nowrap font-sans">
-			<span class="session-item-meta min-w-0 truncate tabular-nums">{metaText}</span>
+			<span class="session-item-meta min-w-0 truncate tabular-nums" data-testid={preparing ? "session-launch-line" : undefined}>{metaLine}</span>
 			<span class="ml-auto"></span>
 			<!-- Live dev servers: static, counted only when there are several, never a port. -->
 			{#if session.servers?.length && !selectMode}

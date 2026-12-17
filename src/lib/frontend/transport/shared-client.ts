@@ -245,11 +245,6 @@ function makeSubscriptions(
 		/** Every project's Browser Tabs, the whole list on each change. */
 		browserTabs: () =>
 			resumeStream(() => sockets.control("SubscribeBrowserTabs", {})),
-		/** One new-worktree launch attempt's steps, before its session exists. */
-		launchProgress: (launchId: string) =>
-			resumeStream(() =>
-				sockets.control("SubscribeLaunchProgress", { launchId }),
-			),
 	};
 }
 

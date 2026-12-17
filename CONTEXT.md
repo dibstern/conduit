@@ -702,7 +702,8 @@ as Latin-1.
 
 **Sidebar Overlay** is sidebar state that is deliberately not a canonical
 event: background-work liveness, held Stop, goal phase, compaction/retry status,
-a dismissed Workspace Hint and Git status. Change the in-memory fact first,
+a dismissed Workspace Hint, Git status and a preparing launch's progress (its
+Git steps, gone once preparation ends). Change the in-memory fact first,
 then call the commit module's overlay operation so a reader woken by its advance
 reads the new fact. An overlay moves the row's version, never its recency;
 content changes move recency as today. No other code moves `session_sidebar`

@@ -9,7 +9,11 @@ import { rpc } from "../transport/ws-rpc-client.js";
 import { getAvailableInstances } from "./discovery.svelte.js";
 import { instanceState } from "./instance.svelte.js";
 import { projectState } from "./project-state.svelte.js";
-import { findSession, sessionState } from "./session.svelte.js";
+import {
+	findSession,
+	isSessionPreparing,
+	sessionState,
+} from "./session.svelte.js";
 import { composerAccountId } from "./usage.svelte.js";
 
 export interface WorkspaceNotice {
@@ -110,6 +114,7 @@ class WorkspaceCheckout {
 	);
 	canListWorktrees = $derived(
 		!!this.session &&
+			!isSessionPreparing(this.session) &&
 			(this.instance?.capabilities?.supportsWorktree ??
 				instanceState.providerCapabilities[this.instance?.driver ?? ""]
 					?.supportsWorktree) !== false,

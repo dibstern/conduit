@@ -1,10 +1,10 @@
+import type { ProjectSetupState } from "../../contracts/project-setup.js";
 import {
+	type LaunchStep as GitStep,
 	LAUNCH_STEP_IDS,
-	type LaunchProgress,
 	type LaunchStepId,
 	type LaunchStepStatus,
-} from "../../contracts/launch-progress.js";
-import type { ProjectSetupState } from "../../contracts/project-setup.js";
+} from "../../contracts/session-workspace.js";
 import type { SystemMessage } from "../types.js";
 
 export type { LaunchStepStatus };
@@ -43,7 +43,7 @@ const GIT_LABELS: Record<LaunchStepId, string> = {
 	submodules: "Init submodules",
 };
 
-/** A made worktree settles every Git step its frames left open, as when a final frame is lost. */
+/** A made worktree settles every Git step its reports left open, as when a final report is lost. */
 const SETTLED: Record<LaunchStepStatus, LaunchStepStatus> = {
 	pending: "done",
 	running: "done",
@@ -53,7 +53,7 @@ const SETTLED: Record<LaunchStepStatus, LaunchStepStatus> = {
 	failed: "failed",
 };
 
-type GitFrame = Omit<LaunchProgress["steps"][number], "id">;
+type GitFrame = Omit<GitStep, "id">;
 
 const GIT_DETAIL: Record<
 	LaunchStepStatus,
@@ -107,8 +107,8 @@ const PHRASE: Record<
 };
 
 /**
- * A new-worktree launch as six steps: four Git steps from the server's launch
- * frames, the setup script from its notice, then the agent. The agent's step
+ * A new-worktree launch as six steps: four Git steps from the session's row
+ * while it prepares, the setup script from its notice, then the agent. The agent's step
  * ends at the handoff, when the server places the launching message.
  */
 export function launchRail(launch: {
@@ -118,8 +118,8 @@ export function launchRail(launch: {
 	readonly readyAt?: number | undefined;
 	readonly branch?: string | undefined;
 	readonly agent: string;
-	/** The launch's latest Git frame; absent after a reload. */
-	readonly progress?: LaunchProgress | undefined;
+	/** The Git steps so far, from the session's row while it prepares. */
+	readonly gitSteps?: readonly GitStep[] | undefined;
 	/** The session's setup notice; absent means no script ran (yet). */
 	readonly setup?: SystemMessage | undefined;
 	/** The setup script's name, for the live phrase. */
@@ -127,25 +127,12 @@ export function launchRail(launch: {
 	/** When the server placed the launching message: the agent has it. */
 	readonly handoffAt?: number | undefined;
 }): LaunchRail {
-	const { startedAt, readyAt, progress, setup, handoffAt } = launch;
-	const ready = readyAt !== undefined || progress?.phase === "done";
-	const gitSteps = LAUNCH_STEP_IDS.map((id) =>
-		gitStep(
-			id,
-			{
-				status: "pending",
-				// The branch step names the branch, which the session also knows.
-				...(id === "branch" && { detail: launch.branch }),
-				...progress?.steps.find((step) => step.id === id),
-			},
-			ready,
-		),
+	const { startedAt, readyAt, setup, handoffAt } = launch;
+	const gitSteps = gitRail(
+		readyAt !== undefined,
+		launch.gitSteps,
+		launch.branch,
 	);
-	const gitFailure =
-		gitSteps.find((step) => step.status === "failed")?.detail ??
-		(progress?.phase === "failed"
-			? "Could not create the worktree"
-			: undefined);
 
 	const setupStep = setup?.setup
 		? scriptStep(setup, setup.setup)
@@ -170,10 +157,7 @@ export function launchRail(launch: {
 	const lines = (setup?.setupOutput ?? "")
 		.split(/\r?\n/)
 		.filter((line) => line.trim() !== "");
-	const current =
-		steps.find((step) => step.status === "running") ??
-		steps.find((step) => step.status === "pending") ??
-		agentStep;
+	const current = currentStep(steps) ?? agentStep;
 	return {
 		startedAt,
 		steps,
@@ -191,15 +175,52 @@ export function launchRail(launch: {
 						totalMs: handoffAt - startedAt,
 						setupFailed,
 					}
-				: gitFailure !== undefined
-					? { kind: "failed", message: gitFailure }
-					: setupFailed
-						? {
-								kind: "failed",
-								message: "The setup script failed, so I haven't started.",
-							}
-						: { kind: "live", phrase: PHRASE[current.id](current, launch) },
+				: setupFailed
+					? {
+							kind: "failed",
+							message: "The setup script failed, so I haven't started.",
+						}
+					: { kind: "live", phrase: PHRASE[current.id](current, launch) },
 	};
+}
+
+/** A preparing session's row line: its current Git step, phrased as its rail phrases it. */
+export function preparingLine(
+	gitSteps: readonly GitStep[] | undefined,
+): string {
+	const current = currentStep(gitRail(false, gitSteps));
+	return current ? PHRASE[current.id](current, { agent: "" }) : "Preparing…";
+}
+
+/** The step a launch is on: the running one, else the first still to start. */
+function currentStep(steps: readonly LaunchStep[]): LaunchStep | undefined {
+	return (
+		steps.find((step) => step.status === "running") ??
+		steps.find((step) => step.status === "pending")
+	);
+}
+
+/** The four Git steps, each pending until reported; a made worktree settles them. */
+function gitRail(
+	ready: boolean,
+	reported: readonly GitStep[] = [],
+	branch?: string,
+): LaunchStep[] {
+	// The branch step names the branch, which the session also knows.
+	const unreported: Partial<Record<LaunchStepId, Partial<GitFrame>>> = {
+		branch: { detail: branch },
+	};
+	return LAUNCH_STEP_IDS.map((id) =>
+		gitStep(
+			id,
+			{
+				status: "pending",
+				...unreported[id],
+				...reported.find((step) => step.id === id),
+			},
+			ready,
+		),
+	);
 }
 
 function gitStep(

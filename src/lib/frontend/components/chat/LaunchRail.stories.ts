@@ -1,10 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, userEvent, within } from "storybook/test";
-import type {
-	LaunchProgress,
-	LaunchStep,
-} from "../../../contracts/launch-progress.js";
 import type { ProjectSetupState } from "../../../contracts/project-setup.js";
+import type { LaunchStep } from "../../../contracts/session-workspace.js";
 import type { SystemMessage } from "../../types.js";
 import { launchRail } from "../../utils/launch-rail.js";
 import LaunchRail from "./LaunchRail.svelte";
@@ -31,11 +28,7 @@ const output = [
 	"Done in 6.1s",
 ].join("\n");
 
-const progress = (
-	phase: LaunchProgress["phase"],
-	steps: readonly LaunchStep[],
-): LaunchProgress => ({ launchId: "launch", phase, steps, sequence: 1 });
-const gitDone = progress("done", [
+const gitDone: readonly LaunchStep[] = [
 	{ id: "fetch", status: "skipped" },
 	{
 		id: "branch",
@@ -51,7 +44,7 @@ const gitDone = progress("done", [
 		percent: 100,
 	},
 	{ id: "submodules", status: "skipped", detail: "none" },
-]);
+];
 const setup = (
 	state: ProjectSetupState,
 	completedAt?: number,
@@ -77,7 +70,7 @@ const ready = {
 	readyAt,
 	branch,
 	agent: "Claude",
-	progress: gitDone,
+	gitSteps: gitDone,
 } as const;
 
 export const FetchRunning: Story = {
@@ -85,7 +78,7 @@ export const FetchRunning: Story = {
 		rail: launchRail({
 			startedAt: now - 1_400,
 			agent: "Claude",
-			progress: progress("running", [
+			gitSteps: [
 				{
 					id: "fetch",
 					status: "running",
@@ -95,7 +88,7 @@ export const FetchRunning: Story = {
 				{ id: "branch", status: "pending" },
 				{ id: "checkout", status: "pending" },
 				{ id: "submodules", status: "pending" },
-			]),
+			],
 		}),
 	},
 };
@@ -103,7 +96,7 @@ export const FetchRunning: Story = {
 const checkingOut = launchRail({
 	startedAt: now - 4_000,
 	agent: "Claude",
-	progress: progress("running", [
+	gitSteps: [
 		{
 			id: "fetch",
 			status: "done",
@@ -119,7 +112,7 @@ const checkingOut = launchRail({
 		},
 		{ id: "checkout", status: "running", startedAt: now - 2_400, percent: 62 },
 		{ id: "submodules", status: "pending" },
-	]),
+	],
 });
 
 export const CheckoutRunning: Story = { args: { rail: checkingOut } };
@@ -150,27 +143,6 @@ export const SetupRunning: Story = {
 
 export const AgentStarting: Story = {
 	args: { rail: launchRail({ ...ready, setup: succeeded }) },
-};
-
-export const WorktreeFailed: Story = {
-	args: {
-		rail: launchRail({
-			startedAt: now - 1_400,
-			agent: "Claude",
-			progress: progress("failed", [
-				{ id: "fetch", status: "skipped" },
-				{
-					id: "branch",
-					status: "failed",
-					startedAt: now - 1_300,
-					endedAt: now - 1_200,
-					detail: "branch already exists",
-				},
-				{ id: "checkout", status: "pending" },
-				{ id: "submodules", status: "pending" },
-			]),
-		}),
-	},
 };
 
 export const SetupFailed: Story = {
