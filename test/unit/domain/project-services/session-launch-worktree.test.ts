@@ -24,6 +24,8 @@
 // cjak5.25: text or an upload that reaches the failed session after its ending is dropped, lands
 //   ahead of the first message, takes the error with it, or overwrites an edit made to the draft
 //   since; a removal that arrives late leaves the attachment in the draft.
+// cjak5.26: a first message with no text, handed back by a failed launch or a Cancel, puts a
+//   blank line ahead of the composer's text.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -737,6 +739,139 @@ process.exit(add ? 1 : (result.status ?? 1));`);
 					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
 					{ local: true },
 				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a failed launch whose first message is only attachments returns the composer's text as it was",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			const failNow = Deferred.makeUnsafe<void>();
+			const failing = Deferred.await(failNow).pipe(
+				Effect.andThen(Effect.die("setup failed")),
+			);
+			return Effect.gen(function* () {
+				const drafts = yield* InputDraftsTag;
+				const sql = yield* SqlClient.SqlClient;
+				const feed = yield* draftFeed;
+				yield* drafts.write({ draft: draftId }, "", undefined, project);
+				yield* drafts.addAttachment(
+					{ draft: draftId },
+					"image-1",
+					PNG,
+					"one.png",
+					project,
+				);
+				const { sessionId } = yield* launch({
+					...(yield* plan()),
+					draft: { id: draftId, text: "" },
+					firstMessage: {
+						inputId: "first",
+						text: "",
+						attachmentIds: ["image-1"],
+					},
+				});
+				const session = { session: sessionId };
+				yield* Deferred.await(settingUp);
+				yield* drafts.write(session, "and check", undefined, project);
+				yield* Deferred.succeed(failNow, undefined);
+				yield* eventually(
+					Effect.map(rows(sessionId), (found) => found.length === 0),
+				);
+				const told = yield* takeUntil(
+					feed,
+					(told) => told._tag === "draft" && told.launchError !== undefined,
+				);
+				expect(told).toMatchObject({
+					text: "and check",
+					attachments: [{ id: "first:0", name: "one.png" }],
+				});
+				// What reaches the session after its ending follows the same text.
+				yield* drafts.write(
+					session,
+					"and check the tests",
+					"client",
+					undefined,
+				);
+				expect(
+					yield* sql`SELECT text FROM input_drafts WHERE draft_key = ${draftId}`,
+				).toEqual([{ text: "and check the tests" }]);
+			}).pipe(
+				Effect.provide(
+					layer(recorded, undefined, heldAfterGit(settingUp, failing)),
+					{ local: true },
+				),
+				Effect.scoped,
+			);
+		},
+		120_000,
+	);
+
+	it.live(
+		"a Cancel that returns a message with only attachments to its session's composer leaves the composer's text as it was",
+		() => {
+			const recorded: Recorded = { titles: [], sends: [] };
+			const settingUp = Deferred.makeUnsafe<void>();
+			return Effect.gen(function* () {
+				const inbox = yield* SessionInboxTag;
+				const drafts = yield* InputDraftsTag;
+				const sql = yield* SqlClient.SqlClient;
+				yield* draftFeed;
+				const { sessionId } = yield* launch(yield* plan());
+				const session = { session: sessionId };
+				yield* Deferred.await(settingUp);
+				yield* drafts.addAttachment(
+					session,
+					"image-2",
+					PNG,
+					"two.png",
+					project,
+				);
+				expect(
+					yield* inbox.submit({
+						clientId: "client",
+						sessionId,
+						inputId: "second",
+						delivery: "queue",
+						request: { text: "" },
+						draft: { key: session, attachmentIds: ["image-2"] },
+					}),
+				).toEqual({ handedOff: false });
+				yield* drafts.write(session, "and check", undefined, project);
+				const feed = yield* Queue.unbounded<InputDraftEnvelope>();
+				yield* Stream.runForEach(drafts.subscribe(session), (envelope) =>
+					Queue.offer(feed, envelope),
+				).pipe(Effect.forkScoped);
+				yield* Queue.take(feed);
+
+				expect(
+					yield* inbox.cancel({
+						clientId: "client",
+						sessionId,
+						inputId: "second",
+						restoreTo: session,
+						restoreText: true,
+					}),
+				).toBe("accepted");
+				expect(
+					yield* sql`SELECT text FROM input_drafts WHERE draft_key = ${sessionId}`,
+				).toEqual([{ text: "and check" }]);
+				const told = yield* takeUntil(
+					feed,
+					(told) => told._tag === "draft" && told.attachments.length > 0,
+				);
+				expect(told).toMatchObject({
+					text: "and check",
+					attachments: [{ name: "two.png" }],
+				});
+			}).pipe(
+				Effect.provide(layer(recorded, undefined, heldAfterGit(settingUp)), {
+					local: true,
+				}),
 				Effect.scoped,
 			);
 		},

@@ -726,14 +726,17 @@ export const makeInputDrafts: Effect.Effect<
 					const actualKey = yield* resolveKey(key);
 					const restored =
 						text !== undefined && "session" in actualKey ? text : undefined;
-					// A failed launch's draft takes its first message back ahead of anything typed since.
+					// A failed launch's draft takes its first message back ahead of anything typed since;
+					// a message of only attachments leaves the text as it is.
 					const returned =
 						text !== undefined &&
 						"draft" in actualKey &&
 						(yield* sql`UPDATE input_drafts
-							SET text = ${text} || CASE WHEN text != '' AND text != ${text} THEN '\n\n' || text ELSE '' END,
-								returned_text = CASE WHEN returned_text IS NOT NULL THEN ${text} || CASE
-									WHEN returned_text != '' AND returned_text != ${text} THEN '\n\n' || returned_text ELSE '' END END,
+							SET text = CASE WHEN ${text} = '' THEN text
+									ELSE ${text} || CASE WHEN text != '' AND text != ${text} THEN '\n\n' || text ELSE '' END END,
+								returned_text = CASE WHEN returned_text IS NULL OR ${text} = '' THEN returned_text
+									ELSE ${text} || CASE WHEN returned_text != '' AND returned_text != ${text}
+										THEN '\n\n' || returned_text ELSE '' END END,
 								updated_at = ${observedAt}
 							WHERE draft_key = ${actualKey.draft} AND kind = 'draft' AND promoted_session_id IS NULL
 							RETURNING draft_key`).length > 0;
@@ -743,8 +746,9 @@ export const makeInputDrafts: Effect.Effect<
 							SELECT id, project_id, 'session', ${restored}, ${observedAt}
 							FROM sessions WHERE id = ${actualKey.session}
 							ON CONFLICT (draft_key) DO UPDATE SET
-								text = excluded.text || CASE WHEN input_drafts.text != '' AND input_drafts.text != excluded.text
-									THEN '\n\n' || input_drafts.text ELSE '' END,
+								text = CASE WHEN excluded.text = '' THEN input_drafts.text
+									ELSE excluded.text || CASE WHEN input_drafts.text != '' AND input_drafts.text != excluded.text
+										THEN '\n\n' || input_drafts.text ELSE '' END END,
 								updated_at = excluded.updated_at
 							WHERE input_drafts.kind = 'session' AND input_drafts.promoted_session_id IS NULL
 							RETURNING draft_key`;
