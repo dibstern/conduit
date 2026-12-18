@@ -329,17 +329,28 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 		await fixture.setOpenCodeStatus(fixture.projectDir, sessionId, {
 			type: "busy",
 		});
-		const newBusy = await browser.waitFor(
-			(message) =>
-				message["type"] === "session_row" &&
-				message["id"] === sessionId &&
-				message["status"] === "busy",
-			cursor,
-		);
-		const newBusyCursor = browser.frames.findIndex(
-			({ message }, index) => index >= cursor && message === newBusy,
-		);
-		evidence["newBusy"] = newBusy;
+		// The sidebar (shell) and family feeds are separate streams whose frames
+		// interleave: each is ordered, but one can deliver a row read before the
+		// new turn after the other has shown it busy. Judge each feed on its own.
+		const feeds = ["shell", "family"] as const;
+		const rowsOf = (feed: (typeof feeds)[number]) =>
+			browser.frames
+				.slice(cursor)
+				.flatMap(({ message }) =>
+					message["type"] === feed && message["_tag"] === "upsert"
+						? [message["item"] as { id: string; status: string }]
+						: [],
+				)
+				.filter((row) => row.id === sessionId);
+		for (const feed of feeds)
+			await browser.waitFor(
+				(message) =>
+					message["type"] === feed &&
+					message["_tag"] === "upsert" &&
+					(message["item"] as { id: string }).id === sessionId &&
+					(message["item"] as { status: string }).status === "busy",
+				cursor,
+			);
 		// The old stop's settlement can finish after the restart; wait for it,
 		// then cover three reconciliation intervals.
 		await vi.waitFor(
@@ -350,17 +361,20 @@ describe("managed OpenCode connection health reaches daemon clients", () => {
 			{ timeout: 15_000, interval: 25 },
 		);
 		await new Promise<void>((done) => setTimeout(done, 3 * statusIntervalMs));
-		const subsequentRows = browser.frames
-			.slice(newBusyCursor + 1)
-			.map(({ message }) => message)
-			.filter(
-				(message) =>
-					message["type"] === "session_row" && message["id"] === sessionId,
-			);
-		evidence["rowsAfterNewBusy"] = subsequentRows;
-		expect(subsequentRows.filter((row) => row["status"] !== "busy")).toEqual(
-			[],
-		);
+		const settled = feeds.map((feed) => {
+			const rows = rowsOf(feed);
+			return {
+				feed,
+				rows: rows.slice(rows.findIndex((row) => row.status === "busy")),
+			};
+		});
+		evidence["rowsFromNewBusy"] = settled;
+		expect(
+			settled.map(({ feed, rows }) => ({
+				feed,
+				notBusy: rows.filter((row) => row.status !== "busy"),
+			})),
+		).toEqual(feeds.map((feed) => ({ feed, notBusy: [] })));
 		const db = new Database(fixture.daemonStorePath(), { readonly: true });
 		try {
 			const persisted = db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as
