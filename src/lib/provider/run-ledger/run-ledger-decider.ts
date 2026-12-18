@@ -3715,13 +3715,21 @@ export const timedOutPermissionIds = (state: SessionLedgerState) => {
 	);
 };
 
-/** 3.10: the interactions this ledger holds resolved, by a commit, session end, retirement or the host. */
-export const resolvedInteractionIds = (state: SessionLedgerState) =>
-	new Set(
-		bookOf(state).interactions.flatMap((item) =>
-			item.resolved ? [item.interactionId] : [],
+/**
+ * 3.10: the interactions this ledger holds resolved by a commit, session end or the host. Those of a
+ * retired runner are left out: main expires them when answered or when a replacement starts.
+ */
+export const resolvedInteractionIds = (state: SessionLedgerState) => {
+	const book = bookOf(state);
+	return new Set(
+		book.interactions.flatMap((item) =>
+			item.resolved &&
+			book.runners.get(splitLabel(item.label).runnerId)?.retired !== true
+				? [item.interactionId]
+				: [],
 		),
 	);
+};
 
 /** 3.5 `fenceHolds`, read by `markRunning` before a start's claim `claim` (2.1 row 202). */
 export const fenceHolds = (state: SessionLedgerState, claim?: string) =>

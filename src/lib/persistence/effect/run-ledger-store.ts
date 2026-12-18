@@ -273,8 +273,9 @@ export const dueLedgerAlarms = (projectIds: readonly string[], dueBy: number) =>
 
 /**
  * 3.10: the prompts still pending in the named projects whose OpenCode session's ledger resolved
- * them (a Stop or Run now commit, session end, retirement). OpenCode's abort carries no
- * interaction, so nothing else reports these; a runner's ask resolves when its runner ends it.
+ * them (a Stop or Run now commit, session end). OpenCode's abort carries no interaction, so
+ * nothing else reports these; a runner's ask resolves when its runner ends it, and a retired
+ * OpenCode process's ask expires when answered or replaced (retirePendingPrompts).
  */
 export const ledgerResolvedPrompts = (projectIds: readonly string[]) =>
 	Effect.gen(function* () {
