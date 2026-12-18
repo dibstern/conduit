@@ -7,7 +7,8 @@
 // 5. after a restart it does not fire the ledger stop deadline from the session row (no U2 restore).
 // 6. its alarm forces a wake an observer already ended at its Stop's dispose (trace W, L6, A.21).
 // 7. one daemon scheduler over the shared store misses a project no tab has opened since a restart;
-// 8. or it fires a removed project's alarm (82tn.14: removal leaves that project's work alone).
+// 8. or it fires a removed project's alarm (82tn.14: removal leaves that project's work alone);
+// 9. a later fire in a session rejects a permission its timeout already answered, again.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -350,7 +351,7 @@ describe("Run Ledger alarm scheduler", () => {
 			),
 	);
 	it.effect(
-		"rejects a permission left past its timeout once, in the alarm's own write, and enqueues the answer",
+		"rejects a permission left past its timeout once, in the alarm's own write, and enqueues the answer, which a later fire leaves alone",
 		() =>
 			Effect.acquireUseRelease(
 				Effect.sync(() => mkdtempSync(join(tmpdir(), "run-ledger-scheduler-"))),
@@ -376,8 +377,16 @@ describe("Run Ledger alarm scheduler", () => {
 							const fired = commit.committed();
 							yield* TestClock.adjust(103 + ENV.permissionTimeoutMs);
 							yield* fired;
+							// A later fire in the session, its Stop's deadline, leaves the answered prompt alone.
+							yield* commit(
+								wakeThenStop("p", 1104 + ENV.permissionTimeoutMs).slice(3),
+							);
+							const stopFired = commit.committed();
+							yield* TestClock.adjust(1001);
+							yield* stopFired;
 							const sql = yield* SqlClient.SqlClient;
 							return {
+								alarms: (yield* observed).alarms,
 								resolved: yield* sql<{
 									data: string;
 									metadata: string;
@@ -391,8 +400,12 @@ describe("Run Ledger alarm scheduler", () => {
 				(dir) =>
 					Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
 			).pipe(
-				Effect.tap(({ resolved, outbox }) =>
+				Effect.tap(({ alarms, resolved, outbox }) =>
 					Effect.sync(() => {
+						expect(alarms).toEqual([
+							{ session_id: "p", created_at: 103 + ENV.permissionTimeoutMs },
+							{ session_id: "p", created_at: 1104 + ENV.permissionTimeoutMs },
+						]);
 						expect(
 							resolved.map((row) => ({
 								data: JSON.parse(row.data),
