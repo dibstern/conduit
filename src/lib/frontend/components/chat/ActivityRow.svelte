@@ -21,7 +21,7 @@
 	} from "../../utils/turns.js";
 	import { isSubagentToolName, subagentSessionId } from "../../utils/subagent-tools.js";
 	import { clock } from "../../stores/clock.svelte.js";
-	import { permissionsState } from "../../stores/permissions.svelte.js";
+	import { getDescendantSessionIds, permissionsState } from "../../stores/permissions.svelte.js";
 	import { getSessionDriver } from "../../stores/discovery.svelte.js";
 	import { getProviderDriver } from "../../../contracts/provider-instance.js";
 	import { selection } from "../../stores/selection.svelte.js";
@@ -100,12 +100,15 @@
 	const childSession = $derived(
 		part.type === "tool" && isSubagentToolName(part.name) ? subagentSessionId(part) : null,
 	);
+	// The subagent's child session and its descendants, whose asks hold this step.
+	const childFamily = $derived(childSession ? getDescendantSessionIds(childSession).add(childSession) : undefined);
 	// A running step counts on the server's clock from its row's start. It reads
 	// quiet after a minute with no progress, only where its provider streams
 	// output: otherwise quiet would just repeat its time. A subagent's own
 	// progress is pings, so it reads quiet from its family's newest step's
 	// progress, once the server has named one. A step held on a pending
-	// permission ask waits on the user, not its output, so it reads waiting.
+	// permission ask waits on the user, not its output, so it reads waiting; so
+	// does a subagent whose child session, or any of its descendants, is held.
 	// (A question is a hand-back row, drawn by ToolItem, not here.)
 	const runningClock = $derived.by(() => {
 		if (part.type !== "tool" || part.status !== "running" || launch || part.createdAt === undefined) return undefined;
@@ -121,7 +124,9 @@
 		const step = part.latestStep;
 		return {
 			elapsed: seconds(part.createdAt),
-			waiting: permissionsState.pendingPermissions.some((ask) => ask.toolUseId === part.id),
+			waiting: permissionsState.pendingPermissions.some(
+				(ask) => ask.toolUseId === part.id || childFamily?.has(ask.sessionId) === true,
+			),
 			quietMinutes: quiet >= 1 ? quiet : undefined,
 			step: step && { label: `${toolVerb(step, "present")} ${toolSubject(step)}`.trim(), age: seconds(step.createdAt ?? now) },
 		};

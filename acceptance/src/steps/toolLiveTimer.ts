@@ -11,13 +11,15 @@ import {
 /** The running step, as the server sends its tool row: a start, a last
  *  progress once it has printed, and an end once it has ended. A subagent's
  *  row names its child's latest search; its progress is its family's latest,
- *  which the child's writing also advances. */
+ *  which the child's writing also advances. A subagent row that names its
+ *  child session lets the browser find asks held in its family. */
 type Step = {
 	command: string;
 	start: number;
 	progress?: number;
 	end?: number;
 	childSearch?: { pattern: string; start: number };
+	childSession?: string;
 };
 
 const steps = new WeakMap<Page, Step>();
@@ -68,6 +70,9 @@ function sendTurn(page: Page, step: Step): void {
 								...(step.end === undefined
 									? { status: "running" }
 									: { status: "completed", output: "ok" }),
+								...(step.childSession !== undefined && {
+									metadata: { childSessionId: step.childSession },
+								}),
 								input:
 									step.childSearch === undefined
 										? {
@@ -178,6 +183,53 @@ export const toolLiveTimerHandlers: StepHandler[] = [
 						toolUseId: "call-live-timer",
 						toolName: "Bash",
 						toolInput: { command: match[1] ?? "" },
+					},
+				},
+			]);
+		},
+	},
+	{
+		name: "hold a running subagent's family on a permission ask",
+		match:
+			/^the "(.+)" subagent's (child|grandchild) is waiting on a permission ask$/,
+		run: async ({ world, match }) => {
+			const step = steps.get(world.page);
+			if (!step) throw new Error("No running subagent was seeded");
+			const parentId = sessionIdOf(world.page);
+			const childId = "ses-live-timer-child";
+			const grandchildId = "ses-live-timer-grandchild";
+			const rpc = requireRpcControl(world.page);
+			const parent = rpc.shellRows?.find(
+				(row) => (row as { id?: string }).id === parentId,
+			);
+			rpc.setFamilyRows([
+				{ ...(parent as object | undefined), id: parentId },
+				{
+					id: childId,
+					parentID: parentId,
+					title: step.command,
+					status: "busy",
+				},
+				{
+					id: grandchildId,
+					parentID: childId,
+					title: "Read the guards",
+					status: "busy",
+				},
+			]);
+			sendTurn(world.page, { ...step, childSession: childId });
+			await expect.poll(() => rpc.hasStream("SubscribeApprovals")).toBe(true);
+			rpc.sendChunk("SubscribeApprovals", [
+				{
+					_tag: "upsert",
+					sequence: 1,
+					item: {
+						_tag: "permission",
+						sessionId: match[2] === "child" ? childId : grandchildId,
+						requestId: askId,
+						toolUseId: "call-live-timer-child-read",
+						toolName: "Read",
+						toolInput: { file_path: "src/lib/routes.ts" },
 					},
 				},
 			]);

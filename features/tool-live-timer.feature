@@ -62,3 +62,21 @@ Examples:
   | desktop  | OpenCode | reads quiet "quiet 4m" | waiting                 |
   | desktop  | Claude   | shows no quiet time    | waiting-silent-provider |
   | phone    | OpenCode | reads quiet "quiet 4m" | waiting                 |
+
+Scenario Outline: A running subagent whose family is held on a permission ask reads waiting, not quiet, until the ask is answered
+  Given the conduit app is served with the connected mockup
+  And the viewport is a desktop
+  And a session already exists on the <harness> harness
+  And the page's clock is paused
+  And the live turn's "Audit the routes" subagent started 252 seconds ago, its child began searching "routeGuard" 130 seconds ago, and the child last wrote 130 seconds ago
+  And the "Audit the routes" subagent's <holder> is waiting on a permission ask
+  When I open the turn's steps
+  Then the running "Audit the routes" step reads "4m 12s" and reads waiting
+  When the "Audit the routes" step's permission ask is answered
+  Then the running "Audit the routes" step reads "4m 12s" and reads quiet "quiet 2m"
+
+Examples:
+  | harness  | holder     |
+  | Claude   | child      |
+  | Claude   | grandchild |
+  | OpenCode | child      |
