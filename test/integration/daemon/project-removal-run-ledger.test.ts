@@ -20,6 +20,7 @@ import {
 	responseChunks,
 } from "../../helpers/process-harness.js";
 import { LEDGER_ENDS_SQL } from "../../helpers/run-ledger-log.js";
+import { RUN_STATUS_OF_SESSION } from "../../helpers/run-status.js";
 
 const TIMEOUT = 25_000;
 
@@ -72,6 +73,9 @@ const read = (harness: ProcessHarness, sessionId: string) => {
 					)
 					.all(sessionId) as { type: string }[]
 			).map(({ type }) => type),
+			status: (
+				db.prepare(RUN_STATUS_OF_SESSION).get(sessionId) as { status: string }
+			).status,
 		};
 	} finally {
 		db.close();
@@ -223,8 +227,13 @@ describe("Removing a project on the Run Ledger", () => {
 		);
 		const removed = read(fixture, sessionId);
 		expect(fixture.remainingRunnerPids()).not.toContain(removedRunner);
-		// The running Run ended once, as its runner's loss, and the session shows idle.
-		expect(removed.types.at(-1)).toBe("session.status");
+		// The running Run ended once, as its runner's loss, and the session reads idle from the ledger:
+		// Conduit appends no idle status of its own (5dwwx.37).
+		expect(removed.types.at(-1)).toBe("turn.error");
+		expect(removed.types.filter((type) => type === "turn.error")).toHaveLength(
+			1,
+		);
+		expect(removed.status).toBe("idle");
 		expect(enqueued(fixture).filter((text) => queued.includes(text))).toEqual(
 			[],
 		);
