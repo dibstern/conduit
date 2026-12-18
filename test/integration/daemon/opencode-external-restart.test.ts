@@ -270,13 +270,16 @@ describe("an external OpenCode", () => {
 		const asked = read();
 		expect(asked.started).toEqual([first]);
 
-		// The same URL, a new process: the old label's question ends as lost.
+		// The same URL, a new process: the old label's question ends as lost, and the new process's
+		// first event labels it anew. The Run Ledger resolves the question at the old label's loss
+		// (5dwwx.49), so that resolution can land before the new label.
 		await external.killServer();
 		await external.serve();
 		const second = await external.listenerLabel();
 		expect(second).not.toBe(first);
 		await until(() =>
 			expect(read()).toMatchObject({
+				started: [first, second],
 				questions: [{ endedBy: "lost" }],
 				pending: [
 					{ processId: first, status: expect.not.stringMatching(/^pending$/) },
@@ -284,7 +287,6 @@ describe("an external OpenCode", () => {
 			}),
 		);
 		const restarted = read();
-		expect(restarted.started).toEqual([first, second]);
 
 		// The new process asks again, under its own label.
 		await external.ask("Ask me again.");
