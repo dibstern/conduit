@@ -109,16 +109,24 @@ function comparable(
 	return JSON.parse(
 		JSON.stringify(
 			// A restart's reattach reports its runner's start (CONTRACT 6.1), which this
-			// parity leaves to test/integration/daemon/claude-run-ledger.test.ts.
+			// parity leaves to test/integration/daemon/claude-run-ledger.test.ts. A Run's
+			// folder capture lands after its end, and a restart keeps none for a folder
+			// outside git, so this parity leaves captures to the folder timeline's tests.
 			events
-				.filter(({ type }) => type !== "evidence.process_started")
+				.filter(
+					({ type }) =>
+						type !== "evidence.process_started" &&
+						type !== "run.changes_captured",
+				)
 				.map(({ type, data }) => ({
 					type,
 					data: JSON.parse(data) as unknown,
 				})),
 			(key, value: unknown) => {
 				if (
-					/^(createdAt|startedAt|completedAt|timestamp|durationMs)$/.test(key)
+					/^(createdAt|startedAt|completedAt|readyAt|timestamp|durationMs)$/.test(
+						key,
+					)
 				)
 					return "<clock>";
 				if (typeof value !== "string") return value;
@@ -150,10 +158,15 @@ function sdkProof(harness: ProcessHarness): Array<Record<string, unknown>> {
 async function settled(harness: ProcessHarness, sessionId: string) {
 	await vi.waitFor(
 		() => {
-			const { events, commands } = persisted(harness, sessionId);
+			const { session, events, commands } = persisted(harness, sessionId);
 			expect(commands.map(({ status }) => status)).toEqual(["completed"]);
-			expect(events.at(-1)).toMatchObject({ type: "session.status" });
-			expect(JSON.parse(events.at(-1)?.data ?? "{}")).toMatchObject({
+			// Conduit appends no idle status of its own (5dwwx.37): the session reads
+			// idle once the Run Ledger ends its Run; the runner's own idle report must land too.
+			expect(session.status).toBe("idle");
+			const reported = events
+				.filter(({ type }) => type === "session.status")
+				.at(-1);
+			expect(JSON.parse(reported?.data ?? "{}")).toMatchObject({
 				status: "idle",
 			});
 		},
