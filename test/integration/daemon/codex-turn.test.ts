@@ -1394,23 +1394,30 @@ describe("Codex turns through the real daemon and detached runner", () => {
 			await expectTurns(fixture, id);
 			const { events } = snapshot(fixture, id);
 			const running = events.filter(({ type }) => type === "tool.running");
-			// The first links the row to its terminal (82tn.45).
-			expect(running).toHaveLength(2);
+			// The first links the row to its terminal (82tn.45); a settled turn adds a third.
+			expect(running).toHaveLength(ending === "settlement" ? 3 : 2);
 			expect(running[0]?.data).toMatchObject({
 				metadata: { providerTaskId: "73120" },
 			});
 			expect(running[1]?.data).toMatchObject({ metadata: { output: tail } });
 			if (ending === "settlement") {
-				// A command its turn leaves running is its Run's to end, tail kept (82tn.45).
+				// A command its turn leaves running is background: its Run's end skips it, and its
+				// Outcome or the Run Ledger's delist ends it, tail kept (819ve.30, ADR-0017 3).
+				expect(running[2]?.data).toMatchObject({ background: true });
 				const db = new Database(fixture.daemonStorePath(), { readonly: true });
 				try {
 					expect(
 						db
 							.prepare(
-								"SELECT p.status, p.ended_by AS endedBy, json_extract(p.metadata, '$.output') AS output FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool'",
+								"SELECT p.status, p.ended_by AS endedBy, p.background, json_extract(p.metadata, '$.output') AS output FROM message_parts p JOIN messages m ON m.id = p.message_id WHERE m.session_id = ? AND p.type = 'tool'",
 							)
 							.get(id),
-					).toEqual({ status: null, endedBy: "run", output: tail });
+					).toEqual({
+						status: null,
+						endedBy: null,
+						background: 1,
+						output: tail,
+					});
 				} finally {
 					db.close();
 				}
