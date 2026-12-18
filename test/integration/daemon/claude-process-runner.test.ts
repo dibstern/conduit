@@ -155,6 +155,8 @@ describe("Claude session process runner", () => {
 			expect(turn.done["status"]).toBe("idle");
 			await settled(harness, sessionId, prompt === "stream-parity" ? 1 : 2);
 		}
+		// A denied call's tool_result is is_error, which ends it failed (ADR-0017).
+		const ended = decision === "allow" ? "completed" : "error";
 		const cursor = browser.frames.length;
 		const pending = browser.send(sessionId, "approval-parity");
 		const request = await browser.waitFor(
@@ -172,8 +174,7 @@ describe("Claude session process runner", () => {
 					({ message }) =>
 						message["type"] === "transcript_message" &&
 						(message["parts"] as HistoryMessage["parts"])?.some(
-							(part) =>
-								part.type === "tool" && part.state?.status === "completed",
+							(part) => part.type === "tool" && part.state?.status === ended,
 						) === true,
 				),
 		).toBe(false);
@@ -191,7 +192,7 @@ describe("Claude session process runner", () => {
 			(message) =>
 				message["type"] === "transcript_message" &&
 				(message["parts"] as HistoryMessage["parts"])?.some(
-					(part) => part.type === "tool" && part.state?.status === "completed",
+					(part) => part.type === "tool" && part.state?.status === ended,
 				) === true,
 			cursor,
 		);
@@ -200,7 +201,7 @@ describe("Claude session process runner", () => {
 				expect.objectContaining({
 					type: "tool",
 					state: expect.objectContaining({
-						status: "completed",
+						status: ended,
 						output: {
 							_tag: "whole",
 							text:
@@ -924,7 +925,7 @@ describe("Claude session process runner", () => {
 		await vi
 			.waitFor(
 				() => {
-					const { events, commands } = persisted(harness, sessionId);
+					const { session, events, commands } = persisted(harness, sessionId);
 					expect(commands.map((command) => command.status)).toEqual(["failed"]);
 					expect(
 						events.filter(
@@ -933,16 +934,9 @@ describe("Claude session process runner", () => {
 								event.type === "turn.interrupted",
 						),
 					).toHaveLength(1);
-					expect(
-						events.some(
-							(event) =>
-								event.type === "session.status" &&
-								typeof event.data === "object" &&
-								event.data !== null &&
-								"status" in event.data &&
-								event.data.status === "idle",
-						),
-					).toBe(true);
+					// Conduit appends no idle status of its own (5dwwx.37): the session
+					// reads idle once the Run Ledger ends its Run.
+					expect(session.status).toBe("idle");
 				},
 				{ timeout: 15_000 },
 			)
