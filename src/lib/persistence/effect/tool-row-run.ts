@@ -170,6 +170,25 @@ export const TASK_SUBAGENT_SQL = `CASE WHEN json_valid(p.metadata) THEN COALESCE
 	json_extract(p.metadata, '$.childSessionId'), json_extract(p.metadata, '$.sessionId')) END`;
 
 /**
+ * 5dwwx.32.8: each Task row above subagent session `sessionId`, with the session it lives in and
+ * the subagent it names. Claude parents a nested subagent to the root, so these, not its session
+ * row's parent_id, name the child on the path to each session above it.
+ */
+export const taskChain = (sessionId: string) =>
+	Effect.gen(function* () {
+		const task = yield* parentTask(sessionId);
+		if (task.id === null) return [];
+		const sql = yield* SqlClient.SqlClient;
+		return yield* sql<{ session_id: string; subagent: string }>`
+			WITH RECURSIVE chain(id) AS (
+				SELECT ${task.id}
+				UNION SELECT p.parent_tool_id FROM message_parts p JOIN chain c ON p.id = c.id
+					WHERE p.parent_tool_id IS NOT NULL)
+			SELECT m.session_id, ${sql.literal(TASK_SUBAGENT_SQL)} AS subagent FROM chain c
+				JOIN message_parts p ON p.id = c.id JOIN messages m ON m.id = p.message_id`;
+	});
+
+/**
  * D64 (5dwwx.4): the session's open tool rows for a silence reading, each quiet since its last
  * progress or, without any, its start. A background row (ADR-0017) runs beside the Run by design, so it is
  * left out: it neither holds off the model's 2 minutes nor reads as hung. A subagent's rows live in

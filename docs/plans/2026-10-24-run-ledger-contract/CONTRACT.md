@@ -839,7 +839,9 @@ For a runner-held send these chains are never stored: they are a view over the h
   A subagent's progress reaches its parent's ledger: on an activity event other than
   `provider.alive` or a Task row's own `tool.running` in a session with a parent, the arm walks `parent_id` up (side threads aside, as
   the reading does) to the sessions whose row says a notice is outstanding, and folds into each
-  `activity` naming as `subagent` that session's child on the path. It walks on every such event,
+  `activity` naming as `subagent` that session's child on the path: the subagent named by the
+  Task row in that session above the event's session (`conduit-test-5dwwx.32.8`), else its child
+  on the `parent_id` path. It walks on every such event,
   not only while a notice names that child: the row says only that some notice is outstanding, and
   the decider decides which notice the progress withdraws. With nothing outstanding up the chain
   the walk is a primary-key read per ancestor, and no ledger loads.
@@ -6884,10 +6886,13 @@ was lost on restart, kept no record of a pending interaction and could not be re
   (`parent_tool_id`) for the Task card (`conduit-test-5dwwx.32.4`), pings excluded, so a working
   grandchild parented to the root still counts. The subtree reading stays: the family clock misses
   progress the event log has (a `message.snapshot`, a tool row stamped before its Task named its
-  child). The arm's walk up `parent_id` skips a Task row's own `tool.running`. Gap
-  (`conduit-test-5dwwx.32.8`): the walk names the child on the `parent_id` path, so a Claude
-  grandchild's progress after its grandparent's Task notice does not withdraw it; its launcher's
-  next progress or the Task's end does.
+  child). The arm's walk up `parent_id` skips a Task row's own `tool.running`.
+- Nested withdrawal (bead `conduit-test-5dwwx.32.8`): the walk named the child on the `parent_id`
+  path, so a Claude grandchild's progress named itself to the root, whose Task notice names the
+  launcher, and left it shown. Once the walk finds a notice outstanding, the arm reads the Task
+  rows above the event's session (`parent_tool_id`) and names the subagent the row in each
+  session names, else the child on the path. The `parent_id` walk stays the gate and still picks
+  the sessions folded into, so an event with nothing outstanding above it costs only that walk.
 
 | Option | Verdict |
 |---|---|

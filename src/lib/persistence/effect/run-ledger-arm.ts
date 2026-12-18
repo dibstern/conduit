@@ -62,7 +62,7 @@ import {
 } from "./run-ledger-store.js";
 import { stampSessionVersions } from "./session-version.js";
 import { endToolCalls } from "./tool-call-end.js";
-import { quietTools, TASK_SUBAGENT_SQL } from "./tool-row-run.js";
+import { quietTools, TASK_SUBAGENT_SQL, taskChain } from "./tool-row-run.js";
 import { writeTranscriptNotice } from "./transcript-notice.js";
 
 /**
@@ -1088,7 +1088,9 @@ const stampWithdrawn = (
  * D64 (5dwwx.32.3): a subagent's progress, any activity but a ping, is activity for every
  * session above it, naming the child on the path to each. Only a session whose row says a notice
  * is outstanding loads its ledger, so a subagent's events cost one walk up its parents. A nested
- * Task row's own tool.running is a ping too (5dwwx.32.1).
+ * Task row's own tool.running is a ping too (5dwwx.32.1). Claude parents a nested subagent to the
+ * root, so the Task rows above the event's session name the child, read only once a notice is
+ * outstanding; without a Task row the child on the parent_id path stands in (5dwwx.32.8).
  */
 const withdrawAbove = (event: StoredEvent, ctx: ProjectionContext) =>
 	Effect.gen(function* () {
@@ -1106,29 +1108,38 @@ const withdrawAbove = (event: StoredEvent, ctx: ProjectionContext) =>
 					WHERE s.side_thread = 0 AND s.parent_id IS NOT NULL)
 			SELECT r.session_id, up.subagent FROM up
 				JOIN run_ledger_sessions r ON r.session_id = up.id AND r.notice_outstanding = 1`;
+		const tasks = above.length === 0 ? [] : yield* taskChain(event.sessionId);
 		return yield* Effect.forEach(above, ({ session_id, subagent }) =>
-			Effect.gen(function* () {
-				const ledger = yield* loadLedger(session_id);
-				if (!ledger || event.sequence <= ledger.eventSequence) return [];
-				// Activity mints no id and issues no effect, so the walk runs none.
-				const decision = decide(
-					ledger.state,
-					{ verb: "activity", subagent },
-					{
-						now: event.createdAt,
-						sequence: event.sequence,
-						newId: () => `${event.sequence}.${session_id}`,
-						policy: RUN_LEDGER_POLICY,
-					},
-				);
-				if (decision.tag === "Rejected" || decision.events.length === 0)
-					return [];
-				yield* commitLedger(session_id, ledger, decision, {
-					event: event.sequence,
-				});
-				return yield* stampWithdrawn(session_id, event, decision.withdrawn);
-			}),
+			withdrawFor(
+				session_id,
+				tasks.find((task) => task.session_id === session_id)?.subagent ??
+					subagent,
+				event,
+			),
 		).pipe(Effect.flatMap((ids) => stampMessage(ids.flat(), ctx)));
+	});
+
+/** Folds `event` into `sessionId`'s ledger as its `subagent`'s activity; returns the notices withdrawn. */
+const withdrawFor = (sessionId: string, subagent: string, event: StoredEvent) =>
+	Effect.gen(function* () {
+		const ledger = yield* loadLedger(sessionId);
+		if (!ledger || event.sequence <= ledger.eventSequence) return [];
+		// Activity mints no id and issues no effect, so the walk runs none.
+		const decision = decide(
+			ledger.state,
+			{ verb: "activity", subagent },
+			{
+				now: event.createdAt,
+				sequence: event.sequence,
+				newId: () => `${event.sequence}.${sessionId}`,
+				policy: RUN_LEDGER_POLICY,
+			},
+		);
+		if (decision.tag === "Rejected" || decision.events.length === 0) return [];
+		yield* commitLedger(sessionId, ledger, decision, {
+			event: event.sequence,
+		});
+		return yield* stampWithdrawn(sessionId, event, decision.withdrawn);
 	});
 
 const untouched: ProjectionTouch = {

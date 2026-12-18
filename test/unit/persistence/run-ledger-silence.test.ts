@@ -36,7 +36,8 @@
 // 26. a replay from scratch withdraws differently.
 // Nested subagents (5dwwx.32.1), in Claude's stored shape (a grandchild's session row names the root):
 // 27. Claude's pings on a nested Task row hold off its grandparent's Task notice, or withdraw it;
-// 28. a working grandchild under a quiet subagent lets its grandparent's Task notice post.
+// 28. a working grandchild under a quiet subagent lets its grandparent's Task notice post;
+// 29. a grandchild resuming after its grandparent's Task notice leaves it shown (5dwwx.32.8).
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
 // test-results/5dwwx-5-run-ledger-subagent-silence.json, and the withdrawals' to
@@ -1263,7 +1264,7 @@ describe("Run Ledger silence deadline (D64)", () => {
 			),
 	);
 	it.effect(
-		"dates a Task from its nested subagents' progress, and a nested Task's pings neither hold off nor withdraw its notice",
+		"dates a Task from its nested subagents' progress, a grandchild's withdraws its notice, and a nested Task's pings neither hold off nor withdraw it",
 		() =>
 			inTempDir((file) =>
 				open(file, (commit) =>
@@ -1293,6 +1294,8 @@ describe("Run Ledger silence deadline (D64)", () => {
 								...nested("stuck", 1000, [5]),
 								// 28: the grandchild steps every 15 minutes, then hangs.
 								...nested("working", 2000, [5, 20, 35, 50]),
+								// 29: the grandchild hangs on its first step, then steps again after the notice.
+								...nested("resumed", 3000, [5, 40]),
 							],
 							T(2000) + 90 * MINUTE,
 						);
@@ -1301,10 +1304,12 @@ describe("Run Ledger silence deadline (D64)", () => {
 							session: string;
 							at: number;
 							text: string;
-							withdrawn: number | null;
+							by: string | null;
+							bySession: string | null;
 						}>`SELECT m.session_id AS session, p.created_at AS at, p.text,
-								m.withdrawn_sequence AS withdrawn FROM message_parts p
+								e.type AS by, e.session_id AS bySession FROM message_parts p
 							JOIN messages m ON m.id = p.message_id
+							LEFT JOIN events e ON e.sequence = m.withdrawn_sequence
 							WHERE m.id LIKE 'silence-%' ORDER BY p.created_at, m.session_id`;
 					}),
 				),
@@ -1314,19 +1319,34 @@ describe("Run Ledger silence deadline (D64)", () => {
 						nestedArtifact = notices;
 						const running = (minutes: number) =>
 							`Task has been running ${minutes}m. Claude doesn't share output while it runs`;
+						const shown = { by: null, bySession: null };
 						// 27, 28: 30 minutes after the grandchild's last step, through the pings after it.
+						// 29: the grandchild's next step withdraws its grandparent's notice.
 						expect(notices).toEqual([
 							{
 								session: "stuck",
 								at: T(1000) + 35 * MINUTE,
 								text: running(35),
-								withdrawn: null,
+								...shown,
+							},
+							{
+								session: "resumed",
+								at: T(3000) + 35 * MINUTE,
+								text: running(35),
+								by: "message.created",
+								bySession: "resumed-grandchild",
+							},
+							{
+								session: "resumed",
+								at: T(3000) + 70 * MINUTE,
+								text: running(70),
+								...shown,
 							},
 							{
 								session: "working",
 								at: T(2000) + 80 * MINUTE,
 								text: running(80),
-								withdrawn: null,
+								...shown,
 							},
 						]);
 					}),
