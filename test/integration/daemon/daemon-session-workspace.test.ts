@@ -9,6 +9,7 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonConfig } from "../../../src/lib/daemon/config-persistence.js";
+import { launchReady } from "../../helpers/launch-ready.js";
 import {
 	ProcessHarness,
 	responseChunks,
@@ -154,6 +155,12 @@ process.exit(result.status ?? 1);
 			title: "Project A",
 			newWorktree: true,
 		});
+		// Rename needs the launch's recorded ownership, and a preparing session skips its prewarm.
+		await launchReady(
+			join(fixture.configDir, "relay.sock"),
+			"process-test",
+			sessionA,
+		);
 		const a = await fixture.connect(sessionA);
 		await a.preWarmSession(sessionA);
 		const b = await fixture.connect(undefined, undefined, "project-b");
