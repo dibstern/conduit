@@ -77,7 +77,8 @@ export const stampToolRow = (
 	});
 
 /** Credits `at` to the open Task `taskId` and each open Task above it, naming `stepId` as their
- *  newest step if given, and passing over a Task with family progress after `staleBefore`. */
+ *  newest step if given and it started no earlier than the one they name, and passing over a Task
+ *  with family progress after `staleBefore`. */
 const creditTasks = (
 	taskId: string,
 	at: number,
@@ -96,7 +97,10 @@ const creditTasks = (
 			)
 			UPDATE message_parts
 			SET family_progress_at = MAX(COALESCE(family_progress_at, 0), ${at}),
-				family_step_id = COALESCE(${stepId}, family_step_id),
+				family_step_id = CASE WHEN COALESCE((SELECT COALESCE(s.started_at, s.created_at)
+						FROM message_parts s WHERE s.id = message_parts.family_step_id), 0)
+					<= (SELECT COALESCE(s.started_at, s.created_at) FROM message_parts s WHERE s.id = ${stepId})
+					THEN ${stepId} ELSE family_step_id END,
 				version = ${version}
 			WHERE id IN (SELECT id FROM ancestors) AND ended_at IS NULL
 				AND (${staleBefore} IS NULL OR COALESCE(family_progress_at, 0) <= ${staleBefore})
@@ -125,6 +129,43 @@ export const creditFamily = (
 					staleBefore: null,
 				})
 			: [];
+	});
+
+/**
+ * 5dwwx.32.10: when Task row `taskId` first names its subagent, it adopts the subagent's tool rows
+ * stamped before that (parent_tool_id NULL), and its family takes their newest progress, as
+ * quietTools reads it, as if the link had come first. Returns the messages written.
+ */
+export const adoptSubagentRows = (taskId: string, version: number) =>
+	Effect.gen(function* () {
+		const sql = yield* SqlClient.SqlClient;
+		const subagent = sql.literal(TASK_SUBAGENT_SQL);
+		const adopted = yield* sql<{
+			id: string;
+			step: string;
+			stepAt: number;
+			at: number;
+		}>`
+			SELECT p.id, COALESCE(s.id, p.id) AS step, COALESCE(s.started_at, s.created_at, 0) AS stepAt,
+				CASE WHEN ${subagent} IS NULL
+					THEN COALESCE(p.last_progress_at, p.started_at, p.created_at)
+					ELSE MAX(COALESCE(p.started_at, p.created_at), COALESCE(p.family_progress_at, 0))
+				END AS at
+			FROM message_parts p JOIN messages m ON m.id = p.message_id
+				LEFT JOIN message_parts s ON s.id = COALESCE(p.family_step_id, p.id)
+			WHERE m.session_id = (SELECT ${subagent} FROM message_parts p WHERE p.id = ${taskId})
+				AND p.type = 'tool' AND p.parent_tool_id IS NULL
+			ORDER BY stepAt DESC`;
+		const [newest] = adopted;
+		if (newest === undefined) return [];
+		yield* sql`UPDATE message_parts SET parent_tool_id = ${taskId}
+			WHERE id IN ${sql.in(adopted.map((row) => row.id))}`;
+		return yield* creditTasks(
+			taskId,
+			Math.max(...adopted.map((row) => row.at)),
+			version,
+			{ stepId: newest.step, staleBefore: null },
+		);
 	});
 
 /** The card reads quiet in whole minutes, so output crediting its family this often never does. */

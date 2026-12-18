@@ -47,6 +47,7 @@ import {
 	reopenToolCall,
 } from "./tool-call-end.js";
 import {
+	adoptSubagentRows,
 	creditFamily,
 	creditFamilyOutput,
 	stampThinkingRun,
@@ -361,6 +362,26 @@ function parseMetadata(
 		return undefined;
 	}
 }
+
+/** Whether stored tool metadata names a subagent, which makes its row a Task row (TASK_SUBAGENT_SQL). */
+function namesSubagent(metadata: string | null): boolean {
+	const own = parseMetadata(metadata);
+	return (
+		own?.["childSessionId"] !== undefined || own?.["sessionId"] !== undefined
+	);
+}
+
+/** 5dwwx.32.10: a Task row whose metadata, `before` to `after`, first names its subagent adopts
+ *  the subagent's rows stamped before it did. Returns the messages written. */
+const adoptOnFirstName = (
+	partId: string,
+	before: string | null,
+	after: string | null,
+	version: number,
+) =>
+	namesSubagent(after) && !namesSubagent(before)
+		? adoptSubagentRows(partId, version)
+		: Effect.succeed([]);
 
 const TASK_OUTCOME_STATUS = {
 	completed: "completed",
@@ -1522,17 +1543,19 @@ export const makeMessageProjector = defineProjector(() => ({
 						ctx,
 					);
 				// A Task row's own tool.running is a ping from its subagent, not progress.
-				const own = parseMetadata(metadata);
-				const family =
-					own?.["childSessionId"] === undefined &&
-					own?.["sessionId"] === undefined
-						? yield* creditFamily(
-								event.data.partId,
-								event.createdAt,
-								false,
-								ctx.version,
-							)
-						: [];
+				const family = namesSubagent(metadata)
+					? yield* adoptOnFirstName(
+							event.data.partId,
+							stored.metadata,
+							metadata,
+							ctx.version,
+						)
+					: yield* creditFamily(
+							event.data.partId,
+							event.createdAt,
+							false,
+							ctx.version,
+						);
 				return [
 					...ids(
 						yield* sql<{
@@ -1622,12 +1645,20 @@ export const makeMessageProjector = defineProjector(() => ({
 					);
 				const family =
 					written.length > 0
-						? yield* creditFamily(
-								event.data.partId,
-								event.createdAt,
-								false,
-								ctx.version,
-							)
+						? [
+								...(yield* adoptOnFirstName(
+									event.data.partId,
+									stored.metadata,
+									metadata,
+									ctx.version,
+								)),
+								...(yield* creditFamily(
+									event.data.partId,
+									event.createdAt,
+									false,
+									ctx.version,
+								)),
+							]
 						: [];
 				return [
 					...ids(

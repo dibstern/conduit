@@ -6885,14 +6885,19 @@ was lost on restart, kept no record of a pending interaction and could not be re
   `family_progress_at`, which the tool projector already credits up the Task rows
   (`parent_tool_id`) for the Task card (`conduit-test-5dwwx.32.4`), pings excluded, so a working
   grandchild parented to the root still counts. The subtree reading stays: the family clock misses
-  progress the event log has (a `message.snapshot`, a tool row stamped before its Task named its
-  child). The arm's walk up `parent_id` skips a Task row's own `tool.running`.
+  progress the event log has (a `message.snapshot`). The arm's walk up `parent_id` skips a Task row's own `tool.running`.
 - Nested withdrawal (bead `conduit-test-5dwwx.32.8`): the walk named the child on the `parent_id`
   path, so a Claude grandchild's progress named itself to the root, whose Task notice names the
   launcher, and left it shown. Once the walk finds a notice outstanding, the arm reads the Task
   rows above the event's session (`parent_tool_id`) and names the subagent the row in each
   session names, else the child on the path. The `parent_id` walk stays the gate and still picks
   the sessions folded into, so an event with nothing outstanding above it costs only that walk.
+- Late link (bead `conduit-test-5dwwx.32.10`): a tool row takes its `parent_tool_id` at
+  `tool.started`, so a subagent's row stamped before its Task row named it kept NULL, and both the
+  family credit and the walk above stopped there. When a Task row's metadata first names its
+  subagent, on `tool.running` or `tool.completed`, the projector gives that subagent's rows with no
+  `parent_tool_id` the Task row, and credits the Task rows above with their newest progress, live
+  and on replay alike.
 
 | Option | Verdict |
 |---|---|

@@ -37,7 +37,8 @@
 // Nested subagents (5dwwx.32.1), in Claude's stored shape (a grandchild's session row names the root):
 // 27. Claude's pings on a nested Task row hold off its grandparent's Task notice, or withdraw it;
 // 28. a working grandchild under a quiet subagent lets its grandparent's Task notice post;
-// 29. a grandchild resuming after its grandparent's Task notice leaves it shown (5dwwx.32.8).
+// 29. a grandchild resuming after its grandparent's Task notice leaves it shown (5dwwx.32.8);
+// 30. 29's misses hold when the subagent opened its Task before its own Task named it (5dwwx.32.10).
 // Each run writes its notices and fires to test-results/5dwwx-1-run-ledger-silence.json, the open
 // tools' to test-results/5dwwx-4-run-ledger-tool-silence.json and the subagents' to
 // test-results/5dwwx-5-run-ledger-subagent-silence.json, and the withdrawals' to
@@ -298,14 +299,15 @@ const said = (
 
 /**
  * `sessionId`'s Task row for subagent `childId`, opened at `at` with the child's session and linked
- * under the provider's metadata key (OpenCode's is `sessionId`); or Claude's ping on it for the
- * subagent's running tool. Claude parents a nested subagent's session to the root (`parentId`).
+ * under the provider's metadata key (OpenCode's is `sessionId`), or only opened, or only linked
+ * (`named`); or Claude's ping on it for the subagent's running tool. Claude parents a nested
+ * subagent's session to the root (`parentId`).
  */
 const task = (
 	sessionId: string,
 	childId: string,
 	at: number,
-	step: "linked" | "pinged",
+	step: "opened" | "named" | "linked" | "pinged",
 	key: "childSessionId" | "sessionId" = "childSessionId",
 	parentId = sessionId,
 ): readonly [number, readonly CanonicalEvent[]] => {
@@ -329,6 +331,8 @@ const task = (
 				}),
 			],
 		];
+	const named = running({ [key]: childId });
+	if (step === "named") return [at, [named]];
 	return [
 		at,
 		[
@@ -351,7 +355,7 @@ const task = (
 				{ createdAt: at },
 			),
 			...subagent(parentId, childId, at)[1],
-			running({ [key]: childId }),
+			...(step === "linked" ? [named] : []),
 		],
 	];
 };
@@ -1271,14 +1275,21 @@ describe("Run Ledger silence deadline (D64)", () => {
 					Effect.gen(function* () {
 						// `root`'s subagent opens a Task for a grandchild, whose steps start at `steps`
 						// minutes while its launcher stays quiet and Claude pings the launcher's Task.
-						const nested = (root: string, base: number, steps: number[]) => {
+						const nested = (
+							root: string,
+							base: number,
+							steps: number[],
+							late = false,
+						) => {
 							const child = `${root}-child`;
 							const grandchild = `${root}-grandchild`;
 							const at = T(base);
 							return [
 								[base, running(root, base, "claude")] as const,
-								task(root, child, at, "linked"),
+								task(root, child, at, late ? "opened" : "linked"),
 								task(child, grandchild, at + MINUTE, "linked", undefined, root),
+								// 30: the root's Task names the child after the grandchild's first step.
+								...(late ? [task(root, child, at + 6 * MINUTE, "named")] : []),
 								...steps.map((m) =>
 									bash(grandchild, `step-${m}`, at + m * MINUTE, "started"),
 								),
@@ -1296,8 +1307,10 @@ describe("Run Ledger silence deadline (D64)", () => {
 								...nested("working", 2000, [5, 20, 35, 50]),
 								// 29: the grandchild hangs on its first step, then steps again after the notice.
 								...nested("resumed", 3000, [5, 40]),
+								// 30: as 29, with the root's Task naming the child late.
+								...nested("late", 4000, [5, 40], true),
 							],
-							T(2000) + 90 * MINUTE,
+							T(4000) + 90 * MINUTE,
 						);
 						const sql = yield* SqlClient.SqlClient;
 						return yield* sql<{
@@ -1321,7 +1334,7 @@ describe("Run Ledger silence deadline (D64)", () => {
 							`Task has been running ${minutes}m. Claude doesn't share output while it runs`;
 						const shown = { by: null, bySession: null };
 						// 27, 28: 30 minutes after the grandchild's last step, through the pings after it.
-						// 29: the grandchild's next step withdraws its grandparent's notice.
+						// 29, 30: the grandchild's next step withdraws its grandparent's notice.
 						expect(notices).toEqual([
 							{
 								session: "stuck",
@@ -1337,8 +1350,21 @@ describe("Run Ledger silence deadline (D64)", () => {
 								bySession: "resumed-grandchild",
 							},
 							{
+								session: "late",
+								at: T(4000) + 35 * MINUTE,
+								text: running(35),
+								by: "message.created",
+								bySession: "late-grandchild",
+							},
+							{
 								session: "resumed",
 								at: T(3000) + 70 * MINUTE,
+								text: running(70),
+								...shown,
+							},
+							{
+								session: "late",
+								at: T(4000) + 70 * MINUTE,
 								text: running(70),
 								...shown,
 							},

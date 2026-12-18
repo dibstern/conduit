@@ -32,6 +32,9 @@
 // 21 (conduit-test-819ve.32). a row a rewind took off the Head misses the loss of its runner or
 //    its own outcome, so an undo brings it back open; a resultless settle reaches its lost copy;
 //    a replay ends it differently; the backfill misses the copy or is not idempotent.
+// 22 (conduit-test-5dwwx.32.10). a subagent's row stamped before its Task named the subagent keeps
+//    no parent Task, so its progress misses the Tasks above; or its adoption names an older step
+//    over an ancestor's newer one.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -661,6 +664,53 @@ describe("Tool rows on the Run Ledger", () => {
 						family_step_id: "grep",
 						family_progress_at: 101_000,
 					});
+				}),
+			),
+	);
+
+	it.effect(
+		"adopts a subagent's rows stamped before its Task named it, keeping an ancestor's newer step (22)",
+		() =>
+			withStore(
+				Effect.gen(function* () {
+					const sql = yield* SqlClient.SqlClient;
+					const family = (id: string) =>
+						sql<{
+							family_step_id: string | null;
+							family_progress_at: number | null;
+						}>`SELECT family_step_id, family_progress_at
+							FROM message_parts WHERE id = ${id}`.pipe(
+							Effect.map(([found]) => found),
+						);
+					yield* project([
+						created("s1"),
+						created("c1", "s1"),
+						created("c2", "s1"),
+						...start("s1", "r1", 1001, "/work/a"),
+						toolStarted("s1", "task1", 1010),
+						toolRunning("s1", "task1", { childSessionId: "c1" }, 1011),
+						// task2 names c2 only after c2's first step, and after c1's next one.
+						toolStarted("c1", "task2", 1012),
+						toolStarted("c2", "old", 1013),
+						toolStarted("c1", "newer", 1014),
+					]);
+					expect(yield* row("old")).toMatchObject({ parent_tool_id: null });
+					yield* project([
+						toolRunning("c1", "task2", { childSessionId: "c2" }, 1015),
+					]);
+					expect(yield* row("old")).toMatchObject({ parent_tool_id: "task2" });
+					expect(yield* family("task2")).toEqual({
+						family_step_id: "old",
+						family_progress_at: 1013,
+					});
+					expect(yield* family("task1")).toEqual({
+						family_step_id: "newer",
+						family_progress_at: 1014,
+					});
+					// The adopted row's progress now reaches every Task above it.
+					yield* project([toolRunning("c2", "old", {}, 1020)]);
+					for (const task of ["task1", "task2"])
+						expect((yield* family(task))?.family_progress_at).toBe(1020);
 				}),
 			),
 	);
