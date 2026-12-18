@@ -3297,9 +3297,16 @@ export const FinalIconsPhonePriorityIdle: Story = {
 		try {
 			for (const width of [320, 393, 320]) {
 				canvasElement.style.maxWidth = `${width}px`;
-				await new Promise<void>((resolve) =>
-					requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-				);
+				// The layout picks its fit from its own ResizeObserver, which Chromium
+				// can deliver after two animation frames. Observers notify in creation
+				// order, so this newer one fires only after the layout has re-measured.
+				await new Promise<void>((resolve) => {
+					const resized = new ResizeObserver(() => {
+						resized.disconnect();
+						resolve();
+					});
+					resized.observe(layout);
+				});
 				await waitFor(() => {
 					expect(canvasElement.clientWidth).toBe(width);
 					for (const control of [
